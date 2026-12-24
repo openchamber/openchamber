@@ -1,5 +1,6 @@
 import { View, computed, effect, signal, untracked } from "nsh";
 
+import { parseUiBlock } from "@/components/chat/uiBlocks/catalog";
 import { pageAnswerSummary, uiBlockAnswerData, type UiBlockAnswer } from "@/components/chat/uiBlocks/answer";
 import type { UiBlockHost } from "@/components/chat/uiBlocks/UiBlock";
 import type { PageDecline } from "@/components/chat/message/parts/usePageDecline";
@@ -100,19 +101,24 @@ export function UiPageFrame(props: UiPageFrameProps) {
     return ask.kind === "answered" ? ask.summary : sentSummary() ?? undefined;
   });
 
+  const drawn = computed(() => parseUiBlock(props.source, true, false).kind === "ready");
+  const saysStatus = computed(() => answeredSummary() !== undefined || !["show", "later"].includes(shownAsk().kind));
+
   return (
-    <View testID={props.testID} class="my-2">
+    <View testID={props.testID} class={drawn() ? (saysStatus() ? "mt-3 mb-2" : "my-3") : "my-2"}>
       <UiBlock
         testID={id("block")}
         source={props.source}
         complete
+        marginClass=""
+        textClass="text-[16px] leading-[26px]"
         host={host()}
         onNotDrawn={reportNotDrawn()}
         actions={waiting() ? (
           <DeclinePageButton testID={id("decline")} onDecline={() => void sendDecline()} disabled={decline() === "sending"} />
         ) : null}
       />
-      <PageAskStatus testID={id("status")} ask={shownAsk()} answeredSummary={answeredSummary()} />
+      <PageAskStatus testID={id("status")} ask={shownAsk()} answeredSummary={answeredSummary()} class={drawn() ? "mt-3" : "mt-1"} />
     </View>
   );
 }

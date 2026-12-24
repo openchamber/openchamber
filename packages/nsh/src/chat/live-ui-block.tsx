@@ -43,6 +43,7 @@ export function LiveUiBlock(props: { code: string; complete: boolean; partId: st
           reply={inner.reply}
           directory={inner.directory}
           answered={answered() ?? null}
+          marginClass="my-[10.4px]"
           sendUiBlockReplyAnswer={answered() === undefined ? undefined : answers.send}
         />
       );

@@ -18,7 +18,6 @@ import {
   noteSlot,
   parseUiBlock,
   sliderStart,
-  tones,
 } from "@/components/chat/uiBlocks/catalog";
 import type { BlockPath, BlockValue, ExtensionBlocks } from "@/components/chat/uiBlocks/catalog";
 import {
@@ -45,6 +44,7 @@ import { MarkdownContent } from "./markdown-renderer";
 import { NoteField, NoteOnlyButton, NoteToggle, ShortTextarea } from "./note-field";
 import { SortableTabsStrip } from "./sortable-tabs-strip";
 import { sparkline } from "./ui-block-sparkline";
+import { BADGE, badgeSize, badgeTone, blockSurface, inlineBadgeTone, META, MICRO, SurfaceContext, surroundingText, toneFill, toneText } from "./ui-block-tones";
 
 export type UiBlockHost =
   | { kind: "page"; submit: ((answer: UiBlockAnswer) => Promise<void>) | null; answered: UiBlockAnswerData | null }
@@ -99,36 +99,6 @@ const notesFrom = (host: UiBlockHost): Notes =>
   host.kind === "reply" && host.answered ? new Map(host.answered.picks.flatMap((pick) => (pick.note ? [[pick.value ?? "", pick.note]] : []))) : new Map();
 
 const fieldNotesFrom = (host: UiBlockHost): Notes => new Map(Object.entries(host.answered?.notes ?? {}));
-
-type Tone = (typeof tones)[number];
-
-const toneText = {
-  neutral: "text-muted-foreground",
-  info: "text-status-info",
-  success: "text-status-success",
-  warning: "text-status-warning",
-  error: "text-status-error",
-} satisfies Record<Tone, string>;
-
-const toneFill = {
-  neutral: "bg-oc-tile",
-  info: "bg-status-info-background",
-  success: "bg-status-success-background",
-  warning: "bg-status-warning-background",
-  error: "bg-status-error-background",
-} satisfies Record<Tone, string>;
-
-const badgeTone = {
-  neutral: "bg-foreground/6 text-muted-foreground",
-  info: "bg-status-info/15 text-status-info",
-  success: "bg-status-success/15 text-status-success",
-  warning: "bg-status-warning/15 text-status-warning",
-  error: "bg-status-error/15 text-status-error",
-} satisfies Record<Tone, string>;
-
-const META = "text-[12.5px] leading-[18px]";
-const MICRO = "text-[12px] leading-[17px]";
-const BADGE = "w-fit self-start flex-row items-center rounded-full px-[7px] py-px text-[11.375px] leading-[16.5px] font-medium whitespace-nowrap";
 
 const formatNumber = (value: number) => {
   const fixed = Number.isInteger(value) ? String(value) : String(Number(value.toPrecision(15)));
@@ -341,13 +311,13 @@ function Card(props: NodeProps) {
     return (
       <Box class="gap-2">
         {value.title ? (
-          <View class="flex-row items-start gap-2">
-            <CardTitle title={value.title} class="min-w-0 flex-1" />
+          <View class="flex-row flex-wrap items-center gap-x-3 gap-y-1">
+            <CardTitle title={value.title} class="min-w-0 w-fit! max-w-full" />
             {headerBadges > 0 ? (
-              <View class="shrink-0 flex-row flex-wrap justify-end gap-1">
+              <View class="min-w-0 flex-row flex-wrap gap-2">
                 {value.children.slice(0, headerBadges).map((child, index) => (
                   <PathContext.Provider value={blockPath(path, index)}>
-                    <Node value={child} />
+                    <Badge props={blockNode.parse(child).props} inline />
                   </PathContext.Provider>
                 ))}
               </View>
@@ -458,12 +428,21 @@ function BlockText(props: NodeProps) {
   };
 }
 
-function Badge(props: NodeProps) {
+function Badge(props: NodeProps & { inline?: boolean }) {
+  const surface = SurfaceContext();
   return () => {
     const value = parseProps(blockProps.Badge, props.props);
     if (!value) return null;
+    if (props.inline) {
+      return (
+        <View class={cx("min-w-0 flex-row items-center gap-1.5", inlineBadgeTone[value.tone ?? "neutral"])}>
+          <View class="size-1.5 shrink-0 rounded-full bg-current" />
+          <Text class={cx("min-w-0 shrink [overflow-wrap:anywhere]", META)}>{value.label}</Text>
+        </View>
+      );
+    }
     return (
-      <View class={cx(BADGE, badgeTone[value.tone ?? "neutral"])}>
+      <View class={cx(BADGE, badgeSize[surface], badgeTone[value.tone ?? "neutral"])}>
         <Text>{value.label}</Text>
       </View>
     );
@@ -480,9 +459,9 @@ function Callout(props: NodeProps) {
     return (
       <View class={cx("flex-row gap-2", banner ? cx("rounded-xl px-3 py-2", toneFill[tone]) : "px-1")}>
         <Icon name={icon} class={cx("mt-[3px] size-4 shrink-0", toneText[tone])} />
-        <View class="min-w-0 flex-1">
+        <View class="min-w-0 flex-1 flex-row flex-wrap items-baseline gap-x-1.5">
           {value.title ? <Text class={cx("font-medium", banner && toneText[tone])}>{value.title}</Text> : null}
-          <Markdown source={value.markdown} />
+          <View class="min-w-0 max-w-full"><Markdown source={value.markdown} class="w-fit!" /></View>
         </View>
       </View>
     );
@@ -494,17 +473,13 @@ function KeyValue(props: NodeProps) {
     const value = parseProps(blockProps.KeyValue, props.props);
     if (!value) return null;
     return (
-      <View class="max-w-lg grid gap-y-0.5" style={{ gridTemplateColumns: "fit-content(55%) minmax(0, 1fr)" }}>
+      <View class="max-w-lg grid items-baseline gap-x-6 gap-y-1.5" style={{ gridTemplateColumns: "fit-content(55%) minmax(0, 1fr)" }}>
         {value.items.map((item) => (
           <>
-            <View class="min-w-0 flex-row items-baseline gap-3 text-muted-foreground">
-              <Text class="min-w-0 [overflow-wrap:anywhere]">{item.label}</Text>
-              <View class="min-w-4 flex-1 self-center border-b border-dotted border-border" />
-            </View>
-            <View class="min-w-0 flex-row items-baseline">
-              <View class="min-w-4 flex-1 self-center border-b border-dotted border-border" />
-              <Text class="ps-3 text-end tabular-nums [overflow-wrap:anywhere]">{display(item.value)}</Text>
-            </View>
+            <Text class={cx("min-w-0 text-muted-foreground [overflow-wrap:anywhere]", META)}>{item.label}</Text>
+            <Text class={cx("min-w-0 font-medium tabular-nums [overflow-wrap:anywhere]", numberSchema.safeParse(item.value).success && "text-end", META)}>
+              {display(item.value)}
+            </Text>
           </>
         ))}
       </View>
@@ -538,6 +513,7 @@ const deltaDirection = (delta: string) => (/^\+/.test(delta) ? "up" : /^[-−]/.
 
 function Stat(props: NodeProps) {
   const statsRow = StatsRowContext();
+  const surface = SurfaceContext();
   return () => {
     const value = parseProps(blockProps.Stat, props.props);
     if (!value) return null;
@@ -547,7 +523,7 @@ function Stat(props: NodeProps) {
         <Text class={cx("text-muted-foreground", META)}>{value.label}</Text>
         <Text class="text-[26px] leading-[32px] font-semibold tracking-[-0.01em] tabular-nums">{display(value.value)}</Text>
         {value.delta ? (
-          <View class={cx(BADGE, "gap-0.5 tabular-nums", badgeTone[value.tone ?? "neutral"])}>
+          <View class={cx(BADGE, badgeSize[surface], "gap-0.5 tabular-nums", badgeTone[value.tone ?? "neutral"])}>
             {direction ? <Icon name={direction === "up" ? "arrow-up" : "arrow-down"} class="size-3" /> : null}
             <Text>{direction ? value.delta.slice(1) : value.delta}</Text>
           </View>
@@ -1479,11 +1455,14 @@ export type UiBlockProps = {
   extensionBlocks?: ExtensionBlocks;
   directory?: string;
   seriesColors?: SeriesColors;
+  marginClass?: string;
+  textClass?: string;
   testID?: string;
 };
 
 export function UiBlock(props: UiBlockProps) {
   const host = () => props.host ?? noHost;
+  const surface = untracked(() => blockSurface(props.host?.kind));
   const extensionBlocks = () => props.extensionBlocks ?? NO_EXTENSION_BLOCKS;
   const parsed = () => parseUiBlock(props.source, props.complete, host().kind === "reply", extensionBlocks());
   const part = (name: string) => (props.testID ? `${props.testID}-${name}` : undefined);
@@ -1721,16 +1700,15 @@ export function UiBlock(props: UiBlockProps) {
       decisions().length === 0 &&
       (!frame || (trimmedNote() !== "" && !chosen().has(frame))) &&
       Boolean(currentHost.submit || sent())
-        ? { type: "element", typeName: "Button", props: { label: currentHost.answered?.button ?? t("chat.uiBlock.send"), variant: "primary" } }
+        ? { label: currentHost.answered?.button ?? t("chat.uiBlock.send"), variant: "primary" }
         : null;
-    const sendProps = sendButton?.props ?? null;
     const noteElement = !showNote ? null : noteOpen() || savedFrameNote ? (
       <NoteField
         value={shownNote}
         disabled={disabled()}
         onChange={(value: string) => note.set(value)}
         onSubmit={() => {
-          if (sendProps && !offline()) form().press(sendProps.label, undefined);
+          if (sendButton && !offline()) form().press(sendButton.label, undefined);
         }}
         rows={2}
         autoFocus={noteOpened() && !sent()}
@@ -1770,8 +1748,9 @@ export function UiBlock(props: UiBlockProps) {
         : null;
     const decisionCount = decisions().length;
     return (
-      <View testID={props.testID} class="my-3">
+      <View testID={props.testID} class={cx(props.textClass ?? surroundingText[surface], props.marginClass ?? "my-3")}>
         {offline() && !disabled() ? <Text class={cx("text-muted-foreground", META)}>{t("connection.unavailable.reconnectToSubmit")}</Text> : null}
+        <SurfaceContext.Provider value={surface}>
         <TestIDContext.Provider value={props.testID}>
         <DirectoryContext.Provider value={props.directory ?? ""}>
           <SeriesColorContext.Provider value={props.seriesColors ?? defaultSeriesColor}>
@@ -1850,6 +1829,7 @@ export function UiBlock(props: UiBlockProps) {
           </SeriesColorContext.Provider>
         </DirectoryContext.Provider>
         </TestIDContext.Provider>
+        </SurfaceContext.Provider>
       </View>
     );
   };

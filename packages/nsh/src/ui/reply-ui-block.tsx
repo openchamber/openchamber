@@ -17,6 +17,7 @@ export type ReplyUiBlockProps = {
   reply: { sessionId: string; messageId: string } | null;
   directory: string;
   answered?: UiBlockReplyAnswerData | null;
+  marginClass?: string;
   sendUiBlockReplyAnswer?: (target: ReplyTarget, answer: UiBlockReplyAnswerData, text: string) => Promise<void>;
 };
 
@@ -69,7 +70,7 @@ export function ReplyUiBlock(props: ReplyUiBlockProps) {
       {(key) => {
         const storageKey = key();
         const draft = storageKey ? draftStorage(storageKey) : undefined;
-        return <UiBlock source={props.code} complete={props.complete} host={host()} draft={draft} />;
+        return <UiBlock source={props.code} complete={props.complete} host={host()} draft={draft} marginClass={props.marginClass} />;
       }}
     </Each>
   );
