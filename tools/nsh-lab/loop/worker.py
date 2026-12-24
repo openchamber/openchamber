@@ -81,6 +81,14 @@ MOUNT_AND_HOLD = '''mount -t overlay overlay -o "lowerdir=$1,upperdir=$2/files,w
 exec setpriv --reuid "$1" --regid "$2" --init-groups "${@:3}"'''
 
 
+# A pair gives each app a server of its own at the same paths: this hides the checkout's folder of made-up chats behind
+# the app's own, in a mount that only its server and its player see. The seed is the tip's. OpenCode keeps files in the
+# temporary folder too, so each has its own of that as well.
+STAND = REPO / "tmp/ui-shots"
+MOUNT_STAND = f'''mount --bind {STAND}/seed "$1/ui-shots/seed" && mount --rbind "$1/ui-shots" {STAND} && mount --bind "$1/tmp" {MOUNT}/tmp && shift && exec "$@"'''
+SIDES = ("react", "nsh", "tip", "before")
+
+
 def user_env():
     return {**os.environ, "XDG_RUNTIME_DIR": f"/run/user/{os.getuid()}"}
 
@@ -95,8 +103,8 @@ def slice_for(name):
     return f"nshbuilds-load{match[1]}.slice" if match else "nshbuilds.slice"
 
 
-def stop_unit(name):
-    subprocess.run(["systemctl", "--user", "stop", f"{name}.service"], env=user_env(), stderr=subprocess.DEVNULL, check=False)
+def stop_unit(*names):
+    subprocess.run(["systemctl", "--user", "stop", *(f"{name}.service" for name in names)], env=user_env(), stderr=subprocess.DEVNULL, check=False)
 
 
 def leave_result(path):
@@ -252,11 +260,15 @@ class Place:
         build.write(self.folder / "holder", str(os.getpid()))
         while time.time() - (self.folder / "used").stat().st_mtime < IDLE:
             time.sleep(20)
-        stop_unit(f"{self.unit}-pages")
+        stop_unit(f"{self.unit}-pages", *self.stands())
 
-    def inside(self, *command):
+    def stands(self):
+        return [f"{self.unit}-stand-{side}" for side in SIDES]
+
+    def inside(self, *command, through=()):
+        """`through` runs as root and starts the rest."""
         (self.folder / "used").touch()
-        return ["sudo", "-n", "nsenter", f"--mount=/proc/{self.holder()}/ns/mnt", "setpriv", "--reuid", str(os.getuid()), "--regid", str(os.getgid()),
+        return ["sudo", "-n", "nsenter", f"--mount=/proc/{self.holder()}/ns/mnt", *through, "setpriv", "--reuid", str(os.getuid()), "--regid", str(os.getgid()),
                 "--init-groups", "env", "-i", *(f"{key}={value}" for key, value in self.env().items()), *command]
 
     def rest(self):
@@ -300,7 +312,7 @@ class Place:
         if self.own_kit:
             stop_unit(f"{self.unit}_kit")
         stop_unit(f"{self.unit}_command")
-        stop_unit(f"{self.unit}-pages")
+        stop_unit(f"{self.unit}-pages", *self.stands())
         stop_unit(self.unit)
         wait_for(lambda: not self.holder(), "The end of the mounted checkout", 20)
 
@@ -689,7 +701,7 @@ line = admission.Line(build, lambda: memory_left(), lambda: spare(), lambda name
 def wait_for_memory(kind, place, **more):
     """Without this all big commands start at once, and the kernel then kills a hundred processes of everybody. Test files have a
     pool of their own. Says why it waits on stderr, because `ports` prints for the client."""
-    units = [f"{place.unit}{part}" for part in {"pair": ("_command", "-pages"), "pages": ("-pages",)}.get(kind, ("_command",))]
+    units = [f"{place.unit}{part}" for part in {"pair": ("_command", *(f"-stand-{side}" for side in SIDES)), "pages": ("-pages",)}.get(kind, ("_command",))]
     with contextlib.redirect_stdout(sys.stderr):
         return line.enter(kind, place, units, **more)
 
@@ -730,9 +742,13 @@ def remember_description(place):
     place.save(described=description(place))
 
 
-def fit_description(place):
+def described(place):
     """`loop types` may have described Rust that the author took back since."""
-    if description(place) in (place.read().get("described"), [tip_rust(place), None]):
+    return description(place) in (place.read().get("described"), [tip_rust(place), None])
+
+
+def fit_description(place):
+    if described(place):
         return
     print("The exports of our Rust were described for another version, so that is done again first", flush=True)
     room(place)
@@ -788,7 +804,9 @@ def show(place, pages=True, proof=False):
     fast = not proof and literals.preview(TIPS / place.read()["tip"] / "template", place.folder / "files/repo/packages/nsh", output, changes)
     if not fast:
         fit_description(place)
-        wait_for_memory("bundle", place)
+        # A pair is in already, with its servers.
+        if not (reserved := getattr(place, "reserved", None)) or reserved[2]["kind"] != "pair":
+            wait_for_memory("bundle", place)
         place.quiet("bundle", f"{TOOLS}/live_bundle {NSH}/bundle.tsx {NSH}/.nsh/rust-describe/description.json {output}", NSH)
     seconds = time.monotonic() - start
     publish(site, template.read_text(), generation)
@@ -847,28 +865,30 @@ def free_ports(*names):
     sys.exit("No free port for the pages")
 
 
-def start_pages(place, kind="pages"):
+def pages_command(place, ports, out):
+    return "node", str(KIT / "pages.mjs"), json.dumps({"ports": ports, "sites": {
+        "nsh": str(place.folder / "site"), "tip": str(TIPS / place.read()["tip"] / "site"), "before": str(WORK / (place.read().get("reference") or "_unused") / "site")
+    }, "out": str(out)})
+
+
+def start_pages(place):
     """The tip's own server, with made-up sessions, behind one address per app."""
     if pages_run(place):
         return
-    wait_for_memory(kind, place)
+    wait_for_memory("pages", place)
     started = time.time()
     stop_unit(f"{place.unit}-pages")
     (place.folder / "stand.json").unlink(missing_ok=True)
-    ports = free_ports("nsh", "react", "tip", "before")
+    ports = free_ports(*SIDES)
     build.write(place.folder / "ports.json", json.dumps(ports))
-    tip_site = TIPS / place.read()["tip"] / "site"
     log = place.folder / "pages.log"
     if log.exists():
         log.rename(place.folder / f"pages-{time.time_ns()}.log")
     project = place.folder / "files/repo/tmp/ui-shots/project"
     if project.is_dir():
         place.quiet("save-project", f"tar cf {place.folder}/project-{time.time_ns()}.tar -C tmp/ui-shots project")
-    (place.folder / "used-server").unlink(missing_ok=True)
     unit(f"{place.unit}-pages", *leave_result(place.folder / "pages-ended"), "-p", f"StandardOutput=file:{log}", "-p", f"StandardError=file:{log}",
-         *place.inside("node", str(KIT / "pages.mjs"), json.dumps({"ports": ports, "sites": {
-             "nsh": str(place.folder / "site"), "tip": str(tip_site), "before": str(WORK / (place.read().get("reference") or "_unused") / "site")
-         }, "out": str(place.folder / "stand.json")})))
+         *place.inside(*pages_command(place, ports, place.folder / "stand.json")))
 
     def ready():
         if (place.folder / "stand.json").exists():
@@ -1062,29 +1082,92 @@ def recapture(place, arguments):
     return code
 
 
+def start_stands(place, sides):
+    """A fresh server for each app of a pair. They need only the place's checkout, so they start while its page is bundled."""
+    if place.read().get("shell") or any(path.startswith(("scripts/", "packages/web/")) for path in json.loads((place.folder / "changes.json").read_text())):
+        # The seed may no longer fit, and two servers cannot both make a new one.
+        try:
+            place.quiet("sessions", f"node {KIT}/pages.mjs seed")
+        except SystemExit as error:
+            if error.code == KILLED:
+                raise
+            print("The server could not make its chats, so there is no comparison. If that happens again, your edit may be the cause", flush=True)
+            sys.exit(STOPPED)
+    folder = place.folder / "stands"
+    shutil.rmtree(folder, ignore_errors=True)
+    # All at once, or a server could get a port that another has not opened yet.
+    free = free_ports(*((side, app) for side in sides for app in SIDES))
+    for side in sides:
+        stand = folder / side
+        (stand / "ui-shots/seed").mkdir(parents=True)
+        (stand / "tmp").mkdir()
+        ports, log = {app: free[side, app] for app in SIDES}, stand / "pages.log"
+        build.write(stand / "ports.json", json.dumps(ports))
+        unit(f"{place.unit}-stand-{side}", *leave_result(stand / "ended"), "-p", f"StandardOutput=file:{log}", "-p", f"StandardError=file:{log}",
+             *place.inside(*pages_command(place, ports, stand / "stand.json"), through=("unshare", "-m", "--propagation", "private", "bash", "-c", MOUNT_STAND, "_", str(stand))))
+
+
+def lost_stand(place, sides):
+    """What a pair ends with if one of its servers stopped by itself, else None."""
+    for side in sides:
+        stand = place.folder / "stands" / side
+        if subprocess.run(["systemctl", "--user", "is-active", "--quiet", f"{place.unit}-stand-{side}.service"], env=user_env(), check=False).returncode == 0:
+            continue
+        if killed_for_memory(stand / "ended", 10):
+            say_killed(f"the kernel stopped the server of {side}")
+            return KILLED
+        print(f"The server of {side} stopped before the comparison was over, and not for memory, so there is no comparison. If it stops again, your edit may do that. "
+              f"See {stand}/pages.log", flush=True)
+        return STOPPED
+    return None
+
+
+def stands_ready(place, sides):
+    """None once each app has its server, else what the pair ends with."""
+    # shots.mjs gives its fixture, server and OpenCode 225 s together.
+    started, end = time.time(), time.time() + 240
+    while not all((place.folder / "stands" / side / "stand.json").exists() for side in sides):
+        if lost := lost_stand(place, sides):
+            return lost
+        if time.time() > end:
+            sys.exit(f"The servers did not start in 240s. See {place.folder}/stands/*/pages.log")
+        time.sleep(0.1)
+    print(f"Waited {time.time() - started:.0f}s more for the servers", file=sys.stderr, flush=True)
+    return None
+
+
 def pair(place, arguments):
-    stop_unit(f"{place.unit}-pages")
+    sides = arguments[arguments.index("--sides") + 1].split(",") if "--sides" in arguments[:-1] else ["react", "nsh"]
+    if not set(sides) <= set(SIDES) or len(set(sides)) < len(sides):
+        sys.exit(f"Sides are {', '.join(SIDES)}, each once at most")
+    stop_unit(f"{place.unit}-pages", *place.stands())
     try:
-        if place.read().get("shown") != place.read()["tree"] or place.read().get("fast"):
+        stale = place.read().get("shown") != place.read()["tree"] or place.read().get("fast")
+        # Cargo needs more memory than the servers leave, so it goes first and alone.
+        compiles = stale and (rust_of(place) != tip_rust(place) or place.read().get("rust", tip_rust(place)) != rust_of(place) or not described(place))
+        if not compiles:
+            wait_for_memory("pair", place)
+            start_stands(place, sides)
+        if stale:
             try:
                 show(place, pages=False, proof=True)
             except SystemExit as error:
                 if error.code != 1:
                     raise
                 return UNBUILT
-        start_pages(place, "pair")
+        if compiles:
+            wait_for_memory("pair", place)
+            start_stands(place, sides)
+        if lost := stands_ready(place, sides):
+            return lost
         build.write(place.folder / "compared", place.read()["tree"])
         code = place.run(f"node {KIT}/play.mjs {place.folder}/scenario/{shlex.join(arguments)}")
-        if code not in (0, KILLED) and not pages_run(place):
-            # The apps lost their server on the way, so every difference may come from that.
-            if killed_for_memory(place.folder / "pages-ended", 10):
-                say_killed("the kernel stopped the server of the pages")
-                return KILLED
-            print(f"The server of the pages stopped before the comparison was over, and not for memory, so there is no comparison. If it stops again, your edit may do that. See {place.folder}/pages.log", flush=True)
-            return STOPPED
+        if code not in (0, KILLED) and (lost := lost_stand(place, sides)):
+            # An app lost its server on the way, so every difference may come from that.
+            return lost
         return code
     finally:
-        stop_unit(f"{place.unit}-pages")
+        stop_unit(*place.stands())
 
 
 def reuse(git, commit, stage):

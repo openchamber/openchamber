@@ -193,7 +193,7 @@ class Machine(unittest.TestCase):
         self.assertTrue(self.room())
 
     def test_memory_decides_too(self):
-        self.left = 5 + 4
+        self.left = 5 + 5
         self.assertEqual([self.room(), self.room()], [True, False])
 
     def test_no_work_for_a_missing_tip_other_fonts_or_a_waiting_command(self):

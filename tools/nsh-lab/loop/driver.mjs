@@ -10,6 +10,11 @@ export const { clockScript, steadyCssScript, LOCALE, TIMEZONE, fixedNow } = awai
 const { Page } = await import(join(REPO, "scripts/design/shots.mjs"))
 export { wait }
 
+/** JSON on one line. `readline` also ends a line at these two characters, and a note can contain them. */
+export const oneLine = (value) => JSON.stringify(value).replaceAll("\u2028", "\\u2028").replaceAll("\u2029", "\\u2029")
+/** Begins the line with which side.mjs answers play.mjs. */
+export const MARK = "\u001eloop "
+
 const KIT = readFileSync(new URL("./page-kit.js", import.meta.url), "utf8")
 const HELD = readFileSync(new URL("./held-clock.js", import.meta.url), "utf8")
 // Exact in binary at any size of the clock, and no divisor of the usual 100, 150 or 200 ms, so nothing ends on the edge of a frame.
@@ -23,8 +28,8 @@ const MOUSE = "--blink-settings=primaryPointerType=4,availablePointerTypes=4,pri
 const PROJECT = join(REPO, "tmp/ui-shots/project")
 
 export const readState = () => {
-  const ports = JSON.parse(readFileSync(join(WORK, "ports.json"), "utf8"))
-  const stand = JSON.parse(readFileSync(join(WORK, "stand.json"), "utf8"))
+  const ports = JSON.parse(readFileSync(join(process.env.LOOP_STAND, "ports.json"), "utf8"))
+  const stand = JSON.parse(readFileSync(join(process.env.LOOP_STAND, "stand.json"), "utf8"))
   return { ...ports, server: stand.server, sessions: stand.sessions, repo: PROJECT, project: PROJECT }
 }
 

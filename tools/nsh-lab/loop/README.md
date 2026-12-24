@@ -42,7 +42,7 @@ The disk is shared too. A place takes up to 0.4 GiB, and 3 to 12 GiB once it com
 
 If the memory runs out all the same, the command prints `KILLED FOR MEMORY` and ends with 3. That is no failure and no `DIFF`, and a pair gives no receipt. Run it again.
 
-A pair ends with 13 when its page does not build. It ends with 12 when the server of its pages stopped for another reason. There is no comparison then either, but if it happens again, your edit may be the cause. Read the `pages.log` it names.
+A pair ends with 13 when its page does not build. It ends with 12 when the server of one of its apps stopped for another reason. There is no comparison then either, but if it happens again, your edit may be the cause. Read the `pages.log` it names.
 
 ## Change the loop itself
 
@@ -62,7 +62,7 @@ This opens a second place, `work/COPY_ownkit`, and runs the kit of your checkout
 
 This stops mistakes, not an author who goes around the mount with `sudo`. The place holds its own copy of the site, about 140 MB. `loop close` and `loop update` delete it and stop what runs there; `loop --own-kit close` deletes only it. The sweep deletes it after three idle hours.
 
-The installed kit opens the place and transfers the files, so changes to mounting, transfer, sealing, records and the sweep cannot be tried this way. Neither can a new version of a dependency, because the shared caches cannot take it in.
+The installed kit opens the place and transfers the files, so changes to mounting the checkout, transfer, sealing, records and the sweep cannot be tried this way. Neither can a new version of a dependency, because the shared caches cannot take it in.
 
 ## Where it runs
 
@@ -70,7 +70,7 @@ The installed kit opens the place and transfers the files, so changes to mountin
 
 ## Scenarios
 
-A scenario plays once in each app. Before each the server goes back to the same chats and files (about 6 s), so a scenario may change and delete things. Then `pair` prints `same` or `DIFF` for every fact it notes. Exit code 1 means something differs. `--sides react,nsh,tip` adds the branch tip without your edits, `--only NAME` picks one scenario. Pictures come to this Mac; the last line says where.
+A scenario plays once in each app. Each app has a server, chats, files and a Chrome of its own, new for every pair, with a temporary folder too, and both see them at the same paths. The servers start while your page is bundled, and then the apps play at the same time. Before the next scenario each server goes back to the same chats and files (about 6 s), so a scenario may change and delete things. Each app also loads the scenario file for itself: a variable at its top is not shared between them. A file that says `motion` anywhere, or imports one beside it that does, plays one app after the other, so that they don't disturb each other's movement. Then `pair` prints `same` or `DIFF` for every fact it notes. Exit code 1 means something differs. `--sides react,nsh,tip` adds the branch tip without your edits, `--only NAME` picks one scenario. Pictures come to this Mac; the last line says where.
 
 ```js
 export const scenarios = [{ name: "rename", run: async (side, { note, shot, motion, net, wait }) => {
@@ -87,9 +87,9 @@ export const scenarios = [{ name: "rename", run: async (side, { note, shot, moti
 
 Each side has a real local server and Git project under `state.project`. Use `node:fs` in the scenario for file assertions. `state.server` is the direct server port, `state[kind]` goes through the fault proxy. `setup({ net, state, sessions })` runs before navigation. `await net.unanswered()` keeps the successful idle record but withholds the assistant messages from the last turn. `net.clear()` makes the reply available on the next read. `net.cut()` closes the streams and returns `{ count }`; pass seconds to hold the connection offline. See [recovery.mjs](scenarios/recovery.mjs).
 
-Every side runs on the OpenCode server the app ships, configured as the app configures it, so our own routes such as `/revert/conversation-only` answer. It is `packages/web/build/opencode-server` of the sealed tip. The seal builds it when `packages/web`, `ui`, `sdk`, `account-core`, `extensions`, `bun.lock` or `bun-patches` changed and otherwise keeps the last tip's. Your own edit to our OpenCode patches shows after `loop sh 'cd packages/web && bun scripts/prepare-opencode-server.mjs'`. A checkout from before this change runs the stock OpenCode until `loop update`. An open `loop show` page keeps the server it started with; `pair` starts a new one. The landing's smoke runs on its own older fixture server.
+Every side runs on its own copy of the OpenCode server the app ships, configured as the app configures it, so our own routes such as `/revert/conversation-only` answer. It is `packages/web/build/opencode-server` of the sealed tip. The seal builds it when `packages/web`, `ui`, `sdk`, `account-core`, `extensions`, `bun.lock` or `bun-patches` changed and otherwise keeps the last tip's. Your own edit to our OpenCode patches shows after `loop sh 'cd packages/web && bun scripts/prepare-opencode-server.mjs'`. A checkout from before this change runs the stock OpenCode until `loop update`. An open `loop show` page keeps the server it started with; `pair` starts a new one. The landing's smoke runs on its own older fixture server.
 
-`pair` stops its server when finished. The [receipt](../DOCUMENTATION.md#landing-and-paired-evidence) points to a temporary Mac directory containing the scenario and its sibling `.mjs` files. Replay needs that directory. A new pair on the same tree replaces the receipt, even clearing it on an incomplete run. Preserve evidence needed for handoff separately. Make a fresh comparison after `update`.
+`pair` stops its servers when finished. The [receipt](../DOCUMENTATION.md#landing-and-paired-evidence) points to a temporary Mac directory containing the scenario and its sibling `.mjs` files. Replay needs that directory. A new pair on the same tree replaces the receipt, even clearing it on an incomplete run. Preserve evidence needed for handoff separately. Make a fresh comparison after `update`.
 
 ## Refresh a React reference
 
@@ -146,7 +146,7 @@ Each result says how many frames each app drew and its longest gap. React usuall
 
 What passes as the same: NSH starting up to 200 ms later, something appearing or leaving up to 100 ms later, and a duration within 80 ms or a quarter of React's. NSH starting earlier is never reported. So React starting 100 ms later, or moving 70 ms longer, still says `same`.
 
-An app that draws nothing for more than 150 ms was starved by the server, or is stuck. The scenario then plays again, up to three times in all, and only for the movements that are still missing: everything else it reports comes from the first try. A movement that never recorded cleanly, or whose repeat failed, prints `not measured` with the gap or the error. That is neither `same` nor `DIFF`, and `land submit` asks for `--accept-diff` as it does for a difference. If the gap comes back on a quiet server, the app itself is stuck there.
+An app that draws nothing for more than 150 ms was starved by the server, or is stuck. The scenario then plays again, up to three times in all, and only for the movements that are still missing: everything else it reports comes from the first try. There is one other reason to start over: React opens on a new chat and deletes its folder when the scenario's chat opens. If it was still reading that folder, it logs `environment initialization failed ... Location not found`. When that is all that went wrong in every app, `pair` says so and plays the whole scenario again in each, up to three times in all. The report and the pictures come from the last of these. A movement that never recorded cleanly, or whose repeat failed, prints `not measured` with the gap or the error. That is neither `same` nor `DIFF`, and `land submit` asks for `--accept-diff` as it does for a difference. If the gap comes back on a quiet server, the app itself is stuck there.
 
 Movement is evidence for the author and the checker in `loop pair`, not a gate of the landing queue. The clock is the server's, so one tree gives slightly different movements each time, and more so under load: each line ends with the server load, so doubt a result from a loaded run. The replay after a landing shows movement and reports nothing for it. All other facts of the scenario have to match exactly. The receipt keeps movement under `motion`, apart from `differences`.
 

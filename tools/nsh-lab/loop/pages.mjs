@@ -1,6 +1,7 @@
 // The checkout's own server with made-up sessions, and one address per app in front of it.
 //   node pages.mjs seed           only make the sessions, for the sealed tip
 //   node pages.mjs '{"ports":{...},"sites":{"nsh":DIR,"tip":DIR},"out":FILE}'
+// A page of `loop show` has one of these for all apps, a pair one for each app it plays.
 // React is what the server itself serves. /api, /auth and /health go to the server from every address.
 import { spawn } from "node:child_process"
 import { writeFileSync } from "node:fs"
@@ -31,7 +32,8 @@ if (process.argv[2] === "seed") {
   child.kill("SIGTERM")
 } else {
   const { ports, sites, out } = JSON.parse(process.argv[2])
-  const reset = async () => { await stop(); ready = await start(); writeFileSync(out, JSON.stringify(ready)) }
+  const tell = () => writeFileSync(out, JSON.stringify({ ...ready, pid: process.pid }))
+  const reset = async () => { await stop(); ready = await start(); tell() }
   for (const [side, port] of Object.entries(ports)) await serve({ port, server: () => ready.server, site: sites[side], reset })
-  writeFileSync(out, JSON.stringify(ready))
+  tell()
 }

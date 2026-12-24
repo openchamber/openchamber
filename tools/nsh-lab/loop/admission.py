@@ -18,7 +18,7 @@ import threading
 import time
 
 # Until a kind has a history: GiB at its peak, processors on average, seconds until the peak. Measured on BB on 23 December.
-USUAL = dict(pair=(1.7, 2, 60), recapture=(2.5, 2, 120), rust=(5, 2, 300), bundle=(1.5, 2, 20), types=(3, 4, 30), types_ui=(6, 2, 60), gate=(4, 3, 40),
+USUAL = dict(pair=(2.8, 2, 60), recapture=(2.5, 2, 120), rust=(5, 2, 300), bundle=(1.5, 2, 20), types=(3, 4, 30), types_ui=(6, 2, 60), gate=(4, 3, 40),
              test=(1.5, 1.5, 60), pages=(0.8, 1, 30), record=(8, 4, 600), tip=(4, 4, 30), seal=(8, 12, 300))
 KNOWN, ENOUGH = 60, 5
 # Seconds in which a smaller command may pass one that does not fit.

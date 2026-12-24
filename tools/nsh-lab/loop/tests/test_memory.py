@@ -241,7 +241,7 @@ class MemoryTests(unittest.TestCase):
         self.assertEqual(list(self.line.waiting.iterdir()), [])
 
     def test_whether_a_command_would_start(self):
-        self.left = 4
+        self.left = 7
         self.assertTrue(self.worker.fits("pair"))
         self.assertTrue(self.worker.fits("pair", SimpleNamespace(name="chat"), ["pair"]))
         self.assertFalse(self.worker.fits("pair", promised=["pair", "pair"]))
@@ -332,45 +332,74 @@ class KilledTests(unittest.TestCase):
             self.run_unit(1, "oom-kill", lambda: self.place.quiet("bundle", "true"))
         self.assertEqual((stopped.exception.code, "FAILED" in self.said.getvalue()), (self.worker.KILLED, False))
 
+    def pair(self, arguments=("a.mjs",), rust=("tip", "tip"), **replaced):
+        """`worker.pair` with nothing real under it, and in which order it did what."""
+        order = []
+        steps = dict(stop_unit=None, start_stands=None, stands_ready=None, lost_stand=None, wait_for_memory=None, show=None)
+        with contextlib.ExitStack() as patched:
+            for name in steps:
+                def step(*given, _name=name, **_):
+                    order.append(_name)
+                    does = replaced.get(_name)
+                    return does(*given) if callable(does) else does
+                patched.enter_context(mock.patch.object(self.worker, name, step))
+            for name, does in (("rust_of", lambda _: rust[0]), ("tip_rust", lambda _: rust[1]), ("described", lambda _: True)):
+                patched.enter_context(mock.patch.object(self.worker, name, does))
+            patched.enter_context(mock.patch.object(self.place, "run", lambda *_: order.append("play") or replaced.get("code", 0)))
+            return self.worker.pair(self.place, list(arguments)), order
+
+    def test_the_servers_start_while_the_page_is_bundled(self):
+        self.place.save(tree="new", shown="old")
+        self.assertEqual(self.pair(), (0, ["stop_unit", "wait_for_memory", "start_stands", "show", "stands_ready", "play", "stop_unit"]))
+        # Cargo needs more memory than they leave.
+        self.assertEqual(self.pair(rust=("edited", "tip")), (0, ["stop_unit", "show", "wait_for_memory", "start_stands", "stands_ready", "play", "stop_unit"]))
+        self.place.save(tree="new", shown="new")
+        self.assertNotIn("show", self.pair()[1])
+
+    def test_each_app_of_a_pair_needs_its_server(self):
+        asked = []
+        for sides in ("react,nsh", "react,nsh,tip"):
+            self.pair(("a.mjs", "--sides", sides), wait_for_memory=lambda kind, _: asked.append(kind), start_stands=lambda _, sides: asked.append(sides))
+            self.assertEqual(asked, ["pair", sides.split(",")])
+            asked.clear()
+        with self.assertRaises(SystemExit):
+            self.pair(("a.mjs", "--sides", "react,../nsh"))
+        with self.assertRaises(SystemExit):
+            self.pair(("a.mjs", "--sides", "react,react"))
+
     def test_a_pair_whose_page_does_not_build_says_so(self):
         self.place.save(tree="new", shown="old")
         for code, found in ((1, self.worker.UNBUILT), (self.worker.KILLED, None), (self.worker.ELSEWHERE, None)):
-            with mock.patch.object(self.worker, "stop_unit"), mock.patch.object(self.worker, "show", side_effect=SystemExit(code)):
-                if found:
-                    self.assertEqual(self.worker.pair(self.place, ["a.mjs"]), found)
-                else:
-                    with self.assertRaises(SystemExit) as stopped:
-                        self.worker.pair(self.place, ["a.mjs"])
-                    self.assertEqual(stopped.exception.code, code)
+            def show(*_):
+                raise SystemExit(code)
+            if found:
+                self.assertEqual(self.pair(show=show)[0], found)
+            else:
+                with self.assertRaises(SystemExit) as stopped:
+                    self.pair(show=show)
+                self.assertEqual(stopped.exception.code, code)
 
-    def test_a_pair_without_its_server_is_no_diff(self):
-        def pair(code, ended, running):
-            def start(place, kind):
-                (place.folder / "pages-ended").write_text(ended)
-            with mock.patch.object(self.worker, "stop_unit"), mock.patch.object(self.worker, "start_pages", start), mock.patch.object(self.worker, "pages_run", lambda _: running):
-                self.said.truncate(0)
-                return self.run_unit(code, "exit-code", lambda: self.worker.pair(self.place, ["a.mjs"])), self.said.getvalue()
-        self.assertEqual(pair(10, "", True), (10, ""))
-        self.assertEqual(pair(0, "", True)[0], 0)
+    def test_a_pair_without_one_of_its_servers_is_no_diff(self):
+        self.assertEqual(self.pair(code=10)[0], 10)
         for code in (10, 11):
-            found, said = pair(code, "oom-kill", False)
-            self.assertEqual(found, self.worker.KILLED)
-            self.assertIn("KILLED FOR MEMORY: the kernel stopped the server", said)
-        found, said = pair(10, "exit-code", False)
-        self.assertEqual((found, "KILLED FOR MEMORY" in said, "there is no comparison" in said), (self.worker.STOPPED, False, True))
+            self.assertEqual(self.pair(code=code, lost_stand=self.worker.STOPPED)[0], self.worker.STOPPED)
+        # A server that goes after the last play took nothing from it.
+        self.assertEqual(self.pair(code=0, lost_stand=self.worker.STOPPED)[0], 0)
+        self.assertEqual(self.pair(stands_ready=self.worker.KILLED)[0], self.worker.KILLED)
 
-    def test_a_server_that_goes_while_it_starts(self):
+    def test_why_a_server_stopped(self):
         """systemd calls the unit stopped a moment before it has written why."""
+        stand = self.place.folder / "stands/nsh"
+        stand.mkdir(parents=True)
         for ended, code in (("oom-kill", self.worker.KILLED), ("exit-code", self.worker.STOPPED)):
             self.said.truncate(0)
-            def unit(name, *_):
-                threading.Timer(0.3, (self.place.folder / "pages-ended").write_text, (ended + "\n",)).start()
-            down = SimpleNamespace(returncode=3)
-            with mock.patch.object(self.worker, "unit", unit), mock.patch.object(self.worker, "stop_unit"), mock.patch.object(self.worker, "wait_for_memory"), \
-                    mock.patch.object(self.place, "inside", lambda *command: command), mock.patch.object(self.worker.subprocess, "run", return_value=down), \
-                    contextlib.redirect_stdout(self.said), self.assertRaises(SystemExit) as stopped:
-                self.worker.start_pages(self.place, "pair")
-            self.assertEqual((stopped.exception.code, "KILLED FOR MEMORY" in self.said.getvalue()), (code, ended == "oom-kill"))
+            (stand / "ended").unlink(missing_ok=True)
+            threading.Timer(0.3, (stand / "ended").write_text, (ended + "\n",)).start()
+            with mock.patch.object(self.worker.subprocess, "run", return_value=SimpleNamespace(returncode=3)), contextlib.redirect_stdout(self.said):
+                self.assertEqual(self.worker.lost_stand(self.place, ["nsh"]), code)
+            self.assertEqual("KILLED FOR MEMORY" in self.said.getvalue(), ended == "oom-kill")
+        with mock.patch.object(self.worker.subprocess, "run", return_value=SimpleNamespace(returncode=0)):
+            self.assertIsNone(self.worker.lost_stand(self.place, ["nsh"]))
 
     def test_a_check_of_the_shared_ui_asks_for_more(self):
         for path, kind in (("packages/nsh/src/a.ts", "types"), ("packages/ui/src/a.ts", "types_ui")):
