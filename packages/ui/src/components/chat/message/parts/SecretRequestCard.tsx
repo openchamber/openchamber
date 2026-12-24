@@ -184,10 +184,11 @@ export function SecretRequestCard({ part, request }: { part: ToolPart; request: 
     }, [connection, directory, machine, part.callID, part.sessionID, refresh, refreshConnection, t]);
 
     const answerable = machine === null || read?.kind === 'open';
-    const blockRef = useWaitingIntoView(!sent && answerable);
+    const blockRef = useWaitingIntoView(!sent && answerable && connection !== null);
     if (sent) return <SecretCallRow part={part} />;
     if (read?.kind === 'machine-only') return <MachineOnlyNote machine={machine} needsUpdate={read.needsUpdate} />;
     if (!answerable) return listed && read === null ? null : <SecretCallRow part={part} />;
+    if (connection === null) return null;
 
     return (
         <div ref={blockRef} className="oc-tile my-2 rounded-xl p-4" data-secret-request-status="waiting" data-waiting-page={part.id}>
@@ -252,7 +253,7 @@ export function SecretRunCard({ part, run }: { part: ToolPart; run: RequestedSec
     const { connection, refreshConnection } = useSecretConnection(waiting);
     const typable = connection?.canSendValues === true;
 
-    const asking = waiting && card !== null && (card.fields.length > 0 || card.saved.length > 0);
+    const asking = waiting && card !== null && connection !== null && (card.fields.length > 0 || card.saved.length > 0);
     const blockRef = useWaitingIntoView(asking);
     const asked = React.useMemo(
         () => (asking && card ? run.fields.filter((field) => card.fields.includes(field.env) && !card.saved.includes(field.env)) : []),

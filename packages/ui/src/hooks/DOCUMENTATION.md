@@ -150,7 +150,7 @@ transcript appears or leaves (`components/chat/lib/scroll/DOCUMENTATION.md`).
 
 ### Secret card connection
 
-- `useSecretConnection(enabled)` reads, while a secret card waits, whether the window's connection may carry a typed value (`readSecretConnection` in `@/lib/secretRequestAnswer`). It reads again on `subscribeRuntimeEndpointChanged`, clearing the old answer first, every 2 seconds while the read fails, and on `refreshConnection` after a failed send. Only the newest read counts. The answer carries the route it was read on, so a value is never sent on a newer connection. What the card does with it is in `components/chat/message/parts/DOCUMENTATION.md`.
+- `useSecretConnection(enabled)` reads, while a secret card waits, whether the window's connection may carry a typed value (`readSecretConnection` in `@/lib/secretRequestAnswer`). It reads again on `subscribeRuntimeEndpointChanged`, every 2 seconds while the read fails, and on `refreshConnection` after a failed send. Only the newest read counts. The answer carries the route it was read on, so a value is never sent on a newer connection; that is why a new route keeps the old answer until the new one arrives, and the card keeps its layout meanwhile. What the card does with it is in `components/chat/message/parts/DOCUMENTATION.md`.
 
 ### Model routing settings
 
