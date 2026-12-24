@@ -56,12 +56,20 @@ REST = float(os.environ.get("NSH_LAND_REST", 20))  # Between two looks for a new
 TURN_PAUSE = min(2, REST / 4)
 PAUSE = int(os.environ.get("NSH_LAND_PAUSE", 120))
 # Pairs that play at a time on each machine. Each also waits for memory there by itself.
-PLAYERS = {"second": 2, "server": 2}
+PLAYERS = {"second": 2, "server": 6}
+# So many play on the server while anybody else waits in its line. The others help only when that is empty: after ten minutes
+# in it a replay lets nobody pass any more.
+USUAL_PLAYERS = 2
+# Seconds for one pair: to play it, and in all once it differed and the cause is looked for. Waiting in the line counts, because
+# its place holds disk meanwhile. One search once went on for five hours, and nothing else played.
+PLAYING, SEARCHING = float(os.environ.get("NSH_LAND_PLAYING", 1800)), 2 * float(os.environ.get("NSH_LAND_PLAYING", 1800))
+# When the oldest owed pair is older, `land status` and `land news` give an alarm, and replays do not wait for the end of a round.
+LATE = 3600
 # A pair of one landed change plays this often before anybody is blamed: a busy machine or a late row makes one differ too.
 TRIES = 3
 DIFFERS = 10  # `_replay` ends with this only for a difference. A fault of the machine has other codes, most often 1.
 LANDED = "nsh-landed"  # In the Git folder of a copy: when its last landed change was submitted.
-OWN_CODE = "tools/nsh-lab/land/land.py", "tools/nsh-lab/loop/loop"
+OWN_CODE = ("tools/nsh-lab/land/land.py",)
 MOVED = "something landed in the same files and is not prepared yet, which may be the repair"
 NO_ROOM = 14  # The second machine takes no pair now.
 UNBUILT = 13  # The page of these files does not build.
@@ -590,6 +598,14 @@ class Later(Exception):
     """No answer now. With a reason it is no fault of the machines and does not count as one."""
 
 
+class Stopped(Exception):
+    """This pair had its time."""
+
+
+class Replaced(Exception):
+    """A newer version takes over and plays this pair from the start."""
+
+
 class Replays:
     """Plays the pairs of landed changes again on the branch, after the landing. Nobody waits for this.
 
@@ -598,7 +614,8 @@ class Replays:
     commit back only when the pair is the same without it."""
 
     def __init__(self):
-        self.guard, self.reverting, self.taken, self.looked, self.tip = threading.Lock(), threading.Lock(), set(), 0, ""
+        self.guard, self.reverting, self.taken, self.looked, self.tip = threading.Lock(), threading.Lock(), {}, 0, ""
+        self.free = False  # Nobody else stands in the server's line.
         self.client, self.replaced = git("show", f"{SOURCE}:tools/nsh-lab/loop/loop"), False
         self.started = git("rev-parse", SOURCE)  # SOURCE is a name that moves with the branch.
 
@@ -607,28 +624,59 @@ class Replays:
         if time.time() - self.looked > REST:
             settings = config()
             loop = Path(settings["root"]).parent / "nsh-loop"
-            said = subprocess.run([*settings["ssh"], settings["host"], f"cat {shlex.quote(str(loop))}/tips/current"], stdin=subprocess.DEVNULL,
-                                  stdout=subprocess.PIPE).stdout.decode().strip()
+            said = subprocess.run([*settings["ssh"], settings["host"], f"cd {shlex.quote(str(loop))} && cat tips/current && echo && "
+                                   # The names begin with the rank: 0.5 is a replay, 1 a record.
+                                   "test -d ../nsh-slots/line/room && ls ../nsh-slots/line/room | grep -vcE '^(0[.]5|1)-'"], stdin=subprocess.DEVNULL,
+                                  stdout=subprocess.PIPE).stdout.decode().split()
+            said, self.free = said[0] if said else "", said[1:] == ["0"]
             fetch()
             if re.fullmatch("[0-9a-f]{40}", said) and git("cat-file", "-e", said, check=False).returncode == 0:
                 self.tip = said
+            self.client = git("show", f"{SOURCE}:tools/nsh-lab/loop/loop")
             # With pairs always owed it would play by the rules of a week ago.
             self.replaced = "NSH_LAND_SOURCE" not in os.environ and bool(git("diff", "--name-only", self.started, TIP, "--", *OWN_CODE))
             self.looked = time.time()
         return self.tip
 
+    def watch(self, over):
+        """Notices a newer version also while every player is busy."""
+        while not over.wait(REST):
+            try:
+                with self.guard:
+                    self.prepared()
+            except (Refused, OSError, ValueError, subprocess.SubprocessError) as error:
+                print(f"{time.strftime('%H:%M:%S')} {error!r}", flush=True)
+                self.looked = time.time()
+
+    def go_on(self, job):
+        """Raises when this pair has to stop."""
+        if self.replaced:
+            raise Replaced
+        differed = job.get("seen") or job.get("differed")
+        if spent(job) > (SEARCHING if differed else PLAYING):
+            raise Stopped(f"stopped after {spent(job) / 60:.0f} min" + (f" of looking for the cause. It differed: {'; '.join(differed)}" if differed else ""))
+
     def play(self, job, tree, tip, name, machine):
         """(True: the same, False: not, None: the machine failed), what differed, and the exit code."""
+        self.go_on(job)
         with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as proof:
             proof.write(json.dumps(job["proof"]).encode())
             proof.seek(0)
             process = subprocess.Popen([sys.executable, "-c", self.client, "_replay", tree, tip, name, machine], cwd=REPO,
                                        stdin=proof, stdout=output, stderr=subprocess.STDOUT, start_new_session=True)
-            size, spoke, code = 0, time.time(), None
+            size, spoke, code, ended = 0, time.time(), None, None
             while code is None:
                 try:
                     code = process.wait(timeout=1)
                 except subprocess.TimeoutExpired:
+                    try:
+                        self.go_on(job)
+                    except (Stopped, Replaced) as reason:
+                        with contextlib.suppress(ProcessLookupError):
+                            os.killpg(process.pid, signal.SIGKILL)
+                        process.wait()
+                        code, ended = 124, reason
+                        break
                     if (now := os.fstat(output.fileno()).st_size) != size:
                         size, spoke = now, time.time()
                     elif time.time() - spoke > SILENCE:
@@ -637,9 +685,11 @@ class Replays:
                         process.wait()
                         code = 124
             output.seek(0)
-            said = output.read().decode(errors="replace") + (f"\nNot a word for {SILENCE:.0f} s\n" if code == 124 else "")
+            said = output.read().decode(errors="replace") + (f"\n{ended or f'Not a word for {SILENCE:.0f} s'}\n" if code == 124 else "")
         with (REPLAYS / job["commit"] / "log").open("a") as log:
             log.write(f"\n== {time.strftime('%H:%M:%S')} tree {tree[:10]} on {machine}: {code}\n{said}")
+        if ended:
+            raise ended
         scenario, known, keys = "", {(one[0], one[1]) for one in job["proof"].get("differences", [])}, []
         for line in said.splitlines():
             if line.startswith("# "):
@@ -686,7 +736,7 @@ class Replays:
                 job["waits"] = job.get("waits", 0) + 1
                 if job["waits"] == 4:
                     return {**found, **known_culprit(job), "reverted": f"left on the branch: {reason}"}
-                write_json(REPLAYS / job["commit"] / "job.json", {**job, "after": time.time() + REST * 6 * job["waits"]})
+                write_json(REPLAYS / job["commit"] / "job.json", {**job, "spent": spent(job), "after": time.time() + REST * 6 * job["waits"]})
                 return "busy"
             finally:
                 self.close(apart, "server")
@@ -770,7 +820,7 @@ class Replays:
         """Whether the pair is the same on these files in one of its tries."""
         seen, tried, code = [], 0, 0
         for _ in range(TRIES + 1):
-            if machine == "server" and in_round() and not patient:
+            if machine == "server" and in_round() and not patient and not late():
                 code = NO_ROOM
             else:
                 same, keys, code = self.play(job, tree, tip, name, machine)
@@ -781,21 +831,25 @@ class Replays:
                 return {"result": "flaky" if seen else "same", "keys": sorted(set(seen))}
             if same is False:
                 tried, seen = tried + 1, seen + (keys or ["did not come to its end"])
+                job["differed"] = sorted(set(seen))
                 if tried == TRIES:
                     return {"result": "differs", "keys": sorted(set(seen))}
         return "unbuilt" if code == UNBUILT and patient else None
 
-    def next(self, machine):
+    def next(self, machine, number):
         with self.guard:
-            if machine == "server" and in_round():
+            if machine == "server" and (number >= USUAL_PLAYERS and not self.free or in_round() and not late()):
                 return None, self.tip  # The build of a round comes first there.
             tip = self.prepared()
             if self.replaced:
                 return None, tip
             for job in owed():
                 if tip and job["commit"] not in self.taken and job.get("after", 0) <= time.time() \
-                        and git("merge-base", "--is-ancestor", job["commit"], tip, check=False).returncode == 0 and not self.gone(job):
-                    self.taken.add(job["commit"])
+                        and git("merge-base", "--is-ancestor", job["commit"], tip, check=False).returncode == 0 and not self.gone(job) \
+                        and not self.undrawn(job) and not any(same_pair(job, other) for other in self.taken.values()):
+                    scenario_files(job)
+                    job["began"] = time.time()
+                    self.taken[job["commit"]] = job
                     return job, tip
         return None, tip
 
@@ -810,12 +864,26 @@ class Replays:
         self.settle(job, {"result": "gone", "keys": [], "reverted": by})
         return True
 
-    def work(self, machine):
+    def undrawn(self, job):
+        """A change of tests, docs or the lab draws nothing, so its pair can only show what others did."""
+        if any(not path.startswith("tools/nsh-lab/") and not UNDRAWN.search(path) for path in git("diff", "--name-only", f"{job['commit']}^", job["commit"]).splitlines()):
+            return False
+        self.settle(job, {"result": "undrawn", "keys": []})
+        return True
+
+    def covers(self, job, tip):
+        """The same scenario with the same outcome for the author has just been the same on this tip for these too."""
+        with self.guard:
+            for other in owed():
+                if other["commit"] not in self.taken and same_pair(job, other) and git("merge-base", "--is-ancestor", other["commit"], tip, check=False).returncode == 0:
+                    self.settle(other, {"result": "covered", "keys": [], "by": job["commit"]})
+
+    def work(self, machine, number=0):
         name = base = None
         try:
             while owed() and not self.replaced:
                 try:
-                    job, tip = self.next(machine)
+                    job, tip = self.next(machine, number)
                 except (Refused, OSError, ValueError, subprocess.SubprocessError) as error:
                     # The Mac slept or GitHub is out of reach.
                     print(f"{time.strftime('%H:%M:%S')} {machine}: {error!r}", flush=True)
@@ -832,15 +900,26 @@ class Replays:
                     found = self.judge(job, tip, name, machine)
                     if found == "busy":
                         time.sleep(REST / 4)
+                        note_time(job)
                     elif found:
                         self.settle(job, found)
+                        if found["result"] == "same":
+                            self.covers(job, tip)
                     else:
                         self.postpone(job)
+                except Replaced:
+                    return
+                except Stopped as reason:
+                    self.settle(job, {"result": "not played", "keys": [str(reason)], **known_culprit(job)})
+                    # What was killed there may still run, and the place keeps its disk.
+                    self.close(name, machine)
+                    name = base = None
                 except (Refused, OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
                     print(f"{time.strftime('%H:%M:%S')} {job['commit'][:10]} on {machine}: {error!r}", flush=True)
                     self.postpone(job)
                 finally:
-                    self.taken.discard(job["commit"])
+                    with self.guard:
+                        self.taken.pop(job["commit"], None)
         finally:
             if name:
                 self.close(name, machine)
@@ -851,7 +930,7 @@ class Replays:
             self.settle(job, {"result": "differs", "keys": job["seen"], **known_culprit(job), "reverted": "left on the branch: the machines failed four times during the search for the cause"}
                         if job.get("seen") else {"result": "not played", "keys": []})
         else:
-            write_json(REPLAYS / job["commit"] / "job.json", {**job, "failed": failed, "after": time.time() + REST * 3 * failed})
+            write_json(REPLAYS / job["commit"] / "job.json", {**job, "spent": spent(job), "failed": failed, "after": time.time() + REST * 3 * failed})
 
     def take_back(self, job, culprit, before, newest, own):
         """The commit that took the culprit off the branch, or why it is still there."""
@@ -888,6 +967,41 @@ class Replays:
             shutil.copyfile(folder / "log", REPLAYS / "logs" / f"{job['commit']}.log")
         shutil.rmtree(folder)
         git("update-ref", "-d", f"refs/land/replays/{job['commit']}", check=False)
+
+
+def spent(job):
+    """Seconds, also those of earlier tries."""
+    return job.get("spent", 0) + time.time() - job.get("began", time.time())
+
+
+def note_time(job):
+    """Keeps the time of a pair that goes back to the others, unless `judge` did. A machine that had no room said so within
+    seconds: that is no time of this pair, which would else be given up without a play."""
+    if time.time() - job["began"] < 60:
+        return
+    path = REPLAYS / job["commit"] / "job.json"
+    if (kept := read_json(path)) and all(kept.get(key) == job.get(key) for key in ("waits", "after")):
+        write_json(path, {**kept, "spent": spent(job)})
+
+
+def same_pair(one, other):
+    """Whether both played the same scenario files with the same arguments and saw the same differences."""
+    def expected(job):
+        return [job["proof"].get(key) or None for key in ("arguments", "sides", "differences", "accepted")]
+    if one["commit"] == other["commit"] or expected(one) != expected(other):
+        return False
+    return bool(files := scenario_files(one)) and files == scenario_files(other)
+
+
+def scenario_files(job):
+    """Their hashes, kept with the job: its folder goes when it is settled."""
+    folder = REPLAYS / job["commit"] / "scenario"
+    return job.setdefault("files", {str(path.relative_to(folder)): hashlib.sha256(path.read_bytes()).hexdigest() for path in folder.rglob("*") if path.is_file()})
+
+
+def late():
+    waits = owed()
+    return bool(waits) and time.time() - waits[0]["at"] > LATE
 
 
 def known_culprit(job):
@@ -949,11 +1063,14 @@ def replays(_):
             except BlockingIOError:
                 return
             branch = Replays()
-            players = [threading.Thread(target=branch.work, args=(machine,)) for machine, count in PLAYERS.items() for _ in range(count)]
+            over = threading.Event()
+            threading.Thread(target=branch.watch, args=(over,), daemon=True).start()
+            players = [threading.Thread(target=branch.work, args=(machine, number)) for machine, count in PLAYERS.items() for number in range(count)]
             for player in players:
                 player.start()
             for player in players:
                 player.join()
+            over.set()
         if branch.replaced:
             print(f"{time.strftime('%H:%M:%S')} A newer version is on the branch and takes over", flush=True)
             return start_replays()
@@ -968,7 +1085,7 @@ def start_replays():
 def findings(notes):
     """What somebody has to know, in lines."""
     known = {note["reverted"] for note in replayed(0) if note["result"] == "differs" and "reverted" in note}
-    return [told(note) for note in notes if note["result"] not in ("same", "flaky", "gone") or note["result"] == "gone" and note["reverted"] not in known]
+    return [told(note) for note in notes if note["result"] not in ("same", "flaky", "gone", "undrawn", "covered") or note["result"] == "gone" and note["reverted"] not in known]
 
 
 def told(note):
@@ -985,7 +1102,7 @@ def told(note):
         return f"TAKEN BACK by {note['reverted'][:10]}, so its pair does not play any more: {who}"
     if note["result"] == "stale":
         return f"OUTDATED: the pair now differs on its author's own files too, so the scenario or React moved: {who}\n  {what}"
-    return f"NOT PLAYED, {'; '.join(note['keys']) or 'the machines failed four times'}: {who}"
+    return f"NOT REPLAYED, {'; '.join(note['keys']) or 'the machines failed four times'}: {who}"
 
 
 def broken_tests():
@@ -1018,6 +1135,16 @@ def blamed_tests(record):
     return lines
 
 
+def alarm():
+    """A line when the replays do not keep up or stand still. The branch can be wrong meanwhile and nobody knows."""
+    waits = owed()
+    if not late():
+        return None
+    ended = max((note["at"] for note in replayed(0)), default=0)
+    return (f"ALARM: {len(waits)} landed changes wait for their replay, the oldest for {int(time.time() - waits[0]['at']) // 60} min ({waits[0]['commit'][:10]}); "
+            f"the last replay ended {int(time.time() - ended) // 60} min ago")
+
+
 def news(_):
     """What nobody has read yet: for a scheduled check, which stays silent when this prints nothing."""
     seen = REPLAYS / "read"
@@ -1027,6 +1154,10 @@ def news(_):
         print(line)
     if notes:
         seen.write_text(repr(notes[-1]["at"]))
+    told_alarm = REPLAYS / "read-alarm"
+    if (line := alarm()) and (not told_alarm.exists() or time.time() - told_alarm.stat().st_mtime > LATE - 300):
+        print(line)
+        told_alarm.touch()
     told_tests = REPLAYS / "read-tests"
     known = told_tests.read_text().split() if told_tests.exists() else []
     records = [record for record in broken_tests() if record["commit"] not in known]
@@ -1477,7 +1608,9 @@ def status(_):
             print(f"{kind + ':':9} {text}, counted from `land submit`")
     waits, hour, day = owed(), replayed(time.time() - 3600), replayed(time.time() - 24 * 3600)
     print(f"Replays: {len(waits)} wait" + (f", the oldest for {int(time.time() - waits[0]['at']) // 60} min" if waits else "")
-          + f"; in the last hour {sum(note['result'] in ('same', 'flaky') for note in hour)} of {len(hour)} were the same")
+          + f"; in the last hour {sum(note['result'] in ('same', 'flaky') for note in hour)} of {sum(note['result'] not in ('undrawn', 'covered') for note in hour)} were the same")
+    if line_of_alarm := alarm():
+        print(line_of_alarm)
     for finding in findings(day):
         print(finding)
     for record in broken_tests()[-1:]:

@@ -81,6 +81,7 @@ class Queue(unittest.TestCase):
         self.git("init", "-q", "-b", "port/nsh", str(seed), cwd=self.top)
         files = {f"packages/nsh/src/{name}.ts": f"{name}\n" for name in "abcdefghij"}
         files["packages/nsh/patches/a.ts"] = "a\n"
+        files["packages/nsh/tests/a.ts"] = "a\n"
         files.update({"tools/nsh-lab/land/land.py": (HERE / "land.py").read_text(), "tools/nsh-lab/land/worker.sh": WORKER})
         for name, text in files.items():
             (seed / name).parent.mkdir(parents=True, exist_ok=True)
@@ -331,8 +332,9 @@ class Queue(unittest.TestCase):
         self.git("commit", "-qm", "seed", cwd=seed)
         self.git("push", "-q", str(self.hub), "port/nsh", cwd=seed)
         (self.home / "pairs").mkdir()
-        (self.top / "pictures/scenario").mkdir(parents=True)
-        (self.top / "pictures/scenario/a.mjs").write_text("scenario")
+        for name in "abcdefghij":
+            (self.top / name / "pictures/scenario").mkdir(parents=True)
+            (self.top / name / "pictures/scenario/a.mjs").write_text("the same scenario" if rules.get(name) == "twin" else f"scenario {name}")
         real = self.submit
 
         def submit(name, text, file=None):
@@ -343,7 +345,7 @@ class Queue(unittest.TestCase):
             tree = self.git("write-tree", cwd=copy).strip()
             self.git("reset", "-q", "--hard", cwd=copy)
             (self.home / "pairs" / f"{tree}.json").write_text(json.dumps(dict(
-                tree=tree, tip="0" * 40, scenarios=["a"], sides=["react", "nsh"], arguments=["a.mjs"], pictures=str(self.top / "pictures"), rule=f"{rules.get(name, 'same')} {name}")))
+                tree=tree, tip="0" * 40, scenarios=["a"], sides=["react", "nsh"], arguments=["a.mjs"], pictures=str(self.top / name / "pictures"), rule=f"{rules.get(name, 'same')} {name}")))
             subprocess.run([str(self.home / "land"), "drop", name], env=self.env, check=True, stdout=subprocess.DEVNULL)
             return real(name, text, file)
         self.submit = submit
@@ -359,7 +361,7 @@ class Queue(unittest.TestCase):
         tree = self.git("write-tree", cwd=copy).strip()
         (self.home / "pairs" / f"{tree}.json").write_text(json.dumps(dict(
             tree=tree, tip="0" * 40, base=self.git("rev-parse", "HEAD", cwd=copy).strip(), copy=name, scenarios=["a"], sides=["react", "nsh"],
-            arguments=["a.mjs"], pictures=str(self.top / "pictures"), rule=f"{rule} {name}")))
+            arguments=["a.mjs"], pictures=str(self.top / name / "pictures"), rule=f"{rule} {name}")))
         for path, text in then.items():
             (copy / path).parent.mkdir(parents=True, exist_ok=True)
             (copy / path).write_text(text)
@@ -573,9 +575,38 @@ class Queue(unittest.TestCase):
         self.prepare_the_tip()
         self.assertEqual(self.results(1)["a"]["result"], "same")
 
+    def test_a_pair_that_takes_too_long_is_stopped_and_named(self):
+        self.env["NSH_LAND_PLAYING"] = "12"
+        self.pairs(a="silent")
+        self.assertEqual([code for _, code in self.queue({"a": "new", "b": "new"}).values()], [0, 0])
+        self.prepare_the_tip()
+        found = self.results(2)
+        self.assertEqual((found["a"]["result"], found["b"]["result"]), ("not played", "same"))
+        self.assertRegex(found["a"]["keys"][0], "stopped after")
+        said = subprocess.run([str(self.home / "land"), "news"], env=self.env, stdout=subprocess.PIPE, text=True).stdout
+        self.assertIn("NOT REPLAYED, stopped after", said)
+
+    def test_equal_pairs_play_once_and_undrawn_changes_never(self):
+        self.pairs(a="twin", b="twin")
+        self.assertEqual([code for _, code in self.queue({"a": "new", "b": "new", "c": ("new", "../tests/c")}).values()], [0, 0, 0])
+        self.prepare_the_tip()
+        found = self.results(3)
+        self.assertEqual(sorted(note["result"] for note in found.values()), ["covered", "same", "undrawn"])
+        self.assertEqual(len((self.home / "played").read_text().splitlines()), 1)
+
+    def test_late_replays_give_an_alarm(self):
+        self.pairs()
+        self.assertEqual([code for _, code in self.queue({"a": "new"}).values()], [0])
+        job = next((self.home / "replays").glob("*/job.json"))
+        job.write_text(json.dumps({**json.loads(job.read_text()), "at": time.time() - 4000}))
+        for verb, times in (("news", 1), ("news", 0), ("status", 1)):
+            said = subprocess.run([str(self.home / "land"), verb], env=self.env, stdout=subprocess.PIPE, text=True).stdout
+            self.assertEqual(said.count("ALARM: 1 landed changes wait for their replay, the oldest for 66 min"), times, f"{verb}: {said}")
+
     def test_a_scenario_that_cannot_be_kept_costs_nobody_the_answer(self):
         self.pairs()
-        shutil.rmtree(self.top / "pictures")
+        shutil.rmtree(self.top / "a/pictures")
+        shutil.rmtree(self.top / "b/pictures")
         answers = self.queue({"a": "new", "b": "new"})
         self.assertEqual([code for _, code in answers.values()], [0, 0], answers)
         self.assertEqual({note["result"] for note in self.results(2).values()}, {"not played"})
@@ -591,7 +622,7 @@ class Queue(unittest.TestCase):
         self.assertEqual({job["head"] for job in jobs}, {tip})
         for job in jobs:
             self.assertEqual(self.git("log", "-1", "--format=%s", job["commit"], cwd=self.hub).strip(), job["message"])
-            self.assertEqual((self.home / "replays" / job["commit"] / "scenario/a.mjs").read_text(), "scenario")
+            self.assertEqual((self.home / "replays" / job["commit"] / "scenario/a.mjs").read_text(), f"scenario {job['message'][5:]}")
 
     def test_a_change_that_fails_by_itself_never_enters_the_queue(self):
         self.pairs()
@@ -621,7 +652,7 @@ if "sh" in sys.argv:
             tree = self.git("write-tree", cwd=copy).strip()
             self.git("reset", "-q", cwd=copy)
             (self.home / "pairs" / f"{tree}.json").write_text(json.dumps(dict(
-                tree=tree, tip="0" * 40, scenarios=["a"], sides=["react", "nsh"], arguments=["a.mjs"], pictures=str(self.top / "pictures"), rule="same loop")))
+                tree=tree, tip="0" * 40, scenarios=["a"], sides=["react", "nsh"], arguments=["a.mjs"], pictures=str(self.top / name / "pictures"), rule="same loop")))
             done = subprocess.run([str(self.home / "land"), "submit", "-m", "fix: loop"], cwd=copy, env=self.env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
             tried = log.read_text().splitlines()
             log.unlink()

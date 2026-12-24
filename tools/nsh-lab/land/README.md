@@ -47,7 +47,9 @@ A pair that differs three times is looked into on the build server, one at a tim
 
 The commit goes by a `revert:` commit through the queue, before everybody else, built and tested like any change. A merge, a revert, a commit that others were built on and every further one after three reverts within an hour stay on the branch and are listed. So does all of it while landings are closed. The pair of a commit that was taken back is not played any more.
 
-A pair whose machine failed four times is listed as not played.
+A pair whose machine failed four times is listed as not replayed. So is one that takes too long: 30 minutes for playing it, 60 in all once it differed and the cause is looked for, waiting in the line included. It is stopped, its place is closed, and the line says what differed. A newer version of `land.py` takes over at once and plays the interrupted pairs from the start.
+
+A change of tests, docs or the lab draws nothing, so its pair is not played (`undrawn`). When a pair was the same, waiting ones with the same scenario files, arguments and accepted differences count as played too (`covered`). Two play on the server at a time, and up to six while nobody else stands in its line. When the oldest waits for over an hour, they also start during rounds, and `land status` and `land news` print a line that begins with `ALARM:`, the latter once an hour.
 
 `land status` shows the landings of the last hour, the oldest waiting change, how many pairs are owed, the differences of the last day and the flaky facts of seven days. Both also name the tests that the last [record](../loop/tests/README.md) found newly broken, with the landings that can be at fault: nothing is taken back for those. `land news` prints only findings that nobody has read yet, and nothing if there are none. Both name the session of the author. Every result is a line in `replays/history.jsonl`, and `replays/logs` has the output of all that were not the same at once.
 
