@@ -52,8 +52,8 @@ same token.
    `use-credential` elsewhere it calls `credential.activate`, unless half of
    `ACCOUNT_LEASE_MS` has passed since it read the accounts. For a model
    switch it calls `session.switchModel`. Any success sets the decision to
-   retry now, except a model switch for a compaction summary, which leaves
-   OpenCode's decision. For a turn's step, OpenCode repeats the same step, and every
+   retry now, except for a compaction summary, where only a borrowed account
+   does: any other move leaves OpenCode's decision. For a turn's step, OpenCode repeats the same step, and every
    attempt resolves the active credential and the session's model and builds
    its request again (`core/src/model-resolver.ts`, `session/model-request.ts`
    in OpenCode), so the next attempt runs on the new account or model and no
@@ -100,6 +100,11 @@ account out it switched accounts first.
   out, at most once, and is not resent for that move. It leaves the session
   alone when the summary ran on another model than the session does
   (`event.sessionModel`), or when the session is already on the fallback model.
+- A refused summary counts only against the account it was built with. Once
+  that account is no longer the active one, the plugin leaves later refusals
+  of the same summary (`event.attempt` goes on) to OpenCode and reports none
+  of them. The next summary starts at a lower attempt and is judged again. A
+  borrowed account is different: the request hook puts it into every attempt.
 - A refused turn of a session already on the fallback model is retried at once
   with no second move or notice, whatever `event.attempt` says: the count
   includes failures that have nothing to do with the limit.
@@ -253,8 +258,7 @@ session's model when the configured one is unavailable. A summary event with
 
 What remains: a router set as the fallback model fails under the routed
 model's id, which looks like a turn sent before the move, so it is retried
-until OpenCode's own limit, without further notices. Account switching still
-counts accounts a resent summary never used (#9377).
+until OpenCode's own limit, without further notices.
 
 ### Why the generated plugin has no imports and not shared server dependencies
 

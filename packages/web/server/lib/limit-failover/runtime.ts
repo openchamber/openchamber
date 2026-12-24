@@ -153,9 +153,25 @@ export const createLimitFailoverSetupCode = ({ callbackExpr }: { callbackExpr: s
     // out its limit. Kept with the hooks of this plugin instance, so a reloaded plugin starts without either.
     const borrowedAccounts = new Map()
     const borrowingProviders = new Set()
+    // Session id -> the last attempt of a summary whose account no longer is the active one. OpenCode builds a
+    // summary once and sends it again as it is, so its later refusals say nothing about the account active by then.
+    const outdatedSummaries = new Map()
+    const keepOutdatedSummary = (event) => {
+      if (event.decision?.retry) outdatedSummaries.set(event.sessionID, event.attempt)
+    }
     await ctx.session.hook("retry", async (event) => {
       if (event.agent === "openchamber-private-review") return
       if (!LIMIT_ERROR_TYPES.has(event.error?.type)) return
+      const summary = event.kind === "compaction"
+      if (summary) {
+        const lastAttempt = outdatedSummaries.get(event.sessionID)
+        outdatedSummaries.delete(event.sessionID)
+        // Attempts count up within one summary. A new one starts over.
+        if (lastAttempt !== undefined && event.attempt > lastAttempt) {
+          keepOutdatedSummary(event)
+          return
+        }
+      }
       const target = (${callbackExpr})
       if (!target) return
       try {
@@ -186,7 +202,9 @@ export const createLimitFailoverSetupCode = ({ callbackExpr }: { callbackExpr: s
         if (!response.ok) return
         const answer = await response.json()
         if (answer.action === "retry") {
-          event.decision = { retry: true, delay: 0 }
+          // Without a borrow, a Console summary goes out with the active account, so its next refusal still counts.
+          if (summary && accounts.integrationID !== CONSOLE_INTEGRATION_ID) keepOutdatedSummary(event)
+          else event.decision = { retry: true, delay: 0 }
           return
         }
         if (answer.action !== "use-credential" && answer.action !== "switch-model") {
@@ -209,14 +227,13 @@ export const createLimitFailoverSetupCode = ({ callbackExpr }: { callbackExpr: s
         }).catch(() => undefined)
         // A Console account is borrowed; any other is made active, under the server's hold on account writes.
         const borrows = answer.action === "use-credential" && accounts.integrationID === CONSOLE_INTEGRATION_ID
-        // OpenCode builds a summary once and sends it again as it is, so a model move never reaches it.
-        const summary = event.kind === "compaction"
         try {
           // An account another writer made active after the report is fresh: retry on it instead.
           const current = await failoverAccounts(ctx, providerID)
           if (current.activeCredentialID !== accounts.activeCredentialID) {
             await settle(false)
-            event.decision = { retry: true, delay: 0 }
+            if (summary) keepOutdatedSummary(event)
+            else event.decision = { retry: true, delay: 0 }
             return
           }
           if (borrows) {
@@ -262,7 +279,9 @@ export const createLimitFailoverSetupCode = ({ callbackExpr }: { callbackExpr: s
           await settle(false)
           return
         }
-        if (!summary || answer.action !== "switch-model") event.decision = { retry: true, delay: 0 }
+        // Of all moves, only a borrowed account reaches a summary: the request hook puts it into every attempt.
+        if (!summary || borrows) event.decision = { retry: true, delay: 0 }
+        else if (answer.action === "use-credential") keepOutdatedSummary(event)
         await settle(true, borrows)
       } catch {
         // OpenCode's own decision stands when the server cannot be reached.
