@@ -9,7 +9,8 @@ import { type useFileAssets } from './useFileAssets';
 import { useFileClipboard } from './useFileClipboard';
 import { useFileReadAloud } from './useFileReadAloud';
 import { useFileSaveButtons } from './useFileSaveButtons';
-import { renderFileOpenInApps } from './renderFileOpenInApps';
+import { DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu';
+import { FileOpenInAppsMenuItems } from '../FileOpenInAppsMenuItems';
 import { buildFileModeActions } from './buildFileModeActions';
 import { buildFileSourceActions } from './buildFileSourceActions';
 import { renderFileSaveStatus } from './renderFileSaveStatus';
@@ -34,7 +35,7 @@ export function useFileToolbar({ fileAssets, draft, fileKinds, canvasState, view
   editor: Pick<ReturnType<typeof useFileEditor>, 'editorViewRef' | 'handleToolbarDropdownOpenChange' | 'isGoToLineOpen' | 'isSearchOpen' | 'isSymbolsOpen' | 'setIsGoToLineOpen' | 'setIsSearchOpen' | 'setIsSymbolsOpen' | 'setWrapLines' | 'wrapLines'>;
   fileDocument: Pick<ReturnType<typeof useFileDocument>, 'fileContent'>;
   filePreviewModes: Pick<ReturnType<typeof useFilePreviewModes>, 'getHtmlViewMode' | 'getMdViewMode' | 'saveCanvasViewMode' | 'saveDiagramXml' | 'saveDrawioViewMode' | 'saveHtmlViewMode' | 'saveJsonViewMode' | 'saveMdViewMode' | 'saveMermaidViewMode' | 'saveSvgViewMode' | 'saveTableViewMode' | 'saveTextViewMode'>;
-  externalActions: Pick<ReturnType<typeof useFileExternalActions>, 'handleOpenInApp' | 'loadOpenInApps' | 'onThisComputer' | 'openInApps' | 'openInCacheStale'>;
+  externalActions: Pick<ReturnType<typeof useFileExternalActions>, 'onThisComputer'>;
   fileSaving: Pick<ReturnType<typeof useFileSaving>, 'isDirty' | 'saveDraft'>;
   markdownPreview: Pick<ReturnType<typeof useFileMarkdownPreview>, 'mdPreviewFindOpen' | 'mdPreviewOutlineOpen' | 'setMdPreviewFindFocusNonce' | 'setMdPreviewFindOpen' | 'setMdPreviewOutlineOpen'>;
   tabs: Pick<ReturnType<typeof useFileTabs>, 'selectedFile' | 'selectedFileReadOptions'>;
@@ -66,7 +67,7 @@ export function useFileToolbar({ fileAssets, draft, fileKinds, canvasState, view
       return null;
     }
 
-    const openInAppMenuItems = externalActions.onThisComputer ? renderFileOpenInApps({ externalActions, tabs, t }).openInAppMenuItems : null;
+    const openInAppMenuItems = externalActions.onThisComputer ? <FileOpenInAppsMenuItems Item={DropdownMenuItem} Separator={DropdownMenuSeparator} path={selectedFile.path} /> : null;
     const modeActions = buildFileModeActions({ fileKinds, filePreviewModes, viewModes, t });
     const { hasSourceEditor, modeAction } = modeActions;
     const sourceActions = buildFileSourceActions({ draft, editor, fileKinds, markdownPreview, modeActions, readAloud, viewModes, isMobile, t });
