@@ -13,6 +13,7 @@ from collections import Counter
 import gzip
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -57,6 +58,20 @@ def active(rows):
     return Counter(row["name"] for row in rows if row["status"] not in SKIPPED)
 
 
+def retitled(name, removed):
+    """Whether a removed line held this title: in quotes, or as a template whose ${...} stand for any text."""
+    title = name.split(" › ")[-1]
+    for line in removed:
+        if any(quote + title + quote in line for quote in ("'", '"', "`")):
+            return True
+        for template in re.findall(r"`([^`]*)`", line):
+            fixed = re.split(r"\$\{[^{}]*\}", template)
+            # A template without words of its own would match every title.
+            if len(fixed) > 1 and re.search(r"\w", "".join(fixed)) and re.fullmatch(".*".join(map(re.escape, fixed)), title, re.DOTALL):
+                return True
+    return False
+
+
 def worse(file, now, before, parent, commit):
     """Why this file may not land, in lines."""
     results, old = now["results"], before.get("results", [])
@@ -66,8 +81,7 @@ def worse(file, now, before, parent, commit):
     lines = []
     if missing := active(old) - active(results):
         removed = [line for line in git("diff", "-U0", parent, commit, "--", file).splitlines() if line.startswith("-") and not line.startswith("---")]
-        lines += [f"missing case {name}" for name in missing.elements()
-                  if not any(quote + name.split(" › ")[-1] + quote in line for line in removed for quote in ("'", '"', "`"))]
+        lines += [f"missing case {name}" for name in missing.elements() if not retitled(name, removed)]
     ran, expected = (sum(active(rows).values()) for rows in (results, old))
     # Taking a commit back also takes the cases that it added. They are looked for by name above.
     reverted = git("log", "--format=%H", "--extended-regexp", "--grep=^This takes back [0-9a-f]{40}\\.", f"{parent}..{commit}", "--", file)

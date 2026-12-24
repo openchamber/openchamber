@@ -273,6 +273,39 @@ class VerdictTests(unittest.TestCase):
                                       cwd=folder, stdout=subprocess.PIPE, check=True)
                 self.assertEqual(b"FAILED TEST" in done.stdout, worse, done.stdout)
 
+    def template_landing(self, old, new, before, now):
+        """What the gate says when a file goes from `old` to `new` and its cases from `before` to `now`."""
+        tool = Path(__file__).resolve().parents[2] / "land/touched_tests.py"
+        with tempfile.TemporaryDirectory() as folder:
+            def git(*arguments):
+                return subprocess.check_output(["git", "-c", "user.name=t", "-c", "user.email=t@t", *arguments], cwd=folder).decode().strip()
+            git("init", "-q")
+            commits = []
+            for text in (old, new):
+                (Path(folder) / "a.test.ts").write_text(text)
+                git("add", "a.test.ts")
+                git("commit", "-qm", "fix: x")
+                commits.append(git("rev-parse", "HEAD"))
+            for path, names in (("before.gz", before), ("reports/copy/1/results.json.gz", now)):
+                save(Path(folder) / path, {"a.test.ts": dict(results=[passed(name) for name in names])})
+            return subprocess.run([sys.executable, "-B", str(tool), "judge", "before.gz", "none.gz", "reports", *commits, "open", "a.test.ts"],
+                                  cwd=folder, stdout=subprocess.PIPE, check=True).stdout.decode()
+
+    def test_a_template_title_may_change(self):
+        said = self.template_landing("test(`${unit}: a press (outside) closes it`)\n", "test(`${unit}: a press (outside) closes neither`)\n",
+                                     ["one: a press (outside) closes it", "two: a press (outside) closes it"],
+                                     ["one: a press (outside) closes neither", "two: a press (outside) closes neither"])
+        self.assertEqual(said, "")
+
+    def test_a_deleted_case_is_caught_beside_a_template(self):
+        template = "test(`${unit}: closes it`)\n"
+        # Gone without another in its place: fewer cases ran.
+        self.assertIn("ran 1 cases, 3 on the parent", self.template_landing(template + 'test("kept")\n', 'test("kept")\n', ["one: closes it", "two: closes it", "kept"], ["kept"]))
+        # As many ran, but no removed line held the title of the one that is gone.
+        for old in (template, "test(`${unit}`)\n", "test(`${unit}: ${what}`)\n"):
+            said = self.template_landing(old, "test(`${unit}: stays`)\n", ["one: opens it"], ["one: stays"])
+            self.assertIn("missing case one: opens it", said, old)
+
     def test_a_landing_on_a_skipped_parent_knows_the_flakes_of_the_last_record(self):
         results, extra, _ = observe([dict(results=[item]) for item in (failed("late"), passed(), failed("late"))])
         with tempfile.TemporaryDirectory() as folder:

@@ -990,7 +990,7 @@
     },
     "land/touched_tests.py": {
       "executable": false,
-      "sha256": "615aa477e4c3de3734920a85593084280bc9bde05678c7b3f7774233bc60e569"
+      "sha256": "47262a25ae070835a2076e2b787663456e90346461aea0e3009e8cf1a3cce223"
     },
     "land/worker.sh": {
       "executable": true,
@@ -1458,7 +1458,7 @@
     },
     "loop/tests/test_baseline.py": {
       "executable": false,
-      "sha256": "62ca2974a0920062fb9c7216bf42ea0ed493c9b3d10f807189809ec45e031a14"
+      "sha256": "680634ddc7e03a161417365e37e4d6515f0a0da87cbb3e7d39050e9a9442a205"
     },
     "loop/tests/test_broken_off.py": {
       "executable": false,
