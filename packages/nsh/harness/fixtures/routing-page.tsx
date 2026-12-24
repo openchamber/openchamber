@@ -28,7 +28,7 @@ function Frame(props: {
   };
   const seed = routingSeed(props.scenario);
   return (
-    <View testID={`${props.frame.id}-frame`} style={{ width: props.frame.width, direction: props.frame.direction }}>
+    <View testID={`${props.frame.id}-frame`} style={{ width: props.frame.width, height: 1400, direction: props.frame.direction }}>
       <RoutingPage
         testID={props.frame.id}
         routing={props.scenario === "loading" ? undefined : { ...seed, config: props.cleared ? routingNoFallback : seed.config, load, saveConfig }}

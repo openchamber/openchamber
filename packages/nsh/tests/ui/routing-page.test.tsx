@@ -22,7 +22,7 @@ const page = "routing-wide";
 const part = (name: string) => `id:${page}-${name}`;
 const add = part("add-category");
 const newCategory = part("new-category");
-const open = () => openUnit("routing-page", { clock: {}, height: 1500 });
+const open = () => openUnit("routing-page", { clock: {}, height: 4500 });
 
 const play = async (app: App, id: string) => {
   const interaction = steps.find((step) => step.id === id);
@@ -53,9 +53,10 @@ const saved = async (app: App, count = 1) => {
 describe("RoutingPage", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
     test(`has the React heights, fills and text in every base frame (${scheme})`, async () => {
-      const app = await openUnit("routing-page", { colorScheme: scheme, height: 1500 });
+      const app = await openUnit("routing-page", { colorScheme: scheme, height: 4500 });
+      // The page scrolls inside a frame of the fixture's own height, so those two have none to compare.
       const ids = routingPageStates.flatMap(({ id }) => [
-        `${id}-frame`, id, `${id}-readiness`, `${id}-categories`, `${id}-add-category`,
+        `${id}-readiness`, `${id}-categories`, `${id}-add-category`,
         ...routingConfig.categories.map((_, index) => `${id}-category-${index}`),
       ]);
       const reference: RoutingReference = react;
@@ -127,7 +128,7 @@ describe("RoutingPage", () => {
     expect(app.accessibility(toggle)).toMatchObject({ role: "button", name: "Quick question gpt-5-mini / high", expanded: false });
     await play(app, "routing-wide-category-open");
     expect(app.accessibility(toggle)?.expanded).toBe(true);
-    await app.press(part("category-0-name"));
+    await app.type(part("category-0-name"), "");
     await app.keyboard.press("shift+tab");
     expect(app.accessibility(part("category-0-enabled"))).toMatchObject({
       role: "switch", name: t("settings.routing.category.enabledAria", { name: "Quick question" }), checked: "true",
@@ -164,10 +165,45 @@ describe("RoutingPage", () => {
     expect((await saved(app, 3)).categories.map(({ enabled }) => enabled)).toEqual([true, true, true]);
   });
 
+  test("the keyboard stays where it is through an edit and its save", async () => {
+    const app = await open();
+    await play(app, "routing-wide-category-open");
+    await app.type(part("category-0-name"), "");
+    await app.keyboard.press("a");
+    await saved(app);
+    await app.keyboard.press("b");
+    expect(app.value(part("category-0-name"))).toBe("Quick questionab");
+    expect((await saved(app, 2)).categories[0].name).toBe("Quick questionab");
+    await app.keyboard.press("shift+tab");
+    await app.keyboard.press("space");
+    await saved(app, 3);
+    await app.keyboard.press("space");
+    expect((await saved(app, 4)).categories[0].enabled).toBe(true);
+  });
+
+  test("a name stops at its limit in the field too", async () => {
+    const app = await open();
+    await play(app, "routing-wide-category-open");
+    await app.type(part("category-0-name"), "x".repeat(70));
+    const { name } = (await saved(app)).categories[0];
+    expect(name).toHaveLength(60);
+    expect(app.value(part("category-0-name"))).toBe(name);
+  });
+
+  test("an emoji that does not fit a name is left out whole", async () => {
+    const app = await open();
+    await play(app, "routing-wide-category-open");
+    const field = part("category-0-name");
+    const full = (app.value(field) ?? "").padEnd(59, "x");
+    await app.type(field, `${full.slice((app.value(field) ?? "").length)}😀`);
+    expect((await saved(app)).categories[0].name).toBe(full);
+    expect(app.value(field)).toBe(full);
+  });
+
   test("Tab reaches the category switch before its fields and Space toggles only that category", async () => {
     const app = await open();
     await play(app, "routing-wide-category-open");
-    await app.press(part("category-0-name"));
+    await app.type(part("category-0-name"), "");
     await app.keyboard.press("shift+tab");
     await app.keyboard.press("space");
     expect(app.accessibility(part("category-0-enabled"))?.checked).toBe("false");
@@ -210,7 +246,7 @@ describe("RoutingPage", () => {
   test("Add is disabled for whitespace, and Enter adds, expands and saves a category with a unique id", async () => {
     const app = await open();
     expect(app.accessibility(add)).toMatchObject({ role: "button", name: t("settings.routing.categories.add"), disabled: true });
-    expect(app.accessibility(`label:${t("settings.routing.categories.addLabel")}`)?.name).toBe(t("settings.routing.categories.addLabel"));
+    expect(app.accessibility(`${newCategory} >> label:${t("settings.routing.categories.addLabel")}`)?.name).toBe(t("settings.routing.categories.addLabel"));
     await play(app, "routing-add-disabled");
     await expect(app.press(add)).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
     expect(saves(app)).toEqual([]);
@@ -240,19 +276,23 @@ describe("RoutingPage", () => {
     await app.wait(600);
     expect(saves(app)).toEqual([]);
     await play(app, "routing-prefilled");
-    expect(app.accessibility(part("fallback"))?.name).toBe("big-pickle");
+    expect(app.accessibility(part("fallback-trigger"))?.name).toBe("big-pickle");
     expect(await saved(app)).toEqual({ ...routingNoFallback, fallback: routingDefaultFallback });
   });
 
   test("choosing no fallback before the default arrives keeps it empty until a fresh mount", async () => {
     const app = await open();
     await play(app, "routing-no-fallback");
-    const fallback = part("fallback");
+    const fallback = part("fallback-trigger");
     expect(app.accessibility(fallback)).toMatchObject({ role: "button", name: t("settings.routing.model.placeholder") });
-    await app.press(fallback);
+    await app.press(part("category-0-toggle"));
+    await app.type(part("category-0-name"), "");
+    for (let step = 0; step < 3; step++) await app.keyboard.press("shift+tab");
+    await app.keyboard.press("enter");
     expect(app.accessibility(fallback)?.expanded).toBe(true);
     await app.keyboard.press("escape");
     expect(app.accessibility(fallback)?.expanded).toBe(false);
+    await app.wait(300);
     await app.keyboard.press("enter");
     await app.press(`role:menu >> text:${t("settings.routing.model.placeholder")}`);
     expect(await saved(app)).toEqual(routingNoFallback);
@@ -267,7 +307,7 @@ describe("RoutingPage", () => {
     const app = await open();
     await play(app, "routing-wide-category-open");
     const agent = part("category-0-agent");
-    const model = part("category-0-model");
+    const model = part("category-0-model-trigger");
     expect(app.accessibility(agent)).toMatchObject({ role: "button", name: t("settings.commands.agentSelector.notSelected") });
     expect(app.accessibility(model)).toMatchObject({ role: "button", name: "gpt-5-mini" });
     await app.press(agent);

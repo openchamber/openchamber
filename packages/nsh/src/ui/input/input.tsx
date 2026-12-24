@@ -18,6 +18,7 @@ export type InputProps = {
   invalid?: boolean;
   bare?: boolean;
   masked?: boolean;
+  maxLength?: number;
   label?: string;
   autoFocus?: boolean;
   selectOnOpen?: boolean;
@@ -122,6 +123,7 @@ export function Input(props: InputProps) {
         value={props.value ?? ""}
         placeholder={props.placeholder}
         masked={props.masked}
+        maxLength={props.maxLength}
         readonly={props.disabled}
         disabled={props.disabled}
         autoFocus={props.autoFocus}

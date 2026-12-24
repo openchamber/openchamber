@@ -25,6 +25,7 @@ export type TextareaProps = {
   simple?: boolean;
   autoFocus?: boolean;
   rows?: number;
+  maxLength?: number;
   fieldMinHeight?: number;
   resizedHeight?: number | null;
   onResizeHeightChange?: (height: number) => void;
@@ -88,6 +89,7 @@ export function Textarea(props: TextareaProps) {
           onFocus={report.onFocus}
           onBlur={report.onBlur}
           placeholder={props.placeholder}
+          maxLength={props.maxLength}
           accessibilityLabel={props.accessibilityLabel}
           readonly={props.disabled}
           autoCorrect={false}
@@ -131,6 +133,7 @@ export function Textarea(props: TextareaProps) {
           onFocus={report.onFocus}
           onBlur={report.onBlur}
           placeholder={props.placeholder}
+          maxLength={props.maxLength}
           accessibilityLabel={props.accessibilityLabel}
           readonly={props.disabled}
           autoCorrect={false}

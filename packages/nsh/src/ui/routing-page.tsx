@@ -79,6 +79,10 @@ const knownVariant = (value: string | null | undefined, variants: string[]): str
   value && (variants.length === 0 || variants.includes(value)) ? value : null
 );
 
+const NAME_MAX = 60;
+const DESCRIPTION_MAX = 2000;
+const limited = (value: string, length: number) => value.slice(0, length).replace(/[\uD800-\uDBFF]$/, "");
+
 function CategoryRow(props: {
   category: RoutingCategory;
   expanded: boolean;
@@ -91,96 +95,105 @@ function CategoryRow(props: {
 }) {
   const providers = select(useConfigStore, (state) => state.providers);
   const part = (name: string) => (props.testID ? `${props.testID}-${name}` : undefined);
-  return () => {
-    const { category } = props;
-    const model = category.model;
-    const variants = model
-      ? modelVariantNames(providers().find((entry) => entry.id === model.providerID)?.models.find((entry) => entry.id === model.modelID))
+  const category = () => props.category;
+  const model = () => category().model;
+  const providerId = computed(() => model()?.providerID ?? "");
+  const modelId = computed(() => model()?.modelID ?? "");
+  const variant = computed(() => category().variant);
+  const variants = () => {
+    const selected = model();
+    return selected
+      ? modelVariantNames(providers().find((entry) => entry.id === selected.providerID)?.models.find((entry) => entry.id === selected.modelID))
       : [];
-    const shownVariant = knownVariant(category.variant, variants);
-    const modelLabel = model ? `${model.modelID}${shownVariant ? ` / ${shownVariant}` : ""}` : t("settings.routing.model.useFallback");
-    const summary = [modelLabel, category.agent].filter(Boolean).join(" · ");
-    const name = category.name || category.id;
-    return (
-      <View testID={props.testID} class={cx("py-1", props.divider && "border-b border-edge-muted", !category.enabled && "opacity-60")}>
-        <View class="flex-row items-center gap-2">
-          <View
-            testID={part("toggle")}
-            role="button"
-            focusable
-            accessibilityLabel={`${name} ${summary}`}
-            accessibilityState={{ expanded: props.expanded }}
-            onPress={props.onToggle}
-            class={`min-w-0 flex-1 flex-row items-center gap-2 rounded-md px-1 py-1.5 hover:bg-interactive-hover/50 ${FOCUS_FILL}`}
-          >
-            <Icon name={props.expanded ? "arrow-down-s" : "arrow-right-s"} class="size-4 shrink-0 text-muted-foreground" />
-            <Text testID={part("title")} class="truncate text-start text-[13.5px] leading-[20px] font-medium text-foreground">{name}</Text>
-            <Text testID={part("summary")} class={cx(HELPER, "truncate text-start")}>{summary}</Text>
-          </View>
-          <Switch
-            testID={part("enabled")}
-            checked={category.enabled}
-            onChange={(checked: boolean) => props.onChange({ enabled: checked })}
-            label={t("settings.routing.category.enabledAria", { name: category.name })}
-          />
+  };
+  const summary = computed(() => {
+    const selected = model();
+    const shownVariant = knownVariant(category().variant, variants());
+    const modelLabel = selected ? `${selected.modelID}${shownVariant ? ` / ${shownVariant}` : ""}` : t("settings.routing.model.useFallback");
+    return [modelLabel, category().agent].filter(Boolean).join(" · ");
+  });
+  const name = () => category().name || category().id;
+  return (
+    <View testID={props.testID} class={cx("py-1", props.divider && "border-b border-edge-muted", !category().enabled && "opacity-60")}>
+      <View class="flex-row items-center gap-2">
+        <View
+          testID={part("toggle")}
+          role="button"
+          focusable
+          accessibilityLabel={`${name()} ${summary()}`}
+          accessibilityState={{ expanded: props.expanded }}
+          onPress={props.onToggle}
+          class={`min-w-0 flex-1 flex-row items-center gap-2 rounded-md px-1 py-1.5 hover:bg-interactive-hover/50 ${FOCUS_FILL}`}
+        >
+          <Icon name={props.expanded ? "arrow-down-s" : "arrow-right-s"} class="size-4 shrink-0 text-muted-foreground" />
+          <Text testID={part("title")} class="truncate text-start text-[13.5px] leading-[20px] font-medium text-foreground">{name()}</Text>
+          <Text testID={part("summary")} class={cx(HELPER, "truncate text-start")}>{summary()}</Text>
         </View>
-        {props.expanded ? (
-          <View testID={part("details")} class="gap-4 px-1 pb-4 pt-2">
-            <SettingsTwoColumn>
-              <SettingsStackedField label={t("settings.routing.category.name")} controlClass="max-w-none">
-                <Input
-                  testID={part("name")}
-                  value={category.name}
-                  onChange={(value) => props.onChange({ name: value.slice(0, 60) })}
-                  label={t("settings.routing.category.name")}
-                  class="h-8 w-full rounded-md px-3"
-                />
-              </SettingsStackedField>
-              <SettingsStackedField label={t("settings.routing.category.agent")} info={t("settings.routing.category.agentInfo")} controlClass="max-w-none">
-                <AgentSelector
-                  testID={part("agent")}
-                  agentName={category.agent ?? ""}
-                  onChange={(agentName: string) => props.onChange({ agent: agentName || null })}
-                  filter={(agent: { mode?: string }) => isPrimaryMode(agent.mode)}
-                />
-              </SettingsStackedField>
-              <SettingsStackedField label={t("settings.routing.category.model")} info={t("settings.routing.category.modelInfo")} controlClass="max-w-none">
-                <ModelSelector
-                  testID={part("model")}
-                  providerId={model?.providerID ?? ""}
-                  modelId={model?.modelID ?? ""}
-                  onChange={(providerID: string, modelID: string) => props.onChange({ model: providerID && modelID ? { providerID, modelID } : null, variant: null })}
-                  variant={category.variant}
-                  onVariantChange={(variant: string | undefined) => props.onChange({ variant: variant ?? null })}
-                  placeholder={t("settings.routing.model.useFallback")}
-                />
-              </SettingsStackedField>
-            </SettingsTwoColumn>
-            <SettingsStackedField
-              label={t("settings.routing.category.description")}
-              info={t("settings.routing.category.descriptionInfo")}
-              controlClass="max-w-none"
-            >
-              <Textarea
-                testID={part("description")}
-                value={category.description}
-                onChange={(value) => props.onChange({ description: value.slice(0, 2000) })}
-                accessibilityLabel={t("settings.routing.category.description")}
-                resizeLabel={t("textarea.resizeHandleAria")}
-                class="min-h-[110px] w-full"
+        <Switch
+          testID={part("enabled")}
+          checked={category().enabled}
+          onChange={(checked: boolean) => props.onChange({ enabled: checked })}
+          label={t("settings.routing.category.enabledAria", { name: category().name })}
+        />
+      </View>
+      <If when={props.expanded}>
+        <View testID={part("details")} class="gap-4 px-1 pb-4 pt-2">
+          <SettingsTwoColumn>
+            <SettingsStackedField label={t("settings.routing.category.name")} controlClass="max-w-none">
+              <Input
+                testID={part("name")}
+                value={category().name}
+                maxLength={NAME_MAX}
+                onChange={(value) => props.onChange({ name: limited(value, NAME_MAX) })}
+                label={t("settings.routing.category.name")}
+                class="h-8 w-full rounded-md px-3"
               />
             </SettingsStackedField>
-            <View class="flex-row flex-wrap items-center gap-2">
-              {props.onReset ? (
-                <Button testID={part("reset")} size="sm" variant="outline" onPress={props.onReset} label={t("settings.routing.category.reset")} />
-              ) : null}
-              <Button testID={part("remove")} size="sm" variant="ghost" onPress={props.onRemove} label={t("settings.routing.category.remove")} />
-            </View>
+            <SettingsStackedField label={t("settings.routing.category.agent")} info={t("settings.routing.category.agentInfo")} controlClass="max-w-none">
+              <AgentSelector
+                testID={part("agent")}
+                agentName={category().agent ?? ""}
+                onChange={(agentName: string) => props.onChange({ agent: agentName || null })}
+                filter={(agent: { mode?: string }) => isPrimaryMode(agent.mode)}
+              />
+            </SettingsStackedField>
+            <SettingsStackedField label={t("settings.routing.category.model")} info={t("settings.routing.category.modelInfo")} controlClass="max-w-none">
+              <ModelSelector
+                testID={part("model")}
+                providerId={providerId()}
+                modelId={modelId()}
+                onChange={(providerID: string, modelID: string) => props.onChange({ model: providerID && modelID ? { providerID, modelID } : null, variant: null })}
+                variant={variant()}
+                onVariantChange={(variant: string | undefined) => props.onChange({ variant: variant ?? null })}
+                placeholder={t("settings.routing.model.useFallback")}
+              />
+            </SettingsStackedField>
+          </SettingsTwoColumn>
+          <SettingsStackedField
+            label={t("settings.routing.category.description")}
+            info={t("settings.routing.category.descriptionInfo")}
+            controlClass="max-w-none"
+          >
+            <Textarea
+              testID={part("description")}
+              value={category().description}
+              maxLength={DESCRIPTION_MAX}
+              onChange={(value) => props.onChange({ description: limited(value, DESCRIPTION_MAX) })}
+              accessibilityLabel={t("settings.routing.category.description")}
+              resizeLabel={t("textarea.resizeHandleAria")}
+              class="min-h-[110px] w-full"
+            />
+          </SettingsStackedField>
+          <View class="flex-row flex-wrap items-center gap-2">
+            <If when={props.onReset}>
+              <Button testID={part("reset")} size="sm" variant="outline" onPress={() => props.onReset?.()} label={t("settings.routing.category.reset")} />
+            </If>
+            <Button testID={part("remove")} size="sm" variant="ghost" onPress={props.onRemove} label={t("settings.routing.category.remove")} />
           </View>
-        ) : null}
-      </View>
-    );
-  };
+        </View>
+      </If>
+    </View>
+  );
 }
 
 export function RoutingPage(props: RoutingPageProps) {
@@ -311,61 +324,64 @@ export function RoutingPage(props: RoutingPageProps) {
     update((config) => ({ ...config, categories: config.categories.filter((category) => category.id !== id) }));
   };
 
-  return () => {
-    const state = routing();
+  const shown = computed(() => (routing().loaded ? draft() : null));
+  const available = computed(() => routing().available);
+  const fallbackProvider = computed(() => draft()?.fallback?.model.providerID ?? "");
+  const fallbackModel = computed(() => draft()?.fallback?.model.modelID ?? "");
+  const fallbackVariant = computed(() => draft()?.fallback?.variant ?? undefined);
+  const removedBuiltins = computed(() => routing().builtins.filter((builtin) => !draft()?.categories.some((category) => category.id === builtin.id)));
+  const readinessText = () => {
     const current = draft();
-    const enabledCount = current?.categories.filter((category) => category.enabled).length ?? 0;
-    const removedBuiltins = state.builtins.filter((builtin) => !current?.categories.some((category) => category.id === builtin.id));
-    const readinessText = !current?.enabled
-      ? t("settings.routing.status.disabled")
-      : !current.fallback
-        ? t("settings.routing.status.noFallback")
-        : enabledCount < 2
-          ? t("settings.routing.status.tooFewCategories")
-          : state.autoReady
-            ? t("settings.routing.status.ready")
-            : t("settings.routing.status.notReady");
+    if (!current?.enabled) return t("settings.routing.status.disabled");
+    if (!current.fallback) return t("settings.routing.status.noFallback");
+    if (current.categories.filter((category) => category.enabled).length < 2) return t("settings.routing.status.tooFewCategories");
+    return routing().autoReady ? t("settings.routing.status.ready") : t("settings.routing.status.notReady");
+  };
 
-    return (
-      <SettingsPageLayout testID={props.testID} title={t("settings.page.routing.title")} namedBySidebar showSaveStatus>
-        {state.loadError ? <Text testID={part("load-error")} class={DESCRIPTION}>{t("settings.routing.loadError", { error: state.loadError })}</Text> : null}
-        {!state.loaded || !current ? null : !state.available ? (
-          <Text testID={part("unavailable")} class={DESCRIPTION}>{t("settings.routing.unavailable")}</Text>
-        ) : (
+  return (
+    <SettingsPageLayout testID={props.testID} title={t("settings.page.routing.title")} namedBySidebar showSaveStatus>
+      <If when={routing().loadError}>
+        {(error) => <Text testID={part("load-error")} class={DESCRIPTION}>{t("settings.routing.loadError", { error: error() })}</Text>}
+      </If>
+      <If when={shown() && !routing().available}>
+        <Text testID={part("unavailable")} class={DESCRIPTION}>{t("settings.routing.unavailable")}</Text>
+      </If>
+      <If when={routing().available ? shown() : null}>
+        {(current) => (
           <>
             <SettingsSection title={t("settings.routing.auto.title")}>
               <View class="gap-4">
-                <JevAccessNote {...props.jevAccess} available={state.available} />
+                <JevAccessNote {...props.jevAccess} available={available()} />
                 <View class="gap-1.5">
                   <SettingsCheckboxRow
                     testID={part("enabled")}
                     settingsItem="routing.enabled"
-                    checked={current.enabled}
+                    checked={current().enabled}
                     onChange={(checked: boolean) => update((config) => ({ ...config, enabled: checked }))}
                     label={t("settings.routing.auto.enable")}
                     ariaLabel={t("settings.routing.auto.enable")}
                     info={t("settings.routing.auto.enableInfo")}
                   />
-                  {current.preserveCache === undefined ? null : (
+                  <If when={current().preserveCache !== undefined}>
                     <SettingsCheckboxRow
                       testID={part("preserve-cache")}
                       settingsItem="routing.preserve-cache"
-                      checked={current.preserveCache}
+                      checked={current().preserveCache === true}
                       onChange={(checked: boolean) => update((config) => ({ ...config, preserveCache: checked }))}
                       label={t("settings.routing.auto.preserveCache")}
                       ariaLabel={t("settings.routing.auto.preserveCache")}
                       info={t("settings.routing.auto.preserveCacheInfo")}
                     />
-                  )}
+                  </If>
                 </View>
-                <Text testID={part("readiness")} class={HELPER}>{readinessText}</Text>
+                <Text testID={part("readiness")} class={HELPER}>{readinessText()}</Text>
                 <SettingsFieldRow settingsItem="routing.fallback-model" label={t("settings.routing.auto.fallbackModel")} info={t("settings.routing.auto.fallbackModelInfo")}>
                   <ModelSelector
                     testID={part("fallback")}
-                    providerId={current.fallback?.model.providerID ?? ""}
-                    modelId={current.fallback?.model.modelID ?? ""}
+                    providerId={fallbackProvider()}
+                    modelId={fallbackModel()}
                     onChange={chooseFallback}
-                    variant={current.fallback?.variant ?? undefined}
+                    variant={fallbackVariant()}
                     onVariantChange={(variant: string | undefined) => update((config) => (config.fallback ? { ...config, fallback: { ...config.fallback, variant: variant ?? null } } : config))}
                     placeholder={t("settings.routing.model.placeholder")}
                   />
@@ -377,12 +393,12 @@ export function RoutingPage(props: RoutingPageProps) {
               <View class="gap-4">
                 <Text class={HELPER}>{t("settings.routing.categories.description")}</Text>
                 <View testID={part("categories")} class="border-y border-edge-muted">
-                  <Each of={current.categories} key={(category) => category.id}>
+                  <Each of={current().categories} key={(category) => category.id}>
                     {(category, index) => (
                       <CategoryRow
                         testID={part(`category-${index()}`)}
                         category={category()}
-                        divider={index() < current.categories.length - 1}
+                        divider={index() < current().categories.length - 1}
                         expanded={expandedId() === category().id}
                         onToggle={() => expandedId.set(expandedId() === category().id ? null : category().id)}
                         onChange={(patch) => updateCategory(category().id, patch)}
@@ -392,9 +408,9 @@ export function RoutingPage(props: RoutingPageProps) {
                     )}
                   </Each>
                 </View>
-                {removedBuiltins.length > 0 ? (
+                <If when={removedBuiltins().length > 0}>
                   <View class="flex-row flex-wrap items-center gap-2">
-                    <Each of={removedBuiltins} key={(builtin) => builtin.id}>
+                    <Each of={removedBuiltins()} key={(builtin) => builtin.id}>
                       {(builtin, index) => (
                         <Button
                           testID={part(`restore-${index()}`)}
@@ -406,7 +422,7 @@ export function RoutingPage(props: RoutingPageProps) {
                       )}
                     </Each>
                   </View>
-                ) : null}
+                </If>
                 <SettingsFieldRow label={t("settings.routing.categories.addLabel")} settingsItem="routing.add-category">
                   <View class="w-full min-w-0 flex-row items-center gap-2">
                     {/* React's input is 226 pt in this fit-content row. The shared NSH field sizes its
@@ -415,7 +431,8 @@ export function RoutingPage(props: RoutingPageProps) {
                     <Input
                       testID={part("new-category")}
                       value={newCategoryName()}
-                      onChange={(value) => newCategoryName.set(value.slice(0, 60))}
+                      maxLength={NAME_MAX}
+                      onChange={(value) => newCategoryName.set(limited(value, NAME_MAX))}
                       onSubmit={addCategory}
                       placeholder={t("settings.routing.categories.addPlaceholder")}
                       label={t("settings.routing.categories.addLabel")}
@@ -435,7 +452,7 @@ export function RoutingPage(props: RoutingPageProps) {
             </SettingsSection>
           </>
         )}
-      </SettingsPageLayout>
-    );
-  };
+      </If>
+    </SettingsPageLayout>
+  );
 }
