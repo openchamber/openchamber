@@ -10,8 +10,8 @@ from unittest.mock import patch
 import test_ownkit
 
 TIP = "a" * 40
-APP = {"wasm": "nsh.aa.wasm", "code": "app.js", "chunks": {}, "assets": {"src/a.svg": "assets/a.svg"}, "nativeExports": {"engine": ["draw"]}}
-PAGE = f'<script id="nsh-app">{json.dumps(APP)}</script><script id="nsh-fetch">["nsh.aa.wasm"]</script>'
+APP = {"wasm": "nsh.aa.wasm", "runtime": "./nsh.1111111111.js", "code": "app.js", "chunks": {}, "assets": {"src/a.svg": "assets/a.svg"}, "nativeExports": {"engine": ["draw"]}}
+PAGE = f'<script id="nsh-app">{json.dumps(APP)}</script><script id="nsh-fetch">["nsh.aa.wasm"]</script><link href="./nsh.1111111111.js">'
 
 
 class Timing(unittest.TestCase):
@@ -130,6 +130,8 @@ class Timing(unittest.TestCase):
         tips.write_text("names")
         self.assertEqual(self.w.kept_runtime(self.of_place), tips)
 
+    shows = None
+
     def time(self, rust="tip", package=True, paused=None, uses=None, arguments=("--timing",), played=("react", "nsh")):
         """The real command around made-up servers. Returns its code, what it did and what it said."""
         w, did, said = self.w, [], io.StringIO()
@@ -152,9 +154,11 @@ class Timing(unittest.TestCase):
                 (out / f"one.{side}.cpuprofile").touch()
             return 0
         with contextlib.ExitStack() as patches, contextlib.redirect_stdout(said):
+            patches.enter_context(patch.object(w.Place, "inside", lambda _, *command: ["echo", json.dumps(w.engine_sources(self.mine))]))
+            patches.enter_context(patch.object(w, "landed_sources", lambda tip: w.engine_sources(self.root / tip)))
             for target, name, value in ((w, "rust_of", lambda _: rust), (w, "tip_rust", lambda _: "tip"), (w, "stop_unit", lambda *_: None), (w, "fit_description", lambda _: None),
                                         (w, "wait_for_memory", lambda *_: did.append("wait")), (w, "start_stands", lambda _, sides, page="site": did.append((*sides, page))), (w, "stands_ready", lambda *_: None), (w.line, "no_result", lambda *_: paused),
-                                        (w, "landed", lambda *_: "export CARGO_PROFILE_WEB_OPT_LEVEL=1\n"), (w.Place, "quiet", quiet), (w, "show", lambda *_, **__: did.append("show")), (w, "quick_engines", lambda *_: ({"nsh": "site"}, "nsh: Engine nsh.bb.wasm, 9.0 MB, opt-level 0")),
+                                        (w, "landed", lambda *_: "export CARGO_PROFILE_WEB_OPT_LEVEL=1\n"), (w.Place, "quiet", quiet), (w, "show", self.shows or (lambda *_, **__: did.append("show"))), (w, "quick_engines", lambda *_: ({"nsh": "site"}, "nsh: Engine nsh.bb.wasm, 9.0 MB, opt-level 0")),
                                         (w.Place, "run", run)):
                 patches.enter_context(patch.object(target, name, value))
             code = w.pair(self.of_place, ["look.mjs", *arguments])
@@ -173,6 +177,108 @@ class Timing(unittest.TestCase):
         self.assertNotIn("shown", self.of_place.read(), "an ordinary pair still bundles its own page")
         self.assertEqual(self.time()[1], ["wait", ("react", "nsh", "timed"), "play"], "the same files are not bundled again")
 
+    def compiled(self, page=PAGE, scripts="2222222222"):
+        """The loop's own pages: the tip's, and this place's with other JavaScript of the engine."""
+        for folder, text, name in ((self.w.TIPS / TIP, PAGE, "1111111111"), (self.of_place.folder, page.replace("1111111111", scripts), scripts)):
+            site = folder / "site"
+            (site / f"browser.{name}").mkdir(parents=True, exist_ok=True)
+            (site / "index.html").write_text(text)
+            (site / f"nsh.{name}.js").write_text(f'import "./browser.{name}/values.js"')
+            (site / f"browser.{name}/values.js").write_text(name)
+        self.of_place.save(rust="mine")
+        self.sources({"web/nsh.js": "+mine"})
+
+    def sources(self, patched, **files):
+        """The patches of the tip, and of this place with these changes."""
+        w, trees = self.w, []
+        base = {"src/lib.rs": "+fn draw()", "web/nsh.js": "+landed"}
+        for tree, lines in ((self.root / TIP, base), (self.root / "mine", {**base, **patched})):
+            package = tree / "packages/nsh"
+            for name, text in {"nsh.json": "", "scripts/nsh": "level 1", "scripts/nsh-patches.sh": "", "nsh-rust.lock": "", "patches/nsh/series": "one.patch\n",
+                               "patches/nsh/one.patch": "".join(f"diff --git a/{x} b/{x}\nindex {len(line)}\n--- a/crates/nsh-platform-web/{x}\n+++ b/crates/nsh-platform-web/{x}\n@@ -1 +1 @@\n{line}\n"
+                                                                for x, line in lines.items()), **(files if tree.name == "mine" else {})}.items():
+                (package / name).parent.mkdir(parents=True, exist_ok=True)
+                (package / name).write_text(text)
+            trees.append(tree)
+        self.mine = trees[1]
+
+    def test_only_a_change_of_the_engines_scripts_can_do_without_an_optimizer(self):
+        """The loop's two pages are the same in each of these, so only the sources tell."""
+        self.compiled()
+        rust, script = "crates/nsh-platform-web/src/lib.rs", "crates/nsh-platform-web/web/nsh.js"
+        for patched, files, why in (({"src/lib.rs": "+#[inline(never)] fn draw()"}, {}, rust), ({}, {"scripts/nsh": "level 2"}, "scripts/nsh"),
+                                    ({"src/new.rs": "+fn more()"}, {}, "new.rs"), ({"src/shared.js": "+compiled in"}, {}, "shared.js"), ({}, {"ext/app/lib.rs": "ours"}, "ext/app/lib.rs"),
+                                    ({"web/nsh.js": "+a\nrename from x"}, {}, "no line shows")):
+            self.sources({"web/nsh.js": "+mine", **patched}, **files)
+            code, did, said = self.time(rust="mine")
+            self.assertEqual((code, did), (2, []), why)
+            self.assertIn(why, said)
+            self.assertNotIn(script, said)
+            shutil.rmtree(self.mine)
+        self.sources({"web/nsh.js": "+mine"}, **{"patches/nsh/series": "one.patch\ngone.patch\n"})
+        self.assertIn("gone.patch is missing", self.time(rust="mine")[2])
+        self.sources({"web/nsh.js": "+mine"}, **{"patches/nsh/series": "one.patch"})
+        self.assertIn(rust, self.time(rust="mine")[2], "the shell does not read a last line without its end")
+        self.sources({"src/lib.rs": "+fn draw()\r"})
+        self.assertIn(rust, self.time(rust="mine")[2])
+        one = "--- a/crates/nsh-platform-web/{0}\n+++ b/crates/nsh-platform-web/{0}\n@@ -1 +1 @@\n{1}\n"
+        self.sources({}, **{"patches/nsh/series": "b.patch\na.patch\n", "patches/nsh/a.patch": one.format("src/lib.rs", "+fn draw()"), "patches/nsh/b.patch": one.format("web/nsh.js", "+mine"),
+                            "patches/nsh/unused.patch": "x"})
+        self.assertEqual(self.time(rust="mine")[0], 0, "the same Rust in another patch")
+
+    def test_the_sources_of_a_landed_commit_come_from_the_landings_clone(self):
+        self.sources({})
+        repo = self.w.LAND / "repo"
+        shutil.copytree(self.mine, repo, dirs_exist_ok=True)
+        (repo / "packages/nsh/ext").mkdir()
+        (repo / "packages/nsh/ext/lib.rs").write_text("ours")
+        for command in (["init", "-q"], ["add", "."], ["-c", "user.name=a", "-c", "user.email=a@b", "commit", "-qm", "landed"]):
+            subprocess.run(["git", "-C", str(repo), *command], check=True)
+        head = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
+        expected = self.w.engine_sources(repo)
+        (repo / "packages/nsh/ext/lib.rs").write_text("a round has another commit there")
+        self.assertEqual(self.w.landed_sources(head), expected)
+        self.assertIn("ext/lib.rs", expected)
+
+    def test_the_engines_own_javascript_goes_into_the_package(self):
+        for option in ("--timing", "--profile"):
+            self.runtime()
+            self.compiled()
+            code, did, said = self.time(rust="mine", arguments=(option,))
+            self.assertEqual((code, did[:2]), (0, ["wait", ("react", "nsh", "timed")]), said)
+            self.assertIn("JavaScript is this copy's own: nsh.2222222222.js", said)
+            self.assertNotIn("UNOPTIMIZED", said)
+            site = self.of_place.folder / "timed"
+            self.assertEqual((self.w.page_app(site)["runtime"], self.w.page_app(site)["wasm"]), ("./nsh.2222222222.js", "nsh.aa.wasm"))
+            self.assertIn('<link href="./nsh.2222222222.js">', (site / "index.html").read_text())
+            self.assertEqual((site / "browser.2222222222/values.js").read_text(), "2222222222")
+        self.compiled(scripts="3333333333")
+        self.of_place.save(tree="second edit")
+        self.assertIn("nsh.3333333333.js", self.time(rust="mine")[2])
+        self.assertEqual(self.w.page_app(site)["runtime"], "./nsh.3333333333.js")
+        self.of_place.save(tree="edited back")
+        self.assertNotIn("copy's own", self.time()[2])
+        self.assertEqual(self.w.page_app(site)["runtime"], "./nsh.1111111111.js")
+
+    def test_another_compiled_engine_or_page_is_refused(self):
+        for page, why in ((PAGE.replace("nsh.aa.wasm", "nsh.bb.wasm"), "other parts of the engine"), (PAGE + "<b>", "the page around the engine")):
+            self.compiled(page)
+            code, did, said = self.time(rust="mine")
+            self.assertEqual((code, did), (2, []))
+            self.assertIn(why, said)
+
+    def test_the_engine_is_compiled_first_and_only_if_it_has_to_be(self):
+        self.compiled()
+        self.assertNotIn("show", self.time(rust="mine")[1])
+        self.of_place.save(rust=None)  # A compile that was cut short.
+        self.assertEqual(self.time(rust="mine")[1][0], "show", "before it waits for the memory of a pair")
+
+        def show(*_, **__):
+            raise SystemExit(1)
+        with patch.object(self, "shows", show):
+            for option in ("--timing", "--profile"):
+                self.assertEqual(self.time(rust="mine", arguments=(option,))[:2], (self.w.UNBUILT, []))
+
     def test_a_profile_plays_on_the_queues_engine_with_its_names(self):
         self.runtime()
         self.of_place.save(shown="other")
@@ -187,9 +293,9 @@ class Timing(unittest.TestCase):
 
     def test_a_profile_on_the_loops_own_engine_says_so_twice_and_why(self):
         self.runtime()
-        (self.w.TIPS / "current").parent.mkdir(parents=True, exist_ok=True)
+        self.compiled(PAGE.replace("nsh.aa.wasm", "nsh.bb.wasm"))
         (self.w.TIPS / "current").write_text("b" * 40)
-        for more, why, page in ((dict(rust="mine"), "changes our Rust", "show"), (dict(arguments=("--profile", "--sides", "react,nsh,tip")), "not tip", "show"),
+        for more, why, page in ((dict(rust="mine"), "other parts of the engine", "show"), (dict(arguments=("--profile", "--sides", "react,nsh,tip")), "not tip", "show"),
                                 (dict(package=False), "without the names of its functions.", "show")):
             shutil.rmtree(self.w.LAND / "builds" / TIP / self.w.APP, ignore_errors=True)
             (self.w.LAND / "builds" / TIP / "web-files.sha256").unlink(missing_ok=True)
@@ -254,6 +360,7 @@ class Timing(unittest.TestCase):
 
     def test_a_profile_without_names_asks_for_an_update_only_if_that_helps(self):
         self.package()
+        self.compiled(PAGE.replace("nsh.aa.wasm", "nsh.bb.wasm"))
         newest = self.w.TIPS / ("b" * 40)
         for folder in ("timed", "symbols"):
             (newest / folder).mkdir(parents=True)
@@ -284,10 +391,7 @@ class Timing(unittest.TestCase):
         self.assertEqual((code, did[-1]), (self.w.KILLED, "play"))
         self.assertIn("DO NOT COUNT", said)
 
-    def test_rust_and_a_package_that_is_gone_are_refused_before_the_line(self):
-        code, did, said = self.time(rust="mine", package=False)
-        self.assertEqual((code, did), (2, []))
-        self.assertIn("changes our Rust or the engine", said)
+    def test_a_package_that_is_gone_is_refused_before_the_line(self):
         code, did, said = self.time(package=False)
         self.assertEqual((code, did), (2, []))
         self.assertIn("loop update", said)

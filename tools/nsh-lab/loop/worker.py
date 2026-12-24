@@ -25,6 +25,7 @@ import stat
 import subprocess
 import sys
 import tarfile
+import tempfile
 import time
 import admission
 import literals
@@ -1020,6 +1021,7 @@ def show(place, pages=True, proof=False):
                 if line.startswith("NSH made the whole package"):
                     print(f"{line}. Slower, but the page is right. If you see this every time, tell the lab's owner.", flush=True)
             print(f"Compiled in {seconds:.0f}s", flush=True)
+            place.save(rust=None)  # Cut short here, the state would name the Rust of the page before.
             if (place.folder / "site").exists():
                 shutil.rmtree(place.folder / "site")
             (stage / APP).rename(place.folder / "site")
@@ -1750,6 +1752,85 @@ def said(engine):
     return f"Engine {engine['file']}, {engine['megabytes']} MB, {level}"
 
 
+PATCH = re.compile(r"packages/nsh/patches/nsh/(?:series|.*\.patch)")
+SCRIPT = re.compile(r"crates/nsh-platform-web/web/[\w./-]+\.m?js")
+
+
+def engine_sources(source):
+    """What the compiler and NSH's packer read here: every file but the engine's patches with its hash, and for each file of the
+    engine what the patches do to it, in their order. A patch moved, split or renamed changes nothing by itself."""
+    package = source / "packages/nsh"
+    made = {file: digest for file, digest in build.rust_files(source).items() if not PATCH.fullmatch(f"packages/nsh/{file}")}
+    # As the shell reads it, which skips a last line without its end and trims the others.
+    for name in filter(None, (line.strip(" \t") for line in (package / "patches/nsh/series").read_text().split("\n")[:-1])):
+        try:
+            text = (package / "patches/nsh" / name).read_bytes().decode("latin-1")  # Every byte counts, also \r.
+        except OSError:
+            made[f"patches/nsh/{name} is missing"] = True
+            continue
+        starts = [*re.finditer(r"^--- (\S+).*\n\+\+\+ (\S+).*\n(?=@@)", text, re.M)]
+        for start, end in zip(starts, [*(start.start() for start in starts[1:]), len(text)]):
+            path = (start[1] if start[2] == "/dev/null" else start[2]).split("/", 1)[1]
+            # Without what Git writes between two files.
+            made.setdefault(path, []).append([line for line in text[start.start():end].split("\n") if line[:1] in tuple("+-@\\ ")])
+        for line in re.findall(r"^(?:old mode|new mode|deleted file|rename|copy|GIT binary|Binary files) .*", text, re.M):
+            made.setdefault("what no line shows", []).append(text if "inary" in line else line)
+    return made
+
+
+def landed_sources(commit):
+    """The same of a landed commit. A tip's folder holds only what its seal wrote, so they come from the landing's clone."""
+    with tempfile.TemporaryDirectory() as folder:
+        archive = subprocess.check_output(["git", "-C", str(LAND / "repo"), "archive", commit, *(f"packages/nsh/{path}" for path in ("nsh.json", "scripts", "nsh-rust.lock", "ext", "patches"))])
+        subprocess.run(["tar", "x", "-C", folder], input=archive, check=True)
+        return engine_sources(Path(folder))
+
+
+def own_scripts(place):
+    """Why the queue's compiled engine is not the one of this copy, or None if at most the engine's JavaScript differs. That needs
+    no optimizer: NSH minifies it the same way at every level, so the loop's own page of this copy has the files that the queue
+    would make. The sources decide and not the compiled engine: the loop's can be the same where the queue's is not, as after an
+    `#[inline(never)]` or another setting for the queue."""
+    if rust_of(place) == tip_rust(place):
+        return None
+    listed = subprocess.run(place.inside("python3", "-B", str(KIT / "worker.py"), "--engine-sources"), stdout=subprocess.PIPE, check=True).stdout
+    mine, landed_ones = json.loads(listed), landed_sources(place.read()["tip"])
+    if others := sorted(path for path in {*mine, *landed_ones} if mine.get(path) != landed_ones.get(path) and not SCRIPT.fullmatch(path)):
+        return f"it changes what only the landing queue compiles with an optimizer ({', '.join(others[:3])}{' and more' if len(others) > 3 else ''})"
+    if place.read().get("rust", tip_rust(place)) != rust_of(place):
+        show(place, pages=False)
+    own, theirs = place.folder / "site", TIPS / place.read()["tip"] / "site"
+
+    def compiled(site):
+        app = page_app(site)
+        return {part: app.get(part) for part in ("wasm", "glue", "sides", "data")}
+
+    def around(site):
+        """The page without what publish() and scripts_of() write into it."""
+        html = re.sub(r'(id="nsh-(?:app|fetch)"[^>]*>)[\s\S]*?(</script>)', r"\1\2", (site / "index.html").read_text())
+        return html.replace(page_app(site)["runtime"], "")
+    if compiled(own) != compiled(theirs):
+        return ("with its TypeScript the page needs other parts of the engine than the page of its base, and the engine's own scripts have to fit them")
+    if around(own) != around(theirs):
+        return "it changes the page around the engine, and only the landing queue builds that for its optimized engine"
+    return None
+
+
+def scripts_of(place, site, html):
+    """The queue's page with the engine's JavaScript of this copy, whose files go into the package."""
+    if rust_of(place) == tip_rust(place):
+        return html
+    own, runtime = place.folder / "site", page_app(place.folder / "site")["runtime"]
+    script = (own / runtime).read_text()
+    for name in {Path(runtime).name, *re.findall(r"browser\.[0-9a-f]{10}(?=/)", script)}:
+        if not (site / name).exists():
+            part = site / f".{name}"
+            shutil.rmtree(part, ignore_errors=True)
+            (shutil.copytree if (own / name).is_dir() else shutil.copyfile)(own / name, part)
+            part.rename(site / name)
+    return html.replace(page_app(site, PACKED)["runtime"], runtime)
+
+
 def put_in_package(place, site):
     """The author's code in the queue's package, and what the author has to know about it. None if the code does not bundle."""
     tip = place.read()["tip"]
@@ -1764,7 +1845,7 @@ def put_in_package(place, site):
         if not (site / PACKED).exists():  # publish() writes over what the package says it has.
             build.write(site / PACKED, (site / "index.html").read_text())
         lacks = new_parts(site, generation, PACKED)
-        publish(site, (site / "index.html").read_text(), generation)
+        publish(site, scripts_of(place, site, (site / PACKED).read_text()), generation)
         place.save(timed=place.read()["tree"], lacks=lacks)
     own, theirs = place.folder / "files/repo/packages/nsh", TIPS / tip / "files/repo/packages/nsh"
 
@@ -1780,6 +1861,8 @@ def put_in_package(place, site):
     source = "set in packages/nsh/scripts/nsh for the queue" if level else "because packages/nsh/scripts/nsh does not name it"
     print(f"On the build server. NSH is the landing queue's package of {tip[:9]} with the code of this copy.\n"
           f"{said(engine)}, {source}\nsha256 {engine['sha256']}", flush=True)
+    if rust_of(place) != tip_rust(place):
+        print(f"The engine's JavaScript is this copy's own: {Path(page_app(site)['runtime']).name}. The Rust is the base's", flush=True)
     if lacks:
         print(f"NOT IN THESE TIMES: your code uses parts that the package lacks or has in an older version: {', '.join(lacks[:8])}"
               f"{f' and {len(lacks) - 8} more' if len(lacks) > 8 else ''}. Steps that need them may show wrong times.", flush=True)
@@ -1788,13 +1871,19 @@ def put_in_package(place, site):
 
 def timing(place, arguments):
     """Both apps several times in one reservation, NSH on the engine that the queue built for this tip."""
-    if rust_of(place) != tip_rust(place):
-        print("--timing cannot measure this copy: it changes our Rust or the engine, and only the landing queue builds an optimized engine. An ordinary loop pair "
-              "works here, and --timing works for the same TypeScript in a copy without the Rust edit, or once the Rust has landed.", flush=True)
-        return 2
     tip = place.read()["tip"]
     if not (site := timing_page(place)):
         print(f"--timing cannot start: the queue's package of this copy's base {tip[:9]} is gone. Run loop update, then this command again.", flush=True)
+        return 2
+    try:
+        why = own_scripts(place)
+    except SystemExit as error:
+        if error.code != 1:
+            raise
+        return UNBUILT
+    if why:
+        print(f"--timing cannot measure this copy: {why}. An edit of the engine's JavaScript alone can be measured. An ordinary loop pair works here, "
+              "and --timing works for the same TypeScript in a copy without the Rust edit, or once the Rust has landed.", flush=True)
         return 2
     sides = ["react", "nsh"]
     stop_unit(f"{place.unit}-pages", *place.stands())
@@ -1829,7 +1918,12 @@ def pair(place, arguments):
     stop_unit(f"{place.unit}-pages", *place.stands())
     place.size = {"pair": len(sides)}
     place.profiled = place.no_example = "--profile" in arguments
-    page, runtime, slow = optimized(place, sides) if place.profiled and set(sides) != {"react"} else (None, None, None)
+    try:
+        page, runtime, slow = optimized(place, sides) if place.profiled and set(sides) != {"react"} else (None, None, None)
+    except SystemExit as error:
+        if error.code != 1:
+            raise
+        return UNBUILT
     sites, quick = {}, ""
     if slow:
         print(slow, flush=True)
@@ -1882,10 +1976,10 @@ def pair(place, arguments):
 def optimized(place, sides):
     """The queue's package and the runtime with its names for `pair --profile`, or why the loop's own engine has to do."""
     tip, why = place.read()["tip"], None
-    if rust_of(place) != tip_rust(place):
-        why = "this copy changes our Rust or the engine, and only the landing queue builds an optimized one"
-    elif others := [side for side in sides if side not in ("react", "nsh")]:
+    if others := [side for side in sides if side not in ("react", "nsh")]:
         why = f"only react and nsh can play on that one, not {' or '.join(others)}"
+    elif differs := own_scripts(place):
+        why = f"this copy cannot use the landing queue's: {differs}"
     else:
         why = f"the queue's package of this copy's base {tip[:9]} is gone or came without the names of its functions"
         try:
@@ -2837,6 +2931,9 @@ def main():
         return 0
     if arguments[0] == "--rust":
         print(hashlib.sha256(json.dumps(build.rust_files(REPO), sort_keys=True).encode()).hexdigest())
+        return 0
+    if arguments[0] == "--engine-sources":
+        print(json.dumps(engine_sources(REPO)))
         return 0
     if arguments[0] == "--rust-key":
         print(build.rust_key(build.rust_files(REPO)))
