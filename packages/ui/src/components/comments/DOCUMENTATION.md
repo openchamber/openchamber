@@ -58,9 +58,7 @@ to [review](../review/DOCUMENTATION.md).
   an accepted send frees it without a signal. This holds for callers without `kept` too: their fields
   live in a store of their own and end with the view. `hasUnfinished` counts
   hidden edits, so a virtualized row that holds one stays mounted.
-- A move carries unfinished comments to the new path and relabels the saved
-  comment of an unsaved edit in that edit's target. `closeDeletedPath` drops
-  everything under a deleted path. Both work with no files view mounted.
+- A move carries unfinished comments to the new path and relabels every saved line or selected-code comment under it, in each chat on that computer, whether or not it is being edited. Diff, plan, terminal and pull request comments keep their label: it names a diff, a saved plan or another place, which a rename in Files does not move. `closeDeletedPath` drops everything under a deleted path. Both work with no files view mounted.
   A code selection field whose document changes updates only an entry that still
   exists, so a closing view cannot write a moved or deleted one back.
 - Comment shortcuts wait for IME composition to finish because Enter and Escape
