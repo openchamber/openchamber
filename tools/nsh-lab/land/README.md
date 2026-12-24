@@ -34,7 +34,7 @@ The smoke and the preview run the landed page on the fixture's own OpenChamber s
 
 ## Replays after the landing
 
-A round plays no pairs: a change lands on its author's comparison. `replays/<commit>` keeps the scenario and the receipt of each landed change, and the landing starts `land replays`, unless one runs. It plays each pair again on the last tip that the loop has prepared, two at a time on the second machine and two on the build server, there only between rounds. A replay waits behind all commands of authors, for 10 minutes at most; after that it stands in the line by its age. The search for a commit to take back stands in the line like everybody.
+A round plays no pairs: a change lands on its author's comparison. `replays/<commit>` keeps the scenario and the receipt of each landed change, and the landing starts `land replays`, unless one runs. It plays each pair again on the last tip that the loop has prepared, two at a time on the second machine and two on the build server, there only between rounds. A replay waits behind all commands of authors, for one minute at most; after that it stands in the line by its age. The search for a commit to take back stands in the line like everybody.
 
 The same once is enough. A pair that differs, or whose scenario breaks off, plays up to twice more. If it then is the same, its facts are counted as flaky. Movement does not count.
 

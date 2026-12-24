@@ -125,7 +125,7 @@ class MemoryTests(unittest.TestCase):
 
     def test_records_and_replays_do_not_wait_for_ever(self):
         rows = {"1": self.row(1, waited=100), "2-old": self.row(8, waited=1300, rank=1), "2-new": self.row(8, waited=1100, rank=1), "0": self.row(1),
-                "1-replay": self.row(3, waited=590, rank=0.5), "1-late": self.row(3, waited=610, rank=0.5)}
+                "1-replay": self.row(3, waited=50, rank=0.5), "1-late": self.row(3, waited=610, rank=0.5), "1-soon": self.row(3, waited=70, rank=0.5)}
         self.line.waiting.mkdir(parents=True)
         files = []
         for name, row in rows.items():
@@ -133,7 +133,7 @@ class MemoryTests(unittest.TestCase):
             self.worker.fcntl.flock(files[-1], self.worker.fcntl.LOCK_EX)
             files[-1].write(json.dumps(row))
             files[-1].flush()
-        self.assertEqual([name for name, _ in self.line.tickets()], ["2-old", "1-late", "1", "0", "1-replay", "2-new"])
+        self.assertEqual([name for name, _ in self.line.tickets()], ["2-old", "1-late", "1", "1-soon", "0", "1-replay", "2-new"])
         for file in files:
             file.close()
         self.assertEqual((self.line.tickets(), list(self.line.waiting.iterdir())), ([], []))

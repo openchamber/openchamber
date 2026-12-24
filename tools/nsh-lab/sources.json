@@ -950,7 +950,7 @@
     },
     "land/README.md": {
       "executable": false,
-      "sha256": "bfb71a48badce8c6f015f7771a6cd938b29941264b264c0519f07ed22662ee8b"
+      "sha256": "d4b11ffc65affc614bacee9f972361a2c3070f4a9ceec4fdb5066fc1658b8ae5"
     },
     "land/build": {
       "executable": true,
@@ -1234,7 +1234,7 @@
     },
     "loop/admission.py": {
       "executable": false,
-      "sha256": "31caa3a456d104f8bf811a7c372c73918d79f3b47347a4c2f656f4926fca23a1"
+      "sha256": "4aed00423256261e9f9608a87c40255f6e110ff2b90d43bfd34a62cc875de60f"
     },
     "loop/basic-fonts.conf": {
       "executable": false,
@@ -1418,7 +1418,7 @@
     },
     "loop/tests/test_memory.py": {
       "executable": false,
-      "sha256": "a6de6a2a0c05e08583c5193f2778aabde373b9fbf791b65b524b8bc58477a0dd"
+      "sha256": "b572c05b90ce88d3b2840359dbfaa07e7cc89403d45e86d6d407e994e95412dc"
     },
     "loop/tests/test_motion.mjs": {
       "executable": false,

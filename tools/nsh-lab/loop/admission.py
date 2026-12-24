@@ -31,11 +31,11 @@ SMALL, PATIENCE_WITH_SMALL = 2, 300
 TOGETHER = 0.5
 # The processors of a command that has just started are not in the measured load yet.
 FRESH = 15
-# A new tip goes before all others: until it is there, everybody works on an old one. Nobody waits for the replay of a landed
-# pair or for a record. Workers of an older kit stand in the same line for a while, so a number never gets another meaning.
+# A new tip goes before all others: until it is there, everybody works on an old one. A replay of a landed pair and a record let
+# others pass, but not for ever. Workers of an older kit stand in the same line for a while, so a number never gets another meaning.
 TIP, ORDINARY, REPLAY, RECORD = -1, 0, 0.5, 1
 # Seconds after which these no longer let everybody pass. Later records wait for a record, and a replay may have to take a landing back.
-OVERDUE = {REPLAY: 600, RECORD: 1200}
+OVERDUE = {REPLAY: 60, RECORD: 1200}
 
 
 def share(values, part):
