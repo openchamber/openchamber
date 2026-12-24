@@ -585,6 +585,18 @@ class KilledTests(unittest.TestCase):
             self.run_unit(1, "oom-kill", lambda: self.place.quiet("bundle", "true"))
         self.assertEqual((stopped.exception.code, "FAILED" in self.said.getvalue()), (self.worker.KILLED, False))
 
+    def test_a_shell_command_that_takes_too_long_is_stopped_and_says_so(self):
+        asked, run = [], self.place.run
+        with mock.patch.object(self.place, "run", lambda command, longest: asked.append(longest) or run(command, longest=longest)), contextlib.redirect_stderr(self.said):
+            for command, code, ended, expected in (("find -L . /", 1, "timeout", self.worker.STOPPED_LATE), ("false", 1, "exit-code", 1), ("true", 0, "success", 0),
+                                                   ("python3 -B tools/nsh-lab/loop/sweep.py --report", 0, "success", 0),
+                                                   ("NSH_TEST_NATIVE=1 python3 -B tools/nsh-lab/loop/tests/run.py a.test.tsx", 0, "success", 0),
+                                                   ("nsh check && cargo test --lib names", 0, "success", 0)):
+                self.said.truncate(0)
+                self.assertEqual(self.run_unit(code, ended, lambda: self.worker.shell(self.place, command)), expected)
+                self.assertEqual("STOPPED after 5 minutes" in self.said.getvalue(), ended == "timeout")
+        self.assertEqual(asked, ["5min", "5min", "5min", "90min", "30min", "30min"])
+
     def pair(self, arguments=("a.mjs",), rust=("tip", "tip"), **replaced):
         """`worker.pair` with nothing real under it, and in which order it did what."""
         order = []

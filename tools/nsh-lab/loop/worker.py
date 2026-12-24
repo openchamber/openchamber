@@ -90,6 +90,10 @@ MIRRORED = ROOT / "mirrored.json"
 LENT_JOBS = 4
 # How the unit of a session of `loop probe` ends. A copy named x-probe has a unit that ends with -probe.
 PROBING = "_probing"
+# The longest `sh` and `inspect`, and their exit code then, as `timeout` has it.
+SHELL_MINUTES, STOPPED_LATE = 5, 124
+# The sweep ends itself after 80 minutes and gives way to others. No named command runs a test in an archive, or one of Rust.
+SHELL_LONGER = {"nsh-lab/loop/sweep.py": 90, "nsh-lab/loop/tests/run.py": 30, "cargo test": 30}
 OWN_KIT_VERBS = ("start", "show", "bundle", "test", "types", "lint", "gate", "pair", "probe", "probed", "ports", "sh", "recapture", "inspect", "close", "pictures", "recaptured")
 FOUND = 10  # `gate` found something in the change. Every other failure ends with another code, most with 1, and blames nobody.
 ARCHIVE = "packages/nsh/tools/test-layouts/react.jsonl.xz"
@@ -2513,10 +2517,22 @@ def command(place, verb, rest):
         return 0
     if verb == "sh":
         place.save(shown=None, shell=True)
-        return place.run(rest[0])
+        return shell(place, rest[0])
     return {"test": lambda: test(place, rest), "types": lambda: types(place), "pair": lambda: pair(place, rest),
             "recapture": lambda: recapture(place, rest), "gate": lambda: gate(place, "--typed" in rest), "lint": lambda: lint(place),
             "probe": lambda: probe(place, rest), "probed": lambda: probed(place, rest)}[verb]()
+
+
+def shell(place, command):
+    """Any command of the author's. On 24 December a `find -L . /` kept a copy's place and a whole processor busy for 79 minutes.
+    What the README sends here for longer work gets longer."""
+    longest = next((minutes for part, minutes in SHELL_LONGER.items() if part in command), SHELL_MINUTES)
+    code, ended = place.run(command, longest=f"{longest}min"), place.folder / "ended"
+    if code and ended.exists() and ended.read_text().strip() == "timeout":
+        print(f"STOPPED after {longest} minutes, the longest that sh and inspect may take: this holds your copy and a processor. "
+              "Search in narrower folders (`find .` without -L, never /), or use a named command such as loop test", file=sys.stderr, flush=True)
+        return STOPPED_LATE
+    return code
 
 
 def end_left(place):
@@ -2632,7 +2648,7 @@ def main():
             try:
                 if len(rest) == 1:
                     place.save(shown=None, shell=True)
-                return place.run(rest[-1])
+                return shell(place, rest[-1])
             finally:
                 if len(rest) == 2:
                     place.stop()

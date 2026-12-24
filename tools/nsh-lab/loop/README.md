@@ -14,11 +14,11 @@ Run `~/.openchamber-nsh/loop` in a [landing copy](../START.md). It sends the cha
 | `loop probe` | what one step does in React and NSH, for [finding the steps of a scenario](#take-single-steps) | 30 to 45 s to open, 4 to 8 s a step |
 | `loop recapture UNIT...` | what React measures for these units now, stored for the tests | 45 s for one unit in light and dark, about 10 s for each further one |
 | `loop view` | forwards the worker ports until Ctrl+C; open the printed local URLs yourself after `show` | |
-| `loop sh 'COMMAND'` | anything else in your checkout on the worker | |
-| `loop inspect 'COMMAND'` | run in the current worker checkout without syncing, even when its base has moved | |
+| `loop sh 'COMMAND'` | anything else in your checkout on the worker, for at most 5 minutes | |
+| `loop inspect 'COMMAND'` | run in the current worker checkout without syncing, even when its base has moved, also for at most 5 minutes | |
 | `loop saved` | list worker folders preserved during updates, with size and expiry | |
 | `loop saved --delete ID` | delete one, or all of this copy with `--all` | |
-| `loop inspect ID 'COMMAND'` | run inside a preserved checkout; `$LOOP_WORK` points to that folder | |
+| `loop inspect ID 'COMMAND'` | run inside a preserved checkout, also for at most 5 minutes; `$LOOP_WORK` points to that folder. `tests/run.py` and `cargo test` may take 30 here and in `loop sh`, the sweep 90 | |
 | `loop close` | stops your pages and deletes your place | |
 | `loop --own-kit COMMAND` | the same command, done by the loop kit in your checkout | |
 
