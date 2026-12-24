@@ -24,7 +24,7 @@ from types import SimpleNamespace
 sys.path.insert(0, sys.argv[2])
 import test_ownkit
 worker = test_ownkit.worker(Path(sys.argv[1]))
-worker.memory_left, worker.spare = lambda: 99, lambda: 7
+worker.memory_left, worker.spare, worker.beyond_limit = lambda: 99, lambda: 7, lambda: 9
 worker.wait_for_memory(sys.argv[3], SimpleNamespace(name="big", unit="nsh-loop-big"))
 print("held", flush=True)
 sys.stdin.read()
@@ -39,6 +39,7 @@ class MemoryTests(unittest.TestCase):
         self.worker = test_ownkit.worker(self.root / "kit")
         self.line, self.left, self.busy, self.said, self.now = self.worker.line, 20, 0, io.StringIO(), None
         for patch in (mock.patch.object(self.worker, "memory_left", lambda: self.left + 7), mock.patch.object(self.worker, "spare", lambda: 7),
+                      mock.patch.object(self.worker, "beyond_limit", lambda: 9),
                       mock.patch.object(self.line, "busy", lambda: self.busy), mock.patch.object(self.worker.admission.os, "cpu_count", lambda: 32),
                       contextlib.redirect_stderr(self.said)):
             patch.__enter__()
@@ -68,6 +69,7 @@ class MemoryTests(unittest.TestCase):
             texts = {"memory.max": str(limit * 2**30 if limit != "max" else limit) + "\n", "memory.stat": STAT.format(anon * 2**30)}
             with mock.patch.object(Path, "read_text", lambda path: texts[path.name]), mock.patch.object(real.build, "free_memory", lambda: free):
                 self.assertAlmostEqual(real.memory_left(), left, 1)
+                self.assertAlmostEqual(real.beyond_limit(), free - (13.07 if limit == 34 else float("inf")), 1)
                 self.assertEqual(real.spare(), 7 if limit == "max" and free > 35 else min(7, (free if limit == "max" else limit) / 5))
 
     def test_a_small_command_passes_a_big_one_for_a_minute(self):
@@ -210,15 +212,17 @@ class MemoryTests(unittest.TestCase):
             # A kit from before this file tells only these two.
             self.assertEqual(self.line.still_to_come([dict(need=2, units=["b"])]), 1.5)
 
-    def test_commands_that_start_together_fit_with_all_their_peaks(self):
+    def test_commands_that_start_together_nearly_fit_with_all_their_peaks(self):
         with mock.patch.object(self.worker, "unit_memory", lambda name: 0):
-            for left, need in ((29, 2.8), (34, 5), (34, 6), (20, 1.5)):
-                line = self.worker.admission.Line(self.worker.build, lambda: left, lambda: 6.8, lambda name: 0, lambda name: 0)
+            # The last two: the machine has 1 GiB beyond the limit, or less than the limit.
+            for left, need, beyond, over in ((29, 2.8, 9, 3), (34, 5, 9, 3), (34, 6, 9, 3), (20, 1.5, 9, 3), (29, 1, 1, 1), (29, 1, -4, 0)):
+                line = self.worker.admission.Line(self.worker.build, lambda: left, lambda: 6.8, lambda name: 0, lambda name: 0, lambda: beyond)
                 rows = []
                 while len(rows) < 100 and left - line.still_to_come(rows) - line.spare() >= need:
                     rows.append({**self.row(need), "units": ["a"], "settles": 60})
                 self.assertGreater(len(rows), 1)
-                self.assertLessEqual(len(rows) * need, left)
+                self.assertLessEqual(len(rows) * need, left + over)
+                self.assertGreater((len(rows) + 1) * need, left + over, "and it uses all of that")
 
     def test_what_was_let_in_counts_until_its_process_ends(self):
         other = self.holder("types_ui")

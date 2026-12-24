@@ -808,14 +808,23 @@ def keep_limit():
     build.limit_memory()
 
 
-def memory_left():
-    """GiB that everything under the shared limit can still take."""
+def limit_left():
+    """GiB up to the shared limit, whether the machine still has them or not."""
     try:
         limit = (slice_folder() / "memory.max").read_text().strip()
-        left = float("inf") if limit == "max" else int(limit) / 2**30 - memory_of(slice_folder())
+        return float("inf") if limit == "max" else int(limit) / 2**30 - memory_of(slice_folder())
     except (OSError, KeyError, ValueError):
-        left = float("inf")  # No build has made the slice yet.
-    return min(left, build.free_memory())
+        return float("inf")  # No build has made the slice yet.
+
+
+def memory_left():
+    """GiB that everything under the shared limit can still take."""
+    return min(limit_left(), build.free_memory())
+
+
+def beyond_limit():
+    """GiB the machine has free beyond the shared limit. Below 0 the machine is what runs out first."""
+    return build.free_memory() - limit_left()
 
 
 def unit_memory(name):
@@ -841,7 +850,8 @@ def spare():
     return min(7, build.free_memory() / 5)
 
 
-line = admission.Line(build, lambda: memory_left(), lambda: spare(), lambda name: unit_memory(name), lambda name: unit_seconds(name))
+line = admission.Line(build, lambda: memory_left(), lambda: spare(), lambda name: unit_memory(name), lambda name: unit_seconds(name),
+                      lambda: beyond_limit())
 
 
 ASKING = []

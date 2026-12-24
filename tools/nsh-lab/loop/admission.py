@@ -29,6 +29,10 @@ SMALL, PATIENCE_WITH_SMALL = 2, 300
 # How much of what the running commands may still take counts. They peak one after another, hardly ever together.
 # All of it counted left half of the memory empty while a dozen commands waited.
 TOGETHER = 0.5
+# GiB by which all peaks together may go over what is left. On 24 December they never met: in five hours with a line nearly all
+# the time, the commands held 27 GiB of 34 at most. Only as far as the machine has room beyond the limit: there Linux would stop
+# anything, a landing too. Back to 0 if `oom_kill` rises in memory.events of nshbuilds.slice or in /proc/vmstat.
+SELDOM = 3
 # The processors of a command that has just started are not in the measured load yet.
 FRESH = 15
 # A new tip goes before all others: until it is there, everybody works on an old one. A replay of a landed pair and a record let
@@ -50,9 +54,9 @@ def ticks():
 
 
 class Line:
-    def __init__(self, build, left, spare, held, used):
-        """`left` and `spare` in GiB, `held` the GiB of a unit, `used` its processor seconds."""
-        self.build, self.left, self.spare, self.held, self.used = build, left, spare, held, used
+    def __init__(self, build, left, spare, held, used, beyond):
+        """`left` and `spare` in GiB, `held` the GiB of a unit, `used` its processor seconds, `beyond` the GiB free beyond the limit."""
+        self.build, self.left, self.spare, self.held, self.used, self.beyond = build, left, spare, held, used, beyond
         self.reserved, self.waiting, self.history = build.SLOTS / "memory-reserved", build.LINE / "room", build.SLOTS / "used"
         self.live, self.load, self.log = build.SLOTS / "memory-live", build.SLOTS / "load.json", build.SLOTS / "waits.jsonl"
         # Tickets that the second machine has room for, each a file with the ticket's name.
@@ -115,8 +119,8 @@ class Line:
         for row in rows:
             settled = time.time() - row.get("since", time.time()) > row.get("settles", 0)
             more.append(max(0, (min(row["need"], row.get("peak", row["need"])) if settled else row["need"]) - sum(map(self.held, row["units"]))))
-        # A dozen copies start in one moment when a new base is ready. The spare part may cover their peaks, and nothing beyond it.
-        return max(*more, TOGETHER * sum(more), sum(more) - self.spare())
+        # A dozen copies start in one moment when a new base is ready. The spare part may cover their peaks, and little beyond it.
+        return max(*more, TOGETHER * sum(more), sum(more) - self.spare() - max(0, min(SELDOM, self.beyond())))
 
     def busy(self):
         """Processors in use over the last seconds, whoever uses them."""
