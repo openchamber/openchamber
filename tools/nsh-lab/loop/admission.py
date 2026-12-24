@@ -19,7 +19,7 @@ import threading
 import time
 
 # Until a kind has a history: GiB at its peak, processors on average, seconds until the peak. Measured on BB on 23 December.
-USUAL = dict(pair=(2.8, 2, 60), recapture=(2.5, 2, 120), rust=(5, 2, 300), bundle=(1.5, 2, 20), types=(3, 4, 30), types_ui=(6, 2, 60), gate=(4, 3, 40),
+USUAL = dict(pair=(2.8, 2, 60), probe=(3, 2, 60), recapture=(2.5, 2, 120), rust=(5, 2, 300), bundle=(1.5, 2, 20), types=(3, 4, 30), types_ui=(6, 2, 60), gate=(4, 3, 40),
              test=(1.5, 1.5, 60), pages=(0.8, 1, 30), record=(8, 4, 600), tip=(4, 4, 30), seal=(8, 12, 300))
 KNOWN, ENOUGH = 60, 5
 # Seconds in which others may pass one that does not fit. With a minute, on 24 December, commands of 3 GiB stood behind a compiler
@@ -27,20 +27,20 @@ KNOWN, ENOUGH = 60, 5
 PATIENCE = 300
 # Ends of the parts of a command's curve, in seconds since its start.
 PARTS = 2, 5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240, 300, 420, 600, 900, 1200
-# How much of what the running commands may still take counts. They peak one after another, hardly ever together.
-# All of it counted left half of the memory empty while a dozen commands waited.
-TOGETHER = 0.5
-# GiB by which all peaks together may go over what is left. On 24 December they never met: in five hours with a line nearly all
-# the time, the commands held 27 GiB of 34 at most. Only as far as the machine has room beyond the limit: there Linux would stop
-# anything, a landing too. Back to 0 if `oom_kill` rises in memory.events of nshbuilds.slice or in /proc/vmstat.
-SELDOM = 3
+# What a running command may still take counts in full for its first seconds and then by a part. On 24 December pairs, tests and type
+# checks took next to nothing more after 20 s. Compilers do, but seldom several together. A new base that compiles and the queue's compile grow for
+# five minutes and can't pause, and every record rose again late, so those count in full to their end. By this all commands together
+# never took more than was counted, in 250 looks.
+YOUNG, LATER = 20, collections.defaultdict(lambda: 0.25, rust=0.5, seal=1, record=1)
+# GiB that a command reserves at most. One that once took all the memory must still start again.
+MOST = 8.5
 # Under TIGHT GiB the newest command pauses, and one more for each STEP below that. On 24 December memory rose by 1.5 GiB in a second
 # at most. A pause gives nothing back, but the others end meanwhile, and Linux need not choose whom to kill. The oldest goes on
 # once EASY is free, one every GAP seconds, and any after LONG: it may hold what a running one waits for. Under LAST the newest
 # that pauses is stopped, which does give memory back.
 TIGHT, STEP, EASY, LAST, GAP, LONG = 4, 0.3, 6, 1, 5, 120
 # These watch the clock, so they pause after all others, and a failure after a pause is no result.
-BY_THE_CLOCK = "pair", "recapture", "test"
+BY_THE_CLOCK = "pair", "probe", "recapture", "test"
 # Open pages do nothing. A test record would keep a failure that only the pause made.
 NEVER = "pages", "record"
 # The processors of a command that has just started are not in the measured load yet.
@@ -71,11 +71,11 @@ def holds_me(unit):
 
 
 class Line:
-    def __init__(self, build, left, spare, held, used, beyond, freeze, stop):
-        """`left` and `spare` in GiB, `held` the GiB of a unit, `used` its processor seconds, `beyond` the GiB free beyond the limit.
+    def __init__(self, build, left, held, used, freeze, stop):
+        """`left` in GiB, `held` the GiB of a unit, `used` its processor seconds.
         `freeze` holds a unit where it is, or lets it go on. `stop` ends units."""
         self.freeze, self.stop = freeze, stop
-        self.build, self.left, self.spare, self.held, self.used, self.beyond = build, left, spare, held, used, beyond
+        self.build, self.left, self.held, self.used = build, left, held, used
         self.reserved, self.waiting, self.history = build.SLOTS / "memory-reserved", build.LINE / "room", build.SLOTS / "used"
         self.live, self.load, self.log = build.SLOTS / "memory-live", build.SLOTS / "load.json", build.SLOTS / "waits.jsonl"
         # Tickets that the second machine has room for, each a file with the ticket's name.
@@ -106,11 +106,9 @@ class Line:
             peaks.pop()
         if len(rows) < ENOUGH:
             return USUAL[kind]
-        # One that once took all the memory must still start again. The spare part covers what is above this.
-        most = 1.25 * self.spare()
         peak = max(*own, share(peaks, 0.5)) if own else share(peaks, 0.9)
         # Never more than half of the processors, or a kind that once had the machine for itself waits until it is empty.
-        return min(peak, most), min(share([row["cores"] for row in rows], 0.5), os.cpu_count() / 2), share([row["at"] for row in rows], 0.9)
+        return min(peak, MOST), min(share([row["cores"] for row in rows], 0.5), os.cpu_count() / 2), share([row["at"] for row in rows], 0.9)
 
     def running(self):
         """What the commands that were let in told about themselves. A file without a lock was left by a killed one."""
@@ -183,14 +181,14 @@ class Line:
         return {}
 
     def still_to_come(self, rows):
-        """GiB, at least enough for the one that may take most. Once a command is past the time in which its kind peaks, its own
-        peak counts and not the usual one."""
-        more = [0]
+        """GiB. Those that started in one moment also peak in one, so they count in full, and so does the one that may take most."""
+        more, now = [0], [0]
         for row in rows:
-            settled = time.time() - row.get("since", time.time()) > row.get("settles", 0)
-            more.append(max(0, (min(row["need"], row.get("peak", row["need"])) if settled else row["need"]) - sum(map(self.held, row["units"]))))
-        # A dozen copies start in one moment when a new base is ready. The spare part may cover their peaks, and little beyond it.
-        return max(*more, TOGETHER * sum(more), sum(more) - self.spare() - max(0, min(SELDOM, self.beyond())))
+            more.append(max(0, row["need"] - sum(map(self.held, row["units"]))))
+            # One that stood still has all of its growth before it.
+            young = "paused" in row or time.time() - max(row.get("since", time.time()), row.get("resumed", 0)) < YOUNG
+            now.append(more[-1] * (1 if young else LATER[row.get("kind")]))
+        return max(*more, sum(now))
 
     def busy(self):
         """Processors in use over the last seconds, whoever uses them."""
@@ -216,7 +214,7 @@ class Line:
         rows = self.running()
         fresh = sum(max(0, row["cores"] - row["using"]) for row in rows if "cores" in row and time.time() - row["since"] < FRESH)
         background = sum(row["using"] for row in rows if row.get("kind") == "record")
-        return [self.left() - self.still_to_come(rows) - self.spare(), os.cpu_count() - self.busy() - fresh + background, len(rows)]
+        return [self.left() - self.still_to_come(rows) - TIGHT, os.cpu_count() - self.busy() - fresh + background, len(rows)]
 
     def tickets(self):
         """In the order of their turns."""
@@ -242,9 +240,9 @@ class Line:
             # Nobody passes a new tip that compiles nothing: it takes half a minute, and everybody works on an old one until then.
             first = [other for other in stand if other.get("kind") == "tip" or now - other["since"] > PATIENCE]
             memory, processors = gib - sum(other["need"] for other in first), cores - sum(other["cores"] for other in first)
-            # Alone it needs nothing spare for others: open pages can hold the rest for hours. A few always run, whoever keeps the
+            # Alone it needs nothing left over for others: open pages can hold the rest for hours. A few always run, whoever keeps the
             # machine busy.
-            starts = not running and memory + self.spare() >= row["need"] or memory >= row["need"] and (
+            starts = not running and memory + TIGHT >= row["need"] or memory >= row["need"] and (
                 processors >= row["cores"] or running < max(2, os.cpu_count() // 8))
             if starts:
                 gib, cores, running = gib - row["need"], cores - row["cores"], running + 1
@@ -260,7 +258,7 @@ class Line:
             rank = REPLAY
         elif kind in ("tip", "seal"):
             rank = TIP
-        need, cores, settles = self.usual(kind, name, size)
+        need, cores, settles = self.usual(kind, name, size)  # Only kits from before LATER read `settles`.
         return dict(kind=kind, place=name, rank=rank, need=need, cores=cores, settles=settles, since=since or time.time(), size=size)
 
     def fits(self, kind, name="", promised=()):

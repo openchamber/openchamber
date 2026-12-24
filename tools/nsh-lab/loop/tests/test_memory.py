@@ -24,7 +24,7 @@ from types import SimpleNamespace
 sys.path.insert(0, sys.argv[2])
 import test_ownkit
 worker = test_ownkit.worker(Path(sys.argv[1]))
-worker.memory_left, worker.spare, worker.beyond_limit = lambda: 99, lambda: 7, lambda: 9
+worker.memory_left = lambda: 99
 worker.wait_for_memory(sys.argv[3], SimpleNamespace(name="big", unit="nsh-loop-big"))
 print("held", flush=True)
 sys.stdin.read()
@@ -32,14 +32,13 @@ sys.stdin.read()
 
 
 class MemoryTests(unittest.TestCase):
-    """`left` is what a new command finds beside the spare part, and `busy` the processors in use, of 32."""
+    """`left` is what a new command finds beside what stays free, and `busy` the processors in use, of 32."""
 
     def setUp(self):
         test_ownkit.OwnKit.setUp(self)
         self.worker = test_ownkit.worker(self.root / "kit")
         self.line, self.left, self.busy, self.said, self.now = self.worker.line, 20, 0, io.StringIO(), None
-        for patch in (mock.patch.object(self.worker, "memory_left", lambda: self.left + 7), mock.patch.object(self.worker, "spare", lambda: 7),
-                      mock.patch.object(self.worker, "beyond_limit", lambda: 9),
+        for patch in (mock.patch.object(self.worker, "memory_left", lambda: self.left + self.worker.admission.TIGHT),
                       mock.patch.object(self.line, "busy", lambda: self.busy), mock.patch.object(self.worker.admission.os, "cpu_count", lambda: 32),
                       contextlib.redirect_stderr(self.said)):
             patch.__enter__()
@@ -69,8 +68,6 @@ class MemoryTests(unittest.TestCase):
             texts = {"memory.max": str(limit * 2**30 if limit != "max" else limit) + "\n", "memory.stat": STAT.format(anon * 2**30)}
             with mock.patch.object(Path, "read_text", lambda path: texts[path.name]), mock.patch.object(real.build, "free_memory", lambda: free):
                 self.assertAlmostEqual(real.memory_left(), left, 1)
-                self.assertAlmostEqual(real.beyond_limit(), free - (13.07 if limit == 34 else float("inf")), 1)
-                self.assertEqual(real.spare(), 7 if limit == "max" and free > 35 else min(7, (free if limit == "max" else limit) / 5))
 
     def test_others_pass_a_big_command_for_five_minutes(self):
         big, small = self.row(6, waited=290), self.row(3)
@@ -160,11 +157,11 @@ class MemoryTests(unittest.TestCase):
     def test_one_that_once_took_everything_still_starts(self):
         self.past("test", *((f"p{n}", 1, 1, 1) for n in range(9)), ("chat", 28, 2, 7))
         need = self.line.row("test", "chat")["need"]
-        self.assertEqual(need, 8.75)
-        # Beside open pages it takes the spare part, when nothing else runs.
-        self.assertTrue(self.turn(2, 32, self.row(need), running=0))
-        self.assertFalse(self.turn(2, 32, self.row(need), running=1))
-        self.assertFalse(self.turn(1, 32, self.row(need), running=0))
+        self.assertEqual(need, 8.5)
+        # Beside open pages it takes what else stays free, when nothing else runs.
+        self.assertTrue(self.turn(4.5, 32, self.row(need), running=0))
+        self.assertFalse(self.turn(4.5, 32, self.row(need), running=1))
+        self.assertFalse(self.turn(4.4, 32, self.row(need), running=0))
 
     def test_records_and_replays_do_not_wait_for_ever(self):
         rows = {"1": self.row(1, waited=100), "2-old": self.row(8, waited=1300, rank=1), "2-new": self.row(8, waited=1100, rank=1), "0": self.row(1),
@@ -199,31 +196,28 @@ class MemoryTests(unittest.TestCase):
         self.assertEqual((self.line.running(), list(self.line.live.iterdir())), ([], []))
 
     def test_what_is_still_to_come(self):
-        """The usual peak until its time is over, then the own one."""
+        """All that is left of the reservation in the first seconds, a part of it later, and always the most that one may take."""
         held = {}
-        row = {**self.row(4), "units": ["a", "b"], "settles": 60, "peak": 2}
+        row = {**self.row(4), "units": ["a", "b"]}
+        old = {**row, "since": row["since"] - 21}
         with mock.patch.object(self.worker, "unit_memory", lambda name: held.get(name, 0)):
-            self.assertEqual(self.line.still_to_come([row]), 4)
-            held.update(a=1, b=0.5)
-            self.assertEqual([self.line.still_to_come([row] * several) for several in (1, 2, 4)], [2.5, 2.5, 5], "half of it all, and never less than one takes")
-            row["since"] -= 61
-            self.assertEqual(self.line.still_to_come([row]), 0.5)
+            self.assertEqual([self.line.still_to_come([row] * several) for several in (0, 1, 3)], [0, 4, 12])
+            held.update(a=1, b=1)
+            self.assertEqual([self.line.still_to_come([old] * several) for several in (1, 4, 8)], [2, 2, 4])
+            self.assertEqual(self.line.still_to_come([row, *[old] * 4]), 4)
+            self.assertEqual([self.line.still_to_come([{**old, "kind": kind}] * 8) for kind in ("rust", "seal", "record", "pair")], [8, 16, 16, 4])
+            self.assertEqual([self.line.still_to_come([{**old, **more}] * 8) for more in ({"paused": 1}, {"resumed": time.time() - 5}, {"resumed": time.time() - 25})], [16, 16, 4])
             held["a"] = 9
             self.assertEqual(self.line.still_to_come([row]), 0)
-            # A kit from before this file tells only these two.
-            self.assertEqual(self.line.still_to_come([dict(need=2, units=["b"])]), 1.5)
 
-    def test_commands_that_start_together_nearly_fit_with_all_their_peaks(self):
+    def test_commands_that_start_together_fit_with_all_their_peaks(self):
         with mock.patch.object(self.worker, "unit_memory", lambda name: 0):
-            # The last two: the machine has 1 GiB beyond the limit, or less than the limit.
-            for left, need, beyond, over in ((29, 2.8, 9, 3), (34, 5, 9, 3), (34, 6, 9, 3), (20, 1.5, 9, 3), (29, 1, 1, 1), (29, 1, -4, 0)):
-                line = self.worker.admission.Line(self.worker.build, lambda: left, lambda: 6.8, lambda name: 0, lambda name: 0, lambda: beyond, None, None)
+            for self.left, need in ((25, 2.8), (30, 6), (16, 1.5)):
                 rows = []
-                while len(rows) < 100 and left - line.still_to_come(rows) - line.spare() >= need:
-                    rows.append({**self.row(need), "units": ["a"], "settles": 60})
+                while len(rows) < 100 and self.line.room()[0] - self.line.still_to_come(rows) >= need:
+                    rows.append({**self.row(need), "units": ["a"]})
                 self.assertGreater(len(rows), 1)
-                self.assertLessEqual(len(rows) * need, left + over)
-                self.assertGreater((len(rows) + 1) * need, left + over, "and it uses all of that")
+                self.assertLessEqual(len(rows) * need, self.left)
 
     def test_the_newest_commands_pause_while_memory_runs_out(self):
         now = [1000.0]
@@ -234,7 +228,7 @@ class MemoryTests(unittest.TestCase):
         self.line.live.mkdir(parents=True)
         def second(left, later=1):
             now[0] += later
-            self.left = left - 7  # The fake machine adds the spare part.
+            self.left = left - self.worker.admission.TIGHT  # The fake machine adds it.
             with mock.patch.object(self.line, "running", lambda: [*map(dict, rows), old_kit]), mock.patch.object(self.worker.admission.time, "time", lambda: now[0]):
                 for row in rows:
                     self.line.paused(row["place"], row)
@@ -372,7 +366,7 @@ class MemoryTests(unittest.TestCase):
 
     def test_the_line_in_its_order(self):
         """The oldest first, replays after them, records last, and a pair with the turn it had for its first step."""
-        self.left, order, threads = -7, [], []
+        self.left, order, threads = -4, [], []
         def reserve(place, mine, units):
             order.append(place.name)
             self.left -= 2
@@ -389,7 +383,7 @@ class MemoryTests(unittest.TestCase):
                     threading.Event().wait(0.01)
                 threading.Event().wait(0.02)
             for number in range(5):
-                self.left = -5
+                self.left = -2
                 for _ in range(500):
                     if len(order) > number:
                         break

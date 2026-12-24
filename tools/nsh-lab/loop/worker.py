@@ -819,23 +819,14 @@ def keep_limit():
     build.limit_memory()
 
 
-def limit_left():
-    """GiB up to the shared limit, whether the machine still has them or not."""
-    try:
-        limit = (slice_folder() / "memory.max").read_text().strip()
-        return float("inf") if limit == "max" else int(limit) / 2**30 - memory_of(slice_folder())
-    except (OSError, KeyError, ValueError):
-        return float("inf")  # No build has made the slice yet.
-
-
 def memory_left():
     """GiB that everything under the shared limit can still take."""
-    return min(limit_left(), build.free_memory())
-
-
-def beyond_limit():
-    """GiB the machine has free beyond the shared limit. Below 0 the machine is what runs out first."""
-    return build.free_memory() - limit_left()
+    try:
+        limit = (slice_folder() / "memory.max").read_text().strip()
+        left = float("inf") if limit == "max" else int(limit) / 2**30 - memory_of(slice_folder())
+    except (OSError, KeyError, ValueError):
+        left = float("inf")  # No build has made the slice yet.
+    return min(left, build.free_memory())
 
 
 def unit_memory(name):
@@ -860,16 +851,8 @@ def freeze(name, still):
         (folder / f"{name}.service" / "cgroup.freeze").write_text("1" if still else "0")
 
 
-def spare():
-    """GiB kept free for the few commands that take more than usual for a moment. Those let in took up to 8 more within a minute
-    on BB, in one of a hundred minutes; most of that was still to come and is counted there."""
-    with contextlib.suppress(OSError, ValueError):
-        return min(7, int((slice_folder() / "memory.max").read_text()) / 2**30 / 5)
-    return min(7, build.free_memory() / 5)
-
-
-line = admission.Line(build, lambda: memory_left(), lambda: spare(), lambda name: unit_memory(name), lambda name: unit_seconds(name),
-                      lambda: beyond_limit(), lambda name, still: freeze(name, still), lambda *names: stop_unit(*names))
+line = admission.Line(build, lambda: memory_left(), lambda name: unit_memory(name), lambda name: unit_seconds(name),
+                      lambda name, still: freeze(name, still), lambda *names: stop_unit(*names))
 
 
 ASKING = []

@@ -210,7 +210,7 @@ class Machine(unittest.TestCase):
         with mock.patch.dict(sys.modules, worker=self.worker):
             self.second = SourceFileLoader("second_machine", str(LOOP / "second.py")).load_module()
         self.left = 25
-        for patch in (mock.patch.object(self.worker, "memory_left", lambda: self.left), mock.patch.object(self.worker, "spare", lambda: 5), mock.patch.object(self.worker, "beyond_limit", lambda: 0), mock.patch.object(self.worker.line, "busy", lambda: 0),
+        for patch in (mock.patch.object(self.worker, "memory_left", lambda: self.left), mock.patch.object(self.worker.line, "busy", lambda: 0),
                       mock.patch.object(self.second.os, "cpu_count", lambda: 8)):
             patch.start()
             self.addCleanup(patch.stop)
