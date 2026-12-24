@@ -1306,7 +1306,7 @@
     },
     "loop/scenarios/composer.mjs": {
       "executable": false,
-      "sha256": "2a1dbdb6e57ac5e9d7eff66b6b2977ab759ec1fe040f7755c6ca8b976721b41d"
+      "sha256": "353d53bf8520ca78044dcfbb9e6983c5aaeba113f3604c3ab2f45fe6a1c4313f"
     },
     "loop/scenarios/enter.mjs": {
       "executable": false,

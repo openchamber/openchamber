@@ -6,6 +6,7 @@ export const scenarios = [{ name: "recall" }, {
 }, { name: "paste" }].map(({ name, setup }) => ({ name, setup, run: async (side, { note, wait, kind, shot }) => {
   const field = FIELD[kind === "react" ? "react" : "nsh"]
   const text = () => side.evaluate(`(()=>{const e=window.__kit.find(${JSON.stringify(field)}).at(-1);const v=e?.cmView?.view??e?.cmTile?.view;return v?v.state.doc.toString():(e?.value??e?.innerText??"").replace(/\\u200b/g,"")})()`)
+  const arrived = async () => { for (let i = 0; i < 80 && !await text(); i++) await wait(100) }
   const focus = async () => {
     const at = (await side.find(field)).at(-1)
     await side.click({ x: at.x + 60, y: at.y + 10 })
@@ -15,9 +16,9 @@ export const scenarios = [{ name: "recall" }, {
   await side.wait(field, { timeoutMs: 30_000 })
   await side.waitText("пауза між повторами", { timeoutMs: 30_000 })
   await focus()
-  if (name === "recall early") { await side.press("ArrowUp"); for (let i = 0; i < 80 && !await text(); i++) await wait(100); note("up at once", await text()); return }
+  if (name === "recall early") { await side.press("ArrowUp"); await arrived(); note("up at once", await text()); return }
   if (name === "recall") {
-    for (const [label, key] of [["up", "ArrowUp"], ["up again", "ArrowUp"], ["down", "ArrowDown"], ["down to empty", "ArrowDown"]]) { await side.press(key); await wait(300); note(label, await text()) }
+    for (const [label, key] of [["up", "ArrowUp"], ["up again", "ArrowUp"], ["down", "ArrowDown"], ["down to empty", "ArrowDown"]]) { await side.press(key); if (label === "up") await arrived(); await wait(300); note(label, await text()) }
     await side.type("draft text"); await side.press("ArrowUp"); await wait(300); note("up in a draft", await text()); await side.press("Home"); await side.press("ArrowUp"); await wait(300); note("up at its start", await text())
     return
   }
