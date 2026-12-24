@@ -62,6 +62,8 @@ import { useFileMobileKeyboard } from "../../ported/components/views/files/view/
 import { useFileNavigation, useFileNavigationMask, useFileNavigationRequests } from "../../ported/components/views/files/view/useFileNavigation";
 import { useFileOpening } from "../../ported/components/views/files/view/useFileOpening";
 import { useFileOperations } from "../../ported/components/views/files/view/useFileOperations";
+import { createFocusContainer } from "../../ported/components/views/files/view/focus-container";
+import type { FocusContainer } from "../../ported/components/views/files/view/focus-container";
 import { useFileDiagram, useFilePreviewModes, useFileViewModes } from "../../ported/components/views/files/view/useFilePreviewModes";
 import { useFileDraft, useFileSaving } from "../../ported/components/views/files/view/useFileSaving";
 import { useFileSaveButtons } from "../../ported/components/views/files/view/useFileSaveButtons";
@@ -134,8 +136,6 @@ const assetsHost: FileAssetsHost = {
   loadDocumentExport: () => import("@/components/views/files/previews/documentExport"),
 };
 const externalModules = { ...FileViewPaths, openDesktopFileInApp, openDesktopPath, traitsOf, useOpenInAppsStore };
-
-type FocusContainer = { containsFocus: () => boolean };
 
 function useFilesViewHooks(
   options: FilesViewBindingsOptions,
@@ -244,9 +244,8 @@ const collapsingSelection = (editor: EditorRef): FileEditorView => ({
 });
 
 export function createFilesViewBindings(options: FilesViewBindingsOptions) {
-  const canvasFocused = signal(false);
-  const canvasFocusRef = { current: { containsFocus: () => canvasFocused() } };
-  const canvasFocusProps = { onFocusIn: () => canvasFocused.set(true), onFocusOut: () => canvasFocused.set(false) };
+  const { container: canvasFocus, focusProps: canvasFocusProps } = createFocusContainer();
+  const canvasFocusRef = { current: canvasFocus };
   const remount = createDeferredCanvasRemount(options.canvasState);
   const registerCloseTab = RegisterCloseTabContext();
   const hooks = useHook(() => useFilesViewHooks(options, options.visible(), canvasFocusRef, remount, registerCloseTab));

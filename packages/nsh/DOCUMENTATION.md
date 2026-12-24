@@ -1244,6 +1244,11 @@ and definition requests: a line diff against the Git baseline replaces
 CodeMirror's gutter, Mod-hover underlines a relative import and Mod-click opens
 it. Reverting one change from the gutter is not available: NSH 0.9.0 reports no
 press on a gutter mark.
+The editor's find bar (`editor-find.ts`, `find-bar.tsx`, `search-matches.ts`)
+finds matches in TypeScript, with JavaScript's regular expressions as in React:
+the count, stepping and Select all come from there. The native `search` prop
+only marks the matches, with Rust's syntax, so a pattern Rust lacks, such as a
+lookahead, is counted and stepped through without marks.
 Moving a file inside the tree is a pointer gesture on the pressed row
 (`file-tree-move-gesture.ts`): past React's 8-point click slop the row takes the
 pointer, the tree's rows are measured once, and the release lands through the

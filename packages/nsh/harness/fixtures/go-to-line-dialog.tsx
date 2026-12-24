@@ -7,18 +7,6 @@ import { goToLineDialogStates, goToLineDocument } from "../../src/ui/go-to-line-
 import type { GoToLineDialogState } from "../../src/ui/go-to-line-dialog.states";
 import { probe } from "../probe";
 
-const SEARCH_LABELS = {
-  find: "Find",
-  next: "Next",
-  previous: "Previous",
-  replace: "Replace",
-  replaceAll: "Replace all",
-  close: "Close",
-  caseSensitive: "Match case",
-  wholeWord: "Whole word",
-  regex: "Regular expression",
-};
-
 function State(props: { state: GoToLineDialogState }) {
   const { id, width, direction, editor, props: values } = props.state;
   const open = signal(values.open);
@@ -60,7 +48,6 @@ function State(props: { state: GoToLineDialogState }) {
             onChange={() => undefined}
             onViewReady={(ref) => view.set(ref)}
             onViewDestroy={() => view.set(null)}
-            labels={SEARCH_LABELS}
             label="Editor"
             enableSearch={false}
           />

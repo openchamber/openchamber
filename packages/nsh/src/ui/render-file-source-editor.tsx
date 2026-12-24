@@ -119,13 +119,8 @@ export function FileSourceEditor(props: { args: () => RenderFileSourceEditorArgs
           decorations={options().decorations}
           diagnostics={options().diagnostics}
           onDefinitionRequest={options().onDefinitionRequest}
-          className={cx("h-full", a().isMobile && "oc-compact-search")}
-          labels={{
-            find: a().t("filesView.editor.findInFile"), next: a().t("filesView.preview.find.nextAria"),
-            previous: a().t("filesView.preview.find.previousAria"), close: a().t("filesView.preview.find.closeAria"),
-            replace: a().t("sidebarFilesTree.dialog.uploadConflicts.replace"), replaceAll: a().t("chat.permissionCard.replaceAll"),
-            caseSensitive: "", wholeWord: "", regex: "",
-          }}
+          className="h-full"
+          compactSearch={a().isMobile}
           blockWidgets={a().filePreviewRendering.blockWidgets}
           onViewReady={(view: EditorRef) => {
             own = view;

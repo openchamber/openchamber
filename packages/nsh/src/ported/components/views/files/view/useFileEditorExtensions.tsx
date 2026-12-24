@@ -1,5 +1,4 @@
 import React from "react";
-import { signal } from "nsh";
 import type { TextStyle, ViewRef } from "nsh";
 import type { EditorProps, EditorRef } from "nsh/base";
 
@@ -12,7 +11,8 @@ import type { EditorCodeMetrics } from "../../../../../ui/use-file-preview-rende
 
 import type { useFileKinds } from "./useFileKinds";
 import type { useFileLanguage } from "./useFileLanguage";
-import type { FocusContainer } from "./useFileMarkdownPreview";
+import { createFocusContainer } from "./focus-container";
+import type { FocusContainer } from "./focus-container";
 
 export type FileEditorExtensions = Pick<EditorProps, "autoClose" | "decorations" | "diagnostics" | "folding" | "fontSize" | "indentGuides" | "language" | "onDefinitionRequest" | "softWrap"> & {
   onUserEdit?: () => void;
@@ -52,12 +52,8 @@ export function useFileEditor() {
   }, []);
   const editorViewRef = React.useRef<EditorRef | null>(null);
   const editorWrapperRef = React.useRef<ViewRef | null>(null);
-  const [focusWithin] = React.useState(() => signal(false));
-  const editorFocusRef = React.useRef<FocusContainer>({ containsFocus: () => focusWithin() });
-  const editorFocusProps = React.useMemo(() => ({
-    onFocusIn: () => focusWithin.set(true),
-    onFocusOut: () => focusWithin.set(false),
-  }), [focusWithin]);
+  const [{ container, focusProps: editorFocusProps }] = React.useState(createFocusContainer);
+  const editorFocusRef = React.useRef<FocusContainer>(container);
   const [editorViewReadyNonce, setEditorViewReadyNonce] = React.useState(0);
   const [isGoToLineOpen, setIsGoToLineOpen] = React.useState(false);
   const [isSymbolsOpen, setIsSymbolsOpen] = React.useState(false);

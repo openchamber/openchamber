@@ -106,6 +106,29 @@ describe("FilesScreen", () => {
     expect(app.value(EDITOR)).toContain("xy");
   });
 
+  test("Go to line opens from the text after Find was opened from the toolbar", async () => {
+    const app = await openFiles({ surface: "source" });
+    await app.waitUntil(() => app.texts().some((text) => text.includes("export const main")));
+    await app.press("id:files-editor-toolbar-search");
+    await app.waitFor("label:Find");
+    await app.type(EDITOR, "x");
+    await app.keyboard.press("alt+g");
+    await app.waitFor("label:Go");
+  });
+
+  test("with the cursor in a rendered Markdown file's Find, the first press on Outline opens it", async () => {
+    const app = await openFiles({ surface: "editor" });
+    await app.waitFor("id:files-editor-viewer");
+    await app.waitUntil(() => app.texts().some((text) => text.includes("Hello from the stand")));
+    if (app.count("id:files-editor-markdown-content") === 0) await app.press("id:files-editor-toolbar-mode");
+    await app.waitFor("id:files-editor-markdown-content");
+    await app.press("id:files-editor-toolbar-search");
+    await app.type("id:files-editor-markdown-find-input", "stand");
+    expect(app.count("id:files-editor-markdown-outline")).toBe(0);
+    await app.press("id:files-editor-toolbar-outline");
+    await app.waitFor("id:files-editor-markdown-outline");
+  });
+
   test("on a phone, New file in the Files view's own tree opens its dialog and creates the file", async () => {
     // A folder opened as a file fails to read with EISDIR, and the phone's Files view shows its own tree.
     const app = await open("./files-app.tsx", { platform: "ios", host: { params: { surface: "folder" } } });

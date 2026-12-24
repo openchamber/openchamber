@@ -9,9 +9,8 @@ import { getEffectiveShortcutCombo } from "@/lib/shortcuts/effectiveCombo";
 import type { ShortcutActionId } from "@/lib/shortcuts/schema";
 import { useUIStore } from "@/stores/useUIStore";
 
-import { focusedField } from "../../../../../host/focus";
-
-import type { FocusContainer, useFileMarkdownPreview } from "./useFileMarkdownPreview";
+import type { FocusContainer } from "./focus-container";
+import type { useFileMarkdownPreview } from "./useFileMarkdownPreview";
 
 // React registers these actions with packages/ui's shortcut registry, whose
 // dispatcher listens for `keydown` on `window` and asks each handler whether the
@@ -20,9 +19,9 @@ import type { FocusContainer, useFileMarkdownPreview } from "./useFileMarkdownPr
 // NSH sends no key events to `window` and has no event target. Here each action
 // is an NSH keymap binding of the action's effective combo (the user's override
 // from the UI store, else the default), bound only while the handler would
-// accept: its area holds the focus (`FocusContainer`, a signal read, so the
-// hook renders again as the focus moves) and the other conditions hold. While
-// it would decline, nothing is bound and the key goes on as in React.
+// accept: its area holds the focus (`FocusContainer`, followed as the focus
+// moves, without a render) and the other conditions hold. While it would
+// decline, nothing is bound and the key goes on as in React.
 
 // packages/ui's combo tokens in NSH's keystroke spelling. A two-chord combo
 // ("mod+k f") has no NSH keymap counterpart and binds nothing.
@@ -42,21 +41,43 @@ export const toNshKeystroke = (combo: string): string | null => {
   return trimmed.split("+").map((token) => KEY_TOKENS[token] ?? token).join("+");
 };
 
-function useFileShortcut(actionId: ShortcutActionId, active: boolean, handler: () => void) {
+type FocusRef = React.RefObject<FocusContainer | null>;
+
+function useFileShortcut(actionId: ShortcutActionId, areas: readonly (FocusRef | false)[], handler: () => void) {
   const overrides = useUIStore((state) => state.shortcutOverrides);
   const keystroke = toNshKeystroke(getEffectiveShortcutCombo(actionId, overrides));
   const handlerRef = React.useRef(handler);
   handlerRef.current = handler;
   React.useEffect(() => {
-    if (!active || !keystroke) return;
-    try {
-      return keymap.bind(keystroke, () => handlerRef.current(), { when: "always" });
-    } catch {
-      // An override NSH cannot bind (a platform-reserved or invalid keystroke):
-      // the action has no key here, as an unassigned shortcut has none.
-      return;
-    }
-  }, [active, keystroke]);
+    if (!keystroke) return;
+    const containers = areas.flatMap((area) => (area && area.current ? [area.current] : []));
+    let remove: (() => void) | undefined;
+    const release = () => {
+      remove?.();
+      remove = undefined;
+    };
+    const follow = () => {
+      if (!containers.some((container) => container.containsFocus())) {
+        release();
+        return;
+      }
+      if (remove) return;
+      try {
+        remove = keymap.bind(keystroke, () => handlerRef.current(), { when: "always" });
+      } catch {
+        // An override NSH cannot bind (a platform-reserved or invalid keystroke):
+        // the action has no key here, as an unassigned shortcut has none.
+      }
+    };
+    follow();
+    let stopped = false;
+    const subscriptions = containers.map((container) => container.subscribe(() => queueMicrotask(() => { if (!stopped) follow(); })));
+    return () => {
+      stopped = true;
+      subscriptions.forEach((unsubscribe) => unsubscribe());
+      release();
+    };
+  }, [...areas, keystroke]);
 }
 
 export function useFileKeybinds({ canvasState, editor, fileSaving, markdownPreview, isMarkdownPreview, isMobile }: {
@@ -72,9 +93,6 @@ export function useFileKeybinds({ canvasState, editor, fileSaving, markdownPrevi
   const { saveNow } = fileSaving;
   const { mdPreviewFocusRef, setMdPreviewFindFocusNonce, setMdPreviewFindOpen } = markdownPreview;
 
-  const editorFocused = editorFocusRef.current?.containsFocus() ?? false;
-  const canvasFocused = canvasFocusRef.current?.containsFocus() ?? false;
-  const previewFocused = mdPreviewFocusRef.current?.containsFocus() ?? false;
   // The caller's callback reads values it declares after this hook (FilesView), so it is
   // only safe once the render has finished, as React calls it on a key press. Read it in a
   // layout effect after every render; an equal value schedules nothing.
@@ -83,11 +101,11 @@ export function useFileKeybinds({ canvasState, editor, fileSaving, markdownPrevi
     setMarkdownPreviewShown(isMarkdownPreview());
   });
 
-  useFileShortcut("save_file", editorFocused || canvasFocused, () => {
+  useFileShortcut("save_file", [editorFocusRef, canvasFocusRef], () => {
     saveNow();
   });
 
-  useFileShortcut("find_in_file", markdownPreviewShown ? !isMobile && previewFocused : editorFocused, () => {
+  useFileShortcut("find_in_file", [markdownPreviewShown ? !isMobile && mdPreviewFocusRef : editorFocusRef], () => {
     if (markdownPreviewShown) {
       setMdPreviewFindOpen(true);
       setMdPreviewFindFocusNonce((value) => value + 1);
@@ -107,19 +125,16 @@ export function useFileEditorKeybinds({ editor, fileKinds, viewModes, isMobile }
   const { canEdit } = fileKinds;
   const { textViewMode } = viewModes;
   const enabled = canEdit && textViewMode === "edit" && !isMobile;
-  // React declines inside a dialog and, for go to line, in a text field of the
-  // editor's area that is not the editor itself (its search field). A dialog
-  // takes the focus out of the editor's area; the area's own text fields are
-  // the port's inputs, which report their focus (`focusedField`), while the
-  // native editor does not.
-  const editorFocused = editorFocusRef.current?.containsFocus() ?? false;
-  const typingOutsideEditor = focusedField() !== null;
+  // React declines inside a dialog, which here takes the focus out of the
+  // editor's area. Its find bar and comment fields are inside `.cm-editor`, so
+  // React opens go to line from them too.
+  const area = enabled && editorFocusRef;
 
-  useFileShortcut("open_go_to_line", enabled && editorFocused && !typingOutsideEditor, () => {
+  useFileShortcut("open_go_to_line", [area], () => {
     setIsGoToLineOpen(true);
   });
 
-  useFileShortcut("open_document_symbols", enabled && editorFocused, () => {
+  useFileShortcut("open_document_symbols", [area], () => {
     setIsSymbolsOpen(true);
   });
 

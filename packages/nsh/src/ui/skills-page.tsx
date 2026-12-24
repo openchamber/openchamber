@@ -32,7 +32,6 @@ import { toast } from "./toast";
 
 type Store = ReturnType<typeof useSkillsStore.getState>;
 type Draft = NonNullable<Store["skillDraft"]>;
-type EditorLabels = Parameters<typeof CodeMirrorEditor>[0]["labels"];
 type Document = { markdown: string; description: string; instructions: string; manual: boolean };
 type FileEditor = { editingPath: string | null; path: string; initial: string; content: string; crlf: boolean; loading: boolean };
 
@@ -52,7 +51,6 @@ export type SkillsPageProps = {
   readSupportingFile?: Store["readSupportingFile"];
   writeSupportingFile?: Store["writeSupportingFile"];
   deleteSupportingFile?: Store["deleteSupportingFile"];
-  editorSearchLabels?: EditorLabels;
   testID?: string;
 };
 
@@ -96,15 +94,6 @@ function fileDocument(path: string | null, content: string): FileEditor {
   const text = content.replace(/\r\n?/g, "\n");
   const crlf = path !== null && content.includes("\r\n") && !/[\r\n]/.test(content.replaceAll("\r\n", ""));
   return { editingPath: path, path: path ?? "", initial: text, content: text, crlf, loading: false };
-}
-
-function defaultSearchLabels(): EditorLabels {
-  return {
-    find: t("filesView.editor.findInFile"), next: t("filesView.preview.find.nextAria"), previous: t("filesView.preview.find.previousAria"),
-    replace: t("sidebarFilesTree.dialog.uploadConflicts.replace"), replaceAll: t("chat.permissionCard.replaceAll"),
-    close: t("settings.common.actions.close"),
-    caseSensitive: "", wholeWord: "", regex: "",
-  };
 }
 
 function SkillsInstalledPage(props: SkillsPageProps) {
@@ -383,7 +372,6 @@ function SkillsInstalledPage(props: SkillsPageProps) {
     }
   };
 
-  const labels = () => props.editorSearchLabels ?? defaultSearchLabels();
   const files = () => isNew() ? pendingFiles() : supportingFiles();
   const selectedLocation = () => {
     const skill = selected();
@@ -474,9 +462,9 @@ function SkillsInstalledPage(props: SkillsPageProps) {
                 </ScrollableOverlay>
               ) : (
                 <CodeMirrorEditor testID={part(props.testID, "editor")} value={document().markdown} readOnly={isReadOnly()}
-                  label={t("settings.skills.page.section.instructions")} labels={labels()} language="markdown" fontSize={editorFontSize()} softWrap
+                  label={t("settings.skills.page.section.instructions")} language="markdown" fontSize={editorFontSize()} softWrap
                   lineHeight={Math.round((editorFontSize() ?? 13) * 5 / 3)} lineNumberMinWidth={42} classes={editorClasses} styles={editorStyles}
-                  class="h-full" enableSearch={props.editorSearchLabels !== undefined} onChange={(markdown) => document.set(parseDocument(markdown, document().manual))} />
+                  class="h-full" enableSearch onChange={(markdown) => document.set(parseDocument(markdown, document().manual))} />
               )}
             </View>
           </SettingsSection>
@@ -544,10 +532,10 @@ function SkillsInstalledPage(props: SkillsPageProps) {
                 <View class="min-h-0 flex-1 gap-2">
                   <Text class={SETTINGS_FIELD_LABEL_CLASS}>{t("settings.skills.page.fileDialog.field.content")}</Text>
                   <View class="min-h-[250px] overflow-hidden rounded-md border border-surface-subtle bg-background" style={{ height: windowSize().height * 0.45 }}>
-                    <CodeMirrorEditor testID={part(props.testID, "file-editor")} labels={labels()} label={t("settings.skills.page.fileDialog.field.content")}
+                    <CodeMirrorEditor testID={part(props.testID, "file-editor")} label={t("settings.skills.page.fileDialog.field.content")}
                       language={getLanguageFromExtension(fileEditor()?.path || "supporting-file.md") ?? undefined} fontSize={editorFontSize()}
                       lineHeight={Math.round((editorFontSize() ?? 13) * 5 / 3)} lineNumberMinWidth={42} classes={editorClasses} styles={editorStyles}
-                      softWrap enableSearch={props.editorSearchLabels !== undefined} class="h-full" readOnly={isReadOnly()} value={fileEditor()?.content ?? ""}
+                      softWrap enableSearch class="h-full" readOnly={isReadOnly()} value={fileEditor()?.content ?? ""}
                       onChange={(content) => { const file = fileEditor(); if (file) fileEditor.set({ ...file, content }); }} />
                   </View>
                 </View>

@@ -1,12 +1,19 @@
-import { cleanup, effect, keymap, signal, Text, untracked, View } from "nsh";
+import { cleanup, signal, untracked, View } from "nsh";
 import type { JSX, ViewRef } from "nsh";
 import { Editor } from "nsh/base";
-import type { EditorProps, EditorRef, EditorSearch, EditorSearchResult } from "nsh/base";
-import { memo } from "../../state/bind";
-import { Input } from "../input/input";
+import type { EditorProps, EditorRef } from "nsh/base";
+import { createEditorFind } from "./editor-find";
 import { createFileKeyboardReveal } from "./file-keyboard-reveal";
+import { FindBar } from "./find-bar";
 
 const DEFAULT_EDITOR_LINE_HEIGHT = 24;
+const DEFAULT_EDITOR_FONT_SIZE = 13;
+const MARK_HEIGHT_PER_FONT_SIZE = 1.17;
+const CONTENT_PADDING = 4;
+const SEARCH_CLASSES = {
+  searchMatch: "rounded-[2px] border border-interactive-border bg-interactive-selection",
+  currentSearchMatch: "border-interactive-border-focus",
+} satisfies NonNullable<EditorProps["classes"]>;
 
 type CommentFieldFocus = (field: ViewRef | null) => void;
 export type BlockWidgetDef = { afterLine: number; id: string; height: number; content: (onCommentFocus: CommentFieldFocus) => JSX.Element };
@@ -27,7 +34,6 @@ function EditorBlockContent(props: {
     ownField = field;
   });
 }
-type SearchLabel = "find" | "next" | "previous" | "replace" | "replaceAll" | "close" | "caseSensitive" | "wholeWord" | "regex";
 type Props = {
   value: string;
   onChange: (value: string) => void;
@@ -40,7 +46,7 @@ type Props = {
   enableSearch?: boolean;
   searchOpen?: boolean;
   onSearchOpenChange?: (open: boolean) => void;
-  labels: Record<SearchLabel, string>;
+  compactSearch?: boolean;
   label: string;
   language?: string;
   lineNumbers?: boolean;
@@ -67,7 +73,6 @@ type Props = {
 
 export function CodeMirrorEditor(props: Props) {
   let editor: EditorRef | undefined;
-  const searchOpen = signal(false);
   const focusWithin = signal(false);
   const editorFocused = signal(false);
   const focusedComment = signal<ViewRef | null>(null);
@@ -78,27 +83,14 @@ export function CodeMirrorEditor(props: Props) {
     () => props.detached ? null : focusedComment(),
     lineHeight,
   );
-  const search = signal<EditorSearch>({ query: "" });
-  const replacement = signal("");
-  const result = signal<EditorSearchResult>({ count: 0 });
-  const findFocused = signal(false);
-  const visible = memo(() => props.enableSearch !== false && (props.searchOpen ?? searchOpen()));
-  let findInputRef: { focus: () => void } | null = null;
-  effect(() => {
-    if (!visible()) return;
-    const timer = setTimeout(() => findInputRef?.focus(), 0);
-    return () => clearTimeout(timer);
-  });
-  const toggle = (open: boolean) => {
-    searchOpen.set(open);
-    props.onSearchOpenChange?.(open);
-    if (!open) editor?.focus();
-  };
-  effect(() => {
-    if (!focusWithin() || props.detached || props.enableSearch === false) return;
-    const bindings = [keymap.bind("mod+f", () => toggle(true), { forFocus: true })];
-    if (visible()) bindings.push(keymap.bind("escape", () => toggle(false), { forFocus: true, when: "always" }));
-    return () => bindings.forEach(remove => remove());
+  const find = createEditorFind({
+    editor: () => editor,
+    text: () => props.value,
+    enabled: () => props.enableSearch !== false,
+    compact: () => props.compactSearch === true,
+    controlled: () => props.searchOpen,
+    active: () => focusWithin() && !props.detached,
+    onOpenChange: (open) => props.onSearchOpenChange?.(open),
   });
   cleanup(() => props.onViewDestroy?.());
   const marks = () => {
@@ -117,68 +109,30 @@ export function CodeMirrorEditor(props: Props) {
     const lines = props.value.split("\n").length;
     return props.blockWidgets.filter(w => w.afterLine >= 1 && w.afterLine <= lines);
   };
-  const iconButton = (label: string, glyph: string, run: () => void, fontSize = 15) => (
-    <View role="button" accessibilityLabel={label} onPress={run}
-      class="h-[26px] w-[26px] shrink-0 flex-row items-center justify-center rounded-[4px] hover:bg-interactive-hover active:bg-interactive-active"
-      style={{ marginRight: 0.6 }}>
-      <Text class="text-muted-foreground" style={{ fontSize, lineHeight: fontSize }}>{glyph}</Text>
-    </View>
-  );
-  const flagButton = (flag: "caseSensitive" | "regex" | "wholeWord", glyph: string, label: string, fontSize = 12, mono = false, underline = false) => {
-    const on = !!search()[flag];
-    return (
-      <View role="button" accessibilityLabel={label} accessibilityState={{ pressed: on }}
-        onPress={() => search.set({ ...search(), [flag]: !search()[flag] })}
-        class={`h-[26px] w-[26px] shrink-0 flex-row items-center justify-center rounded-[4px] border hover:bg-interactive-hover ${on ? "bg-interactive-hover border-interactive-border" : "border-transparent"}`}
-        style={{ marginRight: 6.24 }}>
-        <Text class="text-muted-foreground" style={{ fontSize, lineHeight: fontSize, fontWeight: 600, fontFamily: mono ? "monospace" : undefined, textDecorationLine: underline ? "underline" : undefined }}>{glyph}</Text>
-      </View>
-    );
+  const fontSize = () => props.fontSize ?? DEFAULT_EDITOR_FONT_SIZE;
+  const styles = (): EditorProps["styles"] => {
+    const height = Math.round(fontSize() * MARK_HEIGHT_PER_FONT_SIZE);
+    const searchMatch = { height, marginTop: (lineHeight() - height) / 2 };
+    const space = find.space();
+    if (!space) return { ...props.styles, searchMatch };
+    return { ...props.styles, searchMatch, content: { ...props.styles?.content, paddingVertical: undefined, paddingTop: space, paddingBottom: CONTENT_PADDING } };
   };
-  const fieldStyle = {
-    width: 246, height: 26, flexShrink: 0, paddingLeft: 0, paddingRight: 0,
-    borderWidth: 1, borderStyle: "solid" as const, borderRadius: 6,
-    marginRight: 7.2,
-  };
-  const fieldInputStyle = { height: 24, paddingLeft: 8, paddingRight: 8, fontSize: 12, lineHeight: 12 };
   return (
-    <View class={`${props.detached ? "hidden" : "flex-1"} min-h-0 ${props.class ?? ""}`}
+    <View class={`${props.detached ? "hidden" : "relative flex-1"} min-h-0 ${props.class ?? ""}`}
       onFocusIn={() => focusWithin.set(true)} onFocusOut={() => focusWithin.set(false)}>
-      {visible() ? <View class="w-[398px] rounded-[10px] border border-interactive-border bg-surface-elevated/85" style={{ padding: 4, marginTop: 5.4, marginBottom: 1 }}>
-        <View class="flex-row items-center" style={{ height: 30.8 }}>
-          <Input bare size="compact" class={`border bg-surface-elevated ${findFocused() ? "border-interactive-border-focus" : "border-interactive-border"}`} style={fieldStyle} inputStyle={fieldInputStyle}
-            inputClass="text-surface-elevated-foreground placeholder:text-muted-foreground" value={search().query} label="Find" placeholder="Find"
-            inputRef={(node) => { findInputRef = node; }}
-            onFocus={() => findFocused.set(true)} onBlur={() => findFocused.set(false)}
-            onChange={query => search.set({ ...search(), query })} onSubmit={() => editor?.run("findNext")} />
-          {flagButton("caseSensitive", "Aa", "match case")}
-          {flagButton("regex", ".*", "regexp", 13, true)}
-          {flagButton("wholeWord", "ab", "by word", 12, false, true)}
-          <View role="button" accessibilityLabel="close" onPress={() => toggle(false)}
-            class="h-[26px] w-[26px] shrink-0 flex-row items-center justify-center rounded-[4px] hover:bg-interactive-hover"
-            style={{ marginLeft: "auto", marginRight: 4 }}>
-            <Text class="text-muted-foreground" style={{ fontSize: 16, lineHeight: 16 }}>×</Text>
-          </View>
-        </View>
-        {props.readOnly ? null : <View class="flex-row items-center" style={{ height: 30.4 }}>
-          <Input bare size="compact" class="border border-interactive-border bg-surface-elevated" style={fieldStyle} inputStyle={fieldInputStyle}
-            inputClass="text-surface-elevated-foreground placeholder:text-muted-foreground" label="Replace" placeholder="Replace" value={replacement()} onChange={replacement.set} />
-          {iconButton("previous", "↑", () => editor?.run("findPrevious"))}
-          {iconButton("next", "↓", () => editor?.run("findNext"))}
-          {iconButton("all", "≡", () => { const query = search().query; if (query) { /* select all matches is handled by editor search */ } }, 17)}
-          {iconButton("replace", "⇄", () => editor?.replace(replacement()))}
-          {iconButton("replace all", "⇉", () => { void editor?.replaceAll(replacement()); })}
-        </View>}
-      </View> : null}
+      {find.visible() ? <FindBar search={find.search()} count={find.count()} replacement={find.replacement()} readOnly={props.readOnly} compact={props.compactSearch}
+        onSearch={find.search.set} onReplacement={find.replacement.set} onStep={find.step} onSelectAll={find.selectAll}
+        onReplace={find.replace} onReplaceAll={find.replaceAll} onClose={find.close}
+        onFindFocus={find.findFocused.set} findRef={find.setField} onHeight={find.barHeight.set} /> : null}
       <Editor testID={props.testID} accessibilityLabel={props.label} value={props.value}
         ref={view => { editor = view; props.onViewReady?.(view); }}
         class="flex-1 min-h-0 bg-syntax-background" readOnly={props.readOnly}
-        language={props.language} fontSize={props.fontSize ?? 13} lineHeight={lineHeight()}
+        language={props.language} fontSize={fontSize()} lineHeight={lineHeight()}
         lineNumbers={props.lineNumbers ?? true} lineNumberMinWidth={props.lineNumberMinWidth}
         fileChangeGutter={props.fileChangeGutter}
         folding={props.folding ?? false} foldGutterWidth={props.foldGutterWidth}
         indentGuides={props.indentGuides ?? false} autoClose={props.autoClose ?? false}
-        classes={props.classes} styles={props.styles}
+        classes={{ ...SEARCH_CLASSES, ...props.classes }} styles={styles()}
         activeLine={false} softWrap={props.softWrap} tabSize={2} hardTabs={false} scrollBeyondLastLine={keyboardReveal.extraRows()}
         decorations={marks()}
         diagnostics={props.diagnostics} onDefinitionRequest={props.onDefinitionRequest}
@@ -186,9 +140,10 @@ export function CodeMirrorEditor(props: Props) {
         onFocus={() => editorFocused.set(true)} onBlur={() => editorFocused.set(false)}
         onSelectionChange={(event) => {
           props.onSelectionChange?.(event);
+          find.selected(event.selections);
           keyboardReveal.request();
         }}
-        search={visible() ? search() : null} onSearchChange={e => result.set(e.result)}
+        search={find.engineSearch()}
         blocks={widgets().map(w => ({ id: w.id, height: w.height, line: w.afterLine - 1 }))}
         renderBlock={(block) => {
           const widget = props.blockWidgets?.find((item) => item.id === block.id);

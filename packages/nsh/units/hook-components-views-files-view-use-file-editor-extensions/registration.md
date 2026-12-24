@@ -10,7 +10,7 @@ React builds CodeMirror extensions here. NSH's file editor is the native `Editor
 
 - `editorViewRef: RefObject<EditorView>` (CodeMirror) becomes `RefObject<EditorRef | null>`, set from the editor's `onViewReady`, as the `useFileNavigation` and `useFileComments` ports expect.
 - `editorWrapperRef: RefObject<HTMLDivElement>` becomes `RefObject<ViewRef | null>`.
-- Added `editorFocusRef` (a stable `FocusContainer`, the `useFileMarkdownPreview` port's type) and `editorFocusProps` (`onFocusIn`/`onFocusOut`, spread on the editor's area view): what the `useFileKeybinds` port reads instead of `editorWrapperRef.current.contains(event.target)`.
+- Added `editorFocusRef` (a stable `FocusContainer` from `focus-container.ts`) and `editorFocusProps` (`onFocusIn`/`onFocusOut`, spread on the editor's area view): what the `useFileKeybinds` port reads instead of `editorWrapperRef.current.contains(event.target)`.
 - The rest is React's state unchanged: wrap lines and keymap from `useUIStore`, search, go-to-line and symbols open flags, the ready nonce, the toolbar dropdown count.
 
 ### `useFileEditorExtensions`
@@ -35,7 +35,7 @@ The second effect (close go-to-line and symbols when the source editor is not sh
 - The mobile `updateListener` that nudged the caret above the keyboard: the native editor's `createFileKeyboardReveal` (`src/ui/code-mirror-editor/file-keyboard-reveal.ts`) does it on every selection, focus and keyboard change.
 - `pierreTheme` (`ensurePierreThemeRegistered` for the Pierre diff renderer): not in NSH; `use-file-preview-rendering` types it optional and does not read it.
 - `syncVimMappings(fileEditorVimMappings)` in `useFileEditor`: CodeMirror's Vim keymap. The native editor has no Vim mode; `fileEditorKeymap === 'vim'` still reaches the source editor as `vimMode`. Waits on an editor function.
-- `useFileEditorPanels`' first effect, which drops the case, regex and whole-word flags from the search query when the search opens on mobile: the search query is `CodeMirrorEditor`'s own state and `EditorRef` cannot change it. Waits on `CodeMirrorEditor` taking the query from outside.
+- `useFileEditorPanels`' first effect, which drops the case, regex and whole-word flags when the search opens on mobile, is in `src/ui/code-mirror-editor/editor-find.ts`.
 
 ## Depends on (consumers)
 

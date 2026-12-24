@@ -44,14 +44,13 @@ import icon_user_3 from "./user-3.svg";
 ## `packages/nsh/DOCUMENTATION.md`
 
 ```md
-| Skills page | `components/sections/skills/SkillsPage.tsx` | `src/ui/skills-page.tsx` | The host supplies directory-scoped skill operations and editor search labels. NSH's editor supplies syntax highlighting and wrapping; browser CodeMirror extension objects are not used. |
+| Skills page | `components/sections/skills/SkillsPage.tsx` | `src/ui/skills-page.tsx` | The host supplies directory-scoped skill operations. NSH's editor supplies syntax highlighting and wrapping; browser CodeMirror extension objects are not used. |
 ```
 
 ## Lifted props
 
 - `settingsDirectory` and `hasSettingsCheckout`: the settings directory hook and the checkout predicate. The missing directory is global. A synthetic remote settings path must be passed with `hasSettingsCheckout={false}`.
 - `skills`, `skillsLoaded`, `selectedSkillName`, `skillDraft`, `setSelectedSkill`, `setSkillDraft`, `getSkillDetail`, `createSkill`, `updateSkill`, `readSupportingFile`, `writeSupportingFile` and `deleteSupportingFile`: the skill store and its operations. Missing data draws the unselected view. An absent or invalid file read must not become an empty file; the store keeps returning a string or rejects the read.
-- `editorSearchLabels`: supplies the terms the browser CodeMirror search extension provides. The native editor still renders without them; search controls require their names from the host.
 
 ## Integration notes
 

@@ -1,7 +1,7 @@
 import { signal, View } from "nsh";
 import type { EditorRef } from "nsh/base";
 import { CodeMirrorEditor } from "../../src/ui/code-mirror-editor/code-mirror-editor";
-import { editorSource, searchLabels } from "../../src/ui/code-mirror-editor/editor.states";
+import { editorSource } from "../../src/ui/code-mirror-editor/editor.states";
 import { Button } from "../../src/ui/button";
 import { probe } from "../probe";
 
@@ -17,7 +17,7 @@ export function CodeMirrorEditorFixture() {
       <Button size="xs" label="Insert" onPress={() => { view?.focus(); view?.run("moveDocumentEnd"); view?.insert("!"); }} />
     </View>
     <CodeMirrorEditor value={value()} onChange={next => { value.set(next); probe(`value:${next.length}`)(); }}
-      testID="editor" label="Source" labels={searchLabels} readOnly={readonly()} detached={detached()}
+      testID="editor" label="Source" readOnly={readonly()} detached={detached()}
       onViewReady={node => { view = node; probe("ready")(); }} onViewDestroy={probe("destroy")} />
   </View>;
 }

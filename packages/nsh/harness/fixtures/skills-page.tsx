@@ -9,10 +9,6 @@ import { builtInSkill, loadingSkill, makeSkill, secondSkill, selectionFor, skill
 import { probe } from "../probe";
 
 type Draft = SkillsPageProps["skillDraft"];
-const labels = {
-  find: "Find in file", next: "Next match", previous: "Previous match", replace: "Replace", replaceAll: "Replace all",
-  close: "Close", caseSensitive: "Match case", wholeWord: "Match whole word", regex: "Regular expression",
-};
 
 export function SkillsPageFixture() {
   const frame = skillsPageStates.find(({ id }) => id === host.params.state) ?? skillsPageStates[0];
@@ -44,7 +40,7 @@ export function SkillsPageFixture() {
       <View testID={id} style={{ width: frame.width, height: frame.height, direction: frame.direction }} class="flex-col">
         <SkillsPage testID={id} view={options.kind === "catalog" ? "catalog" : "installed"}
           skills={skills()} skillsLoaded={loaded()} selectedSkillName={selected()} skillDraft={draft()}
-          settingsDirectory={options.noCheckout ? null : "/repo"} hasSettingsCheckout={!options.noCheckout} editorSearchLabels={labels}
+          settingsDirectory={options.noCheckout ? null : "/repo"} hasSettingsCheckout={!options.noCheckout}
           setSelectedSkill={(name) => { selected.set(name); probe(`${id}:selected:${name}`)(); }}
           setSkillDraft={draft.set}
           getSkillDetail={async (name) => {

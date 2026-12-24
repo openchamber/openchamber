@@ -3,7 +3,6 @@ import type { EditorRef } from "nsh/base";
 
 import { t } from "../../src/lib/i18n";
 import { Button } from "../../src/ui/button";
-import { searchLabels } from "../../src/ui/code-mirror-editor/editor.states";
 import { FilePositionEditor } from "../../src/ui/file-position-editor";
 import {
   baseEditorId, editorFrameHeight, filePositionEditorActions, filePositionEditorStates,
@@ -56,7 +55,6 @@ function EditorState({ state }: { state: State }) {
         highlightLines={state.highlightLines}
         enableSearch={state.enableSearch}
         searchOpen={state.searchOpen}
-        labels={searchLabels}
         onChange={next => {
           value.set(next);
           probe(`${state.id}:change:${next}`)();

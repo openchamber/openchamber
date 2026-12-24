@@ -1,5 +1,5 @@
 import React from "react";
-import { signal, untracked } from "nsh";
+import { untracked } from "nsh";
 import type { ViewRef } from "nsh";
 
 import type { useFileKinds } from "@/components/views/files/view/useFileKinds";
@@ -8,12 +8,8 @@ import type { useFileViewModes } from "@/components/views/files/view/useFilePrev
 
 import { focusedField } from "../../../../../host/focus";
 
-// What React asks of a DOM node with `contains(document.activeElement)`: whether
-// the keyboard focus is inside a view. A view answers it from its own
-// `onFocusIn`/`onFocusOut`. `containsFocus` reads a signal, so a hook that reads
-// it while it renders under `useHook` renders again when the focus moves in or
-// out; the owner creates the object once, so a ref to it is never null.
-export type FocusContainer = { containsFocus(): boolean };
+import { createFocusContainer } from "./focus-container";
+import type { FocusContainer } from "./focus-container";
 
 export function useFileMarkdownPreview() {
   const [mdPreviewFindOpen, setMdPreviewFindOpen] = React.useState(false);
@@ -23,13 +19,8 @@ export function useFileMarkdownPreview() {
   // as React's preview sets the div. The container takes presses, so `focus()`
   // gives it the keyboard focus.
   const mdPreviewContainerRef = React.useRef<ViewRef | null>(null);
-  const [focusWithin] = React.useState(() => signal(false));
-  const mdPreviewFocusRef = React.useRef<FocusContainer>({ containsFocus: () => focusWithin() });
-  // Spread on the container view, beside its `ref`.
-  const mdPreviewFocusProps = React.useMemo(() => ({
-    onFocusIn: () => focusWithin.set(true),
-    onFocusOut: () => focusWithin.set(false),
-  }), [focusWithin]);
+  const [{ container: focusContainer, focusProps: mdPreviewFocusProps }] = React.useState(createFocusContainer);
+  const mdPreviewFocusRef = React.useRef<FocusContainer>(focusContainer);
   // React reads `document.activeElement`: a focused editable element (the find
   // field, the composer, any input) keeps the focus, as does one inside the
   // container; anything else gives it to the container. NSH knows the focused
@@ -40,9 +31,9 @@ export function useFileMarkdownPreview() {
     const container = mdPreviewContainerRef.current;
     if (!container) return;
     if (untracked(focusedField)) return;
-    if (untracked(focusWithin)) return;
+    if (focusContainer.containsFocus()) return;
     container.focus();
-  }, [focusWithin]);
+  }, [focusContainer]);
 
   return { mdPreviewFindOpen, setMdPreviewFindOpen, mdPreviewFindFocusNonce, setMdPreviewFindFocusNonce, mdPreviewOutlineOpen, setMdPreviewOutlineOpen, mdPreviewContainerRef, mdPreviewFocusRef, mdPreviewFocusProps, focusMdPreviewContainer };
 }

@@ -85,7 +85,6 @@ export type PlanViewProps = {
   documentAssets?: SimpleMarkdownRendererProps["documentAssets"];
   previewError?: boolean;
   editorFontSize?: number;
-  editorLabels?: EditorProps["labels"];
   comments?: InlineCommentsHost;
   onEditorSelection?: EditorProps["onSelectionChange"];
   onEditorReady?: EditorProps["onViewReady"];
@@ -334,11 +333,6 @@ export function PlanView(props: PlanViewProps = {}) {
     </View>
   );
 
-  const editorLabels = () => props.editorLabels ?? {
-    find: t("filesView.editor.findInFile"), next: t("filesView.preview.find.nextAria"),
-    previous: t("filesView.preview.find.previousAria"), close: t("filesView.preview.find.closeAria"),
-    replace: "", replaceAll: "", caseSensitive: "", wholeWord: "", regex: "",
-  };
   const todos = () => {
     const plan = target();
     return plan && loaded() ? <PlanTodos projectRef={plan.projectRef} planId={plan.planId} /> : null;
@@ -419,8 +413,7 @@ export function PlanView(props: PlanViewProps = {}) {
             <CodeMirrorEditor
               testID={keyOf("editor")}
               label={t("planView.file.defaultName")}
-              labels={editorLabels()}
-              enableSearch={Boolean(props.editorLabels)}
+              enableSearch={false}
               language="markdown"
               fontSize={props.editorFontSize}
               value={content()}
