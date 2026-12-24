@@ -168,6 +168,12 @@ disk, and when none exists the folder is listed again, unless that listing
 already started after the click. Only a file known to be gone is dropped. One
 that cannot be checked stays, and opening it reports the reason.
 
+### Why a click walks the folder for a name Git does not list
+
+Git's listing leaves out ignored files and is empty in a folder without Git. When it has no live match or fails, a click reads the folder and keeps files whose path ends with the name. Git answers first, so ignored copies do not make its result ambiguous. Render lookups do not walk because a reply can contain many links.
+
+The walk skips `.git` and `node_modules`, as find-in-files and workspace search do, and follows no links, so a short link never resolves to a file outside the folder. It passes over unreadable subfolders, as Git does. It keeps only files with the link's file name and has no cache, so each click sees the current files. A walk past the 5 s deadline, or one that cannot read the workspace folder, answers 500 and the click shows "Couldn't open". On a Git project with 300,000 ignored build files the walk took 140 ms, and on a 700,000-file workspace 1.6 s, while the server answered other requests within 16 ms.
+
 ### Why workspace search reads ignored paths per repository
 
 Workspace search runs `git ls-files --others --ignored --exclude-standard
@@ -395,7 +401,7 @@ Cross-built desktop apps require the target architecture's staged binary because
 
 ### Why bare-name lookups share a workspace listing and not one Git process per name
 
-Git startup and Windows untracked-file walks make repeated name lookups expensive, so concurrent requests share a short-lived workspace listing. A deadline and output-size cap bound the work and retained data. The route answers 500 when no listing succeeds: Git fails, the folder is not a repository, or the listing exceeds either limit. The click then shows "Couldn't open" and not "not found".
+Git startup and Windows untracked-file walks make repeated name lookups expensive, so concurrent requests share a short-lived workspace listing. A deadline and output-size cap bound the work and retained data. A render lookup answers 500 when no listing succeeds: Git fails, the folder is not a repository, or the listing exceeds either limit. A click walks the folder instead and answers 500 only when the walk fails too, so it shows "Couldn't open" and not "not found".
 
 ### Why Windows folder reveal uses the default handler and not Explorer selection
 
