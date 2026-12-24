@@ -86,10 +86,15 @@ describe("MobileComparisonFileList", () => {
     expect(probeCount(app, `${UNIT}:onSelect:docs/copied.md`)).toBe(3);
   });
 
-  test("an empty comparison draws a named list without rows", async () => {
+  test("an empty comparison draws its scroll area without rows, over a list of no height as in React", async () => {
     const app = await openUnit(UNIT);
-    expect(app.count("id:mobile-comparison-file-list-empty")).toBe(1);
-    expect(app.accessibility("id:mobile-comparison-file-list-empty")?.name).toBe(t("gitView.changes.changedFilesAria"));
+    const list = "mobile-comparison-file-list-empty";
+    const react = reactLight.nodes.find((node: { testID: string | null }) => node.testID === list);
+    expect(react?.bounds.height).toBe(0);
+    expect(app.layout(`id:${list}`)?.height ?? 0).toBe(0);
+    expect(app.layout(`id:${list}-scroll`)?.height).toBe(120);
+    expect(app.count(`id:${list}-scroll >> role:button`)).toBe(0);
+    expect(app.count(`id:${list}-scroll >> text:*`)).toBe(0);
   });
 
   test("a long list scrolls and its later rows still select", async () => {

@@ -284,7 +284,7 @@ export function WorkflowRunView(props: WorkflowRunViewProps) {
     return (
       <View testID={part("progress-view")} class="min-h-0 flex-1 flex-row">
         <View class={cx("min-h-0 min-w-0", live() ? "flex-[1.1] border-e-[0.5px] border-oc-edge-strong" : "flex-1")}>
-          <WorkflowAgentsView {...props.agentsViewProps} run={props.run} directory={props.directory} activity={live() ? "inline" : "below"} selectedAgent={live() ? selected() : null} onSelectAgent={live() ? selected.set : null} initialOpenAgent={failedAgent} />
+          <WorkflowAgentsView {...props.agentsViewProps} testID={part("agents")} run={props.run} directory={props.directory} activity={live() ? "inline" : "below"} selectedAgent={live() ? selected() : null} onSelectAgent={live() ? selected.set : null} initialOpenAgent={failedAgent} />
         </View>
         {() => live() ? <View testID={part("live")} class="min-h-0 min-w-0 flex-1"><WorkflowLiveColumn {...props.liveColumnProps} run={props.run} directory={props.directory} selected={selected()} onSelect={selected.set} /></View> : null}
       </View>

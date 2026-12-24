@@ -106,7 +106,7 @@ function ToastItem(props: {
   toasterId: string;
   testID?: string;
 }) {
-  const id = props.testID;
+  const part = (name: string) => (props.testID ? `${props.testID}-${name}` : undefined);
   const content = () => props.content;
   const banner = () => props.layout === "banner";
   const buttons = () => Boolean(content().action || content().cancel);
@@ -132,7 +132,7 @@ function ToastItem(props: {
     if (!hasIcon()) return null;
     return (
       <View
-        testID={id ? `${id}-icon` : undefined}
+        testID={part("icon")}
         class={`w-5 shrink-0 items-center justify-center text-muted-foreground ${banner() ? "relative me-0.5 h-9" : "absolute start-3.5 top-3 h-6"}`}
       >
         {iconGlyph()}
@@ -141,7 +141,7 @@ function ToastItem(props: {
   };
   return (
     <Toast
-      testID={id}
+      testID={props.testID}
       transitionStatus={props.entry.status}
       accessibilityLabel={[content().title, content().description].filter(Boolean).join(". ")}
       onDismissRequest={close}
@@ -158,18 +158,18 @@ function ToastItem(props: {
       <View class="pointer-events-none absolute -inset-px rounded-[13px] border border-black/10 dark:border-black/36" />
       {icon()}
       <View class={`min-w-0 flex-col ${textWidth()}`}>
-        <View testID={id ? `${id}-title` : undefined} class={banner() ? "py-2" : "py-0.5"}>
+        <View testID={part("title")} class={banner() ? "py-2" : "py-0.5"}>
           <Text class="self-start text-[13.5px] leading-[20px] font-medium text-foreground">{content().title}</Text>
         </View>
         {content().description ? (
-          <View testID={id ? `${id}-description` : undefined}>
+          <View testID={part("description")}>
             <Text class="self-start text-[12.5px] leading-[18px] text-muted-foreground">{content().description}</Text>
           </View>
         ) : null}
       </View>
       {content().cancel ? (
         <Button
-          testID={id ? `${id}-cancel` : undefined}
+          testID={part("cancel")}
           variant="secondary"
           size="xs"
           class={`self-center rounded-[7px] ${banner() ? "shrink-0" : "ms-auto"}`}
@@ -182,7 +182,7 @@ function ToastItem(props: {
       ) : null}
       {content().action ? (
         <Button
-          testID={id ? `${id}-action` : undefined}
+          testID={part("action")}
           size="xs"
           class={`self-center rounded-[7px] ${banner() ? "shrink-0" : content().cancel ? "" : "ms-auto"}`}
           label={content().action?.label}
@@ -194,7 +194,7 @@ function ToastItem(props: {
       ) : null}
       {content().kind !== "loading" ? (
         <View
-          testID={id ? `${id}-close` : undefined}
+          testID={part("close")}
           role="button"
           accessibilityLabel={props.closeLabel}
           onPress={close}

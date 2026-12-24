@@ -91,13 +91,13 @@ describe("PhoneDeviceRequests", () => {
       [`${busy}-scan`, "Сканувати його QR", true],
       [`${busy}-match`, "Звірити коди", true],
       [`${busy}-deny`, "Відхилити", true],
-      [`${choices}-match-none`, "Жоден із цих", false],
+      [`${choices}-none`, "Жоден із цих", false],
     ] as const) {
       expect(app.accessibility(`id:${id}`)).toMatchObject({ role: "button", name, disabled });
       if (disabled) await expect(app.press(`id:${id}`)).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
     }
-    for (const choice of phoneDeviceRequestsChoices) {
-      expect(app.accessibility(`id:${choices}-choice-${choice}`)).toMatchObject({
+    for (const [index, choice] of phoneDeviceRequestsChoices.entries()) {
+      expect(app.accessibility(`id:${choices}-choice-${index}`)).toMatchObject({
         role: "button", name: `${choice.slice(0, 3)} ${choice.slice(3)}`, disabled: false,
       });
     }

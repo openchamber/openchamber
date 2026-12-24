@@ -15,9 +15,9 @@ const controls = new Map([
   [dict["settings.account.storage.requests.scan"], "scan"],
   [dict["settings.account.storage.requests.match"], "match"],
   [dict["settings.account.storage.requests.deny"], "deny"],
-  [dict["settings.account.storage.requests.matchNone"], "match-none"],
-  ...phoneDeviceRequestsChoices.map((choice) => [
-    `${choice.slice(0, 3)} ${choice.slice(3)}`, `choice-${choice}`,
+  [dict["settings.account.storage.requests.matchNone"], "none"],
+  ...phoneDeviceRequestsChoices.map((choice, index) => [
+    `${choice.slice(0, 3)} ${choice.slice(3)}`, `choice-${index}`,
   ] as const),
 ]);
 
@@ -60,7 +60,7 @@ function tag(root: HTMLElement) {
       }
       const waiting = row.querySelector(":scope > p:nth-child(2)");
       const waitingText = formatMessage(dict, "settings.account.storage.requests.matchWaiting", { device: name });
-      if (waiting?.textContent?.startsWith(waitingText)) waiting.setAttribute("data-testid", `${id}-waiting`);
+      if (waiting?.textContent?.startsWith(waitingText)) waiting.setAttribute("data-testid", `${id}-status`);
       const error = row.querySelector("form > p");
       if (error?.textContent) error.setAttribute("data-testid", `${id}-error`);
     }

@@ -38,7 +38,7 @@
     "from": "phone-device-requests-base",
     "steps": [
       { "press": "phone-device-requests-base-laptop-match" },
-      { "waitFor": "phone-device-requests-base-laptop-waiting" }
+      { "waitFor": "phone-device-requests-base-laptop-status" }
     ]
   },
   {
@@ -52,14 +52,14 @@
     "id": "phone-device-requests-picked-choice",
     "from": "phone-device-requests-rtl",
     "steps": [
-      { "press": "phone-device-requests-rtl-choices-choice-123456" }
+      { "press": "phone-device-requests-rtl-choices-choice-0" }
     ]
   },
   {
     "id": "phone-device-requests-denied-choice",
     "from": "phone-device-requests-rtl",
     "steps": [
-      { "press": "phone-device-requests-rtl-choices-match-none" }
+      { "press": "phone-device-requests-rtl-choices-none" }
     ]
   }
 ]

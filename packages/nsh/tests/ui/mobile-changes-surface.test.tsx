@@ -61,7 +61,7 @@ test("the requested repository is selected before showing its empty commit compa
   const app = await open("commit-empty");
   const id = prefix("commit-empty");
   expect(probeCount(app, `${id}:activate:["/fixture/commit-empty"]`)).toBe(1);
-  expect(probeCount(app, `${id}:mode:["commit"]`)).toBe(1);
+  expect(app.count(`id:${id}-mode >> text:${t("commitComparison.mode")}`)).toBe(1);
   expect(app.texts()).toContain(t("commitComparison.noCommits"));
 });
 

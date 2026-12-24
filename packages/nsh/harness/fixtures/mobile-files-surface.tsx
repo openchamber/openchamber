@@ -1,6 +1,7 @@
-import { View } from "nsh";
+import { cleanup, View } from "nsh";
 
 import type { DirectoryListResult } from "@/lib/api/types";
+import { useFilesViewTabsStore } from "@/stores/useFilesViewTabsStore";
 
 import { MobileFilesSurface, type MobileFilesAPI } from "../../src/ui/mobile-files-surface";
 import { showLocale } from "../../src/lib/i18n";
@@ -40,6 +41,14 @@ function filesFor(state: MobileFilesSurfaceState): MobileFilesAPI {
 }
 
 function Fixture({ states }: { states: readonly MobileFilesSurfaceState[] }) {
+  const selected = () => useFilesViewTabsStore.getState().byRoot[MOBILE_FILES_ROOT]?.selectedPath ?? null;
+  let previous = selected();
+  cleanup(useFilesViewTabsStore.subscribe(() => {
+    const next = selected();
+    if (next === previous) return;
+    previous = next;
+    if (next) probe(`mobile-files-surface:select:${next}`)();
+  }));
   return (
     <View testID="fixture" class="self-start items-start gap-3 bg-background p-4 text-foreground">
       {states.map((state) => (
@@ -48,7 +57,7 @@ function Fixture({ states }: { states: readonly MobileFilesSurfaceState[] }) {
             testID={state.id}
             effectiveDirectory={MOBILE_FILES_ROOT}
             files={filesFor(state)}
-            setSelectedPath={(_root, path) => probe(`${state.id}:select:${path}`)()}
+            renderEditor={({ testID }) => <View testID={testID} class="h-full" />}
             onClose={state.closable ? probe(`${state.id}:close`) : undefined}
             copyTextToClipboard={async (path) => {
               probe(`${state.id}:copy:${path}`)();

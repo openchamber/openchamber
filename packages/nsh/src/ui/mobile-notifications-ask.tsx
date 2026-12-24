@@ -45,6 +45,7 @@ export function MobileNotificationsAsk(props: MobileNotificationsAskProps) {
 
   return (
     <MobileOverlayPanel
+      testID={props.testID}
       open={props.ask != null}
       title={t("mobile.account.notificationsAsk.title")}
       closeLabel={t("dialog.common.actions.close")}

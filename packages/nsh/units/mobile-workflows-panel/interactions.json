@@ -3,7 +3,7 @@
     "id": "mobile-workflows-panel-agent-press",
     "from": "mobile-workflows-panel-base",
     "steps": [
-      { "press": "workflow-agent-mobile-workflows-panel-base" },
+      { "press": "mobile-workflows-panel-base-panel-run-agents-agent-mobile-workflows-panel-base" },
       { "waitFor": "mobile-workflows-panel-base-left" }
     ]
   },

@@ -49,6 +49,8 @@ describe("MobileProjectIcon", () => {
     expect(resolveMobileProjectIconTint("#f76b15", "#d6409f")).toBe("#d6409f");
     expect(resolveMobileProjectIconTint("unknown", undefined)).toBeNull();
     const app = await openUnit("mobile-project-icon");
+    // The test host decodes no images, so it has to be told that the broken one cannot be read.
+    await app.failImages("data:image/png;*");
     for (const state of ["loading-xs", "failed-xs", "invalid-xs", "unversioned-image-xs"]) {
       const id = `id:mobile-project-icon-${state}`;
       await app.waitFor(`${id}-glyph`);

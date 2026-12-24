@@ -82,7 +82,7 @@ describe("MobileFilesSurface", () => {
   test("a file opens in the editor view, and its back button returns to the list", async () => {
     const app = await ready();
     await app.press(`id:${LISTED}-row-3`);
-    expect(probeCount(app, `${LISTED}:select:${MOBILE_FILES_ROOT}/package.json`)).toBe(1);
+    expect(probeCount(app, `mobile-files-surface:select:${MOBILE_FILES_ROOT}/package.json`)).toBe(1);
     await app.waitFor(`id:${LISTED}-file-header`);
     expect(app.texts()).toContain("package.json");
     expect(app.accessibility(`id:${LISTED}-file-back`)).toMatchObject({ role: "button", name: "Back" });
@@ -99,7 +99,7 @@ describe("MobileFilesSurface", () => {
     expect(probeCount(app, `${LISTED}:search:r`)).toBe(0);
     expect(app.texts()).toContain("docs/readme-ru.md");
     await app.press(`id:${LISTED}-result-0`);
-    expect(probeCount(app, `${LISTED}:select:${MOBILE_FILES_ROOT}/readme.md`)).toBe(1);
+    expect(probeCount(app, `mobile-files-surface:select:${MOBILE_FILES_ROOT}/readme.md`)).toBe(1);
   });
 
   test("pending and failed searches do not show a previous query's rows as the result", async () => {
@@ -140,9 +140,13 @@ describe("MobileFilesSurface", () => {
   test("the row menu copies its own path without opening the file", async () => {
     const app = await ready();
     await app.rightClick(`id:${LISTED}-row-3`);
-    await app.chooseMenuItem("Copy Path");
+    const copy = `id:${LISTED}-row-3-copy-path`;
+    await app.waitFor(copy);
+    expect(app.accessibility(copy)).toMatchObject({ role: "menuitem", name: "Copy Path", disabled: false });
+    await app.press(copy);
+    await app.waitUntil(() => !app.shows(copy));
     expect(probeCount(app, `${LISTED}:copy:${MOBILE_FILES_ROOT}/package.json`)).toBe(1);
-    expect(probeCount(app, `${LISTED}:select:${MOBILE_FILES_ROOT}/package.json`)).toBe(0);
+    expect(probeCount(app, `mobile-files-surface:select:${MOBILE_FILES_ROOT}/package.json`)).toBe(0);
   });
 
   test("the keyboard moves from search to refresh and activates it", async () => {

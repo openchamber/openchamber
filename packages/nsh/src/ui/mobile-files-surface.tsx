@@ -96,15 +96,16 @@ export type { MobileFilesSurfaceProps };
 export function MobileFilesSurface(props: MobileFilesSurfaceProps) {
   const root = () => normalizePath(panelContentDirectory(props.draftSpace ?? null, props.effectiveDirectory));
   return (
-    <>
-      {props.draftSpace?.kind === "preparing" ? (
-        <SpacePreparing testID={props.testID} />
-      ) : (
-        <Each of={[root()]}>
+    <If
+      when={props.draftSpace?.kind === "preparing"}
+      else={(
+        <Each of={[root()]} key={(value) => value}>
           {(current: () => string) => <MobileFilesSurfaceForRoot {...props} root={current()} visible={props.visible ?? true} />}
         </Each>
       )}
-    </>
+    >
+      <SpacePreparing testID={props.testID} />
+    </If>
   );
 }
 

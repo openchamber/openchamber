@@ -54,4 +54,4 @@ export const mobileWorkflowsPanelStates: readonly State[] = [
   { id: "mobile-workflows-panel-no-directory", width: 390, direction: "ltr", directory: null },
 ];
 
-export const agentRowID = (id: string) => `workflow-agent-${id}`;
+export const agentRowID = (id: string) => `${id}-panel-run-agents-agent-${id}`;

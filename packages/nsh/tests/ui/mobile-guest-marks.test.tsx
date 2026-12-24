@@ -1,6 +1,8 @@
 import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
+import { hasRightToLeftText, isolateInsertedText } from "@/lib/i18n/textDirection";
+
 import { PROBE_KEY } from "../../harness/probe";
 import { mobileGuestMarksStates } from "../../src/ui/mobile-guest-marks.states";
 import reactDark from "../../units/mobile-guest-marks/react.dark.layout.json";
@@ -23,6 +25,12 @@ async function openFixture() {
 const calls = (app: Awaited<ReturnType<typeof openFixture>>) =>
   (app.storage()[PROBE_KEY] ?? "").split("\n").filter(Boolean);
 
+/** React isolates each inserted name when the sentence mixes in right-to-left text. */
+const markName = ({ guestName, text }: { guestName: string; text: string }) => {
+  const rtl = hasRightToLeftText(guestName + text);
+  return [guestName, text].map((value) => isolateInsertedText(value, rtl)).join(" : ");
+};
+
 describe("MobileGuestMarks", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
     test(`all frames and visible marks match React's height, fill and text, ${scheme}`, async () => {
@@ -32,6 +40,11 @@ describe("MobileGuestMarks", () => {
         for (const id of ids) {
           const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
           expect(expected?.testID).toBe(id);
+          if (expected?.bounds.height === 0) {
+            // A frame without marks takes no height in React, and the test host lists no view of that size.
+            expect(app.layout(`id:${id}`)?.height ?? 0).toBe(0);
+            continue;
+          }
           expect(app.count(`id:${id}`)).toBe(1);
           expectReactBox({ id: id, height: app.layout(`id:${id}`)?.height }, { id: id, height: expected?.bounds.height });
           expectReactBox({ id, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id, fill: expected?.background });
@@ -46,12 +59,12 @@ describe("MobileGuestMarks", () => {
     for (const state of mobileGuestMarksStates) {
       for (const mark of state.marks.slice(0, 2)) {
         const node = app.accessibility(`id:${state.id}-${mark.guestId}`);
-        expect(node).toMatchObject({ role: "image", name: `${mark.guestName} : ${mark.text}` });
+        expect(node).toMatchObject({ role: "image", name: markName(mark) });
         expect(node?.disabled ?? false).toBe(false);
       }
     }
     expect(app.count(`id:${unit}-ci`)).toBe(0);
-    expect(app.layout(`id:${unit}-empty`)?.height).toBe(0);
+    expect(app.layout(`id:${unit}-empty`)?.height ?? 0).toBe(0);
     expect(app.layout(`id:${unit}-rtl-linear`)?.x).toBeGreaterThan(app.layout(`id:${unit}-rtl-sentry`)?.x ?? 0);
   });
 

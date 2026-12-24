@@ -345,7 +345,7 @@ export function MobileConnectionsView(props: MobileConnectionsViewProps) {
     <View testID={id(`card-${connection.id}`)} role="region" accessibilityLabel={connection.label}
       class={`${TILE} relative shrink-0 p-4`} delayLongPress={700}
       onLongPress={props.mode === "instances" ? () => debugOpen.set(true) : undefined}>
-      {more(connection, "absolute top-1.5 end-1.5")}
+      {more(connection, "absolute top-1.5 end-1.5 z-[1]")}
       {live() ? null : <Text class={`pb-1 ${MICRO} text-muted-foreground`}>{t("mobile.connect.lastConnected")}</Text>}
       <Text role="header" class={`${TITLE} truncate pe-8`}>{connection.label}</Text>
       <Text style={{ writingDirection: "ltr" }} class={`${META} truncate pe-8 text-muted-foreground`}>{address(connection)}</Text>

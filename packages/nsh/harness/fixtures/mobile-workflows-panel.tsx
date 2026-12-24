@@ -2,28 +2,42 @@ import { signal, View } from "nsh";
 
 import { locale, showLocale } from "../../src/lib/i18n";
 import { MobileWorkflowsPanel } from "../../src/ui/mobile-workflows-panel";
+import { WorkflowsPanel } from "../../src/ui/workflows-panel";
 import { fixtureLocale, frameHeight, mobileWorkflowsPanelStates } from "../../src/ui/mobile-workflows-panel.states";
 import { probe } from "../probe";
+
+const CREATED_AS_CHROME_FORMATS_IT = "1 січ., 00:00";
 
 function Frame({ state }: { state: (typeof mobileWorkflowsPanelStates)[number] }) {
   const { id, width, direction, directory, run } = state;
   const left = signal(false);
   const onLeave = probe(`${id}:onLeave`);
-  const workflowPanelProps = {
-    shown: true,
-    isMobile: true,
-    runs: run ? [run] : [],
-    savedDirectory: directory,
-    agentWaits: run ? { [`ses_${id}`]: "permission" as const } : {},
-    setCurrentSession: async (sessionId: string, directoryHint?: string | null) => probe(`${id}:open:${sessionId}:${directoryHint}`)(),
-  };
   return (
     <View testID={`${id}-frame`} style={{ width, height: frameHeight, direction }} class="shrink-0">
       {left() ? <View testID={`${id}-left`} class="flex-1" /> : (
         <MobileWorkflowsPanel
           testID={id}
           directory={directory}
-          workflowPanelProps={workflowPanelProps}
+          renderPanel={(panel) => (
+            <WorkflowsPanel
+              testID={`${id}-panel`}
+              directory={panel.directory()}
+              shown
+              isMobile
+              runs={run ? [run] : []}
+              savedDirectory={directory}
+              runViewProps={() => ({
+                createdLabel: CREATED_AS_CHROME_FORMATS_IT,
+                agentsViewProps: {
+                  agentWait: (sessionId) => (sessionId === `ses_${id}` ? "permission" : null),
+                  openChildSession: (sessionId, _label, agentDirectory) => {
+                    probe(`${id}:open:${sessionId}:${agentDirectory}`)();
+                    panel.onLeave();
+                  },
+                },
+              })}
+            />
+          )}
           onLeave={() => {
             onLeave();
             left.set(true);

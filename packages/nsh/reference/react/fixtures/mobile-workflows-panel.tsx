@@ -1,7 +1,8 @@
 import { useLayoutEffect, useState, type CSSProperties } from "react";
 import { OpenCode } from "@opencode/client";
 
-import { MobileWorkflowsPanel } from "@/components/chat/workflows/MobileWorkflowsPanel";
+import { MobileWorkspacePanel } from "@/apps/MobileWorkspacePanel";
+import { WorkflowsPanel } from "@/components/chat/workflows/WorkflowsPanel";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { I18nProvider, useI18n } from "@/lib/i18n";
 import { dict } from "@/lib/i18n/messages/uk";
@@ -33,7 +34,7 @@ function Frame({ state }: { state: (typeof mobileWorkflowsPanelStates)[number] }
   return (
     <div dir={direction} data-testid={`${id}-frame`} style={{ width, height: frameHeight, flexShrink: 0 }}>
       {left ? <div data-testid={`${id}-left`} style={{ height: "100%" }} /> : (
-        <MobileWorkflowsPanel directory={directory} onLeave={() => setLeft(true)} />
+        <MobileWorkspacePanel onLeave={() => setLeft(true)}><WorkflowsPanel directory={directory} /></MobileWorkspacePanel>
       )}
     </div>
   );

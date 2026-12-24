@@ -1,4 +1,4 @@
-import { expectReactText } from "../helpers/react-text";
+import { expectReactTexts } from "../helpers/react-text";
 import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
@@ -41,10 +41,7 @@ describe("MobileWorkflowsPanel", () => {
   test("shows React's texts", async () => {
     const app = await openUnit(unit);
     await app.waitFor("id:fixture");
-    const texts = app.texts();
-    const referenceTexts = reactLight.nodes.flatMap((node: { text?: string | null }) => node.text ? [node.text] : []);
-    expect(referenceTexts.length).toBeGreaterThan(0);
-    for (const text of referenceTexts) expectReactText(texts, text);
+    expectReactTexts(app, reactLight.nodes);
   });
 
   for (const interaction of interactions) {

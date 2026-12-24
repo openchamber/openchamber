@@ -126,7 +126,7 @@ describe("MobileSessionRow", () => {
     await expect(app.press(rename)).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
     expect(probeCount(app, "rename:named-machine")).toBe(0);
     await app.keyboard.press("escape");
-    expect(app.shows(rename)).toBe(false);
+    await app.waitUntil(() => !app.shows(rename));
     await app.press("id:named-machine-content");
     expect(probeCount(app, "open:named-machine-parent:/nodes/f0f00f5875a1/srv/named-machine:null")).toBe(1);
   });
