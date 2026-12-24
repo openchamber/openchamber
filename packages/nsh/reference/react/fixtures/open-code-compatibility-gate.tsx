@@ -82,7 +82,7 @@ function Scenario({ state }: { state: CompatibilityFixtureState }) {
     const tag = () => {
       const section = root.querySelector("section");
       if (!section) return;
-      section.setAttribute("data-testid", GATE_ID);
+      section.closest(".overlay-scrollbar-wrapper")?.setAttribute("data-testid", GATE_ID);
       section.querySelector("[role=alert]")?.setAttribute("data-testid", `${GATE_ID}-error`);
       section.querySelector("a")?.setAttribute("data-testid", `${GATE_ID}-guide`);
       section.querySelector("[data-oc-host-switcher]")?.setAttribute("data-testid", `${GATE_ID}-switch-machine`);

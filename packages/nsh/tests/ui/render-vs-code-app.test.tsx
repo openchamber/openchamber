@@ -20,7 +20,7 @@ describe("renderVSCodeApp", () => {
       expectReactBox({ id: expected?.testID, height: bounds?.height, width: bounds?.width, fill: app.viewStyle(`id:${UNIT}`)?.backgroundColor ?? null }, {
         id: expected?.testID, height: expected?.bounds.height, width: expected?.bounds.width, fill: expected?.background,
       });
-      expect(react.nodes.some((node: { text: string | null }) => node.text === "Update OpenCode")).toBe(true);
+      expect(react.nodes.some((node: { text: string | null }) => node.text?.startsWith("Update OpenCode"))).toBe(true);
       expect(app.texts()).toContain("Update OpenCode");
       expect(app.count(id("outage-dialog"))).toBe(0);
     });

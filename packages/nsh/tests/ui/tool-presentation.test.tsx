@@ -19,9 +19,10 @@ describe("toolPresentation", () => {
           expect({ id, shown: app.count(`id:${id}`) }).toEqual({ id, shown: 0 });
           continue;
         }
-        expectReactBox({ id, width: app.layout(`id:${id}`)?.width, height: app.layout(`id:${id}`)?.height }, {
-          id, width: expected.bounds.width, height: expected.bounds.height,
-        });
+        const drawn = app.layout(`id:${id}`);
+        // The frame is as wide as the tool's name, whose glyphs the test host only estimates.
+        if (id.endsWith("-frame")) expectReactBox({ id, x: drawn?.x, height: drawn?.height }, { id, x: expected.bounds.x, height: expected.bounds.height });
+        else expectReactBox({ id, x: drawn?.x, width: drawn?.width, height: drawn?.height }, { id, x: expected.bounds.x, width: expected.bounds.width, height: expected.bounds.height });
       }
     });
   }

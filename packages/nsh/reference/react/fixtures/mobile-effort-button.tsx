@@ -14,8 +14,11 @@ import { Tagger } from "./tag";
 export function MobileEffortButtonFixture() {
   const state = getMobileEffortButtonState(new URLSearchParams(location.search).get("unit") ?? "");
   useLayoutEffect(() => {
-    useConfigStore.setState(mobileEffortButtonStoreState(state.store));
+    const apply = () => useConfigStore.setState(mobileEffortButtonStoreState(state.store));
+    apply();
+    const keepModelsWhenTheAppPicksItsFolder = useConfigStore.subscribe(({ providers }) => { if (providers.length === 0) apply(); });
     if (state.locale !== "en") void useI18nStore.getState().setLocale(state.locale);
+    return keepModelsWhenTheAppPicksItsFolder;
   }, [state]);
 
   return (

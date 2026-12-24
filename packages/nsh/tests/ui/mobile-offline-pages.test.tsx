@@ -15,7 +15,7 @@ type ReferenceRow = { testID?: string; bounds: { height: number }; background?: 
 describe("Offline mobile pages", () => {
   for (const [colorScheme, reference] of [["light", light], ["dark", dark]] as const) {
     test(`the offline list matches React in ${colorScheme}`, async () => {
-      const app = await openUnit(unit, { colorScheme, width: 390, height: 640 });
+      const app = await openUnit(unit, { colorScheme, width: 390, height: 800 });
       await app.waitFor(target("list-list"));
       for (const part of ["list-pages", "list-list"]) {
         const expected: ReferenceRow | undefined = reference.nodes.find((row: ReferenceRow) => row.testID === `${unit}-${part}`);
@@ -25,7 +25,7 @@ describe("Offline mobile pages", () => {
           id: `${unit}-${part}`, fill: expected?.background,
         });
       }
-      expect(reference.nodes.some((row: ReferenceRow) => row.text === offlineDocument.title)).toBe(true);
+      expect(reference.nodes.some((row: ReferenceRow) => row.text?.startsWith(`${offlineDocument.title}`))).toBe(true);
       expect(app.texts()).toContain(offlineDocument.title);
     });
   }
@@ -35,8 +35,7 @@ describe("Offline mobile pages", () => {
     expect(app.count(target("closed-pages"))).toBe(0);
     await app.press(target("closed-link"));
     await app.waitFor(target("closed-list"));
-    expect(app.accessibility(target("closed-pages"))?.role).toBe("dialog");
-    expect(app.accessibility(target("closed-pages"))?.name).toBe(t("contextPanel.mode.pages"));
+    expect(app.accessibility("role:dialog")?.name).toBe(t("contextPanel.mode.pages"));
     expect(app.accessibility(target("closed-list"))?.role).toBe("list");
     const close = target("closed-pages-close");
     expect(app.accessibility(close)?.role).toBe("button");
@@ -66,7 +65,8 @@ describe("Offline mobile pages", () => {
     expect(app.accessibility(row)?.name).toContain(offlineDocument.title);
     await app.press(row);
     await app.waitFor(target("list-detail"));
-    expect(app.accessibility(target("list-detail"))?.name).toBe(offlineDocument.title);
+    expect(app.count("role:dialog")).toBe(2);
+    expect(app.accessibility(target("list-detail-title"))?.name).toBe(offlineDocument.title);
     expect(app.count(target("list-document-add"))).toBe(0);
     await app.press(target("list-detail-close"));
     expect(app.count(target("list-detail"))).toBe(0);

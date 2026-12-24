@@ -178,7 +178,7 @@ test("only desktop recovery offers the machine switcher", async () => {
   expect(browser.count(id("switch-machine"))).toBe(0);
   const desktop = await openState("desktop-incompatible");
   await expectBlocked(desktop);
-  expect(desktop.accessibility(id("switch-machine"))?.label).toBe("Switch machine");
+  expect(desktop.accessibility(id("switch-machine"))?.name).toBe("Switch machine");
   expect(desktop.enabled(id("switch-machine"))).toBe(true);
 });
 

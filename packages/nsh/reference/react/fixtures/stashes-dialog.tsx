@@ -82,7 +82,7 @@ function StashesFrame({ state }: { state: StashesDialogState }) {
   };
 
   return (
-    <div ref={setFrame} dir={state.direction} className="min-h-screen bg-background text-foreground">
+    <div ref={setFrame} dir={state.direction} className="min-h-screen bg-background text-foreground" style={{ width: state.width }}>
       {frame && ready ? (
         <OverlayContainerContext.Provider value={frame}>
           <Tagger apply={tag} />

@@ -6,6 +6,7 @@ import { mobileCommentComposerStates } from "../../src/ui/mobile-comment-compose
 import reactDark from "../../units/mobile-comment-composer/react.dark.layout.json";
 import reactLight from "../../units/mobile-comment-composer/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectHoverFill } from "../helpers/reference-a";
 
 const NEW = "mobile-comment-composer-new";
 const EDITING = "mobile-comment-composer-editing";
@@ -27,8 +28,19 @@ describe("MobileCommentComposer", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("mobile-comment-composer");
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) {
+      if (!node.text) continue;
+      if (node.testID.endsWith("-input")) expect({ id: node.testID, value: app.value(`id:${node.testID}`) }).toEqual({ id: node.testID, value: node.text });
+      else expect(texts).toContain(node.text);
+    }
   });
+
+  for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
+    test(`the attach button keeps React's fill under the pointer, ${scheme}`, async () => {
+      const app = await openUnit("mobile-comment-composer", { colorScheme: scheme });
+      await expectHoverFill(app, react, `${NEW}-primary`);
+    });
+  }
 
   test("the quote preview is trimmed", async () => {
     const app = await openUnit("mobile-comment-composer");

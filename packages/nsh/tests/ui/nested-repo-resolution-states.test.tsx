@@ -97,7 +97,11 @@ describe("NestedRepoResolutionStates", () => {
       expectHeightsAndFills(app, reference, ids);
       const textNodes = nodes.filter((node) => node.text !== null);
       expect(textNodes.length).toBeGreaterThan(Object.keys(titleByState).length);
-      for (const node of textNodes) expect(app.shows(`id:${node.testID} >> text:${node.text}`)).toBe(true);
+      for (const node of textNodes) {
+        expect({ id: node.testID, shown: app.shows(`id:${node.testID}`), text: app.accessibility(`id:${node.testID}`)?.name })
+          .toEqual({ id: node.testID, shown: true, text: node.text });
+        expect(app.texts()).toContain(node.text);
+      }
     });
 
     for (const { id, from, steps } of interactions) {

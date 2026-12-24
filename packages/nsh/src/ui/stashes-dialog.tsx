@@ -212,9 +212,9 @@ export function StashesDialog(props: StashesDialogProps) {
         class={`max-w-[672px] max-h-[${maxHeight()}px]`}
       >
         <DialogHeader>
-          <View class="flex-row items-center gap-2">
+          <View testID={id("title")} class="flex-row items-center gap-2">
             <Icon name="archive-stack" class="size-4 text-muted-foreground" />
-            <DialogTitle testID={id("title")}>{t("gitView.stashes.title")}</DialogTitle>
+            <DialogTitle>{t("gitView.stashes.title")}</DialogTitle>
           </View>
           <DialogDescription testID={id("description")}>{t("gitView.stashes.description")}</DialogDescription>
         </DialogHeader>

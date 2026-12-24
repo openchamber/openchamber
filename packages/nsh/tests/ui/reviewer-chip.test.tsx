@@ -10,13 +10,16 @@ import type { ReferenceDump } from "../helpers/react-reference";
 
 type ReviewerReferenceDump = { nodes: (ReferenceDump["nodes"][number] & { text?: string })[] };
 
+/** The engine names an inline image by a digest of its bytes. */
+const FAILED_IMAGE_KEY = `data:image/png;nsh-key=${crypto.createHash("sha256").update(Uint8Array.fromBase64(failedReviewerAvatar.split(",")[1])).digest("hex").slice(0, 32)}`;
+
 describe("Reviewer chip", () => {
   for (const scheme of ["light", "dark"] as const) {
     test(`the chips, avatars and markers match React's heights and fills in ${scheme}`, async () => {
       const reference: ReviewerReferenceDump = scheme === "light" ? reactLight : reactDark;
       const app = await openUnit("reviewer-chip", { colorScheme: scheme });
       await app.waitFor("id:reviewer-chip-rtl");
-      await app.failImages(failedReviewerAvatar);
+      await app.failImages(FAILED_IMAGE_KEY);
       for (const { id } of reviewerChipStates) expect(app.count(`id:${id}`)).toBe(1);
       expectReferenceBoxes(app, reference);
       for (const node of reference.nodes) if (node.text) expect(app.texts()).toContain(node.text);
@@ -26,7 +29,7 @@ describe("Reviewer chip", () => {
   test("a failed avatar shows the initial until the reviewer gets a new avatar URL", async () => {
     const app = await openUnit("reviewer-chip", { clock: {} }, { replaceAvatar: "true" });
     await app.waitFor("id:reviewer-chip-broken-avatar");
-    await app.failImages(failedReviewerAvatar);
+    await app.failImages(FAILED_IMAGE_KEY);
     expect(app.count("id:reviewer-chip-person-avatar")).toBe(0);
     expect(app.count("id:reviewer-chip-avatar-avatar")).toBe(1);
     expect(app.texts()).toContain("N");

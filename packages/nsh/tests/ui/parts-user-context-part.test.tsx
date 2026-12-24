@@ -11,7 +11,7 @@ const P = "parts-user-context-part";
 describe("UserContextPart", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
     test(`every part is drawn where React draws one, with React's height and fill, ${scheme}`, async () => {
-      const app = await openUnit(P, { colorScheme: scheme });
+      const app = await openUnit(P, { colorScheme: scheme }, { opener: "true" });
       for (const node of react.nodes) {
         if (!node.testID || !node.testID.startsWith(`${P}-`)) continue;
         expectReactBox({ id: node.testID, height: app.layout(`id:${node.testID}`)?.height, fill: app.viewStyle(`id:${node.testID}`)?.backgroundColor ?? null }, {
@@ -24,7 +24,14 @@ describe("UserContextPart", () => {
   test("shows React's texts", async () => {
     const app = await openUnit(P);
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) {
+      if (!node.text || texts.includes(node.text)) continue;
+      // A quote without a caption says its summary to assistive tech only, in React as hidden text and here as its name.
+      // A collapsed card is one button, so there the summary is the card's name and the quote says the rest.
+      const name = app.accessibility(`id:${node.testID}`)?.name;
+      const card = app.accessibility(`id:${node.testID.replace(/-quote$/, "")}`)?.name;
+      expect([name, `${card}: ${name}`]).toContain(node.text);
+    }
   });
 
   test("a code comment names its file and line range", async () => {

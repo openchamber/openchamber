@@ -39,7 +39,7 @@ function Sample({ fixture }: { fixture: (typeof trackerStatusFixtures)[number] }
   }, [item, outcome]);
   return (
     <div data-testid={`${id}-frame`} dir={direction} style={{ width }}>
-      {item.state?.name ? <div data-testid={id} style={{ width: "fit-content" }}>
+      {item.state?.name ? <div data-testid={id} style={{ display: "flex", width: "fit-content" }}>
         <RuntimeAPIContext.Provider value={apis}><SourceBoardTrackerStatus item={item} onChanged={() => undefined} /></RuntimeAPIContext.Provider>
       </div> : <RuntimeAPIContext.Provider value={apis}><SourceBoardTrackerStatus item={item} onChanged={() => undefined} /></RuntimeAPIContext.Provider>}
     </div>

@@ -42,7 +42,7 @@ function VSCodeRoot(props: VSCodeEntryOptions & { apis: RuntimeAPIs }) {
   if (stopRecovery) cleanup(stopRecovery);
   const id = (part: string) => props.testID ? `${props.testID}-${part}` : undefined;
   return (
-    <View testID={props.testID} class="relative h-full min-h-0 w-full">
+    <View testID={props.testID} class="relative h-full min-h-0 w-full bg-background">
       <SessionAuthGate auth={props.auth ?? (props.apis.runtime.isVSCode ? WEBVIEW_AUTH : undefined)} testID={id("auth")}>
         <OpenCodeCompatibilityGate host={props.compatibility} subscribeForRecheck={props.host?.subscribeConnectionChange} showDesktopSwitcher={false} testID={id("compatibility")}>
           <VSCodeApp {...props.app} apis={props.apis} />

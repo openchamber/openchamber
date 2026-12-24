@@ -61,7 +61,7 @@ describe("SourceBoardTrackerStatus", () => {
     const ys = statusOrder.map((id) => app.layout(`id:tracker-linear-state-${id}`)?.y ?? Number.NaN);
     for (let index = 1; index < ys.length; index++) expect(ys[index]).toBeGreaterThan(ys[index - 1]);
     await app.keyboard.press("escape");
-    expect(app.shows("id:tracker-linear-state-s-progress")).toBe(false);
+    await app.waitUntil(() => !app.shows("id:tracker-linear-state-s-progress"));
   });
 
   test("no site, missing authorization data and an unfinished read keep the pill read-only", async () => {

@@ -14,9 +14,9 @@ const reference = { light: reactLight, dark: reactDark };
 const base = `${unit}-base`;
 const selector = (id: string) => `id:${id}`;
 
-async function openState(id: string, colorScheme: "light" | "dark" = "light", removalResult?: string) {
+async function openState(id: string, colorScheme: "light" | "dark" = "light", removalResult?: string, platform: "macos" | "ios" = "macos") {
   const { width, props } = getMobileDeleteWorktreeDialogState(id);
-  const app = await openUnit(unit, { colorScheme, width, clock: {} }, { state: id, removalResult: removalResult ?? "" });
+  const app = await openUnit(unit, { colorScheme, width, platform, clock: {} }, { state: id, removalResult: removalResult ?? "" });
   if (props.open && props.worktree) {
     await app.waitFor(selector(id));
     await app.wait(ENTER_DELAY_MS + ENTER_DURATION_MS);
@@ -44,7 +44,7 @@ describe("MobileDeleteWorktreeDialog", () => {
   for (const scheme of ["light", "dark"] as const) {
     test(`open states have the reference height, fill and text (${scheme})`, async () => {
       for (const { id, width, props } of mobileDeleteWorktreeDialogStates) {
-        const app = await openState(id, scheme);
+        const app = await openState(id, scheme, undefined, "ios");
         expect(app.layout(selector(`${id}-frame`))?.width).toBe(width);
         const visible = props.open && props.worktree !== null;
         expect(app.shows(selector(id))).toBe(visible);

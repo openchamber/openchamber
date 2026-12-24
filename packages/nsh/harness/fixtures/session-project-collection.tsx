@@ -13,8 +13,8 @@ export function SessionProjectCollectionFixture() {
   const state = signal<ProjectCollectionState>("visible");
   const fresh = signal(0);
   const select = (next: ProjectCollectionState) => {
-    if (next === "hidden") fresh.set(fresh() + 1);
     state.set(next);
+    if (next === "hidden") fresh.set(fresh() + 1);
   };
   const note = (value: string) => probe(value)();
   const renderList = ({ model, view, actions }: SessionProjectCollectionScroller) => (

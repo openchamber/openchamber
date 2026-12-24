@@ -16,6 +16,7 @@ import { SyncRuntimeContext } from "@/sync/sync-runtime-context";
 import { createWebAPIs } from "../../../../web/src/api/index";
 import { getMobileDeleteWorktreeDialogState } from "../../../src/ui/mobile-delete-worktree-dialog.states";
 import type { MobileDeleteWorktreeDialogState } from "../../../src/ui/mobile-delete-worktree-dialog.states";
+import { usePhoneStyles } from "./phone";
 import { Tagger } from "./tag";
 
 function tagPanel(root: HTMLElement, state: MobileDeleteWorktreeDialogState) {
@@ -73,6 +74,7 @@ function FixtureDialog({ state }: { state: MobileDeleteWorktreeDialogState }) {
 }
 
 export function MobileDeleteWorktreeDialogFixture() {
+  usePhoneStyles();
   const params = new URLSearchParams(location.search);
   const state = getMobileDeleteWorktreeDialogState(params.get("state") ?? (location.hash.slice(1) || params.get("unit") || undefined));
   const { id, width, direction, locale, props } = state;

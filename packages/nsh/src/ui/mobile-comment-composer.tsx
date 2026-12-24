@@ -231,7 +231,7 @@ export function MobileCommentComposer(props: MobileCommentComposerProps) {
           testID={part(props.testID, "primary")}
           variant="default"
           size="icon"
-          class="mb-1 shrink-0 rounded-full border-0 bg-primary-base text-primary-foreground transition-opacity hover:opacity-90 active:opacity-80"
+          class="mb-1 shrink-0 rounded-full border-0 bg-btn-solid-primary-bg text-primary-foreground transition-opacity hover:bg-btn-solid-primary-bg hover:opacity-90 active:bg-primary-base active:opacity-80"
           onPress={props.handlers.onAttach}
           accessibilityLabel={primaryLabel()}
         >

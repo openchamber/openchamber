@@ -113,7 +113,7 @@ export function EditorTreeColumn(props: EditorTreeColumnProps) {
             if (resizing() || (actionName !== "increment" && actionName !== "decrement")) return;
             commitWidth(clampContextEditorTreeWidth(storedWidth() + (actionName === "increment" ? 10 : -10)));
           }}
-          class={cx("absolute top-0 z-20 h-full w-[3px] transition-colors hover:bg-interactive-border/80", gripEdge(), resizing() && "bg-interactive-border")}
+          class={cx("absolute top-0 z-20 h-full w-[3px] transition-colors hover:bg-resize-grip-hover", gripEdge(), resizing() && "bg-interactive-border")}
           style={{ cursor: "col-resize" }}
         />
       )}

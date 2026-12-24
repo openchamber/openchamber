@@ -52,6 +52,15 @@
       "light": "color-mix(in srgb, var(--primary-base) 12%, transparent)",
       "dark": "color-mix(in srgb, var(--primary-base) 20%, transparent)"
     },
+    "btn-solid-primary-bg": {
+      "light": "var(--primary-base)",
+      "dark": {
+        "over": [
+          "color-mix(in srgb, var(--foreground) 1%, transparent)",
+          "var(--primary-base)"
+        ]
+      }
+    },
     "btn-destructive-bg": {
       "light": "color-mix(in srgb, var(--status-error) 7%, var(--background))",
       "dark": {

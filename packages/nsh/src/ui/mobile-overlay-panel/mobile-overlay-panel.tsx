@@ -12,6 +12,8 @@ export const ENTER_DELAY_MS = 16;
 export const ENTER_DURATION_MS = 200;
 export const SHEET_EASING: [number, number, number, number] = [0.32, 0.72, 0, 1];
 
+const TOUCH = platform.idiom === "phone" || platform.idiom === "pad";
+
 export type MobileOverlayPanelProps = {
   open: boolean;
   title: string;
@@ -35,7 +37,7 @@ function CloseButton(props: { label: string; onPress: () => void }) {
       role="button"
       accessibilityLabel={props.label}
       onPress={props.onPress}
-      class="size-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-interactive-hover"
+      class="size-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-interactive-hover pointer-coarse:size-9"
     >
       <Icon name="close" class="size-4" />
     </View>
@@ -45,11 +47,12 @@ function CloseButton(props: { label: string; onPress: () => void }) {
 /**
  * The tallest a panel's content gets: React's `max-h-[min(70vh,520px)]` (or the panel's own cap),
  * and never past what the window leaves above the keyboard and under the status bar (mobile.css:
- * 100dvh minus the keyboard inset minus max(0.75rem, the top inset)) less the 48 of the header.
+ * 100dvh minus the keyboard inset minus max(0.75rem, the top inset)) less the header with its line and
+ * the sheet's own top edge: 50, or 54 with the 36 px close button of a touch screen.
  */
 export function overlayContentMaxHeight(requested?: number) {
   const sheetMax = windowSize().height - keyboardFrame().height - Math.max(12, safeAreaInsets()().top);
-  return Math.min(requested ?? Math.min(windowSize().height * 0.7, 520), sheetMax - 48);
+  return Math.min(requested ?? Math.min(windowSize().height * 0.7, 520), sheetMax - (TOUCH ? 54 : 50));
 }
 
 function Sheet(props: MobileOverlayPanelProps) {

@@ -54,9 +54,11 @@ export function GitRepositoryUnreadableState(props: GitRepositoryUnreadableState
         fillContainer={false}
       >
         <View selectable class="w-full">
-          <Text class="w-full select-text text-start font-mono text-[12px] leading-[17px] text-foreground whitespace-pre-wrap break-words">
-            {props.message}
-          </Text>
+          {props.message ? (
+            <Text class="w-full select-text text-start font-mono text-[12px] leading-[17px] text-foreground whitespace-pre-wrap break-words">
+              {props.message}
+            </Text>
+          ) : null}
         </View>
       </ScrollableOverlay>
       <Button

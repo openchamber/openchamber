@@ -78,7 +78,7 @@ function Entry() {
     const app = root.querySelector("#root");
     const heading = [...(app?.querySelectorAll("h1") ?? [])].find((h) => [t("opencodeCompatibility.outdatedTitle"), t("opencodeCompatibility.title")].includes(h.textContent ?? ""));
     const gate = heading?.closest("section");
-    gate?.setAttribute("data-testid", `${UNIT}-compatibility`);
+    gate?.closest(".overlay-scrollbar-wrapper")?.setAttribute("data-testid", `${UNIT}-compatibility`);
     const actions = [...(gate?.querySelectorAll("button") ?? [])];
     actions.find((b) => b.textContent?.trim() === t("opencodeCompatibility.reconnect"))?.setAttribute("data-testid", `${UNIT}-compatibility-check`);
     const outage = root.querySelector('[role="alertdialog"]');

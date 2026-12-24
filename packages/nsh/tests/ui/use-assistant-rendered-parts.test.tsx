@@ -60,7 +60,7 @@ describe("useAssistantRenderedParts", () => {
   test("the first unsliced answer opens selection; a clipped beginning does not duplicate its checkbox", async () => {
     const app = await open();
     await app.press("id:assistant-begin-selection");
-    const checkbox = "id:assistant-all-first-select";
+    const checkbox = "id:assistant-all-first-select-checkbox";
     expect(app.accessibility(checkbox)?.name).toBe("Select answer");
     expect(app.accessibility(checkbox)?.checked).toBe("true");
     expect(app.shows("id:assistant-slice-first-select")).toBe(false);

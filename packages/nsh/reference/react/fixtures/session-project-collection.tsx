@@ -32,7 +32,7 @@ function Collection() {
   const renderList = ({ model, view, actions }: SessionProjectListProps) => (
     <div data-testid="collection-render-list" className="flex flex-col gap-2 p-2">
       {view.hasSessionSearchQuery ? model.searchEmptyState : model.sectionsForRender.length ? model.sectionsForRender.map(({ project, groups }) => (
-        <div key={project.id}>
+        <div key={project.id} className="flex flex-col items-start">
           <Button data-testid={`collection-project-${project.id}`} variant="ghost" size="sm" onClick={() => actions.toggleProject(project.id)}>{project.label}</Button>
           {groups.flatMap((group) => group.sessions.map(({ session }) => <span key={session.id} data-testid={`collection-session-${session.id}`}>{session.title}</span>))}
         </div>

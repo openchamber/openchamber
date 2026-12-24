@@ -100,7 +100,7 @@ export const partsUserContextPartStates: readonly PartsUserContextPartState[] = 
     payload: { kind: "file-quote", fileLabel: "docs/setup/INSTALL.md", startLine: 4, endLine: 9, quote: "bun install\nbun run dev", text: "" },
   },
   {
-    id: "parts-user-context-part-browser-comment",
+    id: "parts-user-context-part-browser-reply",
     width: 560,
     direction: "ltr",
     payload: {

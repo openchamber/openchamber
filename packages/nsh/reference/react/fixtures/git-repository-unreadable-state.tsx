@@ -23,14 +23,17 @@ const parts = [
 
 export function GitRepositoryUnreadableStateFixture() {
   const [apis] = useState(createWebAPIs);
+  const [restoreRecheck] = useState(() => {
+    const { recheckRepository } = useGitStore.getState();
+    useGitStore.setState({ recheckRepository: () => new Promise<boolean>(() => {}) });
+    return () => useGitStore.setState({ recheckRepository });
+  });
   const root = useRef<HTMLDivElement>(null);
   const { width, height, padding, gap } = gitRepositoryUnreadableStateLayout;
 
   useLayoutEffect(() => {
     const { locale, dictionary } = useI18nStore.getState();
-    const { recheckRepository } = useGitStore.getState();
     useI18nStore.setState({ locale: gitRepositoryUnreadableStateLocale, dictionary: dict });
-    useGitStore.setState({ recheckRepository: () => new Promise<boolean>(() => {}) });
 
     for (const { id, retrying } of gitRepositoryUnreadableStateStates) {
       const state = root.current?.querySelector(`[data-testid="${id}-frame"]`)?.firstElementChild;
@@ -42,10 +45,10 @@ export function GitRepositoryUnreadableStateFixture() {
     }
 
     return () => {
-      useGitStore.setState({ recheckRepository });
+      restoreRecheck();
       useI18nStore.setState({ locale, dictionary });
     };
-  }, []);
+  }, [restoreRecheck]);
 
   return (
     <I18nProvider>

@@ -15,6 +15,11 @@ describe("ReasoningBody", () => {
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
         expect({ id, inReact: expected !== undefined }).toEqual({ id, inReact: true });
         if (!expected) continue;
+        // React clips the collapsed text inside a box of no height. NSH does not draw it at all.
+        if (id === "reasoning-body-collapsed-text") {
+          expect({ id, shown: app.shows(`id:${id}`) }).toEqual({ id, shown: false });
+          continue;
+        }
         expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
           id, height: expected.bounds.height, fill: expected.background,
         });

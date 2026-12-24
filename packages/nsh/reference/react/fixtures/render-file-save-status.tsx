@@ -26,7 +26,7 @@ function Statuses() {
     <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 8, padding: 16 }}>
       <Tagger apply={tagStatuses} />
       {fileSaveStates.map((state) => (
-        <div key={state.id} dir={state.direction} data-testid={`${state.id}-frame`} style={{ width: state.width, minHeight: 24 }}>
+        <div key={state.id} dir={state.direction} data-testid={`${state.id}-frame`} style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", width: state.width, minHeight: 24 }}>
           {renderFileSaveStatus({ ...state, t, fileSaving: { isDirty: state.dirty, saveDraft: async () => true }, saveButtons: { saveCanvas: noop, saveDiagram: noop } }).status}
         </div>
       ))}
