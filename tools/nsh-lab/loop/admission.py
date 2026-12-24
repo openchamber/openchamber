@@ -66,14 +66,16 @@ class Line:
             return json.loads((self.history / f"{kind}.json").read_text())
         return []
 
-    def usual(self, kind, name, sides=None):
+    def usual(self, kind, name, size=None):
         """GiB, processors and seconds to the peak that this command will probably take. An earlier run in the same copy counts
-        most, but never for less than half of the others took: the next one may do more. A pair of as many `sides` tells more
-        than one with an app more or less."""
+        most, but never for less than half of the others took: the next one may do more. One of the same `size` tells more: a pair
+        with as many sides, a test run with as few files."""
         rows = self.past(kind)
-        # Its own runs count whatever their sides, unless there were more of them. Those of an older kit don't say.
-        own = [row["peak"] for row in rows if row["place"] == name and not (sides and (row.get("sides") or 0) > sides)][-3:]
-        alike = [row for row in rows if sides and row.get("sides") == sides]
+        def sized(row):  # A kit of before 24 December wrote the sides of a pair, or nothing.
+            return row.get("size", row.get("sides")) or 0
+        # Its own runs count whatever their size, unless they were larger.
+        own = [row["peak"] for row in rows if row["place"] == name and not (size and sized(row) > size)][-3:]
+        alike = [row for row in rows if size and sized(row) == size]
         rows = alike if len(alike) >= ENOUGH else rows
         if len(rows) < ENOUGH:
             return USUAL[kind]
@@ -173,7 +175,7 @@ class Line:
                 stand.append(row)
         return starts
 
-    def row(self, kind, name="", since=None, sides=None):
+    def row(self, kind, name="", since=None, size=None):
         rank = ORDINARY
         if kind == "test" and name.startswith("record_"):
             kind, rank = "record", RECORD
@@ -181,8 +183,8 @@ class Line:
             rank = REPLAY
         elif kind in ("tip", "seal"):
             rank = TIP
-        need, cores, settles = self.usual(kind, name, sides)
-        return dict(kind=kind, place=name, rank=rank, need=need, cores=cores, settles=settles, since=since or time.time(), sides=sides)
+        need, cores, settles = self.usual(kind, name, size)
+        return dict(kind=kind, place=name, rank=rank, need=need, cores=cores, settles=settles, since=since or time.time(), size=size)
 
     def fits(self, kind, name="", promised=()):
         """Whether such a command would start at once, after those that were promised a start."""
@@ -198,7 +200,7 @@ class Line:
         self.leave(place)
         # A pair waits for its bundle and then for its apps. It keeps its turn, or it would go through the whole line twice.
         place.since = getattr(place, "since", None) or time.time()
-        mine, waiting, looks = {**self.row(kind, place.name, place.since, getattr(place, "sides", None) if kind == "pair" else None), "offer": offer}, self.build.Waiting(), []
+        mine, waiting, looks = {**self.row(kind, place.name, place.since, getattr(place, "size", {}).get(kind)), "offer": offer}, self.build.Waiting(), []
         name = f"{mine['rank']}-{place.since:017.3f}-{os.getpid()}"
         self.waiting.mkdir(parents=True, exist_ok=True)
         ticket, part = self.waiting / name, self.waiting / f".{name}"
@@ -297,7 +299,8 @@ class Line:
             with self.locked():
                 rows = self.past(row["kind"])[1 - KNOWN:]
                 self.build.write(self.history / f"{row['kind']}.json", json.dumps([*rows, dict(
-                    place=row["place"], peak=round(row["peak"], 2), at=round(row.get("at", 0)), cores=round(row["total"] / row["seconds"], 2), sides=row["sides"])]))
+                    place=row["place"], peak=round(row["peak"], 2), at=round(row.get("at", 0)), cores=round(row["total"] / row["seconds"], 2), size=row["size"],
+                    **({"sides": row["size"]} if row["kind"] == "pair" else {}))]))  # Kits of 24 December read this name.
         path.unlink(missing_ok=True)
         (self.live / path.name).unlink(missing_ok=True)
         held.close()

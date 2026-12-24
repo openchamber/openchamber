@@ -105,14 +105,23 @@ class MemoryTests(unittest.TestCase):
         self.assertEqual(self.line.usual("pair", "chat")[0], 5)
         self.assertEqual(self.line.usual("pair", "small")[0], 0.5)
         self.past("pair", *((f"p{n}", 3 + n % 2, 2, 1) for n in range(10)))
-        rows = [{**row, "sides": 2 + number % 2} for number, row in enumerate(self.line.past("pair"))]
+        rows = [{**row, "size" if number % 4 < 2 else "sides": 2 + number % 2} for number, row in enumerate(self.line.past("pair"))]
         (self.line.history / "pair.json").write_text(json.dumps(rows))
-        self.assertEqual([self.line.usual("pair", "new", sides)[0] for sides in (None, 1, 2, 3)], [4, 4, 3, 4], "one side is not known yet")
+        self.assertEqual([self.line.usual("pair", "new", size)[0] for size in (None, 1, 2, 3)], [4, 4, 3, 4], "one side is not known yet")
         for before, need in ((None, 4.8), (1, 4.8), (2, 4.8), (3, 3)):
-            (self.line.history / "pair.json").write_text(json.dumps([{**rows[0], "place": "chat", "peak": 4.8, "sides": before}, *rows]))
+            (self.line.history / "pair.json").write_text(json.dumps([{**rows[0], "place": "chat", "peak": 4.8, "size": before}, *rows]))
             self.assertEqual(self.line.usual("pair", "chat", 2)[0], need, before)
         self.past("pair", *((f"p{n}", 1, 32, 1) for n in range(9)))
         self.assertEqual(self.line.usual("pair", "new")[1], 16)
+
+    def test_a_test_run_reserves_by_its_size(self):
+        names = [f"{number}.test.tsx" for number in range(11)]
+        runs = (names[:1], names[:3], names[:4], names[:10], names, ["--affected"], ["--record", "a"], ["unit:a"] * 5)
+        self.assertEqual([self.worker.size_of(files) for files in runs], [1, 1, 2, 2, 3, 3, 3, 1])
+        rows = [dict(place=f"p{n}", peak=peak, cores=1, at=1, size=size) for size, peak in ((1, 0.9), (2, 1.1), (3, 3.5)) for n in range(5)]
+        self.line.history.mkdir(parents=True, exist_ok=True)
+        (self.line.history / "test.json").write_text(json.dumps(rows))
+        self.assertEqual([self.line.row("test", "new", size=size)["need"] for size in (1, 2, 3, None)], [0.9, 1.1, 3.5, 3.5])
 
     def test_one_that_once_took_everything_still_starts(self):
         self.past("test", *((f"p{n}", 1, 1, 1) for n in range(9)), ("chat", 28, 2, 7))
@@ -326,6 +335,7 @@ class MemoryTests(unittest.TestCase):
                 mock.patch.object(self.worker, "old_page"), mock.patch.object(self.worker.subprocess, "run") as systemd:
             def run(command, **_):
                 steps.append((" ".join(map(str, command)), [row["kind"] for row in self.line.running()]))
+                self.sizes = [row["size"] for row in self.line.running()]
                 ended = next(str(part) for part in command if str(part).startswith("ExecStopPost=")).split("> ")[1].rstrip("'")
                 Path(ended).write_text(self.ended + "\n")
                 return subprocess.CompletedProcess(command, int(self.ended == "oom-kill" and "__prepare_host__" in steps[-1][0]))
@@ -338,7 +348,7 @@ class MemoryTests(unittest.TestCase):
                 self.assertNotIn("OOMPolicy", host)
                 self.assertIn("tests/run.py a.test.tsx", runner)
                 self.assertNotIn("CPUWeight", runner)
-                self.assertEqual((compiling, testing), (["rust"], ["test"]))
+                self.assertEqual((compiling, testing, self.sizes), (["rust"], ["test"], [1]))
                 self.ended = "oom-kill"
                 with self.assertRaises(SystemExit) as stopped:
                     self.worker.test(place, ["a.test.tsx"])

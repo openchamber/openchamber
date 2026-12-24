@@ -1118,11 +1118,21 @@ def runner(place, args, tip, native):
     return code
 
 
+def size_of(files):
+    """Of a test run, for the memory it reserves. On 24 December up to 3 files took 0.9 GiB, up to 10 took 1.1 and more took 3.5:
+    ten run at once. Units are compared one after another."""
+    if any(file.startswith("--") for file in files):
+        return 3
+    named = sum(not file.startswith("unit:") for file in files)
+    return 1 if named <= 3 else 2 if named <= 10 else 3
+
+
 def test(place, files):
     (place.folder / "verdict.json").unlink(missing_ok=True)
     whole, begun = True, time.time()
     if not files or files == ["--wide"]:
         files = ["--affected", *files]
+    place.size = {"test": size_of(files)}
     failed = 0
     units = [file.removeprefix("unit:") for file in files if file.startswith("unit:")]
     if units:
@@ -1379,7 +1389,7 @@ def pair(place, arguments):
     if not set(sides) <= set(SIDES) or len(set(sides)) < len(sides):
         sys.exit(f"Sides are {', '.join(SIDES)}, each once at most")
     stop_unit(f"{place.unit}-pages", *place.stands())
-    place.sides = len(sides)
+    place.size = {"pair": len(sides)}
     try:
         stale = place.read().get("shown") != place.read()["tree"] or place.read().get("fast")
         # Cargo needs more memory than the servers leave, so it goes first and alone.
