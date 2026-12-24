@@ -192,7 +192,23 @@ describe('goal notification', () => {
         { kind: 'goal', title: 'Ціль завершена', body: 'Ship it', tag: 'goal-ses_goal', requireHidden: true },
         { kind: 'goal', title: 'Ціль заблокована', body: 'Ship it — No access' },
       ]);
-      expect(made.sendApnsToAllUiSessions).toHaveBeenCalledTimes(2);
+      expect(made.sendApnsToAllUiSessions.mock.calls.map(([payload]) => payload.title)).toEqual(['Ціль завершена', 'Ціль заблокована']);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('holds the goal of a session another agent runs to the subagent switch, and of a squad worker to silence', async () => {
+    const ownWork = { kind: 'operator-child', parentID: 'ses_owner' };
+    const squad = { kind: 'workflow-agent', parentID: 'ses_owner', poolId: 'pool_1' };
+    try {
+      for (const [openchamber, notifyOnSubtasks, sent] of [[ownWork, false, 0], [ownWork, true, 1], [squad, true, 0], [undefined, false, 1]]) {
+        vi.stubGlobal('fetch', vi.fn(async () => Response.json({ data: { id: 'ses_goal', metadata: { openchamber } } })));
+        const made = makeRuntime({ settings: { notifyOnSubtasks }, isAnyInteractiveClientVisible: () => false });
+        await made.runtime.notifyGoalSettled(settled('complete'));
+        expect(made.emitDesktopNotification).toHaveBeenCalledTimes(sent);
+        expect(made.sendApnsToAllUiSessions).toHaveBeenCalledTimes(sent);
+      }
     } finally {
       vi.unstubAllGlobals();
     }

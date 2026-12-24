@@ -985,7 +985,7 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
     }
   };
 
-  const sendSettlePush = async ({ sessionId, directory, type, tag, title, body }: SettleNotice & { type: NotificationKind; tag: string }) => {
+  const sendSettlePush = async ({ sessionId, directory, type, tag, title, body, scenarioTitle }: SettleNotice & { type: NotificationKind; tag: string; scenarioTitle?: string }) => {
     const claim = await claimPushTag(tag, { sessionId });
     let sessionName = '';
     try {
@@ -1009,6 +1009,7 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
         title,
         body,
         phoneBody: phoneBodyOf(title, body) || title,
+        scenarioTitle,
         claim,
         tag,
         data: {
@@ -1026,7 +1027,8 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
   };
 
   const notifyGoalSettled = createGoalNotifier({
-    readSettings: readSettingsFromDisk, isWindowFocused: () => getIsWindowFocused?.() === true, showInOpenClients, sendSettlePush,
+    readSettings: readSettingsFromDisk, isWindowFocused: () => getIsWindowFocused?.() === true,
+    isSquadWorker, parentIdOf: fetchSessionParentId, showInOpenClients, sendSettlePush,
   });
 
   const notifyAutoReviewEnded = async ({ sessionId, directory, status, error }: Parameters<NonNullable<AutoReviewOptions['onRunEnded']>>[0]) => {
