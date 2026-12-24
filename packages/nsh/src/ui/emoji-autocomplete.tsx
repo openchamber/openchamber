@@ -1,11 +1,12 @@
 import { effect, signal, Text, View } from "nsh";
-import type { ScrollRef, ViewStyle } from "nsh";
+import type { ScrollRef, ViewRef, ViewStyle } from "nsh";
 
 import type { InlinePickerHandle } from "@/components/inline-picker/useInlinePicker";
 import type { EmojiEntry } from "@/lib/emoji/shortcodes";
 import { cx } from "./class-names";
 import { FLOATING_SHADOW } from "./elevation";
 import { ScrollableOverlay } from "./scrollable-overlay";
+import { animateHeightOn } from "./size-morph";
 
 export type EmojiAutocompleteHandle = InlinePickerHandle;
 
@@ -72,11 +73,14 @@ export function EmojiAutocomplete(props: EmojiAutocompleteProps) {
     },
   });
 
-  return () => {
-    if (results().length === 0) return null;
-    const maxHeight = props.style?.maxHeight === undefined ? props.mobileMaxHeight ?? props.maxHeight : undefined;
-    return (
+  let popup: ViewRef | undefined;
+  animateHeightOn(() => String(results().length), () => popup);
+  const maxHeight = () => props.style?.maxHeight === undefined ? props.mobileMaxHeight ?? props.maxHeight : undefined;
+
+  return (
+    <If when={results().length > 0}>
       <View
+        ref={(ref) => { popup = ref; }}
         testID={props.testID}
         role="list"
         class={cx(
@@ -84,7 +88,7 @@ export function EmojiAutocomplete(props: EmojiAutocompleteProps) {
           "absolute bottom-full z-[100] mb-2 w-full min-w-0 max-w-[280px] max-h-64 flex-col rounded-xl bg-oc-glass-popover backdrop-blur-[22px] dark:backdrop-blur-[26px]",
           FLOATING_SHADOW,
         )}
-        style={maxHeight === undefined ? props.style : { ...props.style, maxHeight }}
+        style={maxHeight() === undefined ? props.style : { ...props.style, maxHeight: maxHeight() }}
       >
         <View class="min-h-0 shrink" onLayout={(event) => { viewport = event.bounds.size.height; }}>
         <ScrollableOverlay
@@ -114,6 +118,6 @@ export function EmojiAutocomplete(props: EmojiAutocompleteProps) {
         </ScrollableOverlay>
         </View>
       </View>
-    );
-  };
+    </If>
+  );
 }

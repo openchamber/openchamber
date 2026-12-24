@@ -1,4 +1,4 @@
-import { View } from "nsh";
+import { computed, untracked, View } from "nsh";
 import type { AutocompleteKind } from "@/components/chat/composer/language/triggers";
 import type { GuestMention } from "@/lib/guests/mentions";
 import type { Session } from "@/lib/opencode/model";
@@ -13,6 +13,7 @@ import type { EmojiAutocompleteHandle, EmojiAutocompleteProps } from "./emoji-au
 import { FileMentionAutocomplete } from "./file-mention-autocomplete";
 import type { FileMentionAutocompleteProps, FileMentionHandle } from "./file-mention-autocomplete";
 import { GlassPopupMotion } from "./glass-popup-motion";
+import { liveProps } from "./live-props";
 import { SkillAutocomplete } from "./skill-autocomplete";
 import type { SkillAutocompleteHandle, SkillAutocompleteProps } from "./skill-autocomplete";
 import { SnippetAutocomplete } from "./snippet-autocomplete";
@@ -84,21 +85,29 @@ function caretStyle(position: AutocompleteOverlayPosition | null): CaretStyle | 
 }
 
 type PopupProps = ComposerAutocompletePopupsProps & {
-  open: AutocompleteKind;
   snippets: readonly Snippet[];
   openQuickCreate: (request: SnippetQuickCreate) => void;
 };
 
 const loadSnippets = () => useSnippetsStore.getState().loadSnippets();
 
+function heldCaretStyle(position: AutocompleteOverlayPosition | null) {
+  const style = caretStyle(position);
+  if (!position || !style?.transform) return style;
+  return { ...style, top: "auto" as const, bottom: -position.top, transform: undefined };
+}
+
+const NO_PROPS = {};
+
 function AutocompletePopup(props: PopupProps) {
-  return () => {
-    const style = caretStyle(props.overlayPosition);
-    switch (props.open) {
+  const kind = computed(() => props.open);
+  const style = computed(() => heldCaretStyle(props.overlayPosition));
+  const popup = (open: AutocompleteKind) => {
+    switch (open) {
       case "command":
-        return <CommandAutocomplete {...props.commandProps} currentSessionId={props.currentSessionId} ref={props.commandRef} searchQuery={props.query} onCommandSelect={props.onCommandSelect} onClose={props.onClose} style={style} />;
+        return <CommandAutocomplete {...liveProps(() => props.commandProps ?? NO_PROPS)} currentSessionId={props.currentSessionId} ref={props.commandRef} searchQuery={props.query} onCommandSelect={props.onCommandSelect} onClose={props.onClose} style={caretStyle(props.overlayPosition)} />;
       case "skill":
-        return <SkillAutocomplete {...props.skillProps} ref={props.skillRef} searchQuery={props.query} onSkillSelect={props.onSkillSelect} onClose={props.onClose} style={style} />;
+        return <SkillAutocomplete {...liveProps(() => props.skillProps ?? NO_PROPS)} ref={props.skillRef} searchQuery={props.query} onSkillSelect={props.onSkillSelect} onClose={props.onClose} style={style()} />;
       case "snippet":
         return (
           <SnippetAutocomplete
@@ -111,13 +120,13 @@ function AutocompletePopup(props: PopupProps) {
             loadSnippets={loadSnippets}
             openQuickCreate={props.openQuickCreate}
             onClose={props.onClose}
-            style={style}
+            style={style()}
           />
         );
       case "mention":
         return (
           <FileMentionAutocomplete
-            {...props.mentionProps}
+            {...liveProps(() => props.mentionProps ?? NO_PROPS)}
             testID={props.testID ? `${props.testID}-mention` : undefined}
             ref={props.mentionRef}
             searchQuery={props.query}
@@ -127,28 +136,32 @@ function AutocompletePopup(props: PopupProps) {
             onExtensionMentionSelect={props.onExtensionMentionSelect}
             currentSessionId={props.currentSessionId}
             onClose={props.onClose}
-            style={style}
+            style={style()}
           />
         );
       case "emoji":
-        return <EmojiAutocomplete {...props.emojiProps} ref={props.emojiRef} searchQuery={props.query} onEmojiSelect={props.onEmojiSelect} onClose={props.onClose} style={style} />;
+        return <EmojiAutocomplete {...liveProps(() => props.emojiProps ?? NO_PROPS)} ref={props.emojiRef} searchQuery={props.query} onEmojiSelect={props.onEmojiSelect} onClose={props.onClose} style={style()} />;
     }
+  };
+  return () => {
+    const open = kind();
+    return open ? untracked(() => popup(open)) : null;
   };
 }
 
 export function ComposerAutocompletePopups(props: ComposerAutocompletePopupsProps) {
   const snippets = select(useSnippetsStore, (state) => state.snippets);
+  const kind = computed(() => props.open);
   return () => {
-    const open = props.open;
     return (
       <>
-        {open ? (
+        {kind() ? (
           <GlassPopupMotion pace="brief" class="absolute inset-x-0 top-0 z-[100] h-0 origin-top-left rtl:origin-top-right">
             <View testID={props.testID} class="relative h-0 w-full">
               {/* "Add new snippet" opens the app-level New snippet dialog through the store, as React does
                   (testbuild/AppRoot.tsx hosts it): these popups are made again as the picker closes, so a
                   dialog of their own was gone before it could show. */}
-              <AutocompletePopup {...props} open={open} snippets={snippets()} openQuickCreate={useSnippetsStore.getState().openQuickCreate} />
+              <AutocompletePopup {...props} snippets={snippets()} openQuickCreate={useSnippetsStore.getState().openQuickCreate} />
             </View>
           </GlassPopupMotion>
         ) : null}

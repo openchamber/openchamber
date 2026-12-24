@@ -13,6 +13,7 @@ import { t } from "../lib/i18n";
 import { AutocompleteRowDetail, autocompleteRowHeight, autocompleteRowText } from "./autocomplete-row-parts";
 import { FLOATING_SHADOW } from "./elevation";
 import { ScrollableOverlay } from "./scrollable-overlay";
+import { animateHeightOn } from "./size-morph";
 
 type CommandSource = "openchamber" | "opencode" | "extension";
 
@@ -261,11 +262,7 @@ export function CommandAutocomplete(props: CommandAutocompleteProps) {
     return typeof height === "number" ? height : undefined;
   };
   let popup: ViewRef | undefined;
-  effect(() => {
-    naturalHeight();
-    maxHeight();
-    popup?.animateLayout({ type: "spring", springDamping: 1, duration: 294 });
-  });
+  animateHeightOn(() => String(commands().length), () => popup);
   const part = (name: string) => props.testID ? `${props.testID}-${name}` : undefined;
 
   return (
@@ -297,34 +294,32 @@ export function CommandAutocomplete(props: CommandAutocompleteProps) {
               style={{ height: boxHeight(), maxHeight: maxHeight() }}
             >
               <ScrollableOverlay outerClass="flex-1 min-h-0" contentClass="p-1" class="overscroll-none">
-                <Each of={commands()} key={(command) => command.id}>
-                  {(command, index) => {
-                    const id = command().id;
-                    const scope = () => command().isOpenChamber ? "openchamber" : command().isBuiltIn ? "opencode" : command().scope === "project" ? "project" : command().scope ? "user" : null;
-                    cleanup(() => { refs.delete(id); });
-                    return (
-                      <View
-                        testID={part(`row-${index()}`)}
-                        ref={(ref) => {
-                          refs.set(id, ref);
-                          if (selectedIndex() === index()) reveal(ref);
-                        }}
-                        role="option"
-                        accessibilityLabel={`/${command().name}`}
-                        accessibilityState={{ selected: selectedIndex() === index() }}
-                        focusable={false}
-                        onPress={() => props.onCommandSelect(command())}
-                        onMouseMove={({ pointerType }) => {
-                          if (pointerType !== "touch" && selectedIndex() !== index()) selectIndex(index());
-                        }}
-                        class={`${mobile() ? "h-[35px]" : "h-8"} shrink-0 flex-row items-center gap-2 px-2 py-1.5 cursor-pointer rounded-lg ${autocompleteRowText(mobile())} ${selectedIndex() === index() ? "bg-interactive-selection text-interactive-selection-foreground" : ""}`}
-                      >
-                        <Text class="max-w-[60%] shrink-0 truncate font-medium">{`/${command().name}`}</Text>
-                        <AutocompleteRowDetail scope={scope()} extension={command().extensionName} description={command().description} />
-                      </View>
-                    );
-                  }}
-                </Each>
+                {() => commands().map((command, index) => {
+                  const id = command.id;
+                  const scope = () => command.isOpenChamber ? "openchamber" : command.isBuiltIn ? "opencode" : command.scope === "project" ? "project" : command.scope ? "user" : null;
+                  cleanup(() => { refs.delete(id); });
+                  return (
+                    <View
+                      testID={part(`row-${index}`)}
+                      ref={(ref) => {
+                        refs.set(id, ref);
+                        if (selectedIndex() === index) reveal(ref);
+                      }}
+                      role="option"
+                      accessibilityLabel={`/${command.name}`}
+                      accessibilityState={{ selected: selectedIndex() === index }}
+                      focusable={false}
+                      onPress={() => props.onCommandSelect(command)}
+                      onMouseMove={({ pointerType }) => {
+                        if (pointerType !== "touch" && selectedIndex() !== index) selectIndex(index);
+                      }}
+                      class={`${mobile() ? "h-[35px]" : "h-8"} shrink-0 flex-row items-center gap-2 px-2 py-1.5 cursor-pointer rounded-lg ${autocompleteRowText(mobile())} ${selectedIndex() === index ? "bg-interactive-selection text-interactive-selection-foreground" : ""}`}
+                    >
+                      <Text class="max-w-[60%] shrink-0 truncate font-medium">{`/${command.name}`}</Text>
+                      <AutocompleteRowDetail scope={scope()} extension={command.extensionName} description={command.description} />
+                    </View>
+                  );
+                })}
                 <If when={!commands().length}>
                   <Text testID={part("empty")} class={`px-2 py-1.5 ${autocompleteRowText(mobile())} text-muted-foreground`}>
                     {t("chat.commandAutocomplete.empty")}

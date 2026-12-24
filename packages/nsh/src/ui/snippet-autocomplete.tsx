@@ -1,5 +1,5 @@
 import { effect, signal, Text, View } from "nsh";
-import type { ScrollRef, ViewStyle } from "nsh";
+import type { ScrollRef, ViewRef, ViewStyle } from "nsh";
 
 import { matchesFuzzyQuery } from "@/lib/search/fuzzySearch";
 import { findSnippetByTrigger, isValidSnippetName } from "@/lib/snippetNames";
@@ -12,6 +12,7 @@ import { FLOATING_SHADOW } from "./elevation";
 import { Icon } from "./icon";
 import type { IconName } from "./icon";
 import { ScrollableOverlay } from "./scrollable-overlay";
+import { animateHeightOn } from "./size-morph";
 
 export type SnippetAutocompleteHandle = { handleKeyDown: (key: string) => boolean };
 
@@ -149,33 +150,14 @@ export function SnippetAutocomplete(props: SnippetAutocompleteProps) {
     },
   });
 
-  return () => {
+  let popup: ViewRef | undefined;
+  animateHeightOn(() => `${actions().length} ${filteredSnippets().length}`, () => popup);
+  const maxHeight = () => props.style?.maxHeight === undefined ? props.mobileMaxHeight ?? props.maxHeight : undefined;
+  const rows = () => {
     const currentActions = actions();
     const currentSnippets = filteredSnippets();
-    const maxHeight = props.style?.maxHeight === undefined ? props.mobileMaxHeight ?? props.maxHeight : undefined;
     return (
-      <View
-        testID={props.testID}
-        role="list"
-        class={cx(
-          props.style?.left === undefined && "start-0",
-          "absolute bottom-full z-[100] mb-2 w-full min-w-0 max-w-[420px] max-h-64 flex-col rounded-xl bg-oc-glass-popover backdrop-blur-[22px] dark:backdrop-blur-[26px]",
-          FLOATING_SHADOW,
-        )}
-        style={maxHeight === undefined ? props.style : { ...props.style, maxHeight }}
-      >
-        <View class="min-h-0 shrink" onLayout={(event) => { viewport = event.bounds.size.height; }}>
-          <ScrollableOverlay
-            ref={(ref) => { scroller = ref; }}
-            onScroll={(event) => {
-              scrollY = event.offset.y;
-              viewport = event.size.height;
-            }}
-            outerClass="shrink"
-            fillContainer={false}
-            class="min-h-0 shrink"
-            contentClass="p-1"
-          >
+      <>
             {currentActions.map((action, index) => (
               <View
                 testID={part(props.testID, `action-${action.id}`)}
@@ -209,6 +191,35 @@ export function SnippetAutocomplete(props: SnippetAutocompleteProps) {
             }) : (
               <Text testID={part(props.testID, "empty")} class={cx(LABEL, "px-2 py-1.5 text-muted-foreground")}>{t("chat.snippetAutocomplete.empty")}</Text>
             )}
+      </>
+    );
+  };
+
+  return (
+      <View
+        ref={(ref) => { popup = ref; }}
+        testID={props.testID}
+        role="list"
+        class={cx(
+          props.style?.left === undefined && "start-0",
+          "absolute bottom-full z-[100] mb-2 w-full min-w-0 max-w-[420px] max-h-64 flex-col rounded-xl bg-oc-glass-popover backdrop-blur-[22px] dark:backdrop-blur-[26px]",
+          FLOATING_SHADOW,
+        )}
+        style={maxHeight() === undefined ? props.style : { ...props.style, maxHeight: maxHeight() }}
+      >
+        <View class="min-h-0 shrink" onLayout={(event) => { viewport = event.bounds.size.height; }}>
+          <ScrollableOverlay
+            ref={(ref) => { scroller = ref; }}
+            onScroll={(event) => {
+              scrollY = event.offset.y;
+              viewport = event.size.height;
+            }}
+            outerClass="shrink"
+            fillContainer={false}
+            class="min-h-0 shrink"
+            contentClass="p-1"
+          >
+            {rows}
           </ScrollableOverlay>
         </View>
         {useUIStore((state) => state.isMobile) ? null : (
@@ -217,6 +228,5 @@ export function SnippetAutocomplete(props: SnippetAutocompleteProps) {
           </Text>
         )}
       </View>
-    );
-  };
+  );
 }

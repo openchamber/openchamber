@@ -8,6 +8,7 @@ import { select as selectStore } from "../state/bind";
 import { AutocompleteLoadingRow, AutocompleteRowDetail, autocompleteRowText } from "./autocomplete-row-parts";
 import { FLOATING_SHADOW } from "./elevation";
 import { ScrollableOverlay } from "./scrollable-overlay";
+import { animateHeightOn } from "./size-morph";
 
 export interface SkillInfo {
   name: string;
@@ -78,22 +79,19 @@ export function SkillAutocomplete(props: SkillAutocompleteProps) {
     };
   });
 
-  let previous: readonly SkillInfo[] | undefined;
+  let previous: string | undefined;
   let previousQuery: string | undefined;
-  let previousLength: number | undefined;
   effect(() => {
     const items = skills();
     const query = props.searchQuery;
-    if (previousLength !== undefined && previousLength !== items.length) {
-      popup?.animateLayout({ type: "spring", springDamping: 1, duration: 294 });
-    }
-    previousLength = items.length;
-    if (previous !== items || previousQuery !== query) {
-      previous = items;
+    const names = items.map((item) => item.name).join("\n");
+    if (previous !== names || previousQuery !== query) {
+      previous = names;
       previousQuery = query;
       select(0);
     }
   });
+  animateHeightOn(() => `${skills().length} ${props.skillsLoading === true}`, () => popup);
   const popupStyle = () => {
     const maxHeight = props.style?.maxHeight ?? props.mobileMaxHeight;
     const style: ViewStyle = { ...props.style };

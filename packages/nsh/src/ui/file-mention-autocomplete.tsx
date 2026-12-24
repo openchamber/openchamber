@@ -25,6 +25,7 @@ import { FLOATING_SHADOW } from "./elevation";
 import { GuestIcon } from "./guest-rail-icon";
 import { Icon } from "./icon";
 import { ScrollableOverlay } from "./scrollable-overlay";
+import { animateHeightOn } from "./size-morph";
 import { t } from "../lib/i18n";
 
 const AGENTS_SHOWN_WITHOUT_QUERY = 6;
@@ -377,6 +378,9 @@ export function FileMentionAutocomplete(props: FileMentionAutocompleteProps) {
     selectedIndex.set(selectedId === undefined ? 0 : Math.max(mentionRowIds(next).indexOf(selectedId), 0));
   });
 
+  let popup: ViewRef | undefined;
+  animateHeightOn(() => `${rowCount(view())} ${view().moreAgents} ${listState()}`, () => popup);
+
   const rowRefs: (ViewRef | undefined)[] = [];
   const reveal = (index: number) => rowRefs[index]?.reveal({ vertical: "nearest", animated: false });
 
@@ -547,6 +551,7 @@ export function FileMentionAutocomplete(props: FileMentionAutocompleteProps) {
 
   return (
     <View
+      ref={(ref) => { popup = ref; }}
       testID={props.testID}
       class={`absolute bottom-full ${props.style?.left === undefined ? "start-0" : ""} z-[100] mb-2 max-h-64 w-full min-w-0 max-w-[560px] flex-col rounded-xl bg-oc-glass-popover text-surface-elevated-foreground antialiased backdrop-blur-[22px] dark:backdrop-blur-[26px] ${FLOATING_SHADOW}`}
       style={containerStyle()}

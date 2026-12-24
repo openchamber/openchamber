@@ -17,3 +17,13 @@ export function createSizeMorph(size: () => number | null, view: () => ViewRef |
   });
   return displayed;
 }
+
+export function animateHeightOn(content: () => string, view: () => ViewRef | undefined): void {
+  let shown = untracked(content);
+  effect(() => {
+    const next = content();
+    if (next === shown) return;
+    shown = next;
+    untracked(view)?.animateLayout({ type: "spring", springDamping: 1, duration: 294 });
+  });
+}

@@ -262,14 +262,13 @@ function ComposerForm(props: ComposerFormProps) {
                   onTypeThrough={(text: string) => offer().resolve("inline", true, text)}
                 />}</Each>}
               </If>
-              {() => {
-                const autocomplete = props.autocomplete;
-                return autocomplete ? <ComposerAutocompletePopups
-                  {...autocomplete} onSessionSelect={props.isVSCode ? undefined : autocomplete.onSessionSelect}
-                  onExtensionMentionSelect={props.isVSCode || props.isBtwActive ? undefined : autocomplete.onExtensionMentionSelect}
+              <If when={props.autocomplete}>
+                {(autocomplete) => <ComposerAutocompletePopups
+                  {...liveProps(autocomplete)} onSessionSelect={props.isVSCode ? undefined : autocomplete().onSessionSelect}
+                  onExtensionMentionSelect={props.isVSCode || props.isBtwActive ? undefined : autocomplete().onExtensionMentionSelect}
                   currentSessionId={props.sessionId}
-                /> : null;
-              }}
+                />}
+              </If>
               <View class={`flex flex-col ${expanded() ? "relative min-h-0 flex-1" : ""}`} style={{ borderRadius: props.radius }}>
                 <View class={expanded() ? "absolute inset-x-0 bottom-0 h-0" : "relative h-0"}>
                   {props.historySearchOpen && props.historySearch ? <PromptHistorySearchPanel {...props.historySearch} testID={id("history")} /> : null}

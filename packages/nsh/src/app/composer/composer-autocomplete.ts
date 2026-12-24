@@ -191,6 +191,20 @@ export function createComposerAutocomplete(options: {
     handles[name] = handle;
   };
 
+  const refs = {
+    commandRef: ref<CommandAutocompleteHandle>("command"),
+    skillRef: ref<SkillAutocompleteHandle>("skill"),
+    snippetRef: ref<SnippetAutocompleteHandle>("snippet"),
+    mentionRef: ref<FileMentionHandle>("mention"),
+    emojiRef: ref<EmojiAutocompleteHandle>("emoji"),
+  };
+  const refreshCommands = computed(() => {
+    const directory = options.directory();
+    return () => {
+      if (directory) void useCommandsStore.getState().loadCommands(directory);
+    };
+  });
+  const { searchFiles, invalidateDirectory } = useFileSearchStore.getState();
   const frameBinding = { ref: frame.set, onLayout: () => frameLayout.update((revision) => revision + 1) };
   const popups = (): Omit<ComposerAutocompletePopupsProps, "currentSessionId"> & { frame: typeof frameBinding } => {
     const current = state();
@@ -199,11 +213,7 @@ export function createComposerAutocomplete(options: {
       query: query(),
       frame: frameBinding,
       overlayPosition: current ? placement(current, origins()) : null,
-      commandRef: ref<CommandAutocompleteHandle>("command"),
-      skillRef: ref<SkillAutocompleteHandle>("skill"),
-      snippetRef: ref<SnippetAutocompleteHandle>("snippet"),
-      mentionRef: ref<FileMentionHandle>("mention"),
-      emojiRef: ref<EmojiAutocompleteHandle>("emoji"),
+      ...refs,
       onCommandSelect: (command) => {
         if (options.runCommand?.(command)) {
           close();
@@ -232,10 +242,7 @@ export function createComposerAutocomplete(options: {
       commandProps: {
         guestCommands: options.guestCommands(),
         commandsWithMetadata: commands().filter((command) => isCommandOfferedInComposer(command, goalModeEnabled())),
-        refreshCommands: () => {
-          const directory = untracked(options.directory);
-          if (directory) void useCommandsStore.getState().loadCommands(directory);
-        },
+        refreshCommands: refreshCommands(),
       },
       mentionProps: {
         directory: options.directory() || undefined,
@@ -246,8 +253,8 @@ export function createComposerAutocomplete(options: {
         onStaleRecentPath: dropStaleRecentPath,
         showHidden: showHidden(),
         showGitignored: showGitignored(),
-        searchFiles: (directory, search, limit, searchOptions) => useFileSearchStore.getState().searchFiles(directory, search, limit, searchOptions),
-        invalidateDirectory: (directory) => useFileSearchStore.getState().invalidateDirectory(directory),
+        searchFiles,
+        invalidateDirectory,
       },
       emojiProps: {
         results: emojiResults(),
@@ -260,5 +267,5 @@ export function createComposerAutocomplete(options: {
     };
   };
 
-  return { composerProps, popups };
+  return { composerProps, popups: computed(popups) };
 }
