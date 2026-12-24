@@ -370,6 +370,152 @@
     },
     "review-flow-info": "color-mix(in srgb, var(--status-info) 10%, var(--surface-background))",
     "review-flow-info-border": "color-mix(in srgb, var(--status-info) 35%, var(--interactive-border))",
+    "oc-title-rest-selected": "color-mix(in oklab, var(--interactive-selection-foreground) 50%, var(--muted-foreground))",
+    "oc-selected-hover": {
+      "over": [
+        "var(--interactive-selection)",
+        "color-mix(in oklab, var(--interactive-hover) 60%, transparent)"
+      ]
+    },
+    "oc-tile-hover": {
+      "light": "color-mix(in srgb, var(--foreground) 7%, transparent)",
+      "dark": "color-mix(in srgb, var(--foreground) 5.5%, transparent)"
+    },
+    "tile-hover": {
+      "light": "color-mix(in srgb, var(--foreground) 7%, transparent)",
+      "dark": "color-mix(in srgb, var(--foreground) 5.5%, transparent)"
+    },
+    "oc-glass-panel": {
+      "light": "color-mix(in srgb, var(--surface-muted) 52%, transparent)",
+      "dark": "color-mix(in srgb, var(--surface-muted) 50%, transparent)"
+    },
+    "qr-scanner-scrim": "color-mix(in srgb, var(--surface-background) 18%, transparent)",
+    "btn-default-bg-focus": {
+      "light": {
+        "over": [
+          "var(--interactive-hover)",
+          "color-mix(in srgb, var(--primary-base) 10%, var(--background))"
+        ]
+      },
+      "dark": {
+        "over": [
+          "color-mix(in srgb, var(--foreground) 1%, transparent)",
+          "color-mix(in srgb, var(--primary-base) 16%, transparent)"
+        ]
+      }
+    },
+    "review-flow-start-focus": {
+      "light": {
+        "over": [
+          "var(--interactive-hover)",
+          "color-mix(in srgb, var(--primary-base) 10%, var(--background))"
+        ]
+      },
+      "dark": {
+        "over": [
+          "var(--interactive-hover)",
+          "color-mix(in srgb, var(--primary-base) 16%, transparent)"
+        ]
+      }
+    },
+    "file-discard-save": {
+      "light": "var(--status-success-background)",
+      "dark": {
+        "over": [
+          "color-mix(in srgb, var(--foreground) 1%, transparent)",
+          "var(--surface-elevated)"
+        ]
+      }
+    },
+    "file-discard-save-hover": {
+      "light": {
+        "over": [
+          "var(--interactive-hover)",
+          "color-mix(in oklab, var(--status-success) 20%, transparent)"
+        ]
+      },
+      "dark": {
+        "over": [
+          "var(--interactive-hover)",
+          "var(--surface-elevated)"
+        ]
+      }
+    },
+    "file-discard-save-focus": {
+      "light": {
+        "over": [
+          "var(--interactive-hover)",
+          "var(--status-success-background)"
+        ]
+      },
+      "dark": {
+        "over": [
+          "var(--interactive-hover)",
+          "var(--surface-elevated)"
+        ]
+      }
+    },
+    "file-discard-save-active": {
+      "light": {
+        "over": [
+          "var(--interactive-active)",
+          "color-mix(in oklab, var(--status-success) 20%, transparent)"
+        ]
+      },
+      "dark": {
+        "over": [
+          "var(--interactive-active)",
+          "var(--surface-elevated)"
+        ]
+      }
+    },
+    "file-discard-discard-focus": {
+      "light": {
+        "over": [
+          "var(--interactive-hover)",
+          "color-mix(in srgb, var(--status-error) 7%, var(--background))"
+        ]
+      },
+      "dark": {
+        "over": [
+          "var(--interactive-hover)",
+          "color-mix(in srgb, var(--status-error) 9%, transparent)"
+        ]
+      }
+    },
+    "return-to-parent-hover": {
+      "light": {
+        "over": [
+          "var(--interactive-hover)",
+          "color-mix(in oklab, var(--surface-background) 95%, transparent)"
+        ]
+      },
+      "dark": {
+        "over": [
+          "var(--interactive-hover)",
+          "var(--surface-elevated)"
+        ]
+      }
+    },
+    "return-to-parent-active": {
+      "light": {
+        "over": [
+          "var(--interactive-active)",
+          "color-mix(in oklab, var(--surface-background) 95%, transparent)"
+        ]
+      },
+      "dark": {
+        "over": [
+          "var(--interactive-active)",
+          "var(--surface-elevated)"
+        ]
+      }
+    },
+    "mobile-agent-button-resting": "color-mix(in oklab, var(--status-success) 55%, var(--muted-foreground))",
+    "reviewer-success": "color-mix(in srgb, var(--status-success) 16%, transparent)",
+    "reviewer-error": "color-mix(in srgb, var(--status-error) 16%, transparent)",
+    "reviewer-info": "color-mix(in srgb, var(--status-info) 16%, transparent)",
+    "reviewer-muted": "color-mix(in srgb, var(--muted-foreground) 16%, transparent)",
     "zone-drop-active": "color-mix(in srgb, var(--primary) 8%, var(--background))",
     "zone-drop-idle": "color-mix(in srgb, var(--foreground) var(--oc-tile-tone), var(--background))",
     "tool-diff-bg": "color-mix(in srgb, var(--surface-foreground) var(--oc-tile-tone), var(--oc-chat-background))",

@@ -18,7 +18,7 @@ type FileDiscardDialogProps = {
 
 const fileName = (path: string) => path.split("/").filter(Boolean).pop() ?? path;
 
-const SAVE_CLASS = "border-status-success-border bg-file-discard-save text-status-success hover:bg-file-discard-save-hover focus-visible:bg-file-discard-save-focus active:bg-status-success-background hover:active:bg-status-success/20";
+const SAVE_CLASS = "border-status-success-border bg-file-discard-save text-status-success hover:bg-file-discard-save-hover focus-visible:bg-file-discard-save-focus active:bg-file-discard-save-active";
 
 export function renderFileDiscardDialog(props: FileDiscardDialogProps) {
   const confirmDiscardOpen = () => props.closeState?.confirmDiscardOpen ?? false;
