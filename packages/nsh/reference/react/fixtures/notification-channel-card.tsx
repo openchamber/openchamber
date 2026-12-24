@@ -3,12 +3,13 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { I18nProvider } from "@/lib/i18n";
 
 import { notificationChannelCardStates } from "../../../src/ui/notification-channel-card.states";
-import { Tag, Tagger } from "./tag";
+import { Tagger } from "./tag";
 
 const tagParts = (root: HTMLElement) => {
   for (const { id, channel } of notificationChannelCardStates) {
-    const unit = root.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+    const unit = root.querySelector<HTMLElement>(`[data-testid="${id}-frame"] button[aria-expanded]`)?.parentElement;
     if (!unit) continue;
+    if (unit.getAttribute("data-testid") !== id) unit.setAttribute("data-testid", id);
     const tag = (element: Element | null | undefined, part: string) => {
       if (element && element.getAttribute("data-testid") !== `${id}-${part}`) element.setAttribute("data-testid", `${id}-${part}`);
     };
@@ -45,9 +46,7 @@ export function NotificationChannelCardFixture() {
         <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 12, padding: 16 }}>
           {notificationChannelCardStates.map(({ id, width, direction, channel }) => (
             <div key={id} dir={direction} data-testid={`${id}-frame`} style={{ width }}>
-              <Tag id={id}>
-                <NotificationChannelCard channel={channel} guest={null} onChanged={async () => {}} />
-              </Tag>
+              <NotificationChannelCard channel={channel} guest={null} onChanged={async () => {}} />
             </div>
           ))}
         </div>

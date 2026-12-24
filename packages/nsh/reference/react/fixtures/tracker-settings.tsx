@@ -12,7 +12,7 @@ import { Tagger } from "./tag";
 
 function tagCards(root: HTMLElement) {
   for (const state of trackerSettingsStates) {
-    const card = root.querySelector(`[data-testid="${state.id}-frame"]`)?.firstElementChild;
+    const card = root.querySelector(`[data-testid="${state.id}-frame"] button[aria-expanded]`)?.parentElement;
     card?.setAttribute("data-testid", state.id);
     card?.querySelector("button")?.setAttribute("data-testid", `${state.id}-trigger`);
     card?.querySelector('[data-settings-item$=".add-workspace"]')?.setAttribute("data-testid", `${state.id}-add-account`);
