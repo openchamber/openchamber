@@ -20,11 +20,27 @@ describe('GitHub merge when ready', () => {
     expect(octokit.graphql.mock.calls[1][0]).toContain('expectedHeadOid: $sha');
   });
   it.each([
-    [pull(), { id: 'MQ' }], [pull({ state: 'CLOSED' }), null], [pull({ headRefOid: 'moved' }), null],
+    [pull({ mergeStateStatus: 'DIRTY' }), { id: 'MQ' }], [pull({ headRefOid: 'moved' }), { id: 'MQ' }], [pull({ state: 'CLOSED' }), null], [pull({ headRefOid: 'moved' }), null],
     [pull({ mergeable: 'CONFLICTING' }), null], [pull({ mergeStateStatus: 'CLEAN' }), null],
-  ])('does not auto-merge a queue, moved head, conflict or a settled pull', async (pr, queue) => {
+  ])('does not auto-merge a moved head, a conflict or a settled pull', async (pr, queue) => {
     const octokit = client(pr, queue);
     expect(await enableMergeWhenReady(octokit, project, target, 'merge')).toBeNull();
+    expect(octokit.graphql).toHaveBeenCalledTimes(1);
+  });
+  it.each(['BLOCKED', 'UNSTABLE', 'BEHIND'])('waits for the checks of a %s pull before the merge queue takes it', async (mergeStateStatus) => {
+    const octokit = client(pull({ mergeStateStatus }), { id: 'MQ' });
+    expect(await enableMergeWhenReady(octokit, project, target, 'squash')).toEqual({ merged: false, outcome: 'auto-merge' });
+    expect(octokit.graphql.mock.calls[1][1].sha).toBe('abc');
+  });
+  it('reports a pull whose checks passed meanwhile as queued', async () => {
+    const octokit = client();
+    octokit.graphql.mockImplementationOnce(async () => ({ repository: { pullRequest: pull({ mergeStateStatus: 'CLEAN' }), mergeQueue: { id: 'MQ' } } }))
+      .mockImplementationOnce(async () => ({ enablePullRequestAutoMerge: { pullRequest: { isInMergeQueue: true, autoMergeRequest: null } } }));
+    expect(await enableMergeWhenReady(octokit, project, target, 'squash')).toEqual({ merged: false, outcome: 'queued' });
+  });
+  it('leaves a pull that is already queued as it is', async () => {
+    const octokit = client(pull({ isInMergeQueue: true }), { id: 'MQ' });
+    expect(await enableMergeWhenReady(octokit, project, target, 'squash')).toEqual({ merged: false, outcome: 'queued' });
     expect(octokit.graphql).toHaveBeenCalledTimes(1);
   });
   it('preserves a refusal when the state read fails', async () => {

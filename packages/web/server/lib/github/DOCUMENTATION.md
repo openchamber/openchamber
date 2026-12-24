@@ -518,7 +518,7 @@ The board's reviewer control selects individual users. Requested teams stay out 
 
 ### Why a refused merge can enable auto-merge
 
-The asynchronous merge runs first without `bypass_rules`, so branch rules and the merge queue apply. After a refusal or a failed asynchronous result, `merge-when-ready.js` reads GitHub's authoritative state. An open, unchanged, non-conflicting PR in `BLOCKED` or `UNSTABLE`, whose target branch has no merge queue, enables auto-merge with the selected method and `expectedHeadOid`. A queue branch keeps the asynchronous queue path. Authentication failures, moved heads, conflicts and unreadable state never become auto-merge requests. GitHub refusing auto-merge, including a repository where it is disabled, remains a visible refusal.
+The asynchronous merge runs first without `bypass_rules`, so branch rules and the merge queue apply. After a refusal or a failed asynchronous result, `merge-when-ready.js` reads GitHub's authoritative state. An open, unchanged, non-conflicting PR in `BLOCKED` or `UNSTABLE` enables auto-merge with the selected method and `expectedHeadOid`. A target branch with a merge queue goes the same way, because the queue refuses a PR whose required checks still run: GitHub queues it once they pass, or at once when they already have (`queued`), and ignores the method. That is what `gh pr merge` does too, so there `BEHIND` and settled PRs are also sent, and only conflicts and unknown states keep the refusal. Authentication failures, moved heads, conflicts and unreadable state never become auto-merge requests. GitHub refusing auto-merge, including a repository where it is disabled, remains a visible refusal.
 
 ### Why merging past the rules is a separate request
 

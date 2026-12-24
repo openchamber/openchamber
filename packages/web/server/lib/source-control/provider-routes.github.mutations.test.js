@@ -627,7 +627,10 @@ describe('canonical GitHub mutations', () => {
       .toEqual({ merged: false, outcome: 'queued' });
   });
 
-  it('enables auto-merge after a rule-blocked async result and cancels it through durable receipts', async () => {
+  it.each([
+    ['without a merge queue', null, 'Required checks have not passed'],
+    ['with a merge queue', { id: 'MQ' }, 'Repository rule violations found\n\nRequired status check "Lint & format check" is in progress.\n\nChanges must be made through the merge queue'],
+  ])('enables auto-merge after a rule-blocked async result %s and cancels it through durable receipts', async (_name, mergeQueue, refusal) => {
     const account = await auth.setGitHubAuth({ accessToken: 'token-one', user: { id: 1, login: 'actor' } });
     let autoMergeRequest = null;
     const queries = [];
@@ -643,11 +646,11 @@ describe('canonical GitHub mutations', () => {
           autoMergeRequest = null;
           return jsonResponse({ data: { disablePullRequestAutoMerge: { pullRequest: { autoMergeRequest } } } });
         }
-        return jsonResponse({ data: { repository: { mergeQueue: null, pullRequest: {
+        return jsonResponse({ data: { repository: { mergeQueue, pullRequest: {
           id: 'PR_7', state: 'OPEN', headRefOid: 'abc123', mergeable: 'MERGEABLE', mergeStateStatus: 'BLOCKED', isInMergeQueue: false, autoMergeRequest,
         } } } });
       }
-      if (options.method === 'PUT') return jsonResponse({ status: 'failed', details: { message: 'Required checks have not passed' } });
+      if (options.method === 'PUT') return jsonResponse({ status: 'failed', details: { message: refusal } });
       return jsonResponse(pullRequest());
     }));
     const { app } = makeApp();

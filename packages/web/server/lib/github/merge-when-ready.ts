@@ -24,6 +24,14 @@ const pullSchema = z.object({
   autoMergeRequest: z.object({ enabledAt: z.string(), mergeMethod: z.string() }).nullable(),
 });
 
+const READY_LATER = ['BLOCKED', 'UNSTABLE'];
+const READY_LATER_WITH_QUEUE = [...READY_LATER, 'BEHIND', 'CLEAN', 'HAS_HOOKS'];
+
+const enabledSchema = z.object({ enablePullRequestAutoMerge: z.object({ pullRequest: z.object({
+  isInMergeQueue: z.boolean().optional(),
+  autoMergeRequest: z.object({ enabledAt: z.string().min(1) }).nullable(),
+}) }) });
+
 export async function readWaitingMerge(octokit: Octokit, project: MergeProject, target: MergeTarget) {
   const data = await octokit.graphql(`query($owner: String!, $repo: String!, $number: Int!, $base: String!) {
     repository(owner: $owner, name: $repo) {
@@ -44,20 +52,18 @@ export async function enableMergeWhenReady(octokit: Octokit, project: MergeProje
   try { waiting = await readWaitingMerge(octokit, project, target); }
   catch { return null; }
   const { pull, hasQueue } = waiting;
-  if (hasQueue || pull.state !== 'OPEN' || pull.headRefOid !== target.headSha
-    || pull.mergeable === 'CONFLICTING' || !['BLOCKED', 'UNSTABLE'].includes(pull.mergeStateStatus)) return null;
+  if (pull.state !== 'OPEN' || pull.headRefOid !== target.headSha
+    || pull.mergeable === 'CONFLICTING' || !(hasQueue ? READY_LATER_WITH_QUEUE : READY_LATER).includes(pull.mergeStateStatus)) return null;
+  if (pull.isInMergeQueue) return { merged: false, outcome: 'queued' as const };
   if (!pull.autoMergeRequest) {
     const data = await octokit.graphql<unknown>(`mutation($id: ID!, $mergeMethod: PullRequestMergeMethod!, $sha: GitObjectID!) {
       enablePullRequestAutoMerge(input: { pullRequestId: $id, mergeMethod: $mergeMethod, expectedHeadOid: $sha }) {
-        pullRequest { autoMergeRequest { enabledAt } }
+        pullRequest { isInMergeQueue autoMergeRequest { enabledAt } }
       }
     }`, { id: pull.id, mergeMethod: method.toUpperCase(), sha: target.headSha });
-    const enabled = hasProperty(data, 'enablePullRequestAutoMerge') ? data.enablePullRequestAutoMerge : undefined;
-    const result = hasProperty(enabled, 'pullRequest') ? enabled.pullRequest : undefined;
-    const request = hasProperty(result, 'autoMergeRequest') ? result.autoMergeRequest : undefined;
-    if (!(hasProperty(request, 'enabledAt') && request.enabledAt)) {
-      throw invalidProviderPayload('GitHub did not confirm auto-merge');
-    }
+    const enabled = enabledSchema.safeParse(data).data?.enablePullRequestAutoMerge.pullRequest;
+    if (enabled?.isInMergeQueue) return { merged: false, outcome: 'queued' as const };
+    if (!enabled?.autoMergeRequest) throw invalidProviderPayload('GitHub did not confirm auto-merge');
   }
   return { merged: false, outcome: 'auto-merge' as const };
 }
