@@ -154,11 +154,11 @@ describe("layout", () => {
     expect(app.shows("id:settings-section-section-action-header")).toBe(true);
   });
 
-  test("a checkbox row with a footer indents the footer under the label", async () => {
+  test("a checkbox row with a footer indents the footer as React does", async () => {
     const app = await openUnit(unit);
     const footer = box(app, "settings-section-checkbox-footer-footer-text");
-    const label = box(app, "settings-section-checkbox-footer-label");
-    expect(footer.x).toBe(label.x);
+    const react = reactLight.nodes.find((node: { testID: string | null }) => node.testID === "settings-section-checkbox-footer-footer-text");
+    expect(footer.x).toBe(react!.bounds.x);
   });
 });
 

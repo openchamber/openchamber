@@ -796,23 +796,23 @@ export function AgentsPage(props: AgentsPageProps) {
 
         <If when={!isNewAgent() ? selectedAgent() : null}>
           {(agent) => (
-            <Each of={[editorKey()]}>
-              {(key) => (
-                <AgentPermissionsEditor
-                  testID={id("permissions")}
-                  agent={agent()}
-                  registerSave={registerPermissionsSave(key())}
-                  takeKeptChange={takeKeptPermissionsChange(key())}
-                  requestSave={requestSave}
-                  settingsDirectory={dir()}
-                  fetchAgentPermissions={props.fetchAgentPermissions}
-                  updateAgent={props.updateAgent}
-                  loadMcpConfigs={props.loadMcpConfigs}
-                  mcpServers={props.mcpServers}
-                  mcpStatus={props.mcpStatus}
-                />
-              )}
-            </Each>
+            <View>
+              <Each of={[editorKey()]}>
+                {(key) => (
+                  <AgentPermissionsEditor
+                    testID={id("permissions")}
+                    agent={agent()}
+                    registerSave={registerPermissionsSave(key())}
+                    takeKeptChange={takeKeptPermissionsChange(key())}
+                    requestSave={requestSave}
+                    settingsDirectory={dir()} fetchAgentPermissions={props.fetchAgentPermissions}
+                    updateAgent={props.updateAgent}
+                    loadMcpConfigs={props.loadMcpConfigs}
+                    mcpServers={props.mcpServers} mcpStatus={props.mcpStatus}
+                  />
+                )}
+              </Each>
+            </View>
           )}
         </If>
 

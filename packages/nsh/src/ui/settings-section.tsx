@@ -322,7 +322,7 @@ export function SettingsStackedField(props: SettingsStackedFieldProps) {
     <View ref={anchor.ref} testID={props.testID} class={cx("flex flex-col gap-2", props.class, anchor.highlightClass())}>
       <View testID={part(props.testID, "header")} class="flex flex-col gap-0.5">
         <View testID={part(props.testID, "label-row")} class="flex flex-row items-center gap-1.5">
-          <Content node={label()} class={SETTINGS_FIELD_LABEL_CLASS} testID={part(props.testID, "label")} />
+          <Content node={label()} class={`min-w-0 shrink ${SETTINGS_FIELD_LABEL_CLASS}`} testID={part(props.testID, "label")} />
           <SettingsNewBadge testID={part(props.testID, "new")} items={[props.settingsItem]} />
           <If when={info() != null}>
             <SettingsInfoHint testID={part(props.testID, "info")}>{info()}</SettingsInfoHint>

@@ -95,7 +95,7 @@ export function SettingsColorField(props: SettingsColorFieldProps) {
   const id = (part: string) => props.testID ? `${props.testID}-${part}` : undefined;
 
   return (
-    <View testID={props.testID} class="flex-row flex-wrap items-center gap-2.5">
+    <View testID={props.testID} class="min-w-0 max-w-full shrink flex-row flex-wrap items-center gap-2.5">
       <Swatch
         testID={id("empty")}
         pressable

@@ -14,7 +14,7 @@ const part = (state: string, name: string) => `id:${prefix}-${state}-${name}`;
 const input = (state: string, name: string) => `${part(state, name)} >> role:textbox`;
 
 async function openEndpoint() {
-  const app = await openUnit(prefix, { height: 1260 });
+  const app = await openUnit(prefix, { height: 1600 });
   await app.waitUntil(() => app.shows(part("closed", "summary")));
   return app;
 }

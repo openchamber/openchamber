@@ -21,7 +21,7 @@ export function Section(props: SectionProps) {
           props.subtitle ? "items-start" : "items-baseline",
         )}
       >
-        <View class="flex min-w-0 flex-col gap-0.5">
+        <View class="flex min-w-0 max-w-full shrink flex-col gap-0.5">
           <Text class={cx("font-semibold text-foreground", phoneSurface() ? "text-[16px] leading-[23px]" : "text-[13.5px] leading-[20px]")}>{props.title}</Text>
           {props.subtitle ? <Text class={cx("min-w-0 max-w-full truncate text-muted-foreground", phoneSurface() ? "text-[16px] leading-[23px]" : "text-[12px] leading-[17px]")}>{props.subtitle}</Text> : null}
         </View>

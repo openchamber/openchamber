@@ -99,7 +99,7 @@ export function OpenCodeTrustDialog(props: OpenCodeTrustDialogProps) {
                 <Text testID={id(`${section}-label`)} class={META}>{t(`projects.opencodeTrust.${section}`)}</Text>
                 <View testID={id(section)} class={`${LIST}${section === "plugins" ? " font-mono" : ""}`}>
                   {rows().map((item, index) => section === "commands" || section === "permissions" ? (
-                    <Text testID={id(`${section}-${index + 1}`)}>
+                    <Text testID={id(`${section}-${index + 1}`)} class="leading-[22.125px]">
                       <Text>{label(item)}</Text><Text class="text-muted-foreground">{" — "}</Text><Text class="font-mono">{item.detail}</Text>
                     </Text>
                   ) : <Text testID={id(`${section}-${index + 1}`)}>{label(item)}</Text>)}
