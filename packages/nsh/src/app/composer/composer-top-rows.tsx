@@ -1,7 +1,9 @@
+import { cleanup, View } from "nsh";
 import type { JSX } from "nsh";
 
 import type { SessionGoalPayload } from "@/lib/sessionGoalMetadata";
 
+import { ComposerPersistentRowsHeight } from "../../chat/composer-presentation";
 import { t } from "../../lib/i18n";
 import { ComposerStatusStrip } from "../../ui/composer-status-strip";
 import { SessionGoalRow } from "../../ui/session-goal-row";
@@ -38,25 +40,29 @@ type ComposerSessionRowsProps = Omit<SessionHintRowsProps, "sessionId"> & {
 export function ComposerSessionRows(props: ComposerSessionRowsProps) {
   const pausedFolder = trustPaused(() => props.targetDirectory || null);
   const shownSession = () => (props.sessionId ? [props.sessionId] : []);
+  const onPersistentHeight = ComposerPersistentRowsHeight();
+  cleanup(() => onPersistentHeight(0));
   return (
     <>
-      {props.folderRow}
-      {pausedFolder() && !props.folderMissing ? <TrustPausedRow directory={pausedFolder() ?? ""} /> : null}
-      {props.goal ? (
-        <SessionGoalRow
-          sessionId={props.sessionId}
-          directory={props.directory}
-          goal={props.goal}
-          objectiveContent={props.objectiveContent}
-          sessionStatus={props.busy ? { type: "busy" } : { type: "idle" }}
-          setSessionGoalStatus={setSessionGoalStatus}
-        />
-      ) : null}
-      {props.sessionId ? <SessionWaitStrips sessionId={props.sessionId} directory={props.directory} /> : null}
-      <Each of={shownSession()}>{(id) => <BackgroundWorkRow sessionId={id()} directory={props.directory} />}</Each>
-      {props.revertRow}
-      {props.queueRow}
-      {props.agentStatus ? <ComposerStatusStrip testID="composer-agent-status" text={props.agentStatus} /> : null}
+      <View onLayout={({ bounds }) => onPersistentHeight(bounds.size.height)}>
+        {props.folderRow}
+        {pausedFolder() && !props.folderMissing ? <TrustPausedRow directory={pausedFolder() ?? ""} /> : null}
+        {props.goal ? (
+          <SessionGoalRow
+            sessionId={props.sessionId}
+            directory={props.directory}
+            goal={props.goal}
+            objectiveContent={props.objectiveContent}
+            sessionStatus={props.busy ? { type: "busy" } : { type: "idle" }}
+            setSessionGoalStatus={setSessionGoalStatus}
+          />
+        ) : null}
+        {props.sessionId ? <SessionWaitStrips sessionId={props.sessionId} directory={props.directory} /> : null}
+        <Each of={shownSession()}>{(id) => <BackgroundWorkRow sessionId={id()} directory={props.directory} />}</Each>
+        {props.revertRow}
+        {props.queueRow}
+        {props.agentStatus ? <ComposerStatusStrip testID="composer-agent-status" text={props.agentStatus} /> : null}
+      </View>
       <Each of={shownSession()}>
         {(id) => (
           <SessionHintRows

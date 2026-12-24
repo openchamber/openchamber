@@ -13,7 +13,7 @@ const STREAM_PROMPT = "Explain the next part in depth.";
 
 export function ChatScreen(props: { source: TranscriptSource; onSelection?: (text: string) => void }) {
   const composerExpanded = signal(false);
-  const composerTail = createComposerTailInset(composerExpanded);
+  const composerTail = createComposerTailInset({ expanded: composerExpanded });
   const transcript = createTranscriptStore(props.source);
   const sessions = createSessionsStore();
   const now = Date.now();

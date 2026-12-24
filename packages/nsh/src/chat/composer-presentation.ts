@@ -1,22 +1,59 @@
-import { effect, reduceMotion, signal, untracked } from "nsh";
+import { cleanup, context, effect, reduceMotion, signal, untracked } from "nsh";
 import type { Bounds, ViewRef } from "nsh";
 
-import { FLOATING_COMPOSER_DEFAULT_TAIL_INSET_PX, resolveComposerTailInset } from "@/components/chat/composer/state/composerTailInset";
+import { FLOATING_COMPOSER_DEFAULT_TAIL_INSET_PX } from "@/components/chat/composer/state/composerTailInset";
 
-// The floating composer covers the transcript's end. Reserve its resting height plus the gap,
-// and let a composer that grows by a few lines overlap the tail as React does.
-export function createComposerTailInset(expanded: () => boolean) {
+import { createComposerTailRule } from "./composer-tail-rule";
+
+const WORKING_SETTLE_MS = 600;
+
+export const ComposerPersistentRowsHeight = context<(height: number) => void>(() => undefined);
+
+export function createComposerTailInset(options: { expanded: () => boolean; working?: () => boolean; readOnly?: () => boolean }) {
   const inset = signal(FLOATING_COMPOSER_DEFAULT_TAIL_INSET_PX);
-  let resting: number | undefined;
-  const onLayout = ({ bounds }: { bounds: Bounds }) => {
-    // An expanded composer covers the whole column; its size says nothing about the resting one.
-    if (untracked(expanded)) return;
-    const height = Math.round(bounds.size.height);
-    if (height <= 0) return;
-    resting = Math.min(resting ?? height, height);
-    inset.set(resolveComposerTailInset(resting, height));
+  const slotHeight = signal(0);
+  const rule = createComposerTailRule();
+  const working = () => options.working?.() ?? false;
+  let persistentHeight = 0;
+  let frame: number | null = null;
+  const publish = (settled: boolean) => untracked(() => {
+    if (options.expanded()) {
+      rule.forget();
+      return;
+    }
+    const height = slotHeight();
+    if (height > 0) inset.set(rule.inset({ height, persistentHeight, readOnly: options.readOnly?.() ?? false, working: working(), settled }));
+  });
+  const changed = () => {
+    publish(false);
+    frame ??= requestAnimationFrame(() => {
+      frame = null;
+      publish(true);
+    });
   };
-  return { tailInset: () => inset(), onLayout };
+  cleanup(() => { if (frame !== null) cancelAnimationFrame(frame); });
+  effect(() => {
+    const running = working();
+    changed();
+    if (!running) return;
+    const timer = setTimeout(() => {
+      rule.settle();
+      changed();
+    }, WORKING_SETTLE_MS);
+    return () => clearTimeout(timer);
+  });
+  return {
+    tailInset: () => inset(),
+    height: () => slotHeight(),
+    onLayout: ({ bounds }: { bounds: Bounds }) => {
+      slotHeight.set(Math.round(bounds.size.height));
+      changed();
+    },
+    onPersistentRowsHeight: (height: number) => {
+      persistentHeight = Math.round(height);
+      changed();
+    },
+  };
 }
 
 const DRAFT_EXIT_MS = 120;

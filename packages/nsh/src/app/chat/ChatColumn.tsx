@@ -32,7 +32,8 @@ import { LeadStrip } from "../lead/lead-strip";
 import { isPromptMoving } from "../composer/stop-take-back";
 import { isLinkIdentifier, subscribeMessageFocus } from "../../chat/message-focus";
 import { useProjectContextStore } from "../../chat/project-context";
-import { TAIL_RESERVE, Transcript, type TranscriptView } from "../../chat/Transcript";
+import { ComposerPersistentRowsHeight, createComposerTailInset } from "../../chat/composer-presentation";
+import { Transcript, type TranscriptView } from "../../chat/Transcript";
 import type { Row } from "../../chat/rows";
 import { focusedField } from "../../host/focus";
 import { toNshChord } from "../../host/shortcut-bridge";
@@ -304,7 +305,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
         onAtEndChange={atEnd.set}
         onScrolledChange={scrolledOffTop.set}
         floor={() => composer}
-        tailReserve={TAIL_RESERVE + (panelClearance()?.tailReserve ?? 0)}
+        tailReserve={composerTail.tailInset() + (panelClearance()?.tailReserve ?? 0)}
         onView={(next) => {
           ownedView = next;
           view = next;
@@ -432,7 +433,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
     contextsOf,
     testID: part("navigator"),
   });
-  const composerInset = signal(0);
+  const composerTail = createComposerTailInset({ expanded: () => expandedInput(), working, readOnly: () => promptReadOnly() });
   // React's floating panel clearance: the end fade, the list's tail and the riders make room for it.
   const column = createColumnRequests({
     atEnd,
@@ -789,7 +790,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
               {() => scrolledOffTop() ? <ChatScrollFadeTop testID={part("fade-top")} /> : null}
               <ChatScrollFadeEnd
                 testID={part("fade-end")}
-                composerInset={composerInset() + (panelClearance()?.clearance ?? 0)}
+                composerInset={composerTail.height() + (panelClearance()?.clearance ?? 0)}
                 liveTail={working() && atEnd()}
                 statusRowClearance={working() ? statusOverlay().composerOverlayHeight : 0}
               />
@@ -809,13 +810,11 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
             ) : null}
             <ComposerSlot
               testID={part("composer")}
-              attachComposerSlot={(node) => {
-                composer = node;
-              }}
-              renderChatInput={props.renderComposer ? () => props.renderComposer?.(composerInput) : undefined}
+              attachComposerSlot={(node) => { composer = node; }}
+              renderChatInput={props.renderComposer ? () => <ComposerPersistentRowsHeight.Provider value={composerTail.onPersistentRowsHeight}>{props.renderComposer?.(composerInput)}</ComposerPersistentRowsHeight.Provider> : undefined}
               floatingComposer={!expandedInput()}
               floatingPanelClearance={panelClearance()?.clearance ?? 0}
-              onLayout={({ bounds }) => composerInset.set(Math.round(bounds.size.height))}
+              onLayout={composerTail.onLayout}
               onStatusOverlayNode={(node) => statusOverlay().onStatusOverlayNode(node)}
               onStatusOverlayLayout={(event) => statusOverlay().onStatusOverlayLayout(event)}
               isDesktopExpandedInput={expandedInput()}
