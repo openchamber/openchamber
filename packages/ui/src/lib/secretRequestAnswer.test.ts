@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { expect, jest, test } from 'bun:test';
 
 import { configureRuntimeUrlResolver } from './runtime-url';
 import { answerSecretRequest, forgetSavedSecret, readSecretCard, readSecretCardAnswer, readSecretConnection, secretRoute } from './secretRequestAnswer';
@@ -102,6 +102,28 @@ test('a signed-out connection read is read again, and any other answer without t
     configureRuntimeUrlResolver({ apiBaseUrl: 'http://192.168.1.36:3631' });
     expect((await readSecretConnection())?.canSendValues).toBe(false);
   } finally {
+    globalThis.fetch = realFetch;
+    configureRuntimeUrlResolver({});
+  }
+});
+
+test('a connection read the server never answers ends after eight seconds as no answer, so the card reads again', async () => {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = Object.assign(async () => new Promise<Response>(() => undefined), realFetch);
+  jest.useFakeTimers();
+  try {
+    configureRuntimeUrlResolver({ apiBaseUrl: 'https://hub.example.com' });
+    let settled = false;
+    const read = readSecretConnection().finally(() => {
+      settled = true;
+    });
+    jest.advanceTimersByTime(7_999);
+    for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
+    expect(settled).toBe(false);
+    jest.advanceTimersByTime(1);
+    expect(await read).toBeNull();
+  } finally {
+    jest.useRealTimers();
     globalThis.fetch = realFetch;
     configureRuntimeUrlResolver({});
   }

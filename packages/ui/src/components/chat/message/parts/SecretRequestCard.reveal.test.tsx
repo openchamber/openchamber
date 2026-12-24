@@ -154,78 +154,185 @@ test('a run card keeps each secret field alone in its form, so Safari finds no u
   }
 });
 
-test('on a connection that may not carry a typed value, the note takes the place of the fields, the card keeps waiting and still declines', async () => {
+const deployRun: RequestedSecretRun = { reason: 'Needed for the test run', command: 'deploy', program: 'deploy', fields: [{ env: 'API_KEY', label: 'API key', placeholder: undefined }] };
+const freshKey: SecretCardRead = { kind: 'card', card: { fields: ['API_KEY'], reused: [], saved: [], savedGlobally: [], savedInBoth: [], canSave: true, canSaveGlobally: false } };
+const savedKey: SecretCardRead = { kind: 'card', card: { fields: ['API_KEY'], reused: [], saved: ['API_KEY'], savedGlobally: [], savedInBoth: [], canSave: true, canSaveGlobally: false } };
+const allowed: SecretConnection = { canSendValues: true, route: () => true };
+const refused: SecretConnection = { canSendValues: false, route: () => true };
+const button = (container: HTMLDivElement, label: string) => [...container.querySelectorAll('button')].find((candidate) => candidate.textContent === label);
+const typeInto = (input: HTMLInputElement, value: string) => act(async () => {
+  Object.getOwnPropertyDescriptor(globalThis.HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+});
+const submitForm = (container: HTMLDivElement) => act(async () => {
+  container.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+});
+const endpointChanged = () => act(async () => {
+  browser.dispatchEvent(new browser.CustomEvent('openchamber:runtime-endpoint-changed', { detail: {} }));
+});
+const waitOnCall = () => useGlobalBlockingRequestsStore.setState({
+  bySession: new Map([[part.sessionID, { directory, permissions: [], forms: [], pages: [{ id: part.callID, sessionID: part.sessionID, title: 'deploy' }] }]]),
+});
+
+test('on a connection that may not carry a typed value, the fields stay in place but take nothing, the note says why, the card keeps waiting and still declines', async () => {
   directory = '/project';
   answers.length = 0;
-  connection = { canSendValues: false, route: () => true };
-  const run: RequestedSecretRun = { reason: 'Needed for the test run', command: 'deploy', program: 'deploy', fields: [{ env: 'API_KEY', label: 'API key', placeholder: undefined }] };
-  const click = (container: HTMLDivElement, label: string) => act(async () => [...container.querySelectorAll('button')].find((button) => button.textContent === label)!.click());
-  useGlobalBlockingRequestsStore.setState({
-    bySession: new Map([[part.sessionID, { directory, permissions: [], forms: [], pages: [{ id: part.callID, sessionID: part.sessionID, title: 'deploy' }] }]]),
-  });
+  connection = refused;
+  waitOnCall();
   try {
     await renderCard(async (container) => {
-      expect(container.querySelectorAll('input').length).toBe(0);
+      expect(container.querySelector<HTMLInputElement>('input[aria-label="chat.secretRequest.inputLabel"]')!.disabled).toBe(true);
       expect(container.textContent).toContain('chat.secretRequest.insecureNote');
       expect(container.querySelectorAll('[data-secret-request-status="waiting"]').length).toBe(1);
-      await click(container, 'chat.secretRequest.decline');
+      await act(async () => button(container, 'chat.secretRequest.decline')!.click());
       expect(answers).toEqual([{ sessionId: 'ses-1', callId: 'call-1', declined: true }]);
     });
 
     answers.length = 0;
-    cardRead = { kind: 'card', card: { fields: ['API_KEY'], reused: [], saved: [], savedGlobally: [], savedInBoth: [], canSave: true, canSaveGlobally: false } };
+    cardRead = freshKey;
     await renderCard(async (container) => {
-      expect(container.querySelectorAll('input[aria-label="API key"]').length).toBe(0);
-      expect(container.textContent).toContain('API_KEY');
+      expect(container.querySelector<HTMLInputElement>('input[aria-label="API key"]')!.disabled).toBe(true);
       expect(container.textContent).toContain('chat.secretRequest.insecureNote');
-      expect([...container.querySelectorAll('button')].find((button) => button.textContent === 'chat.secretRun.submit')!.disabled).toBe(true);
-      await click(container, 'chat.secretRequest.decline');
+      expect(button(container, 'chat.secretRun.submit')!.disabled).toBe(true);
+      await act(async () => button(container, 'chat.secretRequest.decline')!.click());
       expect(answers).toEqual([{ sessionId: 'ses-1', callId: 'call-1', declined: true }]);
-    }, <SecretRunCard part={part} run={run} />);
+    }, <SecretRunCard part={part} run={deployRun} />);
 
     answers.length = 0;
-    cardRead = { kind: 'card', card: { fields: ['API_KEY'], reused: [], saved: ['API_KEY'], savedGlobally: [], savedInBoth: [], canSave: true, canSaveGlobally: false } };
+    cardRead = savedKey;
     await renderCard(async (container) => {
       expect(container.textContent).not.toContain('chat.secretRequest.insecureNote');
-      await click(container, 'chat.secretRun.submit');
+      await act(async () => button(container, 'chat.secretRun.submit')!.click());
       expect(answers).toEqual([{ sessionId: 'ses-1', callId: 'call-1', values: {}, remember: [], save: [], saveGlobally: [], saved: ['API_KEY'] }]);
-    }, <SecretRunCard part={part} run={run} />);
+    }, <SecretRunCard part={part} run={deployRun} />);
   } finally {
-    connection = { canSendValues: true, route: () => true };
+    connection = allowed;
     cardRead = null;
     answers.length = 0;
     resetGlobalBlockingRequests();
   }
 });
 
-test('a card comes up only once its connection is judged, so a late refusal moves no Decline and opens no keep selector early, and a new route keeps its layout while it is judged again', async () => {
+test('a card comes up at once with its fields disabled, and Decline and a Run of saved secrets answer while the connection read hangs or keeps failing', async () => {
   directory = '/project';
-  let judge: (next: SecretConnection | null) => void = () => undefined;
-  readConnection = () => new Promise((resolve) => { judge = resolve; });
-  const run: RequestedSecretRun = { reason: 'Needed for the test run', command: 'deploy', program: 'deploy', fields: [{ env: 'API_KEY', label: 'API key', placeholder: undefined }] };
-  cardRead = { kind: 'card', card: { fields: ['API_KEY'], reused: [], saved: [], savedGlobally: [], savedInBoth: [], canSave: true, canSaveGlobally: false } };
-  useGlobalBlockingRequestsStore.setState({
-    bySession: new Map([[part.sessionID, { directory, permissions: [], forms: [], pages: [{ id: part.callID, sessionID: part.sessionID, title: 'deploy' }] }]]),
-  });
-  const declines = (container: HTMLDivElement) => [...container.querySelectorAll('button')].filter((button) => button.textContent === 'chat.secretRequest.decline').length;
+  answers.length = 0;
+  waitOnCall();
+  const cases = [
+    { card: <SecretRequestCard part={part} request={request} />, read: null, field: 'chat.secretRequest.inputLabel', press: 'chat.secretRequest.decline', sent: { declined: true } },
+    { card: <SecretRunCard part={part} run={deployRun} />, read: freshKey, field: 'API key', press: 'chat.secretRequest.decline', sent: { declined: true } },
+    { card: <SecretRunCard part={part} run={deployRun} />, read: savedKey, field: null, press: 'chat.secretRun.submit', sent: { values: {}, remember: [], save: [], saveGlobally: [], saved: ['API_KEY'] } },
+  ];
+  jest.useFakeTimers();
   try {
-    for (const card of [<SecretRequestCard part={part} request={request} />, <SecretRunCard part={part} run={run} />]) {
-      await renderCard(async (container) => {
-        expect(container.querySelectorAll('button, input').length).toBe(0);
-        await act(async () => judge({ canSendValues: false, route: () => true }));
-        expect(container.textContent).toContain('chat.secretRequest.insecureNote');
-        expect(declines(container)).toBe(1);
-
-        await act(async () => {
-          browser.dispatchEvent(new browser.CustomEvent('openchamber:runtime-endpoint-changed', { detail: {} }));
-        });
-        expect(container.textContent).toContain('chat.secretRequest.insecureNote');
-        expect(declines(container)).toBe(1);
-        await act(async () => judge({ canSendValues: false, route: () => true }));
-        expect(container.textContent).toContain('chat.secretRequest.insecureNote');
-      }, card);
+    for (const stuck of [() => new Promise<SecretConnection | null>(() => undefined), async () => null]) {
+      readConnection = stuck;
+      for (const { card, read, field, press, sent } of cases) {
+        cardRead = read;
+        await renderCard(async (container) => {
+          await advance(30_000);
+          if (field) expect(container.querySelector<HTMLInputElement>(`input[aria-label="${field}"]`)!.disabled).toBe(true);
+          await act(async () => button(container, press)!.click());
+          expect(answers).toEqual([{ sessionId: 'ses-1', callId: 'call-1', ...sent }]);
+        }, card);
+        answers.length = 0;
+      }
     }
   } finally {
+    jest.useRealTimers();
+    readConnection = async () => connection;
+    cardRead = null;
+    answers.length = 0;
+    resetGlobalBlockingRequests();
+  }
+});
+
+test('a new route takes the permission away at once, and a send that fails while the connection read stalls leaves Decline working and the card usable once the route answers', async () => {
+  directory = '/project';
+  answers.length = 0;
+  readConnection = async () => allowed;
+  const input = (container: HTMLDivElement) => container.querySelector<HTMLInputElement>('input[aria-label="chat.secretRequest.inputLabel"]')!;
+  try {
+    await renderCard(async (container) => {
+      await typeInto(input(container), 'fixture-not-a-secret');
+      expect(button(container, 'chat.secretRequest.save')!.disabled).toBe(false);
+
+      readConnection = () => new Promise(() => undefined);
+      await endpointChanged();
+      expect(input(container).disabled).toBe(true);
+      expect(button(container, 'chat.secretRequest.save')!.disabled).toBe(true);
+
+      readConnection = async () => allowed;
+      await endpointChanged();
+      expect(button(container, 'chat.secretRequest.save')!.disabled).toBe(false);
+
+      answer = async () => {
+        throw new Error('the server did not take it');
+      };
+      readConnection = () => new Promise(() => undefined);
+      await submitForm(container);
+      expect(button(container, 'chat.secretRequest.decline')!.disabled).toBe(false);
+
+      answer = async () => undefined;
+      readConnection = async () => allowed;
+      await endpointChanged();
+      await submitForm(container);
+      expect(answers.at(-1)).toEqual({ sessionId: 'ses-1', callId: 'call-1', value: 'fixture-not-a-secret' });
+    });
+  } finally {
+    answer = async () => undefined;
+    readConnection = async () => connection;
+    answers.length = 0;
+  }
+});
+
+test('the fields keep their place whether the connection is unknown, allowed or refused, and the refusal note comes in under the actions, so Decline never moves', async () => {
+  directory = '/project';
+  waitOnCall();
+  cardRead = freshKey;
+  let judge: (next: SecretConnection | null) => void = () => undefined;
+  const judging = () => new Promise<SecretConnection | null>((resolve) => {
+    judge = resolve;
+  });
+  const aboveDecline = (container: HTMLDivElement) => {
+    const decline = button(container, 'chat.secretRequest.decline');
+    if (!decline) throw new Error('the card shows no Decline');
+    return [...container.querySelectorAll('*')]
+      .filter((element) => !element.contains(decline) && element.compareDocumentPosition(decline) & Node.DOCUMENT_POSITION_FOLLOWING)
+      .map((element) => `${element.tagName}:${element.getAttribute('aria-label') ?? ''}`);
+  };
+  const noteUnderActions = (container: HTMLDivElement) => container.textContent!.indexOf('chat.secretRequest.insecureNote') > container.textContent!.indexOf('chat.secretRequest.decline');
+  const cards = [
+    { card: <SecretRequestCard part={part} request={request} />, field: 'chat.secretRequest.inputLabel', send: submitForm },
+    { card: <SecretRunCard part={part} run={deployRun} />, field: 'API key', send: (container: HTMLDivElement) => act(async () => button(container, 'chat.secretRun.submit')!.click()) },
+  ];
+  try {
+    for (const { card, field, send } of cards) {
+      readConnection = judging;
+      await renderCard(async (container) => {
+        const unknown = aboveDecline(container);
+        await act(async () => judge(refused));
+        expect(aboveDecline(container)).toEqual(unknown);
+        expect(noteUnderActions(container)).toBe(true);
+
+        await endpointChanged();
+        expect(aboveDecline(container)).toEqual(unknown);
+        expect(container.textContent).not.toContain('chat.secretRequest.insecureNote');
+        await act(async () => judge(allowed));
+        expect(aboveDecline(container)).toEqual(unknown);
+
+        await typeInto(container.querySelector<HTMLInputElement>(`input[aria-label="${field}"]`)!, 'fixture-not-a-secret');
+        answer = async () => {
+          throw new Error('the server did not take it');
+        };
+        await send(container);
+        await act(async () => judge(refused));
+        expect(aboveDecline(container)).toEqual(unknown);
+        expect(noteUnderActions(container)).toBe(true);
+      }, card);
+      answer = async () => undefined;
+    }
+  } finally {
+    answer = async () => undefined;
     readConnection = async () => connection;
     cardRead = null;
     resetGlobalBlockingRequests();
@@ -247,7 +354,7 @@ test('a connection read that gets no answer is read again, and the card takes a 
     });
   } finally {
     jest.useRealTimers();
-    connection = { canSendValues: true, route: () => true };
+    connection = allowed;
   }
 });
 
