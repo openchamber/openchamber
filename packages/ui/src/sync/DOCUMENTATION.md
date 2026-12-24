@@ -1538,6 +1538,13 @@ As a child or parent it still protects its relative on this host where deleting
 is at stake. Sessions of isolated spaces stay in cleanup, because a space
 belongs to this host and has no cleanup settings of its own.
 
+An automatic run waits until this host's own settings have been applied since
+the switch to it (`lib/settings/appliedHostSettings.ts`). Until then
+`useUIStore` still holds the previous host's switch, period and action, and a
+failed read leaves them there, so the run stays off until a read or a save
+reply brings this host's values. Clearing the values on a switch instead would
+make the settings auto-save write them to a host.
+
 The archived-only mode rechecks each session in the global list right before
 its delete, then deletes through the server's conditional route
 (`requestArchivedSessionDelete`), which deletes only a session still archived
@@ -1555,27 +1562,39 @@ all use the same cutoff from `currentRetentionAbsences`. Absences behind the
 cutoff no longer change any result and are pruned on each run, so the list
 holds at most one entry per day of the period.
 
-The last run and the absences live in their own `localStorage` key
-(`openchamber.sessionRetention.clock`), read when a run starts and
-read-merged-written when it ends (latest last run, union of absences), so one
-tab's stale `ui-store` write cannot erase what another tab recorded, and a tab
-with an older view cannot run again inside another tab's cooldown: the key's
-last run drives both the cooldown and the absences. Without that key (an
-install from before it) the store's `autoDeleteLastRunAt` takes its place. A
-stored value that
-fails the schema is ignored. Absences count only while automatic cleanup is on:
-a run with it off uses plain wall time and clears the key, and turning it on in
-Settings clears it and the last run, so the period applies as stated at once,
-as the preview showed. A device with no history at all (no key and no stored
-last run: a new browser profile, cleared storage, a webview that keeps none)
-cannot tell a week away from a first launch, so its first automatic run only
-starts the clock and cleans nothing (`no-history`); the next one is a day
-later. Run now and the preview still count plain wall time there. A client
-that keeps no storage between launches (a private window) therefore never
-cleans automatically; other clients on the same server still do.
-VS Code webviews keep separate storage, so turning cleanup on in the Settings
-webview does not reset the chat webview's clock; that webview then keeps
-excluding its own absences.
+Each host has its own clock (last run and absences), in its own `localStorage`
+key (`openchamber.sessionRetention.hostClock:` followed by `getRuntimeKey()`):
+a run on one host neither holds back another nor counts as use of it, and a
+write for one host, also from another window, leaves the other hosts' clocks
+alone. A host that is removed and added again counts as a new host. A clock is
+read when a run starts and read-merged-written when it ends (latest last run,
+union of absences), so one tab's stale `ui-store` write cannot erase what
+another tab recorded, and a tab with an older view cannot run again inside
+another tab's cooldown: the clock's last run drives both the cooldown and the
+absences. A host without its own clock starts from the single clock all hosts
+shared before (`openchamber.sessionRetention.clock`), which is left as it was;
+a shared clock that was reset (no last run) is no history. Only where no clock
+was ever stored, neither a host's own nor the shared one, reset or not, as on
+an install from before the clocks, does the store's `autoDeleteLastRunAt` take
+their place; otherwise the stamp only tells the hook that a run ended, because
+it is not per host. A stored value that fails the schema is ignored. Absences
+count only while automatic cleanup is on: a run with it off uses plain wall
+time and clears that host's clock, and turning it on in Settings clears that
+host's clock and the stamp, so the period applies as stated at once, as the
+preview showed. A host with no history at all (no clock of its own, no shared
+one with a last run, and no usable stamp: a new browser profile, cleared
+storage, a webview that keeps none, or a newly added host where the shared
+clock is absent or reset) cannot tell a week away from a first launch, so its
+first automatic run only starts the clock and cleans nothing (`no-history`);
+the next one is a day later. Run now and the preview still count plain wall
+time there. A client that keeps no storage between launches (a private window)
+therefore never cleans automatically; other clients on the same server still
+do. A desktop mini chat window never runs automatic cleanup and does not load
+the complete session list for it: for a direct or SSH host it has no saved-host
+runtime key, so it would read another clock than the app window. VS Code
+webviews keep separate storage, so turning cleanup on in the Settings webview
+does not reset the chat webview's clock; that webview then keeps excluding its
+own absences.
 
 Retention targets unarchived sessions by last activity by default. The opt-in
 `sessionRetentionOnlyArchived` setting switches both the preview and execution
