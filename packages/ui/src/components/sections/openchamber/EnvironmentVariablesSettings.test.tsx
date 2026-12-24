@@ -135,6 +135,18 @@ const show = async () => act(async () => root.render(
 
 const settle = async () => act(async () => { for (let turn = 0; turn < 10; turn += 1) await Promise.resolve(); });
 
+// Resolving the home directory, on load and after a reconnect, writes a setting in the background after a debounce. That
+// write reports to the same save status, so on a slow machine it can land in the middle of a test about the status.
+const settleBackgroundSettingsWrite = async () => {
+  const { ensureHomeDirectoryResolved } = await import('@/stores/useDirectoryStore');
+  const { updateDesktopSettings } = await import('@/lib/persistence');
+  await act(async () => {
+    await ensureHomeDirectoryResolved();
+    // With nothing to add, this waits for the pending write.
+    await updateDesktopSettings({});
+  });
+};
+
 const byLabel = <T extends Element = HTMLElement>(label: string) => host.querySelector<T & Element>(`[aria-label="${label}"]`);
 
 const type = async (input: HTMLInputElement, value: string) => act(async () => {
@@ -367,6 +379,7 @@ test('the Settings save status stays at saving until the section\'s last save ha
   const { getSettingsSaveState } = await import('@/lib/persistence');
   await show();
   await settle();
+  await settleBackgroundSettingsWrite();
   holdWrites = true;
   await addVariable('FIRST_VARIABLE');
   await addSecret('DEPLOY_TOKEN');
@@ -390,6 +403,7 @@ test('a save the previous server never answers holds up neither the list nor the
   holdWrites = true;
   await addVariable('STUCK_VARIABLE');
   await reconnect('https://other.test');
+  await settleBackgroundSettingsWrite();
   await addSecret('DEPLOY_TOKEN');
   await act(async () => root.render(<I18nProvider><div /></I18nProvider>));
   await show();
@@ -416,6 +430,7 @@ test('a save that answers after the section closed reads nothing, and still ends
   const { getSettingsSaveState } = await import('@/lib/persistence');
   await show();
   await settle();
+  await settleBackgroundSettingsWrite();
   holdWrites = true;
   await addVariable('LATE_VARIABLE');
   await act(async () => root.render(<I18nProvider><div /></I18nProvider>));
