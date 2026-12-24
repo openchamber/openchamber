@@ -67,6 +67,38 @@ class TipTests(unittest.TestCase):
         self.assertEqual([new.samefile(old) for old, new in apart], [False] * 4)
         self.assertEqual([new.samefile(old) for old, new in shared], [True] * 3)
 
+    def test_a_record_starts_when_authors_do_not_wait_or_the_last_one_is_old(self):
+        w = self.w
+        last = w.baseline(LAST)
+        self.assertTrue(w.time_for_record(), "there is none yet")
+        self.put(w.ROOT, last.relative_to(w.ROOT), "", time.time() - 3600)
+        log = self.root / "waits.jsonl"
+
+        def after(*rows, waiting=()):
+            log.write_text("".join(json.dumps(dict(dict(t=time.time() - 60, kind="pair", place="chat", waited=40), **row)) + "\n" for row in rows))
+            with patch.object(w.line, "log", log), patch.object(w.line, "tickets", lambda: [("one", row) for row in waiting]):
+                return w.time_for_record()
+        self.assertTrue(after(dict(waited=20), dict(t=time.time() - 1000), dict(place="replay_1"), dict(kind="seal"), dict(kind="record")))
+        self.assertFalse(after({}))
+        log.rename(self.root / "waits-old.jsonl")
+        self.assertFalse(after(), "the log was replaced a moment ago")
+        (self.root / "waits-old.jsonl").unlink()
+        self.assertFalse(after(waiting=[dict(rank=0, since=time.time() - 40)]))
+        self.assertTrue(after(waiting=[dict(rank=0, since=time.time() - 5), dict(rank=1, since=time.time() - 900)]))
+        os.utime(last, (time.time() - 4 * 3600,) * 2)
+        self.assertTrue(after({}))
+
+    def test_a_record_that_has_to_wait_leaves_its_task(self):
+        w, task = self.w, self.w.TIPS / NEXT / "record.json"
+        with patch.object(w.shutil, "disk_usage", lambda _: SimpleNamespace(free=100 * 2**30)), patch.object(w, "unit") as unit, \
+                patch.object(w.subprocess, "run", lambda *_, **__: SimpleNamespace(returncode=3)):
+            for attempts, ready, started in ((0, False, 0), (1, False, 1), (0, True, 1)):
+                self.put(w.TIPS, f"{NEXT}/record.json", json.dumps(dict(previous=LAST, queued=1, attempts=attempts)))
+                unit.reset_mock()
+                with patch.object(w, "time_for_record", lambda: ready):
+                    w.schedule_record()
+                self.assertEqual((unit.call_count, task.exists()), (started, True))
+
     def test_the_time_of_a_folder_stays(self):
         _, new = self.both("files/repo/a")
         os.utime(new.parent, (1500, 1500))

@@ -1727,6 +1727,27 @@ def skip_superseded():
         (TIPS / commit / "record.json").unlink()
 
 
+# A record takes five processor hours and 8 GiB for most of an hour. Back to back they took a sixth of the machine while a third
+# of the authors' commands waited for longer than 30 s. The next one starts once nobody waited so long for QUIET seconds, or
+# when the last is RECORD_AGE old: until there is one, tests can say UNKNOWN about what landed since.
+RECORD_AGE, QUIET, LONG_WAIT = 3 * 3600, 900, 30
+
+
+def time_for_record():
+    ages = [time.time() - path.stat().st_mtime for path in baseline("x").parent.glob("*.json.gz")]
+    if not ages or min(ages) > RECORD_AGE:
+        return True
+    if any(row["rank"] == admission.ORDINARY and time.time() - row["since"] > LONG_WAIT for _, row in line.tickets()):
+        return False
+    for log in (line.log, line.log.with_name("waits-old.jsonl")):
+        for text in log.read_text().splitlines() if log.exists() else ():
+            with contextlib.suppress(ValueError):
+                row = json.loads(text)
+                if row["t"] > time.time() - QUIET and row["waited"] > LONG_WAIT and row["kind"] not in ("tip", "seal", "record") and not row["place"].startswith("replay_"):
+                    return False
+    return True
+
+
 def schedule_record():
     """Called under publish.lock. Only the head can run, even after a reboot."""
     if MIRRORED.exists():
@@ -1740,6 +1761,8 @@ def schedule_record():
             task.unlink()
             continue
         if time.time() < job.get("retry", 0) or shutil.disk_usage(ROOT).free < 46 * 2**30:
+            return
+        if not job["attempts"] and not time_for_record():
             return
         name = f"nsh-record-{commit}"
         if not subprocess.run(["systemctl", "--user", "is-active", "--quiet", f"nsh-loop-record_{commit}_command"], env=user_env()).returncode:
