@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from 'node:util';
 import type { z } from 'zod';
 import type { JsonValue } from '../shared/json-values.js';
 import { createMessageId } from '../dispatch-results/message.js';
-import { answerInput, changes, createInput, decisionInput, enqueueInput, helpPrefix, readReport, resolutionInput, taskDefinition, type Item, type Pool, type Profile, type Task, type Usage, type Report } from './contracts.js';
+import { answerInput, changes, createInput, decisionInput, enqueueInput, helpPrefix, readReport, resolutionInput, taskDefinition, type Attempt, type Item, type Pool, type Profile, type Task, type Usage, type Report } from './contracts.js';
 import type { latest } from './knowledge.js';
 import { shownId } from './names.js';
 import { artifactPrompt } from './artifacts.js';
@@ -180,7 +180,14 @@ export function mutate(pool: Pool, action: string, raw: JsonValue | undefined) {
     const resolution = action === 'squad.resolve' ? resolutionInput.parse(raw) : undefined;
     const { key, reason } = resolution ?? decisionInput.parse(raw);
     const item = pool.tasks.find(t => t.key === key);
-    if (!item || item.state !== 'done' || pool.state === 'stopping' || pool.state === 'stopped') throw new Error('Choose a completed task');
+    if (!item) throw new Error(`No task ${key} in this squad`);
+    if (pool.state === 'stopping' || pool.state === 'stopped') throw new Error('This squad is stopping or stopped');
+    if (resolution && item.attempt) {
+      stopAttempt(pool, item, item.attempt, resolution);
+      return;
+    }
+    if (item.state !== 'done') throw new Error(`Choose a completed task. ${wayOut(item)}`);
+    if (resolution?.decision === 'finish') throw new Error('Only a running task whose worker already sent its final report can finish');
     if (resolution && (!item.escalated || resolution.attempt !== item.attempts)) throw new Error('No pending escalation for this attempt');
     if (resolution?.decision === 'cancel') {
       cancelBranch(pool, item, reason);
@@ -287,6 +294,20 @@ export function mutate(pool: Pool, action: string, raw: JsonValue | undefined) {
       break;
     default: throw new Error('Unknown squad action');
   }
+}
+
+function wayOut(item: Item) {
+  const { key, state, attempts } = item;
+  if (state === 'running') return `${key} is running attempt ${attempts}. To stop its worker use squad.resolve with squad:{key:"${key}",attempt:${attempts},decision:"retry" or "cancel",reason}.`;
+  if (state === 'blocked') return `${key} waits for squad.answer.`;
+  return `${key} is ${state}.`;
+}
+
+function stopAttempt(pool: Pool, item: Item, current: Attempt, { attempt, decision, reason }: z.infer<typeof resolutionInput>) {
+  if (attempt !== item.attempts) throw new Error(`${item.key} is running attempt ${item.attempts}, not ${attempt}`);
+  if (decision === 'finish' && !current.report) throw new Error(`The worker of ${item.key} has not sent a final report. Use decision "retry" or "cancel".`);
+  current.resolution = { decision, reason };
+  pool.outbox = pool.outbox.filter(note => note.key !== item.key);
 }
 
 function cancelBranch(pool: Pool, item: Item, reason: string) {
@@ -477,6 +498,23 @@ export function validateReport(item: Item, result: Report) {
 }
 
 export function settle(pool: Pool, item: Item, text: string, failure?: string, usage?: Usage | null, idleId?: string, context?: string) {
+  const resolution = pool.state === 'stopping' ? undefined : item.attempt?.resolution;
+  if (resolution && resolution.decision !== 'finish') {
+    const { decision, reason } = resolution;
+    delete item.outcome;
+    item.accepted = false;
+    closeAttempt(pool, item, item.attempt?.report, `Stopped by the owner: ${reason}`, usage, idleId, context);
+    item.reason = reason;
+    if (decision === 'cancel') {
+      item.state = 'cancelled';
+      readdressPending(pool, item);
+      cancelBranch(pool, item, reason);
+      return;
+    }
+    requeue(item);
+    (item.decisions ??= []).push({ action: decision, by: pool.owner, at: Date.now(), attempt: item.attempts, reason });
+    return;
+  }
   let result = item.attempt?.report;
   if (!failure && pool.state !== 'stopping') {
     if (!result) {

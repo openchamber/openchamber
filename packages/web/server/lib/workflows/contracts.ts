@@ -83,7 +83,7 @@ export interface WorkflowAgentSessions {
     admission?: PromptAdmission;
   }) => Promise<{ sessionId: string; outcome: WorkflowTurnOutcome }>;
   followUp: (input: TurnAddress & { directory: string; sessionId: string; text: string; signal: AbortSignal; onPrompt?: (afterIdleId: string | null) => void | Promise<void>; admission?: PromptAdmission }) => Promise<WorkflowTurnOutcome>;
-  attach: (input: TurnAddress & { directory: string; sessionId: string; afterIdleId: string | null; signal: AbortSignal }) => Promise<WorkflowTurnOutcome>;
+  attach: (input: TurnAddress & { directory: string; sessionId: string; afterIdleId: string | null; signal: AbortSignal; reported?: () => boolean }) => Promise<WorkflowTurnOutcome>;
   interrupt: (directory: string, sessionId: string) => Promise<void>;
   readUsage: (input: { directory: string; sessionId: string }) => Promise<TurnUsage | null>;
   createSession: (input: { directory: string; title: string }) => Promise<string>;

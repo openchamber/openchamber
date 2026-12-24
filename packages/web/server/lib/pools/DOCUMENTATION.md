@@ -66,6 +66,19 @@ the last turn returned. While a cancel or a job read fails, the claim and its
 resources stay held, a stopped squad stays `stopping`, and the cancel is retried
 on every poll.
 
+A job OpenCode lists as running is not proof that its command runs. After an
+OpenCode restart the list keeps the rows of commands that ended with it, and
+`job.cancel` answers success for them and changes nothing. So a shell job counts
+only while the shell route of its session's directory knows it as running, asked
+at most once a minute. An unreadable route keeps the claim. Any other job counts
+as ended once a cancel succeeded and the next read still lists it.
+
+`squad.resolve` with `attempt` ends a running task at any time. `retry` queues a
+new attempt, `cancel` drops the task and the work that depends on it, `finish`
+settles on the final report already accepted. The decision is stored on the
+attempt and applied only when the worker is idle and its commands have ended, so
+it never lets a second writer in. An unreachable machine therefore delays it.
+
 `blockers` is the only rule for what may be claimed: `eligibleTasks` yields the
 queued tasks without one, and `squad.status` shows the same list as `waitingFor`.
 For a resource held by another squad it names that squad's id and task key, never
@@ -130,6 +143,19 @@ workers share, and each machine reads its own jobs. The 30 seconds cover the gap
 between the end of a command and the turn it wakes. They also delay the question
 to the owner when a worker simply answers in plain text: the job list does not
 say when a job ended, so the two cases look the same.
+
+### Why a restart wakes the worker before the owner
+
+The bundled OpenCode starts without its service lifecycle, so it neither
+recovers background commands nor resumes a turn after a restart. A worker that
+waited for such a command, or was cut off mid-turn, gets one wake that says so,
+with an id derived from the cause, and keeps its claim. The mid-turn wake waits
+two minutes because OpenChamber's own resume (`../opencode/session-runtime.ts`)
+goes first when only OpenCode restarted. If the woken worker still does not
+report, the task blocks with a question to the owner. Asking the owner right
+away was rejected: it ends the claim, so the report of a worker that goes on by
+itself is refused and its context is lost. A final report accepted before the
+restart settles without a wake.
 
 ### Why silence only alerts the owner
 

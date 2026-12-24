@@ -32,6 +32,7 @@ function taskStatus(pool: Pool, item: Item, held: Held, usageOf: UsageOf, now: n
     truncated: [item.brief, item.summary, item.acceptance, item.question, update?.summary].some(s => s && s.length > 240) || undefined,
     spent: spending(item, live), worker: attempt?.worker ?? item.history?.at(-1)?.worker ?? item.worker,
     progress: update && { state: update.state, summary: update.summary.slice(0, 240) },
+    reported: attempt?.report ? true : undefined, stopping: attempt?.resolution?.decision,
     sessionId: attempt ? attempt.sessionId : item.sessionId,
     context: attempt ? undefined : item.history?.at(-1)?.context,
     model: attempt?.profile.model ?? item.model,

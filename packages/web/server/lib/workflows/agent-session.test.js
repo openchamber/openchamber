@@ -806,6 +806,104 @@ describe('a pool worker turn that ends while its background command runs', () =>
     expect(opencode.state.cancelled).toEqual(['job_1']);
   });
 
+  describe('after OpenCode restarted and left the job of a dead command listed as running', () => {
+    const restarted = (shell = 'gone') => {
+      const opencode = createFakeOpenCode();
+      Object.assign(opencode.state, { jobs: [opencode.job()], shells: { job_1: shell }, staleJobs: true });
+      return opencode;
+    };
+
+    it('ends the claim of a worker that already reported, also in an earlier turn', async () => {
+      const opencode = restarted();
+      opencode.reportTurn();
+      opencode.endTurn('The lead told me the shells died. I am done.');
+      const { seen } = follow(opencode);
+      await poll();
+      expect(seen.outcome).toMatchObject({ state: 'completed' });
+      expect(opencode.state.notes).toEqual([]);
+    });
+
+    it('wakes a worker that waited for the command once, then takes its report', async () => {
+      const opencode = restarted();
+      opencode.endTurn('Waiting for the tests');
+      const { seen } = follow(opencode);
+      await minutes(1);
+      expect(opencode.state.notes).toMatchObject([{ resume: true, text: expect.stringContaining('bun test') }]);
+      expect(seen.outcome).toBeNull();
+      opencode.reportTurn();
+      await poll();
+      expect(seen.outcome).toMatchObject({ state: 'completed', text: 'Tests passed.' });
+      expect(opencode.state.notes).toHaveLength(1);
+    });
+
+    it('gives the turn back when the woken worker still does not report', async () => {
+      const opencode = restarted();
+      opencode.endTurn('Waiting for the tests');
+      const { seen } = follow(opencode);
+      await minutes(1);
+      opencode.endTurn('Nothing to do');
+      await minutes(1);
+      expect(seen.outcome).toMatchObject({ text: 'Nothing to do' });
+      expect(opencode.state.notes).toHaveLength(1);
+    });
+
+    it.each(['running', 'unreadable'])('keeps holding while the command is %s', async (shell) => {
+      const opencode = restarted(shell);
+      opencode.reportTurn();
+      const { seen } = follow(opencode);
+      await minutes(10);
+      expect(seen.outcome).toBeNull();
+      opencode.state.shells.job_1 = 'gone';
+      await minutes(1.2);
+      expect(seen.outcome).not.toBeNull();
+    });
+
+    it('lets go of a command that outlived the restart and ended without OpenCode settling its job', async () => {
+      const opencode = restarted('exited');
+      opencode.reportTurn();
+      const { seen } = follow(opencode);
+      await poll();
+      expect(seen.outcome).toBeNull();
+      await minutes(1.2);
+      expect(seen.outcome).not.toBeNull();
+    });
+
+    it('removes a command that outlived the restart when the worker is stopped', async () => {
+      const opencode = restarted('running');
+      opencode.endTurn('Waiting');
+      const { sessions, seen } = follow(opencode);
+      await poll();
+      await sessions.interrupt('/repo', 'ses_worker');
+      await minutes(2);
+      expect(opencode.state.removed).toEqual(['job_1']);
+      expect(seen.outcome).not.toBeNull();
+    });
+  });
+
+  it('continues a turn the restart cut short once, then asks for a decision', async () => {
+    const opencode = createFakeOpenCode();
+    opencode.state.records.unshift({ id: 'msg_cut', type: 'assistant', content: [], time: { created: Date.now() } });
+    const { seen } = follow(opencode);
+    await minutes(1.5);
+    expect(opencode.state.notes).toEqual([]);
+    await minutes(1);
+    expect(opencode.state.notes).toMatchObject([{ resume: true, text: expect.stringContaining('middle of your turn') }]);
+    expect(seen.outcome).toBeNull();
+    await minutes(2.5);
+    expect(opencode.state.notes).toHaveLength(1);
+    expect(seen.outcome).toMatchObject({ state: 'error', errorMessage: expect.stringContaining('What should it do next?') });
+  });
+
+  it('lets a stopped worker go when its turn was cut short and never ends', async () => {
+    const opencode = createFakeOpenCode();
+    opencode.state.records.unshift({ id: 'msg_cut', type: 'assistant', content: [], time: { created: Date.now() } });
+    const { sessions, seen } = follow(opencode);
+    await sessions.interrupt('/repo', 'ses_worker');
+    await minutes(1);
+    expect(seen.outcome).toMatchObject({ state: 'cancelled' });
+    expect(opencode.state.notes).toEqual([]);
+  });
+
   it('fails when the held session is deleted', async () => {
     const opencode = createFakeOpenCode();
     opencode.state.jobs = [opencode.job()];

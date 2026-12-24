@@ -2,7 +2,7 @@ import { expect, vi } from 'vitest';
 
 /** An OpenCode answering only at the fetch boundary, with one worker session whose turns and jobs a test sets. */
 export const createFakeOpenCode = ({ sessionId = 'ses_worker', metadata } = {}) => {
-  const state = { active: false, records: [], jobs: [], jobReads: 0, deleted: false, usageFails: false, cancelFails: false, olderReads: 0, olderFails: 0, removeFails: false, interrupts: 0, prompts: 0, cancelled: [], removed: [], notes: [], children: {}, interrupted: [] };
+  const state = { active: false, records: [], jobs: [], jobReads: 0, deleted: false, usageFails: false, cancelFails: false, olderReads: 0, olderFails: 0, removeFails: false, interrupts: 0, prompts: 0, cancelled: [], removed: [], notes: [], children: {}, interrupted: [], shells: {} };
   const usage = { cost: 0.5, tokens: { input: 10, output: 5, reasoning: 1, cache: { read: 100, write: 4 } } };
   state.metadata = metadata;
   let idles = 0;
@@ -21,12 +21,22 @@ export const createFakeOpenCode = ({ sessionId = 'ses_worker', metadata } = {}) 
       if (state.jobs === null) return new Response('{}', { status: 500 });
       return Response.json({ data: state.jobs });
     }
+    const shell = method === 'GET' && /^\/api\/shell\/([^/]+)$/.exec(pathname);
+    if (shell) {
+      const status = state.shells[shell[1]] ?? 'running';
+      if (status === 'gone') return Response.json({ _tag: 'ShellNotFoundError', id: shell[1], message: 'Shell command not found' }, { status: 404 });
+      if (status === 'unreadable') return new Response('{}', { status: 503 });
+      return Response.json({ data: { id: shell[1], status, file: '/tmp/out' } });
+    }
     const cancel = /^\/api\/experimental\/job\/([^/]+)\/cancel$/.exec(pathname);
     const remove = method === 'DELETE' && /^\/api\/shell\/([^/]+)$/.exec(pathname);
     if (cancel || remove) {
       const [, id] = cancel || remove;
       (cancel ? state.cancelled : state.removed).push(id);
       if (cancel ? state.cancelFails : state.removeFails) return new Response('{}', { status: 500 });
+      // OpenCode answers a cancel for a job it no longer runs with success and leaves its saved row.
+      if (cancel && state.staleJobs) return new Response(null, { status: 204 });
+      if (remove && state.staleJobs) { state.shells[id] = 'gone'; return new Response(null, { status: 204 }); }
       state.jobs = state.jobs.filter((job) => job.id !== id);
       return new Response(null, { status: 204 });
     }

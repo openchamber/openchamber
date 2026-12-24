@@ -57,7 +57,7 @@ export const answerInput = z.union([
   }).optional() }),
 ]);
 export const decisionInput = z.strictObject({ key, reason: text });
-export const resolutionInput = decisionInput.extend({ decision: z.enum(['retry', 'cancel']), attempt: z.number().int().positive() });
+export const resolutionInput = decisionInput.extend({ decision: z.enum(['retry', 'cancel', 'finish']), attempt: z.number().int().positive() });
 export const outcome = z.enum(['pass', 'fail', 'partial', 'blocked', 'ready']);
 const findings = z.array(z.strictObject({ id: key, title: text.max(160), detail: text })).max(64)
   .refine(list => new Set(list.map(f => f.id)).size === list.length, 'Give each finding a unique id');
@@ -126,6 +126,7 @@ const attempt = z.object({
   knowledgeAfter: z.number().int().nonnegative().optional(),
   delivered: z.object({ turn: z.string(), outcome: outcomeSchema, usage: usage.nullable().optional() }).optional(),
   claimedAt: time, progressAt: time, waitUntil: time, stallAt: time,
+  resolution: resolutionInput.pick({ decision: true, reason: true }).optional(),
 });
 export const itemSchema = task.extend({
   messageDepth: z.number().int().positive().optional(),

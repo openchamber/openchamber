@@ -157,7 +157,7 @@ export function createPoolRuntime(options: Options) {
       clearTimeout(timer);
     };
     const execute = async () => {
-      if (pool.state === 'stopping' && !attempt.sessionId && !attempt.placed) throw new Error('Stopped before dispatch');
+      if ((pool.state === 'stopping' || attempt.resolution) && !attempt.sessionId && !attempt.placed) throw new Error('Stopped before dispatch');
       const common = {
         runId: poolId, agentKey: item.key, requestId: fence, signal,
         readDelivered(sessionId: string, idle: string | null) {
@@ -176,7 +176,13 @@ export function createPoolRuntime(options: Options) {
       if (attempt.sessionId && (attempt.admitted || !attempt.placed || afterIdleId)) {
         const request = { ...common, directory: attempt.placed?.directory ?? directory, sessionId: attempt.sessionId };
         if (await agents.sessionGone(request)) throw new Error('Worker session was deleted');
-        if (attempt.admitted) return agents.attach({ ...request, afterIdleId });
+        if (attempt.admitted) {
+          const reported = () => {
+            const state = store.get(poolId);
+            return Boolean(state && current(state)?.attempt?.report);
+          };
+          return agents.attach({ ...request, afterIdleId, reported });
+        }
         return agents.followUp({ ...request, admission, onPrompt, text: prompt });
       }
       const started = await agents.start({
@@ -195,7 +201,9 @@ export function createPoolRuntime(options: Options) {
     const settled = execute().finally(() => closed ? undefined : readSpend().catch(() => undefined));
     void settled.then(result => {
       if (closed) return;
-      complete(result.text, result.state === 'completed' ? undefined : result.errorMessage || result.state, result.idleId, result.context);
+      const state = store.get(poolId);
+      const finishing = state && current(state)?.attempt?.resolution?.decision === 'finish';
+      complete(result.text, finishing || result.state === 'completed' ? undefined : result.errorMessage || result.state, result.idleId, result.context);
     }).catch(error => {
       if (!closed) complete('', reason(error) || 'Worker failed');
     }).catch(() => later()).finally(() => {
@@ -257,11 +265,13 @@ export function createPoolRuntime(options: Options) {
       for (const item of pool.tasks) {
         const attempt = item.attempt;
         if (!attempt) continue;
-        if (!live.has(attempt.fence) && (enabled || attempt.admitted || pool.state === 'stopping')) {
+        const stopping = pool.state === 'stopping' || Boolean(attempt.resolution);
+        if (!live.has(attempt.fence) && (enabled || attempt.admitted || stopping)) {
           run(pool, item, attempt);
           started = true;
         }
-        if (pool.state === 'stopping') {
+        if (stopping) {
+          later();
           if (!attempt.sessionId || (attempt.placed && !attempt.admitted && !attempt.report && !attempt.delivered)) {
             live.get(attempt.fence)?.abort();
           } else void agents.interrupt(attempt.placed?.directory ?? pool.directory, attempt.sessionId);
@@ -312,7 +322,8 @@ export function createPoolRuntime(options: Options) {
         duplicate = true;
         return false;
       }
-      if (attempt.delivered || attempt.report) return false;
+      if (attempt.report) throw new OpenChamberControlError('Your final report for this attempt is already accepted. Nothing more to send, end your turn.', 409);
+      if (attempt.delivered || attempt.resolution) return false;
       attempt.sessionId = session;
       if (reportId) (attempt.reportIds ??= []).push(reportId);
       const report: Report = { ...body, knowledge: body.knowledge ?? [], tasks: body.tasks ?? [] };

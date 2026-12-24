@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 import { OpenCode } from '@opencode/client';
 import { z } from 'zod';
 
@@ -17,6 +19,8 @@ import { LOCATION_PLUGINS_NOT_READY, waitForLocationPlugins } from '../opencode/
 import { workerPermissions, workerTools } from '../pools/worker-policy.js';
 import { readReport } from '../pools/contracts.js';
 import { createSessionActivityProbe } from '../opencode/session-activity.js';
+import { RESTART_RESUME_GRACE_MS } from '../opencode/session-runtime.js';
+import { createShellReader } from '../opencode/shell-state.js';
 import type { ActiveSessionStatuses, RunningSessionJob, SessionActivityOptions } from '../opencode/session-activity.js';
 import { isRecord } from '../shared/guards.js';
 import { sessionWalkParentId } from '../session-lineage.js';
@@ -27,17 +31,15 @@ import type { WorkflowClientFactory, WorkflowSessionClient, WorkflowSessionReque
 const POLL_MS = 5_000;
 const RECORD_PAGE_LIMIT = 50;
 const REPORT_GRACE_MS = 30_000;
+const SHELL_CHECK_MS = 60_000;
+const CUT_TURN_GRACE_MS = 2 * RESTART_RESUME_GRACE_MS;
 const MAX_LINEAGE_DEPTH = 8;
 
-function reportedThisTurn(records: unknown[]) {
-  let inTurn = false;
+const hasFinalReport = (records: unknown[], afterIdleId: string | null) => {
   for (const record of records) {
     if (!isRecord(record)) continue;
-    if (record.type === 'idle') {
-      if (inTurn) break;
-      inTurn = true;
-    }
-    if (!inTurn || record.type !== 'assistant' || !Array.isArray(record.content)) continue;
+    if (record.id === afterIdleId) break;
+    if (record.type !== 'assistant' || !Array.isArray(record.content)) continue;
     for (const part of record.content) {
       if (!isRecord(part) || part.type !== 'tool' || part.name !== REPORT_TOOL || !isRecord(part.state)) continue;
       const { status, metadata, input } = part.state;
@@ -47,7 +49,12 @@ function reportedThisTurn(records: unknown[]) {
     }
   }
   return false;
-}
+};
+
+const isUnfinishedTurn = (records: unknown[]) => {
+  const last = records.find((record) => isRecord(record) && (record.type === 'idle' || record.type === 'assistant'));
+  return !isRecord(last) || last.type === 'assistant';
+};
 
 const statusEventSchema = z.object({
   type: z.literal('session.status'),
@@ -184,6 +191,7 @@ export const createWorkflowAgentSessions = ({
   const waiters = new Map<string, Set<() => void>>();
   const released = new Set<string>();
   const activityProbe = createSessionActivityProbe({ buildOpenCodeUrl, getOpenCodeAuthHeaders, fetchImpl });
+  const readShell = createShellReader({ fetchImpl, buildOpenCodeUrl, getOpenCodeAuthHeaders, timeoutMs: 10_000 });
 
   const getClient = async (directory: string) => {
     await waitForOpenCodeReady(10_000, 250);
@@ -286,7 +294,8 @@ export const createWorkflowAgentSessions = ({
   };
 
   const cancelJob = async (client: WorkflowSessionClient, job: RunningSessionJob, noted: Set<string>) => {
-    if (!noted.has(job.id)) {
+    const again = noted.has(job.id);
+    if (!again) {
       noted.add(job.id);
       await postSynthetic(job.sessionID, {
         id: createMessageId(Date.now()),
@@ -302,8 +311,11 @@ export const createWorkflowAgentSessions = ({
         if (job.kind !== 'shell') throw error;
         return client.shell.remove({ id: job.id });
       });
+      if (again && job.kind === 'shell') await client.shell.remove({ id: job.id });
+      return true;
     } catch (error) {
       console.warn(`[workflows] could not stop background job ${job.id} of ${job.sessionID}, so its squad claim stays held:`, hasErrorMessage(error) ? error.message ?? error : error);
+      return false;
     }
   };
 
@@ -324,40 +336,118 @@ export const createWorkflowAgentSessions = ({
       });
     }));
 
-  const createReportHold = (client: WorkflowSessionClient, sessionId: string, runId: string | undefined) => {
+  const createReportHold = (client: WorkflowSessionClient, sessionId: string, runId: string | undefined, directory: string, afterIdleId: string | null) => {
     let pool: boolean | null = null;
-    let quiet: { idleId: string | null; since: number } | null = null;
+    let quiet: { key: string | null; since: number } | null = null;
     const noted = new Set<string>();
+    const told = new Set<string>();
+    const lost = new Map<string, RunningSessionJob>();
+    const cancelled = new Set<string>();
+    const checked = new Map<string, number>();
+    const ended = new Set<string>();
+
+    const isLost = async (job: RunningSessionJob) => {
+      if (lost.has(job.id) || cancelled.has(job.id)) return true;
+      if (job.kind !== 'shell' || Date.now() - (checked.get(job.id) ?? -Infinity) < SHELL_CHECK_MS) return false;
+      const owner = await activityProbe.fetchSubagentLink(job.sessionID);
+      if (owner === null) return false;
+      const home = await canonicalizeWith(getSessionDirectoryCanonicalizer?.(), directory);
+      let shell: Awaited<ReturnType<typeof readShell>> = 'gone';
+      for (const place of new Set([owner?.directory ?? home, home])) {
+        shell = await readShell(job.id, place);
+        if (shell !== 'gone') break;
+      }
+      if (!shell) return false;
+      checked.set(job.id, Date.now());
+      const over = shell === 'gone' || (shell.status !== 'running' && ended.has(job.id));
+      if (shell !== 'gone' && shell.status !== 'running') ended.add(job.id);
+      if (over) lost.set(job.id, job);
+      return over;
+    };
+
+    const runningJobs = async () => {
+      const jobs = await activityProbe.fetchRunningBackgroundJobs(sessionId);
+      if (!jobs?.length) return jobs;
+      const over = await Promise.all(jobs.map(isLost));
+      return jobs.filter((_job, index) => !over[index]);
+    };
+
+    const stopJobs = (jobs: RunningSessionJob[]) => Promise.all(jobs.map(async (job) => {
+      const stopped = await cancelJob(client, job, noted);
+      if (!stopped) return;
+      if (job.kind === 'shell') checked.delete(job.id);
+      else cancelled.add(job.id);
+    }));
+
+    const inGrace = (key: string | null, grace = REPORT_GRACE_MS) => {
+      if (quiet?.key !== key) quiet = { key, since: Date.now() };
+      return Date.now() - quiet.since < grace;
+    };
+
+    const tellOnce = async (cause: string, text: string, records: unknown[]) => {
+      const id = `msg_${createHash('sha256').update(JSON.stringify([sessionId, afterIdleId, cause])).digest('hex').slice(0, 40)}`;
+      if (told.has(id) || records.some((record) => isRecord(record) && record.id === id)) return false;
+      try {
+        await postSynthetic(sessionId, {
+          id, text, description: 'OpenCode restarted', metadata: { source: 'openchamber-pool' }, delivery: 'steer', resume: true,
+        });
+      } catch (error) {
+        if (!isRecord(error) || error.status !== 409) return true;
+      }
+      told.add(id);
+      quiet = null;
+      return true;
+    };
+
     return {
       reset: () => { quiet = null; },
       stopDescendants: async (statuses: ActiveSessionStatuses) => {
         if (!released.has(sessionId)) return;
         pool ??= await isPoolRun(client, sessionId, runId);
         if (!pool) return;
-        const jobs = await activityProbe.fetchRunningBackgroundJobs(sessionId);
-        await Promise.all((jobs ?? []).map((job) => cancelJob(client, job, noted)));
+        await stopJobs(await runningJobs() ?? []);
         await interruptDescendants(client, sessionId, statuses);
       },
-      holds: async ({ state, text }: DispatchOutcome, idleId: string | null, records: unknown[]) => {
+      holds: async ({ state, text }: DispatchOutcome, idleId: string | null, records: unknown[], reported?: () => boolean) => {
         const stopping = released.has(sessionId) || state !== 'completed';
         pool ??= await isPoolRun(client, sessionId, runId);
         if (pool === false) return false;
-        const jobs = pool ? await activityProbe.fetchRunningBackgroundJobs(sessionId) : null;
+        const jobs = pool ? await runningJobs() : null;
         if (jobs === undefined) return false;
         if (!jobs || jobs.length > 0) {
           quiet = null;
-          if (stopping) await Promise.all((jobs ?? []).map((job) => cancelJob(client, job, noted)));
+          if (stopping) await stopJobs(jobs ?? []);
           return true;
         }
-        if (stopping || reportedThisTurn(records) || readReport(text).success) return false;
-        if (quiet?.idleId !== idleId) quiet = { idleId, since: Date.now() };
-        return Date.now() - quiet.since < REPORT_GRACE_MS;
+        if (stopping || reported?.() || hasFinalReport(records, afterIdleId) || readReport(text).success) return false;
+        if (inGrace(idleId)) return true;
+        if (!lost.size) return false;
+        const commands = [...lost.values()].map(({ id, command }) => `- ${command?.slice(0, 300) ?? 'command'} (ID: ${id})`).join('\n');
+        return tellOnce(JSON.stringify([...lost.keys()].sort()),
+          `OpenCode restarted, and that ended your background work. Its result will not arrive:\n${commands}\nCheck what it finished and start it again if you still need it. Then send your final report with ${REPORT_TOOL}.`, records);
+      },
+      cutShort: async (records: unknown[], reported?: () => boolean): Promise<DispatchOutcome | null> => {
+        const jobs = await runningJobs();
+        const stopping = released.has(sessionId);
+        if (jobs === null || jobs?.length) {
+          quiet = null;
+          if (stopping) await stopJobs(jobs ?? []);
+          return null;
+        }
+        const newest = records.map((record) => recordSchema.safeParse(record).data).find((record) => record?.type === 'assistant' || record?.type === 'idle');
+        const key = `cut:${newest?.id ?? ''}`;
+        if (inGrace(key, stopping ? REPORT_GRACE_MS : CUT_TURN_GRACE_MS)) return null;
+        if (stopping) return { state: 'cancelled', text: '', errorMessage: 'The worker was stopped' };
+        if (reported?.() || hasFinalReport(records, afterIdleId)) return { state: 'completed', text: '', errorMessage: '' };
+        if (await tellOnce(key,
+          `OpenCode restarted in the middle of your turn. Continue from where you left off without repeating finished work. Background commands you started before the restart may have ended with it. Then send your final report with ${REPORT_TOOL}.`, records)) return null;
+        return { state: 'error', text: '', errorMessage: 'OpenCode restarted in the middle of the worker\'s turn, and the worker did not continue. What should it do next?' };
       },
     };
   };
 
-  const waitForTurn = async (client: WorkflowSessionClient, sessionId: string, afterIdleId: string | null, signal: AbortSignal, runId?: string) => {
-    const hold = createReportHold(client, sessionId, runId);
+  const waitForTurn = async (client: WorkflowSessionClient, sessionId: string, directory: string, afterIdleId: string | null, signal: AbortSignal, runId?: string, reported?: () => boolean) => {
+    const hold = createReportHold(client, sessionId, runId, directory, afterIdleId);
     let held = false;
     try {
       for (;;) {
@@ -370,10 +460,13 @@ export const createWorkflowAgentSessions = ({
             return null;
           });
           const outcome = records ? readDispatchOutcome(records, 0, afterIdleId) : null;
-          if (records && outcome) {
+          if (records && runId?.startsWith('pool_') && (!outcome || (isUnfinishedTurn(records) && !released.has(sessionId)))) {
+            const cut = await hold.cutShort(records, reported);
+            if (cut) return cut;
+          } else if (records && outcome) {
             const newest = newestIdleId(records);
             const idleId = newest && realIdleId(records, newest);
-            held = await hold.holds(outcome, idleId, records.slice(records.findIndex(({ id }) => id === idleId)));
+            held = await hold.holds(outcome, idleId, records, reported);
             if (!held) {
               if (!idleId || !runId?.startsWith('pool_')) return outcome;
               const context = await reportContext(client, sessionId, records, newest ?? idleId, RECORD_PAGE_LIMIT).catch(() => undefined);
@@ -393,7 +486,7 @@ export const createWorkflowAgentSessions = ({
 
   type OnPrompt = ((afterIdleId: string | null) => void | Promise<void>) | undefined;
 
-  const prompt = async (client: WorkflowSessionClient, sessionId: string, text: string, signal: AbortSignal, onPrompt: OnPrompt, admission?: PromptAdmission, runId?: string) => {
+  const prompt = async (client: WorkflowSessionClient, sessionId: string, directory: string, text: string, signal: AbortSignal, onPrompt: OnPrompt, admission?: PromptAdmission, runId?: string) => {
     const afterIdleId = admission?.afterIdleId === undefined ? await latestIdleId(client, sessionId) : admission.afterIdleId;
     if (signal.aborted) throw new WorkflowAgentStopped();
     if (admission) {
@@ -409,7 +502,7 @@ export const createWorkflowAgentSessions = ({
       await client.session.interrupt({ sessionID: sessionId }).catch(() => undefined);
       throw new WorkflowAgentStopped();
     }
-    return waitForTurn(client, sessionId, afterIdleId, signal, runId);
+    return waitForTurn(client, sessionId, directory, afterIdleId, signal, runId);
   };
 
   const interrupt: AgentSessions['interrupt'] = async (directory, sessionId) => {
@@ -466,7 +559,7 @@ export const createWorkflowAgentSessions = ({
       }
       if (readOnly) await keepAgentReadLimits(client, created.id, useAgent ?? created.agent, allowTools);
       if (remoteOwner) await tellRemotePlace(created.id, created.location?.directory || directory, remoteOwner.hubLabel);
-      const outcome = await prompt(client, created.id, text, signal, onPrompt, admission, runId);
+      const outcome = await prompt(client, created.id, directory, text, signal, onPrompt, admission, runId);
       return { sessionId: created.id, outcome };
     }
     if (!parentSessionId) {
@@ -478,7 +571,7 @@ export const createWorkflowAgentSessions = ({
       if (remoteOwner) await tellRemotePlace(created.id, created.location?.directory || request.location?.directory || directory, remoteOwner.hubLabel);
       if (readOnly) await keepAgentReadLimits(client, created.id, created.agent, allowTools);
       if (signal.aborted) throw new WorkflowAgentStopped();
-      return { sessionId: created.id, outcome: await prompt(client, created.id, text, signal, onPrompt, admission, runId) };
+      return { sessionId: created.id, outcome: await prompt(client, created.id, directory, text, signal, onPrompt, admission, runId) };
     }
     const parent = sessionSchema.parse(await client.session.get({ sessionID: parentSessionId }));
     if (!modelRef && parent.model) modelRef = parent.model;
@@ -505,7 +598,7 @@ export const createWorkflowAgentSessions = ({
     await onSession(created.id);
     if (readOnly) await keepAgentReadLimits(client, created.id, created.agent, allowTools);
     if (signal.aborted) throw new WorkflowAgentStopped();
-    const outcome = await prompt(client, created.id, text, signal, onPrompt, admission, runId);
+    const outcome = await prompt(client, created.id, directory, text, signal, onPrompt, admission, runId);
     return { sessionId: created.id, outcome };
   };
 
@@ -516,6 +609,7 @@ export const createWorkflowAgentSessions = ({
   };
 
   const followUp: AgentSessions['followUp'] = async ({ runId, requestId, directory, sessionId, text, signal, onPrompt, admission }) => {
+    released.delete(sessionId);
     const client = await getClient(directory);
     if (runId?.startsWith('pool_') && requestId) {
       const claim: MetadataDecider = (metadata) => {
@@ -535,12 +629,12 @@ export const createWorkflowAgentSessions = ({
         else await client.session.update({ sessionID: sessionId, metadata: { ...metadata, openchamber: { ...link, poolFence: requestId } } });
       }
     }
-    return prompt(client, sessionId, text, signal, onPrompt, admission, runId);
+    return prompt(client, sessionId, directory, text, signal, onPrompt, admission, runId);
   };
 
-  const attach: AgentSessions['attach'] = async ({ runId, directory, sessionId, afterIdleId, signal }) => {
+  const attach: AgentSessions['attach'] = async ({ runId, directory, sessionId, afterIdleId, signal, reported }) => {
     const client = await getClient(directory);
-    return waitForTurn(client, sessionId, afterIdleId, signal, runId);
+    return waitForTurn(client, sessionId, directory, afterIdleId, signal, runId, reported);
   };
 
   const readUsage: AgentSessions['readUsage'] = async ({ directory, sessionId }) => {

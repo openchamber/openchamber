@@ -36,7 +36,7 @@ const planSchema = z.object({
 export type PoolPlan = z.infer<typeof planSchema> & { id: string };
 function planFor(pool: Pool) {
   return {
-    pid: pool.pid, stopping: pool.state === 'stopping', delivery: pool.outbox.length > 0 || hasMessages(pool),
+    pid: pool.pid, stopping: pool.state === 'stopping' || pool.tasks.some(item => item.attempt?.resolution), delivery: pool.outbox.length > 0 || hasMessages(pool),
     ready: !eligibleTasks(pool, new Map()).next().done,
     workers: pool.tasks.flatMap(item => item.attempt ? [{
       key: item.key, fence: item.attempt.fence, admitted: item.attempt.admitted, sessionId: item.attempt.sessionId,

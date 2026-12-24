@@ -19,14 +19,16 @@ function workers() {
   const local = createWorkflowAgentSessions({
     ...owner.options,
     fetchImpl(url, init) {
-      const { pathname } = new URL(String(url));
+      const { pathname, searchParams } = new URL(String(url));
       if (pathname === '/api/model') return Response.json({ data: [{ providerID: 'fixture', id: 'approved', limit: { context: 200000 } }] });
       let id = pathname.split('/')[3];
       if (pathname === '/api/session' && init?.method === 'POST') {
         id = `ses_worker${sessions.size}`;
         sessions.set(id, createFakeOpenCode({ sessionId: id }));
       }
-      const session = sessions.get(id) ?? owner;
+      const [, jobId] = /^\/api\/(?:shell|experimental\/job)\/([^/]+)/.exec(pathname) ?? [];
+      const jobOwner = [...sessions.values()].find(({ state }) => jobId && state.jobs.some((job) => job.id === jobId));
+      const session = jobOwner ?? sessions.get(searchParams.get('sessionID') ?? id) ?? owner;
       if (pathname.endsWith('/prompt')) {
         const { poolFence, poolId } = session.state.metadata.openchamber;
         prompts.push({ id, poolFence, poolId, session, text: JSON.parse(init.body).text });
@@ -44,11 +46,20 @@ async function runSquad(tasks, scenario, limit = 2) {
   const client = () => ({ session: { get: async ({ sessionID }) => ({
     id: sessionID, location: { directory: dataDir }, metadata: sessions.get(sessionID)?.state.metadata,
   }) } });
-  const runtime = createPoolServer(dataDir, local, { shutdown() {} }, client, async () => ({}), () => {});
-  const control = createOpenChamberControlService({ poolRuntime: runtime });
+  const open = () => createPoolServer(dataDir, local, { shutdown() {} }, client, async () => ({}), () => {});
+  let runtime = open();
+  const poolRuntime = { executeAction: (...args) => runtime.executeAction(...args), readCaller: (id) => runtime.readCaller(id),
+    details: (...args) => runtime.details(...args) };
+  const control = createOpenChamberControlService({ poolRuntime });
   const tools = createAgentToolRuntime({ crypto, fsPromises, path, instanceDir: dataDir, executeAction: control.execute });
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
   const tick = () => vi.advanceTimersByTimeAsync(5000);
+  const restart = async () => {
+    runtime.shutdown();
+    runtime = open();
+    runtime.wake();
+    await tick();
+  };
   try {
     const { squadId } = await runtime.executeAction('squad.create', { squad: {
       goal: 'Prepare release', approvedModels: ['fixture/approved'], tasks, limit,
@@ -71,7 +82,7 @@ async function runSquad(tasks, scenario, limit = 2) {
       await tick();
     };
     await tick();
-    await scenario({ runtime, owner, prompts, notes, tick, act, report, idle });
+    await scenario({ runtime: poolRuntime, restart, owner, prompts, notes, tick, act, report, idle });
   } finally {
     runtime.shutdown();
     local.stop();
@@ -94,7 +105,7 @@ it('lets only the owner assign help and resumes with evidence or a refusal on on
   }
   await expect(act('squad.enqueue', { tasks: [helper] }, worker)).rejects.toThrow(/worker/i);
   await act('report.send', request, worker);
-  await expect(act('report.send', request, worker)).rejects.toThrow(/active worker/);
+  await expect(act('report.send', request, worker)).rejects.toThrow(/already accepted/);
   await tick();
   expect(notes).toHaveLength(0);
   await idle(worker, 42000);
@@ -290,3 +301,61 @@ it('lets synthesis retrieve the original large audit after a retry and keeps can
   expect(await act('squad.result', { key: 'notes' })).toMatchObject({ tasks: [{ summary: 'Notes prepared' }] });
   expect(prompts).toHaveLength(4);
 }));
+
+const chain = [{ key: 'build', brief: 'Build package' }, { key: 'check', brief: 'Test package', dependsOn: ['build'] }];
+const leaveCommand = ({ session }, shell) => Object.assign(session.state, {
+  jobs: [session.job()], shells: { job_1: shell }, staleJobs: true,
+});
+
+it('settles a report accepted before a restart when the background command died with it', () => runSquad(chain,
+  async ({ prompts, act, report, idle, restart, tick }) => {
+    const [worker] = prompts;
+    leaveCommand(worker, 'running');
+    await report(worker, 'Package ready');
+    await idle(worker);
+    expect((await act('squad.status')).tasks[0]).toMatchObject({ state: 'running', reported: true });
+    await expect(report(worker, 'Package ready')).rejects.toThrow(/already accepted/);
+    await expect(act('squad.status', undefined, worker)).rejects.toThrow(/already accepted/);
+    worker.session.state.shells.job_1 = 'gone';
+    await restart();
+    await tick();
+    expect((await act('squad.status')).tasks).toMatchObject([{ state: 'done' }, { state: 'running' }]);
+    expect(worker.session.state.notes).toEqual([]);
+  }));
+
+it('lets the worker of a claim made before a restart report after it', () => runSquad(chain,
+  async ({ prompts, act, report, idle, restart, tick, notes }) => {
+    const [worker] = prompts;
+    leaveCommand(worker, 'gone');
+    worker.session.endTurn('Waiting for the tests');
+    await restart();
+    for (let i = 0; i < 8; i++) await tick();
+    expect(worker.session.state.notes).toMatchObject([{ resume: true }]);
+    await report(worker, 'Tests pass');
+    await idle(worker);
+    await tick();
+    expect((await act('squad.status')).tasks).toMatchObject([{ state: 'done', attempts: 1 }, { state: 'running' }]);
+    expect(notes).toEqual([]);
+  }));
+
+it.each([
+  ['cancel', false, [{ state: 'cancelled' }, { state: 'cancelled' }], 1],
+  ['retry', false, [{ state: 'running', attempts: 2 }, { state: 'queued' }], 2],
+  ['finish', true, [{ state: 'done', attempts: 1 }, { state: 'running' }], 2],
+])('lets the owner %s a running task held by a command that never ends', (decision, reported, tasks, prompted) => runSquad(chain,
+  async ({ prompts, act, report, idle, restart, tick }) => {
+    const [worker] = prompts;
+    leaveCommand(worker, 'running');
+    if (reported) await report(worker, 'Package ready');
+    await idle(worker);
+    await restart();
+    const resolve = (squad) => act('squad.resolve', { key: 'build', attempt: 1, decision, reason: 'Stuck', ...squad });
+    await expect(resolve({ attempt: 2 })).rejects.toThrow(/attempt 1/);
+    if (!reported) await expect(resolve({ decision: 'finish' })).rejects.toThrow(/not sent a final report/);
+    await expect(act('squad.accept', { key: 'build', reason: 'Fine' })).rejects.toThrow(/squad\.resolve/);
+    await resolve();
+    for (let i = 0; i < 20; i++) await tick();
+    expect(worker.session.state.removed).toEqual(['job_1']);
+    expect((await act('squad.status')).tasks).toMatchObject(tasks);
+    expect(prompts).toHaveLength(prompted);
+  }));

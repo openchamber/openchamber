@@ -52,7 +52,7 @@ it.each([false, true])('accepts only the current worker and uses bytes from its 
     const origin = remote ? { ...route, captured: [png] } : undefined;
     expect(send(origin)).toMatchObject({ accepted: true });
     expect(existsSync(path)).toBe(remote);
-    expect(() => send(origin)).toThrow(/active worker/);
+    expect(() => send(origin)).toThrow(/already accepted/);
     const [meta] = runtime.details(owner, poolId, task.key).artifacts;
     expect(runtime.details(owner, poolId, task.key, undefined, meta.id).base64).toBe(png);
   } finally {

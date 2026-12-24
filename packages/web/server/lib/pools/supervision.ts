@@ -68,7 +68,9 @@ export function createSupervision({ events, update, wake }: Options) {
           const summary = attempt.updates?.at(-1)?.summary;
           const wait = attempt.waitUntil && summary ? ` Reported wait: ${summary.slice(0, 240)}.` : '';
           pool.outbox.push({ id: createMessageId(now), key: item.key, kind: 'stall',
-            text: `Squad ${shownId(pool.poolId)}, task ${item.key} on ${where} (${worker}): no observed progress for ${Math.floor((now - entry.at) / MINUTE)} minutes.${wait} Reserved resources: ${held}. Check squad.status and the worker before intervening. A long command or lost connection can explain the silence. The claim remains active.` });
+            text: `Squad ${shownId(pool.poolId)}, task ${item.key} on ${where} (${worker}): no observed progress for ${Math.floor((now - entry.at) / MINUTE)} minutes.${wait} Reserved resources: ${held}. Check squad.status and the worker before intervening. A long command or lost connection can explain the silence. The claim remains active.${attempt.report
+              ? ` The final report is already accepted, and the claim waits only for the worker and its background commands to end. To end them and keep the report use squad.resolve with squad:{key:"${item.key}",attempt:${item.attempts},decision:"finish",reason}.`
+              : ` If the worker cannot continue, squad.resolve with squad:{key:"${item.key}",attempt:${item.attempts},decision:"retry" or "cancel",reason} stops it.`}` });
           return true;
         });
         if (changed) wake();
