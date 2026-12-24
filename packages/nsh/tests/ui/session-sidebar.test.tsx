@@ -5,6 +5,7 @@ import { PROBE_KEY } from "../../harness/probe";
 import reactDark from "../../units/session-sidebar/react.dark.layout.json";
 import reactLight from "../../units/session-sidebar/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 const unit = "session-sidebar";
 const open = (branch: string) => openUnit(unit, {}, { state: `${unit}-${branch}` });
@@ -20,7 +21,7 @@ describe("SessionSidebar", () => {
         await app.waitFor(selector);
         expectReactBox({ id: expected?.testID, height: app.layout(selector)?.height, fill: app.viewStyle(selector)?.backgroundColor ?? null }, { id: expected?.testID, height: expected.bounds.height, fill: expected.background });
       }
-      for (const node of react.nodes) if (node.text) expect(app.texts()).toContain(node.text);
+      expectReactTexts(app, react.nodes);
     });
   }
 

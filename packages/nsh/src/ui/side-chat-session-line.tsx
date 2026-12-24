@@ -48,18 +48,16 @@ export function SideChatSessionLine(props: SideChatSessionLineProps) {
             {projectLabel}
           </Text>
         ) : null}
-        <View class="min-w-0 shrink flex-row items-center gap-1.5">
-          <HeaderPlaceMark directory={openDirectory || null} branch={branchLabel} draft={false} />
-        </View>
+        <HeaderPlaceMark directory={openDirectory || null} branch={branchLabel} draft={false} />
         {tail.length > 0 ? (
-          <Text testID={part(props.testID, "tail")} class="min-w-0 grow truncate">
+          <Text testID={part(props.testID, "tail")} class="min-w-0 shrink grow truncate">
             {tail.map((entry, index) => (
               <>
                 {index > 0 || projectLabel || branchLabel ? <Text>{index > 0 ? " · " : "· "}</Text> : null}
                 {entry}
               </>
             ))}
-            {effort ? <Text class="opacity-60">{` / ${effort}`}</Text> : null}
+            {effort ? <Text class="text-muted-foreground/60">{` / ${effort}`}</Text> : null}
           </Text>
         ) : null}
       </View>

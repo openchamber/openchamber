@@ -6,6 +6,7 @@ import interactions from "../../units/zone-pane/interactions.json";
 import reactDark from "../../units/zone-pane/react.dark.layout.json";
 import reactLight from "../../units/zone-pane/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 const retained = "zone-pane-guest-hidden";
 const shown = "zone-pane-guest-shown";
@@ -30,11 +31,11 @@ describe("ZonePane", () => {
 
   test("draws React's text, including the narrow and RTL panes", async () => {
     const app = await openUnit("zone-pane");
-    const texts = app.texts();
     for (const id of ["zone-pane-narrow-label", "zone-pane-rtl-label"]) {
       expect(reactLight.nodes.find((node: { testID: string | null }) => node.testID === id)?.text).toBeTruthy();
     }
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    await app.waitFor("id:zone-pane-rtl-label");
+    expectReactTexts(app, reactLight.nodes);
   });
 
   test("descendants read the docked surface, exposure, closing state and paused clock independently", async () => {

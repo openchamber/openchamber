@@ -1,6 +1,7 @@
 import * as React from "react";
 
 import { ReceivedPagePanel } from "@/components/chat/sharePages/received/ReceivedPagePanel";
+import { ThemeSystemProvider } from "@/contexts/ThemeSystemContext";
 import { I18nProvider } from "@/lib/i18n";
 import type { ReceivedPage } from "@/lib/received-pages/api";
 
@@ -50,7 +51,7 @@ export function ReceivedPagePanelFixture() {
     return null;
   });
   return (
-    <I18nProvider>
+    <I18nProvider><ThemeSystemProvider>
       <PortalsInFixture />
       <Tagger apply={tagPanels} />
       <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 12, padding: 16 }}>
@@ -60,6 +61,6 @@ export function ReceivedPagePanelFixture() {
           </div>
         ))}
       </div>
-    </I18nProvider>
+    </ThemeSystemProvider></I18nProvider>
   );
 }

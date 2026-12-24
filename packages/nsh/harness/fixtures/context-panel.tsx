@@ -1,5 +1,6 @@
 import { signal, View } from "nsh";
 
+import { tabTexts } from "../../src/app/context-panel/panel-state";
 import { ContextPanel } from "../../src/ui/context-panel";
 import { contextPanelStates } from "../../src/ui/context-panel.states";
 import { DiffViewIcon } from "../../src/ui/diff-icon";
@@ -15,7 +16,7 @@ function PanelCase(props: { state: (typeof contextPanelStates)[number] }) {
   const tree = signal(true);
   const editor = signal(true);
   const expanded = signal(false);
-  const size = signal(state.zone === "bottom" ? 320 : state.width);
+  const size = signal(state.zone === "bottom" ? 320 : 420);
   const current = () => tabs().find((tab) => tab.id === selected()) ?? tabs()[0];
   const closeTabs = (ids: string[]) => {
     const next = tabs().filter((tab) => !ids.includes(tab.id));
@@ -37,11 +38,10 @@ function PanelCase(props: { state: (typeof contextPanelStates)[number] }) {
         effectiveDirectory={state.directory}
         layoutDirection={state.direction}
         modeIcon={current()?.mode === "diff" ? <DiffViewIcon class="size-3.5" /> : current()?.mode === "git" ? <Icon name="git-branch" class="size-3.5" /> : null}
-        tabs={tabs().map((tab) => ({
+        tabs={tabs().map((tab, index) => ({
           tab,
           item: {
-            id: tab.id,
-            label: tab.mode === "browser" ? tab.targetPath?.replace("https://", "").slice(0, 24) ?? "" : tab.targetPath?.split("/").at(-1) ?? "",
+            ...tabTexts(tabs(), state.directory, new Map(), { guests: [], surfaces: [] }, null)[index],
             icon: tab.mode === "browser" ? <Icon name="global" class="size-3.5" /> : tab.targetPath ? <FileTypeIcon filePath={tab.targetPath} className="size-3.5" /> : null,
           },
         }))}
@@ -67,6 +67,7 @@ function PanelCase(props: { state: (typeof contextPanelStates)[number] }) {
         }}
         onToggleFileEditor={() => editor.set(!editor())}
         onToggleExpanded={() => expanded.set(!expanded())}
+        onDetach={probe(`${state.id}:detach`)}
         onResizeEnd={(value) => size.set(value)}
       />
     </View>

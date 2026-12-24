@@ -6,6 +6,7 @@ import { PROJECT_ACTION_EDITOR_ID } from "../../src/ui/project-action-editor-dia
 import reactDark from "../../units/project-action-editor-dialog/react.dark.layout.json";
 import reactLight from "../../units/project-action-editor-dialog/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 const ID = PROJECT_ACTION_EDITOR_ID;
 const part = (name: string) => `id:${ID}-${name}`;
@@ -30,8 +31,7 @@ describe("ProjectActionEditorDialog", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("project-action-editor-dialog");
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    expectReactTexts(app, reactLight.nodes);
   });
 
   test("a new action has the new title, no delete button, and cannot be saved empty", async () => {

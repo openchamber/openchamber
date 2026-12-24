@@ -15,7 +15,16 @@ import { Tagger } from "./tag";
 const sdk = OpenCode.make({ baseUrl: "http://side-chat.test", fetch: () => new Promise<Response>(() => {}) });
 
 useGlobalSessionsStore.setState({ entityById: new Map(sideChatSessionLineStates.map(({ session }) => [session.id, session])) });
-useConfigStore.setState({ providers: sideChatSessionLineProviders });
+const originalFetch = globalThis.fetch.bind(globalThis);
+globalThis.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
+  const url = new URL(input instanceof Request ? input.url : input.toString(), window.location.href);
+  return url.pathname.startsWith("/api/") ? new Promise<Response>(() => {}) : originalFetch(input, init);
+};
+const showProviders = () => {
+  if (useConfigStore.getState().providers !== sideChatSessionLineProviders) useConfigStore.setState({ providers: sideChatSessionLineProviders });
+};
+showProviders();
+useConfigStore.subscribe(showProviders);
 
 export function SideChatSessionLineFixture() {
   const [api] = useState(() => createWebAPIs());

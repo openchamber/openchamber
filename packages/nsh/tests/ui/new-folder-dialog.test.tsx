@@ -8,6 +8,7 @@ import interactions from "../../units/new-folder-dialog/interactions.json";
 import reactDark from "../../units/new-folder-dialog/react.dark.layout.json";
 import reactLight from "../../units/new-folder-dialog/react.light.layout.json";
 import { headless, openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 const base = newFolderDialogState().id;
 const select = (part: string, state = base) => `id:${newFolderDialogId(state, part)}`;
@@ -49,8 +50,8 @@ describe("NewFolderDialog", () => {
           expectReactBox({ id: node.testID, height: app.layout(selector)?.height, fill: app.viewStyle(selector)?.backgroundColor ?? null }, {
             id: node.testID, height: node.bounds.height, fill: node.background,
           });
-          if (node.text) expect(app.texts()).toContain(node.text);
         }
+        expectReactTexts(app, nodes);
       }
     });
 

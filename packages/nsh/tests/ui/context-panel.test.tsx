@@ -5,6 +5,7 @@ import { contextPanelStates } from "../../src/ui/context-panel.states";
 import reactDark from "../../units/context-panel/react.dark.layout.json";
 import reactLight from "../../units/context-panel/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 const states = [...contextPanelStates];
 
@@ -24,8 +25,7 @@ describe("ContextPanel", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("context-panel", { width: 620, height: 4200 });
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    expectReactTexts(app, reactLight.nodes);
   });
 
   test("selects a browser tab once and closes its own panel", async () => {

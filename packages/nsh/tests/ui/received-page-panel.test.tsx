@@ -1,6 +1,6 @@
 import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
-import { expectReactText } from "../helpers/react-text";
+import { expectReactTexts } from "../helpers/react-text";
 
 import { receivedPagePanelStates } from "../../src/ui/received-page-panel.states";
 import reactDark from "../../units/received-page-panel/react.dark.layout.json";
@@ -30,8 +30,8 @@ describe("ReceivedPagePanel", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("received-page-panel");
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
+    // React's reading leaves out the waiting dots that are not lit yet; NSH draws those transparent.
+    expectReactTexts(app, reactLight.nodes.map((node) => ({ ...node, text: node.text?.replace(/\u00a0\.{1,3}$/, "\u00a0...") })));
   });
 
   test("a wide panel adds to chat with a button, a narrow one through its menu", async () => {

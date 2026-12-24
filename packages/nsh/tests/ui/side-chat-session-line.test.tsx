@@ -1,6 +1,6 @@
 import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
-import { expectReactText } from "../helpers/react-text";
+import { expectReactTexts } from "../helpers/react-text";
 
 import { sideChatSessionLineStates } from "../../src/ui/side-chat-session-line.states";
 import reactDark from "../../units/side-chat-session-line/react.dark.layout.json";
@@ -28,8 +28,19 @@ describe("SideChatSessionLine", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("side-chat-session-line");
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
+    expectReactTexts(app, reactLight.nodes);
+  });
+
+  test("one gap parts the project from the agent and model, which stay inside a narrow line", async () => {
+    const app = await openUnit("side-chat-session-line");
+    const react = (id: string) => reactLight.nodes.find((node: { testID: string | null }) => node.testID === id)!.bounds;
+    for (const id of ["side-chat-session-line-agent-model", "side-chat-session-line-model-only", "side-chat-session-line-narrow"]) {
+      const measure = (box: (part: string) => { x: number; width: number }) => {
+        const [line, project, tail] = [box(id), box(`${id}-project`), box(`${id}-tail`)];
+        return { gap: Math.round(tail.x - project.x - project.width), end: Math.round(line.x + line.width - tail.x - tail.width) };
+      };
+      expect({ id, ...measure((part) => app.layout(`id:${part}`)!) }).toEqual({ id, ...measure(react) });
+    }
   });
 
   test("the line names the project, then the agent and model after a separator", async () => {

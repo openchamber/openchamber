@@ -5,6 +5,7 @@ import interactions from "../../units/sidebar-group/interactions.json";
 import reactDark from "../../units/sidebar-group/react.dark.layout.json";
 import reactLight from "../../units/sidebar-group/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactTexts, inCapitals } from "../helpers/react-text";
 import { expectHeightsAndFills, expectHoverFill } from "../helpers/reference-a";
 
 describe("SidebarGroup", () => {
@@ -22,8 +23,7 @@ describe("SidebarGroup", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("sidebar-group");
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    expectReactTexts(app, inCapitals(reactLight.nodes, sidebarGroupStates.filter(({ direction }) => direction === "ltr").map(({ label }) => label)));
   });
 
   test("disclosures expose their names, counts, and expanded states", async () => {
