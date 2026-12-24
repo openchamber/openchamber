@@ -407,22 +407,30 @@ export function SettingsView(props: SettingsViewProps) {
     </If>
   );
 
-  const pageRows = () => GROUPS.map((group) => ({ group, pages: pages().filter((page) => page.group === group) }))
-    .filter(({ pages: groupPages }) => groupPages.length > 0).map(({ group, pages: groupPages }, index) => (
-      <SettingsNavGroup group={group} first={index === 0} mobile={mobile()} {...(props.isVSCode ? {} : props.navGroupTarget?.(group))}>
-        <Each of={groupPages} key={(page) => page.slug}>
-          {(page) => page().icon || page().slug === "mcp" ? (
-            <SettingsPageNavItem testID={part(props.testID, `nav-${page().slug}`)} page={page()}
-              selected={slug() === page().slug && !(mobile() && showing() === "nav")}
-              mobile={mobile()} isNew={newPages().includes(page().slug)}
-              onSelect={() => {
-                selectionRequest += 1;
-                openPage(page().slug);
-              }} />
-          ) : null}
-        </Each>
-      </SettingsNavGroup>
-    ));
+  const navGroups = computed(() => GROUPS.map((group) => ({ group, pages: pages().filter((page) => page.group === group) }))
+    .filter(({ pages: groupPages }) => groupPages.length > 0));
+  const navRow = (page: () => NavPage) => page().icon || page().slug === "mcp" ? (
+    <SettingsPageNavItem testID={part(props.testID, `nav-${page().slug}`)} page={page()}
+      selected={slug() === page().slug && !(mobile() && showing() === "nav")}
+      mobile={mobile()} isNew={newPages().includes(page().slug)}
+      onSelect={() => {
+        selectionRequest += 1;
+        openPage(page().slug);
+      }} />
+  ) : null;
+  const pageRows = () => (
+    <Each of={navGroups()} key={({ group }) => group}>
+      {(entry, index) => {
+        const target = computed(() => props.isVSCode ? undefined : props.navGroupTarget?.(entry().group));
+        return (
+          <SettingsNavGroup group={entry().group} first={index() === 0} mobile={mobile()}
+            area={target()?.area} machine={target()?.machine} pending={target()?.pending} hasMachines={target()?.hasMachines} nodes={target()?.nodes}>
+            <Each of={entry().pages} key={(page) => page.slug}>{navRow}</Each>
+          </SettingsNavGroup>
+        );
+      }}
+    </Each>
+  );
 
   const nav = () => (
     <View class="h-full flex-col overflow-hidden">

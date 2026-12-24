@@ -1,4 +1,4 @@
-import { effect, keymap, Overlay, PanResponder, signal, Text, untracked, View, windowSize } from "nsh";
+import { effect, Overlay, PanResponder, signal, Text, untracked, View, windowSize } from "nsh";
 import { Input as BaseInput } from "nsh/base";
 import type { JSX, ViewRef } from "nsh";
 
@@ -39,6 +39,7 @@ import { Input } from "./input/input";
 import { NumberInput } from "./number-input/number-input";
 import { ScrollableOverlay } from "./scrollable-overlay";
 import { SettingsChipGroup } from "./settings-section";
+import { useSectionPhraseDraft } from "./sidebar-section-phrase-draft";
 import { Switch } from "./switch";
 import { Tooltip, TooltipPressable } from "./tooltip";
 import { direction, t, type I18nKey } from "../lib/i18n";
@@ -572,7 +573,7 @@ function SectionEditor(props: { model: Model }) {
   const { model } = props;
   const initial = untracked(() => model.ui().draft);
   const draft = () => model.ui().draft ?? initial;
-  const phraseDraft = signal<string | null>(null);
+  const { phraseDraft, writingPhrase } = useSectionPhraseDraft(() => cancelPhrase());
   const byProjects = () => draft()?.grouping === "project";
   const update = (section: CustomSidebarSection) => model.actions().updateSectionDraft(section);
 
@@ -628,7 +629,7 @@ function SectionEditor(props: { model: Model }) {
   const isShown = (category: ConditionCategory) => {
     const section = draft();
     if (!section) return false;
-    return byProjects() || conditionValues(section.filter, category).length > 0 || (category === "text" && phraseDraft() !== null);
+    return byProjects() || conditionValues(section.filter, category).length > 0 || (category === "text" && writingPhrase());
   };
   const categories = (): readonly ConditionCategory[] => (byProjects() ? ["projectIds"] : TIME_CATEGORIES);
   const shown = () =>
@@ -661,10 +662,6 @@ function SectionEditor(props: { model: Model }) {
     phraseDraft.set(null);
     placeCondition("text", (untracked(draft)?.filter.text.length ?? 0) > 0);
   };
-  effect(() => {
-    if (phraseDraft() === null) return;
-    return keymap.bind("escape", cancelPhrase, { when: "always", overFocused: true });
-  });
   const removePhrase = (phrase: string) => {
     const section = untracked(draft);
     if (!section) return;
@@ -707,7 +704,7 @@ function SectionEditor(props: { model: Model }) {
               onRemove={() => removePhrase(phrase)}
             />
           ))}
-          {phraseDraft() !== null ? (
+          {writingPhrase() ? (
             <BaseInput
               testID={model.partID("phrase-input")}
               autoFocus

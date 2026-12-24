@@ -218,9 +218,6 @@ function ApplyDialogFor({ spaceId, options: props }: { spaceId: string; options:
     );
   };
 
-  const branchOption = option("branch", () => t("spaces.apply.as.branch"), () => false);
-  const changesOption = option("changes", () => t("spaces.apply.as.changes"), changesClosed);
-
   const summary = (value: SpaceApplyPreview) => value.changedPaths === 0
     ? t("spaces.apply.summary.none")
     : value.changedPaths === 1
@@ -239,7 +236,7 @@ function ApplyDialogFor({ spaceId, options: props }: { spaceId: string; options:
       : t("spaces.apply.changes.sinceLastPlural", { count: value.newPaths });
   };
 
-  const body = (
+  const body = () => (
     <View class="gap-4 text-start">
       {props.agentWorking ? <Text testID={id("agent-working")} class={WARNING}>{t("spaces.apply.agentWorking")}</Text> : null}
       {topRefusal() ? (
@@ -288,14 +285,14 @@ function ApplyDialogFor({ spaceId, options: props }: { spaceId: string; options:
           {nothingChanged() ? null : (
             <>
               <View class="gap-2">
-                {branchOption}
+                {option("branch", () => t("spaces.apply.as.branch"), () => false)}
                 <View class="gap-1 ps-6">
                   <Input testID={id("branch-name")} value={branch()} onChange={changeBranch} autoFocus={focusBranchOnOpen} class="max-w-sm" inputClass={`font-mono ${isMobile() ? "" : "text-[13.5px]"}`} label={t("spaces.apply.branch.label")} disabled={chosen() !== "branch"} />
                   {chosen() === "branch" && branchRefusal() ? (
                     <Text testID={id("branch-error")} class={ERROR}>{(() => { const value = branchRefusal(); return value ? refusalText(value) : ""; })()}</Text>
                   ) : null}
                 </View>
-                {changesOption}
+                {option("changes", () => t("spaces.apply.as.changes"), changesClosed)}
                 {changesHint() ? <Text testID={id("changes-hint")} class={`ps-6 ${!changesClosed() && preview()?.newPathsUndecided ? WARNING : MUTED}`}>{changesHint()}</Text> : null}
               </View>
               <View class="flex-row cursor-pointer items-center gap-2" focusable={false} onPress={() => removeAfterwards.set(!removeAfterwards())}>
@@ -322,7 +319,7 @@ function ApplyDialogFor({ spaceId, options: props }: { spaceId: string; options:
 
   return () => isMobile() ? (
     <MobileOverlayPanel open title={title()} onClose={close} closeLabel={t("dialog.common.actions.close")} footer={footer}>
-      <View class="px-3 pb-4 pt-1" style={{ direction: direction() }}>{body}</View>
+      <View class="px-3 pb-4 pt-1" style={{ direction: direction() }}>{body()}</View>
     </MobileOverlayPanel>
   ) : (
     <Dialog open onOpenChange={(next) => { if (!next) close(); }}>
@@ -330,7 +327,7 @@ function ApplyDialogFor({ spaceId, options: props }: { spaceId: string; options:
         <DialogHeader>
           <DialogTitle testID={id("title")}>{title()}</DialogTitle>
         </DialogHeader>
-        <InputEscapeAction.Provider value={close}>{body}</InputEscapeAction.Provider>
+        <InputEscapeAction.Provider value={close}>{body()}</InputEscapeAction.Provider>
         <DialogFooter>{footer}</DialogFooter>
       </DialogContent>
     </Dialog>
