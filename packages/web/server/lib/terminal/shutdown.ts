@@ -5,6 +5,7 @@ import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
 const SHUTDOWN_GRACE_MS = 20_000;
+const CONTAINER_SHUTDOWN_GRACE_MS = 4_000;
 
 export interface TerminalShutdownProcess {
   pid: number;
@@ -59,11 +60,13 @@ const readProcesses = async () => {
   }));
 };
 
+const defaultGraceMs = () => process.env.OPENCHAMBER_DOCKER_HEALTH_TARGET ? CONTAINER_SHUTDOWN_GRACE_MS : SHUTDOWN_GRACE_MS;
+
 const signal = (pid: number, name: NodeJS.Signals) => {
   try { process.kill(pid, name); } catch (error) { if (!hasProcessErrorCode(error) || error.code !== 'ESRCH') throw error; }
 };
 
-export async function shutdownTerminalProcesses(terminals: TerminalShutdownTarget[], { graceMs = SHUTDOWN_GRACE_MS }: TerminalShutdownOptions = {}) {
+export async function shutdownTerminalProcesses(terminals: TerminalShutdownTarget[], { graceMs = defaultGraceMs() }: TerminalShutdownOptions = {}) {
   if (!terminals.length) return;
   if (process.platform === 'win32') {
     for (const { process: pty } of terminals) {
