@@ -315,20 +315,19 @@ test('once the server refuses a typed value on a route, by its verdict or by ref
   }, realFetch);
   const typed = { sessionId: 'ses_1', callId: 'call_1', value: 'fixture-not-a-secret' };
   const declined = { sessionId: 'ses_1', callId: 'call_1', declined: true as const };
-  try {
-    const hub = configureRuntimeUrlResolver({ apiBaseUrl: 'https://hub.example.com' });
+  const refusedOnce = async (where: string) => {
     const byAddress = await readSecretConnection(8_000);
     expect(byAddress).toMatchObject({ canSendValues: true, judged: false });
     expect(rememberedRefusal()).toBeNull();
-
-    for (const where of ['/home/me/app', MACHINE_DIRECTORY]) {
-      await expect(answerSecretRequest(typed, where, byAddress)).rejects.toThrow('This connection is plain HTTP');
-    }
-    expect(posts.length).toBe(2);
+    await expect(answerSecretRequest(typed, where, byAddress)).rejects.toThrow('This connection is plain HTTP');
     expect(rememberedRefusal()).toMatchObject({ canSendValues: false, judged: true });
-    for (const where of ['/home/me/app', MACHINE_DIRECTORY]) {
-      await expect(answerSecretRequest(typed, where, byAddress)).rejects.toThrow('plain HTTP from another computer');
-    }
+    await expect(answerSecretRequest(typed, where, byAddress)).rejects.toThrow('plain HTTP from another computer');
+  };
+  try {
+    configureRuntimeUrlResolver({ apiBaseUrl: 'https://machine-hub.example.com' });
+    await refusedOnce(MACHINE_DIRECTORY);
+    const hub = configureRuntimeUrlResolver({ apiBaseUrl: 'https://hub.example.com' });
+    await refusedOnce('/home/me/app');
     expect(posts.length).toBe(2);
 
     const read: unknown[] = [];

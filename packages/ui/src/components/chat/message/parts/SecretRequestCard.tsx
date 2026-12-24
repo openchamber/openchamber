@@ -147,7 +147,7 @@ function useSecretCardRead(part: ToolPart, directory: string | undefined, { enab
             waits = next === null || unannounced ? waits + 1 : 0;
             const delay = waits > 0
                 ? Math.min(SECRET_FIELDS_RETRY_MS * 2 ** (waits - 1), SECRET_FIELDS_RETRY_MAX_MS)
-                : (untilCard && (next?.kind === 'open' || next?.kind === 'not-waiting') ? SECRET_FIELDS_RETRY_MS : null);
+                : (next?.kind === 'not-waiting' || (untilCard && next?.kind === 'open') ? SECRET_FIELDS_RETRY_MS : null);
             if (delay !== null) cancelRetry = afterDelay(delay, () => void load());
         };
         const apply = async (task: Promise<SecretRunFields>) => {
@@ -161,6 +161,7 @@ function useSecretCardRead(part: ToolPart, directory: string | undefined, { enab
         const unsubscribe = subscribeRuntimeEndpointChanged(() => {
             deadline = FIRST_READ_DEADLINE_MS;
             waits = 0;
+            setRead(null);
             void load();
         });
         return () => {
