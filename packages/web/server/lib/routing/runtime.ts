@@ -16,7 +16,7 @@ import {
   resolveClassifier,
 } from './classifier.js';
 import { loadRoutingHistory } from './history.js';
-import { PROMPT_CACHE_TTL_MS, cacheHoldCategory, warmWindowMs } from './cache.js';
+import { PROMPT_CACHE_TTL_MS, cacheGateHolds, cacheHoldCategory, highestCategoryForModel, warmWindowMs } from './cache.js';
 import { readOpenCodeCredentials } from '../opencode/auth.js';
 import { waitForLocationPlugins } from '../opencode/location-plugins.js';
 import { ENTERPRISE_MODE_ERROR, isEnterpriseMode } from '../enterprise-mode.js';
@@ -269,21 +269,25 @@ export function createRoutingRuntime({
 
   const readConfig = readConfigEntries ?? ((directory: SessionScope['directory']) => openCodeClient(directory).config.get());
 
+  const cacheWarm = async (lastAnswer: NonNullable<CacheHoldInput['lastAnswer']>, sessionId: string, directory: SessionScope['directory']) => {
+    const idle = now() - lastAnswer.completed;
+    if (idle < PROMPT_CACHE_TTL_MS) return true;
+    if (isSessionWarm(sessionId, PROMPT_CACHE_TTL_MS)) return true;
+    try {
+      return idle < warmWindowMs(await readConfig(directory));
+    } catch (error) {
+      console.warn('[routing] OpenCode config unavailable, treating the prompt cache as cold:', errorMessage(error));
+      return false;
+    }
+  };
+
   const cacheHold = async ({ config, fallback, chosen, composerAgent, lastAnswer, sessionId, directory }: CacheHoldInput): Promise<RoutingCategory | null> => {
     if (!config.preserveCache || !lastAnswer) return null;
     const held = cacheHoldCategory({
       categories: enabledCategories(config), fallback, composerAgent, chosen, current: lastAnswer,
     });
     if (!held) return null;
-    const idle = now() - lastAnswer.completed;
-    if (idle < PROMPT_CACHE_TTL_MS) return held;
-    if (isSessionWarm(sessionId, PROMPT_CACHE_TTL_MS)) return held;
-    try {
-      return idle < warmWindowMs(await readConfig(directory)) ? held : null;
-    } catch (error) {
-      console.warn('[routing] OpenCode config unavailable, treating the prompt cache as cold:', errorMessage(error));
-      return null;
-    }
+    return await cacheWarm(lastAnswer, sessionId, directory) ? held : null;
   };
 
   const chooseSelection = (fallback: NonNullable<RoutingConfig['fallback']>, choice: RoutingCategory | null): Selection => {
@@ -292,6 +296,26 @@ export function createRoutingRuntime({
     return {
       model: toModelRef(model, variant),
       decision: { providerID: model.providerID, modelID: model.modelID, variant: variant ?? null, agent: choice?.agent ?? null },
+    };
+  };
+
+  const cacheGate = async ({ config, fallback, selection, chosenCategory, lastAnswer, decision, sessionId, directory, composerAgent }: {
+    config: RoutingConfig; fallback: NonNullable<RoutingConfig['fallback']>; selection: Selection; chosenCategory: RoutingCategory | null; lastAnswer: CacheHoldInput['lastAnswer']; decision: RoutingAttempt; sessionId: string; directory: SessionScope['directory']; composerAgent: string | null;
+  }): Promise<Selection> => {
+    if (!config.preserveCache || !lastAnswer || selection.decision.agent || routedAgents.has(sessionId)) return selection;
+    if (chosenCategory && !chosenCategory.builtin) return selection;
+    const agentOf = (category: RoutingCategory) => category.agent || composerAgent || null;
+    const categories = enabledCategories(config).filter((category) => agentOf(category) === (composerAgent || null));
+    const selected = { providerID: selection.model.providerID, modelID: selection.model.id };
+    if (!cacheGateHolds({ categories, fallback, selected, current: lastAnswer })) return selection;
+    if (!await cacheWarm(lastAnswer, sessionId, directory)) return selection;
+    const held = highestCategoryForModel({ categories, fallback, model: lastAnswer });
+    const variant = lastAnswer.variant ?? held?.variant ?? null;
+    decision.category = held?.id ?? decision.category;
+    decision.cacheHold = { requested: decision.reason };
+    return {
+      model: toModelRef(lastAnswer, variant),
+      decision: { providerID: lastAnswer.providerID, modelID: lastAnswer.modelID, variant, agent: null },
     };
   };
 
@@ -369,14 +393,15 @@ export function createRoutingRuntime({
     }
     const decision: RoutingAttempt = { sessionId, at: now(), category: null, confidence: 0, reason: 'not-ready', ms: 0 };
     let selection;
+    let chosenCategory: RoutingCategory | null = null;
+    let history: HistoryEntry[] = [];
+    let lastAnswer: CacheHoldInput['lastAnswer'] = null;
+    try {
+      ({ history, lastAnswer } = await readHistory({ sessionId, directory }));
+    } catch (error) {
+      console.warn('[routing] history unavailable, routing on the request alone:', errorMessage(error));
+    }
     if (state.autoReady) {
-      let history: HistoryEntry[] = [];
-      let lastAnswer: CacheHoldInput['lastAnswer'] = null;
-      try {
-        ({ history, lastAnswer } = await readHistory({ sessionId, directory }));
-      } catch (error) {
-        console.warn('[routing] history unavailable, routing on the request alone:', errorMessage(error));
-      }
       try {
         const { endpoint } = await resolveAccess();
         if (!endpoint) throw new Error('No classification provider is available');
@@ -387,6 +412,7 @@ export function createRoutingRuntime({
         decision.confidence = result.confidence;
         decision.reason = result.reason;
         decision.ms = ms;
+        chosenCategory = result.category;
         const routed = routedAgents.get(sessionId);
         const composerAgent = routed && agent === routed.agent ? routed.previous : agent;
         const held = await cacheHold({ config, fallback: config.fallback, chosen: result.category, composerAgent, lastAnswer, sessionId, directory });
@@ -403,6 +429,7 @@ export function createRoutingRuntime({
     } else {
       selection = chooseSelection(config.fallback, null);
     }
+    selection = await cacheGate({ config, fallback: config.fallback, selection, chosenCategory, lastAnswer, decision, sessionId, directory, composerAgent: agent ?? null });
     selection = await withKnownVariant(selection, directory);
     const sendAgent = await agentForSend({
       sessionId, directory, categoryAgent: selection.decision.agent, composerAgent: agent ?? null, checkAgent,

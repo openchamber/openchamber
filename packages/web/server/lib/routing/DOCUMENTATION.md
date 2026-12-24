@@ -48,11 +48,12 @@ Auto. There is no env gate — the feature shipped dark behind
 - `history.ts` — the last three settled turns through session assist's
   `loadAssistContext` (text parts only, attached quotes included, no files or
   tool payloads), each user message cut to its head and each answer to head
-  plus tail. The new request is never cut. Also the model that wrote the last
-  settled answer and when it finished (`lastAnswer`), for `cache.ts`.
-- `cache.ts` — "Try to preserve cache usage": which category a send stays on
-  while the current model's prompt cache is likely warm (`cacheHoldCategory`),
-  and how long that is given OpenCode's `warming` config (`warmWindowMs`).
+  plus tail. The new request is never cut. Also the model, thinking variant
+  and finish time of the last settled answer (`lastAnswer`), for `cache.ts`.
+- `cache.ts` — "Try to preserve cache usage": which category or fallback model
+  a send keeps while the current model's prompt cache is likely warm
+  (`cacheHoldCategory`, `cacheGateHolds`), and how long that is given
+  OpenCode's `warming` config (`warmWindowMs`).
 - `runtime.ts` — `createRoutingRuntime`: `describe`, `classifierEndpoint` (the
   endpoint a Jev request goes to now, or null; also used by
   `../session-work` and `../session-goal`), `noteModelSelection`,
@@ -119,7 +120,8 @@ Auto. There is no env gate — the feature shipped dark behind
   the composer still shows Auto.
 - Routing failures keep the user's own behaviour: a Jev error, timeout, unknown
   category or low confidence routes to the fallback model, and the decision
-  carries the reason.
+  carries the reason. With `preserveCache` on and the cache warm, the hold may
+  keep the previous model instead; the reason still records the failure.
 - A Jev call fails as a timeout whatever the endpoint does next: after
   `JEV_TIMEOUT_MS` (4 s) where a send or a permission waits for it, and after
   `JEV_BACKGROUND_TIMEOUT_MS` (15 s) in the checks after a turn (session work,
@@ -198,21 +200,28 @@ Auto. There is no env gate — the feature shipped dark behind
   An unreadable catalog, or one that does not know the model yet, keeps it.
 - A provider's prompt cache belongs to one model, so a model switch makes the
   new model read the whole context uncached. With `preserveCache` on (the
-  default; a config without the key reads as on), a send Jev routes to a
-  built-in category below the one the session is on runs as that one instead,
-  while the cache is likely warm. "Below" is the built-in order trivial <
-  research < implement < hard; the session is on the highest enabled built-in
-  category whose model wrote the last settled answer. Moving up is never held,
-  and neither is a send routed to a user category, a fallback for low
-  confidence or an error, or a hold that would change the agent (another
-  agent is another system prompt, which misses the cache anyway). Warm means
-  within 5 minutes of the last answer finishing; for a session OpenChamber
-  keeps warm itself (`../session-warming`, `isSessionWarm`), until its warm
-  window ends plus 5 minutes; otherwise, when OpenCode's `warming` is on for the
-  directory, within its `duration` (30 minutes for `true`) plus 5 minutes. The
-  config is read only after the first 5 minutes, and not for a session
-  OpenChamber keeps warm; an unreadable one counts as warming off. The decision event names the category the send
-  ran as and carries `cacheHold.requested`, the one Jev chose.
+  default; a config without the key reads as on), the hold gates the final
+  selection on every path while the cache is likely warm. A send Jev routes to
+  a built-in category below the one the session is on runs as that one instead;
+  a send that ends on the fallback (low confidence, unknown category, classifier
+  error or a not-ready runtime) keeps the last settled answer's model when the
+  fallback ranks below it. A model's rank is the highest enabled built-in
+  category running on it, in the order trivial < research < implement < hard;
+  a category without its own model runs on the fallback, and the session is on
+  the highest such category of the send's agent lane. Moving up is never held,
+  nor is a user category, a model no enabled category runs on, or a hold that
+  would change the agent (another agent is another system prompt, which misses
+  the cache anyway). A hold keeps the last answer's variant, or the held
+  category's when the answer has none. Warm means within 5 minutes of the last
+  answer finishing; for a session OpenChamber keeps warm itself
+  (`../session-warming`, `isSessionWarm`), until its warm window ends plus 5
+  minutes; otherwise, when OpenCode's `warming` is on for the directory,
+  within its `duration` (30 minutes for `true`) plus 5 minutes. The config is
+  read only after the first 5 minutes, and not for a session OpenChamber keeps
+  warm; an unreadable one counts as warming off. The decision event names the
+  category the send ran as and carries `cacheHold.requested`: the category Jev
+  chose, or the reason on a fallback hold (`low-confidence`, `unknown-category`,
+  `error`, `not-ready`).
 - Auto is offered (`autoReady`) with a usable classification provider
   (`jevAvailable`), `enabled`, a fallback model and at least two enabled
   categories.
@@ -379,6 +388,18 @@ warming config counts as warming off. OpenCode returns config documents in
 priority order and the last document setting `warming` wins. A hold also keeps
 the requested agent because changing agents misses the cache and can substitute
 tools the request does not ask for, such as a planning agent on an edit.
+
+### Why the cache hold gates the final selection on every path
+
+A low-confidence answer, a classifier error and a not-ready runtime end on the
+fallback model. Skipping the hold there threw away a warm cache on uncertain
+follow-ups or a classifier outage, forcing a full uncached read and dropping the
+conversation to a cheaper tier (#9266). Keeping the warm model for one turn is
+the cheaper mistake. The gate compares model ranks rather than categories
+because the fallback is a model and a low-confidence answer names no category;
+a model no enabled category runs on has no known rank and is never held. The
+thinking variant is kept with the model because it is part of what warmed the
+cache. Explicit user categories and agent-changing sends stay exempt.
 
 ### Why Gemini has a key field of its own and not only OpenCode's Google key
 

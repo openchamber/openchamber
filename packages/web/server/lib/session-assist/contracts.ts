@@ -24,6 +24,7 @@ export interface AssistMessage {
   transparent: boolean;
   providerID: string | undefined;
   modelID: string | undefined;
+  variant: string | undefined;
   snapshotFiles: readonly string[] | null;
   complete: boolean;
   activity: ToolActivity[];

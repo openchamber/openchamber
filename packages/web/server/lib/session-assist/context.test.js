@@ -44,6 +44,16 @@ describe('session assist context', () => {
     expect(JSON.stringify(context)).not.toContain('TOOL_PAYLOAD');
   });
 
+  it('carries the thinking variant of the model that answered', async () => {
+    const records = [user('u1', 'request'), assistant('a1', 'answer', { model: { providerID: 'provider', id: 'model', variant: 'xhigh' } })];
+    const context = await load(async () => page(records));
+    expect(context.last.providerID).toBe('provider');
+    expect(context.last.modelID).toBe('model');
+    expect(context.last.variant).toBe('xhigh');
+    const plain = await load(async () => page([user('u1', 'request'), assistant('a1', 'answer')]));
+    expect(plain.last.variant).toBeUndefined();
+  });
+
   it('finds the real user across a page boundary and past a compaction', async () => {
     // v2 gives compaction its own message role instead of an assistant message
     // flagged `summary`.

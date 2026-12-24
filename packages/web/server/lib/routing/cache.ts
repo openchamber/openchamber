@@ -21,19 +21,39 @@ const rankOf = (category: RoutingCategory) => (category.builtin ? RANK.get(categ
 
 const sameModel = (a: RoutingModel, b: RoutingModel) => a.providerID === b.providerID && a.modelID === b.modelID;
 
-export const cacheHoldCategory = ({ categories, fallback, composerAgent, chosen, current }: CacheHoldCategoryInput) => {
-  const chosenRank = chosen ? rankOf(chosen) : null;
-  if (!chosen || chosenRank === null || !current) return null;
-  const modelOf = (category: RoutingCategory) => category.model ?? fallback.model;
-  const agentOf = (category: RoutingCategory) => category.agent || composerAgent || null;
-  if (sameModel(modelOf(chosen), current)) return null;
+export const highestCategoryForModel = ({ categories, fallback, model }: { categories: RoutingCategory[]; fallback: NonNullable<RoutingConfig['fallback']>; model: RoutingModel }) => {
   let held: RoutingCategory | null = null;
   for (const category of categories) {
     const rank = rankOf(category);
-    if (rank === null || !sameModel(modelOf(category), current) || agentOf(category) !== agentOf(chosen)) continue;
+    if (rank === null || !sameModel(category.model ?? fallback.model, model)) continue;
     if (!held || rank > Number(rankOf(held))) held = category;
   }
+  return held;
+};
+
+export const cacheHoldCategory = ({ categories, fallback, composerAgent, chosen, current }: CacheHoldCategoryInput) => {
+  const chosenRank = chosen ? rankOf(chosen) : null;
+  if (!chosen || chosenRank === null || !current) return null;
+  const agentOf = (category: RoutingCategory) => category.agent || composerAgent || null;
+  if (sameModel(chosen.model ?? fallback.model, current)) return null;
+  const held = highestCategoryForModel({
+    categories: categories.filter((category) => agentOf(category) === agentOf(chosen)),
+    fallback,
+    model: current,
+  });
   return held && Number(rankOf(held)) > chosenRank ? held : null;
+};
+
+export const modelTier = ({ categories, fallback, model }: { categories: RoutingCategory[]; fallback: NonNullable<RoutingConfig['fallback']>; model: RoutingModel }) => {
+  const category = highestCategoryForModel({ categories, fallback, model });
+  return category ? rankOf(category) : null;
+};
+
+export const cacheGateHolds = ({ categories, fallback, selected, current }: { categories: RoutingCategory[]; fallback: NonNullable<RoutingConfig['fallback']>; selected: RoutingModel; current: RoutingModel }) => {
+  if (sameModel(selected, current)) return false;
+  const selectedTier = modelTier({ categories, fallback, model: selected });
+  const currentTier = modelTier({ categories, fallback, model: current });
+  return selectedTier !== null && currentTier !== null && selectedTier < currentTier;
 };
 
 const DURATION = /^(\d+(?:\.\d+)?)\s*([a-z]+)$/i;
