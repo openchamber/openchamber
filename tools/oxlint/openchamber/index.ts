@@ -8,6 +8,7 @@ import { noDirectSimpleGitRule } from "./rules/no-direct-simple-git.ts";
 import { noEffectsInComponentsRule } from "./rules/no-effects-in-components.ts";
 import { noFocusWithinRevealRule } from "./rules/no-focus-within-reveal.ts";
 import { noModuleMocksInTestsRule } from "./rules/no-module-mocks-in-tests.ts";
+import { noNativeSummaryMarkerRule } from "./rules/no-native-summary-marker.ts";
 import { noOpendirRule } from "./rules/no-opendir.ts";
 import { noPhysicalSidesRule } from "./rules/no-physical-sides.ts";
 import { noRawFetchRule } from "./rules/no-raw-fetch.ts";
@@ -38,6 +39,7 @@ const openchamberPlugin = eslintCompatPlugin({
     "no-effects-in-components": noEffectsInComponentsRule,
     "no-focus-within-reveal": noFocusWithinRevealRule,
     "no-module-mocks-in-tests": noModuleMocksInTestsRule,
+    "no-native-summary-marker": noNativeSummaryMarkerRule,
     "no-opendir": noOpendirRule,
     "no-physical-sides": noPhysicalSidesRule,
     "no-raw-fetch": noRawFetchRule,

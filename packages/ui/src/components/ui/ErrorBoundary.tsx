@@ -3,6 +3,7 @@ import { Button } from './button';
 import { Card, CardContent, CardHeader, CardTitle } from './card';
 import { copyTextToClipboard } from '@/lib/clipboard';
 import { useI18n } from '@/lib/i18n';
+import { DisclosureSummary } from '@/components/ui/disclosure-summary';
 import { Icon } from "@/components/icon/Icon";
 
 interface ErrorBoundaryState {
@@ -92,7 +93,7 @@ class InnerErrorBoundary extends React.Component<InnerErrorBoundaryProps, ErrorB
 
               {this.state.error && (
                 <details className="text-xs font-mono bg-muted p-3 rounded">
-                  <summary className="cursor-pointer hover:bg-interactive-hover/80">{strings.detailsSummary}</summary>
+                  <DisclosureSummary className="hover:bg-interactive-hover/80">{strings.detailsSummary}</DisclosureSummary>
                   <pre dir="ltr" className="mt-2 max-h-48 overflow-auto">
                     {this.state.error.toString()}
                     {this.state.errorInfo?.componentStack ? `\n\n${strings.componentStackLabel}${this.state.errorInfo.componentStack}` : ''}

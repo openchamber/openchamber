@@ -2,6 +2,7 @@ import React from 'react';
 import { cn } from '@/lib/utils';
 import { isInvisibleText } from '@/lib/invisibleText';
 import { Icon } from '@/components/icon/Icon';
+import { DisclosureSummary } from '@/components/ui/disclosure-summary';
 import type { FilePart, Part } from '@/lib/opencode/model';
 import {
     collectOpenableAttachmentNames,
@@ -391,9 +392,9 @@ const UserTextPart: React.FC<UserTextPartProps> = ({
                 <div className="mt-2 space-y-1.5">
                     {terminalContextState.contexts.map((context, index) => (
                         <details key={`${context.terminalLabel}-${context.startLine}-${index}`} className="oc-tile rounded-md px-2 py-1.5 text-xs">
-                            <summary className="cursor-pointer text-muted-foreground">
+                            <DisclosureSummary className="text-muted-foreground">
                                 {t('chat.message.terminalContext', { terminal: context.terminalLabel, start: context.startLine, end: context.endLine })}
-                            </summary>
+                            </DisclosureSummary>
                             <ScrollableOverlay as="pre" outerClassName="mt-2 max-h-48" className="whitespace-pre-wrap font-mono text-[var(--surface-foreground)]" disableHorizontal>{context.text}</ScrollableOverlay>
                         </details>
                     ))}

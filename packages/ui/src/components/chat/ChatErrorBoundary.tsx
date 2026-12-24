@@ -2,6 +2,7 @@ import React from 'react';
 import { Button } from '../ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '../ui/card';
 import { useI18n } from '@/lib/i18n';
+import { DisclosureSummary } from '@/components/ui/disclosure-summary';
 import { Icon } from "@/components/icon/Icon";
 
 interface ChatErrorBoundaryState {
@@ -80,7 +81,7 @@ export class ChatErrorBoundaryView extends React.Component<ChatErrorBoundaryView
 
               {this.state.error && (
                 <details className="text-xs font-mono bg-muted p-3 rounded">
-                  <summary className="cursor-pointer hover:bg-interactive-hover/80">{this.props.texts.detailsSummary}</summary>
+                  <DisclosureSummary className="hover:bg-interactive-hover/80">{this.props.texts.detailsSummary}</DisclosureSummary>
                   <pre className="mt-2 max-h-48 overflow-auto">
                     {this.state.error.toString()}
                   </pre>

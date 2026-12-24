@@ -1,6 +1,7 @@
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { SimpleMarkdownRenderer } from '@/components/chat/MarkdownRenderer';
+import { DisclosureSummary } from '@/components/ui/disclosure-summary';
 import { useI18n } from '@/lib/i18n';
 import { openExternalUrl } from '@/lib/url';
 import { linkReleaseNoteMentions, type ReleaseNotesContent, type ReleaseNotesGroupKey } from './releaseNotes';
@@ -72,14 +73,16 @@ export const ReleaseNotesBody: React.FC<ReleaseNotesBodyProps> = ({ notes, folde
       {notes.intro && <div className={MARKDOWN_CLASS}><Markdown content={notes.intro} /></div>}
       {highlights.map((line, i) => (
         <div key={i} className="flex items-start gap-2.5">
-          <Icon name={notes.presentation?.icons[i] ?? 'sparkling'} className="mt-0.5 size-4 shrink-0 text-[var(--primary-base)]" />
+          <span className="flex h-[1lh] shrink-0 items-center typography-markdown-body leading-[round(1.625em,1px)]">
+            <Icon name={notes.presentation?.icons[i] ?? 'sparkling'} className="size-4 text-[var(--primary-base)]" />
+          </span>
           <div className={`min-w-0 ${MARKDOWN_CLASS}`}><Markdown content={line} /></div>
         </div>
       ))}
       <div className="divide-y divide-border">
         {rest.filter(group => group.bullets.length).map(group => (
           <details key={group.key} open={!highlights.length && group.key === rest[0]?.key}>
-            <summary className="cursor-pointer py-2 typography-ui-label">{t(GROUP_LABEL_KEYS[group.key])} <span className="text-muted-foreground">{group.bullets.length}</span></summary>
+            <DisclosureSummary className="py-2 typography-ui-label">{t(GROUP_LABEL_KEYS[group.key])} <span className="text-muted-foreground">{group.bullets.length}</span></DisclosureSummary>
             <div className={`pb-2 ${MARKDOWN_CLASS}`}><Markdown content={group.bullets.map(line => `- ${line}`).join('\n')} /></div>
           </details>
         ))}

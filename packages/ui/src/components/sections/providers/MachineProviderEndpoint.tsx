@@ -2,6 +2,7 @@ import React from 'react';
 import { z } from 'zod';
 import { SettingsStackedField } from '@/components/sections/shared/SettingsSection';
 import { Button } from '@/components/ui/button';
+import { DisclosureSummary } from '@/components/ui/disclosure-summary';
 import { Input } from '@/components/ui/input';
 import { useI18n } from '@/lib/i18n';
 import { runtimeFetch } from '@/lib/runtime-fetch';
@@ -48,7 +49,7 @@ export function MachineProviderEndpoint({ providerId, version, directory, onSave
     }
   };
   return <details>
-    <summary>{t('settings.providers.endpoint.replace')}</summary>
+    <DisclosureSummary>{t('settings.providers.endpoint.replace')}</DisclosureSummary>
     <form ref={mount} onSubmit={submit} className="space-y-3">
       <p>{t('settings.providers.endpoint.warning')}</p>
       <SettingsStackedField label={t('settings.providers.page.custom.field.baseURL.label')}>

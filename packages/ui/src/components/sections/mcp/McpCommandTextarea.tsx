@@ -1,5 +1,6 @@
 import { parseShellCommand } from './parseShellCommand';
 import React from 'react';
+import { DisclosureSummary } from '@/components/ui/disclosure-summary';
 import { Textarea } from '@/components/ui/textarea';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 
@@ -73,10 +74,10 @@ export const CommandTextarea: React.FC<CommandTextareaProps> = ({
       />
 
       {value.length > 0 && (
-        <details className="group">
-          <summary className="typography-micro text-muted-foreground cursor-pointer select-none hover:text-foreground">
+        <details>
+          <DisclosureSummary className="typography-micro text-muted-foreground select-none hover:text-foreground">
             {preview(value.length)}
-          </summary>
+          </DisclosureSummary>
           <ScrollableOverlay outerClassName="overlay-scrollbar-wrapper--no-gutter mt-1 rounded-md bg-[var(--surface-elevated)]" fillContainer={false} className="px-3 py-2">
             <code className="typography-micro text-foreground/80 whitespace-pre">
               {value.map((a, i) => (
