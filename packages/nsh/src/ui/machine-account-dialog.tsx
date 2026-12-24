@@ -1,5 +1,5 @@
-import { computed, Text, View } from "nsh";
-import type { JSX } from "nsh";
+import { computed, platform, Text, untracked, View } from "nsh";
+import type { Accessor, JSX } from "nsh";
 
 import { kindLabel } from "@/lib/account/syncKinds";
 import type { MachineProvisionJob } from "@/lib/locations/machine-work-api";
@@ -7,7 +7,7 @@ import type { Machine } from "@/lib/locations/nodes-api";
 
 import { t, translate } from "../lib/i18n";
 import { Button } from "./button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "./dialog/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogRootContext, DialogTitle } from "./dialog/dialog";
 import type { DialogContentProps } from "./dialog/dialog";
 import { Icon } from "./icon";
 import { OverlayScroll } from "./overlay-scrollbar/overlay-scrollbar";
@@ -26,7 +26,7 @@ export type MachineAccountDialogProps = {
   machine: Pick<Machine, "id" | "name">;
   autoStart: boolean;
   onClose: () => void;
-  accountJob?: (machineId: string, autoStart: boolean) => MachineAccountJobState | undefined;
+  accountJob?: (machineId: string, autoStart: boolean) => Accessor<MachineAccountJobState>;
   cancelMachineAccountJob?: (machineId: string) => void | Promise<void>;
   openExternalUrl?: (url: string) => void | Promise<boolean>;
   jobErrorText?: (error: NonNullable<MachineProvisionJob["error"]>) => string;
@@ -39,9 +39,9 @@ const LOGIN_NAMES = new Map([
   ["chatgpt", "ChatGPT"], ["openai", "OpenAI"], ["xai", "xAI"], ["opencode", "OpenCode"], ["claude-code", "Claude"],
 ]);
 
-const LABEL = "text-[13.5px] leading-[20px]";
-const META = "text-[12.5px] leading-[18px]";
-const CODE = `self-start rounded-sm bg-surface-elevated px-2 py-1 font-mono text-foreground ${LABEL}`;
+const LABEL = "text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
+const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
+const CODE = `rounded-sm bg-surface-elevated px-2 py-1 font-mono text-foreground ${LABEL}`;
 
 type StepState = "waiting" | "active" | "done" | "failed";
 
@@ -58,7 +58,7 @@ function Step(props: { state: StepState; title: string; testID?: string; hasDeta
         </View>
         <Text class={`${LABEL} min-w-0 shrink ${props.state === "waiting" ? "text-muted-foreground" : ""}`}>{props.title}</Text>
       </View>
-      {props.hasDetails && <View class={`gap-2 ps-6 text-muted-foreground ${META}`}>{props.children}</View>}
+      <If when={props.hasDetails}><View class={`gap-2 ps-6 text-muted-foreground ${META}`}>{props.children}</View></If>
     </View>
   );
 }
@@ -102,13 +102,13 @@ function AccountSteps(props: {
         title={account() ? t("machineWork.account.signedIn", { email: account()?.email ?? "" }) : t("machineWork.account.signIn")}
         hasDetails={showConsent() || showSignIn()}
       >
-        {showConsent() && <Text testID={props.id("consent")}>{t("machineWork.account.confirmThere", { name: props.name })}</Text>}
-        {showSignIn() && (
+        <If when={showConsent()}><Text testID={props.id("consent")}>{t("machineWork.account.confirmThere", { name: props.name })}</Text></If>
+        <If when={showSignIn()}>
           <>
             <Text testID={props.id("sign-in-hint")}>{t("machineWork.account.signInHint")}</Text>
             <View class="flex-row items-center gap-3">
               <Text testID={props.id("sign-in-code")} class={CODE}>{signIn()?.userCode}</Text>
-              {signInUrl() && (
+              <If when={signInUrl() !== undefined && signInUrl() !== ""}>
                 <Button
                   testID={props.id("approval")}
                   class="px-2"
@@ -123,10 +123,10 @@ function AccountSteps(props: {
                   <View accessibilityElementsHidden><Icon name="external-link" /></View>
                   <Text>{t("machineWork.account.openApproval")}</Text>
                 </Button>
-              )}
+              </If>
             </View>
           </>
-        )}
+        </If>
       </Step>
       <Step
         testID={props.id("keys")}
@@ -134,8 +134,8 @@ function AccountSteps(props: {
         title={job().keysReady ? t("machineWork.account.keysReady") : t("machineWork.account.keys")}
         hasDetails={showStorage() || showMatch() || showEnrolmentCode() || showInvited()}
       >
-        {showStorage() && <Text testID={props.id("storage-hint")}>{t("machineWork.account.storageNotSetUp")}</Text>}
-        {showMatch() && (
+        <If when={showStorage()}><Text testID={props.id("storage-hint")}>{t("machineWork.account.storageNotSetUp")}</Text></If>
+        <If when={showMatch()}>
           <>
             <Text testID={props.id("match-hint")}>{t("machineWork.account.matchPick", { code: `${match()?.slice(0, 3)} ${match()?.slice(3)}` })}</Text>
             <Button
@@ -147,14 +147,14 @@ function AccountSteps(props: {
               onPress={() => props.confirmMatch()}
             />
           </>
-        )}
-        {showEnrolmentCode() && (
+        </If>
+        <If when={showEnrolmentCode()}>
           <>
             <Text testID={props.id("keys-hint")}>{t("machineWork.account.keysApprove")}</Text>
-            <Text testID={props.id("enrolment-code")} class={CODE}>{enrolment()?.code}</Text>
+            <Text testID={props.id("enrolment-code")} class={`self-start ${CODE}`}>{enrolment()?.code}</Text>
           </>
-        )}
-        {showInvited() && <Text testID={props.id("invited-hint")}>{t("machineWork.account.keysFromHere")}</Text>}
+        </If>
+        <If when={showInvited()}><Text testID={props.id("invited-hint")}>{t("machineWork.account.keysFromHere")}</Text></If>
       </Step>
       <Step
         testID={props.id("sync")}
@@ -163,8 +163,8 @@ function AccountSteps(props: {
           : synced() || syncOff() ? t("machineWork.account.syncOff") : t("machineWork.account.sync")}
         hasDetails={!!syncing() || held() > 0}
       >
-        {syncing() && <Text testID={props.id("syncing-label")} class="line-clamp-1" tooltip={hint(syncing())} style={{ writingDirection: "auto" }}>{syncing()}</Text>}
-        {held() > 0 && <Text testID={props.id("held")}>{t("machineWork.account.held", { count: held() })}</Text>}
+        <If when={syncing() !== ""}><Text testID={props.id("syncing-label")} class="line-clamp-1" tooltip={hint(syncing())} style={{ writingDirection: "auto" }}>{syncing()}</Text></If>
+        <If when={held() > 0}><Text testID={props.id("held")}>{t("machineWork.account.held", { count: held() })}</Text></If>
       </Step>
       {showLogins() && (
         <Step testID={props.id("logins")} state="waiting" title={t("machineWork.account.signInHereToo")} hasDetails>
@@ -187,8 +187,9 @@ function AccountSteps(props: {
 }
 
 export function MachineAccountDialog(props: MachineAccountDialogProps) {
+  const overDialog = DialogRootContext() !== null;
   const id = (part: string) => props.testID ? `${props.testID}-${part}` : undefined;
-  const accountJob = computed(() => props.accountJob?.(props.machine.id, props.autoStart));
+  const accountJob = untracked(() => props.accountJob?.(props.machine.id, props.autoStart)) ?? (() => undefined);
   const job = () => accountJob()?.job;
   const running = () => job()?.state === "running";
   const done = () => job()?.state === "done";
@@ -201,6 +202,7 @@ export function MachineAccountDialog(props: MachineAccountDialogProps) {
   const requestFailure = () => accountJob()?.requestErrorText;
   const startLabel = () => job() ? t("machineWork.account.retry") : t("machineWork.account.start");
   const close = () => props.onClose();
+  const sheet = () => props.presentation?.sheet ?? platform.idiom === "phone";
   const cancel = async () => {
     try {
       if (running() && props.cancelMachineAccountJob) await props.cancelMachineAccountJob(props.machine.id);
@@ -216,67 +218,62 @@ export function MachineAccountDialog(props: MachineAccountDialogProps) {
         backdropTestID={id("backdrop")}
         class="gap-0 p-0 sm:max-w-md"
         showCloseButton={false}
-        sheet={props.presentation?.sheet}
+        closeOnBackdropPress={!overDialog}
+        sheet={sheet()}
         layerStyle={props.presentation?.layerStyle}
       >
-        <OverlayScroll fitContent class="shrink" contentClass={`relative gap-4 ${props.presentation?.sheet ? "p-4" : "p-5"}`}>
+        <OverlayScroll fitContent class="shrink" contentClass={`relative gap-4 ${sheet() ? "p-4" : "p-5"}`}>
           <DialogHeader testID={id("header")}>
             <DialogTitle testID={id("title")}>{t("machineWork.account.title", { name: props.machine.name })}</DialogTitle>
             <DialogDescription testID={id("description")}>{t("machineWork.account.description")}</DialogDescription>
           </DialogHeader>
-          {(() => {
-            const current = job();
-            return current ? (
-              <AccountSteps
-                job={current}
-                name={props.machine.name}
-                id={id}
-                openApproval={(url) => void props.openExternalUrl?.(url)}
-                confirmMatch={() => void accountJob()?.confirmMatch?.()}
-              />
-            ) : null;
-          })()}
+          <If when={job()}>{(current) => (
+            <AccountSteps
+              job={current()}
+              name={props.machine.name}
+              id={id}
+              openApproval={(url) => void props.openExternalUrl?.(url)}
+              confirmMatch={() => void accountJob()?.confirmMatch?.()}
+            />
+          )}</If>
           <View
             testID={id("status")}
             accessibilityLiveRegion="polite"
             accessibilityLabel={[jobFailure(), requestFailure()].filter(Boolean).join(" ") || undefined}
-            class={`min-h-[18px] text-destructive ${META}`}
+            class={`min-h-[18px] max-[1025px]:pointer-coarse:min-h-[23px] text-destructive ${META}`}
           >
-            {error() && <Text testID={id("job-error")} style={{ writingDirection: "auto" }}>{jobFailure()}</Text>}
-            {requestFailure() && <Text testID={id("request-error")} style={{ writingDirection: "auto" }}>{requestFailure()}</Text>}
+            <If when={error()}><Text testID={id("job-error")} style={{ writingDirection: "auto" }}>{jobFailure()}</Text></If>
+            <If when={requestFailure()}><Text testID={id("request-error")} style={{ writingDirection: "auto" }}>{requestFailure()}</Text></If>
           </View>
           <DialogFooter testID={id("footer")}>
-            {done() ? (
-              <Button testID={id("done")} onPress={close} label={t("machineWork.done")} />
-            ) : (
-              <>
-                <Button
-                  testID={id("cancel")}
-                  variant="outline"
-                  onPress={() => void cancel().catch(() => undefined)}
-                  label={running() ? t("settings.machines.cancel") : t("machineWork.close")}
-                />
-                {!running() && (
-                  <Button
-                    testID={id("start")}
-                    class={starting() ? "px-2.5" : undefined}
-                    disabled={starting()}
-                    accessibilityLabel={startLabel()}
-                    onPress={() => { if (!starting()) void accountJob()?.start?.(); }}
-                  >
-                    {starting() && <Spinner />}
-                    <Text>{startLabel()}</Text>
-                  </Button>
-                )}
-              </>
-            )}
+            <If when={done()}><Button testID={id("done")} onPress={close} label={t("machineWork.done")} /></If>
+            <If when={!done()}>
+              <Button
+                testID={id("cancel")}
+                variant="outline"
+                onPress={() => void cancel().catch(() => undefined)}
+                label={running() ? t("settings.machines.cancel") : t("machineWork.close")}
+              />
+            </If>
+            <If when={!done() && !running()}>
+              <Button
+                testID={id("start")}
+                class={starting() ? "px-2.5" : undefined}
+                disabled={starting()}
+                accessibilityLabel={startLabel()}
+                onPress={() => { if (!starting()) void accountJob()?.start?.(); }}
+              >
+                {starting() && <Spinner />}
+                <Text>{startLabel()}</Text>
+              </Button>
+            </If>
           </DialogFooter>
           <View
             testID={id("close")}
             role="button"
             accessibilityLabel={t("dialog.common.actions.close")}
             onPress={close}
-            class="absolute top-2.5 end-2.5 z-10 size-7 items-center justify-center rounded-[7px] text-muted-foreground hover:text-foreground"
+            class="absolute top-2.5 end-2.5 z-10 size-7 max-[1025px]:pointer-coarse:size-9 items-center justify-center rounded-[7px] text-muted-foreground hover:text-foreground"
           >
             <View accessibilityElementsHidden><Icon name="close" /></View>
           </View>

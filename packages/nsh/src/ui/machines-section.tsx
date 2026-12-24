@@ -18,6 +18,7 @@ import { Icon } from "./icon";
 import { SettingsInlineLink } from "./jev-access-note";
 import { liveProps } from "./live-props";
 import { MachineAccountDialog } from "./machine-account-dialog";
+import type { MachineAccountDialogProps } from "./machine-account-dialog";
 import { MachineRow } from "./machine-row";
 import type { MachineRowProps } from "./machine-row";
 import { NumberInput } from "./number-input/number-input";
@@ -82,6 +83,7 @@ export type MachinesSectionProps = {
   rowProps?: (machine: Machine | null) => Partial<MachineRowProps>;
   addMachine?: AddMachineDialogProps["addMachine"];
   addErrorText?: AddMachineDialogProps["errorText"];
+  accountDialog?: Pick<MachineAccountDialogProps, "accountJob" | "cancelMachineAccountJob" | "openExternalUrl" | "jobErrorText">;
   testID?: string;
 };
 
@@ -307,7 +309,13 @@ export function MachinesSection(props: MachinesSectionProps) {
             />
           </If>
           <If when={accountTarget()}>{(target) => (
-            <MachineAccountDialog machine={target().machine} autoStart={target().autoStart} onClose={() => { accountFor.set(null); props.accountLists?.reload(); }} />
+            <MachineAccountDialog
+              {...liveProps(() => props.accountDialog ?? {})}
+              testID={partID("account-dialog")}
+              machine={target().machine}
+              autoStart={target().autoStart}
+              onClose={() => { accountFor.set(null); props.accountLists?.reload(); }}
+            />
           )}</If>
           <If when={props.windows !== undefined}><AccountKeysDialog /></If>
         </SettingsSection>

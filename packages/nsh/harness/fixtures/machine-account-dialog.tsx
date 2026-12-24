@@ -29,7 +29,7 @@ function AccountDialogCase(props: { state: MachineAccountDialogState; left: numb
           machine={state.machine}
           autoStart={state.autoStart}
           presentation={{ layerStyle: { ...frame, position: "absolute", flexGrow: 0, flexShrink: 0 } }}
-          accountJob={() => ({
+          accountJob={() => () => ({
             job: job(),
             starting: state.starting,
             requestErrorText: requestError() === "known" ? t("settings.machines.connectForSessions")

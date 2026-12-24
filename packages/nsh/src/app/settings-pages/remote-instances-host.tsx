@@ -15,6 +15,7 @@ import { useAgentSlots } from "@/hooks/useAgentSlots";
 import { useAutoIncludesLocal } from "@/hooks/useAutoIncludesLocal";
 import { revealMachineCheckout } from "@/hooks/useMachineCheckoutNavigation";
 import { useMachineAccess } from "@/hooks/useMachineAccess";
+import { useMachineAccountJob } from "@/hooks/useMachineAccountJob";
 import { useMachineList } from "@/hooks/useMachineList";
 import { useMachineUpdate, useRequestMachineUpdate } from "@/hooks/useMachineUpdate";
 import { usePreviewDomain } from "@/hooks/usePreviewDomain";
@@ -22,6 +23,7 @@ import { useProjectsFolderSetting } from "@/hooks/useProjectsFolderSetting";
 import type { PendingPairingRecord, RemoteClientRecord } from "@/lib/api/types";
 import { useI18n } from "@/lib/i18n/useI18n";
 import { locationOf, machinePathOf } from "@/lib/locations/location";
+import { cancelMachineAccountJob } from "@/lib/locations/machine-work-api";
 import { matchSidebarHubProject } from "@/lib/locations/matchSidebarHubProject";
 import { addMachine, MachineRequestError, removeMachine, retryMachine, updateMachine } from "@/lib/locations/nodes-api";
 import type { Machine } from "@/lib/locations/nodes-api";
@@ -29,6 +31,7 @@ import { useNodesStore } from "@/lib/locations/nodes-store";
 import { pageWindow } from "@/lib/pageWindow";
 import { normalizePath } from "@/lib/pathNormalization";
 import { captureRuntimeInstance } from "@/lib/runtime-switch";
+import { openExternalUrl } from "@/lib/url";
 import { useEnterprisePolicyStore } from "@/stores/useEnterprisePolicyStore";
 import { useOpenChamberAccountStore } from "@/stores/useOpenChamberAccountStore";
 import { useProjectsStore } from "@/stores/useProjectsStore";
@@ -36,6 +39,7 @@ import { useProjectsStore } from "@/stores/useProjectsStore";
 import { select } from "../../state/bind";
 import { useHook } from "../../state/hooks/use-hook";
 import { toast } from "../../ui/toast";
+import type { MachineAccountDialogProps } from "../../ui/machine-account-dialog";
 import type { MachineLocalProject, MachineRowProps, MachineRowUpdate } from "../../ui/machine-row";
 import { RemoteInstancesPage } from "../../ui/remote-instances-page";
 
@@ -196,6 +200,21 @@ function rowProps(t: Accessor<ReturnType<typeof useI18n>["t"]>): (machine: Machi
   };
 }
 
+function accountDialog(t: Accessor<ReturnType<typeof useI18n>["t"]>): Pick<MachineAccountDialogProps, "accountJob" | "cancelMachineAccountJob" | "openExternalUrl" | "jobErrorText"> {
+  return {
+    accountJob: (machineId, autoStart) => {
+      const state = useHook(() => useMachineAccountJob(machineId, autoStart));
+      return computed(() => {
+        const { requestError, ...rest } = state();
+        return { ...rest, requestErrorText: requestError ? machineRequestErrorText(t(), requestError, "settings.machines.requestFailed").text : null };
+      });
+    },
+    cancelMachineAccountJob: async (machineId) => { await cancelMachineAccountJob(machineId); },
+    openExternalUrl,
+    jobErrorText: (error) => machineErrorText(t(), error.code, error.message).text,
+  };
+}
+
 export function RemoteInstancesPageHost(props: { testID?: string; runtimeKey: Accessor<string> }) {
   const i18n = useHook(() => useI18n());
   const policyKnown = select(useEnterprisePolicyStore, (state) => state.status === "known");
@@ -220,6 +239,7 @@ export function RemoteInstancesPageHost(props: { testID?: string; runtimeKey: Ac
   const previewDomain = useHook(() => usePreviewDomain());
   const devices = remoteDevices(props.runtimeKey);
   const rowsFor = rowProps(() => i18n().t);
+  const accountDialogProps = accountDialog(() => i18n().t);
 
   const policy = computed(() => ({ known: policyKnown(), remoteMachines: remoteMachines() }));
   const failure = () => machineList().error;
@@ -248,6 +268,7 @@ export function RemoteInstancesPageHost(props: { testID?: string; runtimeKey: Ac
         rowProps: rowsFor,
         addMachine,
         addErrorText,
+        accountDialog: accountDialogProps,
       }}
       thisComputer={{
         policy: policy(),
