@@ -102,9 +102,9 @@ function StateFrame({ state }: { state: Frame }) {
 export function ChatErrorBoundaryFixture() {
   return (
     <I18nProvider>
-      <div className="flex flex-col gap-2">
+      <div className="relative">
         {[false, true].map((failed) => (
-          <div className="flex items-start gap-2" key={String(failed)}>
+          <div className={`flex items-start gap-2 ${failed ? "" : "absolute bottom-0 start-0"}`} key={String(failed)}>
             {chatErrorBoundaryStates.filter((state) => (state.error !== undefined) === failed).map((state) => (
               <StateFrame key={state.id} state={state} />
             ))}

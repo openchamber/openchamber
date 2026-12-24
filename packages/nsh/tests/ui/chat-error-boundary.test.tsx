@@ -9,8 +9,10 @@ import { openUnit, probeCount } from "../helpers/open-unit";
 import { expectReactBox } from "../helpers/react-box";
 import { expectHeightsAndFills } from "../helpers/reference-a";
 import type { ReferenceNode } from "../helpers/reference-a";
+import { expectReactHeightAroundLines } from "../helpers/wrapped-text";
 
 const unit = "chat-error-boundary";
+const HINT_LINE = 16;
 const card = `id:${baseId}`;
 const chat = `id:${baseId}-chat`;
 const reset = `id:${baseId}-reset`;
@@ -45,7 +47,19 @@ describe("ChatErrorBoundary", () => {
   for (const [scheme, react] of references) {
     test(`every state takes React's height, fill and text (${scheme})`, async () => {
       const app = await openUnit(unit, { colorScheme: scheme });
-      expectHeightsAndFills(app, react);
+      const cards = chatErrorBoundaryStates.filter(({ error }) => error !== undefined).map(({ id }) => id);
+      const wrapped = cards.flatMap((id) => [id, `${id}-hint`]);
+      expectHeightsAndFills(app, react, react.nodes.map(({ testID }) => testID).filter((id) => !wrapped.includes(id)));
+      for (const id of cards) {
+        const hint = react.nodes.find(({ testID }) => testID === `${id}-hint`);
+        expect(app.layout(`id:${id}-hint`)?.width).toBe(hint?.bounds.width);
+        const lines = expectReactHeightAroundLines(app, react.nodes, `${id}-hint`, { lines: [HINT_LINE] });
+        expectReactHeightAroundLines(app, react.nodes, id, { inside: [lines] });
+        for (const part of [id, `${id}-hint`]) {
+          const fill = react.nodes.find(({ testID }) => testID === part)?.background;
+          expectReactBox({ id: part, fill: app.viewStyle(`id:${part}`)?.backgroundColor ?? null }, { id: part, fill });
+        }
+      }
       for (const { id } of chatErrorBoundaryStates) {
         expect(app.count(`id:${id}`)).toBe(react.nodes.some((node) => node.testID === id) ? 1 : 0);
       }

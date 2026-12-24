@@ -97,9 +97,9 @@ function StateContent({ state }: { state: Frame }) {
 export function ChatErrorBoundaryFixture() {
   if (host.params.reportPlatform === "true") probe(`platform:${platform.os}`)();
   return (
-    <View testID="fixture" class="self-start gap-2 bg-background text-foreground antialiased">
+    <View testID="fixture" class="relative self-start bg-background text-foreground antialiased">
       {[false, true].map((failed) => (
-        <View class="flex-row items-start gap-2">
+        <View class={`flex-row items-start gap-2 ${failed ? "" : "absolute bottom-0 start-0"}`}>
           {chatErrorBoundaryStates.filter((state) => (state.error !== undefined) === failed).map((state) => (
             <View testID={`${state.id}-frame`} class="relative shrink-0" style={{ width: state.width, direction: state.direction }}>
               <StateContent state={state} />

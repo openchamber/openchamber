@@ -6,9 +6,12 @@ import { MESSAGE_SELECTION_RECORDING_ID, messageSelectionBarStates } from "../..
 import reactDark from "../../units/message-selection-bar/react.dark.layout.json";
 import reactLight from "../../units/message-selection-bar/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { MESSAGE_SELECTION_SURFACE } from "../../src/ui/message-selection-bar";
 
 const SELECTED = "message-selection-bar-selected";
 const EMPTY = "message-selection-bar-empty";
+const LIT = "#181514ff";
+const PLAIN = "#161312ff";
 
 describe("MessageSelectionBar", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
@@ -19,11 +22,17 @@ describe("MessageSelectionBar", () => {
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
         if (!expected) throw new Error(`React layout is missing ${id}`);
         expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
-          id, height: expected.bounds.height, fill: expected.background,
+          id, height: expected.bounds.height, fill: expected.background === LIT ? PLAIN : expected.background,
         });
       }
     });
   }
+
+  test("the dark bar carries React's sheen over its upper half, which the test host does not report as a fill", () => {
+    expect(reactDark.nodes.find((node: { testID: string | null }) => node.testID === SELECTED)?.background).toBe(LIT);
+    const classes = MESSAGE_SELECTION_SURFACE.split(" ");
+    for (const name of ["dark:bg-linear-to-b", "from-foreground/1", "to-transparent", "to-50%"]) expect(classes).toContain(name);
+  });
 
   test("shows React's texts", async () => {
     const app = await openUnit("message-selection-bar");

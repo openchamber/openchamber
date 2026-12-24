@@ -41,7 +41,7 @@ import icon_image_download from "./image-download.svg";
 ### packages/nsh/DOCUMENTATION.md
 
 ```md
-| message-selection-bar | `components/chat/messageSelection/MessageSelectionBar.tsx` | `src/ui/message-selection-bar.tsx` | The bar uses the composer's native surface. Its caller supplies selection, export and recording; the bar owns busy state and toasts. The dark theme's sheen and React's console logging are not ported. Dialogs and menus take Escape before the bar does. |
+| message-selection-bar | `components/chat/messageSelection/MessageSelectionBar.tsx` | `src/ui/message-selection-bar.tsx` | The bar uses the composer's native surface. Its caller supplies selection, export and recording; the bar owns busy state and toasts. React's console logging is not ported. Dialogs and menus take Escape before the bar does. |
 ```
 
 ## Lifted props

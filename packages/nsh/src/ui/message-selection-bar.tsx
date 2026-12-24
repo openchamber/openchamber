@@ -10,6 +10,7 @@ import { cx } from "./class-names";
 import { DictationStatusControls } from "./dictation-status-controls";
 import { dialogOpen } from "./dialog/open-dialogs";
 import { menuOpen } from "./dropdown-menu/menu-window-dismiss";
+import { RAISED_ELEVATION } from "./elevation";
 import { Icon } from "./icon";
 import { plainToast as toast } from "./toast";
 import { Tooltip } from "./tooltip";
@@ -37,8 +38,8 @@ export type MessageSelectionBarProps = {
   testID?: string;
 };
 
-const SURFACE =
-  "bg-oc-composer-background text-surface-elevated-foreground inset-ring-[0.5px] inset-ring-black/14 shadow-[0_1px_2px_-0.5px_rgba(0,0,0,0.06),0_4px_10px_-2px_rgba(0,0,0,0.07)] dark:inset-ring-white/8 dark:shadow-[0_0_0_0.5px_rgba(0,0,0,0.55),0_2px_4px_0_rgba(0,0,0,0.25)]";
+export const MESSAGE_SELECTION_SURFACE =
+  `bg-oc-composer-background text-surface-elevated-foreground dark:bg-linear-to-b from-foreground/1 to-transparent to-50% ${RAISED_ELEVATION}`;
 
 const GHOST_ICON_BUTTON = "size-8 rounded-[7px] items-center justify-center text-muted-foreground hover:bg-btn-ghost-bg-hover hover:text-foreground";
 
@@ -82,7 +83,7 @@ export function MessageSelectionBar(props: MessageSelectionBarProps) {
   const countLabel = () => t("chat.messageSelection.count", { count: count() });
 
   return (
-    <View testID={props.testID} class={`flex-row items-center gap-2 p-2 ${SURFACE}`} style={{ borderRadius: radiusOf(props.radius) }}>
+    <View testID={props.testID} class={`flex-row items-center gap-2 p-2 ${MESSAGE_SELECTION_SURFACE}`} style={{ borderRadius: radiusOf(props.radius) }}>
       <Tooltip sideOffset={6} content={t("chat.messageSelection.cancel")}>
         <Button
           testID={part("cancel")}
