@@ -437,7 +437,7 @@ export function PermissionActions(props: PermissionActionsProps) {
     const canSave = props.canSave === true;
     const hint = (action: keyof PermissionShortcutHints, name: string) => {
       const shortcut = props.shortcutHints?.[action];
-      return shortcut ? <Text testID={part(props.testID, `${name}-shortcut`)} class="ms-1 hidden text-[12px] leading-[17px] opacity-60 sm:flex">{shortcut}</Text> : null;
+      return shortcut ? <Text testID={part(props.testID, `${name}-shortcut`)} class="ms-1 hidden text-[12px] leading-[17px] opacity-60 max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] sm:flex">{shortcut}</Text> : null;
     };
     const reason = props.offline ? (
       <Text testID={part(props.testID, "offline")} class={cx(META, "text-muted-foreground")}>{t("connection.unavailable.reconnectToSubmit")}</Text>

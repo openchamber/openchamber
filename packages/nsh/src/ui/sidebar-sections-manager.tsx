@@ -40,6 +40,7 @@ import { NumberInput } from "./number-input/number-input";
 import { ScrollableOverlay } from "./scrollable-overlay";
 import { SettingsChipGroup } from "./settings-section";
 import { useSectionPhraseDraft } from "./sidebar-section-phrase-draft";
+import { SectionValueChip } from "./sidebar-section-value-chip";
 import { Switch } from "./switch";
 import { Tooltip, TooltipPressable } from "./tooltip";
 import { direction, t, type I18nKey } from "../lib/i18n";
@@ -101,8 +102,12 @@ const SECTIONS_PANEL_CLASS = `relative bg-surface-elevated rounded-xl ${FLOATING
 
 const TILE = "bg-oc-tile";
 const TILE_INSET = "bg-tile-inset";
+const TOUCH_TEXT = "max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
+const TOUCH_BUTTON = "max-[1025px]:pointer-coarse:min-h-9 max-[1025px]:pointer-coarse:min-w-9";
+const LABEL = `text-[13.5px] leading-[20px] ${TOUCH_TEXT}`;
+const MICRO = `text-[12px] leading-[17px] ${TOUCH_TEXT}`;
 const ADD_VALUE_CLASS =
-  "h-5 flex-row items-center gap-0.5 rounded border border-dashed border-foreground/24 px-1.5 text-[12px] leading-[17px] text-muted-foreground hover:border-foreground/40 hover:text-foreground";
+  `h-5 ${TOUCH_BUTTON} flex-row items-center gap-0.5 rounded border border-dashed border-foreground/24 px-1.5 ${MICRO} text-muted-foreground hover:border-foreground/40 hover:text-foreground`;
 
 const toggleIn = <T extends string>(list: readonly T[], value: T): T[] => (list.includes(value) ? list.filter((entry) => entry !== value) : [...list, value]);
 
@@ -308,7 +313,7 @@ function SectionChip(props: { on: boolean; set: (on: boolean) => void; label: st
         accessibilityLabel={props.label}
         accessibilityState={{ pressed: props.on }}
         onPress={() => props.set(!props.on)}
-        class={`h-5 shrink-0 flex-row items-center gap-1 rounded px-1.5 text-[12px] leading-[17px] ${props.on ? `${TILE_INSET} text-foreground` : `${TILE} text-muted-foreground hover:text-foreground`}`}
+        class={`h-5 ${TOUCH_BUTTON} shrink-0 flex-row items-center gap-1 rounded px-1.5 ${MICRO} ${props.on ? `${TILE_INSET} text-foreground` : `${TILE} text-muted-foreground hover:text-foreground`}`}
       >
         <Icon name={props.on ? "check" : "add"} class="size-3" />
         <Text>{props.label}</Text>
@@ -353,7 +358,7 @@ function SectionRow(props: { entry: SidebarSectionEntry; model: Model; reorder: 
     return (
       <SortableRow id={entry.id} reorder={props.reorder} testID={rowID()} class="flex-col rounded-md">
         <View class="min-h-8 flex-row items-center gap-1.5 py-1 ps-2 pe-1">
-          <Text testID={rowID("name")} class={`min-w-0 flex-1 truncate text-[13.5px] leading-[20px] ${shown?.shown === false ? "text-muted-foreground" : "text-foreground"}`}>
+          <Text testID={rowID("name")} class={`min-w-0 flex-1 truncate ${LABEL} ${shown?.shown === false ? "text-muted-foreground" : "text-foreground"}`}>
             {name()}
           </Text>
           {entry.kind === "builtin" && entry.id === "pages" ? (
@@ -386,7 +391,7 @@ function SessionBatchSizeRow(props: { model: Model }) {
   const label = () => t("sessions.sidebar.sections.batchSize");
   return (
     <View class="flex-row items-center gap-2 ps-2 pe-1">
-      <Text class="min-w-0 flex-1 truncate text-[13.5px] leading-[20px] text-foreground">{label()}</Text>
+      <Text class={`min-w-0 flex-1 truncate ${LABEL} text-foreground`}>{label()}</Text>
       <NumberInput
         testID={props.model.partID("batch-size")}
         label={label()}
@@ -412,7 +417,7 @@ function SectionList(props: { pages: boolean; model: Model }) {
   return (
     <ScrollableOverlay outerClass="shrink" class="min-h-0 shrink" contentClass="flex-col gap-3 p-3" fillContainer={false} disableHorizontal>
       <View class="flex-row items-center justify-between gap-2">
-        <Text class="text-[13.5px] leading-[20px] font-medium text-foreground">{t("sessions.sidebar.sections.title")}</Text>
+        <Text class={`${LABEL} font-medium text-foreground`}>{t("sessions.sidebar.sections.title")}</Text>
         <DropdownMenu
           testID={model.partID("new-menu")}
           align="end"
@@ -438,15 +443,15 @@ function SectionList(props: { pages: boolean; model: Model }) {
           entry.kind === "builtin" && entry.id === "pages" && !props.pages ? null : <SectionRow entry={entry} model={model} reorder={reorder} />,
         )}
       </View>
-      <Text class="text-[12px] leading-[17px] text-muted-foreground">{t("sessions.sidebar.sections.orderHint")}</Text>
+      <Text class={`${MICRO} text-muted-foreground`}>{t("sessions.sidebar.sections.orderHint")}</Text>
       <SessionBatchSizeRow model={model} />
       {model.display().pinLists.length > 0 ? (
         <View class="flex-col gap-0.5">
-          <Text class="text-[12px] leading-[17px] text-muted-foreground">{t("sessions.sidebar.sections.pinLists")}</Text>
+          <Text class={`${MICRO} text-muted-foreground`}>{t("sessions.sidebar.sections.pinLists")}</Text>
           {model.display().pinLists.map((list) => (
             <View testID={model.partID(`pin-list-${list.id}`)} class="flex-row items-center gap-2 rounded-md px-1 py-1">
               <Icon name="pushpin" class="size-3.5 shrink-0 text-muted-foreground" />
-              <Text class="min-w-0 flex-1 truncate text-[13.5px] leading-[20px]">{list.name}</Text>
+              <Text class={`min-w-0 flex-1 truncate ${LABEL}`}>{list.name}</Text>
               <IconButton
                 testID={model.partID(`pin-list-${list.id}-delete`)}
                 label={t("sessions.sidebar.sections.deletePinList", { name: list.name })}
@@ -472,7 +477,7 @@ function PageList(props: { model: Model }) {
     <ScrollableOverlay outerClass="shrink" class="min-h-0 shrink" contentClass="flex-col gap-3 p-3" fillContainer={false} disableHorizontal>
       <View class="flex-row items-center gap-1">
         <IconButton testID={model.partID("pages-back")} label={t("sessions.sidebar.sections.back")} icon="arrow-left-s" iconClass="size-4" onPress={() => model.actions().closeSidebarPagesList()} />
-        <Text class="text-[13.5px] leading-[20px] font-medium text-foreground">{t("sessions.sidebar.activity.pagesTitle")}</Text>
+        <Text class={`${LABEL} font-medium text-foreground`}>{t("sessions.sidebar.activity.pagesTitle")}</Text>
       </View>
       <View class="flex-col gap-0.5">
         {pages().map((page) => {
@@ -482,7 +487,7 @@ function PageList(props: { model: Model }) {
               <View class="size-3.5 shrink-0 items-center justify-center text-muted-foreground">
                 <GuestIcon icon={resolveGuestIconName(page.icon)} iconSrc={page.iconSrc ?? undefined} class="size-3.5" />
               </View>
-              <Text class={`min-w-0 flex-1 truncate text-[13.5px] leading-[20px] ${shown() ? "text-foreground" : "text-muted-foreground"}`}>{page.label}</Text>
+              <Text class={`min-w-0 flex-1 truncate ${LABEL} ${shown() ? "text-foreground" : "text-muted-foreground"}`}>{page.label}</Text>
               <Switch
                 testID={model.partID(`page-${page.id}-show`)}
                 size="sm"
@@ -494,7 +499,7 @@ function PageList(props: { model: Model }) {
           );
         })}
       </View>
-      <Text class="text-[12px] leading-[17px] text-muted-foreground">{t("sessions.sidebar.sections.orderHint")}</Text>
+      <Text class={`${MICRO} text-muted-foreground`}>{t("sessions.sidebar.sections.orderHint")}</Text>
     </ScrollableOverlay>
   );
 }
@@ -551,23 +556,6 @@ const clearCondition = (filter: SidebarSectionFilter, category: ConditionCategor
   if (category === "text") return { ...filter, text: [] };
   return { ...filter, [category]: [] };
 };
-
-function ValueChip(props: { label: string; removeLabel: string; testID?: string; onRemove: () => void }) {
-  return (
-    <View testID={props.testID} class={`${TILE_INSET} h-5 min-w-0 max-w-full flex-row items-center gap-0.5 rounded ps-1.5 text-[12px] leading-[17px] text-foreground`}>
-      <Text class="min-w-0 truncate">{props.label}</Text>
-      <View
-        testID={props.testID ? `${props.testID}-remove` : undefined}
-        role="button"
-        accessibilityLabel={props.removeLabel}
-        onPress={props.onRemove}
-        class="size-4 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground"
-      >
-        <Icon name="close" class="size-3" />
-      </View>
-    </View>
-  );
-}
 
 function SectionEditor(props: { model: Model }) {
   const { model } = props;
@@ -693,11 +681,11 @@ function SectionEditor(props: { model: Model }) {
     return (
       <View testID={model.partID("condition-text")} class={`${TILE} flex-row items-start gap-2 rounded-md py-1.5 ps-2.5 pe-1`}>
         <View class="h-6 shrink-0 justify-center">
-          <Text class="text-[13.5px] leading-[20px] text-muted-foreground">{textLabel}</Text>
+          <Text class={`${LABEL} text-muted-foreground`}>{textLabel}</Text>
         </View>
-        <View class="min-w-0 flex-1 flex-row flex-wrap items-center gap-1 py-0.5">
+        <View class="min-w-0 -me-0.5 flex-1 flex-row flex-wrap items-center gap-1 py-0.5">
           {section.filter.text.map((phrase) => (
-            <ValueChip
+            <SectionValueChip
               testID={model.partID(`phrase-${phrase}`)}
               label={phrase}
               removeLabel={t("sessions.sidebar.sections.removeCondition", { name: phrase })}
@@ -715,7 +703,7 @@ function SectionEditor(props: { model: Model }) {
               onChange={({ value }) => phraseDraft.set(value)}
               onSubmit={commitPhrase}
               onBlur={commitPhrase}
-              class="h-5 min-w-24 flex-1 bg-transparent px-1 text-[12px] leading-[17px] text-foreground placeholder:text-muted-foreground"
+              class={`h-5 min-w-24 flex-1 bg-transparent px-1 ${MICRO} text-foreground placeholder:text-muted-foreground`}
             />
           ) : section.filter.text.length < SIDEBAR_SECTION_PHRASES_MAX ? (
             <View testID={model.partID("add-phrase")} role="button" accessibilityLabel={t("sessions.sidebar.sections.addValue")} onPress={() => phraseDraft.set("")} class={ADD_VALUE_CLASS}>
@@ -743,14 +731,14 @@ function SectionEditor(props: { model: Model }) {
     return (
       <View testID={model.partID(`condition-${category}`)} class={`${TILE} flex-row items-start gap-2 rounded-md py-1.5 ps-2.5 pe-1`}>
         <View class="h-6 shrink-0 justify-center">
-          <Text class="text-[13.5px] leading-[20px] text-muted-foreground">{categoryLabel}</Text>
+          <Text class={`${LABEL} text-muted-foreground`}>{categoryLabel}</Text>
         </View>
-        <View class="min-w-0 flex-1 flex-row flex-wrap items-center gap-1 py-0.5">
+        <View class="min-w-0 -me-0.5 flex-1 flex-row flex-wrap items-center gap-1 py-0.5">
           {values.map((value) => {
             const path = projectPathFromId(value);
             const label = options.find((option) => option.value === value)?.label ?? (path ? model.directoryName(path) : value);
             return (
-              <ValueChip
+              <SectionValueChip
                 testID={model.partID(`value-${category}-${value}`)}
                 label={label}
                 removeLabel={t("sessions.sidebar.sections.removeCondition", { name: label })}
@@ -790,7 +778,7 @@ function SectionEditor(props: { model: Model }) {
 
   const switchRow = (label: string, checked: boolean, onChange: (next: boolean) => void, testID?: string) => (
     <View class="flex-row items-center gap-2">
-      <Text class="flex-1 text-[13.5px] leading-[20px]">{label}</Text>
+      <Text class={`flex-1 ${LABEL}`}>{label}</Text>
       <Switch testID={testID} size="sm" checked={checked} onChange={onChange} label={label} />
     </View>
   );
@@ -803,7 +791,7 @@ function SectionEditor(props: { model: Model }) {
         <ScrollableOverlay outerClass="shrink" class="min-h-0 shrink" contentClass="flex-col gap-3 p-3" fillContainer={false} disableHorizontal>
           <View class="flex-row items-center gap-1">
             <IconButton testID={model.partID("editor-back")} label={t("sessions.sidebar.sections.back")} icon="arrow-left-s" iconClass="size-4" onPress={() => model.actions().discardSectionDraft()} />
-            <Text testID={model.partID("editor-title")} class="text-[13.5px] leading-[20px] font-medium text-foreground">
+            <Text testID={model.partID("editor-title")} class={`${LABEL} font-medium text-foreground`}>
               {model.ui().draftIsNew ? t("sessions.sidebar.sections.newTitle") : t("sessions.sidebar.sections.editTitle")}
             </Text>
           </View>
@@ -812,6 +800,8 @@ function SectionEditor(props: { model: Model }) {
             label={t("sessions.sidebar.sections.name")}
             placeholder={t("sessions.sidebar.sections.name")}
             size="compact"
+            class="max-[1025px]:pointer-coarse:min-h-9"
+            inputClass="max-[1025px]:pointer-coarse:text-[16px]"
             value={section.name}
             onChange={(value) => update({ ...section, name: value.slice(0, SIDEBAR_SECTION_NAME_MAX) })}
             onSubmit={submit}
@@ -827,7 +817,7 @@ function SectionEditor(props: { model: Model }) {
             ]}
             onChange={(grouping: "time" | "project") => update({ ...section, grouping })}
           />
-          <Text class="-mt-1 text-[12px] leading-[17px] text-muted-foreground">
+          <Text class={`-mt-1 ${MICRO} text-muted-foreground`}>
             {byProjects() ? t("sessions.sidebar.sections.grouping.projectHint") : t("sessions.sidebar.sections.grouping.timeHint")}
           </Text>
           <View class="flex-col gap-1">
@@ -843,7 +833,7 @@ function SectionEditor(props: { model: Model }) {
                     testID={model.partID("add-condition")}
                     role="button"
                     accessibilityLabel={t("sessions.sidebar.sections.addCondition")}
-                    class="self-start flex-row items-center gap-1.5 rounded-md px-1 py-1 text-[13.5px] leading-[20px] text-muted-foreground hover:text-foreground"
+                    class={`${TOUCH_BUTTON} self-start flex-row items-center gap-1.5 rounded-md px-1 py-1 ${LABEL} text-muted-foreground hover:text-foreground`}
                   >
                     <Icon name="add" class="size-4" />
                     <Text>{t("sessions.sidebar.sections.addCondition")}</Text>
@@ -877,7 +867,7 @@ function SectionEditor(props: { model: Model }) {
           </View>
         </ScrollableOverlay>
         <View class="shrink-0 flex-row items-center gap-2 px-3 pb-3 pt-2">
-          <Text testID={model.partID("count")} class="min-w-0 flex-1 truncate text-[12px] leading-[17px] text-muted-foreground">
+          <Text testID={model.partID("count")} class={`min-w-0 flex-1 truncate ${MICRO} text-muted-foreground`}>
             {countLabel() ?? ""}
           </Text>
           <Button testID={model.partID("cancel")} variant="outline" size="sm" onPress={() => model.actions().discardSectionDraft()} label={t("sessions.sidebar.sections.cancel")} />

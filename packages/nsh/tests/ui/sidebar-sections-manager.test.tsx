@@ -156,6 +156,15 @@ describe("SidebarSectionsManager", () => {
     expect(app.count(part("condition-activity"))).toBe(0);
   });
 
+  for (const [pointer, size, platform] of [["fine", 24, "macos"], ["coarse", 36, "ios"]] as const) {
+    test(`a value's remove button is ${size} px with a ${pointer} pointer`, async () => {
+      const app = await openUnit("sidebar-sections-manager", { platform }, { state: "sidebar-sections-manager-editor-conditions" });
+      await app.waitUntil(() => app.shows(part("value-states-running-remove")));
+      const box = app.layout(part("value-states-running-remove"));
+      expect([box?.width, box?.height]).toEqual([size, size]);
+    });
+  }
+
   test("a typed phrase becomes a text condition on Return", async () => {
     const app = await open("editor-new");
     await app.waitUntil(() => app.shows(part("editor-title")));
