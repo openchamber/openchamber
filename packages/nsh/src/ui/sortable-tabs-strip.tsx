@@ -1,4 +1,4 @@
-import { colorScheme, computed, effect, PanResponder, platform, Scroll, signal, Text, token, View } from "nsh";
+import { cleanup, colorScheme, computed, effect, PanResponder, platform, Scroll, signal, Text, token, View } from "nsh";
 import type { JSX, Point, ScrollRef, ViewStyle, ViewRef, WheelEvent } from "nsh";
 import { Tab, Tabs } from "nsh/base";
 
@@ -114,6 +114,7 @@ export function SortableTabsStrip(props: SortableTabsStripProps) {
   const iconTabWidth = () => compact() && narrowTrack() ? 36 : undefined;
   const activeBox = computed(() => props.activeId === null ? undefined : boxes().get(props.activeId));
   let strip: ViewRef | undefined;
+  const tabNodes = new Set<ViewRef>();
   let scroll: ScrollRef | undefined;
   let held: HeldTab | null = null;
   let dragStartOffset = 0;
@@ -209,6 +210,15 @@ export function SortableTabsStrip(props: SortableTabsStripProps) {
     const hovered = signal(false);
     let downAt = 0;
     let touchMoved = false;
+    let tabNode: ViewRef | null = null;
+    const takeFocus = () => {
+      for (const node of tabNodes) if (node !== tabNode) node.blur();
+      setTimeout(() => tabNode?.focus(), 0);
+    };
+    cleanup(() => {
+      if (tabNode) tabNodes.delete(tabNode);
+      tabNode = null;
+    });
     let dragged = false;
     let lastClick: { at: number; point: Point } | undefined;
 
@@ -292,7 +302,11 @@ export function SortableTabsStrip(props: SortableTabsStripProps) {
             accessibilityLabel={iconOnly() ? item().title ?? item().label : label()}
             tooltip={item().title ?? item().label}
             selected={selected()}
-            onPress={() => props.onSelect(id())}
+            ref={(node) => { tabNode = node; tabNodes.add(node); }}
+            onPress={() => {
+              takeFocus();
+              props.onSelect(id());
+            }}
             onMouseUp={props.onDoubleClickTab ? ({ button, pagePosition }) => {
               if (button !== "left" || dragged) return;
               const at = Date.now();

@@ -23,6 +23,14 @@ test("horizontal navigation selects the next tab and End selects the last", asyn
   expect(probeCount(app, "select:default:third")).toBe(1);
 });
 
+test("arrow keys go on from a clicked tab", async () => {
+  const app = await openUnit("sortable-tabs-strip");
+  await app.press("id:default-first");
+  await app.press("id:default-second");
+  await app.keyboard.press("arrowright");
+  expect(probeCount(app, "select:default:third")).toBe(1);
+});
+
 test("dragging reorders once without selecting in LTR and RTL", async () => {
   const app = await openUnit("sortable-tabs-strip");
   for (const [strip, sign] of [["pill", 1], ["animated", -1]] as const) {
