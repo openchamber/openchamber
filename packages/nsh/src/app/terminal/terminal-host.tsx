@@ -3,6 +3,7 @@ import type { Accessor } from "nsh";
 import { useContext } from "react";
 
 import { ThemeSystemContext } from "@/contexts/theme-system-context";
+import { getRegisteredRuntimeAPIs } from "@/contexts/runtimeAPIRegistry";
 import type { TerminalAPI, TerminalError, TerminalStreamEvent } from "@/lib/api/types";
 import { CODE_FONT_OPTION_MAP, DEFAULT_MONO_FONT } from "@/lib/fontOptions";
 import { formatShortcutOnPlatform } from "@/lib/shortcuts/combo";
@@ -598,7 +599,7 @@ export function TerminalScreenHost(props: TerminalScreenHostProps) {
     },
     selectTab: (tabId) => {
       const directory = currentDirectory();
-      if (!directory) return;
+      if (!directory || tabId === currentActiveTabId()) return;
       useTerminalStore.getState().setActiveTab(directory, tabId);
       clearErrors();
       disconnectStream();
@@ -695,6 +696,7 @@ export function TerminalScreenHost(props: TerminalScreenHostProps) {
       get monoFont() { return monoFont(); },
       get fontFamily() { return fontFamily(); },
       get fontSize() { return fontSize(); },
+      clipboard: getRegisteredRuntimeAPIs()?.clipboard,
     };
   };
 

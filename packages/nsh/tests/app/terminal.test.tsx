@@ -103,3 +103,28 @@ test("a session list that could not be read is read again", async () => {
   await app.waitUntil(() => called(app, "list"));
   await app.waitUntil(() => calls(app).filter((entry) => entry === "list").length === 2);
 });
+
+test("Paste sends the clipboard to the program, marked as a paste when it asked for that", async () => {
+  const app = await open("./terminal-app.tsx", { platform: "ios", clipboard: "echo hi" });
+  await app.waitUntil(() => app.storage().buffer === "pty-1 ready\r\n");
+
+  await app.press("id:terminal-paste");
+  await app.waitUntil(() => called(app, `input:pty-1:${JSON.stringify("echo hi")}`));
+  await app.press("id:emit-bracketed-paste");
+  await app.press("id:terminal-paste");
+  await app.waitUntil(() => called(app, `input:pty-1:${JSON.stringify("\u001b[200~echo hi\u001b[201~")}`));
+});
+
+test("text selected in the terminal is copied and added to the chat by the buttons and the shortcut", async () => {
+  const app = await open("./terminal-app.tsx", { platform: "macos" });
+  await app.waitUntil(() => app.storage().buffer === "pty-1 ready\r\n");
+  await app.press("id:emit-page");
+  await app.press("id:terminal-attach");
+  expect(calls(app).some((entry) => entry.startsWith("attach:"))).toBe(false);
+
+  await app.drag("role:textbox", { x: -120, y: 40 });
+  await app.press("id:terminal-copy");
+  await app.waitUntil(() => app.clipboard()?.includes("word") === true);
+  await app.press("id:terminal-attach");
+  await app.waitUntil(() => calls(app).filter((entry) => entry === "attach:pty-1:true").length === 1);
+});

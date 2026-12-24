@@ -461,6 +461,7 @@ export function TerminalView(props: TerminalViewProps) {
           onInput={sendInput}
           onResize={(cols: number, rows: number) => props.actions?.resize(cols, rows)}
           onProvisionalSize={(cols: number, rows: number) => props.actions?.provisionalSize(cols, rows)}
+          onAttachSelection={attachSelection}
           enableTouchScroll={device().touchInput}
           autoFocus={isVisible() && active()}
           isVisible={isVisible() && active()}

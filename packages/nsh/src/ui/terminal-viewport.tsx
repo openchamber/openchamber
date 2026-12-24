@@ -1,14 +1,16 @@
-import { cleanup, Clipboard, effect, keymap, signal, untracked, View } from "nsh";
+import { cleanup, Clipboard, effect, keymap, openUrl, signal, untracked, View } from "nsh";
 import type { ContextMenuEvent, GestureResponderEvent } from "nsh";
 import { Terminal } from "nsh/base";
-import type { TerminalRef } from "nsh/base";
+import type { TerminalRef, TerminalSelection } from "nsh/base";
 
 import { selectTerminalChunkReplay } from "@/components/terminal/terminalChunkReplay";
 import type { TerminalController, TerminalSurface } from "@/components/terminal/TerminalViewport";
 import type { ClipboardAPI } from "@/lib/api/types";
 import type { MonoFontOption } from "@/lib/fontOptions";
+import { shortcutRegistry } from "@/lib/shortcuts/registry";
 import { toGhosttyTheme } from "@/lib/terminalTheme";
 import type { TerminalTheme } from "@/lib/terminalTheme";
+import { isExternalHttpUrl } from "@/lib/url";
 import type { TerminalChunk } from "@/stores/useTerminalStore";
 
 import { t } from "../lib/i18n";
@@ -21,7 +23,46 @@ type TerminalFont = { family: string; size: number };
 type TerminalThemeColors = ReturnType<typeof toGhosttyTheme>;
 export type { TerminalController, TerminalSurface } from "@/components/terminal/TerminalViewport";
 
-function terminalTouch(surface: () => TerminalSurface | null, lineHeight: () => number) {
+type NativeTerminalSurface = Omit<TerminalSurface, "selectWordAt"> & {
+  selectWordAt: (x: number, y: number) => Promise<boolean>;
+  scrollsItself: true;
+};
+type ViewportSurface = (TerminalSurface & { scrollsItself?: false }) | NativeTerminalSurface;
+
+function nativeTerminalSurface(terminal: TerminalRef, selected: () => TerminalSelection | null): NativeTerminalSurface {
+  let origin = { x: 0, y: 0 };
+  return {
+    scrollsItself: true,
+    write: (data) => terminal.write(data),
+    resetAndWrite: (data, size) => terminal.resetAndWrite(data, size),
+    focus: () => terminal.focus(),
+    getSelection: () => selected()?.text ?? "",
+    getSelectionPosition: () => {
+      const selection = selected();
+      if (!selection) return null;
+      const { start, end } = selection;
+      return { start: { x: start.column, y: start.line }, end: { x: end.column, y: end.line } };
+    },
+    pasteFromClipboard: async (read = () => Clipboard.readText(), isCurrent = () => true) => {
+      const text = await read();
+      if (text && isCurrent()) terminal.paste(text);
+    },
+    selectWordAt: async (x, y) => {
+      origin = (await terminal.node.measure())?.pagePosition ?? origin;
+      return terminal.selectWordAt(x - origin.x, y - origin.y);
+    },
+    extendSelectionTo: (x, y) => terminal.extendSelectionTo(x - origin.x, y - origin.y),
+    scrollLines: (lines) => terminal.scrollLines(lines),
+    setTheme: () => undefined,
+    setFont: async () => undefined,
+    setVisible: () => undefined,
+    fit: () => true,
+    refresh: () => undefined,
+    dispose: () => undefined,
+  };
+}
+
+function terminalTouch(surface: () => ViewportSurface | null, lineHeight: () => number) {
   let drag: {
     id: number;
     x: number;
@@ -44,7 +85,12 @@ function terminalTouch(surface: () => TerminalSurface | null, lineHeight: () => 
     drag = { id: event.identifier, x: event.pageX, y: event.pageY, lastY: event.pageY, offset: 0, mode: "pending" };
     timer = setTimeout(() => {
       timer = undefined;
-      if (drag?.mode === "pending" && surface()?.selectWordAt(drag.x, drag.y)) drag.mode = "selecting";
+      const held = drag;
+      const target = surface();
+      if (held?.mode !== "pending" || !target) return;
+      void Promise.resolve(target.selectWordAt(held.x, held.y)).then((selects) => {
+        if (selects && drag === held && held.mode === "pending") held.mode = "selecting";
+      });
     }, 350);
   };
   const move = (event: GestureResponderEvent) => {
@@ -61,6 +107,7 @@ function terminalTouch(surface: () => TerminalSurface | null, lineHeight: () => 
     }
     drag.offset += drag.lastY - event.pageY;
     drag.lastY = event.pageY;
+    if (surface()?.scrollsItself) return;
     const height = lineHeight();
     const lines = Math.trunc(drag.offset / height);
     if (lines) {
@@ -79,6 +126,11 @@ function terminalTouch(surface: () => TerminalSurface | null, lineHeight: () => 
   };
   return { start, move, end, cancelTouch, cancel };
 }
+
+const CONTENT_PADDING = 4;
+const ROUNDING_ROOM = 1;
+
+const cssColor = ({ r, g, b }: TerminalThemeColors["foreground"]) => `rgb(${r},${g},${b})`;
 
 type SurfaceOptions = {
   theme: TerminalThemeColors;
@@ -118,11 +170,15 @@ export type TerminalViewportProps = {
   monoFontReady?: Promise<void>;
   openExternalUrl?: (url: string) => void;
   mouseReporting?: boolean;
+  onAttachSelection?: () => void;
 };
 
 export function TerminalViewport(props: TerminalViewportProps) {
   const native = signal<TerminalRef | null>(null);
-  const surface = signal<TerminalSurface | null>(null);
+  const surface = signal<ViewportSurface | null>(null);
+  const selected = signal<TerminalSelection | null>(null);
+  const programMouse = signal(false);
+  const focused = signal(false);
   const menuOpen = signal(false);
   const menuSelection = signal("");
   const visible = () => props.isVisible !== false;
@@ -134,18 +190,24 @@ export function TerminalViewport(props: TerminalViewportProps) {
   });
   const font = () => ({ family: props.fontFamily, size: props.fontSize });
   const lineHeight = () => Math.round(props.fontSize * 1.35);
+  const height = signal(0);
+  const roomBelowLastRow = () => Math.max(0, height() - CONTENT_PADDING * 2) % lineHeight();
   const ownsTouch = () => visible() && props.enableTouchScroll && surface() !== null;
   const touch = terminalTouch(surface, () => Math.max(12, lineHeight()));
-  const foregroundClass = () => {
-    const { r, g, b } = toGhosttyTheme(props.theme).foreground;
-    return `text-[rgb(${r},${g},${b})]`;
+  const mouseReporting = () => props.mouseReporting ?? programMouse();
+  const palette = () => {
+    const { foreground, background, cursor, palette: ansi = [] } = toGhosttyTheme(props.theme);
+    return {
+      foreground: cssColor(foreground), background: cssColor(background), cursor: cssColor(cursor),
+      selection: props.theme.selectionBackground, ansi: ansi.map(cssColor),
+    };
   };
   let pendingSelection: string | null = null;
   let selectionWrite: Promise<void> | undefined;
   let lifetime = 0;
   let restoreAfterSelection = false;
   let lastChunk: number | null = null;
-  let replayTarget: TerminalRef | TerminalSurface | null = null;
+  let replayTarget: ViewportSurface | null = null;
 
   const writeSelection = () => {
     const selectionClipboard = props.clipboard?.selection;
@@ -208,8 +270,7 @@ export function TerminalViewport(props: TerminalViewportProps) {
 
   const focus = () => {
     if (!visible() || !hasRenderer()) return;
-    const target = surface() ?? native();
-    target?.focus();
+    surface()?.focus();
   };
 
   const openMenu = () => {
@@ -229,7 +290,14 @@ export function TerminalViewport(props: TerminalViewportProps) {
   effect(() => {
     const mount = native();
     const create = props.createSurface;
-    if (!mount || !create) return;
+    if (!mount) return;
+    if (!create) {
+      surface.set(nativeTerminalSurface(mount, () => untracked(selected)));
+      return () => {
+        mount.node.blur();
+        surface.set(null);
+      };
+    }
     const initial = untracked(() => ({
       theme: toGhosttyTheme(props.theme),
       font: font(),
@@ -308,7 +376,7 @@ export function TerminalViewport(props: TerminalViewportProps) {
   });
   effect(() => {
     const terminal = props.createSurface === undefined ? native() : null;
-    const current = props.createSurface === undefined ? terminal : surface();
+    const current = surface();
     const chunks = props.chunks;
     if (!current) return;
     if (replayTarget !== current) lastChunk = null;
@@ -349,7 +417,7 @@ export function TerminalViewport(props: TerminalViewportProps) {
 
   effect(() => {
     props.sessionKey;
-    if (props.autoFocus === false || !visible() || !hasRenderer() || !native()) return;
+    if (props.autoFocus === false || !visible() || !surface()) return;
     const timer = setTimeout(focus, 0);
     cleanup(() => clearTimeout(timer));
   });
@@ -357,6 +425,12 @@ export function TerminalViewport(props: TerminalViewportProps) {
   effect(() => {
     if (!menuOpen()) return;
     return keymap.bind("escape", closeAndFocus, { when: "always", overFocused: true });
+  });
+
+  effect(() => {
+    const attach = props.onAttachSelection;
+    if (!attach || !visible() || !focused() || !selected()?.text.trim()) return;
+    return shortcutRegistry.register("add_selection_to_chat", attach);
   });
 
   effect(() => {
@@ -395,6 +469,9 @@ export function TerminalViewport(props: TerminalViewportProps) {
   return (
     <View
       class="relative h-full w-full overflow-hidden"
+      onLayout={({ bounds }) => height.set(bounds.size.height)}
+      onFocusIn={() => focused.set(true)}
+      onFocusOut={() => focused.set(false)}
       onTouchStartCapture={ownsTouch() ? touch.start : undefined}
       onTouchMoveCapture={ownsTouch() ? touch.move : undefined}
       onTouchEndCapture={ownsTouch() ? touch.end : undefined}
@@ -407,7 +484,7 @@ export function TerminalViewport(props: TerminalViewportProps) {
         triggerClass={`relative h-full w-full overflow-hidden ${props.className ?? ""}`}
         onOpenChange={(open) => {
           if (open) {
-            if (!props.mouseReporting) openMenu();
+            if (!mouseReporting()) openMenu();
           } else if (restoreAfterSelection) {
             restoreAfterSelection = false;
             closeAndFocus();
@@ -418,17 +495,29 @@ export function TerminalViewport(props: TerminalViewportProps) {
         trigger={
           <Terminal
             ref={(node) => { native.set(node); }}
-            class={`h-full w-full p-1 ${foregroundClass()}`}
+            class="h-full w-full p-1"
             style={{
               direction: "ltr",
               backgroundColor: props.theme.background,
               opacity: visible() && hasRenderer() ? 1 : 0,
+              paddingTop: CONTENT_PADDING - ROUNDING_ROOM,
+              paddingBottom: CONTENT_PADDING + roomBelowLastRow(),
             }}
-            cursorStyle={{ backgroundColor: props.theme.cursor }}
+            palette={palette()}
+            liveCursor
+            cellSelection
+            links
+            reportMouse
+            onSelectionChange={({ selection }) => {
+              selected.set(selection);
+              if (!props.createSurface && selection) writeSelection();
+            }}
+            onMouseReportingChange={({ enabled }) => programMouse.set(enabled)}
+            onMiddleClick={() => { if (!props.createSurface && props.clipboard?.selection) pasteSelection(); }}
+            onLinkActivate={({ url }) => { if (!props.createSurface && isExternalHttpUrl(url)) void (props.openExternalUrl ?? openUrl)(url); }}
             accessibilityLabel={labels().input}
             role="textbox"
             accessibilityElementsHidden={!visible() || !hasRenderer()}
-            focusable={visible() && hasRenderer()}
             fontFamily={props.fontFamily}
             fontSize={props.fontSize}
             lineHeight={lineHeight()}
@@ -444,7 +533,7 @@ export function TerminalViewport(props: TerminalViewportProps) {
             onResize={({ cols, rows }) => {
               if (!props.createSurface) props.onResize(cols, rows);
             }}
-            onContextMenu={props.mouseReporting
+            onContextMenu={mouseReporting()
               ? (event) => { if (event.modifiers.shift && event.pointerType === "mouse") openMenu(); }
               : undefined}
           />

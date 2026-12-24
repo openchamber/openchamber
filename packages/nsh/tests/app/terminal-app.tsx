@@ -94,6 +94,15 @@ function TerminalApp() {
       }}>
         <Text>Stream data</Text>
       </View>
+      <View role="button" testID="emit-page" onPress={() => {
+        streamHandlers?.onEvent({ type: "data", sequence: 2, data: "word word word word word word word word word word word word\r\n".repeat(40) });
+        recordBuffer();
+      }}>
+        <Text>Stream a page</Text>
+      </View>
+      <View role="button" testID="emit-bracketed-paste" onPress={() => streamHandlers?.onEvent({ type: "data", sequence: 2, data: "\u001b[?2004h" })}>
+        <Text>Ask for marked pastes</Text>
+      </View>
       <View role="button" testID="emit-preview" onPress={() => streamHandlers?.onEvent({ type: "data", sequence: 3, data: "  -> https://app.localhost\r\n" })}>
         <Text>Announce a dev server</Text>
       </View>
@@ -110,6 +119,10 @@ function TerminalApp() {
           directory={directory || null}
           terminal={() => terminal}
           serverSessions={serverSessions}
+          attachTerminalSelection={(_directory, draft) => {
+            record(`attach:${draft.terminalId}:${draft.code.includes("word")}`);
+            return true;
+          }}
           onLastTabClosed={() => record("last-tab-closed")}
         />
       </View>
