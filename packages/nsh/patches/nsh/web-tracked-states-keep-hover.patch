@@ -1,0 +1,56 @@
+--- a/crates/nsh-platform-web/web/mouse.test.mjs
++++ b/crates/nsh-platform-web/web/mouse.test.mjs
+@@ -100,6 +100,36 @@
+   delete globalThis.getComputedStyle;
+ });
+ 
++test('a view whose tracked states change under the mouse still reports that the mouse left', () => {
++  const PRESSED = 1, HOVERED = 2;
++  const listeners = {};
++  const view = { _id: 4, contains: (node) => node === view, addEventListener: (type, f) => { listeners[type] = f; } };
++  const player = Object.create(Player.prototype);
++  player.view = () => view;
++  const states = [];
++  player.call = (f) => f({ nsh_states: (id, next) => states.push([id, next]) });
++  player.op_ts([, 4, HOVERED]);
++  listeners.pointerenter({ pointerType: 'mouse' });
++  player.op_ts([, 4, PRESSED | HOVERED]);
++  listeners.pointerleave({ pointerType: 'mouse', relatedTarget: {} });
++  assert.deepEqual(states, [[4, HOVERED], [4, 0]]);
++});
++
++test('a view whose tracked states change while pressed still reports that the press ended', () => {
++  const PRESSED = 1, HOVERED = 2;
++  const listeners = {};
++  const view = { _id: 4, contains: (node) => node === view, addEventListener: (type, f) => { listeners[type] = f; } };
++  const player = Object.create(Player.prototype);
++  player.view = () => view;
++  const states = [];
++  player.call = (f) => f({ nsh_states: (id, next) => states.push([id, next]) });
++  player.op_ts([, 4, PRESSED]);
++  player.setState(view, PRESSED, true);
++  player.op_ts([, 4, PRESSED | HOVERED]);
++  player.setState(view, PRESSED, false);
++  assert.deepEqual(states, [[4, PRESSED], [4, 0]]);
++});
++
+ test('the mouse through the slop of a view enters and leaves it once, and the view stays hovered over its child', () => {
+   // The events Chromium sends a view with `hitSlop` while an ancestor listens to them in the capture phase: the
+   // slop's `::before` hears them too, as a child of the view, retargeted to it.
+--- a/crates/nsh-platform-web/web/nsh.js
++++ b/crates/nsh-platform-web/web/nsh.js
+@@ -5140,9 +5140,11 @@
+     const el = this.view(id);
+     if (!el) return;
+     el._tracked = states;
+-    // The focus is reported whatever is tracked (the core works out
+-    // `focus-within` from it): it stays; the rest is forgotten.
+-    el._states = (el._states || 0) & FOCUSED;
++    // The core keeps the states still tracked and forgets the rest
++    // (`Core::update_tracking`): so does the page, or the mouse leaving a
++    // view whose hover stayed tracked would never reach it. The focus is
++    // reported whatever is tracked, so it stays.
++    el._states = (el._states || 0) & (states | FOCUSED);
+     if (states & HOVERED && !el._hoverListeners) this.installHover(el);
+   }
+ 
