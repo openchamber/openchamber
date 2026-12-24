@@ -381,7 +381,8 @@ Clients re-read authoritative context for the visible owner. This is a commit no
   or "clear completed" sends the whole list.
 - **Agents write conditionally; the panel does not.** `updateNote` and
   `updatePlan` take an optional `expectedBody` / `expectedRaw` and answer `409`
-  without writing or announcing when the stored text differs. Only the agent
+  without writing or announcing when the stored text differs; `updatePlan`
+  leaves trailing whitespace out of that comparison. Only the agent
   tool passes them (`../openchamber-control/project-knowledge.js`): what the
   user types in the panel is saved over an agent's change, and an agent that
   read before the user's save is refused and reads again.
@@ -389,6 +390,19 @@ Clients re-read authoritative context for the visible owner. This is a commit no
   instead of silently evicting the oldest entry.
 - **Per-entry sanitization never fails the whole read.** A malformed todo or
   plan link is dropped; the rest of the context still loads.
+
+### Why the plan comparison ignores trailing whitespace
+
+`createPlan` stores a plan as `# Title`, a blank line and the trimmed body, with
+no trailing newline. An agent that saved a plan and revises it passes back the
+text it sent, which usually ends in one, and exact equality answered it
+`409 Plan changed; reload before saving` on its first revision. A write whose
+only difference is trailing whitespace overwrites no content, so
+`writePlanFile` compares both texts with `trimEnd`. A regular expression such
+as `/\n+$/` takes quadratic time on a run of newlines: 0.3 s for 20,000 of them
+and 7.6 s for 100,000, on text that arrives in a request. `trimEnd` stays
+linear. Any other difference between the text sent and the text stored still
+counts as a change.
 
 ## Legacy migration
 

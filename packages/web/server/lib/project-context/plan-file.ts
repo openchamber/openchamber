@@ -65,7 +65,7 @@ export const writePlanFile = (fsPromises: PlanFiles, filePath: string, raw: stri
   withPlanFile(fsPromises, filePath, 'write', async (handle) => {
     if (expectedRaw !== undefined) {
       const current = await readPlanHandle(handle);
-      if (!current.complete || current.text !== expectedRaw) return 'changed' as const;
+      if (!current.complete || current.text.trimEnd() !== expectedRaw.trimEnd()) return 'changed' as const;
     }
     await handle.truncate(0);
     await handle.writeFile(raw, 'utf8');

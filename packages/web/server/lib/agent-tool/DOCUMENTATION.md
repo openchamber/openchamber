@@ -559,10 +559,12 @@ the managed plugin and the bridge for an external OpenCode. OpenCode 2.6.7
 does not show that entry for this tool. Its prompt lists the tool by the first
 sentence of the tool's own description, so that sentence carries the
 destination as well, and the rest of the description repeats it for an agent
-without `execute`, which sees no catalog. The sentence says "save or revise".
+without `execute`, which sees no catalog. The sentence names the revision too.
 Asked to revise a plan in Project knowledge, an agent refused and wrote a
 second file in the Plan mode folder (#9525), and `save` with the plan's id and
-`expected` replaces a plan whole.
+`expected` replaces a plan whole. Plan mode refuses a file edit outside its own
+folder, so the description sends an agent to a plan's file for an edit only
+outside Plan mode.
 
 The catalog alone was not enough. The reminder says "write them only in", and
 `glm-5.3-flash` still wrote a file in 2 of 5 saves. So both plugins' session
@@ -604,7 +606,10 @@ passed it to each.
 The note leaves Plan mode's folder to a user who asks for a file, and goes when
 the tool is off. The Plan mode text says to discuss a plan in the conversation,
 and saving every plan would change what Plan mode does for everyone, so the note
-names only a plan the user asks to save or revise. What a model does with a
+names only a plan the user asks to save, and how to revise one: `save` with the
+plan's id and `expected`. Given a note that said "save or revise" and gave no
+id, MiniMax M2.5 left a second plan beside the old one in 6 of 9 revisions,
+because `save` without an id creates a plan. What a model does with a
 plain request for a plan is its own call. The Plan mode text itself stays as
 OpenCode writes it: OpenCode finds the reminder
 in the history by its exact text and appends another when it is gone. The

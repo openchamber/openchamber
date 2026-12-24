@@ -181,6 +181,15 @@ describe('conditional plan updates', () => {
     expect((await runtime.readPlan(PROJECT_ID, plan.id)).raw).toBe('# Legacy\n');
   });
 
+  test('ignores trailing newlines when comparing the expected text', async () => {
+    const { plan } = await runtime.createPlan(PROJECT_ID, { title: 'A', body: 'original' });
+    const stored = (await runtime.readPlan(PROJECT_ID, plan.id)).raw;
+    expect(stored.endsWith('\n')).toBe(false);
+    await runtime.updatePlan(PROJECT_ID, plan.id, { raw: '# B\n\nrevised\n' }, { expectedRaw: `${stored}\n` });
+    await runtime.updatePlan(PROJECT_ID, plan.id, { raw: '# C\n' }, { expectedRaw: '# B\n\nrevised' });
+    expect((await runtime.readPlan(PROJECT_ID, plan.id)).raw).toBe('# C\n');
+  });
+
   test('checks raw shared plans under the lock and does not announce conflicts', async () => {
     const sharedDir = path.join(projectsDirPath, 'shared');
     await fsPromises.mkdir(sharedDir);
