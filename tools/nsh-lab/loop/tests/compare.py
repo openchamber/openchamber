@@ -12,7 +12,7 @@ import re
 import shutil
 import sys
 
-from engine import NSH, TOOLS, run
+from engine import NSH, TOOLS, cut_off, run
 from pool import Pool
 from run import restore_layouts, turn
 from visual_backlog import stored
@@ -39,25 +39,34 @@ import { reactTextPieces } from "../../tests/helpers/react-text";
 
 const attempt = <T,>(read: () => T): T | null => { try { return read(); } catch { return null; } };
 type Node = { testID: string | null; text?: string | null };
-const read = (app: App, nodes: readonly Node[]) => {
+/** The test host cuts off JS that runs for 2 s without a pause, and a unit can have hundreds of parts. */
+const pause = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+const read = async (app: App, nodes: readonly Node[]) => {
   const runs = app.texts();
-  return nodes.map(({ testID, text }) => {
+  const parts: unknown[] = [];
+  for (const { testID, text } of nodes) {
+    await pause();
     const at = `id:${testID}`;
     const count = app.count(at);
-    if (count !== 1) return { count };
+    if (count !== 1) {
+      parts.push({ count });
+      continue;
+    }
     const own = text ? runs.find((run) => run.trim() && text.startsWith(run.trim())) ?? text : null;
-    return {
+    parts.push({
       count, box: attempt(() => app.layout(at)), style: attempt(() => app.viewStyle(at)),
       shown: !text || app.value(at) === text || reactTextPieces(runs, text, ["Close"], () => true) !== null,
       span: own ? attempt(() => app.spanStyle(`${at} >> text:${own.trim()}`)) ?? attempt(() => app.spanStyle(at)) : null,
-    };
-  });
+    });
+  }
+  return parts;
 };
 /** Last, because the pointer opens hints. "?" is no answer: something covers the part, or it is disabled. React's reading has
  * a fill for a disabled control too, which its page never shows. */
 const hover = async (app: App, nodes: readonly Node[]) => {
   const fills: (string | null)[] = [];
   for (const { testID } of nodes) {
+    await pause();
     const at = `id:${testID}`;
     let fill: string | null = "?";
     if (app.count(at) === 1) try { if (!app.enabled(at)) throw new Error("disabled"); await app.hover(at); fill = app.viewStyle(at)?.backgroundColor ?? null; } catch { fill = "?"; }
@@ -69,7 +78,7 @@ for (const [scheme, react] of [["light", light], ["dark", dark]] as const) {
   test(scheme, async () => {
     const app = await openUnit("UNIT", { colorScheme: scheme });
     const unknown = app.texts().some((text) => text.startsWith("unknown unit"));
-    const parts = read(app, react.nodes);
+    const parts = await read(app, react.nodes);
     throw new Error("MARK" + JSON.stringify({ unknown, parts, hover: await hover(app, react.nodes) }));
   }, 120_000);
 }
@@ -320,6 +329,7 @@ async def compare(units, everything):
                         readings[result["name"]] = reading["parts"], reading["hover"]
             if set(readings) != set(SCHEMES):
                 why = ["The harness has no fixture for it."] if missing else [(result["failure"] or {}).get("message", "")[:1500] for result in results if result["name"] not in readings]
+                why += filter(None, [cut_off("\n".join(why))])
                 print(f"# {unit}: not compared\n" + "\n".join(why), flush=True)
                 failed = failed or NO_READING
                 continue

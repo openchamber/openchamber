@@ -23,10 +23,17 @@ type TextOptions = {
 type ReactNode = { testID: string | null; text?: string | null; bounds?: { width: number } };
 type Named = { name?: string; description?: string; children?: readonly Named[] };
 
+/** A page with a thousand texts asks for each of them hundreds of times. */
+const drawnTexts = new Map<string, string>();
+
 /** The browser drops the spaces at both ends of a box, so they are not on screen in React either.
  * U+FFFC is where NSH keeps the place of a view inside a text; the view's own texts follow as runs.
  * React's busy dots add one dot at a time; NSH always holds three and draws the waiting ones transparent. */
-const shown = (text: string) => text.replaceAll("\uFFFC", "").replace(/\u00a0\.{1,3}$/, "\u00a0.").trim();
+const shown = (text: string) => {
+  let drawn = drawnTexts.get(text);
+  if (drawn === undefined) drawnTexts.set(text, drawn = text.replaceAll("\uFFFC", "").replace(/\u00a0\.{1,3}$/, "\u00a0.").trim());
+  return drawn;
+};
 
 /** A list marker is a text of its own here. The browser draws it outside textContent. */
 const LIST_MARKER = "•";

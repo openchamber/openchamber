@@ -97,6 +97,12 @@ async def spawn(*args, **kwargs):
                                                 limit=16 << 20, **kwargs)
 
 
+def cut_off(message):
+    """What the host's own message leaves out: it gives JS two seconds of processor time at a stretch (`Limits::default` of the engine)."""
+    return ("Most likely the test computed for more than 2 s without a pause, and the test host cut it off. "
+            "Between two parts: await new Promise((resolve) => setTimeout(resolve, 0))") if "(JS stopped)" in message or message.strip() == "interrupted" else ""
+
+
 class Lost(Exception):
     """A process of the test went away for a reason outside the test."""
 

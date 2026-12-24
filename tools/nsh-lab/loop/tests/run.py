@@ -17,7 +17,7 @@ import subprocess
 from collections import Counter, defaultdict
 
 from baseline import RUNNER, affected, borrow, category, cause, check_coverage, classify, clean_rate, closest, components, disagree, fixed, incomplete, judge, lost, naming, observe, outcome, pack, publish, racy, read, recall, recorded_ways, save, signature, unpack, unsettled, write
-from engine import COMPILER, HOST, NSH, ROOT, TOOLS, run
+from engine import COMPILER, HOST, NSH, ROOT, TOOLS, cut_off, run
 from pool import LANDING, RECORD, Pool
 
 
@@ -713,6 +713,8 @@ def tell_verdict(directory, args, report, runs, baseline, recorded, unknown, ans
                 red, clean = clean_rate(item["name"], before)
                 often = f", failed in {times} of {len(runs[file])} runs, {red} of {clean} on the clean commit"
             print(f"{status} {file} › {item['name']} ({group}{often})\n  {cause(item)}")
+            if why := cut_off(cause(item)):
+                print(f"  {why}")
             if status in ("NEW", "UNSTABLE") and file in answers and any(label for _, label in classify([item], recorded.get(file, {}))):
                 print(f"  The last record shows this failure too, but {len(unpack(answers[file]))} clean runs on your base did not.")
             if stack := item["failure"].get("stack"):

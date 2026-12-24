@@ -1462,11 +1462,11 @@
     },
     "loop/tests/compare.py": {
       "executable": false,
-      "sha256": "031e9a4ae284f6a2e615a5b7639bd65ecea55d77f27c699c2beca069fa18bb08"
+      "sha256": "bbea6d9bf65e59a1d099ac92b07a5aff491ebe8d6427499626d9bacae4bede5e"
     },
     "loop/tests/engine.py": {
       "executable": false,
-      "sha256": "2a6882e23d47b1bf727b262924f61f207291b853d16f3ee6e7f2daeac300b2a6"
+      "sha256": "e7c85b21b400e0c8ecb9773252aff177a32e3a6fc91c31428fbf1e286931e431"
     },
     "loop/tests/install.sh": {
       "executable": false,
@@ -1482,7 +1482,7 @@
     },
     "loop/tests/run.py": {
       "executable": false,
-      "sha256": "63fd83492e0bb4052bd029862d0d73584ed820c38ce6fc4fffb57dba146782ff"
+      "sha256": "b6c4326d89be02187849ba1f5f6e76bd822e7e9a1db343ec2f34eb11c217cbb9"
     },
     "loop/tests/test_base.py": {
       "executable": false,
