@@ -130,7 +130,7 @@ class MemoryTests(unittest.TestCase):
             self.assertEqual(self.line.row("test", "new", size=3)["need"], need, len(more))
         self.assertEqual(self.line.row("test", "big", size=3)["need"], 8, "what it took itself counts")
 
-    def test_a_compile_for_declarations_reserves_less_than_others(self):
+    def test_a_compile_reserves_by_what_it_makes_and_whose_rust_was_edited(self):
         place, seen = SimpleNamespace(folder=self.root, size={"pair": 3}, read=lambda: {"rust": "tip"}), []
         def compiles(*made):
             with self.worker.compiling(place, *made) as stale:
@@ -138,12 +138,18 @@ class MemoryTests(unittest.TestCase):
             return seen.pop()
         with mock.patch.object(self.worker, "needs_cargo", lambda *_: True), mock.patch.object(self.worker, "tip_rust", lambda _: "tip"), contextlib.redirect_stdout(io.StringIO()), \
                 mock.patch.object(self.worker, "rust_of", lambda _: "edited"), mock.patch.object(self.worker, "room", lambda place: seen.append(place.size)):
-            self.assertEqual([compiles(*made) for made in (self.worker.DECLARATIONS, self.worker.TEST_HOST, ())], [{"pair": 3, "rust": size} for size in (1, None, None)])
+            self.assertEqual([compiles(*made) for made in (self.worker.DECLARATIONS, self.worker.TEST_HOST, ())], [{"pair": 3, "rust": size} for size in (1, 2, 2)])
             for path, size in (("packages/nsh/ext/a.rs", 1), ("packages/ui/a.ts", None), ("packages/web/a.ts", None), ("packages/nsh/tools/web-api/tsconfig.json", None), ("bun.lock", None)):
                 own = self.root / "files/repo" / path
                 own.parent.mkdir(parents=True, exist_ok=True)
                 own.touch()
                 self.assertEqual(compiles(*self.worker.DECLARATIONS)["rust"], size, path)
+                self.worker.shutil.rmtree(self.root / "files")
+            for path, size in (("ext/a.rs", 2), ("patches/nsh/series", 3), ("nsh-rust.lock", 3), ("nsh.json", 3), ("ext/ours/Cargo.toml", 3), ("scripts/nsh-patches.sh", 3)):
+                own = self.root / "files/repo/packages/nsh" / path
+                own.parent.mkdir(parents=True, exist_ok=True)
+                own.touch()
+                self.assertEqual([compiles(*made)["rust"] for made in (self.worker.TEST_HOST, ())], [size, size], path)
                 self.worker.shutil.rmtree(self.root / "files")
 
     def test_a_run_without_names_reserves_for_the_files_it_chose(self):

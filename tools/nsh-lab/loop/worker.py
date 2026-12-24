@@ -602,11 +602,19 @@ def compiling(place, *made):
         yield False
         return
     print("Rust or engine patches differ from the tip here, or did before, so Cargo first brings up to date what it made", flush=True)
-    # The declarations for a type check never took more than 3.3 GiB on 24 December, a page or the test host up to 5.8. The
-    # others learn from all compiles.
-    place.size = {**getattr(place, "size", {}), "rust": 1 if made == DECLARATIONS and only_nsh(place) else None}
+    # On 24 December the declarations for a type check never took more than 3.3 GiB. A page or the test host took 3 at most with
+    # only our own Rust edited and not its manifest, and up to 6.1 with the engine's. A type check that has more to do learns from all compiles.
+    size = (1 if only_nsh(place) else None) if made == DECLARATIONS else 3 if own_engine(place) else 2
+    place.size = {**getattr(place, "size", {}), "rust": size}
     room(place)
     yield True
+
+
+def own_engine(place):
+    """Whether Cargo may compile crates of the engine here and not only ours: this place has a file of its own among those that
+    decide about them, also one that was edited back. The manifest of our crate chooses features of the engine's."""
+    package = place.folder / "files/repo/packages/nsh"
+    return any(os.path.lexists(package / path) for path in ("patches", "scripts", "nsh.json", "nsh-rust.lock")) or any(package.glob("ext/*/Cargo.toml"))
 
 
 def only_nsh(place):
