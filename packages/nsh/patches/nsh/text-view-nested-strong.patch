@@ -1,0 +1,122 @@
+diff --git a/crates/nsh-base/src/text_view/parts.rs b/crates/nsh-base/src/text_view/parts.rs
+index 4bfe7c8..fa7ffe7 100644
+--- a/crates/nsh-base/src/text_view/parts.rs
++++ b/crates/nsh-base/src/text_view/parts.rs
+@@ -158,6 +158,10 @@ parts! {
+     strong => Strong,
+     /// Strong text in a quotation, after `strong`.
+     blockquote_strong => BlockquoteStrong,
++    /// Strong text in a heading, after `strong`.
++    heading_strong => HeadingStrong,
++    /// Strong text in a table's header row, after `strong`.
++    table_header_strong => TableHeaderStrong,
+     /// Emphasized text (italic).
+     emphasis => Emphasis,
+     /// Struck-through text.
+diff --git a/crates/nsh-base/src/text_view/view.rs b/crates/nsh-base/src/text_view/view.rs
+index d2f095d..dcfbf1d 100644
+--- a/crates/nsh-base/src/text_view/view.rs
++++ b/crates/nsh-base/src/text_view/view.rs
+@@ -1121,6 +1121,8 @@ struct Cx {
+     /// Inside a quotation's blocks: its strong text takes
+     /// `blockquoteStrong` too.
+     in_quote: std::cell::Cell<bool>,
++    /// The part strong text takes too, inside a heading or a header cell.
++    strong_in: std::cell::Cell<Option<Part>>,
+     /// Which task item of the document the next one made is (a copy keeps
+     /// its place, for content made later).
+     task: std::cell::Cell<u32>,
+@@ -1212,6 +1214,7 @@ impl Cx {
+             unordered_depth: std::cell::Cell::new(0),
+             in_done: std::cell::Cell::new(false),
+             in_quote: std::cell::Cell::new(false),
++            strong_in: std::cell::Cell::new(None),
+             task: std::cell::Cell::new(0),
+             line: std::cell::Cell::new(BODY_SIZE * BODY_LINE),
+             link: std::cell::RefCell::new(None),
+@@ -1569,6 +1572,7 @@ impl Cx {
+                         .into_element();
+                 }
+                 let h = Heading::of(*level);
++                let strong_in = self.strong_in.replace(Some(Part::HeadingStrong));
+                 let el = self
+                     .with_line(h.size * h.line, || {
+                         aligned(
+@@ -1587,6 +1591,7 @@ impl Cx {
+                     // block after another takes (`block`).
+                     .mt(px(h.margin_top(before)))
+                     .role(AccessibilityRole::Header);
++                self.strong_in.set(strong_in);
+                 self.parts(el, &[Part::Heading, part]).into_element()
+             }
+             Block::Blockquote {
+@@ -2917,7 +2922,7 @@ impl Cx {
+                 let end = tail && r == last_row && c + span == columns;
+                 let mut name = String::new();
+                 super::document::inline_text(content, &mut name);
+-                let content = self.grid_content(content, &format!("{key}.{r}.{c}"), end, align(c));
++                let content = self.grid_content(content, &format!("{key}.{r}.{c}"), end, align(c), r == 0);
+                 self.grid_cell(r, line, c, span, columns)
+                     .label(name)
+                     .child(content)
+@@ -2994,6 +2999,7 @@ impl Cx {
+                                     &text_key,
+                                     false,
+                                     alignment,
++                                    r == 0,
+                                 )
+                             })
+                         }))
+@@ -3037,6 +3043,7 @@ impl Cx {
+         key: &str,
+         end: bool,
+         align: ColumnAlign,
++        head: bool,
+     ) -> AnyElement {
+         if self.table_block_cells
+             && let ([Inline::Custom(node)], Some(render)) = (content, &self.render_custom)
+@@ -3045,7 +3052,9 @@ impl Cx {
+                 .render(format!("custom:{key}"), node.clone())
+                 .into_element();
+         }
+-        match only_images(content) {
++        let strong_in = self.strong_in.replace(head.then_some(Part::TableHeaderStrong));
++        let in_quote = self.in_quote.replace(false);
++        let content = match only_images(content) {
+             Some(images) => {
+                 let column = self.image_column(&images, key);
+                 match align {
+@@ -3068,7 +3077,10 @@ impl Cx {
+                 }
+                 .into_element()
+             }
+-        }
++        };
++        self.strong_in.set(strong_in);
++        self.in_quote.set(in_quote);
++        content
+     }
+ 
+     fn grid_cell(&self, r: usize, line: i16, c: usize, span: usize, columns: usize) -> View {
+@@ -3350,14 +3362,15 @@ impl Cx {
+         match inline {
+             Inline::Text { text: t } => self.marked_text(t).into_element(),
+             Inline::Strong { content } => {
+-                let parts: &[Part] = if self.in_quote.get() {
+-                    &[Part::Strong, Part::BlockquoteStrong]
+-                } else {
+-                    &[Part::Strong]
+-                };
++                // The nearest of the three: a heading or a table in a
++                // quotation has a color of its own.
++                let nested = self.strong_in.get().or_else(|| {
++                    self.in_quote.get().then_some(Part::BlockquoteStrong)
++                });
++                let parts: Vec<Part> = std::iter::once(Part::Strong).chain(nested).collect();
+                 self.parts(
+                     self.span(content, key).font_weight(FontWeight::SEMIBOLD),
+-                    parts,
++                    &parts,
+                 )
+                 .into_element()
+             }

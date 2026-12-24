@@ -136,8 +136,8 @@ pub struct PartTextProps {
 /// The chat's Markdown typography, as `packages/ui`'s `.markdown-content`
 /// computes it: 14 pt text in 23 pt lines, blocks 10.4 pt apart (its
 /// `--markdown-paragraph-spacing`, 0.65rem), headings in the foreground at
-/// weight 600 (h2 18/23.4, h3 16/20.8), strong text at 700 (a quote's in
-/// the quote's color), inline code 12 pt on a chip padded 5.6 by 1.6 with
+/// weight 600 (h1 20/26, h2 18/23.4, h3 16/20.8, h4 to h6 14/18.2), strong text at 700 (900 in
+/// headings and table headers, a quote's in the quote's color), inline code 12 pt on a chip padded 5.6 by 1.6 with
 /// a 6 pt radius, a numbered list's content 28 pt in and a bulleted list's
 /// 20 pt, items 4 pt apart, a quote's text 12.8 pt past its 2 pt rule,
 /// table cells 14/23 padded 10 by 16. A code block is a 16 pt card with a
@@ -177,6 +177,7 @@ fn chat_parts((prose_size, prose_line): (f32, f32), code_size: f32, phone: bool,
     let ink = |normal| token(if reasoning { "surface-muted-foreground" } else { normal });
     let heading = ink("foreground");
     let bold = ink("markdown-bold");
+    let nested_strong = if reasoning { FontWeight::SEMIBOLD } else { FontWeight::BLACK };
     let border = token("border");
     let (table_frame, table_line) = (move || border().opacity(0.8), move || border().opacity(0.6));
     let code_bg = token("surface-elevated");
@@ -194,11 +195,17 @@ fn chat_parts((prose_size, prose_line): (f32, f32), code_size: f32, phone: bool,
         // React's headings keep the font's own spacing; the text view
         // tightens them by 0.012 em.
         .part(TextViewPart::Heading, |s| s.letter_spacing(px(0.0)))
-        .part(TextViewPart::Heading1, move |s| s.text_size(px(20.0)).line_height(px(28.0)).font_weight(FontWeight::SEMIBOLD).text_color(heading))
+        .part(TextViewPart::Heading1, move |s| s.text_size(px(20.0)).line_height(px(26.0)).font_weight(FontWeight::SEMIBOLD).text_color(heading))
         .part(TextViewPart::Heading2, move |s| s.text_size(px(18.0)).line_height(px(23.4)).font_weight(FontWeight::SEMIBOLD).text_color(heading))
         .part(TextViewPart::Heading3, move |s| s.text_size(px(16.0)).line_height(px(20.8)).font_weight(FontWeight::SEMIBOLD).text_color(heading))
+        .part(TextViewPart::Heading4, move |s| s.text_size(px(14.0)).line_height(px(18.2)).font_weight(FontWeight::SEMIBOLD).text_color(heading))
+        .part(TextViewPart::Heading5, move |s| s.text_size(px(14.0)).line_height(px(18.2)).font_weight(FontWeight::SEMIBOLD).text_color(heading))
+        .part(TextViewPart::Heading6, move |s| s.text_size(px(14.0)).line_height(px(18.2)).font_weight(FontWeight::SEMIBOLD).text_color(heading))
         .part(TextViewPart::Strong, move |s| s.font_weight(if reasoning { FontWeight::NORMAL } else { FontWeight::BOLD }).text_color(bold))
         .part(TextViewPart::BlockquoteStrong, move |s| s.text_color(quote))
+        // `bolder` inside React's semibold text; reasoning's inherits it.
+        .part(TextViewPart::HeadingStrong, move |s| s.font_weight(nested_strong))
+        .part(TextViewPart::TableHeaderStrong, move |s| s.font_weight(nested_strong))
         .part(TextViewPart::List, |s| s.gap(px(4.0)))
         .part(TextViewPart::ListItem, |s| s.ps(px(28.0)))
         .part(TextViewPart::UnorderedListItem, |s| s.ps(px(20.0)))

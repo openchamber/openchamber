@@ -68,6 +68,7 @@ export function markdownClasses(variant: MarkdownVariant, phone = false, linkCla
   const prose = proseType(variant, phone);
   const toolCodeType = phone ? "text-[14px] leading-[17.5px]" : "text-[12.5px] leading-[15.625px]";
   const inlineCodeType = variant === "tool" ? toolCodeType : "text-[12px] leading-[15px]";
+  const nestedStrong = variant === "reasoning" ? "font-semibold" : "font-black";
   const tableLine = prose.slice(prose.indexOf("leading-"));
   const tableColor = variant === "reasoning" ? PROSE_COLOR.reasoning : undefined;
   return {
@@ -103,6 +104,9 @@ export function markdownClasses(variant: MarkdownVariant, phone = false, linkCla
     codeBlockLineNumbers: "w-11",
     codeBlockLineNumber: cx("font-mono mt-2.5 pe-3 text-markdown-code-line-number", codeType),
     strong: cx(variant === "reasoning" ? "font-normal" : "font-bold", color.strong),
+    blockquoteStrong: color.quote,
+    headingStrong: nestedStrong,
+    tableHeaderStrong: nestedStrong,
     emphasis: cx("italic", color.emphasis),
     strikethrough: cx("line-through", color.strikethrough),
     link: cx("no-underline", linkClassName ?? color.link),
