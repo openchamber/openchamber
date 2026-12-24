@@ -8,13 +8,15 @@ export function setSessionRecordStores(stores: ChildStoreManager): void {
   bridged = stores;
 }
 
-export function sessionStartedAt(id: string): number | undefined {
+export function sessionRecord(id: string): Session | undefined {
   for (const store of bridged?.children.values() ?? []) {
     const held = store.getState().session.find((session) => session.id === id);
-    if (held) return held.time.created;
+    if (held) return held;
   }
-  return useGlobalSessionsStore.getState().entityById.get(id)?.time.created;
+  return useGlobalSessionsStore.getState().entityById.get(id);
 }
+
+export const sessionStartedAt = (id: string): number | undefined => sessionRecord(id)?.time.created;
 
 export function childSessionsOf(parentId: string): Session[] {
   const found = new Map<string, Session>();

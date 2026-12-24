@@ -40,7 +40,7 @@ const recordSchema = z.object({
 
 const messages = new WeakMap<MessageShell, Message>();
 
-const UNKNOWN_TIME = Number.MAX_SAFE_INTEGER;
+export const UNKNOWN_TIME = Number.MAX_SAFE_INTEGER;
 
 function noticeMessage(shell: MessageShell): Message {
   const base = { id: shell.id, sessionID: "" };

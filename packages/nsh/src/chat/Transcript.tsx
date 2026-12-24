@@ -508,7 +508,8 @@ export function Transcript(props: {
       <If when={asReasoning(row())}>{(r) => <ReasoningRow row={r} onToggle={() => toggle(r(), () => store.toggle(r()))} />}</If>
       <If when={asText(row())}>{(r) => <TextRow row={r} phone={props.phone} tableExpansion={props.expandTables ? tableExpansion : undefined} search={store.search} onSelect={selection ? undefined : store.select} selected={selection} uiBlocks={uiBlocks}
         selection={props.selectionOf && r().opensAnswer ? () => props.selectionOf?.({ kind: "answer", turnId: r().turnId }) ?? null : undefined} />}</If>
-      <If when={asNotice(row())}>{(r) => <NoticeRow row={r} openSession={openNoticeSession} />}</If>
+      <If when={asNotice(row())}>{(r) => <NoticeRow row={r} openSession={openNoticeSession} sessionID={() => store.session()?.id ?? ""}
+        directory={() => store.session()?.directory ?? ""} filePanelDirectory={props.filePanelDirectory} />}</If>
       <If when={asPage(row())}>{(r) => (
         <Each
           of={[{ key: JSON.stringify([pageRuntimeGeneration(), store.session()?.id, r().key]), row: r() }]}

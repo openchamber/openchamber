@@ -17,7 +17,10 @@ export type OpenSubtaskButtonProps = {
 };
 
 export function OpenSubtaskButton(props: OpenSubtaskButtonProps) {
-  const agentLabel = () => props.agentLabel ?? "Subagent";
+  const agentLabel = () => {
+    const agent = props.agent ?? "subagent";
+    return props.agentLabel ?? agent.charAt(0).toUpperCase() + agent.slice(1);
+  };
   const label = () => t("chat.toolPart.openSubtask", { type: agentLabel() });
   const touchTarget = () => props.touchTarget ?? (!platform.desktop && windowSize().width <= 1024);
   const tooltipOpen = signal(false);

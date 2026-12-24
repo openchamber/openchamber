@@ -55,6 +55,7 @@ export type ToolPartContentProps = ToolRowContentProps & {
   authenticatedAsset?: (path: string) => string;
   onExpandIntent?: (row: ViewRef | null) => void;
   durationText?: string;
+  openSubtask?: (sessionId: string, label: string) => void;
   testID?: string;
 };
 
@@ -241,7 +242,7 @@ export function ToolPartContent(props: ToolPartContentProps) {
                     <Icon name="external-link" class="size-3" />
                   </View>
                 ) : null}
-                {props.subagentSessionId ? <OpenSubtaskButton sessionId={props.subagentSessionId} agent={subagentAgent(state().input)} isMobile={props.isMobile} /> : null}
+                {props.subagentSessionId ? <OpenSubtaskButton sessionId={props.subagentSessionId} agent={subagentAgent(state().input)} openSubtask={props.openSubtask} isMobile={props.isMobile} /> : null}
               </View>
               {(isShellTool(tool()) || task() || props.part.tool === "openchamber_image") && !props.header?.durationUnknown
                 && (active() || state().time?.start !== undefined || props.durationText !== undefined) ? (

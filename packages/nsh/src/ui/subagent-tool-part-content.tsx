@@ -42,8 +42,7 @@ export function SubagentToolPartContent(props: SubagentToolPartContentProps) {
         description: subagentDescription(props.part.state.input),
       });
     } catch {
-      if (!active || call() !== key) return;
-      stopping.set(undefined);
+      if (active && call() === key) stopping.set(undefined);
       toast.error(t("chat.toolPart.subagent.stopFailed"));
     }
   };

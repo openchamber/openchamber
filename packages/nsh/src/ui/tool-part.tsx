@@ -9,13 +9,15 @@ import { getToolMetadata } from "@/lib/toolHelpers";
 import { t } from "../lib/i18n";
 import { BackgroundShellToolPartContent } from "./background-shell-tool-part-content";
 import { ShellToolPartContent } from "./shell-tool-part-content";
-import { SubagentToolPartContent } from "./subagent-tool-part-content";
+import { SubagentToolPartContent, type SubagentToolPartContentProps } from "./subagent-tool-part-content";
 import { ToolPartContent } from "./tool-part-content";
 import { ToolPartErrorBoundary } from "./tool-part-error-boundary";
 
 export type { ToolPartProps };
 
-function ToolPart(props: ToolPartProps & { testID?: string }) {
+type SubagentProps = Pick<SubagentToolPartContentProps, "childSessionID" | "currentDirectory" | "openSubtask" | "stopSubagent">;
+
+function ToolPart(props: ToolPartProps & SubagentProps & { testID?: string }) {
   const named = computed(() => {
     const { tool, state } = props.part;
     if (!isExecuteTool(tool) || !("metadata" in state)) return undefined;

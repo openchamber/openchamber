@@ -1,6 +1,6 @@
 import { batch, computed, effect, signal, untracked } from "nsh";
 import type { ReadonlyListSource } from "nsh";
-import { Transcript as NativeTranscript, type MessageShell, type SessionShell, type TranscriptChange } from "openchamber-native";
+import { Transcript as NativeTranscript, type MessageShell, type PartShell, type SessionShell, type TranscriptChange } from "openchamber-native";
 
 import { dropPendingPrompt, dropUnreadInboxPrompts, notePendingPromptDrawn, notePendingPromptsHidden, pendingPrompts } from "../chat/pending-prompts";
 import { setStagedRevert } from "../chat/staged-reverts";
@@ -8,6 +8,7 @@ import { findUnreadReply, type RowAnchor } from "../chat/open-position";
 import { promptPreviewsOf, samePromptPreviews, type PromptPreview } from "../chat/prompt-previews";
 import { carryingTurn, reuseRows, splitTurns, toolPart, turnRows, type Around, type Row, type Turn } from "../chat/rows";
 import { finalMessage, footerMovesOn, isHiddenPrompt, keepShownReports, lastTurn, movesTurnBounds, subagentReports, timelineMessage } from "../chat/turns";
+import { runningSubagentRuns, withRunningRuns } from "../chat/running-runs";
 import type { SubagentReport } from "../chat/subagent-outcome";
 import type { TranscriptMessage, TranscriptSource } from "../sources/transcript-source";
 import { opencodeClient } from "@/lib/opencode/client";
@@ -19,6 +20,9 @@ import { findSubagentCancellation } from "@/lib/opencode/subagent-run";
 import { isOperatorChildSession } from "@/lib/sessionOperatorChild";
 import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 import { useUIStore } from "@/stores/useUIStore";
+import { isSubagentTool } from "@/lib/opencode/tools";
+import { selectWorkflowsShown } from "@/lib/workflows/availability";
+import { useWorkflowRunsStore } from "@/lib/workflows/store";
 import { useGlobalSessionStatusStore } from "@/sync/global-session-status";
 import { subscribeStreamGap } from "@/sync/stream-gap";
 
@@ -105,6 +109,7 @@ export function createTranscriptStore(source: TranscriptSource) {
   let carrying: string | undefined;
   let reports: ReadonlyMap<string, SubagentReport> = new Map();
   let notices: Message[] = [];
+  let runs: readonly MessageShell[] = [];
   let promptsWereOwn = false;
   let unknownChildren: string[] = [];
   let movedFooters = new Set<string>();
@@ -141,11 +146,23 @@ export function createTranscriptStore(source: TranscriptSource) {
     index = new Map(messages.map((message, at) => [message.id, at]));
   };
 
+  const partOf = (part: PartShell) => toolPart(part, toolStates);
+  const readRuns = () => {
+    const id = untracked(session)?.id;
+    return id ? runningSubagentRuns(id, messages, partOf, untracked(serverActive) === false) : [];
+  };
+  const updateRuns = () => {
+    const next = readRuns();
+    if (next.length !== runs.length || next.some((run, at) => run !== runs[at])) rebuildAll();
+  };
+
   const indexTurns = () => {
     reports = subagentReports(messages);
     notices = messages.filter((message) => message.role === "notice").map(timelineMessage);
     unknownChildren = [...reports.keys()].filter((id) => sessionStartedAt(id) === undefined);
-    turns = splitTurns(reports.size === 0 ? messages : keepShownReports(messages, (part) => toolPart(part, toolStates), sessionStartedAt));
+    runs = readRuns();
+    const shown = reports.size === 0 ? messages : keepShownReports(messages, partOf, sessionStartedAt);
+    turns = splitTurns(withRunningRuns(shown, runs));
     turnAt = new Map(turns.map((turn, at) => [turn.id, at]));
     turnOf = new Map();
     for (const turn of turns) {
@@ -379,6 +396,7 @@ export function createTranscriptStore(source: TranscriptSource) {
   const applyChanges = (changes: TranscriptChange[]) => {
     const dirty = new Set<string>();
     let whole = false;
+    let calls = false;
     let sent: string | null = null;
     const touch = (turnId: string | undefined) => {
       if (turnId !== undefined) dirty.add(turnId);
@@ -412,7 +430,8 @@ export function createTranscriptStore(source: TranscriptSource) {
         touch(placeMessage(message));
         if (fresh && !message.waiting && untracked(serverActive) === false) askServerActive();
         if (previousLast !== lastTurn(turns)?.id) touch(previousLast);
-        whole ||= affectsBoundary || (reports.size > 0 && previous?.finish !== message.finish);
+        calls ||= message.parts.some((part) => isSubagentTool(part.tool ?? ""));
+        whole ||= affectsBoundary || (fresh && runs.length > 0) || (reports.size > 0 && previous?.finish !== message.finish);
         if (fresh && change.message.role === "user" && awaitingPrompt) {
           awaitingPrompt = false;
           sent = change.message.id;
@@ -426,6 +445,7 @@ export function createTranscriptStore(source: TranscriptSource) {
           ? message.parts.map((existing) => (existing.id === part.id ? part : existing))
           : [...message.parts, part];
         partOwners?.set(part.id, message.id);
+        calls ||= isSubagentTool(part.tool ?? "");
         const updated = { ...message, parts };
         whole ||= isHiddenPrompt(message) !== isHiddenPrompt(updated);
         touch(placeMessage(updated));
@@ -453,6 +473,7 @@ export function createTranscriptStore(source: TranscriptSource) {
         carrying = next;
       }
       if (dirty.size > 0) refresh(dirty);
+      if (calls) updateRuns();
     }
     if (sent) sentPrompt.set(sent);
   };
@@ -505,18 +526,25 @@ export function createTranscriptStore(source: TranscriptSource) {
         || next.collapsibleThinkingBlocks !== previous.collapsibleThinkingBlocks
         || next.expandReasoningWhileStreaming !== previous.expandReasoningWhileStreaming
         || next.keepStepNotes !== previous.keepStepNotes) rebuildAll();
+      else if (selectWorkflowsShown(next) !== selectWorkflowsShown(previous)) updateRuns();
     });
     const unsubscribeGap = subscribeStreamGap(readServerActive);
     const unsubscribeRecords = subscribeSessionRecords(() => {
       if (promptsAreOwn() !== promptsWereOwn || unknownChildren.some((id) => sessionStartedAt(id) !== undefined)) rebuildAll();
+      else updateRuns();
     });
     const unsubscribeActive = useGlobalSessionStatusStore.subscribe((next, previous) => {
       if (next.activeSessionIds === previous.activeSessionIds) return;
       const moved = rows().filter((row) => row.kind === "tool" && row.subagent !== undefined
         && next.activeSessionIds.has(row.subagent.childId) !== previous.activeSessionIds.has(row.subagent.childId));
       if (moved.length > 0) refresh(new Set(moved.map((row) => row.turnId)));
+      updateRuns();
     });
-    stop = () => { unsubscribe(); unsubscribeSettings(); unsubscribeGap(); unsubscribeRecords(); unsubscribeActive(); };
+    const unsubscribeWorkflows = useWorkflowRunsStore.subscribe((next, previous) => {
+      const id = untracked(session)?.id ?? "";
+      if (next.bySession[id] !== previous.bySession[id]) updateRuns();
+    });
+    stop = () => { unsubscribe(); unsubscribeSettings(); unsubscribeGap(); unsubscribeRecords(); unsubscribeActive(); unsubscribeWorkflows(); };
   };
 
   return {

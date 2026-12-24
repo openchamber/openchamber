@@ -9,6 +9,7 @@ import { toSubagentToolPart } from "@/components/chat/message/timelineNoticeTool
 import { NAME_SLOT, readWake, WORKFLOW_REPORT_ICONS } from "@/components/chat/message/wake";
 import { readShellCompletion } from "@/lib/opencode/background-shell";
 import { readDispatchedSessionResult } from "@/lib/opencode/dispatched-session";
+import { opencodeClient } from "@/lib/opencode/client";
 import type { Message } from "@/lib/opencode/model";
 import { readSessionNotice } from "@/lib/opencode/session-notices";
 import { readSubagentRun } from "@/lib/opencode/subagent-run";
@@ -18,6 +19,7 @@ import { useHasPairedMachines } from "@/hooks/useMachines";
 import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 import { useUIStore } from "@/stores/useUIStore";
 
+import { ChildOpensHere, openChildSession } from "../app/surfaces/open-child";
 import { t, translate } from "../lib/i18n";
 import { select } from "../state/bind";
 import { useHook } from "../state/hooks/use-hook";
@@ -127,28 +129,33 @@ function CompactionNotice(props: { message: Extract<Message, { role: "compaction
 export function NoticeRow(props: {
   row: () => Extract<Row, { kind: "notice" }>;
   openSession: (sessionId: string) => void;
+  sessionID: () => string;
+  directory: () => string;
+  filePanelDirectory?: () => string;
 }) {
+  const opensHere = ChildOpensHere();
+  const openSubtask = (sessionId: string, label: string) => {
+    if (opensHere) opensHere(sessionId);
+    else openChildSession(props.filePanelDirectory?.() || props.directory(), sessionId, label, props.directory());
+  };
   const expanded = signal(false);
   const message = computed(() => timelineMessage(props.row().notice));
   const run = computed(() => readSubagentRun(message()));
   const childStart = select(useGlobalSessionsStore, (state) => state.entityById.get(run()?.childSessionID ?? "")?.time.created);
   const pairedMachines = useHook(() => useHasPairedMachines());
   const isMobile = select(useUIStore, (ui) => ui.isMobile);
+  const subagentPart = computed(() => {
+    const shown = message();
+    const drawn = run();
+    return drawn && !drawn.called && shown.role === "synthetic" ? toSubagentToolPart(shown, drawn, childStart() ?? shown.time.created) : null;
+  });
   const content = computed((): JSX.Element => {
+    if (subagentPart()) return null;
     const shown = message();
     const testID = `transcript-notice-${shown.id}`;
     const notice = readSessionNotice(shown);
     if (notice) return <SessionNoticeBlock notice={notice} blockId={shown.id} line={sessionNoticeLine(notice, translate, undefined)} openExternal={(url) => void openUrl(url)} testID={testID} />;
     if (shown.role === "compaction") return <CompactionNotice message={shown} testID={testID} />;
-    const finished = run();
-    if (finished && !finished.called && shown.role === "synthetic") {
-      const part = toSubagentToolPart(shown, finished, childStart() ?? shown.time.created);
-      return (
-        <View testID={testID}>
-          <ToolPart part={part} isExpanded={expanded()} onToggle={() => expanded.update((open) => !open)} isMobile={isMobile()} animateTailText={false} />
-        </View>
-      );
-    }
     const report = readReport(shown, pairedMachines());
     if (!report) return null;
     const { session } = report;
@@ -158,5 +165,18 @@ export function NoticeRow(props: {
         presentation={{ ...BODY, icon: report.icon, iconClassName: report.failed ? "text-status-error" : undefined, title: reportTitle(report), expandLabel: report.expand, collapseLabel: report.collapse }} />
     );
   });
-  return <View class="pb-2" style={{ paddingLeft: props.row().depth * 20 }}>{content()}</View>;
+  return (
+    <View class="pb-2" style={{ paddingLeft: props.row().depth * 20 }}>
+      <If when={subagentPart()}>
+        {(part) => (
+          <View testID={`transcript-notice-${message().id}`}>
+            <ToolPart part={part()} isExpanded={expanded()} onToggle={() => expanded.update((open) => !open)} isMobile={isMobile()} animateTailText={false}
+              childSessionID={run()?.childSessionID} currentDirectory={props.directory()} openSubtask={openSubtask}
+              stopSubagent={(request) => opencodeClient.stopSubagent({ ...request, sessionID: props.sessionID() })} />
+          </View>
+        )}
+      </If>
+      {content()}
+    </View>
+  );
 }

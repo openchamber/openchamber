@@ -3,6 +3,9 @@ import type { MessageShell, PartShell, SessionShell, TranscriptChange } from "op
 
 import { opencodeClient } from "@/lib/opencode/client";
 import type { SyntheticMessage } from "@/lib/opencode/model";
+import { applyGlobalSessionStatusEvents } from "@/sync/global-session-status";
+import { useWorkflowRunsStore } from "@/lib/workflows/store";
+import { useUIStore } from "@/stores/useUIStore";
 import { notifyStreamGap } from "@/sync/stream-gap";
 import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 import type { Row } from "../../src/chat/rows";
@@ -369,6 +372,36 @@ test("a subagent's report after the answer opens a turn of its own, and the repl
   expect(turnsOf(store.rows())).toEqual(["u", "done"]);
   live.emit([{ kind: "message", message: step("reply", "stop", [part("reply:text", "reply")]) }]);
   expect(store.rows().filter((row) => row.turnId === "done").map((row) => row.kind)).toEqual(["notice", "text", "footer"]);
+});
+
+test("a running subagent that no call names has a row until it stops or reports", () => {
+  const child = (id: string, created: number, parentID = "s") => ({
+    id, projectID: "p", directory: "/p", parentID, title: `Look ${id}`, agent: "general", cost: 0, time: { created, updated: created },
+    tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+  });
+  const status = (id: string, type: "busy" | "idle") => applyGlobalSessionStatusEvents("/p", [{ type: "session.status", properties: { sessionID: id, status: { type } } }]);
+  useGlobalSessionsStore.getState().upsertSessions([child("run-a", 6), child("run-b", 5), child("run-other", 5, "elsewhere")]);
+  const live = source([user("u"), step("run", "stop", [part("run:text", "run")])]);
+  const store = createTranscriptStore(live);
+  store.load();
+  const drawn = () => store.rows().flatMap((row) => row.kind === "notice" ? [row.messageId] : []);
+  expect(drawn()).toEqual([]);
+  for (const id of ["run-a", "run-b", "run-other"]) status(id, "busy");
+  expect(drawn()).toEqual(["subagent-run:run-b", "subagent-run:run-a"]);
+  const listed = (state: "loading" | "ready") => useWorkflowRunsStore.setState({ bySession: { s: { status: state, runs: [] } } });
+  listed("loading");
+  useUIStore.setState({ agentWorkflowFeatureAvailable: true, agentWorkflowToolEnabled: true });
+  expect(drawn()).toEqual([]);
+  for (const state of ["ready", "loading"] as const) {
+    listed(state);
+    expect(drawn()).toEqual(["subagent-run:run-b", "subagent-run:run-a"]);
+  }
+  status("run-b", "idle");
+  expect(drawn()).toEqual(["subagent-run:run-a"]);
+  live.emit([{ kind: "message", message: notice("report", 9, { description: "Look", metadata: { source: "subagent", childID: "run-a", state: "completed" } }) }]);
+  expect(drawn()).toEqual(["report"]);
+  status("run-a", "idle");
+  expect(drawn()).toEqual(["report"]);
 });
 
 test("the earlier footer comes back once the open session's own record says its prompts are an agent's own", () => {
