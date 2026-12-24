@@ -133,6 +133,14 @@ it.runIf(process.platform === 'win32')('passes the clone address to SSH without 
   expect((await fs.readFile(log, 'utf8')).split('\n')).toContain('git@example.invalid');
 });
 
+it.runIf(process.platform === 'win32')('does not add a project again under a path in another letter case on Windows', async () => {
+  const root = await fixture();
+  let current = { projects: [{ path: path.join(root, 'Projects', 'repo'), label: 'repo' }] };
+  const queue = createSettingsWriteQueue(async () => current, async (next) => { current = next; }, (commit) => commit());
+  await upsertSatelliteProject(queue.updateSettingsFromDisk, path.join(root, 'projects', 'repo'), 'repo');
+  expect(current.projects).toHaveLength(1);
+});
+
 it.runIf(process.platform === 'linux')('cancels a stuck Git clone and its credential transport without keeping a partial checkout', async () => {
   const folder = await fixture();
   const transport = path.join(folder, 'transport');

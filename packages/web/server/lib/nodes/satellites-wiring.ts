@@ -11,6 +11,7 @@ import type { NodeProject } from '../node-self/projects.js';
 import { SEALED_PROJECT_FILES_ROUTE } from '../node-self/file-seal.js';
 import { readIgnoredProjectFile } from '../node-self/project-files.js';
 import type { HubCaller } from '../node-self/routes.js';
+import { samePath } from '../node-self/same-path.js';
 import { registerSatelliteRoutes } from '../node-self/satellite-routes.js';
 import { createSatellites, satelliteSessionDirectory, setActiveSatellites } from '../node-self/satellite.js';
 import { createStartDirectoryResolver } from '../openchamber-sessions/worktree-start-directory.js';
@@ -40,8 +41,6 @@ const settingsSchema = z.object({
 const projectPathSchema = z.object({ path: z.string().min(1) }).passthrough();
 
 const expandHome = (value: string) => (value === '~' ? os.homedir() : value.startsWith('~/') ? path.join(os.homedir(), value.slice(2)) : value);
-
-const samePath = (left: string, right: string) => path.resolve(left).replace(/[\\/]+$/, '') === path.resolve(right).replace(/[\\/]+$/, '');
 
 export const upsertSatelliteProject = (updateSettings: UpdateSettingsFromDisk, directory: string, label: string) => updateSettings((current) => {
   const projects = settingsSchema.safeParse(current).data?.projects ?? [];
