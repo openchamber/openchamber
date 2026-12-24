@@ -1,4 +1,4 @@
-import { effect, keymap, signal, Text, View } from "nsh";
+import { computed, effect, keymap, signal, Text, View } from "nsh";
 import type { GestureResponderEvent } from "nsh";
 
 import { t } from "../lib/i18n";
@@ -30,10 +30,10 @@ export type SessionActivityIndicatorProps = {
 };
 
 export function SessionActivityIndicator(props: SessionActivityIndicatorProps) {
-  const presentation = () => PRESENTATION[props.state];
+  const presentation = computed(() => PRESENTATION[props.state]);
   const label = () => t(presentation().labelKey);
   const running = () => props.state !== "unread" && props.state !== "failed";
-  const animated = () => running() && props.animatedActivityIndicators === true;
+  const animated = computed(() => running() && props.animatedActivityIndicators === true);
   const id = (part: string) => props.testID ? `${props.testID}-${part}` : undefined;
   const hoverOpen = signal(false);
   const touchOpen = signal(false);

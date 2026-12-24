@@ -116,17 +116,6 @@ export function SessionNodeItem(props: SessionNodeItemProps) {
     const count = (live()?.hasPendingPermission ? 1 : 0) + (live()?.hasPendingForm ? 1 : 0);
     return badgesAtEnd() && (!props.alwaysShowActions || props.isVSCode === true) ? (count === 2 ? 2 : 1) : 0;
   };
-  const layout = (): ActionLayout => props.actionLayout ?? resolveSessionRowActionLayout({
-    isVSCode: props.isVSCode ?? false,
-    alwaysShowActions: props.alwaysShowActions,
-    archivedBucket: props.archivedBucket ?? false,
-    mobileVariant: props.mobileVariant,
-    canTrackWork: props.work?.canTrackWork ?? false,
-    isTimelineRow: timeline(),
-    isOneLineTimelineRow: compactTimeline(),
-    isSessionMenuOpen: menus.isSessionMenuOpen,
-    endBadgeCount: endBadgeCount(),
-  });
   const menus = useSessionRowMenus({
     get node() { return node(); },
     get sessionDirectory() { return directory(); },
@@ -195,28 +184,45 @@ export function SessionNodeItem(props: SessionNodeItemProps) {
   };
   const hasBadges = computed(() => !!(live()?.hasPendingPermission || live()?.hasPendingForm));
   const badgesAtEnd = () => hasBadges() && !twoLines() && !props.selectionModeEnabled;
+  const layout = memo((): ActionLayout => props.actionLayout ?? resolveSessionRowActionLayout({
+    isVSCode: props.isVSCode ?? false,
+    alwaysShowActions: props.alwaysShowActions,
+    archivedBucket: props.archivedBucket ?? false,
+    mobileVariant: props.mobileVariant,
+    canTrackWork: props.work?.canTrackWork ?? false,
+    isTimelineRow: timeline(),
+    isOneLineTimelineRow: compactTimeline(),
+    isSessionMenuOpen: menus.isSessionMenuOpen,
+    endBadgeCount: endBadgeCount(),
+  }), sameJson);
   const badges = () => hasBadges() ? <PendingRequestBadges
     hasPermission={live()?.hasPendingPermission ?? false}
     hasForm={live()?.hasPendingForm ?? false}
     onOpen={props.selectionModeEnabled ? undefined : props.onOpenBlockingRequest}
   /> : null;
   const guestMarks = () => meta()?.guestMarks ?? [];
+  const hasGuestMarks = computed(() => guestMarks().length > 0);
   const openGuestMark = (mark: RowGuestMark) => {
     if (mark.panel) props.handleSessionSelect(session().id, directory());
     if (mark.panel || mark.url) props.onOpenGuestMark?.(mark, directory());
   };
-  const warning = () => live()?.isZombie ? <Icon name="error-warning" class="h-4 w-4 text-status-warning" /> : null;
+  const isZombie = computed(() => live()?.isZombie === true);
+  const warning = () => isZombie() ? <Icon name="error-warning" class="h-4 w-4 text-status-warning" /> : null;
   const showsDoneHint = computed(() => props.work?.showDoneHint === true);
   const showsPin = computed(() => pinned() && !hidePinned() && !live()?.isSessionActionPending);
   const statusKind = computed(() => live()?.isSessionActionPending ? "action" : live()?.showStatusMarker && !live()?.waitingOnUser ? "activity" : null);
+  const showsActivityTime = computed(() => !!live()?.showActivityDuration && !live()?.waitingOnUser);
+  const archived = computed(() => props.archivedBucket === true);
+  const showsFolderAction = computed(() => !archived() && !!directory() && context() !== "project");
   const status = () => statusKind() === "action" ? <SessionActionSpinner aiRenaming={live()?.isAiRenaming ?? false} />
     : statusKind() === "activity"
       ? <SessionActivityIndicator state={live()?.turnActivity ?? (live()?.isFailed ? "failed" : "unread")} tooltip /> : null;
   const refs = () => meta()?.refLines ?? [];
   const trackerDirectory = () => props.place?.trackerDirectory ?? null;
+  const shownRef = memo(() => timeline() ? meta()?.primaryRef : undefined, sameJson);
   const pr = () => {
-    const primaryRef = meta()?.primaryRef;
-    return timeline() && primaryRef ? <SessionRowPrBadge primaryRef={primaryRef} refLines={refs()} moreRefCount={meta()?.moreRefCount ?? 0} isOneLineTimelineRow={compactTimeline()} trackerDirectory={trackerDirectory()} openTrackerItem={props.openTrackerItem} /> : null;
+    const primaryRef = shownRef();
+    return primaryRef ? <SessionRowPrBadge primaryRef={primaryRef} refLines={refs()} moreRefCount={meta()?.moreRefCount ?? 0} isOneLineTimelineRow={compactTimeline()} trackerDirectory={trackerDirectory()} openTrackerItem={props.openTrackerItem} /> : null;
   };
   const owner = computed(() => operatorChildRemoteOwner(session().metadata)?.hubLabel);
   const activityTime = () => getSessionActivityTime(session()) || Date.now();
@@ -275,12 +281,12 @@ export function SessionNodeItem(props: SessionNodeItemProps) {
                   pinnedMarker={<>
                     {showsPin() ? <PinnedMark /> : null}
                     {owner() ? <HubOwnedMark hub={owner() ?? ""} /> : null}
-                    {!props.archivedBucket ? <FolderGoneMark directory={session().directory} /> : null}
+                    {!archived() ? <FolderGoneMark directory={session().directory} /> : null}
                   </>}
-                  timeSlot={live()?.showActivityDuration && !live()?.waitingOnUser ? <SessionActivityDuration sessionId={session().id} running={live()?.isStreaming ?? false} startedAt={props.turnDuration?.startedAt} settledMs={props.turnDuration?.settledMs} className={typography("micro")} /> : null}
-                  directoryIndicator={!props.archivedBucket && directory() && context() !== "project" ? <DirectoryActionIndicator directory={directory() ?? ""} /> : null}
+                  timeSlot={showsActivityTime() ? <SessionActivityDuration sessionId={session().id} running={live()?.isStreaming ?? false} startedAt={props.turnDuration?.startedAt} settledMs={props.turnDuration?.settledMs} className={typography("micro")} /> : null}
+                  directoryIndicator={showsFolderAction() ? <DirectoryActionIndicator directory={directory() ?? ""} /> : null}
                   prBadge={pr()} zombieIndicator={timeline() ? warning() : null} goal={goal()}
-                  marks={<>{!twoLines() && (lead() || hasChildren()) ? placeSlot() : null}{guestMarks().length ? <GuestRowMarks marks={guestMarks()} onOpen={openGuestMark} /> : null}</>}
+                  marks={<>{!twoLines() && (lead() || hasChildren()) ? placeSlot() : null}{hasGuestMarks() ? <GuestRowMarks marks={guestMarks()} onOpen={openGuestMark} /> : null}</>}
                   badges={badgesAtEnd() ? null : badges()} endBadges={badgesAtEnd() ? badges() : null}
                   doneHint={showsDoneHint() ? <DoneHintMark /> : null}
                   metaActionsRoomClass={layout().endBadgeActionsRoomClass} metaPaddingClass={timeline() && props.alwaysShowActions ? (layout().showQuickArchiveAction ? "pe-13" : "pe-7") : undefined}
@@ -289,7 +295,7 @@ export function SessionNodeItem(props: SessionNodeItemProps) {
                   actionsHovered={hovered()} actionsFocused={focusWithin()} />
               </TooltipPressable>
             </Tooltip>
-            {!timeline() && !props.mobileVariant && live()?.isZombie ? <View class="absolute inset-e-1 top-1/2 -translate-y-1/2 z-10">{warning()}</View> : null}
+            {!timeline() && !props.mobileVariant && isZombie() ? <View class="absolute inset-e-1 top-1/2 -translate-y-1/2 z-10">{warning()}</View> : null}
             <SessionRowActions testID={`${testID()}-actions`} layout={layout()} session={session()} sessionTitle={title()} archivedBucket={props.archivedBucket ?? false}
               isCurrentSession={props.place?.isCurrentSession ?? false} isTimelineRow={timeline()} isOneLineTimelineRow={compactTimeline()}
               alwaysShowActions={props.alwaysShowActions} isVSCode={props.isVSCode ?? false} isInWork={props.work?.isInWork ?? false}
