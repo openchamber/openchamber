@@ -2466,6 +2466,54 @@ exec "${realGit}" "$@"
       'status --porcelain -b -u --null -unormal',
     ]);
   });
+
+  it('says a folder without a working tree cannot be read, answers it quietly, and still reads its worktrees', async () => {
+    if (!canRunGit()) return;
+
+    const source = createTempDir();
+    runGit(source, ['init', '-b', 'main']);
+    runGit(source, ['config', 'user.email', 'test@example.com']);
+    runGit(source, ['config', 'user.name', 'Test User']);
+    runGit(source, ['commit', '--allow-empty', '-m', 'init']);
+
+    // A project folder whose git dir is its `.git` child, a `clone --bare` directory, and the `.git` folder of an ordinary repository.
+    const bareRoot = path.join(createTempDir(), 'repo');
+    fs.mkdirSync(bareRoot);
+    runGit(source, ['clone', '--bare', source, path.join(bareRoot, '.git')]);
+    const bareClone = path.join(createTempDir(), 'repo.git');
+    runGit(source, ['clone', '--bare', source, bareClone]);
+    const linked = path.join(createTempDir(), 'linked');
+    runGit(bareClone, ['worktree', 'add', linked, 'main']);
+
+    const routes = new Map();
+    registerGitRoutes({ get: (url, handler) => routes.set(url, handler), post() {}, put() {}, delete() {} });
+    const callStatusRoute = async (directory) => {
+      let status = 200;
+      let body;
+      await routes.get('/api/git/status')({ query: { directory } }, {
+        status(value) { status = value; return this; },
+        json(value) { body = value; },
+      });
+      return { status, body };
+    };
+
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      for (const directory of [bareRoot, path.join(bareRoot, '.git'), bareClone, path.join(source, '.git')]) {
+        expect(await isGitRepository(directory)).toBe(true);
+        await expect(getStatus(directory)).rejects.toMatchObject({ code: 'GIT_REPOSITORY_UNREADABLE', message: expect.stringContaining('no working tree') });
+        expect(await callStatusRoute(directory)).toEqual({
+          status: 500,
+          body: { error: expect.stringContaining('no working tree'), code: 'GIT_REPOSITORY_UNREADABLE' },
+        });
+      }
+      expect(error).not.toHaveBeenCalled();
+
+      await expect(getStatus(linked)).resolves.toMatchObject({ current: 'main', isClean: true });
+    } finally {
+      error.mockRestore();
+    }
+  });
 });
 
 describe.runIf(canRunGit())('isExistingBranchAvailableLocally', () => {

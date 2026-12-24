@@ -17,7 +17,7 @@ import { readWorktreeDirectorySetting } from '../opencode/config-files.js';
 import { readProjectStartCommand, readProjectStartCommandStrict } from '../opencode/project-start-command.js';
 import { carryProjectFiles } from '../node-self/project-files.js';
 import { normalizeGitOutputPath, readUtf8Names } from './output-path.js';
-import { readPorcelainStatus, readStatusLayoutSeparately, runRepositoryProbe } from './status-layout.js';
+import { NoWorkTreeError, readPorcelainStatus, readStatusLayoutSeparately, rejectNoWorkTree, runRepositoryProbe } from './status-layout.js';
 import { stripGitStartupWarnings } from './startup-warnings.js';
 import { DIRECTORY_UNREACHABLE, directoryReachability, directoryUnreachableError } from '../directory-reachability/index.js';
 import { GIT_LAUNCH_DIRECTORY, gitArgsIn, launchesFrom } from './git-launch.js';
@@ -2663,7 +2663,7 @@ async function readStatus(normalizedDirectory: string, lightMode: boolean) {
     const gitOptions = { stallTimeoutMs: GIT_STATUS_STALL_TIMEOUT_MS, optionalLocks: false };
     const { directoryPath, repoRoot, git } = repository.repoRoot
       ? { directoryPath: normalizedDirectory, repoRoot: repository.repoRoot, git: await createGit(repository.repoRoot, gitOptions) }
-      : await createRepositoryGitContext(normalizedDirectory, gitOptions);
+      : await createRepositoryGitContext(normalizedDirectory, gitOptions).catch((error) => rejectNoWorkTree((args) => runGitCommand(normalizedDirectory, args, { timeoutMs: GIT_PROBE_TIMEOUT_MS }), error));
 
     const [status, { gitPaths, unborn, headCommit }] = await Promise.all([
       readPorcelainStatus(git, ['-unormal']),
@@ -2917,7 +2917,7 @@ async function readStatus(normalizedDirectory: string, lightMode: boolean) {
       await assertRepositoryReachable(normalizedDirectory);
       throw new Error('fatal: not a git repository (or any of the parent directories): .git');
     }
-    console.error('Failed to get Git status:', error);
+    if (!(error instanceof NoWorkTreeError)) console.error('Failed to get Git status:', error);
     throw error;
   }
 }
