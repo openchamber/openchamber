@@ -142,19 +142,18 @@ function SpaceIcon() {
 function HandToLeadItems(props: { session: Session; leads: readonly Session[]; lead?: MobileLeadActions }) {
   return (
     <>
-      {props.leads.map((lead) => {
-        const avatar = getLeadAvatar(lead);
-        return (
+      <Each of={props.leads} key={(lead) => lead.id}>
+        {(lead) => (
           <ContextMenuItem
             onSelect={() => {
-              void props.lead?.handSessionToLead(props.session.id, lead.id).catch(() => toast.error(t("sessions.sidebar.session.handToLead.failed")));
+              void props.lead?.handSessionToLead(props.session.id, lead().id).catch(() => toast.error(t("sessions.sidebar.session.handToLead.failed")));
             }}
           >
-            {avatar ? <LeadAvatarIcon sessionId={lead.id} avatar={avatar} class="me-1 size-4" /> : null}
-            <Text class="min-w-0 max-w-[15rem] truncate">{t("sessions.sidebar.session.menu.handToNamedLead", { title: lead.title || t("sessions.sidebar.session.untitled") })}</Text>
+            <If when={getLeadAvatar(lead())}>{(avatar) => <LeadAvatarIcon sessionId={lead().id} avatar={avatar()} class="me-1 size-4" />}</If>
+            <Text class="min-w-0 max-w-[15rem] truncate">{t("sessions.sidebar.session.menu.handToNamedLead", { title: lead().title || t("sessions.sidebar.session.untitled") })}</Text>
           </ContextMenuItem>
-        );
-      })}
+        )}
+      </Each>
     </>
   );
 }
@@ -200,7 +199,7 @@ export function MobileSessionRow(props: MobileSessionRowProps) {
     ? { pinned: pinned(), onToggle: () => props.sessionActions?.toggleMobileSessionPin(session(), pinned()) }
     : undefined);
   const showDoneHint = () => sessionDoneHintEnabled() && Boolean(work()?.inWork) && !isStreaming() && isDoneSuggested(session());
-  const detailed = () => props.row.detailed === true || (props.detailedContext ?? props.row.renderContext === "timeline-mixed");
+  const detailed = computed(() => props.row.detailed === true || (props.detailedContext ?? props.row.renderContext === "timeline-mixed"));
   const project = computed(() => {
     const row = props.row;
     if (!detailed() || row.renderContext !== "timeline-mixed" || !row.projectId) return null;
@@ -268,7 +267,8 @@ export function MobileSessionRow(props: MobileSessionRowProps) {
     }
     props.openPendingRequest?.(kind);
   };
-  const pendingBadgeButtons = () => (waitingOnUser() && !swipe().renaming
+  const hasPendingButtons = computed(() => waitingOnUser() && !swipe().renaming);
+  const pendingBadgeButtons = () => (hasPendingButtons()
     ? <MobileSessionPendingBadgeButtons testID={id("request")} {...pendingRequests()} onOpen={openPendingRequest} />
     : null);
   const liveOutcome = computed(() => {
@@ -308,14 +308,12 @@ export function MobileSessionRow(props: MobileSessionRowProps) {
   );
   const leadAvatar = () => getLeadAvatar(session());
   const leadAppearanceItem = () => {
-    const avatar = leadAvatar();
-    if (!topLevel() || operatorChild() || !avatar) return null;
-    return (
+    return <If when={topLevel() && !operatorChild() ? leadAvatar() : null}>{(avatar) => (
       <ContextMenuItem testID={id("menu-lead-appearance")} onSelect={() => props.leadActions?.openLeadAppearance(session())}>
-        <LeadAvatarIcon sessionId={session().id} avatar={avatar} class="me-1 size-4" />
+        <LeadAvatarIcon sessionId={session().id} avatar={avatar()} class="me-1 size-4" />
         <Text>{t("sessions.sidebar.session.menu.leadAppearance")}</Text>
       </ContextMenuItem>
-    );
+    )}</If>;
   };
   const leadMarker = () => {
     const avatar = leadAvatar();
@@ -339,11 +337,11 @@ export function MobileSessionRow(props: MobileSessionRowProps) {
       {title()}
     </Text>
   );
-  const renameForm = (indent: number, className?: string) => (
+  const renameForm = (indent: () => number, className?: string) => (
     <MobileSessionRenameForm
       testID={id("rename")}
       initialTitle={title()}
-      indent={indent}
+      indent={indent()}
       aiRename={aiRename()}
       className={className}
       onSubmit={(next: string) => {
@@ -354,53 +352,56 @@ export function MobileSessionRow(props: MobileSessionRowProps) {
     />
   );
 
+  const renaming = computed(() => swipe().renaming);
+  const expandable = computed(() => Boolean(toggle()));
+  const chevron = () => expandable()
+    ? <MobileRowChevron testID={id("chevron")} expanded={expanded()} label={title()} kind="session" onToggle={() => toggle()?.()} /> : null;
   const detailedContent = () => {
-    const currentProject = project();
-    const lead = currentProject ? (
+    const lead = () => <If when={project()}>{(current) => (
       <>
-        <MobileProjectIcon testID={id("project")} project={currentProject} size="xs" />
-        {zoneProjectNames() ? <TimelineProjectName project={currentProject} directoryName={props.projectDirectoryName} separated={false} /> : null}
+        <MobileProjectIcon testID={id("project")} project={current()} size="xs" />
+        <If when={zoneProjectNames()}><TimelineProjectName project={current()} directoryName={props.projectDirectoryName} separated={false} /></If>
       </>
-    ) : null;
-    const hasSecondLine = Boolean(currentProject || branch() || machineMark() || getSessionGoal(session()) || primaryRef() || waitingOnUser());
+    )}</If>;
+    const hasSecondLine = computed(() => Boolean(project() || branch() || (place() === "machine" && !props.row.underMachine) || getSessionGoal(session()) || primaryRef() || waitingOnUser()));
     return (
       <MobileTwoLineLayout
         testID={id("content")}
         indent={props.geometry.detailedLeft(props.row.depth)}
-        onSelect={swipe().renaming ? undefined : select}
-        chevron={toggle() ? <MobileRowChevron testID={id("chevron")} expanded={expanded()} label={title()} kind="session" onToggle={toggle() ?? (() => {})} /> : null}
-        firstLine={swipe().renaming
-          ? renameForm(0, `h-[20px] pe-0 ${LABEL}`)
+        onSelect={renaming() ? undefined : select}
+        chevron={chevron()}
+        firstLine={renaming()
+          ? renameForm(() => 0, `h-[20px] pe-0 ${LABEL}`)
           : (
             <>
               {leadMarker()}
               {titleText()}
               {doneHint()}
-              {hasSecondLine ? null : marks()}
+              {hasSecondLine() ? null : marks()}
               {pinMarker()}
               {liveState()}
               {timeSlot()}
             </>
           )}
-        secondLine={hasSecondLine ? (
+        secondLine={hasSecondLine() ? (
           <>
             {machineMark()}
-            {lead}
-            {branch() ? (
+            {lead()}
+            <If when={branch()}>{(name) => (
               <>
-                {place() === "space" ? (
+                <If when={place() === "space"} else={<Icon name="git-branch" class="size-3.5 shrink-0" />}>
                   <View role="image" accessibilityLabel={t("sessions.sidebar.group.space")}>
                     <SpaceIcon />
                   </View>
-                ) : <Icon name="git-branch" class="size-3.5 shrink-0" />}
-          <Text testID={id("branch")} class={`block min-w-0 truncate ${META}`}>{branch() ?? ""}</Text>
+                </If>
+          <Text testID={id("branch")} class={`block min-w-0 truncate ${META}`}>{name()}</Text>
               </>
-            ) : null}
+            )}</If>
             <View class="ms-auto shrink-0 flex-row items-center gap-1.5">
               <MobileSessionGoalGlyph session={session()} />
               {refMark(true)}
               {marks()}
-              {pendingBadgeButtons()
+              {hasPendingButtons()
                 ? <View accessibilityElementsHidden class="shrink-0 flex-row items-center gap-1.5 opacity-0"><MobileSessionPendingBadges {...pendingRequests()} /></View>
                 : <MobileSessionPendingBadges {...pendingRequests()} />}
             </View>
@@ -413,17 +414,17 @@ export function MobileSessionRow(props: MobileSessionRowProps) {
 
   const oneLineContent = () => (
     <>
-      {toggle() ? (
+      {expandable() ? (
         <MobileSlotChevron slotLeft={props.geometry.slotLeft(props.row.depth)}>
-          <MobileRowChevron testID={id("chevron")} expanded={expanded()} label={title()} kind="session" onToggle={toggle() ?? (() => {})} />
+          {chevron()}
         </MobileSlotChevron>
       ) : null}
-      {swipe().renaming ? renameForm(props.geometry.textLeft(props.row.depth)) : (
+      {renaming() ? renameForm(() => props.geometry.textLeft(props.row.depth)) : (
         <View
           testID={id("content")}
           role="button"
           accessibilityLabel={title()}
-          class={cx("h-9 min-w-0 flex-1 flex-row items-center gap-2.5 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring", pendingBadgeButtons() ? "pe-2.5" : "pe-3.5")}
+          class={cx("h-9 min-w-0 flex-1 flex-row items-center gap-2.5 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring", hasPendingButtons() ? "pe-2.5" : "pe-3.5")}
           style={{ paddingStart: props.geometry.textLeft(props.row.depth) }}
           onPress={select}
         >
@@ -434,13 +435,13 @@ export function MobileSessionRow(props: MobileSessionRowProps) {
           {refMark(false)}
           {machineMark()}
           {marks()}
-          {pendingBadgeButtons() ? null : <MobileSessionPendingBadges {...pendingRequests()} />}
+          {hasPendingButtons() ? null : <MobileSessionPendingBadges {...pendingRequests()} />}
           {pinMarker()}
           {liveState()}
           {timeSlot()}
         </View>
       )}
-      {pendingBadgeButtons() ? <View testID={id("pending")} class="h-9 shrink-0 flex-row items-center gap-2.5 pe-3.5">{pendingBadgeButtons()}</View> : null}
+      {hasPendingButtons() ? <View testID={id("pending")} class="h-9 shrink-0 flex-row items-center gap-2.5 pe-3.5">{pendingBadgeButtons()}</View> : null}
     </>
   );
 
@@ -459,40 +460,40 @@ export function MobileSessionRow(props: MobileSessionRowProps) {
         toggleSessionRead={(_sessionId, unread) => toggleSessionMenuRead(session(), unread, directory())}
       />
       <ContextMenuItem testID={id("menu-rename")} icon="edit" onSelect={() => props.rowStore?.startRename(props.row.key)} label={t("sessions.sidebar.session.menu.rename")} />
-      {pin() ? (
+      <If when={pin()}>{(action) => (
         <ContextMenuItem
           testID={id("menu-pin")}
-          icon={pin()?.pinned ? "unpin" : "pushpin"}
-          onSelect={() => pin()?.onToggle()}
-          label={pin()?.pinned ? t("sessions.sidebar.session.menu.unpin") : t("sessions.sidebar.session.menu.pin")}
+          icon={action().pinned ? "unpin" : "pushpin"}
+          onSelect={() => action().onToggle()}
+          label={action().pinned ? t("sessions.sidebar.session.menu.unpin") : t("sessions.sidebar.session.menu.pin")}
         />
-      ) : null}
-      {work() ? (
+      )}</If>
+      <If when={work()} else={<If when={pinBlocksWork()}><TrackBlockedByPinItem Item={ContextMenuItem} touch /></If>}>{(action) => (
         <ContextMenuItem
           testID={id("menu-work")}
-          icon={work()?.inWork ? "check" : "eye"}
-          onSelect={() => work()?.onToggle()}
-          label={work()?.inWork ? t("sessions.sidebar.session.work.markDone") : t("sessions.sidebar.session.work.track")}
+          icon={action().inWork ? "check" : "eye"}
+          onSelect={() => action().onToggle()}
+          label={action().inWork ? t("sessions.sidebar.session.work.markDone") : t("sessions.sidebar.session.work.track")}
         />
-      ) : pinBlocksWork() ? <TrackBlockedByPinItem Item={ContextMenuItem} touch /> : null}
-      {topLevel() && !operatorChild() ? (
+      )}</If>
+      <If when={topLevel() && !operatorChild()}>
         <ContextMenuItem
           testID={id("menu-lead")}
           icon="lead"
           onSelect={() => { void props.leadActions?.setSessionLead(session().id, directory() || null, !leadAvatar()).catch(() => toast.error(t("sessions.sidebar.session.lead.failed"))); }}
           label={leadAvatar() ? t("sessions.sidebar.session.menu.stopLead") : t("sessions.sidebar.session.menu.makeLead")}
         />
-      ) : null}
+      </If>
       {leadAppearanceItem()}
-      {topLevel() && !operatorChild() && !leadAvatar() ? <HandToLeadItems session={session()} leads={props.projectLeads ?? []} lead={props.leadActions} /> : null}
-      {operatorChild() ? (
+      <If when={topLevel() && !operatorChild() && !leadAvatar()}><HandToLeadItems session={session()} leads={props.projectLeads ?? []} lead={props.leadActions} /></If>
+      <If when={operatorChild()}>
         <ContextMenuItem
           testID={id("menu-take-over")}
           icon="user"
           onSelect={() => { void props.leadActions?.takeOverSession(session().id, directory() || null).catch(() => toast.error(t("sessions.sidebar.session.takeOver.failed"))); }}
           label={t("sessions.sidebar.session.menu.takeOver")}
         />
-      ) : null}
+      </If>
       <ContextMenuItem testID={id("menu-copy-link")} icon="link" onSelect={() => { void copySessionLink(session().id); }} label={t("sessions.sidebar.session.menu.copySessionLink")} />
       <ContextMenuItem testID={id("menu-archive")} icon="archive" onSelect={() => { void props.sessionActions?.runMobileSubtreeAction("archive", session()); }} label={t("sessions.sidebar.bulkActions.archive")} />
       {(props.guestActions ?? []).length > 0 ? <ContextMenuSeparator /> : null}

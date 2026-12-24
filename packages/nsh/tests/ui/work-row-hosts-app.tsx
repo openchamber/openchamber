@@ -1,8 +1,11 @@
 import "../../src/host/install";
-import { effect, keymap, mount, signal, Text, View } from "nsh";
+import { computed, effect, keymap, mount, signal, Text, View } from "nsh";
 
+import { useMobileSidebarRowsStore } from "@/apps/mobileSidebar/mobileSidebarState";
 import type { SessionSidebarRow } from "@/components/session/sidebar/sessionSidebarRowModel";
+import type { SessionNode } from "@/components/session/sidebar/types";
 import { applyNodeMarks, parseNodeMarks } from "@/lib/locations/nodes-store";
+import { useSessionFoldersStore } from "@/stores/useSessionFoldersStore";
 import { useUIStore } from "@/stores/useUIStore";
 
 import { track } from "../../src/state/bind";
@@ -12,14 +15,37 @@ import { installScreenProviders } from "../app/screen-providers";
 import { SessionProjectScroller } from "../../src/ui/session-project-scroller";
 import { scrollerFixtureInput, scrollerState } from "../../src/ui/session-project-scroller.states";
 
-const rows: SessionSidebarRow[] = [
+const directory = "/work/app";
+const node = (changed: number): SessionNode => ({
+  session: { id: "ses_notes", projectID: "app", directory, title: "Meeting notes", cost: 0, tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } }, time: { created: 1, updated: changed } },
+  children: [], worktree: null,
+});
+
+const rowsAt = (changed: number, openFolder = false): SessionSidebarRow[] => [
   {
     kind: "run", key: "run", estimateSize: 32, depth: 0, laneNodes: [], blockingSessionIds: [], projectId: null, projectLabel: null, groupDirectory: "/work/app",
     renderContext: "project", expansionKey: "run:build", expanded: false, detailed: false,
-    run: { key: "build", title: "Build checks", groupSlug: "build", lanes: [], fusions: [], memberIds: [], providerIDs: ["openai"], variants: [], createdAt: 1, lastActivity: 1 },
+    run: { key: "build", title: "Build checks", groupSlug: "build", lanes: [], fusions: [], memberIds: [], providerIDs: ["openai"], variants: [], createdAt: 1, lastActivity: changed },
   },
   { kind: "remote-session", key: "remote", estimateSize: 32, depth: 0, mixed: false, remote: { id: "ses_remote", title: "Release notes", machineName: "Studio", serverId: "server-studio", pin: null } },
   { kind: "remote-session", key: "listed", estimateSize: 32, depth: 0, mixed: false, underMachine: true, remote: { id: "ses_listed", title: "Under its machine", machineName: "Studio", serverId: "server-studio", pin: null } },
+  {
+    kind: "session", key: "session", estimateSize: 44, node: node(changed), depth: 0, ownsWork: false, projectId: null, ownerProjectId: null, groupDirectory: directory,
+    ownerKey: null, selectionScopeKey: null, archived: false, renderContext: "project", secondaryMeta: null,
+  },
+  {
+    kind: "folder-header", key: "folder", estimateSize: 40, scopeKey: directory, scopeDirectory: directory, ownerKey: null, displayName: "Ideas", depth: 0,
+    group: { id: "main", label: "Main", branch: "main", description: null, isMain: true, worktree: null, directory, sessions: [] },
+    folder: { id: "ideas", name: "Ideas", sessionIds: [], createdAt: 1 }, nodes: [], activityNodes: [], projectId: null, archived: false, collapsed: !openFolder,
+    empty: false, deleteSessions: [], subFolderCount: 0, memberCount: 1, dropEnabled: false, mixed: false,
+  },
+  {
+    kind: "group-header", key: "worktree", estimateSize: 44, depth: 0, empty: false, collapsed: true, allSessions: [node(changed).session], mixed: false, detailed: false, projectId: null, groupKey: "feature",
+    group: {
+      id: "feature", label: "Feature checkout", branch: "feature", description: null, isMain: false, directory: "/work/feature", sessions: [node(changed)],
+      worktree: { path: "/work/feature", projectDirectory: directory, label: "Feature checkout", branch: "feature" },
+    },
+  },
 ];
 
 const machine = (reach: string) => applyNodeMarks(parseNodeMarks([{ id: "0123456789ab", name: "Studio", serverId: "server-studio", state: "complete", reach, projects: [] }]));
@@ -27,19 +53,23 @@ const machine = (reach: string) => applyNodeMarks(parseNodeMarks([{ id: "0123456
 function App() {
   const phone = signal(false);
   const closed = signal(0);
+  const change = signal(1);
+  const rename = (key: string) => () => useMobileSidebarRowsStore.getState().startRename(key);
   machine("unreachable");
-  effect(() => keymap.bind({ f8: () => phone.set(!phone()), f9: () => machine("online") }, { when: "always", forFocus: true, overFocused: true }));
+  effect(() => keymap.bind({ f8: () => phone.set(!phone()), f9: () => machine("online"), f7: () => change.set(change() + 1), f2: rename("run"), f3: rename("session"), f4: rename("worktree") }, { when: "always", forFocus: true, overFocused: true }));
   const input = scrollerFixtureInput(scrollerState("session-project-scroller-base"), 0, () => undefined);
-  const list = makeListProps(rows, () => undefined);
+  const list = makeListProps(rowsAt(1), () => undefined);
+  const model = computed(() => rowModel(rowsAt(change(), !track(useSessionFoldersStore).collapsedFolderIds.has("ideas"))));
   return (
     <View class="h-[400px] w-[320px] bg-sidebar text-foreground">
       <Text>{`open:${track(useUIStore).runOverviewKey}`}</Text>
       <Text>{`closed:${closed()}`}</Text>
+      <Text>{`change:${change()}`}</Text>
       <If when={phone()}>
-        <MobileSessionList {...list} model={{ ...list.model, emptyState: null, searchEmptyState: null }} closeSidebar={() => closed.set(closed() + 1)} />
+        <MobileSessionList {...list} model={{ ...list.model, rowModel: model(), emptyState: null, searchEmptyState: null }} workGroupKeys={new Set(["feature"])} closeSidebar={() => closed.set(closed() + 1)} />
       </If>
       <If when={!phone()}>
-        <SessionProjectScroller testID="list" model={{ ...input.model, emptyState: null, searchEmptyState: null, rowModel: rowModel(rows) }} view={{ ...input.view, alwaysShowActions: true }} actions={input.actions} />
+        <SessionProjectScroller testID="list" model={{ ...input.model, emptyState: null, searchEmptyState: null, rowModel: model() }} view={{ ...input.view, alwaysShowActions: true }} actions={input.actions} />
       </If>
     </View>
   );

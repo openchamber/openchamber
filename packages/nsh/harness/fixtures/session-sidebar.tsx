@@ -40,7 +40,7 @@ export function SessionSidebarFixture() {
             phone={state.phone ? {
               searchQuery: query(), searchScope: "titles", clearSearch: () => query.set(""),
               onSearchStatusChange: (status) => record(`search:${status.kind}`),
-              renderList: ({ model, view }: SessionProjectCollectionScroller) => view.hasSessionSearchQuery ? model.searchEmptyState : model.emptyState,
+              renderList: (list: SessionProjectCollectionScroller) => () => list.view.hasSessionSearchQuery ? list.model.searchEmptyState : list.model.emptyState,
             } : undefined}
             worktreeDialog={{
               open: worktreeOpen(),

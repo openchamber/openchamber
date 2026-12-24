@@ -20,6 +20,8 @@ import { CollapsedSessionActivityIndicator } from "./collapsed-activity-indicato
 import { useConfirmDialog } from "./confirm-dialog";
 import { FolderDeleteConfirmDialog } from "./confirm-dialogs";
 import { OutgoingZoneHeader, useCrossfadeZoneHeaders } from "./crossfade-zone-headers";
+import { liveRow } from "./live-row";
+import type { RowOf } from "./live-row";
 import { RemoteSessionRowHost } from "./remote-session-row-host";
 import { RowDragPreview } from "./row-drag-preview";
 import { RunSidebarRowHost } from "./work-row-hosts";
@@ -42,7 +44,7 @@ import { Spinner } from "./spinner";
 import { toast } from "./toast";
 import { WorktreeWorkRow, type WorktreeWorkRowProps } from "./worktree-work-row";
 
-type Row<K extends SessionSidebarRow["kind"]> = Extract<SessionSidebarRow, { kind: K }>;
+type Row<K extends SessionSidebarRow["kind"]> = RowOf<K>;
 type Project = Row<"project-header">["section"]["project"];
 type Group = Row<"group-header">["group"];
 type DeleteFolder = { scopeKey: string; folderId: string; folderName: string; subFolderCount: number; sessionCount: number };
@@ -104,13 +106,6 @@ export type SessionProjectScrollerActions = Omit<ReactProps["actions"], "renderP
 export type SessionProjectListProps = { model: SessionProjectScrollerModel; view: SessionProjectScrollerView; actions: SessionProjectScrollerActions; testID?: string };
 
 const PROJECTS = "projects";
-
-const isRowKind = <K extends SessionSidebarRow["kind"]>(row: SessionSidebarRow, kind: K): row is Row<K> => row.kind === kind;
-
-const liveRow = <K extends SessionSidebarRow["kind"]>(item: () => SessionSidebarRow, kind: K, initial: Row<K>) => computed<Row<K>>((previous) => {
-  const row = item();
-  return isRowKind(row, kind) && row.key === initial.key ? row : previous ?? initial;
-});
 
 const samePickerOptions = (previous: ProjectPickerOption[] | undefined, next: ProjectPickerOption[] | undefined) =>
   previous === next || (previous !== undefined && next !== undefined && previous.length === next.length && previous.every((option, index) => {

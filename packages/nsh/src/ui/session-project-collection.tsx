@@ -1,4 +1,4 @@
-import { cleanup, computed, effect, signal, View } from "nsh";
+import { cleanup, computed, effect, signal, untracked, View } from "nsh";
 import type { JSX, MouseEvent } from "nsh";
 import type { ComponentProps } from "react";
 
@@ -95,9 +95,13 @@ function VisibleCollection(props: SessionProjectCollectionProps) {
   const renderList = computed(() => props.view.renderList);
   const scroller = () => {
     const custom = renderList();
-    return custom
-      ? custom({ model: scrollerModel(), view: scrollerView(), actions: scrollerActions() })
-      : <SessionProjectScroller model={scrollerModel()} view={scrollerView()} actions={scrollerActions()} />;
+    if (custom) {
+      const model = computed(scrollerModel);
+      const view = computed(scrollerView);
+      const actions = computed(scrollerActions);
+      return untracked(() => custom({ get model() { return model(); }, get view() { return view(); }, get actions() { return actions(); } }));
+    }
+    return <SessionProjectScroller model={scrollerModel()} view={scrollerView()} actions={scrollerActions()} />;
   };
   const enter = (event: MouseEvent) => {
     if (event.pointerType !== "mouse" || !props.view.isVisible || props.view.projectSortOrder !== "recent" || !props.holdProjectOrder) return;

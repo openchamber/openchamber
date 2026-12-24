@@ -1,7 +1,7 @@
 import "../../src/host/install";
 import { installScreenProviders } from "./screen-providers";
 
-import { mount, signal, Text, View } from "nsh";
+import { effect, keymap, mount, signal, Text, View } from "nsh";
 import type { ArchivedSessions, GitByDirectory, OpencodeProjects } from "openchamber-native";
 
 import type { ProjectEntry } from "@/lib/api/types";
@@ -32,6 +32,10 @@ const SESSIONS: SidebarSessions = {
   ],
 };
 
+const grown = (count: number): SidebarSessions => ({
+  entries: SESSIONS.entries.map((entry) => ({ ...entry, items: [...entry.items, row(`new${count}`, `Added ${count}`, entry.directory, 10)] })),
+});
+
 const session = (id: string, title: string, directory: string) => ({ id, title, directory, time: { created: 1, updated: 1 } });
 
 function App() {
@@ -42,6 +46,8 @@ function App() {
   const git = signal<GitByDirectory>({ entries: [] });
   const archived = signal<ArchivedSessions>({ entries: [] });
   const opencodeProjects = signal<OpencodeProjects>({ loaded: false, items: [] });
+  let added = 0;
+  effect(() => keymap.bind({ f7: () => { added += 1; sessions.set(grown(added)); } }, { when: "always", forFocus: true, overFocused: true }));
   const native: SidebarNative = {
     connection: () => "fixture",
     sessions, git, archived, opencodeProjects,

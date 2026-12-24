@@ -1,5 +1,7 @@
 import { expect, open, test } from "nsh/test";
 
+import { t } from "../../src/lib/i18n";
+
 const line = (texts: string[], prefix: string) => texts.find((text) => text.startsWith(prefix)) ?? "";
 
 test("the shell marks the app as mobile, shows the chat and titles the header with the current session from the global sessions store", async () => {
@@ -26,6 +28,21 @@ test("pressing a session in the sheet selects it in the session store and tells 
   await app.press("text:Beta first");
   expect(line(app.texts(), "log:")).toContain("store:select:b1");
   expect(line(app.texts(), "log:")).toContain("host:select:b1");
+});
+
+test("a half-typed name in the sheet survives new sessions arriving", async () => {
+  const app = await open("./mobile-shell-app.tsx");
+  await app.press("id:seed-sessions");
+  await app.press("id:ms-header-sessions");
+  await app.waitFor("text:Beta first");
+  await app.longPress("text:Beta first");
+  await app.press(`text:${t("sessions.sidebar.session.menu.rename")}`);
+  await app.waitFor("role:textbox");
+  await app.type("role:textbox", "Checks again");
+  await app.keyboard.press("f7");
+  await app.waitFor("text:Added 1");
+  await app.keyboard.press("x");
+  expect(app.value("role:textbox")).toBe("Checks againx");
 });
 
 test("New chat in the sheet opens the store's new-session draft and tells the host", async () => {

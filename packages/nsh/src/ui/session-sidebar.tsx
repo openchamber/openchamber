@@ -300,7 +300,8 @@ export function SessionSidebar(props: SessionSidebarProps) {
     />
   );
 
-  return () => props.phone ? (
+  const onPhone = computed(() => Boolean(props.phone));
+  return () => onPhone() ? (
     <View testID={props.testID} class="min-h-0 flex-1 flex-col">
       {collection()}
       {props.pinList ? <NewPinListDialog {...props.pinList} /> : null}

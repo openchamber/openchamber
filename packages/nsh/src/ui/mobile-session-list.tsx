@@ -1,4 +1,4 @@
-import { effect, signal, Text, untracked, View } from "nsh";
+import { computed, effect, signal, Text, untracked, View } from "nsh";
 import type { JSX, ScrollRef } from "nsh";
 
 import { findCurrentRowIndex } from "@/apps/mobileSidebar/mobileCurrentRow";
@@ -10,6 +10,8 @@ import { collectSessionWorkInWork } from "@/components/session/sidebar/works/sid
 import { isChatDirectoryPath } from "@/lib/chatDirectories";
 import { normalizePath } from "@/lib/pathNormalization";
 import { isSessionPinned } from "@/lib/sessionPins";
+import { nodeIdOfLocation } from "@/lib/locations/location";
+import { useNodesStore } from "@/lib/locations/nodes-store";
 import { traitsOf } from "@/lib/locations/traits";
 import { useSessionDisplayStore } from "@/stores/useSessionDisplayStore";
 import { useSessionPinnedStore } from "@/stores/useSessionPinnedStore";
@@ -39,9 +41,11 @@ import { openLeadAppearance } from "../ported/components/session/leadAppearanceR
 import { translateUi } from "../lib/i18n/ui-translate";
 import { select, track } from "../state/bind";
 import { useHook } from "../state/hooks/use-hook";
+import { liveRow } from "./live-row";
+import type { RowOf } from "./live-row";
 import { MobileShowControl } from "./mobile-row-parts";
 import { MobileFolderRow, MobileGroupHeader, MobileProjectHeader, MobileProjectsCaption, MobileStatusRow, MobileZoneHeader } from "./mobile-section-rows";
-import type { MobileSidebarProjectActions } from "./mobile-section-rows";
+import type { MobileSidebarProjectActions, MobileSidebarRows } from "./mobile-section-rows";
 import { MobileSessionRow, type MobileLeadActions, type MobileRowStore, type MobileSessionActions } from "./mobile-session-row";
 import { MobileSidebarFocusChip } from "./mobile-sidebar-focus-chip";
 import { MobileWorktreeRow } from "./mobile-work-rows";
@@ -54,7 +58,6 @@ import { SessionSidebarRows } from "./session-sidebar-rows";
 import { SidebarConversationRow, SidebarSearchArchivedCaption, SidebarSearchMore, SidebarSearchShowMore } from "./sidebar-conversation-row";
 import { MobileDraftRowHost, MobileRunRowHost } from "./work-row-hosts";
 
-type RowOf<K extends SessionSidebarRow["kind"]> = Extract<SessionSidebarRow, { kind: K }>;
 
 const SESSION_ACTIONS: MobileSessionActions = {
   openMobileSession,
@@ -75,6 +78,16 @@ const ROW_STORE: MobileRowStore = {
   arm: (key) => useMobileSidebarRowsStore.getState().arm(key),
   startRename: (key) => useMobileSidebarRowsStore.getState().startRename(key),
   stopRename: () => useMobileSidebarRowsStore.getState().stopRename(),
+};
+const machineNameOf = (directory: string | null | undefined) => {
+  const nodeId = nodeIdOfLocation(directory);
+  return nodeId ? track(useNodesStore).nodes.get(nodeId)?.name ?? null : null;
+};
+const HEADER_ROWS: MobileSidebarRows = {
+  revealedKey: () => track(useMobileSidebarRowsStore).revealedKey,
+  armedKey: () => track(useMobileSidebarRowsStore).armedKey,
+  setRevealed: ROW_STORE.setRevealed,
+  arm: ROW_STORE.arm,
 };
 const rowSwipe = (key: string) => {
   const state = track(useMobileSidebarRowsStore);
@@ -149,7 +162,7 @@ function MobileWorktreeWorkRow(props: { row: RowOf<"group-header">; geometry: ty
 
 export type MobileSessionListProps = SessionProjectCollectionScroller & {
   // The collection hands the same collapse actions to the desktop scroller and to this list.
-  actions: SessionProjectCollectionScroller["actions"] & Partial<Pick<SessionProjectScrollerActions, "toggleActivity" | "toggleCaption" | "retryStatus" | "changeVisibleCount" | "grantAccess">>;
+  actions: SessionProjectCollectionScroller["actions"] & Partial<Pick<SessionProjectScrollerActions, "toggleActivity" | "toggleCaption" | "retryStatus" | "changeVisibleCount" | "grantAccess" | "reviewTrust">>;
   closeSidebar?: () => void;
   openId?: number;
   projectLabels?: ReadonlyMap<string, string>;
@@ -199,84 +212,122 @@ export function MobileSessionList(props: MobileSessionListProps) {
   });
 
   const controlID = (row: SessionSidebarRow, index = 0) => props.testID ? `${props.testID}-${row.key}-control-${index}` : undefined;
-  const render = (row: SessionSidebarRow): JSX.Element => {
-    switch (row.kind) {
-      case "activity-header":
-        return <MobileZoneHeader testID={controlID(row)} row={row} onToggle={() => (props.toggleActivityZone ?? props.actions.toggleActivity)?.(row)} />;
-      case "caption":
-        return <MobileProjectsCaption testID={controlID(row)} row={row} onToggle={() => (props.toggleProjectsCaption ?? props.actions.toggleCaption)?.(row)} />;
-      case "date-header":
-        return <SessionSidebarDateHeading day={row.day} inset={row.detailed ? geometry.detailedLeft(0) : geometry.textLeft(0)} className="pt-2 pb-1" />;
+  const render = (item: () => SessionSidebarRow): JSX.Element => {
+    const initial = untracked(item);
+    switch (initial.kind) {
+      case "activity-header": {
+        const row = liveRow(item, "activity-header", initial);
+        return <MobileZoneHeader rows={HEADER_ROWS} testID={controlID(initial)} row={row()} onToggle={() => (props.toggleActivityZone ?? props.actions.toggleActivity)?.(row())} />;
+      }
+      case "caption": {
+        const row = liveRow(item, "caption", initial);
+        return <MobileProjectsCaption rows={HEADER_ROWS} testID={controlID(initial)} row={row()} onToggle={() => (props.toggleProjectsCaption ?? props.actions.toggleCaption)?.(row())} />;
+      }
+      case "date-header": {
+        const row = liveRow(item, "date-header", initial);
+        return <SessionSidebarDateHeading day={row().day} inset={row().detailed ? geometry.detailedLeft(0) : geometry.textLeft(0)} className="pt-2 pb-1" />;
+      }
       case "project-header": {
-        const project = row.section.project;
+        const row = liveRow(item, "project-header", initial);
+        const project = computed(() => row().section.project);
         const newSession = (lead?: true) => {
-          props.actions.setActiveProjectIdOnly(project.id);
+          props.actions.setActiveProjectIdOnly(project().id);
           const options: NonNullable<Parameters<typeof props.actions.openNewSessionDraft>[0]> = {
-            selectedProjectId: project.id,
-            directoryOverride: project.normalizedPath,
+            selectedProjectId: project().id,
+            directoryOverride: project().normalizedPath,
           };
           if (lead) options.lead = true;
           props.actions.openNewSessionDraft(options);
           close();
         };
         return <MobileProjectHeader
-          testID={controlID(row)}
-          newSessionTestID={controlID(row, props.model.projectRepoStatus.get(project.id) ? 2 : 1)}
-          row={row}
-          label={props.projectLabels?.get(project.id) ?? (project.label?.trim() || project.normalizedPath)}
-          isRepo={Boolean(props.model.projectRepoStatus.get(project.id))}
-          active={props.model.groupProps.activeProjectId === project.id}
-          onToggle={() => props.actions.toggleProject(project.id)}
+          rows={HEADER_ROWS}
+          testID={controlID(initial)}
+          newSessionTestID={controlID(initial, props.model.projectRepoStatus.get(project().id) ? 2 : 1)}
+          row={row()}
+          label={props.projectLabels?.get(project().id) ?? (project().label?.trim() || project().normalizedPath)}
+          isRepo={Boolean(props.model.projectRepoStatus.get(project().id))}
+          active={props.model.groupProps.activeProjectId === project().id}
+          onToggle={() => props.actions.toggleProject(project().id)}
           onNewSession={() => newSession()}
           onNewLead={() => newSession(true)}
           actions={props.projectActions}
-          onRemove={traitsOf(project.normalizedPath).foreignDisk ? undefined : () => props.actions.removeProject(project.id)}
+          onRemove={traitsOf(project().normalizedPath).foreignDisk ? undefined : () => props.actions.removeProject(project().id)}
         />;
       }
-      case "group-header":
-        return (props.workGroupKeys ? props.workGroupKeys.has(row.groupKey) : isGroupWork(row.group))
-          ? <MobileWorktreeWorkRow row={row} geometry={geometry} onToggle={props.actions.group.onToggleCollapsedGroup} onNavigate={props.closeSidebar} requestWorktreeDelete={props.requestWorktreeDelete} />
-          : <MobileGroupHeader row={row} geometry={geometry} onToggle={props.actions.group.onToggleCollapsedGroup} />;
-      case "folder-header":
-        return <MobileFolderRow row={row} geometry={geometry} />;
-      case "session":
-        return <MobileSessionRowHost row={row} geometry={geometry} toggleParent={props.model.groupProps.toggleParent} close={props.closeSidebar} />;
-      case "search-result":
-        return <SidebarConversationRow {...(props.searchRow?.(row.result, true) ?? {})} result={row.result} context={row.context} mobile search={props.model.search} onOpened={close} />;
+      case "group-header": {
+        const row = liveRow(item, "group-header", initial);
+        const isWork = computed(() => (props.workGroupKeys ? props.workGroupKeys.has(row().groupKey) : isGroupWork(row().group)));
+        return () => isWork()
+          ? <MobileWorktreeWorkRow row={row()} geometry={geometry} onToggle={props.actions.group.onToggleCollapsedGroup} onNavigate={props.closeSidebar} requestWorktreeDelete={props.requestWorktreeDelete} />
+          : <MobileGroupHeader rows={HEADER_ROWS} row={row()} geometry={geometry} onToggle={props.actions.group.onToggleCollapsedGroup} />;
+      }
+      case "folder-header": {
+        const row = liveRow(item, "folder-header", initial);
+        return <MobileFolderRow rows={HEADER_ROWS} row={row()} geometry={geometry} />;
+      }
+      case "session": {
+        const row = liveRow(item, "session", initial);
+        return <MobileSessionRowHost row={row()} geometry={geometry} toggleParent={props.model.groupProps.toggleParent} close={props.closeSidebar} />;
+      }
+      case "search-result": {
+        const row = liveRow(item, "search-result", initial);
+        return <SidebarConversationRow {...(props.searchRow?.(row().result, true) ?? {})} result={row().result} context={row().context} mobile search={props.model.search} onOpened={close} />;
+      }
       case "search-archived-caption":
         return <SidebarSearchArchivedCaption />;
-      case "search-show-more":
-        return <SidebarSearchShowMore testID={controlID(row)} mobile section={row.section} hidden={row.hidden} onShow={props.model.search?.showMore} />;
-      case "search-more":
-        return <SidebarSearchMore testID={controlID(row)} mobile onLoadMore={() => props.model.search?.loadMore(row.section)} />;
-      case "run":
-        return <MobileRunRowHost row={row} geometry={geometry} toggleParent={props.model.groupProps.toggleParent} onNavigate={close} />;
-      case "draft":
-        return <MobileDraftRowHost row={row} geometry={geometry} onNavigate={close} />;
-      case "remote-session":
-        return <RemoteSessionRowHost row={row} renderSession={(session) => () => render(session())} onOpened={close} />;
-      case "show-control":
-        return <MobileShowControl more={row.more} fewer={row.fewer} hiddenNodes={row.hiddenNodes} indent={textInset(row)} onShow={(control: "more" | "fewer") => (props.applyShowControl ?? props.actions.changeVisibleCount)?.(row, control)} />;
-      case "status":
-        return <MobileStatusRow row={row} indent={textInset(row)} onRetry={() => (props.retryGroupStatus ?? props.actions.retryStatus)?.(row)} onGrantAccess={() => { void (props.grantGroupAccess ?? props.actions.grantAccess)?.(row); }} />;
-      case "empty":
-        if (row.emptyKind === "sidebar") return props.model.emptyState;
-        if (row.emptyKind === "search") return props.model.searchEmptyState;
+      case "search-show-more": {
+        const row = liveRow(item, "search-show-more", initial);
+        return <SidebarSearchShowMore testID={controlID(initial)} mobile section={row().section} hidden={row().hidden} onShow={props.model.search?.showMore} />;
+      }
+      case "search-more": {
+        const row = liveRow(item, "search-more", initial);
+        return <SidebarSearchMore testID={controlID(initial)} mobile onLoadMore={() => props.model.search?.loadMore(row().section)} />;
+      }
+      case "run": {
+        const row = liveRow(item, "run", initial);
+        return <MobileRunRowHost row={row()} geometry={geometry} toggleParent={props.model.groupProps.toggleParent} onNavigate={close} />;
+      }
+      case "draft": {
+        const row = liveRow(item, "draft", initial);
+        return <MobileDraftRowHost row={row()} geometry={geometry} onNavigate={close} />;
+      }
+      case "remote-session": {
+        const row = liveRow(item, "remote-session", initial);
+        return <RemoteSessionRowHost row={row()} renderSession={render} onOpened={close} />;
+      }
+      case "show-control": {
+        const row = liveRow(item, "show-control", initial);
+        return <MobileShowControl more={row().more} fewer={row().fewer} hiddenNodes={row().hiddenNodes} indent={textInset(row())} onShow={(control: "more" | "fewer") => (props.applyShowControl ?? props.actions.changeVisibleCount)?.(row(), control)} />;
+      }
+      case "status": {
+        const row = liveRow(item, "status", initial);
+        return <MobileStatusRow machineName={machineNameOf(row().status.directory)} resumeOpenCodeFolder={(directory) => props.actions.reviewTrust?.(directory)} row={row()} indent={textInset(row())} onRetry={() => (props.retryGroupStatus ?? props.actions.retryStatus)?.(row())} onGrantAccess={() => { void (props.grantGroupAccess ?? props.actions.grantAccess)?.(row()); }} />;
+      }
+      case "empty": {
+        const row = liveRow(item, "empty", initial);
+        if (initial.emptyKind === "sidebar") return () => props.model.emptyState;
+        if (initial.emptyKind === "search") return () => props.model.searchEmptyState;
         return (
-          <Text class="py-1 text-[12px] leading-[17px] text-muted-foreground" style={{ paddingStart: geometry.textLeft(row.depth ?? 0) }}>
-            {t(row.emptyKind === "section" ? "sessions.sidebar.sections.empty"
-              : row.emptyKind === "section-loading" ? "sessions.sidebar.group.empty.loadingSessions"
-              : row.emptyKind === "section-failed" ? "sessions.sidebar.group.empty.loadFailed"
+          <Text class="py-1 text-[12px] leading-[17px] text-muted-foreground" style={{ paddingStart: geometry.textLeft(row().depth ?? 0) }}>
+            {t(row().emptyKind === "section" ? "sessions.sidebar.sections.empty"
+              : row().emptyKind === "section-loading" ? "sessions.sidebar.group.empty.loadingSessions"
+              : row().emptyKind === "section-failed" ? "sessions.sidebar.group.empty.loadFailed"
               : "sessions.sidebar.group.empty.noArchivedSessions")}
           </Text>
         );
+      }
       case "page":
         return null;
     }
   };
-  const renderRow = (row: SessionSidebarRow) => {
-    const content = render(row);
-    return props.testID && row.kind !== "page" ? <View testID={`${props.testID}-${row.key}`}>{content}</View> : content;
+  const renderRow = (item: () => SessionSidebarRow) => {
+    const identity = computed(() => `${item().kind}:${item().key}`);
+    return () => {
+      identity();
+      const { kind, key } = untracked(item);
+      return props.testID && kind !== "page" ? <View testID={`${props.testID}-${key}`}>{render(item)}</View> : render(item);
+    };
   };
 
   return (
@@ -287,7 +338,7 @@ export function MobileSessionList(props: MobileSessionListProps) {
           model={props.model.rowModel}
           scrollElement={scrollElement()}
           pinnedRowIndexes={pinnedRowIndexes()}
-          renderRow={(row) => () => renderRow(row())}
+          renderRow={renderRow}
            onFirstVisibleIndexChange={noop}
            onVisibleSessionRow={props.actions.onVisibleSessionRow}
           guideSlotStartPx={geometry.base}

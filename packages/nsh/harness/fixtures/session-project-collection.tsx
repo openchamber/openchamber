@@ -17,14 +17,14 @@ export function SessionProjectCollectionFixture() {
     if (next === "hidden") fresh.set(fresh() + 1);
   };
   const note = (value: string) => probe(value)();
-  const renderList = ({ model, view, actions }: SessionProjectCollectionScroller) => (
+  const renderList = (list: SessionProjectCollectionScroller) => (
     <View testID="collection-render-list" class="gap-2 p-2">
-      {view.hasSessionSearchQuery ? model.searchEmptyState : model.sectionsForRender.length ? model.sectionsForRender.map(({ project, groups }) => (
+      {list.view.hasSessionSearchQuery ? list.model.searchEmptyState : list.model.sectionsForRender.length ? list.model.sectionsForRender.map(({ project, groups }) => (
         <View>
-          <Button testID={`collection-project-${project.id}`} variant="ghost" size="sm" onPress={() => actions.toggleProject(project.id)}><Text>{project.label}</Text></Button>
+          <Button testID={`collection-project-${project.id}`} variant="ghost" size="sm" onPress={() => list.actions.toggleProject(project.id)}><Text>{project.label}</Text></Button>
           {groups.flatMap((group) => group.sessions.map(({ session }) => <Text testID={`collection-session-${session.id}`}>{session.title}</Text>))}
         </View>
-      )) : model.emptyState}
+      )) : list.model.emptyState}
     </View>
   );
   return (

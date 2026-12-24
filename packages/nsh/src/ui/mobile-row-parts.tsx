@@ -72,38 +72,34 @@ export function MobileTwoLineLayout(props: MobileTwoLineLayoutProps) {
   const lines = () => (
     <>
       <View class="h-5 min-w-0 flex-row items-center gap-2">{props.firstLine}</View>
-      {props.secondLine || props.chevron ? (
+      <If when={Boolean(props.secondLine || props.chevron)}>
         <View class="h-4 min-w-0 flex-row items-center gap-1.5 text-muted-foreground">
-          {props.chevron ? <View accessibilityElementsHidden class="size-3.5 shrink-0" /> : null}
+          <If when={Boolean(props.chevron)}><View accessibilityElementsHidden class="size-3.5 shrink-0" /></If>
           {props.secondLine}
         </View>
-      ) : null}
+      </If>
     </>
   );
   return (
     <View testID={props.testID} class="relative min-w-0 flex-1 flex-row">
-      {props.onSelect ? (
+      <If when={Boolean(props.onSelect)} else={<View class={LAYOUT_CLASS} style={{ paddingStart: props.indent }}>{lines()}</View>}>
         <View
           testID={props.testID ? `${props.testID}-select` : undefined}
           role="button"
           accessibilityLabel={props.ariaLabel}
-          onPress={props.onSelect}
+          onPress={() => props.onSelect?.()}
           class={cx(LAYOUT_CLASS, "focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring")}
           style={{ paddingStart: props.indent }}
         >
           {lines()}
         </View>
-      ) : (
-        <View class={LAYOUT_CLASS} style={{ paddingStart: props.indent }}>
-          {lines()}
-        </View>
-      )}
-      {props.chevron ? (
+      </If>
+      <If when={Boolean(props.chevron)}>
         <View class="absolute z-10 h-8 flex-row items-center" style={{ start: props.indent - 9, top: 22 }}>
           {props.chevron}
         </View>
-      ) : null}
-      {props.secondLineEnd ? <View class="absolute end-3 bottom-2 z-10 h-4 flex-row items-center gap-1.5">{props.secondLineEnd}</View> : null}
+      </If>
+      <If when={Boolean(props.secondLineEnd)}><View class="absolute end-3 bottom-2 z-10 h-4 flex-row items-center gap-1.5">{props.secondLineEnd}</View></If>
     </View>
   );
 }
@@ -171,8 +167,8 @@ export function MobileShowControl(props: MobileShowControlProps) {
   );
   return (
     <View testID={props.testID} class="w-full flex-row items-center gap-2" style={{ paddingStart: props.indent }}>
-      {props.more ? control("more") : null}
-      {props.fewer ? control("fewer") : null}
+      <If when={props.more}>{control("more")}</If>
+      <If when={props.fewer}>{control("fewer")}</If>
     </View>
   );
 }

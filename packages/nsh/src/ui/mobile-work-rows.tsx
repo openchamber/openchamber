@@ -1,4 +1,4 @@
-import { Image, Text, View } from "nsh";
+import { computed, Image, Text, View } from "nsh";
 import type { JSX } from "nsh";
 
 import type { MobileSidebarActions } from "@/apps/mobileSidebar/mobileSidebarState";
@@ -159,71 +159,99 @@ const TakeOverMenuItem = (props: { className?: string; onClick?: () => void; chi
 const workLabel = (inWork: boolean) => t(inWork ? "sessions.sidebar.session.work.markDone" : "sessions.sidebar.session.work.track");
 
 export function MobileWorktreeRow(props: MobileWorktreeRowProps) {
+  const id = (part: string) => slotID(props.testID, part);
   const setRevealed = (next: boolean) => props.onRevealedChange?.(props.row.key, next);
   const select = () => props.revealed ? setRevealed(false) : props.work?.open();
   const startRename = () => props.onStartRename?.(props.row.key);
   const stopRename = () => props.onStopRename?.();
   const after = (run: () => void) => () => { setRevealed(false); run(); };
-
-  return () => {
-    const { row, geometry, work } = props;
-    const id = (part: string) => slotID(props.testID, part);
-    const revealed = props.revealed === true;
-    const label = work?.label ?? row.group.label;
-    const space = work?.space ?? row.group.space;
-    const machine = work?.machineLocation ?? row.group.machine;
-    const worktree = work?.worktree ?? row.group.worktree;
-    const selected = work?.selected === true;
-    const activity = work?.activityState;
-    const openLabel = t("sessions.sidebar.work.openAria", { label });
-    const chevron = row.empty ? null : <MobileRowChevron
-      testID={id("expand")} kind="work" label={label} expanded={!row.collapsed}
-      onToggle={() => props.onToggle(row.groupKey)}
-    />;
-    const machineMark = machine && !row.underMachine ? <View role="image" accessibilityLabel={t("sessions.sidebar.group.machineNamed", { machine: machine.name })}>
+  const work = () => props.work;
+  const group = () => props.row.group;
+  const revealed = () => props.revealed === true;
+  const label = () => work()?.label ?? group().label;
+  const space = () => work()?.space ?? group().space;
+  const machine = () => work()?.machineLocation ?? group().machine;
+  const worktree = () => work()?.worktree ?? group().worktree;
+  const selected = computed(() => work()?.selected === true);
+  const activity = () => work()?.activityState;
+  const detailed = computed(() => props.row.detailed);
+  const expandable = computed(() => !props.row.empty);
+  const inSpace = computed(() => Boolean(space()));
+  const markedMachine = () => props.row.underMachine ? null : machine();
+  const machineMarked = computed(() => Boolean(markedMachine()));
+  const openLabel = () => t("sessions.sidebar.work.openAria", { label: label() });
+  const chevron = () => expandable() ? <MobileRowChevron
+    testID={id("expand")} kind="work" label={label()} expanded={!props.row.collapsed}
+    onToggle={() => props.onToggle(props.row.groupKey)}
+  /> : null;
+  const machineMark = () => <If when={markedMachine()}>{(marked) => (
+    <View role="image" accessibilityLabel={t("sessions.sidebar.group.machineNamed", { machine: marked().name })}>
       <Icon name="server" class="size-3.5 text-muted-foreground" />
-    </View> : null;
-    const branchMark = <View
+    </View>
+  )}</If>;
+  const branchMark = () => (
+    <View
       role="image"
-      accessibilityLabel={t(space ? "sessions.sidebar.group.space" : "sessions.sidebar.work.worktreeMark")}
+      accessibilityLabel={t(inSpace() ? "sessions.sidebar.group.space" : "sessions.sidebar.work.worktreeMark")}
       class="shrink-0 text-muted-foreground"
     >
-      <Image src={icons[space ? "instance" : "git-branch"]} class="size-3.5 tint-current" style={{ tintColor: !space ? props.branchColor ?? undefined : undefined }} />
-    </View>;
-    const title = <Text testID={id("title")} class={cx(TITLE, selected ? MOBILE_ACTIVE_TITLE_CLASS : REST_TITLE,
-      !selected && (activity === "unread" || activity === "permission" || activity === "form") && "font-semibold text-foreground",
-      !selected && activity === "active" && "text-foreground",
-    )}>{label}</Text>;
-    const lead = work?.lead ? <LeadAvatarIcon
-      sessionId={work.lead.session.id} avatar={work.lead.avatar} className="-me-1 size-3 shrink-0"
-      shownLeadAvatar={props.shownLeadAvatar}
-      role="img" aria-hidden={false} aria-label={t("sessions.sidebar.session.leadMark")}
-    /> : null;
-    const placeStatus = worktree?.worktreeStatus === "missing" ? (
+      <Image src={icons[inSpace() ? "instance" : "git-branch"]} class="size-3.5 tint-current" style={{ tintColor: !inSpace() ? props.branchColor ?? undefined : undefined }} />
+    </View>
+  );
+  const title = () => <Text testID={id("title")} class={cx(TITLE, selected() ? MOBILE_ACTIVE_TITLE_CLASS : REST_TITLE,
+    !selected() && (activity() === "unread" || activity() === "permission" || activity() === "form") && "font-semibold text-foreground",
+    !selected() && activity() === "active" && "text-foreground",
+  )}>{label()}</Text>;
+  const lead = () => <If when={work()?.lead}>{(held) => <LeadAvatarIcon
+    sessionId={held().session.id} avatar={held().avatar} className="-me-1 size-3 shrink-0"
+    shownLeadAvatar={props.shownLeadAvatar}
+    role="img" aria-hidden={false} aria-label={t("sessions.sidebar.session.leadMark")}
+  />}</If>;
+  const placeStatus = () => (
+    <If when={worktree()?.worktreeStatus === "missing"} else={(
+      <If when={space()} else={<If when={machine()}>{(held) => <MachineStatusMark nodeId={held().nodeId} mark={props.machineStatus} />}</If>}>
+        {(held) => <SpaceStatusMark {...props.spaceStatus} spaceId={held().id} />}
+      </If>
+    )}>
       <View role="image" accessibilityLabel={t("sessions.sidebar.group.worktreeMissing")}><Icon name="alert" class="size-3 text-status-warning" /></View>
-    ) : space ? <SpaceStatusMark {...props.spaceStatus} spaceId={space.id} /> : machine ? <MachineStatusMark nodeId={machine.nodeId} mark={props.machineStatus} /> : null;
-    const pin = work?.pinned && !props.inPinnedZone ? (
+    </If>
+  );
+  const pin = () => (
+    <If when={Boolean(work()?.pinned && !props.inPinnedZone)}>
       <View role="image" accessibilityLabel={t("sessions.sidebar.session.status.pinned")}><Icon name="pushpin" class="size-3 text-muted-foreground" /></View>
-    ) : null;
-    const directoryMark = row.group.directory ? <DirectoryActionIndicator directory={row.group.directory} /> : null;
-    const state = work?.worktreeRemoving || work?.finishing ? <Spinner class="size-3" /> : activity ? <CollapsedActivityIndicator state={activity} /> : null;
-    const duration = work?.durationSessionId ? <SessionActivityDuration
-      sessionId={work.durationSessionId} running={Boolean(work.runningSessionId)} className={cx("shrink-0", MICRO)}
-      {...props.duration}
-    /> : null;
-    const marks = props.guestMarks ? <MobileGuestMarks {...props.guestMarks} onOpenRow={() => props.work?.open()} /> : null;
-    const refMark = props.refMark;
-    const ref = refMark ? (
-      <View class={cx("shrink-0 flex-row items-center gap-0.5 text-muted-foreground", MICRO)}>
-        <Image src={icons[refMark.icon]} class="size-3 tint-current" style={{ tintColor: refMark.color ?? undefined }} />
-        {row.detailed && refMark.text && <Text class="leading-none tabular-nums">{refMark.text}</Text>}
-      </View>
-    ) : null;
-    const rename = (indent: number, className?: string) => <MobileSessionRenameForm
-      testID={id("rename")} initialTitle={work?.title ?? ""} indent={indent} className={className}
-      placeholder={work?.branch ?? work?.spaceName ?? t("sessions.sidebar.work.rename.placeholder")}
-      onCancel={stopRename} onSubmit={(next: string) => { stopRename(); void props.work?.saveTitle(next); }}
-    />;
+    </If>
+  );
+  const directoryMark = () => <If when={group().directory}>{(directory) => <DirectoryActionIndicator directory={directory()} />}</If>;
+  const state = () => (
+    <If when={Boolean(work()?.worktreeRemoving || work()?.finishing)} else={<If when={activity()}>{(shown) => <CollapsedActivityIndicator state={shown()} />}</If>}>
+      <Spinner class="size-3" />
+    </If>
+  );
+  const duration = () => <If when={work()?.durationSessionId}>{(sessionId) => <SessionActivityDuration
+    sessionId={sessionId()} running={Boolean(work()?.runningSessionId)} className={cx("shrink-0", MICRO)}
+    {...props.duration}
+  />}</If>;
+  const marks = () => <If when={props.guestMarks}>{(held) => <MobileGuestMarks {...held()} onOpenRow={() => props.work?.open()} />}</If>;
+  const ref = () => <If when={props.refMark}>{(held) => (
+    <View class={cx("shrink-0 flex-row items-center gap-0.5 text-muted-foreground", MICRO)}>
+      <Image src={icons[held().icon]} class="size-3 tint-current" style={{ tintColor: held().color ?? undefined }} />
+      <If when={detailed() && held().text}><Text class="leading-none tabular-nums">{held().text}</Text></If>
+    </View>
+  )}</If>;
+  const secondName = () => {
+    const current = work();
+    if (!current?.secondName || (props.mixedProject && props.showProjectName && current.secondName === current.title)) return null;
+    return current.secondName;
+  };
+  const rename = (indent: () => number, className?: string) => <MobileSessionRenameForm
+    testID={id("rename")} initialTitle={work()?.title ?? ""} indent={indent()} className={className}
+    placeholder={work()?.branch ?? work()?.spaceName ?? t("sessions.sidebar.work.rename.placeholder")}
+    onCancel={stopRename} onSubmit={(next: string) => { stopRename(); void props.work?.saveTitle(next); }}
+  />;
+  const rowActions = computed(() => {
+    const { work } = props;
+    const heldSpace = space();
+    const heldWorktree = worktree();
     const swipe: RowAction[] = [];
     const menu: RowAction[] = [];
     if (work?.canMarkUnread) menu.push({
@@ -244,8 +272,8 @@ export function MobileWorktreeRow(props: MobileWorktreeRowProps) {
       menu.push(action);
       swipe.push(action);
     }
-    if (space) swipe.push({
-      id: "space", icon: "more", label: t("spaces.actions.menuAria", { label }), onClick: after(() => props.onOpenSpaceActions?.(space.id)),
+    if (heldSpace) swipe.push({
+      id: "space", icon: "more", label: t("spaces.actions.menuAria", { label: label() }), onClick: after(() => props.onOpenSpaceActions?.(heldSpace.id)),
     });
     if (work?.canPin) {
       const action: RowAction = {
@@ -262,160 +290,178 @@ export function MobileWorktreeRow(props: MobileWorktreeRowProps) {
       menu.push(action);
       swipe.push({ ...action, onClick: after(action.onClick) });
     }
-    if (work?.canDeleteWorktree && worktree) {
+    if (work?.canDeleteWorktree && heldWorktree) {
       const action: RowAction = {
         id: "delete", icon: "delete-bin", label: t("sessions.sidebar.group.actions.deleteWorktree"),
-        onClick: () => { if (work.project) props.requestWorktreeDelete?.({ id: work.project.id, path: worktree.projectDirectory }, worktree); },
+        onClick: () => { if (work.project) props.requestWorktreeDelete?.({ id: work.project.id, path: heldWorktree.projectDirectory }, heldWorktree); },
       };
       if (work.project) menu.push(action);
       swipe.push({ ...action, tone: "destructive", onClick: after(action.onClick) });
     }
-    const menuItem = (action: RowAction) => <MenuAction action={action} testID={id(`menu-${action.id}`)} />;
-    const actions = (
-      <MenuAvailability reason={work?.unavailable ?? null}>
-        {menu.slice(0, takeOverAt).map(menuItem)}
-        {worktree && <TakeOverWorktreeItem {...props.takeOver} path={work?.directory ?? null} Item={TakeOverMenuItem} iconClassName="me-1 size-4" />}
-        {menu.slice(takeOverAt).filter(({ id }) => id !== "archive" && id !== "delete").map(menuItem)}
-        {work?.lead && <ContextMenuItem testID={id("menu-lead")} onSelect={() => props.onLeadAppearance?.()}>
-          <LeadAvatarIcon sessionId={work.lead.session.id} avatar={work.lead.avatar} shownLeadAvatar={props.shownLeadAvatar} className="me-1 size-4" />
+    return { menu, swipe: work?.unavailable ? [] : swipe, takeOverAt };
+  });
+  const menuItems = (part: (list: { menu: RowAction[]; takeOverAt: number }) => RowAction[]) => (
+    <Each of={part(rowActions())} key={(action) => action.id}>{(action) => <MenuAction action={action()} testID={id(`menu-${action().id}`)} />}</Each>
+  );
+  const isRemoval = (action: RowAction) => action.id === "archive" || action.id === "delete";
+  const menuActions = () => (
+    <MenuAvailability reason={work()?.unavailable ?? null}>
+      {menuItems(({ menu, takeOverAt }) => menu.slice(0, takeOverAt))}
+      <If when={worktree()}><TakeOverWorktreeItem {...props.takeOver} path={work()?.directory ?? null} Item={TakeOverMenuItem} iconClassName="me-1 size-4" /></If>
+      {menuItems(({ menu, takeOverAt }) => menu.slice(takeOverAt).filter((action) => !isRemoval(action)))}
+      <If when={work()?.lead}>{(held) => (
+        <ContextMenuItem testID={id("menu-lead")} onSelect={() => props.onLeadAppearance?.()}>
+          <LeadAvatarIcon sessionId={held().session.id} avatar={held().avatar} shownLeadAvatar={props.shownLeadAvatar} className="me-1 size-4" />
           <Text>{t("sessions.sidebar.session.menu.leadAppearance")}</Text>
-        </ContextMenuItem>}
-        {menu.filter(({ id }) => id === "archive" || id === "delete").map(menuItem)}
-      </MenuAvailability>
-    );
-    return (
-      <MobileRowMenu testID={id("menu")} disabled={revealed || props.renaming || work?.worktreeRemoving} menu={actions}>
-        <MobileSwipeActionsRow
-          testID={props.testID} revealed={revealed} onRevealedChange={setRevealed}
-          actionsWidth={work?.unavailable ? 0 : swipe.length * ROW_ACTION_SLOT_WIDTH} dataActiveSession={selected}
-          contentClassName={cx(ROW, selected && MOBILE_ACTIVE_ROW_CLASS, work?.worktreeRemoving && "opacity-60")}
-          actions={<SwipeActions testID={props.testID} actions={work?.unavailable ? [] : swipe} revealed={revealed} />}
-        >
-          {row.detailed ? (
-            <MobileTwoLineLayout
-              testID={id("open")} indent={geometry.detailedLeft(row.depth)} onSelect={props.renaming ? undefined : select}
-              ariaLabel={openLabel} chevron={chevron}
-              firstLine={props.renaming ? rename(0, "h-[1lh] pe-0 text-[13.5px]") : <>{lead}{title}{placeStatus}{pin}{directoryMark}{state}{duration}</>}
-              secondLine={<>
-                {machineMark}<ProjectMarks {...props} />{branchMark}
-                {work?.secondName && !(props.mixedProject && props.showProjectName && work.secondName === work.title)
-                  && <Text class={cx("min-w-0 shrink truncate", MICRO)}>{work.secondName}</Text>}
-                <View class="ms-auto shrink-0 flex-row items-center gap-1.5">{ref}{marks}</View>
-              </>}
-            />
-          ) : <>
-            {chevron ? <MobileSlotChevron slotLeft={geometry.slotLeft(row.depth)}>{chevron}</MobileSlotChevron>
-              : <MobileSlotMark slotLeft={geometry.slotLeft(row.depth)}>{machineMark ?? branchMark}</MobileSlotMark>}
-            {props.renaming ? rename(geometry.textLeft(row.depth)) : (
-              <RowButton testID={id("open")} label={openLabel} indent={geometry.textLeft(row.depth)} onPress={select}>
-                {chevron ? machineMark : null}{machineMark ? branchMark : null}{lead}{title}{placeStatus}{pin}{ref}{marks}{directoryMark}{state}{duration}
-              </RowButton>
-            )}
-          </>}
-        </MobileSwipeActionsRow>
-      </MobileRowMenu>
-    );
-  };
+        </ContextMenuItem>
+      )}</If>
+      {menuItems(({ menu }) => menu.filter(isRemoval))}
+    </MenuAvailability>
+  );
+  const line = () => <>{lead()}{title()}{placeStatus()}{pin()}</>;
+  const content = () => detailed() ? (
+    <MobileTwoLineLayout
+      testID={id("open")} indent={props.geometry.detailedLeft(props.row.depth)} onSelect={props.renaming ? undefined : select}
+      ariaLabel={openLabel()} chevron={chevron()}
+      firstLine={<If when={props.renaming} else={<>{line()}{directoryMark()}{state()}{duration()}</>}>{rename(() => 0, "h-[1lh] pe-0 text-[13.5px]")}</If>}
+      secondLine={<>
+        {machineMark()}<ProjectMarks {...props} />{branchMark()}
+        <If when={secondName()}>{(name) => <Text class={cx("min-w-0 shrink truncate", MICRO)}>{name()}</Text>}</If>
+        <View class="ms-auto shrink-0 flex-row items-center gap-1.5">{ref()}{marks()}</View>
+      </>}
+    />
+  ) : <>
+    {expandable() ? <MobileSlotChevron slotLeft={props.geometry.slotLeft(props.row.depth)}>{chevron()}</MobileSlotChevron>
+      : <MobileSlotMark slotLeft={props.geometry.slotLeft(props.row.depth)}>{machineMarked() ? machineMark() : branchMark()}</MobileSlotMark>}
+    <If when={props.renaming} else={(
+      <RowButton testID={id("open")} label={openLabel()} indent={props.geometry.textLeft(props.row.depth)} onPress={select}>
+        {expandable() ? machineMark() : null}{machineMarked() ? branchMark() : null}{line()}{ref()}{marks()}{directoryMark()}{state()}{duration()}
+      </RowButton>
+    )}>{rename(() => props.geometry.textLeft(props.row.depth))}</If>
+  </>;
+  return (
+    <MobileRowMenu testID={id("menu")} disabled={revealed() || props.renaming || work()?.worktreeRemoving} menu={menuActions()}>
+      <MobileSwipeActionsRow
+        testID={props.testID} revealed={revealed()} onRevealedChange={setRevealed}
+        actionsWidth={rowActions().swipe.length * ROW_ACTION_SLOT_WIDTH} dataActiveSession={selected()}
+        contentClassName={cx(ROW, selected() && MOBILE_ACTIVE_ROW_CLASS, work()?.worktreeRemoving && "opacity-60")}
+        actions={<SwipeActions testID={props.testID} actions={rowActions().swipe} revealed={revealed()} />}
+      >
+        {content()}
+      </MobileSwipeActionsRow>
+    </MobileRowMenu>
+  );
 }
 
 export function MobileRunRow(props: MobileRunRowProps) {
+  const id = (part: string) => slotID(props.testID, part);
+  const run = () => props.row.run;
+  const revealed = () => props.revealed === true;
+  const detailed = computed(() => props.row.detailed);
+  const expandable = computed(() => props.row.laneNodes.length > 0);
+  const active = computed(() => props.work?.isActive);
   const setRevealed = (next: boolean) => props.onRevealedChange?.(props.row.key, next);
   const select = () => props.revealed ? setRevealed(false) : props.work?.open();
   const startRename = () => props.onStartRename?.(props.row.key);
   const stopRename = () => props.onStopRename?.();
-  const after = (run: () => void) => () => { setRevealed(false); run(); };
-  return () => {
-    const { row, geometry, work } = props;
-    const id = (part: string) => slotID(props.testID, part);
-    const revealed = props.revealed === true;
-    const { run } = row;
-    const mark = <ArrowsMerge class="size-3.5 shrink-0 text-muted-foreground" />;
-    const activity = props.activityState ? <CollapsedActivityIndicator state={props.activityState} /> : null;
-    const chevron = row.laneNodes.length ? <MobileRowChevron
-      testID={id("expand")} kind="run" label={run.title} expanded={row.expanded} onToggle={() => props.toggleParent(row.expansionKey)}
-    /> : null;
-    const title = <Text testID={id("title")} class={cx(TITLE, work?.isActive ? MOBILE_ACTIVE_TITLE_CLASS : REST_TITLE)}>{run.title}</Text>;
-    const rename = (indent: number, className?: string) => <MobileSessionRenameForm
-      testID={id("rename")} initialTitle={run.title} indent={indent} className={className}
-      onSubmit={(next: string) => { stopRename(); void props.work?.rename(next); }} onCancel={stopRename}
-    />;
-    const ariaLabel = t("sessions.sidebar.run.openOverviewAria", { title: run.title });
-    const actions: RowAction[] = [];
-    if (work?.sessionWorkEnabled) actions.push({
+  const after = (action: () => void) => () => { setRevealed(false); action(); };
+  const mark = () => <ArrowsMerge class="size-3.5 shrink-0 text-muted-foreground" />;
+  const activity = () => <If when={props.activityState}>{(state) => <CollapsedActivityIndicator state={state()} />}</If>;
+  const chevron = () => expandable() ? <MobileRowChevron
+    testID={id("expand")} kind="run" label={run().title} expanded={props.row.expanded} onToggle={() => props.toggleParent(props.row.expansionKey)}
+  /> : null;
+  const title = () => <Text testID={id("title")} class={cx(TITLE, active() ? MOBILE_ACTIVE_TITLE_CLASS : REST_TITLE)}>{run().title}</Text>;
+  const rename = (indent: () => number, className?: string) => <MobileSessionRenameForm
+    testID={id("rename")} initialTitle={run().title} indent={indent()} className={className}
+    onSubmit={(next: string) => { stopRename(); void props.work?.rename(next); }} onCancel={stopRename}
+  />;
+  const ariaLabel = () => t("sessions.sidebar.run.openOverviewAria", { title: run().title });
+  const actions = (): RowAction[] => {
+    const { work } = props;
+    const list: RowAction[] = [];
+    if (work?.sessionWorkEnabled) list.push({
       id: "work", icon: work.inWork ? "check" : "eye", tone: work.inWork ? "success" : undefined,
       label: workLabel(work.inWork), disabled: work.busy, onClick: after(() => { void work.toggleWork(); }),
     });
-    actions.push(
+    list.push(
       { id: "overview", icon: "git-merge", glyph: <ArrowsMerge class="size-[18px]" />, label: t("sessions.sidebar.run.menu.openOverview"), onClick: after(() => props.work?.openOverview()) },
       { id: "rename", icon: "edit", label: t("multirun.overview.rename.aria"), onClick: startRename },
       { id: "archive", icon: "archive", label: t("multirun.overview.archive.action"), disabled: work?.busy, onClick: after(() => { void props.work?.archive(); }) },
     );
-    const providerLogos = <MobileRunProviderLogos providerIDs={run.providerIDs} providerLogos={props.providerLogos} />;
-    const laneCount = run.lanes.length;
-    return <MobileSwipeActionsRow
-      testID={props.testID} actionsWidth={actions.length * ROW_ACTION_SLOT_WIDTH} revealed={revealed}
-      onRevealedChange={setRevealed} dataActiveSession={work?.isActive}
-      contentClassName={cx(ROW, work?.isActive && MOBILE_ACTIVE_ROW_CLASS)}
-      actions={<SwipeActions actions={actions} testID={props.testID} revealed={revealed} />}
-    >
-      {row.detailed ? (
-        <MobileTwoLineLayout
-          testID={id("open")} indent={geometry.detailedLeft(row.depth)} onSelect={props.renaming ? undefined : select} ariaLabel={ariaLabel}
-          chevron={chevron} firstLine={props.renaming ? rename(0, "h-[1lh] pe-0 text-[13.5px]") : <>{title}{activity}</>}
-          secondLine={<>
-            <ProjectMarks {...props} />{mark}
-            <Text class={cx("min-w-0 flex-auto truncate", MICRO)}>
-              {t(laneCount === 1 ? "sessions.sidebar.run.laneCountSingle" : "sessions.sidebar.run.laneCountPlural", { count: laneCount })}
-            </Text>
-            {providerLogos}
-          </>}
-        />
-      ) : <>
-        {chevron ? <MobileSlotChevron slotLeft={geometry.slotLeft(row.depth)}>{chevron}</MobileSlotChevron>
-          : <MobileSlotMark slotLeft={geometry.slotLeft(row.depth)}>{mark}</MobileSlotMark>}
-        {props.renaming ? rename(geometry.textLeft(row.depth)) : (
-          <RowButton testID={id("open")} label={ariaLabel} indent={geometry.textLeft(row.depth)} onPress={select}>
-            {title}{providerLogos}{activity}
-          </RowButton>
-        )}
-      </>}
-    </MobileSwipeActionsRow>;
+    return list;
   };
+  const actionCount = computed(() => props.work?.sessionWorkEnabled ? 4 : 3);
+  const providerLogos = () => <MobileRunProviderLogos providerIDs={run().providerIDs} providerLogos={props.providerLogos} />;
+  const laneCount = () => run().lanes.length;
+  const content = () => detailed() ? (
+    <MobileTwoLineLayout
+      testID={id("open")} indent={props.geometry.detailedLeft(props.row.depth)} onSelect={props.renaming ? undefined : select} ariaLabel={ariaLabel()}
+      chevron={chevron()} firstLine={<If when={props.renaming} else={<>{title()}{activity()}</>}>{rename(() => 0, "h-[1lh] pe-0 text-[13.5px]")}</If>}
+      secondLine={<>
+        <ProjectMarks {...props} />{mark()}
+        <Text class={cx("min-w-0 flex-auto truncate", MICRO)}>
+          {t(laneCount() === 1 ? "sessions.sidebar.run.laneCountSingle" : "sessions.sidebar.run.laneCountPlural", { count: laneCount() })}
+        </Text>
+        {providerLogos()}
+      </>}
+    />
+  ) : <>
+    {expandable() ? <MobileSlotChevron slotLeft={props.geometry.slotLeft(props.row.depth)}>{chevron()}</MobileSlotChevron>
+      : <MobileSlotMark slotLeft={props.geometry.slotLeft(props.row.depth)}>{mark()}</MobileSlotMark>}
+    <If when={props.renaming} else={(
+      <RowButton testID={id("open")} label={ariaLabel()} indent={props.geometry.textLeft(props.row.depth)} onPress={select}>
+        {title()}{providerLogos()}{activity()}
+      </RowButton>
+    )}>{rename(() => props.geometry.textLeft(props.row.depth))}</If>
+  </>;
+  return (
+    <MobileSwipeActionsRow
+      testID={props.testID} actionsWidth={actionCount() * ROW_ACTION_SLOT_WIDTH} revealed={revealed()}
+      onRevealedChange={setRevealed} dataActiveSession={active()}
+      contentClassName={cx(ROW, active() && MOBILE_ACTIVE_ROW_CLASS)}
+      actions={<SwipeActions actions={actions()} testID={props.testID} revealed={revealed()} />}
+    >
+      {content()}
+    </MobileSwipeActionsRow>
+  );
 }
 
 export function MobileDraftRow(props: MobileDraftRowProps) {
+  const id = (part: string) => slotID(props.testID, part);
   const setRevealed = (next: boolean) => props.onRevealedChange?.(props.row.key, next);
   const select = () => props.revealed ? setRevealed(false) : props.work?.open();
-  return () => {
-    const { row, geometry, work } = props;
-    const id = (part: string) => slotID(props.testID, part);
-    const pen = <Icon name="edit" class="size-3 text-muted-foreground" />;
-    const firstLine = work?.firstLine ?? row.draft.text.split(/\r?\n/).find((line) => line.trim())?.trim() ?? "";
-    const attachmentCount = work?.attachmentCount ?? row.draft.attachments.length;
-    const attachment = firstLine && attachmentCount > 0 ? <Icon testID={id("attachment")} name="attachment-2" class="size-3 text-muted-foreground" /> : null;
-    const detailed = row.detailed && Boolean(props.mixedProject || props.branch || attachment);
-    const label = work?.label ?? (firstLine || t(attachmentCount === 1 ? "sessions.sidebar.draft.attachmentsSingle" : "sessions.sidebar.draft.attachmentsPlural", { count: attachmentCount }));
-    const ariaLabel = t("sessions.sidebar.draft.openAria", { label });
-    const title = <Text testID={id("title")} class={cx(TITLE, "italic", work?.selected ? MOBILE_ACTIVE_TITLE_CLASS : REST_TITLE)}>{label}</Text>;
-    return <MobileSwipeActionsRow
+  const draft = () => props.row.draft;
+  const selected = computed(() => props.work?.selected);
+  const firstLine = () => props.work?.firstLine ?? draft().text.split(/\r?\n/).find((line) => line.trim())?.trim() ?? "";
+  const attachmentCount = () => props.work?.attachmentCount ?? draft().attachments.length;
+  const attached = computed(() => Boolean(firstLine()) && attachmentCount() > 0);
+  const detailed = computed(() => props.row.detailed && Boolean(props.mixedProject || props.branch || attached()));
+  const label = () => props.work?.label ?? (firstLine() || t(attachmentCount() === 1 ? "sessions.sidebar.draft.attachmentsSingle" : "sessions.sidebar.draft.attachmentsPlural", { count: attachmentCount() }));
+  const ariaLabel = () => t("sessions.sidebar.draft.openAria", { label: label() });
+  const pen = () => <Icon name="edit" class="size-3 text-muted-foreground" />;
+  const attachment = () => <Icon testID={id("attachment")} name="attachment-2" class="size-3 text-muted-foreground" />;
+  const title = () => <Text testID={id("title")} class={cx(TITLE, "italic", selected() ? MOBILE_ACTIVE_TITLE_CLASS : REST_TITLE)}>{label()}</Text>;
+  const content = () => detailed() ? <MobileTwoLineLayout
+    testID={id("open")} indent={props.geometry.detailedLeft(props.row.depth)} onSelect={select} ariaLabel={ariaLabel()} chevron={null} firstLine={title()}
+    secondLine={<>
+      <ProjectMarks {...props} />{pen()}
+      <If when={props.branch}>{(branch) => <Text class={cx("min-w-0 shrink truncate", MICRO)}>{branch()}</Text>}</If>
+      <If when={attached()}><View class="ms-auto shrink-0 flex-row items-center">{attachment()}</View></If>
+    </>}
+  /> : <>
+    <MobileSlotMark slotLeft={props.geometry.slotLeft(props.row.depth)}>{pen()}</MobileSlotMark>
+    <RowButton testID={id("open")} label={ariaLabel()} indent={props.geometry.textLeft(props.row.depth)} onPress={select}>{title()}<If when={attached()}>{attachment()}</If></RowButton>
+  </>;
+  return (
+    <MobileSwipeActionsRow
       testID={props.testID} actionsWidth={ROW_ACTION_SLOT_WIDTH} revealed={props.revealed === true}
-      onRevealedChange={setRevealed} dataActiveSession={work?.selected} contentClassName={cx(ROW, work?.selected && MOBILE_ACTIVE_ROW_CLASS)}
+      onRevealedChange={setRevealed} dataActiveSession={selected()} contentClassName={cx(ROW, selected() && MOBILE_ACTIVE_ROW_CLASS)}
       actions={<MobileSwipeAction
         testID={id("swipe-discard")} icon="close" tone="destructive" label={t("sessions.sidebar.draft.discard")}
         revealed={props.revealed === true} onClick={() => { setRevealed(false); props.work?.discard(); }}
       />}
     >
-      {detailed ? <MobileTwoLineLayout
-        testID={id("open")} indent={geometry.detailedLeft(row.depth)} onSelect={select} ariaLabel={ariaLabel} chevron={null} firstLine={title}
-        secondLine={<>
-          <ProjectMarks {...props} />{pen}
-          {props.branch && <Text class={cx("min-w-0 shrink truncate", MICRO)}>{props.branch}</Text>}
-          {attachment && <View class="ms-auto shrink-0 flex-row items-center">{attachment}</View>}
-        </>}
-      /> : <>
-        <MobileSlotMark slotLeft={geometry.slotLeft(row.depth)}>{pen}</MobileSlotMark>
-        <RowButton testID={id("open")} label={ariaLabel} indent={geometry.textLeft(row.depth)} onPress={select}>{title}{attachment}</RowButton>
-      </>}
-    </MobileSwipeActionsRow>;
-  };
+      {content()}
+    </MobileSwipeActionsRow>
+  );
 }

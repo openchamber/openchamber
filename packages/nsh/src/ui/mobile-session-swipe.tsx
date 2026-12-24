@@ -1,4 +1,4 @@
-import { Clipboard, cleanup, createAnimatedValue, effect, signal, untracked, View } from "nsh";
+import { Clipboard, cleanup, computed, createAnimatedValue, effect, signal, untracked, View } from "nsh";
 import type { GestureResponderEvent, JSX } from "nsh";
 
 import { direction, t } from "../lib/i18n";
@@ -34,7 +34,7 @@ export type MobileSwipeActionsRowProps = {
 export function MobileSwipeActionsRow(props: MobileSwipeActionsRowProps) {
   const layoutDirection = () => props.direction ?? direction();
   const sign = () => layoutDirection() === "rtl" ? -1 : 1;
-  const restingOffset = () => props.revealed ? props.actionsWidth * sign() : 0;
+  const restingOffset = computed(() => props.revealed ? props.actionsWidth * sign() : 0);
   const left = signal(restingOffset());
   const translation = createAnimatedValue(0);
   const actionsShown = signal(left() !== 0);
@@ -219,27 +219,27 @@ export function MobileSessionRowActions(props: MobileSessionRowActionsProps) {
         class={NEUTRAL_ACTION}
         onPress={props.onArchive}
       />
-      {props.pin ? (
+      <If when={props.pin}>{(pin) => (
         <RowAction
           id={id("pin")}
           revealed={props.revealed}
-          label={props.pin.pinned ? t("sessions.sidebar.session.menu.unpin") : t("sessions.sidebar.session.menu.pin")}
-          icon={props.pin.pinned ? "unpin" : "pushpin"}
+          label={pin().pinned ? t("sessions.sidebar.session.menu.unpin") : t("sessions.sidebar.session.menu.pin")}
+          icon={pin().pinned ? "unpin" : "pushpin"}
           class={NEUTRAL_ACTION}
-          onPress={() => { props.pin?.onToggle(); props.onRevealedChange?.(false); }}
+          onPress={() => { pin().onToggle(); props.onRevealedChange?.(false); }}
         />
-      ) : null}
-      {props.work ? (
+      )}</If>
+      <If when={props.work}>{(work) => (
         <RowAction
           id={id("work")}
           revealed={props.revealed}
-          label={props.work.inWork ? t("sessions.sidebar.session.work.markDone") : t("sessions.sidebar.session.work.track")}
-          icon={props.work.inWork ? "check" : "eye"}
-          large={props.work.inWork}
-          class={`active:opacity-80 ${props.work.inWork ? "text-status-success" : NEUTRAL_ACTION}`}
-          onPress={() => { props.work?.onToggle(); props.onRevealedChange?.(false); }}
+          label={work().inWork ? t("sessions.sidebar.session.work.markDone") : t("sessions.sidebar.session.work.track")}
+          icon={work().inWork ? "check" : "eye"}
+          large={work().inWork}
+          class={`active:opacity-80 ${work().inWork ? "text-status-success" : NEUTRAL_ACTION}`}
+          onPress={() => { work().onToggle(); props.onRevealedChange?.(false); }}
         />
-      ) : null}
+      )}</If>
       <RowAction
         id={id(props.confirmingDelete ? "confirm-delete" : "delete")}
         revealed={props.revealed}

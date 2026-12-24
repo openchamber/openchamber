@@ -15,6 +15,7 @@ import { DropdownMenu, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparato
 import { GuestIcon } from "./guest-rail-icon";
 import { Icon } from "./icon";
 import type { IconName } from "./icon";
+import { liveProps } from "./live-props";
 import { MobileDeleteWorktreeDialog } from "./mobile-delete-worktree-dialog";
 import { fullWindowDialogTopInset, MOBILE_HEADER_BUTTON_CLASS, MOBILE_HEADER_CLASS } from "./mobile-header/mobile-header";
 import { MobileOverlayPanel } from "./mobile-overlay-panel/mobile-overlay-panel";
@@ -385,13 +386,18 @@ export function MobileSessionsSheet(props: MobileSessionsSheetProps) {
     const listed = searchShown() ? query() : "";
     untracked(() => props.onSearchQueryChange?.(listed));
   });
+  const sidebarProps = liveProps(() => props.sidebarProps ?? {});
+  const listProps = liveProps(() => props.listProps ?? {});
+  const renderList = (list: Parameters<typeof MobileSessionList>[0]) => (
+    <MobileSessionList {...list} {...listProps} closeSidebar={close} openId={openId()}
+      projectActions={{ openProjectEdit: editProject.set, openNewWorktree }} requestWorktreeDelete={(project, worktree) => deleting.set({ project, worktree })} />
+  );
   // Evaluating the sidebar spread in body() would subscribe the whole sheet
   // body, including its footer, to replacements of the sidebar props.
   const sidebar = () => (
-    <SessionSidebar {...props.sidebarProps} mobileVariant isVisible={listActive()}
+    <SessionSidebar {...sidebarProps} mobileVariant isVisible={listActive()}
       phone={{ searchQuery: searchShown() ? query() : "", searchScope: scope(), clearSearch: () => changeQuery(""), onSearchStatusChange: status.set,
-        renderList: (list: Parameters<typeof MobileSessionList>[0]) => <MobileSessionList {...list} {...props.listProps} closeSidebar={close} openId={openId()}
-          projectActions={{ openProjectEdit: editProject.set, openNewWorktree }} requestWorktreeDelete={(project, worktree) => deleting.set({ project, worktree })} /> }} />
+        renderList }} />
   );
   const body = () => <>
     <View testID={id("header")} class={`${MOBILE_HEADER_CLASS} ${drawer() ? "" : "border-b border-edge"}`}>

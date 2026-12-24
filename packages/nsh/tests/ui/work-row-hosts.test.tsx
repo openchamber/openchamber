@@ -36,3 +36,31 @@ test("a session on another machine reads as offline only until the machine answe
   await app.waitFor("text:Release notes");
   expect(app.count(offline)).toBe(0);
 });
+
+for (const [kind, key] of [["run", "f2"], ["session", "f3"], ["worktree", "f4"]] as const) {
+  test(`a half-typed name of a ${kind} on a phone survives a change of the list`, async () => {
+    const app = await open("./work-row-hosts-app.tsx");
+    const field = `label:${t("sessions.sidebar.session.rename.save")}`;
+    const input = `role:textbox`;
+    await app.keyboard.press("f8");
+    await app.waitFor(openRun);
+    await app.keyboard.press(key);
+    await app.waitFor(field);
+    await app.type(input, "Checks again");
+    await app.keyboard.press("f7");
+    await app.waitFor("text:change:2");
+    await app.keyboard.press("x");
+    expect(app.value(input)).toBe("Checks againx");
+  });
+}
+
+test("a folder in a phone's list closes and opens again", async () => {
+  const app = await open("./work-row-hosts-app.tsx");
+  const close = `label:${t("sessions.sidebar.folderItem.collapseAria", { folderName: "Ideas" })}`;
+  const reopen = `label:${t("sessions.sidebar.folderItem.expandAria", { folderName: "Ideas" })}`;
+  await app.keyboard.press("f8");
+  await app.press(close);
+  await app.waitFor(reopen);
+  await app.press(reopen);
+  await app.waitFor(close);
+});
