@@ -70,7 +70,7 @@ export function AboutSettingsFixture() {
     <I18nProvider>
       <TooltipProvider>
         <div style={{ padding: 16 }}>
-          <div data-testid={state.id} dir={state.direction} className="space-y-6" style={{ width: state.width }}>
+          <div data-testid={state.id} dir={state.direction} style={{ width: state.width }}>
             {mounted ? <AboutSettings initialUpdateDialogOpen={state.initialDialog} /> : null}
           </div>
           <Tagger apply={(root) => {

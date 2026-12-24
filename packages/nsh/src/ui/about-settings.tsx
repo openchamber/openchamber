@@ -322,7 +322,7 @@ export function AboutSettings(props: AboutSettingsProps) {
       {isChecking ? <Spinner class="size-4" /> : null}
       {note(t(isChecking ? "settings.openchamber.about.state.checking" : "settings.openchamber.about.state.upToDate"))}
     </> : null;
-    const valueRow = { alignEnd: false, controlClass: "min-h-8 flex-wrap" };
+    const valueRow = { alignEnd: false, controlClass: "min-h-8 flex-wrap content-center" };
     const value = (version: string) => note(version, `${MUTED} font-mono`);
     return (
       <View testID={props.testID} class="w-full">
