@@ -134,6 +134,13 @@ export function SidebarScreen(props: SidebarScreenProps) {
     unresolvedWorktreeProjectPaths: NO_DIRECTORIES,
     get projectView() { return view.state(); },
   };
+  const collection: NonNullable<SessionSidebarProps["collection"]> = {
+    get model() { return sidebar.model(); },
+    scrollerActions: sidebar.scrollerActions,
+    sessionFolders: sidebar.sessionFolders,
+    get searchStatus() { return sidebar.searchStatus(); },
+    get searchTotalCount() { return sidebar.searchTotalCount(); },
+  };
 
   return (
     <>
@@ -157,13 +164,7 @@ export function SidebarScreen(props: SidebarScreenProps) {
         }}
         topology={sidebar.topology()}
         view={sidebarView}
-        collection={{
-          model: sidebar.model(),
-          scrollerActions: sidebar.scrollerActions,
-          sessionFolders: sidebar.sessionFolders,
-          searchStatus: sidebar.searchStatus(),
-          searchTotalCount: sidebar.searchTotalCount(),
-        }}
+        collection={collection}
         search={{
           query: query(),
           scope: scope(),

@@ -65,21 +65,21 @@ function VisibleCollection(props: SessionProjectCollectionProps) {
   effect(() => props.view.onSearchStatusChange(props.searchStatus ?? idle));
   effect(() => props.view.onSearchMatchCountChange(props.searchTotalCount === undefined ? props.model.rowModel.searchMatchCount : props.searchTotalCount));
   cleanup(() => props.view.onSearchMatchCountChange(0));
-  const scrollerModel = (): SessionProjectCollectionScroller["model"] => ({
+  const scrollerModel = computed((): SessionProjectCollectionScroller["model"] => ({
     ...props.model,
     get emptyState() { return props.view.emptyState; },
-    searchEmptyState: props.view.searchEmptyState,
-  });
-  const scrollerView = (): SessionProjectCollectionScroller["view"] => ({
-    homeDirectory: props.view.homeDirectory,
-    hasSessionSearchQuery: props.view.hasSessionSearchQuery,
-    hideDirectoryControls: props.view.hideDirectoryControls,
-    mobileVariant: props.view.mobileVariant,
-    alwaysShowActions: props.actions.alwaysShowActions,
-    isVSCode: props.topology.isVSCode,
-    projectSortOrder: props.view.projectSortOrder,
-  });
-  const scrollerActions = (): SessionProjectCollectionScroller["actions"] => ({
+    get searchEmptyState() { return props.view.searchEmptyState; },
+  }));
+  const scrollerView: SessionProjectCollectionScroller["view"] = {
+    get homeDirectory() { return props.view.homeDirectory; },
+    get hasSessionSearchQuery() { return props.view.hasSessionSearchQuery; },
+    get hideDirectoryControls() { return props.view.hideDirectoryControls; },
+    get mobileVariant() { return props.view.mobileVariant; },
+    get alwaysShowActions() { return props.actions.alwaysShowActions; },
+    get isVSCode() { return props.topology.isVSCode; },
+    get projectSortOrder() { return props.view.projectSortOrder; },
+  };
+  const scrollerActions = computed((): SessionProjectCollectionScroller["actions"] => ({
     ...props.scrollerActions,
     toggleProject: props.actions.projectViewActions.toggleProject,
     setActiveProjectIdOnly: props.actions.setActiveProjectIdOnly,
@@ -91,17 +91,14 @@ function VisibleCollection(props: SessionProjectCollectionProps) {
     removeProject: props.actions.removeProject,
     reorderProjects: props.actions.reorderProjects,
     renderProjectStatusIndicator: props.actions.renderProjectStatusIndicator,
-  });
+  }));
   const renderList = computed(() => props.view.renderList);
   const scroller = () => {
     const custom = renderList();
     if (custom) {
-      const model = computed(scrollerModel);
-      const view = computed(scrollerView);
-      const actions = computed(scrollerActions);
-      return untracked(() => custom({ get model() { return model(); }, get view() { return view(); }, get actions() { return actions(); } }));
+      return untracked(() => custom({ get model() { return scrollerModel(); }, view: scrollerView, get actions() { return scrollerActions(); } }));
     }
-    return <SessionProjectScroller model={scrollerModel()} view={scrollerView()} actions={scrollerActions()} />;
+    return <SessionProjectScroller model={scrollerModel()} view={scrollerView} actions={scrollerActions()} />;
   };
   const enter = (event: MouseEvent) => {
     if (event.pointerType !== "mouse" || !props.view.isVisible || props.view.projectSortOrder !== "recent" || !props.holdProjectOrder) return;

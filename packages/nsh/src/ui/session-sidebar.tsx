@@ -242,6 +242,51 @@ export function SessionSidebar(props: SessionSidebarProps) {
     </View>
   );
 
+  const collectionView: CollectionView = {
+    get isVisible() { return visible(); },
+    get hasSessionSearchQuery() { return hasSearch(); },
+    get searchText() { return searchText(); },
+    get searchScope() { return searchScope(); },
+    get activeProjectId() { return props.view?.activeProjectId ?? null; },
+    get showInlineArchived() { return isVSCode() && props.view?.showArchivedSessions === true; },
+    get useGroupedSections() { return !isVSCode(); },
+    get homeDirectory() { return props.view?.homeDirectory ?? null; },
+    get mobileVariant() { return mobile(); },
+    get hideDirectoryControls() { return props.hideDirectoryControls ?? false; },
+    get showOnlyMainWorkspace() { return props.showOnlyMainWorkspace ?? false; },
+    get isDesktopShellRuntime() { return props.view?.isDesktopShellRuntime ?? false; },
+    get projectSortOrder() { return props.view?.projectSortOrder ?? "manual"; },
+    get emptyState() { return empty(); },
+    get searchEmptyState() { return <SidebarSearchEmptyState testID={part("empty-search")} />; },
+    get isSessionsLoading() { return props.view?.isSessionsLoading ?? false; },
+    get isWorktreeTopologyLoading() { return props.view?.isWorktreeTopologyLoading ?? false; },
+    get unresolvedWorktreeProjectPaths() { return props.view?.unresolvedWorktreeProjectPaths ?? NO_UNRESOLVED; },
+    get projectView() { return props.view?.projectView ?? EMPTY_PROJECT_VIEW; },
+    onSearchMatchCountChange: searchMatchCount.set,
+    get onSearchStatusChange() { return props.phone?.onSearchStatusChange ?? searchStatus.set; },
+    get renderList() { return props.phone?.renderList; },
+  };
+  const collectionActions: CollectionActions = {
+    get rowActions() { return { allowReselect: props.allowReselect ?? false, onSessionSelected: props.onSessionSelected }; },
+    get alwaysShowActions() { return mobile() || props.view?.isTablet === true; },
+    get setActiveProjectIdOnly() { return props.actions?.setActiveProjectIdOnly ?? noop; },
+    get setSessionSwitcherOpen() { return props.actions?.setSessionSwitcherOpen ?? noop; },
+    get openNewSessionDraft() { return props.actions?.openNewSessionDraft ?? noop; },
+    openNewWorktreeDialog: (project: { id: string; path: string }) => setWorktreeOpen(true, project),
+    openWorktreesPage: (id: string) => {
+      closeSwitcher();
+      props.actions?.openWorktreesPage?.(id);
+    },
+    openProjectEditDialog: editingProjectId.set,
+    get removeProject() { return props.actions?.removeProject ?? noop; },
+    get reorderProjects() { return props.actions?.reorderProjects ?? noop; },
+    get startSessionWorktreeMenuLoad() { return props.actions?.startSessionWorktreeMenuLoad ?? (() => ({ cachedTargets: [], refreshTargets: Promise.resolve([]) })); },
+    get initialActiveSessionByProject() { return props.actions?.initialActiveSessionByProject ?? NO_LAST_SELECTED; },
+    get persistActiveSessionByProject() { return props.actions?.persistActiveSessionByProject ?? noop; },
+    get projectViewActions() { return props.actions?.projectViewActions ?? NO_PROJECT_ACTIONS; },
+  };
+  const collectionScrollerActions = computed(() => ({ ...(props.collection?.scrollerActions ?? EMPTY_SCROLLER), openProjectPicker: () => props.actions?.openProjectPicker?.() }));
+
   const collection = () => (
     <SessionProjectCollection
       searchStatus={props.collection?.searchStatus}
@@ -250,52 +295,11 @@ export function SessionSidebar(props: SessionSidebarProps) {
       holdProjectOrder={props.collection?.holdProjectOrder}
       sessionFolders={props.collection?.sessionFolders}
       model={props.collection?.model ?? (hasSearch() ? EMPTY_SEARCH_MODEL : EMPTY_MODEL)}
-      scrollerActions={{ ...(props.collection?.scrollerActions ?? EMPTY_SCROLLER), openProjectPicker: () => props.actions?.openProjectPicker?.() }}
+      scrollerActions={collectionScrollerActions()}
       testID={part("collection")}
       topology={topology()}
-      view={{
-        isVisible: visible(),
-        hasSessionSearchQuery: hasSearch(),
-        searchText: searchText(),
-        searchScope: searchScope(),
-        activeProjectId: props.view?.activeProjectId ?? null,
-        showInlineArchived: isVSCode() && props.view?.showArchivedSessions === true,
-        useGroupedSections: !isVSCode(),
-        homeDirectory: props.view?.homeDirectory ?? null,
-        mobileVariant: mobile(),
-        hideDirectoryControls: props.hideDirectoryControls ?? false,
-        showOnlyMainWorkspace: props.showOnlyMainWorkspace ?? false,
-        isDesktopShellRuntime: props.view?.isDesktopShellRuntime ?? false,
-        projectSortOrder: props.view?.projectSortOrder ?? "manual",
-        get emptyState() { return empty(); },
-        searchEmptyState: <SidebarSearchEmptyState testID={part("empty-search")} />,
-        isSessionsLoading: props.view?.isSessionsLoading ?? false,
-        isWorktreeTopologyLoading: props.view?.isWorktreeTopologyLoading ?? false,
-        unresolvedWorktreeProjectPaths: props.view?.unresolvedWorktreeProjectPaths ?? NO_UNRESOLVED,
-        projectView: props.view?.projectView ?? EMPTY_PROJECT_VIEW,
-        onSearchMatchCountChange: searchMatchCount.set,
-        onSearchStatusChange: props.phone?.onSearchStatusChange ?? searchStatus.set,
-        renderList: props.phone?.renderList,
-      }}
-      actions={{
-        rowActions: { allowReselect: props.allowReselect ?? false, onSessionSelected: props.onSessionSelected },
-        alwaysShowActions: mobile() || props.view?.isTablet === true,
-        setActiveProjectIdOnly: props.actions?.setActiveProjectIdOnly ?? noop,
-        setSessionSwitcherOpen: props.actions?.setSessionSwitcherOpen ?? noop,
-        openNewSessionDraft: props.actions?.openNewSessionDraft ?? noop,
-        openNewWorktreeDialog: (project: { id: string; path: string }) => setWorktreeOpen(true, project),
-        openWorktreesPage: (id: string) => {
-          closeSwitcher();
-          props.actions?.openWorktreesPage?.(id);
-        },
-        openProjectEditDialog: editingProjectId.set,
-        removeProject: props.actions?.removeProject ?? noop,
-        reorderProjects: props.actions?.reorderProjects ?? noop,
-        startSessionWorktreeMenuLoad: props.actions?.startSessionWorktreeMenuLoad ?? (() => ({ cachedTargets: [], refreshTargets: Promise.resolve([]) })),
-        initialActiveSessionByProject: props.actions?.initialActiveSessionByProject ?? NO_LAST_SELECTED,
-        persistActiveSessionByProject: props.actions?.persistActiveSessionByProject ?? noop,
-        projectViewActions: props.actions?.projectViewActions ?? NO_PROJECT_ACTIONS,
-      }}
+      view={collectionView}
+      actions={collectionActions}
     />
   );
 
