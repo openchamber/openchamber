@@ -4,6 +4,7 @@ import { expectReactText } from "../helpers/react-text";
 
 import { t } from "../../src/lib/i18n";
 import { diffFailure, directory, failure, filePath, imagePath, oldImagePath } from "../../src/ui/nested-repository-changes.states";
+import theme from "../../theme/themes/openchamber.theme.json";
 import reactDark from "../../units/nested-repository-changes/react.dark.layout.json";
 import reactLight from "../../units/nested-repository-changes/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
@@ -90,4 +91,14 @@ describe("NestedRepositoryChanges", () => {
     await failed.press(part("failed-project", "open-project"));
     expect(probeCount(failed, `draft:nested-project:${directory}`)).toBe(0);
   });
+
+  for (const scheme of ["light", "dark"] as const) {
+    test(`change letters carry the colour of their state in ${scheme}`, async () => {
+      const app = await openUnit("nested-repository-changes", { colorScheme: scheme }, { state: idFor("base") });
+      const row = (path: string) => part("base", `file-${path}`);
+      await app.waitFor(row(filePath));
+      expect(app.spanStyle(`${row(filePath)} >> text:M`).color).toBe(theme.cssVars[scheme]["status-warning"]);
+      expect(app.spanStyle(`${row(imagePath)} >> text:R`).color).toBe(theme.cssVars[scheme]["muted-foreground"]);
+    });
+  }
 });

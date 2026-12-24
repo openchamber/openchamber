@@ -7,7 +7,7 @@ import { FILE_TREE_BASE_PADDING_PX, FILE_TREE_INDENT_PX } from "@/components/vie
 import { describeChange } from "@/components/views/git/changeStatus";
 
 import { direction, t, translate } from "../lib/i18n";
-import { cx } from "./class-names";
+import { cx, tokenTextClass } from "./class-names";
 import { formatDiffTotals } from "./diff-data";
 import { FileReviewedButton } from "./file-reviewed-button";
 import { createFileTreeDisclosure, FileTreeDisclosureBlock } from "./file-tree-disclosure";
@@ -65,8 +65,7 @@ export function FileList(props: FileListProps) {
                 <Text
                   accessibilityLabel={translate(descriptor.descriptionKey)}
                   tooltip={rowTooltip(<Text>{translate(descriptor.descriptionKey)}</Text>)}
-                  class={`w-4 shrink-0 text-center uppercase ${MICRO}`}
-                  style={{ color: descriptor.color }}
+                  class={cx("w-4 shrink-0 text-center uppercase", MICRO, tokenTextClass(descriptor.color))}
                 >
                   {descriptor.code}
                 </Text>

@@ -1,7 +1,8 @@
 import { expectReactBox } from "../helpers/react-box";
 import { expect, test } from "nsh/test";
 
-import { diffFileA, diffFileB, diffFileNavigationStates } from "../../src/ui/diff-file-navigation.states";
+import { diffFileA, diffFileB, diffFileNavigationStates, diffFiles } from "../../src/ui/diff-file-navigation.states";
+import theme from "../../theme/themes/openchamber.theme.json";
 import reactDark from "../../units/diff-file-navigation/react.dark.layout.json";
 import reactLight from "../../units/diff-file-navigation/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
@@ -80,3 +81,16 @@ test("keyboard activation selects the next visible file in the flat list", async
   expect(app.texts()).toContain(`Opened ${diffFileB}`);
   expect(probeCount(app, `diff-nav-list:select:${diffFileB}`)).toBe(1);
 });
+
+for (const scheme of ["light", "dark"] as const) {
+  test(`change letters carry the colour of their state in the list and the tree in ${scheme}`, async () => {
+    const app = await openUnit("diff-file-navigation", { colorScheme: scheme });
+    const colours = theme.cssVars[scheme];
+    for (const id of ["diff-nav-list", "diff-nav-tree"]) {
+      for (const { path, working_dir } of diffFiles.filter((file) => !file.path.includes(file.working_dir))) {
+        const expected = { M: colours["status-warning"], D: colours["status-error"], "?": colours["muted-foreground"] }[working_dir];
+        expect({ id, path, color: app.spanStyle(`id:${id}-file-${path} >> text:${working_dir}`).color }).toEqual({ id, path, color: expected });
+      }
+    }
+  });
+}

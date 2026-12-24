@@ -8,6 +8,7 @@ import type { GitAPI } from "@/lib/api/types";
 import { hasFileVersionsDiff } from "@/lib/toolHelpers";
 
 import { Button } from "./button";
+import { cx, tokenTextClass } from "./class-names";
 import { createTextDiffDataFromPatch, formatDiffTotals, isStagedStatusFile, isWorkingStatusFile, toNestedFileEntries } from "./diff-data";
 import { FileTypeIcon } from "./file-type-icon";
 import { Icon } from "./icon";
@@ -16,7 +17,7 @@ import type { DiffFindWordRequest, PierreDiffViewerHandle } from "./pierre-diff-
 import { Spinner } from "./spinner";
 import { toast } from "./toast";
 import { Tooltip, TooltipContent } from "./tooltip";
-import { t, template } from "../lib/i18n";
+import { direction, getInlineStartSide, t, template } from "../lib/i18n";
 
 export type NestedRepositoryChangesProps = {
   directory: string;
@@ -172,9 +173,9 @@ export function NestedRepositoryChanges(props: NestedRepositoryChangesProps) {
                   tooltip={<TooltipContent><Text>{file.path}</Text></TooltipContent>}
                   class="w-full flex-row items-center gap-2 px-3 py-1 text-start text-foreground/80 transition-colors hover:text-foreground">
                   <Icon name={open ? "arrow-down-s" : "arrow-right-s"} class="size-4 text-muted-foreground" />
-                  <Text class="w-4 shrink-0 text-center text-[12px] leading-[17px] font-semibold uppercase" style={{ color: descriptor.color }} accessibilityLabel={description} tooltip={<TooltipContent><Text>{description}</Text></TooltipContent>}>{descriptor.code}</Text>
+                  <Text class={cx("w-4 shrink-0 text-center text-[12px] leading-[17px] font-semibold uppercase", tokenTextClass(descriptor.color))} accessibilityLabel={description} tooltip={<TooltipContent><Text>{description}</Text></TooltipContent>}>{descriptor.code}</Text>
                   <FileTypeIcon filePath={file.path} class="size-3.5 shrink-0" />
-                  <Text class="min-w-0 flex-1 truncate text-start text-[12.5px] leading-[18px]" style={{ direction: "rtl" }}>{file.path}</Text>
+                  <Text class="min-w-0 flex-1 truncate text-[12.5px] leading-[18px]" style={{ writingDirection: "auto", textAlign: getInlineStartSide(direction()) }}>{file.path}</Text>
                   {formatDiffTotals(file.insertions, file.deletions)}
                 </View>
                 {open ? <FileDiff {...props} file={file} testID={rowID} /> : null}
