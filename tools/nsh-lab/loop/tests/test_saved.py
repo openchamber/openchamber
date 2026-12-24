@@ -146,6 +146,80 @@ class SavedTests(unittest.TestCase):
         self.w.sweep()  # Its day starts when the place goes and not with the last command there.
         self.assertEqual(len(list((self.root / "saved/shell").iterdir())), 1)
 
+    def layers(self, tips, current, keys=()):
+        """Sealed tips, each a letter for a commit, with the names of the layers under them."""
+        for tip, under in tips.items():
+            (self.w.TIPS / (tip * 40)).mkdir(exist_ok=True)
+            (self.w.TIPS / (tip * 40) / "layers.json").write_text(json.dumps([*under, "base"]))
+        (self.w.TIPS / "current").write_text(current * 40)
+        slots = self.root / "slots"
+        slots.mkdir()
+        (slots / "base").write_text("base")
+        (slots / "keys").mkdir()
+        (slots / "keys/one").write_text(json.dumps({"layers": list(keys)}))
+        for name, path in (("BASE", slots / "base"), ("KEYS", slots / "keys")):
+            change = patch.object(self.w.build, name, path)
+            change.start()
+            self.addCleanup(change.stop)
+
+    def on(self, folder, tip):
+        state = json.loads((folder / "state.json").read_text())
+        (folder / "state.json").write_text(json.dumps({**state, "tip": tip * 40}))
+        return folder
+
+    def tip_of(self, folder):
+        return json.loads((folder / "state.json").read_text())["tip"][0]
+
+    def go(self):
+        with contextlib.redirect_stderr(io.StringIO()) as said:
+            self.w.let_layers_go(lambda text: print(text, file=sys.stderr))
+        return said.getvalue()
+
+    def test_too_many_old_layers_go_from_archives_first_and_then_from_who_rested_longest(self):
+        self.layers({"a": ["1", "2"], "b": ["3", "4"], "c": ["5", "6"], "d": ["7", "8"]}, "d", keys=["7", *"stuvwxyz"])
+        archive = self.on(self.make("x", 1, shell=True), "a")
+        long, short, busy = self.on(self.filled("long", 6, shell=True), "b"), self.on(self.filled("short", 3), "c"), self.on(self.filled("busy", 1), "c")
+        with patch.object(self.w, "MOST_OLD_LAYERS", 6):
+            self.assertEqual(self.go(), "", "layers of the keys and of the newest base do not count")
+        with patch.object(self.w, "MOST_OLD_LAYERS", 4):
+            self.go()
+            self.assertEqual((self.tip_of(archive), long.exists(), short.exists()), ("d", True, True))
+            self.assertEqual(json.loads((archive / "state.json").read_text())["was"], "a" * 40)
+        with patch.object(self.w, "MOST_OLD_LAYERS", 2):
+            self.go()
+        self.assertEqual((long.exists(), short.exists(), busy.exists()), (False, True, True))
+        [kept] = (self.root / "saved/long").iterdir()
+        self.assertEqual((self.tip_of(kept), (kept / "files/repo/edited.ts").exists()), ("d", True))
+        self.free = 40
+        self.go()
+        self.assertTrue(short.exists(), "somebody at work holds the same layers, so closing it frees nothing")
+        os.utime(busy / "used", (time.time() - 3 * 3600,) * 2)
+        self.go()
+        self.assertEqual((short.exists(), busy.exists()), (False, False))
+
+    def test_only_those_leave_whose_leaving_frees_a_layer(self):
+        self.layers({"a": ["1", "2"], "b": ["3", "4"], "d": ["7"]}, "d")
+        archive = self.on(self.make("x", 1, shell=True), "a")
+        six, five, three = self.on(self.filled("six", 6), "a"), self.on(self.filled("five", 5), "b"), self.on(self.filled("three", 3), "a")
+        with patch.object(self.w, "MOST_OLD_LAYERS", 2):
+            self.go()
+        self.assertEqual((self.tip_of(archive), six.exists(), five.exists(), three.exists()), ("a", True, False, True))
+        with patch.object(self.w, "MOST_OLD_LAYERS", 0), (self.w.WORK / ".three.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.go()
+            self.assertEqual((self.tip_of(archive), six.exists()), ("a", True), "one of them is in use, so the layers stay anyway")
+
+    def test_a_place_in_use_keeps_its_layers(self):
+        self.layers({"a": ["1", "2"], "d": ["7"]}, "d")
+        place = self.on(self.filled("chat", 5), "a")
+        with patch.object(self.w, "MOST_OLD_LAYERS", 1), (self.w.WORK / ".chat.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.go()
+            self.assertTrue(place.exists())
+        self.w.MIRRORED.touch()
+        with patch.object(self.w, "MOST_OLD_LAYERS", 1):
+            self.assertEqual((self.go(), place.exists()), ("", True))
+
     def test_a_deletion_that_failed_stops_nothing_and_is_done_by_the_next_sweep(self):
         idle, saved, run = self.filled("idle", 3), self.make("a", 1), self.w.subprocess.run
         (saved / ".cargo-aside-1").mkdir()

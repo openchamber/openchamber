@@ -59,6 +59,9 @@ OWN_KIT_IDLE = 3 * 3600
 # After so long the place of a copy goes, and with it the old tip and the gigabytes of layers that only it still stood on. The
 # client knows this time too and moves the copy to a base that is ready before its next command.
 AWAY = 12 * 3600
+# Layers of compiled Rust, 3 to 7 GiB each, that only places and archives on older bases hold. Rust lands twice an hour on a busy
+# day, and such layers once took 118 GiB. Under so many GiB of free disk each one goes that only resting places hold.
+MOST_OLD_LAYERS, TIGHT = 5, 60
 # A place that belongs to one command. Without its client nobody comes back for it.
 ONE_RUN = r"(?:before|bisect|replay|pair|recapture|test|types)_[a-f0-9]{32}"
 ONE_RUN_IDLE = 3600
@@ -622,13 +625,82 @@ def room(place):
 
 
 def leave(place):
-    """Nobody asked for this, so what only a shell or an interrupted transfer has stays as long as any archive."""
+    """Nobody asked for this, so what only a shell or an interrupted transfer has stays as long as any archive. Returns that."""
     if place.read().get("shell") or place.read().get("copying"):
         with build.locked(ROOT / "publish.lock"):
             kept = place.archive(ROOT / "saved" / place.name)
         kept.slim()
-    else:
-        place.close()
+        return kept
+    place.close()
+
+
+def layers_under(tip):
+    with contextlib.suppress(FileNotFoundError, ValueError):
+        return set(json.loads((TIPS / tip / "layers.json").read_text()))
+    return set()
+
+
+def let_layers_go(say):
+    """Keeps few older layers: archives and the places that rested longest leave them. An archive keeps its own files and shows
+    the newest base under them. A place is closed as after a long rest, and its copy comes back on a base that is ready."""
+    if MIRRORED.exists() or not (TIPS / "current").exists():
+        return  # The second machine keeps what the build server tells it.
+    # `clean_up` in land/build bounds these by itself.
+    ready = {"empty", build.BASE.read_text() if build.BASE.exists() else "empty"} | layers_under(current_tip())
+    for path in build.KEYS.glob("[!.]*"):
+        ready |= set(json.loads(path.read_text())["layers"])
+    held, resting = set(), []
+    for tip in TIPS.glob("*/record.json"):
+        held |= layers_under(tip.parent.name)
+    for folder in [*(state.parent for state in WORK.glob("*/state.json")), *archives()]:
+        with contextlib.suppress(FileNotFoundError, ValueError, KeyError):
+            stored = folder.parent.parent.name == "saved"
+            under = layers_under(json.loads((folder / "state.json").read_text())["tip"]) - ready
+            idle = rested(folder)
+            if stored or idle > IDLE and not re.match(ONE_RUN, folder.name) and not folder.name.endswith(OWN_KIT):
+                resting.append((float("inf") if stored else idle, folder, under))
+            else:
+                held |= under
+    most = MOST_OLD_LAYERS if shutil.disk_usage(ROOT).free >= TIGHT * 2**30 else 0
+    while True:
+        layers = set().union(*(under for _, _, under in resting))
+        # A layer goes only when all who rest on it leave. The one whose last user rested longest is first.
+        groups = {layer: [row for row in resting if layer in row[2]] for layer in sorted(layers - held)}
+        if not groups or len(layers | held) <= most:
+            return
+        group = max(groups.values(), key=lambda rows: min(row[0] for row in rows))
+        resting = [row for row in resting if row not in group]
+        with contextlib.ExitStack() as locks:
+            names = {folder.parent.name if idle == float("inf") else folder.name for idle, folder, _ in group}
+            free = all([locks.enter_context(build.locked(WORK / f".{name}.lock", fcntl.LOCK_EX | fcntl.LOCK_NB)) for name in sorted(names)])
+            if not free or any(idle != float("inf") and rested(folder) < IDLE for idle, folder, _ in group):
+                held |= set().union(*(row[2] for row in group))  # Somebody came back just now.
+                continue
+            for idle, folder, under in group:
+                try:
+                    if idle == float("inf"):
+                        show_on_newest(Place(folder, f"saved_{folder.parent.name}"))
+                        say(f"The archive {folder} shows the newest base now, because older layers have to go")
+                        continue
+                    with contextlib.redirect_stdout(sys.stderr):
+                        if kept := leave(Place(folder, folder.name)):
+                            show_on_newest(kept)
+                    say(f"Closed the place of {folder.name}, idle for {idle / 3600:.1f} h, because older layers have to go")
+                except (Exception, SystemExit) as error:
+                    held |= under
+                    say(f"Could not free the layers under {folder}: {error!r}")
+
+
+def rested(folder):
+    used = folder / "used"
+    return time.time() - used.stat().st_mtime if used.exists() else 0
+
+
+def show_on_newest(archive):
+    """The files it changed stay as they are. The rest come from the base below, which goes with its layers."""
+    archive.stop()
+    with build.locked(ROOT / "publish.lock"):
+        archive.save(tip=current_tip(), was=archive.read().get("was") or archive.read()["tip"])
 
 
 def drop_rested(enough):
@@ -1576,6 +1648,10 @@ def sweep():
                     Place(folder, f"saved_{folder.parent.name}").discard()
             except (Exception, SystemExit) as error:
                 say(f"Could not delete the archive {folder}: {error!r}")
+    try:
+        let_layers_go(say)
+    except (OSError, ValueError, KeyError) as error:
+        say(f"Could not count the layers: {error!r}")
     # After the archives: they kept their tips.
     with build.locked(ROOT / "publish.lock"):
         if (TIPS / "current").exists():
@@ -1891,6 +1967,8 @@ def main():
                 place = Place(saved / rest[0], f"saved_{name}")
             if not place.state.exists():
                 sys.exit("No such place")
+            if was := place.read().get("was"):
+                print(f"The base {was[:9]} of this archive is gone. The files changed here are as they were, all others come from {place.read()['tip'][:9]}.", file=sys.stderr, flush=True)
             place.mount()
             try:
                 if len(rest) == 1:

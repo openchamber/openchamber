@@ -171,6 +171,7 @@ def base_with_rust(root, tip):
 def send(name, root, arguments, extra=None, version=None, reference=None, to=None, on=None):
     after = version or tree_now()
     state = Path(git("rev-parse", "--absolute-git-dir")) / f"nsh-loop-{name}.json"
+    used = state.stat() if state.exists() else None
     known = json.loads(state.read_text()) if state.exists() else {}
     if "shell" not in known:
         known = {}  # Written by an older client. The worker knows whether a shell ran there.
@@ -211,6 +212,8 @@ def send(name, root, arguments, extra=None, version=None, reference=None, to=Non
         if code != MOVED:
             # The worker took the files before it ran anything, so also after a failed test.
             state.write_text(json.dumps({"tree": after, "tip": tip, "shell": known.get("shell", True) or arguments[0] == "sh"}))
+            if used and code in (NO_ROOM, 255):
+                os.utime(state, ns=(used.st_atime_ns, used.st_mtime_ns))  # It may not have reached the place, and `come_back` goes by this.
             if code == TAKEN and OFFER:
                 raise Taken
             return code
@@ -273,10 +276,13 @@ def on_second(kind, root, where, work, places=(), promised=False):
             sys.exit("The second machine has no room now, does not have this copy's base, or does not answer")
         return None
     print("On the second machine, which has room now", flush=True)
-    try:
-        found = work(SECOND)
+    def in_use():
         with contextlib.suppress(SystemExit):
             place_there(root, QUIET)  # Work over there leaves no trace in the copy's place, which would be closed under its author.
+    try:
+        in_use()
+        found = work(SECOND)
+        in_use()
         return found
     except (SystemExit, OSError, ValueError, KeyError, subprocess.SubprocessError, tarfile.TarError) as error:
         reason = f"code {error.code}" if isinstance(error, SystemExit) and isinstance(error.code, int) else error
@@ -351,12 +357,14 @@ def alone(name, root, verb, arguments, to, tree):
         forget(isolated, to)
 
 
-# The worker closes a place after 12 idle hours (AWAY there), so the client asks whether it is still there when it has not used it for so long.
-AWAY, QUIET = 11.5 * 3600, 3600
+# The worker closes a place after 12 idle hours, or after 2 (IDLE there) if older layers have to go. So the client asks whether it
+# is still there when it has not used it for almost so long, and work on the second machine counts as use.
+AWAY, QUIET = 1.8 * 3600, 300
+NO_ROOM = 75  # As in worker.py: the disk is too full, and nothing ran.
 
 
 def place_there(root, quiet):
-    """Asks about a place this client has not used for `quiet` seconds, and keeps it for another 12 hours if it is there.
+    """Asks about a place this client has not used for `quiet` seconds, and starts its idle time again if it is there.
     What the worker said, or None if there was nothing to ask."""
     state = Path(git("rev-parse", "--absolute-git-dir")) / f"nsh-loop-{root.name}.json"
     if not state.exists() or time.time() - state.stat().st_mtime < quiet:
@@ -380,7 +388,7 @@ def come_back(root, moves=True):
     known = place_there(root, AWAY)
     if not known or known.get("place", True):
         return False
-    print("Nobody used this copy for 12 hours, so its place on the server was closed.", flush=True)
+    print("This copy rested, so its place on the server was closed to make room.", flush=True)
     git("fetch", "-q", "origin", "port/nsh")
     head, under = git("rev-parse", "HEAD"), git("merge-base", "HEAD", "origin/port/nsh", check=False)
     if under not in known["sealed"]:

@@ -293,7 +293,7 @@ class UpdateTests(unittest.TestCase):
     def test_a_copy_whose_place_was_closed_moves_to_a_ready_base(self):
         Path("mine.ts").write_text("mine")
         gone = dict(place=False, sealed=[self.two])
-        self.assertEqual(self.come_back(2, **gone), (self.one, 0, 2))
+        self.assertEqual(self.come_back(1, **gone), (self.one, 0, 1))
         self.assertEqual(self.come_back(13, place=True, sealed=[self.two]), (self.one, 1, 0))
         self.assertEqual(self.come_back(13, sealed=[self.two]), (self.one, 1, 0), "a worker that does not say so")
         self.assertEqual(self.come_back(13, place=False, sealed=[self.two, self.one]), (self.one, 1, None), "its base is still there")
@@ -327,7 +327,7 @@ class UpdateTests(unittest.TestCase):
         self.state.write_text(json.dumps(dict(tip=self.one)))
         way = Path("second.sh")
         way.touch(0o755)
-        for hours, code, asked in ((0.5, 0, 0), (2, 0, 1), (2, 255, 4)):
+        for hours, code, asked in ((0.05, 0, 0), (0.5, 0, 1), (2, 255, 8)):
             os.utime(self.state, (time.time() - hours * 3600,) * 2)
             call = mock.Mock(return_value=SimpleNamespace(returncode=code, stdout='{"place": true, "sealed": []}'))
             with mock.patch.object(loop, "SECOND", [str(way)]), mock.patch.object(loop, "call", call), mock.patch.object(loop.time, "sleep"), contextlib.redirect_stdout(io.StringIO()):
