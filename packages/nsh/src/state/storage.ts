@@ -64,6 +64,12 @@ const degrade = (reason: unknown): void => {
   if (announce) notifyState();
 };
 
+const writeNative = (op: NativeOp): Promise<void> => {
+  if (op.kind === "set") return NativeStorage.setItem(op.key, op.value);
+  if (op.kind === "remove") return NativeStorage.removeItem(op.key);
+  return NativeStorage.clear();
+};
+
 const drain = (retry = false): Promise<void> => {
   if (drainTask) return drainTask;
   drainTask = Promise.resolve().then(async () => {
@@ -71,9 +77,7 @@ const drain = (retry = false): Promise<void> => {
       while (queue.length > 0 && (state.durable || retry)) {
         const op = queue[0];
         try {
-          if (op.kind === "set") await NativeStorage.setItem(op.key, op.value);
-          else if (op.kind === "remove") await NativeStorage.removeItem(op.key);
-          else await NativeStorage.clear();
+          await writeNative(op);
         } catch (reason) {
           degrade(reason);
           return;
@@ -175,6 +179,10 @@ export const recoverStorage = (): Promise<MirrorState> => {
 };
 
 export const storageReady: Promise<void> = loadMirror();
+
+export function writeStorageNow(): void {
+  for (const op of queue) void writeNative(op).catch(() => undefined);
+}
 
 export async function settleStorageWrites(): Promise<void> {
   while (recovering || drainTask) {

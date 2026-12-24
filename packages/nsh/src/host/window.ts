@@ -2,6 +2,7 @@ import { colorScheme, effect, inputModality, keyboardFrame, lifecycle, network, 
 import { Application, currentWindow } from "nsh/desktop";
 
 import { getRuntimeApiBaseUrl, IN_APP_ORIGIN } from "../state/runtime-switch";
+import { writeStorageNow } from "../state/storage";
 import { Capacitor } from "./capacitor/core";
 import { namedNodeMap } from "./attributes";
 import { type FocusedField, focusedField } from "./focus";
@@ -518,6 +519,11 @@ export const installed = !("window" in globalThis);
 const PLAYER_FRAME_SIZE_PROPERTIES = ["innerWidth", "innerHeight", "outerWidth", "outerHeight", "screen", "visualViewport", "matchMedia"] as const;
 
 if (!installed && platform.os === "web") {
+  effect(() => Application.on("quit", () => {
+    fire(globalThis, "pagehide");
+    fire(document, "freeze");
+    writeStorageNow();
+  }));
   for (const name of PLAYER_FRAME_SIZE_PROPERTIES) Object.defineProperty(globalThis, name, { ...windowProperties[name], configurable: true, enumerable: true });
   let webSize = untracked(windowSize);
   effect(() => {

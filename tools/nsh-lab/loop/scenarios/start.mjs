@@ -128,7 +128,8 @@ export const scenarios = [{
   },
 }, {
   name: "leave and come back",
-  expectedConsole: (line) => /^\[event-pipeline\] stream failed/.test(line),
+  // Both come from the cut below, when it hits a request that is under way.
+  expectedConsole: (line) => /^\[event-pipeline\] stream failed|^Failed to load commands: .*transport failure/.test(line),
   run: async (side, { state, net, note, shot, wait }) => {
     await side.waitText(ANSWER)
     await wait(5000)
@@ -136,7 +137,6 @@ export const scenarios = [{
     const field = (await side.find({ sel: "textarea, [contenteditable=true], [role=textbox]" })).find(({ cx }) => cx > 330)
     await side.click({ x: field.cx, y: field.cy })
     await side.type(DRAFT)
-    await wait(1500) // NSH loses text typed less than about a second before leaving.
     // Redrawing the page being left as offline makes the next one wait. Its last changes are counted for the next page.
     await side.evaluate(`(() => {
       let leaving = false, changes = 0

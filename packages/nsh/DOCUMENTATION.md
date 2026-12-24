@@ -88,6 +88,7 @@ export CC_wasm32_unknown_unknown=clang AR_wasm32_unknown_unknown="$(rustc --prin
 - `--release` is required: the development bundle (about 53 MB of JavaScript) is over the 64 MiB a message to the host carries, and the page never loads it.
 - The first run builds the web runtime of `openchamber-native` (about 2 minutes on an 8-core Linux VM); after that a TSX edit rebuilds the bundle in about 8 s and the page reloads.
 - The app connects to the server saved under `openchamber.nsh.testbuild.connection` in the page's `localStorage` (prefixed `nsh:dev.openchamber.nsh.testbuild:`), `{ server, project, token }`.
+- On the web the app's code runs in a frame inside the engine's page. When the page is reloaded or closed, the engine ends first and takes no storage writes after that, so the frame's own `pagehide` is too late to save anything. `src/host/window.ts` saves on the engine's `quit` instead: `pagehide` runs the savers, `freeze` flushes what they deferred, and `writeStorageNow` hands over the queue within the call.
 - Serve the page and the OpenChamber server from one origin (a proxy sending `/api` and `/auth` to the server, the rest to the dev server). The dev server's `/ws` refuses another `Origin` with 403, and the OpenChamber server answers cross-origin requests only from its packaged and local development origins.
 - The web host has no native window, menus, tray or title bar of its own; those stay with the desktop hosts.
 
