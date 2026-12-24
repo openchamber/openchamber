@@ -67,6 +67,9 @@ MOST_OLD_LAYERS, TIGHT = 5, 80
 # Copies at work leave their base too when all layers together take more GiB than this, or when it is so many seconds old and holds
 # layers that no newer one has. The client moves them before their next command, so layers go however many copies there are.
 CEILING, OLD_BASE = 60, 4 * 3600
+# Over CEILING a place is closed after this rest instead of IDLE: a copy moves only with its next command, so resting ones would
+# hold the layers. The client asks a little earlier whether its place is still there (AWAY in loop).
+REST_OVER = 45 * 60
 LEAVING = ROOT / "leaving.json"
 # A place that belongs to one command. Without its client nobody comes back for it.
 ONE_RUN = r"(?:before|bisect|replay|pair|recapture|test|types)_[a-f0-9]{32}"
@@ -701,6 +704,7 @@ def let_layers_go(say):
     ready, size = ready_layers(), layers_size()
     leaving = bases_to_leave(size)
     build.write(LEAVING, json.dumps(leaving))
+    rest = REST_OVER if size > CEILING else IDLE
     held, resting = set(), []
     for tip in TIPS.glob("*/record.json"):
         held |= layers_under(tip.parent.name)
@@ -709,7 +713,8 @@ def let_layers_go(say):
             stored = folder.parent.parent.name == "saved"
             under = layers_under(json.loads((folder / "state.json").read_text())["tip"]) - ready
             idle = rested(folder)
-            if stored or idle > IDLE and not re.match(ONE_RUN, folder.name) and not folder.name.endswith(OWN_KIT):
+            looked_at = under and rest < idle <= IDLE and not stored and pages_run(Place(folder, folder.name))  # Somebody may be.
+            if stored or idle > rest and not looked_at and not re.match(ONE_RUN, folder.name) and not folder.name.endswith(OWN_KIT):
                 resting.append((float("inf") if stored else idle, folder, under))
             else:
                 held |= under
@@ -726,7 +731,7 @@ def let_layers_go(say):
             # An archive has a lock of its own: its copy's is taken while the copy works, and that has nothing to do with the archive.
             names = {f"saved_{folder.parent.name}" if idle == float("inf") else folder.name for idle, folder, _ in group}
             free = all([locks.enter_context(build.locked(WORK / f".{name}.lock", fcntl.LOCK_EX | fcntl.LOCK_NB)) for name in sorted(names)])
-            if not free or any(idle != float("inf") and rested(folder) < IDLE for idle, folder, _ in group):
+            if not free or any(idle != float("inf") and rested(folder) < rest for idle, folder, _ in group):
                 held |= set().union(*(row[2] for row in group))  # Somebody came back just now.
                 continue
             for idle, folder, under in group:

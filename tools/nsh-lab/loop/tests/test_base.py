@@ -154,6 +154,17 @@ class BaseTests(unittest.TestCase):
                 loop.send(name, self.root, ["show"], version="t", on=on)
             self.assertEqual(asked, [["start", on or "b" * 40]])
 
+    def test_only_a_command_that_ran_in_the_place_starts_its_idle_time_again(self):
+        state = self.root / "nsh-loop-chat.json"
+        for code, again in ((0, True), (loop.NO_ROOM, False), (loop.TAKEN, False), (255, False)):
+            state.write_text(json.dumps(dict(tree="t", tip="b" * 40, shell=False)))
+            os.utime(state, (1, 1))
+            with mock.patch.object(loop, "git", return_value=str(self.root)), mock.patch.object(loop, "base_with_rust", side_effect=lambda root, tip: tip), \
+                    mock.patch.object(loop, "package", return_value=(b"", [], [])), \
+                    mock.patch.object(loop, "call", return_value=SimpleNamespace(returncode=code)):
+                self.assertEqual(loop.send("chat", self.root, ["show"], version="t"), code)
+            self.assertEqual(state.stat().st_mtime > 1, again, code)
+
 
 class LandedRustTests(unittest.TestCase):
     """A copy whose files have Rust that landed after the tip of its place."""
@@ -294,12 +305,12 @@ class UpdateTests(unittest.TestCase):
     def test_a_copy_whose_place_was_closed_moves_to_a_ready_base(self):
         Path("mine.ts").write_text("mine")
         gone = dict(place=False, sealed=[self.two])
-        self.assertEqual(self.come_back(1, codes=[1], **gone), (self.one, 1, 1), "no answer stops nobody whose place must still be there")
+        self.assertEqual(self.come_back(0.5, codes=[1], **gone), (self.one, 1, 1), "no answer stops nobody whose place must still be there")
         Path(".git/nsh-loop-chat.asked").touch()
-        self.assertEqual(self.come_back(1, **gone), (self.one, 0, 1))
+        self.assertEqual(self.come_back(0.5, **gone), (self.one, 0, 1))
         Path(".git/nsh-loop-chat.asked").unlink()
-        self.assertEqual(self.come_back(1, **gone), (self.one, 1, 1), "a landing closed its place")
-        self.assertEqual(self.come_back(1, moves=False, **gone), (self.one, 0, 1))
+        self.assertEqual(self.come_back(0.5, **gone), (self.one, 1, 1), "a landing closed its place")
+        self.assertEqual(self.come_back(0.5, moves=False, **gone), (self.one, 0, 1))
         self.assertEqual(self.come_back(13, place=True, sealed=[self.two]), (self.one, 1, 0))
         self.assertEqual(self.come_back(13, sealed=[self.two]), (self.one, 1, 0), "a worker that does not say so")
         self.assertEqual(self.come_back(13, place=False, sealed=[self.two, self.one]), (self.one, 1, None), "its base is still there")
@@ -309,6 +320,8 @@ class UpdateTests(unittest.TestCase):
             self.assertEqual((self.git("rev-parse", "HEAD"), self.state.exists()), (self.one, True))
         self.assertEqual(self.come_back(13, codes=[255, 255], **gone), (self.two, 3, None))
         self.assertEqual(Path("mine.ts").read_text(), "mine")
+        self.git("checkout", "-q", "--detach", self.one)
+        self.assertEqual(self.come_back(0.75, **gone), (self.two, 1, None), "the server may close it after 45 minutes")
 
     def leave(self, on=None, shell=False, code=0, **how):
         self.git("checkout", "-q", "--detach", on or self.one)

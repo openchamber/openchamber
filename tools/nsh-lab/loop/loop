@@ -214,8 +214,8 @@ def send(name, root, arguments, extra=None, version=None, reference=None, to=Non
         if code != MOVED:
             # The worker took the files before it ran anything, so also after a failed test.
             state.write_text(json.dumps({"tree": after, "tip": tip, "shell": known.get("shell", True) or arguments[0] == "sh"}))
-            if used and code in (NO_ROOM, 255):
-                os.utime(state, ns=(used.st_atime_ns, used.st_mtime_ns))  # It may not have reached the place, and `come_back` goes by this.
+            if used and code in (NO_ROOM, TAKEN, 255):
+                os.utime(state, ns=(used.st_atime_ns, used.st_mtime_ns))  # It may not have reached the place or only waited there, and `come_back` goes by this.
             if code == TAKEN and OFFER:
                 raise Taken
             return code
@@ -359,9 +359,9 @@ def alone(name, root, verb, arguments, to, tree):
         forget(isolated, to)
 
 
-# The worker closes a place after 12 idle hours, or after 2 (IDLE there) if older layers have to go. So the client asks whether it
+# The worker closes a place after 12 idle hours, or after 2 (IDLE there) or 45 minutes (REST_OVER) if older layers have to go. So the client asks whether it
 # is still there when it has not used it for almost so long, and work on the second machine counts as use.
-AWAY, QUIET = 1.8 * 3600, 300
+AWAY, QUIET = 40 * 60, 300
 # How often a copy at work asks whether its base has to go. See `bases_to_leave` in worker.py.
 STAYS = 600
 NO_ROOM = 75  # As in worker.py: the disk is too full, and nothing ran.
@@ -474,7 +474,7 @@ def come_back(root, moves=True):
     git("fetch", "-q", "origin", "port/nsh")
     if git("merge-base", "HEAD", "origin/port/nsh", check=False) not in known["sealed"]:
         if not moves:
-            sys.exit("Its base is gone too, so nothing is checked here.")
+            sys.exit("Its base is gone too, so nothing is checked here. Run loop update first.")
         if plain(root):
             update(root, False)
             print("Read files again that you had open before: they may have changed.", flush=True)

@@ -218,6 +218,20 @@ class SavedTests(unittest.TestCase):
         self.go()
         self.assertEqual((leaving(), rested.exists()), (["a", "b"], False))
 
+    def test_over_the_ceiling_a_place_goes_after_a_short_rest_unless_its_pages_run(self):
+        self.layers({"a": ["1"], "b": ["2"], "d": ["7"]}, "d")
+        short, shown, busy = self.on(self.filled("short", 0.8), "a"), self.on(self.filled("shown", 0.8), "b"), self.on(self.filled("busy", 0.7), "d")
+        with patch.object(self.w, "pages_run", lambda place: place.name == "shown"):
+            self.free = 40
+            self.go()
+            self.assertTrue(short.exists(), "little free disk alone closes only after two hours")
+            self.size = 70
+            self.go()
+            self.assertEqual([folder.exists() for folder in (short, shown, busy)], [False, True, True])
+            os.utime(shown / "used", (time.time() - 3 * 3600,) * 2)
+            self.go()
+        self.assertFalse(shown.exists(), "nobody looks at pages after two hours")
+
     def test_an_archive_goes_while_its_copy_works(self):
         self.layers({"a": ["1", "2"], "d": ["7"]}, "d")
         archive = self.on(self.make("chat", 1, shell=True), "a")
