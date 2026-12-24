@@ -372,8 +372,8 @@ export function Composer(props: ComposerProps) {
   });
   const suggestionHeight = createSizeMorph(() => suggestionPlacement()?.listHeight ?? null, () => suggestionScroll);
   const cited = () => citationsIn(draft(), pool());
-  const canSend = () => (!props.sendDisabled || props.sendsWhileDisabled?.(draft()) === true)
-    && (draft().trim().length > 0 || cited().length > 0 || props.hasExternalContent === true);
+  const hasContent = () => draft().trim().length > 0 || cited().length > 0 || props.hasExternalContent === true;
+  const canSend = () => (!props.sendDisabled || props.sendsWhileDisabled?.(draft()) === true) && hasContent();
   const editorHeight = () => {
     const tallest = lineHeight * (props.mobile ? PHONE_COMPOSER_MAX_LINES : COMPOSER_MAX_LINES);
     return Math.min(Math.max(textHeight(), lineHeight), props.heightLimit?.(tallest) ?? tallest);
@@ -753,7 +753,7 @@ export function Composer(props: ComposerProps) {
 
   const footerControls: ComposerFooterControls = {
     canSend,
-    hasContent: () => draft().trim().length > 0 || cited().length > 0,
+    hasContent,
     length: () => draft().length,
     send: () => send(),
     pickFiles: files.pickFiles,

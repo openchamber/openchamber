@@ -36,6 +36,7 @@ import { MobileUpdatePage, SETTINGS_PAGE_REGISTRY } from "../settings-pages/page
 import { AppQuestions } from "../shell/app-questions";
 import { SpaceAccessDialogHost } from "../spaces/space-access-dialog-host";
 import { connectSpacesJourney } from "../spaces/spaces-journey";
+import { terminalScreenWiring } from "../../testbuild/terminal-wiring";
 import { TerminalScreen } from "../terminal/TerminalScreen";
 import { useAgentMemorySync } from "@/hooks/useAgentMemorySync";
 import { useDirectoryStore } from "@/stores/useDirectoryStore";
@@ -151,7 +152,8 @@ export function MobileShell(props: MobileShellProps) {
         renderWorkspaceEditor={(editor) => <BoundEditor {...editor} />}
         renderWorkspaceTerminal={(visible) => <>{() => draftSpace()?.kind === "preparing"
           ? <SpacePreparing />
-          : <TerminalScreen directory={workspaceDirectory()} visible={visible()} mobile />}</>}
+          : <TerminalScreen directory={workspaceDirectory()} visible={visible()} mobile
+              terminalPreview={terminalScreenWiring.terminalPreview} attachTerminalSelection={terminalScreenWiring.attachTerminalSelection} />}</>}
         liveSessionTitle={draft() ? null : liveTitle()}
         onSessionsDrawerVisibilityChange={platform.os === "web" ? sessionsDrawerVisible.set : undefined}
         onSelectSession={openSession}

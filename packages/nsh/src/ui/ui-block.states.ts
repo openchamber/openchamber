@@ -39,22 +39,24 @@ export const uiBlockStates: readonly UiBlockState[] = [
     width: 560,
     direction: "ltr",
     host: "none",
-    source:
-      'root = Steps([{title: "Plan", status: "done"}, {title: "Port", markdown: "One unit at a time", status: "current"}, {title: "Verify", status: "todo"}])',
+    source: lines(
+      "root = Stack([steps])",
+      'steps = Steps([{title: "Plan", status: "done"}, {title: "Port", markdown: "One unit at a time", status: "current"}, {title: "Verify", status: "todo"}])',
+    ),
   },
   {
     id: "ui-block-bars",
     width: 560,
     direction: "ltr",
     host: "none",
-    source: lines('root = BarChart(["Mon", "Tue", "Wed"], [s])', 's = Series("Runs", [12, 30, 18])'),
+    source: lines("root = Stack([chart])", 'chart = BarChart(["Mon", "Tue", "Wed"], [s])', 's = Series("Runs", [12, 30, 18])'),
   },
   {
     id: "ui-block-line",
     width: 560,
     direction: "ltr",
     host: "none",
-    source: lines('root = LineChart(["W1", "W2", "W3", "W4"], [s])', 's = Series("Latency", [120, 98, 104, 87])', ),
+    source: lines("root = Stack([chart])", 'chart = LineChart(["W1", "W2", "W3", "W4"], [s])', 's = Series("Latency", [120, 98, 104, 87])'),
   },
   {
     id: "ui-block-reply",

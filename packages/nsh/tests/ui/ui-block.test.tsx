@@ -59,7 +59,8 @@ describe("UiBlock", () => {
     await app.press("id:ui-block-reply-button-Fix now");
     expect(probes(app, "reply:ui-block-reply:")).toHaveLength(1);
     expect(app.texts()).toContain("Sent");
-    expect(app.enabled("id:ui-block-reply-button-Later")).toBe(false);
+    expect(app.texts()).toContain("Fix now");
+    expect(app.count("id:ui-block-reply-button-Later")).toBe(0);
   });
 
   test("a block without a host gets no Send and no source fold", async () => {
