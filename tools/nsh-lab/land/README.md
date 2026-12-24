@@ -51,6 +51,19 @@ A pair whose machine failed four times is listed as not played.
 
 `land status` shows the landings of the last hour, the oldest waiting change, how many pairs are owed, the differences of the last day and the flaky facts of seven days. Both also name the tests that the last [record](../loop/tests/README.md) found newly broken, with the landings that can be at fault: nothing is taken back for those. `land news` prints only findings that nobody has read yet, and nothing if there are none. Both name the session of the author. Every result is a line in `replays/history.jsonl`, and `replays/logs` has the output of all that were not the same at once.
 
+## New Rust
+
+A change with Rust that the branch does not have (`packages/nsh/ext`, `patches`, `nsh.json`, `nsh-rust.lock`, `scripts/nsh*`) takes minutes to compile. It waits outside the rounds for that, and everything else goes on landing:
+
+1. A round that finds such changes starts `land warm`. It stacks all of them on the tip and lets the worker compile that beside the rounds, in the line of the loop's commands.
+2. The worker compiles in an overlay layer over the rounds' own cache, at the same paths. So a layer holds only what the new Rust changed, and no round is disturbed.
+3. Once compiled, these changes go together into the next round, without others. It runs over the layer. If it passes, the layer is moved into the cache. If it fails, the cache stays as it was. A `check` leaves it alone too.
+4. If the branch or the changes themselves are other Rust by then, it compiles once more. After that a change does not give way again: it takes a round alone and compiles there. The same goes for a compile that the machine failed four times.
+
+Rust that does not compile is refused without a round. `land status` shows for each of these changes whether it waits for the compile, compiles or goes into the next round, and counts them apart from the others.
+
+A long compile starts at 50 GiB of free disk. A layer with an engine patch took 2 GiB. The worker's files are in `warm`: `cache` and `dot` are the layer, `repo` is the copy it compiles.
+
 ## Invariants
 
 - The preview shows only a commit that passed its smoke and is on the branch. `publish` refuses a commit without a receipt.

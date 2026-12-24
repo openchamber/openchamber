@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Build-worker side of `land`. The client runs the version committed at the branch tip.
 #   worker.sh verify <commit> <parent> [<gate base> [check]]   gate, package and smoke one commit; leaves builds/<commit>
+#   worker.sh warm <commit> <parent>     compile the Rust of one commit beside the rounds, for the round that lands it
 #   worker.sh publish <commit>           show a verified build in the web preview
 #   worker.sh delta <sha256>             print an accepted lab delta with its file contents
 #   worker.sh status                     what the preview shows, and free disk
@@ -8,19 +9,28 @@
 set -euo pipefail
 umask 077
 L=${NSH_LAND_ROOT:?}
-verb=${1:?verify, publish, delta or status}
+verb=${1:?verify, warm, publish, delta or status}
 if [[ $verb != delta && $verb != status ]]; then
   commit=${2:?commit}
   [[ $commit =~ ^[0-9a-f]{40}$ ]] || { echo "Expected a full commit id" >&2; exit 64; }
+fi
+if [[ -n ${NSH_LAND_ABOVE:-} ]]; then
+  # In a mount namespace of its own (`above`). It can outlive the script that holds the locks and started it.
+  [[ $verb == parent-tests ]] || { exec 9>"$L/warm/$verb.lock"; flock 9; }
+elif [[ $verb == verify || $verb == publish ]]; then
   exec 9>"$L/lock"
   flock -n 9 || { echo "Waiting for the build that is running on the worker"; flock 9; }
 fi
-if [[ $verb == verify || $verb == publish ]]; then
+if [[ -z ${NSH_LAND_ABOVE:-} && ($verb == verify || $verb == publish) ]]; then
   # Others build here too. Everybody waits for a landing, so it goes ahead of them.
   sudo -n systemctl set-property --runtime "session-${XDG_SESSION_ID:-none}.scope" CPUWeight=1000 2>/dev/null || true
 fi
+# The rounds' own Cargo folders are only for `verify` there.
+asked=$verb
+[[ $verb != compile && $verb != parent-tests ]] || verb=verify
 # shellcheck source=/dev/null
 . "$L/env.sh"
+verb=$asked
 app='OpenChamber NSH Test'
 
 free_gib() { df --output=avail -BG "$L" | tail -1 | tr -dc 0-9; }
@@ -44,6 +54,141 @@ wait_for_disk() {
     sleep 5
   done
   [[ -n $free ]] && ((free >= least)) || { echo "Under $least GiB free on the worker after $((SECONDS - began))s; nothing was built"; exit 75; }
+}
+
+# New Rust takes minutes to compile, and everybody would wait for that round. So it compiles beside the rounds, in a layer
+# over their cache at the same paths, which Cargo keeps. The round that lands it runs over that layer too, and only when it
+# passed the layer goes into the cache. A round that fails leaves the cache as it was.
+#   cache/rust     which Rust the cache holds compiled
+#   cache/stamps   the times of its files. Git writes new ones when it changes a file there and back, and Cargo goes by them
+#   warm/rust      which Rust the layer holds compiled, warm/below what the cache under it held, warm/commit from which commit
+RUST=(packages/nsh/{nsh.json,scripts/nsh,scripts/nsh-patches.sh,nsh-rust.lock,ext,patches})
+rust_of() { git -C "$L/repo" ls-tree -r "$1" -- "${RUST[@]}" | grep -vE '\.(md|d\.ts)$|/Cargo\.lock$' | sha256sum | cut -d' ' -f1; }
+said() { cat "$L/$1" 2>/dev/null || true; }
+
+stamps() {
+  python3 - "$1" "$L/cache/stamps" "${RUST[@]}" <<'PY'
+import hashlib, json, os, sys
+from pathlib import Path
+do, kept, *roots = sys.argv[1:]
+files = {str(path): [hashlib.sha256(path.read_bytes()).hexdigest(), path.stat().st_mtime_ns]
+         for root in map(Path, roots) for path in ([root] if root.is_file() else root.rglob("*")) if path.is_file()}
+if do == "restore":
+    # What differs is forgotten: once it is compiled, the old file is new to Cargo when it comes back.
+    known = json.loads(Path(kept).read_text()) if os.path.exists(kept) else {}
+    files = {name: known[name] for name, (digest, _) in files.items() if name in known and known[name][0] == digest}
+    for name, (_, time) in files.items():
+        os.utime(name, ns=(time, time))
+Path(kept + ".new").write_text(json.dumps(files))
+os.replace(kept + ".new", kept)
+PY
+}
+
+# In a checkout: before and after its Rust compiles.
+begin_rust() {
+  # `nsh` makes its own Cargo locks from this one, and only when they are missing.
+  if ! sha256sum -c --status "$L/cache/rust-lock.sha256" 2>/dev/null; then
+    rm -f packages/nsh/.nsh/rust/Cargo.lock packages/nsh/.nsh/rust-describe/Cargo.lock
+    sha256sum packages/nsh/nsh-rust.lock > "$L/cache/rust-lock.sha256"
+  fi
+  mkdir -p "$OPENCHAMBER_NSH_HOME/ghostty/$(sed -n 's/^const COMMIT: &str = "\([0-9a-f]*\)";$/\1/p' packages/nsh/ext/ghostty-term/build.rs)"
+  stamps restore
+  [[ $(said cache/rust) == "$1" ]] || echo mixed > "$L/cache/rust"
+}
+end_rust() { stamps keep && echo "$1" > "$L/cache/rust"; }
+
+# above REPO ARGUMENT...: this script over the layer, with REPO in the place of the checkout.
+above() {
+  local repo=$1 mount
+  shift
+  mount='set -e
+    layer() { mount -t overlay overlay -o "lowerdir=$1,upperdir=$2/files,workdir=$2/work" "$3"; }
+    layer "$1/repo/packages/nsh/.nsh" "$1/warm/dot" "$2/packages/nsh/.nsh"
+    layer "$1/cache" "$1/warm/cache" "$1/cache"
+    [ "$2" = "$1/repo" ] || mount --rbind "$2" "$1/repo"
+    exec setpriv --reuid "$3" --regid "$4" --init-groups "${@:5}"'
+  sudo -n unshare -m --propagation private bash -c "$mount" _ "$L" "$repo" "$UID" "$(id -g)" \
+    env HOME="$HOME" USER="${USER:-}" NSH_LAND_ROOT="$L" NSH_LAND_ABOVE=1 DISK_WAIT="${DISK_WAIT:-900}" bash "$0" "$@"
+}
+
+# Nobody else uses the layer until this process ends, not even what a killed one left running.
+claim_layer() {
+  mkdir -p "$L/warm"
+  exec 7>"$L/warm/lock"
+  flock 7
+  (flock 6) 6>"$L/warm/compile.lock"
+  (flock 6) 6>"$L/warm/verify.lock"
+}
+
+drop_layer() {
+  rm -f "$L/warm/rust" "$L/warm/adopting"
+  sudo -n rm -rf --one-file-system "$L/warm/cache" "$L/warm/dot"
+}
+
+# Moves what the layer holds into the cache. It goes on where it was interrupted.
+adopt_layer() {
+  sudo -n python3 - "$L/warm/cache/files" "$L/cache" "$L/warm/dot/files" "$L/repo/packages/nsh/.nsh" <<'PY'
+import os, shutil, stat, sys
+OPAQUE = "trusted.overlay.opaque"
+
+def remove(path):
+    if os.path.isdir(path) and not os.path.islink(path):
+        shutil.rmtree(path)
+    elif os.path.lexists(path):
+        os.unlink(path)
+
+def merge(upper, lower):
+    for entry in list(os.scandir(upper)):
+        target, info = os.path.join(lower, entry.name), entry.stat(follow_symlinks=False)
+        if stat.S_ISCHR(info.st_mode) and info.st_rdev == 0:  # The mark for a deleted file.
+            remove(target)
+        elif stat.S_ISDIR(info.st_mode):
+            opaque = OPAQUE in os.listxattr(entry.path)  # Nothing of the lower folder shows through.
+            if opaque or os.path.islink(target) or not os.path.isdir(target):
+                remove(target)
+                os.mkdir(target)
+            if opaque:
+                os.removexattr(entry.path, OPAQUE)
+            merge(entry.path, target)
+            os.chown(target, info.st_uid, info.st_gid)
+            os.chmod(target, stat.S_IMODE(info.st_mode))
+            os.utime(target, ns=(info.st_atime_ns, info.st_mtime_ns))
+        else:
+            if os.path.isdir(target) and not os.path.islink(target):
+                remove(target)
+            os.replace(entry.path, target)
+
+for upper, lower in zip(sys.argv[1::2], sys.argv[2::2]):
+    if os.path.isdir(upper):
+        merge(upper, lower)
+PY
+}
+
+# A round in the cache itself, or over the layer when that has compiled its Rust.
+run_round() {
+  local rust
+  mkdir -p "$L/warm"
+  (flock 6) 6>"$L/warm/verify.lock"
+  if [[ -e $L/warm/adopting ]]; then claim_layer; adopt_layer; drop_layer; fi
+  # Of a change that failed or was only checked, in case its author comes again. While it is there, the cache is not trimmed.
+  if [[ -n $(find "$L/warm/rust" -mmin +120 2>/dev/null) ]]; then claim_layer; drop_layer; exec 7>&-; fi
+  rust=$(rust_of "$commit")
+  if [[ $(said cache/rust) != "$rust" && $(said warm/rust) == "$rust" ]]; then
+    claim_layer
+    if [[ $(said warm/rust) == "$rust" && $(said cache/rust) =~ ^("$(said warm/below)")?$ ]]; then
+      echo "The Rust of this round is compiled already"
+      above "$L/repo" verify "$commit" "$@" || return $?
+      # A check never lands, so its Rust stays out of the cache.
+      if [[ ${3:-} != check ]]; then
+        touch "$L/warm/adopting"
+        adopt_layer
+        drop_layer
+      fi
+      return
+    fi
+    exec 7>&-
+  fi
+  verify "$@"
 }
 
 size_gib() { du -scBG "$@" 2>/dev/null | tail -1 | tr -dc 0-9; }
@@ -105,9 +250,18 @@ settle_tests() {
   for file in "${nsh[@]}"; do
     if git cat-file -e "$parent:$file" 2>/dev/null; then existing+=("$file"); fi
   done
-  if ((${#existing[@]})); then
+  if ((${#existing[@]})) && [[ -n ${NSH_LAND_ABOVE:-} ]]; then
+    # The cache below the layer has the parent's Rust. Here it would have to compile, and then the new one again.
+    sudo -n nsenter -t 1 -m setpriv --reuid "$UID" --regid "$(id -g)" --init-groups env HOME="$HOME" USER="${USER:-}" \
+      NSH_LAND_ROOT="$L" NSH_LAND_ABOVE=1 bash "$0" parent-tests "$commit" "$parent" "${existing[@]}" || return $?
+    git checkout -q -f --detach "$commit" && stamps restore || return 1
+    before=("$logs"/parent/*/*/results.json.gz)
+    ((${#before[@]} == 1)) || return 1
+  elif ((${#existing[@]})); then
     git checkout -q -f --detach "$parent" || return 1
     git clean -fdq -- 'packages/nsh/units/*/react.*.layout.json' || return 1
+    # Two versions of the Rust compile here in turn, so the cache holds neither for sure.
+    [[ $(rust_of "$parent") == "$(rust_of "$commit")" ]] || { rm -f "$L/cache/stamps"; echo mixed > "$L/cache/rust"; }
     run_files parent "$parent" "${existing[@]}" || return $?
     git checkout -q -f --detach "$commit" || return 1
     before=("$logs"/parent/*/*/results.json.gz)
@@ -216,7 +370,7 @@ smoke() {
 }
 
 verify() {
-  local parent=$1 gate=${2:-$1} build=$L/builds/$commit types site tree failed=0 broken=0 tests_rc=0 rc tool nsh
+  local parent=$1 gate=${2:-$1} build=$L/builds/$commit types site tree failed=0 broken=0 tests_rc=0 rc tool nsh rust
   [[ $parent =~ ^[0-9a-f]{40}$ && $gate =~ ^[0-9a-f]{40}$ ]] || { echo "Expected a full parent id" >&2; exit 64; }
   logs=$L/logs/$commit
   stage=$L/builds/.stage
@@ -235,7 +389,7 @@ verify() {
     python3 "$L/disk_sweep.py" "@$L/disk_sweep.args" || true
   fi
   # Full after one compile it holds 8 GiB, and every new engine patch adds to that. Compiling it again takes two minutes.
-  if (($(size_gib "$CARGO_TARGET_DIR/debug" "$CARGO_BUILD_BUILD_DIR/debug") >= 16)); then
+  if [[ -z ${NSH_LAND_ABOVE:-} && ! -d $L/warm/cache ]] && (($(size_gib "$CARGO_TARGET_DIR/debug" "$CARGO_BUILD_BUILD_DIR/debug") >= 16)); then
     echo "Dropping this worker's native debug cache: over 16 GiB"
     rm -rf "$CARGO_TARGET_DIR/debug" "$CARGO_BUILD_BUILD_DIR/debug"
   fi
@@ -248,16 +402,12 @@ verify() {
   cd "$L/repo"
   git checkout -q -f --detach "$commit"
   git clean -fdq
-  # `nsh` makes its own Cargo locks from this one, and only when they are missing.
-  if ! sha256sum -c --status "$L/rust-lock.sha256" 2>/dev/null; then
-    rm -f packages/nsh/.nsh/rust/Cargo.lock packages/nsh/.nsh/rust-describe/Cargo.lock
-    sha256sum packages/nsh/nsh-rust.lock > "$L/rust-lock.sha256"
-  fi
+  rust=$(rust_of "$commit")
+  begin_rust "$rust"
   tree=$(git rev-parse "$commit^{tree}")
   [[ ${3:-} == check ]] || compile_ahead "$parent"
   trap 'forget_ahead $?; clean_up' EXIT
   trap 'exit 130' INT TERM HUP
-  mkdir -p "$OPENCHAMBER_NSH_HOME/ghostty/$(sed -n 's/^const COMMIT: &str = "\([0-9a-f]*\)";$/\1/p' packages/nsh/ext/ghostty-term/build.rs)"
   start_stand || exit 75
   step install bun install --frozen-lockfile --ignore-scripts || exit 1
   step packages bash -c 'bun run --cwd packages/sdk build && bun run --cwd packages/account-core build' || exit 1
@@ -291,6 +441,7 @@ verify() {
   wait "$lane" || failed=1
   lane=''
   if ((failed)); then exit 1; fi
+  end_rust "$rust"
   # A merge of main can break a package that neither side changed.
   if [[ $gate != "$parent" ]]; then
     step extensions bash -c '! grep -q "\"extensions:build\"" package.json || bun run extensions:build' || exit 1
@@ -329,11 +480,96 @@ verify() {
   echo "verified $commit"
 }
 
+# The tests of a parent, for a round over the layer that needs to know what failed before it.
+parent_tests() {
+  local parent=$1
+  shift
+  logs=$L/logs/$commit
+  cd "$L/repo"
+  git checkout -q -f --detach "$parent" && git clean -fdq -- 'packages/nsh/units/*/react.*.layout.json' && stamps restore || return 1
+  run_files parent "$parent" "$@"
+}
+
+# In a layer of its own, so nothing here disturbs a round. The checkout is a copy: rounds change the files of the real one.
+warm() {
+  local parent=$1 rust rc=0 loop=${L%/*}/nsh-loop
+  [[ $parent =~ ^[0-9a-f]{40}$ ]] || { echo "Expected a full parent id" >&2; exit 64; }
+  export XDG_RUNTIME_DIR=/run/user/$UID
+  systemctl --user stop nsh-land-warm 2>/dev/null || true  # Of a client that went away.
+  # `mixed`: two versions of the Rust were compiled there. If that round still runs, it may bring the cache in order.
+  # Before the layer is claimed: a round that holds this lock can wait for the layer.
+  [[ $(said cache/rust) != mixed ]] || (flock 6) 6>"$L/lock"
+  claim_layer
+  if [[ -e $L/warm/adopting ]]; then echo "A round has to finish its landing first"; exit 75; fi
+  rust=$(rust_of "$commit")
+  if [[ $(said cache/rust) == "$rust" ]]; then echo "This Rust is compiled already"; return 0; fi
+  if [[ $(said cache/rust) == mixed ]] && ! (flock -n 6) 6>"$L/lock"; then echo "A round compiles other Rust now"; exit 75; fi
+  if [[ $(said warm/rust) == "$rust" && $(said cache/rust) =~ ^("$(said warm/below)")?$ ]]; then echo "This Rust is compiled already"; return 0; fi
+  drop_layer
+  # A layer with an engine patch took 2 GiB, and the early compile of the loop writes 7 at the same time. Under 40 GiB the
+  # loop refuses its commands.
+  wait_for_disk 50
+  logs=$L/logs/warm-$commit
+  rm -rf "$logs" "$L/warm/source" "$L/warm/tmp"
+  mkdir -p "$logs" "$L/warm"/{source,tmp,repo,{cache,dot}/{files,work}}
+  chmod --reference="$L/cache" "$L/warm/cache/files"
+  chmod --reference="$L/repo/packages/nsh/.nsh" "$L/warm/dot/files"
+  git -C "$L/repo" archive "$commit" | tar x -C "$L/warm/source"
+  # Without times: a file that is the same keeps its own.
+  rsync -rlpc --delete --exclude node_modules --exclude /packages/nsh/.nsh "$L/warm/source/" "$L/warm/repo/"
+  rm -rf "$L/warm/source"
+  mkdir -p "$L/warm/repo/packages/nsh/.nsh"
+  if [[ -s $L/cache/rust ]]; then cp "$L/cache/rust" "$L/warm/below"; else rust_of "$parent" > "$L/warm/below"; fi
+  echo "$commit" > "$L/warm/commit"
+  ahead=''
+  trap 'rc=$?; systemctl --user stop nsh-land-warm 2>/dev/null || true; forget_ahead $rc; rm -rf "$L/warm/tmp"' EXIT
+  trap 'exit 130' INT TERM HUP
+  compile_ahead "$parent"
+  # It stands in the line of the loop's commands, before those of authors, and is measured by its unit.
+  systemd-run --user --quiet --wait --pipe --collect --unit=nsh-land-warm --slice=nshbuilds.slice \
+    env NSH_LAND_ROOT="$L" python3 -B -c '
+import subprocess, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+try:
+    import worker
+except ImportError:
+    pass
+else:
+    worker.line.enter("seal", worker.Place(Path(sys.argv[2]), "warm"), ["nsh-land-warm"], disk=worker.LAYER)
+sys.exit(subprocess.run(sys.argv[3:]).returncode)' "$loop/kit" "$L/warm" bash "$0" compile "$commit" "$rust" 9>&- || rc=$?
+  if ((rc)); then
+    # Cargo's output is the first to go when the disk is full, and then the failure says nothing about the change.
+    (($(free_gib) >= 20)) || exit 75
+    exit "$rc"
+  fi
+  echo "$rust" > "$L/warm/rust"
+  echo "warmed $commit"
+}
+
+# The copy that stands in the checkout's place here has no Git. Only 65 says that the change is at fault.
+compile() {
+  local rust=$1
+  logs=$L/logs/warm-$commit
+  export TMPDIR=$L/warm/tmp
+  cd "$L/repo"
+  begin_rust "$rust"
+  step install bun install --frozen-lockfile --ignore-scripts || exit 75
+  step packages bash -c 'bun run --cwd packages/sdk build && bun run --cwd packages/account-core build' || exit 65
+  cd packages/nsh
+  step native-check ./scripts/nsh check || exit 65
+  step test-host ./scripts/nsh test tests/chat/list-scroll-anchor.test.tsx --filter __prepare_host__ &
+  step package ./scripts/nsh package --target web --out "$TMPDIR/out" || { wait; exit 65; }
+  wait $! || true  # The round builds what is missing.
+  cd "$L/repo"
+  end_rust "$rust"
+}
+
 # New Rust takes the seal ten minutes and more to compile. It starts together with the verification, so that the tip is ready
 # soon after the push. The seal waits for it if need be.
 compile_ahead() {
   local loop=${L%/*}/nsh-loop paths
-  paths=$(git diff --name-only --no-renames "$1" "$commit" -- packages/nsh/{nsh.json,scripts/nsh,scripts/nsh-patches.sh,nsh-rust.lock,ext,patches} | grep -vE '\.(md|d\.ts)$' || true)
+  paths=$(git -C "$L/repo" diff --name-only --no-renames "$1" "$commit" -- "${RUST[@]}" | grep -vE '\.(md|d\.ts)$' || true)
   [[ -n $paths && -f $loop/kit/worker.py ]] || return 0
   ahead=1
   XDG_RUNTIME_DIR=/run/user/$UID systemd-run --user --quiet --collect --unit="nsh-loop-ahead_$commit" --slice=nshbuilds.slice \
@@ -345,6 +581,7 @@ compile_ahead() {
 forget_ahead() {
   (($1)) && [[ -n ${ahead:-} ]] || return 0
   XDG_RUNTIME_DIR=/run/user/$UID systemd-run --user --quiet --collect python3 -B "${L%/*}/nsh-loop/kit/worker.py" forget "$commit" || true
+  [[ -z ${NSH_LAND_ABOVE:-} ]] || XDG_RUNTIME_DIR=/run/user/$UID systemctl --user stop "nsh-loop-ahead_$(said warm/commit)" 2>/dev/null || true
 }
 
 # The edit loop opens on the branch tip. A newer landing replaces a seal that still runs.
@@ -427,7 +664,12 @@ PY
 }
 
 case $verb in
-  verify) verify "${3:?parent}" "${4:-$3}" "${5:-}" ;;
+  verify)
+    if [[ -n ${NSH_LAND_ABOVE:-} ]]; then verify "${@:3}"; else run_round "${3:?parent}" "${4:-$3}" "${5:-}"; fi ;;
+  warm) warm "${3:?parent}" ;;
+  # Internal: these two run apart from the script that started them.
+  compile) if [[ -n ${NSH_LAND_ABOVE:-} ]]; then compile "$3"; else above "$L/warm/repo" compile "$commit" "$3"; fi ;;
+  parent-tests) parent_tests "${@:3}" ;;
   publish) publish ;;
   delta) delta "${2:-}" ;;
   status)

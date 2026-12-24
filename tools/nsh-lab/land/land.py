@@ -40,10 +40,20 @@ LAYOUTS = "packages/nsh/tools/test-layouts/react.jsonl.xz"
 # A round takes everything that waits: it lasts about as long for thirty changes as for one, and each was checked by itself
 # before it came here. Only after a failure does a change get a smaller limit, until the culprit is alone.
 BATCH = 1000
+# What the compiled part of the app is made of. worker.sh has the same list.
+RUST = [f"packages/nsh/{name}" for name in ("nsh.json", "scripts/nsh", "scripts/nsh-patches.sh", "nsh-rust.lock", "ext", "patches")]
+# The changes that the worker compiles or has compiled beside the rounds.
+WARM = ROOT / "warm.json"
+# The branch can get other Rust while one compiles. It compiles once more, and after that it does not give way again.
+RECOMPILES = 1
+# From the worker. Every other failure of a compile is the machine's.
+DOES_NOT_COMPILE = 65
 # A check takes a round of its own, so changes that can land go before it unless it has waited this long.
 CHECK_YIELDS = 30 * 60
 # After a fault of the machine. A full disk needs minutes, and four quick tries would refuse the change.
 REST = float(os.environ.get("NSH_LAND_REST", 20))  # Between two looks for a newly prepared tip.
+# Two looks of the same author for a turn. Rounds of others start at once.
+TURN_PAUSE = min(2, REST / 4)
 PAUSE = int(os.environ.get("NSH_LAND_PAUSE", 120))
 # Pairs that play at a time on each machine. Each also waits for memory there by itself.
 PLAYERS = {"second": 2, "server": 2}
@@ -423,6 +433,129 @@ def split(batch, report):
         set_aside(named, cap=(len(named) + 1) // 2)
     else:
         halve(batch)
+
+
+def rust(commit):
+    """What the compiled part of the app is made of in this commit; `rust_of` in worker.sh means the same."""
+    listed = git("ls-tree", "-r", commit, "--", *RUST).splitlines()
+    return [line for line in listed if not re.search(r"\.(md|d\.ts)$|/Cargo\.lock$", line)]
+
+
+def compiles_long(ticket, tip, keep=True):
+    """Whether this change has Rust that the branch does not have. It takes minutes to compile, and all others would wait for it."""
+    if ticket.state.get("rust_on") != tip:
+        try:
+            changed = rust(rebase(ticket.base, ticket.change, tip)) != rust(tip)
+        except Refused:
+            changed = False  # `compose` tells the author about the conflict.
+        ticket.state.update(rust_on=tip, new_rust=changed)
+        if keep:
+            ticket.save()
+    return ticket.state["new_rust"]
+
+
+def compiled(batch):
+    """Whether the worker has compiled this batch beside the rounds."""
+    done = read_json(WARM) or {}
+    return bool(batch) and done.get("state") == "ready" and done["tickets"] == [ticket.name for ticket, _, _ in batch] and rust(done["commit"]) == rust(batch[-1][1])
+
+
+def next_batch(tickets, tip):
+    """What this round takes. A change with new Rust waits outside the rounds until the worker has compiled it, and then goes in a
+    round of its own kind. Everything else goes on landing meanwhile."""
+    long = [ticket for ticket in tickets if compiles_long(ticket, tip)]
+    names = (read_json(WARM) or {}).get("tickets", [])
+    batch = compose([ticket for ticket in long if ticket.name in names], tip) if names else []
+    if compiled(batch):
+        return batch
+    # What compiled in vain twice, or could not compile for a fault of the machine, takes a round as it is.
+    direct = [ticket for ticket in long if gives_way_no_more(ticket) and not ticket.result_path.exists()]
+    return compose(direct[:1], tip) or compose([ticket for ticket in tickets if ticket not in long], tip)
+
+
+def gives_way_no_more(ticket):
+    return ticket.state.get("compiles", 0) > RECOMPILES or ticket.state.get("warm_faults", 0) >= 4
+
+
+def start_warming():
+    with (ROOT / "warm.log").open("ab") as log:
+        subprocess.Popen([str(ROOT / "land"), "warm"], stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True, cwd=ROOT)
+
+
+def warm(_):
+    """Compiles the changes that wait outside the rounds, all together, until none is left. A second one leaves at once."""
+    with (ROOT / "warm.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        while warm_next():
+            pass
+
+
+def warm_next():
+    """One compile. False when nothing needs one now; the next round looks again."""
+    tip = fetch()
+    done = read_json(WARM) or {}
+    # This process keeps nothing of what it finds here: a round writes the same files.
+    tickets = [ticket for ticket in waiting() if ticket.source == SOURCE and compiles_long(ticket, tip, keep=False)]
+    if done.get("state") == "ready":
+        own = [ticket for ticket in tickets if ticket.name in done["tickets"]]
+        if any(ticket.state.get("running") for ticket in own) or compiled(compose(own, tip)):
+            return False  # Its round comes first, and the next compile starts from what that lands.
+    tickets = [ticket for ticket in tickets if not ticket.state.get("running") and not gives_way_no_more(ticket)]
+    batch = compose(tickets, tip)
+    if not batch:
+        WARM.unlink(missing_ok=True)
+        return False
+    head, members = batch[-1][1], [ticket for ticket, _, _ in batch]
+    note = {"tickets": [ticket.name for ticket in members], "commit": head, "since": time.time(), "again": any(ticket.state.get("compiles") for ticket in members)}
+    git("update-ref", "refs/land/warm", head)
+    write_json(WARM, {**note, "state": "compiling"})
+    log = QUEUE / "rounds" / f"warm-{head}.log"
+    log.parent.mkdir(exist_ok=True)
+    with log.open("wb") as output:
+        try:
+            send(head, tip)
+            code = worker("warm", head, tip, output=output).returncode
+        except Refused as error:
+            output.write(f"{error}\n".encode())
+            code = 255
+    report = log.read_text(errors="replace")
+    for old in sorted(log.parent.glob("warm-*.log"), key=lambda path: path.stat().st_mtime)[:-20]:
+        old.unlink()
+    members = [ticket for ticket in members if ticket.load()]
+    if not code:
+        for ticket in members:
+            ticket.save(compiles=ticket.state.get("compiles", 0) + 1, warm_faults=0)
+        write_json(WARM, {**note, "state": "ready", "ready": time.time()})
+        return False
+    WARM.unlink(missing_ok=True)
+    if code == DOES_NOT_COMPILE and len(batch) == 1:
+        for ticket in members:
+            ticket.answer(False, report + "The change does not compile. Nothing was pushed or published.")
+    elif code == DOES_NOT_COMPILE:
+        for ticket in members:
+            ticket.save(cap=(len(batch) + 1) // 2)
+    else:
+        for ticket in members:
+            ticket.save(warm_faults=ticket.state.get("warm_faults", 0) + 1)
+        time.sleep(PAUSE)
+    return True
+
+
+def why_outside(ticket):
+    """What a change with new Rust waits for, for `land status`."""
+    done = read_json(WARM) or {}
+    if ticket.name not in done.get("tickets", []):
+        if gives_way_no_more(ticket):
+            return "new Rust, takes a round of its own without an early compile"
+        return "new Rust, waits outside the rounds for the compile before it" if done.get("state") == "compiling" else "new Rust, waits outside the rounds for its compile to start"
+    others = f" with {len(done['tickets']) - 1} more" if len(done["tickets"]) > 1 else ""
+    if done["state"] == "ready":
+        return f"new Rust, compiled{others}, goes into the next round"
+    again = " again, because the branch or the changes with it moved" if done.get("again") else ""
+    return f"new Rust, compiles outside the rounds{again}{others} for {int(time.time() - done['since']) // 60} min"
 
 
 def owe_replay(ticket, commit, head):
@@ -929,7 +1062,11 @@ def lead(_):
         # A repair can land while a revert waits for its turn.
         if "culprit" in ticket.state and not ticket.result_path.exists() and moved(ticket.state["proved"], ticket.state["culprit"]):
             ticket.answer(False, MOVED)
-    batch = compose([ticket for ticket in tickets if not ticket.result_path.exists()], tip)
+    tickets = [ticket for ticket in tickets if not ticket.result_path.exists()]
+    batch = next_batch(tickets, tip)
+    taken = [ticket for ticket, _, _ in batch]
+    if any(ticket.state["new_rust"] for ticket in tickets if ticket not in taken and not ticket.result_path.exists()):
+        start_warming()
     if not batch:
         return
     started, members, head = time.time(), [ticket for ticket, _, _ in batch], batch[-1][1]
@@ -983,11 +1120,12 @@ def lead(_):
         if not ticket.path.exists():
             ticket.remove()  # Its author left during the round.
         elif not ticket.result_path.exists():
-            ticket.save(running=0, commit=None)
+            # Another batch is other Rust. That it has to compile again is no reason to stop giving way.
+            ticket.save(running=0, commit=None, **({"compiles": 0} if outcome == "failed" else {}))
     with (ROOT / "rounds.jsonl").open("a") as history:
         history.write(json.dumps({"started": started, "ended": time.time(), "outcome": outcome, "commit": head,
                                   "changes": [{"at": ticket.at, "message": ticket.message.split("\n")[0],
-                                               "answered": ticket.result_path.exists()} for ticket in members]}) + "\n")
+                                               "answered": ticket.result_path.exists(), "new_rust": ticket.state["new_rust"]} for ticket in members]}) + "\n")
     for old in sorted(log.parent.glob("*.log"), key=lambda path: path.stat().st_mtime)[:-50]:
         old.unlink()
     if outcome == "worker" and any(not ticket.result_path.exists() for ticket in members):
@@ -1012,6 +1150,9 @@ def take_turns(ticket, gave_up):
                 gave_up.append((ROOT / "lead.log").read_text(errors="replace").strip())
                 return
             time.sleep(5)
+        elif not ticket.result_path.exists():
+            # That round had nothing to do for it, for example because its Rust still compiles.
+            time.sleep(TURN_PAUSE * (3 if (read_json(ticket.state_path) or {}).get("new_rust") else 1))
 
 
 def code_lines(text, rust):
@@ -1301,8 +1442,10 @@ def status(_):
           + ("" if published == tip else "; behind the branch, run `land publish`"))
     print(f"Worker:  {disk['freeGiB']} GiB free" + (f"; most compiled in {', '.join(f'{name} {size} GiB' for name, size in disk['largest'])}" if disk.get("largest") else ""))
     line = waiting()
-    print(f"Rate:    {landed_since(time.time() - 3600)} changes landed in the last hour; {len(line)} wait"
-          + (f", the oldest for {int(time.time() - min(ticket.at for ticket in line)) // 60} min" if line else ""))
+    ordinary = [ticket for ticket in line if not ticket.state.get("new_rust")]
+    print(f"Rate:    {landed_since(time.time() - 3600)} changes landed in the last hour; {len(ordinary)} wait"
+          + (f", the oldest for {int(time.time() - min(ticket.at for ticket in ordinary)) // 60} min" if ordinary else "")
+          + (f"; {len(line) - len(ordinary)} more with new Rust" if len(line) > len(ordinary) else ""))
     waits, hour, day = owed(), replayed(time.time() - 3600), replayed(time.time() - 24 * 3600)
     print(f"Replays: {len(waits)} wait" + (f", the oldest for {int(time.time() - waits[0]['at']) // 60} min" if waits else "")
           + f"; in the last hour {sum(note['result'] in ('same', 'flaky') for note in hour)} of {len(hour)} were the same")
@@ -1318,7 +1461,7 @@ def status(_):
     for key, count in sorted(unsteady.items(), key=lambda item: -item[1]):
         print(f"Flaky:   {count} times in 7 days  {key}")
     for ticket in line:
-        doing = "checking" if ticket.state.get("running") else "waiting"
+        doing = "checking" if ticket.state.get("running") else f"waiting ({why_outside(ticket)})" if ticket.state.get("new_rust") else "waiting"
         print(f"Queue:   {doing} {int(time.time() - ticket.at) // 60} min  {ticket.message.splitlines()[0]}")
 
 
@@ -1388,6 +1531,7 @@ def main():
         command.set_defaults(run=submit, check=check)
     commands.add_parser("publish", help="build the branch tip and show it").set_defaults(run=publish_tip)
     commands.add_parser("lead", help="internal: one round of the queue, started by a waiting submit").set_defaults(run=lead)
+    commands.add_parser("warm", help="internal: compile the changes with new Rust that wait, started by a round").set_defaults(run=warm)
     commands.add_parser("replays", help="internal: play the pairs of landed changes again, started by a landing").set_defaults(run=replays)
     commands.add_parser("news", help="differences found after a landing that nobody has read yet; prints nothing if there are none").set_defaults(run=news)
     live = commands.add_parser("real", help="serve the published build on this machine's own OpenChamber data; chats there are real")

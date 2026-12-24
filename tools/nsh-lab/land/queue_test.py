@@ -20,6 +20,12 @@ WORKER = r'''set -eu
 echo "$1 ${2:-}" >> "$NSH_LAND_ROOT/calls"
 [ -z "${4:-}" ] || echo "$4" > "$NSH_LAND_ROOT/gate"
 [ "$1" != status ] || { echo '{}'; echo '{"freeGiB": 90}'; }
+if [ "$1" = warm ]; then
+  sleep "$(cat "$NSH_LAND_ROOT/warm-delay" 2>/dev/null || echo 1)"
+  cd "$NSH_LAND_ROOT/repo"
+  ! git grep -q NOTRUST "$2" -- packages || { echo "FAILED native-check"; exit 65; }
+  [ ! -e "$NSH_LAND_ROOT/warm-broken" ] || { echo "sudo: not today"; exit 1; }
+fi
 [ "$1" = verify ] || exit 0
 if [ -s "$NSH_LAND_ROOT/hung" ]; then sed -i.bak 1d "$NSH_LAND_ROOT/hung"; echo "The stand hangs"; exit 75; fi
 sleep "$(cat "$NSH_LAND_ROOT/delay" 2>/dev/null || echo 1)"
@@ -74,6 +80,7 @@ class Queue(unittest.TestCase):
         self.git("init", "-q", "--bare", str(self.hub), cwd=self.top)
         self.git("init", "-q", "-b", "port/nsh", str(seed), cwd=self.top)
         files = {f"packages/nsh/src/{name}.ts": f"{name}\n" for name in "abcdefghij"}
+        files["packages/nsh/patches/a.ts"] = "a\n"
         files.update({"tools/nsh-lab/land/land.py": (HERE / "land.py").read_text(), "tools/nsh-lab/land/worker.sh": WORKER})
         for name, text in files.items():
             (seed / name).parent.mkdir(parents=True, exist_ok=True)
@@ -182,6 +189,61 @@ class Queue(unittest.TestCase):
         tip = self.git("rev-parse", "port/nsh", cwd=self.hub).strip()
         self.assertEqual(self.calls("publish"), [tip])
         self.assertEqual(self.git("rev-parse", "HEAD", cwd=self.home / "copies/a").strip(), tip)
+
+    def wait_for_calls(self, verb, count):
+        for _ in range(300):
+            if (self.worker / "calls").exists() and len(self.calls(verb)) >= count:
+                return
+            time.sleep(0.1)
+        self.fail((self.home / "lead.log").read_text() + (self.home / "warm.log").read_text())
+
+    def test_new_rust_compiles_while_others_land(self):
+        (self.worker / "warm-delay").write_text("12")
+        slow = {name: self.submit(name, f"{name} rust", file=f"../patches/{name}") for name in ("x", "y")}
+        self.wait_for_calls("warm", 1)
+        quick = self.finish_one(self.submit("b", "b2"))
+        self.assertEqual(quick[1], 0, quick[0])
+        self.assertEqual(self.landed(), ["fix: b"])
+        said = subprocess.run([str(self.home / "land"), "status"], env=self.env, stdout=subprocess.PIPE, text=True).stdout
+        self.assertIn("0 wait; 2 more with new Rust", said)
+        self.assertRegex(said, r"waiting \(new Rust, compiles outside the rounds")
+        (self.worker / "warm-delay").write_text("0")
+        for name, (output, code) in self.finish(slow).items():
+            self.assertEqual(code, 0, f"{name}: {output}")
+        self.assertEqual(sorted(self.landed()), ["fix: b", "fix: x", "fix: y"])
+        # Every version that a round built had compiled before.
+        self.assertLessEqual(len(self.calls("verify")), 3)
+
+    def finish_one(self, process):
+        return process.communicate(timeout=90)[0], process.returncode
+
+    def test_rust_that_does_not_compile_never_takes_a_round(self):
+        answers = self.queue({"x": ("NOTRUST", "../patches/x"), "y": ("fine", "../patches/y")})
+        self.assertIn("does not compile", answers["x"][0])
+        self.assertEqual(answers["y"][1], 0, answers["y"][0])
+        self.assertEqual(self.landed(), ["fix: y"])
+        self.assertEqual(len(self.calls("verify")), 1)
+
+    def test_a_machine_that_cannot_compile_ahead_blames_nobody(self):
+        (self.worker / "warm-broken").touch()
+        (self.worker / "warm-delay").write_text("0")
+        output, code = self.queue({"x": ("fine", "../patches/x")})["x"]
+        self.assertEqual(code, 0, output)
+        self.assertEqual(self.landed(), ["fix: x"])
+        self.assertEqual((len(self.calls("warm")), len(self.calls("verify"))), (4, 1))
+
+    def test_rust_gives_way_to_other_rust_only_once(self):
+        (self.worker / "warm-delay").write_text("4")
+        change, seed = self.submit("x", "x rust", file="../patches/x"), self.top / "seed"
+        for count in (1, 2):
+            self.wait_for_calls("warm", count)
+            (seed / "packages/nsh/patches/a.ts").write_text(f"moved {count}\n")
+            self.git("commit", "-qam", f"moved {count}", cwd=seed)
+            self.git("push", "-q", str(self.hub), "port/nsh", cwd=seed)
+        output, code = self.finish({"x": change})["x"]
+        self.assertEqual(code, 0, output)
+        self.assertEqual(self.landed(), ["fix: x", "moved 2", "moved 1"])
+        self.assertEqual(len(self.calls("warm")), 2)
 
     def test_a_named_failure_is_set_aside_at_once(self):
         answers = self.queue({"a": "new", "b": "BAD", "c": "new", "d": "new"})
