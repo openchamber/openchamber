@@ -58,3 +58,7 @@ import { TitlebarLeftControlsFixture } from "./titlebar-left-controls";
 ## Needs from other units
 
 - windows-window-controls: `WindowsWindowControls({ visible, position })`.
+
+## Fixture limits
+
+The React stand mounts no `Header`, so nothing publishes `--oc-header-height` and the controls take the stylesheet's 56 px. The native stand passes the same 56 px as `height`. In the app both sides take the header's own height, 40 px in a browser; the component's 48 px default stands for React's `3rem` fallback.

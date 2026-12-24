@@ -11,6 +11,8 @@ import {
 } from "../../src/ui/titlebar-left-controls.states";
 import { probe } from "../probe";
 
+const REACT_STAND_HEADER_HEIGHT = 56;
+
 export function TitlebarLeftControlsFixture() {
   const behavior = host.params.behavior === "true";
   useUIStore.setState({ isSidebarOpen: host.params.sidebar === "open", sessionTabsEnabled: host.params.tabs === "on" });
@@ -23,6 +25,7 @@ export function TitlebarLeftControlsFixture() {
         <View testID={`${state.id}-frame`} class="relative h-12" style={{ width: state.width, direction: state.direction }}>
           <TitlebarLeftControls
             testID={state.id}
+            height={REACT_STAND_HEADER_HEIGHT}
             windowControls={{ usesFramelessChrome: state.frameless, side: "right" }}
             toggleSidebarShortcut={TITLEBAR_TOGGLE_SHORTCUT}
             newSessionShortcut={TITLEBAR_NEW_SESSION_SHORTCUT}
