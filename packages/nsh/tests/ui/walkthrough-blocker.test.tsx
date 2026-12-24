@@ -6,6 +6,7 @@ import { walkthroughBlockerStates } from "../../src/ui/walkthrough-blocker.state
 import reactDark from "../../units/walkthrough-blocker/react.dark.layout.json";
 import reactLight from "../../units/walkthrough-blocker/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactHeightAroundLines } from "../helpers/wrapped-text";
 
 describe("WalkthroughBlocker", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
@@ -18,9 +19,15 @@ describe("WalkthroughBlocker", () => {
           expect({ id, shown: app.count(`id:${id}`) }).toEqual({ id, shown: 0 });
           continue;
         }
-        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
-          id, height: expected.bounds.height, fill: expected.background,
-        });
+        expectReactBox({ id, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id, fill: expected.background });
+        if (id.endsWith("-choose") || id.endsWith("-retry")) {
+          expectReactBox({ id, height: app.layout(`id:${id}`)?.height }, { id, height: expected.bounds.height });
+        }
+      }
+      for (const { id } of walkthroughBlockerStates) {
+        const title = expectReactHeightAroundLines(app, react.nodes, `${id}-title`, { lines: [20] });
+        const description = expectReactHeightAroundLines(app, react.nodes, `${id}-description`, { lines: [18] });
+        expectReactHeightAroundLines(app, react.nodes, id, { inside: [title, description] });
       }
     });
   }

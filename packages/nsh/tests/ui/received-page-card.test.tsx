@@ -1,4 +1,4 @@
-import { expectReactBox } from "../helpers/react-box";
+import { expectReactBox, expectReactPart } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { receivedPageCardStates } from "../../src/ui/received-page-card.states";
@@ -35,9 +35,7 @@ describe("ReceivedPageCard", () => {
       }
       for (const node of nodes) {
         const selector = `id:${node.testID}`;
-        const actual = app.layout(selector);
-        expect({ id: node.testID, count: app.count(selector) }).toEqual({ id: node.testID, count: 1 });
-        expectReactBox({ id: node?.testID, height: actual?.height }, { id: node?.testID, height: node.bounds.height });
+        expectReactPart(app, node);
         expectReactBox({ id: selector, fill: app.viewStyle(selector)?.backgroundColor ?? null }, { id: selector, fill: node.background });
         if (node.text) expect(texts).toContain(node.text);
       }

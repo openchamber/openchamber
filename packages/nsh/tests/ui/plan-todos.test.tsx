@@ -7,6 +7,7 @@ import interactions from "../../units/plan-todos/interactions.json";
 import reactDark from "../../units/plan-todos/react.dark.layout.json";
 import reactLight from "../../units/plan-todos/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactHeightAroundLines } from "../helpers/wrapped-text";
 
 const BASE = "plan-todos-open";
 const TRIGGER = `id:${BASE}-trigger`;
@@ -27,6 +28,9 @@ type Reference = {
     states?: { hover?: { color: string; background: string | null } };
   }[];
 };
+
+const LONG_ROW = "plan-todos-narrow-row-long";
+const AROUND_LONG_TEXT = ["plan-todos-narrow-frame", "plan-todos-narrow", "plan-todos-narrow-list", LONG_ROW];
 
 const references = { light: reactLight, dark: reactDark } satisfies Record<"light" | "dark", Reference>;
 
@@ -52,6 +56,7 @@ describe("PlanTodos", () => {
       const dump: Reference = references[scheme];
       const reference = new Map(dump.nodes.map((node) => [node.testID, node]));
       const texts = app.texts();
+      const longText = expectReactHeightAroundLines(app, dump.nodes, `${LONG_ROW}-text`, { lines: [20.25] });
       for (const { id, todos, planId, defaultOpen } of planTodosStates) {
         const frame = `${id}-frame`;
         const linked = todos?.filter((todo) => todo.planId === planId) ?? [];
@@ -70,13 +75,15 @@ describe("PlanTodos", () => {
           ])] : []),
         ];
         for (const part of required) {
-          expect(reference.has(part)).toBe(true);
-          expect(app.layout(`id:${part}`)).not.toBeNull();
+          const node = reference.get(part);
+          if (!node) throw new Error(`React did not draw ${part}`);
+          expect({ part, listed: app.count(`id:${part}`) }).toEqual({ part, listed: node.bounds.height === 0 ? 0 : 1 });
         }
         for (const [part, node] of reference) {
           if (part !== id && !part.startsWith(`${id}-`)) continue;
           const selector = `id:${part}`;
-          expectReactBox({ id: node?.testID, height: app.layout(selector)?.height }, { id: node?.testID, height: node.bounds.height });
+          if (AROUND_LONG_TEXT.includes(part)) expectReactHeightAroundLines(app, dump.nodes, part, { inside: [longText] });
+          else if (part !== `${LONG_ROW}-text`) expectReactBox({ id: part, height: app.layout(selector)?.height }, { id: part, height: node.bounds.height });
           expectReactBox({ id: selector, fill: app.viewStyle(selector)?.backgroundColor ?? null }, { id: selector, fill: node.background });
           if (!node.text) continue;
           if (part.endsWith("-lock")) expect(app.accessibility(selector)?.name).toBe(node.text);

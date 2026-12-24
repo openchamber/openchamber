@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import type { ReactNode } from "react";
 
 import { DedicatedMobileAppProvider } from "@/apps/mobileAppContext";
@@ -17,12 +17,16 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { RuntimeAPIProvider } from "@/contexts/RuntimeAPIProvider";
 import type { ChangeRequestLiveSummary, SourceControlAPI } from "@/lib/api/types";
 import { I18nProvider } from "@/lib/i18n";
+import { opencodeClient } from "@/lib/opencode/client";
 import { getRuntimeKey } from "@/lib/runtime-switch";
 import { useSourceControlProviderRegistry } from "@/lib/source-control/providers/registry";
 import type { ChangeRequestReviewStateResult, SourceControlIdentity } from "@/lib/source-control/types";
 import { trackedItemKey } from "@/lib/trackedItems/model";
 import type { TrackedThread } from "@/lib/trackedItems/model";
 import { useTrackedItemsStore } from "@/stores/useTrackedItemsStore";
+import { ChildStoreManager } from "@/sync/child-store";
+import { SessionMessageLoader } from "@/sync/session-message-loader";
+import { SyncRuntimeContext } from "@/sync/sync-runtime-context";
 import { createWebAPIs } from "../../../../web/src/api";
 
 import {
@@ -141,12 +145,14 @@ function tagActions(fixture: HTMLElement) {
     if (!root) continue;
     setId(root, state.id);
     const start = root.firstElementChild;
-    if (state.startIn) setId(start?.firstElementChild, `${state.id}-start-in`);
+    const startIn = state.startIn ? start?.firstElementChild : null;
+    setId(startIn, `${state.id}-start-in`);
     const mergeGroup = start?.querySelector(":scope > div.shrink-0");
     const mergeButtons = Array.from(mergeGroup?.querySelectorAll("button") ?? []);
     setId(mergeButtons[0], `${state.id}-merge`);
     setId(mergeButtons[1], `${state.id}-merge-method`);
     for (const span of Array.from(start?.querySelectorAll(":scope > span:not(.inline-flex)") ?? [])) {
+      if (span === startIn) continue;
       setId(span, span.className.includes("max-w-[16rem]") ? `${state.id}-submit-note` : `${state.id}-waiting`);
     }
     const pull = pullOf(state);
@@ -263,7 +269,21 @@ function Frame(props: { id: string; width: number; direction: "ltr" | "rtl"; chi
   );
 }
 
+function syncRuntime() {
+  const childStores = new ChildStoreManager();
+  const runtimeKey = getRuntimeKey();
+  return {
+    childStores,
+    runtimeKey,
+    sdk: opencodeClient.getSdkClient(),
+    currentDirectory: { get: () => "", subscribe: () => () => undefined },
+    messageLoader: new SessionMessageLoader(childStores, { sdk: opencodeClient, runtimeKey }),
+  };
+}
+
 export function SourceBoardActionsFixture() {
+  const [runtime] = useState(syncRuntime);
+  useEffect(() => () => runtime.messageLoader.dispose(), [runtime]);
   const [apis] = useState(() => {
     seedStores();
     const web = createWebAPIs();
@@ -271,7 +291,7 @@ export function SourceBoardActionsFixture() {
   });
   return (
     <I18nProvider>
-      <RuntimeAPIProvider apis={apis}>
+      <RuntimeAPIProvider apis={apis}><SyncRuntimeContext.Provider value={runtime}>
         <TooltipProvider delayDuration={300} skipDelayDuration={150}>
           <Tags />
           <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 12, padding: 16 }}>
@@ -344,7 +364,7 @@ export function SourceBoardActionsFixture() {
             ))}
           </div>
         </TooltipProvider>
-      </RuntimeAPIProvider>
+      </SyncRuntimeContext.Provider></RuntimeAPIProvider>
     </I18nProvider>
   );
 }

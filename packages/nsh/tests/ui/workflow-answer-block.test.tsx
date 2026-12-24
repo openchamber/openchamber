@@ -5,6 +5,7 @@ import interactions from "../../units/workflow-answer-block/interactions.json";
 import reactDark from "../../units/workflow-answer-block/react.dark.layout.json";
 import reactLight from "../../units/workflow-answer-block/react.light.layout.json";
 import { headless, openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactPart } from "../helpers/react-box";
 import { expectHeightsAndFills } from "../helpers/reference-a";
 import type { ReferenceDump, ReferenceNode } from "../helpers/reference-a";
 
@@ -38,8 +39,9 @@ describe("WorkflowAnswerBlock", () => {
           `${id}-frame`,
           ...(answer.kind === "json" ? [id, `${id}-toggle`, `${id}-${raw ? "raw" : "tree"}`] : []),
         ]) {
-          expect(react.nodes.filter((node) => node.testID === required)).toHaveLength(1);
-          expect(app.count(`id:${required}`)).toBe(1);
+          const [node, ...others] = react.nodes.filter((candidate) => candidate.testID === required);
+          expect({ required, drawn: Boolean(node), others }).toEqual({ required, drawn: true, others: [] });
+          expectReactPart(app, node);
         }
       }
       expectHeightsAndFills(app, react);

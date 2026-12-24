@@ -1,4 +1,4 @@
-import { expectReactBox } from "../helpers/react-box";
+import { expectReactBox, expectReactPart } from "../helpers/react-box";
 import { expect, test } from "nsh/test";
 
 import { sourceBoardPickersStates } from "../../src/ui/source-board-pickers.states";
@@ -16,9 +16,7 @@ for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as co
       const id = state.kind === "container" && !state.mapping && state.accountState !== "accounts" ? `${state.id}-frame` : state.id;
       const expected = react.nodes.find((node: ReferenceNode) => node.testID === id);
       if (!expected) throw new Error(`React did not draw ${id}`);
-      const actual = app.layout(`id:${id}`);
-      expect(actual).not.toBeNull();
-      expectReactBox({ id: expected?.testID, height: actual?.height }, { id: expected?.testID, height: expected.bounds.height });
+      expectReactPart(app, expected);
       expectReactBox({ id, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id, fill: expected.background });
     }
   });

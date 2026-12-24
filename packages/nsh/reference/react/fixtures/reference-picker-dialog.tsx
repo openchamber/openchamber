@@ -100,7 +100,7 @@ function tag(id: string) {
   mark(exactDiff?.querySelector('[role="checkbox"]'), `${id}-preview-diff`);
   for (const [identifier, key] of [["APP-11", "linear:APP-11"], ["APP-29", "linear:APP-29"], ["#42", "github:acme/app!42"]]) {
     const row = [...dialog.querySelectorAll('[role="option"]')].find((item) => item.textContent?.includes(identifier));
-    mark(row, `${id}-list-${key}`);
+    mark(row, `${id}-list-row-${key}`);
   }
 }
 

@@ -1,4 +1,4 @@
-import { expectReactBox } from "../helpers/react-box";
+import { expectReactBox, expectReactPart } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -15,6 +15,7 @@ import interactions from "../../units/received-pages-list/interactions.json";
 import reactDark from "../../units/received-pages-list/react.dark.layout.json";
 import reactLight from "../../units/received-pages-list/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactHeightAroundLines } from "../helpers/wrapped-text";
 
 const unit = RECEIVED_PAGES_UNIT;
 const states = [...receivedPagesMessageStates, ...receivedPagesListStates, ...receivedPageRowStates];
@@ -50,6 +51,7 @@ type LayoutNode = {
   states: { hover: { background: string | null } };
 };
 
+const lockedNarrow = `${unit}-locked-narrow`;
 const selector = (id: string) => `id:${id}`;
 const openCall = ({ owner, page }: (typeof rows)[number]) =>
   `${owner}:open:${JSON.stringify({ page, title: page.title ?? "Page partagée" })}`;
@@ -80,10 +82,11 @@ describe("ReceivedPagesList", () => {
       ];
       for (const id of new Set(ids)) {
         const expected = nodes.find((node) => node.testID === id);
-        expect(expected).toBeDefined();
-        expect(app.count(selector(id))).toBe(1);
-        expectReactBox({ id: expected?.testID, height: app.layout(selector(id))?.height }, { id: expected?.testID, height: expected?.bounds.height });
-        expectReactBox({ id, fill: app.viewStyle(selector(id))?.backgroundColor ?? null }, { id, fill: expected?.background });
+        if (!expected) throw new Error(`React did not draw ${id}`);
+        // Its status wraps in 166 px, and the test host has no fonts to wrap it as React does.
+        if (id === lockedNarrow || id === `${lockedNarrow}-frame`) expectReactHeightAroundLines(app, nodes, id, { lines: [16] });
+        else expectReactPart(app, expected);
+        expectReactBox({ id, fill: app.viewStyle(selector(id))?.backgroundColor ?? null }, { id, fill: expected.background });
       }
 
       const joined = app.texts().join("");

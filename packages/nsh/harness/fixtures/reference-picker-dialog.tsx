@@ -84,7 +84,8 @@ function Fixture({ state }: { state: PickerState }) {
     };
   };
   return (
-    <View testID="fixture" class="flex-1 bg-background" style={{ direction: state.variant === "translated" ? "rtl" : "ltr" }}>
+    <View testID="fixture" class="flex-1 w-full bg-background" style={{ direction: state.variant === "translated" ? "rtl" : "ltr" }}>
+      <View testID={`${state.id}-frame`} class="min-h-[580px] w-full bg-background" />
       {() => localized() ? (
         <ReferencePickerDialog
           testID={state.id}

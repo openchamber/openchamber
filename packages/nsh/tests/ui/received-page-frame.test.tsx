@@ -32,7 +32,7 @@ function expectButton(app: App, target: string, name: string, disabled = false) 
 describe("ReceivedPageFrame", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
     test(`all frame, page and review boxes match React in ${scheme}`, async () => {
-      const app = await openUnit("received-page-frame", { colorScheme: scheme, height: 1120 });
+      const app = await openUnit("received-page-frame", { colorScheme: scheme, height: Math.ceil(react.root.height) });
       for (const { id, draft } of receivedPageFrameStates) {
         await app.waitFor(`id:${id}-page`);
         if (draft) await app.waitFor(`id:${id}-draft`);

@@ -1,4 +1,5 @@
 import { expect } from "nsh/test";
+import type { App } from "nsh/test";
 
 type Color = string | null | undefined;
 
@@ -46,6 +47,17 @@ export function expectReactBox<A extends Box, E extends Box>(actual: A, expected
     if (matchesReactColor(actual[key], expected[key])) same[key] = expected[key];
   }
   expect({ ...actual, ...same }).toEqual(expected);
+}
+
+/** One view where React has its element, at React's height. The host lists no view without a size, so a box React drew
+ * 0 px high may be absent, but it may not take any room. */
+export function expectReactPart(app: App, node: { testID: string | null; bounds: { height: number } }) {
+  const selector = `id:${node.testID}`;
+  const count = app.count(selector);
+  const height = app.layout(selector)?.height;
+  const listed = node.bounds.height === 0 && count === 0 ? 0 : 1;
+  expect({ id: node.testID, count }).toEqual({ id: node.testID, count: listed });
+  expectReactBox({ id: node.testID, height }, { id: node.testID, height: node.bounds.height });
 }
 
 type ReactNode = { testID: string | null; text?: string | null; bounds: { height: number }; font: { lineHeight: number } };

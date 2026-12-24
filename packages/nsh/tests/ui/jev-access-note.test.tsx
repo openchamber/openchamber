@@ -5,6 +5,7 @@ import interactions from "../../units/jev-access-note/interactions.json";
 import reactDark from "../../units/jev-access-note/react.dark.layout.json";
 import reactLight from "../../units/jev-access-note/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactPart } from "../helpers/react-box";
 import { expectHeightsAndFills } from "../helpers/reference-a";
 import type { ReferenceNode } from "../helpers/reference-a";
 
@@ -39,8 +40,9 @@ describe("JevAccessNote", () => {
       ];
       const nodes: (ReferenceNode & { text: string | null })[] = react.nodes;
       for (const id of ids) {
-        expect(nodes.filter((node) => node.testID === id)).toHaveLength(1);
-        expect(app.count(`id:${id}`)).toBe(1);
+        const [node, ...others] = nodes.filter((candidate) => candidate.testID === id);
+        expect({ id, drawn: Boolean(node), others }).toEqual({ id, drawn: true, others: [] });
+        expectReactPart(app, node);
       }
       expectHeightsAndFills(app, react, ids);
 
