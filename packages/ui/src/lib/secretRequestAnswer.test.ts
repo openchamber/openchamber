@@ -166,7 +166,7 @@ test('a connection read and a card read wait as long as they are given: an answe
 test('a card read the server never answers ends at its deadline with no answer, on a machine too, so the card reads again', async () => {
   const realFetch = globalThis.fetch;
   let aborted = 0;
-  globalThis.fetch = Object.assign(async (_url: unknown, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
+  globalThis.fetch = Object.assign(async (_url: string | URL | Request, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
     init?.signal?.addEventListener('abort', () => {
       aborted += 1;
       reject(new DOMException('aborted', 'AbortError'));

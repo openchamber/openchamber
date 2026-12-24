@@ -131,10 +131,11 @@ export async function readSecretCard(
     const route = secretRoute(directory, 'fields');
     const query = new URLSearchParams({ sessionId: input.sessionId, callId: input.callId });
     const controller = new AbortController();
-    return withDeadline(deadlineMs, readCardAnswer(`${route.path}?${query.toString()}`, route, controller.signal), 'The secret card read').catch((error: unknown) => {
+    try {
+        return await withDeadline(deadlineMs, readCardAnswer(`${route.path}?${query.toString()}`, route, controller.signal), 'The secret card read');
+    } finally {
         controller.abort();
-        throw error;
-    });
+    }
 }
 
 export async function forgetSavedSecret(

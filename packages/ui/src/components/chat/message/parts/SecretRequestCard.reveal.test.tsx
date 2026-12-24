@@ -43,7 +43,7 @@ mock.module('@/lib/secretRequestAnswer', () => ({
     answers.push(input);
     return answer();
   },
-  readSecretCard: async (_input: unknown, _directory: unknown, deadline?: number) => {
+  readSecretCard: async (_input: { sessionId: string; callId: string }, _directory: string | undefined, deadline?: number) => {
     reads += 1;
     return readCard(deadline);
   },
