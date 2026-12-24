@@ -164,7 +164,7 @@ class SavedTests(unittest.TestCase):
         self.addCleanup(size.stop)
         for tip in tips:
             (self.w.TIPS / (tip * 40) / "tip.json").touch()
-        for name, path in (("BASE", slots / "base"), ("KEYS", slots / "keys")):
+        for name, path in (("SLOTS", slots), ("BASE", slots / "base"), ("KEYS", slots / "keys")):
             change = patch.object(self.w.build, name, path)
             change.start()
             self.addCleanup(change.stop)
@@ -231,6 +231,36 @@ class SavedTests(unittest.TestCase):
             os.utime(shown / "used", (time.time() - 3 * 3600,) * 2)
             self.go()
         self.assertFalse(shown.exists(), "nobody looks at pages after two hours")
+
+    def test_over_the_ceiling_the_oldest_rust_is_forgotten_but_not_the_newest_two(self):
+        self.layers({"a": ["1"], "d": ["7"]}, "d")
+        keys, counted = self.w.build.KEYS, []
+        (keys / "one").unlink()
+
+        def fill():
+            for age, (name, under) in enumerate([("new", ["8"]), ("next", ["6"]), ("tip", ["7"]), ("wanted", ["5"]), ("old", ["4"]), ("oldest", ["1", "3"])]):
+                (keys / name).write_text(json.dumps({"layers": under}))
+                os.utime(keys / name, (time.time() - age * 3600,) * 2)
+        left = lambda: {path.name for path in keys.glob("[!.]*")}
+        place = self.on(self.filled("chat", 0.1), "a")
+        change = patch.object(self.w, "gib_of", lambda layers: counted.append(layers) or 12 * len(layers - {"base", "empty"}))
+        change.start()
+        self.addCleanup(change.stop)
+        fill()
+        self.go()
+        self.assertEqual((len(left()), counted), (6, []), "under the ceiling nothing is counted or forgotten")
+        self.size = 90
+        self.go()  # Seven layers of 12 GiB: without the oldest five are left.
+        self.assertEqual(left(), {"new", "next", "tip", "wanted", "old"})
+        self.assertEqual((json.loads(self.w.LEAVING.read_text()), place.exists()), (["a" * 40], True), "copies on it move in the same sweep")
+        with patch.object(self.w, "CEILING", 1), self.w.build.locked(keys / ".wanted.wanted", fcntl.LOCK_EX):
+            self.go()
+        self.assertEqual(left(), {"new", "next", "tip", "wanted"}, "a build uses it, and the newest base stands on the other")
+        fill()
+        (keys / "new").write_text(json.dumps({"layers": ["8", "3", "1"]}))
+        os.utime(keys / "new", (time.time(),) * 2)
+        self.go()
+        self.assertEqual(left(), {"new", "next", "tip", "oldest"}, "newer Rust stands on the oldest, so forgetting that frees nothing")
 
     def test_an_archive_goes_while_its_copy_works(self):
         self.layers({"a": ["1", "2"], "d": ["7"]}, "d")

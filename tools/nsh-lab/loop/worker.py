@@ -678,7 +678,7 @@ def layers_under(tip):
 
 
 def ready_layers():
-    """What the newest base and the next build stand on. `clean_up` in land/build bounds these by itself."""
+    """What the newest base and the next build stand on. `clean_up` in land/build and `forget_keys` bound these."""
     ready = {"empty", build.BASE.read_text() if build.BASE.exists() else "empty"} | layers_under(current_tip())
     for path in build.KEYS.glob("[!.]*"):
         ready |= set(json.loads(path.read_text())["layers"])
@@ -699,6 +699,40 @@ def layers_size():
     return gib
 
 
+def forget_keys(say):
+    """The Rust versions that `clean_up` keeps stand on layers too: ten of them once took 73 GiB, and moving copies freed none of it.
+    Over CEILING the ones nobody built for longest go, but not the newest two and not what the newest base stands on."""
+    held = {"empty", build.BASE.read_text() if build.BASE.exists() else "empty"} | layers_under(current_tip())
+    with build.locked(build.SLOTS / "index.lock"):
+        used = {path: path.stat().st_mtime for path in build.KEYS.glob("[!.]*")}
+        all_under = {path: set(json.loads(path.read_text())["layers"]) for path in used}
+    under, keys = dict(all_under), sorted(used, key=used.get, reverse=True)
+    may_go, gone = [path for path in keys[2:] if not under[path] <= held], []
+    # Not under the lock: every build needs it, and counting takes seconds.
+    while may_go and gib_of(held.union(*under.values())) > CEILING:
+        gone.append(may_go.pop())
+        del under[gone[-1]]
+    # Newer Rust often stands on the layers of older Rust. Forgetting that would free nothing.
+    stays = held.union(*under.values())
+    gone = [path for path in gone if not all_under[path] <= stays]
+    if not gone:
+        return
+    with build.locked(build.SLOTS / "index.lock"):
+        for path in gone:
+            if path.exists() and path.stat().st_mtime == used[path] and not build.is_wanted(path.name):
+                path.unlink()
+                say(f"Forgot the Rust {path.name}, because the kept versions take more than {CEILING} GiB")
+
+
+def gib_of(layers):
+    """They share files, so only one count over all is right."""
+    folders = [str(build.LAYERS / name) for name in sorted(layers) if (build.LAYERS / name).exists()]
+    if not folders:
+        return 0
+    counted = subprocess.run(["sudo", "-n", "nice", "du", "-sxkc", *folders], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True).stdout
+    return int(counted.splitlines()[-1].split()[0]) / 2**20 if counted else 0
+
+
 def bases_to_leave(size):
     ready, leaving = ready_layers(), []
     for tip in TIPS.glob("*/tip.json"):
@@ -712,7 +746,9 @@ def let_layers_go(say):
     the newest base under them. A place is closed as after a long rest, and its copy comes back on a base that is ready."""
     if MIRRORED.exists() or not (TIPS / "current").exists():
         return  # The second machine keeps what the build server tells it.
-    ready, size = ready_layers(), layers_size()
+    if (size := layers_size()) > CEILING:
+        forget_keys(say)
+    ready = ready_layers()
     leaving = bases_to_leave(size)
     build.write(LEAVING, json.dumps(leaving))
     rest = REST_OVER if size > CEILING else IDLE
