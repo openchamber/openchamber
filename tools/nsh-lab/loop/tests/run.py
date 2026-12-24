@@ -16,7 +16,7 @@ import time
 import subprocess
 from collections import Counter, defaultdict
 
-from baseline import RUNNER, affected, borrow, category, cause, check_coverage, classify, clean_rate, closest, disagree, fixed, incomplete, judge, lost, naming, observe, outcome, pack, publish, racy, read, recall, recorded_ways, save, unpack, unsettled, write
+from baseline import RUNNER, affected, borrow, category, cause, check_coverage, classify, clean_rate, closest, components, disagree, fixed, incomplete, judge, lost, naming, observe, outcome, pack, publish, racy, read, recall, recorded_ways, save, unpack, unsettled, write
 from engine import COMPILER, HOST, NSH, ROOT, TOOLS, run
 from pool import LANDING, RECORD, Pool
 
@@ -390,12 +390,47 @@ def progress(tip):
     return f"Its record has finished {sum(1 for _ in journals[-1].open())} of {total[-1]} files"
 
 
-def questions(report, unknown, recorded, known_racy):
+def red(report):
+    return {file for file, row in report.items() if any(item["failure"] for item in row["results"])}
+
+
+def remembered(report, unknown, recorded, nearest, changes, tip):
+    """What the clean base showed last for files whose own verdict no longer holds, because something they read has changed since the last
+    record. A failure that is the same to the word is not the author's: on 24 December the clean base confirmed 646 of 653. A landing that
+    worked on the component since may have repaired it. Such a file is `open`: the clean base runs it, and a landing waits for that."""
+    found = {file: dict(recorded[file], commit=nearest["commit"]) for file in red(report) & unknown & recorded.keys() if not incomplete(recorded[file])}
+    if not found:
+        return {}
+    stem = lambda file: Path(file).name.split(".")[0]
+    repaired = {stem(file) for tests in components(set(recorded), set(nearest["changes"])).values() for file in tests}
+    for file, row in found.items():
+        answers = []
+        for commit in nearest.get("answers", []):  # The newest first.
+            with contextlib.suppress(OSError, ValueError):
+                answer = json.loads((TOOLS.parent / "test-answers" / commit / f"{hashlib.sha256(file.encode()).hexdigest()[:20]}.json").read_text())
+                if not incomplete(answer) and not lost(answer):
+                    answers.append(dict(answer, commit=commit))
+        if answers:
+            last, *others = answers
+            if last["commit"] != tip:
+                # One red run can be a busy machine, so on other tips a failure counts once two of them showed it.
+                twice = [item for item in last["results"] if not item["failure"] or any(label for one in (row, *others) for _, label in classify([item], one))]
+                last = dict(last, results=twice)
+            found[file] = last
+        found[file]["open"] = stem(file) in repaired or any(stem(file).startswith(name + "-") for name in repaired)
+        # A known failure doesn't hide that the edit keeps another test from running.
+        check_coverage(report[file]["results"], found[file]["results"], file in changes)
+    return found
+
+
+def questions(report, unknown, recorded, known_racy, older={}):
     """The files with failures of which nobody knows whether the clean base has them, and what the worker needs to find out."""
     asked = {}
     for file in sorted(unknown & report.keys()):
         row = report[file]
         if not any(item["failure"] for item in row["results"]) or lost(row):
+            continue
+        if not older.get(file, {}).get("open") and all(label == "KNOWN" for _, label in classify(row["results"], older.get(file, {}))):
             continue
         # A failure that comes and goes: one clean run that passes would make it the author's.
         flaky = file in known_racy or any(label for _, label in classify(row["results"], recorded.get(file, {})))
@@ -491,8 +526,8 @@ def main():
             return 4
         say(f"{state}. Comparing with {nearest['commit'][:10]}, the last record before it. "
               f"What landed in between changed something that {len(unknown)} of {len(files)} files read: "
-              + ("those that fail here run on the clean base too, at the end." if asks or answered else
-                 "their failures are UNKNOWN until " + (f"the record is there. {progress(tip)}" if waiting else "loop update")), flush=True)
+              + ("a failure that the base showed before is KNOWN, the others run on the clean base too." if asks or answered else
+                 "a failure that the base showed before is KNOWN, the others are open until " + (f"the record is there. {progress(tip)}" if waiting else "loop update")), flush=True)
     if args.affected and not baseline and not recorded and tip:
         say(f"There is no baseline for {tip[:10]} yet, so the affected files are unknown. {progress(tip)}.\n"
               "Name the test files of what you changed: loop test tests/ui/button.test.tsx\n"
@@ -554,7 +589,8 @@ def main():
         again, gone = repeat({file: report[file] for file in judged if ONCE not in os.environ}, baseline, args)
         runs.update(again)
         save(directory / "repeats.json.gz", {file: results[1:] for file, results in runs.items() if len(results) > 1})
-        return tell_verdict(directory, args, report, runs, baseline, recorded, unknown, answers, gone, killed, start)
+        older = remembered(report, unknown, recorded, nearest, changes, tip)
+        return tell_verdict(directory, args, report, runs, baseline, recorded, unknown, answers, gone, killed, start, older=older, since=nearest)
     directory.mkdir(parents=True)
     print(f"Report: {directory}", flush=True)
     partial = directory / "results.partial.jsonl"
@@ -587,8 +623,9 @@ def main():
         # What a shell changed on the worker is not in the list of changes.
         if args.changes and not gone and not killed and os.environ.get("NSH_TEST_SHELL") != "1":
             note_races(runs, files, baseline, changes, directory)
+    older = remembered(report, unknown, recorded, nearest, changes, tip)
     if asks and not gone and not killed:
-        asked = questions(report, unknown | {file for file, row in baseline.items() if lost(row)}, recorded, racy(folder, reports)[0])
+        asked = questions(report, unknown | {file for file, row in baseline.items() if lost(row)}, recorded, racy(folder, reports)[0], older)
         # An edit of many components runs up to five times as many files, and as many more of them may fail without it.
         most = max(REPEATED, len(report) // 2)
         if len(asked) > most:
@@ -597,10 +634,10 @@ def main():
         elif asked:
             write(directory / "ask.json", asked)
             return ASKS
-    return tell_verdict(directory, args, report, runs, baseline, recorded, unknown, {}, gone, killed, start, record=lambda: (files, selected, changes, folder, reports))
+    return tell_verdict(directory, args, report, runs, baseline, recorded, unknown, {}, gone, killed, start, record=lambda: (files, selected, changes, folder, reports), older=older, since=nearest)
 
 
-def tell_verdict(directory, args, report, runs, baseline, recorded, unknown, answers, gone, killed, start, record=None):
+def tell_verdict(directory, args, report, runs, baseline, recorded, unknown, answers, gone, killed, start, record=None, older={}, since=None):
     """Prints what each failure means and returns the exit code. A record is stored here too."""
     counts, steady = Counter(), 0
     groups = defaultdict(set)
@@ -613,15 +650,22 @@ def tell_verdict(directory, args, report, runs, baseline, recorded, unknown, ans
         if file in baseline and lost(baseline[file]):
             unclear = True
             print(f"UNKNOWN {file}: the worker lost this file on the clean commit too, so nothing says which failures are yours")
-        for item, label, times in judge(runs[file], baseline.get(file, {})):
-            status = "LOST" if item.get("lost") else "UNKNOWN" if unclear else label if baseline or recorded else "FAILED"
+        before = older.get(file, {}) if unclear else baseline.get(file, {})
+        for item, label, times in judge(runs[file], before):
+            # Not on the base as far as anybody saw, but nobody ran just this base either.
+            settled = label == "KNOWN" and not before.get("open") or ONCE in os.environ and label in ("KNOWN", "KNOWN-FLAKY")
+            open_question = label if settled else "NEW?" if before and ONCE in os.environ else "UNKNOWN"
+            status = "LOST" if item.get("lost") else open_question if unclear else label if baseline or recorded else "FAILED"
             counts[status] += 1
             group = category(item)
             groups[group].add(file)
-            ways = recorded_ways(item["name"], baseline.get(file, {})) if status == "KNOWN" else 0
+            ways = recorded_ways(item["name"], before) if status == "KNOWN" else 0
             often = f", {times} of {len(runs[file])} runs" if status == "UNSTABLE" else f", one of {ways} recorded ways" if ways > 1 else ""
+            if status == "KNOWN":
+                shown = before.get("commit") or (since["commit"] if since and file not in answers else os.environ.get("NSH_TEST_TIP"))
+                often = f", fails on the base {shown[:10]} too" * bool(shown) + ", but its component landed since" * bool(before.get("open")) + often
             if status == "KNOWN-FLAKY":
-                red, clean = clean_rate(item["name"], baseline[file])
+                red, clean = clean_rate(item["name"], before)
                 often = f", failed in {times} of {len(runs[file])} runs, {red} of {clean} on the clean commit"
             print(f"{status} {file} › {item['name']} ({group}{often})\n  {cause(item)}")
             if status in ("NEW", "UNSTABLE") and file in answers and any(label for _, label in classify([item], recorded.get(file, {}))):
@@ -657,7 +701,7 @@ def tell_verdict(directory, args, report, runs, baseline, recorded, unknown, ans
         settle(complete, report, baseline, args, folder, reports)
         finish(folder, args, complete, report, baseline, files)
         return 0
-    if counts["NEW"] + counts["FAILED"] + counts["UNKNOWN"]:
+    if counts["NEW"] + counts["NEW?"] + counts["FAILED"] + counts["UNKNOWN"]:
         return 1
     return 5 if counts["UNSTABLE"] or steady else 0
 

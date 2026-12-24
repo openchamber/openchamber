@@ -137,9 +137,11 @@ class BaseTests(unittest.TestCase):
         for number in (0, 1):
             self.w.baseline(self.tips[number]).touch()
         self.assertIsNone(self.w.nearest_record(place, tip))
-        for state in ("record.json", "skipped"):
+        for state, answers in (("record.json", []), ("skipped", [tip])):
             (self.w.TIPS / tip / state).touch()
-            self.assertEqual(self.w.nearest_record(place, tip), dict(commit=self.tips[1], changes=["other.ts"]))
+            for commit in answers and self.tips:
+                (self.w.ROOT / "test-answers" / commit).mkdir(parents=True)
+            self.assertEqual(self.w.nearest_record(place, tip), dict(commit=self.tips[1], changes=["other.ts"], answers=answers))
             if state == "record.json":
                 (self.w.TIPS / tip / state).unlink()
         self.w.baseline(tip).touch()

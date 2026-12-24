@@ -1,4 +1,5 @@
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -169,7 +170,7 @@ class LostTests(unittest.TestCase):
         for code in (0, 1, -signal.SIGABRT, -signal.SIGSEGV):
             check_killed(SimpleNamespace(returncode=code), "test host")
 
-    def play(self, *rounds, arguments=("a.test.ts",), baseline=True, tip="a" * 40, landed=None, state="skipped", changes=(), ask=False, answers=None, races=()):
+    def play(self, *rounds, arguments=("a.test.ts",), baseline=True, tip="a" * 40, landed=None, state="skipped", changes=(), ask=False, answers=None, races=(), earlier=None):
         """Runs main() with one test file that ends as `rounds` say. With `landed` the tip has no record, and those paths changed
         since the record of commit b. `state` says whether its own was skipped or is still to come."""
         passed = dict(name="press", status="Passed", failure=None)
@@ -196,7 +197,11 @@ class LostTests(unittest.TestCase):
                 mark = Path(folder) / "tips" / tip / state
                 mark.parent.mkdir(parents=True)
                 mark.touch()
-                (Path(folder) / "nearest.json").write_text(json.dumps(dict(commit="b" * 40, changes=landed)))
+                (Path(folder) / "nearest.json").write_text(json.dumps(dict(commit="b" * 40, changes=landed, answers=list(earlier or {}))))
+                for commit, row in (earlier or {}).items():
+                    kept = Path(folder) / "test-answers" / commit / f"{hashlib.sha256(b'packages/nsh/a.test.ts').hexdigest()[:20]}.json"
+                    kept.parent.mkdir(parents=True)
+                    kept.write_text(json.dumps(row))
                 nearest, before = dict(nearest, NSH_TEST_NEAREST=folder + "/nearest.json"), {"b" * 40: before, tip: {}}
             with patch.dict(os.environ, NSH_TEST_POOL=folder + "/pool", NSH_TEST_REPORTS=folder, NSH_TEST_TIP=tip, NSH_TEST_CHANGES=folder + "/changes.json", **nearest), \
                     patch.multiple(run, TOOLS=run.TOOLS if landed is None else Path(folder) / "tools", run=once, read=lambda _, commit: before.get(commit, before), discover=lambda: ["packages/nsh/a.test.ts"],
@@ -239,15 +244,41 @@ class LostTests(unittest.TestCase):
         code, text = self.play("other", "other", "other", baseline=rows, landed=["packages/nsh/other.ts"])
         self.assertEqual(code, 1)
         self.assertIn(f"\nNEW {file}", text)
-        # One round only: a repeat would find no second one. The same failure as in the record is no verdict either.
-        for ending in ("bad", "other"):
-            code, text = self.play(ending, baseline=rows, landed=["packages/nsh/read.ts"])
-            self.assertEqual(code, 1)
-            self.assertIn(f"\nUNKNOWN {file}", text)
-            self.assertNotIn(f"\nKNOWN {file}", text)
-            self.assertNotIn(f"\nNEW {file}", text)
+        # Something the file reads landed since: the same failure to the word is known all the same, another one is not decided.
+        code, text = self.play("bad", baseline=rows, landed=["packages/nsh/read.ts"])
+        self.assertEqual((code, f"\nKNOWN {file}" in text, "fails on the base bbbbbbbbbb too" in text), (0, True, True))
+        # One round only: a repeat would find no second one.
+        for ending, once, label in (("other", {}, "UNKNOWN"), ("other", dict(NSH_TEST_ONCE="1"), "NEW?")):
+            with patch.dict(os.environ, once):
+                code, text = self.play(ending, baseline=rows, landed=["packages/nsh/read.ts"])
+            self.assertEqual((code, f"\n{label} {file}" in text, f"\nKNOWN {file}" in text, f"\nNEW {file}" in text), (1, True, False, False))
+        hold = dict(name="hold", status="Passed", failure=None)
+        code, text = self.play("bad", baseline={file: dict(rows[file], results=[bad, hold])}, landed=["packages/nsh/read.ts"])
+        self.assertEqual((code, f"\nKNOWN {file}" in text, "Test did not run: hold" in text), (1, True, True))
+        # The clean base of a later landing showed it.
+        tip, late, passed = "a" * 40, dict(results=[dict(bad, failure=dict(message="late"))], deps=[]), dict(results=[dict(bad, status="Passed", failure=None)], deps=[])
+        for ending, earlier, known in (("other", {tip: late}, "aaaaaaaaaa"), ("other", {"c" * 40: late}, None), ("other", {"d" * 40: late, "c" * 40: late}, "dddddddddd"),
+                                       # The last run of the clean base decides, so a repair counts.
+                                       ("bad", {tip: passed}, None), ("bad", {"c" * 40: passed}, None), ("bad", {"c" * 40: dict(results=[bad], deps=[])}, "cccccccccc")):
+            code, text = self.play(ending, baseline=rows, landed=["packages/nsh/read.ts"], earlier=earlier)
+            self.assertEqual((code, f"\nKNOWN {file}" in text, f"fails on the base {known} too" in text), (0, True, True) if known else (1, False, False), (ending, earlier))
+        # A landing worked on this very component, and may have repaired it: a landing needs the answer, the author sees it as known.
+        for landed in ([file], ["packages/nsh/units/a/registration.md"]):
+            again = dict(baseline={file: dict(rows[file], deps=landed)}, landed=landed)
+            code, text = self.play("bad", **again)
+            self.assertEqual((code, f"\nUNKNOWN {file}" in text), (1, True), landed)
+            with patch.dict(os.environ, NSH_TEST_ONCE="1"):
+                code, text = self.play("bad", **again)
+                self.assertEqual((code, f"\nKNOWN {file}" in text, "but its component landed since" in text), (0, True, True), landed)
+                self.assertEqual((self.play("bad", ask=True, **again)[0], list(self.asked)), (run.ASKS, [file]))
         self.assertEqual(self.play("passed", baseline=rows, landed=["packages/nsh/read.ts"])[0], 0)
         self.assertEqual(self.play("passed", baseline={}, landed=[])[0], 4)
+
+    def test_a_landed_component_takes_its_other_test_files_along(self):
+        red = dict(results=[dict(name="press", status="Failed", failure=dict(message="broken"))], deps=[])
+        rows = {f"packages/nsh/tests/ui/{name}.test.tsx": red for name in ("git-header", "git-header-menus", "git-headers")}
+        found = run.remembered(rows, set(rows), rows, dict(commit="b" * 40, changes=["packages/nsh/units/git-header/registration.md"]), set(), "a" * 40)
+        self.assertEqual({Path(file).name for file, row in found.items() if row["open"]}, {"git-header.test.tsx", "git-header-menus.test.tsx"})
 
     def test_a_failure_nobody_knows_is_asked_on_the_clean_base(self):
         file, late = "packages/nsh/a.test.ts", dict(name="press", status="Failed", failure=dict(message="late"))
@@ -262,9 +293,13 @@ class LostTests(unittest.TestCase):
         self.assertTrue(self.asked[file]["flaky"])
         for ending, code in (("passed", 0), ("gone", 3)):
             self.assertEqual((self.play(ending, ask=True, **known)[0], self.asked), (code, None))
+        # The record shows the same failure, so nobody has to ask.
+        same = {file: dict(results=[bad], deps=["packages/nsh/read.ts"])}
+        self.assertEqual((self.play("bad", ask=True, landed=known["landed"], baseline=same)[0], self.asked), (0, None))
+        self.assertEqual((self.play("other", ask=True, landed=known["landed"], baseline=same)[0], list(self.asked)), (run.ASKS, [file]))
         # An author at work gets one run of each file, whatever is known about it.
         with patch.dict(os.environ, NSH_TEST_ONCE="1"):
-            for answers, code, label in (({file: dict(results=[passed])}, 1, "NEW"), ({}, 1, "UNKNOWN"), ({file: dict(flaky, seen=[[3, [passed]], [2, [bad]]])}, 0, "KNOWN-FLAKY")):
+            for answers, code, label in (({file: dict(results=[passed])}, 1, "NEW"), ({}, 1, "NEW?"), ({file: dict(flaky, seen=[[3, [passed]], [2, [bad]]])}, 0, "KNOWN-FLAKY")):
                 found, text = self.play("bad", answers=answers, **known)
                 self.assertEqual((found, f"\n{label} {file}" in text, "Running 1 files again" in text), (code, True, False), label)
             code, text = self.play("other")
@@ -343,7 +378,8 @@ class LostTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("has no record yet. Comparing with bbbbbbbbbb", text)
         self.assertIn(f"\nKNOWN {file}", text)
-        self.assertEqual(self.play("bad", baseline=rows, landed=["packages/nsh/read.ts"], state="record.json")[0], 1)
+        self.assertEqual(self.play("bad", baseline=rows, landed=["packages/nsh/read.ts"], state="record.json")[0], 0)
+        self.assertEqual(self.play("other", baseline=rows, landed=["packages/nsh/read.ts"], state="record.json")[0], 1)
         code, text = self.play(arguments=("--affected", "--wide"), baseline=rows, landed=["bun.lock"], state="record.json", changes=["bun.lock"])
         self.assertEqual(code, 4)
         self.assertIn("or wait. Its record has not started yet", text)

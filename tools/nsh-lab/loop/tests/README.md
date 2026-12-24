@@ -10,10 +10,11 @@ Paths may also start with `packages/nsh/`. While the tip has no baseline yet, `l
 | --- | --- | --- |
 | `NEW` | The clean commit doesn't fail this way, and every run here did. | 1 |
 | `UNSTABLE` | The clean commit doesn't fail this way, and only some runs here did. The line says how many. | 5 |
-| `KNOWN` | The clean commit fails this way too. `one of 2 recorded ways` means that the test never passes there and fails in more than one way. | 0 |
+| `KNOWN` | The clean commit fails this way too, and the line names it: `fails on the base 926c174340 too`. Not yours. `one of 2 recorded ways` means that the test never passes there and fails in more than one way. | 0 |
 | `KNOWN-FLAKY` | The clean commit passes, but failed this way in at least two runs of its record. The line compares how often it failed here and there. Exit 5 when it failed in every run here. | 0, 5 |
 | `FIXED` | Fails on the clean commit and passed here. One pass proves little for a test that races. | 0 |
 | `FAILED` | There is no baseline to compare with. | 1 |
+| `NEW?` | Only from `loop test` without `--sure`. The base has not shown this failure so far, but something the file reads landed since. Most likely yours. | 1 |
 | `UNKNOWN`, `LOST` | See below. | 1, 3 |
 
 The run exits with the most serious code: 3, then 1, then 5. A test that fails only sometimes can also pass in your single run, and nothing shows it then. When your edit touches timing, run the file several times.
@@ -48,7 +49,9 @@ Each test file has its own native test host, bytecode and source maps. The bundl
 
 ## A tip without a record
 
-A tip that was skipped never gets a record, and a copy can stay on it. A new tip has none until its record is done. `loop test` then compares with the last recorded commit before it. A result from there counts only for a test file that nothing landed in between can reach, by the same rule that selects affected tests. The other files that fail have to run on the clean base too. `loop test` starts that in the background, calls these failures `UNKNOWN` and names how many files it asked about. A later run has the answer. `--sure` and `land finish` wait for it. They run there once, in a place without your edits, and the failure is then `NEW` or `KNOWN` like with a record. A file that races, or whose failure the older record shows as flaky, runs there up to five times. The answers are kept per base and file in `nsh-loop/test-answers`, so the next copy on that base gets them at once.
+A tip that was skipped never gets a record, and a copy can stay on it. A new tip has none until its record is done. `loop test` then compares with the last recorded commit before it. A result from there counts only for a test file that nothing landed in between can reach, by the same rule that selects affected tests. For the other files, a failure counts as `KNOWN` when the clean base showed the same one to the word the last time it ran the file: in that record or in the answer to somebody's question on a landing after it. A failure that only one such answer shows does not count yet. On 24 December the clean base confirmed 646 of 653 such failures. A landing that worked on the component since may have repaired it. The line then says `but its component landed since`, the clean base runs the file too, and `--sure` and `land finish` wait for that.
+
+What is left has to run on the clean base too. `loop test` starts that in the background, calls the failures the base has not shown `NEW?` and names how many files it asked about. Of 194 such failures 165 were the author's. A later run has the answer. `--sure` and `land finish` wait for it. They run there once, in a place without your edits, and the failure is then `NEW` or `KNOWN` like with a record. A file that races, or whose failure the older record shows as flaky, runs there up to five times. The answers are kept per base and file in `nsh-loop/test-answers`, so the next copy on that base gets them at once.
 
 With `--sure`, `UNKNOWN` and exit 1 are left for more than 40 such files, for a file that did not finish on the clean base, and for `loop --own-kit test`, which may not write the answers. `labels.json` beside the report counts the labels and names the files that the clean base answered.
 

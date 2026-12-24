@@ -1180,7 +1180,9 @@ def nearest_record(place, tip):
         return None  # The runner then says that there is no baseline.
     if ARCHIVE in changes:
         changes = layouts(place, commit, changes)
-    return dict(commit=commit, changes=changes)
+    # Where the clean base of a landing in between answered for some files.
+    answers = [folder for folder in landed("rev-list", "--first-parent", f"{commit}..{tip}").split() if (ROOT / "test-answers" / folder).is_dir()]
+    return dict(commit=commit, changes=changes, answers=answers)
 
 
 def finished(place, code, *files):
@@ -1322,8 +1324,8 @@ def test(place, files):
             if whole and (chose or len(nsh) <= 3) and (red := failures(reports(place, begun))) and differences(place, "--tests", *red) == KILLED:
                 print("Only the table of differences is missing. The test results above are complete.", flush=True)
             if failed in (1, 5) and not sure:
-                print("Every file ran once. " + (f"Whether {len(asked)} of them fail without your edit too is not known yet: the clean base runs them in the background, and a later run "
-                                                 "has the answer. " if asked else "") + (f"{len(silent)} of these gave no answer there before. " if silent else "") + f"loop test {SURE} FILE waits for the clean base and repeats new failures, as land finish does.", flush=True)
+                print("Every file ran once. " + (f"{len(asked)} of them are not settled for a landing. NEW? means that the base has not shown the failure so far, so it is most likely yours: "
+                                                 "the clean base runs them in the background to make sure. You need not run them there yourself. " if asked else "") + (f"{len(silent)} of these gave no answer there before. " if silent else "") + f"loop test {SURE} FILE waits for the clean base and repeats new failures, as land finish does.", flush=True)
             files = [file for file in files if file not in nsh]
         arrived("test", place)  # Tests of packages/ui take a second and wait for no room.
         for file in files:
