@@ -236,7 +236,7 @@ export function SourceBoardChoicePicker(props: SourceBoardChoicePickerProps) {
         title={props.ariaLabel}
         closeLabel={t("dialog.common.actions.close")}
         onClose={() => changeOpen(false)}
-        subheader={<MobileSheetSearch testID={id("search")} value={query()} onChange={value => query.set(value)} placeholder={props.searchPlaceholder} />}
+        subheader={<MobileSheetSearch inputTestID={id("search")} value={query()} onChange={value => query.set(value)} placeholder={props.searchPlaceholder} />}
       >
         {status() ?? items().map(choice => (
           <MobileSheetRow

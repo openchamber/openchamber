@@ -61,8 +61,17 @@ describe("SourceBoardChoicePicker", () => {
       const app = await open(id);
       const isDisabled = action.includes("disabled") || action.includes("busy");
       const steps: readonly Step[] = interaction.steps;
+      let typingInto: string | undefined;
       for (const step of steps) {
-        if (step.press !== undefined) {
+        if (step.press === id && action === "reopened-by-keyboard") {
+          // The test host's press leaves the keyboard focus alone, and closing gives it back to where it was.
+          await app.keyboard.press("tab");
+          await app.keyboard.press("enter");
+        } else if (step.press?.endsWith("-search")) {
+          // A field is no button for the test host; typing puts the cursor in it.
+          expect(app.count(byID(step.press))).toBe(1);
+          typingInto = step.press;
+        } else if (step.press !== undefined) {
           if (isDisabled) {
             await expect(app.press(byID(step.press))).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
           } else {
@@ -70,6 +79,8 @@ describe("SourceBoardChoicePicker", () => {
           }
         } else if (step.hover !== undefined) {
           await app.hover(byID(step.hover));
+        } else if (typingInto && step.key?.length === 1) {
+          await app.type(byID(typingInto), step.key);
         } else if (step.key !== undefined) {
           await app.keyboard.press(keys.get(step.key) ?? step.key.toLowerCase());
         } else if (step.type !== undefined) {

@@ -222,6 +222,7 @@ export function WorkStatusSectionsDialog(props: WorkStatusSectionsDialogProps) {
             testID={props.testID ? `${props.testID}-handle-${sectionId}` : undefined}
             variant="ghost"
             size="icon"
+            focusable
             accessibilityLabel={t("chat.workStatus.sections.reorder", { label: label() })}
             class="shrink-0 text-muted-foreground hover:bg-transparent"
           >
@@ -268,7 +269,7 @@ export function WorkStatusSectionsDialog(props: WorkStatusSectionsDialogProps) {
         </DialogHeader>
 
         <View testID={props.testID ? `${props.testID}-list` : undefined} class="flex-col">
-          {sectionOrder().map((sectionId) => <Row sectionId={sectionId} />)}
+          <Each of={sectionOrder()}>{(sectionId) => <Row sectionId={sectionId()} />}</Each>
         </View>
 
         {!allVisible() ? (

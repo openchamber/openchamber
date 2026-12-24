@@ -3,12 +3,14 @@ import { OpenCode } from "@opencode/client";
 
 import { WorkStatusContextSection } from "@/components/chat/work-status/WorkStatusContextSection";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { RuntimeAPIProvider } from "@/contexts/RuntimeAPIProvider";
 import { I18nProvider } from "@/lib/i18n";
 import type { Session, UserMessage } from "@/lib/opencode/model";
 import { useUIStore } from "@/stores/useUIStore";
 import { SyncProvider } from "@/sync/sync-context";
-import { getSyncChildStores } from "@/sync/sync-refs";
+import { useSyncRuntime } from "@/sync/sync-runtime-context";
 
+import { createWebAPIs } from "../../../../web/src/api";
 import {
   WORK_STATUS_CONTEXT_DIRECTORY as directory,
   workStatusContextSectionStates,
@@ -16,6 +18,7 @@ import {
 import type { WorkStatusContextSectionState } from "../../../src/ui/work-status-context-section.states";
 import { Tagger } from "./tag";
 
+const noAnswerThatEmptiesSessions = () => new Promise<Response>(() => undefined);
 const originalFetch = globalThis.fetch.bind(globalThis);
 globalThis.fetch = async (input, init) => {
   const target = String(input instanceof Request ? input.url : input);
@@ -25,7 +28,7 @@ globalThis.fetch = async (input, init) => {
     return Response.json(state?.knowledge ?? { notes: [], plans: [], memory: { global: 0, project: 0 } });
   }
   if (target.includes("/config/skills")) return Response.json({ skills: [] });
-  if (target.includes("/api/")) return Response.json({ data: [], cursor: {} });
+  if (target.includes("/api/")) return noAnswerThatEmptiesSessions();
   return originalFetch(input, init);
 };
 
@@ -79,24 +82,25 @@ function tagRows(root: HTMLElement) {
 }
 
 function Publish() {
+  const { childStores } = useSyncRuntime();
   React.useLayoutEffect(() => {
-    const store = getSyncChildStores().getChild(directory);
-    if (!store) return;
+    const store = childStores.ensureChild(directory, { bootstrap: false });
     store.setState({
       session: workStatusContextSectionStates.map(sessionOf),
       message: Object.fromEntries(workStatusContextSectionStates.map((state) => [state.sessionId, messagesOf(state)])),
     });
-  }, []);
+  }, [childStores]);
   return null;
 }
 
 export function WorkStatusContextSectionFixture() {
+  const [apis] = React.useState(createWebAPIs);
   React.useState(() => {
     useUIStore.setState({ workStatusExpandedSections: { "context-sources": true } });
     return null;
   });
   return (
-    <I18nProvider>
+    <RuntimeAPIProvider apis={apis}><I18nProvider>
       <TooltipProvider>
         <SyncProvider sdk={sdk} directory={directory}>
           <Publish />
@@ -110,6 +114,6 @@ export function WorkStatusContextSectionFixture() {
           </div>
         </SyncProvider>
       </TooltipProvider>
-    </I18nProvider>
+    </I18nProvider></RuntimeAPIProvider>
   );
 }

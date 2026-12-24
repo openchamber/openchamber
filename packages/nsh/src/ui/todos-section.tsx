@@ -299,7 +299,7 @@ export function TodosSection(props: TodosSectionProps) {
   }
 
   return (
-    <View testID={props.testID} class="flex-col gap-2">
+    <View testID={props.testID} class={cx("flex-col gap-2", !empty() && "mb-2")}>
       <KnowledgeComposer
         testID={id("composer")}
         placeholder={t("rightSidebar.contextNotesTodo.todo.inputPlaceholder")}

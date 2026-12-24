@@ -144,7 +144,7 @@ function TableRows(props: { columns: ResultColumn[]; rows: ResultRow[]; testID?:
               onPress={detail ? () => toggle(index) : undefined}
             >
               {props.columns.map((column, columnIndex) => (
-                <View class={cx("min-w-0 flex-1 px-2 py-1.5", column.numeric && columnIndex > 0 && "items-end")}>
+                <View class={cx("min-w-0 flex-1 px-2 py-1.5", column.numeric && columnIndex > 0 && "items-end", columnIndex > 0 && column.badges && row.cells[column.key] && "pb-[11px]")}>
                   {columnIndex === 0 ? (
                     <View class="min-w-0 flex-row items-start gap-1">
                       {detail ? (

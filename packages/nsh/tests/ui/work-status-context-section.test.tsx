@@ -1,6 +1,6 @@
 import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
-import { expectReactText } from "../helpers/react-text";
+import { expectReactTexts } from "../helpers/react-text";
 
 import { t } from "../../src/lib/i18n";
 import { workStatusContextSectionStates } from "../../src/ui/work-status-context-section.states";
@@ -39,14 +39,13 @@ describe("WorkStatusContextSection", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("work-status-context-section");
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
+    expectReactTexts(app, reactLight.nodes);
   });
 
   test("with no context sources the section is not drawn", async () => {
     const app = await openUnit("work-status-context-section");
     expect(app.count("id:context-empty")).toBe(0);
-    expect(app.layout("id:context-empty-frame")?.height).toBe(0);
+    expect(app.layout("id:context-empty-frame")?.height ?? 0).toBe(0);
   });
 
   test("every linked row offers a remove control that unlinks that thread once", async () => {

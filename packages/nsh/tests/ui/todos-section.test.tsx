@@ -4,6 +4,7 @@ import { describe, expect, test } from "nsh/test";
 import { todosSectionStates } from "../../src/ui/todos-section.states";
 import reactDark from "../../units/todos-section/react.dark.layout.json";
 import reactLight from "../../units/todos-section/react.light.layout.json";
+import { expectReactTexts } from "../helpers/react-text";
 import { openUnit, probeCount } from "../helpers/open-unit";
 
 const unit = "todos-section";
@@ -25,8 +26,7 @@ describe("TodosSection", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("todos-section");
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    expectReactTexts(app, reactLight.nodes, ["Close", "Waits for: Review the release checklist"]);
   });
 
   test("the empty state and no matches are distinct; search keeps only matching rows", async () => {
@@ -108,13 +108,15 @@ describe("TodosSection", () => {
 
   test("clear completed removes just the completed rows and delete sends the selected id", async () => {
     const app = await openUnit(unit);
-    await app.press(id("base-todo-done-more"));
-    await app.waitFor(id("base-todo-done-more-item-clear-completed"));
-    await app.press(id("base-todo-done-more-item-clear-completed"));
+    // With a mouse React hides the row's menu button and opens the same menu with a right click.
+    expect(app.layout(id("base-todo-done-more"))?.width ?? 0).toBe(0);
+    await app.rightClick(id("base-todo-done-text"));
+    await app.waitFor(id("base-todo-done-context-item-clear-completed"));
+    await app.press(id("base-todo-done-context-item-clear-completed"));
     expect(probeCount(app, `${unit}-base:persist:release,tests`)).toBe(1);
-    await app.press(id("base-todo-tests-more"));
-    await app.waitFor(id("base-todo-tests-more-item-delete"));
-    await app.press(id("base-todo-tests-more-item-delete"));
+    await app.rightClick(id("base-todo-tests-text"));
+    await app.waitFor(id("base-todo-tests-context-item-delete"));
+    await app.press(id("base-todo-tests-context-item-delete"));
     expect(probeCount(app, `${unit}-base:change:delete:tests`)).toBe(1);
   });
 

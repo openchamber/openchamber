@@ -7,6 +7,7 @@ import reactDark from "../../units/work-status-tasks-section/react.dark.layout.j
 import reactLight from "../../units/work-status-tasks-section/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
 import { expectReferenceBoxes } from "../helpers/react-reference";
+import { expectReactTexts } from "../helpers/react-text";
 
 const UNIT = "work-status-tasks-section";
 const BASE = `${UNIT}-base`;
@@ -52,11 +53,8 @@ describe("WorkStatusTasksSection", () => {
   test("shows the reference labels in their own rows", async () => {
     const app = await openUnit(UNIT);
     expect(reactLight.nodes.find((node: { testID: string }) => node.testID === `${BASE}-title`)?.text).toBe("Tasks");
-    for (const node of reactLight.nodes) {
-      if (node.text && !app.layout(selector(node.testID))?.clipped) {
-        expect(app.shows(`${selector(node.testID)} >> text:${node.text}`)).toBe(true);
-      }
-    }
+    expectReactTexts(app, reactLight.nodes);
+    for (const [index, label] of ORDER.entries()) expect(app.shows(`${row(BASE, index)} >> text:${label}`)).toBe(true);
   });
 
   test("orders tasks stably by status, omits cancelled tasks, and marks completed rows", async () => {

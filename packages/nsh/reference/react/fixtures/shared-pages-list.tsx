@@ -72,9 +72,9 @@ function tagFrames(root: HTMLElement) {
     waiting?.querySelectorAll(":scope > ul > li").forEach((row, index) => {
       const page = state.waitingPages?.[index];
       if (!page) return;
-      const pageId = `${page.sessionId}-${page.callId}`;
-      row.setAttribute("data-testid", `${id}-waiting-row-${pageId}`);
-      row.querySelector(":scope > div > button")?.setAttribute("data-testid", `${id}-waiting-open-${pageId}`);
+      const pageId = `${id}-waiting-page-${page.callId}`;
+      row.setAttribute("data-testid", pageId);
+      row.querySelector(":scope > div > button")?.setAttribute("data-testid", `${pageId}-open`);
     });
     tagReceived(waiting?.nextElementSibling, `${id}-received`, state.receivedPages);
   }

@@ -1,4 +1,5 @@
 import { expectReactBox } from "../helpers/react-box";
+import { expectReactTexts } from "../helpers/react-text";
 import { describe, expect, test } from "nsh/test";
 
 import { receivedPage, sharedPagesListStates, waitingPage } from "../../src/ui/shared-pages-list.states";
@@ -13,7 +14,7 @@ const both = "shared-pages-list-both";
 const error = "shared-pages-list-error";
 
 const row = (id: string, pageId = receivedPage.receivedId) => `id:${id}-${pageId}`;
-const openChat = (id: string) => `id:${id}-waiting-open-${waitingPage.sessionId}-${waitingPage.callId}`;
+const openChat = (id: string) => `id:${id}-waiting-page-${waitingPage.callId}-open`;
 const retry = `id:${error}-retry`;
 const receivedCall = (id: string) => `${id}:received:${JSON.stringify(receivedPage)}:${receivedPage.title}`;
 const sessionCall = (id: string) => `${id}:session:${waitingPage.sessionId}`;
@@ -43,12 +44,7 @@ describe("SharedPagesList", () => {
 
   test("shows React's texts", async () => {
     const app = await openSharedPagesList();
-    const referenceTexts = reactLight.nodes
-      .map((node: { text?: string }) => node.text)
-      .filter((text: string | undefined) => text?.trim());
-    expect(referenceTexts.length).toBeGreaterThan(0);
-    const text = app.texts().join(" ");
-    for (const expected of referenceTexts) expect(text).toContain(expected);
+    expectReactTexts(app, reactLight.nodes);
   });
 
   test("only captions received pages when waiting answers and received rows coexist", async () => {

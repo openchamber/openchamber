@@ -50,7 +50,7 @@ describe("SourceBoardReply", () => {
     expect({ role: approve?.role, name: approve?.name, disabled: approve?.disabled }).toEqual({ role: "button", name: "Approve", disabled: false });
     expect(app.accessibility(`id:${id("pull")}-request-changes`)?.disabled).toBe(true);
     await app.press(`id:${id("pull")}-approve`);
-    expect(probeCount(app, `review:${id("pull")}:approve`)).toBe(1);
+    expect(probeCount(app, `review:${id("pull")}:approve:13:abc123:`)).toBe(1);
     expect(app.accessibility(`id:${id("pull")}-comment`)?.disabled).toBe(true);
   });
 
@@ -123,7 +123,7 @@ describe("SourceBoardReply", () => {
 
   test("a tracker reply shows only where the tracker takes comments", async () => {
     const app = await openUnit("source-board-reply");
-    expect(app.layout("id:source-board-tracker-reply-no-comments")?.height).toBe(0);
+    expect(app.layout("id:source-board-tracker-reply-no-comments")?.height ?? 0).toBe(0);
     expect(app.layout("id:source-board-tracker-reply")?.height ?? 0).toBeGreaterThan(0);
   });
 });

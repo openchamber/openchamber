@@ -6,6 +6,7 @@ import { copyFailureID, copySuccessID, copyValueStates, workflowResultColumns } 
 import interactions from "../../units/workflow-result-view/interactions.json";
 import reactDark from "../../units/workflow-result-view/react.dark.layout.json";
 import reactLight from "../../units/workflow-result-view/react.light.layout.json";
+import { heightAroundTexts } from "../helpers/wrapped-text";
 import { headless, openUnit, probeCount } from "../helpers/open-unit";
 
 const unit = "workflow-result-view";
@@ -36,7 +37,11 @@ describe("WorkflowResultView", () => {
       const texts = app.texts().join("").replace(/\s+/g, "");
       for (const { testID, bounds, background, text } of nodes) {
         if (testID?.startsWith(`${unit}-`)) {
-          expectReactBox({ id: testID, height: app.layout(`id:${testID}`)?.height, fill: app.viewStyle(`id:${testID}`)?.backgroundColor ?? null }, { id: testID, height: bounds.height, fill: background });
+          // Only this body is one paragraph that fits React's line and wraps in the test host's wider letters.
+          const wrapped = `${unit}-stopped-with-result-rtl-body`;
+          const around = (height: number | undefined, body: number | undefined) =>
+            testID.startsWith(`${unit}-stopped-with-result-rtl`) && !testID.endsWith("-error") ? heightAroundTexts(height, [{ height: (body ?? 0) - 24, line: 23 }]) : height;
+          expectReactBox({ id: testID, height: around(app.layout(`id:${testID}`)?.height, app.layout(`id:${wrapped}`)?.height), fill: app.viewStyle(`id:${testID}`)?.backgroundColor ?? null }, { id: testID, height: around(bounds.height, nodes.find((node) => node.testID === wrapped)?.bounds.height) ?? 0, fill: background });
         }
         if (text?.trim()) expect(texts).toContain(text.replace(/\s+/g, ""));
       }

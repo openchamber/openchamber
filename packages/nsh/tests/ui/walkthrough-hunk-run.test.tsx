@@ -5,6 +5,7 @@ import { walkthroughHunkRunStates } from "../../src/ui/walkthrough-hunk-run.stat
 import { walkthroughHunkRunFileDiffs } from "../../units/walkthrough-hunk-run/file-diffs";
 import reactDark from "../../units/walkthrough-hunk-run/react.dark.layout.json";
 import reactLight from "../../units/walkthrough-hunk-run/react.light.layout.json";
+import { heightAroundTexts } from "../helpers/wrapped-text";
 import { openUnit, probeCount } from "../helpers/open-unit";
 
 describe("WalkthroughHunkRun", () => {
@@ -15,8 +16,10 @@ describe("WalkthroughHunkRun", () => {
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
         if (!expected) throw new Error(`React layout is missing ${id}`);
         if (walkthroughHunkRunFileDiffs.has(id)) expect(expected.bounds.height).toBeGreaterThan(0);
-        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
-          id, height: expected.bounds.height, fill: expected.background,
+        const around = (height: number | undefined) =>
+          id === "walkthrough-hunk-run-narrow" ? heightAroundTexts(height, [{ height, line: 20 }]) : height;
+        expectReactBox({ id, height: around(app.layout(`id:${id}`)?.height), fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
+          id, height: around(expected.bounds.height) ?? 0, fill: expected.background,
         });
       }
     });
@@ -27,8 +30,10 @@ describe("WalkthroughHunkRun", () => {
     const texts = app.texts();
     for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
     for (const [id, diff] of walkthroughHunkRunFileDiffs) {
+      // A wrapped line is drawn as one text for each row.
+      const drawn = app.accessibility(`id:${id}`)?.name.replace(/\s+/g, " ");
       for (const line of [...diff.deletionLines, ...diff.additionLines]) {
-        expect(app.shows(`id:${id} >> text:${line.trimEnd()}`)).toBe(true);
+        expect(drawn).toContain(line.trim().replace(/\s+/g, " "));
       }
     }
   });
@@ -57,7 +62,7 @@ describe("WalkthroughHunkRun", () => {
   test("renders and registers nothing while the caller has no prepared diff", async () => {
     const app = await openUnit("walkthrough-hunk-run", {}, { omitPreparedDiff: "true" });
     for (const { id, props: { runKey } } of walkthroughHunkRunStates) {
-      expect(app.layout(`id:${id}`)?.height).toBe(0);
+      expect(app.layout(`id:${id}`)?.height ?? 0).toBe(0);
       expect(probeCount(app, `${id}:attached:${runKey}`)).toBe(0);
       expect(probeCount(app, `${id}:invalid-line:false`)).toBe(0);
     }

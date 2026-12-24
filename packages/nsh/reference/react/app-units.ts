@@ -44,4 +44,5 @@ export const unitsInApp = new Set<string>([
   "web-search-consent",
   "web-search-results",
   "work-status-panel",
+  "workflow-result-view",
 ]);

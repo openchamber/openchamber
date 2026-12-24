@@ -1,10 +1,11 @@
 import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
-import { expectReactText } from "../helpers/react-text";
+import { expectReactTexts } from "../helpers/react-text";
 
 import { workflowRunCardStates } from "../../src/ui/workflow-run-card.states";
 import reactDark from "../../units/workflow-run-card/react.dark.layout.json";
 import reactLight from "../../units/workflow-run-card/react.light.layout.json";
+import { heightAroundTexts } from "../helpers/wrapped-text";
 import { openUnit, probeCount } from "../helpers/open-unit";
 
 const states = [...workflowRunCardStates];
@@ -20,8 +21,11 @@ describe("WorkflowRunCard", () => {
           expect({ id, shown: app.count(`id:${id}`) }).toEqual({ id, shown: 0 });
           continue;
         }
-        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
-          id, height: expected.bounds.height, fill: expected.background,
+        const description = react.nodes.find((node: { testID: string | null }) => node.testID === `${id}-description`)?.bounds.height;
+        const around = (height: number | undefined, text: number | undefined) =>
+          id !== card("narrow") ? height : heightAroundTexts(height, [{ height: text, line: 20 }]);
+        expectReactBox({ id, height: around(app.layout(`id:${id}`)?.height, app.layout(`id:${id}-description`)?.height), fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
+          id, height: around(expected.bounds.height, description) ?? 0, fill: expected.background,
         });
       }
     });
@@ -29,8 +33,7 @@ describe("WorkflowRunCard", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("workflow-run-card");
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
+    expectReactTexts(app, reactLight.nodes);
   });
 
   test("without a run the card says whether it is loading, failed or gone", async () => {
@@ -78,7 +81,10 @@ describe("WorkflowRunCard", () => {
     const app = await openUnit("workflow-run-card");
     expect(app.accessibility(`id:${card("running")}-phase-0-count`)?.name).toBe("1/1");
     expect(app.accessibility(`id:${card("running")}-phase-1-count`)?.name).toBe("1/3");
-    expect(app.shows(`id:${card("awaiting-approval")}-phases`)).toBe(false);
+    expect(app.shows(`id:${card("awaiting-approval")}-phase-0`)).toBe(true);
+    expect(app.shows(`id:${card("awaiting-approval")}-phase-1`)).toBe(true);
+    expect(app.count(`id:${card("awaiting-approval")}-phase-0-count`)).toBe(0);
+    expect(app.count(`id:${card("awaiting-approval")}-phase-1-count`)).toBe(0);
   });
 
   test("a failed run shows its error, a stopped one too", async () => {

@@ -46,13 +46,13 @@ describe("WorkStatusSectionsDialog", () => {
     const before = order(app);
     await app.press("label:Project");
     expect(order(app)).toEqual(before);
-    expect(app.accessibility("label:Project")?.pressed).toBe(false);
+    expect(app.accessibility("label:Project")?.checked).toBe("false");
   });
 
   test("hiding every section warns that the panel will be empty", async () => {
     const app = await openUnit("work-status-sections-dialog", frame);
-    for (const label of ["Session", "Project", "Usage", "Context sources", "Subagents", "MCP", "Pinned messages"]) {
-      if (app.accessibility(`label:${label}`)?.pressed) await app.press(`label:${label}`);
+    for (const label of ["Session", "Project", "Usage", "Context sources", "Turn stats", "Subagents", "MCP", "Pinned messages"]) {
+      if (app.accessibility(`label:${label}`)?.checked === "true") await app.press(`label:${label}`);
     }
     expect(app.texts()).toContain("The panel will appear empty.");
   });

@@ -2,38 +2,38 @@
   {
     "id": "shared-pages-list-received-hover",
     "from": "shared-pages-list-received-only",
-    "steps": [{ "hover": "shared-pages-list-received-only-row-review" }]
+    "steps": [{ "hover": "shared-pages-list-received-only-review" }]
   },
   {
     "id": "shared-pages-list-received-press",
     "from": "shared-pages-list-received-only",
-    "steps": [{ "press": "shared-pages-list-received-only-row-review" }]
+    "steps": [{ "press": "shared-pages-list-received-only-review" }]
   },
   {
     "id": "shared-pages-list-open-chat-press",
     "from": "shared-pages-list-both",
-    "steps": [{ "press": "shared-pages-list-both-waiting-open-session-agenda-share-agenda" }]
+    "steps": [{ "press": "shared-pages-list-both-waiting-page-share-agenda-open" }]
   },
   {
     "id": "shared-pages-list-retry-press",
     "from": "shared-pages-list-error",
-    "steps": [{ "press": "shared-pages-list-error-retry" }, { "waitFor": "shared-pages-list-error-row-review" }]
+    "steps": [{ "press": "shared-pages-list-error-retry" }, { "waitFor": "shared-pages-list-error-review" }]
   },
   {
     "id": "shared-pages-list-received-enter",
     "from": "shared-pages-list-received-only",
-    "steps": [{ "focus": "shared-pages-list-received-only-row-review" }, { "key": "Enter" }]
+    "steps": [{ "focus": "shared-pages-list-received-only-review" }, { "key": "Enter" }]
   },
   {
     "id": "shared-pages-list-retry-enter",
     "from": "shared-pages-list-error",
-    "steps": [{ "focus": "shared-pages-list-error-retry" }, { "key": "Enter" }, { "waitFor": "shared-pages-list-error-row-review" }]
+    "steps": [{ "focus": "shared-pages-list-error-retry" }, { "key": "Enter" }, { "waitFor": "shared-pages-list-error-review" }]
   },
   {
     "id": "shared-pages-list-combined-keyboard",
     "from": "shared-pages-list-both",
     "steps": [
-      { "focus": "shared-pages-list-both-waiting-open-session-agenda-share-agenda" },
+      { "focus": "shared-pages-list-both-waiting-page-share-agenda-open" },
       { "key": "Enter" },
       { "key": "Tab" },
       { "key": "Space" }

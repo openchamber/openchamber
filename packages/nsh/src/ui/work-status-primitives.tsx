@@ -1,11 +1,11 @@
-import { computed, Text, untracked, View } from "nsh";
+import { computed, inputModality, Text, untracked, View } from "nsh";
 import type { JSX, TextStyle } from "nsh";
 import { useUIStore } from "@/stores/useUIStore";
 
 import { cx } from "./class-names";
 import { Icon } from "./icon";
 import type { IconName } from "./icon";
-import { Tooltip } from "./tooltip";
+import { Tooltip, useKeyboardHint } from "./tooltip";
 import { TooltipPressable } from "./tooltip-hold";
 
 export { WorkStatusMeter, WorkStatusValue } from "./work-status-value-meter";
@@ -221,6 +221,7 @@ export type WorkStatusRowProps = {
 };
 
 export function WorkStatusRow(props: WorkStatusRowProps) {
+  const hint = useKeyboardHint();
   return () => {
     const touch = props.touch === true;
     const twoLines = props.detail !== undefined && props.detail !== null;
@@ -290,19 +291,23 @@ export function WorkStatusRow(props: WorkStatusRowProps) {
         role="button"
         accessibilityLabel={name}
         accessibilityState={props.expanded === undefined ? undefined : { expanded: props.expanded }}
-        onPress={() => props.onClick?.()}
+        onPress={() => {
+          if (inputModality() !== "keyboard") hint.dismiss();
+          props.onClick?.();
+        }}
+        {...(props.tooltip ? hint.events : {})}
         class={cx(shared, "hover:text-foreground focus-visible:ring-1 focus-visible:ring-interactive-focus-ring")}
       >
         {body}
       </TooltipPressable>
     ) : (
-      <View testID={props.testID} focusable={props.tooltip ? true : undefined} class={shared}>
+      <View testID={props.testID} focusable={props.tooltip ? true : undefined} {...(props.tooltip ? hint.events : {})} class={shared}>
         {body}
       </View>
     );
     if (!props.tooltip) return row;
     return (
-      <Tooltip testID={part(props.testID, "tooltip")} content={props.tooltip} side="top" sideOffset={4} delay={300} class={TOOLTIP_CLASS}>
+      <Tooltip testID={part(props.testID, "tooltip")} open={hint.open()} content={props.tooltip} side="top" sideOffset={4} delay={300} class={TOOLTIP_CLASS}>
         {row}
       </Tooltip>
     );

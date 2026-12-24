@@ -527,7 +527,7 @@ function RepositoryPreview(props: RepositoryPreviewProps) {
             </TooltipPressable>
           </Tooltip>
         ) : null}
-        {props.onRefresh ? <PreviewRefreshButton onRefresh={props.onRefresh} className={showEdit() ? undefined : "ms-auto"} /> : null}
+        {props.onRefresh ? <PreviewRefreshButton testID={part(props.testID, "refresh")} onRefresh={props.onRefresh} className={showEdit() ? undefined : "ms-auto"} /> : null}
         <CopyReferenceLinkButton testID={part(props.testID, "copy-link")} url={props.reference.url} class={props.onRefresh || showEdit() ? undefined : "ms-auto"} />
         <HostLink testID={part(props.testID, "host-link")} url={props.reference.url} label={props.descriptor.label} />
         <PreviewDisplayMenu referencePreviewNewestFirst={display().newestFirst} referencePreviewCollapseDescription={display().collapseDescription}
@@ -828,7 +828,7 @@ function TrackerPreview(props: {
         <Text testID={part(props.testID, "number")} class={`truncate text-[12.5px] leading-[18px] ${REFERENCE_META_TEXT}`}>
           {issue().identifier}
         </Text>
-        {props.onRefresh ? <PreviewRefreshButton onRefresh={props.onRefresh} className="ms-auto" /> : null}
+        {props.onRefresh ? <PreviewRefreshButton testID={part(props.testID, "refresh")} onRefresh={props.onRefresh} className="ms-auto" /> : null}
         <CopyReferenceLinkButton testID={part(props.testID, "copy-link")} url={issue().url} class={props.onRefresh ? undefined : "ms-auto"} />
         <HostLink testID={part(props.testID, "host-link")} url={issue().url} label={descriptor().name} />
         <PreviewDisplayMenu referencePreviewNewestFirst={display().newestFirst} referencePreviewCollapseDescription={display().collapseDescription}

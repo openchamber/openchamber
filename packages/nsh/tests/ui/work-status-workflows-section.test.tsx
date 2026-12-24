@@ -1,6 +1,6 @@
 import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
-import { expectReactText } from "../helpers/react-text";
+import { expectReactTexts } from "../helpers/react-text";
 
 import {
   workflowRowIds,
@@ -39,13 +39,12 @@ describe("WorkStatusWorkflowsSection", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("work-status-workflows-section");
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
+    expectReactTexts(app, reactLight.nodes);
   });
 
   test("runs are listed newest first, and the summary counts the open ones", async () => {
     const app = await openUnit("work-status-workflows-section");
-    const ys = ["run-approval", "run-review", "run-waiting", "run-done"].map((run) => app.layout(`id:${PANEL}-${run}`)?.y ?? -1);
+    const ys = ["run-approval", "run-review", "run-waiting", "run-done"].map((run) => app.layout(`id:${PANEL}-run-${run}`)?.y ?? -1);
     expect(ys.every((y, index) => index === 0 || y > ys[index - 1])).toBe(true);
     expect(app.texts()).toContain("3/7");
   });
@@ -83,15 +82,17 @@ describe("WorkStatusWorkflowsSection", () => {
     expect(app.count(`id:${TREE}-run-run-done-phase-0`)).toBe(0);
     const texts = app.texts();
     for (const text of ["Find", "2/2", "Audit", "0/3", "Other agents", "1/1", "Reused", "Failed"]) expect(texts).toContain(text);
-    await app.press("role:button[audit-routes. Running]");
+    expect(app.accessibility(`id:${TREE}-run-run-review`)).toMatchObject({ role: "button", name: "audit-routes. Running" });
+    await app.press(`id:${TREE}-run-run-review`);
     expect(app.count(`id:${TREE}-agent-audit-1`)).toBe(0);
-    await app.press("role:button[audit-routes. Running]");
+    await app.press(`id:${TREE}-run-run-review`);
     expect(app.count(`id:${TREE}-agent-audit-1`)).toBe(1);
   });
 
   test("an agent row opens its session, and a waiting agent says what it waits for", async () => {
     const app = await openUnit("work-status-workflows-section");
-    await app.press("role:button[Open agent Audit routes/session.ts. Running]");
+    expect(app.accessibility(`id:${TREE}-agent-audit-1`)).toMatchObject({ role: "button", name: "Open agent Audit routes/session.ts. Working" });
+    await app.press(`id:${TREE}-agent-audit-1`);
     expect(probeCount(app, `${TREE}:child:ses_audit-1`)).toBe(1);
     const texts = app.texts();
     expect(texts).toContain("asked a question");

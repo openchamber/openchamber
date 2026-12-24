@@ -24,8 +24,9 @@ type ReactNode = { testID: string | null; text?: string | null; bounds?: { width
 type Named = { name?: string; description?: string; children?: readonly Named[] };
 
 /** The browser drops the spaces at both ends of a box, so they are not on screen in React either.
- * U+FFFC is where NSH keeps the place of a view inside a text; the view's own texts follow as runs. */
-const shown = (text: string) => text.replaceAll("\uFFFC", "").trim();
+ * U+FFFC is where NSH keeps the place of a view inside a text; the view's own texts follow as runs.
+ * React's busy dots add one dot at a time; NSH always holds three and draws the waiting ones transparent. */
+const shown = (text: string) => text.replaceAll("\uFFFC", "").replace(/\u00a0\.{1,3}$/, "\u00a0.").trim();
 
 /** A list marker is a text of its own here. The browser draws it outside textContent. */
 const LIST_MARKER = "•";

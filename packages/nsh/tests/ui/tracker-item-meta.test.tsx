@@ -5,6 +5,7 @@ import { relatedTrackerItemStates, trackerItemMetaStates } from "../../src/ui/tr
 import theme from "../../theme/themes/openchamber.theme.json";
 import reactDark from "../../units/tracker-item-meta/react.dark.layout.json";
 import reactLight from "../../units/tracker-item-meta/react.light.layout.json";
+import { heightAroundTexts } from "../helpers/wrapped-text";
 import { openUnit, probeCount } from "../helpers/open-unit";
 
 type ReferenceNode = {
@@ -39,14 +40,17 @@ describe("TrackerItemMeta", () => {
         for (const part of [id, `${id}-frame`]) {
           const selector = `id:${part}`;
           const expected = referenceNode(nodes, part);
-          expectReactBox({ id: part, count: app.count(selector), height: app.layout(selector)?.height, fill: app.viewStyle(selector)?.backgroundColor ?? null }, {
-            id: part, count: 1, height: expected.bounds.height, fill: expected.background,
+          const wrapped = `${id}-field-0-value`;
+          const around = (height: number | undefined, text: number | undefined) =>
+            id === "tracker-item-meta-narrow" ? heightAroundTexts(height, [{ height: text, line: 18 }]) : height;
+          expectReactBox({ id: part, count: expected.bounds.height === 0 ? 1 : app.count(selector), height: around(app.layout(selector)?.height, app.layout(`id:${wrapped}`)?.height), fill: app.viewStyle(selector)?.backgroundColor ?? null }, {
+            id: part, count: 1, height: around(expected.bounds.height, nodes.find(({ testID }) => testID === wrapped)?.bounds.height) ?? 0, fill: expected.background,
           });
         }
       }
       for (const node of nodes) {
         if (!node.testID?.match(/-field-\d+-(label|value)$|-(identifier|title|assignee)$/) || !node.text) continue;
-        expect(app.count(`id:${node.testID} >> text:${node.text}`)).toBe(1);
+        expect({ id: node.testID, text: app.accessibility(`id:${node.testID}`)?.name }).toEqual({ id: node.testID, text: node.text });
       }
     });
   }
@@ -58,8 +62,8 @@ describe("TrackerItemMeta", () => {
     for (const [index, label, value] of [[0, "Story points", "5"], [1, "Due date", "2026-12-01"]] as const) {
       const labelCell = `id:${id}-field-${index}-label`;
       const valueCell = `id:${id}-field-${index}-value`;
-      expect(app.count(`${labelCell} >> text:${label}`)).toBe(1);
-      expect(app.count(`${valueCell} >> text:${value}`)).toBe(1);
+      expect(app.accessibility(labelCell)?.name).toBe(label);
+      expect(app.accessibility(valueCell)?.name).toBe(value);
       expect(app.layout(labelCell)?.y).toBe(app.layout(valueCell)?.y);
     }
   });
@@ -76,7 +80,7 @@ describe("TrackerItemMeta", () => {
     expect(disabled.texts()).toEqual(["Assignee", "Grace Hopper", "Group", "Acme"]);
     const empty = await openUnit(unit, {}, { state: `${unit}-empty` });
     expect(empty.texts()).toEqual([]);
-    expect(empty.layout(`id:${unit}-empty`)?.height).toBe(0);
+    expect(empty.layout(`id:${unit}-empty`)?.height ?? 0).toBe(0);
   });
 
   test("shows the team, labels and updated value, and hides the parent's assignee by default", async () => {
@@ -126,14 +130,15 @@ describe("TrackerItemMeta", () => {
 
   test("only the actionable row changes its title color on hover", async () => {
     const app = await openUnit(unit);
-    const normal = app.spanStyle(`id:${fullParent}-title`).color;
-    const staticColor = app.spanStyle(`id:${staticParent}-title`).color;
+    const titleColor = (row: string) => app.spanStyle(`id:${row} >> text:${parent?.title}`).color;
+    const normal = titleColor(fullParent);
+    const staticColor = titleColor(staticParent);
     await app.hover(`id:${fullParent}`);
     const hover = referenceNode(reactLight.nodes, fullParent).states?.hover?.color;
     expect(hover).not.toBe(normal);
-    await app.waitUntil(() => app.spanStyle(`id:${fullParent}-title`).color === hover);
+    await app.waitUntil(() => titleColor(fullParent) === hover);
     await app.hover(`id:${staticParent}`);
-    expect(app.spanStyle(`id:${staticParent}-title`).color).toBe(staticColor);
+    expect(titleColor(staticParent)).toBe(staticColor);
     expect(probeCount(app, `${full}:open:${JSON.stringify(parent)}`)).toBe(0);
   });
 

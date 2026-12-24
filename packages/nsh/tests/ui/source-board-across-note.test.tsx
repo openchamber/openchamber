@@ -7,6 +7,8 @@ import { sourceBoardAcrossNoteStates } from "../../src/ui/source-board-across-no
 import interactions from "../../units/source-board-across-note/interactions.json";
 import reactDark from "../../units/source-board-across-note/react.dark.layout.json";
 import reactLight from "../../units/source-board-across-note/react.light.layout.json";
+import { expectReactTexts } from "../helpers/react-text";
+import { heightAroundTexts } from "../helpers/wrapped-text";
 import { openUnit, probeCount } from "../helpers/open-unit";
 
 const id = (part: string) => `source-board-across-note-${part}`;
@@ -52,11 +54,15 @@ describe("SourceBoardAcrossNote", () => {
       ]);
       expect(react.nodes.map((node: { testID: string }) => node.testID).sort()).toEqual(matrix.sort());
       for (const node of react.nodes) {
-        expectReactBox({ id: node.testID, height: app.layout(selector(node.testID))?.height, fill: fill(app, node.testID) }, {
-          id: node.testID, height: node.bounds.height, fill: node.background,
+        const reason = node.testID.match(/^.*-row-\d+(?=(-reason)?$)/)?.[0];
+        const written = reason && react.nodes.find(({ testID }: { testID: string }) => testID === `${reason}-reason`)?.bounds.height;
+        const around = (height: number | undefined, text: number | undefined) =>
+          reason ? heightAroundTexts(height, [{ height: text, line: 17 }]) : height;
+        expectReactBox({ id: node.testID, height: around(app.layout(selector(node.testID))?.height, app.layout(selector(`${reason}-reason`))?.height), fill: fill(app, node.testID) }, {
+          id: node.testID, height: around(node.bounds.height, written) ?? 0, fill: node.background,
         });
-        if (node.text) expect(app.count(`${selector(node.testID)} >> text:${literal(node.text)}`)).toBe(1);
       }
+      expectReactTexts(app, react.nodes);
       expect(visible(app, id("empty"))).toBe(false);
       expect(visible(app, id("single-label"))).toBe(false);
     });
@@ -88,7 +94,14 @@ describe("SourceBoardAcrossNote", () => {
       for (const step of interaction.steps) {
         if ("waitFor" in step && step.waitFor) await app.waitFor(selector(step.waitFor));
         if ("press" in step && step.press) {
-          await app.press(selector(step.press));
+          if (interaction.id === id("tab-focused")) {
+            // The test host's press leaves the keyboard focus alone, and closing gives it back to where it was.
+            for (let presses = 0; presses < 6 && fill(app, step.press) === null; presses++) await app.keyboard.press("tab");
+            await app.keyboard.press("enter");
+            await app.waitUntil(() => probeCount(app, `${step.press}:open`) === 1);
+          } else {
+            await app.press(selector(step.press));
+          }
           if (step.press !== id("empty-frame")) {
             opened = step.press;
             expect(probeCount(app, `${opened}:open`)).toBe(1);

@@ -1,5 +1,6 @@
 import { host, View } from "nsh";
 
+import { Toaster } from "../../src/ui/sonner";
 import { WorkStatusGoalRow } from "../../src/ui/work-status-goal-row";
 import { GOAL_DIRECTORY, workStatusGoalRowStates } from "../../src/ui/work-status-goal-row.states";
 import { probe } from "../probe";
@@ -22,6 +23,7 @@ export function WorkStatusGoalRowFixture() {
           />
         </View>
       ))}
+      {fail ? <Toaster /> : null}
     </View>
   );
 }

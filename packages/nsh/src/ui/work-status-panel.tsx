@@ -88,7 +88,17 @@ export function WorkStatusPanel(props: WorkStatusPanelProps) {
   const part = (name: string) => props.testID ? `${props.testID}-${name}` : undefined;
   const duration = () => ms() ? "duration-[180ms]" : "duration-0";
   const title = () => t("chat.workStatus.sections.open");
-  const open = () => sectionsDialogOpen.set(true);
+  let opener: ViewRef | null = null;
+  let chooseButton: ViewRef | null = null;
+  let emptyButton: ViewRef | null = null;
+  const openFrom = (button: ViewRef | null) => {
+    opener = button;
+    sectionsDialogOpen.set(true);
+  };
+  const changeSectionsDialog = (next: boolean) => {
+    sectionsDialogOpen.set(next);
+    if (!next) requestAnimationFrame(() => opener?.focus());
+  };
   const root = signal<ViewRef | null>(null);
   const dismiss = () => {
     if (props.onOverlayDismiss) props.onOverlayDismiss();
@@ -199,8 +209,8 @@ export function WorkStatusPanel(props: WorkStatusPanelProps) {
       <View class={`relative min-h-0 shrink ${overlay() ? `rounded-xl bg-oc-glass-panel backdrop-blur-[22px] dark:backdrop-blur-[26px] transition-opacity ${duration()} ${present().interactive ? "" : "opacity-0"}` : "grow border-s border-edge-muted"}`} style={overlay() ? undefined : { width: WORK_STATUS_COLUMN_WIDTH }}>
         <Tooltip side="bottom" sideOffset={6} triggerClass={`absolute z-10 ${overlay() ? "end-2 top-2" : "end-3 top-3"}`} disabled={!present().interactive} content={<Text>{title()}</Text>}>
           <TooltipPressable
-            testID={part("choose")} role="button" accessibilityLabel={title()}
-            disabled={!present().interactive} onPress={open}
+            ref={(node) => { chooseButton = node; }} testID={part("choose")} role="button" accessibilityLabel={title()}
+            disabled={!present().interactive} onPress={() => openFrom(chooseButton)}
             class="h-6 flex-row items-center rounded px-1 text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
           >
             <Icon name="list-settings" class="size-[0.8125rem]" />
@@ -226,15 +236,15 @@ export function WorkStatusPanel(props: WorkStatusPanelProps) {
         {present().showEmptyState ? (
           <View class="items-center justify-center px-4 py-8">
             <Text testID={part("empty")} class="text-center text-sm text-muted-foreground">{t("chat.workStatus.sections.allHidden")}</Text>
-            <Button testID={part("choose-empty")} variant="link" size="xs" disabled={!present().interactive}
-              class="mt-2 normal-case text-muted-foreground hover:text-foreground" onPress={open} label={title()} />
+            <Button ref={(node) => { emptyButton = node; }} testID={part("choose-empty")} variant="link" size="xs" disabled={!present().interactive}
+              class="mt-2 normal-case text-muted-foreground hover:text-foreground" onPress={() => openFrom(emptyButton)} label={title()} />
           </View>
         ) : null}
       </View>
       {watchesOutside() && root() ? (
         <Overlay anchor={root()} onPressOutside={pressedOutside} class="pointer-events-none size-0" />
       ) : null}
-      <WorkStatusSectionsDialog open={sectionsDialogOpen()} unavailableSections={unavailable()} onOpenChange={(next: boolean) => sectionsDialogOpen.set(next)} />
+      <WorkStatusSectionsDialog open={sectionsDialogOpen()} unavailableSections={unavailable()} onOpenChange={changeSectionsDialog} />
     </View>
   );
 }
