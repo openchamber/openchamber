@@ -233,12 +233,12 @@ function MediaLabel(props: { source: string; name: string; title?: string; linke
   const label = () => (
     <View
       tooltip={props.state === "failed" ? t("common.image.loadFailed") : props.title}
-      class="flex-row items-center gap-1 text-muted-foreground"
+      class="flex-row items-center gap-1 pt-0.5 -translate-y-0.5 text-muted-foreground"
     >
       {props.state === "loading"
         ? <Spinner class="size-3.5" />
         : <Icon name={props.state === "failed" ? "error-warning" : "image"} class="size-3.5 shrink-0" />}
-      <Text>{props.name}</Text>
+      <Text class="min-w-0 shrink">{props.name}</Text>
     </View>
   );
   // A remote source outside a link opens on a press, as React's label link does; a linked one is the link's.

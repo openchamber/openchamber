@@ -82,6 +82,7 @@ No other React test file accompanies the component.
 - `React.Suspense` around the lazy `ToolOutputDialog`: NSH has no lazy chunks; the unit imports the dialog directly.
 - The own tool output dialog is ported but its open state is reachable only through the markdown renderer's image gallery press (`onShowPopup`), which is another unit's control. Neither fixture can drive it, so no layout state covers it and the behavior test does not open it.
 - The unit draws no text of its own in a prop-driven state: its only strings are the download tooltip (shown by the ported tooltip on hover) and the failure toast (behavior test, `chat.image.downloadFailed`). There is no translated or long *unit* text state; the `generated-images-long-name` state carries the markdown renderer's long filename label instead.
+- An empty list is `mt-2`, not `my-2`: React's two margins collapse through an empty box into 8 px, and NSH adds them up.
 
 ## Needs from other units
 

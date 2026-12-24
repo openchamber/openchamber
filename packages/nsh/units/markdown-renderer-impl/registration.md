@@ -41,6 +41,10 @@ import { MarkdownRendererImplFixture } from "./markdown-renderer-impl";
 | `parsedFrontmatter?: { frontmatter, body }` | `SimpleMarkdownRenderer` | The result of `splitFrontmatter(content)` (`components/chat/markdown/frontmatter.ts`, not in shared-modules.json), read only when `frontmatter` is set, as React does | The whole content is the body and no properties show, as React draws content that has no front matter |
 | `onLinkPress?: (url: string) => void` | all three | What `MarkdownLink` does on a press (`markdownLinkActions`: open in the browser, a file, a session link) | `TextView` opens the link outside the app (`links="open"`) |
 
+## Image labels
+
+React's label is `align-text-bottom`: in 14/23 text it stands 2 px above the words and makes its line 25 px. NSH's `TextView` puts each image in a pressable view of its own, and a line reads `verticalAlign` only from the view placed in it, so the class on the label does nothing. `MediaLabel` has `pt-0.5 -translate-y-0.5` instead: 2 px of room above, and the label drawn up into it. Once `TextView` passes the alignment on, replace the pair with `align-text-bottom`.
+
 ## Needs from other units
 
 - NSH `TextView` (`MarkdownOptions`): a single-tilde switch. React's `singleTilde` (true for `MarkdownContent` and `SimpleMarkdownRenderer`, false in chat through `MarkdownRenderer`) chooses whether `~text~` strikes; the unit cannot pass it, so the React tests "single tildes stay literal in chat and strike in host-authored Markdown" and its export twin have no NSH assertion and no state.
