@@ -1,0 +1,44 @@
+import { expect, open, test } from "nsh/test";
+
+const openApp = () => open("./whole-swap-app.tsx", {});
+const built = "text:built first second";
+
+test("a likely page is built once, stays hidden and shows when it is asked for", async () => {
+  const app = await openApp();
+  await app.waitFor("text:built first");
+  await app.press("id:point");
+  await app.waitFor(built);
+  await app.press("id:answer");
+  await app.wait(100);
+  expect(app.count("id:layer")).toBe(2);
+  await app.press("id:open");
+  await app.wait(200);
+  expect(app.count("id:layer")).toBe(1);
+  expect(app.texts()).toContain("page second");
+  expect(app.texts()).toContain("built first second");
+});
+
+test("a likely page goes when the pointer leaves, and the shown one stays", async () => {
+  const app = await openApp();
+  await app.press("id:point");
+  await app.waitFor(built);
+  await app.press("id:leave");
+  await app.wait(50);
+  expect(app.count("id:layer")).toBe(1);
+  expect(app.texts()).toContain("page first");
+  expect(app.texts()).not.toContain("page second");
+});
+
+test("a likely page asked for before its answer still waits for it", async () => {
+  const app = await openApp();
+  await app.press("id:point");
+  await app.waitFor(built);
+  await app.press("id:open");
+  await app.press("id:leave");
+  await app.wait(80);
+  expect(app.count("id:layer")).toBe(2);
+  await app.press("id:answer");
+  await app.wait(200);
+  expect(app.count("id:layer")).toBe(1);
+  expect(app.texts()).toContain("built first second");
+});

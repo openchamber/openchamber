@@ -135,6 +135,22 @@ export const scenarios = [{
       await side.wheel({ x: field.x + 40, y: field.y + 200 }, { y: 900 })
       await wait(500)
     }
+    // A page whose row the pointer rests on is built before the press. It has to come whole too.
+    await side.wheel({ x: field.x + 40, y: field.y + 200 }, { y: -9000 })
+    await wait(500)
+    const rested = ["Chat", "Shortcuts", "Projects", "Sessions"]
+    for (const name of rested) {
+      const { box } = (await listed()).find(({ text }) => text === name)
+      const point = { x: box.x + 10, y: box.y + box.h / 2 }
+      const came = arrival(await watch(side, right, 1300, async () => {
+        await side.page.mouse("mouseMoved", point)
+        await wait(200)
+        await side.click(point)
+      }))
+      if (!came || came.late.length) torn.push(`${name} after a rest (${came ? told(came) : "never came"})`)
+      console.log(`${kind.padEnd(5)} rested ${name}: ${came ? told(came) : "nothing changed"}`)
+    }
+    note("rested", rested)
     note("pages", [...done])
     await shot("last")
     if (kind !== "react" && torn.length) throw Error(`These pages did not come whole: ${torn.join("; ")}`)

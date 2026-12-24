@@ -103,3 +103,33 @@ test("Back leaves a voice subpage on a phone before it leaves the page", async (
   expect(app.texts()).not.toContain(t("settings.voice.page.section.speechRecognition"));
   expect(app.accessibility(back)?.name).toBe(t("settings.view.actions.backToSettings"));
 });
+
+test("a page is built while the pointer rests on its row, and goes when a search or another page takes over", async () => {
+  const app = await open("ahead");
+  const row = (page: string) => `id:settings-view-nav-${page}`;
+  await app.hover(row("chat"));
+  await app.waitFor("id:built-chat");
+  expect(app.count("id:built-about")).toBe(1);
+  expect(probeCount(app, "settings-view:page:chat")).toBe(0);
+  await app.type(input, "x");
+  await app.wait(50);
+  expect(app.count("id:built-chat")).toBe(0);
+  await app.press("id:settings-view-clear");
+  await app.hover(row("shortcuts"));
+  await app.waitFor("id:built-shortcuts");
+  await app.press(row("shortcuts"));
+  await app.wait(200);
+  expect([app.count("id:built-shortcuts"), app.count("id:built-about")]).toEqual([1, 0]);
+  await app.press(row("about"));
+  await app.wait(200);
+  expect([app.count("id:built-shortcuts"), app.count("id:built-about")]).toEqual([0, 1]);
+});
+
+test("pointing at Routing or Git builds nothing, because they act as they mount", async () => {
+  const app = await open("ahead");
+  for (const page of ["routing", "git"]) {
+    await app.hover(`id:settings-view-nav-${page}`);
+    await app.wait(200);
+    expect(app.count(`id:built-${page}`)).toBe(0);
+  }
+});

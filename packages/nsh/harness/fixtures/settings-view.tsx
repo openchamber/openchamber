@@ -1,4 +1,4 @@
-import { host, signal, View } from "nsh";
+import { host, signal, Text, View } from "nsh";
 
 import { useVoiceTab } from "@/components/sections/openchamber/voiceSettingsTabs";
 
@@ -12,6 +12,14 @@ import { probe } from "../probe";
 
 const TUNNEL: SettingsViewState = { id: "tunnel", slug: "about", width: 820, props: { forceMobile: false, visiblePageSlugs: ["about", "tunnel"] } };
 const PHONE_VOICE: SettingsViewState = { id: "phone-voice", slug: "voice", width: 345, props: { forceMobile: true, initialMobileStage: "page-content", visiblePageSlugs: ["voice"] } };
+const AHEAD: SettingsViewState = { id: "ahead", slug: "about", width: 820, props: { forceMobile: false, visiblePageSlugs: ["about", "chat", "shortcuts", "routing", "git"] } };
+const AHEAD_PAGES: NonNullable<SettingsViewProps["pages"]> = [
+  { slug: "about", group: "general", kind: "single", icon: "settings-3" },
+  { slug: "chat", group: "general", kind: "single", icon: "settings-3" },
+  { slug: "routing", group: "general", kind: "single", icon: "settings-3" },
+  { slug: "shortcuts", group: "general", kind: "single", icon: "settings-3" },
+  { slug: "git", group: "projects", kind: "single", icon: "settings-3" },
+];
 
 function SettingsFrame({ state }: { state: SettingsViewState }) {
   const voice = signal<typeof voiceCases[number]>(voiceCases[0]);
@@ -41,9 +49,10 @@ function SettingsFrame({ state }: { state: SettingsViewState }) {
         </View>
       ) : null}
       <View testID="settings-view-frame" style={{ width: state.width, height: settingsFrameHeight, direction: state.direction ?? "ltr" }}>
-        <SettingsView testID="settings-view" {...state.props} settingsSlug={page()} pages={settingsPages}
+        <SettingsView testID="settings-view" {...state.props} settingsSlug={page()} pages={state === AHEAD ? AHEAD_PAGES : settingsPages}
           setSettingsPage={(value) => { page.set(value); probe(`settings-view:page:${value}`)(); }}
           getSearchResults={getSearchResults}
+          renderPage={state === AHEAD ? (slug) => <Text testID={`built-${slug}`}>{slug}</Text> : undefined}
           prepareSearchTarget={(result, options) => {
             probe(`settings-view:target:${result.page}:${result.id}`)();
             if (options) probe(`settings-view:mcp-protocol:${options.mcpProtocol}`)();
@@ -58,7 +67,7 @@ function SettingsFrame({ state }: { state: SettingsViewState }) {
 
 export function SettingsViewFixture() {
   if (host.params.only === PHONE_VOICE.id) useVoiceTab.setState({ tab: "recognition" });
-  const state = signal([...settingsViewStates, TUNNEL, PHONE_VOICE].find((item) => item.id === host.params.only) ?? settingsViewStates[0]);
+  const state = signal([...settingsViewStates, TUNNEL, PHONE_VOICE, AHEAD].find((item) => item.id === host.params.only) ?? settingsViewStates[0]);
   return (
     <View testID="fixture" class="self-start items-start gap-3 bg-background p-4 text-foreground">
       {host.params.only ? null : (
@@ -66,7 +75,7 @@ export function SettingsViewFixture() {
           {settingsViewStates.map((item) => <Button testID={`settings-case-${item.id}`} variant="outline" size="sm" label={item.id} onPress={() => state.set(item)} />)}
         </View>
       )}
-      {[...settingsViewStates, TUNNEL, PHONE_VOICE].map((item) => state() === item ? <SettingsFrame state={item} /> : null)}
+      {[...settingsViewStates, TUNNEL, PHONE_VOICE, AHEAD].map((item) => state() === item ? <SettingsFrame state={item} /> : null)}
     </View>
   );
 }

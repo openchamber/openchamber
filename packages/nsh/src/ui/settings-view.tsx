@@ -122,6 +122,11 @@ const SECTIONS = new Map<SettingsPageSlug, OpenChamberSection>([
   ["general", "general"], ["appearance", "visual"], ["chat", "chat"], ["notifications", "notifications"], ["sessions", "sessions"],
   ["shortcuts", "shortcuts"], ["voice", "voice"], ["tunnel", "tunnel"], ["isolated-spaces", "spaces"],
 ]);
+const BUILT_AHEAD: ReadonlySet<SettingsPageSlug> = new Set([
+  "general", "appearance", "chat", "notifications", "sessions", "shortcuts", "projects",
+]);
+const POINTER_RESTS_MS = 80;
+const POINTER_GONE_MS = 300;
 const part = (id: string | undefined, label: string) => id ? `${id}-${label}` : undefined;
 
 function SettingsPageNavItem(props: {
@@ -131,6 +136,7 @@ function SettingsPageNavItem(props: {
   isNew: boolean;
   testID?: string;
   onSelect: () => void;
+  onPoint: (over: boolean) => void;
 }) {
   let row: ViewRef | null = null;
   const badged = () => props.page.slug === "tunnel" || props.isNew;
@@ -140,6 +146,7 @@ function SettingsPageNavItem(props: {
   return (
     <View ref={(view) => { row = view; }} testID={props.testID} role="button" focusable
       accessibilityLabel={pageName(props.page.slug, props.isNew)} accessibilityState={{ selected: props.selected }}
+      onMouseEnter={() => props.onPoint(true)} onMouseLeave={() => props.onPoint(false)}
       onPress={() => {
         if (!props.mobile) row?.focus();
         props.onSelect();
@@ -424,10 +431,24 @@ export function SettingsView(props: SettingsViewProps) {
 
   const navGroups = computed(() => GROUPS.map((group) => ({ group, pages: pages().filter((page) => page.group === group) }))
     .filter(({ pages: groupPages }) => groupPages.length > 0));
+  const likely = signal<SettingsPageSlug | null>(null);
+  let pointing: ReturnType<typeof setTimeout> | undefined;
+  const point = (page: SettingsPageSlug, over: boolean) => {
+    clearTimeout(pointing);
+    const next = over && BUILT_AHEAD.has(page) ? page : null;
+    pointing = setTimeout(() => likely.set(next), next ? POINTER_RESTS_MS : POINTER_GONE_MS);
+  };
+  effect(() => {
+    slug();
+    searching();
+    mobile();
+    untracked(() => likely.set(null));
+    return () => clearTimeout(pointing);
+  });
   const navRow = (page: () => NavPage) => page().icon || page().slug === "mcp" ? (
     <SettingsPageNavItem testID={part(props.testID, `nav-${page().slug}`)} page={page()}
       selected={slug() === page().slug && !(mobile() && showing() === "nav")}
-      mobile={mobile()} isNew={newPages().includes(page().slug)}
+      mobile={mobile()} isNew={newPages().includes(page().slug)} onPoint={(over) => { if (!mobile()) point(page().slug, over); }}
       onSelect={() => {
         selectionRequest += 1;
         openPage(page().slug);
@@ -507,7 +528,7 @@ export function SettingsView(props: SettingsViewProps) {
     </View>
   );
   const desktopPage = (shown: SettingsPageSlug) => {
-    let area = untracked(targetArea);
+    let area = untracked(() => slug() === shown ? targetArea() : null);
     const ownArea = computed(() => {
       if (slug() === shown) area = targetArea();
       return area;
@@ -556,7 +577,7 @@ export function SettingsView(props: SettingsViewProps) {
           ) : (
             <>
               <View class={`h-full min-h-0 w-36 min-w-36 flex-col overflow-hidden border-e border-interactive-border sm:w-64 sm:min-w-64 ${props.isVSCode ? "bg-background" : "bg-sidebar"}`}><ErrorBoundary>{nav()}</ErrorBoundary></View>
-              <View class="relative min-w-0 flex-1 overflow-hidden bg-background"><WholeSwap page={slug()}>{desktopPage}</WholeSwap></View>
+              <View class="relative min-w-0 flex-1 overflow-hidden bg-background"><WholeSwap page={slug()} likely={likely()}>{desktopPage}</WholeSwap></View>
             </>
           )}
         </View>
