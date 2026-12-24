@@ -1,5 +1,5 @@
 import type { JSX } from "nsh";
-import { createMotion, signal, Text, View, windowSize } from "nsh";
+import { cleanup, createMotion, signal, Text, View, windowSize } from "nsh";
 
 import { direction, t } from "../lib/i18n";
 import { NumberFormat } from "../lib/i18n/intl";
@@ -24,6 +24,7 @@ export type StashDialogProps = {
 
 function ProcessingIcon() {
   const spin = createMotion({ enter: "spin" });
+  cleanup(() => spin.stop());
   return (
     <View class="size-4 shrink-0" style={spin.style} accessibilityElementsHidden>
       <Icon name="loader-4" />

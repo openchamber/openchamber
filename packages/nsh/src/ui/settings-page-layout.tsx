@@ -50,6 +50,16 @@ const plainOf = (value: PageText): string | null => {
 
 const part = (testID: string | undefined, name: string) => (testID ? `${testID}-${name}` : undefined);
 
+function SavingIcon(props: { testID?: string }) {
+  const spin = createMotion({ enter: "spin", ignoreReduceMotion: true });
+  cleanup(() => spin.stop());
+  return (
+    <View testID={props.testID} class="size-3.5" style={spin.style}>
+      <Icon name="loader-4" class="size-3.5" />
+    </View>
+  );
+}
+
 function SettingsSaveStatus(props: { state: () => SettingsSaveState; testID?: string }) {
   const showSaving = signal(false);
   effect(() => {
@@ -60,7 +70,6 @@ function SettingsSaveStatus(props: { state: () => SettingsSaveState; testID?: st
     const timer = setTimeout(() => showSaving.set(true), SAVE_SPINNER_DELAY_MS);
     cleanup(() => clearTimeout(timer));
   });
-  const spin = createMotion({ enter: "spin", ignoreReduceMotion: true });
   return () => {
     if (props.state() === "error") {
       return (
@@ -83,9 +92,7 @@ function SettingsSaveStatus(props: { state: () => SettingsSaveState; testID?: st
         accessibilityLiveRegion="polite"
         class="shrink-0 flex-row items-center gap-1.5 text-muted-foreground"
       >
-        <View testID={part(props.testID, "saving-icon")} class="size-3.5" style={spin.style}>
-          <Icon name="loader-4" class="size-3.5" />
-        </View>
+        <SavingIcon testID={part(props.testID, "saving-icon")} />
         <Text testID={part(props.testID, "saving-label")} class="text-[12.5px] leading-[18px] text-muted-foreground">
           {t("settings.common.actions.saving")}
         </Text>
