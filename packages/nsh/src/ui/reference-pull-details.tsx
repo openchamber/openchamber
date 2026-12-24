@@ -63,7 +63,7 @@ function RevisionPicker(props: { choice: RevisionChoice; testID?: string }) {
   const latest = () => props.choice.revisions.at(-1);
   const shown = () => props.choice.revisions.find((revision) => revision.sha === props.choice.selected) ?? latest();
   const labelOf = (revision: ChangeRequestRevision) =>
-    revision === latest()
+    revision.sha === latest()?.sha
       ? t("references.picker.preview.revision.latest", { number: revision.number })
       : t("references.picker.preview.revision.number", { number: revision.number });
   return () => {

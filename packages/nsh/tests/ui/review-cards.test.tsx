@@ -5,9 +5,14 @@ import { t } from "../../src/lib/i18n";
 import { cardTestID, reviewAvatarStates, reviewDraftCardStates, reviewThreadCardStates } from "../../src/ui/review-cards.states";
 import reactDark from "../../units/review-cards/react.dark.layout.json";
 import reactLight from "../../units/review-cards/react.light.layout.json";
+import { expectReactTexts } from "../helpers/react-text";
+import { heightAroundTexts } from "../helpers/wrapped-text";
 import { openUnit, pressDisabled, probeCount } from "../helpers/open-unit";
 
 const states = [...reviewAvatarStates, ...reviewDraftCardStates, ...reviewThreadCardStates];
+/** A comment's body around its text: 4 px above and 8 px below lines of 23 px. */
+const BODY_PADDING = 12;
+const BODY_LINE = 23;
 const card = (state: string, part?: string) => `id:${cardTestID(state)}${part ? `-${part}` : ""}`;
 
 describe("review cards against React", () => {
@@ -20,8 +25,15 @@ describe("review cards against React", () => {
           expect({ id, shown: app.count(`id:${id}`) }).toEqual({ id, shown: 0 });
           continue;
         }
-        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
-          id, height: expected.bounds.height, fill: expected.background,
+        // The test host wraps a comment into other lines than React, so the cards are compared around it.
+        const body = `${cardTestID(id)}-body`;
+        const bodyOfReact = react.nodes.find((node: { testID: string | null }) => node.testID === body);
+        expect({ body, shown: app.count(`id:${body}`) }).toEqual({ body, shown: bodyOfReact ? 1 : 0 });
+        const around = (height: number | undefined, text: number | undefined) => bodyOfReact
+          ? heightAroundTexts(height, [{ height: (text ?? 0) - BODY_PADDING, line: BODY_LINE }])
+          : height;
+        expectReactBox({ id, height: around(app.layout(`id:${id}`)?.height, app.layout(`id:${body}`)?.height), fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
+          id, height: around(expected.bounds.height, bodyOfReact?.bounds.height), fill: expected.background,
         });
       }
     });
@@ -29,8 +41,7 @@ describe("review cards against React", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("review-cards");
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    expectReactTexts(app, reactLight.nodes);
   });
 });
 

@@ -19,6 +19,7 @@ describe("useBranchPush", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
     test(`all resting cases and controls match React's height, fill and text, ${scheme}`, async () => {
       const app = await openUnit(USE_BRANCH_PUSH_ID, { colorScheme: scheme });
+      const containers = useBranchPushScenarios.map(branchPushId);
       const ids = useBranchPushScenarios.flatMap((scenario) => {
         const id = branchPushId(scenario);
         return [id, `${id}-push`, `${id}-review`];
@@ -29,7 +30,7 @@ describe("useBranchPush", () => {
         expect(app.count(`id:${id}`)).toBe(1);
         expectReactBox({ id: id, height: app.layout(`id:${id}`)?.height }, { id: id, height: expected?.bounds.height });
         expectReactBox({ id, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id, fill: expected?.background });
-        if (id.endsWith("-push") || id.endsWith("-review") || id.endsWith("-language-en")) {
+        if (!containers.includes(id)) {
           expect(expected?.text).toBeTruthy();
           expect(app.accessibility(`id:${id}`)?.name).toBe(expected?.text);
         }

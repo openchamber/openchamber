@@ -1,6 +1,7 @@
 import { Image, Text, View } from "nsh";
 
 import { t } from "../lib/i18n";
+import { useGitCleanLine } from "../ported/components/views/git/useGitCleanLine";
 import { Button } from "./button";
 import { Icon } from "./icon";
 import { icons } from "./icons";
@@ -13,6 +14,7 @@ export type GitEmptyStateProps = {
 
 export function GitEmptyState(props: GitEmptyStateProps) {
   const id = (part: string) => props.testID ? `${props.testID}-${part}` : undefined;
+  const cleanLine = useGitCleanLine(t("gitView.empty.cleanDescription"));
   const stashLabel = () => t("gitView.stashes.title");
 
   return (
@@ -33,7 +35,7 @@ export function GitEmptyState(props: GitEmptyStateProps) {
         testID={id("description")}
         class="mb-4 max-w-full text-center text-[12.5px] leading-[18px] text-muted-foreground"
       >
-        {props.description ?? t("gitView.empty.cleanDescription")}
+        {props.description ?? cleanLine()}
       </Text>
       <If when={props.onOpenStashes}>
         <Button

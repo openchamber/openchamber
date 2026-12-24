@@ -5,10 +5,13 @@ import { t } from "../../src/lib/i18n";
 import { referenceReviewsStates } from "../../src/ui/reference-reviews.states";
 import reactDark from "../../units/reference-reviews/react.dark.layout.json";
 import reactLight from "../../units/reference-reviews/react.light.layout.json";
+import { expectReactTexts } from "../helpers/react-text";
 import { openUnit, probeCount } from "../helpers/open-unit";
 
 const UNIT = "reference-reviews";
 const OTHERS = "reference-reviews-others";
+/** React writes a reviewer's state beside the icon for screen readers alone; here it is the icon's name. */
+const REVIEWER_STATES = ["Approved", "Changes requested", "Awaiting review", "Dismissed"];
 
 describe("ReferenceReviews", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
@@ -34,8 +37,7 @@ describe("ReferenceReviews", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit(UNIT);
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    expectReactTexts(app, reactLight.nodes, REVIEWER_STATES);
   });
 
   test("the decision and the reviewers show under their labels", async () => {

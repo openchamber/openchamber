@@ -91,7 +91,7 @@ export function CommitSection(props: CommitSectionProps) {
           <Text testID={part(id, "title")} role="header" class={`min-w-0 max-w-[70%] shrink-0 truncate ${titleClass}`}>
             {title}
           </Text>
-          <Text testID={part(id, "summary")} class={`min-w-0 truncate ${metaClass}`}>
+          <Text testID={part(id, "summary")} class={`min-w-0 shrink truncate ${metaClass}`}>
             {t("gitView.commit.stageFilesHint")}
           </Text>
         </View>

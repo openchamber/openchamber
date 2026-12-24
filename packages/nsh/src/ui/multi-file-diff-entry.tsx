@@ -470,7 +470,7 @@ export function MultiFileDiffEntry(props: MultiFileDiffEntryProps) {
       return <Notice testID={part(props.testID, "unavailable")} title={untracked ? t("diffView.unavailable.untrackedDirectoryTitle") : t("diffView.unavailable.missingTitle")} message={untracked ? t("diffView.unavailable.untrackedDirectoryDescription") : t("diffView.unavailable.missingDescription")} action={problem.reason === "path_not_found" ? t("diffView.actions.retry") : undefined} actionID={part(props.testID, "retry")} onAction={invalidate} />;
     }
     if (!props.isMounted) return <View testID={part(props.testID, "placeholder")} class="h-40 border border-edge-muted bg-background/40" />;
-    if (loading() && !diff) return <View testID={part(props.testID, "loading")} class="flex-row items-center justify-center gap-2 px-4 py-8 text-muted-foreground"><Icon name="loader-4" class="size-4 animate-spin" /><Text>{t("diffView.state.loadingDiff")}</Text></View>;
+    if (loading() && !diff) return <View testID={part(props.testID, "loading")} class="flex-row items-center justify-center gap-2 px-4 py-8 text-sm leading-5 text-muted-foreground"><Icon name="loader-4" class="size-4 animate-spin" /><Text>{t("diffView.state.loadingDiff")}</Text></View>;
     const approve = () => {
       forcedLarge.set({ source: props.comparisonDiff });
       if (large && large !== props.comparisonDiff) approvedFull.set(large);

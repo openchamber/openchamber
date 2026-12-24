@@ -12,12 +12,12 @@ import { useGitStore } from "@/stores/useGitStore";
 import { SyncProvider } from "@/sync/sync-context";
 
 import { createWebAPIs } from "../../../../web/src/api/index";
-import { cleanGitViewStatus, gitViewDiagnostic, gitViewHeight, gitViewStates } from "../../../src/ui/git-view.states";
+import { cleanGitViewStatus, gitViewCleanLine, gitViewDiagnostic, gitViewHeight, gitViewStates } from "../../../src/ui/git-view.states";
 import { Tagger } from "./tag";
 
 const sdk = OpenCode.make({ baseUrl: "http://git-view.test", fetch: () => new Promise<Response>(() => {}) });
 const api = createWebAPIs();
-Object.assign(easterEggs.gitClean, { halloween: [], newYearsEve: [], newYearsDay: [] });
+Object.assign(easterEggs.gitClean, { everyday: [gitViewCleanLine], halloween: [], newYearsEve: [], newYearsDay: [] });
 
 function GitViewFrames() {
   const { t } = useI18n();

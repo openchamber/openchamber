@@ -37,7 +37,7 @@ export function ChangedPathLabel(props: ChangedPathLabelProps) {
     <Text
       testID={props.testID}
       tooltip={tooltip()}
-      class={`min-w-0 truncate text-foreground ${props.class ?? ""}`}
+      class={`min-w-0 shrink truncate text-foreground ${props.class ?? ""}`}
       style={{ direction: "ltr", ...ltrText }}
     >
       {props.path}
@@ -46,7 +46,7 @@ export function ChangedPathLabel(props: ChangedPathLabelProps) {
     <View
       testID={props.testID}
       tooltip={tooltip()}
-      class={`min-w-0 flex-row items-baseline overflow-hidden ${props.nameFirst ? "gap-2" : ""} ${props.class ?? ""}`}
+      class={`min-w-0 shrink flex-row items-baseline overflow-hidden ${props.nameFirst ? "gap-2" : ""} ${props.class ?? ""}`}
       style={{ direction: "ltr" }}
     >
       {props.from ? (

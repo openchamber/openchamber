@@ -126,7 +126,7 @@ function IdentityRow(props: IdentityRowProps) {
             !isMobile() && props.hasBorder && "border-b border-surface-subtle",
           )}
         >
-          <View class="min-w-0 flex-row items-center gap-3">
+          <View class="min-w-0 shrink flex-row items-center gap-3">
             {() => {
               const provider = iconProvider();
               return provider ? (
@@ -137,9 +137,9 @@ function IdentityRow(props: IdentityRowProps) {
                 <Icon name={iconName() ?? "git-branch"} class={cx("h-4 w-4 shrink-0", colorClass())} />
               );
             }}
-            <View class="min-w-0">
+            <View class="min-w-0 shrink">
               <View class="flex-row items-center gap-1.5">
-                <Text testID={part(props.testID, "name")} class="truncate text-[13.5px] leading-[20px] text-foreground">
+                <Text testID={part(props.testID, "name")} class="min-w-0 shrink truncate text-[13.5px] leading-[20px] text-foreground">
                   {identityDisplayName(props.profile, translate)}
                 </Text>
                 {props.isDefault ? (

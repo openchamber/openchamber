@@ -36,6 +36,8 @@ const state = (name: string, options: Options = {}) => {
   return { id, width: options.width ?? 620, direction: options.rtl ? "rtl" as const : "ltr" as const, file, options };
 };
 export const multiFileDiffEntryStates = [
+  state("hunk-working", { hunk: true }),
+  state("hunk-staged", { hunk: true, staged: true }),
   state("collapsed", { expanded: false }),
   state("selected", { expanded: false, selected: true }),
   state("narrow", { expanded: false, width: 300, path: "src/a/long/translated/path/підготовка-до-розгортання.ts" }),
@@ -63,8 +65,6 @@ export const multiFileDiffEntryStates = [
   state("editor-opening", { expanded: false, actions: "opening" }),
   state("reviewed", { expanded: false, actions: "reviewed" }),
   state("single", { expanded: false, actions: "single" }),
-  state("hunk-working", { hunk: true }),
-  state("hunk-staged", { hunk: true, staged: true }),
 ];
 
 export const multiFileConflictState = state("hunk-conflicted", { hunk: true, conflicted: true });

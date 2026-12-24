@@ -10,8 +10,9 @@ export type GitViewFixtureState = {
   diffScope?: PendingDiffScope;
 };
 
-export const gitViewHeight = 224;
+export const gitViewHeight = 400;
 export const gitViewDiagnostic = "fatal: unsafe repository ownership at /fixture/مشروع-طويل-مع-عدة-مجلدات";
+export const gitViewCleanLine = "Go ahead, prompt your way to some changes.";
 export const cleanGitViewStatus: GitStatus = { current: "main", tracking: null, ahead: 0, behind: 0, files: [], isClean: true };
 
 export const gitViewStates: readonly GitViewFixtureState[] = [

@@ -20,7 +20,8 @@ for (const [scheme, reference] of [["light", reactLight], ["dark", reactDark]] a
       });
     }
     expect(app.texts()).toContain("Keep the preview in sync");
-    expect(app.texts()).toContain("Complete description from the review host.");
+    expect(app.texts()).toContain("Patchset 2, latest");
+    expect(app.texts()).toContain("Proposal for the branch preview.");
   });
 }
 
@@ -29,7 +30,7 @@ test("checks use the preview's repository binding and can be dismissed", async (
   expect(app.accessibility(id("preview-checks"))?.role).toBe("button");
   await app.press(id("preview-checks"));
   await app.waitFor(id("checks-dialog"));
-  expect(app.accessibility(id("checks-dialog"))?.role).toBe("dialog");
+  expect(app.accessibility("role:dialog")).toMatchObject({ role: "dialog", name: "Checks for #42" });
   expect(probeCount(app, "checks:fixture-ready:42")).toBe(1);
   await app.keyboard.press("escape");
   await app.waitUntil(() => app.count(id("checks-dialog")) === 0);

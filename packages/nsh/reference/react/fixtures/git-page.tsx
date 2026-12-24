@@ -5,7 +5,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { RuntimeAPIContext } from "@/contexts/runtimeAPIContext";
 import { I18nProvider } from "@/lib/i18n";
 import { useGitIdentitiesStore } from "@/stores/useGitIdentitiesStore";
-import { useSourceControlAuthStore } from "@/stores/useSourceControlAuthStore";
+import { getSourceControlAuthKey, useSourceControlAuthStore } from "@/stores/useSourceControlAuthStore";
 import { createWebAPIs } from "../../../../web/src/api/index";
 
 import { GIT_PAGE_DEFAULT_ID, gitPageGlobalIdentity, gitPageProfiles, gitPageStates } from "../../../src/ui/git-page.states";
@@ -14,13 +14,19 @@ import { Tagger } from "./tag";
 
 const done = () => Promise.resolve(true);
 
+const send = globalThis.fetch;
+globalThis.fetch = async (input, init) => {
+  const url = input instanceof Request ? input.url : String(input);
+  return url.includes("/api/config/settings") ? Response.json({}) : send(input, init);
+};
+
 const tagAll = (fixture: HTMLElement) => {
   for (const { id } of gitPageStates) {
     const frame = fixture.querySelector(`[data-testid="${id}-frame"]`);
-    const rows = frame?.querySelectorAll('[role="button"][tabindex="0"]');
-    if (!rows || rows.length === 0) continue;
-    const list = rows[0]?.parentElement;
-    list?.setAttribute("data-testid", id);
+    const list = frame?.querySelector('[role="button"][tabindex="0"]')?.parentElement;
+    if (!list) continue;
+    list.setAttribute("data-testid", id);
+    const rows = list.querySelectorAll(':scope > [role="button"][tabindex="0"]');
     const ids = ["global", ...gitPageProfiles.map((profile) => profile.id)];
     rows.forEach((row, index) => {
       const rowID = `${id}-row-${ids[index] ?? index}`;
@@ -45,7 +51,12 @@ export function GitPageFixture() {
       setDefaultGitIdentityId: done,
       deleteProfile: done,
     });
-    useSourceControlAuthStore.setState({ refreshIdentityAccounts: () => Promise.resolve() });
+    const github = { provider: "github", instance: "github.com" };
+    const status = { ...github, status: "disconnected" as const, connected: false as const, accounts: [] };
+    useSourceControlAuthStore.setState({
+      entries: { [getSourceControlAuthKey(github)]: { status, isLoading: false, hasChecked: true } },
+      refreshIdentityAccounts: () => Promise.resolve(),
+    });
     setReady(true);
   }, []);
   if (!ready) return null;

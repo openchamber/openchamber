@@ -1,6 +1,6 @@
 import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
-import { expectReactText } from "../helpers/react-text";
+import { expectReactTexts } from "../helpers/react-text";
 
 import { multiFileDiffEntryStates } from "../../src/ui/multi-file-diff-entry.states";
 import reactDark from "../../units/multi-file-diff-entry/react.dark.layout.json";
@@ -21,14 +21,22 @@ describe("MultiFileDiffEntry", () => {
         expectReactBox({ id: expected?.testID, header, height: app.layout(`id:${header}`)?.height, fill: app.viewStyle(`id:${header}`)?.backgroundColor ?? null }, {
           id: expected?.testID, header, height: expected.bounds.height, fill: expected.background,
         });
+        const frame = `${id}-frame`;
+        const frameOfReact = react.nodes.find((node: { testID: string | null }) => node.testID === frame);
+        expectReactBox({ id: frame, height: app.layout(`id:${frame}`)?.height }, { id: frame, height: frameOfReact?.bounds.height });
       }
     });
   }
 
   test("shows React's texts", async () => {
     const app = await openUnit("multi-file-diff-entry");
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
+    // In a narrow row the folder is squeezed to nothing and only the file's name is left, in React too.
+    const narrow = target("narrow", "header");
+    const narrowOfReact = reactLight.nodes.find((node: { testID: string | null }) => `id:${node.testID}` === narrow);
+    expect(narrowOfReact?.text).toBe("src/a/long/translated/path/підготовка-до-розгортання.ts+3 −1");
+    expectReactTexts(app, reactLight.nodes.filter((node: { testID: string | null }) => node !== narrowOfReact));
+    expect(app.count(`${narrow} >> text:/підготовка-до-розгортання.ts`)).toBe(1);
+    expect(app.count(`${narrow} >> text:+3 −1`)).toBe(1);
   });
 
   test("large full-file reads need a separate approval before Find uses the full file", async () => {

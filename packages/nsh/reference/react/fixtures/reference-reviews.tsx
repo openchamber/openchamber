@@ -37,7 +37,7 @@ function tagRows(root: HTMLElement) {
     if (!reviewers || !reviewers.matches(".flex-wrap")) continue;
     reviewers.setAttribute("data-testid", `${state.id}-reviewers`);
     for (const row of Array.from(reviewers.children)) {
-      const login = (state.pull?.reviews ?? []).map((review) => review.author?.login).concat((state.pull?.reviewerStates ?? []).map((person) => person.login))
+      const login = (state.pull?.reviews ?? []).map((review) => review.author?.login).concat([...(state.pull?.reviewerStates ?? []), ...(state.pull?.reviewers ?? [])].map((person) => person.login))
         .find((name) => name && (row.textContent ?? "").includes(name));
       if (!login) continue;
       row.setAttribute("data-testid", `${state.id}-${login}`);

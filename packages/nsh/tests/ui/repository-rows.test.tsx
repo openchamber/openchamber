@@ -1,6 +1,6 @@
 import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
-import { expectReactText } from "../helpers/react-text";
+import { expectReactTexts } from "../helpers/react-text";
 
 import { t } from "../../src/lib/i18n";
 import { repositoryRowsStates } from "../../src/ui/repository-rows.states";
@@ -40,8 +40,7 @@ describe("RepositoryRows", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("repository-rows");
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
+    expectReactTexts(app, reactLight.nodes);
   });
 
   test("a repository row toggles its files and activates its repository, once each", async () => {

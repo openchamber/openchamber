@@ -160,7 +160,7 @@ export function NestedRepositoryChanges(props: NestedRepositoryChangesProps) {
           <View testID={part("retry")} role="button" class={TEXT_BUTTON} onPress={() => retry.set(untracked(retry) + 1)}><Text>{t("diffView.actions.retry")}</Text></View>
         </View> : null}
         {loaded.kind === "ready" && loaded.files.length === 0 ? <Text class={`px-3 ${META}`}>{t("diffView.nestedRepository.noChanges")}</Text> : null}
-        {loaded.kind === "ready" ? <View class="flex-col">
+        {loaded.kind === "ready" && loaded.files.length > 0 ? <View class="flex-col">
           {loaded.files.map((file) => {
             const open = expanded().has(file.path);
             const descriptor = describeChange(file);

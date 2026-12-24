@@ -63,7 +63,7 @@ export function ReferenceReviewsFixture() {
   return (
     <View testID="fixture" class="self-start items-start gap-4 bg-background p-4 text-foreground">
       {referenceReviewsStates.map((state) => (
-        <View testID={`${state.id}-frame`} class="gap-1" style={{ width: state.width, direction: state.direction }}>
+        <View testID={`${state.id}-frame`} class="grid gap-x-3 gap-y-1" style={{ width: state.width, direction: state.direction, gridTemplateColumns: "max-content minmax(0, 1fr)" }}>
           <ReferenceReviews
             testID={state.id}
             pull={state.pull}

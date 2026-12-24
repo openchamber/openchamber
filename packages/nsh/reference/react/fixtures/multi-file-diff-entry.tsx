@@ -15,6 +15,13 @@ import { multiFileDiffEntryStates, multiFileFull, multiFilePatch, renamePatch } 
 import { LogoProviders } from "./openchamber-logo";
 import { Tagger } from "./tag";
 
+const READ_DEADLINE_MS = 15_000;
+const setWindowTimeout = window.setTimeout.bind(window);
+window.setTimeout = Object.assign(
+  (handler: TimerHandler, delay?: number, ...args: unknown[]) => (delay === READ_DEADLINE_MS ? 0 : setWindowTimeout(handler, delay, ...args)),
+  window.setTimeout,
+);
+
 const apis = createWebAPIs();
 const childStores = new ChildStoreManager();
 const runtimeKey = "multi-file-diff-entry-fixture";

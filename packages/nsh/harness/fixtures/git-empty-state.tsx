@@ -1,6 +1,6 @@
 import { host, platform, signal, View } from "nsh";
 
-import { locale, showLocale } from "../../src/lib/i18n";
+import { locale, showLocale, t } from "../../src/lib/i18n";
 import { GitEmptyState } from "../../src/ui/git-empty-state";
 import { gitEmptyStateLocale, gitEmptyStateStates, type GitEmptyStateState } from "../../src/ui/git-empty-state.states";
 import { probe } from "../probe";
@@ -13,7 +13,7 @@ function Frame({ state }: { state: GitEmptyStateState }) {
     recordPress();
     opened.set(true);
   });
-  const description = host.params.customLine === "true" ? "لا شيء للإيداع. لنستمتع بالهدوء ما دام." : undefined;
+  const description = host.params.customLine === "true" ? "لا شيء للإيداع. لنستمتع بالهدوء ما دام." : t("gitView.empty.cleanDescription");
 
   return (
     <View testID={`${id}-frame`} class="relative" style={{ width, direction }}>

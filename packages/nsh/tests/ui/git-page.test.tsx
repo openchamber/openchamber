@@ -5,6 +5,7 @@ import { gitPageStates } from "../../src/ui/git-page.states";
 import reactDark from "../../units/git-page/react.dark.layout.json";
 import reactLight from "../../units/git-page/react.light.layout.json";
 import { expectHeightsAndFills } from "../helpers/reference-a";
+import { expectReactTexts } from "../helpers/react-text";
 import { openUnit, probeCount } from "../helpers/open-unit";
 
 const UNIT = "git-page";
@@ -30,8 +31,8 @@ describe("GitPage", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit(UNIT);
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    // The sidebar names the page, so its heading is for screen readers alone.
+    expectReactTexts(app, reactLight.nodes, ["Git"]);
   });
 
   test("lists the system identity first, then the profiles, marking the default", async () => {

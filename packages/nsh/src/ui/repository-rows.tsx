@@ -46,7 +46,7 @@ function Dot() {
 function RepositoryName(props: { repository: ProjectRepository; strong?: boolean }) {
   return (
     <Text
-      class={cx("min-w-0 truncate", props.strong ? "text-[14px] leading-[20px] font-semibold" : META)}
+      class={cx("min-w-0 shrink truncate", props.strong ? "text-[14px] leading-[20px] font-semibold" : META)}
       style={{ writingDirection: "ltr" }}
     >
       {props.repository.label}
@@ -218,7 +218,7 @@ function CleanRepositoriesRow(props: {
           class={cx(ROW_CLASS, "text-muted-foreground hover:bg-interactive-hover hover:text-foreground focus-visible:bg-interactive-hover")}
         >
           <View class="size-6 shrink-0 items-center justify-center"><FileTreeChevron expanded={expanded()} /></View>
-          <Text class={cx("min-w-0 truncate pe-2", META)}>{label}</Text>
+          <Text class={cx("min-w-0 shrink truncate pe-2", META)}>{label}</Text>
         </View>
         {expanded() ? props.repositories.map((repository, index) => (
           <View

@@ -1,6 +1,6 @@
 import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
-import { expectReactText } from "../helpers/react-text";
+import { expectReactTexts } from "../helpers/react-text";
 
 import { projectWorktreesTabStates } from "../../src/ui/project-worktrees-tab.states";
 import reactDark from "../../units/project-worktrees-tab/react.dark.layout.json";
@@ -26,8 +26,7 @@ describe("ProjectWorktreesTab", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("project-worktrees-tab");
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
+    expectReactTexts(app, reactLight.nodes);
   });
 
   test("lists shared commands before personal ones, numbered from one", async () => {

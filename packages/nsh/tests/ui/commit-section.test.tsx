@@ -4,9 +4,15 @@ import { describe, expect, test } from "nsh/test";
 import { commitSectionStates } from "../../src/ui/commit-section.states";
 import reactDark from "../../units/commit-section/react.dark.layout.json";
 import reactLight from "../../units/commit-section/react.light.layout.json";
+import { expectReactTexts } from "../helpers/react-text";
+import { heightAroundTexts } from "../helpers/wrapped-text";
 import { openUnit, pressDisabled, probeCount } from "../helpers/open-unit";
 
 const parts = ["title", "summary", "collapse", "generate", "commit", "push", "gitmoji", "actions"];
+const HIGHLIGHTS = ["Restore the scroll offset after the list reloads", "Skip the jump when the user scrolled meanwhile"];
+const LINE = 18;
+/** The two highlights and the message each fill one line in React and two in the test host, which has no fonts. */
+const WRAPS_HERE = "commit-section-push-label-hidden";
 const ids = commitSectionStates.flatMap(({ id }) => [id, ...parts.map((part) => `${id}-${part}`)]);
 
 describe("CommitSection", () => {
@@ -19,7 +25,20 @@ describe("CommitSection", () => {
           expect({ id, shown: app.count(`id:${id}`) }).toEqual({ id, shown: 0 });
           continue;
         }
-        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
+        // The narrow title squeezes the summary to nothing in React as well, and the test host lists no view without width.
+        if (expected.bounds.width === 0) {
+          expect({ id, shown: app.count(`id:${id}`) }).toEqual({ id, shown: 0 });
+          continue;
+        }
+        let height = app.layout(`id:${id}`)?.height;
+        if (id === WRAPS_HERE) {
+          const texts = HIGHLIGHTS.map((text) => ({ height: app.layout(`id:${id} >> text:${text}`)?.height, line: LINE }));
+          expect(texts.map((text) => text.height)).toEqual([2 * LINE, 2 * LINE]);
+          const message = (state: string) => app.layout(`id:${state} >> role:textbox`)?.height ?? Number.NaN;
+          expect(message(id) - message("commit-section-ready")).toBe(LINE);
+          height = heightAroundTexts(height, texts) + HIGHLIGHTS.length * LINE - LINE;
+        }
+        expectReactBox({ id, height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
           id, height: expected.bounds.height, fill: expected.background,
         });
       }
@@ -28,8 +47,16 @@ describe("CommitSection", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("commit-section");
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    // React's textContent ends with the message field's text; here the field holds it as its value.
+    const messages = new Map(commitSectionStates.map(({ id, props }) => [id, props.commitMessage]));
+    const drawn = reactLight.nodes.map((node: { testID: string | null; text?: string | null }) => {
+      const message = messages.get(node.testID ?? "");
+      if (!message || !node.text) return node;
+      expect(node.text.endsWith(message)).toBe(true);
+      expect(app.value(`id:${node.testID} >> role:textbox`)).toBe(message);
+      return { ...node, text: node.text.slice(0, -message.length) };
+    });
+    expectReactTexts(app, drawn);
   });
 
   test("the actions call their handlers once and name themselves", async () => {

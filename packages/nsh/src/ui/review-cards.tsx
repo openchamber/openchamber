@@ -193,9 +193,9 @@ function CommentByline(props: { person: ReviewPerson | null; createdAt: string; 
   return (
     <>
       <ReviewAvatar testID={part(props.testID, "avatar")} person={props.person} />
-      <Text class="text-xs font-medium text-foreground">{props.person?.login ?? "—"}</Text>
+      <Text class="shrink text-xs font-medium text-foreground">{props.person?.login ?? "—"}</Text>
       {relativeText() !== null ? (
-        <Text testID={part(props.testID, "time")} class="truncate whitespace-nowrap text-xs text-muted-foreground">
+        <Text testID={part(props.testID, "time")} class="min-w-0 shrink truncate whitespace-nowrap text-xs text-muted-foreground">
           {relativeText()}
         </Text>
       ) : null}

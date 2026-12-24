@@ -1,6 +1,8 @@
 import { Image, Text, View } from "nsh";
 import { Tooltip } from "nsh/base";
 
+import { formatDirectoryName } from "@/lib/directoryDisplay";
+
 import { t } from "../lib/i18n";
 import { icons } from "./icons";
 
@@ -15,7 +17,7 @@ export type FolderGonePaneProps = {
 export function FolderGonePane(props: FolderGonePaneProps) {
   const id = (part: string) => props.testID ? `${props.testID}-${part}` : undefined;
   const title = () => t("sessions.folderGone.panelTitle");
-  const name = () => props.directoryName || props.directory || "/";
+  const name = () => props.directoryName || formatDirectoryName(props.directory);
   const body = () => props.nodeId
     ? t("sessions.folderGone.panelBodyOnMachine", {
         name: name(),

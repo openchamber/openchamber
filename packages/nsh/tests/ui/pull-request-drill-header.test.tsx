@@ -5,6 +5,7 @@ import { t } from "../../src/lib/i18n";
 import { pullRequestDrillHeaderStates } from "../../src/ui/pull-request-drill-header.states";
 import reactDark from "../../units/pull-request-drill-header/react.dark.layout.json";
 import reactLight from "../../units/pull-request-drill-header/react.light.layout.json";
+import { expectReactTexts } from "../helpers/react-text";
 import { openUnit, probeCount } from "../helpers/open-unit";
 
 const ids = pullRequestDrillHeaderStates.flatMap((state) => [state.id, `${state.id}-refresh`]);
@@ -28,8 +29,7 @@ describe("PullRequestDrillHeader", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("pull-request-drill-header");
-    const texts = app.texts().join("\n");
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    expectReactTexts(app, reactLight.nodes);
   });
 
   test("the title joins the reference, the revision and the entry's title; the meta is head → base or the fork", async () => {

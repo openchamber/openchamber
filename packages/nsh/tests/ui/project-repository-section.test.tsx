@@ -4,6 +4,7 @@ import { describe, expect, test } from "nsh/test";
 import { projectRepositorySectionStates } from "../../src/ui/project-repository-section.states";
 import reactDark from "../../units/project-repository-section/react.dark.layout.json";
 import reactLight from "../../units/project-repository-section/react.light.layout.json";
+import { heightAroundTexts } from "../helpers/wrapped-text";
 import { openUnit } from "../helpers/open-unit";
 
 describe("ProjectRepositorySection", () => {
@@ -12,15 +13,22 @@ describe("ProjectRepositorySection", () => {
       const app = await openUnit("project-repository-section", { colorScheme: scheme });
       await app.waitFor("id:project-repository-section-shared-unknown");
       for (const { id, sharedProjects } of projectRepositorySectionStates) {
+        const description = `${id}-description`;
+        const descriptionOfReact = react.nodes.find((node: { testID: string | null }) => node.testID === description);
+        // The test host wraps the description into other lines than React, so the boxes are compared around it.
+        const around = (height: number | undefined, text: number | undefined) => descriptionOfReact ? heightAroundTexts(height, [{ height: text, line: 18 }]) : height;
         const contentCount = sharedProjects === undefined ? 0 : 1;
         for (const [part, count] of [[`${id}-frame`, 1], [id, contentCount], [`${id}-description`, contentCount]] as const) {
           const expected = react.nodes.find((node: { testID: string | null }) => node.testID === part);
           const selector = `id:${part}`;
-          expect({ part, react: Number(Boolean(expected)), native: app.count(selector) }).toEqual({ part, react: count, native: count });
-          if (!expected) continue;
+          expect({ part, react: Number(Boolean(expected)), native: app.count(selector) }).toEqual({
+            part, react: count, native: expected && expected.bounds.height > 0 ? count : 0,
+          });
+          // The test host lists no view without height; React keeps an empty frame of 0 px.
+          if (!expected || expected.bounds.height === 0) continue;
 
-          expectReactBox({ id: expected?.testID, part, height: app.layout(selector)?.height, fill: app.viewStyle(selector)?.backgroundColor ?? null }, {
-            id: expected?.testID, part, height: expected.bounds.height, fill: expected.background,
+          expectReactBox({ id: expected?.testID, part, height: around(app.layout(selector)?.height, app.layout(`id:${description}`)?.height), fill: app.viewStyle(selector)?.backgroundColor ?? null }, {
+            id: expected?.testID, part, height: around(expected.bounds.height, descriptionOfReact?.bounds.height), fill: expected.background,
           });
         }
       }
@@ -42,7 +50,7 @@ describe("ProjectRepositorySection", () => {
     await app.waitFor("id:project-repository-section-shared-unknown");
     for (const { id, sharedProjects } of projectRepositorySectionStates) {
       if (sharedProjects !== undefined) continue;
-      expect({ id, height: app.layout(`id:${id}-frame`)?.height, visible: app.count(`id:${id}`) }).toEqual({
+      expect({ id, height: app.layout(`id:${id}-frame`)?.height ?? 0, visible: app.count(`id:${id}`) }).toEqual({
         id, height: 0, visible: 0,
       });
     }

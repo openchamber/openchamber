@@ -6,6 +6,12 @@ import { MultiFileDiffEntry } from "../../src/ui/multi-file-diff-entry";
 import { multiFileConflictState, multiFileDiffEntryStates, multiFileFull, multiFilePatch, multiFileReady, renamePatch } from "../../src/ui/multi-file-diff-entry.states";
 import { probe } from "../probe";
 
+const nestedGit = {
+  getGitStatus: async () => ({ current: "main", tracking: null, files: [], ahead: 0, behind: 0, isClean: true }),
+  getGitFileDiff: async () => ({ original: "", modified: "", path: "" }),
+  getGitDiff: async () => ({ diff: "" }),
+};
+
 function DiffState({ state }: { state: (typeof multiFileDiffEntryStates)[number] }) {
   const { id, file, width, direction, options } = state;
   const expanded = signal(options.expanded !== false);
@@ -25,6 +31,7 @@ function DiffState({ state }: { state: (typeof multiFileDiffEntryStates)[number]
         isExpanded={expanded()}
         isMounted={options.mounted !== false}
         staged={options.staged}
+        nestedRepository={{ git: nestedGit }}
         singleFile={options.actions === "single"}
         showOpenInEditorAction={Boolean(options.actions)}
         isOpeningInEditor={options.actions === "opening"}

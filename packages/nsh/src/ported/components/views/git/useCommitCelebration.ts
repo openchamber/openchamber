@@ -1,4 +1,4 @@
-import { effect } from "nsh";
+import { effect, signal, untracked } from "nsh";
 
 import { copy as english } from "@/lib/easter-eggs/copy/en";
 import type { EasterEggCopy, ToastLine } from "@/lib/easter-eggs/copy/types";
@@ -31,16 +31,21 @@ const LOADERS = {
 
 const copies = new Map<string, EasterEggCopy>([["en", english]]);
 const loading = new Set<string>();
+const arrived = signal(0);
 
 function requestCopy(language: string): void {
   if (copies.has(language) || loading.has(language)) return;
   const entry = Object.entries(LOADERS).find(([key]) => key === language);
   if (!entry) return;
   loading.add(language);
-  void entry[1]().then(({ copy }) => copies.set(language, copy), () => undefined).finally(() => loading.delete(language));
+  void entry[1]().then(({ copy }) => {
+    copies.set(language, copy);
+    arrived.set(untracked(arrived) + 1);
+  }, () => undefined).finally(() => loading.delete(language));
 }
 
 export function easterEggCopy(language: string): EasterEggCopy | null {
+  arrived();
   return copies.get(language) ?? null;
 }
 

@@ -1,12 +1,15 @@
 import { signal, View } from "nsh";
 
+import { copy as easterEggs } from "@/lib/easter-eggs/copy/en";
+
 import { GitView } from "../../src/ui/git-view";
 import type { GitViewState } from "../../src/ui/git-view";
-import { cleanGitViewStatus, gitViewDiagnostic, gitViewHeight, gitViewStates } from "../../src/ui/git-view.states";
+import { cleanGitViewStatus, gitViewCleanLine, gitViewDiagnostic, gitViewHeight, gitViewStates } from "../../src/ui/git-view.states";
 import type { GitViewFixtureState } from "../../src/ui/git-view.states";
 import { probe } from "../probe";
 
 const noop = () => {};
+Object.assign(easterEggs.gitClean, { everyday: [gitViewCleanLine], halloween: [], newYearsEve: [], newYearsDay: [] });
 
 function GitFixtureFrame(props: { fixture: GitViewFixtureState }) {
   const { id, width, direction, directory, state, diffScope } = props.fixture;
@@ -43,6 +46,7 @@ function GitFixtureFrame(props: { fixture: GitViewFixtureState }) {
               onOpenStashes: () => stashes.set(true),
             },
             onOpenStashes: () => stashes.set(true),
+            operationStatus: { entry: { reads: [], executing: false, checking: false, problem: "repository" }, onRefresh: noop, onCancel: noop },
           },
           stashes: {
             open: stashes(), onOpenChange: stashes.set, directory: root,

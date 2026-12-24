@@ -1,10 +1,11 @@
 import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
-import { expectReactText } from "../helpers/react-text";
+import { expectReactTexts } from "../helpers/react-text";
 
 import { useMobileWorkingChangesStates } from "../../src/ui/use-mobile-working-changes.states";
 import reactDark from "../../units/use-mobile-working-changes/react.dark.layout.json";
 import reactLight from "../../units/use-mobile-working-changes/react.light.layout.json";
+import { heightAroundTexts } from "../helpers/wrapped-text";
 import { openUnit, probeCount } from "../helpers/open-unit";
 
 const UNIT = "use-mobile-working-changes";
@@ -17,8 +18,15 @@ describe("useMobileWorkingChanges", () => {
       const app = await openUnit(UNIT, { colorScheme: scheme });
       const compared = useMobileWorkingChangesStates.map(({ id }) => {
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
-        expect(expected).toBeDefined();
-        return { id, height: app.layout(`id:${id}`)?.height, expected: expected?.bounds.height };
+        const summaryOfReact = react.nodes.find((node: { testID: string | null }) => node.testID === `${id}-summary`);
+        expect([expected, summaryOfReact]).not.toContain(undefined);
+        // The test host wraps the summary into other lines than React, so the lists are compared around it.
+        const around = (height: number | undefined, text: number | undefined) => heightAroundTexts(height, [{ height: text, line: 17 }]);
+        return {
+          id,
+          height: around(app.layout(`id:${id}`)?.height, app.layout(`id:${id}-summary`)?.height),
+          expected: around(expected?.bounds.height, summaryOfReact?.bounds.height),
+        };
       });
       expect(compared.length).toBe(useMobileWorkingChangesStates.length);
       for (const entry of compared) expectReactBox({ id: entry.id, height: entry.height }, { id: entry.id, height: entry.expected });
@@ -27,10 +35,7 @@ describe("useMobileWorkingChanges", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit(UNIT);
-    const texts = app.texts();
-    const expected = reactLight.nodes.filter((node: { text: string | null }) => node.text);
-    expect(expected.length).toBeGreaterThan(0);
-    for (const node of expected) expectReactText(texts, node.text);
+    expectReactTexts(app, reactLight.nodes);
   });
 
   test("one repository shows no row and no name; one inside a folder is named; several are listed and named in results", async () => {

@@ -1,4 +1,5 @@
 import { useLayoutEffect, useState } from "react";
+import { OpenCode } from "@opencode/client";
 
 import { Button } from "@/components/ui/button";
 import { BranchPullRequestPreview } from "@/components/views/git/BranchPullRequestPreview";
@@ -6,6 +7,9 @@ import { RuntimeAPIContext } from "@/contexts/runtimeAPIContext";
 import { I18nProvider, useI18n } from "@/lib/i18n";
 import { useSourceControlProviderRegistry } from "@/lib/source-control/providers/registry";
 import { useProjectsStore } from "@/stores/useProjectsStore";
+import { ChildStoreManager } from "@/sync/child-store";
+import { SessionMessageLoader } from "@/sync/session-message-loader";
+import { SyncRuntimeContext } from "@/sync/sync-runtime-context";
 
 import { createWebAPIs } from "../../../../web/src/api";
 import { branchChecks, branchPreviewContext, branchPreviewDetail, branchPreviewDirectory, branchPreviewProvider, branchPreviewReference, branchPreviewRequest, branchPreviewStack, branchPreviewStates } from "../../../src/ui/branch-pull-request-preview.states";
@@ -17,6 +21,17 @@ const stateFromDirectory = (directory: string) => branchPreviewStates.find((stat
 const endpoint = { displayUrl: "https://review.example.test/fixture/app", fingerprint: "fixture-endpoint" };
 const remote = { name: "origin", fetch: endpoint, push: endpoint };
 const noAuth = { available: false };
+const childStores = new ChildStoreManager();
+const runtimeKey = "branch-pull-request-preview-fixture";
+const runtime = {
+  childStores, runtimeKey,
+  sdk: OpenCode.make({ baseUrl: location.origin, fetch: async () => Response.json([], { status: 200 }) }),
+  messageLoader: new SessionMessageLoader(childStores, {
+    sdk: { getSessionMessages: async () => { throw new Error("No sessions in the fixture"); } },
+    runtimeKey,
+  }),
+  currentDirectory: { get: () => branchPreviewDirectory("ready"), subscribe: () => () => undefined },
+};
 
 function Fixture() {
   const { t } = useI18n();
@@ -108,5 +123,5 @@ function Fixture() {
 }
 
 export function BranchPullRequestPreviewFixture() {
-  return <I18nProvider><Fixture /></I18nProvider>;
+  return <I18nProvider><SyncRuntimeContext.Provider value={runtime}><Fixture /></SyncRuntimeContext.Provider></I18nProvider>;
 }
