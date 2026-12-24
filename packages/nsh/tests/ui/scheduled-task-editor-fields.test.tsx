@@ -9,6 +9,8 @@ import { headless, openUnit, probeCount } from "../helpers/open-unit";
 import { expectReactBox } from "../helpers/react-box";
 import { expectReferenceBoxes, referenceState } from "../helpers/react-reference";
 import type { ReferenceDump } from "../helpers/react-reference";
+import { expectReactTexts } from "../helpers/react-text";
+import { expectReactHeightAroundLines } from "../helpers/wrapped-text";
 
 const UNIT = "scheduled-task-editor-fields";
 const EMPTY = scheduledTaskCheckFieldStates[0].id;
@@ -19,6 +21,11 @@ const reference = {
   light: reactLight,
   dark: reactDark,
 } satisfies { light: Reference; dark: Reference };
+
+const LINE = 18;
+const WRAPPED_LABEL = `${UNIT}-label-rtl`;
+const NARROW = `${UNIT}-narrow`;
+const WRAPPED = [WRAPPED_LABEL, `${WRAPPED_LABEL}-frame`, `${NARROW}-hint`, NARROW, `${NARROW}-frame`];
 
 const expectedIDs = [
   ...scheduledTaskFieldLabelStates.flatMap(({ id }) => [id, `${id}-frame`]),
@@ -34,7 +41,18 @@ describe("Scheduled task editor fields", () => {
       const dump: Reference = reference[scheme];
       const ids = dump.nodes.map((node) => node.testID);
       for (const id of expectedIDs) expect(ids).toContain(id);
-      expectReferenceBoxes(app, dump);
+      expectReferenceBoxes(app, dump, WRAPPED);
+      const label = expectReactHeightAroundLines(app, dump.nodes, WRAPPED_LABEL, { lines: [LINE] });
+      expectReactHeightAroundLines(app, dump.nodes, `${WRAPPED_LABEL}-frame`, { inside: [label] });
+      const hint = expectReactHeightAroundLines(app, dump.nodes, `${NARROW}-hint`, { lines: [LINE] });
+      expectReactHeightAroundLines(app, dump.nodes, NARROW, { inside: [hint] });
+      expectReactHeightAroundLines(app, dump.nodes, `${NARROW}-frame`, { inside: [hint] });
+      for (const id of WRAPPED) {
+        const node = dump.nodes.find(({ testID }) => testID === id);
+        const style = app.viewStyle(`id:${id}`);
+        expectReactBox({ id, fill: style?.backgroundColor ?? null }, { id, fill: node?.background });
+        expect({ id, opacity: style?.effectiveOpacity }).toEqual({ id, opacity: node?.effectiveOpacity });
+      }
     });
 
     for (const scenario of interactions) {
@@ -68,12 +86,9 @@ describe("Scheduled task editor fields", () => {
 
   test("shows the labels, required mark and hints from React", async () => {
     const app = await openUnit(UNIT);
-    const texts = app.texts().join("");
-    const dump: Reference = reference.light;
-    const referenceTexts = dump.nodes.flatMap((node) => node.text ? [node.text] : []);
-    expect(referenceTexts).toContain("Run only if*");
-    expect(referenceTexts.length).toBeGreaterThan(1);
-    for (const text of referenceTexts) expect(texts).toContain(text);
+    const { nodes }: Reference = reference.light;
+    expect(nodes.map(({ text }) => text)).toContain("Run only if*");
+    expectReactTexts(app, nodes, [], { fields: scheduledTaskCheckFieldStates.map(({ id }) => `${id}-check-field`) });
   });
 
   test("announces the check field and resize handle", async () => {

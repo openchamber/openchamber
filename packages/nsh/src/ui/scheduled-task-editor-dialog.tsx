@@ -29,6 +29,7 @@ import { MobileOverlayPanel } from "./mobile-overlay-panel/mobile-overlay-panel"
 import { ModelSelector } from "./model-selector";
 import { BranchSelector } from "./multirun-branch-selector";
 import { NumberInput } from "./number-input/number-input";
+import { CheckRow } from "./scheduled-task-check-row";
 import type { DraftDefaults, ScheduledTaskCronSource, ScheduledTaskDraftSource, ScheduledTaskEditorSources, ScheduledTaskTargets } from "./scheduled-task-editor-sources";
 import { FieldLabel, ScheduledTaskCheckField } from "./scheduled-task-editor-fields";
 import { ScheduledTaskTargetPicker } from "./scheduled-task-target-picker";
@@ -184,15 +185,6 @@ function CronScheduleSection(props: {
       </View>
     );
   };
-}
-
-function CheckRow(props: { checked: boolean; onChange: (checked: boolean) => void; label: string; ariaLabel?: string; testID?: string }) {
-  return (
-    <View class="flex-row items-center gap-2 self-start">
-      <Checkbox testID={props.testID} checked={props.checked} onChange={props.onChange} ariaLabel={props.ariaLabel ?? props.label} />
-      <Text class={META} onPress={() => props.onChange(!props.checked)}>{props.label}</Text>
-    </View>
-  );
 }
 
 export function ScheduledTaskEditorDialog(props: ScheduledTaskEditorDialogProps) {
@@ -784,13 +776,15 @@ export function ScheduledTaskEditorDialog(props: ScheduledTaskEditorDialogProps)
     const { execution } = current;
     return (
       <View testID={part("footer")} class="flex-row items-center justify-between gap-3">
-        <CheckRow
-          testID={part("enabled")}
-          checked={current.enabled}
-          onChange={(enabled) => update((prev) => ({ ...prev, enabled }))}
-          label={t("sessions.scheduledTasks.editor.enabled.label")}
-          ariaLabel={t("sessions.scheduledTasks.editor.enabled.aria")}
-        />
+        <View class="flex-row">
+          <CheckRow
+            testID={part("enabled")}
+            checked={current.enabled}
+            onChange={(enabled) => update((prev) => ({ ...prev, enabled }))}
+            label={t("sessions.scheduledTasks.editor.enabled.label")}
+            ariaLabel={t("sessions.scheduledTasks.editor.enabled.aria")}
+          />
+        </View>
         <View class="flex-row items-center gap-2">
           {current.sessionMode === "new" ? (
             <View class="flex-row items-center gap-2">
@@ -872,7 +866,7 @@ export function ScheduledTaskEditorDialog(props: ScheduledTaskEditorDialogProps)
         <DialogContent
           testID={props.testID}
           accessibilityDescription={description}
-          class={`max-w-[720px] w-[90%] h-[680px] max-h-[${Math.round(windowSize().height * 0.85)}px] gap-0 p-0 overflow-hidden`}
+          class={`max-w-[720px] w-[${windowSize().width * 0.9}px] h-[680px] max-h-[${Math.round(windowSize().height * 0.85)}px] gap-0 p-0 overflow-hidden`}
         >
           <View class="shrink-0 px-4 pt-5 pb-3 sm:px-6">
             <View class="mx-auto w-full max-w-2xl">

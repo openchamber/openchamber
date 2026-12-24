@@ -91,4 +91,18 @@ describe("ScheduledTaskEditorDialog", () => {
     await other.press("id:sched-rtl-cancel");
     expect(probeCount(other, "sched-rtl-closed")).toBe(1);
   });
+
+  test("in a narrow window the dialog takes 90% of the window, as React's 90vw", async () => {
+    const app = await openUnit("scheduled-task-editor-dialog", { width: 420, height: 1000 }, { state: "sched-daily" });
+    expect(Math.round(app.layout("id:sched-daily")?.width ?? 0)).toBe(378);
+  });
+
+  test("the Enabled checkbox is centered on the footer's buttons", async () => {
+    const app = await open("sched-daily");
+    const middle = (id: string) => {
+      const box = app.layout(`id:${id}`);
+      return (box?.y ?? Number.NaN) + (box?.height ?? Number.NaN) / 2;
+    };
+    expect(Math.abs(middle("sched-daily-enabled") - middle("sched-daily-save"))).toBeLessThan(1);
+  });
 });

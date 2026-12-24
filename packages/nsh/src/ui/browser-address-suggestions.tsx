@@ -1,11 +1,11 @@
-import { Image, signal, Text, View } from "nsh";
+import { Image, Text, View } from "nsh";
 
 import type { BrowserHistoryEntry } from "@/lib/browser/history";
 
 import { t } from "../lib/i18n";
 import { FLOATING_SHADOW } from "./elevation";
 import { icons } from "./icons";
-import { TooltipContent } from "./tooltip";
+import { TooltipContent, useKeyboardHint } from "./tooltip";
 
 export type BrowserAddressSuggestionsProps = {
   entries: readonly BrowserHistoryEntry[];
@@ -18,8 +18,7 @@ export type BrowserAddressSuggestionsProps = {
 };
 
 function ForgetButton(props: { testID?: string; onForget: () => void }) {
-  const focused = signal(false);
-  const dismissed = signal(false);
+  const hint = useKeyboardHint();
   const label = () => t("contextPanel.browser.history.forget");
   return (
     <View
@@ -27,30 +26,18 @@ function ForgetButton(props: { testID?: string; onForget: () => void }) {
       role="button"
       accessibilityLabel={label()}
       focusable
-      captureKeys={focused() && !dismissed() ? ["escape"] : undefined}
       class="shrink-0 rounded-[7px] p-1 text-muted-foreground opacity-0 transition-opacity hover:text-surface-elevated-foreground focus-visible:opacity-100 group-hover:opacity-100"
       onPressDown={({ clickCount }) => {
         if (!clickCount) return;
-        dismissed.set(true);
+        hint.dismiss();
         props.onForget();
       }}
-      onFocus={() => focused.set(true)}
-      onBlur={() => {
-        focused.set(false);
-        dismissed.set(false);
-      }}
-      onMouseEnter={() => dismissed.set(false)}
-      onMouseLeave={() => {
-        if (!focused()) dismissed.set(false);
-      }}
-      onKeyDown={(event) => {
-        if (event.key === "Escape") dismissed.set(true);
-      }}
+      {...hint.events}
       tooltip={
         <TooltipContent
           testID={props.testID && `${props.testID}-tooltip`}
           sideOffset={6}
-          open={dismissed() ? false : focused() ? true : undefined}
+          open={hint.open()}
         >
           <Text>{label()}</Text>
         </TooltipContent>
