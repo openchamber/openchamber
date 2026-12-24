@@ -29,7 +29,7 @@ const LABEL_KEYS = {
   },
 } as const;
 
-const BUTTON = "relative shrink-0 rounded-full px-3.5 py-1.5 whitespace-nowrap text-[14px] leading-[20px] font-medium text-surface-elevated-foreground hover:bg-interactive-hover focus:bg-interactive-selection focus:text-interactive-selection-foreground transition-colors duration-150";
+const BUTTON = "relative shrink-0 rounded-full px-3.5 py-1.5 whitespace-nowrap text-[14px] leading-[20px] font-medium text-surface-elevated-foreground hover:bg-interactive-hover focus:bg-interactive-selection focus-visible:bg-interactive-selection-focus focus:text-interactive-selection-foreground transition-colors duration-150";
 
 export function LargeTextPasteChoice(props: LargeTextPasteChoiceProps) {
   const refs: Partial<Record<LargeTextPasteChoiceAction, ViewRef>> = {};

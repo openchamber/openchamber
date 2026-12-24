@@ -101,7 +101,7 @@ function focusedButtonKeys(press: () => void) {
 }
 
 const buttonTone = (selected: boolean) => selected
-  ? "bg-interactive-selection text-interactive-selection-foreground"
+  ? "bg-interactive-selection focus-visible:bg-interactive-selection-focus text-interactive-selection-foreground"
   : "text-muted-foreground hover:bg-interactive-hover/50 hover:text-foreground focus-visible:bg-interactive-hover";
 
 export function ModelPickerSectionRail(props: ModelPickerSectionRailProps) {

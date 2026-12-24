@@ -19,6 +19,12 @@
     "resize-grip-hover": "color-mix(in srgb, var(--interactive-border) 80%, transparent)",
     "oc-glass-tooltip": "color-mix(in srgb, var(--surface-elevated) var(--oc-glass-tooltip-opacity), transparent)",
     "oc-glass-popover": "color-mix(in srgb, var(--surface-elevated) var(--oc-glass-popover-opacity), transparent)",
+    "interactive-selection-focus": {
+      "over": [
+        "var(--interactive-hover)",
+        "var(--interactive-selection)"
+      ]
+    },
     "btn-default-bg": {
       "light": "color-mix(in srgb, var(--primary-base) 10%, var(--background))",
       "dark": {
