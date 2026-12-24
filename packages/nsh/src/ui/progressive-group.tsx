@@ -174,7 +174,7 @@ export function StaticToolRow(props: StaticToolRowProps) {
                     testID={part(`image-${entry.path}`)}
                     role="button"
                     accessibilityLabel={t("chat.toolPart.openImageExpanded")}
-                    class="h-4 w-4 shrink-0 items-center justify-center rounded text-tools-icon opacity-60 hover:opacity-100 focus-visible:opacity-100"
+                    class="h-4 w-4 shrink-0 items-center justify-center rounded text-tools-icon opacity-60 transition-opacity hover:opacity-100 focus-visible:opacity-100"
                     onPress={() => details()?.openImage(entry.path)}
                   >
                     <Icon name="fullscreen" class="h-3 w-3" />

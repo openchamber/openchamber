@@ -261,10 +261,10 @@ export function MobileSessionsSheet(props: MobileSessionsSheetProps) {
       if (current.at <= at && at < current.start) return 56;
       return 0;
     };
-    return <View class={`h-[50px] flex-row items-center gap-1 rounded-2xl border border-edge bg-surface-elevated p-1.5 ${active() ? "z-10 shadow-lg" : ""}`}
+    return <View class={`h-[50px] flex-row items-center gap-1 rounded-2xl border border-edge bg-surface-elevated p-1.5 ${active() ? "z-10 shadow-lg" : ""} transition-colors`}
       style={{ transform: [{ translateY: shift() }] }}>
       <View {...pan.panHandlers} testID={id(`drag-${key()}`)} role="button" accessibilityLabel={t("mobile.sessions.dragHandleAria", { label: row.project.label })}
-        accessibilityState={{ pressed: active() }} class="size-9 shrink-0 items-center justify-center rounded-xl text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+        accessibilityState={{ pressed: active() }} class="size-9 shrink-0 items-center justify-center rounded-xl text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
         onPress={() => active() ? finishDrag() : startDrag(key())} onBlur={() => { if (active()) dragging.set(null); }}
         captureKeys={active() ? ["ArrowUp", "ArrowDown", "Escape"] : undefined}
         onKeyDown={(event) => {

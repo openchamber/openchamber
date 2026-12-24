@@ -186,7 +186,7 @@ export function PlansSection(props: PlansSectionProps) {
           role="button"
           onPress={() => open(untracked(plan))}
           class={cx(
-            "min-h-8 min-w-0 flex-1 flex-row items-center gap-2 rounded-md px-2 py-1 text-start",
+            "min-h-8 min-w-0 flex-1 flex-row items-center gap-2 rounded-md px-2 py-1 text-start transition-colors",
             selected() ? "text-foreground" : "text-oc-title-rest hover:text-foreground",
           )}
         >
@@ -197,7 +197,7 @@ export function PlansSection(props: PlansSectionProps) {
             return progress ? <PlanProgressLabel testID={part(id, "progress")} progress={progress} /> : null;
           }}
           <View testID={part(id, "meta")} class={cx(
-            "ms-auto shrink-0 flex-row items-center gap-1",
+            "ms-auto shrink-0 flex-row items-center gap-1 transition-opacity",
             !isMobile() && "group-hover/knowledge:opacity-0 group-focus-within/knowledge:opacity-0",
             !isMobile() && menuOpenFor() === planId && "opacity-0",
           )}>

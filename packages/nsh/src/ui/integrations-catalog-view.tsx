@@ -713,7 +713,7 @@ export function IntegrationsCatalogView(props: IntegrationsCatalogViewProps) {
             onPress={() => showEntry(null)}
             class={cx(
               "w-full flex-row items-center gap-2 rounded-md px-2 py-1.5 transition-colors focus-visible:ring-2 focus-visible:ring-ring",
-              !selectedEntry() ? "bg-interactive-selection text-interactive-selection-foreground" : "text-muted-foreground hover:text-foreground",
+              !selectedEntry() ? "bg-interactive-selection text-interactive-selection-foreground" : "text-muted-foreground transition-colors hover:text-foreground",
             )}
           >
             <Icon name="compass-3" class="size-4 shrink-0" />
@@ -737,7 +737,7 @@ export function IntegrationsCatalogView(props: IntegrationsCatalogViewProps) {
                   onPress={() => showEntry(entry.id)}
                   class={cx(
                     "w-full flex-row items-center gap-2 rounded-md px-2 py-1.5 transition-colors focus-visible:ring-2 focus-visible:ring-ring",
-                    selected ? "bg-interactive-selection text-interactive-selection-foreground" : "text-foreground/80 hover:text-foreground",
+                    selected ? "bg-interactive-selection text-interactive-selection-foreground" : "text-foreground/80 transition-colors hover:text-foreground",
                   )}
                 >
                   <BrandTile entry={entry} size="sm" vendorLogo={props.vendorLogo} />

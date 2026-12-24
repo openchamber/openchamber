@@ -266,7 +266,7 @@ export function GitIdentityEditorDialog(props: GitIdentityEditorDialogProps) {
                 tooltip={<Text>{translate(entry.labelKey)}</Text>}
                 onPress={() => color.set(entry.key)}
                 class={cx(
-                  "size-6 shrink-0 rounded-full",
+                  "size-6 shrink-0 rounded-full transition-shadow",
                   entry.fill,
                   color() === entry.key && "ring-2 ring-foreground ring-offset-2 ring-offset-background",
                 )}

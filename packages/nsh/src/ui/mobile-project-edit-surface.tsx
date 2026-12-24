@@ -89,13 +89,13 @@ function ProjectSwatch(props: {
 function WorktreeRow(props: { worktree: WorktreeMetadata; removing: boolean; onDelete: () => void; testID?: string }) {
   const label = () => props.worktree.branch || props.worktree.label || props.worktree.path;
   return (
-    <View testID={props.testID} accessibilityState={{ busy: props.removing }} class={`flex-row items-center gap-2 rounded-2xl border border-edge bg-surface-elevated py-1.5 ps-3 pe-1.5 ${props.removing ? "opacity-60" : ""}`}>
+    <View testID={props.testID} accessibilityState={{ busy: props.removing }} class={`flex-row items-center gap-2 rounded-2xl border border-edge bg-surface-elevated py-1.5 ps-3 pe-1.5 ${props.removing ? "opacity-60" : ""} transition-colors`}>
       {props.removing
         ? <View accessibilityLabel={t("sessions.sidebar.group.worktreeRemoving")}><Icon name="loader-4" class="size-4 animate-spin text-muted-foreground" /></View>
         : <Icon name="git-branch" class="size-4 text-muted-foreground" />}
       <Text class="min-w-0 flex-1 truncate text-[13.5px] leading-[20px] text-foreground">{label()}</Text>
       {props.removing ? null : (
-        <View testID={part(props.testID, "delete")} role="button" accessibilityLabel={t("mobile.projectEdit.deleteWorktreeAria", { label: label() })} onPress={props.onDelete} class="size-9 shrink-0 items-center justify-center rounded-xl text-muted-foreground hover:bg-destructive/10 hover:text-destructive focus-visible:ring-2 focus-visible:ring-destructive">
+        <View testID={part(props.testID, "delete")} role="button" accessibilityLabel={t("mobile.projectEdit.deleteWorktreeAria", { label: label() })} onPress={props.onDelete} class="size-9 shrink-0 items-center justify-center rounded-xl text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive focus-visible:ring-2 focus-visible:ring-destructive">
           <Icon name="delete-bin" class="size-4" />
         </View>
       )}

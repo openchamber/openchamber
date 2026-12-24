@@ -313,14 +313,14 @@ export function SortableTabsStrip(props: SortableTabsStripProps) {
                 : "-bottom-px h-[3px] rounded-t-[2px] bg-foreground"}`} />
             ) : null}
             {item().icon ? (
-              <View accessibilityElementsHidden class={`size-4 shrink-0 items-center justify-center${compact() && !selected() ? " text-muted-foreground" : ""}`}
+              <View accessibilityElementsHidden class={`size-4 shrink-0 items-center justify-center${compact() && !selected() ? " text-muted-foreground" : ""} transition-opacity`}
                 style={{ opacity: closable() && (touch || hovered()) ? 0 : 1 }}
               >{item().icon}</View>
             ) : null}
             {!iconOnly() ? (
               <>
                 <Text
-                  class={`min-w-0 shrink ${pill() ? "text-sm font-medium" : "text-[12px] leading-[20px]"} ${selected() || hovered() ? "text-foreground" : "text-muted-foreground"} ${item().preview ? "italic" : ""}`}
+                  class={`min-w-0 shrink transition-colors duration-150 ${pill() ? "text-sm font-medium" : "text-[12px] leading-[20px]"} ${selected() || hovered() ? "text-foreground" : "text-muted-foreground"} ${item().preview ? "italic" : ""}`}
                   style={{ numberOfLines: 1, writingDirection: item().labelFolder ? "ltr" : undefined }}
                 >{label()}</Text>
                 {item().accessory}
@@ -336,7 +336,7 @@ export function SortableTabsStrip(props: SortableTabsStripProps) {
             tooltip={item().closeShortcut ? `${closeLabel()} (${item().closeShortcut})` : closeLabel()}
             focusable={!item().icon || touch}
             onPress={close}
-            class={`shrink-0 items-center justify-center text-muted-foreground hover:text-foreground focus-visible:opacity-100 ${item().icon
+            class={`shrink-0 items-center justify-center text-muted-foreground transition-opacity hover:text-foreground focus-visible:opacity-100 ${item().icon
               ? "absolute start-3 size-4 rounded-sm"
               : pill() ? "-ms-2.5 me-1 h-[88%] w-5 rounded-md" : "me-1 rounded-sm"}`}
             style={{ opacity: hovered() || (item().icon ? touch : selected()) ? 1 : 0,

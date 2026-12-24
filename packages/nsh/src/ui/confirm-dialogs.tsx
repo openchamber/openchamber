@@ -119,7 +119,7 @@ function ConfirmationDialog(props: {
                   accessibilityLabel={neverAsk()}
                   accessibilityState={{ pressed: pressed() }}
                   onPress={() => props.preference?.setShowDeletionDialog(pressed())}
-                  class={`flex-row items-center gap-1.5 text-[13.5px] leading-[20px] text-muted-foreground hover:text-foreground ${FOCUS_FILL}`}
+                  class={`flex-row items-center gap-1.5 text-[13.5px] leading-[20px] text-muted-foreground transition-colors hover:text-foreground ${FOCUS_FILL}`}
                 >
                   <Image
                     src={icons[pressed() ? "checkbox" : "checkbox-blank"]}

@@ -15,7 +15,7 @@ const ROW_SWIPE_SNAP_MS = 180;
 const SWIPE_THRESHOLD = 8;
 const CONTENT_CLASS = "relative flex w-full flex-row items-center bg-background";
 const ACTION_CLASS = `flex-1 items-center justify-center transition-colors ${FOCUS_FILL}`;
-const NEUTRAL_ACTION = "text-muted-foreground active:text-foreground";
+const NEUTRAL_ACTION = "text-muted-foreground active:text-foreground transition-colors";
 
 export type MobileSwipeActionsRowProps = {
   actionsWidth: number;
@@ -247,7 +247,7 @@ export function MobileSessionRowActions(props: MobileSessionRowActionsProps) {
           ? t("mobile.sessions.confirmDeleteSessionAria", { title: props.title })
           : t("mobile.sessions.deleteSessionAria", { title: props.title })}
         icon="delete-bin"
-        class={props.confirmingDelete ? "rounded-lg bg-destructive text-destructive-foreground" : "text-status-error active:opacity-80"}
+        class={props.confirmingDelete ? "rounded-lg bg-destructive text-destructive-foreground" : "text-status-error active:opacity-80 transition-colors"}
         onPress={props.confirmingDelete ? props.onConfirmDelete : props.onRequestDelete}
       />
       <RowAction

@@ -194,7 +194,7 @@ export function ChangesTreeDirectoryRow(props: ChangesTreeDirectoryRowProps) {
         <Text class="flex-1 whitespace-nowrap text-[12.5px] leading-[18px]">{props.label}</Text>
         <FileTreeRowEnd className={ROW_END_CLASSNAME}>
           {props.expanded ? null : (
-            <Text testID={part("count")} class="text-[12px] leading-[17px] tabular-nums text-muted-foreground group-hover:opacity-0 group-focus-visible:opacity-0">
+            <Text testID={part("count")} class="text-[12px] leading-[17px] tabular-nums text-muted-foreground transition-opacity group-hover:opacity-0 group-focus-visible:opacity-0">
               {String(props.fileCount)}
             </Text>
           )}

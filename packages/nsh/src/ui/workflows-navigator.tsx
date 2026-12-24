@@ -42,7 +42,7 @@ const TouchContext = context(false);
 const TestIDContext = context<string | undefined>(undefined);
 
 const rowClass = (selected: boolean, touch: boolean) => cx(
-  "group/row w-full min-w-0 flex-row items-center gap-2 rounded-md px-2 py-1",
+  "group/row w-full min-w-0 flex-row items-center gap-2 rounded-md px-2 py-1 transition-colors",
   touch ? "min-h-11" : "min-h-8",
   selected ? "bg-interactive-selection text-interactive-selection-foreground" : "text-foreground/80 hover:bg-interactive-hover/50 hover:text-foreground",
 );
@@ -110,7 +110,7 @@ function HistoryGroup(props: {
         onPress={props.onToggle}
         class={cx(touch ? "h-11" : "h-7", "w-full min-w-0 flex-row items-center gap-1.5 rounded-md px-2 text-foreground hover:bg-interactive-hover/50", FOCUS_FILL)}
       >
-        <Icon name="arrow-right-s" class={cx("size-3.5 shrink-0 text-muted-foreground", props.open && "rotate-90 rtl:-rotate-90")} />
+        <Icon name="arrow-right-s" class={cx("size-3.5 shrink-0 text-muted-foreground transition-transform", props.open && "rotate-90 rtl:-rotate-90")} />
         <Text class="min-w-0 truncate text-[12.5px] leading-[18px]">{props.group.name}</Text>
         {props.savedNames.has(props.group.name) ? null : (
           <Text class="shrink-0 text-[12px] leading-[17px] text-muted-foreground">{t("workflows.panel.nav.notSaved")}</Text>

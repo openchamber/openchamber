@@ -48,7 +48,7 @@ export type ForkSessionDialogProps = {
 };
 
 const LABEL = "text-[12.5px] leading-[18px] font-medium text-muted-foreground";
-const TOGGLE_LABEL = "truncate text-[13.5px] leading-[20px] text-muted-foreground hover:text-foreground disabled:opacity-50";
+const TOGGLE_LABEL = "truncate text-[13.5px] leading-[20px] text-muted-foreground transition-colors hover:text-foreground disabled:opacity-50";
 
 export function ForkSessionDialog(props: ForkSessionDialogProps) {
   const providers = select(useConfigStore, (state) => selectProvidersForDirectory(state, props.catalogDirectory ?? undefined));

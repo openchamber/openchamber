@@ -134,7 +134,7 @@ export function SessionReportBlock(props: SessionReportBlockProps) {
             testID={part(props.testID, "open")}
             role="button"
             onPress={() => void props.openSession?.(sessionId, null)}
-            class="h-6 flex-row items-center gap-1.5 whitespace-nowrap text-muted-foreground hover:text-foreground focus-visible:text-foreground"
+            class="h-6 flex-row items-center gap-1.5 whitespace-nowrap text-muted-foreground transition-colors hover:text-foreground focus-visible:text-foreground"
           >
             <Icon name="external-link" class="size-3.5" />
             <Text class={META_TEXT}>{t("chat.dispatchedSession.open")}</Text>

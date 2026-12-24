@@ -448,7 +448,7 @@ export function ArchiveSessionsView(props: ArchiveSessionsViewProps) {
               role="button"
               accessibilityLabel={t("sessions.archivePage.deleteProjectAria", { label })}
               onPress={() => requestDelete(sessionsForDelete)}
-              class="h-6 w-6 items-center justify-center rounded-md text-muted-foreground opacity-0 group-hover:opacity-100 focus:opacity-100 hover:text-destructive"
+              class="h-6 w-6 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 focus:opacity-100 hover:text-destructive"
             >
               <Icon name="delete-bin" class="h-3.5 w-3.5" />
             </TooltipPressable>
@@ -486,7 +486,7 @@ export function ArchiveSessionsView(props: ArchiveSessionsViewProps) {
                   role="button"
                   accessibilityLabel={restoreLabel(title)}
                   onPress={() => restoreSession(session)}
-                  class="absolute end-7 top-0 bottom-0 my-auto h-6 w-6 items-center justify-center rounded-md text-muted-foreground opacity-0 group-hover:opacity-100 focus:opacity-100 hover:text-foreground"
+                  class="absolute end-7 top-0 bottom-0 my-auto h-6 w-6 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 focus:opacity-100 hover:text-foreground"
                 >
                   <Icon name="inbox-unarchive" class="h-3.5 w-3.5" />
                 </View>
@@ -496,7 +496,7 @@ export function ArchiveSessionsView(props: ArchiveSessionsViewProps) {
                 role="button"
                 accessibilityLabel={t("sessions.archivePage.deleteSessionAria", { title })}
                 onPress={() => requestDelete([session])}
-                class="absolute end-1 top-0 bottom-0 my-auto h-6 w-6 items-center justify-center rounded-md text-muted-foreground opacity-0 group-hover:opacity-100 focus:opacity-100 hover:text-destructive"
+                class="absolute end-1 top-0 bottom-0 my-auto h-6 w-6 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 focus:opacity-100 hover:text-destructive"
               >
                 <Icon name="delete-bin" class="h-3.5 w-3.5" />
               </View>

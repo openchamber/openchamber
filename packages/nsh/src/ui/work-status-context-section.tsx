@@ -214,7 +214,7 @@ export function WorkStatusContextSection(props: WorkStatusContextSectionProps) {
       label={t("chat.workStatus.breakdown.unpin")}
       icon="pushpin-2-fill"
       disabled={!props.isDraft && (!props.sessionId || !props.directory)}
-      class="-m-0.5 shrink-0 rounded p-0.5 opacity-70 hover:opacity-100 disabled:opacity-40"
+      class="-m-0.5 shrink-0 rounded p-0.5 opacity-70 transition-opacity hover:opacity-100 disabled:opacity-40"
       iconClass="text-primary"
       onPress={unpin}
     />
@@ -269,7 +269,7 @@ export function WorkStatusContextSection(props: WorkStatusContextSectionProps) {
                   label={t("references.link.copy")}
                   icon="link"
                   class={cx(
-                    "shrink-0 rounded p-0.5 text-muted-foreground hover:text-foreground",
+                    "shrink-0 rounded p-0.5 text-muted-foreground transition-colors hover:text-foreground",
                     coarsePointer ? "p-2" : "hidden group-focus-within/linked:flex group-hover/linked:flex",
                   )}
                   iconClass=""
@@ -281,7 +281,7 @@ export function WorkStatusContextSection(props: WorkStatusContextSectionProps) {
                   icon="close"
                   disabled={!props.sessionId || !props.directory}
                   class={cx(
-                    "shrink-0 rounded p-0.5 text-muted-foreground hover:text-foreground disabled:opacity-40 disabled:hover:text-muted-foreground",
+                    "shrink-0 rounded p-0.5 text-muted-foreground transition-colors hover:text-foreground disabled:opacity-40 disabled:hover:text-muted-foreground",
                     coarsePointer && "p-2",
                   )}
                   iconClass=""

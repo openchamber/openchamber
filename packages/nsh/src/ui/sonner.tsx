@@ -200,8 +200,8 @@ function ToastItem(props: {
           onPress={close}
           class={
             banner()
-              ? "-me-1 size-9 shrink-0 items-center justify-center self-center rounded-full text-muted-foreground hover:text-foreground"
-              : "absolute -top-1.5 -start-1.5 z-[1] size-5 items-center justify-center rounded-full text-muted-foreground hover:text-foreground"
+              ? "-me-1 size-9 shrink-0 items-center justify-center self-center rounded-full text-muted-foreground transition-colors hover:text-foreground"
+              : "absolute -top-1.5 -start-1.5 z-[1] size-5 items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-foreground"
           }
         >
           <CloseMark content={content()} timeLeft={timeLeft} paused={props.paused} large={banner()} />

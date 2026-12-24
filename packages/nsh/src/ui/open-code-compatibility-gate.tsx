@@ -98,7 +98,7 @@ function RecoveryScreen(props: {
             accessibilityLabel={t("opencodeCompatibility.guide")}
             onPress={() => void openUrl(guide())}
             desktop={{ windowDrag: false }}
-            class={`mt-6 flex-row items-center gap-1 text-xs text-muted-foreground hover:text-foreground ${FOCUS_FILL}`}
+            class={`mt-6 flex-row items-center gap-1 text-xs text-muted-foreground transition-colors hover:text-foreground ${FOCUS_FILL}`}
           >
             <Text>{t("opencodeCompatibility.guide")}</Text>
             <Icon name="external-link" class="size-3" />

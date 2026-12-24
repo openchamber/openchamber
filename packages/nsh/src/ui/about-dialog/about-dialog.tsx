@@ -45,7 +45,7 @@ function VersionRow(props: { format: (value: string) => string; value: string | 
 
 function SocialLink(props: { label: string; url: string; icon: IconName; onLink?: (url: string) => void; labelTestID: string }) {
   return (
-    <View role="link" accessibilityLabel={props.label} class={`flex-row items-center gap-1.5 hover:text-foreground ${META}`}
+    <View role="link" accessibilityLabel={props.label} class={`flex-row items-center gap-1.5 transition-colors hover:text-foreground ${META}`}
       onPress={() => props.onLink ? props.onLink(props.url) : void openUrl(props.url)}>
       <Icon name={props.icon} /><Text testID={props.labelTestID}>{props.label}</Text>
     </View>

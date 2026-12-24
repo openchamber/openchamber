@@ -493,7 +493,7 @@ function RepositoryPreview(props: RepositoryPreviewProps) {
                   testID={part(props.testID, "state-menu")}
                   role="button"
                   accessibilityLabel={t("references.picker.preview.stateMenuAria", { state: template(look().labelKey) })}
-                  class="shrink-0 rounded-full pb-px hover:opacity-85 focus-visible:ring-2 focus-visible:ring-ring"
+                  class="shrink-0 rounded-full pb-px transition-opacity hover:opacity-85 focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   <StatePill
                     icon={look().icon}

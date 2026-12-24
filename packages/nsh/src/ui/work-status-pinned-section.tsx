@@ -148,7 +148,7 @@ export function WorkStatusPinnedSection(props: WorkStatusPinnedSectionProps) {
                   accessibilityState={{ disabled: busyId() === entry.id }}
                   disabled={busyId() === entry.id}
                   onPress={() => void handleUnpin(entry.id)}
-                  class={`-m-0.5 shrink-0 rounded p-0.5 ${busyId() === entry.id ? "opacity-40" : "opacity-70 hover:opacity-100"}`}
+                  class={`-m-0.5 shrink-0 rounded p-0.5 transition-opacity ${busyId() === entry.id ? "opacity-40" : "opacity-70 hover:opacity-100"}`}
                 >
                   <Icon name="pushpin-2-fill" class="size-[13px] text-primary" />
                 </TooltipPressable>

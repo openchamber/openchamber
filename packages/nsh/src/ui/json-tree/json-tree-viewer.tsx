@@ -127,7 +127,7 @@ function Row(props: {
           onPress={() => props.onToggle(node().id)}
           class="relative me-1 w-3.5 shrink-0 items-center justify-center self-stretch rounded-[4px] hover:bg-interactive-hover"
         >
-          <Icon name="arrow-right-s" class={`size-3.5 text-muted-foreground ${expanded() ? "rotate-90" : ""}`} />
+          <Icon name="arrow-right-s" class={`size-3.5 text-muted-foreground ${expanded() ? "rotate-90" : ""} transition-transform`} />
         </View>
       ) : (
         <View class="me-1 w-3.5 shrink-0" />

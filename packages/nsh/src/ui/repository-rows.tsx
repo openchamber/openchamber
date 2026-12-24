@@ -132,7 +132,7 @@ export function RepositoryRow(props: RepositoryRowProps) {
               class={cx(
                 "shrink-0 pe-2 tabular-nums text-muted-foreground",
                 MICRO,
-                onStageAll && hoverPointer && "group-hover:opacity-0 group-focus-within:opacity-0",
+                onStageAll && hoverPointer && "transition-opacity group-hover:opacity-0 group-focus-within:opacity-0",
               )}
             >
               {count}
@@ -150,7 +150,7 @@ export function RepositoryRow(props: RepositoryRowProps) {
             tooltip={tip(stageAllLabel)}
             onPress={onStageAll}
             class={cx(
-              "size-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground focus-visible:bg-interactive-hover",
+              "size-6 shrink-0 items-center justify-center rounded text-muted-foreground transition-opacity hover:text-foreground focus-visible:bg-interactive-hover",
               hoverPointer && "absolute end-1 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100",
             )}
           >

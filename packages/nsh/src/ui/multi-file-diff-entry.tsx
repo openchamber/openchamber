@@ -529,7 +529,7 @@ export function MultiFileDiffEntry(props: MultiFileDiffEntryProps) {
             {props.hasTouchOnlyPointer ? fileActions() : null}
           </View>
           {hoverActions() ? (
-            <View class={`absolute inset-y-0 flex-row items-center gap-2 bg-background ps-1 ${reviewAtEnd() && props.trailingAction ? "end-19" : reviewAtEnd() || props.trailingAction ? "end-11" : "end-0 pe-3"} ${actionsPinned() ? "" : "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-visible:pointer-events-auto group-focus-visible:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100"}`}>
+            <View class={`absolute inset-y-0 flex-row items-center gap-2 transition-opacity bg-background ps-1 ${reviewAtEnd() && props.trailingAction ? "end-19" : reviewAtEnd() || props.trailingAction ? "end-11" : "end-0 pe-3"} ${actionsPinned() ? "" : "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-visible:pointer-events-auto group-focus-visible:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100"}`}>
               {props.isExpanded ? <View class="absolute inset-0 bg-surface-elevated/80" accessibilityElementsHidden /> : null}
               <View class="absolute inset-0 bg-interactive-hover/50 opacity-0 group-hover:opacity-100" accessibilityElementsHidden />
               <View class="absolute inset-0 bg-interactive-hover opacity-0 group-focus-visible:opacity-100" accessibilityElementsHidden />

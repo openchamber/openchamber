@@ -59,7 +59,7 @@ export function FileList(props: FileListProps) {
                 accessibilityLabel={file.path}
                 accessibilityDescription={reviewed() ? t("diffView.reviewed.label") : undefined}
                 onPress={() => props.onSelectFile(file.path)}
-                class={cx("w-full flex-row items-center gap-2 rounded-md px-2 py-1.5", FOCUS, active() ? ACTIVE : "text-muted-foreground hover:bg-interactive-hover hover:text-foreground")}
+                class={cx("w-full flex-row items-center gap-2 rounded-md px-2 py-1.5 transition-colors", FOCUS, active() ? ACTIVE : "text-muted-foreground hover:bg-interactive-hover hover:text-foreground")}
               >
                 <FileTypeIcon filePath={file.path} class="size-3.5 shrink-0" />
                 <Text

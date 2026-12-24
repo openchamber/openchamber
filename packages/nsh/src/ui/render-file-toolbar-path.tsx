@@ -38,7 +38,7 @@ export function renderFileToolbarPath(args: RenderFileToolbarPathArgs): JSX.Elem
         role="button"
         accessibilityLabel={copyPathLabel}
         onPress={() => void clipboard.copyPath(false)}
-        class={`group/path min-w-0 flex-1 flex-row items-center hover:text-foreground focus-visible:text-foreground ${META}`}
+        class={`group/path min-w-0 flex-1 flex-row items-center transition-colors hover:text-foreground focus-visible:text-foreground ${META}`}
       >
         <FilePathLabel
           path={fileKinds.displaySelectedPath}
@@ -47,7 +47,7 @@ export function renderFileToolbarPath(args: RenderFileToolbarPathArgs): JSX.Elem
             <Icon
               name={clipboard.copiedPath ? "check" : "file-copy"}
               class={cx(
-                "size-3 shrink-0",
+                "size-3 shrink-0 transition-opacity",
                 clipboard.copiedPath ? "text-status-success opacity-100" : "opacity-0 group-hover/path:opacity-100 group-focus-visible/path:opacity-100",
               )}
             />

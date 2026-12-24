@@ -93,7 +93,7 @@ const SURFACE_TITLE = {
   "source-board": "sourceBoard.title",
   overview: "overview.title",
 } as const;
-const ICON_BUTTON_BASE = "size-6 shrink-0 items-center justify-center rounded-md hover:text-foreground";
+const ICON_BUTTON_BASE = "size-6 shrink-0 items-center justify-center rounded-md transition-colors hover:text-foreground";
 const ICON_BUTTON = `${ICON_BUTTON_BASE} text-muted-foreground`;
 const QUIET_ICON_BUTTON = `${ICON_BUTTON_BASE} text-oc-quiet-icon`;
 const NORMAL_TITLE = "min-w-0 truncate text-[14px] leading-[17.5px] font-normal";

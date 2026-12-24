@@ -144,7 +144,7 @@ export function RunLaneCard(props: RunLaneCardProps) {
         accessibilityLabel={fuseSource ? t("multirun.overview.card.selectAria", { name: props.modelLabel }) : undefined}
         onPress={fuseSource ? props.onToggleFuseSource : undefined}
         class={cx(
-          "relative flex-col gap-2 rounded-xl border bg-surface-elevated border-border p-3 hover:border-interactive-border-hover focus-visible:ring-2 focus-visible:ring-ring",
+          "relative flex-col gap-2 rounded-xl border bg-surface-elevated border-border p-3 transition-colors hover:border-interactive-border-hover focus-visible:ring-2 focus-visible:ring-ring",
           props.isFusion ? "w-full" : "min-h-[184px] grow",
           props.isFusion && "border-primary-base/35",
           fuseSource && "cursor-pointer",

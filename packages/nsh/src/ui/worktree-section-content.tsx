@@ -53,7 +53,7 @@ export function WorktreeSectionContent(props: WorktreeSectionContentProps) {
           ? { id: active.id, path: projectPath }
           : null;
     const displayPath = (path: string) => props.formatPathForDisplay?.(path) ?? path;
-    const actionVisibility = alwaysShowActions ? "opacity-100" : "opacity-0 group-hover:opacity-100";
+    const actionVisibility = alwaysShowActions ? "opacity-100" : "opacity-0 transition-opacity group-hover:opacity-100";
 
     if (!projectPath || props.isGitRepository === false) {
       return (

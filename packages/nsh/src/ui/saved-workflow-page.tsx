@@ -87,7 +87,7 @@ function RunsOfWorkflow(props: {
               accessibilityState={{ pressed: failedOnly() === option }}
               onPress={() => failedOnly.set(option)}
               class={cx(
-                "h-6 justify-center rounded-[7px] px-2",
+                "h-6 justify-center rounded-[7px] px-2 transition-colors",
                 failedOnly() === option ? `${RAISED} bg-surface-background text-foreground dark:bg-surface-elevated` : "text-muted-foreground hover:text-foreground",
               )}
             >

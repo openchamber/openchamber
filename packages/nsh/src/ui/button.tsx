@@ -29,7 +29,7 @@ export type ButtonProps = {
   class?: string;
 };
 
-const BASE = "relative flex-row items-center justify-center gap-2 shrink-0 whitespace-nowrap font-medium disabled:opacity-50 max-[1025px]:pointer-coarse:min-h-9 max-[1025px]:pointer-coarse:min-w-9";
+const BASE = "relative flex-row items-center justify-center gap-2 shrink-0 whitespace-nowrap font-medium transition duration-150 ease-out disabled:opacity-50 max-[1025px]:pointer-coarse:min-h-9 max-[1025px]:pointer-coarse:min-w-9";
 
 const RAISED_BUTTON = "border shadow-[0_1px_1.5px_rgba(0,0,0,0.1)] dark:shadow-[0_1px_2px_rgba(0,0,0,0.28)]";
 const RAISED = "inset-ring-[0.5px] inset-ring-foreground/16 shadow-[0_1px_1.5px_rgba(0,0,0,0.08)] dark:inset-ring-foreground/14 dark:shadow-[0_1px_2px_rgba(0,0,0,0.4)]";
@@ -38,10 +38,10 @@ const VARIANT = {
   default: `${RAISED_BUTTON} border-btn-default-border bg-btn-default-bg text-btn-default-fg hover:bg-btn-default-bg-hover active:bg-btn-default-bg-active`,
   destructive: `${RAISED_BUTTON} border-btn-destructive-border bg-btn-destructive-bg text-btn-destructive-fg hover:bg-btn-destructive-bg-hover active:bg-btn-destructive-bg-active`,
   info: `${RAISED_BUTTON} border-btn-info-border bg-btn-info-bg text-btn-info-fg hover:bg-btn-info-bg-hover active:bg-btn-info-bg-active`,
-  neutral: `${RAISED} bg-btn-neutral-bg text-btn-neutral-fg hover:bg-btn-neutral-bg-hover active:bg-btn-neutral-bg-active`,
-  outline: `${RAISED} bg-btn-outline-bg text-btn-outline-fg hover:bg-btn-outline-bg-hover active:bg-btn-outline-bg-active`,
+  neutral: `${RAISED} transition-opacity bg-btn-neutral-bg text-btn-neutral-fg hover:bg-btn-neutral-bg-hover active:bg-btn-neutral-bg-active`,
+  outline: `${RAISED} transition-opacity bg-btn-outline-bg text-btn-outline-fg hover:bg-btn-outline-bg-hover active:bg-btn-outline-bg-active`,
   chip: "bg-btn-chip-bg text-btn-chip-fg hover:bg-btn-chip-bg-hover aria-pressed:bg-btn-chip-bg-pressed aria-pressed:text-btn-chip-fg-pressed",
-  secondary: "bg-btn-secondary-bg text-btn-secondary-fg hover:bg-btn-secondary-bg-hover active:bg-btn-secondary-bg-active",
+  secondary: "transition-opacity bg-btn-secondary-bg text-btn-secondary-fg hover:bg-btn-secondary-bg-hover active:bg-btn-secondary-bg-active",
   ghost: "text-btn-ghost-fg hover:bg-btn-ghost-bg-hover",
   link: "text-btn-link-fg hover:underline",
 } satisfies Record<ButtonVariant, string>;

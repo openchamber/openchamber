@@ -182,7 +182,7 @@ function HeaderIconButton(props: { icon: "add" | "git-branch"; label: string; on
       accessibilityLabel={props.label}
       tooltip={rowTooltip(<Text>{props.label}</Text>)}
       onPress={props.onPress}
-      class="size-9 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+      class="size-9 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
     >
       <Icon name={props.icon} class={props.icon === "add" ? "size-4" : "size-3.5"} />
     </View>

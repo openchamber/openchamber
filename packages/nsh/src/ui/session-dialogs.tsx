@@ -72,7 +72,7 @@ function DeleteOption(props: {
       onPress={props.onPress}
       class={cx(
         "shrink-0 flex-row items-center text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-ring",
-        props.small ? "gap-1.5 focus-visible:ring-1" : "gap-2 rounded-md px-2 py-1 focus-visible:ring-2",
+        props.small ? "gap-1.5 focus-visible:ring-1" : "gap-2 rounded-md px-2 py-1 focus-visible:ring-2 transition-colors",
         props.disabled && "opacity-60",
       )}
     >

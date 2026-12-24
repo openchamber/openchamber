@@ -172,7 +172,7 @@ export function NewWorkflowForm(props: NewWorkflowFormProps) {
                     accessibilityState={{ checked: draft().start === option.id }}
                     onPress={() => setDraft({ start: option.id })}
                     class={cx(
-                      "h-7 justify-center rounded-[7px] px-2.5",
+                      "h-7 justify-center rounded-[7px] px-2.5 transition-colors",
                       draft().start === option.id
                         ? `${RAISED} bg-surface-background text-foreground dark:bg-surface-elevated`
                         : "text-muted-foreground hover:text-foreground",

@@ -86,7 +86,7 @@ export function ContextUsageDisplay(props: Props) {
     <TooltipPressable testID={props.testID} role={interactive() ? "button" : undefined}
       accessibilityLabel={props.strings.label} accessibilityState={{ pressed: interactive() ? props.pressed ?? false : undefined }}
       onPress={props.isMobile ? () => shown.set(true) : props.onClick}
-      class={`flex-row items-center gap-1.5 ${props.size === "compact" ? "text-[12px] leading-[17px]" : "text-[12.5px] leading-[18px]"} ${interactive() ? "rounded-[6px] px-2 py-1.5 text-foreground hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring" : "text-muted-foreground"} ${props.class ?? ""}`}>
+      class={`flex-row items-center gap-1.5 ${props.size === "compact" ? "text-[12px] leading-[17px]" : "text-[12.5px] leading-[18px]"} ${interactive() ? "rounded-[6px] px-2 py-1.5 text-foreground transition-colors hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring" : "text-muted-foreground"} ${props.class ?? ""}`}>
       {!props.isMobile && !props.hideIcon ? <Icon name="donut-chart" /> : null}
       <View class={`font-medium flex-row items-center gap-1.5 ${props.valueClass ?? ""}`}>
         {props.showPercentIcon ? <>

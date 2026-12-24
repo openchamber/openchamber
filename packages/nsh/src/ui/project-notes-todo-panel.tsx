@@ -222,7 +222,7 @@ export function ProjectNotesTodoPanel(props: ProjectNotesTodoPanelProps) {
       <TooltipPressable testID={interactive ? part(`tab-${id}`) : undefined} role={interactive ? "button" : undefined} focusable={interactive}
         accessibilityLabel={interactive ? [label(), number(), unseenTitle()].filter(Boolean).join(" ") : undefined} accessibilityState={{ selected: active() }}
         onPress={interactive ? () => switchTab(id) : undefined}
-        class={`shrink-0 flex-row items-center gap-1.5 rounded-md px-2 focus-visible:ring-2 focus-visible:ring-ring ${phoneSurface() ? "h-9 min-w-9" : "h-7"} ${active() ? "bg-interactive-selection text-interactive-selection-foreground" : "text-muted-foreground hover:text-foreground"}`}>
+        class={`shrink-0 flex-row items-center gap-1.5 rounded-md px-2 focus-visible:ring-2 focus-visible:ring-ring ${phoneSurface() ? "h-9 min-w-9" : "h-7"} ${active() ? "bg-interactive-selection text-interactive-selection-foreground" : "text-muted-foreground transition-colors hover:text-foreground"}`}>
         <Icon name={spec.icon} class="size-3.5" />
         {showLabel() ? <Text class={`whitespace-nowrap ${phoneSurface() ? "text-[16px] leading-[23px]" : META}`}>{label()}</Text> : null}
         <Text class={`${phoneSurface() ? "text-[16px] leading-[23px]" : MICRO} opacity-70`}>{number()}</Text>

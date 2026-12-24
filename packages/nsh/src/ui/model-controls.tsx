@@ -607,7 +607,7 @@ export function ModelControls(props: ModelControlsProps) {
         tooltip={t("chat.modelControls.thinking")}
         onPress={() => cycleThinkingVariant(entry, 1, true)}
         class={cx(
-          "-mx-1 flex-row rounded px-1 text-[12px] leading-[17px] whitespace-nowrap lowercase hover:bg-interactive-hover",
+          "-mx-1 flex-row rounded px-1 text-[12px] leading-[17px] whitespace-nowrap lowercase transition-colors hover:bg-interactive-hover",
           state.isHighlighted
             ? adjusted ? "text-interactive-selection-foreground" : "text-interactive-selection-foreground/70 hover:text-interactive-selection-foreground"
             : adjusted ? "text-foreground" : "text-muted-foreground hover:text-foreground",
@@ -987,7 +987,7 @@ export function ModelControls(props: ModelControlsProps) {
           onPress={canSelectAgent() ? () => setActiveMobilePanel("agent") : undefined}
           delayLongPress={LONG_PRESS_MS}
           onLongPress={canSelectAgent() ? () => mobileTooltipOpen.set("agent") : undefined}
-          class={cx("-my-[5px] min-w-0 shrink-0 flex-row items-center gap-1.5", buttonHeight(), canSelectAgent() ? "hover:opacity-70" : "opacity-60")}
+          class={cx("-my-[5px] min-w-0 shrink-0 flex-row items-center gap-1.5 transition-colors", buttonHeight(), canSelectAgent() ? "hover:opacity-70" : "opacity-60")}
         >
           {!agentSelectionReady() ? (
             <>

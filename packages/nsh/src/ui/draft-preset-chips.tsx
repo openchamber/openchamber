@@ -24,7 +24,7 @@ export type DraftPresetChipsProps = {
 
 type Box = { x: number; y: number; width: number; height: number };
 
-const CHIP_CLASS = "group h-6 flex-row items-center gap-1.5 rounded-full px-2.5 text-[12.5px] leading-[18px] text-muted-foreground hover:bg-interactive-hover hover:text-foreground max-[1025px]:pointer-coarse:h-auto max-[1025px]:pointer-coarse:min-h-9 max-[1025px]:pointer-coarse:min-w-9 max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
+const CHIP_CLASS = "group h-6 flex-row items-center gap-1.5 rounded-full px-2.5 text-[12.5px] leading-[18px] text-muted-foreground transition-colors hover:bg-interactive-hover hover:text-foreground max-[1025px]:pointer-coarse:h-auto max-[1025px]:pointer-coarse:min-h-9 max-[1025px]:pointer-coarse:min-w-9 max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 const CORNER_CLASS = "absolute -top-1.5 hidden h-4 w-4 items-center justify-center rounded-full border border-interactive-border bg-surface-elevated text-muted-foreground shadow-sm hover:text-foreground group-hover:flex";
 const ROW_GAP = 6;
 const iconSources = new Map(Object.entries(icons));

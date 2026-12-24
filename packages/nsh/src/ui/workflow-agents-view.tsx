@@ -167,7 +167,7 @@ export function AgentDetails(props: AgentDetailsProps) {
                 onPress={() => promptOpen.set(!promptOpen())}
                 class={`flex-row items-center gap-1 self-start font-medium text-muted-foreground hover:text-foreground ${MICRO}`}
               >
-                <Icon name="arrow-right-s" class={cx("size-3.5", promptOpen() && "rotate-90 rtl:-rotate-90")} />
+                <Icon name="arrow-right-s" class={cx("size-3.5 transition-transform", promptOpen() && "rotate-90 rtl:-rotate-90")} />
                 <Text>{t("workflows.panel.agent.prompt")}</Text>
               </TooltipPressable>
             </Tooltip>
@@ -419,7 +419,7 @@ export function WorkflowAgentsView(props: WorkflowAgentsViewProps) {
           onPress={() => flip(toggledPhases, key)}
           class={`h-7 w-full min-w-0 flex-row items-center gap-1.5 font-medium text-muted-foreground hover:text-foreground ${MICRO}`}
         >
-          <Icon name="arrow-right-s" class={cx("size-3.5 shrink-0", expanded && "rotate-90 rtl:-rotate-90")} />
+          <Icon name="arrow-right-s" class={cx("size-3.5 shrink-0 transition-transform", expanded && "rotate-90 rtl:-rotate-90")} />
           <Text class="min-w-0 truncate">{group.title ?? t("chat.workflow.phase.unphased")}</Text>
           {model ? <Text class="min-w-0 truncate font-normal" style={{ direction: "ltr" }}>{`· ${model}`}</Text> : null}
           {spend ? <Text class="ms-auto shrink-0 tabular-nums font-normal" style={{ direction: "ltr" }}>{spend}</Text> : null}

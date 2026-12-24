@@ -153,7 +153,7 @@ function IconAction(props: {
         accessibilityState={{ disabled: props.disabled === true }}
         disabled={props.disabled}
         onPress={props.onPress}
-        class={`size-8 items-center justify-center rounded-md hover:bg-interactive-hover ${props.class}`}
+        class={`size-8 items-center justify-center rounded-md transition-colors hover:bg-interactive-hover ${props.class}`}
       >
         {props.children}
       </TooltipPressable>
@@ -301,7 +301,7 @@ export function DesktopHostSwitcherDialog(props: DesktopHostSwitcherDialogProps)
               accessibilityLabel={t("desktopHostSwitcher.actions.refreshInstancesAria")}
               disabled={refreshDisabled()}
               onPress={() => props.onRefresh?.()}
-              class="size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-interactive-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+              class="size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-interactive-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
             >
               <Icon name="refresh" class={cx("size-4", props.isProbing && "animate-spin")} />
             </View>
@@ -402,7 +402,7 @@ export function DesktopHostSwitcherDialog(props: DesktopHostSwitcherDialogProps)
             role="button"
             accessibilityLabel={t("settings.machines.add.title")}
             onPress={() => props.onAddMachine?.()}
-            class="w-full flex-row items-center gap-2 px-2 py-2 text-muted-foreground hover:bg-interactive-hover/30 hover:text-foreground"
+            class="w-full flex-row items-center gap-2 px-2 py-2 text-muted-foreground transition-colors hover:bg-interactive-hover/30 hover:text-foreground"
           >
             <Icon name="add" class="size-4" />
             <Text class="text-[13.5px] leading-[20px]">{t("settings.machines.add.title")}</Text>

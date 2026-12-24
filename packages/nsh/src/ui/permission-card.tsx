@@ -144,7 +144,7 @@ function MetadataDetails(props: { metadata: Metadata; testID?: string }) {
         onPress={() => open.set(!open())}
         class="flex-row items-center gap-1 text-muted-foreground hover:text-foreground"
       >
-        <Icon name="arrow-right-s" class={cx("size-3.5", open() ? "rotate-90 rtl:-rotate-90" : null)} />
+        <Icon name="arrow-right-s" class={cx("size-3.5 transition-transform", open() ? "rotate-90 rtl:-rotate-90" : null)} />
         <Text class={META}>{t("chat.permissionCard.showDetails")}</Text>
       </View>
       {open() ? (
@@ -354,7 +354,7 @@ const alwaysLabelOf = (patterns: readonly string[]): AlwaysLabel => {
   };
 };
 
-const INLINE_ROW = "min-h-[32px] w-full flex-row items-center gap-1.5 rounded px-3 py-1.5 disabled:opacity-50 sm:min-h-0 sm:w-auto sm:gap-1 sm:px-2 sm:py-1";
+const INLINE_ROW = "min-h-[32px] w-full flex-row items-center gap-1.5 rounded px-3 py-1.5 disabled:opacity-50 sm:min-h-0 sm:w-auto sm:gap-1 sm:px-2 sm:py-1 transition-all";
 const INLINE_ICON = "h-3.5 w-3.5 flex-shrink-0 sm:h-3 sm:w-3";
 
 function DenyNote(props: Pick<PermissionActionsProps, "denyReason" | "onDenyReasonChange" | "onNoteFocusChange" | "testID"> & { disabled: boolean; autoFocus: boolean; inputRef: (node: InputRef) => void }) {

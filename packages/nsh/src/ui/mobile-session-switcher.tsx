@@ -66,7 +66,7 @@ function SwitcherRow(props: {
         accessibilityLabel={session.title?.trim() || t("sessions.sidebar.session.untitled")}
         onPress={props.onSelect}
         class={cx(
-          "w-full flex-row items-center gap-3 rounded-xl px-2.5 py-2 active:bg-interactive-active focus-visible:ring-2 focus-visible:ring-ring",
+          "w-full flex-row items-center gap-3 rounded-xl px-2.5 py-2 active:bg-interactive-active focus-visible:ring-2 focus-visible:ring-ring transition-colors",
           active && "bg-interactive-selection text-interactive-selection-foreground",
         )}
       >

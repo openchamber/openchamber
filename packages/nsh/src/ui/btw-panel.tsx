@@ -54,7 +54,7 @@ export type BtwPanelProps = {
   onDestroy?: (session: SessionRef) => Promise<boolean>;
 };
 
-const HEADER_BUTTON = "size-7 rounded-lg text-muted-foreground hover:text-foreground hover:bg-transparent active:bg-transparent";
+const HEADER_BUTTON = "size-7 rounded-lg text-muted-foreground transition-colors hover:text-foreground hover:bg-transparent active:bg-transparent";
 
 export function BtwPanel(props: BtwPanelProps) {
   const id = (suffix: string) => props.testID ? `${props.testID}-${suffix}` : undefined;
@@ -105,7 +105,7 @@ export function BtwPanel(props: BtwPanelProps) {
           {toggle ? (
             <Tooltip side="top" sideOffset={6} content={label}>
               <TooltipPressable testID={id("toggle")} role="button" accessibilityLabel={label} accessibilityState={{ disabled: false }} onPress={toggle}
-                class={`min-w-0 flex-row items-center justify-center gap-2 text-muted-foreground hover:text-foreground max-[1025px]:pointer-coarse:min-h-9 max-[1025px]:pointer-coarse:min-w-9 ${FOCUS_FILL}`}>
+                class={`min-w-0 flex-row items-center justify-center gap-2 text-muted-foreground transition-colors hover:text-foreground max-[1025px]:pointer-coarse:min-h-9 max-[1025px]:pointer-coarse:min-w-9 ${FOCUS_FILL}`}>
                 {collapsed && props.collapsedBusy ? <Spinner class="size-3.5" /> : <Icon name="chat-ai-3" class="size-3.5" />}
                 <Icon name={collapsed ? "arrow-up-s" : "arrow-down-s"} class="size-4" />
               </TooltipPressable>

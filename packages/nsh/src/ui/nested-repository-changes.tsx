@@ -170,7 +170,7 @@ export function NestedRepositoryChanges(props: NestedRepositoryChangesProps) {
               <View>
                 <View testID={rowID} role="button" accessibilityState={{ expanded: open }} onPress={() => toggle(file.path)}
                   tooltip={<TooltipContent><Text>{file.path}</Text></TooltipContent>}
-                  class="w-full flex-row items-center gap-2 px-3 py-1 text-start text-foreground/80 hover:text-foreground">
+                  class="w-full flex-row items-center gap-2 px-3 py-1 text-start text-foreground/80 transition-colors hover:text-foreground">
                   <Icon name={open ? "arrow-down-s" : "arrow-right-s"} class="size-4 text-muted-foreground" />
                   <Text class="w-4 shrink-0 text-center text-[12px] leading-[17px] font-semibold uppercase" style={{ color: descriptor.color }} accessibilityLabel={description} tooltip={<TooltipContent><Text>{description}</Text></TooltipContent>}>{descriptor.code}</Text>
                   <FileTypeIcon filePath={file.path} class="size-3.5 shrink-0" />

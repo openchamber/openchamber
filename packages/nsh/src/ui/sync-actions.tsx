@@ -39,7 +39,7 @@ export type SyncActionsProps = {
   testID?: string;
 };
 
-const CONTROL_STATE = "hover:bg-interactive-hover focus-visible:bg-interactive-hover disabled:opacity-50 disabled:hover:bg-transparent";
+const CONTROL_STATE = "hover:bg-interactive-hover focus-visible:bg-interactive-hover disabled:opacity-50 disabled:hover:bg-transparent transition-colors";
 const MENU_ICON = "size-4 text-muted-foreground";
 const TOUCH = platform.idiom === "phone" || platform.idiom === "pad";
 const COUNT = new NumberFormat("en", { useGrouping: false });

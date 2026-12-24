@@ -32,7 +32,7 @@ export function KnowledgeCard(props: KnowledgeCardProps) {
       accessibilityState={{ selected: selected() }}
       onPress={() => props.onOpen()}
       class={cx(
-        "group/knowledge flex-col gap-1 rounded-[9px] px-2.5 py-2",
+        "group/knowledge flex-col gap-1 rounded-[9px] px-2.5 py-2 transition-colors",
         selected() ? "bg-interactive-selection/40" : "bg-oc-tile hover:bg-foreground/7 dark:hover:bg-foreground/[0.055]",
       )}
     >

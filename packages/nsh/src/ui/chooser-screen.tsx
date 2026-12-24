@@ -260,7 +260,7 @@ export function ChooserScreen(props: ChooserScreenProps) {
       onPress={() => selectTab(value)}
       class={cx(
         "flex-1 items-center rounded-md px-3 py-1.5 text-[14px] leading-[20px] transition-colors",
-        activeTab() === value ? "bg-interactive-selection text-interactive-selection-foreground" : "text-muted-foreground hover:text-foreground",
+        activeTab() === value ? "bg-interactive-selection text-interactive-selection-foreground" : "text-muted-foreground transition-colors hover:text-foreground",
       )}
     >
       <Text>{label}</Text>

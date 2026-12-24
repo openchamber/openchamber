@@ -162,7 +162,7 @@ function ProjectAppearancePicker(props: ProjectSettingsHeaderProps & { onUploadC
                     accessibilityState={{ pressed: selected }}
                     onPress={() => pickSymbol(entry.key)}
                     class={cx(
-                      "h-8 w-8 items-center justify-center rounded-md focus-visible:ring-2 focus-visible:ring-interactive-focus-ring",
+                      "h-8 w-8 items-center justify-center rounded-md focus-visible:ring-2 focus-visible:ring-interactive-focus-ring transition-colors",
                       selected ? "bg-interactive-selection text-interactive-selection-foreground" : "text-foreground hover:bg-interactive-hover",
                     )}
                   >

@@ -296,9 +296,9 @@ export function PromptNavigatorRail(props: PromptNavigatorRailProps) {
           >
             <Icon
               name={props.isLoadingOlder ? "loader-4" : "arrow-up-s"}
-              class={`size-3.5 group-hover:text-surface-elevated-foreground ${props.isLoadingOlder ? "animate-spin" : ""}`}
+              class={`size-3.5 transition-colors group-hover:text-surface-elevated-foreground ${props.isLoadingOlder ? "animate-spin" : ""}`}
             />
-            <Text class={`${ROW_TEXT} group-hover:text-surface-elevated-foreground`}>{t("chat.promptNavigator.loadMore")}</Text>
+            <Text class={`${ROW_TEXT} transition-colors group-hover:text-surface-elevated-foreground`}>{t("chat.promptNavigator.loadMore")}</Text>
           </View>
         ) : null}
         <View

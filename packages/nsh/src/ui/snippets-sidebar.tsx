@@ -59,7 +59,7 @@ function SnippetRow(props: RowProps) {
     props.onDelete();
   };
   return <ContextMenu open={props.contextOpen} onOpenChange={props.onContextOpen} triggerTestID={part("context")} popupClass="w-fit min-w-20"
-    trigger={<View class={cx("group relative flex-row items-center rounded-md px-1.5 py-1 select-none", props.selected ? "bg-interactive-selection" : "hover:bg-interactive-hover")}>
+    trigger={<View class={cx("group relative flex-row items-center rounded-md px-1.5 py-1 select-none transition-all duration-200", props.selected ? "bg-interactive-selection" : "hover:bg-interactive-hover")}>
       <View testID={props.testID} role="button" accessibilityState={{ selected: props.selected }} onPress={props.onSelect}
         class="min-w-0 flex-1 flex-col gap-0 rounded-sm text-start focus-visible:ring-2 focus-visible:ring-ring">
         <Text class="truncate text-[13.5px] leading-[20px] font-normal text-foreground">#{props.snippet.name}</Text>

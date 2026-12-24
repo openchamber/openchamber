@@ -154,12 +154,12 @@ export function WorkStatusCollapsibleSection(props: WorkStatusCollapsibleSection
             ) : (
               <View class="relative size-[13px] shrink-0 items-center justify-center">
                 {hasIcon ? (
-                  <View class={cx("flex-row", expanded() ? "opacity-0" : "group-hover:opacity-0 group-focus-visible:opacity-0")}>{leadingIcon("size-[13px]")}</View>
+                  <View class={cx("flex-row transition-opacity", expanded() ? "opacity-0" : "group-hover:opacity-0 group-focus-visible:opacity-0")}>{leadingIcon("size-[13px]")}</View>
                 ) : null}
                 <View
                   testID={part(props.testID, "chevron")}
                   class={cx(
-                    "absolute inset-0 rtl:-scale-x-100",
+                    "absolute inset-0 rtl:-scale-x-100 transition-opacity",
                     !hasIcon || expanded() ? "opacity-100" : "opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100",
                   )}
                 >
@@ -169,7 +169,7 @@ export function WorkStatusCollapsibleSection(props: WorkStatusCollapsibleSection
             )}
             <Text
               testID={part(props.testID, "title")}
-              class={cx(touch ? TOUCH_HEADING_CLASS : HEADING_CLASS, "min-w-0 shrink truncate group-hover:text-foreground")}
+              class={cx(touch ? TOUCH_HEADING_CLASS : HEADING_CLASS, "min-w-0 shrink truncate transition-colors group-hover:text-foreground")}
             >
               {props.title}
             </Text>
@@ -296,7 +296,7 @@ export function WorkStatusRow(props: WorkStatusRowProps) {
           props.onClick?.();
         }}
         {...(props.tooltip ? hint.events : {})}
-        class={cx(shared, "hover:text-foreground focus-visible:ring-1 focus-visible:ring-interactive-focus-ring")}
+        class={cx(shared, "hover:text-foreground focus-visible:ring-1 focus-visible:ring-interactive-focus-ring transition-colors")}
       >
         {body}
       </TooltipPressable>
@@ -337,7 +337,7 @@ export function WorkStatusRowAction(props: WorkStatusRowActionProps) {
         disabled={props.disabled}
         onPress={() => props.onClick()}
         class={cx(
-          "shrink-0 rounded-full font-medium hover:opacity-80 disabled:opacity-50",
+          "shrink-0 rounded-full font-medium transition-opacity hover:opacity-80 disabled:opacity-50",
           props.touch ? PILL_TOUCH_CLASS : PILL_CLASS,
           token ? `bg-${token}/18 text-${token}` : "bg-interactive-hover text-muted-foreground",
         )}

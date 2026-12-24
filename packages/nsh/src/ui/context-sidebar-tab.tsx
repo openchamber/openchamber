@@ -280,14 +280,14 @@ function RawMessageRow(props: {
       {props.isExpanded ? (
         <View class="border-t border-surface-subtle">
           <ScrollableOverlay outerClass="max-h-[26rem] bg-surface-background" class="group relative" disableHorizontal>
-            <View class="absolute top-1 end-2 z-10 opacity-0 group-hover:opacity-100">
+            <View class="absolute top-1 end-2 z-10 opacity-0 transition-opacity group-hover:opacity-100">
               <Tooltip sideOffset={6} content={copyLabel()}>
                 <TooltipPressable
                   testID={props.testID ? `${props.testID}-copy` : undefined}
                   role="button"
                   accessibilityLabel={copyLabel()}
                   onPress={() => props.onCopy(props.row.id, json())}
-                  class="rounded p-1 text-muted-foreground hover:bg-interactive-hover/60 hover:text-foreground"
+                  class="rounded p-1 text-muted-foreground transition-colors hover:bg-interactive-hover/60 hover:text-foreground"
                 >
                   <Icon name={props.isCopied ? "check" : "file-copy"} class="size-3.5" />
                 </TooltipPressable>

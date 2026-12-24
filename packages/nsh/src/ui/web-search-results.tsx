@@ -55,7 +55,7 @@ function ResultCard(props: { result: WebSearchResult; testID?: string }) {
       <ChatExternalLink
         testID={props.testID}
         href={result.url}
-        class="group min-w-0 flex-row gap-2 rounded-lg px-2 py-1.5 hover:bg-interactive-hover/30"
+        class="group min-w-0 flex-row gap-2 rounded-lg px-2 py-1.5 transition-colors hover:bg-interactive-hover/30"
       >
         <View class="mt-1 size-3.5 shrink-0 items-center justify-center">
           <SiteIcon testID={part(props.testID, "icon")} url={result.url} />

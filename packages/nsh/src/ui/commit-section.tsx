@@ -108,7 +108,7 @@ export function CommitSection(props: CommitSectionProps) {
           role="button"
           accessibilityState={{ expanded: false }}
           onPress={() => collapsePreference.set("open")}
-          class="w-full flex-row items-center gap-2 py-2 text-muted-foreground hover:text-foreground"
+          class="w-full flex-row items-center gap-2 py-2 text-muted-foreground transition-colors hover:text-foreground"
         >
           <Text testID={part(id, "title")} class={`min-w-0 shrink truncate ${titleClass}`}>
             {title}

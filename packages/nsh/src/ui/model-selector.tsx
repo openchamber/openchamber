@@ -173,7 +173,7 @@ export function ModelSelector(props: ModelSelectorProps) {
         tooltip={rowTooltip(t("chat.modelControls.thinking"))}
         focusable={false}
         onPress={() => cycleEntryVariant(entry, 1, true)}
-        class={cx("-mx-1 flex-row rounded px-1 hover:bg-interactive-hover", tone)}
+        class={cx("-mx-1 flex-row rounded px-1 transition-colors hover:bg-interactive-hover", tone)}
       >
         <Text class="whitespace-nowrap text-[12px] leading-[17px]">
           <Text class="opacity-60">/ </Text>

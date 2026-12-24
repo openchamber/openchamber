@@ -59,7 +59,7 @@ export function PullRequestListPanel(props: PullRequestListPanelProps) {
         role="button"
         accessibilityState={{ selected }}
         class={cx(
-          "w-full min-w-0 flex-col gap-0.5 rounded-md px-2.5 py-2",
+          "w-full min-w-0 flex-col gap-0.5 rounded-md px-2.5 py-2 transition-colors",
           selected ? "bg-interactive-selection/45 text-foreground" : "text-foreground/85 hover:bg-interactive-hover/60 hover:text-foreground",
         )}
         onPress={() => props.onSelect(pr)}

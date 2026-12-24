@@ -133,7 +133,7 @@ export function MobileHeader(props: MobileHeaderProps): JSX.Element {
               >
                 {primaryLabel()}
               </Text>
-              <Icon name="arrow-down-s" class={`size-4 shrink-0 text-muted-foreground ${switcherOpen() ? "rotate-180" : ""}`} />
+              <Icon name="arrow-down-s" class={`size-4 shrink-0 text-muted-foreground ${switcherOpen() ? "rotate-180" : ""} transition-transform duration-150`} />
             </View>
           </View>
 

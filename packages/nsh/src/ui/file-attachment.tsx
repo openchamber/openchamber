@@ -45,7 +45,7 @@ function SuggestionButton(props: { label: string; icon: IconName; onPress: () =>
           {props.label}
         </TooltipContent>
       }
-      class="h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-full hover:bg-interactive-hover"
+      class="h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-full transition-colors hover:bg-interactive-hover"
     >
       <Icon name={props.icon} class="h-4 w-4" />
     </View>

@@ -72,7 +72,7 @@ export type VSCodeLayoutProps = {
   describeRenameError?: (error: Error) => string;
 };
 
-const TOOL = "h-7 w-7 shrink-0 items-center justify-center text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring";
+const TOOL = "h-7 w-7 shrink-0 items-center justify-center text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring";
 const SIDEBAR_DEFAULT = 280;
 const WIDTH_MIN = 196;
 const WIDTH_MAX = 520;
@@ -192,7 +192,7 @@ function Header(props: { layout: VSCodeLayoutProps; title: string; chat?: boolea
     return <View testID={id(props.chat ? "chat-header" : "sessions-header")} class={`shrink-0 flex-row items-center gap-1.5 bg-background py-1 ps-3 pe-2 ${props.chat ? "border-b border-border" : ""}`}>
       {props.compact ? <HeaderButton id={id("back")} label={t("vscodeLayout.actions.backToSessionsAria")} icon="arrow-left" onPress={props.back} /> : null}
       {props.expanded ? <HeaderButton id={id("toggle-sidebar")} label={sidebarLabel} tooltip={sidebarLabel} icon="panel-left" size={4}
-        pressed={layout.sidebarOpen !== false} class="-ms-1 rounded-md hover:bg-interactive-hover/60" onPress={props.toggleSidebar}
+        pressed={layout.sidebarOpen !== false} class="-ms-1 rounded-md transition-colors hover:bg-interactive-hover/60" onPress={props.toggleSidebar}
       /> : null}
       {renaming ? <>
         <View testID={id("rename-form")} ref={form.set} class="min-w-0 flex-1 flex-row items-center gap-2 px-1">
@@ -210,7 +210,7 @@ function Header(props: { layout: VSCodeLayoutProps; title: string; chat?: boolea
       </> : props.chat ? <>
         <SessionSwitcherDropdown variant="compact" scopeProjectId={layout.projectId ?? null}>
           <View testID={id("switcher")} role="button" accessibilityLabel={t("sessions.switcher.openAria")}
-            class="-my-0.5 min-w-0 max-w-full flex-row items-center rounded-md px-1 py-0.5 hover:bg-interactive-hover/60 focus-visible:bg-interactive-hover/60"
+            class="-my-0.5 min-w-0 max-w-full flex-row items-center rounded-md px-1 py-0.5 transition-colors hover:bg-interactive-hover/60 focus-visible:bg-interactive-hover/60"
           ><Text class={`${textClass} truncate`}>{props.title}</Text></View>
         </SessionSwitcherDropdown>
         {layout.session ? <DropdownMenu open={menuOpen()} onOpenChange={(open) => {
@@ -273,7 +273,7 @@ function SidebarPane(props: { width: number; id?: string; onSize?: (width: numbe
           });
         }, 16);
       }} onPanEnd={({ translation, cancelled }) => finish(cancelled ? latest : nextWidth(translation.x))}
-      class={`absolute inset-y-0 end-0 z-20 w-[3px] hover:bg-interactive-border/80 ${widthDraft() !== null ? "bg-interactive-border" : ""}`}
+      class={`absolute inset-y-0 end-0 z-20 w-[3px] transition-colors hover:bg-interactive-border/80 ${widthDraft() !== null ? "bg-interactive-border" : ""}`}
       style={{ cursor: "col-resize" }}
     />
   </View>;

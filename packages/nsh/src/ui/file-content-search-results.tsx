@@ -98,7 +98,7 @@ export function FileContentSearchResults(props: FileContentSearchResultsProps) {
                   props.onOpen(match);
                   if (event.clickCount === 2) props.onOpen(match, { pin: true });
                 }}
-                class={cx("w-full flex-row rounded-md px-2 py-1", isActive ? ROW_ACTIVE : ROW_IDLE)}
+                class={cx("w-full flex-row rounded-md px-2 py-1 transition-colors", isActive ? ROW_ACTIVE : ROW_IDLE)}
               >
                 <FileContentMatchSummary match={match} />
               </View>

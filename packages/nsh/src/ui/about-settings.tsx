@@ -214,7 +214,7 @@ export function AboutSettings(props: AboutSettingsProps) {
   };
 
   const links = (mobile: boolean, xOnly = false) => LINKS.filter(({ id }) => !mobile || (id === "x") === xOnly).map((link) => (
-    <View testID={part(link.id)} role="link" accessibilityLabel={link.name} onPress={() => external(link.url)} class={`flex-row items-center gap-1.5 text-muted-foreground hover:text-foreground ${mobile ? "text-[13.5px] leading-[20px]" : META}`}>
+    <View testID={part(link.id)} role="link" accessibilityLabel={link.name} onPress={() => external(link.url)} class={`flex-row items-center gap-1.5 text-muted-foreground transition-colors hover:text-foreground ${mobile ? "text-[13.5px] leading-[20px]" : META}`}>
       <Icon name={link.icon} class={mobile ? "size-5" : "size-4"} />
       <Text>{link.name}</Text>
     </View>

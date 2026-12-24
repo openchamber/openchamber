@@ -116,7 +116,7 @@ function SearchResult(props: { node: FileNode; active: boolean; onPress: () => v
         onPress={props.onPress}
         class={`w-full flex-row items-center gap-1.5 rounded-md px-2 py-1 ${FOCUS} ${props.active
           ? "bg-interactive-selection text-interactive-selection-foreground"
-          : "text-foreground/90 hover:bg-interactive-hover hover:text-foreground"}`}
+          : "text-foreground/90 transition-colors hover:bg-interactive-hover hover:text-foreground"}`}
       >
         <FileTypeIcon filePath={props.node.path} extension={props.node.extension} class="size-3.5" />
         <View class="min-w-0 flex-1" tooltip={rowTooltip(<Text>{props.node.path}</Text>)}>

@@ -788,7 +788,7 @@ export function ModelPickerList(props: ModelPickerListProps) {
             disabled={props.disabled}
             onPress={() => props.onToggleFavorite?.(entry)}
             class={cx(
-              "h-4 w-4 shrink-0 items-center justify-center hover:text-primary/80",
+              "h-4 w-4 shrink-0 items-center justify-center transition-transform duration-100 ease-[cubic-bezier(0.25,0.1,0.25,1)] hover:text-primary/80 active:scale-95",
               favorite ? "text-primary" : "text-muted-foreground",
               !favorite && !isHighlighted && "opacity-0 group-hover:opacity-100 focus-visible:opacity-100",
               props.onEntryDetails && "pointer-coarse:hidden",

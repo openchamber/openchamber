@@ -165,7 +165,7 @@ export function ReferencePickerRow(props: ReferencePickerRowProps) {
           if (event.clickCount === 2) props.onActivate();
         }}
         class={cx(
-          "flex-row items-start gap-2.5 rounded-lg px-2.5 py-2.5",
+          "flex-row items-start gap-2.5 rounded-lg px-2.5 py-2.5 transition-colors",
           props.highlighted ? "bg-interactive-selection/70 text-interactive-selection-foreground" : "hover:bg-interactive-hover/60",
         )}
       >

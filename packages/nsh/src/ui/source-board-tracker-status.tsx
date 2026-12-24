@@ -116,7 +116,7 @@ export function SourceBoardTrackerStatus(props: SourceBoardTrackerStatusProps) {
               <View
                 testID={part(props.testID, "status")} role="button" disabled={updating()}
                 accessibilityLabel={t("sourceBoard.tracker.statusAria", { status: label })}
-                class="shrink-0 rounded-full pb-px hover:opacity-85 focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
+                class="shrink-0 rounded-full pb-px transition-opacity hover:opacity-85 focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
               >
                 <StatePill icon={look.icon} color={look.color} label={label} trailing={(
                   <Icon name={updating() ? "loader-4" : "arrow-down-s"} class={updating() ? "size-3.5 animate-spin" : "size-3.5 opacity-70"} />

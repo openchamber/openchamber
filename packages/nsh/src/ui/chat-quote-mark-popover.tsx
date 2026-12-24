@@ -131,7 +131,7 @@ export function ChatQuoteMarkPopover(props: ChatQuoteMarkPopoverProps) {
               accessibilityLabel={t("chat.textSelection.comment.save")}
               disabled={dictating()}
               onPress={save}
-              class="size-8 shrink-0 items-center justify-center rounded-full bg-primary-base text-primary-foreground hover:opacity-90 disabled:opacity-50"
+              class="size-8 shrink-0 items-center justify-center rounded-full bg-primary-base text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-50"
             >
               <Icon name="check" class="size-4" />
             </TooltipPressable>

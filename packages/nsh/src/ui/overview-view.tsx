@@ -251,7 +251,7 @@ function BulkConfirmDialog(props: { request: BulkRequest | null; onSettle: (conf
               onPress={() => showLeftOut.set(!showLeftOut())}
               class={cx("flex-row items-center gap-1 self-start text-muted-foreground hover:text-foreground", MICRO)}
             >
-              <Icon name="arrow-right-s" class={cx("size-3.5", showLeftOut() && "rotate-90 rtl:-rotate-90")} />
+              <Icon name="arrow-right-s" class={cx("size-3.5 transition-transform", showLeftOut() && "rotate-90 rtl:-rotate-90")} />
               <Text>{t("overview.bulk.leftOut", { count: props.request.leftOut.length })}</Text>
             </View>
             {showLeftOut() ? (
@@ -679,7 +679,7 @@ export function OverviewPage(props: OverviewPageProps) {
             mark={<Icon name="git-pull-request" class="size-3 text-muted-foreground" />}
             plain
             title={t("overview.reviews.summary", { count: reviews().hasMore ? `${reviews().items.length}+` : String(reviews().items.length) })}
-            end={<Icon name="arrow-right-s" class={cx("size-4", reviewsOpen() && "rotate-90 rtl:-rotate-90")} />}
+            end={<Icon name="arrow-right-s" class={cx("size-4 transition-transform", reviewsOpen() && "rotate-90 rtl:-rotate-90")} />}
             onOpen={() => reviewsOpen.set(!reviewsOpen())}
           />
           {reviewsOpen()
@@ -779,7 +779,7 @@ export function OverviewPage(props: OverviewPageProps) {
               <OverviewRow
                 testID={part(`group-${group.label}`)}
                 layout={props.layout}
-                mark={<Icon name="arrow-right-s" class={cx("size-4 text-muted-foreground", groupOpen(group) && "rotate-90 rtl:-rotate-90")} />}
+                mark={<Icon name="arrow-right-s" class={cx("size-4 text-muted-foreground transition-transform", groupOpen(group) && "rotate-90 rtl:-rotate-90")} />}
                 title={group.label}
                 end={
                   <View class="flex-row items-center gap-3">

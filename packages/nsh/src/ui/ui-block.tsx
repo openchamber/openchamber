@@ -732,9 +732,9 @@ function Details(props: NodeProps) {
           role="button"
           accessibilityState={{ expanded: open() }}
           onPress={() => open.set(!untracked(open))}
-          class="w-fit self-start flex-row items-center gap-1 font-medium text-foreground/80 hover:text-foreground"
+          class="w-fit self-start flex-row items-center gap-1 font-medium text-foreground/80 transition-colors hover:text-foreground"
         >
-          <Icon name="arrow-right-s" class={cx("size-4 shrink-0 text-muted-foreground", open() && "rotate-90 rtl:-rotate-90")} />
+          <Icon name="arrow-right-s" class={cx("size-4 shrink-0 text-muted-foreground transition-transform duration-150", open() && "rotate-90 rtl:-rotate-90")} />
           <Markdown source={value.title} class="oc-ui-block-title" />
         </View>
         {open() ? (

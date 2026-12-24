@@ -50,7 +50,7 @@ function normalizeToStep(value: number, step: number) {
 }
 
 const DESKTOP_STEP =
-  "h-full w-7 shrink-0 items-center justify-center overflow-hidden text-muted-foreground hover:bg-interactive-hover hover:text-foreground disabled:opacity-50";
+  "h-full w-7 shrink-0 items-center justify-center overflow-hidden text-muted-foreground transition-colors hover:bg-interactive-hover hover:text-foreground disabled:opacity-50";
 const MOBILE_STEP = "h-full w-9 shrink-0 items-center justify-center overflow-hidden text-muted-foreground disabled:opacity-50";
 
 function Step(props: {

@@ -107,7 +107,7 @@ export function SettingsSidebarItem(props: SettingsSidebarItemProps) {
               variant="ghost"
               accessibilityLabel={t("chat.messageBody.actions.moreActions")}
               class={`size-6 -me-1 transition-opacity focus-visible:bg-interactive-hover ${
-                windowSize().width >= 768 ? "opacity-0 group-hover:opacity-100" : "opacity-100"
+                windowSize().width >= 768 ? "opacity-0 transition-opacity group-hover:opacity-100" : "opacity-100"
               }`}
             >
               <Icon name="more" class="size-4" />

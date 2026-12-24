@@ -511,7 +511,7 @@ export function ExtensionsPage(props: ExtensionsPageProps) {
     </>
   ), () => ({
     testID: id("add-drop"),
-    class: cx("relative", !phone() && "rounded-lg border border-dashed border-foreground/14 p-3", dropActive() && "border-primary bg-primary/5"),
+    class: cx("relative", !phone() && "rounded-lg border border-dashed border-foreground/14 p-3 transition-colors", dropActive() && "border-primary bg-primary/5"),
   }), "gap-2");
 
   const dialogs = () => (

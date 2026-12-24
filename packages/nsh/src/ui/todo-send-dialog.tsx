@@ -233,7 +233,7 @@ export function TodoSendDialog(props: TodoSendDialogProps) {
                 role="button"
                 disabled={submitting()}
                 onPress={() => update((previous) => ({ ...previous, runAsGoal: previous.runAsGoal !== true }))}
-                class="text-muted-foreground hover:text-foreground disabled:opacity-50"
+                class="text-muted-foreground transition-colors hover:text-foreground disabled:opacity-50"
               >
                 <Text class="truncate text-[13.5px] leading-[20px]">{t("sessions.scheduledTasks.editor.goal.label")}</Text>
               </View>

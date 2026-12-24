@@ -471,7 +471,7 @@ export function ScheduledTasksView(props: ScheduledTasksViewProps) {
     const lastAt = task.state?.lastRunAt;
     const card = (part: string) => id(`task-${task.id}-${part}`);
     return (
-      <View testID={id(`task-${task.id}`)} class="rounded-lg border border-border p-4">
+      <View testID={id(`task-${task.id}`)} class="rounded-lg border border-border p-4 transition-opacity">
         <View class={cx("min-w-0", !task.enabled && "opacity-60")}>
           <Text testID={card("name")} class="truncate text-[14px] leading-[20px] font-semibold text-foreground">{task.name}</Text>
           <Text class="truncate text-[12px] leading-[17px] text-muted-foreground">{props.formatSchedule ? props.formatSchedule(task.schedule) : task.schedule.cron ?? task.schedule.kind}</Text>

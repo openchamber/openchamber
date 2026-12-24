@@ -136,7 +136,7 @@ function MiniChatHeader(props: MiniChatLayoutProps) {
         sources={props.sessionSwitcher?.sources} open={props.sessionSwitcher?.open} onOpenChange={props.sessionSwitcher?.onOpenChange}
         currentSessionId={props.sessionSwitcher?.currentSessionId} onSelectSession={props.sessionSwitcher?.onSelectSession}>
         <View testID={part(props.testID, "switch-session")} role="button" desktop={{ windowDrag: false }} accessibilityLabel={t("sessions.switcher.openAria")}
-          class="min-w-0 max-w-full shrink flex-col items-start rounded-md px-1 py-0.5 text-start hover:bg-interactive-hover/60 focus-visible:bg-interactive-hover/60">
+          class="min-w-0 max-w-full shrink flex-col items-start rounded-md px-1 py-0.5 text-start transition-colors hover:bg-interactive-hover/60 focus-visible:bg-interactive-hover/60">
           <Text testID={part(props.testID, "title")} style={{ writingDirection: "auto", textAlign: "start" }} class="max-w-full truncate text-[14px] font-normal leading-tight text-foreground">{title()}</Text>
           {props.isChatContext ? null : (
             <View class="min-w-0 max-w-full flex-row items-center gap-1.5 text-muted-foreground">

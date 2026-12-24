@@ -1,0 +1,135 @@
+diff --git a/crates/nsh-core/src/core/mod.rs b/crates/nsh-core/src/core/mod.rs
+index 96752ac..f80afe1 100644
+--- a/crates/nsh-core/src/core/mod.rs
++++ b/crates/nsh-core/src/core/mod.rs
+@@ -1181,6 +1181,28 @@ impl Node {
+         events
+     }
+ 
++    /// Whether it draws in the text color it inherits: a text without a
++    /// color of its own, an image whose tint is `currentColor`.
++    fn shows_inherited_color(&self) -> bool {
++        if self.text_style.color.is_some() {
++            return false;
++        }
++        match self.kind {
++            Kind::Text => true,
++            Kind::Image => self.view_style.tint_color.is_some() && self.reads_current_color(),
++            _ => false,
++        }
++    }
++
++    /// Whether its style or its classes use `currentColor`.
++    fn reads_current_color(&self) -> bool {
++        self.rare().inline_style.reads_current_color()
++            || self
++                .classes
++                .as_ref()
++                .is_some_and(|c| c.deps() & crate::tailwind::deps::CURRENT_COLOR != 0)
++    }
++
+     /// Where its native view goes among its siblings': by `zIndex`, then a
+     /// sticky view above the others (as above a page's in-flow boxes),
+     /// then in order; a built-in scroll bar above all of them (a list's
+@@ -1208,10 +1230,10 @@ impl Node {
+         if self.spare || self.hidden_in_text {
+             style.hidden = true;
+         }
+-        // A text without a transition of its own eases the color it
+-        // inherits with the view that sets it ([`Inherited::color_transition`]).
+-        if self.kind == Kind::Text && style.transition.is_none() && self.text_style.color.is_none()
+-        {
++        // A text, or an image tinted with the text color, without a
++        // transition of its own eases the color it inherits with the view
++        // that sets it ([`Inherited::color_transition`]).
++        if style.transition.is_none() && self.shows_inherited_color() {
+             style.transition = self.inherits.color_transition;
+         }
+         style.shows_label = self.rare().cell_label != terminal_layout::Labelled::No;
+@@ -1501,9 +1523,9 @@ struct Inherited {
+     indent: Option<Points>,
+     /// The paint properties ([`Core::resolved_paint`]).
+     paint: PaintStyle,
+-    /// The color transition of the nearest view that sets `color`: a text
+-    /// without a `transition` of its own eases its inherited color with
+-    /// it, as CSS's inherited `color` follows its parent's animated value
++    /// The color transition of the nearest view that sets `color`: a text,
++    /// or an image tinted with `currentColor`, without a `transition` of its
++    /// own eases its inherited color with it, as CSS's inherited `color` follows its parent's animated value
+     /// ([`Node::mounted_view_style`]).
+     color_transition: Option<crate::effects::Transition>,
+ }
+@@ -12078,11 +12100,7 @@ impl<M: TextEngine> Core<M> {
+             // styled with is not the one it inherits then (a subtree built
+             // from the inside out passes through several).
+             if !node.color_queued
+-                && ((old.color != new.color
+-                    && (node.rare().inline_style.reads_current_color()
+-                        || node.classes.as_ref().is_some_and(|c| {
+-                            c.deps() & crate::tailwind::deps::CURRENT_COLOR != 0
+-                        })))
++                && ((old.color != new.color && node.reads_current_color())
+                     || ((old.style.font_size != new.style.font_size
+                         || old.style.line_height != new.style.line_height)
+                         && node.rare().inline_style.reads_list_bullet_font()))
+@@ -12091,7 +12109,7 @@ impl<M: TextEngine> Core<M> {
+                 self.color_changed.push((k, node.id));
+             }
+             let node = &self.nodes[k as usize];
+-            if eases && node.kind == Kind::Text && node.created {
++            if eases && matches!(node.kind, Kind::Text | Kind::Image) && node.created {
+                 self.mark(k, dirty::VIEW);
+             }
+             let node = &self.nodes[k as usize];
+diff --git a/crates/nsh-core/src/core/tests.rs b/crates/nsh-core/src/core/tests.rs
+index bf0b838..3658db0 100644
+--- a/crates/nsh-core/src/core/tests.rs
++++ b/crates/nsh-core/src/core/tests.rs
+@@ -10574,6 +10574,47 @@ fn a_text_eases_its_inherited_color_with_the_view_that_sets_it() {
+     assert!(s.transition.is_none());
+ }
+ 
++/// An image tinted with the text color (`tint-current`: an icon) eases it as
++/// the texts around it do; one with a tint of its own does not.
++#[test]
++fn a_tinted_image_takes_the_transition_of_the_color_it_inherits() {
++    let mut c = core();
++    view_with_classes(&mut c, 2, "text-red-600 transition-colors duration-150");
++    for (id, class) in [(3, "tint-current"), (4, "tint-blue-600")] {
++        apply(
++            &mut c,
++            vec![
++                Op::Create {
++                    id,
++                    tag: Tag::Image,
++                },
++                class_op(id, class),
++                Op::Insert {
++                    parent: 2,
++                    child: id,
++                    before: None,
++                },
++            ],
++        );
++    }
++    let batch = c.commit().unwrap();
++    let t = view_style_of(&batch, 3)
++        .and_then(|s| s.transition)
++        .expect("the inherited color transition");
++    assert_eq!(
++        t.properties,
++        crate::TransitionProps(crate::TransitionProps::COLORS)
++    );
++    assert_eq!(t.duration, 150.0);
++    assert!(view_style_of(&batch, 4).is_none_or(|s| s.transition.is_none()));
++
++    // The view drops its transition: the image follows.
++    apply(&mut c, vec![class_op(2, "text-blue-600")]);
++    let batch = c.commit().unwrap();
++    let s = view_style_of(&batch, 3).expect("the image's style is sent again");
++    assert!(s.transition.is_none());
++}
++
+ /// A JS value for the host decoders in these tests, with the shapes they
+ /// read: objects of fields, arrays, strings, numbers, booleans and null.
+ #[derive(Clone, Debug, PartialEq)]

@@ -176,7 +176,7 @@ function FileRun(props: {
           role="button"
           accessibilityState={{ expanded: props.expanded }}
           accessibilityLabel={props.run.path}
-          class={cx("group flex-row items-center gap-1.5 px-4 py-1.5 hover:bg-interactive-hover/50", props.reviewed ? "text-muted-foreground" : "text-foreground")}
+          class={cx("group flex-row items-center gap-1.5 px-4 py-1.5 transition-colors hover:bg-interactive-hover/50", props.reviewed ? "text-muted-foreground" : "text-foreground")}
           onPress={props.onExpand}
         >
           <View class="size-5 shrink-0 items-center justify-center text-muted-foreground group-hover:text-foreground">

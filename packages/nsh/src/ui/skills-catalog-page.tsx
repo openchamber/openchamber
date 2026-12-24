@@ -265,7 +265,7 @@ export function SkillsCatalogPage(props: SkillsCatalogPageProps) {
               <FieldEdges radius={7} /><Icon name="search" class="size-3.5 text-muted-foreground" />
               <Input testID={part("search")} ref={(ref) => { searchField = ref; }} value={search()} placeholder={t("settings.skills.catalog.page.searchAllPlaceholder")}
                 accessibilityLabel={t("settings.skills.catalog.page.searchAllPlaceholder")} onChange={({ value }) => search.set(value)} class="h-7 min-w-0 flex-1 text-[14px] placeholder:text-muted-foreground" />
-              {search() ? <View testID={part("clear")} role="button" accessibilityLabel={t("settings.skills.catalog.page.search.clear")} onPress={() => { search.set(""); searchField?.focus(); }} class="size-4 items-center justify-center text-muted-foreground hover:text-foreground"><Icon name="close" class="size-3" /></View> : null}
+              {search() ? <View testID={part("clear")} role="button" accessibilityLabel={t("settings.skills.catalog.page.search.clear")} onPress={() => { search.set(""); searchField?.focus(); }} class="size-4 items-center justify-center text-muted-foreground transition-colors hover:text-foreground"><Icon name="close" class="size-3" /></View> : null}
             </View>
           </View>
           <View>
@@ -273,7 +273,7 @@ export function SkillsCatalogPage(props: SkillsCatalogPageProps) {
               <View class="grid grid-cols-1 gap-3 py-1.5 sm:grid-cols-2">
                 {sources.map((source) => <SourceCard testID={part(`source-${source.id}`)} source={source} active={source.id === src} loading={!!catalog?.isLoadingSource && !catalog.loadedSourceIds[source.id]}
                   count={catalog?.loadedSourceIds[source.id] ? (catalog.itemsBySource[source.id] ?? []).length : null} onSelect={() => catalog?.setSelectedSource(source.id)} />)}
-                <View testID={part("add")} role="button" onPress={() => catalogDialog.set({ id: null })} class={`min-h-24 flex-row items-start gap-3 rounded-[8px] border border-dashed border-foreground/14 p-3.5 text-start text-muted-foreground hover:bg-interactive-hover`}>
+                <View testID={part("add")} role="button" onPress={() => catalogDialog.set({ id: null })} class={`min-h-24 flex-row items-start gap-3 rounded-[8px] border border-dashed border-foreground/14 p-3.5 text-start text-muted-foreground transition-colors hover:bg-interactive-hover`}>
                   <View class="size-8 shrink-0 items-center justify-center"><Icon name="add" class="size-4" /></View>
                   <View class="min-w-0"><Text class={LABEL}>{t("settings.skills.catalog.page.source.addOwnTitle")}</Text><Text class={`mt-0.5 ${MICRO}`}>{t("settings.skills.catalog.page.source.addOwnDescription")}</Text></View>
                 </View>

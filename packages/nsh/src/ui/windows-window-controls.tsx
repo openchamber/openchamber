@@ -59,7 +59,7 @@ function Control(props: {
     const size = props.isLeft ? "h-8 w-8 rounded-[7px]" : "h-12 w-11";
     const hover = props.action === "close"
       ? "hover:bg-status-error hover:text-status-error-foreground"
-      : "hover:bg-interactive-hover hover:text-foreground";
+      : "hover:bg-interactive-hover hover:text-foreground transition-colors";
     return `${size} text-muted-foreground transition-colors ${hover}`;
   };
   return (
@@ -75,7 +75,7 @@ function Control(props: {
       {props.traffic ? (
         <View
           testID={props.testID && `${props.testID}-dot`}
-          class={`relative size-3.5 items-center justify-center rounded-full ${TRAFFIC_FILL[props.action]}`}
+          class={`relative size-3.5 items-center justify-center rounded-full ${TRAFFIC_FILL[props.action]} transition duration-75`}
           activeStyle={{ filter: "brightness(0.9)" }}
         >
           <View class="pointer-events-none absolute inset-0 rounded-full border-[0.5px] border-window-control-traffic-edge" />
