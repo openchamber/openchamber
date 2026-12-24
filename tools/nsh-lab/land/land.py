@@ -600,7 +600,7 @@ def warm_next():
         for ticket in members:
             ticket.save(compiles=ticket.state.get("compiles", 0) + 1, warm_faults=0)
         write_json(WARM, {**note, "state": "ready", "ready": time.time()})
-        return False
+        return bool(early)  # A change that came into the queue meanwhile would wait for the next round to ask for its compile.
     WARM.unlink(missing_ok=True)
     if early:
         return True  # Its author learns the reason from the own checks, and a fault of the machine comes up again in the queue.
