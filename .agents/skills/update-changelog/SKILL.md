@@ -48,7 +48,8 @@ The maintainer's calls on the borderline cases:
 
 - A rework of something that already existed (multi-run moved into the composer) is an **Improvement**, however large.
 - Something that made the app hang or stutter (tooltips or menus jolting the whole window) is a **Fix**, named by that symptom.
-- Minor polish (a dialog laid out in two columns, quieter metadata text) gets no bullet at all.
+- A higher limit, another option on an existing screen or a shortcut to something that already worked is an **Improvement**.
+- Our own minor polish (a dialog laid out in two columns, quieter metadata text) gets no bullet at all. A contributor's visible change gets one even when it is small, because its author looks for it in the notes.
 
 The generator orders the groups and drops empty ones; version and date are its concern.
 
