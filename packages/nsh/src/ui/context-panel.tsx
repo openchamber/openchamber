@@ -1,4 +1,4 @@
-import { cleanup, computed, createAnimatedValue, effect, PanResponder, platform, signal, Text, View } from "nsh";
+import { cleanup, computed, createAnimatedValue, createMotion, effect, PanResponder, platform, reduceMotion, signal, Text, untracked, View } from "nsh";
 import type { JSX, Point, ViewRef } from "nsh";
 
 import { getRelativePathLabel } from "@/components/layout/contextPanelPaths";
@@ -6,9 +6,10 @@ import { isPluginContextPanelMode } from "@/lib/surfaces/modes";
 import { CONTEXT_SURFACES } from "@/lib/surfaces/registry";
 import type { ContextZone } from "@/lib/workspace/zones";
 import type { ContextPanelTab } from "@/stores/ui/types";
+import { useUIStore } from "@/stores/useUIStore";
 
 import { direction, t, translate } from "../lib/i18n";
-import { memo } from "../state/bind";
+import { memo, select } from "../state/bind";
 import { Button } from "./button";
 import { ContextMenu, ContextMenuItem, ContextMenuSeparator } from "./context-menu";
 import { ContextPagesHeader } from "./context-pages-header";
@@ -22,6 +23,8 @@ import { ContextZoneWindowButtons } from "./context-zone-window-buttons";
 import { RAISED_SHADOW, WorkspacePanelEdge } from "./elevation";
 import { Icon } from "./icon";
 import type { IconName } from "./icons";
+import { pinChatBeside } from "./motion/chat-pin";
+import { panelCloseMs, panelFade, panelSpringLayout, REDUCED_FADE_MS } from "./motion/panel-spring";
 import { PullRequestPanelContent } from "./pull-request-panel-content";
 import { ReceivedPagesTab } from "./received-pages-tab";
 import { ProjectContextPanel } from "./right-sidebar-tabs";
@@ -82,6 +85,7 @@ export type ContextPanelProps = {
 };
 
 const HEADER_DRAG_DISTANCE = 8;
+const CLOSE_SLACK_MS = 200;
 const touch = platform.idiom === "phone" || platform.idiom === "pad";
 const MULTI_INSTANCE_MODES = new Set(["file", "chat", "browser", "pr", "pages"]);
 function MenuRow(props: { icon: IconName; label: string; disabled?: boolean; onSelect: () => void }) {
@@ -172,9 +176,70 @@ export function ContextPanel(props: ContextPanelProps) {
     return zone() === "bottom" && props.leftZoneShown ? 0 : 8;
   };
   const endMargin = () => zone() === "left" ? 8 : 6;
-  const bodyWidth = () => vertical() ? undefined : Math.max(0, size() - startMargin() - endMargin());
-  const bodyHeight = () => vertical() && !center() ? Math.max(0, size() - 16) : undefined;
+  let lastOpenSize = untracked(size);
+  const cardSize = computed(() => {
+    if (open()) lastOpenSize = size();
+    return lastOpenSize;
+  });
+  const bodyWidth = () => vertical() ? undefined : Math.max(0, cardSize() - startMargin() - endMargin());
+  const bodyHeight = () => vertical() && !center() ? Math.max(0, cardSize() - 16) : undefined;
   const visible = () => open() && props.exposed !== false;
+
+  const layoutAnimations = select(useUIStore, (state) => state.layoutAnimations);
+  const animated = () => layoutAnimations() && !center();
+  const slides = () => animated() && !reduceMotion();
+  const kept = signal(untracked(open));
+  const cardShown = computed(() => open() || kept());
+  const reducedFade = createMotion();
+  const moving = signal(false);
+  let movingTimer: ReturnType<typeof setTimeout> | undefined;
+  cleanup(() => clearTimeout(movingTimer));
+  let zoneView: ViewRef | null = null;
+  let shown = untracked(() => ({ open: open(), size: open() ? size() : closedSize(), covered: props.chatCovered, available: props.availableSize }));
+  effect(() => {
+    const next = { open: open(), size: open() ? size() : closedSize(), covered: props.chatCovered, available: props.availableSize };
+    const dragging = liveSize() !== null;
+    const previous = shown;
+    shown = next;
+    const toggled = next.open !== previous.open;
+    if (!toggled && next.size === previous.size) return;
+    const instant = dragging || next.covered !== previous.covered || (!toggled && next.available !== previous.available);
+    const travel = Math.abs(next.size - previous.size);
+    untracked(() => {
+      if (!instant && slides()) {
+        if (zone() === "right" && !vertical() && !rtl()) pinChatBeside(next.size - previous.size);
+        zoneView?.animateLayout(panelSpringLayout(travel));
+        clearTimeout(movingTimer);
+        moving.set(true);
+        movingTimer = setTimeout(() => moving.set(false), panelCloseMs(travel) + CLOSE_SLACK_MS);
+      }
+      reducedFade.reset();
+      if (toggled && next.open && !instant && animated() && reduceMotion()) {
+        reducedFade.opacity.set(0);
+        void reducedFade.play({ duration: REDUCED_FADE_MS, easing: "easeOut", ignoreReduceMotion: true, keyframes: { opacity: [0, 1] } });
+      }
+    });
+  });
+  effect(() => {
+    if (open()) {
+      kept.set(true);
+      return;
+    }
+    const covered = props.chatCovered === true && vertical();
+    const ms = untracked(() => slides() && !covered ? panelCloseMs(Math.abs(cardSize() - closedSize())) : 0);
+    if (ms === 0) {
+      kept.set(false);
+      return;
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const frame = requestAnimationFrame(() => {
+      timer = setTimeout(() => kept.set(false), ms + CLOSE_SLACK_MS);
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      clearTimeout(timer);
+    };
+  });
 
   const drag = createAnimatedValue(0);
   let dragStart = 0;
@@ -218,6 +283,7 @@ export function ContextPanel(props: ContextPanelProps) {
   const mode = () => props.activeTab?.mode;
   const modeLabel = () => {
     const current = mode();
+    if (!current) return "";
     return props.modeLabel ?? (current && isPluginContextPanelMode(current)
       ? t("contextRail.surface.plugin")
       : translate(CONTEXT_SURFACES.find((surface) => surface.mode === current)?.labelKey ?? "contextPanel.mode.context"));
@@ -260,8 +326,8 @@ export function ContextPanel(props: ContextPanelProps) {
   return (
     <View
       testID={props.testID}
-      ref={(ref) => props.onZoneRef?.(ref)}
-      class={`relative min-h-0 shrink-0 ${zone() !== "right" && props.besideSidebar ? "" : "overflow-hidden"} ${center() ? "w-full flex-1" : vertical() ? "w-full" : "h-full"}`}
+      ref={(ref) => { zoneView = ref; props.onZoneRef?.(ref); }}
+      class={`relative min-h-0 shrink-0 ${zone() !== "right" && props.besideSidebar && !moving() ? "" : "overflow-hidden"} ${center() ? "w-full flex-1" : vertical() ? "w-full" : "h-full"}`}
       style={center() ? undefined : vertical()
         ? { height: open() ? size() : closedSize(), maxHeight: "100%" }
         : { width: open() ? size() : closedSize(), maxWidth: "100%" }}
@@ -294,23 +360,27 @@ export function ContextPanel(props: ContextPanelProps) {
           onPanEnd={({ translation }) => {
             const finalSize = clampDrag(sizeAt(vertical() ? translation.y : translation.x));
             stopFollowing();
-            liveSize.set(null);
+            liveSize.set(finalSize);
             resize(finalSize);
+            liveSize.set(null);
           }}
         />
       ) : null}
-      {open() ? (
+      {cardShown() ? (
         <View
           testID={id("card")}
           ref={(ref) => { card = ref; props.onCardRef?.(ref); }}
-          class={`relative z-10 mb-2 min-h-0 shrink-0 overflow-hidden rounded-[12px] bg-background ${RAISED_SHADOW} ${vertical() && !center() ? "mt-2" : "flex-1"}`}
+          class={`relative z-10 mb-2 min-h-0 shrink-0 overflow-hidden rounded-[12px] bg-background ${RAISED_SHADOW} ${vertical() && !center() ? "mt-2" : "flex-1"} ${slides() ? "transition-opacity" : ""}`}
           style={{
+            opacity: animated() && reduceMotion() ? reducedFade.opacity : Number(open()),
+            ...(slides() ? panelFade(Math.abs(cardSize() - closedSize()), open()) : undefined),
             width: bodyWidth(),
             height: bodyHeight(),
             marginStart: startMargin(),
             pointerEvents: visible() ? "auto" : "none",
           }}
           accessibilityElementsHidden={!visible()}
+          disabled={!visible()}
         >
           <View
             testID={id("header")}
@@ -380,7 +450,7 @@ export function ContextPanel(props: ContextPanelProps) {
           </View>
           <View class="relative min-h-0 flex-1 overflow-hidden">
             <ContextPanelHeaderSlotProvider value={headerSlot()}>
-              <PanelBody {...props} open={open()} exposed={visible()} />
+              <PanelBody {...props} open={open()} exposed={cardShown() && props.exposed !== false} />
               {props.keptContent}
             </ContextPanelHeaderSlotProvider>
           </View>

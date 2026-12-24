@@ -57,7 +57,7 @@ export type ContextPanelScreenProps = {
   onDetach?: () => void;
   availableSize?: number;
   git?: JSX.Element;
-  terminal?: JSX.Element;
+  terminal?: (pane: { visible: () => boolean }) => JSX.Element;
   files?: JSX.Element;
   diff?: (input: { tab: () => ContextPanelTab; visible: () => boolean }) => JSX.Element;
   walkthrough?: (input: { directory: () => string; visible: () => boolean }) => JSX.Element;
@@ -138,7 +138,7 @@ export function ContextPanelScreen(props: ContextPanelScreenProps) {
       shownId = id;
       return tab;
     }
-    return shownId === null || shownId === id ? tab : null;
+    return !props.detached && (shownId === null || shownId === id) ? tab : null;
   });
 
   const hasEditorFile = () => tabs().some((tab) => tab.mode === "file" && Boolean(tab.targetPath));
@@ -220,6 +220,10 @@ export function ContextPanelScreen(props: ContextPanelScreenProps) {
       visible: () => isOpen() && activeTab()?.id === id,
     }));
   };
+  const terminalContent = () => {
+    const render = props.terminal;
+    return render ? untracked(() => render({ visible: () => isOpen() && activeTab()?.mode === "terminal" })) : undefined;
+  };
   const walkthroughContent = () => {
     const render = props.walkthrough;
     if (!render) return undefined;
@@ -246,7 +250,7 @@ export function ContextPanelScreen(props: ContextPanelScreenProps) {
       case "diff": return diffContent(tab.id, tab);
       case "walkthrough": return walkthroughContent();
       case "git": return props.git;
-      case "terminal": return <TabDragOutContext.Provider value={(isOutside) => startDrag("terminal", isOutside)}>{props.terminal}</TabDragOutContext.Provider>;
+      case "terminal": return <TabDragOutContext.Provider value={(isOutside) => startDrag("terminal", isOutside)}>{terminalContent()}</TabDragOutContext.Provider>;
       case "file": return filesContent;
       case "browser": return <BrowserPanel directory={directory()} tabId={tab.id} inContextWindow={Boolean(props.variant)} />;
       case "context": return <ContextSurface visible={isOpen()} />;
@@ -259,7 +263,12 @@ export function ContextPanelScreen(props: ContextPanelScreenProps) {
   };
 
   const guestTabs = memo(() => guestTabsOf(tabs(), (mode) => zoneOfMode(placement() ?? {}, mode) === zone()));
-  const shownGuestId = memo(() => (isOpen() ? storedActiveTab()?.id ?? null : null));
+  let lastGuestId: string | null = null;
+  const shownGuestId = memo(() => {
+    const id = activeTab()?.id ?? null;
+    if (isOpen()) lastGuestId = id;
+    return id === lastGuestId ? id : null;
+  });
   const seenGuests = signal<ReadonlySet<string>>(new Set());
   const runtimeGeneration = signal(0);
   effect(() => {

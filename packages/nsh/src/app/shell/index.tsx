@@ -47,6 +47,7 @@ import { useIsSessionAiRenamePending } from "@/sync/use-session-ai-rename";
 
 import { contextPanelWindow, contextPanelWindowAvailable, createContextPanelWindow } from "../../host/context-panel-window";
 import { createWebContextWindow } from "../../host/web-context-window";
+import { chatPinEpoch, noteChatWidth } from "../../ui/motion/chat-pin";
 import { Toaster } from "../../ui/sonner";
 import { ToasterScope } from "../../ui/toaster-scope";
 import { moveKnowledgeDeleteToasts } from "../../ui/pending-knowledge-deletes";
@@ -395,7 +396,12 @@ export function AppShell(props: AppShellProps) {
   const zoneDrag = createZoneDragSurface({ centre: false });
   const mainView = signal<ViewRef | null>(null);
   const center = () => (
-    <View testID={part(props.testID, "main")} ref={mainView.set} role="region" class="relative min-h-0 min-w-0 flex-1 overflow-hidden">
+    <View testID={part(props.testID, "main")} ref={mainView.set} role="region" class="relative min-h-0 min-w-0 flex-1 overflow-hidden"
+      onLayout={({ bounds }) => noteChatWidth(bounds.size.width)}>
+      {() => {
+        chatPinEpoch();
+        return <View class="absolute size-0" accessibilityElementsHidden />;
+      }}
       <MainCollisionBoundary.Provider value={mainView}>
         <View class="absolute inset-0" style={{ visibility: covered() ? "hidden" : "visible" }} accessibilityElementsHidden={covered()}>
           <KeepAliveVisible.Provider value={chatActive}>

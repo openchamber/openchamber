@@ -2,6 +2,8 @@ import type { LayoutAnimationAnimation } from "nsh";
 
 import { panelSpringDuration } from "@/lib/motion/panelSpring";
 
+export const REDUCED_FADE_MS = 150;
+
 const FADE_START_RADIANS = 3.372;
 const FADE_END_RADIANS = 8.783;
 

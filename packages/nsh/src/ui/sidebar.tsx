@@ -8,13 +8,12 @@ import type { LayoutDirection } from "../lib/i18n";
 import { select } from "../state/bind";
 import { cx } from "./class-names";
 import { ErrorBoundary } from "./error-boundary/error-boundary";
-import { panelCloseMs, panelFade, panelSpringLayout } from "./motion/panel-spring";
+import { panelCloseMs, panelFade, panelSpringLayout, REDUCED_FADE_MS } from "./motion/panel-spring";
 import { ScrollableOverlay } from "./scrollable-overlay";
 
 const CONTENT_WIDTH = 280;
 const MIN_WIDTH = 264;
 const MAX_WIDTH = 500;
-const REDUCED_FADE_MS = 150;
 const PEEK_EASING: [number, number, number, number] = [0.4, 0, 0.2, 1];
 
 type PeekState = false | "in" | "out";
