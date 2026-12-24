@@ -3,7 +3,9 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { pacoteGitFallbackPlugin } from './pacote-git-fallback-plugin.mjs';
 import { retryKindPlugin } from './retry-kind-plugin.mjs';
+import { wildcardMatchPlugin } from './wildcard-match-plugin.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const webRoot = path.resolve(__dirname, '..');
@@ -503,27 +505,6 @@ const clientTlsHttp1Plugin = (rewritten) => ({
   },
 });
 
-// external: #7966 OpenCode's patches/pacote@21.5.1.patch does not reach npm installs of @opencode/core
-const PACOTE_GIT_FALLBACK = 'if (er.constructor.name.match(/^Http/)) {';
-
-const pacoteGitFallbackPlugin = (rewritten) => ({
-  name: 'opencode-pacote-git-fallback',
-  setup(build) {
-    build.onLoad({ filter: /[/\\]pacote[/\\]lib[/\\]git\.js$/ }, async (args) => {
-      const code = await Bun.file(args.path).text();
-      if (!code.includes(PACOTE_GIT_FALLBACK)) return undefined;
-      rewritten.add(args.path);
-      return {
-        loader: 'js',
-        contents: code.replace(
-          PACOTE_GIT_FALLBACK,
-          "if ((typeof er.statusCode === 'number' && er.statusCode >= 400) || /^TAR_/.test(er.code)) {",
-        ),
-      };
-    });
-  },
-});
-
 const workerUrlPlugin = (rewritten) => ({
   name: 'opencode-worker-urls',
   setup(build) {
@@ -664,6 +645,7 @@ export const bundleOpenCodeServer = async ({
   const sqliteClients = new Set();
   const rewrittenPluginOptions = new Set();
   const pacoteGitFallbacks = new Set();
+  const wildcardMatches = new Set();
   const result = await Bun.build({
     entrypoints: [entry],
     outdir: outputDir,
@@ -694,6 +676,7 @@ export const bundleOpenCodeServer = async ({
       undiciPlugin,
       sqliteStatementsPlugin(sqliteClients),
       pacoteGitFallbackPlugin(pacoteGitFallbacks),
+      wildcardMatchPlugin(wildcardMatches),
       v1MigrationPlugin(coreDir),
       nativeLoaderPlugin,
     ],
@@ -713,6 +696,7 @@ export const bundleOpenCodeServer = async ({
   if (!sqliteClients.size) throw new Error('Failed to isolate SQLite statements from request contexts');
   if (rewrittenPluginOptions.size === 0) throw new Error('Failed to rewrite OpenCode plugin option resolution');
   if (pacoteGitFallbacks.size === 0) throw new Error("Failed to rewrite pacote's git clone fallback");
+  if (wildcardMatches.size === 0) throw new Error('Failed to replace the OpenCode wildcard regex');
   for (const part of ['defaults', 'shared-directory', 'pool-key']) {
     if (!mcpPoolCwds.has(part)) throw new Error(`Failed to rewrite MCP pooling ${part}`);
   }
