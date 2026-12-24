@@ -1,4 +1,4 @@
-import { computed, effect, signal, Text, View } from "nsh";
+import { computed, effect, signal, Text, untracked, View } from "nsh";
 import type { InputRef, JSX, ViewRef } from "nsh";
 
 import type { ContentSearchStatus } from "@/hooks/useConversationSearch";
@@ -250,13 +250,16 @@ export function SidebarHeader(props: SidebarHeaderProps) {
   const headerRef = signal<ViewRef | null>(null);
   const id = (part: string) => (props.testID ? `${props.testID}-${part}` : undefined);
   const display = () => props.sessionDisplay ?? DEFAULT_DISPLAY;
+  const showsSectionControls = computed(() => props.showSectionControls === true);
+  const showsProjectControls = computed(() => props.showProjectDisplayControls === true);
+  const managerOpen = computed(() => showsSectionControls() && props.sectionsManagerOpen === true);
   const sectionsManager = () => {
     const anchor = headerRef();
-    return anchor && props.showSectionControls && props.sectionsManagerOpen ? props.sectionsManager?.(anchor) ?? null : null;
+    return anchor && managerOpen() ? untracked(() => props.sectionsManager?.(anchor)) ?? null : null;
   };
 
-  const timeGrouping = computed(() => props.showProjectDisplayControls === true && display().sidebarGrouping === "time");
-  const singleProjectMode = computed(() => props.showProjectDisplayControls === true && display().projectDisplayMode === "single" && !timeGrouping());
+  const timeGrouping = computed(() => showsProjectControls() && display().sidebarGrouping === "time");
+  const singleProjectMode = computed(() => showsProjectControls() && display().projectDisplayMode === "single" && !timeGrouping());
   const menuSection = (visible: () => boolean, items: () => JSX.Element) => () => (visible() ? [<DropdownMenuSeparator />, items()] : null);
   const displayMenuSections = (): JSX.Element[] => {
     const sections: JSX.Element[] = [
@@ -270,7 +273,7 @@ export function SidebarHeader(props: SidebarHeaderProps) {
         onSelect={() => useSessionMultiSelectStore.getState().toggleMode()}
       />,
     ];
-    sections.push(menuSection(() => props.showProjectDisplayControls === true, () => (
+    sections.push(menuSection(showsProjectControls, () => (
         <ChoiceSubmenu
           testID={id("grouping")}
           choice={{ labelKey: "sessions.sidebar.header.listGrouping.label", icon: display().sidebarGrouping === "time" ? "time" : "folders" }}
@@ -302,7 +305,7 @@ export function SidebarHeader(props: SidebarHeaderProps) {
             void updateDesktopSettings({ sidebarProjectSortOrder: order });
           }}
         />,
-        props.showProjectDisplayControls ? (
+        showsProjectControls() ? (
           <ChoiceSubmenu
             testID={id("project-display")}
               choice={{ labelKey: "sessions.sidebar.header.projectDisplay.label", icon: "folder-open" }}
@@ -318,7 +321,7 @@ export function SidebarHeader(props: SidebarHeaderProps) {
           />
         ) : null,
       ]));
-    sections.push(menuSection(() => props.showSectionControls === true, () => [
+    sections.push(menuSection(showsSectionControls, () => [
         <ToggleItem
           testID={id("detailed-rows")}
           choice={{ labelKey: "sessions.sidebar.header.displayMode.detailedZoneRows", icon: "list-check-2" }}
@@ -401,8 +404,8 @@ export function SidebarHeader(props: SidebarHeaderProps) {
     />,
   ] : null);
 
-  const listControls = () => [
-    props.showSectionControls ? (
+  const listControls = () => untracked(() => [
+    () => showsSectionControls() ? (
       <CustomizeSectionsButton
         testID={id("customize")}
         buttonClass={props.headerActionButtonClass}
@@ -412,19 +415,21 @@ export function SidebarHeader(props: SidebarHeaderProps) {
       />
     ) : null,
     <DisplayModeMenu testID={id("display")} buttonClass={props.headerActionButtonClass} iconClass={props.headerActionIconClass}>
-      {displayMenuSections()}
+      {() => displayMenuSections()}
     </DisplayModeMenu>,
-  ];
+  ]);
 
+  const searchOnly = computed(() => props.hideDirectoryControls);
+  const topBarSlot = computed(() => (searchOnly() ? null : props.listControlsSlot ?? null));
   effect(() => {
-    const slot = props.listControlsSlot;
-    if (!slot || props.hideDirectoryControls) return;
+    const slot = topBarSlot();
+    if (!slot) return;
     slot.show(<View class="flex-row items-center gap-1.5 pe-2.5">{listControls()}</View>);
     return () => slot.show(null);
   });
 
   return () => {
-    if (props.hideDirectoryControls) {
+    if (searchOnly()) {
       return (
         <View testID={props.testID} class="shrink-0 px-2 py-1">
           <SessionSearchInput
