@@ -1,13 +1,16 @@
 import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
-import { COMMANDS_UNIT, CUSTOM, PROJECT } from "../../src/ui/commands-sidebar.states";
+import { COMMANDS_UNIT, commandsState, CUSTOM, PROJECT } from "../../src/ui/commands-sidebar.states";
 import reactDark from "../../units/commands-sidebar/react.dark.layout.json";
 import reactLight from "../../units/commands-sidebar/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
 
 const id = (part: string) => `id:${COMMANDS_UNIT}-${part}`;
-const open = (state?: string) => openUnit(state ? `${COMMANDS_UNIT}-${state}` : COMMANDS_UNIT);
+const open = (state?: string) => {
+  const unit = state ? `${COMMANDS_UNIT}-${state}` : COMMANDS_UNIT;
+  return openUnit(unit, commandsState(unit).mobile ? { platform: "ios" } : {});
+};
 const renameField = "label:New command name...";
 const search = id("search");
 
@@ -123,12 +126,15 @@ describe("CommandsSidebar", () => {
     const app = await open("mobile");
     await app.press(id("release-more"));
     await app.press(id("release-menu-rename"));
+    await app.clear(renameField);
     await app.type(renameField, "   ");
     await app.keyboard.press("enter");
     expect(app.texts()).toContain("Command name is required");
+    await app.clear(renameField);
     await app.type(renameField, "z-check");
     await app.keyboard.press("enter");
     expect(app.texts()).toContain("A command with this name already exists");
+    await app.clear(renameField);
     await app.type(renameField, "  deploy staging  ");
     await app.keyboard.press("enter");
     await app.waitUntil(() => app.count(id("deploy-staging-select")) === 1 && app.count(id("release-select")) === 0);

@@ -35,7 +35,7 @@ describe("AccountStorageSection", () => {
   ] as const;
 
   test("names the local controls and sends the selected account once", async () => {
-    const app = await openUnit("account-storage-section", { width: 640, height: 3600 });
+    const app = await openUnit("account-storage-section", { width: 640, height: 6000 });
     for (const [control, label] of controls) {
       const target = `id:account-storage-section-${control}`;
       expect(app.accessibility(target)?.role).toBe("button");

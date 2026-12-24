@@ -101,7 +101,7 @@ describe("CommandsPage", () => {
     await app.waitUntil(() => probeCount(app, write("Newer edit")) === 1);
     await app.press("id:commands-page-fail");
     expect(app.value(TEMPLATE)).toBe("Newer edit");
-    await app.press(TEMPLATE);
+    await app.type(TEMPLATE, "");
     await app.press("id:commands-page-load");
     await app.waitUntil(() => probeCount(app, write("Newer edit")) === 2);
     await app.press("id:commands-page-publish");

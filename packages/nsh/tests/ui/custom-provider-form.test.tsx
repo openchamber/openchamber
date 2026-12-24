@@ -271,14 +271,14 @@ describe("CustomProviderForm", () => {
   test("the current provider cannot be its own source, and choosing None distinguishes unread from cleared", async () => {
     const app = await open("edit-unread-canonical");
     await app.press(part("canonical"));
-    expect(app.count(`${part("canonical-command")} >> text:OpenAI`)).toBe(0);
-    await app.press(`${part("canonical-command")} >> text:None`);
+    expect(app.count(part("canonical-command-openai"))).toBe(0);
+    await app.press(part("canonical-command-__none__"));
     await app.press(part("submit"));
     expect(probeCount(app, "canonical:undefined")).toBe(1);
     await app.press(part("canonical"));
-    await app.press(`${part("canonical-command")} >> text:OpenRouter`);
+    await app.press(part("canonical-command-openrouter"));
     await app.press(part("canonical"));
-    await app.press(`${part("canonical-command")} >> text:None`);
+    await app.press(part("canonical-command-__none__"));
     await app.press(part("submit"));
     expect(probeCount(app, "canonical:null")).toBe(1);
   });

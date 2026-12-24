@@ -61,12 +61,12 @@ describe("CanonicalProviderPicker", () => {
 
   test("the trigger names the chosen provider, the raw id when it is unknown, and None without a value", async () => {
     const app = await openUnit("canonical-provider-picker");
-    const reads = (id: string, text: string) => app.shows(`id:${id}-label >> text:${text}`);
+    const reads = (id: string, text: string) => app.shows(`id:${id} >> text:${text}`);
     expect(reads(NONE, NONE_LABEL)).toBe(true);
     expect(reads(SELECTED, "Anthropic")).toBe(true);
     expect(reads("canonical-provider-picker-unknown", "my-gateway")).toBe(true);
     expect(reads(UNLISTED, "command-code")).toBe(true);
-    expect(app.spanStyle(`id:${NONE}-label`).color).not.toBe(app.spanStyle(`id:${SELECTED}-label`).color);
+    expect(app.spanStyle(`id:${NONE} >> text:${NONE_LABEL}`).color).not.toBe(app.spanStyle(`id:${SELECTED} >> text:Anthropic`).color);
   });
 
   test("the trigger is a button named by the field label, closed until it opens, disabled when the picker is", async () => {
@@ -122,10 +122,10 @@ describe("CanonicalProviderPicker", () => {
   test("a search without matches says so, and says loading while providers load", async () => {
     const app = await openMenu(NONE);
     await app.type(search(NONE), "zzzz");
-    expect(app.shows(`id:${NONE}-command-empty >> text:${NO_MATCH}`)).toBe(true);
+    expect(app.shows(`id:${NONE}-command-root >> text:${NO_MATCH}`)).toBe(true);
     const loading = await openMenu("canonical-provider-picker-loading");
     await loading.type(search("canonical-provider-picker-loading"), "open");
-    expect(loading.shows(`id:canonical-provider-picker-loading-command-empty >> text:${LOADING}`)).toBe(true);
+    expect(loading.shows(`id:canonical-provider-picker-loading-command-root >> text:${LOADING}`)).toBe(true);
   });
 
   test("choosing a provider reports its id once and closes the menu", async () => {
@@ -160,6 +160,8 @@ describe("CanonicalProviderPicker", () => {
 
   test("a long list is searchable to its end and a query that matches nothing says so", async () => {
     const app = await openMenu(MANY);
+    expect(app.layout(`id:${MANY}-command-root`)?.height).toBe(384);
+    expect(app.layout(`id:${MANY}-command-root >> role:listbox`)?.height).toBe(352);
     await app.type(search(MANY), "provider 31");
     expect(app.shows(row(MANY, "p310"))).toBe(true);
     expect(app.count(row(MANY, "p300"))).toBe(0);
@@ -167,7 +169,7 @@ describe("CanonicalProviderPicker", () => {
     expect(probeCount(app, `${MANY}:onSelect:p310`)).toBe(1);
     const none = await openMenu(MANY);
     await none.type(search(MANY), "nothing like this");
-    expect(none.shows(`id:${MANY}-command-empty >> text:${NO_MATCH}`)).toBe(true);
+    expect(none.shows(`id:${MANY}-command-root >> text:${NO_MATCH}`)).toBe(true);
   });
 
   test("on a phone the trigger opens a sheet with a search and a row per provider, the chosen one selected", async () => {
@@ -179,7 +181,7 @@ describe("CanonicalProviderPicker", () => {
     expect(app.accessibility(`id:${SELECTED}-row-anthropic`)).toMatchObject({ role: "button", name: "Anthropic" });
     expect(app.shows(`id:${SELECTED}-row-__none__`)).toBe(true);
     await app.type(`id:${SELECTED}-search >> label:${SEARCH_LABEL}`, "zzzz");
-    expect(app.shows(`id:${SELECTED}-status >> text:${NO_MATCH}`)).toBe(true);
+    expect(app.shows(`id:${SELECTED}-sheet >> text:${NO_MATCH}`)).toBe(true);
     await app.clear(`id:${SELECTED}-search >> label:${SEARCH_LABEL}`);
     await app.press(`id:${SELECTED}-row-openai`);
     expect(probeCount(app, `${SELECTED}:onSelect:openai`)).toBe(1);

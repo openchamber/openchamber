@@ -13,6 +13,15 @@ import {
 } from "../../src/ui/custom-provider-form.states";
 import { probe } from "../probe";
 
+const refuseDiscovery = () => {
+  setRuntimeUrlResolver(createRuntimeUrlResolver({ apiBaseUrl: "http://opencode.invalid" }));
+  const passed = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    const { pathname } = new URL(input instanceof Request ? input.url : String(input), "http://test.invalid");
+    return /^\/api\/provider\/discover-models(?:\/machine)?$/.test(pathname) ? Response.json({}, { status: 503 }) : passed(input, init);
+  };
+};
+
 const answerInfo = (version: string) => {
   setRuntimeUrlResolver(createRuntimeUrlResolver({ apiBaseUrl: "http://opencode.invalid" }));
   opencodeClient.reconnectToRuntimeBaseUrl();
@@ -29,6 +38,7 @@ export function CustomProviderFormFixture() {
   const state = customProviderFormState(String(host.params.state ?? ""));
   const discovery = host.params.discovery ?? state.discovery;
   if (state.openCodeVersion) answerInfo(state.openCodeVersion);
+  if (discovery !== "ok") refuseDiscovery();
   return (
     <Scroll testID="fixture" class="flex-1 w-full bg-background text-foreground antialiased" contentClass="p-4" style={{ direction: state.direction }}>
       <View class="w-[640px]">

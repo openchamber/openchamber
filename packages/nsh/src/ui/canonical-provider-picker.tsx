@@ -63,6 +63,7 @@ export function CanonicalProviderPicker(props: CanonicalProviderPickerProps) {
         ? t("settings.providers.page.custom.field.canonical.loading")
         : t("settings.providers.page.custom.field.canonical.noMatch")
       : null;
+  const listHeight = () => (status() ? 100 : Math.min(384, 32 + rows().length * 30));
   const selectedName = () => (props.value ? (props.providers.find((provider) => provider.id === props.value)?.name ?? props.value) : noneLabel());
   const partID = (part: string) => (props.testID ? `${props.testID}-${part}` : undefined);
   const triggerLabel = () => (
@@ -130,20 +131,22 @@ export function CanonicalProviderPicker(props: CanonicalProviderPickerProps) {
             </DropdownTrigger>
           }
         >
-          <Command
-            testID={partID("command")}
-            autoFocus
-            shouldFilter={false}
-            accessibilityLabel={searchPlaceholder()}
-            items={status() ? [] : rows().map((provider): CommandListItem => ({ id: itemID(provider.id), label: provider.name }))}
-            query={query()}
-            onQueryChange={(next) => query.set(next)}
-            placeholder={searchPlaceholder()}
-            empty={status() ?? ""}
-            onCancel={() => changeOpen(false)}
-            onSelect={(id) => choose(id === NONE_ITEM ? NONE_VALUE : id)}
-            renderItem={(item) => <Text testID={partID(`command-${item.id}-label`)} class="truncate">{item.label}</Text>}
-          />
+          <View class="min-h-0 w-full shrink flex-col" style={{ height: listHeight() }}>
+            <Command
+              testID={partID("command")}
+              autoFocus
+              shouldFilter={false}
+              accessibilityLabel={searchPlaceholder()}
+              items={status() ? [] : rows().map((provider): CommandListItem => ({ id: itemID(provider.id), label: provider.name }))}
+              query={query()}
+              onQueryChange={(next) => query.set(next)}
+              placeholder={searchPlaceholder()}
+              empty={status() ?? ""}
+              onCancel={() => changeOpen(false)}
+              onSelect={(id) => choose(id === NONE_ITEM ? NONE_VALUE : id)}
+              renderItem={(item) => <Text testID={partID(`command-${item.id}-label`)} class="truncate">{item.label}</Text>}
+            />
+          </View>
         </DropdownMenu>
       </View>
     );

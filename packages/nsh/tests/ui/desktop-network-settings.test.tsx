@@ -118,7 +118,9 @@ describe("DesktopNetworkSettings", () => {
 
   test("every control is named", async () => {
     const app = await ready();
-    expect(app.accessibility(`id:${BASE}-lan-access`)).toMatchObject({ role: "button", name: "Allow LAN access to desktop sidecar" });
+    expect(app.accessibility(`id:${BASE}-lan-access`)).toMatchObject({ role: "button", pressed: "true" });
+    expect(app.accessibility(`id:${BASE}-lan-access`)?.name).toMatch(/^Let other devices on your local network open this app /);
+    expect(app.accessibility(`id:${BASE}-lan-access-checkbox`)).toMatchObject({ role: "checkbox", name: "Allow LAN access to desktop sidecar" });
     expect(app.accessibility(`id:${BASE}-remove-password`)).toMatchObject({ role: "button", name: "Remove password" });
     expect(app.accessibility(`id:${BASE}-save`)).toMatchObject({ role: "button", name: "Save + restart" });
   });

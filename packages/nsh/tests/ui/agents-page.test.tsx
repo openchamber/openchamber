@@ -34,7 +34,7 @@ describe("AgentsPage", () => {
     expect(app.accessibility(part("loading", "form"))?.disabled).toBe(true);
     expect(app.accessibility(part("loading", "form"))?.busy).toBe(true);
     expect(app.accessibility(part("loaded", "form"))?.disabled).toBe(false);
-    expect(app.texts()).toContain("You review diffs. Point at the line, say what breaks, propose the smallest fix.");
+    expect(app.value(part("loaded", "system"))).toBe("You review diffs. Point at the line, say what breaks, propose the smallest fix.");
   });
 
   test("a config that could not be read says so and offers a retry", async () => {

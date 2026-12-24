@@ -50,7 +50,7 @@ describe("AddMachineDialog", () => {
     await app.press(`text:${t("settings.machines.add.ssh")}`);
     await app.type(id("destination"), "me@build");
     await app.press(id("install"));
-    expect(app.enabled(id("command"))).toBe(false);
+    expect(app.enabled(`${id("command")} >> label:${t("settings.machines.add.command")}`)).toBe(false);
     await app.press(id("submit"));
     expect(probeCount(app, `${ADD_MACHINE_ID}:add:${JSON.stringify({ method: "ssh", destination: "me@build", port: 3000, install: true })}`)).toBe(1);
     await app.waitUntil(() => probeCount(app, `${ADD_MACHINE_ID}:added:node-1:false:true`) === 1);

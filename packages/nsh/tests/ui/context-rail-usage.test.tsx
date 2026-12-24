@@ -80,7 +80,7 @@ describe("ContextRailUsage", () => {
     expect(app.count(`id:${details}-missing`)).toBe(0);
 
     const noSession = await openUnit(unit, {}, { locale: "en", noSession: "true" });
-    expect(noSession.count(`id:${details}-rail-frame`)).toBe(1);
+    expect(noSession.count("id:context-rail-usage-ring-default-frame")).toBe(1);
     expect(noSession.count(`id:${details}-rail`)).toBe(0);
   });
 

@@ -29,7 +29,7 @@ test("approvals and invitations stay in Account and the computer link opens Mach
   const app = await openUnit(unit);
   await app.waitFor("text:Devices asking to be added");
   const visible = app.texts();
-  expect(visible).toContain("New laptop");
+  expect(visible).toContain("Add New laptop to your account?");
   expect(visible).toContain("Add a device to this account");
   expect(visible).toContain("Manage devices on the website");
   expect(visible).not.toContain("My machines");
@@ -63,7 +63,7 @@ test("Sign out asks for confirmation, and Cancel leaves the account signed in", 
   await app.press(signout);
   const popup = `id:${unit}-confirm-popup`;
   await app.waitFor(popup);
-  expect(app.accessibility(popup)).toMatchObject({ role: "dialog", name: `Sign out of ${account.email}?` });
+  expect(app.accessibility("role:dialog")).toMatchObject({ role: "dialog", name: `Sign out of ${account.email}?` });
   await app.press(`id:${unit}-confirm-decline`);
   await app.waitUntil(() => app.count(popup) === 0);
   expect(probeCount(app, `signout:${account.id}`)).toBe(0);

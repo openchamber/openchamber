@@ -12,6 +12,7 @@ const base = "account-keys-dialog";
 const setupTitle = "Set up sync for your account to connect";
 const enrolmentTitle = "Add this device to your account to connect";
 const close = "label:Close";
+const arabicClose = "label:إغلاق";
 
 function openState(id: string) {
   const state = accountKeysDialogStates.find((entry) => entry.id === id);
@@ -53,8 +54,9 @@ describe("AccountKeysDialog", () => {
       await app.waitFor(`id:${id}-title`);
       expect(app.accessibility("role:dialog")?.name).toBe(titles[index]);
       expect(app.accessibility(`id:${id}-title`)?.role).toBe("header");
-      expect(app.accessibility(close)?.role).toBe("button");
-      expect(app.enabled(close)).toBe(true);
+      const button = id === `${base}-rtl` ? arabicClose : close;
+      expect(app.accessibility(button)?.role).toBe("button");
+      expect(app.enabled(button)).toBe(true);
     }
   });
 
@@ -71,7 +73,7 @@ describe("AccountKeysDialog", () => {
     const app = await openState(id);
     await app.waitFor(`id:${id}-title`);
     const popup = app.layout(`id:${id}`);
-    const button = app.layout(close);
+    const button = app.layout(arabicClose);
     expect((button?.x ?? 0) - (popup?.x ?? 0)).toBe(10);
   });
 

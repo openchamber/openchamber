@@ -52,7 +52,7 @@ describe("ExtensionsPage", () => {
 
   test("a card opens its detail, and Back returns to the grid", async () => {
     const app = await openUnit("extensions-page");
-    await app.press(`id:${ID}-card-jira-bridge`);
+    await app.press(`id:${ID}-card-jira-bridge-card`);
     await app.waitFor(`id:${ID}-detail`);
     expect(app.shows(`id:${ID}-detail-update`)).toBe(true);
     expect(app.texts()).toContain("/home/dev/.openchamber/extensions/jira-bridge");
@@ -62,7 +62,7 @@ describe("ExtensionsPage", () => {
 
   test("disabling from the detail asks the service once and closes the extension's tabs", async () => {
     const app = await openUnit("extensions-page");
-    await app.press(`id:${ID}-card-jira-bridge`);
+    await app.press(`id:${ID}-card-jira-bridge-card`);
     await app.waitFor(`id:${ID}-detail-toggle`);
     expect(app.accessibility(`id:${ID}-detail-toggle`)?.name).toBe("Disable Jira Bridge");
     await app.press(`id:${ID}-detail-toggle`);
