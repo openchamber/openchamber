@@ -23,24 +23,22 @@ test('a machine card reads what the hub allows', async () => {
   expect(await readSecretCardAnswer(json(200, JSON.stringify({ card })), true)).toEqual({ kind: 'card', card });
   expect(await readSecretCardAnswer(json(200, JSON.stringify({ card: null })), true)).toEqual({ kind: 'open' });
   expect(await readSecretCardAnswer(json(404, JSON.stringify({ error: 'not waiting', code: 'not_waiting' })), true)).toEqual({ kind: 'not-waiting' });
-  expect(await readSecretCardAnswer(json(403, JSON.stringify({ error: 'plain HTTP', code: 'insecure_connection' })), true)).toEqual({ kind: 'machine-only', needsUpdate: false, retry: null });
-  expect(await readSecretCardAnswer(json(403, JSON.stringify({ error: 'policy', code: 'enterprise_mode' })), true)).toEqual({ kind: 'machine-only', needsUpdate: false, retry: null });
-  expect(await readSecretCardAnswer(json(409, JSON.stringify({ error: 'update', code: 'needs_update' })), true)).toEqual({ kind: 'machine-only', needsUpdate: true, retry: null });
-  expect(await readSecretCardAnswer(json(403, JSON.stringify({ error: 'through another hub', code: 'no_transit' })), true)).toEqual({ kind: 'machine-only', needsUpdate: false, retry: null });
+  expect(await readSecretCardAnswer(json(403, JSON.stringify({ error: 'plain HTTP', code: 'insecure_connection' })), true)).toEqual({ kind: 'machine-only', needsUpdate: false });
+  expect(await readSecretCardAnswer(json(403, JSON.stringify({ error: 'policy', code: 'enterprise_mode' })), true)).toEqual({ kind: 'machine-only', needsUpdate: false });
+  expect(await readSecretCardAnswer(json(409, JSON.stringify({ error: 'update', code: 'needs_update' })), true)).toEqual({ kind: 'machine-only', needsUpdate: true });
+  expect(await readSecretCardAnswer(json(403, JSON.stringify({ error: 'through another hub', code: 'no_transit' })), true)).toEqual({ kind: 'machine-only', needsUpdate: false });
 });
 
-test('a machine card waits on the machine-only note while the machine is out of reach or the window is signed out, and on nothing else', async () => {
-  expect(await readSecretCardAnswer(json(502, JSON.stringify({ error: 'unreachable', code: 'machine_unreachable' })), true)).toEqual({ kind: 'machine-only', needsUpdate: false, retry: 'unreachable' });
-  expect(await readSecretCardAnswer(json(401, JSON.stringify({ error: 'sign in' })), true)).toEqual({ kind: 'machine-only', needsUpdate: false, retry: 'signed-out' });
-  expect(await readSecretCardAnswer(json(502, JSON.stringify({ error: 'the machine failed', code: 'machine_refused' })), true)).toEqual({ kind: 'machine-only', needsUpdate: false, retry: null });
-  expect(await readSecretCardAnswer(json(500, 'Internal Server Error'), true)).toEqual({ kind: 'machine-only', needsUpdate: false, retry: null });
-  expect(await readSecretCardAnswer(json(503, JSON.stringify({ error: 'proxy' })), true)).toEqual({ kind: 'machine-only', needsUpdate: false, retry: null });
+test('a machine card read that fails is no answer and is read again: an unreachable machine, a signed-out window, a server error or a network failure never bring the machine-only note', async () => {
+  for (const [status, body] of [[502, '{"error":"unreachable","code":"machine_unreachable"}'], [401, '{"error":"sign in"}'], [502, '{"error":"the machine failed","code":"machine_refused"}'], [500, 'Internal Server Error'], [503, '{"error":"proxy"}']] as const) {
+    expect(await readSecretCardAnswer(json(status, body), true)).toBeNull();
+  }
 
   const realFetch = globalThis.fetch;
   globalThis.fetch = Object.assign(async () => { throw new TypeError('Failed to fetch'); }, realFetch);
   try {
     configureRuntimeUrlResolver({ apiBaseUrl: 'https://hub.example.com' });
-    expect(await readSecretCard({ sessionId: 'ses_1', callId: 'call_1' }, MACHINE_DIRECTORY, 8_000)).toEqual({ kind: 'machine-only', needsUpdate: false, retry: 'unreachable' });
+    expect(await readSecretCard({ sessionId: 'ses_1', callId: 'call_1' }, MACHINE_DIRECTORY, 8_000).catch(() => null)).toBeNull();
   } finally {
     globalThis.fetch = realFetch;
     configureRuntimeUrlResolver({});
@@ -48,9 +46,9 @@ test('a machine card waits on the machine-only note while the machine is out of 
 });
 
 test('a hub older than these routes shows the machine-only note instead of reading forever', async () => {
-  expect(await readSecretCardAnswer(json(404, JSON.stringify({ error: 'Not Found' })), true)).toEqual({ kind: 'machine-only', needsUpdate: false, retry: null });
-  expect(await readSecretCardAnswer(new Response('<!doctype html><title>OpenCode</title>', { status: 200, headers: { 'content-type': 'text/html' } }), true)).toEqual({ kind: 'machine-only', needsUpdate: false, retry: null });
-  expect(await readSecretCardAnswer(json(200, JSON.stringify({ sessions: {} })), true)).toEqual({ kind: 'machine-only', needsUpdate: false, retry: null });
+  expect(await readSecretCardAnswer(json(404, JSON.stringify({ error: 'Not Found' })), true)).toEqual({ kind: 'machine-only', needsUpdate: false });
+  expect(await readSecretCardAnswer(new Response('<!doctype html><title>OpenCode</title>', { status: 200, headers: { 'content-type': 'text/html' } }), true)).toEqual({ kind: 'machine-only', needsUpdate: false });
+  expect(await readSecretCardAnswer(json(200, JSON.stringify({ sessions: {} })), true)).toEqual({ kind: 'machine-only', needsUpdate: false });
 });
 
 test('the server says whether this window may send a typed value, and a server older than that answer is judged by the window\'s address', async () => {
@@ -80,7 +78,7 @@ test('the server says whether this window may send a typed value, and a server o
   }
 });
 
-test('a signed-out connection read is read again, and any other answer without the server\'s judgement is judged by the window\'s address, since an older server hands the read to OpenCode', async () => {
+test('a connection read that fails is no answer, and only a 404 or an answer without the server\'s verdict, an older server handing the read to OpenCode, is judged by the window\'s address', async () => {
   const realFetch = globalThis.fetch;
   let answer = () => json(200, '{}');
   globalThis.fetch = Object.assign(async () => answer(), realFetch);
@@ -91,16 +89,16 @@ test('a signed-out connection read is read again, and any other answer without t
       answer = () => json(status, body);
       read.push([status, (await readSecretConnection(8_000))?.canSendValues ?? null]);
     }
-    expect(read).toEqual([[401, null], [403, true], [500, true], [502, true], [503, true]]);
-    configureRuntimeUrlResolver({ apiBaseUrl: 'http://192.168.1.36:3631' });
-    answer = () => json(502, 'Bad Gateway');
-    expect((await readSecretConnection(8_000))?.canSendValues).toBe(false);
-    configureRuntimeUrlResolver({ apiBaseUrl: 'https://hub.example.com' });
+    expect(read).toEqual([[401, null], [403, null], [500, null], [502, null], [503, null]]);
 
+    answer = () => json(200, JSON.stringify({ canSendValues: false }));
+    expect(await readSecretConnection(8_000)).toMatchObject({ canSendValues: false, judged: true });
+    answer = () => json(404, JSON.stringify({ error: 'Not Found' }));
+    expect(await readSecretConnection(8_000)).toMatchObject({ canSendValues: true, judged: false });
     answer = () => new Response('<!doctype html><title>OpenCode</title>', { status: 200, headers: { 'content-type': 'text/html' } });
-    expect((await readSecretConnection(8_000))?.canSendValues).toBe(true);
+    expect(await readSecretConnection(8_000)).toMatchObject({ canSendValues: true, judged: false });
     configureRuntimeUrlResolver({ apiBaseUrl: 'http://192.168.1.36:3631' });
-    expect((await readSecretConnection(8_000))?.canSendValues).toBe(false);
+    expect(await readSecretConnection(8_000)).toMatchObject({ canSendValues: false, judged: false });
   } finally {
     globalThis.fetch = realFetch;
     configureRuntimeUrlResolver({});
@@ -194,6 +192,53 @@ test('a card read the server never answers ends at its deadline with no answer, 
   }
 });
 
+test('an answer or a Forget whose body never finishes gives up at the write deadline and is aborted, so the card gets its buttons back', async () => {
+  const realFetch = globalThis.fetch;
+  const signals: AbortSignal[] = [];
+  let status = 403;
+  globalThis.fetch = Object.assign(async (_url: string | URL | Request, init?: RequestInit) => {
+    if (init?.signal) signals.push(init.signal);
+    return new Response(new ReadableStream({ start: () => undefined }), { status, headers: { 'content-type': 'application/json' } });
+  }, realFetch);
+  jest.useFakeTimers();
+  const settle = async () => {
+    for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
+  };
+  const call = { sessionId: 'ses_1', callId: 'call_1' };
+  try {
+    configureRuntimeUrlResolver({ apiBaseUrl: 'https://hub.example.com' });
+    const writes = [
+      () => answerSecretRequest({ ...call, declined: true }, '/home/me/app', null),
+      () => answerSecretRequest({ ...call, declined: true }, MACHINE_DIRECTORY, null),
+      () => {
+        status = 200;
+        return forgetSavedSecret({ ...call, env: 'API_TOKEN' }, '/home/me/app');
+      },
+    ];
+    for (const write of writes) {
+      let ended: string | null = null;
+      void write().then(() => {
+        ended = 'answered';
+      }, () => {
+        ended = 'no answer';
+      });
+      await settle();
+      jest.advanceTimersByTime(63_999);
+      await settle();
+      expect(ended).toBeNull();
+      jest.advanceTimersByTime(1);
+      await settle();
+      expect(ended).toBe('no answer');
+    }
+    expect(signals.length).toBe(3);
+    expect(signals.every((signal) => signal.aborted)).toBe(true);
+  } finally {
+    jest.useRealTimers();
+    globalThis.fetch = realFetch;
+    configureRuntimeUrlResolver({});
+  }
+});
+
 test('a typed value leaves only on the connection the server allowed it on, and a decline, a confirmation or a Forget leaves on any', async () => {
   const sent: string[] = [];
   const realFetch = globalThis.fetch;
@@ -203,19 +248,19 @@ test('a typed value leaves only on the connection the server allowed it on, and 
   }, realFetch);
   const call = { sessionId: 'ses_1', callId: 'call_1' };
   const confirmed = { ...call, values: {}, remember: [], save: [], saveGlobally: [], saved: ['API_TOKEN'] };
-  const refused = { canSendValues: false, route: () => true };
+  const refused = { canSendValues: false, route: () => true, judged: true };
   try {
     configureRuntimeUrlResolver({ apiBaseUrl: 'http://192.168.1.36:3631' });
     await expect(answerSecretRequest({ ...call, value: 'fixture-not-a-secret' }, MACHINE_DIRECTORY, refused)).rejects.toThrow('plain HTTP');
     await expect(answerSecretRequest({ ...confirmed, values: { API_TOKEN: 'fixture-not-a-secret' }, saved: [] }, '/home/me/app', refused)).rejects.toThrow('plain HTTP');
     await expect(answerSecretRequest({ ...call, value: 'fixture-not-a-secret' }, '/home/me/app', null)).rejects.toThrow('plain HTTP');
-    await expect(answerSecretRequest({ ...call, value: 'fixture-not-a-secret' }, MACHINE_DIRECTORY, { canSendValues: true, route: () => false })).rejects.toThrow('server changed');
+    await expect(answerSecretRequest({ ...call, value: 'fixture-not-a-secret' }, MACHINE_DIRECTORY, { canSendValues: true, route: () => false, judged: true })).rejects.toThrow('server changed');
     expect(sent).toEqual([]);
 
     await answerSecretRequest({ ...call, declined: true }, MACHINE_DIRECTORY, refused);
     await answerSecretRequest(confirmed, '/home/me/app', null);
     await forgetSavedSecret({ ...call, env: 'API_TOKEN' }, MACHINE_DIRECTORY);
-    await answerSecretRequest({ ...call, value: 'fixture-not-a-secret' }, MACHINE_DIRECTORY, { canSendValues: true, route: () => true });
+    await answerSecretRequest({ ...call, value: 'fixture-not-a-secret' }, MACHINE_DIRECTORY, { canSendValues: true, route: () => true, judged: true });
     expect(sent).toEqual([
       '/api/openchamber/nodes/a1b2c3d4e5f6/secret/answer',
       '/api/openchamber/secret/answer',

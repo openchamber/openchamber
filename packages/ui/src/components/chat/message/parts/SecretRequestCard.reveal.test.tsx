@@ -30,7 +30,7 @@ let reads = 0;
 let readCard: (deadline?: number) => Promise<SecretCardRead | null> = async () => cardRead;
 let answer: () => Promise<void> = async () => undefined;
 let forget: () => Promise<SecretRunFields | null> = async () => null;
-let connection: SecretConnection | null = { canSendValues: true, route: () => true };
+let connection: SecretConnection | null = { canSendValues: true, route: () => true, judged: true };
 let readConnection: (deadline?: number) => Promise<SecretConnection | null> = async () => connection;
 const answers: unknown[] = [];
 mock.module('@/lib/i18n', () => ({
@@ -159,8 +159,8 @@ test('a run card keeps each secret field alone in its form, so Safari finds no u
 const deployRun: RequestedSecretRun = { reason: 'Needed for the test run', command: 'deploy', program: 'deploy', fields: [{ env: 'API_KEY', label: 'API key', placeholder: undefined }] };
 const freshKey: SecretCardRead = { kind: 'card', card: { fields: ['API_KEY'], reused: [], saved: [], savedGlobally: [], savedInBoth: [], canSave: true, canSaveGlobally: false } };
 const savedKey: SecretCardRead = { kind: 'card', card: { fields: ['API_KEY'], reused: [], saved: ['API_KEY'], savedGlobally: [], savedInBoth: [], canSave: true, canSaveGlobally: false } };
-const allowed: SecretConnection = { canSendValues: true, route: () => true };
-const refused: SecretConnection = { canSendValues: false, route: () => true };
+const allowed: SecretConnection = { canSendValues: true, route: () => true, judged: true };
+const refused: SecretConnection = { canSendValues: false, route: () => true, judged: true };
 const takesValue = (input: HTMLInputElement) => !input.disabled && !input.readOnly;
 const button = (container: HTMLDivElement, label: string) => [...container.querySelectorAll('button')].find((candidate) => candidate.textContent === label);
 const typeInto = (input: HTMLInputElement, value: string) => act(async () => {
@@ -534,7 +534,7 @@ test('a connection read that gets no answer is read again, and the card takes a 
   try {
     await renderCard(async (container) => {
       expect(container.querySelectorAll('input:not([disabled]):not([readonly])').length).toBe(0);
-      connection = { canSendValues: true, route: () => true };
+      connection = { canSendValues: true, route: () => true, judged: true };
       await advance(1_999);
       expect(container.querySelectorAll('input:not([disabled]):not([readonly])').length).toBe(0);
       await advance(1);
@@ -575,7 +575,7 @@ test('a Forget that fails while the card read after it hangs gives the buttons b
   }
 });
 
-test('Decline answers while a Forget is still under way, and the card takes no other action until the Forget ends', async () => {
+test('Decline and a Run of saved secrets answer while a Forget is still under way, and Forget waits for its own to end', async () => {
   directory = '/project';
   answers.length = 0;
   waitOnCall();
@@ -585,7 +585,7 @@ test('Decline answers while a Forget is still under way, and the card takes no o
     await renderCard(async (container) => {
       await act(async () => button(container, 'chat.secretRun.forgetSaved')!.click());
       expect(button(container, 'chat.secretRun.forgetSaved')!.disabled).toBe(true);
-      expect(button(container, 'chat.secretRun.submit')!.disabled).toBe(true);
+      expect(button(container, 'chat.secretRun.submit')!.disabled).toBe(false);
       expect(button(container, 'chat.secretRequest.decline')!.disabled).toBe(false);
       await act(async () => button(container, 'chat.secretRequest.decline')!.click());
       expect(answers).toEqual([{ sessionId: 'ses-1', callId: 'call-1', declined: true }]);
@@ -737,6 +737,114 @@ test('a card read that gets no answer is read again with a longer deadline, back
   }
 });
 
+test('Decline answers while a typed Save or Run is still in flight, and a second Save or Run waits for the first to end', async () => {
+  directory = '/project';
+  answers.length = 0;
+  waitOnCall();
+  const hangs = () => new Promise<void>(() => undefined);
+  try {
+    answer = hangs;
+    await renderCard(async (container) => {
+      await typeInto(container.querySelector<HTMLInputElement>('input[aria-label="chat.secretRequest.inputLabel"]')!, 'fixture-not-a-secret');
+      await submitForm(container);
+      expect(button(container, 'chat.secretRequest.save')!.disabled).toBe(true);
+      expect(button(container, 'chat.secretRequest.decline')!.disabled).toBe(false);
+      answer = async () => undefined;
+      await act(async () => button(container, 'chat.secretRequest.decline')!.click());
+      expect(answers).toEqual([{ sessionId: 'ses-1', callId: 'call-1', value: 'fixture-not-a-secret' }, { sessionId: 'ses-1', callId: 'call-1', declined: true }]);
+    });
+
+    answers.length = 0;
+    cardRead = freshKey;
+    answer = hangs;
+    await renderCard(async (container) => {
+      await typeInto(container.querySelector<HTMLInputElement>('input[aria-label="API key"]')!, 'fixture-not-a-secret');
+      await act(async () => button(container, 'chat.secretRun.submit')!.click());
+      expect(button(container, 'chat.secretRun.submit')!.disabled).toBe(true);
+      expect(button(container, 'chat.secretRequest.decline')!.disabled).toBe(false);
+      answer = async () => undefined;
+      await act(async () => button(container, 'chat.secretRequest.decline')!.click());
+      expect(answers.length).toBe(2);
+      expect(answers.at(-1)).toEqual({ sessionId: 'ses-1', callId: 'call-1', declined: true });
+    }, <SecretRunCard part={part} run={deployRun} />);
+  } finally {
+    answer = async () => undefined;
+    cardRead = null;
+    answers.length = 0;
+    resetGlobalBlockingRequests();
+  }
+});
+
+test('after the server refuses a typed value on this route, a failed read or an answer without its verdict keeps the refusal until it allows, and a new route starts over', async () => {
+  directory = '/project';
+  answers.length = 0;
+  waitOnCall();
+  const unjudged: SecretConnection = { canSendValues: true, route: () => true, judged: false };
+  const verdicts: (SecretConnection | null)[] = [refused, null, unjudged, allowed];
+  readConnection = async () => (verdicts.length > 1 ? verdicts.shift()! : verdicts[0]!);
+  const field = (container: HTMLDivElement) => container.querySelector<HTMLInputElement>('input[aria-label="chat.secretRequest.inputLabel"]')!;
+  const refusedHere = (container: HTMLDivElement) => container.textContent?.includes('chat.secretRequest.insecureShort') === true && !takesValue(field(container));
+  jest.useFakeTimers();
+  try {
+    await renderCard(async (container) => {
+      expect(refusedHere(container)).toBe(true);
+
+      answer = async () => {
+        throw new Error('the server did not take it');
+      };
+      await act(async () => button(container, 'chat.secretRequest.decline')!.click());
+      expect(refusedHere(container)).toBe(true);
+      await advance(2_000);
+      expect(refusedHere(container)).toBe(true);
+      await advance(2_000);
+      expect(refusedHere(container)).toBe(false);
+      expect(takesValue(field(container))).toBe(true);
+
+      verdicts.splice(0, verdicts.length, refused);
+      answer = async () => undefined;
+      await act(async () => button(container, 'chat.secretRequest.decline')!.click());
+    });
+
+    verdicts.splice(0, verdicts.length, refused, unjudged);
+    await renderCard(async (container) => {
+      expect(refusedHere(container)).toBe(true);
+      await endpointChanged();
+      expect(takesValue(field(container))).toBe(true);
+    });
+  } finally {
+    jest.useRealTimers();
+    answer = async () => undefined;
+    readConnection = async () => connection;
+    answers.length = 0;
+    resetGlobalBlockingRequests();
+  }
+});
+
+test('a machine card this window lists as waiting keeps Decline or Keep while the machine reads it as not waiting yet', async () => {
+  directory = '/nodes/a1b2c3d4e5f6/home/me/app';
+  waitOnCall();
+  cardRead = { kind: 'not-waiting' };
+  const cases = [
+    { card: <SecretRequestCard part={part} request={request} />, press: 'chat.secretRequest.decline' },
+    { card: <SecretRunCard part={part} run={deployRun} />, press: 'chat.secretRequest.decline' },
+    { card: <SecretForgetCard part={part} />, press: 'chat.secretForget.keep' },
+  ];
+  try {
+    for (const { card, press } of cases) {
+      answers.length = 0;
+      await renderCard(async (container) => {
+        expect(button(container, press)?.disabled).toBe(false);
+        await act(async () => button(container, press)!.click());
+        expect(answers).toEqual([{ sessionId: 'ses-1', callId: 'call-1', declined: true }]);
+      }, card);
+    }
+  } finally {
+    cardRead = null;
+    answers.length = 0;
+    resetGlobalBlockingRequests();
+  }
+});
+
 test('a machine card the hub accepts here names the machine the value goes to', async () => {
   directory = '/nodes/a1b2c3d4e5f6/home/me/app';
   cardRead = { kind: 'open' };
@@ -791,13 +899,13 @@ test('a machine card whose wait this window hears nothing about asks only while 
 
 test('a machine card that cannot be answered here keeps the machine-only note, with the update it needs', async () => {
   directory = '/nodes/a1b2c3d4e5f6/home/me/app';
-  cardRead = { kind: 'machine-only', needsUpdate: true, retry: null };
+  cardRead = { kind: 'machine-only', needsUpdate: true };
   await renderCard((container) => {
     expect(container.querySelector('input')).toBeNull();
     expect(container.textContent).toContain('chat.secretRequest.onMachine');
     expect(container.textContent).toContain('chat.secretRequest.machineNeedsUpdate:sessions.sidebar.grouping.machineUnnamed');
   });
-  cardRead = { kind: 'machine-only', needsUpdate: false, retry: null };
+  cardRead = { kind: 'machine-only', needsUpdate: false };
   await renderCard((container) => {
     expect(container.querySelector('input')).toBeNull();
     expect(container.textContent).toContain('chat.secretRequest.onMachine');
@@ -810,7 +918,7 @@ test('a machine card checks again when the window moves to another route to the 
   cardRead = { kind: 'open' };
   await renderCard(async (container) => {
     expect(container.querySelectorAll('input').length).toBe(1);
-    cardRead = { kind: 'machine-only', needsUpdate: false, retry: null };
+    cardRead = { kind: 'machine-only', needsUpdate: false };
     await act(async () => {
       browser.dispatchEvent(new browser.CustomEvent('openchamber:runtime-endpoint-changed', { detail: {} }));
     });
@@ -825,14 +933,18 @@ const advance = async (ms: number) => {
   });
 };
 
-test('a machine card the hub cannot reach right now shows the machine-only note and reads again, less and less often', async () => {
+test('a machine card whose read keeps failing keeps its field locked with Decline, never the machine-only note, and reads again less and less often for as long as it waits', async () => {
   directory = '/nodes/a1b2c3d4e5f6/home/me/app';
-  cardRead = { kind: 'machine-only', needsUpdate: false, retry: 'unreachable' };
+  cardRead = null;
   reads = 0;
+  waitOnCall();
   jest.useFakeTimers();
+  const field = (container: HTMLDivElement) => container.querySelector<HTMLInputElement>('input[aria-label="chat.secretRequest.inputLabel"]')!;
   try {
     await renderCard(async (container) => {
-      expect(container.textContent).toContain('chat.secretRequest.onMachine');
+      expect(container.textContent).not.toContain('chat.secretRequest.onMachine');
+      expect(takesValue(field(container))).toBe(false);
+      expect(button(container, 'chat.secretRequest.decline')!.disabled).toBe(false);
       expect(reads).toBe(1);
       await advance(2_000);
       expect(reads).toBe(2);
@@ -840,21 +952,25 @@ test('a machine card the hub cannot reach right now shows the machine-only note 
       expect(reads).toBe(2);
       await advance(1);
       expect(reads).toBe(3);
-      expect(container.textContent).toContain('chat.secretRequest.onMachine');
+      for (let minute = 0; minute < 20; minute += 1) await advance(30_000);
+      expect(reads).toBeGreaterThan(15);
+      expect(container.textContent).not.toContain('chat.secretRequest.onMachine');
+      expect(button(container, 'chat.secretRequest.decline')!.disabled).toBe(false);
 
       cardRead = { kind: 'open' };
-      await advance(8_000);
-      expect(reads).toBe(4);
-      expect(container.querySelectorAll('input').length).toBe(1);
+      await advance(30_000);
+      expect(takesValue(field(container))).toBe(true);
     });
   } finally {
     jest.useRealTimers();
+    cardRead = null;
+    resetGlobalBlockingRequests();
   }
 });
 
 test('a machine card the hub refuses for good is not read again', async () => {
   directory = '/nodes/a1b2c3d4e5f6/home/me/app';
-  cardRead = { kind: 'machine-only', needsUpdate: false, retry: null };
+  cardRead = { kind: 'machine-only', needsUpdate: false };
   reads = 0;
   jest.useFakeTimers();
   try {
@@ -890,7 +1006,7 @@ test('a read started after a failed send never brings the inputs back over a new
       });
 
       readCard = async () => cardRead;
-      cardRead = { kind: 'machine-only', needsUpdate: false, retry: null };
+      cardRead = { kind: 'machine-only', needsUpdate: false };
       await act(async () => {
         browser.dispatchEvent(new browser.CustomEvent('openchamber:runtime-endpoint-changed', { detail: {} }));
       });
@@ -923,7 +1039,7 @@ test('a Forget that lands after a newer machine-only read never brings the input
       const forgetButton = [...container.querySelectorAll('button')].find((button) => button.textContent === 'chat.secretRun.forgetSaved')!;
       await act(async () => forgetButton.click());
 
-      cardRead = { kind: 'machine-only', needsUpdate: false, retry: null };
+      cardRead = { kind: 'machine-only', needsUpdate: false };
       await act(async () => {
         browser.dispatchEvent(new browser.CustomEvent('openchamber:runtime-endpoint-changed', { detail: {} }));
       });
