@@ -187,7 +187,7 @@ export function InlineCommentInput(props: InlineCommentInputProps) {
         onPress={() => props.onCancel()}
         class={cx(
           floatingButton
-            ? "absolute -start-1 -top-1 z-10 rounded-full bg-oc-glass-popover text-muted-foreground hover:text-foreground"
+            ? "absolute -start-1 -top-1 z-10 rounded-full bg-oc-glass-popover text-muted-foreground hover:text-foreground disabled:opacity-0"
             : "shrink-0 text-muted-foreground",
           "transition duration-150",
           hasText() ? "scale-100 opacity-100" : floatingButton ? "scale-75 opacity-0" : "scale-90 opacity-0",
@@ -217,7 +217,7 @@ export function InlineCommentInput(props: InlineCommentInputProps) {
           "relative text-foreground",
           floating()
             ? "flex-row items-end gap-2 rounded-3xl bg-oc-glass-popover py-1 pe-1 ps-4"
-            : "rounded-lg bg-surface-elevated",
+            : "rounded-lg bg-field-bg inset-ring-[0.5px] inset-ring-foreground/16 shadow-[inset_0_1px_2px_rgba(0,0,0,0.04)] dark:inset-ring-foreground/14 dark:shadow-[inset_0_0.5px_0_0_color-mix(in_srgb,var(--foreground)_8%,transparent),0_1px_2px_rgba(0,0,0,0.4)] focus-within:inset-ring-[1px] focus-within:inset-ring-foreground/26 dark:focus-within:inset-ring-foreground/26",
         )}
       >
         {floating() ? cancelButton(isMobile() ? "size-6" : "size-5", isMobile() ? "size-3.5" : "size-3", true) : null}

@@ -15,13 +15,17 @@ describe("InlineCommentInput", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
     test(`every field and toolbar is drawn where React draws one, with React's height and fill, ${scheme}`, async () => {
       const app = await openUnit(UNIT, { colorScheme: scheme });
-      for (const testID of inlineCommentInputStates.flatMap((state) => [state.id, `${state.id}-field`, `${state.id}-toolbar`, `${state.id}-save`])) {
-        const expected = react.nodes.find((node: { testID: string | null }) => node.testID === testID);
+      // `floating` + `-text-field` and `floating-text` + `-field` are the same id, so each is looked up inside its own state.
+      const parts = inlineCommentInputStates.flatMap(({ id: state }) => ["", "-field", "-toolbar", "-save"].map((part) => ({ state, testID: `${state}${part}` })));
+      for (const { state, testID } of parts) {
+        const target = testID === state ? `id:${state}` : `id:${state} >> id:${testID}`;
+        const first = react.nodes.findIndex((node: { testID: string | null }) => node.testID === state);
+        const expected = react.nodes.slice(first).find((node: { testID: string | null }) => node.testID === testID);
         if (!expected) {
-          expect({ testID, shown: app.count(`id:${testID}`) }).toEqual({ testID, shown: 0 });
+          expect({ testID, shown: app.count(target) }).toEqual({ testID, shown: 0 });
           continue;
         }
-        expectReactBox({ testID, height: app.layout(`id:${testID}`)?.height, fill: app.viewStyle(`id:${testID}`)?.backgroundColor ?? null }, {
+        expectReactBox({ testID, height: app.layout(target)?.height, fill: app.viewStyle(target)?.backgroundColor ?? null }, {
           testID, height: expected.bounds.height, fill: expected.background,
         });
       }
@@ -31,7 +35,8 @@ describe("InlineCommentInput", () => {
   test("shows React's texts", async () => {
     const app = await openUnit(UNIT);
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
+    const values = inlineCommentInputStates.map(({ id: state }) => app.value(`id:${state} >> id:${state}-text-field`) ?? "");
+    for (const node of reactLight.nodes) if (node.text) expectReactText([...texts, ...values], node.text);
   });
 
   test("the toolbar names the file and the line, the range or the whole file", async () => {
@@ -49,10 +54,11 @@ describe("InlineCommentInput", () => {
     expect(app.count("label:Comment")).toBeGreaterThan(0);
   });
 
-  test("Attach is disabled while the field is empty and the cancel button is hidden", async () => {
+  test("Attach is disabled while the field is empty and Cancel fades, out of sight only on the floating field", async () => {
     const app = await openUnit(UNIT);
     expect(app.accessibility(`id:${id("line")}-save`)?.disabled).toBe(true);
-    expect(app.viewStyle(`id:${id("line")}-cancel`)?.opacity).toBe(0);
+    expect(app.viewStyle(`id:${id("line")}-cancel`)?.opacity).toBe(0.5);
+    expect(app.viewStyle(`id:${id("floating")}-cancel`)?.opacity).toBe(0);
   });
 
   test("Attach saves the text with the ordered range once", async () => {
@@ -140,8 +146,8 @@ describe("InlineCommentInput", () => {
   test("an empty field takes no press on Attach or Add to review", async () => {
     const app = await openUnit(UNIT);
     expect(app.accessibility(`id:${id("review-add")}-add-to-review`)?.disabled).toBe(true);
-    await app.press(`id:${id("review-add")}-add-to-review`);
-    await app.press(`id:${id("line")}-save`);
+    await expect(app.press(`id:${id("review-add")}-add-to-review`)).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
+    await expect(app.press(`id:${id("line")}-save`)).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
     expect(probeCount(app, `${id("review-add")}:review.add::12-12`)).toBe(0);
     expect(probeCount(app, `${id("line")}:onSave::42-42`)).toBe(0);
   });
@@ -151,7 +157,7 @@ describe("InlineCommentInput", () => {
     await app.press(`id:${id("review-adding")}-add-to-review`);
     expect(probeCount(app, `${id("review-adding")}:review.add:Hold this for the review.:20-22`)).toBe(1);
     await app.waitUntil(() => app.accessibility(`id:${id("review-adding")}-add-to-review`)?.disabled === true);
-    await app.press(`id:${id("review-adding")}-add-to-review`);
+    await expect(app.press(`id:${id("review-adding")}-add-to-review`)).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
     expect(probeCount(app, `${id("review-adding")}:review.add:Hold this for the review.:20-22`)).toBe(1);
   });
 

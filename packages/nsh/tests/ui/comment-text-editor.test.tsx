@@ -8,12 +8,14 @@ import { openUnit, probeCount } from "../helpers/open-unit";
 
 const states = [...commentTextEditorStates];
 const FILLED = "comment-text-editor-filled";
+// The test font draws Arabic 30% wider than React's, so its one line gets a frame that much wider.
+const WIDE = { "comment-text-editor-rtl-width": "480" };
 const LONG = "comment-text-editor-long";
 
 describe("CommentTextEditor", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
     test(`every state is drawn where React draws one, with React's height and fill, ${scheme}`, async () => {
-      const app = await openUnit("comment-text-editor", { colorScheme: scheme });
+      const app = await openUnit("comment-text-editor", { colorScheme: scheme }, WIDE);
       for (const id of states.flatMap((state) => [state.id, `${state.id}-field`])) {
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
         if (!expected) {
@@ -30,7 +32,12 @@ describe("CommentTextEditor", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("comment-text-editor");
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const { id, props } of states) {
+      const shown = reactLight.nodes.find((node) => node.testID === `${id}-field`)?.text ?? "";
+      // The capture joins the lines and leaves the placeholder out.
+      expect(app.value(`id:${id}-field-input`)?.replaceAll("\n", "")).toBe(shown);
+      if (!props.value) expect(texts).toContain(props.placeholder);
+    }
   });
 
   test("typing reports every change", async () => {
@@ -79,8 +86,8 @@ describe("CommentTextEditor", () => {
 
   test("the field is named by its aria-label, else by its placeholder", async () => {
     const app = await openUnit("comment-text-editor");
-    expect(app.accessibility("id:comment-text-editor-labelled-field")?.name).toBe("Comment on line 42");
-    expect(app.accessibility("id:comment-text-editor-empty-field")?.name).toBe("Add a comment…");
+    expect(app.accessibility("id:comment-text-editor-labelled-field-input")?.name).toBe("Comment on line 42");
+    expect(app.accessibility("id:comment-text-editor-empty-field-input")?.name).toBe("Add a comment…");
   });
 
   test("a pasted image goes in through the image paste, as a citation at the caret", async () => {

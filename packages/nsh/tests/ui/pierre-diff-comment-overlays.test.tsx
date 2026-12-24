@@ -1,4 +1,5 @@
 import { expectReactBox } from "../helpers/react-box";
+import { expectReactText } from "../helpers/react-text";
 import { expect, test } from "nsh/test";
 
 import { t } from "../../src/lib/i18n";
@@ -25,14 +26,16 @@ for (const [colorScheme, reference] of [["light", reactLight], ["dark", reactDar
         });
       }
     }
-    for (const node of reference.nodes) if (node.text) expect(app.texts()).toContain(node.text);
+    const values = pierreDiffCommentOverlaysStates.flatMap((state) => overlayFixture(state).ids.map((id) => app.value(`id:${overlayID(state.id)}-${id}-text-field`) ?? ""));
+    for (const node of reference.nodes) if (node.text) expectReactText([...app.texts(), ...values], node.text);
   });
 }
 
 test("unmounted annotation targets render no content, even when their drafts and reviews exist", async () => {
   const app = await open("missing");
   const id = overlayID("missing");
-  expect(app.shows(`id:${id}`)).toBe(true);
+  expect(app.layout("id:fixture")?.height).toBe(32);
+  expect(app.texts()).toEqual([]);
   expect(app.count(draftID("missing"))).toBe(0);
   expect(app.count(selectionID("missing"))).toBe(0);
   expect(app.count(`id:${id}-review-draft`)).toBe(0);

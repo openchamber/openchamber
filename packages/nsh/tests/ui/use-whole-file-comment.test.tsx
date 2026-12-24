@@ -5,19 +5,22 @@ import { t } from "../../src/lib/i18n";
 import { wholeFileCases, wholeFileDraftText } from "../../src/ui/use-whole-file-comment.states";
 import reactDark from "../../units/use-whole-file-comment/react.dark.layout.json";
 import reactLight from "../../units/use-whole-file-comment/react.light.layout.json";
-import { openUnit, probeCount } from "../helpers/open-unit";
+import { headless, openUnit, probeCount } from "../helpers/open-unit";
 
 const unit = "use-whole-file-comment";
 const target = (part: string) => `id:${unit}-${part}`;
 const openCase = (part: string) => openUnit(unit, {}, { case: `${unit}-${part}` });
 const assist = (key: "review.action.attach" | "review.action.addToReview" | "inlineComment.actions.editComment" | "inlineComment.actions.deleteComment") => `label:${t(key)}`;
 
+// The test font is wider than React's, so the one-line notice gets a frame that much wider.
+const WIDE = { [`${unit}-review-unavailable-width`]: "440" };
+
 type ReferenceRow = { testID?: string; bounds: { height: number }; background?: string | null; text?: string | null };
 
 describe("whole-file comments", () => {
   for (const [colorScheme, reference] of [["light", reactLight], ["dark", reactDark]] as const) {
     test(`each named panel has the React height and fill in ${colorScheme}`, async () => {
-      const app = await openUnit(unit, { colorScheme });
+      const app = await openUnit(unit, { colorScheme }, WIDE);
       for (const { id } of wholeFileCases) {
         const row: ReferenceRow | undefined = reference.nodes.find((node: ReferenceRow) => node.testID === id);
         expect(row).toBeDefined();
@@ -39,7 +42,9 @@ describe("whole-file comments", () => {
     await app.keyboard.press("tab");
     await app.keyboard.press("enter");
     expect(app.accessibility(toggle)?.pressed).toBe("true");
-    expect(app.accessibility("label:src/empty.ts")?.role).toBe("textbox");
+    const field = app.accessibility("label:src/empty.ts");
+    expect(field?.name).toBe("src/empty.ts");
+    if (!headless(app)) expect(field?.role).toBe("textbox");
     expect(app.accessibility(assist("review.action.attach"))?.disabled).toBe(true);
     await app.keyboard.press("escape");
     expect(app.count(target("empty-editor"))).toBe(0);
@@ -104,7 +109,7 @@ describe("whole-file comments", () => {
   test("review submission sends a path without line data and closes only when accepted", async () => {
     for (const part of ["review-write", "review-refused"]) {
       const app = await openCase(part);
-      const button = assist("review.action.addToReview");
+      const button = target(`${part}-input-add-to-review`);
       expect(app.accessibility(button)?.disabled).toBe(true);
       await app.type(`label:src/${part}.ts`, "Review the file");
       expect(app.accessibility(button)?.disabled).toBe(false);

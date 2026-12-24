@@ -85,7 +85,7 @@ export function UseWholeFileCommentFixture() {
       {wholeFileColumns(wholeFileCasesFor(selected?.id)).map((column) => (
         <View class="items-start">
           {column.map((state) => (
-            <View testID={`${state.id}-frame`} style={{ width: state.width, direction: state.direction }}>
+            <View testID={`${state.id}-frame`} style={{ width: Number(host.params[`${state.id}-width`]) || state.width, direction: state.direction }}>
               <FixturePanel state={state} />
             </View>
           ))}
