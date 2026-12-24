@@ -14,27 +14,39 @@ describe("Choice", () => {
       const app = await openUnit(P, { colorScheme: scheme });
       for (const node of react.nodes) {
         if (!node.testID || !node.testID.startsWith(`${P}-`)) continue;
-        expectReactBox({ id: node.testID, height: app.layout(`id:${node.testID}`)?.height, fill: app.viewStyle(`id:${node.testID}`)?.backgroundColor ?? null }, {
+        // React tags the note's textarea, NSH the card around it.
+        const id = node.testID === `${P}-with-note-note` ? `${node.testID}-field` : node.testID;
+        expectReactBox({ id: node.testID, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
           id: node.testID, height: node.bounds.height, fill: node.background,
         });
+        if (id.endsWith("-note-toggle")) expect(app.layout(`id:${id}`)?.width).toBe(node.bounds.width);
       }
     });
   }
 
   test("shows React's texts", async () => {
     const app = await openUnit(P);
-    const texts = app.texts();
+    // React's reading includes what is typed in the note, which NSH keeps as the field's value.
+    const texts = [...app.texts(), app.value(`id:${P}-with-note-note-field`)];
     for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
   });
 
-  test("a single choice is a radio group named by its question, and pressing an option picks it once", async () => {
+  test("a single choice is a group named by its question, and pressing an option picks it once", async () => {
     const app = await openUnit(P);
     const group = app.accessibility(`id:${P}-single-options`);
-    expect({ role: group?.role, name: group?.label }).toEqual({ role: "radiogroup", name: "Which approach should I take?" });
-    expect(app.accessibility(`id:${P}-single-option-1-control`)?.checked).toBe("false");
+    expect({ role: group?.role, name: group?.label }).toEqual({ role: "group", name: "Which approach should I take?" });
+    expect(app.accessibility(`id:${P}-single-option-1-control`)?.pressed).toBe("false");
     await app.press(`id:${P}-single-option-1`);
     expect(probeCount(app, `${P}-single:set:Rewrite the sync layer`)).toBe(1);
-    await app.waitUntil(() => app.accessibility(`id:${P}-single-option-1-control`)?.checked === "true");
+    await app.waitUntil(() => app.accessibility(`id:${P}-single-option-1-control`)?.pressed === "true");
+  });
+
+  test("pressing the circle of a picked option clears it", async () => {
+    const app = await openUnit(P);
+    await app.press(`id:${P}-single-option-1-control`);
+    expect(probeCount(app, `${P}-single:set:Rewrite the sync layer`)).toBe(1);
+    await app.press(`id:${P}-single-option-1-control`);
+    expect(probeCount(app, `${P}-single:set:`)).toBe(1);
   });
 
   test("a multiple choice is a group of checkboxes that toggle on and off", async () => {

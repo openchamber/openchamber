@@ -8,6 +8,7 @@ import { dominantTextDirection } from "@/lib/i18n/textDirection";
 import { t } from "../lib/i18n";
 import { Button } from "./button";
 import { Checkbox } from "./checkbox";
+import { cx } from "./class-names";
 import { Icon } from "./icon";
 import { ShortTextarea } from "./note-field";
 import { Radio } from "./radio";
@@ -78,7 +79,7 @@ export function Choice(props: ChoiceProps) {
         {current.label || showToggle ? (
           <View class="flex items-center gap-1">
             {current.label ? (
-              <Text testID={part(props.testID, "label")} class="min-w-0 text-[12.5px] leading-[18px] font-medium text-foreground">
+              <Text testID={part(props.testID, "label")} class="min-w-0 shrink text-[12.5px] leading-[18px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] font-medium text-foreground">
                 {current.label}
               </Text>
             ) : null}
@@ -87,7 +88,7 @@ export function Choice(props: ChoiceProps) {
                 testID={part(props.testID, "note-toggle")}
                 variant="ghost"
                 size="xs"
-                class="-my-1 px-1 has-[>svg]:px-1 text-muted-foreground hover:bg-transparent hover:text-foreground"
+                class="-my-1 w-[22px] text-muted-foreground hover:bg-transparent hover:text-foreground"
                 accessibilityLabel={t("chat.uiBlock.note.addTo", { question })}
                 onPress={() => {
                   noteOpen.set(true);
@@ -101,7 +102,7 @@ export function Choice(props: ChoiceProps) {
         ) : null}
         <View
           testID={part(props.testID, "options")}
-          class="flex flex-col"
+          class="flex flex-col gap-0.5"
           role="group"
           accessibilityLabel={question}
         >
@@ -111,7 +112,7 @@ export function Choice(props: ChoiceProps) {
               <View
                 testID={part(props.testID, `option-${index}`)}
                 onPress={() => toggle(option)}
-                class={`px-1.5 py-1 ${disabled ? "opacity-60" : ""}`}
+                class={cx("rounded-lg px-2.5 py-2 pointer-coarse:min-h-11", selected && "bg-interactive-selection", disabled && "opacity-60")}
               >
                 <View class="flex items-center gap-2">
                   {current.multiple ? (
@@ -132,12 +133,12 @@ export function Choice(props: ChoiceProps) {
                       accessibilityLabel={option}
                     />
                   )}
-                  <Text class={`min-w-0 text-[12.5px] leading-[18px] ${selected ? "font-medium text-foreground" : "text-foreground/80"}`}>
+                  <Text class={`min-w-0 shrink text-[12.5px] leading-[18px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] ${selected ? "font-medium text-interactive-selection-foreground" : "text-foreground/80"}`}>
                     {option}
                   </Text>
                 </View>
                 {description ? (
-                  <Text testID={part(props.testID, `option-${index}-description`)} class="ps-[22px] break-words text-[12px] leading-[17px] text-muted-foreground">
+                  <Text testID={part(props.testID, `option-${index}-description`)} class="ps-[22px] break-words text-[12px] leading-[17px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] text-muted-foreground">
                     {description}
                   </Text>
                 ) : null}
