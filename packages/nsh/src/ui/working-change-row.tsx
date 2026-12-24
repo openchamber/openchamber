@@ -12,6 +12,7 @@ import type { MultiFileDiffEntryProps } from "./multi-file-diff-entry";
 import { rowTooltip } from "./row-tooltip";
 import { Tooltip } from "./tooltip";
 import { t } from "../lib/i18n";
+import { typography } from "./typography";
 
 const ACTION_CLASS = "size-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring";
 const noop = () => {};
@@ -169,7 +170,7 @@ export function WorkingChangeRow(props: WorkingChangeRowProps) {
           onPressUp={endPress} onPress={expand}
           class="min-h-8 w-full min-w-0 flex-row items-center gap-2 px-3 py-1.5 text-muted-foreground">
           <View class="size-5 shrink-0" accessibilityElementsHidden />
-          <Text class="min-w-0 flex-1 truncate typography-ui-label">{path()}</Text>
+          <Text class={`min-w-0 flex-1 truncate ${typography("ui-label")}`}>{path()}</Text>
         </View>
       )}
     </View>

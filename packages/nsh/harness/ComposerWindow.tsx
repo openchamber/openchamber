@@ -19,7 +19,7 @@ function ComposerCheck() {
   const sent = signal<ComposerMessage[]>([]);
   const composing = signal<string | null>(null);
   return (
-    <View class="flex-1 bg-background">
+    <View class="flex-1 bg-background text-[16px] leading-[1.5]">
       <View selectable class="flex-1 min-h-0 gap-3 overflow-hidden px-10 pt-8">
         <Text class="text-[13px] leading-[20px] text-surface-muted-foreground">
           {composing() === null ? "Not composing" : `Composing: ${composing()}`}

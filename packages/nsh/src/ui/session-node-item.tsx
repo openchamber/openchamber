@@ -42,6 +42,7 @@ import { SessionRowTooltipBody } from "./session-row-tooltip-body";
 import { RowPlaceSlot, SessionTimelineRowBody } from "./session-timeline-row-body";
 import { Tooltip } from "./tooltip";
 import { useSessionRowMenus } from "./use-session-row-menus";
+import { typography } from "./typography";
 
 type ActionLayout = SessionRowActionsProps["layout"];
 
@@ -265,7 +266,7 @@ export function SessionNodeItem(props: SessionNodeItemProps) {
                     {owner() ? <HubOwnedMark hub={owner() ?? ""} /> : null}
                     {!props.archivedBucket ? <FolderGoneMark directory={session().directory} /> : null}
                   </>}
-                  timeSlot={live()?.showActivityDuration && !live()?.waitingOnUser ? <SessionActivityDuration sessionId={session().id} running={live()?.isStreaming ?? false} startedAt={props.turnDuration?.startedAt} settledMs={props.turnDuration?.settledMs} className="typography-micro" /> : null}
+                  timeSlot={live()?.showActivityDuration && !live()?.waitingOnUser ? <SessionActivityDuration sessionId={session().id} running={live()?.isStreaming ?? false} startedAt={props.turnDuration?.startedAt} settledMs={props.turnDuration?.settledMs} className={typography("micro")} /> : null}
                   directoryIndicator={!props.archivedBucket && directory() && context() !== "project" ? <DirectoryActionIndicator directory={directory() ?? ""} /> : null}
                   prBadge={pr()} zombieIndicator={timeline() ? warning() : null} goal={goal()}
                   marks={<>{!twoLines() && (lead() || hasChildren()) ? placeSlot() : null}{guestMarks().length ? <GuestRowMarks marks={guestMarks()} onOpen={openGuestMark} /> : null}</>}

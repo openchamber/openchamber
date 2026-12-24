@@ -225,7 +225,7 @@ export function MobileChat(props: { replaySource?: TranscriptSource }) {
   return (
     <View
       testID="mobile-chat"
-      class="flex-1 bg-background antialiased"
+      class="flex-1 bg-background text-[16px] leading-[1.5] antialiased"
       style={{ paddingBottom: "env(keyboard-inset-height)", paddingLeft: insets().left, paddingRight: insets().right }}
       onLayout={() => marks.log("layout")}
     >

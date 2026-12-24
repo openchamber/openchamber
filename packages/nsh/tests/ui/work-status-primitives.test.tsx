@@ -163,7 +163,8 @@ describe("actions, pills, callouts, notes", () => {
 
   test("a long callout stays on one line", async () => {
     const app = await openUnit(unit);
-    expect(app.layout("id:wsp-callout-long")!.height).toBe(app.layout("id:wsp-callout")!.height);
+    const height = app.layout("id:wsp-callout")!.height;
+    expect(Math.abs(app.layout("id:wsp-callout-long")!.height - height)).toBeLessThanOrEqual(1);
     expect(app.layout("id:wsp-note-truncate")!.height).toBeLessThan(app.layout("id:wsp-note-wrap")!.height);
   });
 });

@@ -206,7 +206,7 @@ export function SignInsHereToo(props: SignInsHereTooProps) {
             <View class="flex-row flex-wrap items-center gap-2">
               <View class="flex-row items-center">
                 <Text testID={part(props.testID, "waiting")} class="text-[12px] leading-[17px] text-muted-foreground">{template(copy.flowWaiting)}</Text>
-                <BusyDots />
+                <BusyDots class="text-[12px] leading-[17px]" />
               </View>
               <Button testID={part(props.testID, "cancel")} size="sm" variant="ghost" onPress={close} label={t("settings.common.actions.cancel")} />
             </View>

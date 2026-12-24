@@ -65,7 +65,7 @@ export function WorkflowRunCard(props: WorkflowRunCardProps) {
                   ? t("chat.workflow.loadFailed")
                   : t("chat.workflow.loading")}
             </Text>
-            {props.status !== "ready" && props.status !== "error" ? <BusyDots testID={id("loading-dots")} /> : null}
+            {props.status !== "ready" && props.status !== "error" ? <BusyDots testID={id("loading-dots")} class="text-[14px] leading-[20px]" /> : null}
           </View>
         )}
       >

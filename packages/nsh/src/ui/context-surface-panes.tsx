@@ -31,6 +31,7 @@ import { SpacePreparing } from "./space-preparing";
 import { TerminalView } from "./terminal-view";
 import { WalkthroughView } from "./walkthrough-view";
 import { ZonePane } from "./zone-pane";
+import { typography } from "./typography";
 
 type BrowserTab = {
   directory: string;
@@ -204,8 +205,8 @@ export function ContextSurfacePanes(props: ContextSurfacePanesProps) {
                 ) : (
                   <View testID={id("editor-empty")} class="h-full items-center justify-center gap-3 p-6">
                     <Icon name="file-code" class="h-12 w-12 text-muted-foreground/50" />
-                    <Text class="text-center typography-ui-header text-foreground">{t("contextPanel.editorEmpty.title")}</Text>
-                    <Text class="max-w-sm text-center typography-micro text-muted-foreground">{t("contextPanel.editorEmpty.description")}</Text>
+                    <Text class={`text-center ${typography("ui-header")} text-foreground`}>{t("contextPanel.editorEmpty.title")}</Text>
+                    <Text class={`max-w-sm text-center ${typography("micro")} text-muted-foreground`}>{t("contextPanel.editorEmpty.description")}</Text>
                   </View>
                 )}
               </View>

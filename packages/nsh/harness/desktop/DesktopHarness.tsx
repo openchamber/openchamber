@@ -45,7 +45,7 @@ function Body() {
     void bridge.listen(event, ({ payload }) => record({ kind: "heard", id, event, payload: payload ?? null }));
   });
   return (
-    <View testID={`desktop-${window.id}`} class="flex-1">
+    <View testID={`desktop-${window.id}`} class="flex-1 text-[16px] leading-[1.5]">
       <Text>{window.id}</Text>
     </View>
   );

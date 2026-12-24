@@ -32,6 +32,7 @@ import { SortableTabsStrip } from "./sortable-tabs-strip";
 import type { SortableTabsStripItem } from "./sortable-tabs-strip";
 import { TerminalView } from "./terminal-view";
 import { WaitingReceivedPagesBadge } from "./waiting-received-pages-badge";
+import { typography } from "./typography";
 
 export type MobileGuestTab = {
   mode: PluginContextPanelMode;
@@ -224,7 +225,7 @@ export function MobileWorkspaceDrawer(props: MobileWorkspaceDrawerProps) {
         class={MOBILE_HEADER_BUTTON_CLASS}><Icon name="close" class="size-5" /></View>
     </View>
     <View class="shrink-0" accessibilityLiveRegion="polite">
-      {props.guestCatalogUnavailable ? <Text testID={id("guest-error")} class="mx-3 mb-2 rounded-lg bg-status-error-background px-3 py-2 typography-meta text-status-error-text">{t("settings.extensions.toast.loadFailed")}</Text> : null}
+      {props.guestCatalogUnavailable ? <Text testID={id("guest-error")} class={`mx-3 mb-2 rounded-lg bg-status-error-background px-3 py-2 ${typography("meta")} text-status-error-text`}>{t("settings.extensions.toast.loadFailed")}</Text> : null}
     </View>
     <View class="min-h-0 flex-1 overflow-hidden">
       {visited().has("status") ? <View class={`h-full${hide("status")}`}><ErrorBoundary>

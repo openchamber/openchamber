@@ -706,7 +706,7 @@ export function TrackerSettings(props: TrackerSettingsProps) {
           <View testID={part("waiting")} class="flex-row flex-wrap items-center gap-2">
             <View class="flex-row items-baseline">
               <Text class={cx(MICRO, "text-muted-foreground")}>{translate(view().copy.flowWaiting)}</Text>
-              <BusyDots />
+              <BusyDots class={MICRO} />
             </View>
             <Button testID={part("cancel")} size="sm" variant="ghost" disabled={isBusy()} onPress={cancelSignIn} label={t("settings.common.actions.cancel")} />
           </View>

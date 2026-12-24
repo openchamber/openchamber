@@ -137,7 +137,7 @@ export function AgentDetails(props: AgentDetailsProps) {
       {!detail() && !failed() ? (
         <View class="flex-row items-baseline">
           <Text class={`${META} text-muted-foreground`}>{t("workflows.panel.agent.loading")}</Text>
-          <BusyDots />
+          <BusyDots class={META} />
         </View>
       ) : null}
       {detail() ? (

@@ -321,7 +321,7 @@ export function AppShell(props: AppShellProps) {
   } satisfies Parameters<typeof ContextPanelRail>[0]);
   const renderPanelWindow = (returnToOwner: () => void) => (
     <ToasterScope.Provider value={CONTEXT_WINDOW_TOASTER}>
-      <View class="flex-1">
+      <View class="flex-1 text-[16px] leading-[1.5] antialiased">
         <ContextWindowLayout
           testID="context-window"
           effectiveDirectory={hooked().effectiveDirectory ?? ""}

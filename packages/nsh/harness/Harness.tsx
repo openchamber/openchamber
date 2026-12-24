@@ -359,7 +359,7 @@ function Harness() {
   const unit = String(host.params.unit ?? "");
   const Fixture = fixtures.get(unit);
   return (
-    <View class="flex-1 items-start bg-background">
+    <View class="flex-1 items-start bg-background text-[16px] leading-[1.5]">
       {Fixture ? <Fixture /> : <Text>{`unknown unit: ${unit}`}</Text>}
     </View>
   );

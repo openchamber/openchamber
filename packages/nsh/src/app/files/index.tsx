@@ -39,6 +39,7 @@ import { createFilesViewBindings } from "./files-view-bindings";
 import { createFileTreeListing } from "./listing";
 import { createPanelSpace } from "./panel-space";
 import { createFileTreeState } from "./tree-state";
+import { typography } from "../../ui/typography";
 
 export type FilesScreenFiles = SidebarFiles & Pick<FilesAPI, "listDirectory"> & Partial<Pick<FilesAPI, "uploadFile">>;
 
@@ -200,8 +201,8 @@ export function FilesScreen(props: FilesScreenProps) {
               ) : (
                 <View testID={id("editor-empty")} class="h-full items-center justify-center gap-3 p-6">
                   <Icon name="file-code" class="h-12 w-12 text-muted-foreground/50" />
-                  <Text class="text-center typography-ui-header text-foreground">{t("contextPanel.editorEmpty.title")}</Text>
-                  <Text class="max-w-sm text-center typography-micro text-muted-foreground">{t("contextPanel.editorEmpty.description")}</Text>
+                  <Text class={`text-center ${typography("ui-header")} text-foreground`}>{t("contextPanel.editorEmpty.title")}</Text>
+                  <Text class={`max-w-sm text-center ${typography("micro")} text-muted-foreground`}>{t("contextPanel.editorEmpty.description")}</Text>
                 </View>
               )}
             </View>

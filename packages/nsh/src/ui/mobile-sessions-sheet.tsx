@@ -29,6 +29,7 @@ import { SearchStatusMark } from "./search-status-mark";
 import { SessionSearchInput } from "./session-search-input";
 import { SessionSidebar } from "./session-sidebar";
 import { Tooltip } from "./tooltip";
+import { typography } from "./typography";
 
 type Project = { id: string; path: string; label: string; icon?: string | null; color?: string | null; iconImage?: { mime: string; updatedAt: number; source: "custom" | "auto" } | null; iconBackground?: string | null };
 type Footer = {
@@ -270,7 +271,7 @@ export function MobileSessionsSheet(props: MobileSessionsSheetProps) {
           }
         }}><Icon name="drag-move-2" class="size-4" /></View>
       <MobileProjectIcon project={row.project} />
-      <Text class="min-w-0 flex-1 truncate ps-1 typography-ui-label text-foreground">{row.project.label}</Text>
+      <Text class={`min-w-0 flex-1 truncate ps-1 ${typography("ui-label")} text-foreground`}>{row.project.label}</Text>
     </View>;
   }
   const setting = (patch: Partial<Settings>) => {
@@ -413,17 +414,17 @@ export function MobileSessionsSheet(props: MobileSessionsSheetProps) {
           class={drawer() ? "min-h-[45px]" : undefined}
           placeholder={t("mobile.sessions.search.placeholder")} clearLabel={t("mobile.sessions.clearSearchAria")}
           trailing={query() ? <><SearchStatusMark status={status()} scope={scope()} /><SearchInMenu mobile scope={scope()} onChange={scope.set} /></> : undefined} />
-        {query() && props.searchFailure ? <Text accessibilityLiveRegion="polite" class="px-2.5 pt-1 typography-micro text-muted-foreground">{props.searchFailure}</Text> : null}
+        {query() && props.searchFailure ? <Text accessibilityLiveRegion="polite" class={`px-2.5 pt-1 ${typography("micro")} text-muted-foreground`}>{props.searchFailure}</Text> : null}
       </View> : null}
       {isEmpty() ? <View testID={id("empty")} class="min-h-0 flex-1 items-center justify-center gap-3 px-6 text-center">
-        <Text class="typography-ui-label text-foreground">{t("mobile.sessions.empty.noProjectsTitle")}</Text>
-        <Text class="typography-meta text-muted-foreground">{t("mobile.sessions.empty.noProjectsDescription")}</Text>
+        <Text class={`${typography("ui-label")} text-foreground`}>{t("mobile.sessions.empty.noProjectsTitle")}</Text>
+        <Text class={`${typography("meta")} text-muted-foreground`}>{t("mobile.sessions.empty.noProjectsDescription")}</Text>
         <View class="pt-2"><Button testID={id("empty-add")} variant="default" onPress={() => dir.set(true)} class="rounded-2xl px-5 py-3">
           <Icon name="folder-add" class="size-4" /><Text>{t("sessions.sidebar.header.actions.addProject")}</Text>
         </Button></View>
       </View> : null}
       {sort() ? <Scroll testID={id("order")} class="min-h-0 flex-1"><View class="gap-2 px-3 pb-4 pt-2">
-        <Text class="px-1 typography-micro text-muted-foreground">{t("mobile.sessions.editOrderHint")}</Text>
+        <Text class={`px-1 ${typography("micro")} text-muted-foreground`}>{t("mobile.sessions.editOrderHint")}</Text>
         <View class="gap-1.5"><Each of={manual()} key={(project) => project.id}>{(project) => <ReorderRow project={project()} />}</Each></View>
       </View></Scroll> : null}
       <View class={`min-h-0 flex-1 ${sort() || isEmpty() ? "hidden" : ""}`}>
