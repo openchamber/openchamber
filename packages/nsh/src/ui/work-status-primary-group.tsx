@@ -110,7 +110,9 @@ export function WorkStatusPrimaryGroup(props: WorkStatusPrimaryGroupProps) {
   const repositoryDirectory = () => (props.sessionId ? props.directory : panelContentDirectory(props.draftSpace ?? null, props.directory));
   const gitDirectory = () => (props.gitDirectory === undefined ? repositoryDirectory() : props.gitDirectory);
   const gitStatus = () => props.gitStatus ?? null;
-  const branch = () => gitStatus()?.current?.trim() || null;
+  const ahead = memo(() => gitStatus()?.ahead ?? 0);
+  const behind = memo(() => gitStatus()?.behind ?? 0);
+  const branch = memo(() => gitStatus()?.current?.trim() || null);
 
   const nestedRepoLabel = () => {
     const root = repositoryDirectory();
@@ -125,7 +127,7 @@ export function WorkStatusPrimaryGroup(props: WorkStatusPrimaryGroupProps) {
     return mark ? mark.name || t("sessions.sidebar.grouping.machineUnnamed") : null;
   };
 
-  const prSummary = () => props.prSummary ?? null;
+  const prSummary = memo(() => props.prSummary ?? null, sameJson);
   const prUrl = () => prSummary()?.url ?? null;
   const prTerm = () => props.prDescriptor?.terminology.changeRequest ?? "pullRequest";
   const prReference = (number: number) =>
@@ -176,11 +178,11 @@ export function WorkStatusPrimaryGroup(props: WorkStatusPrimaryGroupProps) {
     else useUIStore.getState().openContextPanelTab(directory, { mode: "diff", diffScope: "working" });
   };
 
-  const changed = computed(() => {
+  const changed = memo(() => {
     const status = gitStatus();
     if (props.statusPending || !status || status.files.length === 0) return null;
     return sumChanges(status);
-  });
+  }, sameJson);
 
   const attentionLabel = () => {
     const status = gitStatus();
@@ -195,6 +197,7 @@ export function WorkStatusPrimaryGroup(props: WorkStatusPrimaryGroupProps) {
               : null;
   };
 
+  const usageState = memo(() => contextUsage()?.state ?? null);
   const usagePercent = () => {
     const usage = contextUsage();
     return usage?.state === "measured" ? usage.percent : null;
@@ -223,15 +226,16 @@ export function WorkStatusPrimaryGroup(props: WorkStatusPrimaryGroupProps) {
   const hasRepository = () =>
     props.showRepository && Boolean(props.spaceName || machineName() || branch() || changed() || prSummary() || attentionLabel());
 
-  effect(() => props.onPresenceChange?.(hasSession() || hasRepository()));
+  const sessionShown = memo(hasSession);
+  const repositoryShown = memo(hasRepository);
+  const hitShown = memo(() => lastReplyCacheHit() !== null);
+  effect(() => props.onPresenceChange?.(sessionShown() || repositoryShown()));
 
   const sessionSection = () => {
-    if (!hasSession()) return null;
-    const usage = contextUsage();
-    const hit = lastReplyCacheHit();
+    if (!sessionShown()) return null;
     return (
       <WorkStatusSection testID={part("session")} title={t("chat.workStatus.section.session")} icon="chat-4">
-        {usage !== null ? (
+        {usageState() !== null ? (
           <>
             <WorkStatusRow
               testID={part("context")}
@@ -255,7 +259,7 @@ export function WorkStatusPrimaryGroup(props: WorkStatusPrimaryGroupProps) {
               )}
             />
             <WorkStatusMeter percent={usagePercent() ?? 0} color={meterColor()} />
-            {usage.state === "compacted" ? (
+            {usageState() === "compacted" ? (
               <WorkStatusNote tooltip={t("contextUsage.compacted.description")}>{t("contextUsage.compacted.short")}</WorkStatusNote>
             ) : null}
             {showCostBreakdown() ? (
@@ -268,13 +272,13 @@ export function WorkStatusPrimaryGroup(props: WorkStatusPrimaryGroupProps) {
             ) : null}
           </>
         ) : null}
-        {hit !== null ? (
+        {hitShown() ? (
           <WorkStatusRow
             testID={part("cache-hit")}
             icon="database-2"
             label={t("chat.workStatus.replyCacheHit")}
             tooltip={t("chat.workStatus.replyCacheHitDescription")}
-            value={<WorkStatusValue>{`${hit.toFixed(1)}%`}</WorkStatusValue>}
+            value={<WorkStatusValue>{`${(lastReplyCacheHit() ?? 0).toFixed(1)}%`}</WorkStatusValue>}
           />
         ) : null}
         {props.goalRow}
@@ -283,13 +287,8 @@ export function WorkStatusPrimaryGroup(props: WorkStatusPrimaryGroupProps) {
   };
 
   const repositorySection = () => {
-    if (!hasRepository()) return null;
-    const status = gitStatus();
-    const ahead = status?.ahead ?? 0;
-    const behind = status?.behind ?? 0;
-    const files = changed();
-    const pr = prSummary();
-    const canOpenGit = Boolean(props.directory) && !isVSCode();
+    if (!repositoryShown()) return null;
+    const canOpenGit = () => Boolean(props.directory) && !isVSCode();
     return (
       <WorkStatusSection
         testID={part("repository")}
@@ -310,14 +309,14 @@ export function WorkStatusPrimaryGroup(props: WorkStatusPrimaryGroupProps) {
           <WorkStatusRow
             testID={part("branch")}
             icon="git-branch"
-            onClick={canOpenGit ? () => openSurface("git") : undefined}
+            onClick={canOpenGit() ? () => openSurface("git") : undefined}
             ariaLabel={t("chat.workStatus.action.openGit")}
             label={branch()}
             labelDir="ltr"
-            value={ahead > 0 || behind > 0 ? (
+            value={ahead() > 0 || behind() > 0 ? (
               <>
-                {ahead > 0 ? <WorkStatusValue tone="muted">{`↑${ahead}`}</WorkStatusValue> : null}
-                {behind > 0 ? <WorkStatusValue tone="muted">{`↓${behind}`}</WorkStatusValue> : null}
+                {ahead() > 0 ? <WorkStatusValue tone="muted">{`↑${ahead()}`}</WorkStatusValue> : null}
+                {behind() > 0 ? <WorkStatusValue tone="muted">{`↓${behind()}`}</WorkStatusValue> : null}
               </>
             ) : undefined}
           />
@@ -327,7 +326,7 @@ export function WorkStatusPrimaryGroup(props: WorkStatusPrimaryGroupProps) {
           <WorkStatusRow
             testID={part("nested")}
             icon="folder"
-            onClick={canOpenGit ? () => openSurface("git") : undefined}
+            onClick={canOpenGit() ? () => openSurface("git") : undefined}
             ariaLabel={t("chat.workStatus.action.openGit")}
             label={nestedRepoLabel()}
             labelDir="ltr"
@@ -335,54 +334,60 @@ export function WorkStatusPrimaryGroup(props: WorkStatusPrimaryGroupProps) {
           />
         ) : null}
 
-        {files ? (
-          <WorkStatusRow
-            testID={part("changes")}
-            icon="file-edit"
-            onClick={canOpenGit ? openChanges : undefined}
-            ariaLabel={t("chat.workStatus.action.openChanges")}
-            label={files.files === 1
-              ? t("chat.workStatus.git.changedFileSingle", { count: files.files })
-              : t("chat.workStatus.git.changedFilePlural", { count: files.files })}
-            value={files.hasStats && (files.additions > 0 || files.deletions > 0) ? (
-              <DiffCount added={files.additions} removed={files.deletions} />
-            ) : undefined}
-          />
-        ) : null}
-
-        {pr ? (
-          <>
+        {() => {
+          const files = changed();
+          return files ? (
             <WorkStatusRow
-              testID={part("pr")}
-              icon="git-pull-request"
-              onClick={openPr()}
-              ariaLabel={translate(changeRequestCopy("chat.workStatus.action.openPr", prTerm()))}
-              iconColor={`var(--pr-${pr.visualState})`}
-              label={pr.title ?? translate(changeRequestCopy("chat.workStatus.pr.untitled", prTerm()))}
-              labelDir={pr.title ? "auto" : undefined}
-              value={(
-                <WorkStatusPill
-                  color={`var(--pr-${pr.visualState})`}
-                  background={`color-mix(in srgb, var(--pr-${pr.visualState}) 18%, transparent)`}
-                >
-                  {pr.draft ? t("chat.workStatus.pr.draft") : prReference(pr.number)}
-                </WorkStatusPill>
-              )}
+              testID={part("changes")}
+              icon="file-edit"
+              onClick={canOpenGit() ? openChanges : undefined}
+              ariaLabel={t("chat.workStatus.action.openChanges")}
+              label={files.files === 1
+                ? t("chat.workStatus.git.changedFileSingle", { count: files.files })
+                : t("chat.workStatus.git.changedFilePlural", { count: files.files })}
+              value={files.hasStats && (files.additions > 0 || files.deletions > 0) ? (
+                <DiffCount added={files.additions} removed={files.deletions} />
+              ) : undefined}
             />
-            {pr.checks && pr.checks.total > 0 ? (
+          ) : null;
+        }}
+
+        {() => {
+          const pr = prSummary();
+          return pr ? (
+            <>
               <WorkStatusRow
-                testID={part("checks")}
-                icon="checkbox-circle"
+                testID={part("pr")}
+                icon="git-pull-request"
                 onClick={openPr()}
                 ariaLabel={translate(changeRequestCopy("chat.workStatus.action.openPr", prTerm()))}
-                label={t("chat.workStatus.pr.checks")}
-                muted
-                tooltip={prChecksTooltip(pr.checks, translate)}
-                value={<PrChecksValue checks={pr.checks} />}
+                iconColor={`var(--pr-${pr.visualState})`}
+                label={pr.title ?? translate(changeRequestCopy("chat.workStatus.pr.untitled", prTerm()))}
+                labelDir={pr.title ? "auto" : undefined}
+                value={(
+                  <WorkStatusPill
+                    color={`var(--pr-${pr.visualState})`}
+                    background={`color-mix(in srgb, var(--pr-${pr.visualState}) 18%, transparent)`}
+                  >
+                    {pr.draft ? t("chat.workStatus.pr.draft") : prReference(pr.number)}
+                  </WorkStatusPill>
+                )}
               />
-            ) : null}
-          </>
-        ) : null}
+              {pr.checks && pr.checks.total > 0 ? (
+                <WorkStatusRow
+                  testID={part("checks")}
+                  icon="checkbox-circle"
+                  onClick={openPr()}
+                  ariaLabel={translate(changeRequestCopy("chat.workStatus.action.openPr", prTerm()))}
+                  label={t("chat.workStatus.pr.checks")}
+                  muted
+                  tooltip={prChecksTooltip(pr.checks, translate)}
+                  value={<PrChecksValue checks={pr.checks} />}
+                />
+              ) : null}
+            </>
+          ) : null;
+        }}
       </WorkStatusSection>
     );
   };

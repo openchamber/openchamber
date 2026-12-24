@@ -7,6 +7,7 @@ import type { WorkStatusPanelSectionId, WorkStatusSectionId } from "@/components
 import type { WorkStatusSectionLayout } from "@/components/chat/work-status/useWorkStatusSectionLayout";
 import type { InstalledGuest } from "@/lib/guests/types";
 
+import { liveProps } from "./live-props";
 import { WorkStatusContextSection } from "./work-status-context-section";
 import { WorkStatusExtensionSection } from "./work-status-extension-section";
 import { WorkStatusGoalRow } from "./work-status-goal-row";
@@ -59,8 +60,8 @@ export function WorkStatusSectionList(props: WorkStatusSectionListProps) {
     if (session) return props.observeSessionRecord?.(session);
   });
   const secondary = {
-    usage: () => <WorkStatusUsageSection {...props.sections?.usage} visible={visible()} directory={props.directory} testID={part("usage")} />,
-    telemetry: () => <WorkStatusTelemetrySection {...props.sections?.telemetry} sessionId={props.sessionId} directory={props.directory} testID={part("telemetry")} />,
+    usage: () => <WorkStatusUsageSection {...liveProps(() => props.sections?.usage ?? {})} visible={visible()} directory={props.directory} testID={part("usage")} />,
+    telemetry: () => <WorkStatusTelemetrySection {...liveProps(() => props.sections?.telemetry ?? {})} sessionId={props.sessionId} directory={props.directory} testID={part("telemetry")} />,
     subagents: () => <WorkStatusSubagentsSection
       rows={props.sections?.subagents?.rows}
       openSubagentsPanel={props.sections?.subagents?.openSubagentsPanel}
@@ -70,8 +71,8 @@ export function WorkStatusSectionList(props: WorkStatusSectionListProps) {
       directory={props.directory}
       testID={part("subagents")}
     />,
-    tasks: () => <WorkStatusTasksSection {...props.sections?.tasks} sessionId={props.sessionId} testID={part("tasks")} />,
-    workflows: () => <WorkStatusWorkflowsSection {...props.sections?.workflows} sessionId={props.sessionId} directory={props.directory} testID={part("workflows")} />,
+    tasks: () => <WorkStatusTasksSection {...liveProps(() => props.sections?.tasks ?? {})} sessionId={props.sessionId} testID={part("tasks")} />,
+    workflows: () => <WorkStatusWorkflowsSection {...liveProps(() => props.sections?.workflows ?? {})} sessionId={props.sessionId} directory={props.directory} testID={part("workflows")} />,
     mcp: () => <WorkStatusMcpSection
       resolvedDirectory={props.sections?.mcp?.resolvedDirectory}
       mcpStatus={props.sections?.mcp?.mcpStatus}
@@ -84,8 +85,8 @@ export function WorkStatusSectionList(props: WorkStatusSectionListProps) {
       directory={props.directory}
       testID={part("mcp")}
     />,
-    pinned: () => <WorkStatusPinnedSection {...props.sections?.pinned} sessionId={props.sessionId} directory={props.directory} testID={part("pinned")} />,
-    contextSources: () => <WorkStatusContextSection {...props.sections?.context} sessionId={props.sessionId} directory={props.directory} testID={part("contextSources")} />,
+    pinned: () => <WorkStatusPinnedSection {...liveProps(() => props.sections?.pinned ?? {})} sessionId={props.sessionId} directory={props.directory} testID={part("pinned")} />,
+    contextSources: () => <WorkStatusContextSection {...liveProps(() => props.sections?.context ?? {})} sessionId={props.sessionId} directory={props.directory} testID={part("contextSources")} />,
   } satisfies Record<Exclude<WorkStatusSectionId, "session" | "repository">, () => JSX.Element>;
 
   const renderSection = (id: WorkStatusPanelSectionId, primary: { session: JSX.Element; repository: JSX.Element }) => {

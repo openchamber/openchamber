@@ -47,6 +47,7 @@ import { isSessionBeingCreated } from "../composer/first-sends";
 import { clearSessionGoal, setSessionGoal, setSessionGoalStatus } from "../goals/goal-actions";
 import { observeGoalObjective } from "../goals/goal-objective";
 import { observeGoalCheckAvailable } from "../goals/goal-state";
+import { heldFigures } from "./held-figures";
 import { forgetHistoryWindow, readHistoryWindow } from "./history-window";
 import { ChildOpensHere, openChildSession as openChild } from "../surfaces/open-child";
 
@@ -98,10 +99,15 @@ export function shownCost(rollup: SubagentCostRollup, sessionHeld: boolean, ownC
   return sessionHeld ? rollup : { totalCost: ownCost, ownCost: ownCost ?? 0, subagentCost: 0, subagentCount: 0 };
 }
 
-export function createWorkStatusSections(scope: WorkStatusSectionScope, sources: WorkStatusSources = NATIVE_WORK_STATUS_SOURCES): Accessor<WorkStatusSectionInputs> {
+export function createWorkStatusSections(scope: WorkStatusSectionScope, sources: WorkStatusSources = NATIVE_WORK_STATUS_SOURCES) {
   const records = signal<readonly SessionRecord[]>([]);
   const sessionCost = signal<number | null>(null);
   const knowledge = signal<SessionKnowledgeSummary>(EMPTY_KNOWLEDGE);
+
+  const { held, settle } = heldFigures(() => {
+    const sessionId = scope.sessionId();
+    return scope.working() || !sessionId || isSessionBeingCreated(sessionId) ? null : sessionId;
+  });
 
   const recent = new Map<string, { records: readonly SessionRecord[]; cost: number | null; knowledge: SessionKnowledgeSummary }>();
   const keep = (sessionId: string) => {
@@ -110,32 +116,41 @@ export function createWorkStatusSections(scope: WorkStatusSectionScope, sources:
     for (const id of recent.keys()) if (recent.size > KEPT_CHATS) recent.delete(id);
   };
   let shownSession: string | null = null;
+  let readSession: string | null = null;
   let workedSession: string | null = null;
   effect(() => {
     const sessionId = scope.sessionId();
     const directory = scope.directory();
+    const working = scope.working();
     if (sessionId !== shownSession) {
-      if (shownSession) keep(shownSession);
+      if (shownSession && readSession === shownSession) keep(shownSession);
       shownSession = sessionId;
+      readSession = null;
       const kept = sessionId ? recent.get(sessionId) : undefined;
+      if (kept) readSession = sessionId;
       untracked(() => batch(() => {
         records.set(kept?.records ?? []);
         sessionCost.set(kept?.cost ?? null);
         knowledge.set(kept?.knowledge ?? EMPTY_KNOWLEDGE);
+        settle(kept ? sessionId : null);
       }));
     }
-    const working = scope.working();
     if (working) workedSession = sessionId;
     if (working || !sessionId || isSessionBeingCreated(sessionId)) return;
     if (workedSession === sessionId) forgetHistoryWindow(sessionId, directory);
     workedSession = null;
     let cancelled = false;
-    void sources.messages(sessionId, directory)
-      .then((items) => { if (!cancelled) records.set([...items].sort(byCreated)); })
+    const readMessages = sources.messages(sessionId, directory)
+      .then((items) => {
+        if (cancelled) return;
+        readSession = sessionId;
+        records.set([...items].sort(byCreated));
+      })
       .catch((error) => console.warn("[work-status] failed to read session messages", error));
-    void sources.session(sessionId, directory)
+    const readCost = sources.session(sessionId, directory)
       .then((session) => { if (!cancelled) sessionCost.set(session.cost ?? null); })
       .catch((error) => console.warn("[work-status] failed to read the session", error));
+    void Promise.all([readMessages, readCost]).then(() => { if (!cancelled) settle(sessionId); });
     return () => { cancelled = true; };
   });
 
@@ -301,21 +316,26 @@ export function createWorkStatusSections(scope: WorkStatusSectionScope, sources:
     skillCount: skillCount(),
     mcpCount: mcpCount(),
   }), sameJson);
+  const shownMessages = held(messages);
+  const shownLimit = held(contextLimit);
+  const shownTotal = held(cost);
+  const shownTelemetry = held(telemetry);
+  const shownContext = held(context);
   const sections: WorkStatusSectionInputs = {
     primary: {
       get gitStatus() { return gitStatus(); },
       get projectLabel() { return projectLabel() ?? undefined; },
-      get sessionMessages() { return messages(); },
-      get contextLimit() { return contextLimit(); },
-      get costRollup() { return cost(); },
+      get sessionMessages() { return shownMessages(); },
+      get contextLimit() { return shownLimit(); },
+      get costRollup() { return shownTotal(); },
       get costSettings() { return costSettings(); },
     },
     get usage() { return { usage: usageSection() }; },
     goal: goalSection,
-    get telemetry() { return telemetry(); },
+    get telemetry() { return shownTelemetry(); },
     get tasks() { return { todos: todos() }; },
     get subagents() { return { rows: subagentRows(), openSubagentsPanel, openChildSession }; },
-    get context() { return context(); },
+    get context() { return shownContext(); },
   };
-  return () => sections;
+  return Object.assign(() => sections, { messages, contextLimit, cost });
 }

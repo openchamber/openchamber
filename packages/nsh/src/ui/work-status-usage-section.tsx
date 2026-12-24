@@ -19,6 +19,7 @@ import { useConfigStore } from "@/stores/useConfigStore";
 import { useUIStore } from "@/stores/useUIStore";
 import type { QuotaProviderId, UsageLimitReset } from "@/types";
 
+import { select } from "../state/bind";
 import { t, translate } from "../lib/i18n";
 import { dateToLocaleString } from "../lib/i18n/intl";
 import { currentIntlLocale } from "../lib/i18n";
@@ -95,7 +96,7 @@ function UsageProviderFold(props: {
   children?: JSX.Element;
 }) {
   const sectionId = `usage:provider:${props.providerId}`;
-  const expanded = () => useUIStore((state) => state.workStatusExpandedSections[sectionId]) ?? true;
+  const expanded = select(useUIStore, (state) => state.workStatusExpandedSections[sectionId] ?? true);
   return (
     <>
       <WorkStatusRow
@@ -121,7 +122,7 @@ function UsageRows(props: {
   actions?: (row: UsageLimitRow) => JSX.Element[] | undefined;
 }) {
   const format = props.usage.format;
-  const timeFormatPreference = () => useUIStore((state) => state.timeFormatPreference);
+  const timeFormatPreference = select(useUIStore, (state) => state.timeFormatPreference);
   return (
     <>
       {props.rows.map((row) => {
@@ -300,6 +301,8 @@ function ProviderAccounts(props: { usage: WorkStatusUsage; providerId: QuotaProv
 export function WorkStatusUsageSection(props: WorkStatusUsageSectionProps) {
   const accountMode = signal(false);
   const visible = () => props.visible !== false;
+  const usageExpanded = select(useUIStore, (state) => state.workStatusExpandedSections.usage);
+  const currentProviderId = select(useConfigStore, (state) => state.currentProviderId);
 
   effect(() => {
     const usage = props.usage;
@@ -311,8 +314,6 @@ export function WorkStatusUsageSection(props: WorkStatusUsageSectionProps) {
     const usage = props.usage;
     if (!usage) return null;
     const groups = usage.groups;
-    const usageExpanded = useUIStore((state) => state.workStatusExpandedSections.usage);
-    const currentProviderId = useConfigStore((state) => state.currentProviderId);
     const requestedProviders = usage.dropdownProviderIds.filter((id) => !usage.format.isExtensionQuotaProviderId(id)).join(",");
     const accountsReachable = !usage.isVSCode && usage.machine === null && requestedProviders !== "";
     const hasAccountMode = accountsReachable && usage.hasSeveralReadableAccounts;
@@ -336,7 +337,7 @@ export function WorkStatusUsageSection(props: WorkStatusUsageSectionProps) {
     }
 
     const modeLabel = usage.displayMode === "remaining" ? t("header.services.remaining") : t("header.services.used");
-    const headline = showAccounts ? null : pickUsageHeadline(groups, currentProviderId);
+    const headline = showAccounts ? null : pickUsageHeadline(groups, currentProviderId());
     const headlineMetric = headline
       ? usage.format.formatQuotaWindowValueLabel(
         headline.row.window,
@@ -412,11 +413,11 @@ export function WorkStatusUsageSection(props: WorkStatusUsageSectionProps) {
                 variant="ghost"
                 class="size-6 shrink-0 text-muted-foreground"
                 accessibilityLabel={t("settings.usage.sidebar.actions.refreshAria")}
-                disabled={refreshing || (showAccounts && !usageExpanded)}
+                disabled={refreshing || (showAccounts && !usageExpanded())}
                 onPress={() => {
                   if (showAccounts) usage.refreshAccounts();
                   usage.fetchQuotas(usage.dropdownProviderIds);
-                  if (usageExpanded) void usage.limitResets.refresh();
+                  if (usageExpanded()) void usage.limitResets.refresh();
                 }}
               >
                 <Icon name="refresh" class={cx("size-[0.8125rem]", refreshing && "animate-spin")} />

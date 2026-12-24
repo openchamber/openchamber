@@ -24,6 +24,21 @@ async function chats(side, { state, wait }, most) {
   if (rows.length < 4) throw Error(`Only ${rows.length} chats to switch between`)
   return rows
 }
+// The status column stays and only its words change, as in React. Counts what was taken out of it from now on.
+const countRemoved = `(() => {
+  window.__removed = 0
+  window.__removedParts = []
+  const column = (function find(root) {
+    for (const e of root.querySelectorAll("*")) {
+      if (e.getAttribute("data-testid") === "shell-status-column") return e
+      const inner = e.shadowRoot && find(e.shadowRoot)
+      if (inner) return inner
+    }
+  })(document)
+  if (column) new MutationObserver((list) => { for (const { removedNodes } of list) for (const n of removedNodes) if (n.nodeType === 1) { const size = 1 + n.querySelectorAll("*").length; window.__removed += size; window.__removedParts.push(size + " " + (n.getAttribute("data-testid") ?? n.localName) + " " + n.textContent.slice(0, 40)) } }).observe(column, { subtree: true, childList: true })
+  window.__column = column
+  return Boolean(column)
+})()`
 const presser = (side) => ({ row }) => side.click({ x: row.x + 30, y: row.cy })
 const chatTexts = async (side) => (await side.texts()).filter(({ box }) => box.x > LEFT && box.x < RIGHT && box.y > TOP && box.y < BOTTOM)
 
@@ -76,6 +91,8 @@ export const scenarios = [{
     const rows = await chats(side, { state, wait }, 8), press = presser(side)
     await side.evaluate(watcher)
     const wrong = [], drawn = []
+    const column = await side.evaluate(countRemoved)
+    if (kind !== "react" && !column) wrong.push("no status column")
     // The app starts with one of them open.
     const open = (await chatTexts(side)).map(({ text }) => text)
     const unread = rows.filter(({ said }) => !said.some((line) => open.some((text) => text.includes(line))))
@@ -97,6 +114,12 @@ export const scenarios = [{
       if (!shown || !came) wrong.push(`${row.title} never came`)
       if (skeleton || empty) wrong.push(`${row.title} was ${skeleton ? "a skeleton" : `empty for ${empty} ms`} first`)
     }
+    const removed = await side.evaluate("window.__removed")
+    const beside = (await side.texts()).filter(({ box }) => box.x > RIGHT).map(({ text }) => text).join(" ")
+    if (kind !== "react" && !(await side.evaluate("window.__column?.isConnected === true"))) wrong.push("the status column was replaced")
+    if (!/Project/.test(beside) || !/Turn stats .*\d+(\.\d+)?s/.test(beside)) wrong.push(`the status column lacks its figures: ${beside.slice(0, 200)}`)
+    console.log(`${kind.padEnd(5)} status column: ${removed} elements removed`)
+    if (removed > 20) wrong.push(`the status column was built again, ${removed} elements removed: ${(await side.evaluate("window.__removedParts")).join(" | ")}`)
     note("chats", drawn)
     await shot("first")
     if (kind !== "react" && wrong.length) throw Error(`Opening a chat for the first time: ${wrong.join("; ")}`)

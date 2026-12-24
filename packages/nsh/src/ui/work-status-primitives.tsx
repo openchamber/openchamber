@@ -2,6 +2,7 @@ import { computed, inputModality, Text, untracked, View } from "nsh";
 import type { JSX, TextStyle } from "nsh";
 import { useUIStore } from "@/stores/useUIStore";
 
+import { memo } from "../state/bind";
 import { cx } from "./class-names";
 import { Icon } from "./icon";
 import type { IconName } from "./icon";
@@ -40,14 +41,16 @@ const mixOf = (color: string | undefined) => {
 };
 
 function Slot(props: { node: JSX.Element; class?: string; testID?: string; style?: TextStyle }) {
+  const node = computed(() => props.node);
+  const textual = memo(() => isText(node()));
   return () =>
-    isText(props.node) ? (
+    textual() ? (
       <Text testID={props.testID} class={props.class} style={props.style}>
-        {String(props.node)}
+        {String(node())}
       </Text>
     ) : (
       <View testID={props.testID} class={props.class}>
-        {props.node}
+        {node()}
       </View>
     );
 }
@@ -82,9 +85,10 @@ export type WorkStatusSectionProps = {
 };
 
 export function WorkStatusSection(props: WorkStatusSectionProps) {
+  const trailing = computed(() => props.summary ?? props.subject);
+  const hasTrailing = memo(() => trailing() !== undefined && trailing() !== null);
   return () => {
     const touch = props.touch === true;
-    const trailing = props.summary ?? props.subject;
     return (
       <View testID={props.testID} class="flex-col">
         <View testID={part(props.testID, "heading")} class={cx("flex-row items-center gap-2", touch ? "mb-1.5 min-h-6 px-2.5" : "mb-0.5 h-6 px-1")}>
@@ -92,8 +96,8 @@ export function WorkStatusSection(props: WorkStatusSectionProps) {
           <Text testID={part(props.testID, "title")} role="header" accessibilityLevel={3} class={cx(touch ? TOUCH_HEADING_CLASS : HEADING_CLASS, "min-w-0 flex-1 truncate")}>
             {props.title}
           </Text>
-          {trailing !== undefined && trailing !== null ? (
-            <Slot node={trailing} testID={part(props.testID, "summary")} style={AUTO} class={cx(SUMMARY_CLASS, touch ? SUMMARY_TOUCH_CLASS : SUMMARY_DESKTOP_CLASS)} />
+          {hasTrailing() ? (
+            <Slot node={trailing()} testID={part(props.testID, "summary")} style={AUTO} class={cx(SUMMARY_CLASS, touch ? SUMMARY_TOUCH_CLASS : SUMMARY_DESKTOP_CLASS)} />
           ) : null}
         </View>
         {touch ? <TouchCard testID={part(props.testID, "card")}>{props.children}</TouchCard> : props.children}
@@ -122,7 +126,7 @@ export type WorkStatusCollapsibleSectionProps = {
 export function WorkStatusCollapsibleSection(props: WorkStatusCollapsibleSectionProps) {
   const expanded = computed(() => useUIStore((state) => state.workStatusExpandedSections[props.id]) ?? props.defaultExpanded ?? false);
   const actionLayout = () => props.actionLayout ?? "inline";
-  const hasSummary = computed(() => props.summary !== undefined && props.summary !== null);
+  const hasSummary = memo(() => props.summary !== undefined && props.summary !== null);
   const summaryText = () => hasSummary() && isText(props.summary) ? String(props.summary) : undefined;
   const chevron = () => expanded() ? "arrow-down-s" : "arrow-right-s";
   const toggle = () => useUIStore.getState().setWorkStatusSectionExpanded(props.id, !untracked(expanded));
@@ -222,6 +226,11 @@ export type WorkStatusRowProps = {
 
 export function WorkStatusRow(props: WorkStatusRowProps) {
   const hint = useKeyboardHint();
+  const label = computed(() => props.label);
+  const value = computed(() => props.value);
+  const hasValue = memo(() => value() !== undefined && value() !== null);
+  const textValue = memo(() => isText(value()));
+  const pressable = memo(() => Boolean(props.onClick));
   return () => {
     const touch = props.touch === true;
     const twoLines = props.detail !== undefined && props.detail !== null;
@@ -240,7 +249,7 @@ export function WorkStatusRow(props: WorkStatusRowProps) {
     const firstLine = (
       <>
         <Slot
-          node={props.label}
+          node={label()}
           testID={part(props.testID, "label")}
           style={labelStyle}
           class={cx(
@@ -250,12 +259,12 @@ export function WorkStatusRow(props: WorkStatusRowProps) {
             props.muted && "text-muted-foreground",
           )}
         />
-        {props.value !== undefined && props.value !== null ? (
+        {hasValue() ? (
           <View
             testID={part(props.testID, "value")}
             class={cx("shrink-0 flex-row items-center gap-1.5 tabular-nums text-foreground", touch ? "text-[13.5px] leading-[20px] font-medium" : "text-[13px] leading-[19.5px]")}
           >
-            {isText(props.value) ? <Text>{String(props.value)}</Text> : props.value}
+            {textValue() ? <Text>{String(value())}</Text> : value()}
           </View>
         ) : null}
       </>
@@ -284,12 +293,15 @@ export function WorkStatusRow(props: WorkStatusRowProps) {
       touch ? cx("min-h-11 gap-3 rounded-xl px-2.5", twoLines && "py-1.5") : cx("gap-2 rounded-md px-1", twoLines ? "py-[3px]" : "h-[26px]"),
       props.class,
     );
-    const name = props.ariaLabel ?? (isText(props.label) ? String(props.label) : undefined);
-    const row = props.onClick ? (
+    const name = () => {
+      const text = label();
+      return props.ariaLabel ?? (isText(text) ? String(text) : undefined);
+    };
+    const row = pressable() ? (
       <TooltipPressable
         testID={props.testID}
         role="button"
-        accessibilityLabel={name}
+        accessibilityLabel={name()}
         accessibilityState={props.expanded === undefined ? undefined : { expanded: props.expanded }}
         onPress={() => {
           if (inputModality() !== "keyboard") hint.dismiss();

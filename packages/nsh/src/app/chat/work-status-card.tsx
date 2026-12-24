@@ -129,11 +129,11 @@ export function createWorkStatusCard(input: WorkStatusCardInput): WorkStatusCard
 
   const fillTokens = memo(() => {
     if (!input.sessionId()) return null;
-    const fill = findLatestContextFill(sections().primary?.sessionMessages ?? []);
+    const fill = findLatestContextFill(sections.messages());
     return !fill ? null : fill.state === "measured" ? fill.totalTokens : COMPACTED;
   });
-  const contextLimit = memo(() => sections().primary?.contextLimit ?? 0);
-  const totalCost = memo(() => sections().primary?.costRollup?.totalCost ?? null);
+  const contextLimit = memo(() => sections.contextLimit() ?? 0);
+  const totalCost = memo(() => sections.cost().totalCost);
   const owner = {};
   effect(() => {
     const sessionId = input.sessionId();
