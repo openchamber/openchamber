@@ -63,6 +63,8 @@ import icon_time from "./time.svg";
 
 The native body uses the on-screen scroller's normal width rather than React's CSS-only 6px width extension for the diff scroller. Its `ToolScrollableSection` uses a native scrollbar and gutter. `TodoWriteList` has no unit in the map; the pane renders its simple status list with the shared `TODO_STATUS_ICON` and `todoWriteItems`, without another registration.
 
+React writes `space-y-0.5` on a question and `mt-0.5` on its options. The browser merges those margins into one 2px gap. A native `gap-0.5` adds to a margin, so the options carry no margin here or in the live chat row, `src/chat/TranscriptToolDetails.tsx`.
+
 ## Keyboard and focus
 
 - Inline or header diff controls preserve the same order: layout toggle when there is a rendered diff, then Open file at first change and Open file diff. Each is a named control reached by Tab and activated by Enter or Space. The header controls exist only when expanded; focus and hover use the same anchored tooltip. The header can delegate tooltip presentation to its owner.

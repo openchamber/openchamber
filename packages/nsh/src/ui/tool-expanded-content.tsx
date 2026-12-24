@@ -248,7 +248,7 @@ export function ToolExpandedContent(props: ToolExpandedContentProps) {
             {entry.header ? <Text class={cx(MICRO, "text-muted-foreground")}>{entry.header}</Text> : null}
             <FormMarkdown content={entry.question} size="meta" className="text-foreground" />
             {entry.options.length > 0 ? (
-              <View class="items-start gap-1 mt-0.5">
+              <View class="items-start gap-1">
                 {entry.options.map((option, optionIndex) => (
                   <Text testID={partId(props.testID, `question-${index}-option-${optionIndex}`)} class={cx(MICRO, "max-w-full rounded bg-tile-inset px-1.5 py-0.5 text-muted-foreground")}>{option.label}</Text>
                 ))}

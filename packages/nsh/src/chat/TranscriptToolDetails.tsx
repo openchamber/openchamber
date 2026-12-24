@@ -59,7 +59,7 @@ function QuestionBody(props: { partId: string; completed: boolean }) {
               {question.header ? <Text class={`${MICRO} text-muted-foreground`}>{question.header}</Text> : null}
               <FormMarkdown content={question.question} size="meta" className="text-foreground" />
               {question.options.length > 0 ? (
-                <View class="mt-0.5 flex-col items-start gap-1">
+                <View class="flex-col items-start gap-1">
                   {question.options.map((option) => (
                     <View class="max-w-full rounded-[6px] bg-tile-inset px-1.5 py-0.5">
                       <Text class={`${MICRO} text-muted-foreground`}>{option.label}</Text>
