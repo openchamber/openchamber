@@ -59,21 +59,21 @@ test('the server says whether this window may send a typed value, and a server o
   globalThis.fetch = Object.assign(async () => answer(), realFetch);
   try {
     configureRuntimeUrlResolver({ apiBaseUrl: 'http://localhost:3631' });
-    expect((await readSecretConnection())?.canSendValues).toBe(false);
+    expect((await readSecretConnection(8_000))?.canSendValues).toBe(false);
     answer = () => json(200, JSON.stringify({ canSendValues: true }));
     configureRuntimeUrlResolver({ apiBaseUrl: 'http://192.168.1.36:3631' });
-    expect((await readSecretConnection())?.canSendValues).toBe(true);
+    expect((await readSecretConnection(8_000))?.canSendValues).toBe(true);
 
     answer = () => json(404, JSON.stringify({ error: 'Not Found' }));
     const judged: Array<[string, boolean | undefined]> = [];
     for (const base of ['http://192.168.1.36:3631', 'https://hub.example.com', 'http://127.0.0.1:3631', 'http://localhost:3631', 'http://[::1]:3631']) {
       configureRuntimeUrlResolver({ apiBaseUrl: base });
-      judged.push([base, (await readSecretConnection())?.canSendValues]);
+      judged.push([base, (await readSecretConnection(8_000))?.canSendValues]);
     }
     expect(judged).toEqual([['http://192.168.1.36:3631', false], ['https://hub.example.com', true], ['http://127.0.0.1:3631', true], ['http://localhost:3631', true], ['http://[::1]:3631', true]]);
 
     answer = () => { throw new TypeError('Failed to fetch'); };
-    expect(await readSecretConnection()).toBeNull();
+    expect(await readSecretConnection(8_000)).toBeNull();
   } finally {
     globalThis.fetch = realFetch;
     configureRuntimeUrlResolver({});
@@ -89,18 +89,18 @@ test('a signed-out connection read is read again, and any other answer without t
     const read: Array<[number, boolean | null]> = [];
     for (const [status, body] of [[401, '{"error":"sign in"}'], [403, '{"error":"forbidden"}'], [500, 'Internal Server Error'], [502, 'Bad Gateway'], [503, '{"error":"proxy"}']] as const) {
       answer = () => json(status, body);
-      read.push([status, (await readSecretConnection())?.canSendValues ?? null]);
+      read.push([status, (await readSecretConnection(8_000))?.canSendValues ?? null]);
     }
     expect(read).toEqual([[401, null], [403, true], [500, true], [502, true], [503, true]]);
     configureRuntimeUrlResolver({ apiBaseUrl: 'http://192.168.1.36:3631' });
     answer = () => json(502, 'Bad Gateway');
-    expect((await readSecretConnection())?.canSendValues).toBe(false);
+    expect((await readSecretConnection(8_000))?.canSendValues).toBe(false);
     configureRuntimeUrlResolver({ apiBaseUrl: 'https://hub.example.com' });
 
     answer = () => new Response('<!doctype html><title>OpenCode</title>', { status: 200, headers: { 'content-type': 'text/html' } });
-    expect((await readSecretConnection())?.canSendValues).toBe(true);
+    expect((await readSecretConnection(8_000))?.canSendValues).toBe(true);
     configureRuntimeUrlResolver({ apiBaseUrl: 'http://192.168.1.36:3631' });
-    expect((await readSecretConnection())?.canSendValues).toBe(false);
+    expect((await readSecretConnection(8_000))?.canSendValues).toBe(false);
   } finally {
     globalThis.fetch = realFetch;
     configureRuntimeUrlResolver({});
@@ -114,7 +114,7 @@ test('a connection read the server never answers ends after eight seconds as no 
   try {
     configureRuntimeUrlResolver({ apiBaseUrl: 'https://hub.example.com' });
     let settled = false;
-    const read = readSecretConnection().finally(() => {
+    const read = readSecretConnection(8_000).finally(() => {
       settled = true;
     });
     jest.advanceTimersByTime(7_999);

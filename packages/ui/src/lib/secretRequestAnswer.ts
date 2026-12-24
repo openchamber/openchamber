@@ -31,8 +31,6 @@ const connectionSchema = z.object({ canSendValues: z.boolean() });
 
 export type SecretConnection = { canSendValues: boolean; route: SecretRoute };
 
-const CONNECTION_READ_DEADLINE_MS = 8_000;
-
 const judgeConnection = async (signal: AbortSignal): Promise<boolean | null> => {
     const response = await runtimeFetch(CONNECTION_PATH, { signal });
     if (response.status === 401) return null;
@@ -40,10 +38,10 @@ const judgeConnection = async (signal: AbortSignal): Promise<boolean | null> => 
     return answered?.success ? answered.data.canSendValues : reachesServerSecurely(CONNECTION_PATH);
 };
 
-export async function readSecretConnection(): Promise<SecretConnection | null> {
+export async function readSecretConnection(deadlineMs: number): Promise<SecretConnection | null> {
     const route = captureSecretRoute();
     const controller = new AbortController();
-    const canSendValues = await withDeadline(CONNECTION_READ_DEADLINE_MS, judgeConnection(controller.signal), 'The secret connection read').catch(() => {
+    const canSendValues = await withDeadline(deadlineMs, judgeConnection(controller.signal), 'The secret connection read').catch(() => {
         controller.abort();
         return null;
     });

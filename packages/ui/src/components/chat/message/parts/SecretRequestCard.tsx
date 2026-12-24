@@ -34,12 +34,20 @@ function SecretInput({ value, onChange, placeholder, ariaLabel, disabled, locked
 }) {
     const { t } = useI18n();
     const [revealed, setRevealed] = React.useState(false);
+    const [blankWhileLocked, setBlankWhileLocked] = React.useState(false);
+    if (locked && revealed) {
+        setRevealed(false);
+        setBlankWhileLocked(true);
+    }
+    if (!locked && blankWhileLocked) setBlankWhileLocked(false);
     return (
         <div className="relative min-w-0 flex-1">
             <Input
-                type={revealed ? 'text' : 'password'}
-                value={value}
-                onChange={(event) => onChange(event.target.value)}
+                type={revealed || blankWhileLocked ? 'text' : 'password'}
+                value={blankWhileLocked ? '' : value}
+                onChange={(event) => {
+                    if (!locked) onChange(event.target.value);
+                }}
                 placeholder={placeholder}
                 aria-label={ariaLabel}
                 autoComplete="one-time-code"
@@ -187,7 +195,7 @@ export function SecretRequestCard({ part, request }: { part: ToolPart; request: 
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
             toast.error(t('chat.secretRequest.saveFailed'), { description: message });
-            void Promise.all([refreshConnection(), machine ? refresh() : undefined]);
+            void Promise.all([refreshConnection('value' in answer), machine ? refresh() : undefined]);
         } finally {
             setBusy(false);
         }
@@ -297,7 +305,7 @@ export function SecretRunCard({ part, run }: { part: ToolPart; run: RequestedSec
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
             toast.error(t('chat.secretRun.sendFailed'), { description: message });
-            void Promise.all([refresh(), refreshConnection()]);
+            void Promise.all([refresh(), refreshConnection('values' in answer && Object.keys(answer.values).length > 0)]);
         } finally {
             setBusy(false);
         }

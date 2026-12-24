@@ -5,37 +5,50 @@ import { subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { afterDelay } from '@/lib/timing/afterDelay';
 
 const RETRY_MS = 2_000;
-const idleLoad = async () => undefined;
+const FIRST_READ_DEADLINE_MS = 8_000;
+const LAST_READ_DEADLINE_MS = 64_000;
+const idleRefresh = async () => undefined;
 
 export function useSecretConnection(enabled: boolean) {
   const [connection, setConnection] = React.useState<SecretConnection | null>(null);
-  const loadRef = React.useRef<() => Promise<void>>(idleLoad);
+  const refreshRef = React.useRef<(afterTypedValue: boolean) => Promise<void>>(idleRefresh);
   React.useEffect(() => {
     if (!enabled) return;
     let current = true;
     let generation = 0;
+    let deadline = FIRST_READ_DEADLINE_MS;
+    let reading: Promise<void> | null = null;
     let cancelRetry: () => void = () => undefined;
-    const load = async () => {
+    const load = () => {
       cancelRetry();
       const mine = ++generation;
-      const next = await readSecretConnection();
-      if (!current || mine !== generation) return;
-      setConnection(next);
-      if (!next) cancelRetry = afterDelay(RETRY_MS, () => void load());
+      reading = readSecretConnection(deadline).then((next) => {
+        if (!current || mine !== generation) return;
+        reading = null;
+        deadline = next ? FIRST_READ_DEADLINE_MS : Math.min(deadline * 2, LAST_READ_DEADLINE_MS);
+        setConnection(next);
+        if (!next) cancelRetry = afterDelay(RETRY_MS, () => void load());
+      });
+      return reading;
     };
-    loadRef.current = load;
+    refreshRef.current = (afterTypedValue) => {
+      if (!afterTypedValue) return reading ?? load();
+      setConnection(null);
+      return load();
+    };
     void load();
     const unsubscribe = subscribeRuntimeEndpointChanged(() => {
       setConnection(null);
+      deadline = FIRST_READ_DEADLINE_MS;
       void load();
     });
     return () => {
       current = false;
-      loadRef.current = idleLoad;
+      refreshRef.current = idleRefresh;
       cancelRetry();
       unsubscribe();
     };
   }, [enabled]);
-  const refreshConnection = React.useCallback(() => loadRef.current(), []);
+  const refreshConnection = React.useCallback((afterTypedValue = false) => refreshRef.current(afterTypedValue), []);
   return { connection, refreshConnection };
 }
