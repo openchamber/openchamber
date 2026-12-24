@@ -244,7 +244,7 @@ export function lastTurn(turns: readonly Turn[]): Turn | undefined {
 }
 export function finalMessage(turn: Turn): MessageShell | undefined {
   const last = turn.assistant.at(-1);
-  return last?.finish === "stop" && last.parts.some((part) => part.kind === "text" && part.hasVisibleText !== false) ? last : undefined;
+  return last?.finish === "stop" && last.parts.some((part) => part.kind === "text" && (part.live || part.hasVisibleText !== false)) ? last : undefined;
 }
 
 export function carryingTurn(turns: readonly Turn[], working: boolean): string | undefined {

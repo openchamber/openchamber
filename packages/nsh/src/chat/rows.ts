@@ -93,8 +93,8 @@ type Run = { phase: ToolPhase | null; items: Item[] };
 const isLive = (part: PartShell) => part.status === "pending" || part.status === "running" || part.status === "started";
 const hasText = (part: PartShell) => part.hasVisibleText ?? (part.live || part.preview == null || !isInvisibleText(part.preview));
 
-function isDrawn(part: PartShell, showReasoning: boolean): boolean {
-  if (part.kind === "text") return hasText(part);
+function isDrawn(part: PartShell, showReasoning: boolean, writing: boolean): boolean {
+  if (part.kind === "text") return hasText(part) || (part.live && !writing);
   if (part.kind === "reasoning") return showReasoning && hasText(part);
   if (part.kind !== "tool") return false;
   return isLive(part) || part.started == null || part.ended == null || part.ended >= part.started;
@@ -236,28 +236,30 @@ function turnError(message: MessageShell): Extract<Row, { kind: "footer" }>["err
   return notice ? { ...notice, responseBody: error.response?.body.trim() || undefined } : null;
 }
 
-function turnItems(turn: Turn, showReasoning: boolean): Item[] {
+const isWriting = (turn: Turn, message: MessageShell, live: boolean) => live && message.completed == null && message === turn.assistant.at(-1);
+
+function turnItems(turn: Turn, showReasoning: boolean, live: boolean): Item[] {
   return turn.assistant.flatMap((message) => {
     const notices = (at: "before" | "after") => (turn.inSteps ?? [])
       .filter((placed) => placed.messageId === message.id && placed.at === at)
       .map(({ notice }): Item => ({ messageId: message.id, notice }));
-    const parts = message.parts.filter((part) => isDrawn(part, showReasoning)).map((part): Item => ({ messageId: message.id, part }));
+    const parts = message.parts.filter((part) => isDrawn(part, showReasoning, isWriting(turn, message, live))).map((part): Item => ({ messageId: message.id, part }));
     return [...notices("before"), ...parts, ...notices("after")];
   });
 }
 
-function endsWithLine(turn: Turn, last: Row, showReasoning: boolean): boolean {
+function endsWithLine(turn: Turn, last: Row, showReasoning: boolean, live: boolean): boolean {
   const message = turn.assistant.at(-1);
   if (!message) return !turn.user;
   if (message.error != null) return false;
-  if (!message.parts.some((part) => isDrawn(part, showReasoning))) return true;
+  if (!message.parts.some((part) => isDrawn(part, showReasoning, isWriting(turn, message, live)))) return true;
   return (last.kind === "group" || last.kind === "fold") && message.finish !== "stop";
 }
 
-function withGapBelow(turn: Turn, rows: Row[], lineFollows: boolean, showReasoning: boolean): Row[] {
+function withGapBelow(turn: Turn, rows: Row[], lineFollows: boolean, showReasoning: boolean, live: boolean): Row[] {
   const last = rows.at(-1);
   if (!last || last.kind === "footer") return rows;
-  if (lineFollows && endsWithLine(turn, last, showReasoning)) return rows;
+  if (lineFollows && endsWithLine(turn, last, showReasoning, live)) return rows;
   return rows.with(-1, { ...last, gapBelow: true });
 }
 
@@ -300,7 +302,7 @@ export function turnRows(
       });
     }
   }
-  const items = turnItems(turn, reasoning.show);
+  const items = turnItems(turn, reasoning.show, live);
   const standing = new Map<string, boolean>();
   const standsAlone = (part: PartShell) => {
     const known = standing.get(part.id);
@@ -380,7 +382,7 @@ export function turnRows(
       changedFiles: summarizeChanges(items.flatMap(({ part }) => (part?.kind === "tool" ? [part] : [])), states).files,
     });
   }
-  return withGapBelow(turn, rows, around.lineFollows === true, reasoning.show);
+  return withGapBelow(turn, rows, around.lineFollows === true, reasoning.show, live);
 }
 
 function turnDurationMs(turn: Turn, last: MessageShell): number | null {

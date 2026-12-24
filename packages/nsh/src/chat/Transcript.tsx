@@ -238,7 +238,7 @@ export function Transcript(props: {
     scrollTo: (offset) => list?.scrollToOffset({ offset, animated: false }),
     scrollToEnd: () => list?.scrollToEnd({ animated: false }),
     streamingReply: () => untracked(store.rows).findLast((row) => row.kind === "text" && row.live)?.key ?? null,
-    running: () => untracked(store.busy),
+    running: () => untracked(store.running),
     reducedMotion: () => untracked(reduceMotion),
     onAtEndChange: (next) => props.onAtEndChange?.(next),
     following: props.initialScrollAtEnd ?? true,
@@ -248,7 +248,7 @@ export function Transcript(props: {
   cleanup(() => { list = undefined; });
   const viewport = signal<ListRef | null>(null);
   effect(() => {
-    store.busy();
+    store.running();
     untracked(follow.runningChanged);
   });
   effect(() => {

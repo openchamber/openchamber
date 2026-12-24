@@ -51,7 +51,7 @@ export function SideMessages(props: { sessionId: string; directory: string; boun
         filePanelDirectory={props.filePanelDirectory}
         refetch={async () => Data.followSide(props.sessionId)}
       />
-      {props.bar?.(store.busy)}
+      {props.bar?.(store.running)}
     </>
   );
 }
@@ -94,7 +94,7 @@ export function BtwMessages(props: {
   };
   const blocked = () => requests.permissions().length > 0 || requests.forms().length > 0;
   // React's sessionIsWorking: never while the fork waits on a permission or a form.
-  const working = () => !blocked() && (props.working || store.busy());
+  const working = () => !blocked() && (props.working || store.running());
   // React's readLastMessageState on the fork's newest prompt or answer, for its SessionErrorNotice.
   const lastMessage = computed((): LastMessageState => {
     store.rows();

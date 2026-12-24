@@ -74,7 +74,7 @@ test("the visit's baseline is the one known when the first rows are drawn; witho
       data: { sessions: () => [], opened: () => ({ session: sessionId, loaded: true }) },
       transcript: {
         rows: computed(() => (shownRows() ? rows : [])),
-        busy: signal(false),
+        running: computed(() => false),
         unreadReply: (since) => {
           asked.push(since);
           return findUnreadReply(turns, rows, since, false, owner);

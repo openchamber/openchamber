@@ -236,6 +236,8 @@ test("a session the server does not run is idle over an unanswered prompt, until
   expect(store.running()).toBe(true);
   await idle(true);
   expect(store.running()).toBe(false);
+  emit([{ kind: "replace", messages: [fromServer("m1")] }, { kind: "busy", busy: true }]);
+  expect(store.running()).toBe(false);
 
   active = { s: { type: "busy" } };
   emit([{ kind: "message", message: fromServer("m2") }]);

@@ -37,6 +37,13 @@ struct Entry {
     /// Made when a view first binds to the part; until then a change only
     /// updates the record.
     signals: Option<PartSignals>,
+    /// A streaming answer that shows something already.
+    shown: bool,
+}
+
+/// Whether `part` is a streaming answer that shows something.
+fn shows_live_text(part: &Part) -> bool {
+    part.live && part.kind == PartKind::Text && super::stream_commit::has_shown_streamed_text(&part.text)
 }
 
 /// A message as TSX sees it: everything but its parts' bodies.
@@ -104,7 +111,8 @@ pub struct PartShell {
     /// The start of a reasoning or user text part, on one line, for a
     /// collapsed row (at most 160 characters).
     pub preview: Option<SharedString>,
-    /// Visibility of the complete text, independently of the truncated preview.
+    /// Whether the text shows anything: the whole of it, independently of the
+    /// truncated preview, or what a streaming answer has committed so far.
     pub has_visible_text: Option<bool>,
     /// The answer text draws a UI block (an openui-lang fence).
     pub has_ui_block: bool,
@@ -286,8 +294,11 @@ fn shell_of_part(part: &Part, user: bool) -> PartShell {
         deletions,
         has_diff: tool.is_some_and(|tool| tool.patch().is_some()),
         preview: (part.kind == PartKind::Reasoning || user).then(|| preview(&part.text)),
-        has_visible_text: (!part.live && matches!(part.kind, PartKind::Text | PartKind::Reasoning))
-            .then(|| !super::stream_commit::is_invisible_text(&part.text)),
+        has_visible_text: match part.kind {
+            PartKind::Text if part.live => Some(super::stream_commit::has_shown_streamed_text(&part.text)),
+            PartKind::Text | PartKind::Reasoning if !part.live => Some(!super::stream_commit::is_invisible_text(&part.text)),
+            _ => None,
+        },
         has_ui_block: !user && part.kind == PartKind::Text && super::ui_blocks::has_ui_block(&part.text),
         finalized_content: (!part.live && part.ended.is_some() && part.kind == PartKind::Text).then(|| {
             use std::hash::{Hash, Hasher};
@@ -416,6 +427,7 @@ impl Store {
             let text_changed = entry.part.text != part.text;
             let live_changed = entry.part.live != part.live;
             entry.part = part;
+            entry.shown = shows_live_text(&entry.part);
             let Some(signals) = entry.signals else {
                 return structural;
             };
@@ -441,7 +453,8 @@ impl Store {
         if MISSED.with_borrow_mut(|missed| missed.remove(&part.id)) {
             self.writes.push(Box::new(|| global::<PartArrivals>().update(|arrivals| arrivals.0 += 1)));
         }
-        self.parts.insert(part.id.clone(), Entry { part, signals: None });
+        let shown = shows_live_text(&part);
+        self.parts.insert(part.id.clone(), Entry { part, signals: None, shown });
         true
     }
 
@@ -581,14 +594,22 @@ impl Store {
                         entry.part.text.push_str(&delta);
                         let first = !entry.part.live;
                         entry.part.live = true;
-                        let Some(signals) = entry.signals else { continue };
-                        let text = SharedString::from(entry.part.text.clone());
-                        self.writes.push(Box::new(move || {
-                            signals.text.set(text);
-                            if first {
-                                signals.live.set(true);
-                            }
-                        }));
+                        // A streaming answer takes its place among the steps
+                        // once it shows something, so that moment is structure.
+                        let appeared = !entry.shown && shows_live_text(&entry.part);
+                        entry.shown |= appeared;
+                        if let Some(signals) = entry.signals {
+                            let text = SharedString::from(entry.part.text.clone());
+                            self.writes.push(Box::new(move || {
+                                signals.text.set(text);
+                                if first {
+                                    signals.live.set(true);
+                                }
+                            }));
+                        }
+                        if appeared {
+                            self.queue_part(&mut changes, &part_id);
+                        }
                     }
                 }
                 Event::ToolCalled { part_id, input, start } => {
@@ -1112,6 +1133,25 @@ mod tests {
         let part = text_part("prt_early", "msg_1", "Hello");
         apply(vec![Event::PartUpdated(part)]);
         assert_eq!(signals.get_untracked().expect("the part").text.get_untracked().as_ref(), "Hello");
+    }
+
+    #[test]
+    fn a_streaming_answer_joins_the_steps_once_it_shows_something() {
+        let runtime = nsh_core::element::Runtime::default();
+        let _entered = runtime.enter();
+        let mut store = Store::default();
+        store.open(&history()).unwrap();
+        let mut live = text_part("prt_2", "msg_2", "");
+        live.live = true;
+        store.insert_part(live);
+        let seen = |store: &Store| shell_of_part(&store.parts["prt_2"].part, false).has_visible_text;
+        assert_eq!(seen(&store), Some(false));
+        store.apply(vec![Event::TextDelta { part_id: "prt_2".into(), delta: "Let me look".into() }]);
+        assert_eq!(seen(&store), Some(false));
+        assert!(!store.parts["prt_2"].shown);
+        store.apply(vec![Event::TextDelta { part_id: "prt_2".into(), delta: " first.\n\nNext".into() }]);
+        assert_eq!(seen(&store), Some(true));
+        assert!(store.parts["prt_2"].shown);
     }
 
     #[test]

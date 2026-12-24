@@ -4,7 +4,7 @@
 //! mirrors the suffix a drain changed; the session switch opens a fresh
 //! snapshot.
 
-use opencode_kit::model::{self, Message as KitMessage, Part as KitPart, ToolStatus as KitStatus};
+use opencode_kit::model::{self, Message as KitMessage, Part as KitPart, ToolStatus as KitStatus, Transcript as KitTranscript};
 
 use crate::transcript::model::{FileData, Message, Part, PartKind, Role, ToolCall, ToolStatus};
 use crate::transcript::source::{SessionInfo, Snapshot};
@@ -59,7 +59,7 @@ pub(super) fn mirror(from: usize, prepended: bool, streamed: bool) {
         let transcript = store.transcript.as_ref()?;
         if !mirrors_live_session(Slot::Main, &transcript.session) { return None; }
         let from = if store.revert.is_some() { 0 } else { from.min(transcript.messages.len()) };
-        Some((from, transcript.messages[from..].iter().map(message).collect::<Vec<_>>(), transcript.busy(), store.revert.clone(), store.revert_cut.clone()))
+        Some((from, transcript.messages[from..].iter().map(message).collect::<Vec<_>>(), working(transcript), store.revert.clone(), store.revert_cut.clone()))
     })
     .flatten();
     if let Some((from, messages, busy, revert, revert_cut)) = mirrored {
@@ -76,13 +76,31 @@ fn update_of(from: usize, prepended: bool, streamed: bool, shrank: bool) -> Live
     else { LiveUpdate::Suffix }
 }
 
+/// Whether the session works on its last turn. The engine says so while a
+/// step is open; between two steps no step is, and the run goes on until its
+/// idle marker.
+fn working(transcript: &KitTranscript) -> bool {
+    if transcript.busy() { return true; }
+    let last = transcript.messages.iter().rev().find(|message| match message {
+        KitMessage::Notice(notice) => matches!(notice.kind, model::NoticeKind::Idle),
+        _ => true,
+    });
+    matches!(last, Some(KitMessage::Assistant(step)) if finish(step) == Some("tool-calls"))
+}
+
+/// How the step ended: as the server says, else by what it did.
+fn finish(step: &model::Assistant) -> Option<&str> {
+    let called_tools = step.parts.iter().any(|part| matches!(part, KitPart::Tool(_)));
+    step.finish().or_else(|| step_finish(step.completed.is_some(), step.has_error(), called_tools))
+}
+
 /// [`mirror`] for the side session, into the side store.
 pub(super) fn mirror_side(from: usize) {
     let mirrored = with_store(|store| {
         let transcript = &store.side.as_ref()?.transcript;
         if !mirrors_live_session(Slot::Side, &transcript.session) { return None; }
         let from = from.min(transcript.messages.len());
-        Some((from, transcript.messages[from..].iter().map(message).collect::<Vec<_>>(), transcript.busy()))
+        Some((from, transcript.messages[from..].iter().map(message).collect::<Vec<_>>(), working(transcript)))
     })
     .flatten();
     if let Some((from, messages, busy)) = mirrored {
@@ -125,8 +143,7 @@ fn message(message: &KitMessage) -> (Message, Vec<Part>) {
         KitMessage::Assistant(step) => {
             let live = step.completed.is_none() && !step.has_error();
             let completed = step.completed.get().map(|at| at as f64);
-            let called_tools = step.parts.iter().any(|part| matches!(part, KitPart::Tool(_)));
-            let finish = step.finish().or_else(|| step_finish(completed.is_some(), step.has_error(), called_tools)).map(str::to_owned);
+            let finish = finish(step).map(str::to_owned);
             let model = step.model.as_deref();
             let parts = step
                 .parts
@@ -353,7 +370,7 @@ fn tool_status(status: &KitStatus) -> ToolStatus {
 
 #[cfg(test)]
 mod tests {
-    use super::{LiveUpdate, assistant_part, message, model, step_finish, update_of};
+    use super::{LiveUpdate, assistant_part, message, model, step_finish, update_of, working};
     use opencode_kit::model::{Message, Transcript, parse_wire_page, preview};
     use serde_json::{Value, json};
 
@@ -364,6 +381,23 @@ mod tests {
         assert_eq!(update_of(0, false, true, true), LiveUpdate::Replace);
         assert_eq!(update_of(3, false, true, false), LiveUpdate::Suffix);
         assert_eq!(update_of(0, true, false, false), LiveUpdate::Prepend);
+    }
+
+    #[test]
+    fn the_session_works_between_two_steps_until_its_run_ends() {
+        let step = |id: &str, finish: &str| json!({"id": id, "type": "assistant", "time": {"created": 1, "completed": 2}, "finish": finish,
+            "content": [{"id": format!("{id}_call"), "type": "tool", "name": "read", "time": {"created": 1, "completed": 2},
+                "state": {"status": "completed", "input": {}, "content": []}}]});
+        let mut transcript = Transcript { session: "s".into(), ..Transcript::default() };
+        transcript.merge(vec![model::parse_message(&step("msg_1", "tool-calls")).unwrap()]);
+        assert!(!transcript.busy());
+        assert!(working(&transcript));
+        transcript.apply_from("session.execution.interrupted", &json!({"sessionID": "s", "eventID": "evt_9"}), 3);
+        assert!(!working(&transcript));
+
+        let mut answered = Transcript { session: "s".into(), ..Transcript::default() };
+        answered.merge(vec![model::parse_message(&step("msg_2", "stop")).unwrap()]);
+        assert!(!working(&answered));
     }
 
     #[test]

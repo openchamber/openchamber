@@ -31,7 +31,7 @@ export function createEntryPosition(input: {
   data: Pick<ChatData, "sessions" | "opened" | "loadOlder" | "checkMessage">;
   transcript: Pick<
     ReturnType<typeof createTranscriptStore>,
-    "rows" | "busy" | "unreadReply" | "indexOfRowKey" | "indexOfAnchor" | "rowOfMessage" | "firstMessageId" | "scrollToEnd"
+    "rows" | "running" | "unreadReply" | "indexOfRowKey" | "indexOfAnchor" | "rowOfMessage" | "firstMessageId" | "scrollToEnd"
   >;
   sessionId: () => string | null;
   directory: () => string | null;
@@ -159,7 +159,7 @@ export function createEntryPosition(input: {
     showRowsInTime();
     current.visit ??= { since: readVisitBaseline(current.sessionId) };
     const row = data.sessions().find((candidate) => candidate.id === current.sessionId);
-    const working = transcript.busy() || row?.busy === true;
+    const working = transcript.running() || row?.busy === true;
     const unread = unreadReplyStart(transcript.unreadReply(current.visit.since, working), transcript.indexOfRowKey);
     const remembered = readSessionScrollPosition(current.key);
     if (unread) {

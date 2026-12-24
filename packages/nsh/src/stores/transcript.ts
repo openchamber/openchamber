@@ -516,8 +516,10 @@ export function createTranscriptStore(source: TranscriptSource) {
         reindex();
         whole = true;
       } else if (change.kind === "busy") {
+        const started = change.busy === true && !untracked(busy);
         busy.set(change.busy === true);
-        if (change.busy === true) askServerActive();
+        if (started) askServerActive();
+        else if (change.busy === true) readServerActive();
         touch(lastTurn(turns)?.id);
       }
     }
