@@ -266,6 +266,7 @@ The launch audit groups callers by their actual process target:
   through `helper-launch.js`, with `ELECTRON_RUN_AS_NODE` retained for desktop.
 - Dictation's worker: `fork` of `worker-process.js`, with the existing IPC,
   serialization and native-addon boundary unchanged.
+- `package-manager-worker.js`: worker thread for the first update check.
 - Build extensions, release mirror, tool-use bench and dev-server watcher:
   Node scripts register the hook before their server imports. Electron's dev
   launcher already preloads the hook and passes it to Electron; packaged

@@ -23,6 +23,7 @@ export const JAVASCRIPT_ENTRIES = [
   'server/lib/routing/iuliia/worker-process.js',
   'server/lib/git/repository-credential-helper.js',
   'server/lib/git/ssh-wrapper.js',
+  'server/lib/package-manager-worker.js',
 ];
 
 const NOT_IMPLEMENTATION = /(?:\.(?:test|spec|fixture|test-support|bench)\.|(?:^|\/)(?:tests?|__tests__|test-support)(?:\/|$)|-live-support\.)/;

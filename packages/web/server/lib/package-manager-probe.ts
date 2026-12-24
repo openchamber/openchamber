@@ -2,10 +2,17 @@ import { spawnSync } from 'node:child_process';
 import type { SpawnSyncOptionsWithStringEncoding, SpawnSyncReturns } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { SHARE_ENV, Worker } from 'node:worker_threads';
+import type { PackageManagerDetection } from './package-manager.js';
+import { compareVersions } from './version-order.js';
 
 const WINDOWS_SHIM_MANAGERS = new Set(['npm', 'pnpm', 'yarn']);
 const DEFAULT_PATHEXT = '.COM;.EXE;.BAT;.CMD';
 const DRIVE_OR_UNC_ROOTED_DIR = /^(?:[A-Za-z]:[\\/]|\\\\[^\\/]+[\\/][^\\/]+)/;
+const DETECTION_WORKER_TIMEOUT_MS = 120_000;
+const FIRST_BUN_WITH_SHARED_ENV = '1.4.0';
+
+let pendingDetection: Promise<PackageManagerDetection> | null = null;
 
 type ProbeEnv = Record<string, string | undefined>;
 
@@ -79,4 +86,33 @@ export function getCommandOutput(command: string, args: string[]) {
   } catch {
     return null;
   }
+}
+
+function runDetectionWorker() {
+  return new Promise<PackageManagerDetection>((resolve, reject) => {
+    const worker = new Worker(new URL('./package-manager-worker.js', import.meta.url), { workerData: process.argv[1] ?? null, env: SHARE_ENV });
+    const timeout = setTimeout(() => {
+      reject(new Error(`no answer within ${DETECTION_WORKER_TIMEOUT_MS / 1000} s`));
+      void worker.terminate();
+    }, DETECTION_WORKER_TIMEOUT_MS);
+    timeout.unref();
+    worker.once('message', resolve);
+    worker.once('error', reject);
+    worker.once('exit', (code) => {
+      clearTimeout(timeout);
+      reject(new Error(`exited with code ${code}`));
+    });
+  });
+}
+
+export function detectPackageManagerInWorker(detect: (fromWorker?: PackageManagerDetection) => PackageManagerDetection) {
+  const bun = process.versions.bun;
+  if (process.env.OPENCHAMBER_RUNTIME === 'desktop' || (bun && compareVersions(bun, FIRST_BUN_WITH_SHARED_ENV) < 0)) return Promise.resolve(detect());
+  pendingDetection ??= runDetectionWorker().then(detect, (error) => {
+    console.warn('[package-manager] Detection worker failed, detecting on the main thread:', error);
+    return detect();
+  }).finally(() => {
+    pendingDetection = null;
+  });
+  return pendingDetection;
 }
