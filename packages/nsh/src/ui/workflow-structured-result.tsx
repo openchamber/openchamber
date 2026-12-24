@@ -34,6 +34,7 @@ const toneStyle = (text: string) => {
 };
 
 const Narrow = context(false);
+const InTable = context(false);
 const ResultTestID = context<string | undefined>(undefined);
 
 const sub = (testID: string | undefined, part: string) => (testID ? `${testID}-${part}` : undefined);
@@ -46,9 +47,9 @@ function ResultBadge(props: { text: string }) {
   );
 }
 
-function ScalarText(props: { node: ResultScalar }) {
+function ScalarText(props: { node: ResultScalar; class?: string }) {
   return (
-    <Text class={cx("break-words", props.node.type === "string" ? "text-foreground" : "font-mono text-muted-foreground")}>
+    <Text class={cx("break-words", props.class, props.node.type === "string" ? "text-foreground" : "font-mono text-muted-foreground")}>
       {props.node.text}
     </Text>
   );
@@ -168,7 +169,7 @@ function TableRows(props: { columns: ResultColumn[]; rows: ResultRow[]; testID?:
             </View>
             {expanded() && detail ? (
               <View testID={sub(props.testID, `row-${index}-detail`)} class="border-b border-oc-edge-muted bg-oc-tile px-3 py-2.5 ps-6">
-                <ResultTree node={detail} compact />
+                <InTable.Provider value={true}><ResultTree node={detail} compact /></InTable.Provider>
               </View>
             ) : null}
           </>
@@ -243,6 +244,7 @@ function TableCards(props: { columns: ResultColumn[]; rows: ResultRow[]; testID?
 
 function ResultTree(props: { node: ResultNode; compact?: boolean; path?: readonly string[]; section?: string }) {
   const narrow = Narrow();
+  const inTable = InTable();
   const testID = ResultTestID();
   const path = props.path ?? [];
   const node = props.node;
@@ -257,15 +259,21 @@ function ResultTree(props: { node: ResultNode; compact?: boolean; path?: readonl
       return node.items.every((item) => item.kind === "scalar" || item.kind === "text") ? (
         <View class={`flex-col gap-0.5 ps-4 ${META}`}>
           {node.items.map((item) => (
-            <View class="flex-row items-baseline gap-1.5">
-              <Text class="-ms-3 w-1.5">•</Text>
-              <View class="min-w-0 flex-1"><ResultTree node={item} compact /></View>
+            <View class="relative min-w-0">
+              <View class="absolute start-[-14px] top-[7px] size-[4px] rounded-full bg-foreground" />
+              <ResultTree node={item} compact />
             </View>
           ))}
         </View>
       ) : (
         <View class="flex-col gap-1.5">
-          {node.items.map((item) => <View class="rounded-lg bg-oc-tile px-3 py-2"><ResultTree node={item} compact /></View>)}
+          {node.items.map((item) => (
+            <View class="rounded-lg bg-oc-tile px-3 py-2">
+              {item.kind === "scalar" && !inTable
+                ? <ScalarText node={item} class="top-px text-[12.5px] leading-[24px]" />
+                : <ResultTree node={item} compact />}
+            </View>
+          ))}
         </View>
       );
     case "table":

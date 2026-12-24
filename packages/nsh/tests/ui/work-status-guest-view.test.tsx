@@ -1,6 +1,6 @@
 import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
-import { expectReactText } from "../helpers/react-text";
+import { expectReactTexts } from "../helpers/react-text";
 
 import { GUEST_VIEW_REFUSED } from "../../harness/fixtures/work-status-guest-view";
 import { workStatusGuestViewStates } from "../../src/ui/work-status-guest-view.states";
@@ -32,8 +32,14 @@ describe("GuestStatusViewBody", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit(UNIT);
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
+    expectReactTexts(app, reactLight.nodes);
+  });
+
+  test("a badge grows on touch as in React", async () => {
+    const app = await openUnit(UNIT);
+    for (const id of ["guest-view-full-web-badge", "guest-view-touch-web-badge"]) {
+      expectReactBox({ id, height: app.layout(`id:${id}`)?.height }, { id, height: reactLight.nodes.find((node: { testID: string | null }) => node.testID === id)?.bounds.height });
+    }
   });
 
   test("says it is reading before the first answer, and why when the service fails", async () => {

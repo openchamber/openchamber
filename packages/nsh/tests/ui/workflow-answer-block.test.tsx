@@ -71,7 +71,9 @@ describe("WorkflowAnswerBlock", () => {
       expect(app.shows(`${row} >> text:3`)).toBe(true);
     }
     expect(app.shows(`id:${UNIT}-empty-array-tree >> text:[]`)).toBe(true);
-    expect(app.layout(`id:${UNIT}-empty-record-tree`)?.height).toBe(0);
+    // React draws the empty tree 0 px high; NSH lays out no box for it.
+    expect(app.shows(`id:${UNIT}-empty-record-toggle`)).toBe(true);
+    expect(app.layout(`id:${UNIT}-empty-record-tree`)?.height ?? 0).toBe(0);
     expect(app.shows(`id:${UNIT}-scalar-tree >> text:false`)).toBe(true);
     expect(app.shows(`id:${UNIT}-text-toggle`)).toBe(false);
     expect(app.shows(`id:${UNIT}-empty-text-toggle`)).toBe(false);

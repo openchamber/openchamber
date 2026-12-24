@@ -5,6 +5,7 @@ import { walkthroughTocStates } from "../../src/ui/walkthrough-toc.states";
 import reactDark from "../../units/walkthrough-toc/react.dark.layout.json";
 import reactLight from "../../units/walkthrough-toc/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactTexts, inCapitals } from "../helpers/react-text";
 
 const RAIL = "walkthrough-toc-rail";
 
@@ -29,9 +30,7 @@ describe("WalkthroughToc", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("walkthrough-toc");
-    const texts = app.texts();
-    expect(reactLight.nodes.some((node: { text?: string | null }) => Boolean(node.text))).toBe(true);
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    expectReactTexts(app, inCapitals(reactLight.nodes, ["The model", "Server", "Fixes"]));
   });
 
   test("stop names include the visible facts and the active row is highlighted", async () => {

@@ -1,6 +1,6 @@
 import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
-import { expectReactText } from "../helpers/react-text";
+import { expectReactTexts } from "../helpers/react-text";
 
 import { TELEMETRY_LIVE_ID, telemetryRowKeys, workStatusTelemetrySectionStates } from "../../src/ui/work-status-telemetry-section.states";
 import reactDark from "../../units/work-status-telemetry-section/react.dark.layout.json";
@@ -18,7 +18,8 @@ describe("WorkStatusTelemetrySection", () => {
         const id = `${state.id}-frame`;
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
         expect(expected?.bounds.width).toBe(state.width);
-        expect(app.layout(`id:${id}`)?.width).toBe(state.width);
+        // A frame around a section that draws nothing has no height, and NSH lays out no box for it.
+        expect(app.layout(`id:${id}`)?.width).toBe(expected?.bounds.height === 0 ? undefined : state.width);
       }
       for (const id of [...states.filter((state) => state.sessionId).map((state) => state.id), ...rowIDs]) {
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
@@ -32,8 +33,7 @@ describe("WorkStatusTelemetrySection", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("work-status-telemetry-section");
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
+    expectReactTexts(app, reactLight.nodes);
   });
 
   test("a free turn shows response speed and time in its heading, and its actual token values", async () => {

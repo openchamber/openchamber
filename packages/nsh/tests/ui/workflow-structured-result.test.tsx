@@ -1,6 +1,6 @@
 import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
-import { expectReactText } from "../helpers/react-text";
+import { expectReactTexts } from "../helpers/react-text";
 
 import { workflowStructuredResultStates } from "../../src/ui/workflow-structured-result.states";
 import reactDark from "../../units/workflow-structured-result/react.dark.layout.json";
@@ -22,7 +22,7 @@ describe("WorkflowStructuredResult", () => {
         `${state.id}-section-details/server`,
         `${state.id}-table-findings`,
         ...[0, 1, 2].map((index) => `${state.id}-table-findings-row-${index}`),
-      ]);
+      ]).concat(`${UNIT}-list-frame`, `${UNIT}-scalar-frame`);
       for (const id of ids) {
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
         if (!expected) {
@@ -38,8 +38,7 @@ describe("WorkflowStructuredResult", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit(UNIT);
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
+    expectReactTexts(app, reactLight.nodes);
   });
 
   test("a record shows its facts, then a section per nested value with its count", async () => {

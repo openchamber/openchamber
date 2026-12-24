@@ -1,6 +1,6 @@
 import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
-import { expectReactText } from "../helpers/react-text";
+import { expectReactTexts } from "../helpers/react-text";
 
 import { sharedPageCardStates } from "../../src/ui/shared-page-card.states";
 import reactDark from "../../units/shared-page-card/react.dark.layout.json";
@@ -30,8 +30,20 @@ describe("SharedPageCard", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("shared-page-card");
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
+    expectReactTexts(app, reactLight.nodes);
+  });
+
+  test("the message draft has React's field, four rows high, light and dark", async () => {
+    for (const [colorScheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
+      const app = await openUnit("shared-page-card", { colorScheme });
+      for (const part of ["", "-message", "-message-field", "-send"]) {
+        const id = `shared-page-card-draft${part}`;
+        const node = react.nodes.find(({ testID }: { testID: string | null }) => testID === id);
+        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
+          id, height: node?.bounds.height, fill: node?.background,
+        });
+      }
+    }
   });
 
   test("a ready page offers Open and lists its recipients", async () => {

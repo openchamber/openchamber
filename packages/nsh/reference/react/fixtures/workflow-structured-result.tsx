@@ -1,9 +1,11 @@
 import * as React from "react";
 
+import { loadMarkdownRendererModule } from "@/components/chat/markdownRendererLoader";
 import { WorkflowStructuredResult } from "@/components/chat/workflows/WorkflowStructuredResult";
 import { I18nProvider } from "@/lib/i18n";
 
 import { workflowStructuredResultStates } from "../../../src/ui/workflow-structured-result.states";
+import { EmptySyncRuntime } from "./workflow-answer-block";
 
 function tag(root: HTMLElement) {
   for (const state of workflowStructuredResultStates) {
@@ -29,6 +31,10 @@ function tag(root: HTMLElement) {
           row.querySelector("button")?.setAttribute("data-testid", `${id}-row-${index}-toggle`);
         });
     }
+    for (const card of Array.from(frame.querySelectorAll("div.oc-tile.gap-1:first-child"))) {
+      const sectionID = card.closest("section")?.getAttribute("data-testid");
+      if (state.narrow) card.parentElement?.setAttribute("data-testid", sectionID ? sectionID.replace("-section-", "-table-") : `${state.id}-table-root`);
+    }
   }
 }
 
@@ -49,16 +55,22 @@ function Tagger() {
 }
 
 export function WorkflowStructuredResultFixture() {
+  const [ready, setReady] = React.useState(false);
+  React.useEffect(() => {
+    void loadMarkdownRendererModule().then(() => setReady(true));
+  }, []);
   return (
     <I18nProvider>
-      <Tagger />
-      <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 24, padding: 16 }}>
-        {workflowStructuredResultStates.map((state) => (
-          <div key={state.id} dir={state.direction} data-testid={`${state.id}-frame`} style={{ width: state.width }}>
-            <WorkflowStructuredResult node={state.node} narrow={state.narrow} />
-          </div>
-        ))}
-      </div>
+      <EmptySyncRuntime>
+        <Tagger />
+        <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 24, padding: 16 }}>
+          {ready && workflowStructuredResultStates.map((state) => (
+            <div key={state.id} dir={state.direction} data-testid={`${state.id}-frame`} style={{ display: "flex", flexDirection: "column", width: state.width }}>
+              <WorkflowStructuredResult node={state.node} narrow={state.narrow} />
+            </div>
+          ))}
+        </div>
+      </EmptySyncRuntime>
     </I18nProvider>
   );
 }

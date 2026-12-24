@@ -83,7 +83,7 @@ function AnswerFrame({ id, width, direction, answer, raw }: WorkflowAnswerBlockS
   );
 }
 
-function EmptySyncRuntime({ children }: { children: ReactNode }) {
+export function EmptySyncRuntime({ children }: { children: ReactNode }) {
   const [runtime] = useState(() => {
     const childStores = new ChildStoreManager();
     const runtimeKey = getRuntimeKey();

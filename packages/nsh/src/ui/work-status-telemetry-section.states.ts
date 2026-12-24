@@ -106,7 +106,7 @@ const free = (id: string, width: number, direction: "ltr" | "rtl"): WorkStatusTe
 
 const sparse = free("work-status-telemetry-section-sparse", 320, "ltr");
 const sparseRecords = sparse.records.map((record) => record.role === "assistant" ? { ...record, parts: [] } : record);
-const sparseStats = { ...oneStepStats(sparse.id, 0, false), responseTokensPerSecond: null };
+const sparseStats = { ...oneStepStats(sparse.id, 0, false), avgTtftMs: null, responseTokensPerSecond: null };
 const unknown = free("work-status-telemetry-section-unknown", 320, "ltr");
 
 export const workStatusTelemetrySectionStates: readonly WorkStatusTelemetrySectionState[] = [

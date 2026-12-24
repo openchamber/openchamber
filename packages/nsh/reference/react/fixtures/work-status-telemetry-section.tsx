@@ -6,7 +6,7 @@ import { I18nProvider, useI18nStore } from "@/lib/i18n";
 import type { Message, Part } from "@/lib/opencode/model";
 import { useUIStore } from "@/stores/useUIStore";
 import { SyncProvider } from "@/sync/sync-context";
-import { getSyncChildStores } from "@/sync/sync-refs";
+import { useSyncRuntime } from "@/sync/sync-runtime-context";
 
 import {
   TELEMETRY_DIRECTORY,
@@ -48,9 +48,9 @@ const toPart = (sessionID: string, messageID: string, part: TelemetryPartRecord)
 };
 
 function SeedSyncStore() {
+  const { childStores } = useSyncRuntime();
   React.useLayoutEffect(() => {
-    const store = getSyncChildStores().getChild(TELEMETRY_DIRECTORY);
-    if (!store) return;
+    const store = childStores.ensureChild(TELEMETRY_DIRECTORY, { bootstrap: false });
     const message: Record<string, Message[]> = {};
     const part: Record<string, Part[]> = {};
     const status: Record<string, { type: "idle" } | { type: "busy" }> = {};
@@ -68,7 +68,7 @@ function SeedSyncStore() {
       if (state.status === "unknown" && state.sessionId) sessionStatusInvalidated[state.sessionId] = true;
     }
     store.setState({ message, part, session_status: status, sessionStatusReady: true, sessionStatusInvalidated });
-  }, []);
+  }, [childStores]);
   return null;
 }
 
@@ -116,10 +116,10 @@ function StaticFixture({ translated }: { translated: boolean }) {
 }
 
 function LiveContent() {
+  const { childStores } = useSyncRuntime();
   const [transition, setTransition] = React.useState<TelemetryTransition>("waiting");
   const publish = React.useCallback((next: TelemetryTransition) => {
-    const store = getSyncChildStores().getChild(TELEMETRY_DIRECTORY);
-    if (!store) return;
+    const store = childStores.ensureChild(TELEMETRY_DIRECTORY, { bootstrap: false });
     const sessionID = TELEMETRY_LIVE_SESSION;
     const reply = next === "corrected" ? telemetryCorrectedReply : telemetryLiveReply;
     const records: TelemetryRecord[] = next === "empty" ? [] : [telemetryLiveUser, reply];
@@ -134,7 +134,7 @@ function LiveContent() {
         : {},
     });
     setTransition(next);
-  }, []);
+  }, [childStores]);
   React.useLayoutEffect(() => publish("waiting"), [publish]);
   return (
     <div style={{ padding: 16 }}>

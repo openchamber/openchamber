@@ -540,7 +540,7 @@ function Line(props: { row: LineRow; testID?: string }) {
           />
         ) : null}
         {row.badge ? (
-          <WorkStatusPill testID={part(props.testID, "badge")} {...pillStyle(row.badge.tone)}>
+          <WorkStatusPill testID={part(props.testID, "badge")} touch={actions.touch()} {...pillStyle(row.badge.tone)}>
             {row.badge.label}
           </WorkStatusPill>
         ) : null}

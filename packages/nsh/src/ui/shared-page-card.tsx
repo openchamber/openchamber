@@ -88,6 +88,7 @@ function MessageDraft(props: { shared: Shared; group: SharePageGroup; children: 
     <Textarea
       testID={shared.id("message")}
       class="mt-2"
+      rows={4}
       value={text()}
       disabled={busy()}
       accessibilityLabel={t("chat.sharePage.message.label")}

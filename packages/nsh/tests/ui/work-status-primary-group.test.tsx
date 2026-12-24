@@ -8,6 +8,7 @@ import { workStatusPrimaryGroupStates } from "../../src/ui/work-status-primary-g
 import reactDark from "../../units/work-status-primary-group/react.dark.layout.json";
 import reactLight from "../../units/work-status-primary-group/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 const states = workStatusPrimaryGroupStates;
 const button = (label: string) => `role:button[${label}]`;
@@ -34,8 +35,7 @@ describe("WorkStatusPrimaryGroup", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("work-status-primary-group");
-    const texts = app.texts().join("\n");
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    expectReactTexts(app, reactLight.nodes);
   });
 
   test("the session section shows the context fill and the last reply's cache hit", async () => {

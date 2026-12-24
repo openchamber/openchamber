@@ -35,7 +35,9 @@ const tagCards = (root: HTMLElement) => {
     tag(card.querySelector(":scope > p.line-clamp-6"), "message-text");
     tag(card.querySelector("ul.mt-2\\.5"), "recipients");
     tag(card.querySelector(":scope > p.flex"), "status");
-    tag(card.querySelector("textarea"), "message");
+    const field = card.querySelector("textarea");
+    tag(field?.closest(".oc-field"), "message");
+    tag(field, "message-field");
     for (const button of card.querySelectorAll("button")) {
       const text = button.textContent?.trim();
       if (text === "Open") tag(button, "open");
