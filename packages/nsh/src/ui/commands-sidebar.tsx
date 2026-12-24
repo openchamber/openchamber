@@ -149,12 +149,12 @@ export function CommandsSidebar(props: CommandsSidebarProps) {
     }
   }
 
-  const list = (items: readonly Command[], builtin: boolean) => items.length > 0 ? (
-    <>
+  const list = (items: () => readonly Command[], builtin: boolean) => (
+    <If when={items().length > 0}>
       <Text class={`px-2 pb-1.5 ${builtin ? "pt-2" : "pt-3"} text-xs font-semibold uppercase tracking-wide text-muted-foreground`}>
         {t(builtin ? "settings.commands.sidebar.section.builtIn" : "settings.commands.sidebar.section.custom")}
       </Text>
-      <Each of={items} key={(command) => command.name}>
+      <Each of={items()} key={(command) => command.name}>
         {(command) => (
           <CommandRow
             testID={name(command().name)}
@@ -171,8 +171,8 @@ export function CommandsSidebar(props: CommandsSidebarProps) {
           />
         )}
       </Each>
-    </>
-  ) : null;
+    </If>
+  );
 
   return (
     <View testID={props.testID} class="h-full flex-col bg-background">
@@ -185,16 +185,19 @@ export function CommandsSidebar(props: CommandsSidebarProps) {
             <Icon name="add" class="size-3.5" />
           </Button>
         </View>
-        {unique().length > 0 ? <SettingsSidebarSearch testID={name("search")} value={query()} onChange={(next: string) => query.set(next)} /> : null}
+        <If when={unique().length > 0}><SettingsSidebarSearch testID={name("search")} value={query()} onChange={(next: string) => query.set(next)} /></If>
       </View>
       <ScrollableOverlay outerClass="flex-1 min-h-0" class="px-3 py-2" contentClass="gap-1">
-        {unique().length === 0 ? (
+        <If when={unique().length === 0}>
           <View testID={name("empty")} class="items-center px-4 py-12 text-center text-muted-foreground">
             <Icon name="terminal-box" class="mb-3 size-10 opacity-50" />
             <Text class="text-[13px] leading-[18px] font-medium">{t("settings.commands.sidebar.empty.title")}</Text>
             <Text class={`${META} mt-1 opacity-75`}>{t("settings.commands.sidebar.empty.description")}</Text>
           </View>
-        ) : shown().length === 0 ? <SettingsSidebarNoMatches query={query()} /> : <>{list(builtIn(), true)}{list(custom(), false)}</>}
+        </If>
+        <If when={unique().length > 0 && shown().length === 0}><SettingsSidebarNoMatches query={query()} /></If>
+        {list(builtIn, true)}
+        {list(custom, false)}
       </ScrollableOverlay>
       <Dialog open={confirm() !== null} onOpenChange={(open) => { if (!open && !pending()) confirm.set(null); }}>
         <DialogContent testID={name("confirm")} class="max-w-md" closeOnEscape={!pending()} closeOnBackdropPress={!pending()}>

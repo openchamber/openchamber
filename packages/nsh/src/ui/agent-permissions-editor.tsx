@@ -3,7 +3,6 @@ import type { Accessor } from "nsh";
 
 import type { McpServerStatus } from "@/lib/opencode/model";
 import type { AgentWithExtras, PermissionEffect, PermissionRule } from "@/stores/useAgentsStore";
-import type { AutosaveResult } from "@/components/sections/shared/SettingsAutosave";
 import {
   BUILTIN_ACTIONS,
   EFFECTS,
@@ -18,6 +17,7 @@ import {
   type PermissionModel,
 } from "@/components/sections/agents/agentPermissionModel";
 import { t } from "../lib/i18n";
+import { AUTOSAVE_SAVED, AUTOSAVE_UNCHANGED, autosaveFailed, type AutosaveResult } from "../ported/components/sections/shared/SettingsAutosave";
 import { Button } from "./button";
 import { cx } from "./class-names";
 import { Icon } from "./icon";
@@ -52,9 +52,6 @@ export type AgentPermissionsEditorProps = {
   mcpStatus?: Readonly<Partial<Record<string, McpServerStatus>>>;
   testID?: string;
 };
-
-const AUTOSAVE_UNCHANGED: AutosaveResult = { ok: true, changed: false };
-const AUTOSAVE_SAVED: AutosaveResult = { ok: true, changed: true };
 
 const EMPTY_ENVELOPE: AgentPermissionsEnvelope = { global: [], agent: [] };
 
@@ -151,17 +148,14 @@ export function AgentPermissionsEditor(props: AgentPermissionsEditorProps) {
   const reloadToken = signal(0);
 
   const id = (part: string) => (props.testID ? `${props.testID}-${part}` : undefined);
-  const directory = () => props.settingsDirectory ?? null;
+  const { agentName, directory } = untracked(() => ({ agentName: props.agent.name, directory: props.settingsDirectory ?? null }));
 
   effect(() => {
-    const dir = directory();
     const load = props.loadMcpConfigs;
-    if (load) untracked(() => void load({ directory: dir }));
+    if (load) untracked(() => void load({ directory }));
   });
 
   effect(() => {
-    const agentName = props.agent.name;
-    const dir = directory();
     reloadToken();
     let cancelled = false;
     untracked(() => {
@@ -169,7 +163,7 @@ export function AgentPermissionsEditor(props: AgentPermissionsEditorProps) {
       loadFailed.set(false);
       const fetchPermissions = props.fetchAgentPermissions;
       void (async () => {
-        const envelope = fetchPermissions ? await fetchPermissions(agentName, dir) : EMPTY_ENVELOPE;
+        const envelope = fetchPermissions ? await fetchPermissions(agentName, directory) : EMPTY_ENVELOPE;
         if (cancelled) return;
         if (!envelope) {
           loadFailed.set(true);
@@ -195,10 +189,10 @@ export function AgentPermissionsEditor(props: AgentPermissionsEditorProps) {
     if (modelsEqual(current, baseline())) return AUTOSAVE_UNCHANGED;
     const update = props.updateAgent;
     const result = update
-      ? await update(props.agent.name, { permissions: serializeRules(current) }, directory())
+      ? await update(agentName, { permissions: serializeRules(current) }, directory)
       : { ok: false };
     if (!result.ok) {
-      return { ok: false, reason: t('settings.agents.page.permissionsEditor.toast.saveFailed') };
+      return autosaveFailed(t('settings.agents.page.permissionsEditor.toast.saveFailed'));
     }
     baseline.set(cloneModel(current));
     return AUTOSAVE_SAVED;
@@ -356,6 +350,7 @@ export function AgentPermissionsEditor(props: AgentPermissionsEditorProps) {
                     testID={rowID(`pattern-${index()}-input`)}
                     value={rule().pattern}
                     onChange={(nextValue) => setPattern(row.actionKey(), index(), nextValue, rule().effect, false)}
+                    onBlur={props.requestSave}
                     placeholder={t('settings.agents.page.permissionsEditor.patternPlaceholder')}
                     label={t('settings.agents.page.permissionsEditor.patternActionAria', { key: row.actionKey() })}
                     class="h-8 w-full max-w-[24rem] min-w-0 flex-1 font-mono text-xs"

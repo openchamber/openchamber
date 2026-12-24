@@ -1,11 +1,18 @@
-import { cleanup, computed, effect, signal, Text, untracked, View } from "nsh";
+import { computed, effect, signal, Text, untracked, View } from "nsh";
 
-import type { AutosaveResult } from "@/components/sections/shared/SettingsAutosave";
 import { formatModelSelection, parseModelIdentifier, parseModelSelection } from "@/lib/modelIdentifier";
 import { captureRuntimeInstance } from "@/lib/runtime-switch";
 import type { Command, CommandConfig, CommandScope } from "@/stores/useCommandsStore";
 
 import { t } from "../lib/i18n";
+import {
+  AUTOSAVE_SAVED,
+  AUTOSAVE_UNCHANGED,
+  autosaveFailed,
+  useAutosave,
+  type AutosaveResult,
+} from "../ported/components/sections/shared/SettingsAutosave";
+import { useHook } from "../state/hooks/use-hook";
 import { Button } from "./button";
 import { AgentSelector } from "./commands-agent-selector";
 import { Icon } from "./icon";
@@ -40,19 +47,14 @@ export type CommandsStoreView = {
   setSelectedCommand: (name: string | null) => void;
 };
 
-export type Autosave = { requestSave: () => void };
-
 export type CommandsPageProps = {
   commandsStore?: CommandsStoreView;
   settingsDirectory?: string | null;
   hasSettingsCheckout?: boolean;
-  useAutosave?: (save: () => Promise<AutosaveResult>) => Autosave;
   testID?: string;
 };
 
-type CommandFormState = {
-  draftName: string;
-  draftScope: CommandScope;
+type CommandFields = {
   description: string;
   agent: string;
   model: string;
@@ -61,9 +63,7 @@ type CommandFormState = {
   template: string;
 };
 
-const AUTOSAVE_UNCHANGED: AutosaveResult = { ok: true, changed: false };
-const AUTOSAVE_SAVED: AutosaveResult = { ok: true, changed: true };
-const autosaveFailed = (reason: string): AutosaveResult => ({ ok: false, reason });
+type CommandFormState = CommandFields & { draftName: string; draftScope: CommandScope };
 
 const EMPTY_STORE: CommandsStoreView = {
   selectedCommandName: null,
@@ -75,35 +75,6 @@ const EMPTY_STORE: CommandsStoreView = {
   setCommandDraft: () => undefined,
   setSelectedCommand: () => undefined,
 };
-
-function savingAutosave(save: () => Promise<AutosaveResult>, identity: () => string): Autosave {
-  let writing = false;
-  let disposed = false;
-  let followUp: { identity: string; runtimeActive: () => boolean } | null = null;
-  cleanup(() => { disposed = true; followUp = null; });
-  const drain = async () => {
-    writing = true;
-    try {
-      while (followUp && !disposed) {
-        const next = followUp;
-        followUp = null;
-        if (!next.runtimeActive() || next.identity !== identity()) continue;
-        const result = await save().catch((error) => autosaveFailed(error instanceof Error ? error.message : String(error)));
-        if (!disposed && next.runtimeActive() && next.identity === identity() && !result.ok && !followUp) {
-          toast.error(t("settings.common.status.saveFailedReason", { reason: result.reason }));
-        }
-      }
-    } finally {
-      writing = false;
-    }
-  };
-  return {
-    requestSave: () => {
-      followUp = { identity: untracked(identity), runtimeActive: captureRuntimeInstance() };
-      if (!writing) void drain();
-    },
-  };
-}
 
 const modelOf = (selection: string | null | undefined) => {
   const parsed = parseModelSelection(selection);
@@ -137,7 +108,6 @@ export function CommandsPage(props: CommandsPageProps) {
     const draft = store().commandDraft;
     return Boolean(draft && draft.name === selectedCommandName() && !selectedCommand());
   });
-  const opened = computed(() => Boolean(selectedCommandName()));
 
   const draftName = signal("");
   const draftScope = signal<CommandScope>("user");
@@ -216,52 +186,66 @@ export function CommandsPage(props: CommandsPageProps) {
     });
   });
 
-  const buildConfig = (commandName: string): CommandConfig => {
-    const trimmedAgent = agent().trim();
-    const parsedModel = parseModelIdentifier(model().trim());
+  const currentFields = (): CommandFields => ({
+    description: description(),
+    agent: agent(),
+    model: model(),
+    variant: variant(),
+    subagent: subagent(),
+    template: template(),
+  });
+
+  const buildConfig = (commandName: string, fields: CommandFields, scope?: CommandScope): CommandConfig => {
+    const trimmedAgent = fields.agent.trim();
+    const parsedModel = parseModelIdentifier(fields.model.trim());
     const joinedModel = parsedModel
-      ? formatModelSelection({ providerID: parsedModel.providerId, modelID: parsedModel.modelId, variant: variant().trim() || undefined })
+      ? formatModelSelection({ providerID: parsedModel.providerId, modelID: parsedModel.modelId, variant: fields.variant.trim() || undefined })
       : null;
     return {
       name: commandName,
-      description: description().trim() || undefined,
+      description: fields.description.trim() || undefined,
       agent: trimmedAgent === "" ? null : trimmedAgent,
       model: joinedModel,
-      subagent: subagent(),
-      template: template().trim(),
-      scope: isNewCommand() ? draftScope() : undefined,
+      subagent: fields.subagent,
+      template: fields.template.trim(),
+      scope,
     };
   };
 
-  const save = async (): Promise<AutosaveResult> => {
-    const before = saved;
+  const prepareSave = () => {
     const commandName = selectedCommandName()?.trim();
-    if (isNewCommand() || !before || !commandName) return AUTOSAVE_UNCHANGED;
-    const unchanged = description().trim() === before.description.trim()
-      && agent().trim() === before.agent.trim()
-      && model().trim() === before.model.trim()
-      && variant().trim() === before.variant.trim()
-      && subagent() === before.subagent
-      && template().trim() === before.template.trim();
-    if (unchanged) return AUTOSAVE_UNCHANGED;
-    if (!template().trim()) return autosaveFailed(t("settings.commands.page.toast.templateRequired"));
+    const isNew = isNewCommand();
+    const fields = currentFields();
     const identity = formIdentity();
-    const runtimeActive = captureRuntimeInstance();
-    const config = buildConfig(commandName);
-    const pending = { identity, form: writtenForm(config) };
-    writeEcho = pending;
-    try {
-      const success = await store().updateCommand(commandName, config, directory());
-      if (!success) return autosaveFailed(t("settings.commands.page.toast.updateFailed"));
-      if (runtimeActive() && formIdentitySeen === identity) saved = pending.form;
-      return AUTOSAVE_SAVED;
-    } finally {
-      if (writeEcho === pending) writeEcho = null;
-    }
+    const target = directory();
+    return async (): Promise<AutosaveResult> => {
+      const before = saved;
+      if (isNew || !before || !commandName) return AUTOSAVE_UNCHANGED;
+      const unchanged = fields.description.trim() === before.description.trim()
+        && fields.agent.trim() === before.agent.trim()
+        && fields.model.trim() === before.model.trim()
+        && fields.variant.trim() === before.variant.trim()
+        && fields.subagent === before.subagent
+        && fields.template.trim() === before.template.trim();
+      if (unchanged) return AUTOSAVE_UNCHANGED;
+      if (!fields.template.trim()) return autosaveFailed(t("settings.commands.page.toast.templateRequired"));
+      const config = buildConfig(commandName, fields);
+      const pending = { identity, form: writtenForm(config) };
+      writeEcho = pending;
+      const runtimeActive = captureRuntimeInstance();
+      try {
+        const success = await store().updateCommand(commandName, config, target);
+        if (!success) return autosaveFailed(t("settings.commands.page.toast.updateFailed"));
+        if (runtimeActive() && formIdentitySeen === identity) saved = pending.form;
+        return AUTOSAVE_SAVED;
+      } finally {
+        if (writeEcho === pending) writeEcho = null;
+      }
+    };
   };
 
-  const runSave = () => untracked(save);
-  const { requestSave } = props.useAutosave?.(runSave) ?? savingAutosave(runSave, () => untracked(formIdentity));
+  const autosave = useHook(() => useAutosave(prepareSave(), formIdentity()));
+  const requestSave = () => autosave().requestSave();
 
   const handleCreate = async () => {
     const commandName = draftName().trim().replace(/\s+/g, "-");
@@ -283,7 +267,7 @@ export function CommandsPage(props: CommandsPageProps) {
     const runtimeActive = captureRuntimeInstance();
     const draftActive = () => runtimeActive() && store().commandDraft === draft;
     try {
-      const config = buildConfig(commandName);
+      const config = buildConfig(commandName, currentFields(), draftScope());
       const success = await store().createCommand(config, directory());
       if (!draftActive()) return;
       if (success) {
@@ -314,169 +298,7 @@ export function CommandsPage(props: CommandsPageProps) {
     { value: "project", title: t("settings.common.scope.project"), disabled: props.hasSettingsCheckout !== true },
   ];
 
-  const editor = () => (
-    <SettingsPageLayout
-      title={isNewCommand() ? t("settings.commands.page.title.new") : `/${selectedCommandName() ?? ""}`}
-      description={isNewCommand() ? t("settings.commands.page.subtitle.new") : t("settings.commands.page.subtitle.edit")}
-    >
-      {() => {
-        const command = selectedCommand();
-        return !isNewCommand() && command ? (
-          <SettingsLegacyFormatNote legacy={command.legacy === true} path={command.path} />
-        ) : null;
-      }}
-      <SettingsSection title={t("settings.commands.page.section.identity")} contentClass="space-y-0">
-        {() => (isNewCommand() ? (
-          <SettingsFieldRow settingsItem="commands.name" label={t("settings.commands.page.field.commandName")}>
-            <View class="flex-row items-center">
-              <Text class="me-1 text-[13.5px] leading-[20px] text-muted-foreground">/</Text>
-              <Input
-                testID={id("name")}
-                value={draftName()}
-                onChange={(value) => draftName.set(value)}
-                placeholder={t("settings.commands.page.field.commandNamePlaceholder")}
-                size="compact"
-                class="w-40"
-                inputClass="px-2"
-              />
-            </View>
-            <Select
-              testID={id("scope")}
-              label={t("settings.commands.page.field.commandName")}
-              value={draftScope()}
-              options={scopeOptions()}
-              align="end"
-              triggerClass="w-fit min-w-[100px]"
-              onValueChange={(value) => draftScope.set(value === "project" ? "project" : "user")}
-              renderOption={(option) => (
-                <View class="flex-row items-center gap-2">
-                  <Icon name={option.value === "project" ? "folder" : "user-3"} class="h-3.5 w-3.5" />
-                  <Text>{option.title}</Text>
-                </View>
-              )}
-            />
-          </SettingsFieldRow>
-        ) : null)}
-        <View class="py-1.5">
-          <Text class="text-[13.5px] leading-[20px] text-foreground">{t("settings.common.field.description")}</Text>
-          <View class="mt-1.5" onFocusOut={requestSave}>
-            <Textarea
-              testID={id("description")}
-              value={description()}
-              onChange={(value) => description.set(value)}
-              placeholder={t("settings.commands.page.field.descriptionPlaceholder")}
-              accessibilityLabel={t("settings.common.field.description")}
-              class="min-h-[60px] w-full bg-transparent"
-            />
-          </View>
-        </View>
-      </SettingsSection>
-
-      <SettingsSection title={t("settings.commands.page.section.executionContext")} contentClass="space-y-0">
-        <SettingsFieldRow settingsItem="commands.agent" label={t("settings.commands.page.field.overrideAgent")}>
-          <AgentSelector
-            directory={directory()}
-            agentName={agent()}
-            onChange={(agentName: string) => {
-              agent.set(agentName);
-              requestSave();
-            }}
-          />
-        </SettingsFieldRow>
-        <SettingsFieldRow settingsItem="commands.model" label={t("settings.agents.page.field.overrideModel")}>
-          <ModelSelector
-            directory={directory()}
-            providerId={parseModelIdentifier(model())?.providerId ?? ""}
-            modelId={parseModelIdentifier(model())?.modelId ?? ""}
-            onChange={(providerId: string, modelId: string) => {
-              model.set(providerId && modelId ? `${providerId}/${modelId}` : "");
-              requestSave();
-            }}
-          />
-        </SettingsFieldRow>
-        <SettingsFieldRow
-          settingsItem="commands.variant"
-          label={t("settings.agents.page.field.variant")}
-          info={t("settings.agents.page.field.variantTooltip")}
-        >
-          <Input
-            testID={id("variant")}
-            value={variant()}
-            onChange={(value) => variant.set(value)}
-            onBlur={requestSave}
-            placeholder={t("settings.agents.page.field.variantPlaceholder")}
-            label={t("settings.agents.page.field.variant")}
-            disabled={!model() && !variant()}
-            class="w-40 rounded-md"
-            inputClass="px-3"
-          />
-        </SettingsFieldRow>
-        <SettingsFieldRow
-          settingsItem="commands.subagent"
-          label={t("settings.commands.page.field.subagent")}
-          info={t("settings.commands.page.field.subagentTooltip")}
-        >
-          <Switch
-            testID={id("subagent")}
-            checked={subagent()}
-            label={t("settings.commands.page.field.subagent")}
-            onChange={(checked) => {
-              subagent.set(checked);
-              requestSave();
-            }}
-          />
-        </SettingsFieldRow>
-      </SettingsSection>
-
-      <SettingsSection title={t("settings.commands.page.section.template")} settingsItem="commands.template">
-        <View onFocusOut={requestSave}>
-          <Textarea
-          testID={id("template")}
-          value={template()}
-          onChange={(value) => template.set(value)}
-          placeholder={t("settings.commands.page.field.templatePlaceholder")}
-          accessibilityLabel={t("settings.commands.page.section.template")}
-          fieldHeight={226}
-          fieldMinHeight={160}
-          class="w-full bg-transparent font-mono text-[12.5px] leading-[18px]"
-          />
-        </View>
-        <Text testID={id("template-hint")} class="mt-2 text-[12.5px] leading-[18px] text-muted-foreground">
-          <Text class="font-mono text-foreground">$ARGUMENTS</Text>
-          {` ${t("settings.commands.page.templateHint.userInput")} · `}
-          <Text class="font-mono text-foreground">!`cmd`</Text>
-          {` ${t("settings.commands.page.templateHint.shellOutput")} · `}
-          <Text class="font-mono text-foreground">@file</Text>
-          {` ${t("settings.commands.page.templateHint.fileContents")}`}
-        </Text>
-        {() => (isNewCommand() ? (
-          <View class="flex-row items-center gap-2 pt-3">
-            <Button
-              testID={id("create")}
-              size="xs"
-              class="font-normal"
-              disabled={isCreating() || !draftName().trim() || !template().trim()}
-              label={isCreating() ? t("settings.common.actions.saving") : t("settings.common.actions.create")}
-              onPress={() => void handleCreate()}
-            />
-            <Button
-              testID={id("cancel")}
-              variant="ghost"
-              size="xs"
-              class="font-normal"
-              disabled={isCreating()}
-              label={t("settings.common.actions.cancel")}
-              onPress={handleCancelCreate}
-            />
-          </View>
-        ) : null)}
-      </SettingsSection>
-    </SettingsPageLayout>
-  );
-
-  return () => (opened() ? (
-    <View testID={props.testID} class="h-full">{editor()}</View>
-  ) : (
+  const emptyState = (
     <View testID={props.testID} class="h-full items-center justify-center">
       <View class="items-center text-muted-foreground">
         <Icon name="terminal-box" class="mb-3 h-12 w-12 opacity-50" />
@@ -484,5 +306,166 @@ export function CommandsPage(props: CommandsPageProps) {
         <Text class="mt-1 text-[12.5px] leading-[18px] opacity-75">{t("settings.commands.page.empty.description")}</Text>
       </View>
     </View>
-  ));
+  );
+
+  return (
+    <If when={selectedCommandName()} else={emptyState}>
+      <View testID={props.testID} class="h-full">
+        <SettingsPageLayout
+          title={isNewCommand() ? t("settings.commands.page.title.new") : `/${selectedCommandName() ?? ""}`}
+          description={isNewCommand() ? t("settings.commands.page.subtitle.new") : t("settings.commands.page.subtitle.edit")}
+        >
+          <If when={isNewCommand() ? null : selectedCommand()}>
+            {(command) => <SettingsLegacyFormatNote legacy={command().legacy === true} path={command().path} />}
+          </If>
+          <SettingsSection title={t("settings.commands.page.section.identity")} contentClass="space-y-0">
+            <If when={isNewCommand()}>
+              <SettingsFieldRow settingsItem="commands.name" label={t("settings.commands.page.field.commandName")}>
+                <View class="flex-row items-center">
+                  <Text class="me-1 text-[13.5px] leading-[20px] text-muted-foreground">/</Text>
+                  <Input
+                    testID={id("name")}
+                    value={draftName()}
+                    onChange={(value) => draftName.set(value)}
+                    placeholder={t("settings.commands.page.field.commandNamePlaceholder")}
+                    size="compact"
+                    class="w-40"
+                    inputClass="px-2"
+                  />
+                </View>
+                <Select
+                  testID={id("scope")}
+                  label={t("settings.commands.page.field.commandName")}
+                  value={draftScope()}
+                  options={scopeOptions()}
+                  align="end"
+                  triggerClass="w-fit min-w-[100px]"
+                  onValueChange={(value) => draftScope.set(value === "project" ? "project" : "user")}
+                  renderOption={(option) => (
+                    <View class="flex-row items-center gap-2">
+                      <Icon name={option.value === "project" ? "folder" : "user-3"} class="h-3.5 w-3.5" />
+                      <Text>{option.title}</Text>
+                    </View>
+                  )}
+                />
+              </SettingsFieldRow>
+            </If>
+            <View class="py-1.5">
+              <Text class="text-[13.5px] leading-[20px] text-foreground">{t("settings.common.field.description")}</Text>
+              <View class="mt-1.5">
+                <Textarea
+                  testID={id("description")}
+                  value={description()}
+                  onChange={(value) => description.set(value)}
+                  onBlur={requestSave}
+                  placeholder={t("settings.commands.page.field.descriptionPlaceholder")}
+                  accessibilityLabel={t("settings.common.field.description")}
+                  class="min-h-[60px] w-full bg-transparent"
+                />
+              </View>
+            </View>
+          </SettingsSection>
+
+          <SettingsSection title={t("settings.commands.page.section.executionContext")} contentClass="space-y-0">
+            <SettingsFieldRow settingsItem="commands.agent" label={t("settings.commands.page.field.overrideAgent")}>
+              <AgentSelector
+                directory={directory()}
+                agentName={agent()}
+                onChange={(agentName: string) => {
+                  agent.set(agentName);
+                  requestSave();
+                }}
+              />
+            </SettingsFieldRow>
+            <SettingsFieldRow settingsItem="commands.model" label={t("settings.agents.page.field.overrideModel")}>
+              <ModelSelector
+                directory={directory()}
+                providerId={parseModelIdentifier(model())?.providerId ?? ""}
+                modelId={parseModelIdentifier(model())?.modelId ?? ""}
+                onChange={(providerId: string, modelId: string) => {
+                  model.set(providerId && modelId ? `${providerId}/${modelId}` : "");
+                  requestSave();
+                }}
+              />
+            </SettingsFieldRow>
+            <SettingsFieldRow
+              settingsItem="commands.variant"
+              label={t("settings.agents.page.field.variant")}
+              info={t("settings.agents.page.field.variantTooltip")}
+            >
+              <Input
+                testID={id("variant")}
+                value={variant()}
+                onChange={(value) => variant.set(value)}
+                onBlur={requestSave}
+                placeholder={t("settings.agents.page.field.variantPlaceholder")}
+                label={t("settings.agents.page.field.variant")}
+                disabled={!model() && !variant()}
+                class="w-40 rounded-md"
+                inputClass="px-3"
+              />
+            </SettingsFieldRow>
+            <SettingsFieldRow
+              settingsItem="commands.subagent"
+              label={t("settings.commands.page.field.subagent")}
+              info={t("settings.commands.page.field.subagentTooltip")}
+            >
+              <Switch
+                testID={id("subagent")}
+                checked={subagent()}
+                label={t("settings.commands.page.field.subagent")}
+                onChange={(checked) => {
+                  subagent.set(checked);
+                  requestSave();
+                }}
+              />
+            </SettingsFieldRow>
+          </SettingsSection>
+
+          <SettingsSection title={t("settings.commands.page.section.template")} settingsItem="commands.template">
+            <Textarea
+              testID={id("template")}
+              value={template()}
+              onChange={(value) => template.set(value)}
+              onBlur={requestSave}
+              placeholder={t("settings.commands.page.field.templatePlaceholder")}
+              accessibilityLabel={t("settings.commands.page.section.template")}
+              fieldHeight={226}
+              fieldMinHeight={160}
+              class="w-full bg-transparent font-mono text-[12.5px] leading-[18px]"
+            />
+            <Text testID={id("template-hint")} class="mt-2 text-[12.5px] leading-[18px] text-muted-foreground">
+              <Text class="font-mono text-foreground">$ARGUMENTS</Text>
+              {` ${t("settings.commands.page.templateHint.userInput")} · `}
+              <Text class="font-mono text-foreground">!`cmd`</Text>
+              {` ${t("settings.commands.page.templateHint.shellOutput")} · `}
+              <Text class="font-mono text-foreground">@file</Text>
+              {` ${t("settings.commands.page.templateHint.fileContents")}`}
+            </Text>
+            <If when={isNewCommand()}>
+              <View class="flex-row items-center gap-2 pt-3">
+                <Button
+                  testID={id("create")}
+                  size="xs"
+                  class="font-normal"
+                  disabled={isCreating() || !draftName().trim() || !template().trim()}
+                  label={isCreating() ? t("settings.common.actions.saving") : t("settings.common.actions.create")}
+                  onPress={() => void handleCreate()}
+                />
+                <Button
+                  testID={id("cancel")}
+                  variant="ghost"
+                  size="xs"
+                  class="font-normal"
+                  disabled={isCreating()}
+                  label={t("settings.common.actions.cancel")}
+                  onPress={handleCancelCreate}
+                />
+              </View>
+            </If>
+          </SettingsSection>
+        </SettingsPageLayout>
+      </View>
+    </If>
+  );
 }

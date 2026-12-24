@@ -1,6 +1,8 @@
 import { Storage, Text, View, host, mount, signal } from "nsh";
 import { Input } from "nsh/base";
 
+import { switchRuntimeEndpoint } from "@/lib/runtime-switch";
+
 import {
   AUTOSAVE_SAVED,
   AUTOSAVE_UNCHANGED,
@@ -51,14 +53,44 @@ function Page() {
   );
 }
 
+const item = signal("first");
+const draft = signal("");
+const prepareItemSave = () => {
+  const target = `${item()}=${draft()}`;
+  return (): Promise<AutosaveResult> => {
+    record(`write:${target}`);
+    return Promise.resolve(AUTOSAVE_SAVED);
+  };
+};
+
+function ItemPage() {
+  const autosave = useHook(() => useAutosave(prepareItemSave(), item()));
+  return (
+    <View class="gap-2">
+      <Button id="edit" onPress={() => draft.set("typed")} />
+      <Button id="save-and-leave" onPress={() => {
+        autosave().requestSave();
+        item.set("second");
+        draft.set("");
+      }} />
+      <Button id="set-and-save" onPress={() => {
+        draft.set("on");
+        autosave().requestSave();
+      }} />
+    </View>
+  );
+}
+
 const mounted = signal(true);
 
 mount(() => (
   <View class="gap-2">
     {mounted() ? <Page /> : null}
+    {mode === "item" ? <ItemPage /> : null}
     <Button id="resolve-ok" onPress={() => pending.shift()?.(AUTOSAVE_SAVED)} />
     <Button id="resolve-outdated" onPress={() => pending.shift()?.(autosaveFailed("stale"))} />
     <Button id="resolve-refused" onPress={() => pending.shift()?.(autosaveFailed("second write refused"))} />
+    <Button id="switch-machine" onPress={() => switchRuntimeEndpoint({ apiBaseUrl: "http://localhost:9/", runtimeKey: "other-machine" })} />
     <Button id="unmount" onPress={() => mounted.set(false)} />
     <Toaster />
   </View>

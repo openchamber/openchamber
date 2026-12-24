@@ -1,4 +1,4 @@
-import { cleanup, computed, effect, signal, Text, untracked, View } from "nsh";
+import { computed, effect, signal, Text, untracked, View } from "nsh";
 
 import type { McpServerStatus } from "@/lib/opencode/model";
 import { findCatalogModel } from "@/lib/opencode/model";
@@ -12,7 +12,6 @@ import type {
   AgentWithExtras,
   PermissionRule,
 } from "@/stores/useAgentsStore";
-import type { AutosaveResult } from "@/components/sections/shared/SettingsAutosave";
 import type { PermissionModel } from "@/components/sections/agents/agentPermissionModel";
 import { sameFields, type Baseline, type FormState } from "@/components/sections/agents/agentFormBaseline";
 import { isHexColor } from "@/lib/colorPresets";
@@ -20,6 +19,14 @@ import { modelVariantNames } from "@/lib/modelVariants";
 import { formatModelSelection, parseModelIdentifier, parseModelSelection } from "@/lib/modelIdentifier";
 import { captureRuntimeInstance } from "@/lib/runtime-switch";
 import { t } from "../lib/i18n";
+import {
+  AUTOSAVE_SAVED,
+  AUTOSAVE_UNCHANGED,
+  autosaveFailed,
+  useAutosave,
+  type AutosaveResult,
+} from "../ported/components/sections/shared/SettingsAutosave";
+import { useHook } from "../state/hooks/use-hook";
 import { AgentPermissionsEditor, type AgentPermissionsEnvelope, type PermissionsSaveHandle } from "./agent-permissions-editor";
 import { Button } from "./button";
 import { Icon } from "./icon";
@@ -85,10 +92,7 @@ export type AgentsPageProps = {
 type Mode = FormState["mode"];
 type FormFields = Omit<FormState, "draftName" | "draftScope">;
 type StoredAt = { legacy: boolean; path: string | null; source: AgentEntityEnvelope["source"] };
-type SaveRoutine = () => Promise<AutosaveResult>;
 
-const AUTOSAVE_UNCHANGED: AutosaveResult = { ok: true, changed: false };
-const AUTOSAVE_SAVED: AutosaveResult = { ok: true, changed: true };
 const MIGRATED_COLOR_PLACEHOLDER = "#aaaaaa";
 
 const defaultConfiguredAgentColor = (color: string | null | undefined): string | null => {
@@ -184,7 +188,6 @@ export function AgentsPage(props: AgentsPageProps) {
   effect(() => {
     const draft = props.agentDraft;
     if (!isNewAgent() || !draft) return;
-    const key = selectionKey();
     untracked(() => {
       hydratedSelectionNow = null;
       hydratedSelection.set(null);
@@ -214,7 +217,7 @@ export function AgentsPage(props: AgentsPageProps) {
       topP.set(form.topP);
       system.set(form.system);
       color.set(form.color);
-      baselines.set(key, { form, entity: {} });
+      baselines.set(selectionKey(), { form, entity: {} });
     });
   });
 
@@ -278,56 +281,51 @@ export function AgentsPage(props: AgentsPageProps) {
     };
   });
 
-  const buildConfig = (agentName: string, baseline: Baseline | undefined): AgentConfig => untracked(() => {
-    const parsedModel = parseModelIdentifier(model().trim());
+  const buildConfig = (agentName: string, baseline: Baseline | undefined, fields: FormFields, created: { draft: AgentsPageProps["agentDraft"]; scope: AgentScope } | null): AgentConfig => {
+    const parsedModel = parseModelIdentifier(fields.model.trim());
     const joinedModel = parsedModel
-      ? formatModelSelection({ providerID: parsedModel.providerId, modelID: parsedModel.modelId, variant: variant().trim() || undefined })
+      ? formatModelSelection({ providerID: parsedModel.providerId, modelID: parsedModel.modelId, variant: fields.variant.trim() || undefined })
       : null;
 
     const storedRequest = baseline?.entity.request;
     const body: AgentRequestBody = { ...storedRequest?.body };
-    const temperatureValue = temperature();
-    const topPValue = topP();
-    if (temperatureValue === undefined) delete body.temperature;
-    else body.temperature = temperatureValue;
-    if (topPValue === undefined) delete body.top_p;
-    else body.top_p = topPValue;
+    if (fields.temperature === undefined) delete body.temperature;
+    else body.temperature = fields.temperature;
+    if (fields.topP === undefined) delete body.top_p;
+    else body.top_p = fields.topP;
 
     const headers = storedRequest?.headers;
     const request: AgentRequest = {};
     if (headers && Object.keys(headers).length > 0) request.headers = headers;
     if (Object.keys(body).length > 0) request.body = body;
 
-    const isNew = isNewAgent();
-    const draft = props.agentDraft;
-    const trimmedDescription = description().trim();
-    const trimmedSystem = system().trim();
+    const draft = created?.draft;
+    const trimmedDescription = fields.description.trim();
+    const trimmedSystem = fields.system.trim();
     const config: AgentConfig = {
       name: agentName,
-      mode: mode(),
+      mode: fields.mode,
       model: joinedModel,
-      steps: steps() ?? null,
-      system: trimmedSystem || (isNew ? undefined : null),
+      steps: fields.steps ?? null,
+      system: trimmedSystem || (created ? undefined : null),
       request: Object.keys(request).length > 0 ? request : null,
     };
     if (trimmedDescription) config.description = trimmedDescription;
-    if (color() !== (baseline?.form.color ?? "")) config.color = color() || null;
-    if (isNew && draftScope()) config.scope = draftScope();
-    if (isNew && draft?.hidden !== undefined) config.hidden = draft.hidden;
-    if (isNew && draft?.permissions?.length) config.permissions = draft.permissions;
+    if (fields.color !== (baseline?.form.color ?? "")) config.color = fields.color || null;
+    if (created?.scope) config.scope = created.scope;
+    if (draft?.hidden !== undefined) config.hidden = draft.hidden;
+    if (draft?.permissions?.length) config.permissions = draft.permissions;
     return config;
-  });
+  };
 
-  const prepareSave = (): SaveRoutine => untracked(() => {
+  const prepareSave = () => {
     const key = selectionKey();
     const agentName = selectedAgentName()?.trim();
     const isNew = isNewAgent();
     const hydrated = hydratedSelection();
     const fields = currentFields();
     const directory = dir();
-    const configFor = (baseline: Baseline | undefined) => buildConfig(agentName ?? "", baseline);
-    const preparedConfig = configFor(baselines.get(key));
-    return async () => {
+    return async (): Promise<AutosaveResult> => {
       const baseline = baselines.get(key);
       const saved = baseline?.form;
       if (isNew || !agentName) return AUTOSAVE_UNCHANGED;
@@ -349,10 +347,10 @@ export function AgentsPage(props: AgentsPageProps) {
       if (sameFields(fields, saved)) return permissionsResult;
       if (!permissionsResult.ok) return permissionsResult;
 
-      const config = baseline === baselines.get(key) ? preparedConfig : configFor(baseline);
+      const config = buildConfig(agentName, baseline, fields, null);
       const update = props.updateAgent;
       const result: AgentMutationResult = update ? await update(agentName, config, directory) : { ok: false };
-      if (!result.ok) return { ok: false, reason: t("settings.agents.page.toast.updateFailed") };
+      if (!result.ok) return autosaveFailed(t("settings.agents.page.toast.updateFailed"));
       const current = baselines.get(key);
       const onScreen = untracked(selectionKey) === key;
       if (!current || (onScreen && !sameFields(untracked(currentFields), fields))) return AUTOSAVE_SAVED;
@@ -369,60 +367,10 @@ export function AgentsPage(props: AgentsPageProps) {
       });
       return AUTOSAVE_SAVED;
     };
-  });
-
-  let mounted = true;
-  cleanup(() => {
-    mounted = false;
-  });
-  let inFlight = false;
-  let saveRequested = false;
-  const followUps = new Map<string, SaveRoutine>();
-
-  const drain = async (firstScope: string, firstRun: SaveRoutine) => {
-    inFlight = true;
-    try {
-      let scope = firstScope;
-      let run = firstRun;
-      while (true) {
-        let result: AutosaveResult;
-        try {
-          result = await run();
-        } catch (error) {
-          result = { ok: false, reason: error instanceof Error ? error.message : String(error) };
-        }
-        if (!mounted) return;
-        const superseded = followUps.has(scope);
-        if (!result.ok && !superseded) {
-          toast.error(t("settings.common.status.saveFailedReason", { reason: result.reason }));
-        }
-        const next = followUps.entries().next();
-        if (next.done) return;
-        const [nextScope, routine] = next.value;
-        followUps.delete(nextScope);
-        scope = nextScope;
-        run = routine;
-      }
-    } finally {
-      inFlight = false;
-    }
   };
 
-  const requestSave = () => {
-    if (saveRequested) return;
-    saveRequested = true;
-    queueMicrotask(() => {
-      saveRequested = false;
-      if (!mounted) return;
-      const scope = untracked(selectionKey);
-      const routine = prepareSave();
-      if (inFlight) {
-        followUps.set(scope, routine);
-        return;
-      }
-      void drain(scope, routine);
-    });
-  };
+  const autosave = useHook(() => useAutosave(prepareSave(), selectionKey()));
+  const requestSave = () => autosave().requestSave();
 
   const handleCreate = async () => {
     const agentName = draftName().trim().replace(/\s+/g, "-");
@@ -442,7 +390,7 @@ export function AgentsPage(props: AgentsPageProps) {
     const draftActive = () => runtimeActive() && props.agentDraft === draft;
     try {
       const create = props.createAgent;
-      const result = create ? await create(buildConfig(agentName, baselines.get(untracked(selectionKey))), dir()) : { ok: false };
+      const result = create ? await create(buildConfig(agentName, baselines.get(selectionKey()), currentFields(), { draft, scope: draftScope() }), dir()) : { ok: false };
       if (!draftActive()) return;
       if (result.ok) {
         props.setAgentDraft?.(null);
@@ -486,7 +434,7 @@ export function AgentsPage(props: AgentsPageProps) {
     </View>
   );
 
-  const editorKey = computed(() => `${selectionKey()}#${permissionsRevision()}`);
+  const editorOf = computed(() => ({ selection: selectionKey(), revision: permissionsRevision() }));
 
   const emptyState = (
     <View testID={props.testID} class="flex h-full items-center justify-center">
@@ -536,17 +484,16 @@ export function AgentsPage(props: AgentsPageProps) {
               <SettingsFieldRow settingsItem="agents.name" label={t("settings.agents.page.field.agentName")}>
                 <View class="flex flex-row items-center">
                   <Text class="text-[13.5px] leading-[20px] text-muted-foreground me-1">@</Text>
-                  <View onFocusOut={requestSave}>
-                    <Input
-                      testID={id("name")}
-                      value={draftName()}
-                      onChange={(value) => draftName.set(value)}
-                      placeholder={t("settings.agents.page.field.agentNamePlaceholder")}
-                      disabled={!formReady()}
-                      size="compact"
-                      class="h-7 w-40 px-2"
-                    />
-                  </View>
+                  <Input
+                    testID={id("name")}
+                    value={draftName()}
+                    onChange={(value) => draftName.set(value)}
+                    onBlur={requestSave}
+                    placeholder={t("settings.agents.page.field.agentNamePlaceholder")}
+                    disabled={!formReady()}
+                    size="compact"
+                    class="h-7 w-40 px-2"
+                  />
                 </View>
                 <Select
                   testID={id("scope")}
@@ -571,17 +518,16 @@ export function AgentsPage(props: AgentsPageProps) {
             </If>
 
             <SettingsStackedField label={t("settings.common.field.description")} controlClass="w-full max-w-none">
-              <View class="w-full" onFocusOut={requestSave}>
-                <Textarea
-                  testID={id("description-input")}
-                  value={description()}
-                  onChange={(value) => description.set(value)}
-                  placeholder={runtimeDescription() || t("settings.agents.page.field.descriptionPlaceholder")}
-                  accessibilityLabel={t("settings.common.field.description")}
-                  disabled={!formReady()}
-                  class="w-full min-h-[60px] bg-transparent"
-                />
-              </View>
+              <Textarea
+                testID={id("description-input")}
+                value={description()}
+                onChange={(value) => description.set(value)}
+                onBlur={requestSave}
+                placeholder={runtimeDescription() || t("settings.agents.page.field.descriptionPlaceholder")}
+                accessibilityLabel={t("settings.common.field.description")}
+                disabled={!formReady()}
+                class="w-full min-h-[60px] bg-transparent"
+              />
             </SettingsStackedField>
 
             <SettingsStackedField
@@ -698,6 +644,7 @@ export function AgentsPage(props: AgentsPageProps) {
                 placeholder="—"
                 emptyLabel="—"
                 label={t("settings.agents.page.field.temperature")}
+                onBlur={requestSave}
                 disabled={!formReady()}
                 inputClass={SETTINGS_NUMBER_INPUT_CLASS}
               />
@@ -732,6 +679,7 @@ export function AgentsPage(props: AgentsPageProps) {
                 placeholder="—"
                 emptyLabel="—"
                 label={t("settings.agents.page.field.topP")}
+                onBlur={requestSave}
                 disabled={!formReady()}
                 inputClass={SETTINGS_NUMBER_INPUT_CLASS}
               />
@@ -766,6 +714,7 @@ export function AgentsPage(props: AgentsPageProps) {
                 placeholder="—"
                 emptyLabel="—"
                 label={t("settings.agents.page.field.steps")}
+                onBlur={requestSave}
                 disabled={!formReady()}
                 inputClass={SETTINGS_NUMBER_INPUT_CLASS}
               />
@@ -779,35 +728,38 @@ export function AgentsPage(props: AgentsPageProps) {
           </SettingsSection>
 
           <SettingsSection testID={id("system-section")} title={t("settings.agents.page.section.systemPrompt")} settingsItem="agents.system-prompt">
-            <View class="w-full" onFocusOut={requestSave}>
-              <Textarea
-                testID={id("system")}
-                value={system()}
-                onChange={(value) => system.set(value)}
-                placeholder={runtimeSystem() || t("settings.agents.page.field.systemPromptPlaceholder")}
-                accessibilityLabel={t("settings.agents.page.section.systemPrompt")}
-                disabled={!formReady()}
-                fieldHeight={154} fieldMinHeight={120} class="w-full font-mono text-[12.5px] leading-[18px] bg-transparent"
-              />
-            </View>
+            <Textarea
+              testID={id("system")}
+              value={system()}
+              onChange={(value) => system.set(value)}
+              onBlur={requestSave}
+              placeholder={runtimeSystem() || t("settings.agents.page.field.systemPromptPlaceholder")}
+              accessibilityLabel={t("settings.agents.page.section.systemPrompt")}
+              disabled={!formReady()}
+              fieldHeight={154}
+              fieldMinHeight={120}
+              class="w-full font-mono text-[12.5px] leading-[18px] bg-transparent"
+            />
           </SettingsSection>
         </View>
 
         <If when={!isNewAgent() ? selectedAgent() : null}>
           {(agent) => (
             <View>
-              <Each of={[editorKey()]}>
-                {(key) => (
+              <Each of={[editorOf()]} key={({ selection, revision }) => `${selection}#${revision}`}>
+                {(editor) => (
                   <AgentPermissionsEditor
                     testID={id("permissions")}
                     agent={agent()}
-                    registerSave={registerPermissionsSave(key())}
-                    takeKeptChange={takeKeptPermissionsChange(key())}
+                    registerSave={registerPermissionsSave(editor().selection)}
+                    takeKeptChange={takeKeptPermissionsChange(editor().selection)}
                     requestSave={requestSave}
-                    settingsDirectory={dir()} fetchAgentPermissions={props.fetchAgentPermissions}
+                    settingsDirectory={dir()}
+                    fetchAgentPermissions={props.fetchAgentPermissions}
                     updateAgent={props.updateAgent}
                     loadMcpConfigs={props.loadMcpConfigs}
-                    mcpServers={props.mcpServers} mcpStatus={props.mcpStatus}
+                    mcpServers={props.mcpServers}
+                    mcpStatus={props.mcpStatus}
                   />
                 )}
               </Each>

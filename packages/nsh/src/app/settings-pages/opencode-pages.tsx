@@ -1,4 +1,4 @@
-import { computed, Image } from "nsh";
+import { computed, Image, platform } from "nsh";
 import type { ImageAsset } from "nsh";
 
 import { hasSettingsCheckout } from "@/hooks/useSettingsDirectory";
@@ -25,15 +25,15 @@ import { selectMcpServersForDirectory, useMcpConfigStore } from "@/stores/useMcp
 import { useMcpStore } from "@/stores/useMcpStore";
 import { useProjectsStore } from "@/stores/useProjectsStore";
 import { selectSkillsForDirectory, useSkillsStore } from "@/stores/useSkillsStore";
-import { useUIStore } from "@/stores/useUIStore";
 
-import { select } from "../../state/bind";
+import { select, track } from "../../state/bind";
 import { useHook } from "../../state/hooks/use-hook";
 import { useProjectsInSidebarOrder } from "../../ported/components/session/sidebar/list/useProjectsInSidebarOrder";
 import { AgentsPage } from "../../ui/agents-page";
 import type { AgentVariantProvider } from "../../ui/agents-page";
 import { AgentsSidebar } from "../../ui/agents-sidebar";
 import { CommandsPage } from "../../ui/commands-page";
+import type { CommandsStoreView } from "../../ui/commands-page";
 import { CommandsSidebar } from "../../ui/commands-sidebar";
 import { icons } from "../../ui/icons";
 import { ProjectsSidebar } from "../../ui/projects-sidebar";
@@ -41,6 +41,8 @@ import type { SettingsProjectSelectorProps } from "../../ui/settings-project-sel
 
 type Props = { testID?: string };
 type SidebarProps = { onItemSelect?: () => void };
+
+const pointerFine = platform.idiom !== "phone" && platform.idiom !== "pad";
 
 function targetOf(area: SettingsTargetArea) {
   return useHook(() => useSettingsTarget(area));
@@ -69,26 +71,42 @@ function projectSelector(area: SettingsTargetArea): () => SettingsProjectSelecto
   };
 }
 
-export function CommandsPageHost(props: Props) {
+function openCodeDirectory() {
   const target = targetOf("opencode");
-  const store = select(useCommandsStore, (state) => state);
+  return computed(() => target().routeDirectory);
+}
+
+export function CommandsPageHost(props: Props) {
+  const directory = openCodeDirectory();
+  const selected = select(useCommandsStore, (state) => state.selectedCommandName);
+  const draft = select(useCommandsStore, (state) => state.commandDraft);
+  const commands = select(useCommandsStore, (state) => selectCommandsForDirectory(state, directory()));
+  const { createCommand, updateCommand, setCommandDraft, setSelectedCommand } = useCommandsStore.getState();
+  const store: CommandsStoreView = {
+    get selectedCommandName() { return selected(); },
+    get commandDraft() { return draft(); },
+    get commands() { return commands(); },
+    getCommandByName: (name) => commands().find((command) => command.name === name),
+    createCommand,
+    updateCommand,
+    setCommandDraft,
+    setSelectedCommand,
+  };
   return (
     <CommandsPage
       testID={props.testID}
-      commandsStore={store()}
-      settingsDirectory={target().routeDirectory}
-      hasSettingsCheckout={hasSettingsCheckout(target().routeDirectory)}
+      commandsStore={store}
+      settingsDirectory={directory()}
+      hasSettingsCheckout={hasSettingsCheckout(directory())}
     />
   );
 }
 
 export function CommandsSidebarHost(props: SidebarProps) {
-  const target = targetOf("opencode");
-  const directory = () => target().routeDirectory;
-  const commands = computed(() => useCommandsStore((state) => selectCommandsForDirectory(state, directory())));
-  const skills = computed(() => useSkillsStore((state) => selectSkillsForDirectory(state, directory())));
+  const directory = openCodeDirectory();
+  const commands = select(useCommandsStore, (state) => selectCommandsForDirectory(state, directory()));
+  const skills = select(useSkillsStore, (state) => selectSkillsForDirectory(state, directory()));
   const selected = select(useCommandsStore, (state) => state.selectedCommandName);
-  const isMobile = select(useUIStore, (state) => state.isMobile);
   const selector = projectSelector("opencode");
   const store = useCommandsStore.getState();
   return (
@@ -105,7 +123,7 @@ export function CommandsSidebarHost(props: SidebarProps) {
       loadCommands={store.loadCommands}
       loadSkills={useSkillsStore.getState().loadSkills}
       isBuiltIn={isCommandBuiltIn}
-      isMobile={isMobile()}
+      isMobile={!pointerFine}
       projectSelectorProps={selector()}
       renameSuccessMessage={(name) => `Command renamed to "${name}"`}
     />
@@ -113,19 +131,18 @@ export function CommandsSidebarHost(props: SidebarProps) {
 }
 
 export function AgentsPageHost(props: Props) {
-  const target = targetOf("opencode");
-  const directory = () => target().routeDirectory;
+  const directory = openCodeDirectory();
   // SAFETY: a catalog model carries id, modelID and its variants list, the fields AgentVariantProvider names, as React's AgentsPage casts the same selection.
-  const providers = computed(() => useConfigStore((state) => selectProvidersForDirectory(state, directory())) as AgentVariantProvider[]);
-  const agents = computed(() => useAgentsStore((state) => selectAgentsForDirectory(state, directory())));
+  const providers = select(useConfigStore, (state) => selectProvidersForDirectory(state, directory()) as AgentVariantProvider[]);
+  const agents = select(useAgentsStore, (state) => selectAgentsForDirectory(state, directory()));
   const selectedName = select(useAgentsStore, (state) => state.selectedAgentName);
   const draft = select(useAgentsStore, (state) => state.agentDraft);
   const selectedAgent = computed(() => {
     const name = selectedName();
-    return name ? useAgentsStore((state) => state.getAgentByName(name, directory())) ?? null : null;
+    return name ? track(useAgentsStore).getAgentByName(name, directory()) ?? null : null;
   });
-  const mcpServers = computed(() => useMcpConfigStore((state) => selectMcpServersForDirectory(state, directory())));
-  const mcpStatus = computed(() => useMcpStore((state) => state.getStatusForDirectory(directory())));
+  const mcpServers = select(useMcpConfigStore, (state) => selectMcpServersForDirectory(state, directory()));
+  const mcpStatus = select(useMcpStore, (state) => state.getStatusForDirectory(directory()));
   const store = useAgentsStore.getState();
   return (
     <AgentsPage
@@ -152,18 +169,16 @@ export function AgentsPageHost(props: Props) {
 }
 
 export function AgentsSidebarHost(props: SidebarProps) {
-  const target = targetOf("opencode");
-  const directory = () => target().routeDirectory;
-  const agents = computed(() => useAgentsStore((state) => selectAgentsForDirectory(state, directory())).map((agent) => ({
+  const directory = openCodeDirectory();
+  const agents = computed(() => selectAgentsForDirectory(track(useAgentsStore), directory()).map((agent) => ({
     ...agent,
     builtIn: isAgentBuiltIn(agent),
     manageable: isAgentManageable(agent),
     isHidden: isAgentHidden(agent),
   })));
-  const disabled = computed(() => useAgentsStore((state) => selectDisabledAgentsForDirectory(state, directory())));
+  const disabled = select(useAgentsStore, (state) => selectDisabledAgentsForDirectory(state, directory()));
   const selected = select(useAgentsStore, (state) => state.selectedAgentName);
   const selector = projectSelector("opencode");
-  const isMobile = select(useUIStore, (state) => state.isMobile);
   return (
     <AgentsSidebar
       onItemSelect={props.onItemSelect}
@@ -173,7 +188,7 @@ export function AgentsSidebarHost(props: SidebarProps) {
       directory={directory()}
       actions={useAgentsStore.getState()}
       projectSelector={selector()}
-      hasFinePointer={!isMobile()}
+      hasFinePointer={pointerFine}
     />
   );
 }

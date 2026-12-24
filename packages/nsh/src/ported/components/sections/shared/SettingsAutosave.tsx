@@ -1,5 +1,7 @@
 import React from "react";
 
+import { captureRuntimeInstance } from "@/lib/runtime-switch";
+
 import { t } from "../../../../lib/i18n";
 import { toast } from "../../../../ui/toast";
 
@@ -19,8 +21,6 @@ export interface Autosave {
 type SaveRoutine = () => Promise<AutosaveResult>;
 
 export const useAutosave = (save: SaveRoutine, scope?: string): Autosave => {
-  const [requestCount, setRequestCount] = React.useState(0);
-
   const saveRef = React.useRef(save);
   saveRef.current = save;
   const scopeRef = React.useRef(scope);
@@ -28,12 +28,6 @@ export const useAutosave = (save: SaveRoutine, scope?: string): Autosave => {
   const inFlightRef = React.useRef(false);
   const followUpsRef = React.useRef(new Map<string | undefined, SaveRoutine>());
   const mountedRef = React.useRef(false);
-
-  const requestSave = React.useCallback(() => {
-    setRequestCount((count) => count + 1);
-  }, []);
-
-  const onBlurCapture = requestSave;
 
   const drain = React.useCallback(async () => {
     inFlightRef.current = true;
@@ -72,14 +66,16 @@ export const useAutosave = (save: SaveRoutine, scope?: string): Autosave => {
     };
   }, []);
 
-  React.useEffect(() => {
-    if (requestCount === 0) return;
+  const requestSave = React.useCallback(() => {
+    if (!mountedRef.current) return;
     if (inFlightRef.current) {
-      followUpsRef.current.set(scopeRef.current, saveRef.current);
+      const run = saveRef.current;
+      const runtimeActive = captureRuntimeInstance();
+      followUpsRef.current.set(scopeRef.current, async () => runtimeActive() ? run() : AUTOSAVE_UNCHANGED);
       return;
     }
     void drain();
-  }, [requestCount, drain]);
+  }, [drain]);
 
-  return { requestSave, onBlurCapture };
+  return { requestSave, onBlurCapture: requestSave };
 };

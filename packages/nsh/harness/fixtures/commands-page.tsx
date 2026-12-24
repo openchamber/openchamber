@@ -1,4 +1,5 @@
 import { host, signal, Text, View } from "nsh";
+import { Input } from "nsh/base";
 
 import type { Command, CommandConfig } from "@/stores/useCommandsStore";
 
@@ -82,6 +83,9 @@ export function CommandsPageFixture() {
         <View testID="commands-page-finish" role="button" onPress={() => store.writes.finish(true)}><Text>Finish save</Text></View>
         <View testID="commands-page-fail" role="button" onPress={() => store.writes.finish(false)}><Text>Fail save</Text></View>
       </View>
+      {host.params.controls ? (
+        <Input testID="commands-page-focus-legacy" accessibilityLabel="focus-legacy" value="" onFocus={() => store.show("legacy")} />
+      ) : null}
       {commandsPageStates.map(({ id, width, height, direction }) => (
         <View testID={`${id}-frame`} style={{ width, height, direction }}>
           <CommandsPage testID={id} commandsStore={store.view} settingsDirectory={null} hasSettingsCheckout={false} />

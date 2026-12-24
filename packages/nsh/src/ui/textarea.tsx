@@ -18,6 +18,7 @@ export type TextareaProps = {
   value?: string;
   defaultValue?: string;
   onChange?: (value: string) => void;
+  onBlur?: () => void;
   placeholder?: string;
   accessibilityLabel?: string;
   disabled?: boolean;
@@ -56,6 +57,7 @@ export function Textarea(props: TextareaProps) {
   const blurred = () => {
     escape.onBlur();
     report.onBlur();
+    props.onBlur?.();
   };
   const fieldRef = (node: InputRef) => {
     registerField({

@@ -1,5 +1,6 @@
-import { signal, View } from "nsh";
+import { host, signal, Text, View } from "nsh";
 import type { Signal } from "nsh";
+import { Input } from "nsh/base";
 
 import type { AgentEntityEnvelope } from "@/stores/useAgentsStore";
 import { AgentsPage, type AgentsPageDraft } from "../../src/ui/agents-page";
@@ -13,16 +14,25 @@ const entityOf = (state: AgentsPageState) => (): Promise<AgentEntityEnvelope | n
   return Promise.resolve(entity);
 };
 
-type Shared = { draft: Signal<AgentsPageDraft | null>; selected: Signal<string | null> };
+type Shared = {
+  draft: Signal<AgentsPageDraft | null>;
+  selected: Signal<string | null>;
+  catalog: Signal<number>;
+  hold: () => Promise<void>;
+};
 
 function StatePage(props: { state: AgentsPageState; shared: Shared }) {
   const state = props.state;
-  const { draft, selected } = props.shared;
+  const { draft, selected, catalog, hold } = props.shared;
+  const agent = () => {
+    catalog();
+    return state.agent ? { ...state.agent, name: selected() ?? state.agent.name } : null;
+  };
   return (
     <AgentsPage
       testID={state.id}
       selectedAgentName={selected()}
-      selectedAgent={state.agent}
+      selectedAgent={agent()}
       agents={state.agent ? [state.agent] : []}
       agentDraft={draft()}
       setAgentDraft={(next) => {
@@ -45,7 +55,10 @@ function StatePage(props: { state: AgentsPageState; shared: Shared }) {
           steps: config.steps ?? null,
           mode: config.mode ?? null,
         })}`)();
-        return Promise.resolve({ ok: true });
+        probe(`${state.id}:write:${name}:${config.permissions ? JSON.stringify(config.permissions) : config.description}`)();
+        probe(`${state.id}:write:${name}:description:${config.description}`)();
+        probe(`${state.id}:write:${name}:system:${config.system}`)();
+        return hold().then(() => ({ ok: true }));
       }}
       createAgent={(config) => {
         probe(`${state.id}:createAgent:${config.name}`)();
@@ -56,9 +69,26 @@ function StatePage(props: { state: AgentsPageState; shared: Shared }) {
 }
 
 export function AgentsPageFixture() {
-  const shared: Shared = { draft: signal<AgentsPageDraft | null>(pageDraft), selected: signal<string | null>(PAGE_AGENT_NAME) };
+  const waiting: (() => void)[] = [];
+  const shared: Shared = {
+    draft: signal<AgentsPageDraft | null>(pageDraft),
+    selected: signal<string | null>(PAGE_AGENT_NAME),
+    catalog: signal(0),
+    hold: () => (host.params.write === "slow" ? new Promise((resolve) => waiting.push(() => resolve())) : Promise.resolve()),
+  };
+  const controls = [
+    { name: "refetch", run: () => shared.catalog.update((count) => count + 1) },
+    { name: "open-other", run: () => shared.selected.set("other") },
+    { name: "release", run: () => waiting.shift()?.() },
+  ];
   return (
     <View testID="fixture" class="self-start items-start gap-3 bg-background p-4 text-foreground">
+      {host.params.controls ? controls.map(({ name, run }) => (
+        <View testID={`agents-page-${name}`} role="button" onPress={run}><Text>{name}</Text></View>
+      )) : null}
+      {host.params.controls ? (
+        <Input testID="agents-page-focus-other" accessibilityLabel="focus-other" value="" onFocus={() => shared.selected.set("other")} />
+      ) : null}
       {agentsPageStates.map((state) => (
         <View testID={`${state.id}-frame`} style={{ width: state.width, direction: state.direction }}>
           <StatePage state={state} shared={shared} />

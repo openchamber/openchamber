@@ -45,6 +45,21 @@ describe("useAutosave", () => {
     await app.waitUntil(() => logOf(app).length === 1);
   });
 
+  test("an edit is written to its own item when another one opens in the same moment", async () => {
+    const app = await start("item");
+    await app.press("id:edit");
+    await app.press("id:save-and-leave");
+    await app.waitUntil(() => logOf(app).length === 1);
+    expect(logOf(app)).toEqual(["write:first=typed"]);
+  });
+
+  test("a control that changes a value and saves at once writes the new value", async () => {
+    const app = await start("item");
+    await app.press("id:set-and-save");
+    await app.waitUntil(() => logOf(app).length === 1);
+    expect(logOf(app)).toEqual(["write:first=on"]);
+  });
+
   test("the last request decides the outcome when saves overlap", async () => {
     const app = await start("pending");
     await app.press("id:request");
@@ -55,7 +70,7 @@ describe("useAutosave", () => {
     await app.waitUntil(() => logOf(app).length === 2);
     await app.press("id:resolve-ok");
     await settle(app);
-    expect(failureTexts(app, "stale")).toEqual([]);
+    expect(failureTexts(app, "changed on disk")).toEqual([]);
   });
 
   test("requests made during a save collapse into one follow-up save", async () => {
@@ -74,6 +89,19 @@ describe("useAutosave", () => {
     expect(logOf(app)).toEqual(["call:1", "call:2"]);
   });
 
+  test("a save waiting for another one is dropped when the app switches to another machine", async () => {
+    const app = await start("pending");
+    await app.press("id:request");
+    await app.waitUntil(() => logOf(app).length === 1);
+    await app.press("id:request");
+    await app.press("id:switch-machine");
+    await app.press("id:resolve-ok");
+    await settle(app);
+    expect(logOf(app)).toEqual(["call:1"]);
+    await app.press("id:request");
+    await app.waitUntil(() => logOf(app).length === 2);
+  });
+
   test("a follow-up save does not start after the page unmounts", async () => {
     const app = await start("pending");
     await app.press("id:request");
@@ -84,6 +112,6 @@ describe("useAutosave", () => {
     await app.press("id:resolve-outdated");
     await settle(app);
     expect(logOf(app)).toEqual(["call:1"]);
-    expect(failureTexts(app, "stale")).toEqual([]);
+    expect(failureTexts(app, "changed on disk")).toEqual([]);
   });
 });

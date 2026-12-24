@@ -62,7 +62,7 @@ export function AgentSelector(props: AgentSelectorProps) {
     || (props.directory === undefined && state.agents.length > 0)));
   const isUnavailable = () => props.worktreeSetupFailed === true
     || useConfigStore((state) => state.lastDisconnectReason === "init_error");
-  const mobile = () => useUIStore((state) => state.isMobile) || (props.deviceIsMobile ?? !platform.desktop);
+  const mobile = computed(() => useUIStore((state) => state.isMobile) || (props.deviceIsMobile ?? !platform.desktop));
   const mobileOpen = signal(props.defaultOpen ?? false);
   const desktopOpen = signal(props.defaultOpen ?? false);
   const selectedLabel = () => {
@@ -162,15 +162,17 @@ export function AgentSelector(props: AgentSelectorProps) {
           selected={!props.agentName}
           onPress={() => chooseMobile("")}
         />
-        {agents().map((agent) => (
-          <MobileSheetRow
-            rowTestID={id(`agent-${agent.name}-row`)}
-            testID={rowID(agent.name)}
-            label={agentLabel(agent, translate)}
-            selected={agent.name === props.agentName}
-            onPress={() => chooseMobile(agent.name)}
-          />
-        ))}
+        <Each of={agents()} key={(agent) => agent.name}>
+          {(agent) => (
+            <MobileSheetRow
+              rowTestID={id(`agent-${agent().name}-row`)}
+              testID={rowID(agent().name)}
+              label={agentLabel(agent(), translate)}
+              selected={agent().name === props.agentName}
+              onPress={() => chooseMobile(agent().name)}
+            />
+          )}
+        </Each>
       </MobileOverlayPanel>
     </>
   ) : !isReady() ? (
@@ -218,29 +220,31 @@ export function AgentSelector(props: AgentSelectorProps) {
       <DropdownMenuItem testID={rowID("")} accessibilityLabel={emptyLabel()} class={META} onSelect={() => choose("")}>
         <Text class={`${META} text-muted-foreground`}>{emptyLabel()}</Text>
       </DropdownMenuItem>
-      {agents().map((agent) => {
-        const color = optionColor(agent.name);
-        const token = color ? /^var\(--([\w-]+)\)$/.exec(color)?.[1] : undefined;
-        return (
-          <DropdownMenuItem
-            testID={rowID(agent.name)}
-            accessibilityLabel={agentLabel(agent, translate)}
-            class={META}
-            onSelect={() => choose(agent.name)}
-          >
-            <View
-              testID={props.testID ? `${props.testID}-dot-${agent.name}` : undefined}
-              accessibilityElementsHidden
-              class={cx("size-1 shrink-0 rounded-full", token && `bg-${token}`)}
-              style={color && !token ? { backgroundColor: color } : undefined}
-            />
-            <Text class={`${META} flex-1 truncate font-medium`}>{agentLabel(agent, translate)}</Text>
-            {agent.name === props.agentName
-              ? <Image src={icons.check} accessibilityElementsHidden class={ICON} />
-              : null}
-          </DropdownMenuItem>
-        );
-      })}
+      <Each of={agents()} key={(agent) => agent.name}>
+        {(agent) => {
+          const color = () => optionColor(agent().name);
+          const token = () => /^var\(--([\w-]+)\)$/.exec(color() ?? "")?.[1];
+          return (
+            <DropdownMenuItem
+              testID={rowID(agent().name)}
+              accessibilityLabel={agentLabel(agent(), translate)}
+              class={META}
+              onSelect={() => choose(agent().name)}
+            >
+              <View
+                testID={props.testID ? `${props.testID}-dot-${agent().name}` : undefined}
+                accessibilityElementsHidden
+                class={cx("size-1 shrink-0 rounded-full", token() && `bg-${token()}`)}
+                style={color() && !token() ? { backgroundColor: color() } : undefined}
+              />
+              <Text class={`${META} flex-1 truncate font-medium`}>{agentLabel(agent(), translate)}</Text>
+              {agent().name === props.agentName
+                ? <Image src={icons.check} accessibilityElementsHidden class={ICON} />
+                : null}
+            </DropdownMenuItem>
+          );
+        }}
+      </Each>
     </DropdownMenu>
   );
 }

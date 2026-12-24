@@ -70,7 +70,7 @@ import icon_user_3 from "./user-3.svg";
 | `configuredAgentColor` | `configuredAgentColor` (`lib/agentColors.ts`, not admitted: its test fails in QuickJS on `structuredClone`); absent, the same check written in the unit (a hex color that is not the migration placeholder) |
 | `fetchAgentPermissions`, `loadMcpConfigs`, `mcpServers`, `mcpStatus` | passed to `agent-permissions-editor`, whose lifted props they are |
 
-`useAutosave` (`components/sections/shared/SettingsAutosave.tsx`, a React hook module) is written in the unit with React's contract: one save at a time, a follow-up per selection key, a toast for a failure no follow-up supersedes, nothing after unmount.
+Autosave is the ported `src/ported/components/sections/shared/SettingsAutosave.tsx`, scoped by selection. The permissions editor is mounted per selection and revision and registers its save under the selection alone, and keeps the agent and directory it was mounted with, so a kept change is saved to its own agent and an agents refetch does not reread its rules.
 
 ## Needs from other units
 
