@@ -1,5 +1,6 @@
 import { openUrl, Text, View } from "nsh";
 import type { IconName as ReactIconName } from "@/components/icon/icons";
+import { getReasoningSummary } from "@/components/chat/message/parts/reasoningPresentation";
 import type { SessionNoticeLine } from "@/components/chat/message/sessionNoticePresentation";
 import { readDispatchedSessionResult } from "@/lib/opencode/dispatched-session";
 import type { Message } from "@/lib/opencode/model";
@@ -79,6 +80,7 @@ export function SessionNoticeBlock(props: SessionNoticeBlockProps) {
         testID={id}
         text={line.text}
         blockId={props.blockId}
+        summaryOf={getReasoningSummary}
         presentation={{
           icon: line.icon,
           iconClassName: iconTint(line.iconClass),
@@ -126,6 +128,7 @@ export function SessionReportBlock(props: SessionReportBlockProps) {
         testID={props.testID}
         text={dispatched?.output ?? workflow?.output ?? ""}
         blockId={props.blockId}
+        summaryOf={getReasoningSummary}
         actions={sessionId ? (
           <View
             testID={part(props.testID, "open")}

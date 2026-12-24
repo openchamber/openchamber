@@ -73,8 +73,10 @@ import { answerRunActions } from "../multirun/real-modules";
 import { answerForkProject, resolveParentSession, resolvePromptSession } from "./chat-data";
 import type { ChatData } from "./chat-data";
 import { createEntryPosition } from "./entry-position";
+import { followLeadChat } from "./lead-history";
 import { createPromptNavigation } from "./prompt-navigation";
 import { createForkAt, createRunRewind } from "./run-rewind";
+import { waitingPageOf } from "./waiting-page";
 import { createSessionLoadState, keepSavedHistory } from "./saved-history";
 import { createColumnRequests } from "./column-requests";
 import { REVERT_REFUSALS } from "./revert-failure";
@@ -177,16 +179,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
       if (sessionId) untracked(() => setStreamingSession(sessionId, false));
     };
   });
-  const waitingPage = memo(() => {
-    if (!working()) return null;
-    const rows = transcript.rows();
-    for (let i = rows.length - 1; i >= 0; i -= 1) {
-      const row = rows[i];
-      if (row.kind === "user") break;
-      if (row.kind === "page" && row.waits) return row;
-    }
-    return null;
-  });
+  const waitingPage = memo(() => (working() ? waitingPageOf(transcript.rows()) : null));
   const contextsOf = createMessageContexts({
     sessionId: () => (loaded() ? props.sessionId : null),
     directory: () => props.directory,
@@ -217,6 +210,8 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
     view: () => view,
     hasLayout: timelineHasLayout,
   });
+
+  const { showsWork } = followLeadChat({ transcript, working, active, hasOlder, loadingOlder, sessionId: () => (loaded() ? props.sessionId : null), loadOlder: entry.loadOlder });
 
   // A local send or an explicit jump takes precedence over a pending unread measurement.
   const goTo = (place: "toEnd" | "sent") => () => {
@@ -402,7 +397,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
     useCompactDraftLayout: platform.idiom === "phone",
     isDesktopExpandedInput: expandedInput(),
     isSessionHydrating: !loaded(),
-    messageCount: empty() ? 0 : 1,
+    messageCount: transcript.hasMessages() ? 1 : 0,
     showsCachedRows: data.opened().cacheOnly === true,
     sessionIsWorking: working(),
     spaceStopped: false,
@@ -430,7 +425,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
     contextsOf,
     testID: part("navigator"),
   });
-  const composerTail = createComposerTailInset({ expanded: () => expandedInput(), working, readOnly: () => promptReadOnly() });
+  const composerTail = createComposerTailInset({ expanded: () => expandedInput(), working: showsWork, readOnly: () => promptReadOnly() });
   // React's floating panel clearance: the end fade, the list's tail and the riders make room for it.
   const column = createColumnRequests({
     atEnd,
@@ -788,7 +783,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
               <ChatScrollFadeEnd
                 testID={part("fade-end")}
                 composerInset={composerTail.height() + (panelClearance()?.clearance ?? 0)}
-                liveTail={working() && atEnd()}
+                liveTail={showsWork() && atEnd()}
                 statusRowClearance={working() ? statusOverlay().composerOverlayHeight : 0}
               />
               {promptNavigation.rail()}

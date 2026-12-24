@@ -7,6 +7,7 @@ import { normalizeContextPanelDirectoryKey, useUIStore } from "@/stores/useUISto
 
 import { t } from "../../lib/i18n";
 import { select, snapshot, track } from "../../state/bind";
+import { leadActivity } from "../../state/lead-chat";
 import { cx } from "../../ui/class-names";
 import { Dialog, DialogContent } from "../../ui/dialog/dialog";
 import { LEAD_META, LEAD_MICRO } from "../../ui/lead-section";
@@ -46,12 +47,13 @@ function LeadEntry(props: LeadTarget & { standalone?: boolean; testID?: string }
     else if (mobile()) { if (!openMobileWorkspace({ tab: "lead" })) dialog.set(true); }
     else if (!panelOpen()) snapshot(useUIStore).openContextSurface(panelDirectory, "subagents");
   };
+  const activity = () => leadActivity() === target.owner;
   const waiting = () => state.openQuestions().length;
   const needsYou = () => (waiting() === 1 ? t("chat.leadDigest.needsYouOne") : t("chat.leadDigest.needsYouMany", { count: waiting() }));
   const label = () => t("sessions.sidebar.run.menu.openOverview");
   return (
     <>
-      <View class={cx("relative z-20 min-w-0 shrink-0 flex-row items-center px-2.5", mobile() ? "h-9" : "h-7")}>
+      <View class={cx("relative z-20 min-w-0 shrink-0 flex-row items-center justify-between gap-1 px-2.5", mobile() ? "h-9" : "h-7")}>
         <View
           testID={props.testID}
           role="button"
@@ -65,6 +67,11 @@ function LeadEntry(props: LeadTarget & { standalone?: boolean; testID?: string }
             <Text testID={id("waiting")} tooltip={needsYou()} class={cx(LEAD_MICRO, "shrink-0 text-status-warning")}>{waiting()}</Text>
           </If>
         </View>
+        <View class="h-full shrink-0 flex-row items-center">
+          <ViewChoice testID={id("chat")} label={t("layout.mainTab.chat")} pressed={!activity()} onPress={() => leadActivity.set(null)} />
+          <Text accessibilityElementsHidden class={cx(LEAD_META, "text-muted-foreground")}>/</Text>
+          <ViewChoice testID={id("activity")} label={t("references.picker.preview.activity")} pressed={activity()} onPress={() => leadActivity.set(target.owner)} />
+        </View>
       </View>
       <Dialog open={dialog()} onOpenChange={dialog.set}>
         <DialogContent testID={id("dialog")} accessibilityLabel={t("overview.title")} autoFocus={false} class="h-[85%] gap-0 overflow-hidden p-0">
@@ -72,5 +79,20 @@ function LeadEntry(props: LeadTarget & { standalone?: boolean; testID?: string }
         </DialogContent>
       </Dialog>
     </>
+  );
+}
+
+function ViewChoice(props: { label: string; pressed: boolean; onPress: () => void; testID?: string }) {
+  return (
+    <View
+      testID={props.testID}
+      role="button"
+      accessibilityLabel={props.label}
+      accessibilityState={{ pressed: props.pressed }}
+      onPress={() => { if (!props.pressed) props.onPress(); }}
+      class={cx("group/view h-full min-w-0 cursor-pointer items-center justify-center px-1.5 hover:text-foreground", props.pressed ? "text-foreground" : "text-muted-foreground")}
+    >
+      <Text class={cx(LEAD_META, "whitespace-nowrap underline-offset-4 group-focus-visible/view:underline")}>{props.label}</Text>
+    </View>
   );
 }

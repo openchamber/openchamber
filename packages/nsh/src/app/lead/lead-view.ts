@@ -5,12 +5,12 @@ import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 import { useSessionUIStore } from "@/sync/session-ui-store";
 
 import { memo, select, track } from "../../state/bind";
-import { getRuntimeKey } from "../../state/runtime-switch";
+import { leadKeyOf } from "../../state/lead-chat";
 import type { LeadTarget } from "./lead-digest";
 
 export const leadKey = (sessionId: Accessor<string | null>): Accessor<string | null> => memo(() => {
   const id = sessionId();
-  return id && isLeadSession(track(useGlobalSessionsStore).entityById.get(id)) ? `${getRuntimeKey()}\n${id}` : null;
+  return id && isLeadSession(track(useGlobalSessionsStore).entityById.get(id)) ? leadKeyOf(id) : null;
 });
 
 export function leadTarget(sessionId: Accessor<string | null>, directory: Accessor<string | null | undefined>): Accessor<LeadTarget | null> {

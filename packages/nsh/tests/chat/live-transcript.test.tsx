@@ -1,3 +1,4 @@
+import { computed } from "nsh";
 import { expect, test } from "nsh/test";
 import type { MessageShell, PartShell, SessionShell, TranscriptChange } from "openchamber-native";
 
@@ -9,6 +10,7 @@ import { useUIStore } from "@/stores/useUIStore";
 import { notifyStreamGap } from "@/sync/stream-gap";
 import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 import type { Row } from "../../src/chat/rows";
+import { leadActivity, leadKeyOf } from "../../src/state/lead-chat";
 import { createTranscriptStore } from "../../src/stores/transcript";
 import type { TranscriptMessage, TranscriptSource } from "../../src/sources/transcript-source";
 
@@ -495,4 +497,80 @@ test("a turn the server dropped while the link was down stops working once the l
   } finally {
     opencodeClient.getActiveSessionStatuses = held;
   }
+});
+
+const leadRecord = (published: { shared?: true } = {}) => useGlobalSessionsStore.getState().upsertSessions([{
+  id: "s", projectID: "p", directory: "/p", title: "Lead", cost: 0, time: { created: 1, updated: 9 },
+  metadata: { openchamber: { lead: { at: 1 }, leadPublished: published } },
+  tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+}]);
+const wake = (id: string, created: number) => notice(id, created, { description: "Worker", metadata: { source: "openchamber-session" } });
+const answered = (id: string) => step(id, "stop", [part(`${id}:text`, id)]);
+const drawnTexts = (rows: Row[]) => texts(rows).map((row) => row.partId);
+
+test("a lead's Chat hides woken work, keeps published replies, and Activity shows everything", () => {
+  leadRecord({ shared: true });
+  leadActivity.set(null);
+  const live = source([user("u"), answered("reply"), wake("w1", 4), answered("hidden"), wake("w2", 5), answered("shared")]);
+  const store = createTranscriptStore(live);
+  store.load();
+  expect(drawnTexts(store.rows())).toEqual(["reply:text", "shared:text"]);
+  expect(store.rows().some((row) => row.kind === "notice")).toBe(false);
+  expect(store.lead()).toEqual({ background: true, hasHuman: true });
+
+  leadActivity.set(leadKeyOf("s"));
+  expect(drawnTexts(store.rows())).toEqual(["reply:text", "hidden:text", "shared:text"]);
+  expect(store.lead()).toBe(null);
+
+  leadActivity.set(null);
+  expect(drawnTexts(store.rows())).toEqual(["reply:text", "shared:text"]);
+});
+
+test("a lead's Chat stays still while woken work streams, and follows the next prompt", () => {
+  leadRecord();
+  leadActivity.set(null);
+  const live = source([user("u"), answered("reply")]);
+  const store = createTranscriptStore(live);
+  store.load();
+  const before = store.rows();
+  live.emit([{ kind: "message", message: wake("w", 4) }, { kind: "busy", busy: true }]);
+  live.emit([{ kind: "message", message: step("work", undefined, calls("work", 1)) }]);
+  live.emit([{ kind: "part", part: { ...part("work:text", "work"), live: true } }]);
+  expect(store.rows().map((row) => row.key)).toEqual(before.map((row) => row.key));
+  expect(store.running()).toBe(true);
+  expect(store.lead()).toEqual({ background: true, hasHuman: true });
+
+  live.emit([{ kind: "message", message: user("u2") }, { kind: "message", message: step("next", undefined, [{ ...part("next:text", "next"), live: true }]) }]);
+  expect(users(store.rows())).toEqual(["u", "u2"]);
+  expect(drawnTexts(store.rows())).toEqual(["reply:text", "next:text"]);
+  expect(store.lead()).toEqual({ background: false, hasHuman: true });
+});
+
+test("a lead's Chat without a message of the user keeps the loaded history for paging", () => {
+  leadRecord();
+  leadActivity.set(null);
+  const store = createTranscriptStore(source([wake("w", 1), answered("work")]));
+  store.load();
+  expect(store.rows()).toEqual([]);
+  expect(store.hasMessages()).toBe(true);
+  expect(store.firstMessageId()).toBe("w");
+  expect(store.lead()).toEqual({ background: true, hasHuman: false });
+});
+
+test("a lead's Chat learns that hidden work ended although no row changed", () => {
+  leadRecord();
+  leadActivity.set(null);
+  const live = source([user("u"), answered("reply"), wake("w", 4), { ...step("work", undefined, calls("work", 1)), completed: undefined }]);
+  const store = createTranscriptStore(live);
+  store.load();
+  const open = computed(() => {
+    store.rows();
+    const last = store.lastConversationMessage();
+    return last?.role === "assistant" && last.completed == null;
+  });
+  expect(open()).toBe(true);
+  const before = store.rows();
+  live.emit([{ kind: "message", message: { ...answered("work"), completed: 9 } }]);
+  expect(store.rows()).toBe(before);
+  expect(open()).toBe(false);
 });

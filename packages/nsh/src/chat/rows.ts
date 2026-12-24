@@ -2,6 +2,7 @@ import type { MessageShell, PartShell } from "openchamber-native";
 import { z } from "zod";
 
 import type { TurnChangedFile } from "@/components/chat/lib/turns/types";
+import { isLeadBoundary, isLeadProjection, keepsLeadPages } from "@/lib/leadConversation";
 import { assistantErrorNotice } from "@/lib/messages/assistantError";
 
 import { readBackgroundShellIDFromMetadata } from "@/lib/opencode/background-shell";
@@ -276,7 +277,7 @@ export function turnRows(
   const rows: Row[] = [];
   const turnId = turn.id;
   if (turn.shell) return turn.shell.parts.filter((part) => part.kind === "tool").map((part) => ({ ...toolRow(turnId, part, 0, expansion, states, around), shellMessage: true as const }));
-  if (turn.opening) rows.push(noticeRow(turnId, turn.opening));
+  if (turn.opening && !isLeadBoundary(timelineMessage(turn.opening))) rows.push(noticeRow(turnId, turn.opening));
   if (turn.user && !turn.hiddenPrompt) {
     const texts = turn.user.parts.filter((part) => part.kind === "text" && hasText(part));
     const files = turn.user.parts.filter((part) => part.kind === "file");
@@ -316,7 +317,8 @@ export function turnRows(
   for (const message of turn.assistant) {
     if (message.parts.some((part) => pages.has(part.id))) for (const part of message.parts) if (part.kind === "text") answer.add(part.id);
   }
-  const shownIds = shownInFold(items, final, states);
+  const pageOwners = new Set(turn.assistant.filter((message) => keepsLeadPages(timelineMessage(message))).map((message) => message.id));
+  const shownIds = shownInFold(items, final, states, pageOwners);
   const answerOpening = items.find(({ part }) => part && answer.has(part.id))?.part?.id;
 
   // packages/ui's groupedRows: each block is one step of the turn, a group with its calls or the parts that share a row.
@@ -390,7 +392,7 @@ const isSettledAsk = (part: ToolPart): boolean => part.state.status !== "running
   && openChamberToolCall(part.tool, part.state.input)?.awaitsAnswer === true;
 
 // packages/ui's getShownPages: the pages, cards and UI blocks that stay in view when the turn folds.
-function shownInFold(items: readonly Item[], final: MessageShell | undefined, states: ToolStates): ReadonlySet<string> {
+function shownInFold(items: readonly Item[], final: MessageShell | undefined, states: ToolStates, pageOwners: ReadonlySet<string>): ReadonlySet<string> {
   const shown = new Set<string>();
   let previous: "block" | "asked" | "other" | undefined;
   for (const { messageId, part } of items) {
@@ -402,8 +404,8 @@ function shownInFold(items: readonly Item[], final: MessageShell | undefined, st
     const whole = toolPart(part, states);
     const asked = isSettledAsk(whole);
     const inView = !asked && (isShownInPlace(whole.tool, whole.state) || hasMcpAppViews(whole));
-    const continues = asked && (previous === "block" || previous === "asked") && renderedPage(whole.tool, whole.state) !== null;
-    if (!inView && !continues) continue;
+    const kept = (asked && (previous === "block" || previous === "asked")) || pageOwners.has(messageId);
+    if (!inView && !(kept && renderedPage(whole.tool, whole.state) !== null)) continue;
     shown.add(part.id);
     previous = asked ? "asked" : "other";
   }
@@ -437,7 +439,7 @@ function foldedRows(
   const everything = blocks.flatMap((block) => block.rows);
   const parts = at.items.flatMap(({ part }) => (part ? [part] : []));
   const worked = parts.some((part) => (part.kind === "tool" && !isSubagentTool(part.tool ?? "")) || part.kind === "reasoning");
-  if (!worked) return everything;
+  if (!worked || (turn.assistant.length === 1 && isLeadProjection(timelineMessage(turn.assistant[0])))) return everything;
   const key = `fold:${turn.id}`;
   const fold: Extract<Row, { kind: "fold" }> = { kind: "fold", key, turnId: turn.id, open: expansion.open.has(key), live: at.live, summary: summarizeActivity(parts, at.states), hidden: 0 };
   if (fold.open) return [fold, ...everything];

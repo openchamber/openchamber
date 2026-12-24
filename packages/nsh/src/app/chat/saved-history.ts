@@ -38,6 +38,7 @@ export function keepSavedHistory(input: {
     if (pendingSave?.sessionId !== sessionId) flushSave();
     if (!sessionId || !loaded() || data.opened().cacheOnly) return;
     transcript.rows();
+    transcript.lastConversationMessage();
     transcript.busy();
     pendingSave ??= { sessionId, timer: setTimeout(flushSave, CACHE_WRITE_DELAY_MS) };
   });

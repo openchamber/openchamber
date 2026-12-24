@@ -4,6 +4,7 @@ import { Transcript as NativeTranscript, type MessageShell, type PartShell, type
 
 import { dropPendingPrompt, dropUnreadInboxPrompts, notePendingPromptDrawn, notePendingPromptsHidden, pendingPrompts } from "../chat/pending-prompts";
 import { setStagedRevert } from "../chat/staged-reverts";
+import { projectLeadChat, sameProjection, sameTurn, type LeadProjection } from "../chat/lead-conversation";
 import { findUnreadReply, type RowAnchor } from "../chat/open-position";
 import { promptPreviewsOf, samePromptPreviews, type PromptPreview } from "../chat/prompt-previews";
 import { carryingTurn, reuseRows, splitTurns, toolPart, turnRows, type Around, type Row, type Turn } from "../chat/rows";
@@ -13,6 +14,7 @@ import type { SubagentReport } from "../chat/subagent-outcome";
 import type { TranscriptMessage, TranscriptSource } from "../sources/transcript-source";
 import { opencodeClient } from "@/lib/opencode/client";
 import { showRunningSubagents } from "../state/session-events-bridge";
+import { leadActivity, leadChatOf, sameLeadChat, type LeadChat } from "../state/lead-chat";
 import { sessionStartedAt, subscribeSessionRecords } from "../state/session-records";
 import { createTranscriptSearch } from "./transcript-search";
 import type { Message } from "@/lib/opencode/model";
@@ -80,6 +82,12 @@ export function createTranscriptStore(source: TranscriptSource) {
     readServerActive();
   };
   const running = computed(() => busy() && serverActive() !== false);
+  let chat: LeadChat | null = null;
+  let projection: LeadProjection | null = null;
+  const lead = signal<Omit<LeadProjection, "messages"> | null>(null);
+  const hasMessages = signal(false);
+  const lastConversation = signal<MessageShell | undefined>(undefined);
+  const drawsWork = () => running() && !projection?.background;
   const open = signal<ReadonlySet<string>>(new Set());
   // What the reader closed while it would show by itself (see Expansion in chat/rows.ts).
   const closed = signal<ReadonlySet<string>>(new Set());
@@ -145,10 +153,29 @@ export function createTranscriptStore(source: TranscriptSource) {
 
   const reindex = () => {
     index = new Map(messages.map((message, at) => [message.id, at]));
+    hasMessages.set(messages.length > 0);
   };
 
+  const noteLastConversation = () => lastConversation.set(
+    messages.findLast((message) => (message.role === "user" && !message.waiting) || message.role === "assistant"),
+  );
+
   const partOf = (part: PartShell) => toolPart(part, toolStates);
+  const project = (): boolean => {
+    if (!chat) {
+      projection = null;
+      lead.set(null);
+      return false;
+    }
+    const next = projectLeadChat(messages, chat, partOf);
+    if (sameProjection(projection, next)) return false;
+    const previous = lead();
+    if (previous?.background !== next.background || previous.hasHuman !== next.hasHuman) lead.set({ background: next.background, hasHuman: next.hasHuman });
+    projection = next;
+    return true;
+  };
   const readRuns = () => {
+    if (chat) return [];
     const id = untracked(session)?.id;
     return id ? runningSubagentRuns(id, messages, partOf, untracked(serverActive) === false) : [];
   };
@@ -158,11 +185,13 @@ export function createTranscriptStore(source: TranscriptSource) {
   };
 
   const indexTurns = () => {
+    project();
     reports = subagentReports(messages);
     notices = messages.filter((message) => message.role === "notice").map(timelineMessage);
     unknownChildren = [...reports.keys()].filter((id) => sessionStartedAt(id) === undefined);
     runs = readRuns();
-    const shown = reports.size === 0 ? messages : keepShownReports(messages, partOf, sessionStartedAt);
+    const drawn = projection?.messages ?? messages;
+    const shown = reports.size === 0 ? drawn : keepShownReports(drawn, partOf, sessionStartedAt);
     turns = splitTurns(withRunningRuns(shown, runs));
     turnAt = new Map(turns.map((turn, at) => [turn.id, at]));
     turnOf = new Map();
@@ -193,7 +222,7 @@ export function createTranscriptStore(source: TranscriptSource) {
   const rowsOf = (turn: Turn, dirty: boolean, last: string | undefined) => {
     const cached = cache.get(turn.id);
     if (cached && !dirty) return cached;
-    const working = running();
+    const working = drawsWork();
     const inWorkView = turn.id === last || turn.id === carrying;
     const live = working && inWorkView && !finalMessage(turn);
     const expansion = { open: open(), closed: closed(), all: groupAll() };
@@ -267,7 +296,7 @@ export function createTranscriptStore(source: TranscriptSource) {
   const rebuildAll = (reset = false) => {
     indexTurns();
     for (const id of cache.keys()) if (!turnAt.has(id)) cache.delete(id);
-    carrying = carryingTurn(turns, running());
+    carrying = carryingTurn(turns, drawsWork());
     const own = promptsWereOwn = promptsAreOwn();
     movedFooters = new Set(turns.filter((turn, at) => footerMovesOn(turn, turns[at + 1], own)).map((turn) => turn.id));
     linesBelow = new Set(turns.filter((_, at) => lineFollows(turns[at + 1], own)).map((turn) => turn.id));
@@ -330,8 +359,25 @@ export function createTranscriptStore(source: TranscriptSource) {
     publishChanged(next, head);
   };
 
+  const turnsMovedByProjection = (): Set<string> | null => {
+    const before = turns;
+    const last = lastTurn(turns)?.id;
+    indexTurns();
+    if (before.some((turn, at) => turns[at]?.id !== turn.id)) return null;
+    const moved = turns.filter((turn, at) => !before[at] || !sameTurn(before[at], turn)).map((turn) => turn.id);
+    return new Set([...moved, last, lastTurn(turns)?.id].filter((id) => id !== undefined));
+  };
+
   const placeMessage = (message: MessageShell): string | undefined => {
     const at = index.get(message.id);
+    if (chat) {
+      if (at === undefined) {
+        index.set(message.id, messages.length);
+        messages.push(message);
+        hasMessages.set(true);
+      } else messages[at] = message;
+      return undefined;
+    }
     if (at !== undefined) {
       messages[at] = message;
       const turnId = turnOf.get(message.id);
@@ -344,6 +390,7 @@ export function createTranscriptStore(source: TranscriptSource) {
     }
     index.set(message.id, messages.length);
     messages.push(message);
+    hasMessages.set(true);
     if (message.role === "user") {
       const turn: Turn = { id: message.id, user: message, assistant: [] };
       turnAt.set(turn.id, turns.length);
@@ -471,9 +518,14 @@ export function createTranscriptStore(source: TranscriptSource) {
         touch(lastTurn(turns)?.id);
       }
     }
+    if (chat && !whole && project()) {
+      const moved = turnsMovedByProjection();
+      if (moved) for (const id of moved) dirty.add(id);
+      else whole = true;
+    }
     if (whole) rebuildAll();
     else {
-      const next = carryingTurn(turns, running());
+      const next = carryingTurn(turns, drawsWork());
       if (next !== carrying) {
         touch(carrying);
         touch(next);
@@ -482,6 +534,7 @@ export function createTranscriptStore(source: TranscriptSource) {
       if (dirty.size > 0) refresh(dirty);
       if (calls) updateRuns();
     }
+    noteLastConversation();
     if (sent) sentPrompt.set(sent);
   };
 
@@ -493,6 +546,14 @@ export function createTranscriptStore(source: TranscriptSource) {
     notePendingPromptsHidden(shown);
   };
 
+  const updateLeadChat = () => {
+    const next = leadChatOf(session()?.id, leadActivity());
+    if (sameLeadChat(chat, next)) return;
+    chat = next;
+    projection = null;
+    rebuildAll();
+  };
+
   const openSnapshot = (initiallyOpen: Iterable<string> = []) => {
     hidePending();
     const opened = source.open();
@@ -501,6 +562,8 @@ export function createTranscriptStore(source: TranscriptSource) {
     unclaimed.clear();
     readServerActive();
     revert.set(opened.revert ?? null);
+    chat = leadChatOf(opened.id, untracked(leadActivity));
+    projection = null;
     messages = [...source.messages()];
     partOwners = null;
     reindex();
@@ -511,12 +574,18 @@ export function createTranscriptStore(source: TranscriptSource) {
     closed.set(new Set());
     groupAll.set(new Set([...initial].filter((key) => key.startsWith("g:"))));
     rebuildAll(true);
+    noteLastConversation();
     placePending();
   };
 
   effect(() => {
     pendingPrompts();
     if (stop) untracked(() => batch(placePending));
+  });
+
+  effect(() => {
+    leadActivity();
+    if (stop) untracked(updateLeadChat);
   });
 
   effect(() => {
@@ -536,7 +605,9 @@ export function createTranscriptStore(source: TranscriptSource) {
       else if (selectWorkflowsShown(next) !== selectWorkflowsShown(previous)) updateRuns();
     });
     const unsubscribeGap = subscribeStreamGap(readServerActive);
+    updateLeadChat();
     const unsubscribeRecords = subscribeSessionRecords(() => {
+      updateLeadChat();
       if (promptsAreOwn() !== promptsWereOwn || unknownChildren.some((id) => sessionStartedAt(id) !== undefined)) rebuildAll();
       else updateRuns();
     });
@@ -561,12 +632,13 @@ export function createTranscriptStore(source: TranscriptSource) {
     ownerOfPart,
     siblingCalls: (partId: string) => (messages[index.get(ownerOfPart(partId) ?? "") ?? -1]?.parts ?? [])
       .filter((part) => part.kind === "tool" && part.id !== partId).map((part) => toolPart(part, toolStates)),
-    /** The newest delivered prompt or answer: read it under `rows()`, which changes with it. */
-    lastConversationMessage: (): MessageShell | undefined =>
-      messages.findLast((message) => (message.role === "user" && !message.waiting) || message.role === "assistant"),
+    /** The newest delivered prompt or answer, also one a lead's Chat hides, so it can change while `rows()` does not. */
+    lastConversationMessage: lastConversation,
     assistantMessageIds: (turnId: string) => turns[turnAt.get(turnId) ?? -1]?.assistant.map((message) => message.id) ?? [],
     busy,
     running,
+    lead,
+    hasMessages,
     idleOnServer: () => serverActive() === false,
     rows,
     list,

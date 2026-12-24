@@ -81,6 +81,8 @@ export function timelineMessage(shell: MessageShell): Message {
   return message;
 }
 
+export const drawMessageAs = (shell: MessageShell, message: Message): void => { messages.set(shell, message); };
+
 const shownText = (part: PartShell) => part.hasVisibleText ?? (part.preview == null || !isInvisibleText(part.preview));
 const isComment = (shell: MessageShell, message: Message): boolean => message.role === "synthetic"
   && (shell.notice == null || Boolean(readContextPart({ type: "text", metadata: message.metadata })));
@@ -112,6 +114,13 @@ export function splitTurns(shells: readonly MessageShell[]): Turn[] {
   shells.forEach((shell, index) => {
     const message = timelineMessage(shell);
     const noticeIndex = splitAtNotice(message, index);
+    if (isLeadBoundary(message)) {
+      afterContext = false;
+      wait();
+      run.end();
+      open({ id: shell.id, user: null, opening: shell, assistant: [] });
+      return;
+    }
     const fold = reportFoldOf(run, message);
     if (fold) {
       const step = fold === "step" ? run.reportStepAt(message.time.created) : null;

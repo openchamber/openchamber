@@ -25,7 +25,20 @@ describe("a lead's Overview", () => {
   test("the strip counts only the questions nobody answered", async () => {
     const app = await openLead();
     await app.waitFor("id:strip-waiting");
-    expect(app.texts().at(-1)).toBe("1");
+    expect(app.texts().slice(-4)).toEqual(["1", "Chat", "/", "Activity"]);
+  });
+
+  test("the strip switches between Chat and Activity, and opens on Chat", async () => {
+    const app = await openLead();
+    await app.waitFor("id:strip-chat");
+    const pressed = () => ["chat", "activity"].map((view) => app.accessibility(`id:strip-${view}`)?.pressed === "true");
+    expect(pressed()).toEqual([true, false]);
+    await app.press("id:strip-activity");
+    expect(pressed()).toEqual([false, true]);
+    await app.press("id:strip-activity");
+    expect(pressed()).toEqual([false, true]);
+    await app.press("id:strip-chat");
+    expect(pressed()).toEqual([true, false]);
   });
 
   test("the last choice sends the answers, and the sent card stays", async () => {
