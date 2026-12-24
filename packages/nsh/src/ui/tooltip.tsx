@@ -89,6 +89,29 @@ export type TooltipProps = TooltipContentProps & {
 
 const touch = platform.idiom === "phone" || platform.idiom === "pad";
 
+export function useKeyboardHint() {
+  const open = signal<boolean | undefined>(undefined);
+  const dismiss = () => {
+    if (open()) open.set(false);
+  };
+  effect(() => {
+    if (open()) return keymap.bind("escape", dismiss, { when: "always", overFocused: true, passThrough: true });
+  });
+  return {
+    open,
+    dismiss,
+    events: {
+      onFocusIn: () => {
+        if (inputModality() === "keyboard") open.set(true);
+      },
+      onFocusOut: dismiss,
+      onMouseEnter: () => {
+        if (open() === false) open.set(undefined);
+      },
+    },
+  };
+}
+
 // Keep the web header hint on the interactive view that receives pointer and focus events.
 export function useWebHeaderTooltip() {
   const open = signal(false);

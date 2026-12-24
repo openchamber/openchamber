@@ -104,7 +104,12 @@
     "id": "workflow-run-dialog-choice-escape",
     "from": "workflow-run-dialog",
     "steps": [
-      { "press": "workflow-run-dialog-arg-channel-control" },
+      { "type": "workflow-run-dialog-arg-release-control", "text": "v1.4.0" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "ArrowDown" },
       { "waitFor": "workflow-run-dialog-arg-channel-control-item-beta" },
       { "key": "Escape" },
       { "waitFor": "workflow-run-dialog-popup" }

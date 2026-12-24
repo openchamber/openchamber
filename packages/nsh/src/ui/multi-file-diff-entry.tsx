@@ -1,4 +1,4 @@
-import { batch, computed, effect, signal, Text, untracked, View } from "nsh";
+import { batch, cleanup, computed, effect, inputModality, platform, signal, Text, untracked, View } from "nsh";
 import type { JSX, ViewRef } from "nsh";
 
 import type { DiffViewMode } from "@/components/chat/message/types";
@@ -25,6 +25,7 @@ import { useConfirmDialog } from "./confirm-dialog";
 import { comparisonResultDiffData, formatDiffTotals, toAbsolutePath } from "./diff-data";
 import { DiffViewToggle } from "./diff-view-toggle";
 import { FileReviewedButton } from "./file-reviewed-button";
+import { FOCUS_FILL } from "./focus";
 import { FileTypeIcon } from "./file-type-icon";
 import { HunkActions } from "./hunk-actions";
 import { Icon } from "./icon";
@@ -404,6 +405,23 @@ export function MultiFileDiffEntry(props: MultiFileDiffEntryProps) {
     writeLayout(props.file.path, layout === "side-by-side" ? "side-by-side" : "inline");
   };
   const armActions = () => actionsArmed.set(true);
+  let refocusTimer: ReturnType<typeof setTimeout> | undefined;
+  const stopRefocus = () => {
+    clearTimeout(refocusTimer);
+    refocusTimer = undefined;
+  };
+  cleanup(stopRefocus);
+  const toggleExpanded = () => {
+    stopRefocus();
+    if (platform.os === "web" && inputModality() === "keyboard") refocusTimer = setTimeout(stopRefocus, 250);
+    props.onExpandedChange(props.file.path, !props.isExpanded);
+    props.onSelect(props.file.path);
+  };
+  const keepHeaderFocus = () => {
+    if (refocusTimer === undefined) return;
+    stopRefocus();
+    headerNode?.focus();
+  };
   const actionsPinned = computed(() => Boolean(wholeFileComment().isOpen || props.isOpeningInEditor));
   const hoverActions = computed(() => !props.hasTouchOnlyPointer && (actionsArmed() || actionsPinned()));
   const reviewAtEnd = computed(() => Boolean(props.onToggleReviewed && (props.isReviewed || props.hasTouchOnlyPointer)));
@@ -481,17 +499,21 @@ export function MultiFileDiffEntry(props: MultiFileDiffEntryProps) {
 
   return (
     <View testID={props.testID} class="flex-col" ref={(node) => { sectionNode = node; props.registerSectionRef(props.file.path, node); }}>
-      <View class={props.isExpanded ? "sticky top-0 z-30 bg-surface-elevated/90" : "relative"}>
+      <View class={props.isExpanded ? "sticky top-0 z-30 bg-surface-elevated/80 backdrop-blur-[12px]" : "relative"}>
         <View
           testID={props.headerTestID ?? part(props.testID, "header")}
           ref={(node) => { headerNode = node; props.headerRef?.(node); }}
           role="button"
           accessibilityState={{ expanded: props.isExpanded }}
-          onPress={() => { props.onExpandedChange(props.file.path, !props.isExpanded); props.onSelect(props.file.path); }}
+          onPress={toggleExpanded}
+          onBlur={keepHeaderFocus}
+          onKeyDown={({ key }) => {
+            if (key === "Tab") stopRefocus();
+          }}
           onMouseEnter={armActions}
           onMouseMove={actionsArmed() ? undefined : armActions}
           onFocusIn={armActions}
-          class={`group relative min-h-8 w-full min-w-0 flex-row items-center gap-2 overflow-hidden px-3 py-1 text-muted-foreground hover:bg-interactive-hover/50 hover:text-foreground ${props.isSelected ? "bg-interactive-selection/35" : ""}`}
+          class={`group relative min-h-8 w-full min-w-0 flex-row items-center gap-2 overflow-hidden px-3 py-1 text-muted-foreground hover:bg-interactive-hover/50 hover:text-foreground ${FOCUS_FILL} ${props.isSelected ? "bg-interactive-selection/35" : ""}`}
         >
           {!props.singleFile ? <View class="size-5 items-center justify-center opacity-70 group-hover:opacity-100"><Icon name={props.isExpanded ? "arrow-down-s" : "arrow-right-s"} /></View> : null}
           <Text testID={part(props.testID, "status")} class={`w-4 text-center text-[12px] leading-none font-semibold uppercase text-[color:${describeChange(props.file).color}]`}
@@ -507,9 +529,10 @@ export function MultiFileDiffEntry(props: MultiFileDiffEntryProps) {
             {props.hasTouchOnlyPointer ? fileActions() : null}
           </View>
           {hoverActions() ? (
-            <View class={`absolute inset-y-0 z-10 flex-row items-center gap-2 bg-background ps-1 ${reviewAtEnd() && props.trailingAction ? "end-19" : reviewAtEnd() || props.trailingAction ? "end-11" : "end-0 pe-3"} ${actionsPinned() ? "" : "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-visible:pointer-events-auto group-focus-visible:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100"}`}>
-              {props.isExpanded ? <View class="absolute inset-0 bg-surface-elevated/90" accessibilityElementsHidden /> : null}
+            <View class={`absolute inset-y-0 flex-row items-center gap-2 bg-background ps-1 ${reviewAtEnd() && props.trailingAction ? "end-19" : reviewAtEnd() || props.trailingAction ? "end-11" : "end-0 pe-3"} ${actionsPinned() ? "" : "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-visible:pointer-events-auto group-focus-visible:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100"}`}>
+              {props.isExpanded ? <View class="absolute inset-0 bg-surface-elevated/80" accessibilityElementsHidden /> : null}
               <View class="absolute inset-0 bg-interactive-hover/50 opacity-0 group-hover:opacity-100" accessibilityElementsHidden />
+              <View class="absolute inset-0 bg-interactive-hover opacity-0 group-focus-visible:opacity-100" accessibilityElementsHidden />
               {fileActions()}
             </View>
           ) : null}

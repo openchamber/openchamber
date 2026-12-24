@@ -10,7 +10,7 @@ import { Icon } from "./icon";
 import { SavedWorkflowWebhook, WebhookTriggerLine, WebhookWarning } from "./saved-workflow-webhook";
 import { Switch } from "./switch";
 import { toast } from "./toast";
-import { TooltipContent } from "./tooltip";
+import { TooltipContent, useKeyboardHint } from "./tooltip";
 
 const formatNext = (at: number) => new DateTimeFormat(currentIntlLocale(), { weekday: "short", hour: "2-digit", minute: "2-digit" }).format(at);
 const formatLast = (at: number) => new DateTimeFormat(currentIntlLocale(), { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }).format(at);
@@ -94,6 +94,7 @@ export function SavedWorkflowTriggers(props: SavedWorkflowTriggersProps) {
     get cancel() { return t("dialog.common.actions.cancel"); },
   }, id("confirm"));
   const pending = signal(false);
+  const hint = useKeyboardHint();
 
   const toggle = async (enabled: boolean) => {
     const { directory, workflow, setSavedWorkflowTriggers, loadSavedWorkflows } = props;
@@ -136,8 +137,8 @@ export function SavedWorkflowTriggers(props: SavedWorkflowTriggersProps) {
           <Text testID={id("state")} class="shrink-0 text-[12px] leading-[17px] text-muted-foreground">
             {t(on ? "workflows.panel.savedPage.on" : "workflows.panel.savedPage.off")}
           </Text>
-          <View class="shrink-0" tooltip={
-            <TooltipContent testID={id("switch-tip")} sideOffset={6}>
+          <View class="shrink-0" {...hint.events} tooltip={
+            <TooltipContent testID={id("switch-tip")} sideOffset={6} open={hint.open()}>
               <Text>{t("workflows.panel.triggers.switch")}</Text>
             </TooltipContent>
           }>
@@ -148,7 +149,10 @@ export function SavedWorkflowTriggers(props: SavedWorkflowTriggersProps) {
               loading={pending()}
               disabled={pending() || Boolean(workflow.error)}
               label={t("workflows.panel.triggers.switchAria", { name: workflow.name })}
-              onChange={(checked) => void toggle(checked)}
+              onChange={(checked) => {
+                hint.dismiss();
+                void toggle(checked);
+              }}
             />
           </View>
         </View>

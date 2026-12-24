@@ -77,7 +77,8 @@
     "id": "source-board-choice-picker-reopened-by-keyboard",
     "from": "source-board-choice-picker-base",
     "steps": [
-      { "press": "source-board-choice-picker-base" },
+      { "key": "Tab" },
+      { "key": "Enter" },
       { "waitFor": "source-board-choice-picker-base-row-build" },
       { "type": "source-board-choice-picker-base-search", "text": "des" },
       { "waitFor": "source-board-choice-picker-base-row-design" },

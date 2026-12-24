@@ -1,4 +1,4 @@
-import { Clipboard, computed, inputModality, signal, Text, View } from "nsh";
+import { Clipboard, computed, Text, View } from "nsh";
 
 import type { WorkflowRun, WorkflowRunDetail } from "@/lib/workflows/model";
 import { readResult } from "@/lib/workflows/resultModel";
@@ -9,7 +9,7 @@ import { Button } from "./button";
 import { FOCUS_FILL } from "./focus";
 import { Icon } from "./icon";
 import { toast } from "./toast";
-import { Tooltip } from "./tooltip";
+import { Tooltip, useKeyboardHint } from "./tooltip";
 import { WorkflowStructuredResult } from "./workflow-structured-result";
 
 type ClipboardResult = { ok: true } | { ok: false; error: string };
@@ -28,10 +28,9 @@ async function copyNativeText(value: string): Promise<ClipboardResult> {
 }
 
 export function CopyValueButton(props: CopyValueButtonProps) {
-  const keyboardHint = signal(false);
-  const closeKeyboardHint = () => keyboardHint.set(false);
+  const hint = useKeyboardHint();
   const copy = async () => {
-    closeKeyboardHint();
+    hint.dismiss();
     try {
       const result = await (props.copyTextToClipboard ?? copyNativeText)(props.value);
       if (result.ok) toast.success(t("workflows.panel.copied"));
@@ -43,19 +42,12 @@ export function CopyValueButton(props: CopyValueButtonProps) {
   return (
     <View
       class="shrink-0 self-start"
-      onFocusIn={() => keyboardHint.set(inputModality() === "keyboard")}
-      onFocusOut={closeKeyboardHint}
-      onKeyDown={({ key }) => {
-        if (key === "Escape") closeKeyboardHint();
-      }}
+      {...hint.events}
     >
       <Tooltip
         testID={props.testID && `${props.testID}-tooltip`}
         sideOffset={6}
-        open={keyboardHint() ? true : undefined}
-        onOpenChange={(open) => {
-          if (!open) closeKeyboardHint();
-        }}
+        open={hint.open()}
         content={<Text>{props.label}</Text>}
       >
         <Button

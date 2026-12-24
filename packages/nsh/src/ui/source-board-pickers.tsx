@@ -119,7 +119,10 @@ function SearchPicker(props: {
           autoFocus
           shouldFilter={false}
           query={query()}
-          onQueryChange={(value) => query.set(value)}
+          onQueryChange={(value) => {
+            query.set(value);
+            active.set(props.items(value)[0]?.id ?? null);
+          }}
           onHighlightChange={(id) => active.set(id)}
           onCancel={() => change(false)}
           onSelect={(id) => {

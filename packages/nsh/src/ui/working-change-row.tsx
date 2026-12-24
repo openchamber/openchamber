@@ -76,6 +76,7 @@ export function WorkingChangeRow(props: WorkingChangeRowProps) {
   const pressed = signal(false);
   const everExpanded = signal(props.isExpanded);
   let focusHeaderOnMount = false;
+  let focusPassesToHeader = false;
   let release: ReturnType<typeof setTimeout> | undefined;
   const path = () => props.file.path;
   const live = computed(() => !pressed() && (props.isExpanded || everExpanded() || near() || focused() || keepEntry()));
@@ -117,11 +118,15 @@ export function WorkingChangeRow(props: WorkingChangeRowProps) {
     pressed.set(false);
     props.actions.setExpanded(props.groupId, path(), true);
   };
+  const leaveRow = () => {
+    if (!focusPassesToHeader) focused.set(false);
+    focusPassesToHeader = false;
+  };
   const revert = () => {
     if (!props.isReverting) props.actions.revertFile(props.groupId, path());
   };
   return (
-    <View testID={props.testID} ref={(node) => row.set(node)} onFocusIn={() => focused.set(true)} onFocusOut={() => focused.set(false)}>
+    <View testID={props.testID} ref={(node) => row.set(node)} onFocusIn={() => focused.set(true)} onFocusOut={leaveRow}>
       {live() ? (
         <MultiFileDiffEntry
           headerTestID={headerTestID()}
@@ -133,6 +138,7 @@ export function WorkingChangeRow(props: WorkingChangeRowProps) {
           headerRef={(node: ViewRef | null) => {
             if (!node || !focusHeaderOnMount) return;
             focusHeaderOnMount = false;
+            focusPassesToHeader = untracked(focused);
             node.focus();
           }}
           registerSectionRef={noop} showOpenInEditorAction isOpeningInEditor={props.isOpeningInEditor}

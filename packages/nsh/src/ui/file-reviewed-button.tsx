@@ -1,11 +1,11 @@
-import { inputModality, signal, Text, View, windowSize } from "nsh";
+import { Text, View, windowSize } from "nsh";
 
 import { t } from "../lib/i18n";
 import { TooltipLabelWithShortcut } from "./action-toolbar/action-toolbar";
 import { Button } from "./button";
 import { cx } from "./class-names";
 import { Icon } from "./icon";
-import { Tooltip } from "./tooltip";
+import { Tooltip, useKeyboardHint } from "./tooltip";
 
 type FileReviewedButtonProps = {
   reviewed: boolean;
@@ -19,23 +19,12 @@ type FileReviewedButtonProps = {
 
 export function FileReviewedButton(props: FileReviewedButtonProps) {
   const label = () => t(props.reviewed ? "diffView.actions.unmarkReviewed" : "diffView.actions.markReviewed");
-  const keyboardHint = signal<boolean | undefined>(undefined);
+  const hint = useKeyboardHint();
   return (
-    <View
-      onFocusIn={() => {
-        if (inputModality() === "keyboard") keyboardHint.set(true);
-      }}
-      onFocusOut={() => keyboardHint.set(undefined)}
-      onMouseEnter={() => {
-        if (keyboardHint() === false) keyboardHint.set(undefined);
-      }}
-      onKeyDown={({ key }) => {
-        if (key === "Escape") keyboardHint.set(false);
-      }}
-    >
+    <View {...hint.events}>
       <Tooltip
         testID={props.testID ? `${props.testID}-tooltip` : undefined}
-        open={keyboardHint()}
+        open={hint.open()}
         side="top"
         sideOffset={6}
         content={
@@ -58,7 +47,7 @@ export function FileReviewedButton(props: FileReviewedButtonProps) {
             props.className,
           )}
           onPress={() => {
-            if (keyboardHint()) keyboardHint.set(false);
+            hint.dismiss();
             props.onToggle();
           }}
         >

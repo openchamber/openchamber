@@ -115,7 +115,8 @@ describe("ReceivedPageCard", () => {
     await app.hover(`id:${narrow}-title`);
     await app.waitFor(hint);
     const title = receivedPageCardStates.find(({ id }) => id === narrow)?.props.receivedPage?.page?.title;
-    expect(app.count(`${hint} >> text:${title}`)).toBe(1);
+    expect(title).toBeTruthy();
+    expect(app.accessibility(hint)?.name).toBe(title);
     for (const index of [1, 2, 3, 4]) expect(app.count(`id:${narrow}-outline-${index}`)).toBe(1);
     expect(app.count(`id:${narrow}-outline-5`)).toBe(0);
     expect(app.texts()).not.toContain("Archiver le dossier");

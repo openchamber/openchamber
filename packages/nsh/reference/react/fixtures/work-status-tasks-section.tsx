@@ -26,7 +26,7 @@ function tagTasks(root: HTMLElement) {
     const title = trigger?.getAttribute("aria-labelledby");
     const summary = trigger?.getAttribute("aria-describedby");
     tag(section, id);
-    tag(trigger, `${id}-trigger`);
+    tag(trigger, `${id}-toggle`);
     if (title) tag(document.getElementById(title), `${id}-title`);
     if (summary) tag(document.getElementById(summary), `${id}-summary`);
     tag(list, `${id}-list`);

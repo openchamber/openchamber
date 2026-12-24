@@ -21,7 +21,7 @@ const ORDER = [
 ];
 
 const selector = (id: string) => `id:${id}`;
-const trigger = (id: string) => selector(`${id}-trigger`);
+const trigger = (id: string) => selector(`${id}-toggle`);
 const row = (id: string, index: number) => selector(`${id}-row-${index}`);
 
 async function play(app: App, steps: (typeof interactions)[number]["steps"]) {

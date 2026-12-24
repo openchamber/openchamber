@@ -39,7 +39,8 @@ test("the repository picker names the current path or all repositories on deskto
 
 test("repository search auto-focuses, picks by Enter, and opens again with a clean query", async () => {
   const app = await openUnit(unit);
-  await app.press("id:board-repo");
+  for (let count = 0; count < 4; count += 1) await app.keyboard.press("tab");
+  await app.keyboard.press("enter");
   await app.waitFor("id:board-repo-popup");
   await app.type("id:board-repo-root", "app");
   expect(app.count("id:board-repo-all")).toBe(0);
@@ -79,7 +80,9 @@ test("keyboard navigation starts at the selected project and reports the new pro
 
 test("project results disappear for an unmatched query and Escape returns to the trigger", async () => {
   const app = await openUnit(unit);
-  await app.press("id:board-project");
+  await app.keyboard.press("tab");
+  await app.keyboard.press("enter");
+  await app.waitFor("id:board-project-api");
   await app.type("id:board-project-root", "no matching project");
   await app.waitFor("id:board-project-empty");
   expect(app.count("id:board-project-api")).toBe(0);

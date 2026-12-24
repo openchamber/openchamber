@@ -3,7 +3,7 @@
     "id": "work-status-tasks-section-press-collapse",
     "from": "work-status-tasks-section-base",
     "steps": [
-      { "press": "work-status-tasks-section-base-trigger" },
+      { "press": "work-status-tasks-section-base-toggle" },
       { "waitFor": "work-status-tasks-section-base-preview" }
     ]
   },
@@ -11,7 +11,7 @@
     "id": "work-status-tasks-section-press-expand",
     "from": "work-status-tasks-section-collapsed-active",
     "steps": [
-      { "press": "work-status-tasks-section-collapsed-active-trigger" },
+      { "press": "work-status-tasks-section-collapsed-active-toggle" },
       { "waitFor": "work-status-tasks-section-collapsed-active-row-5" }
     ]
   },
@@ -37,7 +37,7 @@
     "id": "work-status-tasks-section-touch-collapse",
     "from": "work-status-tasks-section-touch",
     "steps": [
-      { "press": "work-status-tasks-section-touch-trigger" },
+      { "press": "work-status-tasks-section-touch-toggle" },
       { "waitFor": "work-status-tasks-section-touch-preview" }
     ]
   },

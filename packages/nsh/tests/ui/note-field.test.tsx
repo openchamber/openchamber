@@ -30,7 +30,7 @@ describe("NoteField", () => {
         if ("press" in step && step.press) await app.press(`id:${step.press}`);
         if ("waitFor" in step && step.waitFor) await app.waitFor(`id:${step.waitFor}`);
         if ("type" in step && step.type && step.text !== undefined) await app.type(`id:${step.type}`, step.text);
-        if ("key" in step && step.key) await app.keyboard.press(step.key);
+        if ("key" in step && step.key) await app.keyboard.press(step.key.toLowerCase().replace("control+", "ctrl+"));
       }
       switch (id) {
         case "note-field-opened-by-press":
@@ -43,7 +43,7 @@ describe("NoteField", () => {
           expect(app.enabled("id:note-field-open-answer")).toBe(false);
           break;
         case "note-field-submitted-by-key":
-          expect(probeCount(app, "note-field-open:submit:Keep it small\n")).toBe(1);
+          expect(app.storage().__probe__?.split("note-field-open:submit:").slice(1)).toEqual(["Keep it small\n"]);
           expect(app.value("id:note-field-open-field")).toBe("Keep it small\n");
           expect(app.enabled("id:note-field-open-answer")).toBe(false);
           break;

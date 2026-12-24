@@ -30,8 +30,9 @@ const reasons = [
 function expectRows(app: App, state: string, rows: readonly (readonly [string, string])[]) {
   for (const [index, [name, reason]] of rows.entries()) {
     const row = selector(id(`${state}-row-${index}`));
-    expect(app.count(`${row}-name >> text:${literal(name)}`)).toBe(1);
-    expect(app.count(`${row}-reason >> text:${reason}`)).toBe(1);
+    expect(app.count(`${row} >> text:${literal(name)}`)).toBe(1);
+    expect(app.count(`${row} >> text:${reason}`)).toBe(1);
+    expect(app.layout(`${row}-name`)?.y).toBeLessThan(app.layout(`${row}-reason`)?.y ?? 0);
     expect(app.accessibility(row)?.role ?? null).toBeNull();
   }
 }
@@ -98,6 +99,10 @@ describe("SourceBoardAcrossNote", () => {
           const key = keys.get(step.key);
           if (!key) throw new Error(`Unknown interaction key: ${step.key}`);
           await app.keyboard.press(key);
+          if ("opens" in step && step.opens) {
+            opened = step.opens;
+            await app.waitUntil(() => probeCount(app, `${opened}:open`) === 1);
+          }
           if (step.key === "Escape") {
             await app.waitUntil(() => !visible(app, `${opened}-label`));
             expect(app.accessibility(selector(opened))?.expanded ?? false).toBe(false);

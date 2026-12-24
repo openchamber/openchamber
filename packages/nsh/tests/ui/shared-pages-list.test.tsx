@@ -12,7 +12,7 @@ const receivedOnly = "shared-pages-list-received-only";
 const both = "shared-pages-list-both";
 const error = "shared-pages-list-error";
 
-const row = (id: string, pageId = receivedPage.receivedId) => `id:${id}-row-${pageId}`;
+const row = (id: string, pageId = receivedPage.receivedId) => `id:${id}-${pageId}`;
 const openChat = (id: string) => `id:${id}-waiting-open-${waitingPage.sessionId}-${waitingPage.callId}`;
 const retry = `id:${error}-retry`;
 const receivedCall = (id: string) => `${id}:received:${JSON.stringify(receivedPage)}:${receivedPage.title}`;
@@ -77,7 +77,7 @@ describe("SharedPagesList", () => {
 
   test("a press opens the exact received page or chat once and Retry reloads once", async () => {
     const app = await openSharedPagesList();
-    await expectHoverFill(app, reactLight, `${receivedOnly}-row-${receivedPage.receivedId}`);
+    await expectHoverFill(app, reactLight, `${receivedOnly}-${receivedPage.receivedId}`);
     expect(probeCount(app, receivedCall(receivedOnly))).toBe(0);
     await app.press(row(receivedOnly));
     await app.press(openChat(both));

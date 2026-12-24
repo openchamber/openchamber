@@ -44,7 +44,7 @@ function tagReceived(list: Element | undefined | null, id: string, pages: State[
   if (!list) return;
   const tagRow = (button: Element, index: number) => {
     const page = pages?.[index] ?? receivedPage;
-    button.setAttribute("data-testid", `${id}-row-${page.receivedId}`);
+    button.setAttribute("data-testid", `${id}-${page.receivedId}`);
   };
   if (list.tagName === "UL") list.querySelectorAll(":scope > li > button").forEach(tagRow);
   else list.querySelectorAll(":scope > ul > li > button").forEach(tagRow);
