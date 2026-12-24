@@ -32,8 +32,18 @@ describe("MessageList", () => {
   test("every state draws its list and each display message as one row, in order", async () => {
     for (const state of messageListStates) {
       const app = await open(state.id);
+      await app.waitFor(`id:${state.id}`);
       expect(app.count(`id:${state.id}`)).toBe(1);
-      for (const { info } of state.messages) expect({ state: state.id, message: info.id, shown: app.count(`id:${state.id}-message-${info.id}`) }).toEqual({ state: state.id, message: info.id, shown: 1 });
+      const row = (id: string) => `id:${state.id}-message-${id}`;
+      const drawn = () => state.messages.filter(({ info }) => app.count(row(info.id)) === 1).map(({ info }) => info.id);
+      const atEnd = drawn();
+      expect(atEnd.at(-1)).toBe(state.messages.at(-1)?.info.id);
+      if (atEnd.length < state.messages.length) await app.press(`id:${state.id}-jump-first`);
+      const atStart = drawn();
+      expect({ state: state.id, rows: state.messages.map(({ info }) => info.id).filter((id) => atEnd.includes(id) || atStart.includes(id)) })
+        .toEqual({ state: state.id, rows: state.messages.map(({ info }) => info.id) });
+      const tops = atStart.map((id) => app.layout(row(id))?.y ?? Number.NaN);
+      expect(tops).toEqual(tops.toSorted((a, b) => a - b));
     }
   });
 
@@ -48,11 +58,12 @@ describe("MessageList", () => {
   test("a retry notice for this session becomes an assistant row after the last prompt", async () => {
     const app = await open("message-list-retry");
     expect(app.count("id:message-list-retry-message-synthetic_retry_notice_message-list-session")).toBe(1);
-    // The notice's record names no agent, provider or model: under the prompt and its time stands the reason alone.
+    // The notice's record names no agent, provider or model: under the reason stands only how long the turn has taken.
     const texts = app.texts();
     const after = texts.slice(texts.indexOf("Add the migration steps.") + 2);
-    expect(after).toHaveLength(1);
+    expect(after).toHaveLength(2);
     expect(after[0]).toContain(messageListRetryText);
+    expect(after[1]).toBe("2.0s");
   });
 
   test("the list registers itself and reports its data once mounted", async () => {

@@ -35,7 +35,7 @@ import { MessageListFixture } from "./message-list";
 ## Lifted props
 
 - `baseDisplayMessages` (`components/chat/timeline/useDisplayMessages.ts`, through `lib/runningSubagentRuns`, `lib/messageDisplayNormalization`, `lib/attachSyntheticContext`): the deduplicated, normalized messages with running subagent runs and synthetic context. Absent: `messages` as given. The admitted `applyRetryOverlay` still runs on top, as in React.
-- `turnGrouping` (`components/chat/timeline/useTimelineRows.ts`, `lib/turns/*` grouping): each assistant message's `TurnGroupingContext`, by message id. Absent: every message is drawn without a grouping context.
+- `turnGrouping` (`components/chat/timeline/useTimelineRows.ts`, `lib/turns/*` grouping): each assistant message's `TurnGroupingContext`, by message id. Absent: the list groups `displayMessages` into turns itself, with React's own functions, so each reply gets its footer.
 - `unreadReply` (`components/chat/lib/turns/unreadReply.ts`, `findUnreadReplyRow`): the unread reply's anchor. Absent: `unreadReplyStart()` returns `null`.
 - `shouldAnimateUserMessage`, `onUserAnimationConsumed` (`components/chat/timeline/useUserSendAnimation.ts`): which sent prompt animates in. Absent: no prompt animates.
 - `approvals` (`components/chat/timeline/useApprovalFooter.tsx` → `PendingWorkflowApprovals`): forwarded to the `pending-workflow-approvals` unit (its own lifted `readRuns`, `readLiveParts`). Absent: no runs, so no approval cards.
@@ -52,7 +52,7 @@ import { MessageListFixture } from "./message-list";
 
 ## Needs from importers
 
-- `chat-viewport.tsx`: passes every React prop. To draw what React draws it should also pass `baseDisplayMessages`, `turnGrouping`, `unreadReply`, `shouldAnimateUserMessage` and `onUserAnimationConsumed` once their modules are admitted or written, `approvals` (`readRuns`, `readLiveParts`), `messageProps` (device, actions, selection owner), `selectionMenu`, and `native`.
+- `chat-viewport.tsx`: passes every React prop. To draw what React draws it should also pass `baseDisplayMessages`, `unreadReply`, `shouldAnimateUserMessage` and `onUserAnimationConsumed` once their modules are admitted or written, `approvals` (`readRuns`, `readLiveParts`), `messageProps` (device, actions, selection owner), `selectionMenu`, and `native`.
 - `btw-panel.tsx`: the same list; it passes `transcript` as React's props only.
 
 ## Needs from other units

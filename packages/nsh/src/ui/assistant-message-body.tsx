@@ -124,7 +124,7 @@ export function AssistantMessageBody(props: AssistantMessageBodyProps) {
   const review = () => props.reviewTransferDirection === "review-to-original";
   const desktopActions = () => !props.isVSCode && !mini() && !props.isMobile;
   const canCopy = () => Boolean(props.hasTextContent && props.isMessageCompleted);
-  const hasFooter = () => Boolean(props.turnGroupingContext?.isLastAssistantInTurn && props.hasTextContent && (hasStop() || props.errorMessage) && !peek());
+  const hasFooter = () => Boolean(props.turnGroupingContext?.isLastAssistantInTurn && !props.turnGroupingContext.footerMovesOn && props.hasTextContent && (hasStop() || props.errorMessage) && !peek());
   const splitActions = select(useUIStore, (state) => state.showSplitAssistantMessageActions);
   const ttsEnabled = select(useConfigStore, (state) => state.showMessageTTSButtons);
   const standalone = () => splitActions() && canCopy() && !peek() && !hasFooter();
@@ -198,7 +198,7 @@ export function AssistantMessageBody(props: AssistantMessageBodyProps) {
             footerAgentName={props.footerAgentName} footerEffortLabel={props.footerVariant ? shownEffortLabel(props.footerVariant) : null}
             turnDurationText={turnDurationText()} footerTimestamp={props.footerTimestamp ?? null}
             alwaysShowMessageActions={showActions()} isTouchContext={touch()} actionSheetOpen={actionSheetOpen()} setActionSheetOpen={actionSheetOpen.set} actionMenuOpen={actionMenuOpen()}
-            actionButtons={<AssistantTurnActionButtons onCopyFooter={onCopyFooter()} hasCopyableText={canCopy()} isTouchContext={touch()}
+            actionButtons={<AssistantTurnActionButtons inFooter onCopyFooter={onCopyFooter()} hasCopyableText={canCopy()} isTouchContext={touch()}
               isFooterTTSPlaying={props.tts?.isPlaying ?? false} stopFooterTTS={props.tts?.stop ?? noop} isMiniChatSurface={mini()} isReviewSessionView={review()}
               handleForkFromHere={props.fork?.fromHere ?? noop} handleForkClick={props.fork?.onOpen ?? noop} canShowMultiRunAction={desktopActions()}
               turnId={props.turnGroupingContext?.turnId} handleAskOtherModels={props.fork?.askOtherModels ?? noop} handleForkMultiRun={props.fork?.multiRun ?? noop}

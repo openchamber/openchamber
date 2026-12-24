@@ -3,11 +3,15 @@ import type { Bounds, JSX, ListRef, ScrollEvent } from "nsh";
 
 import type { MessageViewportAnchor, ViewportAnchorAlignment } from "@/components/chat/lib/scroll/messageViewportAnchor";
 import { applyRetryOverlay } from "@/components/chat/lib/turns/applyRetryOverlay";
-import type { ChatMessageEntry, TurnGroupingContext } from "@/components/chat/lib/turns/types";
+import { projectTurnRecords } from "@/components/chat/lib/turns/projectTurnRecords";
+import { buildHistoryEntries } from "@/components/chat/lib/turns/timelineEntries";
+import type { ChatMessageEntry, TurnGroupingContext, TurnProjectionResult } from "@/components/chat/lib/turns/types";
 import type { StreamPhase } from "@/components/chat/message/types";
+import { messageRowInputs, turnMessageState } from "@/components/chat/timeline/turnMessageRows";
 import type { ListMetrics, MessageListHandle, RetryOverlay } from "@/components/chat/timeline/types";
 import type { TimelineRevealGate } from "@/components/chat/timelineRevealGate";
 import type { TimelineListHandle } from "@/hooks/useChatTimelineScroll";
+import { isOperatorChildSession } from "@/lib/sessionOperatorChild";
 import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 import { useUIStore } from "@/stores/useUIStore";
 
@@ -82,6 +86,8 @@ const activeTurnStart = (messages: readonly ChatMessageEntry[]): number => {
 export function MessageList(props: MessageListProps) {
   const stickySetting = select(useUIStore, (state) => state.stickyUserHeader);
   const sticky = () => props.stickyUserHeader ?? stickySetting();
+  const promptsAreOwn = select(useGlobalSessionsStore, (state) => isOperatorChildSession(state.entityById.get(props.sessionKey)));
+  const showTurnChangedFiles = select(useUIStore, (state) => state.showTurnChangedFiles);
   const reviewTransferDirection = select(useGlobalSessionsStore, (state) => state.reviewTransferBySessionId.get(props.sessionKey) ?? null);
 
   const base = computed(() => props.baseDisplayMessages ?? props.messages);
@@ -92,6 +98,27 @@ export function MessageList(props: MessageListProps) {
   const liveMessageIds = computed(() => {
     if (!props.sessionIsWorking) return NO_IDS;
     return display().slice(liveStart()).flatMap((entry) => (entry.info.role === "assistant" ? [entry.info.id] : []));
+  });
+
+  let projection: TurnProjectionResult | null = null;
+  const turnGrouping = computed(() => {
+    if (props.turnGrouping) return props.turnGrouping;
+    projection = projectTurnRecords(display(), { previousProjection: projection, showTurnChangedFiles: showTurnChangedFiles(), mergeHiddenUserTurns: true });
+    const entries = buildHistoryEntries({
+      staticTurns: projection.turns, lastTurnId: projection.lastTurnId, turnsWithLaterAssistant: new Set(), messages: display(),
+      ungroupedMessageIds: projection.ungroupedMessageIds, hasStreamingTurn: false, trailingEntryFirstMessage: undefined, sessionPromptsAreOwn: promptsAreOwn(),
+    }, []);
+    const groups = new Map<string, TurnGroupingContext>();
+    for (const entry of entries) {
+      if (entry.kind !== "turn") continue;
+      const { turn, isLastTurn, footerMovesOn } = entry;
+      const state = turnMessageState(turn, isLastTurn ? props.activeStreamingMessageId : null);
+      for (const message of turn.assistantMessages) {
+        const { turnGroupingContext } = messageRowInputs(turn, state, message, { isLastTurn, footerMovesOn, sessionIsWorking: props.sessionIsWorking === true });
+        if (turnGroupingContext) groups.set(message.info.id, turnGroupingContext);
+      }
+    }
+    return groups;
   });
 
   let list: ListRef | null = null;
@@ -259,7 +286,7 @@ export function MessageList(props: MessageListProps) {
                 message={entry()}
                 nextMessage={display()[index() + 1]}
                 scrollToBottom={props.scrollToBottom}
-                turnGroupingContext={props.turnGrouping?.get(entry().info.id)}
+                turnGroupingContext={turnGrouping().get(entry().info.id)}
                 isInActiveTurn={index() >= liveStart()}
                 activeStreamingPhase={entry().info.id === props.activeStreamingMessageId ? props.activeStreamingPhase ?? null : null}
                 animateUserOnMount={isUser(entry()) && props.shouldAnimateUserMessage?.(entry().info.id) === true}
