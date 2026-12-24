@@ -191,9 +191,7 @@ upstream (external, shared service, managed CLI) it reads that server's
 `/openapi.json` and looks for this route, so a bundled server behind another
 OpenChamber or VS Code is recognized without a version check or a trial rewind.
 
-The route operates on one session. The client refuses a conversation rewind
-that would stage a subagent too, because the OpenCode bus cannot atomically
-publish across different session aggregates.
+The route operates on one session. Conversation-only rewind uses it for the selected session only and leaves subagent histories and independent markers untouched; the file-restoring rewind still cascades through descendants on the client, parent last, because the OpenCode bus cannot atomically publish across different session aggregates.
 
 ### Why the loader transforms TypeScript plugin entrypoints
 

@@ -26,7 +26,6 @@ export async function revertAndReportFiles(sessionId: string, messageId: string,
       const messages = {
         "staged-files": "chat.revert.toast.stagedFiles",
         unsupported: "chat.revert.toast.unsupported",
-        cascade: "chat.revert.toast.cascade",
       } as const
       const key = error instanceof ConversationRevertRefused ? messages[error.reason] : "chat.revert.toast.failed"
       toast.error(formatMessage(useI18nStore.getState().dictionary, key))
