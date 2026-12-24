@@ -208,6 +208,19 @@ handler preserves menu order, visibility and live translations. Copy failures ar
 logged without clipboard data. `showFileUrlItems` keeps Copy Link on `file://`
 links, which the library hides by default since 5.0.
 
+Native Copy Image copies through `webContents.copyImageAt`, which hit-tests only
+the window's main frame. An image in a sandboxed agent page or a cross-origin
+extension pane sits in a frame that runs in another process, so for those frames
+the same hook file replaces the item's handler and copies from the image's URL.
+A base64 `data:` URL is decoded in main, and an `http(s)` URL is fetched through
+the window's session without cookies. PNG and JPEG copy, up to 32 MiB, an area
+of 8192 by 8192 pixels and 15 seconds. GIF, WebP, SVG, `<canvas>`, `blob:` URLs
+and data URLs over 2 MiB cannot be copied from those frames; each is logged once
+as a warning without the URL, and the clipboard stays as it was. Images in
+frames that share the main frame's process keep the default copy.
+`DOCUMENTATION.md`, *Why Copy Image in another process reads the image's URL in
+main*, has the reasons.
+
 Save Image As downloads through `electron-dl`, which since 5.0 resumes an
 interrupted download whenever Chromium reports it resumable. A server that
 answers the image with an error is asked again on every resume, thousands of
@@ -227,7 +240,13 @@ clipboard writes, Paste and Match Style (a formatted clipboard pasted as plain
 text into a textarea and a contenteditable element) and Save Image As: a window
 reloaded before the image arrives still saves it without a main-process error,
 and an image server that answers
-500 is asked once. On Linux, run it inside a disposable container with its own Xvfb
+500 is asked once. For Copy Image it right-clicks images in the main frame, a
+same-process frame, sandboxed frames and a cross-origin frame through the
+window's debugger, because `sendInputEvent` reaches only the main frame. The
+image reaches the clipboard at its own size. A GIF, a
+`<canvas>`, a data URL over 2 MiB and an image over 8192 by 8192 pixels leave
+the clipboard as it was and report their reason, and a remote image is requested
+without a cookie. On Linux, run it inside a disposable container with its own Xvfb
 display; it writes synthetic data to that display's clipboard and selection.
 The fixture clicks the built menu item programmatically. A live right-click,
 menu selection and paste in the app still need a separate interaction check.
@@ -237,6 +256,10 @@ From the repository root inside that disposable container:
 ```bash
 xvfb-run -a packages/electron/node_modules/.bin/electron --no-sandbox packages/electron/scripts/smoke-context-menu.mjs
 ```
+
+On a Wayland session, add `--ozone-platform=x11` after `--no-sandbox`. Without it
+Electron picks Wayland and ignores the Xvfb display: the window opens on the real
+session, the clipboard writes go there, and the sandboxed-frame cases can fail.
 
 `scripts/smoke-packaged-speech.mjs` checks local speech in a built or installed
 app: it speaks a sentence with Kokoro and transcribes it with Whisper tiny

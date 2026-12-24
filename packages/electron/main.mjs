@@ -136,7 +136,7 @@ import {
 } from './quake-mode.mjs';
 import { createContextMenuLabels, menuLabel, normalizeMenuLocale, roleMenuItem } from './menu-locales.mjs';
 import { menuAccelerator, normalizeMenuShortcuts } from './menu-shortcuts.mjs';
-import { contextMenuItems, createCopyLinkMenuHook } from './context-menu-clipboard.mjs';
+import { contextMenuItems, createClipboardMenuHook } from './context-menu-clipboard.mjs';
 import { cancelInterruptedDownloads } from './download-interrupt.mjs';
 import { createCopyMenuAction } from './menu-copy-action.mjs';
 import { createFileDownloadSink } from './file-download-sink.mjs';
@@ -4661,11 +4661,7 @@ const { labels: contextMenuLabels, apply: setContextMenuLocale } = createContext
 
 contextMenu({
   labels: contextMenuLabels,
-  prepend: createCopyLinkMenuHook({
-    clipboard,
-    ClipboardItem,
-    onError: () => log.warn('[context-menu] Failed to copy link to clipboard'),
-  }),
+  prepend: createClipboardMenuHook({ clipboard, ClipboardItem, log }),
   showInspectElement: isDev,
   ...contextMenuItems,
 });
