@@ -26,6 +26,9 @@ const EMPHASIS_COLOR = {
 
 const CODE_BLOCK_TYPE = { desktop: "text-[12px] leading-[23px]", phone: "text-[14px] leading-[26px]" };
 
+const HEADING_TYPE = ["text-[20px] leading-[26px]", "text-[18px] leading-[23.4px]", "text-[16px] leading-[20.8px]", "text-[14px] leading-[18.2px]"] as const;
+const PHONE_FILE_HEADING_TYPE = ["text-[22.8576px] leading-[29.7149px]", "text-[20.5712px] leading-[26.7426px]", "text-[18.2864px] leading-[23.7723px]", "text-[16px] leading-[20.8px]"] as const;
+
 export const FIND_CLASSES = { searchMatch: "bg-status-warning/30 text-surface-foreground", searchMatchCurrent: "bg-status-warning/60 text-surface-foreground" };
 export const QUIET_FIND_CLASSES = { searchMatch: "bg-transparent", searchMatchCurrent: "bg-transparent text-foreground" };
 
@@ -51,16 +54,17 @@ export const cardTableClasses = (classes: TextViewClasses): TextViewClasses => (
   tableLastCell: "pe-0",
 });
 
-const PHONE_PROSE = { ...PROSE, assistant: "text-[16px] leading-[26px]", tool: "text-[14px] leading-[23px]" };
+const PHONE_PROSE = { ...PROSE, assistant: "text-[16px] leading-[26px]", tool: "text-[14px] leading-[23px]", reasoning: "text-[14px] leading-[23px]" };
 const proseType = (variant: MarkdownVariant, phone: boolean) => (phone ? PHONE_PROSE : PROSE)[variant];
 
 export const tableHeadingScale = (variant: MarkdownVariant, phone: boolean) => Number.parseFloat(proseType(variant, phone).slice("text-[".length)) / 14;
 
-export function markdownClasses(variant: MarkdownVariant, phone = false, linkClassName?: string): TextViewClasses {
+export function markdownClasses(variant: MarkdownVariant, phone = false, linkClassName?: string, filePreview = false): TextViewClasses {
   const tight = variant !== "assistant";
   const codeType = phone ? CODE_BLOCK_TYPE.phone : CODE_BLOCK_TYPE.desktop;
   const color = EMPHASIS_COLOR[variant];
   const heading = variant === "reasoning" ? `${HEADING} text-surface-muted-foreground` : HEADING;
+  const [h1, h2, h3, h4] = phone && filePreview ? PHONE_FILE_HEADING_TYPE : HEADING_TYPE;
   const prose = proseType(variant, phone);
   const toolCodeType = phone ? "text-[14px] leading-[17.5px]" : "text-[12.5px] leading-[15.625px]";
   const inlineCodeType = variant === "tool" ? toolCodeType : "text-[12px] leading-[15px]";
@@ -69,12 +73,12 @@ export function markdownClasses(variant: MarkdownVariant, phone = false, linkCla
   return {
     root: cx("min-w-0 w-full gap-[10.4px]", prose, PROSE_COLOR[variant]),
     paragraph: tight ? "mb-0" : undefined,
-    heading1: cx(heading, "text-[20px] leading-[26px] tracking-normal"),
-    heading2: cx(heading, "text-[18px] leading-[23.4px] tracking-normal"),
-    heading3: cx(heading, "text-[16px] leading-[20.8px] tracking-normal"),
-    heading4: cx(heading, "text-[14px] leading-[18.2px] tracking-normal"),
-    heading5: cx(heading, "text-[14px] leading-[18.2px] tracking-normal"),
-    heading6: cx(heading, "text-[14px] leading-[18.2px] tracking-normal"),
+    heading1: cx(heading, h1, "tracking-normal"),
+    heading2: cx(heading, h2, "tracking-normal"),
+    heading3: cx(heading, h3, "tracking-normal"),
+    heading4: cx(heading, h4, "tracking-normal"),
+    heading5: cx(heading, h4, "tracking-normal"),
+    heading6: cx(heading, h4, "tracking-normal"),
     list: "gap-[4px]",
     listItem: PROSE_COLOR[variant],
     listMarker: phone ? "text-current" : "text-markdown-list-marker",

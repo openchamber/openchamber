@@ -2,6 +2,7 @@ import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { renderFileMarkdownPreviewStates } from "../../src/ui/render-file-markdown-preview.states";
+import { markdownClasses } from "../../src/ui/markdown-classes";
 import reactDark from "../../units/render-file-markdown-preview/react.dark.layout.json";
 import reactLight from "../../units/render-file-markdown-preview/react.light.layout.json";
 import { openUnit } from "../helpers/open-unit";
@@ -35,5 +36,25 @@ describe("renderFileMarkdownPreview", () => {
     expect(app.shows("id:render-file-markdown-preview-large-large-warning")).toBe(true);
     expect(app.texts().some((text) => /^This file is large \(\d+KB\)\. Preview may be limited\.$/.test(text))).toBe(true);
     expect(app.count("id:render-file-markdown-preview-base-large-warning")).toBe(0);
+  });
+
+  test("a file's heading is larger on a phone than on a computer", async () => {
+    const title = "id:render-file-markdown-preview-rtl >> text:دليل الإصدار";
+    const desktop = await openUnit("render-file-markdown-preview");
+    expect(desktop.spanStyle(title).fontSize).toBe(20);
+    const phone = await openUnit("render-file-markdown-preview", {}, { layout: "phone" });
+    expect(phone.spanStyle(title).fontSize).toBe(Math.fround(22.8576));
+  });
+
+  test("only a file preview on a phone scales every heading level from React's 16 px body", () => {
+    const sizes = (phone: boolean, filePreview: boolean) => {
+      const classes = markdownClasses("assistant", phone, undefined, filePreview);
+      return [classes.heading1, classes.heading2, classes.heading3, classes.heading4, classes.heading5, classes.heading6]
+        .map((name) => Number(/text-\[([\d.]+)px\]/.exec(name ?? "")?.[1]));
+    };
+    expect(sizes(true, true)).toEqual([22.8576, 20.5712, 18.2864, 16, 16, 16]);
+    for (const [phone, filePreview] of [[true, false], [false, true], [false, false]] as const) {
+      expect(sizes(phone, filePreview)).toEqual([20, 18, 16, 14, 14, 14]);
+    }
   });
 });

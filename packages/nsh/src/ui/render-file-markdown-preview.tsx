@@ -150,6 +150,7 @@ export function FileMarkdownPreview(props: { args: () => RenderFileMarkdownPrevi
                 allowRawHtml
                 svgFences
                 windowed
+                filePreview
                 tableWidthScope={path()}
                 hostsDiagramPreview
                 find={find}

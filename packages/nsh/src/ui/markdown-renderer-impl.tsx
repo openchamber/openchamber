@@ -72,6 +72,7 @@ export type MarkdownContentProps = {
   className?: string;
   /** Replaces the variant's markdown link classes, as React's release notes force links to the primary accent. */
   linkClassName?: string;
+  filePreview?: boolean;
   mode?: "streaming" | "static";
   mediaMode?: "assistant" | "local";
   isStreaming?: boolean;
@@ -448,7 +449,7 @@ export function MarkdownContent(props: MarkdownContentProps) {
     ...tableCellExtensions(props.tableCell),
   ];
   const textClasses = () => {
-    const classes = markdownClasses(variant(), phoneSurface(), props.linkClassName);
+    const classes = markdownClasses(variant(), phoneSurface(), props.linkClassName, props.filePreview);
     return props.cardTables ? cardTableClasses(classes) : classes;
   };
 
@@ -760,6 +761,7 @@ export function SimpleMarkdownRenderer(props: SimpleMarkdownRendererProps) {
         variant={props.variant}
         className={props.className}
         linkClassName={props.linkClassName}
+        filePreview={props.filePreview}
         allowRawHtml={props.allowRawHtml}
         singleTilde={props.singleTilde}
         directory={props.directory ?? ""}
