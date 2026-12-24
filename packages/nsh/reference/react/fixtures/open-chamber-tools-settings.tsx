@@ -39,7 +39,9 @@ function tag(root: HTMLElement) {
       item.querySelector('[role="checkbox"]')?.setAttribute("data-testid", `${name}-checkbox`);
       for (const child of item.children) {
         if (child.tagName !== "BUTTON") continue;
-        if (child.hasAttribute("aria-expanded")) child.setAttribute("data-testid", `${name}-info`);
+        if (child.hasAttribute("data-testid")) continue;
+        if (child.getAttribute("aria-label") === "More information") child.setAttribute("data-testid", `${name}-info`);
+        else if (child.hasAttribute("aria-expanded")) child.setAttribute("data-testid", `${name}-trigger`);
         else if (!child.hasAttribute("role") && !child.hasAttribute("aria-label")) child.setAttribute("data-testid", `${name}-label`);
       }
     }

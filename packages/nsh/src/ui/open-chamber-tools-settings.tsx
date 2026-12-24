@@ -365,10 +365,10 @@ export function OpenChamberToolsSettings(props: OpenChamberToolsSettingsProps) {
                 testID={itemID(base(), "sessions.agent-workflow-auto-approve")}
                 class="mt-2 flex min-w-0 items-center gap-2 ps-7"
               >
-                <Text class={`min-w-0 flex-1 truncate md:flex-none ${META_CLASS}`}>{t("settings.openchamber.tools.workflowAutoApprove.label")}</Text>
+                <Text class={`min-w-0 shrink truncate ${META_CLASS}`}>{t("settings.openchamber.tools.workflowAutoApprove.label")}</Text>
                 <SettingsChipGroup
                   testID={itemID(base(), "sessions.agent-workflow-auto-approve", "-chips")}
-                  class="min-w-0 w-[120px] shrink-0 md:w-auto md:shrink"
+                  class="min-w-auto shrink"
                   value={workflowAutoApproveMode()}
                   onChange={handleWorkflowAutoApproveChange}
                   accessibilityLabel={t("settings.openchamber.tools.workflowAutoApprove.label")}
@@ -382,7 +382,7 @@ export function OpenChamberToolsSettings(props: OpenChamberToolsSettingsProps) {
                 <SettingsInfoHint testID={itemID(base(), "sessions.agent-workflow-auto-approve", "-info")}>
                   {t("settings.openchamber.tools.workflowAutoApprove.info")}
                 </SettingsInfoHint>
-                {autoApproveManaged() ? <Text class={`truncate ${META_CLASS}`}>{managedBy()}</Text> : null}
+                {autoApproveManaged() ? <Text class={`min-w-0 shrink truncate ${META_CLASS}`}>{managedBy()}</Text> : null}
               </View>
             ) : null}
           </ToolRow>
@@ -600,6 +600,7 @@ export function OpenChamberToolsSettings(props: OpenChamberToolsSettingsProps) {
                   class="ms-auto flex min-w-0 items-center gap-2"
                 >
                   <ModelSelector
+                    testID={itemID(base(), "sessions.agent-memory-dreaming-model")}
                     providerId={dreamingModel().providerId}
                     modelId={dreamingModel().modelId}
                     onChange={handleDreamingModelChange}

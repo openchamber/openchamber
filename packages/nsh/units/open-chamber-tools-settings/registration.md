@@ -55,6 +55,10 @@ None: every icon the unit draws (`node-tree`, `flow-chart`, `lead`, `calendar-sc
 
 `useUIStore`, `useEnterprisePolicyStore` and `opencodeClient.listImageModels` are global, so every frame shows one configuration (`TOOLS_SETTINGS_UI_STATE`, `TOOLS_SETTINGS_WORKFLOW_POLICY`, `TOOLS_SETTINGS_IMAGE_MODELS` in the states file): workflow and memory available and on, auto-approve managed by an organization, image model chosen and known, no browser provider guests. The states differ by width and direction; the other branches (tool off, managed switch) are reached through `interactions.json` and the behavior test.
 
+The test host has no fonts and its letters are wider, so a tool summary can take another line there than in React. The test counts each row's summary lines in both apps, requires the rest of the row to add up to whole lines, and compares every height without them. Options are never adjusted. NSH names the info button `-info-trigger`.
+
+`min-w-auto shrink` on the approval options lets them wrap in a tight row but keeps the box as wide as its longest option, as in React. Without the floor "For leads" stuck out of the box on a phone when an organization manages the setting.
+
 ## Needs from other units
 
 - `settings-section`: `SettingsSection`, `SettingsControlGroup`, `SettingsChipGroup` and `SettingsNewBadge` with React's props (`title`, `contentClassName`, `value`, `options`, `onChange`, `aria-label`, `items`) and a `testID` on `SettingsSection`, `SettingsControlGroup` and `SettingsChipGroup`.

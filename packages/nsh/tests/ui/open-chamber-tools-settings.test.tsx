@@ -1,6 +1,6 @@
 import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
-import { expectReactText } from "../helpers/react-text";
+import { expectReactTexts } from "../helpers/react-text";
 
 import { t } from "../../src/lib/i18n";
 import {
@@ -33,14 +33,55 @@ const TOOLS = [
   { item: "agent-usage-tool", checked: TOOLS_SETTINGS_UI_STATE.agentUsageToolEnabled, label: "settings.openchamber.tools.field.agentUsageToolAria" },
 ] as const;
 
+type Bounds = { x: number; y: number; width: number; height: number };
+
+const SUMMARY_LINE = 18;
+const ROW_WITHOUT_SUMMARY = 36;
+const OPTION_GAP = 8;
+const OPTIONS = new Map<string, string>([
+  ["agent-workflow-tool", "agent-workflow-auto-approve"],
+  ["agent-web-tool", "browser-provider"],
+  ["agent-image-tool", "agent-image-model"],
+  ["agent-memory-tool", "agent-memory-dreaming"],
+]);
+
+function summaryHeight(boundsOf: (target: string) => Bounds | undefined) {
+  const bounds = (target: string) => {
+    const found = boundsOf(target);
+    if (!found) throw new Error(`${target} has no box`);
+    return found;
+  };
+  const rows = states.flatMap((state) => TOOLS.map(({ item }) => {
+    const row = bounds(`${state.id}-${item}`);
+    const option = OPTIONS.get(item);
+    const height = row.height - ROW_WITHOUT_SUMMARY - (option ? OPTION_GAP + bounds(`${state.id}-${option}`).height : 0);
+    const lines = Math.round(height / SUMMARY_LINE);
+    expect({ row: `${state.id}-${item}`, height, wholeLines: lines > 0 && Math.abs(height - lines * SUMMARY_LINE) < 1 })
+      .toEqual({ row: `${state.id}-${item}`, height, wholeLines: true });
+    return { row, height: lines * SUMMARY_LINE };
+  }));
+  return (target: string) => {
+    const box = bounds(target);
+    return rows.filter(({ row }) => row.y > box.y - 1 && row.y + row.height < box.y + box.height + 1)
+      .reduce((sum, { height }) => sum + height, 0);
+  };
+}
+
+const inNsh = (testID: string) => testID.endsWith("-info") ? `${testID}-trigger` : testID;
+
 describe("OpenChamberToolsSettings", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
     test(`every state is drawn where React draws one, with React's height and fill, ${scheme}`, async () => {
       const app = await openUnit("open-chamber-tools-settings", { colorScheme: scheme });
+      const nshSummaries = summaryHeight((target) => app.layout(`id:${target}`) ?? undefined);
+      const reactSummaries = summaryHeight((target) => react.nodes.find(({ testID }) => testID === target)?.bounds);
       for (const node of react.nodes) {
         if (!node.testID || !node.testID.startsWith("open-chamber-tools-settings-")) continue;
-        expectReactBox({ id: node.testID, height: app.layout(`id:${node.testID}`)?.height, fill: app.viewStyle(`id:${node.testID}`)?.backgroundColor ?? null }, {
-          id: node.testID, height: node.bounds.height, fill: node.background,
+        const target = inNsh(node.testID);
+        const height = app.layout(`id:${target}`)?.height;
+        const nested = node.testID.endsWith("-info") ? 0 : nshSummaries(node.testID);
+        expectReactBox({ id: node.testID, height: height === undefined ? undefined : height - nested, fill: app.viewStyle(`id:${target}`)?.backgroundColor ?? null }, {
+          id: node.testID, height: node.bounds.height - reactSummaries(node.testID), fill: node.background,
         });
       }
     });
@@ -48,8 +89,7 @@ describe("OpenChamberToolsSettings", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("open-chamber-tools-settings");
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
+    expectReactTexts(app, reactLight.nodes);
   });
 
   test("every tool is a switch named by its label, checked as the store says", async () => {
@@ -143,5 +183,20 @@ describe("OpenChamberToolsSettings", () => {
     const ltrRow = app.layout(`id:${id}-agent-control-tool`);
     const ltrToggle = app.layout(`id:${id}-agent-control-tool-switch`);
     expect(ltrRow && ltrToggle ? ltrToggle.x - ltrRow.x > ltrRow.width / 2 : false).toBe(true);
+  });
+
+  test("keeps every approval option inside its box", async () => {
+    const app = await openUnit("open-chamber-tools-settings");
+    for (const state of states) {
+      const group = `${state.id}-agent-workflow-auto-approve-chips`;
+      const box = app.layout(`id:${group}`);
+      if (!box) throw new Error(`${group} has no box`);
+      for (const value of ["ask", "leads", "all"]) {
+        const chip = app.layout(`id:${group}-chip-${value}`);
+        if (!chip) throw new Error(`${group}-chip-${value} has no box`);
+        expect(chip.x).toBeGreaterThanOrEqual(box.x);
+        expect(chip.x + chip.width).toBeLessThanOrEqual(box.x + box.width);
+      }
+    }
   });
 });
