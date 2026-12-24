@@ -370,3 +370,36 @@ test('once the server refuses a typed value on a route, by its verdict or by ref
     configureRuntimeUrlResolver({});
   }
 });
+
+test('an answer counts as given only when the server replies with what it sends for one; a page, a body that is not that reply, an empty 204 or a body cut off is a failure, so the card keeps its buttons', async () => {
+  const realFetch = globalThis.fetch;
+  let reply: () => Response = () => json(200, JSON.stringify({ status: 'declined' }));
+  globalThis.fetch = Object.assign(async () => reply(), realFetch);
+  const declined = { sessionId: 'ses_1', callId: 'call_1', declined: true as const };
+  const failures: Array<[string, () => Response]> = [
+    ['200 page', () => new Response('<!doctype html><title>OpenCode</title>', { status: 200, headers: { 'content-type': 'text/html' } })],
+    ['200 malformed', () => json(200, '{"status":')],
+    ['200 another reply', () => json(200, JSON.stringify({ ok: true }))],
+    ['200 unknown status', () => json(200, JSON.stringify({ status: 'error' }))],
+    ['204', () => new Response(null, { status: 204 })],
+    ['200 broken', () => breaksOff(200)],
+  ];
+  try {
+    configureRuntimeUrlResolver({ apiBaseUrl: 'https://hub.example.com' });
+    for (const where of ['/home/me/app', MACHINE_DIRECTORY]) {
+      const outcome: Array<[string, string]> = [];
+      for (const [label, failing] of failures) {
+        reply = failing;
+        outcome.push([label, await answerSecretRequest(declined, where, null).then(() => 'given', () => 'failed')]);
+      }
+      expect(outcome).toEqual(failures.map(([label]) => [label, 'failed']));
+      for (const status of ['saved', 'declined', 'submitted']) {
+        reply = () => json(200, JSON.stringify({ status }));
+        expect(await answerSecretRequest(declined, where, null).then(() => 'given', () => 'failed')).toBe('given');
+      }
+    }
+  } finally {
+    globalThis.fetch = realFetch;
+    configureRuntimeUrlResolver({});
+  }
+});

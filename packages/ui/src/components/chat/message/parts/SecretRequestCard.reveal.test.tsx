@@ -884,6 +884,59 @@ test('a machine card leaves the machine-only note of the route it left behind: o
   }
 });
 
+test('a machine request card whose wait only its read confirmed keeps Decline across a route change while the new read hangs, its field taking nothing until the new route answers', async () => {
+  directory = '/nodes/a1b2c3d4e5f6/home/me/app';
+  resetGlobalBlockingRequests();
+  answers.length = 0;
+  readCard = async () => ({ kind: 'open' });
+  const field = (container: HTMLDivElement) => container.querySelector<HTMLInputElement>('input[aria-label="chat.secretRequest.inputLabel"]');
+  try {
+    await renderCard(async (container) => {
+      expect(takesValue(field(container)!)).toBe(true);
+
+      readCard = () => new Promise(() => undefined);
+      readConnection = () => new Promise(() => undefined);
+      await endpointChanged();
+      expect(container.querySelector('[data-waiting-page]')).not.toBeNull();
+      expect(takesValue(field(container)!)).toBe(false);
+      expect(button(container, 'chat.secretRequest.save')!.disabled).toBe(true);
+      expect(button(container, 'chat.secretRequest.decline')!.disabled).toBe(false);
+      await act(async () => button(container, 'chat.secretRequest.decline')!.click());
+      expect(answers).toEqual([{ sessionId: 'ses-1', callId: 'call-1', declined: true }]);
+    });
+  } finally {
+    readCard = async () => cardRead;
+    readConnection = async () => connection;
+    answers.length = 0;
+  }
+});
+
+test('a run card asks for fields named constructor and toString like any other and sends what was typed in them', async () => {
+  directory = '/project';
+  answers.length = 0;
+  waitOnCall();
+  const run: RequestedSecretRun = { reason: 'Needed for the test run', command: 'deploy', program: 'deploy', fields: [{ env: 'constructor', label: 'First', placeholder: undefined }, { env: 'toString', label: 'Second', placeholder: undefined }] };
+  cardRead = { kind: 'card', card: { fields: ['constructor', 'toString'], reused: [], saved: [], savedGlobally: [], savedInBoth: [], canSave: true, canSaveGlobally: false } };
+  try {
+    await renderCard(async (container) => {
+      const input = (label: string) => container.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
+      expect(input('First').value).toBe('');
+      expect(button(container, 'chat.secretRun.submit')!.disabled).toBe(true);
+      expect(container.textContent).toContain('chat.secretRun.keepOnce');
+
+      await typeInto(input('First'), 'fixture-first');
+      expect(button(container, 'chat.secretRun.submit')!.disabled).toBe(true);
+      await typeInto(input('Second'), 'fixture-second');
+      await act(async () => button(container, 'chat.secretRun.submit')!.click());
+      expect(answers.at(-1)).toEqual({ sessionId: 'ses-1', callId: 'call-1', values: { constructor: 'fixture-first', toString: 'fixture-second' }, remember: [], save: [], saveGlobally: [], saved: [] });
+    }, <SecretRunCard part={part} run={run} />);
+  } finally {
+    cardRead = null;
+    answers.length = 0;
+    resetGlobalBlockingRequests();
+  }
+});
+
 test('a machine card the hub accepts here names the machine the value goes to', async () => {
   directory = '/nodes/a1b2c3d4e5f6/home/me/app';
   cardRead = { kind: 'open' };
