@@ -56,10 +56,12 @@ const firstHeader = (value: string | string[] | undefined) => (Array.isArray(val
 
 const FORWARDING_HEADERS = new Set(['forwarded', 'x-real-ip', 'cf-connecting-ip', 'true-client-ip']);
 
-const isForwarded = (headers: IncomingHttpHeaders | undefined) => Object.keys(headers ?? {}).some((name) => {
+export const isForwardingHeader = (name: string) => {
   const header = name.toLowerCase();
   return FORWARDING_HEADERS.has(header) || header.startsWith('x-forwarded-');
-});
+};
+
+const isForwarded = (headers: IncomingHttpHeaders | undefined) => Object.keys(headers ?? {}).some(isForwardingHeader);
 
 const hostnameOf = (value: string) => {
   try {

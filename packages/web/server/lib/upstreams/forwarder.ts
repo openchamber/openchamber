@@ -5,6 +5,7 @@ import type { IncomingHttpHeaders, IncomingMessage, OutgoingHttpHeaders } from '
 
 import type { JsonValue } from '../event-stream/contracts.js';
 import { writeSseChunkWithBackpressure } from '../opencode/proxy.js';
+import { isForwardingHeader } from '../security/client-address.js';
 import type { Request, Response } from '../shared/http-contracts.js';
 import type { UpstreamAuth, UpstreamConnections, UpstreamFailure, UpstreamPolicy, UpstreamRequester } from './contracts.js';
 
@@ -46,7 +47,7 @@ const DROPPED_REQUEST_HEADERS = new Set([
   'accept-encoding',
   'proxy-connection',
 ]);
-const DROPPED_REQUEST_HEADER_PREFIXES = ['x-forwarded-', 'forwarded', 'sec-websocket-'];
+const DROPPED_REQUEST_HEADER_PREFIXES = ['forwarded', 'sec-websocket-'];
 
 const FORWARDED_RESPONSE_HEADERS = new Set([
   'content-length',
@@ -134,7 +135,7 @@ export const forwardRequestHeaders = (requestHeaders: IncomingHttpHeaders, host:
   const headers: OutgoingHttpHeaders = {};
   for (const [name, value] of Object.entries(requestHeaders)) {
     const lower = name.toLowerCase();
-    if (DROPPED_REQUEST_HEADERS.has(lower) || DROPPED_REQUEST_HEADER_PREFIXES.some((prefix) => lower.startsWith(prefix))) continue;
+    if (DROPPED_REQUEST_HEADERS.has(lower) || DROPPED_REQUEST_HEADER_PREFIXES.some((prefix) => lower.startsWith(prefix)) || isForwardingHeader(lower)) continue;
     if (value !== undefined) headers[lower] = value;
   }
   headers.host = host;
