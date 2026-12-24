@@ -3,6 +3,7 @@ import { Data, Machines, Workspace } from "openchamber-native";
 
 import { syncInboxPrompts } from "../chat/pending-prompts";
 import { sessions as liveSessions, status } from "../sources/desktop-data";
+import { bridgeBackgroundWork } from "./background-work-bridge";
 import { bridgeFileEvents } from "./file-events-bridge";
 import { bridgeI18n } from "./i18n-bridge";
 import { bridgeMachines } from "./machines-bridge";
@@ -39,5 +40,6 @@ export function bridgePackagesUi({ themed = false }: { themed?: boolean } = {}):
   bridgeSessionMetadata(sessionMetadata);
   bridgeSessionEvents({ sessions, connected });
   bridgeFileEvents();
+  bridgeBackgroundWork();
   bridgeMachines({ feed: machineFeed, refresh: () => Machines.refresh() });
 }

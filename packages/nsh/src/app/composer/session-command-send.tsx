@@ -67,5 +67,5 @@ export function createSessionCommandSend(options: {
       : null;
   };
 
-  return { submit, view };
+  return { submit, view, openReview: (sessionId: string, directory: string) => reviewing.set({ sessionId, directory }) };
 }

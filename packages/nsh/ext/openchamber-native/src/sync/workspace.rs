@@ -301,6 +301,7 @@ thread_local! {
     static EVENT_LISTENERS: RefCell<(u32, Vec<(u32, Callback<Vec<SessionEventNotice>>)>)> = RefCell::default();
     static FILE_LISTENERS: RefCell<(u32, Vec<(u32, Callback<Vec<SessionEventNotice>>)>)> = RefCell::default();
     static CATALOG_LISTENERS: RefCell<(u32, Vec<(u32, Callback<Vec<SessionEventNotice>>)>)> = RefCell::default();
+    static BACKGROUND_LISTENERS: RefCell<(u32, Vec<(u32, Callback<Vec<SessionEventNotice>>)>)> = RefCell::default();
     static SESSION_FOLLOWERS: RefCell<(u32, Vec<(u32, String, Callback<Vec<SessionEventNotice>>)>)> = RefCell::default();
     static FIRST_ROOT_PAGE: RefCell<Option<RootPreview>> = const { RefCell::new(None) };
 }
@@ -437,6 +438,17 @@ impl Workspace {
             *next
         });
         Stop::new(move || CATALOG_LISTENERS.with_borrow_mut(|(_, listeners)| listeners.retain(|(held, _)| *held != id)))
+    }
+
+    /// Tells `listener` the events that start and end background commands and image jobs, in the order the server sent
+    /// them. What a tool printed is left out.
+    pub fn subscribe_background_events(#[args(events)] listener: Callback<Vec<SessionEventNotice>>) -> Stop {
+        let id = BACKGROUND_LISTENERS.with_borrow_mut(|(next, listeners)| {
+            *next += 1;
+            listeners.push((*next, listener));
+            *next
+        });
+        Stop::new(move || BACKGROUND_LISTENERS.with_borrow_mut(|(_, listeners)| listeners.retain(|(held, _)| *held != id)))
     }
 
     /// Tells `listener` every event of session `id`, streamed text included, in the order the server sent them: those of one drain of the stream in one call.
@@ -1056,6 +1068,7 @@ pub(super) struct SessionEvents {
     notices: Vec<SessionEventNotice>,
     files: Vec<SessionEventNotice>,
     catalogs: Vec<SessionEventNotice>,
+    background: Vec<SessionEventNotice>,
     /// Every event of a followed session, by its id.
     followed: Vec<(String, SessionEventNotice)>,
 }
@@ -1064,6 +1077,9 @@ impl SessionEvents {
     pub fn take(&mut self, ty: &str, data: &Value) {
         if file_event(ty) {
             self.files.push(SessionEventNotice { kind: ty.to_owned(), data: without_output(data).to_string(), parent_id: None });
+        }
+        if background_event(ty) {
+            self.background.push(SessionEventNotice { kind: ty.to_owned(), data: without_output(data).to_string(), parent_id: None });
         }
         if asks_the_user(ty) {
             self.notices.push(notice(ty, data));
@@ -1115,6 +1131,13 @@ impl SessionEvents {
             FILE_LISTENERS.with_borrow(|(_, listeners)| {
                 for (_, listener) in listeners {
                     listener.post(self.files.clone());
+                }
+            });
+        }
+        if !self.background.is_empty() {
+            BACKGROUND_LISTENERS.with_borrow(|(_, listeners)| {
+                for (_, listener) in listeners {
+                    listener.post(self.background.clone());
                 }
             });
         }
@@ -1180,6 +1203,14 @@ fn file_event(ty: &str) -> bool {
         ty,
         "filesystem.changed" | "session.tool.input.started" | "session.tool.called" | "session.tool.success" | "session.tool.failed"
             | "session.step.ended" | "session.step.failed" | "session.shell.ended"
+    )
+}
+
+/// The events that say which commands and image jobs run in the background. A tool's success names the one it left running.
+fn background_event(ty: &str) -> bool {
+    matches!(
+        ty,
+        "shell.created" | "shell.exited" | "shell.deleted" | "session.tool.success" | "session.synthetic" | "experimental.job.updated"
     )
 }
 
@@ -1315,6 +1346,20 @@ mod tests {
         assert_eq!(data[0]["input"]["path"], "a.ts");
         assert_eq!((data[1]["content"].as_array().unwrap().len(), &data[1]["metadata"]["files"][0]), (0, &serde_json::json!("a.ts")));
         assert_eq!((data[2]["output"]["output"].as_str(), data[2]["output"]["cursor"].as_u64()), (Some(""), Some(4)));
+        assert!(events.notices.is_empty());
+    }
+
+    #[test]
+    fn background_work_keeps_its_order_and_drops_what_the_tool_printed() {
+        let mut events = SessionEvents::default();
+        events.take("session.tool.success", &serde_json::json!({ "sessionID": "ses", "content": [{ "type": "text", "text": "long" }], "metadata": { "shellID": "sh", "status": "running" } }));
+        for kind in ["shell.created", "session.text.delta", "shell.exited", "shell.deleted", "session.synthetic", "experimental.job.updated"] {
+            events.take(kind, &serde_json::json!({ "id": "sh" }));
+        }
+        assert_eq!(events.background.iter().map(|notice| notice.kind.as_str()).collect::<Vec<_>>(),
+            ["session.tool.success", "shell.created", "shell.exited", "shell.deleted", "session.synthetic", "experimental.job.updated"]);
+        let first: Value = serde_json::from_str(&events.background[0].data).unwrap();
+        assert_eq!((first["content"].as_array().unwrap().len(), first["metadata"]["shellID"].as_str()), (0, Some("sh")));
         assert!(events.notices.is_empty());
     }
 

@@ -34,6 +34,7 @@ export function createSessionFolder(directory: () => string | null) {
       else clearSendMark();
       return confirmed;
     },
+    missing: (sessionId: string | null) => Boolean(folder().missing && sessionId && directory()),
     row: (sessionId: string | null, busy: boolean) => {
       const current = directory();
       return folder().missing && sessionId && current

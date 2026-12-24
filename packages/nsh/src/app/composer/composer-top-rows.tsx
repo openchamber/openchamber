@@ -1,0 +1,75 @@
+import type { JSX } from "nsh";
+
+import type { SessionGoalPayload } from "@/lib/sessionGoalMetadata";
+
+import { t } from "../../lib/i18n";
+import { ComposerStatusStrip } from "../../ui/composer-status-strip";
+import { SessionGoalRow } from "../../ui/session-goal-row";
+import { setSessionGoalStatus } from "../goals/goal-actions";
+import {
+  BackgroundWorkRow, DraftNotesRow, SessionHintRows, TrustPausedRow, trustPaused, type SessionHintRowsProps,
+} from "./session-rows";
+import { SessionWaitStrips } from "./session-wait-strips";
+
+export function ComposerDraftRows(props: { targetDirectory: string; workDraftId?: string | null; starting: boolean }) {
+  const pausedFolder = trustPaused(() => props.targetDirectory || null);
+  return (
+    <>
+      {pausedFolder() ? <TrustPausedRow directory={pausedFolder() ?? ""} /> : null}
+      {props.starting ? <ComposerStatusStrip icon="loader-4" spin text={t("chat.draft.creatingSession")} /> : null}
+      <DraftNotesRow draftId={props.workDraftId ?? null} />
+    </>
+  );
+}
+
+type ComposerSessionRowsProps = Omit<SessionHintRowsProps, "sessionId"> & {
+  sessionId: string | null;
+  targetDirectory: string;
+  busy: boolean;
+  folderMissing: boolean;
+  folderRow: JSX.Element;
+  goal: SessionGoalPayload | null;
+  objectiveContent: string | null;
+  revertRow: JSX.Element;
+  queueRow: JSX.Element;
+  agentStatus?: string;
+};
+
+export function ComposerSessionRows(props: ComposerSessionRowsProps) {
+  const pausedFolder = trustPaused(() => props.targetDirectory || null);
+  const shownSession = () => (props.sessionId ? [props.sessionId] : []);
+  return (
+    <>
+      {props.folderRow}
+      {pausedFolder() && !props.folderMissing ? <TrustPausedRow directory={pausedFolder() ?? ""} /> : null}
+      {props.goal ? (
+        <SessionGoalRow
+          sessionId={props.sessionId}
+          directory={props.directory}
+          goal={props.goal}
+          objectiveContent={props.objectiveContent}
+          sessionStatus={props.busy ? { type: "busy" } : { type: "idle" }}
+          setSessionGoalStatus={setSessionGoalStatus}
+        />
+      ) : null}
+      {props.sessionId ? <SessionWaitStrips sessionId={props.sessionId} directory={props.directory} /> : null}
+      <Each of={shownSession()}>{(id) => <BackgroundWorkRow sessionId={id()} directory={props.directory} />}</Each>
+      {props.revertRow}
+      {props.queueRow}
+      {props.agentStatus ? <ComposerStatusStrip testID="composer-agent-status" text={props.agentStatus} /> : null}
+      <Each of={shownSession()}>
+        {(id) => (
+          <SessionHintRows
+            sessionId={id()}
+            directory={props.directory}
+            working={props.working}
+            mobile={props.mobile}
+            suggestionHidden={props.suggestionHidden}
+            onApplySuggestion={props.onApplySuggestion}
+            onReview={props.onReview}
+          />
+        )}
+      </Each>
+    </>
+  );
+}

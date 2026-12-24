@@ -35,12 +35,12 @@ export type BackgroundShellsStripProps = {
   testID?: string;
 };
 
-const ROW = "h-8 flex-row items-center gap-2 ps-3";
+const TOUCH = platform.idiom === "phone" || platform.idiom === "pad";
+const ROW = `${TOUCH ? "h-10" : "h-8"} flex-row items-center gap-2 ps-3`;
 const META = "shrink-0 text-[12.5px] leading-[18px] text-muted-foreground";
 const CODE = "font-mono text-[12px]";
 const CONTROL = "h-7 flex-row items-center rounded-[7px] focus-visible:bg-interactive-hover";
 const DETAILS_DELAY = 500;
-const TOUCH = platform.idiom === "phone" || platform.idiom === "pad";
 
 function ShellElapsed(props: { id?: string; startedAt: number; now?: number }) {
   const second = clockStep(() => props.now === undefined, "second");

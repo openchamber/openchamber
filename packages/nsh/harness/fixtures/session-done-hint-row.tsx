@@ -14,6 +14,7 @@ function DoneHintFrame({ state }: { state: ReturnType<typeof doneHintFixtureStat
   const { id, width, direction, props } = state;
   const session = signal(props.session);
   const directory = signal(props.directory);
+  const status = signal(props.status);
   const settle = probe(`settle:${id}`);
   const write = probe(`write:${id}`);
   const leave = probe(`leave:${id}`);
@@ -23,12 +24,17 @@ function DoneHintFrame({ state }: { state: ReturnType<typeof doneHintFixtureStat
         {...props}
         directory={directory()}
         session={session()}
+        status={status()}
         testID={id}
         settleRunningOperatorChildren={(ids) => {
           for (const id of ids) probe(`confirm:${id}`)();
           settle();
           if (host.params.result === "changed-folder") {
             directory.set("/other-folder");
+            return Promise.resolve(true);
+          }
+          if (host.params.result === "woken") {
+            status.set({ type: "busy" });
             return Promise.resolve(true);
           }
           return host.params.result === "cancel" ? Promise.resolve(false) : true;

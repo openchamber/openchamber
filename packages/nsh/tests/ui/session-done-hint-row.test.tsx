@@ -153,13 +153,14 @@ describe("SessionDoneHintRow", () => {
     expect(probeCount(app, `leave:${base}`)).toBe(0);
   });
 
-  test("does not start a write if the folder changes during child confirmation", async () => {
-    const app = await openUnit(unit, {}, { result: "changed-folder" });
-    await app.press(action);
-    await app.waitUntil(() => app.enabled(action) && probeCount(app, `confirm:${base}`) === 1);
-    expect(probeCount(app, `write:${base}`)).toBe(0);
-    expect(probeCount(app, `leave:${base}`)).toBe(0);
-  });
+  for (const result of ["changed-folder", "woken"]) {
+    test(`marks the asked session done even if the row changed during child confirmation: ${result}`, async () => {
+      const app = await openUnit(unit, {}, { result });
+      await app.press(action);
+      await app.waitUntil(() => probeCount(app, `leave:${base}`) === 1);
+      expect(probeCount(app, `write:${base}`)).toBe(1);
+    });
+  }
 
   test("on touch, the action is larger and a long press explains it without marking done", async () => {
     const app = await openUnit(unit, { platform: "ios", width: 390, height: 844, clock: {} });

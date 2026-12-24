@@ -2,16 +2,14 @@ import { cleanup, computed, effect, signal, untracked } from "nsh";
 
 import { observeRuntimeAuthResponse } from "@/lib/runtime-auth-expiry";
 import { renewWatchedFiles } from "@/lib/watchedFiles";
-import { runBackgroundNetworkTask } from "@/lib/background-network";
-import { opencodeClient } from "@/lib/opencode/client";
 import { useConfigStore } from "@/stores/useConfigStore";
 import { useMessageQueueStore } from "@/stores/messageQueueStore";
-import { refreshBackgroundImages } from "@/sync/background-images";
 import { notifyStreamGap } from "@/sync/stream-gap";
 
 import { status as nativeStatus } from "../sources/desktop-data";
 import { memo } from "./bind";
 import { trackReadableServer } from "./readable-server";
+import { readRunningImages, rereadKnownShells } from "./running-work";
 import { getRuntimeKey } from "./runtime-switch";
 
 const reconnects = signal(0);
@@ -26,7 +24,7 @@ export const readableServer = computed(() => {
 function readAfterGap() {
   void useMessageQueueStore.getState().resync().catch(() => undefined);
   renewWatchedFiles();
-  void runBackgroundNetworkTask(() => refreshBackgroundImages(() => opencodeClient.listRunningImageJobs())).catch(() => undefined);
+  void rereadKnownShells();
   notifyStreamGap(getRuntimeKey());
   reconnects.update((count) => count + 1);
 }
@@ -41,7 +39,10 @@ export function followNativeConnection(): void {
     untracked(() => {
       const { server, error } = nativeStatus();
       if (readable.follow(current, server)) readAfterGap();
-      if (current === "open") useConfigStore.setState({ isConnected: true, hasEverConnected: true, connectionPhase: "connected" });
+      if (current === "open") {
+        readRunningImages();
+        useConfigStore.setState({ isConnected: true, hasEverConnected: true, connectionPhase: "connected" });
+      }
       if (current === "down") {
         useConfigStore.setState((held) => ({
           isConnected: false,

@@ -81,9 +81,8 @@ import type { SessionEntry } from "../../ui/composer/suggestions";
 import { composerFooterClasses } from "../../ui/composer-footer.states";
 import { IconButton } from "../../ui/icon-button";
 import { ComposerContextRows } from "../../ui/composer-context-rows";
-import { ComposerStatusStrip } from "../../ui/composer-status-strip";
-import { reviewLoopRunning, SessionWaitStrips } from "./session-wait-strips";
-import { SessionGoalRow } from "../../ui/session-goal-row";
+import { ComposerDraftRows, ComposerSessionRows } from "./composer-top-rows";
+import { reviewLoopRunning } from "./session-wait-strips";
 import { localStorageState, pendingStorageWrites, recoverStorage, subscribeStorageState } from "../../state/storage";
 import { toast } from "../../ui/toast";
 import { useComposerAbortEscape } from "../../ported/hooks/useComposerAbortEscape";
@@ -119,7 +118,7 @@ import {
 } from "../draft/draft-target";
 import { createDraftQuickWorktree } from "../draft/quick-worktree";
 import { takeArmedGoal } from "../goals/armed-goal";
-import { clearSessionGoal, setSessionGoal, setSessionGoalStatus } from "../goals/goal-actions";
+import { clearSessionGoal, setSessionGoal } from "../goals/goal-actions";
 import { observeGoalObjective } from "../goals/goal-objective";
 import { observeGoalCheckAvailable, observeSessionGoal } from "../goals/goal-state";
 import { createLatestReplyChoice } from "./latest-reply-choice";
@@ -1314,6 +1313,13 @@ export function ComposerHost(props: ComposerHostProps) {
     return keymap.bind(bindings, { when: "always" });
   });
 
+  const applySuggestion = (text: string) => {
+    if (!composer) return;
+    setEditorText(composer, text);
+    if (mobileShell) mobileShell.expand();
+    else requestAnimationFrame(focusEditor);
+  };
+
   const agentStatusValues = () => {
     const id = props.sessionId;
     const recorded = id ? row()?.agent?.trim() ?? "" : "";
@@ -1594,26 +1600,19 @@ export function ComposerHost(props: ComposerHostProps) {
     historySearch: promptHistory.panel,
     get largeTextPasteOffer() { return largePasteOffer() ?? undefined; },
     get composerTopRows() {
-      if (props.draft) return starting() ? <ComposerStatusStrip icon="loader-4" spin text={t("chat.draft.creatingSession")} /> : undefined;
       if (btwActive()) return undefined;
+      if (props.draft) return <ComposerDraftRows targetDirectory={targetDirectory()} workDraftId={newDraft().workDraftId} starting={starting()} />;
       return (
-        <>
-          {sessionFolder.row(props.sessionId, busy())}
-          {goalEnabled() && goal() ? (
-            <SessionGoalRow
-              sessionId={goalSession()}
-              directory={props.directory || undefined}
-              goal={goal()}
-              objectiveContent={objectiveContent()}
-              sessionStatus={busy() ? { type: "busy" } : { type: "idle" }}
-              setSessionGoalStatus={setSessionGoalStatus}
-            />
-          ) : null}
-          {props.sessionId ? <SessionWaitStrips sessionId={props.sessionId} directory={props.directory || undefined} /> : null}
-          {props.revertRow?.()}
-          {queue.messages().length > 0 ? <QueuedMessagesHost queue={queue} agentName={agentPromptName()} offline={chatActionUnavailable()} onSend={sendQueued} focus={focusEditor} /> : null}
-          {agentStatusText() ? <ComposerStatusStrip testID="composer-agent-status" text={agentStatusText() ?? ""} /> : null}
-        </>
+        <ComposerSessionRows
+          sessionId={props.sessionId} directory={props.directory || undefined} targetDirectory={targetDirectory()}
+          busy={busy()} working={props.sessionWorking?.() === true} mobile={IS_MOBILE}
+          folderMissing={sessionFolder.missing(props.sessionId)} folderRow={sessionFolder.row(props.sessionId, busy())}
+          goal={goalEnabled() ? goal() : null} objectiveContent={objectiveContent()}
+          revertRow={props.revertRow?.()} agentStatus={agentStatusText()}
+          queueRow={queue.messages().length > 0 ? <QueuedMessagesHost queue={queue} agentName={agentPromptName()} offline={chatActionUnavailable()} onSend={sendQueued} focus={focusEditor} /> : null}
+          suggestionHidden={(controls()?.hasContent() ?? false) || btwVisible() || queue.messages().length > 0 || requests.forms().length > 0}
+          onApplySuggestion={applySuggestion} onReview={sessionCommands.openReview}
+        />
       );
     },
     get footer() {

@@ -104,7 +104,7 @@ export function SessionDoneHintRow(props: SessionDoneHintRowProps) {
     pending.set(true);
     try {
       if (!await (settleRunningOperatorChildren?.([sessionId]) ?? true)) return;
-      if (!mounted || !isCurrentRuntime() || props.sessionId !== sessionId || props.directory !== directory || !visible()) return;
+      if (!isCurrentRuntime()) return;
       const session = await setSessionWorkState(sessionId, directory, "done");
       if (session && isCurrentRuntime()) leaveFinishedSessions?.([sessionId]);
     } catch {
