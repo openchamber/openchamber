@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { HUB_PUSH_DEADLINE_MS, createTurnPushGate } from '../nodes/push-rule.js';
 import { createNotificationTriggerRuntime } from './runtime.js';
@@ -246,14 +246,13 @@ describe('subagent error notifications', () => {
     return fetchMock;
   };
 
-  it('announces child errors when on without looking up the parent, even with subagent completions off', async () => {
-    const fetchMock = stubSessionRecord({ id: 'ses_child', parentID: 'ses_parent' });
+  it('announces child errors when on, even with subagent completions off', async () => {
+    stubSessionRecord({ id: 'ses_child', parentID: 'ses_parent' });
     try {
       const { runtime, emitDesktopNotification } = makeRuntime({ settings: { notifyOnSubtasks: false, notifyOnSubagentErrors: true } });
       await runtime.maybeSendPushForTrigger(sessionError('ses_child'));
       expect(emitDesktopNotification).toHaveBeenCalledTimes(1);
       expect(emitDesktopNotification.mock.calls[0][0]).toMatchObject({ kind: 'error', sessionId: 'ses_child' });
-      expect(fetchMock).not.toHaveBeenCalled();
     } finally {
       vi.unstubAllGlobals();
     }
@@ -346,6 +345,81 @@ describe('subagent error notifications', () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+});
+
+describe('sessions agents run for their own work', () => {
+  const quiet = { notifyOnSubtasks: false, notifyOnSubagentErrors: false };
+  const loud = { notifyOnSubtasks: true, notifyOnSubagentErrors: true, notifyOnQuestion: true };
+  const failed = (sessionID) => ({ type: 'session.error', properties: { sessionID, error: { message: 'boom' } } });
+  const stubRecord = (openchamber) => vi.stubGlobal('fetch', vi.fn(async (input) => {
+    const { pathname } = new URL(String(input));
+    if (pathname === '/api/session/ses_worker') return openchamber ? Response.json({ data: { id: 'ses_worker', metadata: { openchamber } } }) : new Response('down', { status: 503 });
+    return Response.json({ data: pathname === '/api/session/active' ? {} : [] });
+  }));
+  const created = (openchamber) => translateWireEvent({
+    type: 'session.created', id: 'evt_created', created: 1, data: { sessionID: 'ses_worker', metadata: { openchamber } },
+  });
+  const sent = ({ emitDesktopNotification, broadcastUiNotification, sendPushToAllUiSessions, sendApnsToAllUiSessions }) => (
+    [emitDesktopNotification, broadcastUiNotification, sendPushToAllUiSessions, sendApnsToAllUiSessions].map((send) => send.mock.calls.length)
+  );
+  const runEverything = async (runtime, options) => {
+    await runtime.maybeSendPushForTrigger(turnEnded('ses_worker'), options);
+    await runtime.maybeSendPushForTrigger(failed('ses_worker'), options);
+    await runtime.maybeSendPushForTrigger({ type: 'permission.asked', properties: { sessionID: 'ses_worker', id: 'per_1', action: 'bash', resources: ['ls'] } }, options);
+    await runtime.maybeSendPushForTrigger({ type: 'form.created', properties: { sessionID: 'ses_worker', form: { id: 'frm_1', title: 'Which one?' } } }, options);
+    await vi.advanceTimersByTimeAsync(600);
+  };
+
+  const squad = { kind: 'workflow-agent', parentID: 'ses_owner', poolId: 'pool_1' };
+  const remoteSquad = { ...squad, parentID: 'pool_1', parentKind: 'run', remoteOwner: { hub: 'hub', hubLabel: 'Mac', sessionId: 'pool_1' } };
+  const ownWork = { kind: 'operator-child', parentID: 'ses_owner' };
+  const remoteOwnWork = { kind: 'operator-child', remoteOwner: { hub: 'hub', hubLabel: 'Mac', sessionId: 'ses_owner' } };
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it('says nothing about a squad worker anywhere, whatever the switches, read from its record or its creation', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    for (const link of [squad, remoteSquad]) {
+      for (const fromEvent of [true, false]) {
+        vi.useFakeTimers();
+        stubRecord(fromEvent ? null : link);
+        const made = makeRuntime({ settings: loud, isAnyInteractiveClientVisible: () => false });
+        if (fromEvent) for (const event of created(link)) await made.runtime.maybeSendPushForTrigger(event);
+        await vi.advanceTimersByTimeAsync(fromEvent ? 5 * 60_000 : 0);
+        await runEverything(made.runtime);
+        expect(sent(made)).toEqual([0, 0, 0, 0]);
+      }
+    }
+  });
+
+  it('holds a session started with ownWork, here or for another computer, to the subagent switches', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    for (const link of [ownWork, remoteOwnWork]) {
+      for (const fromEvent of [true, false]) {
+        for (const [settings, kinds] of [[quiet, []], [loud, ['ready', 'error']]]) {
+          stubRecord(fromEvent ? null : link);
+          const made = makeRuntime({ settings, isAnyInteractiveClientVisible: () => false });
+          if (fromEvent) for (const event of created(link)) await made.runtime.maybeSendPushForTrigger(event);
+          await made.runtime.maybeSendPushForTrigger(turnEnded('ses_worker'));
+          await made.runtime.maybeSendPushForTrigger(failed('ses_worker'));
+          expect(made.emitDesktopNotification.mock.calls.map(([payload]) => payload.kind)).toEqual(kinds);
+          expect(made.sendApnsToAllUiSessions).toHaveBeenCalledTimes(kinds.length);
+        }
+      }
+    }
+  });
+
+  it('still announces the questions and permissions of a session started with ownWork', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.useFakeTimers();
+    stubRecord(ownWork);
+    const made = makeRuntime({ settings: { ...quiet, notifyOnQuestion: true } });
+    await runEverything(made.runtime);
+    expect(made.emitDesktopNotification.mock.calls.map(([payload]) => payload.kind).sort()).toEqual(['permission', 'question']);
   });
 });
 
@@ -1319,8 +1393,11 @@ describe('clearing a pushed notification once its cause is handled', () => {
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({ data: [] })));
     await runtime.maybeSendPushForTrigger(stepStarted(sessionID, `msg_${sessionID}`));
     await runtime.maybeSendPushForTrigger(turnEnded(sessionID));
-    vi.unstubAllGlobals();
   };
+
+  beforeEach(() => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ data: [] })));
+  });
 
   afterEach(() => {
     vi.useRealTimers();
@@ -1477,7 +1554,7 @@ describe('clearing a pushed notification once its cause is handled', () => {
     const nextQuestion = Promise.withResolvers();
     const buildTemplateVariables = vi.fn().mockResolvedValueOnce({}).mockReturnValueOnce(nextQuestion.promise);
     const { runtime, sendApnsToAllUiSessions, clearApnsNotifications } = makeClearRuntime({ buildTemplateVariables });
-    vi.stubGlobal('fetch', vi.fn(() => record.promise));
+    vi.stubGlobal('fetch', vi.fn(() => record.promise).mockResolvedValueOnce(Response.json({ data: { id: 'ses_1', parentID: 'ses_parent' } })));
     await runtime.maybeSendPushForTrigger(formCreated('frm_1'));
     await vi.advanceTimersByTimeAsync(600);
     const oldId = sendApnsToAllUiSessions.mock.calls[0][0].data.nid;
@@ -1502,7 +1579,7 @@ describe('clearing a pushed notification once its cause is handled', () => {
     const { runtime, sendApnsToAllUiSessions, sendPushToAllUiSessions, clearApnsNotifications } = makeClearRuntime({
       buildTemplateVariables, desktopVisible: () => desktopVisible,
     });
-    vi.stubGlobal('fetch', vi.fn(() => record.promise));
+    vi.stubGlobal('fetch', vi.fn(() => record.promise).mockResolvedValueOnce(Response.json({ data: { id: 'ses_1', parentID: 'ses_parent' } })));
     await runtime.maybeSendPushForTrigger(formCreated('frm_1'));
     await vi.advanceTimersByTimeAsync(600);
     const oldId = sendApnsToAllUiSessions.mock.calls[0][0].data.nid;

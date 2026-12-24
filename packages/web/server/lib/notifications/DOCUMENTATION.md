@@ -70,8 +70,10 @@ mode lives in its OpenCode session metadata (`../permission-auto-accept/`).
 - Owns:
   - completion/error/question/permission trigger routing (a page an agent shows that waits for the user's answer, `openchamber:page-waiting` from this server, notifies exactly like a form, with the page title as the ask); permission suppression consults the authoritative permission-auto-accept runtime
   - an error notification only for a turn that failed (`session.error`, from `session.execution.failed`), including exhausted auto-resume attempts with error type `aborted`. A failed step (`session.step.failed`) notifies nothing, whether OpenCode retries it or it was interrupted by Stop, steering or question dismissal. In-app `SessionErrorNotice` diagnostics and VS Code's separate notification path are unchanged.
-  - an independent `notifyOnSubagentErrors` preference, separate from `notifyOnSubtasks` and under the global `notifyOnError` switch. It is off by default, for profiles saved before it existed too: the parent agent sees the failure itself. Unless it is on, a terminal error notification for a confirmed child session is suppressed before its cooldown or any delivery, using the cached parent link or a session lookup. Root sessions and sessions whose parent cannot be confirmed still notify. With it on, no parent lookup is added.
-  - session parent cache for subtask suppression
+  - an independent `notifyOnSubagentErrors` preference, separate from `notifyOnSubtasks` and under the global `notifyOnError` switch. It is off by default, for profiles saved before it existed too: the parent agent sees the failure itself. Unless it is on, a terminal error notification for a confirmed child session is suppressed before its cooldown or any delivery, using the cached parent link or a session lookup. Root sessions and sessions whose parent cannot be confirmed still notify.
+  - no notification of any kind for a squad worker (`isSquadWorker`, a session with `metadata.openchamber.poolId`), whatever the switches: finish, error, question and permission, on every channel. See *Why squad workers never notify*
+  - a session an agent started with `ownWork` counts as a subagent, also one started from another computer, whose record names only `remoteOwner` (`sessionOwnerId`)
+  - the parent and squad link of a session (`session-parents.ts`), for the subagent switches and squad silence
   - no ready notification on a `session.idle` while a subagent of that session is still running (a background-subagent pause; OpenCode runs the parent again with the result and its next idle announces). On OpenCode 2.2.6+ the check also reads the job list, which covers nested subagents and background images; background shells do not hold the notification, since a dev server never ends. Running direct child sessions are asked for in any case: OpenChamber's own child sessions (workflow agents) are no OpenCode jobs, an older OpenCode has no job list, and a space reaches only session routes. The check comes from `../opencode/session-activity.js`; when it cannot be made, the idle announces as before
   - an MCP elicitation form (session id `global`, owned by no session) notifies without a session: no session title lookup, and the deep link opens the app
   - template resolution and fallback behavior: an empty field in `settings.notificationTemplates` resolves to the default for `settings.locale` (`template-locales.js`), so notification text follows the interface language unless the user wrote their own
@@ -425,6 +427,18 @@ Only a full `session.created` record with no parent proves that a session has no
 ### Why readiness follows execution idle and not the final step
 
 An execution can drain steering input after a step ends with `stop`, so only its terminal idle announces readiness; an aborted idle announces nothing. The start and end of an assistant step contribute different metadata, which the runtime joins by message id and retains for the idle event's agent, model and reply text.
+
+### Why squad workers never notify
+
+One owner can run hundreds of workers, and each finish, error or request would
+reach the phone. The owner session follows its squad and is the one that talks
+to the user, so its own notifications stay. The subagent switches were not
+reused: turning them off for squads would also silence ordinary subagents. A
+worker is remembered once seen, without expiry, because its link never changes
+and a record lookup can time out exactly when many workers finish together. A
+worker whose record was never read, and whose creation was missed, still
+notifies. A permission request a worker cannot settle itself waits silently in
+the app.
 
 ### Why every permission request notifies
 

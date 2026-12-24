@@ -10,6 +10,7 @@ import { hasErrorMessage, isJsonObject, isString } from './inputs.js';
 import { buildQuestionDeepLinkUrl, buildSessionDeepLinkUrl, createTargetMetadataReader, createTurnReplies, resolveReplyTarget, workflowRunOfQuestion } from './session-target.js';
 import type { JsonValue, NotificationPayload, StoredSessionMetadata } from './contracts.js';
 import { createPushTags, isPluginTag, keepNewest, OPEN_PUSH_TAGS_LIMIT, type PushClaim, type PushTagsStore } from './push-tags.js';
+import { createSessionParents } from './session-parents.js';
 import { createPluginPush } from './plugin-push.js';
 import { createTurnDecisions, isPushOnly, pushesHere, type TurnPushDependencies } from './turn-push.js';
 import { createTriggerSource, type TriggerSourceDependencies } from './trigger-source.js';
@@ -43,6 +44,7 @@ interface TriggerInfo extends NotificationTemplateInfo {
   sessionId?: JsonField;
   directory?: JsonField;
   parentID?: JsonField;
+  metadata?: JsonField;
   role?: JsonField;
   finish?: JsonField;
   error?: JsonField;
@@ -304,34 +306,6 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
   const lastReadyNotificationAt = new Map<string, number>();
   const lastErrorNotificationAt = new Map<string, number>();
 
-  const sessionParentIdCache = new Map<string, { parentID: string | null; at: number }>();
-  const SESSION_PARENT_CACHE_TTL_MS = 60 * 1000;
-
-  const getSessionParentCacheKey = (sessionId: string, directory: string | undefined, spaceId: string | null) => `${spaceId || ''}\0${directory || ''}\0${sessionId}`;
-
-  const getCachedSessionParentId = (sessionId: string, directory: string | undefined, spaceId: string | null) => {
-    const cacheKey = getSessionParentCacheKey(sessionId, directory, spaceId);
-    const entry = sessionParentIdCache.get(cacheKey);
-    if (!entry) return undefined;
-    if (Date.now() - entry.at > SESSION_PARENT_CACHE_TTL_MS) {
-      sessionParentIdCache.delete(cacheKey);
-      return undefined;
-    }
-    return entry.parentID;
-  };
-
-  const setCachedSessionParentId = (sessionId: string, directory: string | undefined, spaceId: string | null, parentID: string | null) => {
-    sessionParentIdCache.set(getSessionParentCacheKey(sessionId, directory, spaceId), { parentID: parentID ?? null, at: Date.now() });
-  };
-
-  const getParentIdFromPayload = (payload: NotificationTriggerEvent) => {
-    if (!isTriggerEvent(payload)) return undefined;
-    if (payload.type !== 'session.created' && payload.type !== 'session.updated') return undefined;
-    const parentID = payload.properties?.info?.parentID;
-    if (isString(parentID) && parentID.length > 0) return parentID;
-    return payload.type === 'session.created' ? null : undefined;
-  };
-
   const ASSISTANT_STEP_CACHE_LIMIT = 500;
   const assistantStepMeta = new Map<string, { agent: string; modelID: string }>();
   const turnReplies = createTurnReplies(ASSISTANT_STEP_CACHE_LIMIT);
@@ -357,15 +331,6 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
     }
     if (!merged.modelID) merged.modelID = remembered.modelID;
     return merged;
-  };
-
-  const maybeCacheSessionParentFromPayload = (payload: NotificationTriggerEvent, spaceId: string | null) => {
-    const sessionId = extractSessionIdFromPayload(payload);
-    if (!sessionId) return;
-    const directory = extractDirectoryFromPayload(payload);
-    const parentID = getParentIdFromPayload(payload);
-    if (parentID === undefined) return;
-    setCachedSessionParentId(sessionId, directory, spaceId, parentID);
   };
 
   const fetchSessionRecord = async (sessionId: string, directory: string | undefined, spaceId: string | null, signal = AbortSignal.timeout(2000)) => {
@@ -430,18 +395,7 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
     pushTags.clear([...claims].filter(([, claim]) => descendants.has(claim.sessionId)).map(([tag]) => tag), claims);
   };
 
-  const fetchSessionParentId = async (sessionId: string, directory: string | undefined, spaceId: string | null = null) => {
-    if (!sessionId) return undefined;
-
-    const cached = getCachedSessionParentId(sessionId, directory, spaceId);
-    if (cached !== undefined) return cached;
-
-    const session = await fetchSessionRecord(sessionId, directory, spaceId);
-    if (!session) return undefined;
-    const parentID = sessionParentId(session);
-    setCachedSessionParentId(sessionId, directory, spaceId, parentID);
-    return parentID;
-  };
+  const { observe: observeSessionParent, parentIdFromEvent, parentIdOf: fetchSessionParentId, isSquadWorker } = createSessionParents(fetchSessionRecord);
 
   const readFormAsk = (payload: NotificationTriggerEvent) => {
     const form = payload.properties?.form;
@@ -508,11 +462,11 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
       return;
     }
 
-    maybeCacheSessionParentFromPayload(payload, spaceId);
     const source = sourceFor(spaceId);
 
     const sessionId = extractSessionIdFromPayload(payload);
     const notificationDirectory = extractDirectoryFromPayload(payload);
+    if (sessionId) observeSessionParent(payload, sessionId, notificationDirectory, spaceId);
 
     if (payload.type === 'session.status' && sessionId
       && payload.properties?.status?.type === 'busy' && Number.isFinite(payload.properties?.turnStartedAt)) {
@@ -577,9 +531,10 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
       if (info?.role === 'assistant' && info?.finish === 'stop' && sessionId && payload.properties?.turnEnded === true) {
         payload = { ...payload, properties: { ...payload.properties, info } };
         const settings = await readSettingsFromDisk();
+        if (await isSquadWorker(sessionId, notificationDirectory, spaceId)) return;
 
         if (settings.notifyOnSubtasks === false) {
-          const parentIDFromPayload = getParentIdFromPayload(payload);
+          const parentIDFromPayload = parentIdFromEvent(payload);
           const parentID = parentIDFromPayload
             ? parentIDFromPayload
             : await fetchSessionParentId(sessionId, notificationDirectory, spaceId);
@@ -717,6 +672,7 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
       if (info?.role === 'assistant' && info?.finish === 'error' && sessionId && payload.properties?.turnEnded === true) {
         const settings = await readSettingsFromDisk();
         if (settings.notifyOnError === false) return;
+        if (await isSquadWorker(sessionId, notificationDirectory, spaceId)) return;
         if (settings.notifyOnSubagentErrors !== true && await fetchSessionParentId(sessionId, notificationDirectory, spaceId)) return;
 
         const now = Date.now();
@@ -827,14 +783,15 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
         }
 
         const settings = await readSettingsFromDisk();
+        const formSessionId = sessionId === LOCATION_SCOPED_FORM_SESSION_ID || sessionId.startsWith('workflow-run:') ? undefined : sessionId;
         if (settings.notifyOnQuestion === false
-          || (settings.notificationMode !== 'always' && getIsWindowFocused?.())) {
+          || (settings.notificationMode !== 'always' && getIsWindowFocused?.())
+          || (formSessionId && await isSquadWorker(formSessionId, notificationDirectory, spaceId))) {
           releaseClaim(questionTag, claim);
           return;
         }
 
         const { header, questionText } = ask;
-        const formSessionId = sessionId === LOCATION_SCOPED_FORM_SESSION_ID || sessionId.startsWith('workflow-run:') ? undefined : sessionId;
 
         const texts = notificationTexts(localeOf(settings.locale));
         let title = /plan\s*mode/i.test(header)
@@ -951,7 +908,8 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
         const settings = await readSettingsFromDisk();
 
         if (settings.notifyOnQuestion === false
-          || (settings.notificationMode !== 'always' && getIsWindowFocused?.())) {
+          || (settings.notificationMode !== 'always' && getIsWindowFocused?.())
+          || await isSquadWorker(sessionId, notificationDirectory, spaceId)) {
           releaseClaim(permissionTag, claim);
           return;
         }
