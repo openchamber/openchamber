@@ -1,4 +1,4 @@
-import { mount, signal, Text, untracked, View } from "nsh";
+import { batch, mount, signal, Text, untracked, View } from "nsh";
 
 import { trackRead } from "../../src/host/open-reads";
 import { WholeSwap } from "../../src/ui/whole-swap";
@@ -7,12 +7,25 @@ type Page = "first" | "second" | "third";
 const page = signal<Page>("first");
 const likely = signal<Page | null>(null);
 const builds = signal("");
-const answer = Promise.withResolvers<void>();
+const answer = Promise.withResolvers<Response>();
 const actions = {
   point: () => likely.set("second"),
   leave: () => likely.set(null),
-  answer: () => answer.resolve(),
+  answer: () => answer.resolve(new Response()),
   open: () => page.set("second"),
+  openHovered: () => batch(() => {
+    page.set("second");
+    likely.set(null);
+  }),
+  back: () => page.set("first"),
+  painted: () => {
+    page.set("second");
+    requestAnimationFrame(() => builds.set(`${builds()} frame`));
+  },
+  hurry: () => {
+    page.set("second");
+    queueMicrotask(() => page.set("third"));
+  },
 };
 
 function Content(props: { page: Page }) {

@@ -1,8 +1,9 @@
 import { mount, signal, Text, View } from "nsh";
 
-import { readMark, trackRead, whenReadsSettle } from "../../src/host/open-reads";
+import { afterPageShows, readMark, trackRead, whenReadsSettle } from "../../src/host/open-reads";
 
 const state = signal("idle");
+const order = signal("not refreshed");
 const first = Promise.withResolvers<void>();
 const second = Promise.withResolvers<void>();
 const never = new Promise<void>(() => {});
@@ -30,6 +31,13 @@ const actions = {
     void trackRead("/api/config", never);
     wait("limit", mark, 40);
   },
+  behind: () => {
+    wait("behind", readMark(), 600_000);
+    void trackRead("/api/config", second.promise);
+    afterPageShows(() => order.set(`refreshed when ${state()}`));
+  },
+  alone: () => { afterPageShows(() => order.set("refreshed alone")); },
+  gone: () => { afterPageShows(() => order.set("refreshed gone"))(); },
   dropped: () => {
     const mark = readMark();
     void trackRead("/api/config", never);
@@ -41,6 +49,7 @@ const actions = {
 mount(() => (
   <View>
     <Text>{state()}</Text>
+    <Text>{order()}</Text>
     {Object.entries(actions).map(([name, act]) => <View testID={name} role="button" onPress={act}><Text>{`do ${name}`}</Text></View>)}
   </View>
 ));

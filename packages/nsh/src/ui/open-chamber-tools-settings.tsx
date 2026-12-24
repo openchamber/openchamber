@@ -1,4 +1,4 @@
-import { cleanup, signal, Text, View } from "nsh";
+import { cleanup, effect, signal, Text, View } from "nsh";
 import type { JSX } from "nsh";
 
 import { BUILTIN_BROWSER_PROVIDER, browserProviderGuests } from "@/lib/guests/browser-providers";
@@ -213,14 +213,19 @@ export function OpenChamberToolsSettings(props: OpenChamberToolsSettingsProps) {
   cleanup(() => {
     cancelled = true;
   });
-  opencodeClient.listImageModels().then(
-    (models) => {
-      if (!cancelled) imageModels.set({ status: "ready", models });
-    },
-    () => {
-      if (!cancelled) imageModels.set({ status: "failed" });
-    },
-  );
+  let asked = false;
+  effect(() => {
+    if (!agentImageToolEnabled() || asked) return;
+    asked = true;
+    opencodeClient.listImageModels().then(
+      (models) => {
+        if (!cancelled) imageModels.set({ status: "ready", models });
+      },
+      () => {
+        if (!cancelled) imageModels.set({ status: "failed" });
+      },
+    );
+  });
   const imageModelOptions = (): ImageModel[] => {
     const current = imageModels();
     return current.status === "ready" ? current.models : [];

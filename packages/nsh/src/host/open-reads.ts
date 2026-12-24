@@ -20,6 +20,24 @@ export const readMark = () => started;
 
 const QUIET_MS = 32;
 
+const waits = new Set<() => void>();
+const behind = new Set<() => void>();
+
+const release = () => {
+  if (waits.size > 0) return;
+  for (const run of [...behind]) {
+    behind.delete(run);
+    run();
+  }
+};
+
+export function afterPageShows(run: () => void): () => void {
+  const once = () => run();
+  behind.add(once);
+  setTimeout(release);
+  return () => { behind.delete(once); };
+}
+
 export function whenReadsSettle(mark: number, limit: number, done: () => void): () => void {
   let quiet: ReturnType<typeof setTimeout> | undefined;
   let longest: ReturnType<typeof setTimeout> | undefined;
@@ -28,6 +46,7 @@ export function whenReadsSettle(mark: number, limit: number, done: () => void): 
     clearTimeout(quiet);
     clearTimeout(longest);
     watchers.delete(look);
+    if (waits.delete(stop)) setTimeout(release);
   };
   const finish = () => {
     stop();
@@ -43,5 +62,6 @@ export function whenReadsSettle(mark: number, limit: number, done: () => void): 
     longest = setTimeout(finish, limit);
     look();
   });
+  waits.add(stop);
   return stop;
 }

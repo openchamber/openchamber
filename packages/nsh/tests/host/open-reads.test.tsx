@@ -27,3 +27,21 @@ test("a wait that was dropped never ends", async () => {
   await app.wait(200);
   expect(app.texts()).toContain("waiting again");
 });
+
+test("a refresh of what the page already shows starts after the page is on screen", async () => {
+  const app = await openApp();
+  await app.press("id:behind");
+  await app.wait(100);
+  expect(app.texts()).toContain("not refreshed");
+  await app.press("id:second");
+  await app.waitFor("text:refreshed when whole behind");
+});
+
+test("a refresh starts at once when no page is waiting, and never when its view is gone", async () => {
+  const app = await openApp();
+  await app.press("id:gone");
+  await app.wait(50);
+  expect(app.texts()).toContain("not refreshed");
+  await app.press("id:alone");
+  await app.waitFor("text:refreshed alone");
+});

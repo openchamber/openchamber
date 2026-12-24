@@ -10,6 +10,7 @@ import { filterVisibleAgents } from "@/stores/useAgentsStore";
 import { selectCatalogLoadedForDirectory, selectConfigAgentsForDirectory, useConfigStore } from "@/stores/useConfigStore";
 import { useUIStore } from "@/stores/useUIStore";
 
+import { afterPageShows } from "../host/open-reads";
 import { t, translate } from "../lib/i18n";
 import { useHook } from "../state/hooks/use-hook";
 import { cx } from "./class-names";
@@ -97,10 +98,12 @@ export function AgentSelector(props: AgentSelectorProps) {
     const directory = props.directory;
     const count = agentCount();
     const loadAgentsStore = props.loadAgentsStore;
-    untracked(() => {
+    return untracked(() => {
       const { loadAgents } = useConfigStore.getState();
       if (directory !== undefined) {
-        void loadAgents({ directory });
+        const load = () => void loadAgents({ directory });
+        if (selectCatalogLoadedForDirectory(useConfigStore.getState(), "agents", directory)) return afterPageShows(load);
+        load();
       } else if (count === 0) {
         void loadAgents();
         void loadAgentsStore?.();

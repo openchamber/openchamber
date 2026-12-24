@@ -8,10 +8,18 @@ const LEAVES_AFTER_MS = 50;
 const LONGEST_WAIT_AHEAD_MS = 10_000;
 
 export function WholeSwap<Key extends string>(props: { page: Key; likely?: Key | null; testID?: string; children: (page: Key) => JSX.Element }) {
+  const built = signal(untracked(() => props.page));
+  let builtAhead: Key | null = null;
+  let current = untracked(built);
+  const asked = computed(() => {
+    const { page } = props;
+    if (page === built() || page === builtAhead) current = page;
+    return current;
+  });
   const shown = signal<Key | null>(null);
   const unfinished = new Map<Key, number>();
   const wanted = computed(() => {
-    const { page } = props;
+    const page = asked();
     const mark = unfinished.get(page) ?? readMark();
     unfinished.set(page, mark);
     return { page, mark };
@@ -23,6 +31,16 @@ export function WholeSwap<Key extends string>(props: { page: Key; likely?: Key |
     unfinished.set(page, mark);
     return { page, mark };
   });
+  effect(() => {
+    const { page } = props;
+    if (page === untracked(asked)) return built.set(page);
+    let build: ReturnType<typeof setTimeout> | undefined;
+    const frame = requestAnimationFrame(() => { build = setTimeout(() => built.set(page)); });
+    return () => {
+      cancelAnimationFrame(frame);
+      clearTimeout(build);
+    };
+  });
   const leaving = signal<Key | null>(null);
   const pages = computed(() => [...new Set([leaving(), shown(), ahead()?.page ?? null, wanted().page])].filter((page) => page !== null));
   effect(() => {
@@ -32,6 +50,7 @@ export function WholeSwap<Key extends string>(props: { page: Key; likely?: Key |
   });
   effect(() => {
     const next = ahead();
+    builtAhead = next?.page ?? null;
     if (!next) return;
     const forget = () => { if (untracked(wanted).page !== next.page) unfinished.delete(next.page); };
     const stop = whenReadsSettle(next.mark, LONGEST_WAIT_AHEAD_MS, forget);
@@ -39,7 +58,7 @@ export function WholeSwap<Key extends string>(props: { page: Key; likely?: Key |
   });
   effect(() => {
     const { page, mark } = wanted();
-    if (untracked(shown) === page) return;
+    if (untracked(shown) === page || props.page !== page) return;
     return whenReadsSettle(mark, LONGEST_WAIT_MS, () => batch(() => {
       leaving.set(untracked(shown));
       shown.set(page);

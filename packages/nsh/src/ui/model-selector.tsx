@@ -8,8 +8,9 @@ import type { ModelVariantSource } from "@/lib/modelVariants";
 import type { SpaceModelPicker } from "@/lib/spaces/useSpaceModelPicker";
 import type { ProviderWithModelList } from "@/stores/config/types";
 import { useOpenCodeReadiness } from "@/hooks/useOpenCodeReadiness";
-import { selectProvidersForDirectory, useConfigStore } from "@/stores/useConfigStore";
+import { selectCatalogLoadedForDirectory, selectProvidersForDirectory, useConfigStore } from "@/stores/useConfigStore";
 import { useUIStore } from "@/stores/useUIStore";
+import { afterPageShows } from "../host/open-reads";
 import { direction, t } from "../lib/i18n";
 import { useHook } from "../state/hooks/use-hook";
 import { cx } from "./class-names";
@@ -95,7 +96,10 @@ export function ModelSelector(props: ModelSelectorProps) {
   const recentModels = () => props.recentModelsList ?? ownLists().recentModelsList;
   effect(() => {
     const target = props.directory;
-    if (target !== undefined) void useConfigStore.getState().loadProviders({ directory: target });
+    if (target === undefined) return;
+    const load = () => void useConfigStore.getState().loadProviders({ directory: target });
+    if (selectCatalogLoadedForDirectory(useConfigStore.getState(), "models", target)) return afterPageShows(load);
+    load();
   });
   const storeIsMobile = () => useUIStore((state) => state.isMobile);
   const providerOrder = () => useUIStore((state) => state.providerOrder);
