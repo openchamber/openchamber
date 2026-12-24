@@ -1,3 +1,31 @@
+## [2.12.0] - 2026-12-24
+
+### New
+
+- **Sessions:** Deleted the wrong session? Click Undo within 5 seconds and it comes back. (thanks to @IbrahimKhan12)
+- Chat: When Enter steers the agent, press Ctrl/Cmd+Enter to queue that message for later. When Enter queues, the same shortcut steers. (thanks to @unadamlar and @calebchongc)
+
+### Improvements
+
+- Chat: Subagent chats show their agent, model and branch. (thanks to @mv2sa)
+
+### Fixes
+
+- **Agents:** Loading many agent files no longer blocks the extension for seconds. (thanks to @IbrahimKhan12)
+- Chat: Attaching a file to a message you'd left unsent no longer erases its text and files.
+- Chat: Permission cards no longer go missing after a reconnect. (thanks to @KonTy)
+- OpenCode Zen: Long chats on free models can be compacted again after the agent has used the shell. (thanks to @KonTy)
+- Chat: Messages sent while OpenCode is still starting wait for it instead of failing with "Connection lost". (thanks to @KonTy)
+- Chat: Clicking a short file link opens the right file or tells you why it can't. (thanks to @IbrahimKhan12)
+- Sessions: Archived sessions show their tool results, model and context again. (thanks to @gaojunran)
+- OpenCode: A custom OpenCode path can start with `~`. If OpenCode can't start, exported diagnostics include the reason.
+- Goals: Resuming a goal uses the model you just picked. (thanks to @starflowerH)
+- Composer: Typing right after an attached issue no longer drops the attachment. (thanks to @dancvv)
+- Composer: You no longer get warnings about files attached in another chat. (thanks to @mv2sa)
+- Usage: Zhipu team plans show their limits. (thanks to @BD7PIL)
+- Work status: Subagent costs are no longer cut off under Context. (thanks to @HewJhong)
+- Providers: Saving an older custom provider no longer makes its requests fail over a prompt cache setting. (thanks to @dancvv)
+
 ## [2.11.2] - 2026-12-22
 
 ### New
