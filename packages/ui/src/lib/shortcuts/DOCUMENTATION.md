@@ -10,11 +10,11 @@ Do not add a component-level `window` or `document` keydown listener for an appl
 
 Palette commands name their shortcut by schema ID (`shortcutId` is typed as `ShortcutActionId`), so a misspelled ID fails type-check instead of silently showing no shortcut. A command's handler still registers beside its owner; the schema does not hold handlers, so a new command is complete only once its handler exists.
 
-Commands that also have a palette entry share one function with that entry (`lib/paletteCommands.ts`), and `hooks/usePaletteShortcuts.ts` registers their handlers from `MainLayout`. The palette itself loads on demand, so a handler registered inside it would not exist until the first time it opened.
+Commands that also have a palette entry share one function with that entry (`lib/paletteCommands.ts`), and `hooks/usePaletteShortcuts.ts` registers their handlers from `MainLayout` and `ContextWindowLayout`. The palette itself loads on demand, so a handler registered inside it would not exist until the first time it opened.
 
 These commands are a web and desktop feature, and each runtime's root sets the boundary:
 
-- Web and desktop (Electron) mount `MainLayout`, so the palette handlers and the Shortcuts settings page both exist.
+- Web and desktop (Electron) mount `MainLayout`, and the detached context panel window mounts `ContextWindowLayout`, so the palette handlers and both palettes exist in either window. The Shortcuts settings page lives in `MainLayout`.
 - VS Code mounts `VSCodeApp` and `VSCodeLayout` and never imports `MainLayout` or `CommandPalette`, so the hook and `paletteCommands.ts` stay out of that bundle and the Shortcuts page is unavailable. `SessionSidebar` is shared, and its display handlers decline in VS Code.
 - Hosted mobile and Capacitor mount `MobileApp` through `renderMobileApp`, with no `MainLayout` and no Shortcuts page. Their `SessionSidebar` registers its handlers, and the palette commands do not exist there.
 

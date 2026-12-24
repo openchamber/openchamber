@@ -1,5 +1,6 @@
 import React from 'react';
 import { WorkspaceFrame } from './WorkspaceFrame';
+import { LayoutPalettes } from './LayoutPalettes';
 import { ContextPanel } from './ContextPanel';
 import { ContextPanelRail } from './ContextPanelRail';
 import { ContextSurfacePanes } from './ContextSurfacePanes';
@@ -13,6 +14,7 @@ import { DiffWorkerProvider } from '@/contexts/DiffWorkerProvider';
 import { DiagnosticDialogAvailableContext } from '@/lib/diagnostics/dialog-availability';
 import { useDesktopWindowControlsLayout } from '@/hooks/useDesktopWindowControlsLayout';
 import { useTrafficLightHeaderHeight } from '@/hooks/useTrafficLightHeaderHeight';
+import { usePaletteShortcuts } from '@/hooks/usePaletteShortcuts';
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { useTerminalSessionKeepalive } from '@/hooks/useTerminalSessionKeepalive';
 import { useContextWindowPanel } from '@/hooks/useContextWindowPanel';
@@ -86,6 +88,7 @@ const CenterEmptyHint: React.FC = () => {
 
 export const ContextWindowLayout: React.FC = () => {
   useSessionListSync({ isVSCode: false });
+  usePaletteShortcuts();
   useTerminalSessionKeepalive();
   useContextWindowPanel();
   const hasHeader = isDesktopShell();
@@ -94,6 +97,7 @@ export const ContextWindowLayout: React.FC = () => {
     <DiagnosticDialogAvailableContext.Provider value><DiffWorkerProvider>
       <ProjectActionsProvider>
         <WorkspaceFrame panelWindow>
+          <LayoutPalettes />
           {hasHeader ? <ContextWindowHeader /> : null}
           <div className={cn('relative flex min-h-0 flex-1 overflow-hidden', !hasHeader && 'pt-2')} data-page-scroll-lock="true">
             <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden" data-page-scroll-lock="true" data-workspace-row="true">

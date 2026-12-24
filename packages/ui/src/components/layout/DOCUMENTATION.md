@@ -49,6 +49,8 @@ window. The rail and
 the zone header (`ContextZoneWindowButtons`) carry the control that detaches
 the panel; in the panel window the rail's control sends it back.
 
+`ContextWindowLayout` also mounts `LayoutPalettes` and registers the palette shortcuts, so the command palette and file content search palette load on demand in a detached panel window as they do in the main window.
+
 - The three zone cards in the panel window start at one top edge and share
   one header height: the center card takes no top gutter (the side cards
   have none), and without the desktop header the row is padded by the
