@@ -7,6 +7,8 @@ import { getLeadAvatar } from '@/lib/sessionLead';
 import { getSessionPinList } from '@/lib/sessionPins';
 import { getBtwSessionID } from '@/lib/sessionBtwMetadata';
 import { setSessionPinList } from '@/sync/session-pins';
+import { useNodesStore } from '@/lib/locations/nodes-store';
+import { formatDirectoryName } from '@/lib/utils';
 import { useWorktreeRemoving } from '@/lib/worktrees/worktreeRemovalState';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
@@ -19,6 +21,7 @@ import { useSessionUIStore } from '@/sync/session-ui-store';
 import { markSessionRead } from '@/sync/notification-store';
 import { canSessionBeUnread, isSessionUnread, markSessionUnread } from '@/sync/session-unread';
 import { useCollapsedSessionActivityState } from '../sessions/collapsedActivityState';
+import { machineProjectLabelAt } from '../list/machineProjects';
 import { useGroupRefs } from '../projects/useGroupRefs';
 import type { SessionGroup } from '../types';
 import { formatProjectLabel, isPathWithinProject, normalizePath } from '../utils';
@@ -79,7 +82,11 @@ export function useWorktreeWork({ group, projectId, collapsed, onNavigate }: Arg
     (state) => projectId ? state.projects.find((entry) => entry.id === projectId) ?? null : null,
     [projectId],
   ));
-  const project = registeredProject ?? (machine && worktree && projectId ? { id: projectId, path: worktree.projectDirectory, label: machine.name } : null);
+  const machineProjectDirectory = !registeredProject && machine && worktree && projectId ? worktree.projectDirectory : null;
+  const machineProjectLabel = useNodesStore((state) => machineProjectLabelAt(state.nodes, machineProjectDirectory));
+  const project = registeredProject ?? (machineProjectDirectory && projectId
+    ? { id: projectId, path: machineProjectDirectory, label: machineProjectLabel ?? formatDirectoryName(machineProjectDirectory, null) }
+    : null);
   const projectLabel = project ? formatProjectLabel(project.label?.trim() || project.path) : null;
   const refs = useGroupRefs(group, sessions, true);
   const sessionWorkEnabled = useUIStore((state) => state.sessionWorkEnabled);

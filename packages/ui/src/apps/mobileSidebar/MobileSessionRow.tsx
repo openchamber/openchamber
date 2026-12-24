@@ -19,6 +19,7 @@ import { useShowsOpenHiddenSession } from '@/components/session/sidebar/sessions
 import { TimelineProjectName } from '@/components/session/sidebar/sessions/SessionTimelineRowBody';
 import { useZoneProjectNames } from '@/components/session/sidebar/sessions/useZoneProjectNames';
 import { useSessionRefLines } from '@/components/session/sidebar/sessions/useSessionRefLines';
+import { useTimelineRowProject } from '@/components/session/sidebar/sessions/useTimelineRowProject';
 import { useSessionRowGuestMarks } from '@/components/session/sidebar/sessions/useRowGuestMarks';
 import { normalizePath } from '@/lib/pathNormalization';
 import { MobileGuestMarks } from './MobileGuestMarks';
@@ -135,10 +136,7 @@ export const MobileSessionRow: React.FC<{
   const inPinnedZone = isPinnedZoneRowKey(row.key);
   const showDoneHint = sessionDoneHintEnabled && Boolean(work?.inWork) && !isStreaming && isDoneSuggested(session);
   const detailed = row.detailed === true || isMultiLineTimelineContext(row.renderContext);
-  const project = useProjectsStore(React.useCallback(
-    (state) => (detailed && row.renderContext === 'timeline-mixed' && row.projectId ? state.projects.find((entry) => entry.id === row.projectId) ?? null : null),
-    [detailed, row.projectId, row.renderContext],
-  ));
+  const project = useTimelineRowProject(detailed && row.renderContext === 'timeline-mixed', row.projectId, row.secondaryMeta);
   const projectNamed = useZoneProjectNames();
   const place = row.secondaryMeta?.place ?? null;
   const machineName = place === 'machine' ? row.secondaryMeta?.machineName ?? null : null;

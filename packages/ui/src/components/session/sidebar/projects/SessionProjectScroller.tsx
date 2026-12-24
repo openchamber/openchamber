@@ -557,7 +557,7 @@ function SessionProjectScrollerComponent({ model, view, actions }: SessionProjec
     }
     if (row.kind === 'draft') {
       return <SessionDraftRow
-        draft={row.draft} depth={row.depth} detailed={row.detailed} mixed={row.mixed}
+        draft={row.draft} projectId={row.projectId} depth={row.depth} detailed={row.detailed} mixed={row.mixed}
         alwaysShowActions={view.alwaysShowActions} mobileVariant={view.mobileVariant}
         setSessionSwitcherOpen={actions.setSessionSwitcherOpen}
       />;

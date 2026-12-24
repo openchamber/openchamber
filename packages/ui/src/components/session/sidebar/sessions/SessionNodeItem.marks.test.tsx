@@ -375,6 +375,22 @@ test('a detailed row of a session on another machine reads like the local row: m
   expect(mark?.compareDocumentPosition(branch ?? host) ?? 0).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
 });
 
+test('a detailed row names a project that only another machine has', async () => {
+  const directory = '/nodes/f0f00f5875a1/home/exedev/mh-proj';
+  useProjectsStore.setState({ projects: [{ id: 'project-a', path: '/project-a' }, { id: 'project-b', path: '/project-b' }] });
+  useGitStore.setState({ directories: new Map([[directory, onBranch('main')]]) });
+  await render(rowProps({
+    renderContext: 'timeline-mixed',
+    detailed: true,
+    projectId: 'machine-project',
+    secondaryMeta: { projectLabel: 'mh-proj', machineName: 'island-sideboard', place: 'machine' },
+  }, directory));
+  expect(host.textContent).toContain('mh-proj·main');
+  const mark = host.querySelector('[aria-label="Machine: island-sideboard"]');
+  const name = Array.from(host.querySelectorAll('span')).find((node) => node.textContent === 'mh-proj');
+  expect(mark?.compareDocumentPosition(name ?? host) ?? 0).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+});
+
 test('a parent lead row of a session on another machine reads lead, machine, title, as a work row does, with the chevron over the lead', async () => {
   const props = rowProps({ secondaryMeta: { machineName: 'island-sideboard', place: 'machine' } }, '/nodes/f0f00f5875a1/home/exedev/mh-proj');
   const session = { ...props.node.session, metadata: { openchamber: { lead: { at: 1 } } } };
