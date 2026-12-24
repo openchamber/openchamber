@@ -43,9 +43,9 @@ export type Toaster = {
   contents: Signal<Record<string, ToastContent>>;
   expanded: Signal<boolean>;
   remaining: Map<string, number>;
+  starting: Set<string>;
   lastTick: number;
   timer?: number;
-  wait: number;
 };
 
 const toasters = new Map<string, Toaster>();
@@ -60,12 +60,19 @@ export function toasterOf(id = "default"): Toaster {
       contents: signal({}),
       expanded: signal(false),
       remaining: new Map(),
-      lastTick: Date.now(),
-      wait: 0,
+      starting: new Set(),
+      lastTick: performance.now(),
     };
     toasters.set(id, toaster);
   }
   return toaster;
+}
+
+export function toastTimeLeft(id: string, toasterId?: string): number {
+  const toaster = toasterOf(toasterId);
+  const left = toaster.remaining.get(id) ?? 0;
+  if (toaster.starting.has(id) || toaster.expanded()) return left;
+  return Math.max(0, left - (performance.now() - toaster.lastTick));
 }
 
 function schedule(toaster: Toaster) {
@@ -75,15 +82,19 @@ function schedule(toaster: Toaster) {
   const moving = toaster.manager.entries().some((entry) => entry.status !== "present");
   let wait = moving ? TICK_MS : Number.POSITIVE_INFINITY;
   if (!toaster.expanded()) for (const left of toaster.remaining.values()) wait = Math.min(wait, left);
-  toaster.wait = Number.isFinite(wait) ? Math.max(1, wait) : 0;
-  toaster.lastTick = Date.now();
-  if (Number.isFinite(wait)) toaster.timer = setTimeout(() => tick(toaster, toaster.wait), toaster.wait);
+  if (toaster.starting.size > 0) wait = 0;
+  if (Number.isFinite(wait)) toaster.timer = setTimeout(() => {
+    tick(toaster, true);
+  }, Math.max(1, wait));
 }
 
-function tick(toaster: Toaster, fired?: number) {
-  const elapsed = fired ?? Math.min(Math.max(0, Date.now() - toaster.lastTick), toaster.wait);
+function tick(toaster: Toaster, fromTimer = false) {
+  const now = performance.now();
+  const elapsed = now - toaster.lastTick;
+  toaster.lastTick = now;
   if (!toaster.expanded()) {
     for (const [id, left] of toaster.remaining) {
+      if (toaster.starting.has(id)) continue;
       const next = left - elapsed;
       if (next <= 0) {
         toaster.remaining.delete(id);
@@ -93,7 +104,7 @@ function tick(toaster: Toaster, fired?: number) {
       }
     }
   }
-  toaster.lastTick = Date.now();
+  if (fromTimer) toaster.starting.clear();
   const advanced = toaster.manager.advance(toaster.expanded());
   if (advanced.removed.length > 0) {
     const contents = { ...toaster.contents() };
@@ -136,6 +147,7 @@ function show(kind: ToastKind, title: string, options: ToastOptions = {}, timed 
     },
   });
   toaster.manager.push(id, id, { timeout: null });
+  toaster.starting.add(id);
   if (Number.isFinite(duration)) toaster.remaining.set(id, duration);
   else toaster.remaining.delete(id);
   toaster.shown.set(toaster.manager.visible(VISIBLE));

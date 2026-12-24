@@ -1,4 +1,4 @@
-import { Animated, Canvas, createAnimatedValue, effect, Image, Overlay, Text, token, View } from "nsh";
+import { Canvas, createAnimatedValue, effect, Image, Overlay, Text, token, View } from "nsh";
 import type { JSX } from "nsh";
 import { Toast, ToastStack } from "nsh/base";
 import type { ToastEntry } from "nsh/base";
@@ -7,7 +7,7 @@ import { Button } from "./button";
 import { Edge } from "./edge";
 import type { ToastPosition } from "./sonner.states";
 import { Spinner } from "./spinner";
-import { dismissToast, setToasterExpanded, toasterOf } from "./toast";
+import { dismissToast, setToasterExpanded, toasterOf, toastTimeLeft } from "./toast";
 import type { ToastContent } from "./toast";
 import closeGlyph from "./toast-icons/close.svg";
 import errorIcon from "./toast-icons/error.svg";
@@ -35,6 +35,7 @@ const ANCHOR = {
 
 const OFFSET = 24;
 const WIDTH = 356;
+const RING_CHECK_MS = 200;
 
 const ICONS = {
   success: { src: successIcon, class: "text-status-success" },
@@ -45,26 +46,27 @@ const ICONS = {
 
 export type ToastLayout = "corner" | "banner";
 
-function Countdown(props: { content: ToastContent; paused: boolean; large: boolean }) {
+function Countdown(props: { content: ToastContent; timeLeft: () => number; paused: boolean; large: boolean }) {
   const progress = createAnimatedValue(0);
-  let running: { stop(): void } | undefined;
-  let elapsed = 0;
-  let startedAt = 0;
   effect(() => {
-    if (!props.content.timed) return;
-    if (props.paused) {
-      running?.stop();
-      elapsed += Date.now() - startedAt;
-      return;
-    }
-    startedAt = Date.now();
-    const animation = Animated.timing(progress, {
-      toValue: 1,
-      duration: Math.max(0, props.content.duration - elapsed),
-      easing: "linear",
-    });
-    running = animation;
-    void animation.start();
+    if (!props.content.timed || props.paused) return;
+    const { duration } = props.content;
+    let last = 0;
+    const run = () => {
+      const left = props.timeLeft();
+      last = performance.now();
+      progress.set(1 - left / duration);
+      void progress.timing(1, { duration: left, easing: "linear" });
+    };
+    run();
+    const watch = setInterval(() => {
+      if (performance.now() - last > RING_CHECK_MS * 2) run();
+      last = performance.now();
+    }, RING_CHECK_MS);
+    return () => {
+      clearInterval(watch);
+      void progress.stop();
+    };
   });
   const end = progress.interpolate({ inputRange: [0, 1], outputRange: [(3 * Math.PI) / 2, -Math.PI / 2] });
   const size = () => (props.large ? 24 : 20);
@@ -85,11 +87,11 @@ function Countdown(props: { content: ToastContent; paused: boolean; large: boole
   );
 }
 
-function CloseMark(props: { content: ToastContent; paused: boolean; large: boolean }) {
+function CloseMark(props: { content: ToastContent; timeLeft: () => number; paused: boolean; large: boolean }) {
   return (
     <View class={`relative items-center justify-center rounded-full bg-surface-background text-foreground dark:bg-surface-elevated ${props.large ? "size-6" : "size-5"}`}>
       <Edge radius={props.large ? 12 : 10} class="border-foreground/16 dark:border-foreground/14" />
-      {props.content.timed ? <Countdown content={props.content} paused={props.paused} large={props.large} /> : null}
+      {props.content.timed ? <Countdown content={props.content} timeLeft={props.timeLeft} paused={props.paused} large={props.large} /> : null}
       <Image src={closeGlyph} class={`tint-current ${props.large ? "size-6" : "size-5"}`} />
     </View>
   );
@@ -115,6 +117,7 @@ function ToastItem(props: {
     if (hasIcon() && !buttons()) return `flex-1 ${iconPlace}`;
     return `max-w-full ${content().cancel ? "w-full" : "shrink"} ${iconPlace}`;
   };
+  const timeLeft = () => toastTimeLeft(props.entry.id, props.toasterId);
   const close = () => {
     dismissToast(props.entry.id, props.toasterId);
   };
@@ -201,7 +204,7 @@ function ToastItem(props: {
               : "absolute -top-1.5 -start-1.5 z-[1] size-5 items-center justify-center rounded-full text-muted-foreground hover:text-foreground"
           }
         >
-          <CloseMark content={content()} paused={props.paused} large={banner()} />
+          <CloseMark content={content()} timeLeft={timeLeft} paused={props.paused} large={banner()} />
         </View>
       ) : null}
     </Toast>

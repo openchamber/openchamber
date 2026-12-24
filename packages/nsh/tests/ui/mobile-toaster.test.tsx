@@ -117,13 +117,14 @@ describe("MobileToaster", () => {
   }
 
   test("hover holds the timer; leaving lets the banner expire", async () => {
-    const app = await openBanner("mobile-toaster-base", 4000);
+    const app = await openBanner("mobile-toaster-base", 10_000);
     const banner = "id:mobile-toaster-base";
     await app.clock?.runFor(500);
     await app.hover(banner);
-    await app.clock?.runFor(4500);
+    await app.clock?.runFor(12_000);
     expect(app.count(banner)).toBe(1);
     await app.hover("id:mobile-toaster-base-frame");
+    await app.clock?.runFor(10_000);
     await app.waitFor("id:mobile-toaster-base-dismissed");
     expect(app.count(banner)).toBe(0);
   });
