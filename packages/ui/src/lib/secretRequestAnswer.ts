@@ -29,36 +29,45 @@ const reachesServerSecurely = (path: string) => {
 const CONNECTION_PATH = '/api/openchamber/secret/connection';
 const connectionSchema = z.object({ canSendValues: z.boolean() });
 
-export type SecretConnection = { canSendValues: boolean; route: SecretRoute };
+export type SecretConnection = { canSendValues: boolean; route: SecretRoute; judged: boolean };
 
-const judgeConnection = async (signal: AbortSignal): Promise<boolean | null> => {
+const judgeConnection = async (signal: AbortSignal): Promise<Omit<SecretConnection, 'route'> | null> => {
     const response = await runtimeFetch(CONNECTION_PATH, { signal });
-    if (response.status === 401) return null;
+    if (!response.ok && response.status !== 404) return null;
     const answered = response.ok ? connectionSchema.safeParse(await response.json().catch(() => null)) : null;
-    return answered?.success ? answered.data.canSendValues : reachesServerSecurely(CONNECTION_PATH);
+    return answered?.success ? { canSendValues: answered.data.canSendValues, judged: true } : { canSendValues: reachesServerSecurely(CONNECTION_PATH), judged: false };
 };
 
 export async function readSecretConnection(deadlineMs: number): Promise<SecretConnection | null> {
     const route = captureSecretRoute();
     const controller = new AbortController();
-    const canSendValues = await withDeadline(deadlineMs, judgeConnection(controller.signal), 'The secret connection read').catch(() => {
+    const verdict = await withDeadline(deadlineMs, judgeConnection(controller.signal), 'The secret connection read').catch(() => {
         controller.abort();
         return null;
     });
-    return canSendValues === null ? null : { canSendValues, route };
+    return verdict && { ...verdict, route };
 }
 
 const INSECURE_ROUTE_ERROR = 'This window reaches OpenChamber over plain HTTP from another computer, so the secret was not sent.';
 
-const postSecret = (directory: string | undefined, action: Exclude<SecretAction, 'fields'>, body: string, valueRoute?: SecretRoute) => {
+const WRITE_DEADLINE_MS = 64_000;
+
+const postSecret = async <T>(directory: string | undefined, action: Exclude<SecretAction, 'fields'>, body: string, read: (response: Response) => Promise<T>, valueRoute?: SecretRoute): Promise<T> => {
     const route = secretRoute(directory, action);
-    const request: RuntimeFetchOptions = { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, directory: route.directory };
+    const controller = new AbortController();
+    const request: RuntimeFetchOptions = { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, directory: route.directory, signal: controller.signal };
     if (valueRoute) {
         request.isCurrentVisit = valueRoute;
         request.redirect = 'error';
     }
-    return runtimeFetch(route.path, request);
+    try {
+        return await withDeadline(WRITE_DEADLINE_MS, runtimeFetch(route.path, request).then(read), `The secret ${action}`);
+    } finally {
+        controller.abort();
+    }
 };
+
+const failure = async (response: Response, fallback: string) => new Error(errorSchema.parse(await response.json().catch(() => null)).error || `${fallback} (${response.status})`);
 
 type SecretAnswer = { sessionId: string; callId: string } & ({ value: string } | { values: Record<string, string>; remember: string[]; save: string[]; saveGlobally: string[]; saved: string[] } | { declined: true });
 
@@ -67,10 +76,9 @@ const carriesValue = (input: SecretAnswer) => 'value' in input || ('values' in i
 export async function answerSecretRequest(input: SecretAnswer, directory: string | undefined, connection: SecretConnection | null): Promise<void> {
     const typed = carriesValue(input);
     if (typed && !connection?.canSendValues) throw new Error(INSECURE_ROUTE_ERROR);
-    const response = await postSecret(directory, 'answer', JSON.stringify(input), typed ? connection?.route : undefined);
-    if (response.ok) return;
-    const payload = errorSchema.parse(await response.json().catch(() => null));
-    throw new Error(payload.error || `The secret was not saved (${response.status})`);
+    await postSecret(directory, 'answer', JSON.stringify(input), async (response) => {
+        if (!response.ok) throw await failure(response, 'The secret was not saved');
+    }, typed ? connection?.route : undefined);
 }
 
 const secretRunFieldsSchema = z.object({
@@ -85,18 +93,16 @@ const secretRunFieldsSchema = z.object({
 
 export type SecretRunFields = z.infer<typeof secretRunFieldsSchema>;
 
-export type SecretCardRetry = 'unreachable' | 'signed-out';
-
 export type SecretCardRead =
     | { kind: 'card'; card: SecretRunFields }
     | { kind: 'open' }
     | { kind: 'not-waiting' }
-    | { kind: 'machine-only'; needsUpdate: boolean; retry: SecretCardRetry | null };
+    | { kind: 'machine-only'; needsUpdate: boolean };
 
 const machineCardSchema = z.object({ card: secretRunFieldsSchema.nullable() });
 const refusalSchema = z.object({ code: z.string() }).catch({ code: '' });
-const MACHINE_ONLY: SecretCardRead = { kind: 'machine-only', needsUpdate: false, retry: null };
-const machineOnlyUntil = (retry: SecretCardRetry): SecretCardRead => ({ kind: 'machine-only', needsUpdate: false, retry });
+const MACHINE_ONLY: SecretCardRead = { kind: 'machine-only', needsUpdate: false };
+const readFailed = (status: number) => status === 401 || status === 408 || status === 429 || status >= 500;
 
 export async function readSecretCardAnswer(response: Response, onMachine: boolean): Promise<SecretCardRead | null> {
     const body: unknown = await response.json().catch(() => null);
@@ -105,23 +111,18 @@ export async function readSecretCardAnswer(response: Response, onMachine: boolea
         return parsed?.success ? { kind: 'card', card: parsed.data } : null;
     }
     if (!response.ok) {
-        if (response.status === 401) return machineOnlyUntil('signed-out');
+        if (readFailed(response.status)) return null;
         const code = refusalSchema.parse(body).code;
         if (code === 'not_waiting') return { kind: 'not-waiting' };
-        if (code === 'machine_unreachable') return machineOnlyUntil('unreachable');
-        return code === 'needs_update' ? { kind: 'machine-only', needsUpdate: true, retry: null } : MACHINE_ONLY;
+        return code === 'needs_update' ? { kind: 'machine-only', needsUpdate: true } : MACHINE_ONLY;
     }
     const parsed = machineCardSchema.safeParse(body);
     if (!parsed.success) return MACHINE_ONLY;
     return parsed.data.card ? { kind: 'card', card: parsed.data.card } : { kind: 'open' };
 }
 
-const readCardAnswer = async (path: string, route: ReturnType<typeof secretRoute>, signal: AbortSignal): Promise<SecretCardRead | null> => {
-    const fetched = runtimeFetch(path, { directory: route.directory, signal });
-    if (!route.onMachine) return readSecretCardAnswer(await fetched, false);
-    const response = await fetched.catch(() => null);
-    return response ? readSecretCardAnswer(response, true) : machineOnlyUntil('unreachable');
-};
+const readCardAnswer = async (path: string, route: ReturnType<typeof secretRoute>, signal: AbortSignal): Promise<SecretCardRead | null> =>
+    readSecretCardAnswer(await runtimeFetch(path, { directory: route.directory, signal }), route.onMachine);
 
 export async function readSecretCard(
     input: { sessionId: string; callId: string },
@@ -142,10 +143,8 @@ export async function forgetSavedSecret(
     input: { sessionId: string; callId: string; env: string },
     directory: string | undefined,
 ): Promise<SecretRunFields> {
-    const response = await postSecret(directory, 'forget-saved', JSON.stringify(input));
-    if (!response.ok) {
-        const payload = errorSchema.parse(await response.json().catch(() => null));
-        throw new Error(payload.error || `The saved secret was not forgotten (${response.status})`);
-    }
-    return secretRunFieldsSchema.parse(await response.json());
+    return postSecret(directory, 'forget-saved', JSON.stringify(input), async (response) => {
+        if (!response.ok) throw await failure(response, 'The saved secret was not forgotten');
+        return secretRunFieldsSchema.parse(await response.json());
+    });
 }

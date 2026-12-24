@@ -33,6 +33,7 @@ let forget: () => Promise<SecretRunFields | null> = async () => null;
 let connection: SecretConnection | null = { canSendValues: true, route: () => true, judged: true };
 let readConnection: (deadline?: number) => Promise<SecretConnection | null> = async () => connection;
 const answers: unknown[] = [];
+const toasts: string[] = [];
 mock.module('@/lib/i18n', () => ({
   useI18n: () => ({ t: (key: string, params?: { machine?: string }) => (params?.machine ? `${key}:${params.machine}` : key) }),
   isRightToLeft: () => false,
@@ -50,7 +51,7 @@ mock.module('@/lib/secretRequestAnswer', () => ({
   forgetSavedSecret: async () => forget(),
   readSecretConnection: async (deadline?: number) => readConnection(deadline),
 }));
-mock.module('@/components/ui', () => ({ toast: { error: () => undefined } }));
+mock.module('@/components/ui', () => ({ toast: { error: (title: string) => void toasts.push(title) } }));
 mock.module('@/components/chat/lib/scroll/timelineScrollIntent', () => ({ dispatchPageWaiting: () => undefined }));
 mock.module('@/stores/useUIStore', () => ({ useUIStore: () => false }));
 mock.module('./ToolPart', () => ({ default: () => null }));
@@ -771,6 +772,40 @@ test('Decline answers while a typed Save or Run is still in flight, and a second
     answer = async () => undefined;
     cardRead = null;
     answers.length = 0;
+    resetGlobalBlockingRequests();
+  }
+});
+
+test('a Save, Run or Forget that fails after Decline or Keep has answered the call raises no error', async () => {
+  directory = '/project';
+  waitOnCall();
+  const cases = [
+    { card: <SecretRequestCard part={part} request={request} />, read: null, field: 'chat.secretRequest.inputLabel', first: 'chat.secretRequest.save', then: 'chat.secretRequest.decline' },
+    { card: <SecretRunCard part={part} run={deployRun} />, read: freshKey, field: 'API key', first: 'chat.secretRun.submit', then: 'chat.secretRequest.decline' },
+    { card: <SecretForgetCard part={part} />, read: savedForForget, field: null, first: 'chat.secretForget.confirm', then: 'chat.secretForget.keep' },
+  ];
+  try {
+    for (const { card, read, field, first, then } of cases) {
+      cardRead = read;
+      toasts.length = 0;
+      let failFirst: () => void = () => undefined;
+      answer = () => new Promise<void>((_resolve, reject) => {
+        failFirst = () => reject(new Error('the answer timed out'));
+      });
+      await renderCard(async (container) => {
+        if (field) await typeInto(container.querySelector<HTMLInputElement>(`input[aria-label="${field}"]`)!, 'fixture-not-a-secret');
+        await act(async () => button(container, first)!.click());
+        answer = async () => undefined;
+        await act(async () => button(container, then)!.click());
+        await act(async () => failFirst());
+        expect(toasts).toEqual([]);
+      }, card);
+    }
+  } finally {
+    answer = async () => undefined;
+    cardRead = null;
+    answers.length = 0;
+    toasts.length = 0;
     resetGlobalBlockingRequests();
   }
 });

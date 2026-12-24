@@ -18,6 +18,8 @@ export function useSecretConnection(enabled: boolean) {
     let current = true;
     let generation = 0;
     let deadline = FIRST_READ_DEADLINE_MS;
+    let serverJudgedRoute = false;
+    let serverRefusedRoute = false;
     let reading: Promise<void> | null = null;
     let cancelRetry: () => void = () => undefined;
     const load = () => {
@@ -27,8 +29,13 @@ export function useSecretConnection(enabled: boolean) {
         if (!current || mine !== generation) return;
         reading = null;
         deadline = nextReadDeadline(deadline, next !== null);
-        setConnection(next);
-        if (!next) cancelRetry = afterDelay(RETRY_MS, () => void load());
+        const verdict = next && (next.judged || !serverJudgedRoute) ? next : null;
+        if (verdict?.judged) {
+          serverJudgedRoute = true;
+          serverRefusedRoute = !verdict.canSendValues;
+        }
+        if (verdict || !serverRefusedRoute) setConnection(verdict);
+        if (!verdict) cancelRetry = afterDelay(RETRY_MS, () => void load());
       });
       return reading;
     };
@@ -41,6 +48,8 @@ export function useSecretConnection(enabled: boolean) {
     const unsubscribe = subscribeRuntimeEndpointChanged(() => {
       setConnection(null);
       deadline = FIRST_READ_DEADLINE_MS;
+      serverJudgedRoute = false;
+      serverRefusedRoute = false;
       void load();
     });
     return () => {
