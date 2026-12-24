@@ -34,7 +34,7 @@ SETTINGS = ROOT / "second.json"
 JUDGES = ROOT / "judges"
 # Test files at once. With 6 the 8 processors were 59% busy and 63 files took 113 s; 8 took as long and 7 GiB instead of 4.
 POOL = 6
-INCOMING, UNFIT, PROMISES = ROOT / "incoming", ROOT / "unfit", ROOT / "promised"
+INCOMING, UNFIT, PROMISES = ROOT / "incoming", ROOT / "unfit", worker.PROMISES
 COMMIT = re.compile(r"[0-9a-f]{40}")
 # From an offer until the command reserves its memory: it opens a place, sends files and bundles first.
 PROMISE = 45
@@ -251,8 +251,9 @@ def offer(tip, kind):
         PROMISES.mkdir(exist_ok=True)
         with build.locked(ROOT / "offer.lock"):
             for path in PROMISES.iterdir():
-                if time.time() - path.stat().st_mtime > PROMISE:
-                    path.unlink(missing_ok=True)
+                with contextlib.suppress(FileNotFoundError):  # Its command took the room just now.
+                    if time.time() - path.stat().st_mtime > PROMISE:
+                        path.unlink()
             promised = [path.name.split("-")[1] for path in PROMISES.iterdir()]
             # Four pairs keep all processors there busy for minutes. A few tests, over in seconds, must still get in.
             room = worker.fits(kind, promised=[*promised, "test"] if kind in ("pair", "recapture") else promised)

@@ -192,6 +192,14 @@ class Machine(unittest.TestCase):
             os.utime(path, (1, 1))
         self.assertTrue(self.room())
 
+    def test_a_command_that_took_its_room_no_longer_holds_the_promised_one(self):
+        self.assertEqual([self.room(kind=kind) for kind in ("test", "pair", "pair")], [True] * 3)
+        pair, kinds = SimpleNamespace(name="pair_1", unit="nsh-loop-pair_1"), lambda: sorted(path.name.split("-")[1] for path in self.second.PROMISES.iterdir())
+        with mock.patch.object(self.worker.line, "enter", return_value=True):
+            for kind, left in (("bundle", ["pair", "pair", "test"]), ("pair", ["pair", "test"]), ("pair", ["pair", "test"])):
+                self.worker.wait_for_memory(kind, pair)
+                self.assertEqual(kinds(), left)
+
     def test_memory_decides_too(self):
         self.left = 5 + 5
         self.assertEqual([self.room(), self.room()], [True, False])

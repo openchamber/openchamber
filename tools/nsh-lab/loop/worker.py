@@ -63,6 +63,8 @@ ONE_RUN_IDLE = 3600
 LEAST, FLOOR, ROOMY = 40, 50, 80
 COMPILES, COMPILES_AGAIN = 8, 3
 RESTED = 25 * 60
+# The rooms that the second machine promised, until their commands take them. See second.py.
+PROMISES = ROOT / "promised"
 # Only on the second machine: the tips that the build server keeps there, without what Cargo compiled.
 MIRRORED = ROOT / "mirrored.json"
 # Test files one run has at once there, unless it asks for another number.
@@ -703,7 +705,21 @@ def wait_for_memory(kind, place, **more):
     pool of their own. Says why it waits on stderr, because `ports` prints for the client."""
     units = [f"{place.unit}{part}" for part in {"pair": ("_command", *(f"-stand-{side}" for side in SIDES)), "pages": ("-pages",)}.get(kind, ("_command",))]
     with contextlib.redirect_stdout(sys.stderr):
-        return line.enter(kind, place, units, **more)
+        started = line.enter(kind, place, units, **more)
+    if started:
+        arrived(kind, place)
+    return started
+
+
+def arrived(kind, place):
+    """On the second machine: the room this command was promised is free for the next one, once for each command."""
+    if getattr(place, "came", False):
+        return
+    for offer in sorted(PROMISES.glob(f"*-{kind}")):
+        with contextlib.suppress(FileNotFoundError):  # Another command took this one just now.
+            offer.unlink()
+            place.came = True
+            return
 
 
 def fits(kind, place=None, promised=()):
@@ -999,6 +1015,7 @@ def test(place, files):
             failed = runner(place, nsh, place.read()["tip"], compiled)
             whole = failed in (0, 1, 5) and bool(reports(place, begun))
             files = [file for file in files if file not in nsh]
+        arrived("test", place)  # Tests of packages/ui take a second and wait for no room.
         for file in files:
             started = time.time()
             if file.startswith("packages/ui/"):
