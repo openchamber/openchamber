@@ -427,12 +427,16 @@ test("the earlier footer comes back once the open session's own record says its 
   store.load();
   const footers = () => store.rows().filter((row) => row.kind === "footer").map((row) => row.turnId);
   expect(footers()).toEqual(["next"]);
+  const prompt = () => store.rows().find((row) => row.turnId === "next")?.kind;
+  expect(prompt()).toBe("origin");
   useGlobalSessionsStore.getState().upsertSessions([{
     id: "s", projectID: "p", directory: "/p", title: "Own", cost: 0, time: { created: 1, updated: 9 },
     metadata: { openchamber: { kind: "operator-child", parentID: "lead" } },
     tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
   }]);
   expect(footers()).toEqual(["u", "next"]);
+  expect(prompt()).toBe("user");
+  useGlobalSessionsStore.getState().removeSessions(["s"]);
 });
 
 test("a command run from the composer keeps its own row and never takes the working turn", () => {
@@ -474,7 +478,22 @@ test("a textless prompt retains its real origin link", () => {
   const store = createTranscriptStore(source([user("u1"), delegated]));
   store.load();
   expect(turnsOf(store.rows())).toEqual(["u1", "u2"]);
-  expect(store.rows().find((row) => row.key === "u:u2")).toMatchObject({ kind: "user", blank: true, origin: { sessionID: "source", title: "Source session" } });
+  expect(store.rows().find((row) => row.key === "u:u2")).toMatchObject({ kind: "origin", partIds: [], origin: { sessionID: "source", title: "Source session" } });
+});
+
+test("a later prompt from another session is a line that never sticks, the chat's first one stays a prompt", () => {
+  const sent = (id: string): MessageShell => ({ ...user(id), promptOriginSessionId: "source", promptOriginTitle: "Source session" });
+  const live = source([sent("u1"), assistant("a1", [part("a1:text:0", "a1")]), sent("u2"), assistant("a2", [part("a2:text:0", "a2")])]);
+  const store = createTranscriptStore(live);
+  store.load();
+  const kinds = () => store.rows().flatMap((row) => (row.kind === "user" || row.kind === "origin" ? [`${row.kind} ${row.messageId}`] : []));
+  expect(kinds()).toEqual(["user u1", "origin u2"]);
+  expect(store.sticky()).toEqual([0]);
+  expect(store.rowOfMessage("u2")).toBe(store.rows().findIndex((row) => row.key === "u:u2"));
+  live.emit([{ kind: "message", message: sent("u3") }]);
+  expect(kinds()).toEqual(["user u1", "origin u2", "origin u3"]);
+  live.emit([{ kind: "prepend", messages: [user("u0"), sent("u1"), sent("u2")] }]);
+  expect(kinds()).toEqual(["user u0", "origin u1", "origin u2"]);
 });
 
 test("a turn the server dropped while the link was down stops working once the link is back", async () => {

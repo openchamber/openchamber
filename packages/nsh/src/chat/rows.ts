@@ -29,6 +29,7 @@ export type LineCounts = { added: number; removed: number | null };
 
 type RowContent =
   | { kind: "user"; key: string; turnId: string; messageId: string; partIds: string[]; origin?: PromptOrigin; blank: boolean; files: PartShell[]; created: number; steering: boolean }
+  | { kind: "origin"; key: string; turnId: string; messageId: string; partIds: string[]; origin: PromptOrigin }
   | { kind: "fold"; key: string; turnId: string; open: boolean; live: boolean; summary: Summary; hidden: number }
   | { kind: "group"; key: string; turnId: string; depth: number; open: boolean; live: boolean; summary: Summary; more?: { hidden: number; open: boolean } }
   | { kind: "text"; key: string; turnId: string; depth: number; partId: string; live: boolean; finalizedContent?: string; opensAnswer?: boolean }
@@ -212,6 +213,7 @@ export type Expansion = {
 export type Around = SubagentsAround & {
   footerMovesOn?: boolean;
   lineFollows?: boolean;
+  sessionPrompt?: boolean;
 };
 
 const LIVE_ITEMS = 6;
@@ -287,9 +289,11 @@ export function turnRows(
     const origin = turn.user.promptOriginSessionId
       ? { sessionID: turn.user.promptOriginSessionId, title: turn.user.promptOriginTitle ?? undefined }
       : undefined;
-    rows.push({ kind: "user", key: `u:${turn.user.id}`, turnId, messageId: turn.user.id, partIds: texts.map((part) => part.id), origin, blank: texts.length === 0, files, created: turn.user.created, steering: turn.user.waiting === "steer" });
+    const partIds = texts.map((part) => part.id);
+    if (origin && around.sessionPrompt) rows.push({ kind: "origin", key: `u:${turn.user.id}`, turnId, messageId: turn.user.id, partIds, origin });
+    else rows.push({ kind: "user", key: `u:${turn.user.id}`, turnId, messageId: turn.user.id, partIds, origin, blank: texts.length === 0, files, created: turn.user.created, steering: turn.user.waiting === "steer" });
   }
-  for (const notice of turn.waiting ?? []) rows.push(noticeRow(turnId, notice, 0, turn.user !== null));
+  for (const notice of turn.waiting ?? []) rows.push(noticeRow(turnId, notice, 0, turn.user !== null && !around.sessionPrompt));
 
   const pages = new Map<string, Extract<Row, { kind: "page" }>>();
   for (const message of turn.assistant) {

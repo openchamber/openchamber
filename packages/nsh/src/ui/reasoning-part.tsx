@@ -21,7 +21,7 @@ export type ReasoningPresentation = {
   icon: IconName;
   iconClassName?: string;
   title: JSX.Element;
-  truncateTitle?: boolean;
+  truncateTitle?: boolean | "always";
   expandLabel: string;
   collapseLabel: string;
   markdownVariant: MarkdownVariant;
@@ -95,10 +95,10 @@ export function ReasoningTimelineBlock(props: ReasoningTimelineBlockProps) {
           role="button"
           accessibilityLabel={toggleLabel()}
           accessibilityState={{ expanded: isExpanded() }}
-          class="group flex-row items-center gap-1.5 rounded-xl py-1.5 pe-2 ps-px sm:py-1"
+          class="group flex-row items-center gap-1.5 rounded-xl py-1.5 pe-2 ps-px sm:py-1 max-[1025px]:pointer-coarse:min-h-9"
           onPress={toggle}
         >
-          <View class={cx("flex-row items-center gap-1.5", props.presentation ? "min-w-0 max-w-full" : "shrink-0")}>
+          <View class={cx("flex-row items-center gap-1.5", props.presentation ? "min-w-0 max-w-full shrink" : "shrink-0")}>
             <View class="relative h-3.5 w-3.5 shrink-0">
               <View class={cx("absolute inset-0 text-tools-icon transition-opacity", isExpanded() ? "opacity-0" : "group-hover:opacity-0")}>
                 <Icon name={props.presentation?.icon ?? "brain-ai-3"} class={cx("h-3.5 w-3.5", props.presentation?.iconClassName)} />
@@ -120,7 +120,7 @@ export function ReasoningTimelineBlock(props: ReasoningTimelineBlockProps) {
             ) : (
               <Text
                 testID={part("title")}
-                class={cx("font-normal", toolRowText(), "text-tools-description", props.presentation?.truncateTitle && !isExpanded() && "min-w-0 truncate whitespace-nowrap")}
+                class={cx("font-normal", toolRowText(), "text-tools-description", (props.presentation?.truncateTitle === "always" || (props.presentation?.truncateTitle && !isExpanded())) && "min-w-0 shrink truncate whitespace-nowrap")}
                 tooltip={props.presentation?.truncateTitle ? rowTooltip(title()) : undefined}
               >
                 {title()}

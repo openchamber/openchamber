@@ -8,7 +8,7 @@ import { projectLeadChat, sameProjection, sameTurn, type LeadProjection } from "
 import { findUnreadReply, type RowAnchor } from "../chat/open-position";
 import { promptPreviewsOf, samePromptPreviews, type PromptPreview } from "../chat/prompt-previews";
 import { carryingTurn, reuseRows, splitTurns, toolPart, turnRows, type Around, type Row, type Turn } from "../chat/rows";
-import { finalMessage, footerMovesOn, isHiddenPrompt, keepShownReports, lastTurn, lineFollows, movesTurnBounds, subagentReports, timelineMessage } from "../chat/turns";
+import { finalMessage, footerMovesOn, isHiddenPrompt, keepShownReports, lastTurn, lineFollows, movesTurnBounds, opensWithSessionPrompt, subagentReports, timelineMessage } from "../chat/turns";
 import { runningSubagentRuns, withRunningRuns } from "../chat/running-runs";
 import type { SubagentReport } from "../chat/subagent-outcome";
 import type { TranscriptMessage, TranscriptSource } from "../sources/transcript-source";
@@ -133,7 +133,7 @@ export function createTranscriptStore(source: TranscriptSource) {
   });
 
   const messageOfRow = (row: Row): string | undefined => {
-    if (row.kind === "user") return row.messageId;
+    if (row.kind === "user" || row.kind === "origin") return row.messageId;
     if (row.kind === "footer") return row.key.slice(2);
     if ("partId" in row) return ownerOfPart(row.partId);
     const turn = turns[turnAt.get(row.turnId) ?? -1];
@@ -196,6 +196,7 @@ export function createTranscriptStore(source: TranscriptSource) {
   const around = (turn: Turn): Around => ({
     footerMovesOn: movedFooters.has(turn.id),
     lineFollows: linesBelow.has(turn.id),
+    sessionPrompt: opensWithSessionPrompt(turn, turns, promptsWereOwn),
     runs: reports,
     active: useGlobalSessionStatusStore.getState().activeSessionIds,
     cancelled: (id) => findSubagentCancellation(notices, id),
@@ -253,7 +254,7 @@ export function createTranscriptStore(source: TranscriptSource) {
     for (let at = 0; at < turns.length; at += 1) {
       const user = turns[at].user;
       if (!user) continue;
-      heads.push(starts[at]);
+      if (!opensWithSessionPrompt(turns[at], turns, promptsWereOwn)) heads.push(starts[at]);
       promptIds.push(user.id);
     }
     batch(() => {
@@ -685,7 +686,7 @@ export function createTranscriptStore(source: TranscriptSource) {
       const message = messages[at];
       const parts = new Set(message.parts.map((part) => part.id));
       const locate = () => rows().findIndex((row) =>
-        row.kind === "user" ? row.messageId === id :
+        row.kind === "user" || row.kind === "origin" ? row.messageId === id :
         ("partId" in row && parts.has(row.partId)) || row.key === `f:${id}`);
       let row = locate();
       if (row < 0) {
@@ -698,7 +699,7 @@ export function createTranscriptStore(source: TranscriptSource) {
     },
     /** The row that draws a text part, opening its folded turn when needed; -1 when the part has none. */
     rowOfTextPart(messageId: string, partId: string): number {
-      const locate = () => rows().findIndex((row) => row.kind === "user" ? row.partIds.includes(partId) : row.kind === "text" && row.partId === partId);
+      const locate = () => rows().findIndex((row) => row.kind === "user" || row.kind === "origin" ? row.partIds.includes(partId) : row.kind === "text" && row.partId === partId);
       const row = locate();
       const turnId = turnOf.get(messageId);
       if (row >= 0 || turnId === undefined) return row;

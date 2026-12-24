@@ -51,6 +51,7 @@ test("an answered question shows its answers, and a call without output says so"
   const app = await openChat(2400);
   expect(await opened(app, "Questions asked: 1")).toEqual(["Which branch?", "dev"]);
   await opened(app, "Ran 1 command");
+  await app.waitUntil(() => app.texts().includes("Custom report"), { timeout: 3000 });
   expect(await opened(app, "Custom report")).toContain("No output produced");
 });
 

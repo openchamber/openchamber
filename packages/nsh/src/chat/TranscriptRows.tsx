@@ -51,6 +51,7 @@ import { SteerWaitOutline } from "../ui/steer-wait-outline";
 import type { RoundedBox } from "@/hooks/useRoundedBox";
 import type { LiveUiBlocks } from "./live-ui-block";
 import { BUBBLE_CORNERS, useShownSteerWait } from "./steer-wait";
+import { useOriginTitle } from "./origin-title";
 import { ChatPartText, type TranscriptTableExpansion } from "./part-text";
 import { withCards, type PromptContext } from "./message-contexts";
 import type { PromptLinkChips } from "./prompt-link-chips";
@@ -259,6 +260,8 @@ export function UserRow(props: {
   const clipsContext = () => shownContexts().some(({ part }) => contextPartClipsWhenCollapsed(part));
   const showToggle = () => collapsible() && (expanded() || truncated() || hiddenContexts() > 0 || clipsContext());
   const filenames = () => props.row().files.flatMap((file) => (file.target ? [file.target] : []));
+  const footerText = () => (phoneSurface() ? "text-[16px] leading-[23px]" : MICRO);
+  const originTitle = useOriginTitle(() => props.row().origin);
   const toggleLabel = () => hiddenContexts() > 0
     ? t("chat.message.userText.showMoreHidden", { count: hiddenContexts() })
     : t(expanded() ? "chat.message.userText.showLess" : "chat.message.userText.showMore");
@@ -314,21 +317,24 @@ export function UserRow(props: {
             </View>
           </View>
         </If>
-        <If when={props.row().origin}>
-          {(origin) => <PromptOriginLink origin={origin()} openSessionLink={openSessionLink} testID={id("origin")} />}
-        </If>
-        <If when={showToggle()}>
-          <View class="mt-1 flex-row items-center justify-end">
-            <Text
-              testID={id("toggle")}
-              role="button"
-              accessibilityState={{ expanded: expanded() }}
-              class={`shrink-0 text-muted-foreground ${phoneSurface() ? "text-[16px] leading-[23px]" : MICRO} ${USER_BUBBLE_TEXT_LINK_CLASS}`}
-              style={INLINE_TEXT_LINK_STYLE}
-              onPress={() => setExpanded(!expanded())}
-            >
-              {toggleLabel()}
-            </Text>
+        <If when={showToggle() || props.row().origin}>
+          <View testID={id("footer")} class={`mt-1 min-w-0 flex-row items-center justify-end gap-1.5 text-muted-foreground ${footerText()}`}>
+            <If when={props.row().origin}>
+              {(origin) => <PromptOriginLink origin={origin()} liveTitle={originTitle()} openSessionLink={openSessionLink} testID={id("origin")} />}
+            </If>
+            <If when={showToggle() && props.row().origin}><Text accessibilityElementsHidden>·</Text></If>
+            <If when={showToggle()}>
+              <Text
+                testID={id("toggle")}
+                role="button"
+                accessibilityState={{ expanded: expanded() }}
+                class={`shrink-0 text-muted-foreground ${footerText()} ${USER_BUBBLE_TEXT_LINK_CLASS}`}
+                style={INLINE_TEXT_LINK_STYLE}
+                onPress={() => setExpanded(!expanded())}
+              >
+                {toggleLabel()}
+              </Text>
+            </If>
           </View>
         </If>
       </View>

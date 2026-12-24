@@ -26,7 +26,7 @@ export function findUnreadReply(
   const last = asked.at(-1);
   const turn = asked.find((candidate) => !(working && candidate === last) && (candidate.assistant.at(-1)?.completed ?? 0) > unreadSince);
   if (!turn) return null;
-  const row = rows.find((candidate) => candidate.turnId === turn.id && candidate.kind !== "user");
+  const row = rows.find((candidate) => candidate.turnId === turn.id && candidate.kind !== "user" && candidate.kind !== "origin");
   if (!row) return null;
   const messageId = row.kind === "text" ? messageOfPart(row.partId) : turn.assistant[0]?.id;
   return messageId === undefined ? null : { rowKey: row.key, messageId };

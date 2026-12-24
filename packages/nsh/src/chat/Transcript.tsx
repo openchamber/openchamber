@@ -19,6 +19,7 @@ import { holdMatchInMiddle } from "./match-hold";
 import { ANCHOR_HOLD_MAX_FRAMES, ANCHOR_HOLD_STABLE_FRAMES } from "./open-position";
 import type { ListPosition, RowAnchor } from "./open-position";
 import { NoticeRow } from "./NoticeRow";
+import { OriginRow } from "./OriginRow";
 import type { RunRewind } from "./RunActions";
 import { PageRow } from "./PageRow";
 import type { Row } from "./rows";
@@ -34,6 +35,7 @@ import type { LiveUiBlocks } from "./live-ui-block";
 import { createUiBlockAnswers } from "./ui-block-answers";
 
 const asUser = (row: Row) => (row.kind === "user" ? row : null);
+const asOrigin = (row: Row) => (row.kind === "origin" ? row : null);
 const asFold = (row: Row) => (row.kind === "fold" ? row : null);
 const asGroup = (row: Row) => (row.kind === "group" ? row : null);
 const asTool = (row: Row) => (row.kind === "tool" ? row : null);
@@ -551,6 +553,16 @@ export function Transcript(props: {
             onExpand={follow.expand}
             selection={props.selectionOf ? () => props.selectionOf?.({ kind: "prompt", messageId: r().messageId }) ?? null : undefined}
             actions={props.peek ? <View class="h-3" /> : props.renderActions?.(r, () => hovered()?.key === r().key)}
+          />
+        )}
+      </If>
+      <If when={asOrigin(row())}>
+        {(r) => (
+          <OriginRow
+            row={r}
+            text={() => [...(props.contextsOf?.(r().messageId) ?? NO_CONTEXTS).map(({ part }) => part.text), promptText(r())].filter(Boolean).join("\n")}
+            openSession={openNoticeSession}
+            onExpand={follow.expand}
           />
         )}
       </If>

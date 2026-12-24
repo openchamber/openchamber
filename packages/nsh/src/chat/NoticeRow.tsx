@@ -83,7 +83,7 @@ function readReport(message: Message, pairedMachines: boolean): Report | undefin
   return undefined;
 }
 
-function reportTitle(report: Report): JSX.Element {
+export function reportTitle(report: Pick<Report, "title" | "name" | "place">): JSX.Element {
   const [before, after] = report.title.split(NAME_SLOT);
   return (
     <>
@@ -93,10 +93,10 @@ function reportTitle(report: Report): JSX.Element {
   );
 }
 
-function OpenSession(props: { onPress: () => void; testID: string }) {
+export function OpenSession(props: { onPress: () => void; testID: string }) {
   return (
     <View testID={props.testID} role="button" onPress={props.onPress}
-      class="h-6 flex-row items-center gap-1.5 whitespace-nowrap text-muted-foreground hover:text-foreground focus-visible:text-foreground">
+      class="h-6 max-[1025px]:pointer-coarse:min-h-9 flex-row items-center gap-1.5 whitespace-nowrap text-muted-foreground hover:text-foreground focus-visible:text-foreground">
       <Icon name="external-link" class="size-3.5" />
       <Text class={META_TEXT}>{t("chat.dispatchedSession.open")}</Text>
     </View>
@@ -164,7 +164,7 @@ export function NoticeRow(props: {
     return (
       <ReasoningTimelineBlock testID={testID} text={report.text} blockId={shown.id} summaryOf={getReasoningSummary}
         actions={session ? <OpenSession testID={`${testID}-open`} onPress={() => props.openSession(session)} /> : undefined}
-        presentation={{ ...BODY, icon: report.icon, iconClassName: report.failed ? "text-status-error" : undefined, title: reportTitle(report), expandLabel: report.expand, collapseLabel: report.collapse }} />
+        presentation={{ ...BODY, icon: report.icon, iconClassName: report.failed ? "text-status-error" : undefined, title: reportTitle(report), truncateTitle: "always", expandLabel: report.expand, collapseLabel: report.collapse }} />
     );
   });
   return (

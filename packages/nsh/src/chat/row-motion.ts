@@ -45,7 +45,7 @@ const runs = (rows: readonly Row[], member: (row: Row, index: number) => boolean
       close();
       return;
     }
-    if (row.kind === "user" || run[0]?.kind === "user" || (run.length > 0 && run[0].turnId !== row.turnId)) close();
+    if (row.kind === "user" || row.kind === "origin" || run[0]?.kind === "user" || run[0]?.kind === "origin" || (run.length > 0 && run[0].turnId !== row.turnId)) close();
     run.push(row);
   });
   close();
