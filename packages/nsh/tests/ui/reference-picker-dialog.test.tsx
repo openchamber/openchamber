@@ -8,7 +8,7 @@ import { openUnit, probeCount } from "../helpers/open-unit";
 import type { ReferenceNode } from "../helpers/reference-a";
 
 const unit = "reference-picker-dialog";
-const row = (id: string, number: 11 | 29) => `id:${id}-list-linear:APP-${number}`;
+const row = (id: string, number: 11 | 29) => `id:${id}-list-row-linear:APP-${number}`;
 
 for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
   test(`desktop dialog and its Attach control match React's layout, ${scheme}`, async () => {
@@ -95,7 +95,7 @@ test("the mobile list disables Attach until preview opens; Select and Back prese
 test("the repository preview forwards the selected diff flag", async () => {
   const alias = `${unit}-repository`;
   const app = await openUnit(alias);
-  const diff = `id:${alias}-preview-diff`;
+  const diff = `id:${alias}-preview-include-diff`;
   await app.waitFor(diff);
   expect(app.accessibility(diff)).toMatchObject({ role: "checkbox", name: "Also send the diff", checked: "false" });
   await app.press(diff);
@@ -111,9 +111,9 @@ test("loading, empty and read error are separate, and retry returns results", as
   await empty.waitFor("text:No open issues.");
   const alias = `${unit}-error`;
   const failed = await openUnit(alias);
-  await failed.waitFor(`id:${alias}-retry`);
+  await failed.waitFor(`id:${alias}-list-retry`);
   expect(failed.texts().some((text) => text.includes(readError))).toBe(true);
-  await failed.press(`id:${alias}-retry`);
+  await failed.press(`id:${alias}-list-retry`);
   await failed.waitFor(row(alias, 11));
 });
 
@@ -121,8 +121,8 @@ test("Open settings and Cancel dismiss without confirming", async () => {
   const alias = `${unit}-disconnected`;
   const disconnected = await openUnit(alias);
   await disconnected.waitFor("text:Connect Linear to pick issues.");
-  expect(disconnected.accessibility(`id:${alias}-settings`)).toMatchObject({ role: "button", name: "Open settings" });
-  await disconnected.press(`id:${alias}-settings`);
+  expect(disconnected.accessibility(`id:${alias}-list-open-settings`)).toMatchObject({ role: "button", name: "Open settings" });
+  await disconnected.press(`id:${alias}-list-open-settings`);
   await disconnected.waitUntil(() => probeCount(disconnected, "open:false") === 1);
   const app = await openUnit(unit);
   await app.waitFor(`id:${unit}-cancel`);

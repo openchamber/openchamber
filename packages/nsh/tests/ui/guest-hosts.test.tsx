@@ -15,6 +15,9 @@ const resolver = "id:guest-hosts-resolve-fixture-extension";
 const attachDialog = `role:dialog[${guestHostsStates["guest-hosts-narrow"].props.dialogRequest.guestId}]`;
 const modelDialog = "role:dialog[Select model]";
 
+const openPanes = (app: App, pane: string) =>
+  probeCount(app, `guest-hosts-pane-opened:${pane}`) - probeCount(app, `guest-hosts-pane-closed:${pane}`);
+
 async function play(app: App, interaction: (typeof interactions)[number]) {
   if (interaction.from === "guest-hosts-narrow") await app.waitFor(attachDialog);
   if (interaction.from === "guest-hosts-picker-loading") await app.waitFor(modelDialog);
@@ -84,6 +87,11 @@ describe("GuestHosts", () => {
           await app.waitFor(modelDialog, { state: "gone" });
           expect(probeCount(app, "guest-hosts-picker-settled:null")).toBe(1);
           break;
+        case "guest-hosts-open-picker-ready":
+          await app.waitFor(modelDialog);
+          expect(app.count(`${modelDialog} >> label:Search models`)).toBe(1);
+          expect(app.texts()).toContain("Preview model");
+          break;
         case "guest-hosts-open-picker-rtl":
           await app.waitFor("role:dialog[اختيار نموذج]");
           break;
@@ -91,19 +99,13 @@ describe("GuestHosts", () => {
           const state = interaction.steps.find((step) => step.waitFor)?.waitFor;
           const frame = Object.entries(guestHostsStates).find(([id]) => `${id}-frame` === state)?.[1];
           const props: GuestHostsProps = frame?.props ?? {};
-          for (const [selector, expected] of [
-            [first, props.actionRequests?.some((request) => request.id === "first")],
-            [second, props.actionRequests?.some((request) => request.id === "second")],
-            [resolver, props.resolveGuestId !== undefined],
+          for (const [selector, pane, expected] of [
+            [first, "fixture-extension:first", props.actionRequests?.some((request) => request.id === "first")],
+            [second, "fixture-extension:second", props.actionRequests?.some((request) => request.id === "second")],
+            [resolver, "fixture-extension:resolver", props.resolveGuestId !== undefined],
           ] as const) {
-            const layout = app.layout(selector);
-            if (expected) {
-              expect(layout?.width).toBe(1);
-              expect(layout?.height).toBe(1);
-              expect(layout?.x ?? 0).toBeLessThan(0);
-            } else {
-              expect(layout).toBeNull();
-            }
+            expect(openPanes(app, pane)).toBe(expected ? 1 : 0);
+            expect(app.layout(selector)).toBeNull();
             expect(app.accessibility(selector)).toBeNull();
           }
           expect(app.count("role:dialog")).toBe(0);

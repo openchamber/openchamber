@@ -148,6 +148,8 @@ export function KnowledgeComposer(props: KnowledgeComposerProps) {
         onSubmit={() => void submit()}
         placeholder={props.placeholder}
         readonly={disabled()}
+        disabled={disabled()}
+        accessibilityState={{ disabled: disabled() }}
         autoCorrect={multiline()}
         autoComplete="off"
         accessibilityLabel={props.placeholder}

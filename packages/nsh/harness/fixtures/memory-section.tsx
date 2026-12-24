@@ -45,7 +45,7 @@ function MemoryFrame(props: { state: MemorySectionState }) {
         probe(`${id}:delete:${scope}:${memoryId}`)();
         return Promise.resolve(true);
       }}
-      saveEntry={(scope, memoryId, patch) => {
+      saveEntry={(scope, _projectPath, memoryId, patch) => {
         probe(`${id}:save:${scope}:${memoryId}:${patch.title ?? ""}`)();
         return Promise.resolve(true);
       }}

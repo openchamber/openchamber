@@ -44,6 +44,7 @@ export function SharedPageCardDialogFixture() {
           testID={id}
           reference={reference()}
           bottomSheet={state.props.bottomSheet}
+          chipProps={{ received: { page: null, turnedOff: false, checked: false, relayError: null, text: null, registerError: reference()?.receivedId ? null : t("chat.sharedPage.chip.failed") } }}
           onChange={(next) => {
             probe(`${id}:change:${JSON.stringify(next)}`)();
             reference.set(next);

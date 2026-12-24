@@ -91,7 +91,7 @@ function Sheet(props: MobileOverlayPanelProps) {
           props.renderHeader(closeButton)
         ) : (
           <View testID="panel-header" class="flex-row items-center justify-between border-b border-oc-edge-muted py-2 ps-4 pe-3">
-            <Text testID="panel-title" role="header" class={`${phoneSurface() ? "text-[16px] leading-[23px]" : "text-[13.5px] leading-[20px]"} font-semibold text-foreground`}>{props.title}</Text>
+            <Text testID="panel-title" role="header" class={`${phoneSurface() ? "text-[16px] leading-[23px]" : "text-[13.5px] leading-[20px]"} min-w-0 shrink font-semibold text-foreground`}>{props.title}</Text>
             {closeButton}
           </View>
         )}

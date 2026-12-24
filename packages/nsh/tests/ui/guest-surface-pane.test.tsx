@@ -96,8 +96,8 @@ describe("GuestSurfacePane", () => {
   });
 
   test("focusing the pane says typing controls the surface, and keys go to the surface in one batch", async () => {
-    const app = await openUnit("guest-surface-pane");
-    await app.press("id:guest-surface-pane-ready-pane");
+    const app = await openUnit("guest-surface-pane", { platform: "linux" });
+    await app.drag("id:guest-surface-pane-ready-pane", { x: 0, y: 0 });
     await app.waitUntil(() => app.accessibility("id:guest-surface-pane-ready-status")?.name === "Type to control the surface; click outside to leave");
     await app.keyboard.press("a");
     await app.waitUntil(() => (app.storage()["__probe__"] ?? "").includes("input:guest-surface-pane-ready:"));
@@ -105,10 +105,10 @@ describe("GuestSurfacePane", () => {
   });
 
   test("keys before a frame are not sent", async () => {
-    const app = await openUnit("guest-surface-pane");
-    await app.press("id:guest-surface-pane-connecting-pane");
+    const app = await openUnit("guest-surface-pane", { platform: "linux" });
+    await app.drag("id:guest-surface-pane-connecting-pane", { x: 0, y: 0 });
     await app.keyboard.press("a");
-    await app.wait(50);
+    await app.wait(300);
     expect(app.storage()["__probe__"] ?? "").not.toContain("input:guest-surface-pane-connecting:");
   });
 });

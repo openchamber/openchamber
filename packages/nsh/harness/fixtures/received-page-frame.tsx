@@ -1,4 +1,4 @@
-import { cleanup, colorScheme, effect, host, platform, signal, Storage, untracked, View } from "nsh";
+import { cleanup, colorScheme, computed, effect, host, platform, signal, Storage, untracked, View } from "nsh";
 import { z } from "zod";
 import type { JsonValue } from "@/lib/opencode/model";
 
@@ -34,8 +34,9 @@ function PageCase({ state }: { state: ReceivedPageFrameState }) {
 
   const Surface = (surface: ReceivedPageSurfaceProps) => {
     let first = true;
+    const html = computed(() => surface.html);
     effect(() => {
-      if (!surface.html) return;
+      if (!html()) return;
       untracked(() => {
         receive = surface.onMessage;
         surface.onLoad((raw) => {

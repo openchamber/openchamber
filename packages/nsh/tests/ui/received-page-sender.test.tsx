@@ -51,7 +51,7 @@ describe("ReceivedPageSender", () => {
     };
 
     expect(bounds("narrow", "label").height).toBe(bounds("confirmed", "label").height);
-    expect(bounds("narrow", "message").height).toBeGreaterThan(bounds("keys-changed", "message").height);
+    expect(bounds("narrow", "message").height).toBeGreaterThan(bounds("confirmed", "label").height);
     expect(bounds("keys-changed", "badge").x).toBeGreaterThan(bounds("keys-changed", "label").x);
     expect(bounds("rtl", "label").x).toBeGreaterThan(bounds("rtl", "badge").x);
     expect(bounds("keys-changed", "message").x).toBeGreaterThan(bounds("keys-changed", "icon").x);

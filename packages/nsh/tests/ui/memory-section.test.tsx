@@ -74,7 +74,7 @@ describe("MemorySection", () => {
     const app = await openUnit(UNIT);
     await app.clear("id:memory-view-view-title");
     await app.type("id:memory-view-view-title", "Composer location");
-    await app.press("id:memory-view-view-body");
+    await app.keyboard.press("tab");
     await app.waitUntil(() => probeCount(app, "memory-view:save:project:m2:Composer location") === 1);
   });
 

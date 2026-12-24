@@ -127,7 +127,7 @@ export function KnowledgeBackButton(props: KnowledgeBackButtonProps) {
 export function KnowledgeEntryView(props: KnowledgeEntryViewProps) {
   const focused = signal(false);
   effect(() => {
-    if (focused()) return keymap.bind("escape", () => props.onClose(), { repeat: true });
+    if (focused()) return keymap.bind("escape", () => props.onClose(), { repeat: true, when: "always", overFocused: true });
   });
 
   return (

@@ -10,6 +10,7 @@ import { expectHeightsAndFills, expectHoverFill } from "../helpers/reference-a";
 
 const unit = "guest-popover-sheet";
 const base = guestPopoverSheetState();
+const EMPTY_SHEET_HEIGHT = reactLight.nodes.find((node: { testID: string | null }) => node.testID === "panel-sheet")!.bounds.height - base.height;
 
 type Step = { press?: string; hover?: string; key?: string; waitFor?: string };
 const scenarios: { id: string; from: string; steps: Step[] }[] = interactions;
@@ -62,7 +63,12 @@ describe("GuestPopoverSheet", () => {
       const sheet = app.layout("id:panel-sheet");
       const close = app.layout("id:panel-close");
       const title = app.layout("id:panel-title");
-      expect(body?.height).toBe(Math.min(state.height, 496));
+      if (state.height === 0) {
+        expect(body).toBeNull();
+        expect(sheet?.height).toBe(EMPTY_SHEET_HEIGHT);
+      } else {
+        expect(body?.height).toBe(Math.min(state.height, 496));
+      }
       expect(sheet?.width).toBe(Math.min(state.width, 512));
       if (close && title) {
         expect(close.x < title.x).toBe(state.direction === "rtl");

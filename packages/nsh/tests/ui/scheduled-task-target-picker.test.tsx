@@ -10,7 +10,7 @@ import { openUnit, probeCount } from "../helpers/open-unit";
 
 const target = (id: string) => `id:target-${id}`;
 const searchLabel = () => t("sessions.scheduledTasks.editor.target.search");
-const desktopSearch = (owner: string) => `${target(`${owner}-command-root`)} >> role:textbox[${searchLabel()}]`;
+const desktopSearch = (owner: string) => `${target(`${owner}-command-root`)} >> label:${searchLabel()}`;
 const option = (owner: string, title: string) => `${target(`${owner}-command-root`)} >> role:option[${title}]`;
 const sessions = ["Nightly dependency check", "Weekly release notes", "Triage new issues"];
 const rowIds = ["ses_a", "ses_b", "ses_c"];
@@ -69,7 +69,8 @@ describe("ScheduledTaskTargetPicker", () => {
     expect(app.accessibility("id:target-empty")?.expanded).toBe(true);
     expect(app.accessibility("role:menu")?.role).toBe("menu");
     expect(app.accessibility(`${target("empty-command-root")} >> role:listbox`)?.role).toBe("listbox");
-    expect(app.accessibility(desktopSearch("empty"))).toMatchObject({ role: "textbox", name: searchLabel(), disabled: false });
+    expect(app.accessibility(`${desktopSearch("empty")} >> nth=0`)).toMatchObject({ name: searchLabel(), disabled: false });
+    expect(app.value(desktopSearch("empty"))).toBe("");
     for (const name of sessions) {
       expect(app.accessibility(option("empty", name))).toMatchObject({ role: "option", name, disabled: false });
     }
@@ -85,8 +86,9 @@ describe("ScheduledTaskTargetPicker", () => {
     expect(app.accessibility("id:panel-close")).toMatchObject({
       role: "button", name: t("dialog.common.actions.close"), disabled: false,
     });
-    expect(app.accessibility(`${target("mobile-search")} >> label:${searchLabel()}`))
-      .toMatchObject({ role: "textbox", name: searchLabel(), disabled: false });
+    const search = `${target("mobile-search")} >> label:${searchLabel()}`;
+    expect(app.accessibility(search)).toMatchObject({ name: searchLabel(), disabled: false });
+    expect(app.value(search)).toBe("");
     expect(app.accessibility(target("mobile-row-ses_c"))).toMatchObject({ role: "button", name: sessions[2], disabled: false });
     expect(app.texts()).toContain(t("sessions.scheduledTasks.editor.target.keepTyping"));
     await app.press("id:target-mobile-row-ses_c");

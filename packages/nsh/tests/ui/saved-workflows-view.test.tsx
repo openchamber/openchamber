@@ -105,7 +105,7 @@ describe("SavedWorkflowTriggers", () => {
       expect(app.accessibility(selector(`${part}-switch`))).toMatchObject({
         role: "switch", name: `Let ${name} start on its own`, disabled: false, busy: false, checked: String(checked),
       });
-      expect(app.count(`${selector(`${part}-state`)} >> text:${checked ? "On" : "Off"}`)).toBe(1);
+      expect(app.accessibility(selector(`${part}-state`))?.name).toBe(checked ? "On" : "Off");
     }
     expect(app.count(selector("outdated-outdated"))).toBe(1);
   });
@@ -144,7 +144,7 @@ describe("SavedWorkflowTriggers", () => {
       await app.waitFor(offDialog, { state: "gone" });
       expect(probeCount(app, enable)).toBe(1);
       expect(probeCount(app, loadProbe("off"))).toBe(1);
-      expect(app.count(`${selector("off-state")} >> text:On`)).toBe(1);
+      expect(app.accessibility(selector("off-state"))?.name).toBe("On");
     });
   }
 

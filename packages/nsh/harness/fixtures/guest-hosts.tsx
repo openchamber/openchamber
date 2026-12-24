@@ -1,5 +1,6 @@
-import { host, platform, signal, View } from "nsh";
+import { cleanup, host, platform, signal, View } from "nsh";
 
+import { pluginIdFromMode } from "@/lib/surfaces/modes";
 import { useConfigStore } from "@/stores/useConfigStore";
 
 import { showLocale, t } from "../../src/lib/i18n";
@@ -8,9 +9,20 @@ import { GuestHosts } from "../../src/ui/guest-hosts";
 import { guestHostProviders, guestHostsControls, guestHostsStateID, guestHostsStates, guestHostsVariants } from "../../src/ui/guest-hosts.states";
 import type { GuestHostsStateID } from "../../src/ui/guest-hosts.states";
 import type { GuestHostsProps } from "../../src/ui/guest-hosts";
+import { setPluginPaneHost } from "../../src/ui/plugin-pane-host";
 import { probe } from "../probe";
 
+function probePanes() {
+  setPluginPaneHost(({ mode, backgroundAction }) => {
+    const pane = `${pluginIdFromMode(mode)}:${backgroundAction?.id ?? "resolver"}`;
+    probe(`guest-hosts-pane-opened:${pane}`)();
+    cleanup(probe(`guest-hosts-pane-closed:${pane}`));
+    return { frame: () => ({ src: "", status: "loading", retry: () => {} }), guestActive: () => true, bridge: {} };
+  });
+}
+
 function fixture(initial: GuestHostsStateID) {
+  probePanes();
   useConfigStore.setState({ providers: guestHostProviders });
   const id = signal<GuestHostsStateID>(guestHostsStates[initial].direction === "rtl" ? "guest-hosts-base" : initial);
   const active = () => guestHostsStates[id()];

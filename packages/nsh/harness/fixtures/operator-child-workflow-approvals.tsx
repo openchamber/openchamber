@@ -1,6 +1,7 @@
 import { host, signal, View } from "nsh";
 
 import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
+import { useUIStore } from "@/stores/useUIStore";
 
 import { showLocale } from "../../src/lib/i18n";
 import { OperatorChildWorkflowApprovals } from "../../src/ui/operator-child-workflow-approvals";
@@ -37,6 +38,7 @@ function ApprovalCase({ state }: { state: ApprovalFixtureState }) {
 export function OperatorChildWorkflowApprovalsFixture() {
   const states = operatorChildWorkflowApprovalsStates;
   useGlobalSessionsStore.setState({ activeSessions: states.flatMap((state) => state.sessions) });
+  useUIStore.setState({ agentWorkflowFeatureAvailable: true, agentWorkflowToolEnabled: true });
   void showLocale(approvalFixtureLocale);
   return (
     <View testID="fixture" class="self-start flex-row items-start gap-3 bg-background p-4 text-foreground antialiased">

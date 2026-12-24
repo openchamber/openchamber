@@ -1,5 +1,6 @@
 import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
+import type { App } from "nsh/test";
 
 import { NOTE_BODY, NOTES_UNIT, PROJECT } from "../../src/ui/notes-section.states";
 import reactDark from "../../units/notes-section/react.dark.layout.json";
@@ -10,6 +11,15 @@ const id = (part: string) => `id:${NOTES_UNIT}-${part}`;
 const editor = id("detail-body-editor");
 const field = id("composer-field");
 const add = id("composer-add");
+
+const caretToEnd = async (app: App) => {
+  await app.type(editor, "");
+  await app.keyboard.press("cmd+down");
+};
+
+/** How many saves carried exactly this body. A body has line breaks, so `probeCount`, which reads one line, cannot see it. */
+const saveCount = (app: App, body: string) =>
+  `${app.storage()["__probe__"] ?? ""}\nend:`.split(`save:${PROJECT.id}:release:${body}\n`).length - 1;
 
 describe("NotesSection", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
@@ -81,6 +91,7 @@ describe("NotesSection", () => {
     expect(shown()).toContain("Release notes");
     expect(shown()).not.toContain("# Release notes");
     expect(shown()).not.toContain("- Verify the package");
+    await caretToEnd(app);
     await app.type(editor, "\n**Bold** line");
     expect(shown()).toContain("**Bold** line");
     expect(shown()).not.toContain("# Release notes");
@@ -88,19 +99,21 @@ describe("NotesSection", () => {
 
   test("Escape returns from the editor with the exact draft flushed", async () => {
     const app = await openUnit(`${NOTES_UNIT}-detail`);
+    await caretToEnd(app);
     await app.type(editor, "\nExtra detail");
     await app.keyboard.press("escape");
     expect(app.count(id("release"))).toBe(1);
-    expect(probeCount(app, `save:${PROJECT.id}:release:${NOTE_BODY}\nExtra detail`)).toBe(1);
+    expect(saveCount(app, `${NOTE_BODY}\nExtra detail`)).toBe(1);
   });
 
   test("a failed autosave preserves the draft for its blur retry", async () => {
     const app = await openUnit(`${NOTES_UNIT}-save-failure`);
-    const attempt = `save:${PROJECT.id}:release:${NOTE_BODY}\nRetry this edit`;
+    const attempt = `${NOTE_BODY}\nRetry this edit`;
+    await caretToEnd(app);
     await app.type(editor, "\nRetry this edit");
-    await app.waitUntil(() => probeCount(app, attempt) === 1 && app.texts().includes("Project fixture write failed"));
+    await app.waitUntil(() => saveCount(app, attempt) === 1 && app.texts().includes("Project fixture write failed"));
     await app.press(id("detail-back"));
-    expect(probeCount(app, attempt)).toBe(2);
+    expect(saveCount(app, attempt)).toBe(2);
   });
 
   test("split keeps the selected row alongside the editor and shows a hint when nothing is open", async () => {

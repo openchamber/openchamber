@@ -22,7 +22,7 @@ describe("PlansSection", () => {
 
   test("distinguishes an empty list, no matches, and matched shared plans", async () => {
     const app = await open();
-    expect(app.shows("id:plans-empty-empty >> text:No saved plans yet.")).toBe(true);
+    expect(app.accessibility("id:plans-empty-empty")?.name).toBe("No saved plans yet.");
     expect(app.shows("id:plans-no-results-empty")).toBe(true);
     expect(app.texts().some((text) => text.includes("zzzz-no-plan"))).toBe(true);
     expect(app.shows("id:plans-filtered-row-first")).toBe(false);
@@ -62,19 +62,21 @@ describe("PlansSection", () => {
     expect(app.viewStyle(`${row}-meta`)?.effectiveOpacity).toBe(0);
   });
 
-  test("touch: an open plan menu fades the row's date under the actions", async () => {
+  test("touch: holding a row opens its plan menu and leaves the date, as the actions stay hidden without a pointer", async () => {
     const app = await openUnit("plans-section", { platform: "ios" });
     const row = "id:plans-main-row-first";
     expect(app.viewStyle(`${row}-meta`)?.effectiveOpacity).toBe(1);
-    await app.press(`${row}-more`);
+    expect(app.viewStyle(`${row}-more`)?.effectiveOpacity).toBe(0);
+    await app.longPress(row);
     await app.waitFor("role:menuitem[Delete plan]");
-    expect(app.viewStyle(`${row}-meta`)?.effectiveOpacity).toBe(0);
+    expect(app.viewStyle(`${row}-more`)?.effectiveOpacity).toBe(0);
+    expect(app.viewStyle(`${row}-meta`)?.effectiveOpacity).toBe(1);
     expect(app.viewStyle("id:plans-main-row-shared-meta")?.effectiveOpacity).toBe(1);
   });
 
   test("Enter creates a titled plan and opens it with the same project", async () => {
     const app = await open();
-    const field = "id:plans-main-composer-input";
+    const field = "id:plans-main-composer-field";
     await app.type(field, "  Prepare the release  ");
     await app.keyboard.press("enter");
     expect(probeCount(app, `create:${fixtureProject.path}:Prepare the release:""`)).toBe(1);
@@ -83,7 +85,7 @@ describe("PlansSection", () => {
 
   test("a refused create restores the draft", async () => {
     const app = await open();
-    const field = "id:plans-main-composer-input";
+    const field = "id:plans-main-composer-field";
     await app.type(field, "Refused plan");
     await app.keyboard.press("enter");
     expect(app.value(field)).toBe("Refused plan");

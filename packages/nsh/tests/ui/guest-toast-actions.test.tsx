@@ -35,8 +35,8 @@ describe("GuestToastActions", () => {
   test("exposes exactly the requested buttons with localized names, including copy for an empty string", async () => {
     const app = await openFixture();
     for (const { id, props } of guestToastActionsStates) {
-      const copy = app.accessibility(`id:${id}-copy`);
-      const dismiss = app.accessibility(`id:${id}-dismiss`);
+      const copy = app.accessibility(`id:${id}-frame >> id:${id}-copy`);
+      const dismiss = app.accessibility(`id:${id}-frame >> id:${id}-dismiss`);
       if (props.copyText === undefined) expect(copy).toBeNull();
       else expect(copy).toMatchObject({ role: "button", name: "Copiar" });
       if (!props.dismiss) expect(dismiss).toBeNull();

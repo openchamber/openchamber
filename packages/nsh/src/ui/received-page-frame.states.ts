@@ -59,7 +59,7 @@ export function answeredPage(state: ReceivedPageFrameState, answer: { data: Json
   return {
     receivedId: state.props.receivedId, status: "answered", wantsAnswer: true, opened: true,
     host: "example.test", shareId: null, kind: null, expiresAt: null, attemptsLeft: null,
-    title: state.props.title, source: state.props.source ?? null, answer: { ...answer, submittedAt: 1 },
+    title: state.props.title, source: state.props.source ?? null, answer: { data: answer.data, summary: answer.summary, submittedAt: 1 },
     via: state.draft ? "account" : "link", sender: null,
   };
 }

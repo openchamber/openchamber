@@ -76,7 +76,7 @@ describe("OperatorChildWorkflowApprovals", () => {
     expect(app.texts()).toContain("Огляд змін");
     await app.host.send("operator-child-workflow-approvals:declined");
     expect(app.count(`id:${base}-review-proposer`)).toBe(0);
-    expect(app.count(`id:${base}`)).toBe(1);
+    expect(app.layout(`id:${base}`)).toBeNull();
     expect(app.texts()).not.toContain("Огляд змін");
     expect(app.texts()).toContain("Перевірка результату");
   });

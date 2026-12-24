@@ -61,7 +61,7 @@ describe("SharedPageCard", () => {
     const app = await openUnit("shared-page-card");
     expect(app.count("id:shared-page-card-plan-plan-2")).toBe(1);
     expect(app.count("text:No merges after the freeze except fixes.")).toBe(0);
-    await app.press("id:shared-page-card-plan-plan-0");
+    await app.press("id:shared-page-card-plan-plan-0 >> role:button");
     expect(app.count("text:No merges after the freeze except fixes.")).toBe(1);
   });
 

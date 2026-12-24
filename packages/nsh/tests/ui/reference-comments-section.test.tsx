@@ -58,16 +58,17 @@ describe("ReferenceCommentsSection", () => {
     expect(app.count("id:reference-comments-section-threads-unavailable-filter")).toBe(0);
     const trigger = app.accessibility(`id:${ACTIVITY}-filter`);
     expect(trigger?.role).toBe("button");
-    expect(trigger?.label).toBe("Filter activity: All");
+    expect(trigger?.label).toBe("Filter activity: All activity");
   });
 
   test("a thread filter narrows the list and names its count in the trigger", async () => {
     const app = await openUnit(UNIT);
+    expect(app.count(`id:${ACTIVITY} >> text:Add the login form`)).toBe(1);
     await app.press(`id:${ACTIVITY}-filter`);
     expect(app.accessibility(`id:${ACTIVITY}-filter-all`)?.checked).toBe("true");
     await app.press(`id:${ACTIVITY}-filter-resolved`);
     expect(app.accessibility(`id:${ACTIVITY}-filter`)?.label).toBe("Filter activity: Resolved · 1");
-    expect(app.texts()).not.toContain("Add the login form");
+    expect(app.count(`id:${ACTIVITY} >> text:Add the login form`)).toBe(0);
   });
 
   test("a thread filter picked before falls back to everything that arrived when the thread read is lost", async () => {
@@ -102,7 +103,7 @@ describe("ReferenceCommentsSection", () => {
     expect(app.count(`id:${ACTIVITY}-filter-resolved`)).toBe(1);
     await app.keyboard.press("escape");
     await app.waitFor(`id:${ACTIVITY}-filter-resolved`, { state: "gone" });
-    expect(app.accessibility(`id:${ACTIVITY}-filter`)?.label).toBe("Filter activity: All");
+    expect(app.accessibility(`id:${ACTIVITY}-filter`)?.label).toBe("Filter activity: All activity");
   });
 
   test("attach all hands over every visible comment once, with their keys", async () => {
