@@ -5,6 +5,7 @@ import { mcpSkillsCheckboxStates } from "../../src/ui/mcp-skills-checkbox.states
 import interactions from "../../units/mcp-skills-checkbox/interactions.json";
 import reactDark from "../../units/mcp-skills-checkbox/react.dark.layout.json";
 import reactLight from "../../units/mcp-skills-checkbox/react.light.layout.json";
+import { infoHintID } from "../helpers/info-hint";
 import { openUnit, probeCount } from "../helpers/open-unit";
 
 const unit = "mcp-skills-checkbox";
@@ -24,9 +25,9 @@ async function playInteraction(name: string) {
 
   const app = await openCheckbox();
   for (const step of interaction.steps) {
-    if ("press" in step && step.press !== undefined) await app.press(`id:${step.press}`);
-    if ("hover" in step && step.hover !== undefined) await app.hover(`id:${step.hover}`);
-    if ("waitFor" in step && step.waitFor !== undefined) await app.waitFor(`id:${step.waitFor}`);
+    if ("press" in step && step.press !== undefined) await app.press(`id:${infoHintID(step.press)}`);
+    if ("hover" in step && step.hover !== undefined) await app.hover(`id:${infoHintID(step.hover)}`);
+    if ("waitFor" in step && step.waitFor !== undefined) await app.waitFor(`id:${infoHintID(step.waitFor)}`);
     if ("key" in step && step.key !== undefined) {
       await app.keyboard.press(step.key === "Enter" ? "return" : step.key.toLowerCase());
     }
@@ -46,8 +47,8 @@ describe("McpSkillsCheckbox", () => {
           if (!expected) throw new Error(`Missing React reference node: ${part}`);
           expectReactBox({
             id: part,
-            height: app.layout(`id:${part}`)?.height,
-            fill: app.viewStyle(`id:${part}`)?.backgroundColor ?? null,
+            height: app.layout(`id:${infoHintID(part)}`)?.height,
+            fill: app.viewStyle(`id:${infoHintID(part)}`)?.backgroundColor ?? null,
           }, { id: part, height: expected.bounds.height, fill: expected.background });
         }
       }
@@ -67,7 +68,7 @@ describe("McpSkillsCheckbox", () => {
       expect(app.accessibility(`id:${id}-checkbox`)).toMatchObject({
         role: "checkbox", name: "", checked: value, disabled: enabled === null,
       });
-      expect(app.accessibility(`id:${id}-info`)).toMatchObject({
+      expect(app.accessibility(`id:${id}-info-trigger`)).toMatchObject({
         role: "button", name: infoLabel, disabled: false, expanded: false,
       });
     }
@@ -114,7 +115,7 @@ describe("McpSkillsCheckbox", () => {
   for (const name of ["narrow-help-hover", "rtl-help-press", "disabled-help", "help-focus", "help-enter"]) {
     test(`${name} shows the translated help without saving`, async () => {
       const { app, id } = await playInteraction(name);
-      expect(app.accessibility(`id:${id}-info`)?.expanded).toBe(true);
+      expect(app.accessibility(`id:${id}-info-trigger`)?.expanded).toBe(true);
       expect(app.texts()).toContain(infoText);
       expect(probeCount(app, `${id}:save:true`)).toBe(0);
       expect(probeCount(app, `${id}:save:false`)).toBe(0);
@@ -125,8 +126,8 @@ describe("McpSkillsCheckbox", () => {
   for (const name of ["help-escape", "help-dismiss-press", "help-dismiss-outside"]) {
     test(`${name} closes the help`, async () => {
       const { app, id } = await playInteraction(name);
-      await app.waitFor(`id:${id}-info-tooltip`, { state: "gone" });
-      expect(app.accessibility(`id:${id}-info`)?.expanded).toBe(false);
+      await app.waitFor(`id:${id}-info-popup`, { state: "gone" });
+      expect(app.accessibility(`id:${id}-info-trigger`)?.expanded).toBe(false);
       expect(probeCount(app, `${id}:onChanged`)).toBe(0);
       if (name === "help-dismiss-outside") {
         await app.waitUntil(() => probeCount(app, `${unit}-off:onChanged`) === 1);

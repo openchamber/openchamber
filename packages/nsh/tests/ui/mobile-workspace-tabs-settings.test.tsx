@@ -6,6 +6,7 @@ import { initialWorkspaceTabPreset, workspaceTabFrames } from "../../src/ui/mobi
 import interactions from "../../units/mobile-workspace-tabs-settings/interactions.json";
 import reactDark from "../../units/mobile-workspace-tabs-settings/react.dark.layout.json";
 import reactLight from "../../units/mobile-workspace-tabs-settings/react.light.layout.json";
+import { infoHintID } from "../helpers/info-hint";
 import { openUnit, probeCount } from "../helpers/open-unit";
 
 const unit = "mobile-workspace-tabs-settings";
@@ -21,16 +22,31 @@ const tabLabels = {
   "plugin:untitled": "untitled",
 };
 const tabIds = Object.keys(tabLabels);
-const tabID = (frame: string, tab: string, part: string) => `id:${frame}-list-${tab}-${part}`;
+/** React's fixture names a row's parts `LIST-TAB-PART`; NSH's shared list names them `LIST-row-TAB`, `LIST-handle-TAB` and `LIST-check-TAB`. */
+const listParts = new Map([
+  ["row", "row-TAB"],
+  ["reorder", "handle-TAB"],
+  ["reorder-tooltip", "tooltip-TAB"],
+  ["toggle", "check-TAB"],
+  ["checkbox", "check-TAB-checkbox"],
+  ["label", "check-TAB-label"],
+]);
+function nativeID(reactID: string) {
+  const [, list, rest] = /^(.*-list)-(.+)$/.exec(reactID) ?? [];
+  const tab = tabIds.find((id) => rest?.startsWith(`${id}-`));
+  const part = tab && listParts.get(rest.slice(tab.length + 1));
+  return part ? `${list}-${part.replace("TAB", tab)}` : infoHintID(reactID);
+}
+const tabID = (frame: string, tab: string, part: string) => `id:${nativeID(`${frame}-list-${tab}-${part}`)}`;
 const extensions = "plugin:field-notes,plugin:untitled";
 
 async function play(app: App, state: string) {
   const interaction = interactions.find(({ id }) => id === `${unit}-${state}`);
   if (!interaction) throw new Error(`Missing interaction: ${state}`);
   for (const step of interaction.steps) {
-    if ("press" in step && step.press !== undefined) await app.press(`id:${step.press}`);
-    else if ("hover" in step && step.hover !== undefined) await app.hover(`id:${step.hover}`);
-    else if ("waitFor" in step && step.waitFor !== undefined) await app.waitFor(`id:${step.waitFor}`);
+    if ("press" in step && step.press !== undefined) await app.press(`id:${nativeID(step.press)}`);
+    else if ("hover" in step && step.hover !== undefined) await app.hover(`id:${nativeID(step.hover)}`);
+    else if ("waitFor" in step && step.waitFor !== undefined) await app.waitFor(`id:${nativeID(step.waitFor)}`);
     else if ("key" in step && step.key !== undefined) await app.keyboard.press(step.key.toLowerCase());
   }
 }
@@ -64,9 +80,9 @@ describe("MobileWorkspaceTabsSettings", () => {
         for (const part of parts) {
           const expected = react.nodes.find((node: { testID: string | null }) => node.testID === part);
           expect(expected).toBeDefined();
-          expect(app.count(`id:${part}`)).toBe(1);
-          expectReactBox({ id: part, height: app.layout(`id:${part}`)?.height }, { id: part, height: expected?.bounds.height });
-          expectReactBox({ id: part, fill: app.viewStyle(`id:${part}`)?.backgroundColor ?? null }, {
+          expect(app.count(`id:${nativeID(part)}`)).toBe(1);
+          expectReactBox({ id: part, height: app.layout(`id:${nativeID(part)}`)?.height }, { id: part, height: expected?.bounds.height });
+          expectReactBox({ id: part, fill: app.viewStyle(`id:${nativeID(part)}`)?.backgroundColor ?? null }, {
             id: part, fill: expected?.background,
           });
           if (expected?.text) expect(texts).toContain(expected.text);
@@ -78,7 +94,7 @@ describe("MobileWorkspaceTabsSettings", () => {
   test("names each control and keeps the only shown tab locked", async () => {
     const app = await openUnit(unit);
     for (const { id } of workspaceTabFrames(initialWorkspaceTabPreset)) {
-      expect(app.accessibility(`id:${id}-info`)).toMatchObject({ role: "button", name: "More information" });
+      expect(app.accessibility(`id:${id}-info-trigger`)).toMatchObject({ role: "button", name: "More information" });
       expectOrder(app, id, tabIds);
       expect(app.count(tabID(id, "plugin:missing", "row"))).toBe(0);
       for (const [tab, name] of Object.entries(tabLabels)) {
@@ -150,19 +166,19 @@ describe("MobileWorkspaceTabsSettings", () => {
     const app = await openUnit(unit);
     await play(app, "info-pressed");
     expect(app.texts()).toContain("The tabs of the panel that slides in from the right. Hold a tab here or in the panel to move it. A hidden tab still opens when something asks for it, such as a changed file in the chat.");
-    await app.press(`id:${base}-info`);
-    await app.waitUntil(() => !app.shows(`id:${base}-info-tooltip`));
+    await app.press(`id:${base}-info-trigger`);
+    await app.waitUntil(() => !app.shows(`id:${base}-info-popup`));
 
     const hover = await openUnit(unit);
     await play(hover, "info-dismissed");
-    await hover.waitUntil(() => !hover.shows(`id:${base}-info-tooltip`));
+    await hover.waitUntil(() => !hover.shows(`id:${base}-info-popup`));
     await play(hover, "reorder-hint");
     expect(hover.texts()).toContain("Drag Work status to reorder");
 
     const keyboard = await openUnit(unit);
     await play(keyboard, "info-focused");
     await keyboard.keyboard.press("escape");
-    await keyboard.waitUntil(() => !keyboard.shows(`id:${base}-info-tooltip`));
+    await keyboard.waitUntil(() => !keyboard.shows(`id:${base}-info-popup`));
   });
 
   test("empty settings add all built-ins, and all-hidden settings recover the normalized order", async () => {

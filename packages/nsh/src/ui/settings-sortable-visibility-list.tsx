@@ -1,5 +1,5 @@
-import { announce, computed, PanResponder, platform, signal, View } from "nsh";
-import type { KeyEvent } from "nsh";
+import { announce, computed, effect, keymap, PanResponder, platform, signal, View } from "nsh";
+import type { ViewRef } from "nsh";
 
 import { t } from "../lib/i18n";
 import { Button } from "./button";
@@ -158,21 +158,29 @@ export function SettingsSortableVisibilityList(props: SettingsSortableVisibility
       onPanResponderTerminate: () => cancel(),
     });
 
-    const key = (event: KeyEvent) => {
-      const current = drag();
-      if (!current) {
-        if (event.key === " " || event.key === "Enter") begin(id(), true);
-        return;
-      }
-      if (current.id !== id() || !current.keyboard) return;
-      if (event.key === " " || event.key === "Enter" || event.key === "Tab") end();
-      else if (event.key === "Escape") cancel();
-      else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-        const at = indexOf(current.over) + (event.key === "ArrowDown" ? 1 : -1);
-        const next = props.items[at];
-        if (next) moveTo(next.id, offsetTo(current.id, next.id));
-      }
+    let handle: ViewRef | undefined;
+    const focused = signal(false);
+    const dropAndKeepFocus = () => {
+      end();
+      requestAnimationFrame(() => handle?.focus());
     };
+    const step = (by: number) => {
+      const current = drag();
+      const next = current && props.items[indexOf(current.over) + by];
+      if (current && next) moveTo(next.id, offsetTo(current.id, next.id));
+    };
+    const KEYS = { when: "always", forFocus: true, overFocused: true } as const;
+    effect(() => {
+      if (!focused()) return;
+      if (!drag()) return keymap.bind({ space: () => begin(id(), true), enter: () => begin(id(), true) }, KEYS);
+      if (dragging() && drag()?.keyboard) {
+        const unbind = [
+          keymap.bind({ space: dropAndKeepFocus, enter: dropAndKeepFocus, tab: end, escape: cancel }, KEYS),
+          keymap.bind({ up: () => step(-1), down: () => step(1) }, { ...KEYS, repeat: true }),
+        ];
+        return () => unbind.forEach((stop) => stop());
+      }
+    });
 
     return (
       <View
@@ -197,7 +205,6 @@ export function SettingsSortableVisibilityList(props: SettingsSortableVisibility
           <View
             {...pan.panHandlers}
             accessibilityHint={props.dragInstructions}
-            onKeyDown={key}
             onTouchStart={() => {
               downAt = Date.now();
               touchMoved = false;
@@ -207,6 +214,12 @@ export function SettingsSortableVisibilityList(props: SettingsSortableVisibility
               testID={part("handle", id())}
               variant="ghost"
               size="icon"
+              focusable
+              ref={(node) => {
+                handle = node;
+              }}
+              onFocus={() => focused.set(true)}
+              onBlur={() => focused.set(false)}
               accessibilityLabel={label()}
               class="shrink-0 select-none text-muted-foreground hover:bg-transparent"
             >
@@ -230,7 +243,7 @@ export function SettingsSortableVisibilityList(props: SettingsSortableVisibility
 
   return (
     <View testID={props.testID} class="flex-col">
-      {() => props.items.map((item) => <Row item={item} />)}
+      <Each of={props.items} key={(item) => item.id}>{(item) => <Row item={item()} />}</Each>
     </View>
   );
 }

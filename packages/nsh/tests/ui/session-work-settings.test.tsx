@@ -18,8 +18,7 @@ const controls = [
 
 const openState = (state: string) => openUnit(UNIT, {}, { state: `${UNIT}-${state}` });
 const selector = (state: string, part: string) => `id:${UNIT}-${state}-${part}`;
-const checkbox = (state: string, part: (typeof controls)[number][0]) =>
-  `${selector(state, part)} >> role:checkbox[${controls.find(([id]) => id === part)?.[1]}]`;
+const checkbox = (state: string, part: (typeof controls)[number][0]) => selector(state, `${part}-checkbox`);
 const picker = (state: string) => selector(state, "auto-done");
 const count = (app: App, state: string, call: string) => probeCount(app, `${UNIT}-${state}:${call}`);
 
@@ -71,8 +70,8 @@ describe("SessionWorkSettings", () => {
     for (const [part, name] of controls) {
       const checked = part === "show-chats" || part === "work-enabled";
       const disabled = part === "done-hint";
-      expect(app.accessibility(`${selector("base", part)} >> role:button`) ??
-        app.accessibility(selector("base", part))).toMatchObject({ role: "button", pressed: String(checked), disabled });
+      const row = app.count(selector("base", `${part}-row`)) === 1 ? `${part}-row` : part;
+      expect(app.accessibility(selector("base", row))).toMatchObject({ role: "button", pressed: String(checked), disabled });
       expect(app.accessibility(checkbox("base", part))).toMatchObject({
         role: "checkbox", name, checked: String(checked), disabled,
       });
@@ -175,8 +174,8 @@ describe("SessionWorkSettings", () => {
   ]) {
     test(`${part} has its own info button and a tooltip independent of the setting`, async () => {
       const app = await openState("ready");
-      const info = selector("ready", `${part}-info`);
-      const content = selector("ready", `${part}-info-content`);
+      const info = selector("ready", `${part}-info-trigger`);
+      const content = selector("ready", `${part}-info-popup`);
       expect(app.accessibility(info)).toMatchObject({ name: "More information", role: "button", disabled: false });
       await app.hover(info);
       await app.waitFor(content);
@@ -197,7 +196,7 @@ describe("SessionWorkSettings", () => {
   test("Tab skips the disabled done-hint row and checkbox, but its info button still takes focus", async () => {
     const app = await openState("work-off");
     for (let tab = 0; tab < 9; tab++) await app.keyboard.press("tab");
-    await app.waitFor(selector("work-off", "done-hint-info-content"));
+    await app.waitFor(selector("work-off", "done-hint-info-popup"));
     expect(app.accessibility(checkbox("work-off", "done-hint"))?.checked).toBe("false");
     expect(count(app, "work-off", "hint:true")).toBe(0);
   });

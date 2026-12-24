@@ -372,6 +372,16 @@ The comparer compares a text's extent, which Chromium measures from the font's a
 
 React's raised surfaces draw their 0.5 px edges as box shadows (`0 0 0 0.5px`, inset rings). NSH 0.9.0 casts every shadow through Core Animation, which blurs even a shadow of radius 0 over three device pixels on a 2x screen, so edges looked soft. `src/ui/edge.tsx` draws them as views with a 0.5 pt border inside or around the surface, which lands on one device pixel: the work status card's and the dialogs' edges equal Chromium's pixel values in both appearances. Surfaces that kept their ring classes (the live composer, raised buttons and fields: `inset-ring-[0.5px]`) are sharp through `0021-macos-sharp-rings.patch`, so a new surface may write React's ring as it is; an `Edge` stays where it already is, since both draw the same pixel.
 
+### Focus and hints in Settings rows
+
+A disabled NSH view takes everything inside it out of the Tab order, while React keeps the info button of a disabled `SettingsCheckboxRow` reachable. The disabled button of such a row therefore lies under the row's content, and its checkbox is addressed by its own test id.
+
+Escape on a focused info hint closes only the hint. On a hint opened by hover it also reaches Settings and closes it, as in React. A press focuses the hint's button first, as a browser does.
+
+The chips of `SettingsChipGroup` open their hint on hover and on keyboard focus. A disabled chip takes neither, so its hint sits on a focusable wrapper around it. A link inside a chip's hint is `focusable={false}`: Tab goes from chip to chip, as in React. `Button` takes `focusable` for a button that answers keys but has no `onPress`, such as the drag handle of `SettingsSortableVisibilityList`. In that handle only the arrows repeat: a held Enter would drop the row it has just picked up.
+
+`SessionWorkSettings` returns its view directly. As a render function it would rebuild the day picker after a choice, and the picker would lose the focus it gets back. `OpenChamberPage` passes its sections `liveProps` for the same reason: spreading a changing object rebuilds the section and drops the focus inside it.
+
 ### Why a button and a select fill differently on focus
 
 React lays `--interactive-hover` over a button's own fill while the button has visible keyboard focus, and that overlay replaces the hover one. Neutral, outline and secondary buttons hover with the same overlay, so `src/ui/button.tsx` gives them their hover token on focus, also while pressed; the other variants, and a button whose caller sets its own background, take `FOCUS_FILL`. A caller's own `focus-visible:bg-*` wins.

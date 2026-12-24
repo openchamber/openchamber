@@ -104,6 +104,14 @@ describe("SettingsSortableVisibilityList", () => {
     expect(probeCount(app, `${BASE}:dragging:false`)).toBe(1);
   });
 
+  test("a row dropped with the keyboard keeps the focus, so the next Enter picks it up again", async () => {
+    const app = await openUnit("settings-sortable-visibility-list");
+    for (const key of ["tab", "return", "down", "return"]) await app.keyboard.press(key);
+    for (const key of ["return", "down", "return"]) await app.keyboard.press(key);
+    expect(probeCount(app, `${BASE}:reorder:git,files,terminal,browser,notes`)).toBe(1);
+    expect(probeCount(app, `${BASE}:reorder:git,terminal,files,browser,notes`)).toBe(1);
+  });
+
   test("Escape cancels a keyboard drag without reordering", async () => {
     const app = await openUnit("settings-sortable-visibility-list");
     await app.keyboard.press("tab");

@@ -8,6 +8,7 @@ import reactLight from "../../units/skill-use-field/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
 import { expectReferenceBoxes } from "../helpers/react-reference";
 import type { ReferenceDump } from "../helpers/react-reference";
+import { expectReactText } from "../helpers/react-text";
 
 const labels = { auto: "Automatically", manual: "When called", off: "Off" };
 const tips = {
@@ -44,7 +45,7 @@ function expectWrites(app: App, from: string, written: { manual?: boolean; enabl
 
 async function play(app: App, steps: typeof interactions[number]["steps"]) {
   for (const step of steps) {
-    if ("press" in step && step.press) await app.press(`id:${step.press.replace(/-hint-trigger$/, "-trigger")}`);
+    if ("press" in step && step.press) await app.press(`id:${step.press}`);
     else if ("hover" in step && step.hover) await app.hover(`id:${step.hover}`);
     else if ("key" in step && step.key) await app.keyboard.press(step.key.toLowerCase());
     else if (step.waitFor) {
@@ -81,9 +82,7 @@ describe("SkillUseField", () => {
     const reference: { nodes: { text: string | null }[] } = reactLight;
     const expected = reference.nodes.flatMap(({ text }) => text ? [text] : []);
     expect(expected.length).toBeGreaterThan(skillUseFieldStates.length);
-    for (const text of expected) {
-      expect(texts.some((part, index) => part === text || part + (texts[index + 1] ?? "") === text)).toBe(true);
-    }
+    for (const text of expected) expectReactText(texts, text);
   });
 
   test("names the info button, pressed buttons and their group, with the right disabled controls", async () => {

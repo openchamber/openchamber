@@ -72,7 +72,7 @@ function tagFixture(root: HTMLElement) {
       const chipID = `${id}-${option}`;
       const trigger = chip.closest('[data-slot="tooltip-trigger"]');
       tag(chip, chipID);
-      if (trigger && trigger !== chip) tag(trigger, `${chipID}-hint-trigger`);
+      if (trigger && trigger !== chip) tag(trigger, `${chipID}-trigger`);
       if (trigger) tagHint(trigger, `${chipID}-tooltip`, hintKeys[option]);
     });
   }

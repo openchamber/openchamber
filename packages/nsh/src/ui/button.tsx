@@ -13,8 +13,10 @@ export type ButtonProps = {
   disabled?: boolean;
   pressed?: boolean;
   onPress?: () => void;
+  focusable?: boolean;
   onFocus?: () => void;
   onBlur?: () => void;
+  onMouseLeave?: () => void;
   label?: string;
   children?: JSX.Element;
   accessibilityLabel?: string;
@@ -97,11 +99,13 @@ export function Button(props: ButtonProps) {
       accessibilityLabel={props.accessibilityLabel ?? props.label}
       accessibilityState={{ disabled: props.disabled === true, pressed: props.pressed }}
       disabled={props.disabled}
+      focusable={props.focusable}
       onPress={props.onPress ? () => {
         if (!takesTooltipPress()) props.onPress?.();
       } : undefined}
       onFocus={props.onFocus}
       onBlur={props.onBlur}
+      onMouseLeave={props.onMouseLeave}
       tooltip={props.tooltip}
       class={classes()}
     >

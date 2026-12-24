@@ -5,6 +5,7 @@ import { sessionWarmingCheckboxStates } from "../../src/ui/session-warming-check
 import interactions from "../../units/session-warming-checkbox/interactions.json";
 import reactDark from "../../units/session-warming-checkbox/react.dark.layout.json";
 import reactLight from "../../units/session-warming-checkbox/react.light.layout.json";
+import { infoHintID } from "../helpers/info-hint";
 import { openUnit, probeCount } from "../helpers/open-unit";
 import { expectHeightsAndFills, expectHoverFill } from "../helpers/reference-a";
 import type { ReferenceNode } from "../helpers/reference-a";
@@ -14,7 +15,8 @@ const off = `${unit}-off`;
 const on = `${unit}-on`;
 const label = "Garder les sessions inactives au chaud";
 const infoLabel = "Plus d’informations";
-const selector = (id: string) => `id:${id}`;
+// React's fixture names the popup `X-tooltip`; the shared hint names it `X-info-popup`.
+const selector = (id: string) => `id:${infoHintID(id).replace(/-tooltip$/, "-info-popup")}`;
 const checked = (app: App, id: string) => app.accessibility(selector(`${id}-checkbox`))?.checked;
 const writeCount = (app: App, id: string, value: boolean) => probeCount(app, `${id}:save:${value}`);
 
@@ -54,7 +56,9 @@ describe("SessionWarmingCheckbox", () => {
         ...(read === "on" ? [`${id}-checkbox-mark`] : []),
       ]);
       for (const id of ids) expect(nodes.some((node) => node.testID === id)).toBe(true);
-      expectHeightsAndFills(app, { nodes }, ids);
+      expectHeightsAndFills(app, {
+        nodes: nodes.map((node) => ({ ...node, testID: infoHintID(node.testID) })),
+      }, ids.map(infoHintID));
       await expectHoverFill(app, { nodes }, `${off}-checkbox`);
     });
   }

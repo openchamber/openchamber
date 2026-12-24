@@ -7,6 +7,7 @@ import { projectsFolderFieldStates } from "../../src/ui/projects-folder-field.st
 import interactions from "../../units/projects-folder-field/interactions.json";
 import reactDark from "../../units/projects-folder-field/react.dark.layout.json";
 import reactLight from "../../units/projects-folder-field/react.light.layout.json";
+import { infoHintID } from "../helpers/info-hint";
 import { openUnit, probeCount } from "../helpers/open-unit";
 
 const label = "Où les autres machines clonent les projets";
@@ -15,8 +16,8 @@ const loadError = "Impossible de lire le dossier des projets tenus prêts.";
 const help = "Quand un autre OpenChamber tient un projet prêt sur cet ordinateur, le projet est cloné dans ce dossier. Vide signifie ~/projects.";
 const base = "projects-folder-field-base";
 const empty = "projects-folder-field-empty";
-const baseHint = `id:${base}-info`;
-const basePopup = `${baseHint}-popup`;
+const baseHint = `id:${base}-info-trigger`;
+const basePopup = `id:${base}-info-popup`;
 const emptyInput = `id:${empty}-input`;
 
 async function openField(colorScheme: "light" | "dark" = "light") {
@@ -30,13 +31,13 @@ async function play(app: App, name: string, afterKey?: (key: string) => void) {
   if (!interaction) throw new Error(`Unknown projects folder interaction: ${name}`);
 
   for (const step of interaction.steps) {
-    if ("press" in step && step.press !== undefined) await app.press(`id:${step.press}`);
-    else if ("hover" in step && step.hover !== undefined) await app.hover(`id:${step.hover}`);
+    if ("press" in step && step.press !== undefined) await app.press(`id:${infoHintID(step.press)}`);
+    else if ("hover" in step && step.hover !== undefined) await app.hover(`id:${infoHintID(step.hover)}`);
     else if ("type" in step && step.type !== undefined) await app.type(`id:${step.type}`, step.text);
     else if ("key" in step && step.key !== undefined) {
       await app.keyboard.press(step.key.toLowerCase());
       afterKey?.(step.key);
-    } else if ("waitFor" in step && step.waitFor !== undefined) await app.waitFor(`id:${step.waitFor}`);
+    } else if ("waitFor" in step && step.waitFor !== undefined) await app.waitFor(`id:${infoHintID(step.waitFor)}`);
   }
 }
 
@@ -53,7 +54,7 @@ describe("ProjectsFolderField", () => {
         for (const testID of [id, `${id}-input`, `${id}-info`]) {
           const expected = react.nodes.find((node: { testID: string | null }) => node.testID === testID);
           if (!expected) throw new Error(`React reference is missing ${testID}`);
-          const selector = `id:${testID}`;
+          const selector = `id:${infoHintID(testID)}`;
           expectReactBox({
             testID,
             height: app.layout(selector)?.height,
@@ -98,7 +99,7 @@ describe("ProjectsFolderField", () => {
       expect(input.name).toBe(label);
     }
     for (const { id, props } of projectsFolderFieldStates) {
-      expect(app.accessibility(`id:${id}-info`)).toMatchObject({ role: "button", name: infoLabel, disabled: false });
+      expect(app.accessibility(`id:${id}-info-trigger`)).toMatchObject({ role: "button", name: infoLabel, disabled: false });
       if (props.value === undefined) {
         await expect(app.type(`id:${id}-input`, "x")).rejects.toMatchObject({
           message: `the input \`id:${id}-input\` is not editable`,
@@ -122,7 +123,7 @@ describe("ProjectsFolderField", () => {
   test("Tab skips the disabled field and reaches the next hint", async () => {
     const app = await openField();
     await play(app, "disabled-tab");
-    expect(app.accessibility("id:projects-folder-field-narrow-info")?.expanded).toBe(true);
+    expect(app.accessibility("id:projects-folder-field-narrow-info-trigger")?.expanded).toBe(true);
     expect(probeCount(app, "projects-folder-field-load-failed:blur")).toBe(0);
   });
 

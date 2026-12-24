@@ -16,6 +16,8 @@ const exactDeny: SwitchState["rule"] = { resource: "skill:review", effect: "deny
 export const skillUseFieldOn: SwitchState = { enabled: true, switchable: true, rule: null };
 export const skillUseFieldOff: SwitchState = { enabled: false, switchable: true, rule: exactDeny };
 
+const TWO_CHIPS_A_ROW = 206;
+
 type StateOptions = {
   width?: number;
   direction?: "ltr" | "rtl";
@@ -43,7 +45,7 @@ export const skillUseFieldStates = [
   state("auto", skillUseFieldOn),
   state("manual", skillUseFieldOn, { manual: true }),
   state("off", skillUseFieldOff),
-  state("off-manual", skillUseFieldOff, { manual: true }),
+  state("off-and-manual", skillUseFieldOff, { manual: true }),
   state("draft", null, { draft: true }),
   state("auto-locked", skillUseFieldOn, { manualLocked: true }),
   state("manual-locked", skillUseFieldOn, { manual: true, manualLocked: true }),
@@ -56,7 +58,7 @@ export const skillUseFieldStates = [
   }),
   state("narrow", {
     enabled: false, switchable: false, rule: { resource: "skill:review", effect: "deny", path: null },
-  }, { width: 166 }),
+  }, { width: TWO_CHIPS_A_ROW }),
   state("rtl", {
     enabled: true, switchable: true, rule: {
       resource: "skill:re*", effect: "allow", path: "/workspace/config/permissions/shared/review-skills/opencode.json",

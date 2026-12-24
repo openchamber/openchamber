@@ -89,7 +89,7 @@ describe("ProviderAccountSwitchToggle", () => {
       ["unavailable", unavailable],
       ["save-failed", saveFailed],
     ]) {
-      expect(app.shows(`id:${id(name)} >> text:${text}`)).toBe(true);
+      expect(app.shows(`id:${id(name)}-frame >> text:${text}`)).toBe(true);
     }
     for (const name of ["loading", "pending-off", "pending-on"]) {
       expect(app.shows(`id:${id(`${name}-description`)}`)).toBe(false);

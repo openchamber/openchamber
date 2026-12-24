@@ -13,6 +13,7 @@ import { GeneralConnectionAndPrivacySettings, GeneralFilesAndTerminalSettings, G
 import { GitSettings } from "./git-settings";
 import { IsolatedSpacesSettings } from "./isolated-spaces-settings";
 import { KeyboardShortcutsSettings } from "./keyboard-shortcuts-settings";
+import { liveProps } from "./live-props";
 import { MobileAppSettings } from "./mobile-app-settings";
 import { NotificationSettings } from "./notification-settings";
 import { OpenChamberToolsSettings } from "./open-chamber-tools-settings";
@@ -119,12 +120,12 @@ export function OpenChamberPage(props: OpenChamberPageProps) {
         case "visual": return <OpenChamberVisualSettings {...props.childSettings?.visual} visibleSettings={vscode ? [...VISUAL_FIRST, ...VISUAL_LAST] : [...VISUAL_FIRST, "weekStart", ...VISUAL_LAST]} />;
         case "chat": return <ChatSettings {...(props.childSettings?.chat ?? {})} />;
         case "sessions": return <>
-          <Each of={[`defaults-${epoch}`]}>{() => <DefaultsSettings {...(props.childSettings?.defaults ?? {})} />}</Each>
-          <SessionWorkSettings {...(props.childSettings?.sessionWork ?? {})} />
-          <SessionCostSettings {...(props.childSettings?.sessionCost ?? {})} />
-          <SessionRetentionSettings {...(props.childSettings?.sessionRetention ?? {})} />
+          <Each of={[`defaults-${epoch}`]}>{() => <DefaultsSettings {...liveProps(() => props.childSettings?.defaults ?? {})} />}</Each>
+          <SessionWorkSettings {...liveProps(() => props.childSettings?.sessionWork ?? {})} />
+          <SessionCostSettings {...liveProps(() => props.childSettings?.sessionCost ?? {})} />
+          <SessionRetentionSettings {...liveProps(() => props.childSettings?.sessionRetention ?? {})} />
           {!vscode ? <FinishedWorktreesSettings /> : null}
-          <Each of={[`context-${epoch}`]}>{() => <SessionContextSettings {...(props.childSettings?.sessionContext ?? {})} />}</Each>
+          <Each of={[`context-${epoch}`]}>{() => <SessionContextSettings {...liveProps(() => props.childSettings?.sessionContext ?? {})} />}</Each>
         </>;
         case "shortcuts": return <KeyboardShortcutsSettings testID={props.testID ? `${props.testID}-shortcuts` : undefined} {...props.childSettings?.shortcuts} />;
         case "git": return <GitSettings {...(props.childSettings?.git ?? {})} />;

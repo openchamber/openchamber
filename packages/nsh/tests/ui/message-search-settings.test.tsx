@@ -146,7 +146,8 @@ describe("MessageSearchSettings", () => {
         expect(probeCount(app, "delete")).toBe(1);
         expect(app.enabled(selector(scenario.from, "action"))).toBe(false);
       } else {
-        expect(app.shows(hint)).toBe(kind !== "hint-escape");
+        if (kind === "hint-escape") await app.waitUntil(() => !app.shows(hint));
+        else expect(app.shows(hint)).toBe(true);
         if (kind !== "hint-escape") expect(app.texts()).toContain(info);
         expect(probeCount(app, "enabled:true")).toBe(0);
         expect(probeCount(app, "enabled:false")).toBe(0);

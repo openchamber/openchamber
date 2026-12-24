@@ -1,4 +1,4 @@
-import { computed, context, signal, Text, View } from "nsh";
+import { computed, context, effect, inputModality, keymap, Overlay, platform, signal, Text, View } from "nsh";
 import type { JSX, ViewRef } from "nsh";
 import type { SettingsSearchAvailabilityContext } from "@/lib/settings/search";
 import { useUIStore } from "@/stores/useUIStore";
@@ -12,9 +12,9 @@ import { Icon, type IconName } from "./icon";
 import { Radio } from "./radio";
 import { settingsAnchor } from "./settings-anchors";
 import { SettingsInfoHint } from "./settings-info-hint";
-import { Tooltip } from "./tooltip";
-import { TooltipPressable } from "./tooltip-hold";
+import { Tooltip, TooltipContent } from "./tooltip";
 
+const touch = platform.idiom === "phone" || platform.idiom === "pad";
 const SETTINGS_TRIGGER_WIDTH_CLASS = "w-fit max-w-[216px]";
 
 export const SETTINGS_SELECT_TRIGGER_CLASS = SETTINGS_TRIGGER_WIDTH_CLASS;
@@ -447,19 +447,32 @@ export function SettingsCheckboxRow(props: SettingsCheckboxRowProps) {
       onChange(!props.checked);
     };
     const hasDescription = description != null;
+    const keepsInfoInTabOrder = disabled && info != null;
+    const rowID = footer == null ? testID : part(testID, "row");
     const row = (
       <View
         ref={(next) => {
           node = next;
           if (footer == null) anchor.ref(next);
         }}
-        testID={footer == null ? testID : part(testID, "row")}
-        role="button"
-        accessibilityState={{ pressed: props.checked, disabled }}
-        disabled={disabled}
-        onPress={toggle}
+        testID={keepsInfoInTabOrder ? undefined : rowID}
+        role={keepsInfoInTabOrder ? undefined : "button"}
+        accessibilityState={keepsInfoInTabOrder ? undefined : { pressed: props.checked, disabled }}
+        disabled={disabled && !keepsInfoInTabOrder}
+        onPress={keepsInfoInTabOrder ? undefined : toggle}
         class={cx("group flex flex-row gap-2 py-0.5 focus-visible:bg-interactive-hover max-[1025px]:pointer-coarse:min-h-9", hasDescription ? "items-start" : "items-center", props.class, footer == null && anchor.highlightClass())}
       >
+        {keepsInfoInTabOrder ? (
+          <View
+            testID={rowID}
+            role="button"
+            accessibilityLabel={[label, description].filter(isText).join(" ")}
+            accessibilityState={{ pressed: props.checked, disabled }}
+            disabled
+            onPress={toggle}
+            class="absolute inset-0"
+          />
+        ) : null}
         <View class={hasDescription ? "mt-0.5 self-start" : "self-center"}>
           <Checkbox testID={props.controlTestID ?? part(testID, "checkbox")} checked={props.checked} onChange={onChange} disabled={disabled} ariaLabel={ariaLabel} />
         </View>
@@ -575,29 +588,45 @@ const settingsChipClassName = (selected: boolean, selectedClass?: string): strin
       : "text-muted-foreground hover:bg-transparent hover:text-foreground",
   );
 
-function ChipTooltip(props: { disabled?: boolean; content: JSX.Element; children: JSX.Element; testID?: string }) {
+function closesOnEscape(open: () => boolean, focused: () => boolean, close: () => void) {
+  effect(() => {
+    const alsoClosesSettings = !focused();
+    if (open()) return keymap.bind("escape", close, { when: "always", overFocused: true, passThrough: alsoClosesSettings });
+  });
+}
+
+function DisabledChipHint(props: { content: JSX.Element; children: JSX.Element; testID?: string }) {
   const open = signal(false);
-  return () =>
-    props.disabled ? (
-      <Tooltip
-        content={props.content}
-        side="top"
-        sideOffset={6}
-        delay={0}
-        class="max-w-xs"
-        hold={false}
-        open={open() ? true : undefined}
-        onOpenChange={(next) => open.set(next)}
-      >
-        <TooltipPressable testID={props.testID} focusable onPress={() => open.set(true)} class="flex flex-row">
-          {props.children}
-        </TooltipPressable>
-      </Tooltip>
-    ) : (
-      <Tooltip content={props.content} side="top" sideOffset={6} delay={0} class="max-w-xs">
-        {props.children}
-      </Tooltip>
-    );
+  const focused = signal(false);
+  const anchor = signal<ViewRef | null>(null);
+  const close = () => open.set(false);
+  closesOnEscape(open, focused, close);
+  return (
+    <View
+      ref={(node) => anchor.set(node)}
+      testID={props.testID}
+      focusable
+      onPress={() => open.set(true)}
+      onFocus={() => {
+        focused.set(true);
+        if (inputModality() === "keyboard") open.set(true);
+      }}
+      onBlur={() => {
+        focused.set(false);
+        close();
+      }}
+      onMouseLeave={close}
+      tooltip={
+        <TooltipContent {...CHIP_HINT} open={open()} onOpenChange={(next) => open.set(next)}>
+          {props.content}
+        </TooltipContent>
+      }
+      class="flex flex-row"
+    >
+      {props.children}
+      {open() && anchor() ? <Overlay anchor={anchor()} onPressOutside={close} class="pointer-events-none size-0" /> : null}
+    </View>
+  );
 }
 
 function ChipContent(props: { icon?: IconName; label: JSX.Element }) {
@@ -608,6 +637,8 @@ function ChipContent(props: { icon?: IconName; label: JSX.Element }) {
     </>
   );
 }
+
+const CHIP_HINT = { side: "top", sideOffset: 6, delay: 0, class: "max-w-xs" } as const;
 
 export function SettingsChipGroup<T extends string>(props: SettingsChipGroupProps<T>) {
   return (
@@ -621,6 +652,11 @@ export function SettingsChipGroup<T extends string>(props: SettingsChipGroupProp
         const selected = () => props.value === option().value;
         const chipID = () => option().testID ?? part(props.testID, `chip-${option().value}`);
         const plain = () => !option().icon && isText(option().label);
+        const hintOpen = signal(false);
+        const focused = signal(false);
+        const closeHint = () => hintOpen.set(false);
+        closesOnEscape(hintOpen, focused, closeHint);
+        const hinted = () => Boolean(option().tooltip) && !option().disabled;
         const chip = () => (
           <Button
             testID={chipID()}
@@ -629,7 +665,19 @@ export function SettingsChipGroup<T extends string>(props: SettingsChipGroupProp
             disabled={option().disabled}
             pressed={selected()}
             class={settingsChipClassName(selected(), option().selectedClass)}
-            onPress={() => props.onChange(option().value)}
+            onPress={() => {
+              closeHint();
+              props.onChange(option().value);
+            }}
+            onFocus={hinted() ? () => {
+              focused.set(true);
+              if (inputModality() === "keyboard") hintOpen.set(true);
+            } : undefined}
+            onBlur={() => {
+              focused.set(false);
+              closeHint();
+            }}
+            onMouseLeave={closeHint}
             label={plain() ? String(option().label) : undefined}
           >
             {plain() ? undefined : <ChipContent icon={option().icon} label={option().label} />}
@@ -637,9 +685,25 @@ export function SettingsChipGroup<T extends string>(props: SettingsChipGroupProp
         );
         return (
           <If when={option().tooltip} else={chip()}>
-            <ChipTooltip disabled={option().disabled} content={option().tooltip} testID={part(chipID(), "trigger")}>
-              {chip()}
-            </ChipTooltip>
+            <If
+              when={option().disabled}
+              else={
+                <Tooltip
+                  {...CHIP_HINT}
+                  content={option().tooltip}
+                  open={touch ? undefined : hintOpen()}
+                  onOpenChange={(hovered) => {
+                    if (hovered) hintOpen.set(true);
+                  }}
+                >
+                  {chip()}
+                </Tooltip>
+              }
+            >
+              <DisabledChipHint content={option().tooltip} testID={part(chipID(), "trigger")}>
+                {chip()}
+              </DisabledChipHint>
+            </If>
           </If>
         );
       }}</Each>

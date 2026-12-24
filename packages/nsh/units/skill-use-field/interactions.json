@@ -21,13 +21,13 @@
   },
   {
     "id": "skill-use-field-enable-same-mode",
-    "from": "skill-use-field-off-manual",
-    "steps": [{ "press": "skill-use-field-off-manual-manual" }]
+    "from": "skill-use-field-off-and-manual",
+    "steps": [{ "press": "skill-use-field-off-and-manual-manual" }]
   },
   {
     "id": "skill-use-field-enable-auto-from-manual",
-    "from": "skill-use-field-off-manual",
-    "steps": [{ "press": "skill-use-field-off-manual-auto" }]
+    "from": "skill-use-field-off-and-manual",
+    "steps": [{ "press": "skill-use-field-off-and-manual-auto" }]
   },
   {
     "id": "skill-use-field-auto-hint-hover",
@@ -50,14 +50,14 @@
     "id": "skill-use-field-locked-hint-press",
     "from": "skill-use-field-auto-locked",
     "steps": [
-      { "press": "skill-use-field-auto-locked-manual-hint-trigger" }, { "waitFor": "skill-use-field-auto-locked-manual-tooltip" }
+      { "press": "skill-use-field-auto-locked-manual-trigger" }, { "waitFor": "skill-use-field-auto-locked-manual-tooltip" }
     ]
   },
   {
     "id": "skill-use-field-locked-hint-outside-press",
     "from": "skill-use-field-auto-locked",
     "steps": [
-      { "press": "skill-use-field-auto-locked-manual-hint-trigger" },
+      { "press": "skill-use-field-auto-locked-manual-trigger" },
       { "waitFor": "skill-use-field-auto-locked-manual-tooltip" },
       { "press": "skill-use-field-auto-locked-auto" }
     ]

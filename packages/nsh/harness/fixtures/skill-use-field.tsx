@@ -14,7 +14,7 @@ function SkillUseFrame({ state }: { state: SkillUseFieldState }) {
   const manual = signal(props.manual);
   const switchState = signal(state.switchState);
   return (
-    <View testID={id} style={{ width, direction }}>
+    <View testID={id} class="@container" style={{ width, direction }}>
       <SkillUseField
         {...props}
         testID={id}

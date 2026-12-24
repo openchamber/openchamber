@@ -1,4 +1,4 @@
-import { effect, ErrorBoundary, inputModality, keymap, Overlay, signal, Text, View } from "nsh";
+import { effect, ErrorBoundary, inputModality, keymap, Overlay, platform, signal, Text, View } from "nsh";
 import type { JSX, ViewRef } from "nsh";
 
 import { t } from "../lib/i18n";
@@ -14,17 +14,27 @@ type SettingsInfoHintProps = {
   popupTestID?: string;
 };
 
+const touch = platform.idiom === "phone" || platform.idiom === "pad";
+
 export function SettingsInfoHint(props: SettingsInfoHintProps) {
-  const reason = signal<"hover" | "focus" | "press" | null>(null);
+  const open = signal(false);
+  const focused = signal(false);
   const anchor = signal<ViewRef | null>(null);
   const description = signal<ViewRef | null>(null);
   const contentFailed = signal(false);
-  const visible = () => !contentFailed() && reason() !== null;
-  const close = () => reason.set(null);
+  const visible = () => !contentFailed() && open();
+  const close = () => open.set(false);
+  const focusAsWebButton = () => {
+    if (!touch) anchor()?.focus();
+  };
+  const press = () => {
+    focusAsWebButton();
+    open.set(!open());
+  };
   effect(() => {
-    if (visible()) return keymap.bind("escape", close, { when: "always", overFocused: true });
+    const alsoClosesSettings = !focused();
+    if (open()) return keymap.bind("escape", close, { when: "always", overFocused: true, passThrough: alsoClosesSettings });
   });
-  const press = () => reason.set(reason() === null ? "press" : null);
   const partID = (part: string) => props.testID ? `${props.testID}-${part}` : undefined;
 
   const trigger = (withTooltip: boolean) => (
@@ -36,15 +46,17 @@ export function SettingsInfoHint(props: SettingsInfoHintProps) {
       focusable
       ref={withTooltip ? (node) => anchor.set(node) : undefined}
       accessibilityLabel={t("settings.common.infoAria")}
-      accessibilityState={{ expanded: reason() !== null }}
+      accessibilityState={{ expanded: open() }}
       accessibilityDescribedBy={withTooltip && visible() ? description() : null}
       onFocus={withTooltip ? () => {
-        if (inputModality() === "keyboard") reason.set("focus");
+        focused.set(true);
+        if (inputModality() === "keyboard") open.set(true);
       } : undefined}
-      onBlur={withTooltip ? close : undefined}
-      onMouseLeave={withTooltip ? () => {
-        if (reason() === "hover") close();
+      onBlur={withTooltip ? () => {
+        focused.set(false);
+        close();
       } : undefined}
+      onMouseLeave={withTooltip ? close : undefined}
       onPress={withTooltip ? press : undefined}
       tooltip={withTooltip ? (
         <TooltipContent
@@ -52,8 +64,8 @@ export function SettingsInfoHint(props: SettingsInfoHintProps) {
           open={visible()}
           sideOffset={8}
           class={`max-w-sm text-balance ${props.contentClassName ?? ""}`}
-          onOpenChange={(open) => {
-            if (open && reason() === null) reason.set("hover");
+          onOpenChange={(hovered) => {
+            if (hovered) open.set(true);
           }}
         >
           <ErrorBoundary fallback={() => {
@@ -73,7 +85,7 @@ export function SettingsInfoHint(props: SettingsInfoHintProps) {
       ) : undefined}
     >
       <Icon name="information" testID={partID("icon")} class="pointer-events-none size-3.5" />
-      {withTooltip && reason() !== null && anchor() ? (
+      {withTooltip && open() && anchor() ? (
         <Overlay anchor={anchor()} onPressOutside={close} class="pointer-events-none size-0" />
       ) : null}
     </View>

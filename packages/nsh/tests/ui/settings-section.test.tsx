@@ -268,6 +268,32 @@ describe("presses", () => {
     await app.waitUntil(() => app.texts().includes("Needs the desktop app."));
     expect(probeCount(app, "settings-section-chips-tooltips:desktop")).toBe(0);
   });
+
+  test("a disabled chip's tooltip closes on Escape", async () => {
+    const app = await openUnit(unit);
+    await app.press("id:settings-section-chips-tooltips-chip-desktop-trigger");
+    await app.waitUntil(() => app.texts().includes("Needs the desktop app."));
+    await app.keyboard.press("escape");
+    await app.waitUntil(() => !app.texts().includes("Needs the desktop app."));
+  });
+
+  test("a chip's tooltip opened by the pointer closes on Escape and stays closed", async () => {
+    const app = await openUnit(unit);
+    await app.hover("id:settings-section-chips-tooltips-chip-web");
+    await app.waitUntil(() => app.texts().includes("Runs in the browser."));
+    await app.keyboard.press("escape");
+    await app.waitUntil(() => !app.texts().includes("Runs in the browser."));
+  });
+
+  test("a chip's tooltip opened by the keyboard closes on Escape and the chip keeps the focus", async () => {
+    const app = await openUnit(unit);
+    for (let presses = 0; presses < 80 && !app.texts().includes("Runs in the browser."); presses += 1) await app.keyboard.press("tab");
+    expect(app.texts()).toContain("Runs in the browser.");
+    await app.keyboard.press("escape");
+    await app.waitUntil(() => !app.texts().includes("Runs in the browser."));
+    await app.keyboard.press("return");
+    expect(probeCount(app, "settings-section-chips-tooltips:web")).toBe(1);
+  });
 });
 
 describe("keyboard", () => {

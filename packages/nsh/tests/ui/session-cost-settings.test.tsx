@@ -4,6 +4,7 @@ import type { App } from "nsh/test";
 import { sessionCostSettingsInteractionStates, sessionCostSettingsStates } from "../../src/ui/session-cost-settings.states";
 import reactDark from "../../units/session-cost-settings/react.dark.layout.json";
 import reactLight from "../../units/session-cost-settings/react.light.layout.json";
+import { infoHintID } from "../helpers/info-hint";
 import { openUnit, probeCount } from "../helpers/open-unit";
 import { expectHeightsAndFills } from "../helpers/reference-a";
 
@@ -25,11 +26,11 @@ async function play(name: string) {
   const app = await openUnit(interaction.from, { platform: "linux", clock: {} });
   await app.waitFor(selector(interaction.from, "frame"));
   for (const step of interaction.steps) {
-    if ("press" in step && step.press !== undefined) await app.press(`id:${step.press}`);
-    else if ("hover" in step && step.hover !== undefined) await app.hover(`id:${step.hover}`);
+    if ("press" in step && step.press !== undefined) await app.press(`id:${infoHintID(step.press)}`);
+    else if ("hover" in step && step.hover !== undefined) await app.hover(`id:${infoHintID(step.hover)}`);
     else if ("type" in step && step.type !== undefined) await app.type(`id:${step.type}`, step.text);
     else if ("key" in step && step.key !== undefined) await app.keyboard.press(step.key === "Enter" ? "return" : step.key.toLowerCase());
-    else if ("waitFor" in step && step.waitFor !== undefined) await app.waitFor(`id:${step.waitFor}`);
+    else if ("waitFor" in step && step.waitFor !== undefined) await app.waitFor(`id:${infoHintID(step.waitFor)}`);
   }
   return app;
 }
@@ -47,7 +48,9 @@ describe("SessionCostSettings", () => {
       for (const part of ["frame", "enabled", "warn-row", "warn", "critical-row", "critical"]) {
         expect(react.nodes.some((node: { testID: string }) => node.testID === `${base}-${part}`)).toBe(true);
       }
-      expectHeightsAndFills(app, react);
+      expectHeightsAndFills(app, {
+        nodes: react.nodes.map((node: { testID: string }) => ({ ...node, testID: infoHintID(node.testID) })),
+      });
       for (const node of react.nodes) {
         if (node.text) expect(app.texts()).toContain(node.text);
       }
@@ -86,7 +89,7 @@ describe("SessionCostSettings", () => {
     const app = await openUnit(unit);
     expect(app.accessibility(selector(base, "enabled"))).toMatchObject({ role: "button", name: toggleName, pressed: "false" });
     expect(app.accessibility(selector(base, "enabled-checkbox"))).toMatchObject({ role: "checkbox", name: toggleName, checked: "false" });
-    expect(app.accessibility(selector(base, "enabled-info"))).toMatchObject({ role: "button", name: "More information" });
+    expect(app.accessibility(selector(base, "enabled-info-trigger"))).toMatchObject({ role: "button", name: "More information" });
     for (const [kind, color] of [["warn", "yellow"], ["critical", "red"]] as const) {
       const field = selector(base, `${kind}-field`);
       expect(app.accessibility(field)).toMatchObject({ name: `Session cost that turns ${color}, in US dollars`, disabled: true });

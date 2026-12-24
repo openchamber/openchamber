@@ -14,6 +14,7 @@ import { AgentSelector } from "./commands-agent-selector";
 import { CompactionSettings } from "./compaction-settings";
 import { SettingsInlineLink } from "./jev-access-note";
 import { ModelSelector } from "./model-selector";
+import { liveProps } from "./live-props";
 import { PermissionDefaultModeField, type PermissionDefaultModeFieldProps } from "./permission-default-mode-field";
 import { SessionWarmingCheckbox } from "./session-warming-checkbox";
 import { SessionWarmingModeField } from "./session-warming-mode-field";
@@ -216,7 +217,7 @@ export function DefaultsSettings(props: DefaultsSettingsProps) {
               <SettingsFieldRow settingsItem="sessions.default-agent" label={t("settings.openchamber.defaults.field.agent")}>
                 <AgentSelector agentName={defaultAgent() || ""} onChange={handleAgentChange} filter={primaryOnly} />
               </SettingsFieldRow>
-              {isVSCode() ? null : <PermissionDefaultModeField {...props.permissionMode} agentName={defaultAgent()} />}
+              {isVSCode() ? null : <PermissionDefaultModeField {...liveProps(() => props.permissionMode ?? {})} agentName={defaultAgent()} />}
             </View>
           </SettingsSection>
 

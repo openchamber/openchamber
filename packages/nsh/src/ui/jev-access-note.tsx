@@ -15,6 +15,7 @@ export const SETTINGS_LINK_CLASS =
   "cursor-pointer text-foreground underline decoration-muted-foreground underline-offset-4 hover:decoration-foreground focus-visible:decoration-foreground focus-visible:outline-none";
 
 export type SettingsInlineLinkProps = {
+  focusable?: boolean;
   onClick: () => void;
   children: JSX.Element;
   testID?: string;
@@ -26,6 +27,7 @@ export function SettingsInlineLink(props: SettingsInlineLinkProps) {
     <View
       testID={props.testID}
       role="button"
+      focusable={props.focusable}
       onPress={() => props.onClick()}
       class={`${SETTINGS_LINK_CLASS} group`}
     >
