@@ -351,7 +351,7 @@
         "width": 416,
         "height": 70
       },
-      "background": "#161413ff",
+      "background": "#171413ff",
       "color": "#ebe7dcff",
       "border": null,
       "opacity": 1,
@@ -371,13 +371,13 @@
       "shadow": "color(srgb 0.921569 0.905882 0.862745 / 0.08) 0px 0.5px 0px 0px inset, color(srgb 0.921569 0.905882 0.862745 / 0.26) 0px 0px 0px 1px inset, rgba(0, 0, 0, 0.4) 0px 1px 2px 0px",
       "states": {
         "hover": {
-          "background": "#161413ff",
+          "background": "#171413ff",
           "color": "#ebe7dcff",
           "border": null,
           "opacity": 1
         },
         "active": {
-          "background": "#161413ff",
+          "background": "#171413ff",
           "color": "#ebe7dcff",
           "border": null,
           "opacity": 1
@@ -437,7 +437,7 @@
         "width": 201.28125,
         "height": 28
       },
-      "background": "#1e1c1bff",
+      "background": "#1d1b1aff",
       "color": "#ebe7dcff",
       "border": null,
       "opacity": 1,
@@ -492,7 +492,7 @@
         "width": 89.609375,
         "height": 28
       },
-      "background": "#1e1c1bff",
+      "background": "#1d1b1aff",
       "color": "#ebe7dcff",
       "border": null,
       "opacity": 1,
@@ -547,7 +547,7 @@
         "width": 142.9375,
         "height": 28
       },
-      "background": "#1e1c1bff",
+      "background": "#1d1b1aff",
       "color": "#ebe7dcff",
       "border": null,
       "opacity": 1,
@@ -859,7 +859,7 @@
         "width": 416,
         "height": 70
       },
-      "background": "#161413ff",
+      "background": "#171413ff",
       "color": "#ebe7dcff",
       "border": null,
       "opacity": 1,
@@ -946,7 +946,7 @@
         "width": 195.15625,
         "height": 28
       },
-      "background": "#1e1c1bff",
+      "background": "#1d1b1aff",
       "color": "#ebe7dcff",
       "border": null,
       "opacity": 1,
@@ -1001,7 +1001,7 @@
         "width": 146.015625,
         "height": 28
       },
-      "background": "#1e1c1bff",
+      "background": "#1d1b1aff",
       "color": "#ebe7dcff",
       "border": null,
       "opacity": 1,
@@ -1399,7 +1399,7 @@
         "width": 416,
         "height": 70
       },
-      "background": "#161413ff",
+      "background": "#171413ff",
       "color": "#ebe7dcff",
       "border": null,
       "opacity": 0.5,
@@ -1486,7 +1486,7 @@
         "width": 142.25,
         "height": 28
       },
-      "background": "#1e1c1bff",
+      "background": "#1d1b1aff",
       "color": "#ebe7dcff",
       "border": null,
       "opacity": 0.5,
@@ -1541,7 +1541,7 @@
         "width": 50.015625,
         "height": 28
       },
-      "background": "#1e1c1bff",
+      "background": "#1d1b1aff",
       "color": "#ebe7dcff",
       "border": null,
       "opacity": 0.5,
@@ -1847,7 +1847,7 @@
         "width": 93.734375,
         "height": 28
       },
-      "background": "#1e1c1bff",
+      "background": "#1d1b1aff",
       "color": "#ebe7dcff",
       "border": null,
       "opacity": 1,
@@ -1902,7 +1902,7 @@
         "width": 56.453125,
         "height": 28
       },
-      "background": "#1e1c1bff",
+      "background": "#1d1b1aff",
       "color": "#ebe7dcff",
       "border": null,
       "opacity": 1,

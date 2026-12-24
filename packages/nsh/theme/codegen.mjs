@@ -38,7 +38,7 @@ const server = await createServer({ configFile: path.join(here, "..", "reference
 await server.listen();
 const port = await reservePort();
 const profile = resolveProfileDir(undefined, "nsh-theme-codegen");
-const chrome = launchChrome({ chrome: resolveChrome(undefined), profileDir: profile.dir, port, headless: true });
+const chrome = launchChrome({ chrome: resolveChrome(process.env.CHROME_BINARY), profileDir: profile.dir, port, headless: true });
 profile.removeAfter(chrome);
 let client;
 const files = new Map();

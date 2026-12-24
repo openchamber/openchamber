@@ -411,7 +411,11 @@ Tailwind 4 scans the files under the working directory for class names and emits
 
 ### Why tokens are read through a canvas
 
-The reference tools read every color by painting it on a canvas, so a translucent color comes back as Chromium stores it, premultiplied in 8 bits (`#e5e1debf` reads `#e6e2debf`). The codegen reads the same way, so a token equals the reference value exactly, and NSH paints the pixels Chromium paints.
+The reference tools read every color by painting it on a canvas, so a translucent color comes back as Chromium stores it, premultiplied in 8 bits (`#e5e1debf` reads `#e6e2debf`). The token page hands the canvas the expression itself with its variables filled in. Through `getComputedStyle` a channel is printed with six digits, which turned exact halves the other way in 84 tokens of the 66 themes. Read directly, all of them equal the pixel Chromium paints for a background.
+
+`src/state/theme-color.ts` does the same arithmetic at runtime: Chromium's own matrices and Lab white point, single precision, each channel rounded to 8 bits before alpha is applied. Five tokens still differ by one step: a color with a channel at 255 comes back from Oklab a hair inside or outside sRGB, and Chromium stores the two differently. `tests/state/theme-tokens.test.ts` lists them by value.
+
+Two layers (`over`) have no single pixel. Chromium dithers a gradient over a background color around the exact blend, so the token is that blend, computed from unrounded layers.
 
 ### Why `derived.json` repeats React expressions instead of reading dumps
 

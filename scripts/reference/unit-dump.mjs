@@ -21,10 +21,18 @@ const HELPERS = String.raw`(() => {
     return [r, g, b, a / 255];
   };
   const hex = ([r, g, b, a]) => "#" + [r, g, b, Math.round(a * 255)].map((v) => v.toString(16).padStart(2, "0")).join("");
+  const layer = document.head.appendChild(document.createElement("i"));
+  const exact = (css) => {
+    layer.style.color = "";
+    layer.style.color = "color(from " + css + " srgb r g b / alpha)";
+    const channels = /^color\(srgb (\S+) (\S+) (\S+)(?: \/ (\S+))?\)$/.exec(getComputedStyle(layer).color);
+    if (!channels) throw new Error("not a color: " + css);
+    return channels.slice(1).map((value) => value === undefined ? 1 : value === "none" ? 0 : Number(value));
+  };
   const over = (top, under) => {
     const a = top[3] + under[3] * (1 - top[3]);
     if (a === 0) return [0, 0, 0, 0];
-    const mix = (i) => Math.round((top[i] * top[3] + under[i] * under[3] * (1 - top[3])) / a);
+    const mix = (i) => Math.round((top[i] * top[3] + under[i] * under[3] * (1 - top[3])) / a * 255 + 5e-4);
     return [mix(0), mix(1), mix(2), a];
   };
   const firstStop = (image) => {
@@ -46,7 +54,7 @@ const HELPERS = String.raw`(() => {
     const s = getComputedStyle(el);
     let bg = rgba(s.backgroundColor);
     const stop = s.backgroundImage !== "none" ? firstStop(s.backgroundImage) : null;
-    if (stop) bg = over(rgba(stop), bg);
+    if (stop) bg = over(exact(stop), exact(s.backgroundColor));
     return {
       background: bg[3] === 0 ? null : hex(bg),
       color: hex(rgba(s.color)),

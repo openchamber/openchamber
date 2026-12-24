@@ -159,7 +159,7 @@
         "width": 102.375,
         "height": 28
       },
-      "background": "#dd85512c",
+      "background": "#db82502b",
       "color": "#e2996fff",
       "border": {
         "width": 1,
@@ -187,7 +187,7 @@
       "shadow": "color(srgb 0.921569 0.905882 0.862745 / 0.015) 0px 1px 0px 0px inset, rgba(0, 0, 0, 0.28) 0px 1px 1px 0px, rgba(0, 0, 0, 0.2) 0px 2px 3px -2px",
       "states": {
         "hover": {
-          "background": "#dd82523a",
+          "background": "#db814e3a",
           "color": "#e2996fff",
           "border": {
             "width": 1,
@@ -216,7 +216,7 @@
         "width": 62.375,
         "height": 28
       },
-      "background": "#1e1c1bff",
+      "background": "#1d1b1aff",
       "color": "#ebe7dcff",
       "border": null,
       "opacity": 1,

@@ -320,7 +320,7 @@
         "width": 63.0625,
         "height": 28
       },
-      "background": "#e26c631a",
+      "background": "#dc695919",
       "color": "#e17768ff",
       "border": {
         "width": 1,
@@ -355,7 +355,7 @@
       ],
       "states": {
         "hover": {
-          "background": "#df695527",
+          "background": "#db645426",
           "color": "#e17768ff",
           "border": {
             "width": 1,

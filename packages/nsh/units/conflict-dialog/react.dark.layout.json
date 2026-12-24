@@ -595,7 +595,7 @@
         "width": 408,
         "height": 32
       },
-      "background": "#dd85512c",
+      "background": "#db82502b",
       "color": "#e2996fff",
       "border": {
         "width": 1,
@@ -630,7 +630,7 @@
       ],
       "states": {
         "hover": {
-          "background": "#dd82523a",
+          "background": "#db814e3a",
           "color": "#e2996fff",
           "border": {
             "width": 1,
@@ -659,7 +659,7 @@
         "width": 408,
         "height": 32
       },
-      "background": "#1e1c1bff",
+      "background": "#1d1b1aff",
       "color": "#ebe7dcff",
       "border": null,
       "opacity": 1,
@@ -769,7 +769,7 @@
         "width": 201,
         "height": 28
       },
-      "background": "#e26c631a",
+      "background": "#dc695919",
       "color": "#e17768ff",
       "border": {
         "width": 1,
@@ -804,7 +804,7 @@
       ],
       "states": {
         "hover": {
-          "background": "#df695527",
+          "background": "#db645426",
           "color": "#e17768ff",
           "border": {
             "width": 1,

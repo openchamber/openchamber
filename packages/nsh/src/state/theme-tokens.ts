@@ -3,7 +3,8 @@ import { getMarkdownSyntaxVars } from "@/components/chat/markdown/markdownSyntax
 import { CSSVariableGenerator } from "@/lib/theme/cssGenerator";
 import type { Theme } from "@/types/theme";
 import derived from "../../theme/derived.json";
-import { colorHex, composite, paint, parseColor } from "./theme-color";
+import { colorHex, composite, parseColor } from "./theme-color";
+import { chromiumFontStack } from "./theme-fonts";
 
 // Root colors from design-system.css, index.css and the Tailwind palette.
 // The Chromium fixture comparison keeps these defaults and aliases in step.
@@ -76,9 +77,10 @@ export function resolveThemeTokens(theme: Theme): Record<string, string> {
   variables.set("md-syntax-inserted", markdown["--md-syntax-inserted"]);
   variables.set("md-syntax-deleted", markdown["--md-syntax-deleted"]);
   // Matches the diff inputs on the Chromium token page.
+  const opaque = (color: string) => color.replace(/^(#[\da-f]{6})[\da-f]{2}$/i, "$1");
   const diff = new Map([
-    ["diffs-bg", theme.colors.syntax.base.background],
-    ["diffs-fg", theme.colors.syntax.base.foreground],
+    ["diffs-bg", opaque(theme.colors.syntax.base.background)],
+    ["diffs-fg", opaque(theme.colors.syntax.base.foreground)],
     ["diffs-addition-base", markdown["--md-syntax-inserted"]],
     ["diffs-deletion-base", markdown["--md-syntax-deleted"]],
   ]);
@@ -90,19 +92,16 @@ export function resolveThemeTokens(theme: Theme): Record<string, string> {
     });
     return next !== value && next.includes("var(") ? expand(next, seen, depth + 1) : next;
   };
-  const paintValue = (value: string) => {
-    const color = parseColor(expand(value), variant);
-    return color && paint(color);
-  };
-  const resolve = (value: Derived): ReturnType<typeof paintValue> => {
-    if (typeof value === "string") return paintValue(value);
+  const read = (value: string) => parseColor(expand(value), variant);
+  const resolve = (value: Derived): ReturnType<typeof read> => {
+    if (typeof value === "string") return read(value);
     if (!("over" in value)) return resolve(value[variant]);
-    const top = paintValue(value.over[0]), under = paintValue(value.over[1]);
+    const top = read(value.over[0]), under = read(value.over[1]);
     return top && under && composite(top, under);
   };
   const tokens: Record<string, string> = {};
   for (const [name, value] of variables) {
-    const color = paintValue(value);
+    const color = read(value);
     if (color) tokens[name] = colorHex(color);
   }
   for (const [name, value] of Object.entries(derivedTokens)) {
@@ -111,7 +110,7 @@ export function resolveThemeTokens(theme: Theme): Record<string, string> {
   }
   for (const name of ["font-sans", "font-mono"]) {
     const font = variables.get(name);
-    if (font) tokens[name] = font;
+    if (font) tokens[name] = chromiumFontStack(font);
   }
   return tokens;
 }

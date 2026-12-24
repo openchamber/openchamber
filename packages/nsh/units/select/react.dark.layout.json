@@ -20,7 +20,7 @@
         "width": 224,
         "height": 28
       },
-      "background": "#1e1c1bff",
+      "background": "#1d1b1aff",
       "color": "#ebe7dcff",
       "border": null,
       "opacity": 1,
@@ -68,7 +68,7 @@
         "width": 224,
         "height": 28
       },
-      "background": "#1e1c1bff",
+      "background": "#1d1b1aff",
       "color": "#9a978dff",
       "border": null,
       "opacity": 1,
@@ -116,7 +116,7 @@
         "width": 224,
         "height": 28
       },
-      "background": "#1e1c1bff",
+      "background": "#1d1b1aff",
       "color": "#ebe7dcff",
       "border": null,
       "opacity": 0.5,
@@ -164,7 +164,7 @@
         "width": 224,
         "height": 28
       },
-      "background": "#1e1c1bff",
+      "background": "#1d1b1aff",
       "color": "#ebe7dcff",
       "border": null,
       "opacity": 1,

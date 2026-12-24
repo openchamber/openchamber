@@ -1,7 +1,8 @@
 type Channels = [number, number, number];
-type Color = { rgb: Channels; alpha: number };
+type Color = { rgb: Channels; alpha: number; lch?: Channels };
 type Space = "srgb" | "oklab" | "oklch" | "lab";
 
+const f32 = Math.fround;
 const clamp = (n: number) => Math.min(1, Math.max(0, n));
 const map = (values: Channels, f: (value: number) => number): Channels => [f(values[0]), f(values[1]), f(values[2])];
 const linear = (n: number) => Math.abs(n) <= 0.04045 ? n / 12.92 : Math.sign(n) * ((Math.abs(n) + 0.055) / 1.055) ** 2.4;
@@ -13,14 +14,14 @@ function toSpace(rgb: Channels, space: Space): Channels {
   if (space === "lab") {
     // Linear sRGB to D50 XYZ (Bradford adapted), then CIE Lab.
     const f = (n: number) => n > 216 / 24389 ? Math.cbrt(n) : (24389 / 27 * n + 16) / 116;
-    const x = f((0.4360657 * r + 0.3851515 * g + 0.1430784 * b) / 0.9642957);
-    const y = f(0.2224932 * r + 0.7168871 * g + 0.0606198 * b);
-    const z = f((0.0139239 * r + 0.0970813 * g + 0.7140994 * b) / 0.8251046);
+    const x = f((0.4360656738 * r + 0.3851470947 * g + 0.1430664063 * b) / 0.9642);
+    const y = f(0.2224884033 * r + 0.7168731689 * g + 0.0606079102 * b);
+    const z = f((0.0139160156 * r + 0.0970764160 * g + 0.7140960693 * b) / 0.8251);
     return [116 * y - 16, 500 * (x - y), 200 * (y - z)];
   }
-  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
-  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
-  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+  const l = Math.cbrt(0.4122550897871 * r + 0.5363614067917 * g + 0.0514320678602 * b);
+  const m = Math.cbrt(0.2119122563871 * r + 0.6806760407256 * g + 0.1073749721415 * b);
+  const s = Math.cbrt(0.0882978809583 * r + 0.2817014501788 * g + 0.6298922603471 * b);
   const lightness = 0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s;
   const a = 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s;
   const z = 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s;
@@ -32,10 +33,10 @@ function fromSpace([lightness, a, b]: Channels, space: Space): Channels {
   if (space === "lab") {
     const f = (n: number) => n > 6 / 29 ? n ** 3 : (116 * n - 16) * 27 / 24389;
     const fy = (lightness + 16) / 116;
-    const x = 0.9642957 * f(fy + a / 500);
+    const x = 0.9642 * f(fy + a / 500);
     const y = f(fy);
-    const z = 0.8251046 * f(fy - b / 200);
-    return map([3.1341359 * x - 1.6173863 * y - 0.4906619 * z, -0.9787955 * x + 1.9162546 * y + 0.0334427 * z, 0.0719554 * x - 0.2289767 * y + 1.405386 * z], gamma);
+    const z = 0.8251 * f(fy - b / 200);
+    return map([3.1341121533 * x - 1.6173924596 * y - 0.4906334046 * z, -0.9787872961 * x + 1.9162795864 * y + 0.0334547142 * z, 0.0719830444 * x - 0.2289858502 * y + 1.4053851316 * z], gamma);
   }
   if (space === "oklch") {
     const angle = b * Math.PI / 180;
@@ -45,7 +46,7 @@ function fromSpace([lightness, a, b]: Channels, space: Space): Channels {
   const l = (lightness + 0.3963377774 * a + 0.2158037573 * b) ** 3;
   const m = (lightness - 0.1055613458 * a - 0.0638541728 * b) ** 3;
   const s = (lightness - 0.0894841775 * a - 1.291485548 * b) ** 3;
-  return map([4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s, -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s, -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s], gamma);
+  return map([4.0765481603452 * l - 3.3078599925924 * m + 0.2310174010616 * s, -1.2684804921756 * l + 2.6099301221293 * m - 0.3413291652186 * s, -0.0041559012204 * l - 0.7035236028657 * m + 1.7078390092606 * s], gamma);
 }
 
 const unit = (text: string, scale = 1) => text.endsWith("%") ? Number(text.slice(0, -1)) * scale / 100 : Number(text);
@@ -79,20 +80,24 @@ function mix(args: string, variant: "light" | "dark", depth: number): Color | nu
   const p = left.weight ?? (1 - (right.weight ?? 0.5));
   const q = right.weight ?? 1 - p;
   if (![p, q].every((weight) => weight >= 0 && weight <= 1) || p + q === 0) return null;
-  const alpha = p * left.color.alpha + q * right.color.alpha;
+  const a = left.color.alpha, b = right.color.alpha;
+  const share = f32(1 - f32(p / (p + q)));
+  const between = (from: number, to: number) => f32(from + f32(f32(to - from) * share));
+  const alpha = a === b ? a : f32(f32(a * f32(p / (p + q))) + f32(b * share));
   if (alpha <= 0) return { rgb: [0, 0, 0], alpha: 0 };
-  const x = toSpace(left.color.rgb, space), y = toSpace(right.color.rgb, space);
-  const fraction = q * right.color.alpha / alpha;
-  const channels: Channels = [x[0] + (y[0] - x[0]) * fraction, x[1] + (y[1] - x[1]) * fraction, x[2] + (y[2] - x[2]) * fraction];
+  const x = space === "oklch" && left.color.lch || toSpace(left.color.rgb, space);
+  const y = space === "oklch" && right.color.lch || toSpace(right.color.rgb, space);
+  const channel = (i: number) => f32(between(f32(x[i] * a), f32(y[i] * b)) / alpha);
+  const channels: Channels = [channel(0), channel(1), channel(2)];
   if (space === "oklch") {
-    const powerless = 0.000004;
-    const from = x[1] < powerless ? y[2] : x[2];
-    const to = y[1] < powerless ? from : y[2];
-    const hueWeight = left.color.alpha === 0 || right.color.alpha === 0 ? fraction : q / (p + q);
+    const convertedChroma = 0.02;
+    const from = !left.color.lch && x[1] < convertedChroma ? y[2] : x[2];
+    const to = !right.color.lch && y[1] < convertedChroma ? from : y[2];
+    const hueWeight = a === 0 && !left.color.lch ? 1 : b === 0 && !right.color.lch ? 0 : share;
     channels[2] = from + ((to - from + 540) % 360 - 180) * hueWeight;
   }
   const rgb = fromSpace(channels, space);
-  return rgb.every(Number.isFinite) ? { rgb, alpha: alpha / Math.max(1, p + q) } : null;
+  return rgb.every(Number.isFinite) ? { rgb, alpha: f32(alpha * Math.min(1, p + q)) } : null;
 }
 
 export function parseColor(value: string, variant: "light" | "dark", depth = 0): Color | null {
@@ -104,7 +109,7 @@ export function parseColor(value: string, variant: "light" | "dark", depth = 0):
   const hex = /^#([\da-f]{3}|[\da-f]{4}|[\da-f]{6}|[\da-f]{8})$/.exec(value)?.[1];
   if (hex) {
     const full = hex.length < 5 ? [...hex].map((char) => char + char).join("") : hex;
-    const byte = (offset: number) => parseInt(full.slice(offset, offset + 2), 16) / 255;
+    const byte = (offset: number) => f32(parseInt(full.slice(offset, offset + 2), 16) / 255);
     return { rgb: [byte(0), byte(2), byte(4)], alpha: full.length === 8 ? byte(6) : 1 };
   }
   const fn = /^([a-z-]+)\((.*)\)$/.exec(value);
@@ -124,13 +129,15 @@ export function parseColor(value: string, variant: "light" | "dark", depth = 0):
   const fields = args.trim().split(/[\s,/]+/);
   if (fields.length !== 3 && fields.length !== 4) return null;
   const alpha = clamp(unit(fields[3] ?? "1"));
-  let rgb: Channels;
+  let rgb: Channels, lch: Channels | undefined;
   if (name === "rgb" || name === "rgba") {
     const channel = (field: string) => clamp(unit(field, 255) / 255);
     rgb = [channel(fields[0]), channel(fields[1]), channel(fields[2])];
   } else if (name === "oklch" || name === "oklab" || name === "lab") {
     const chromaScale = name === "lab" ? 125 : 0.4;
-    rgb = fromSpace([unit(fields[0], name === "lab" ? 100 : 1), unit(fields[1], chromaScale), unit(fields[2].replace(/deg$/, ""), chromaScale)], name);
+    const channels: Channels = [unit(fields[0], name === "lab" ? 100 : 1), unit(fields[1], chromaScale), unit(fields[2].replace(/deg$/, ""), chromaScale)];
+    if (name === "oklch") lch = channels;
+    rgb = fromSpace(channels, name);
   } else if (name === "hsl" || name === "hsla") {
     const hue = Number(fields[0].replace(/deg$/, "")) / 30;
     const saturation = clamp(unit(fields[1]));
@@ -143,13 +150,7 @@ export function parseColor(value: string, variant: "light" | "dark", depth = 0):
   } else {
     return null;
   }
-  return Number.isFinite(alpha) && rgb.every(Number.isFinite) ? { rgb, alpha } : null;
-}
-
-export function paint(color: Color): Color {
-  const alpha = Math.round(clamp(color.alpha) * 255);
-  const rgb = map(color.rgb, (channel) => alpha ? Math.round(Math.round(clamp(channel) * alpha) * 255 / alpha) / 255 : 0);
-  return { rgb, alpha: alpha / 255 };
+  return Number.isFinite(alpha) && rgb.every(Number.isFinite) ? { rgb, alpha, lch } : null;
 }
 
 export function composite(top: Color, under: Color): Color {
@@ -160,5 +161,9 @@ export function composite(top: Color, under: Color): Color {
 }
 
 export function colorHex({ rgb, alpha }: Color): string {
-  return `#${[...rgb, alpha].map((n) => Math.round(clamp(n) * 255).toString(16).padStart(2, "0")).join("")}`;
+  const byte = (n: number) => Math.floor(f32(f32(f32(clamp(n)) * 255) + 0.5));
+  const opacity = byte(alpha);
+  const fits = opacity === 0 || rgb.every((channel) => channel > -1e-5 && channel < 1 + 1e-5);
+  const channel = (n: number) => byte(fits ? n : byte(clamp(n) * alpha) / opacity);
+  return `#${[...rgb.map(channel), opacity].map((n) => n.toString(16).padStart(2, "0")).join("")}`;
 }

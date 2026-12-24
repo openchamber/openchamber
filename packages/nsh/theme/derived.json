@@ -4,7 +4,7 @@
     "Each entry repeats the React expression it mirrors, so the codegen resolves it in Chromium against every theme.",
     "A value is a CSS color, { \"over\": [top, under] } for a color painted over another (a background-image gradient over a background-color),",
     "or { \"light\": ..., \"dark\": ... } when the React rule differs by appearance (`dark:` classes, `.dark` rules).",
-    "The diff-* tokens read Pierre's diff variables (--diffs-bg, --diffs-fg, --diffs-addition-base, --diffs-deletion-base), which the token page sets from the theme's resolved code theme as useDiffThemeVars does; light and dark are Pierre's light-dark() steps (pierreDiffTint.ts and Pierre's own CSS)."
+    "The diff-* tokens are the Git panel's diff, on the code theme's background; a diff in a tool row lies on the tile color instead (ToolPartDiffPreview.tsx), so it has its own tool-diff-* tokens. Both read Pierre's diff variables (--diffs-bg, --diffs-fg, --diffs-addition-base, --diffs-deletion-base), which the token page sets from the theme's resolved code theme as useDiffThemeVars does; light and dark are Pierre's light-dark() steps (pierreDiffTint.ts and Pierre's own CSS)."
   ],
   "tokens": {
     "tool-shell-command": "color-mix(in oklab, var(--syntax-function) 40%, var(--tools-title))",
@@ -370,7 +370,48 @@
     },
     "review-flow-info": "color-mix(in srgb, var(--status-info) 10%, var(--surface-background))",
     "review-flow-info-border": "color-mix(in srgb, var(--status-info) 35%, var(--interactive-border))",
+    "zone-drop-active": "color-mix(in srgb, var(--primary) 8%, var(--background))",
+    "zone-drop-idle": "color-mix(in srgb, var(--foreground) var(--oc-tile-tone), var(--background))",
     "tool-diff-bg": "color-mix(in srgb, var(--surface-foreground) var(--oc-tile-tone), var(--oc-chat-background))",
+    "tool-diff-empty": {
+      "light": "white",
+      "dark": "black"
+    },
+    "tool-diff-number": "color-mix(in lab, var(--diffs-fg) 65%, color-mix(in srgb, var(--surface-foreground) var(--oc-tile-tone), var(--oc-chat-background)))",
+    "tool-diff-addition": "var(--diffs-addition-base)",
+    "tool-diff-deletion": "var(--diffs-deletion-base)",
+    "tool-diff-addition-row": {
+      "light": "color-mix(in lab, color-mix(in srgb, var(--surface-foreground) var(--oc-tile-tone), var(--oc-chat-background)) 91%, var(--diffs-addition-base))",
+      "dark": "color-mix(in lab, color-mix(in srgb, var(--surface-foreground) var(--oc-tile-tone), var(--oc-chat-background)) 90%, var(--diffs-addition-base))"
+    },
+    "tool-diff-deletion-row": {
+      "light": "color-mix(in lab, color-mix(in srgb, var(--surface-foreground) var(--oc-tile-tone), var(--oc-chat-background)) 94%, var(--diffs-deletion-base))",
+      "dark": "color-mix(in lab, color-mix(in srgb, var(--surface-foreground) var(--oc-tile-tone), var(--oc-chat-background)) 91.5%, var(--diffs-deletion-base))"
+    },
+    "tool-diff-addition-gutter": {
+      "light": "color-mix(in lab, color-mix(in srgb, var(--surface-foreground) var(--oc-tile-tone), var(--oc-chat-background)) 88%, var(--diffs-addition-base))",
+      "dark": "color-mix(in lab, color-mix(in srgb, var(--surface-foreground) var(--oc-tile-tone), var(--oc-chat-background)) 87%, var(--diffs-addition-base))"
+    },
+    "tool-diff-deletion-gutter": {
+      "light": "color-mix(in lab, color-mix(in srgb, var(--surface-foreground) var(--oc-tile-tone), var(--oc-chat-background)) 92%, var(--diffs-deletion-base))",
+      "dark": "color-mix(in lab, color-mix(in srgb, var(--surface-foreground) var(--oc-tile-tone), var(--oc-chat-background)) 89%, var(--diffs-deletion-base))"
+    },
+    "tool-diff-addition-emphasis": {
+      "light": "rgb(from var(--diffs-addition-base) r g b / 0.1)",
+      "dark": "rgb(from var(--diffs-addition-base) r g b / 0.14)"
+    },
+    "tool-diff-deletion-emphasis": {
+      "light": "rgb(from var(--diffs-deletion-base) r g b / 0.1)",
+      "dark": "rgb(from var(--diffs-deletion-base) r g b / 0.14)"
+    },
+    "tool-diff-buffer": {
+      "light": "color-mix(in lab, color-mix(in srgb, var(--surface-foreground) var(--oc-tile-tone), var(--oc-chat-background)) 92%, black)",
+      "dark": "color-mix(in lab, color-mix(in srgb, var(--surface-foreground) var(--oc-tile-tone), var(--oc-chat-background)) 92%, white)"
+    },
+    "tool-diff-buffer-gutter": {
+      "light": "color-mix(in lab, color-mix(in lab, color-mix(in srgb, var(--surface-foreground) var(--oc-tile-tone), var(--oc-chat-background)) 98.5%, black) 90%, color-mix(in srgb, var(--surface-foreground) var(--oc-tile-tone), var(--oc-chat-background)))",
+      "dark": "color-mix(in lab, color-mix(in lab, color-mix(in srgb, var(--surface-foreground) var(--oc-tile-tone), var(--oc-chat-background)) 92.5%, white) 45%, color-mix(in srgb, var(--surface-foreground) var(--oc-tile-tone), var(--oc-chat-background)))"
+    },
     "window-control-traffic-close": "#ff5f57",
     "window-control-traffic-minimize": "#febc2e",
     "window-control-traffic-maximize": "#28c940",
