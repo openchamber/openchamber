@@ -13,7 +13,7 @@ import { Tagger } from "./tag";
 const originalFetch = globalThis.fetch.bind(globalThis);
 globalThis.fetch = async (input, init) => {
   const target = String(input instanceof Request ? input.url : input);
-  if (target.includes("/api/guests")) return new Promise<Response>(() => undefined);
+  if (target.includes("/api/guests")) return Response.json({ guests: catalogExtensionGuests });
   return originalFetch(input, init);
 };
 

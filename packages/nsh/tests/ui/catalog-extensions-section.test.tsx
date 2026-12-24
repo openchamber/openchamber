@@ -6,6 +6,7 @@ import { catalogExtensionsSectionStates } from "../../src/ui/catalog-extensions-
 import reactDark from "../../units/catalog-extensions-section/react.dark.layout.json";
 import reactLight from "../../units/catalog-extensions-section/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 const ids = catalogExtensionsSectionStates.flatMap((state) => [
   state.id,
@@ -40,8 +41,7 @@ describe("CatalogExtensionsSection", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("catalog-extensions-section");
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    expectReactTexts(app, reactLight.nodes);
   });
 
   test("each catalog extension says whether it is installed or has an update, and the catalog loads once", async () => {

@@ -5,15 +5,15 @@ import { agentsPageStates } from "../../src/ui/agents-page.states";
 import reactDark from "../../units/agents-page/react.dark.layout.json";
 import reactLight from "../../units/agents-page/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
-const states = [...agentsPageStates];
 const part = (state: string, name: string) => `id:agents-page-${state}-${name}`;
 
 describe("AgentsPage", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
     test(`every state is drawn where React draws one, with React's height and fill, ${scheme}`, async () => {
       const app = await openUnit("agents-page", { colorScheme: scheme });
-      for (const { id } of states) {
+      for (const { id } of agentsPageStates) {
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
         if (!expected) continue;
         expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
@@ -25,8 +25,7 @@ describe("AgentsPage", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("agents-page");
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    expectReactTexts(app, reactLight.nodes);
   });
 
   test("an agent cannot be edited until its config is read", async () => {
@@ -70,7 +69,7 @@ describe("AgentsPage", () => {
 
   test("the stored config fills the form: description, system prompt and the clear buttons of set numbers", async () => {
     const app = await openUnit("agents-page");
-    expect(app.value(part("loaded", "description"))).toBe("Reviews every change before it lands");
+    expect(app.value(part("loaded", "description-input"))).toBe("Reviews every change before it lands");
     expect(app.value(part("loaded", "system"))).toBe("You review diffs. Point at the line, say what breaks, propose the smallest fix.");
     for (const name of ["temperature-clear", "top-p-clear", "steps-clear"]) expect(app.accessibility(part("loaded", name))?.role).toBe("button");
     expect(app.accessibility(part("loaded", "temperature-clear"))?.name).toBe("Clear temperature override");
@@ -78,7 +77,7 @@ describe("AgentsPage", () => {
 
   test("a runtime-provided agent offers its runtime description and system prompt as placeholders", async () => {
     const app = await openUnit("agents-page");
-    expect(app.value(part("runtime", "description"))).toBe("");
+    expect(app.value(part("runtime", "description-input"))).toBe("");
     expect(app.shows(part("runtime", "legacy-note"))).toBe(true);
   });
 

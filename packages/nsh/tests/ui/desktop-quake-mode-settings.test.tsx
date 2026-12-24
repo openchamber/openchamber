@@ -5,6 +5,7 @@ import { desktopQuakeModeSettingsStates } from "../../src/ui/desktop-quake-mode-
 import reactDark from "../../units/desktop-quake-mode-settings/react.dark.layout.json";
 import reactLight from "../../units/desktop-quake-mode-settings/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 const states = [...desktopQuakeModeSettingsStates];
 const drawnStates = states.filter((state) => state.quake.supported);
@@ -36,8 +37,7 @@ describe("DesktopQuakeModeSettings", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("desktop-quake-mode-settings");
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    expectReactTexts(app, reactLight.nodes);
   });
 
   test("the fixture reaches the states it compares", async () => {

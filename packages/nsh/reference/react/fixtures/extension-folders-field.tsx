@@ -17,13 +17,13 @@ const noop = () => {};
 export function ExtensionFoldersFieldFixture() {
   const [ready, setReady] = useState(false);
   useLayoutEffect(() => {
-    useDirectoryStore.setState({ homeDirectory: EXTENSION_FOLDERS_HOME });
+    useDirectoryStore.setState({ homeDirectory: EXTENSION_FOLDERS_HOME, synchronizeHomeDirectory: noop });
     setReady(true);
   }, []);
 
   const apply = useCallback((root: HTMLElement) => {
     for (const { id } of extensionFoldersFieldStates) {
-      const field = root.querySelector(`[data-testid="${id}-frame"] .space-y-2`);
+      const field = [...root.querySelectorAll(`[data-testid="${id}-frame"] .space-y-2`)].at(-1);
       if (!field) continue;
       field.setAttribute("data-testid", `${id}-field`);
       field.querySelector(":scope > p")?.setAttribute("data-testid", `${id}-field-everywhere`);

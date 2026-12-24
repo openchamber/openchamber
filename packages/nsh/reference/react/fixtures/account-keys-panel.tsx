@@ -76,6 +76,7 @@ export function AccountKeysPanelFixture() {
   if (!ready) return null;
   return (
     <I18nProvider>
+      <style>{"#fixture [data-busy-dots] > .invisible { visibility: visible; opacity: 0; }"}</style>
       <Tagger apply={tagControls} />
       <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 12, padding: 16 }}>
         {accountKeysPanelStates.filter(({ id }) => !selected || selected === "load-failed" || selected === id).map(({ id, width, direction, accountId }) => (

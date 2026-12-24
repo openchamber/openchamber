@@ -56,7 +56,7 @@ function ExtensionFoldersField(props: FoldersFieldProps & Partial<HeldDraftProps
   };
 
   return (
-    <View testID={props.testID} class="flex-col gap-2">
+    <View testID={props.testID} class="min-w-0 shrink flex-col gap-2">
       <If when={props.folders.length === 0}>
         <Text testID={part("everywhere")} class={SETTINGS_HELPER_CLASS}>{t("settings.extensions.folders.everywhere")}</Text>
       </If>
@@ -69,7 +69,7 @@ function ExtensionFoldersField(props: FoldersFieldProps & Partial<HeldDraftProps
               <Text
                 testID={part(`folder-${index()}-path`)}
                 style={LTR}
-                class="min-w-0 truncate whitespace-nowrap font-mono text-[12.5px] leading-[18px] text-foreground"
+                class="min-w-0 shrink truncate whitespace-nowrap font-mono text-[12.5px] leading-[18px] text-foreground"
                 tooltip={rowTooltip(folder)}
               >
                 {shown(folder)}

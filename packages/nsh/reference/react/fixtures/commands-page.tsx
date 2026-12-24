@@ -4,6 +4,7 @@ import { CommandsPage } from "@/components/sections/commands/CommandsPage";
 import { ThemeSystemProvider } from "@/contexts/ThemeSystemContext";
 import { SettingsDirectoryContext } from "@/hooks/useSettingsDirectory";
 import { I18nProvider } from "@/lib/i18n";
+import { useConfigStore } from "@/stores/useConfigStore";
 import { useCommandsStore, type Command, type CommandConfig } from "@/stores/useCommandsStore";
 
 import { COMMANDS_PAGE_SCENARIO_BUTTONS, commandsPageFixtureLateCommand, commandsPageScenarios, commandsPageStates, createCommandsPageFixtureWrites } from "../../../src/ui/commands-page.states";
@@ -34,6 +35,7 @@ function fixtureStore() {
   return {
     setup() {
       const previous = useCommandsStore.getState();
+      useConfigStore.setState({ loadProviders: async () => undefined, loadAgents: async () => true });
       useCommandsStore.setState({
         createCommand: async (config) => {
           if (params.get("create") === "late") created = config;
@@ -64,8 +66,12 @@ const tagPages = (root: HTMLElement) => {
     if (!page) continue;
     page.setAttribute("data-testid", state.id);
     const tag = (element: Element | null | undefined, part: string) => element?.setAttribute("data-testid", `${state.id}-${part}`);
-    tag(page.querySelector('textarea[rows="2"]'), "description");
-    tag(page.querySelector('textarea[rows="12"]'), "template");
+    const tagField = (field: Element | null, part: string) => {
+      tag(field, `${part}-field`);
+      tag(field?.closest(".oc-field"), part);
+    };
+    tagField(page.querySelector('textarea[rows="2"]'), "description");
+    tagField(page.querySelector('textarea[rows="12"]'), "template");
     tag(page.querySelector('[role="switch"]'), "subagent");
     tag(page.querySelector("p.mt-2.typography-meta"), "template-hint");
     const inputs = [...page.querySelectorAll("input:not([type=checkbox])")];

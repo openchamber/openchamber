@@ -6,6 +6,7 @@ import { customProviderModelRowStates } from "../../src/ui/custom-provider-model
 import reactDark from "../../units/custom-provider-model-row/react.dark.layout.json";
 import reactLight from "../../units/custom-provider-model-row/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 type Edges = { x: number; width: number };
 
@@ -36,9 +37,7 @@ describe("CustomProviderModelRow", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("custom-provider-model-row");
-    const texts = app.texts();
-    expect(reactLight.nodes.some((node: { text?: string | null }) => Boolean(node.text))).toBe(true);
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    expectReactTexts(app, reactLight.nodes);
   });
 
   test("the title is the name, else the ID, else Untitled; the ID shows beside a different name", async () => {

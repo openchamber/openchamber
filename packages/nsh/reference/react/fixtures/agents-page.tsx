@@ -5,6 +5,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { SettingsDirectoryContext } from "@/hooks/useSettingsDirectory";
 import { I18nProvider } from "@/lib/i18n";
 import { useAgentsStore } from "@/stores/useAgentsStore";
+import { useConfigStore } from "@/stores/useConfigStore";
 import { useMcpConfigStore } from "@/stores/useMcpConfigStore";
 
 import { agentsPageStates, PAGE_AGENT_NAME, pageDraft } from "../../../src/ui/agents-page.states";
@@ -13,6 +14,7 @@ import { Tagger } from "./tag";
 const stateOf = (directory: string | null | undefined) => agentsPageStates.find((state) => state.directory === directory);
 
 function installStores() {
+  useConfigStore.setState({ loadProviders: async () => undefined, loadAgents: async () => true });
   useMcpConfigStore.setState({ loadMcpConfigs: () => Promise.resolve(true) });
   useAgentsStore.setState({
     selectedAgentName: PAGE_AGENT_NAME,
@@ -48,8 +50,12 @@ const tag = (root: HTMLElement) => {
     set(sections[0], "identity");
     set(sections[1], "model-section");
     set(sections[2], "system-section");
-    set(scope.querySelector('textarea[rows="2"]'), "description");
-    set(scope.querySelector('textarea[rows="8"]'), "system");
+    const setField = (field: Element | null, part: string) => {
+      set(field, `${part}-field`);
+      set(field?.closest(".oc-field"), part);
+    };
+    setField(scope.querySelector('textarea[rows="2"]'), "description-input");
+    setField(scope.querySelector('textarea[rows="8"]'), "system");
     set(scope.querySelector('button[aria-label="Clear temperature override"]'), "temperature-clear");
     set(scope.querySelector('button[aria-label="Clear top p override"]'), "top-p-clear");
     set(scope.querySelector('button[aria-label="Clear max steps"]'), "steps-clear");

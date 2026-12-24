@@ -574,7 +574,7 @@ export function AgentsPage(props: AgentsPageProps) {
             <SettingsStackedField label={t("settings.common.field.description")} controlClass="w-full max-w-none">
               <View class="w-full" onFocusOut={requestSave}>
                 <Textarea
-                  testID={id("description")}
+                  testID={id("description-input")}
                   value={description()}
                   onChange={(value) => description.set(value)}
                   placeholder={runtimeDescription() || t("settings.agents.page.field.descriptionPlaceholder")}

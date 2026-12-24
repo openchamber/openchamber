@@ -6,6 +6,7 @@ import { CUSTOM_PROVIDER_FORM_ID } from "../../src/ui/custom-provider-form.state
 import reactDark from "../../units/custom-provider-form/react.dark.layout.json";
 import reactLight from "../../units/custom-provider-form/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 const ID = CUSTOM_PROVIDER_FORM_ID;
 const part = (name: string) => `id:${ID}-${name}`;
@@ -28,8 +29,7 @@ describe("CustomProviderForm", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("custom-provider-form");
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    expectReactTexts(app, reactLight.nodes);
   });
 
   test("a new provider has the create title, Save, and Back once", async () => {

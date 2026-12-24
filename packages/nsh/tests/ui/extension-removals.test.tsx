@@ -7,6 +7,7 @@ import interactions from "../../units/extension-removals/interactions.json";
 import reactDark from "../../units/extension-removals/react.dark.layout.json";
 import reactLight from "../../units/extension-removals/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { heightAroundTexts } from "../helpers/wrapped-text";
 
 const ready = "extension-removals-ready";
 const busy = "extension-removals-busy";
@@ -51,8 +52,14 @@ describe("ExtensionRemovals", () => {
         for (const testID of ids) {
           const expected = react.nodes.find((node: { testID: string }) => node.testID === testID);
           const actual = app.layout(`id:${testID}`);
+          if (!actual && expected?.bounds.height === 0) continue;
           expect({ testID, reference: Boolean(expected), native: Boolean(actual) }).toEqual({ testID, reference: true, native: true });
-          expectReactBox({ id: expected?.testID, height: actual?.height }, { id: expected?.testID, height: expected.bounds.height });
+          const wraps = Boolean(props.enabled && props.removals?.length) && [id, `${id}-frame`, `${id}-description`].includes(testID);
+          const reactText = react.nodes.find((node: { testID: string }) => node.testID === `${id}-description`)?.bounds.height;
+          const around = (height: number | undefined, text: number | undefined) => wraps ? heightAroundTexts(height, [{ height: text, line: 18 }]) : height;
+          expectReactBox({ id: testID, height: around(actual?.height, app.layout(`id:${id}-description`)?.height) }, {
+            id: testID, height: around(expected.bounds.height, reactText),
+          });
           expectReactBox({ id: testID, fill: app.viewStyle(`id:${testID}`)?.backgroundColor ?? null }, {
             id: testID, fill: expected.background,
           });

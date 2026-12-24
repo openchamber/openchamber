@@ -14,6 +14,7 @@ export const extensionFoldersFieldStates: readonly ExtensionFoldersFieldState[] 
   { kind: "install", id: "extension-folders-field-install", width: 420, direction: "ltr", folders: [], draft: "" },
   { kind: "install", id: "extension-folders-field-install-draft", width: 420, direction: "ltr", folders: ["/Users/dev/notes"], draft: "~/projects/work" },
   { kind: "install", id: "extension-folders-field-install-invalid", width: 420, direction: "ltr", folders: [], draft: "projects/work" },
+  { kind: "install", id: "extension-folders-field-install-long", width: 420, direction: "ltr", folders: [LONG_PATH], draft: "" },
   { kind: "section", id: "extension-folders-field-narrow", width: 220, direction: "ltr", folders: ["/Users/dev/projects/work", LONG_PATH], busy: false },
   { kind: "install", id: "extension-folders-field-rtl", width: 420, direction: "rtl", folders: ["/Users/dev/projects/work"], draft: "~/projects/work" },
 ];

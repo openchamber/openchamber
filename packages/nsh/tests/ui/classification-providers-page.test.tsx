@@ -4,14 +4,14 @@ import { t } from "../../src/lib/i18n";
 import { CLASSIFICATION_FRAME } from "../../src/ui/classification-providers-page.states";
 import reactLight from "../../units/classification-providers-page/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 const frame = { width: CLASSIFICATION_FRAME.width, height: CLASSIFICATION_FRAME.height };
 
 describe("ClassificationProvidersPage", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("classification-providers-page", frame);
-    const texts = app.texts().join("\n");
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    expectReactTexts(app, reactLight.nodes);
   });
 
   test("loads the routing state once on open", async () => {
@@ -28,7 +28,7 @@ describe("ClassificationProvidersPage", () => {
 
   test("a fallback says which provider is used instead", async () => {
     const app = await openUnit("classification-providers-page", frame);
-    expect(app.texts()).toContain(t("settings.classification.status.fallback", { provider: "OpenCode Zen" }));
+    expect(app.texts()).toContain(t("settings.classification.status.fallback", { provider: "OpenCode Zen promotion" }));
   });
 
   test("a usable source is picked once; a source without its key says so and offers its provider", async () => {

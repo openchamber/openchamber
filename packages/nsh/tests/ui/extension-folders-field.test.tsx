@@ -5,6 +5,7 @@ import { extensionFoldersFieldStates } from "../../src/ui/extension-folders-fiel
 import reactDark from "../../units/extension-folders-field/react.dark.layout.json";
 import reactLight from "../../units/extension-folders-field/react.light.layout.json";
 import { openUnit, pressDisabled, probeCount } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 const states = [...extensionFoldersFieldStates];
 
@@ -27,8 +28,7 @@ describe("ExtensionFoldersField", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("extension-folders-field");
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    expectReactTexts(app, reactLight.nodes);
   });
 
   test("with no folders it says the extension shows in every project", async () => {
@@ -43,6 +43,16 @@ describe("ExtensionFoldersField", () => {
     const remove = app.accessibility("id:extension-folders-field-folders-field-folder-0-remove");
     expect({ role: remove?.role, name: remove?.name }).toEqual({ role: "button", name: "Remove ~/projects/work" });
     expect(app.accessibility("id:extension-folders-field-folders-field-input")?.name).toBe("Folder to limit the extension to");
+  });
+
+  test("a long folder is cut short so its remove button stays inside the column", async () => {
+    const app = await openUnit("extension-folders-field");
+    for (const [id, index] of [["extension-folders-field-long", 0], ["extension-folders-field-narrow", 1], ["extension-folders-field-install-long", 0]] as const) {
+      const frame = app.layout(`id:${id}-frame`);
+      const remove = app.layout(`id:${id}-field-folder-${index}-remove`);
+      if (!frame || !remove) throw new Error(`${id} is not drawn`);
+      expect(remove.x + remove.width).toBeLessThanOrEqual(frame.x + frame.width);
+    }
   });
 
   test("removing a folder saves the rest once", async () => {

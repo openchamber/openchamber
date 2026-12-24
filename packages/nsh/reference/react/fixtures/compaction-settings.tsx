@@ -14,7 +14,7 @@ function installFetch() {
   globalThis.fetch = async (input, init) => {
     const request = new Request(input instanceof Request ? input : new URL(String(input), window.location.href), init);
     const pathname = new URL(request.url).pathname;
-    if (pathname.endsWith("/config") && request.method === "GET") return Response.json(compactionSettingsConfig);
+    if (pathname.endsWith("/config") && request.method === "GET") return Response.json([{ type: "document", info: compactionSettingsConfig }]);
     if (pathname === "/api/config/compaction") return Response.json({ success: true });
     if (pathname === "/api/opencode/compatibility") {
       return Response.json({ state: "compatible", version: COMPACTION_SETTINGS_OPENCODE_VERSION, installation: "managed", canInstall: false });
@@ -32,9 +32,9 @@ function tagParts(root: HTMLElement) {
     if (!section) continue;
     const triggers = section.querySelectorAll('[data-slot="select-trigger"]');
     SELECTS.forEach((name, index) => triggers[index]?.setAttribute("data-testid", `${id}-${name}`));
-    const boxes = section.querySelectorAll('[role="checkbox"]');
-    boxes[0]?.setAttribute("data-testid", `${id}-auto`);
-    boxes[1]?.setAttribute("data-testid", `${id}-background`);
+    section.querySelector('[data-settings-item="sessions.compaction-auto"]')?.setAttribute("data-testid", `${id}-auto`);
+    section.querySelector('[data-settings-item="sessions.background-compaction"]')?.setAttribute("data-testid", `${id}-background`);
+    section.querySelector(".typography-settings-description")?.setAttribute("data-testid", `${id}-description`);
   }
 }
 

@@ -7,6 +7,7 @@ import { DESKTOP_SERVER_STARTED_AT, desktopServerSettingsStates } from "../../sr
 import reactDark from "../../units/desktop-server-settings/react.dark.layout.json";
 import reactLight from "../../units/desktop-server-settings/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 const states = [...desktopServerSettingsStates];
 const RUNNING = "desktop-server-settings-running";
@@ -27,9 +28,7 @@ describe("DesktopServerSection", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("desktop-server-settings");
-    const texts = app.texts();
-    expect(reactLight.nodes.some((node: { text?: string | null }) => Boolean(node.text))).toBe(true);
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    expectReactTexts(app, reactLight.nodes);
   });
 
   test("the status line says what the server does, with a dot only for a known state", async () => {

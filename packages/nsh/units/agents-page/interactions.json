@@ -2,8 +2,8 @@
   { "id": "agents-page-loaded-temperature-cleared", "from": "agents-page-loaded", "steps": [{ "press": "agents-page-loaded-temperature-clear" }] },
   { "id": "agents-page-loaded-top-p-cleared", "from": "agents-page-loaded", "steps": [{ "press": "agents-page-loaded-top-p-clear" }] },
   { "id": "agents-page-loaded-steps-cleared", "from": "agents-page-loaded", "steps": [{ "press": "agents-page-loaded-steps-clear" }] },
-  { "id": "agents-page-loaded-description-focus", "from": "agents-page-loaded", "steps": [{ "focus": "agents-page-loaded-description" }] },
-  { "id": "agents-page-loaded-description-typed", "from": "agents-page-loaded", "steps": [{ "type": "agents-page-loaded-description", "text": " and checks the tests" }] },
+  { "id": "agents-page-loaded-description-focus", "from": "agents-page-loaded", "steps": [{ "focus": "agents-page-loaded-description-input" }] },
+  { "id": "agents-page-loaded-description-typed", "from": "agents-page-loaded", "steps": [{ "type": "agents-page-loaded-description-input", "text": " and checks the tests" }] },
   { "id": "agents-page-loaded-clear-hover", "from": "agents-page-loaded", "steps": [{ "hover": "agents-page-loaded-temperature-clear" }] },
   {
     "id": "agents-page-load-failed-retried",

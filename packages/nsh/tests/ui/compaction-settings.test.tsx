@@ -6,6 +6,8 @@ import { compactionSettingsStates } from "../../src/ui/compaction-settings.state
 import reactDark from "../../units/compaction-settings/react.dark.layout.json";
 import reactLight from "../../units/compaction-settings/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
+import { expectReactHeightAroundLines } from "../helpers/wrapped-text";
 
 const BASE = "compaction-settings-base";
 const loaded = (app: App) => app.waitUntil(() => app.accessibility(`id:${BASE}-keep`)?.disabled === false, { timeout: 2000 });
@@ -18,10 +20,15 @@ describe("CompactionSettings", () => {
       const ids = compactionSettingsStates.flatMap(({ id }) => [id, `${id}-keep`, `${id}-buffer`, `${id}-auto`, `${id}-background`]);
       for (const id of ids) {
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
-        if (!expected) continue;
-        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
-          id, height: expected.bounds.height, fill: expected.background,
-        });
+        if (!expected) throw new Error(`React layout is missing ${id}`);
+        const fill = app.viewStyle(`id:${id}`)?.backgroundColor ?? null;
+        if (compactionSettingsStates.some((state) => state.id === id)) {
+          const description = expectReactHeightAroundLines(app, react.nodes, `${id}-description`, { lines: [18.75] });
+          expectReactHeightAroundLines(app, react.nodes, id, { inside: [description] });
+          expectReactBox({ id, fill }, { id, fill: expected.background });
+          continue;
+        }
+        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill }, { id, height: expected.bounds.height, fill: expected.background });
       }
     });
   }
@@ -29,8 +36,7 @@ describe("CompactionSettings", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("compaction-settings");
     await loaded(app);
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    expectReactTexts(app, reactLight.nodes);
   });
 
   test("reads the config: a keep count outside the steps, a percent buffer, background off", async () => {
@@ -38,8 +44,8 @@ describe("CompactionSettings", () => {
     await loaded(app);
     expect(app.texts()).toContain("12.3K tokens");
     expect(app.texts()).toContain("20%");
-    expect(app.accessibility(`id:${BASE}-background`)?.checked).toBe("false");
-    expect(app.accessibility(`id:${BASE}-auto`)?.checked).toBe("true");
+    expect(app.accessibility(`id:${BASE}-background`)?.pressed).toBe("false");
+    expect(app.accessibility(`id:${BASE}-auto`)?.pressed).toBe("true");
   });
 
   test("turning auto off writes it once and disables the buffer and background", async () => {

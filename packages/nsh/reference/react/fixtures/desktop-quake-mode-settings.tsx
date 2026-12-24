@@ -10,6 +10,7 @@ import { desktopQuakeModeSettingsStates, type DesktopQuakeModeSettingsState } fr
 import { Tag, Tagger } from "./tag";
 
 useUIStore.setState({ shortcutOverrides: {} });
+Object.defineProperty(navigator, "userAgent", { configurable: true, value: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)" });
 
 const HEIGHT_BY_TITLE = new Map([
   ["30%", "0.3"],

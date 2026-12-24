@@ -10,6 +10,7 @@ import interactions from "../../units/account-export-section/interactions.json";
 import reactDark from "../../units/account-export-section/react.dark.layout.json";
 import reactLight from "../../units/account-export-section/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 import { expectReactBox } from "../helpers/react-box";
 import { expectHeightsAndFills, expectHoverFill } from "../helpers/reference-a";
 import type { ReferenceDump } from "../helpers/reference-a";
@@ -58,7 +59,7 @@ describe("AccountExportSection", () => {
       }
       expectHeightsAndFills(app, reference, ids);
       expect(reference.nodes.some((node: { text?: string | null }) => Boolean(node.text))).toBe(true);
-      for (const node of reference.nodes) if (node.text) expect(app.texts()).toContain(node.text);
+      expectReactTexts(app, reference.nodes);
     });
 
     test(`uses the React outline hover fill (${scheme})`, async () => {

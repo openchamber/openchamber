@@ -1,6 +1,6 @@
 import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
-import { expectReactText } from "../helpers/react-text";
+import { expectReactTexts } from "../helpers/react-text";
 
 import { commandsPageStates } from "../../src/ui/commands-page.states";
 import reactDark from "../../units/commands-page/react.dark.layout.json";
@@ -8,7 +8,7 @@ import reactLight from "../../units/commands-page/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
 
 const states = [...commandsPageStates];
-const PARTS = ["description", "template", "subagent", "template-hint", "variant"];
+const PARTS = ["description", "description-field", "template", "template-field", "subagent", "template-hint", "variant"];
 const ids = [...states.map(({ id }) => id), ...states.flatMap(({ id }) => PARTS.map((part) => `${id}-${part}`))];
 const TEMPLATE = "id:commands-page-base-template";
 const DESCRIPTION = "id:commands-page-base-description";
@@ -23,8 +23,7 @@ describe("CommandsPage", () => {
           expect({ id, shown: app.count(`id:${id}`) }).toEqual({ id, shown: 0 });
           continue;
         }
-        const box = id.endsWith("-description") || id.endsWith("-template") ? `id:${id}-field` : `id:${id}`;
-        expectReactBox({ id, height: app.layout(box)?.height, fill: app.viewStyle(box)?.backgroundColor ?? null }, {
+        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
           id, height: expected.bounds.height, fill: expected.background,
         });
       }
@@ -33,8 +32,7 @@ describe("CommandsPage", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("commands-page");
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
+    expectReactTexts(app, reactLight.nodes);
   });
 
   test("an existing command shows its name as the title and fills the form from it", async () => {
