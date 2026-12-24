@@ -208,6 +208,10 @@ public class MainActivity extends BridgeActivity {
         // content. Swap in ours before the bridge resolves the WebView by id.
         setContentView(R.layout.activity_main);
         super.load();
+        WindowBackground background = WindowBackground.saved(this);
+        if (background != null) {
+            getBridge().executeOnMainThread(() -> background.apply(this, getBridge().getWebView()));
+        }
         // Capacitor's camera chooser leaves its photo files behind; this client owns them.
         getBridge().getWebView().setWebChromeClient(new CameraCaptureChromeClient(getBridge()));
         // Before the first page commits, so the app's document gets window.ocPictureSave.

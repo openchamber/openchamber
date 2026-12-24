@@ -20,7 +20,7 @@ import { syncSessionKnowledge } from "@/lib/sessionKnowledgeApi"
 import { fetchResponseStyleInstruction } from "@/lib/responseStyle"
 import { attachmentFilePart, filesForModel } from "./model-attachment-paths"
 import { useGlobalSessionsStore, resolveGlobalSessionDirectory } from "@/stores/useGlobalSessionsStore"
-import { isDirectoryUnknown, useDirectoryStore } from "@/stores/useDirectoryStore"
+import { isDirectoryOfAnotherRuntime, isDirectoryUnknown, useDirectoryStore } from "@/stores/useDirectoryStore"
 import { fileDraftSessionInFolder } from "./draft-folder-target"
 import { useSessionTabsStore } from "@/stores/useSessionTabsStore"
 import {
@@ -1287,7 +1287,7 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
     const admitted = restoredSessionId && isSessionDirectoryAdmitted(restoredDirectory, useProjectsStore.getState().projects, availableWorktreesByProject)
     if (restoredDirectory && (!restoredSessionId || admitted)) {
       useDirectoryStore.getState().setDirectory(restoredDirectory, { showOverlay: false })
-    } else if (previousRuntimeKey && previousRuntimeKey !== key && !isTransientRuntimeKey(previousRuntimeKey)) {
+    } else if (previousRuntimeKey && isDirectoryOfAnotherRuntime(previousRuntimeKey, key)) {
       useDirectoryStore.getState().resetForRuntimeSwitch()
     }
     set({

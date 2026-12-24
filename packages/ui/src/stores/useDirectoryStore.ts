@@ -4,7 +4,8 @@ import { opencodeClient } from '@/lib/opencode/client';
 import { getNormalizedParentDirectory, normalizePath } from '@/lib/pathNormalization';
 import { getDesktopHomeDirectory, isVSCodeRuntime } from '@/lib/desktop';
 import { getVSCodeBootstrapConfig, isVSCodeWithoutWorkspace } from '@/lib/vscodeBootstrap';
-import { getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
+import { getRuntimeKey, isBundledAppPage, isTransientRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
+import { isLastDirectoryOwnedBy, writeLastDirectory } from '@/lib/lastDirectory';
 import { updateDesktopSettings } from '@/lib/persistence';
 import { getChatsRoot, resolveChatsRootDirectory } from '@/lib/chatDirectories';
 import { useFileSearchStore } from '@/stores/useFileSearchStore';
@@ -57,6 +58,12 @@ const persistedLastDirectory = safeStorage.getItem('lastDirectory');
 const initialHasPersistedDirectory =
   typeof persistedLastDirectory === 'string' && persistedLastDirectory.length > 0;
 
+
+export const isDirectoryOfAnotherRuntime = (previousKey: string, key: string): boolean => {
+  if (previousKey === key) return false;
+  if (!isTransientRuntimeKey(previousKey)) return true;
+  return isBundledAppPage() && !isTransientRuntimeKey(key) && !isLastDirectoryOwnedBy(safeStorage, key);
+};
 
 const invalidateFileSearchCache = (scope?: string | null) => {
   try {
@@ -259,7 +266,7 @@ export const useDirectoryStore = create<DirectoryStore>()(
           const alreadyCurrent = state.directoryHistory[state.historyIndex] === resolvedPath;
           const newHistory = alreadyCurrent ? state.directoryHistory : [...state.directoryHistory.slice(0, state.historyIndex + 1), resolvedPath];
 
-          safeStorage.setItem('lastDirectory', resolvedPath);
+          writeLastDirectory(safeStorage, resolvedPath);
           void updateDesktopSettings({ lastDirectory: resolvedPath });
 
           return {
@@ -282,7 +289,7 @@ export const useDirectoryStore = create<DirectoryStore>()(
           opencodeClient.setDirectory(newDirectory);
           invalidateFileSearchCache();
 
-          safeStorage.setItem('lastDirectory', newDirectory);
+          writeLastDirectory(safeStorage, newDirectory);
 
           void updateDesktopSettings({ lastDirectory: newDirectory });
 
@@ -305,7 +312,7 @@ export const useDirectoryStore = create<DirectoryStore>()(
           opencodeClient.setDirectory(newDirectory);
           invalidateFileSearchCache();
 
-          safeStorage.setItem('lastDirectory', newDirectory);
+          writeLastDirectory(safeStorage, newDirectory);
 
           void updateDesktopSettings({ lastDirectory: newDirectory });
 
@@ -341,7 +348,7 @@ export const useDirectoryStore = create<DirectoryStore>()(
         const directory = noProjectDirectory(homeDir, chatsRoot);
         opencodeClient.setDirectory(directory);
         invalidateFileSearchCache();
-        safeStorage.removeItem('lastDirectory');
+        writeLastDirectory(safeStorage, null);
         void updateDesktopSettings({ lastDirectory: '' });
         set((state) => {
           const alreadyCurrent = state.directoryHistory[state.historyIndex] === directory;
@@ -417,7 +424,7 @@ export const useDirectoryStore = create<DirectoryStore>()(
           opencodeClient.setDirectory(nextDirectory);
           invalidateFileSearchCache();
           if (!shouldReplaceCurrent) {
-            safeStorage.setItem('lastDirectory', nextDirectory);
+            writeLastDirectory(safeStorage, nextDirectory);
             void updateDesktopSettings({ lastDirectory: nextDirectory });
           }
         }
@@ -473,6 +480,7 @@ const leaveDirectoryIfMissing = async (): Promise<void> => {
   const runtimeKey = getRuntimeKey();
   const directory = useDirectoryStore.getState().currentDirectory;
   if (!directory || isVSCodeRuntime()) return;
+  if (isBundledAppPage() && directory === getChatsRoot()) return;
   const availability = await opencodeClient.getLocationAvailability(directory);
   if (availability !== 'missing'
     || getRuntimeKey() !== runtimeKey
