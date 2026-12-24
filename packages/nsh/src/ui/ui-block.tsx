@@ -1,4 +1,4 @@
-import { context, effect, signal, Text, untracked, View } from "nsh";
+import { computed, context, effect, signal, Text, untracked, View } from "nsh";
 import type { JSX } from "nsh";
 import type { z } from "zod";
 import { z as zod } from "zod";
@@ -13,11 +13,9 @@ import {
   cardDecision,
   decisionOf,
   decisionTitles,
-  DEFAULT_TIME,
   NO_EXTENSION_BLOCKS,
   noteSlot,
   parseUiBlock,
-  sliderStart,
 } from "@/components/chat/uiBlocks/catalog";
 import type { BlockPath, BlockValue, ExtensionBlocks } from "@/components/chat/uiBlocks/catalog";
 import {
@@ -26,23 +24,23 @@ import {
   describeUiBlockReplyAnswer,
   pageAnswerNamesButton,
 } from "@/components/chat/uiBlocks/answer";
+import type { Chosen, FormState, Notes } from "@/components/chat/uiBlocks/blockForm";
 import type { UiBlockAnswer, UiBlockAnswerData, UiBlockFieldValue, UiBlockReplyAnswerData } from "@/components/chat/uiBlocks/answer";
 import { localizedProblem } from "@/components/chat/uiBlocks/strayQuote";
 import type { ReplyDraftStorage } from "@/hooks/useReplyDraftPersistence";
 
 import { direction, t, translate } from "../lib/i18n";
+import { memo } from "../state/bind";
 import { Button as UiButton } from "./button";
-import { Choice } from "./choice-field";
 import { cx } from "./class-names";
-import { DatePicker, TimePill } from "./date-time/date-time";
-import { calendarPreferences } from "./date-time/calendar-preferences";
 import { ExtensionBlockFrame } from "./extension-block-frame";
 import { Icon } from "./icon";
-import { Input as FieldInput } from "./input/input";
 import { MarkdownContent } from "./markdown-renderer";
-import { NoteField, NoteOnlyButton, NoteToggle, ShortTextarea } from "./note-field";
+import { NoteField, NoteOnlyButton, NoteToggle } from "./note-field";
 import { SortableTabsStrip } from "./sortable-tabs-strip";
 import { BarChart } from "./ui-block-bars";
+import { BlockChoice, DateInput, Input, Slider } from "./ui-block-fields";
+import { FormContext, TestIDContext } from "./ui-block-form";
 import { Box } from "./ui-block-frame";
 import { formatNumber, formatWithUnit, InCardContext, parseProps, plotColor } from "./ui-block-kit";
 import type { NodeProps } from "./ui-block-kit";
@@ -54,43 +52,6 @@ import { BADGE, badgeSize, badgeTone, blockSurface, inlineBadgeTone, META, MICRO
 export type UiBlockHost =
   | { kind: "page"; submit: ((answer: UiBlockAnswer) => Promise<void>) | null; answered: UiBlockAnswerData | null }
   | { kind: "reply"; submit: ((answer: UiBlockReplyAnswerData, text: string) => Promise<void>) | null; answered: UiBlockReplyAnswerData | null };
-
-export type Chosen = ReadonlyMap<string, string | null>;
-export type Notes = ReadonlyMap<string, string>;
-
-export type FormState = {
-  values: Record<string, UiBlockFieldValue>;
-  setValue: (name: string, value: UiBlockFieldValue) => void;
-  press: (button: string, value?: string) => void;
-  disabled: boolean;
-  chosen: Chosen;
-  folds: boolean;
-  titles: ReadonlySet<string>;
-  notes: Notes;
-  setNote: (decision: string, note: string) => void;
-  answerWithNote: (decision: string) => void;
-  reopen: (decision: string) => void;
-  fieldNotes: Notes;
-  setFieldNote: (name: string, note: string) => void;
-};
-
-const EMPTY_FORM: FormState = {
-  values: {},
-  setValue: () => undefined,
-  press: () => undefined,
-  disabled: true,
-  chosen: new Map(),
-  folds: false,
-  titles: new Set(),
-  notes: new Map(),
-  setNote: () => undefined,
-  answerWithNote: () => undefined,
-  reopen: () => undefined,
-  fieldNotes: new Map(),
-  setFieldNote: () => undefined,
-};
-
-export const FormContext = context<() => FormState>(() => EMPTY_FORM);
 
 const noHost: UiBlockHost = { kind: "reply", submit: null, answered: null };
 
@@ -124,12 +85,22 @@ function Markdown(props: { source?: string; class?: string }) {
 const isButtonNode = (value: BlockValue) => blockNode.safeParse(value).data?.typeName === "Button";
 
 const PathContext = context<BlockPath>("");
-type Slot = { parent: BlockPath; index: number; element: JSX.Element | null; trailing?: JSX.Element | null };
-const SlotContext = context<Slot | null>(null);
-const RowTrailingContext = context<JSX.Element | null>(null);
+type Slot = {
+  parent: BlockPath;
+  index: number;
+  element?: () => JSX.Element | null;
+  hasTrailing: () => boolean;
+  trailing: () => JSX.Element | null;
+};
+const samePlace = (a: { parent: BlockPath; index: number } | null, b: { parent: BlockPath; index: number } | null) =>
+  a === b || (a !== null && b !== null && a.parent === b.parent && a.index === b.index);
+const NO_SLOT = () => null;
+const SlotContext = context<() => Slot | null>(NO_SLOT);
+const RowTrailingContext = context<() => Slot | null>(NO_SLOT);
 const StatsRowContext = context<boolean>(false);
 const CardTitleContext = context<string>("");
-const WaitingFormContext = context<{ endPath: BlockPath | null; end: JSX.Element | null } | null>(null);
+type WaitingForm = { waits: () => boolean; endPath: () => BlockPath | null; end: () => JSX.Element };
+const WaitingFormContext = context<WaitingForm | null>(null);
 
 type ExtensionContextValue = {
   blocks: ExtensionBlocks;
@@ -146,10 +117,8 @@ const ExtensionBlocksContext = context<() => ExtensionContextValue>(() => ({
 }));
 
 function Children(props: { nodes: BlockValue[]; skip?: number }) {
-  const path = PathContext();
-  const slot = SlotContext();
   const groups = () => {
-    const out: Array<Array<{ node: BlockValue; index: number }>> = [];
+    const out: ChildGroup[] = [];
     props.nodes.forEach((node, index) => {
       if (index < (props.skip ?? 0)) return;
       const last = out.at(-1);
@@ -159,39 +128,40 @@ function Children(props: { nodes: BlockValue[]; skip?: number }) {
     });
     return out;
   };
+  return <Each of={groups()}>{(group) => <ChildRun group={group()} />}</Each>;
+}
+
+type ChildGroup = Array<{ node: BlockValue; index: number }>;
+
+function ChildRun(props: { group: ChildGroup }) {
+  const path = PathContext();
+  const slot = SlotContext();
+  const group = untracked(() => props.group);
+  const first = group[0];
+  if (!first) return null;
+  const here = memo(() => {
+    const current = slot();
+    return current && current.parent === path && current.index === first.index ? current : null;
+  });
   const child = ({ node, index }: { node: BlockValue; index: number }) => (
     <PathContext.Provider value={blockPath(path, index)}>
       <Node value={node} />
     </PathContext.Provider>
   );
+  const buttons = isButtonNode(first.node);
+  const inRow = memo(() => group.length > 1 || (buttons && (here()?.hasTrailing() ?? false)));
   return (
     <>
-      <Each of={groups()}>
-        {(entry) => {
-          const group = entry();
-          const first = group[0];
-          if (!first) return null;
-          const here = slot && slot.parent === path && slot.index === first.index ? slot : null;
-          const trailing = here?.trailing ?? null;
-          const drawn =
-            group.length > 1 || (trailing && isButtonNode(first.node)) ? (
-              <View class="flex-row flex-wrap items-center gap-2">
-                {group.map(child)}
-                {trailing}
-              </View>
-            ) : trailing ? (
-              <RowTrailingContext.Provider value={trailing}>{child(first)}</RowTrailingContext.Provider>
-            ) : (
-              child(first)
-            );
-          return (
-            <>
-              {here?.element ?? null}
-              {drawn}
-            </>
-          );
-        }}
-      </Each>
+      {() => here()?.element?.() ?? null}
+      {() =>
+        inRow() ? (
+          <View class="flex-row flex-wrap items-center gap-2">
+            {group.map(child)}
+            {() => here()?.trailing() ?? null}
+          </View>
+        ) : (
+          <RowTrailingContext.Provider value={here}>{child(first)}</RowTrailingContext.Provider>
+        )}
     </>
   );
 }
@@ -230,7 +200,7 @@ function Row(props: NodeProps) {
       return (
         <View class="grid gap-3" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(10rem, 1fr))" }}>
           <StatsRowContext.Provider value={true}>
-            <RowTrailingContext.Provider value={null}>
+            <RowTrailingContext.Provider value={NO_SLOT}>
               {value.children.map((node, index) => (
                 <PathContext.Provider value={blockPath(path, index)}>
                   <Node value={node} />
@@ -248,7 +218,7 @@ function Row(props: NodeProps) {
     );
     return (
       <View class="flex-row flex-wrap items-stretch gap-3">
-        <RowTrailingContext.Provider value={null}>
+        <RowTrailingContext.Provider value={NO_SLOT}>
           {groups().map((group) => {
             const first = group[0];
             if (!first) return null;
@@ -264,7 +234,10 @@ function Row(props: NodeProps) {
             return wrapper ? <View class={wrapper}>{child(first)}</View> : child(first);
           })}
         </RowTrailingContext.Provider>
-        {!trailing ? null : <View class="self-center">{trailing}</View>}
+        {() => {
+          const beside = trailing();
+          return beside?.hasTrailing() ? <View class="self-center">{() => beside.trailing()}</View> : null;
+        }}
       </View>
     );
   };
@@ -279,13 +252,25 @@ function CardTitle(props: { title: string; class?: string }) {
 function Card(props: NodeProps) {
   const form = FormContext();
   const path = PathContext();
-  return () => {
-    const value = parseProps(blockProps.Card, props.props);
-    if (!value) return null;
-    const card: BlockValue = { type: "element", typeName: "Card", props: { title: value.title, children: value.children } };
+  const parsed = computed(() => parseProps(blockProps.Card, props.props));
+  const asNode = computed<BlockValue>(() => {
+    const value = parsed();
+    return value ? { type: "element", typeName: "Card", props: { title: value.title, children: value.children } } : null;
+  });
+  const decisionNow = memo(() => {
     const state = form();
-    const decision = state.folds ? cardDecision(card, state.titles) : null;
-    if (decision !== null && state.chosen.has(decision)) return <AnsweredCard title={value.title} decision={decision} />;
+    return state.folds ? cardDecision(asNode(), state.titles) : null;
+  });
+  const answered = memo(() => {
+    const decision = decisionNow();
+    return decision !== null && form().chosen.has(decision);
+  });
+  return () => {
+    const value = parsed();
+    if (!value) return null;
+    const card = asNode();
+    const decision = decisionNow();
+    if (decision !== null && answered()) return <AnsweredCard title={value.title} decision={decision} />;
     const badges = value.title ? value.children.findIndex((child) => !isBadgeNode(child)) : 0;
     const headerBadges = badges === -1 ? value.children.length : badges;
     const body = () => <Children nodes={value.children} skip={headerBadges} />;
@@ -318,35 +303,41 @@ function Card(props: NodeProps) {
 function CardNoteSlot(props: { decision: string; card: BlockValue; children: JSX.Element }) {
   const form = FormContext();
   const path = PathContext();
-  const open = signal(untracked(() => (form().notes.get(props.decision) ?? "") !== ""));
+  const outer = SlotContext();
+  const note = () => form().notes.get(props.decision) ?? "";
+  const disabled = memo(() => form().disabled);
+  const open = signal(untracked(note) !== "");
   const opened = signal(false);
-  return () => {
-    const state = form();
-    const note = state.notes.get(props.decision) ?? "";
-    const place = noteSlot(props.card);
-    if (!place || (state.disabled && !note)) return props.children;
-    const element = open() ? (
-      <NoteField value={note} disabled={state.disabled} onChange={(value: string) => state.setNote(props.decision, value)} rows={1} autoFocus={opened()} />
-    ) : null;
-    const trailing = state.disabled ? null : !open() ? (
-      <UiButton
-        variant="ghost"
-        size="icon"
-        class="text-muted-foreground hover:bg-transparent hover:text-foreground"
-        accessibilityLabel={t("chat.uiBlock.note.add")}
-        onPress={() => {
-          open.set(true);
-          opened.set(true);
-        }}
-      >
-        <Icon name="sticky-note" class="size-4" />
-      </UiButton>
-    ) : (
-      <NoteOnlyButton note={note} onAnswer={() => state.answerWithNote(props.decision)} />
-    );
-    const slot: Slot = { parent: place.parent ? `${path}/${place.parent}` : path, index: place.index, element, trailing };
-    return <SlotContext.Provider value={slot}>{props.children}</SlotContext.Provider>;
+  effect(() => { if (note() !== "") open.set(true); });
+  const place = untracked(() => noteSlot(props.card));
+  const own: Slot | null = place && {
+    parent: place.parent ? `${path}/${place.parent}` : path,
+    index: place.index,
+    element: () =>
+      open() ? (
+        <NoteField value={note()} disabled={disabled()} onChange={(value: string) => untracked(form).setNote(props.decision, value)} rows={1} autoFocus={untracked(opened)} />
+      ) : null,
+    hasTrailing: () => !disabled(),
+    trailing: () =>
+      disabled() ? null : open() ? (
+        <NoteOnlyButton note={note()} onAnswer={() => untracked(form).answerWithNote(props.decision)} />
+      ) : (
+        <UiButton
+          variant="ghost"
+          size="icon"
+          class="text-muted-foreground hover:bg-transparent hover:text-foreground"
+          accessibilityLabel={t("chat.uiBlock.note.add")}
+          onPress={() => {
+            opened.set(true);
+            open.set(true);
+          }}
+        >
+          <Icon name="sticky-note" class="size-4" />
+        </UiButton>
+      ),
   };
+  const slot = memo(() => (own && !(disabled() && !note()) ? own : outer()));
+  return <SlotContext.Provider value={slot}>{props.children}</SlotContext.Provider>;
 }
 
 const ANSWERED_ROW_WIDE = 512;
@@ -354,52 +345,53 @@ const ANSWERED_ROW_WIDE = 512;
 function AnsweredCard(props: { title: string; decision: string }) {
   const form = FormContext();
   const width = signal(0);
-  return () => {
-    const state = form();
-    const button = state.chosen.get(props.decision) ?? null;
-    const note = state.notes.get(props.decision)?.trim() ?? "";
-    const wide = width() >= ANSWERED_ROW_WIDE;
-    const icon = <Icon name="checkbox-circle" class="size-4 shrink-0 text-status-success" />;
-    const answer = (
-      <Text class={cx("min-w-0 truncate text-[13.5px] leading-[20px] font-medium text-primary-text", wide ? "max-w-[50%] flex-none" : "flex-1")}>
-        {button ?? t("chat.uiBlock.note.label")}
-      </Text>
-    );
-    const change = state.disabled ? null : (
+  const wide = memo(() => width() >= ANSWERED_ROW_WIDE);
+  const button = memo(() => form().chosen.get(props.decision) ?? null);
+  const note = memo(() => form().notes.get(props.decision)?.trim() ?? "");
+  const changes = memo(() => !form().disabled);
+  const icon = () => <Icon name="checkbox-circle" class="size-4 shrink-0 text-status-success" />;
+  const answer = () => (
+    <Text class={cx("min-w-0 truncate text-[13.5px] leading-[20px] font-medium text-primary-text", wide() ? "max-w-[50%] flex-none" : "flex-1")}>
+      {button() ?? t("chat.uiBlock.note.label")}
+    </Text>
+  );
+  const change = () => (
+    <If when={changes()}>
       <UiButton
         variant="ghost"
         size="xs"
         class="shrink-0 text-muted-foreground hover:bg-transparent hover:text-foreground"
         label={t("chat.uiBlock.change")}
-        onPress={() => state.reopen(props.decision)}
+        onPress={() => untracked(form).reopen(props.decision)}
       />
-    );
-    return (
-      <Box class="gap-0.5">
-        <View
-          class={cx("flex-row items-center gap-x-2 gap-y-0.5", wide ? "flex-nowrap" : "flex-wrap")}
-          onLayout={(event) => width.set(event.bounds.size.width)}
-        >
-          {wide ? (
+    </If>
+  );
+  return (
+    <Box class="gap-0.5">
+      <View
+        class={cx("flex-row items-center gap-x-2 gap-y-0.5", wide() ? "flex-nowrap" : "flex-wrap")}
+        onLayout={(event) => width.set(event.bounds.size.width)}
+      >
+        {() =>
+          wide() ? (
             <>
-              {icon}
+              {icon()}
               <CardTitle title={props.title} class="min-w-0 flex-1 truncate" />
-              {answer}
-              {change}
+              {answer()}
+              {change()}
             </>
           ) : (
             <>
               <CardTitle title={props.title} class="min-w-0 basis-full" />
-              {icon}
-              {answer}
-              {change}
+              {icon()}
+              {answer()}
+              {change()}
             </>
           )}
-        </View>
-        {note ? <Text class={cx("line-clamp-2 ps-6 text-muted-foreground", META)}>{note}</Text> : null}
-      </Box>
-    );
-  };
+      </View>
+      <If when={note() !== ""}><Text class={cx("line-clamp-2 ps-6 text-muted-foreground", META)}>{note()}</Text></If>
+    </Box>
+  );
 }
 
 function BlockText(props: NodeProps) {
@@ -705,28 +697,36 @@ function Tabs(props: NodeProps) {
   const path = PathContext();
   const slot = SlotContext();
   const active = signal("0");
-  return () => {
-    const value = parseProps(blockProps.Tabs, props.props);
-    if (!value) return null;
-    const tabs = value.tabs.flatMap((node) => {
+  const value = computed(() => parseProps(blockProps.Tabs, props.props));
+  const tabs = computed(() =>
+    (value()?.tabs ?? []).flatMap((node) => {
       const tab = blockProps.Tab.safeParse(blockNode.safeParse(node).data?.props);
       return tab.success ? [{ ...tab.data, node }] : [];
-    });
-    const activeIndex = Number(active()) < tabs.length ? Number(active()) : 0;
-    const current = tabs[activeIndex];
-    const next =
-      !waiting || activeIndex >= tabs.length - 1 ? null : (
-        <UiButton variant="outline" class="w-fit" label={t("chat.questionCard.next")} onPress={() => active.set(String(activeIndex + 1))} />
-      );
-    const run = next && current ? noteSlot(current.node) : null;
-    const tabSlot: Slot | null = run?.parent === "" ? { parent: path, index: run.index, element: null, trailing: next } : null;
-    const footer = tabSlot ? null : (next ?? (waiting?.endPath === path ? waiting.end : null));
+    }));
+  const activeIndex = memo(() => (Number(active()) < tabs().length ? Number(active()) : 0));
+  const current = memo(() => tabs()[activeIndex()]);
+  const goesOn = memo(() => Boolean(waiting?.waits()) && activeIndex() < tabs().length - 1);
+  const next = () =>
+    goesOn() ? <UiButton variant="outline" class="w-fit" label={t("chat.questionCard.next")} onPress={() => active.set(String(untracked(activeIndex) + 1))} /> : null;
+  const run = memo(() => {
+    const tab = current();
+    const found = goesOn() && tab ? noteSlot(tab.node) : null;
+    return found?.parent === "" ? found : null;
+  }, samePlace);
+  const tabSlot = memo<Slot | null>(() => {
+    const place = run();
+    return place && { parent: path, index: place.index, hasTrailing: goesOn, trailing: next };
+  });
+  const footer = memo(() => (tabSlot() ? null : goesOn() ? "next" : waiting?.endPath() === path ? "end" : null));
+  const contentSlot = () => tabSlot() ?? slot();
+  return () => {
+    if (!value()) return null;
     return (
       <View class="gap-2">
         <SortableTabsStrip
-          items={tabs.map((tab, index) => ({ id: String(index), label: tab.label }))}
-          activeId={current ? String(activeIndex) : null}
-          label={tabs.map((tab) => tab.label).join(", ")}
+          items={tabs().map((tab, index) => ({ id: String(index), label: tab.label }))}
+          activeId={current() ? String(activeIndex()) : null}
+          label={tabs().map((tab) => tab.label).join(", ")}
           closeLabel={(label) => label}
           onSelect={(id) => active.set(id)}
           variant="active-pill"
@@ -735,143 +735,21 @@ function Tabs(props: NodeProps) {
           pillSize="toolbar"
           class="h-7 max-w-full flex-none self-start"
         />
-        {current || footer ? (
+        <If when={Boolean(current()) || footer() !== null}>
           <Box class="gap-3">
-            {current ? (
-              <InCardContext.Provider value={true}>
-                <SlotContext.Provider value={tabSlot ?? slot}>
-                  <Children nodes={current.children} />
-                </SlotContext.Provider>
-              </InCardContext.Provider>
-            ) : null}
-            {footer}
+            {() => {
+              const tab = current();
+              return tab ? (
+                <InCardContext.Provider value={true}>
+                  <SlotContext.Provider value={contentSlot}>
+                    <Children nodes={tab.children} />
+                  </SlotContext.Provider>
+                </InCardContext.Provider>
+              ) : null;
+            }}
+            {() => (footer() === "next" ? next() : footer() === "end" ? waiting?.end() ?? null : null)}
           </Box>
-        ) : null}
-      </View>
-    );
-  };
-}
-
-function BlockChoice(props: NodeProps) {
-  const form = FormContext();
-  const testID = TestIDContext();
-  return <Choice props={props.props} form={form()} testID={testID ? `${testID}-choice` : undefined} />;
-}
-
-function Input(props: NodeProps) {
-  const form = FormContext();
-  return () => {
-    const value = parseProps(blockProps.Input, props.props);
-    if (!value) return null;
-    const state = form();
-    const current = state.values[value.name];
-    const text = Array.isArray(current) ? current.join(", ") : (current ?? "");
-    const onChange = (next: string) => state.setValue(value.name, next);
-    return (
-      <View class="gap-1">
-        {value.label ? <Text class={cx("font-medium text-foreground", META)}>{value.label}</Text> : null}
-        {value.multiline ? (
-          <ShortTextarea rows={2} value={text} placeholder={value.placeholder} disabled={state.disabled} onChange={(event) => onChange(event.target.value)} />
-        ) : (
-          <FieldInput value={text} placeholder={value.placeholder} disabled={state.disabled} label={value.label || value.name} onChange={onChange} />
-        )}
-      </View>
-    );
-  };
-}
-
-function DateInput(props: NodeProps) {
-  const form = FormContext();
-  const pendingTime = signal(DEFAULT_TIME);
-  const { use24Hour } = calendarPreferences();
-  return () => {
-    const value = parseProps(blockProps.DateInput, props.props);
-    if (!value) return null;
-    const state = form();
-    const current = state.values[value.name];
-    const text = Array.isArray(current) ? "" : (current ?? "");
-    const date = text.slice(0, 10);
-    const time = text.slice(11, 16) || pendingTime();
-    const set = (nextDate: string, nextTime: string) => {
-      if (!state.disabled) state.setValue(value.name, value.time ? `${nextDate}T${nextTime}` : nextDate);
-    };
-    return (
-      <View class="gap-1">
-        {value.label ? <Text class={cx("font-medium text-foreground", META)}>{value.label}</Text> : null}
-        <View class="min-w-0 flex-row flex-wrap items-center gap-2">
-          <DatePicker
-            value={date}
-            onChange={(nextDate) => set(nextDate, time)}
-            placeholder={t("sessions.scheduledTasks.editor.date.placeholder")}
-            ariaLabel={value.label || value.name}
-            disabled={state.disabled}
-          />
-          {value.time ? (
-            <TimePill
-              value={time}
-              use24Hour={use24Hour}
-              hourAriaLabel={t("sessions.scheduledTasks.editor.time.hourAria")}
-              minuteAriaLabel={t("sessions.scheduledTasks.editor.time.minuteAria")}
-              periodAriaLabel={t("sessions.scheduledTasks.editor.time.periodAria")}
-              amLabel={t("sessions.scheduledTasks.editor.time.period.am")}
-              pmLabel={t("sessions.scheduledTasks.editor.time.period.pm")}
-              onChange={(nextTime) => {
-                pendingTime.set(nextTime);
-                if (date) set(date, nextTime);
-              }}
-            />
-          ) : null}
-        </View>
-      </View>
-    );
-  };
-}
-
-function Slider(props: NodeProps) {
-  const form = FormContext();
-  const width = signal(0);
-  return () => {
-    const value = parseProps(blockProps.Slider, props.props);
-    if (!value) return null;
-    const state = form();
-    const stored = Number(state.values[value.name]);
-    const position = Number.isFinite(stored) ? stored : sliderStart(value);
-    const stepSize = value.step ?? 1;
-    const share = value.max === value.min ? 0 : (position - value.min) / (value.max - value.min);
-    const setAt = (x: number) => {
-      const widthNow = untracked(width);
-      if (state.disabled || widthNow <= 0) return;
-      const raw = value.min + Math.min(1, Math.max(0, x / widthNow)) * (value.max - value.min);
-      const snapped = Math.round((raw - value.min) / stepSize) * stepSize + value.min;
-      state.setValue(value.name, String(Number(snapped.toPrecision(12))));
-    };
-    return (
-      <View class="max-w-md gap-1.5">
-        <View class={cx("flex-row items-baseline justify-between gap-3", META)}>
-          <Text class="font-medium text-foreground">{value.label || value.name}</Text>
-          <Text class="font-semibold tabular-nums text-foreground">{formatWithUnit(position, value.unit)}</Text>
-        </View>
-        <View
-          role="adjustable"
-          accessibilityLabel={value.label || value.name}
-          accessibilityValue={{ now: position, min: value.min, max: value.max }}
-          accessibilityState={{ disabled: state.disabled }}
-          accessibilityActions={[{ name: "increment" }, { name: "decrement" }]}
-          onAccessibilityAction={(event) => {
-            const next = event.actionName === "increment" ? position + stepSize : position - stepSize;
-            if (!state.disabled) state.setValue(value.name, String(Math.min(value.max, Math.max(value.min, next))));
-          }}
-          onLayout={(event) => width.set(event.bounds.size.width)}
-          onPress={(event) => setAt(event.position.x)}
-          class={cx("h-4 justify-center", state.disabled && "opacity-50")}
-        >
-          <View class="h-1.5 w-full rounded-full bg-interactive-border" />
-          <View class="absolute size-4 rounded-full bg-primary-base" style={{ left: share * Math.max(0, width() - 16) }} />
-        </View>
-        <View class={cx("flex-row justify-between tabular-nums text-muted-foreground", MICRO)}>
-          <Text>{formatWithUnit(value.min, value.unit)}</Text>
-          <Text>{formatWithUnit(value.max, value.unit)}</Text>
-        </View>
+        </If>
       </View>
     );
   };
@@ -909,32 +787,37 @@ function BlockButton(props: NodeProps) {
   const inCard = InCardContext();
   const cardTitle = CardTitleContext();
   const offline = OfflineContext();
+  const parsed = computed(() => parseProps(blockProps.Button, props.props));
+  const folds = memo(() => form().folds);
+  const decision = memo(() => {
+    const value = parsed()?.value;
+    return folds() ? decisionOf(form().titles, cardTitle, value) : (value ?? "");
+  });
+  const picked = memo(() => form().chosen.get(decision()));
+  const answered = memo(() => form().chosen.has(decision()));
+  const disabled = memo(() => form().disabled || (offline() && !folds()));
   return () => {
-    const value = parseProps(blockProps.Button, props.props);
+    const value = parsed();
     if (!value) return null;
-    const state = form();
-    const decision = state.folds ? decisionOf(state.titles, cardTitle, value.value) : (value.value ?? "");
-    const chosen = state.chosen.get(decision) === value.label;
-    const recommended = value.variant === "primary" && !state.chosen.has(decision);
+    const chosen = () => picked() === value.label;
     return (
       <UiButton
         testID={testID ? `${testID}-button-${value.label}` : undefined}
-        variant={chosen || recommended ? "default" : "outline"}
+        variant={chosen() || (value.variant === "primary" && !answered()) ? "default" : "outline"}
         class="w-fit"
-        pressed={chosen}
+        pressed={chosen()}
         accessibilityLabel={value.label}
-        disabled={state.disabled || (offline() && !state.folds)}
-        onPress={() => state.press(value.label, state.folds ? decision : value.value)}
+        disabled={disabled()}
+        onPress={() => untracked(form).press(value.label, folds() ? decision() : value.value)}
       >
-        {chosen ? <Icon name="check" class="size-3.5" /> : null}
-        <Text class={inCard && state.folds ? "font-sans" : undefined}>{value.label}</Text>
+        <If when={chosen()}><Icon name="check" class="size-3.5" /></If>
+        <Text class={inCard && folds() ? "font-sans" : undefined}>{value.label}</Text>
       </UiButton>
     );
   };
 }
 
 const OfflineContext = context<() => boolean>(() => false);
-const TestIDContext = context<string | undefined>(undefined);
 
 const renderers = {
   Stack,
@@ -1049,7 +932,8 @@ export function UiBlock(props: UiBlockProps) {
   const host = () => props.host ?? noHost;
   const surface = untracked(() => blockSurface(props.host?.kind));
   const extensionBlocks = () => props.extensionBlocks ?? NO_EXTENSION_BLOCKS;
-  const parsed = () => parseUiBlock(props.source, props.complete, host().kind === "reply", extensionBlocks());
+  const inReply = memo(() => host().kind === "reply");
+  const parsed = computed(() => parseUiBlock(props.source, props.complete, inReply(), extensionBlocks()));
   const part = (name: string) => (props.testID ? `${props.testID}-${name}` : undefined);
 
   const initialHost = untracked(host);
@@ -1066,6 +950,7 @@ export function UiBlock(props: UiBlockProps) {
   const sent = signal(initialHost.answered !== null);
   const failed = signal(false);
   let delivering = false;
+  const isEmpty = () => !chosen().size && !notes().size && !fieldNotes().size && !note() && !Object.keys(values()).length;
   const offline = () => props.offline === true;
 
   let shownAnswer = initialHost.answered;
@@ -1090,6 +975,24 @@ export function UiBlock(props: UiBlockProps) {
     if (parsedNow.kind === "invalid") untracked(() => props.onNotDrawn?.(parsedNow.errors));
   });
 
+  let draftRead = props.draft !== undefined;
+  effect(() => {
+    const draft = props.draft;
+    if (!draft || draftRead) return;
+    draftRead = true;
+    untracked(() => {
+      if (host().answered || !isEmpty()) return;
+      const stored = draft.load();
+      if (!stored) return;
+      values.set(stored.values);
+      chosen.set(new Map(stored.chosen));
+      notes.set(new Map(stored.notes));
+      fieldNotes.set(new Map(stored.fieldNotes));
+      note.set(stored.note);
+      noteOpen.set(stored.note !== "");
+    });
+  });
+
   effect(() => {
     const draft = props.draft;
     const state = { values: values(), chosen: chosen(), notes: notes(), fieldNotes: fieldNotes(), note: note() };
@@ -1097,21 +1000,21 @@ export function UiBlock(props: UiBlockProps) {
     const isSent = sent();
     if (!draft) return;
     untracked(() => {
-      const empty = !state.chosen.size && !state.notes.size && !state.fieldNotes.size && !state.note && !Object.keys(state.values).length;
-      if (answered || empty) draft.save(null);
+      if (answered || isEmpty()) draft.save(null);
       else if (!isSent) draft.save({ chosen: [...state.chosen], notes: [...state.notes], fieldNotes: [...state.fieldNotes], note: state.note, values: state.values });
     });
   });
 
   const deliver = (send: () => Promise<void>) => {
     if (delivering) return Promise.resolve(false);
+    const draft = untracked(() => props.draft);
     delivering = true;
     sending.set(true);
     failed.set(false);
     return send()
       .then(
         () => {
-          props.draft?.save(null);
+          draft?.save(null);
           sent.set(true);
           return true;
         },
@@ -1124,31 +1027,33 @@ export function UiBlock(props: UiBlockProps) {
       .finally(() => sending.set(false));
   };
 
+  const kind = memo(() => parsed().kind);
   const root = () => {
     const current = parsed();
     return current.kind === "ready" ? current.root : null;
   };
+  const drawnRoot = memo(root, (a, b) => JSON.stringify(a) === JSON.stringify(b));
   const frameName = () => {
     const current = root();
     return current ? answeringFrame(current, extensionBlocks()) : null;
   };
   const trimmedNote = () => note().trim();
-  const fields = () => {
+  const fields = computed(() => {
     const current = root();
     return current && props.complete ? blockFields(current) : [];
-  };
-  const decisions = () => {
+  });
+  const decisions = computed(() => {
     const current = root();
     return current ? blockDecisions(current) : [];
-  };
-  const titles = () => {
+  });
+  const titles = computed(() => {
     const current = root();
     return current ? decisionTitles(current) : new Set<string>();
-  };
-  const answerValues = () => ({
+  });
+  const answerValues = computed(() => ({
     ...Object.fromEntries(fields().flatMap((field) => (field.initial === undefined ? [] : [[field.name, field.initial]]))),
     ...values(),
-  });
+  }));
   const answerNotes = () => answerFieldNotes(fields(), fieldNotes());
   const disabled = () => !host().submit || !props.complete || sending() || sent();
 
@@ -1230,7 +1135,7 @@ export function UiBlock(props: UiBlockProps) {
     answer: answerFromFrame,
   });
 
-  const form = (): FormState => ({
+  const form = computed((): FormState => ({
     values: answerValues(),
     disabled: disabled(),
     chosen: chosen(),
@@ -1266,153 +1171,170 @@ export function UiBlock(props: UiBlockProps) {
       chosen.set(next);
       if (untracked(decisions).every((item) => next.has(item))) sendReply(next);
     },
-  });
+  }));
 
-  return () => {
-    const parsedNow = parsed();
-    if (parsedNow.kind === "invalid") return <NotDrawn testID={props.testID} source={props.source} errors={parsedNow.errors} />;
-    if (parsedNow.kind === "empty") return null;
-    const currentHost = host();
-    const frame = frameName();
-    const savedFrameNote = frame ? (notes().get(frame) ?? "") : "";
-    const shownNote = note() || savedFrameNote;
-    const showNote = (currentHost.kind === "page" || frame !== null) && Boolean(currentHost.submit || shownNote);
-    const currentRoot = root();
-    const slotPlace = currentRoot && showNote ? noteSlot(currentRoot) : null;
-    const sendButton =
-      currentHost.kind === "page" &&
-      props.complete &&
-      decisions().length === 0 &&
-      (!frame || (trimmedNote() !== "" && !chosen().has(frame))) &&
-      Boolean(currentHost.submit || sent())
-        ? { label: currentHost.answered?.button ?? t("chat.uiBlock.send"), variant: "primary" }
-        : null;
-    const noteElement = !showNote ? null : noteOpen() || savedFrameNote ? (
-      <NoteField
-        value={shownNote}
-        disabled={disabled()}
-        onChange={(value: string) => note.set(value)}
-        onSubmit={() => {
-          if (sendButton && !offline()) form().press(sendButton.label, undefined);
-        }}
-        rows={2}
-        autoFocus={noteOpened() && !sent()}
-      />
-    ) : !disabled() ? (
+  const frame = memo(frameName);
+  const submits = memo(() => Boolean(host().submit || sent()));
+  const isPage = memo(() => host().kind === "page");
+  const decisionCount = memo(() => decisions().length);
+  const savedFrameNote = () => {
+    const name = frame();
+    return name ? (notes().get(name) ?? "") : "";
+  };
+  const shownNote = () => note() || savedFrameNote();
+  const noteShows = memo(() => {
+    if (!(isPage() || frame() !== null) || !(host().submit || shownNote())) return null;
+    return noteOpen() || savedFrameNote() ? "field" : disabled() ? null : "toggle";
+  });
+  const sendLabel = memo(() => {
+    const name = frame();
+    const offered = isPage() && props.complete && decisionCount() === 0 && (!name || (trimmedNote() !== "" && !chosen().has(name))) && submits();
+    if (!offered) return null;
+    const current = host();
+    return (current.kind === "page" ? current.answered?.button : undefined) ?? t("chat.uiBlock.send");
+  });
+  const sendButton = () => {
+    const label = sendLabel();
+    return label === null ? null : <BlockButton props={{ label, variant: "primary" }} />;
+  };
+  const submitNote = () => {
+    const label = untracked(sendLabel);
+    if (label !== null && !offline()) untracked(form).press(label, undefined);
+  };
+  const noteElement = () => {
+    const shows = noteShows();
+    if (shows === "field") {
+      return <NoteField value={shownNote()} disabled={disabled()} onChange={(value: string) => note.set(value)} onSubmit={submitNote} rows={2} autoFocus={untracked(() => noteOpened() && !sent())} />;
+    }
+    if (shows !== "toggle") return null;
+    return (
       <NoteToggle
         onOpen={() => {
-          noteOpen.set(true);
           noteOpened.set(true);
+          noteOpen.set(true);
         }}
       />
-    ) : null;
-    const noteOnly =
-      currentHost.kind === "page" && decisions().length > 0 && !frame && noteOpen() && !disabled() ? (
-        <NoteOnlyButton note={note()} disabled={offline()} onAnswer={() => sendPage(undefined, undefined)} />
-      ) : null;
-    const slot: Slot | null = slotPlace && noteElement ? { ...slotPlace, element: noteElement, trailing: noteOnly } : null;
-    const canSendChosen = currentHost.kind === "reply" && !sent() && chosen().size > 0;
-    const replyForm = currentHost.kind === "reply" && props.complete && decisions().length === 0 && fields().length > 0 && Boolean(currentHost.submit || sent());
-    const notesNow = answerNotes();
-    const hasValue = notesNow !== undefined || Object.values(answerValues()).some((value) => (Array.isArray(value) ? value.length > 0 : value.trim() !== ""));
-    const rootChildren = blockProps.Stack.safeParse(blockNode.safeParse(currentRoot).data?.props).data?.children ?? [];
-    const endsWithTabs = blockNode.safeParse(rootChildren.at(-1)).data?.typeName === "Tabs";
-    const sendInTabs = sendButton !== null && !frame && endsWithTabs;
-    const sendBelow = sendInTabs ? null : sendButton;
-    const waitingForm =
-      currentHost.kind === "page" && Boolean(currentHost.submit || sent())
-        ? {
-            endPath: sendInTabs ? blockPath("", rootChildren.length - 1) : null,
-            end: sendInTabs && sendButton ? (
-              <View class="gap-2">
-                {noteElement}
-                <BlockButton props={sendButton} />
-              </View>
-            ) : null,
-          }
-        : null;
-    const decisionCount = decisions().length;
+    );
+  };
+  const answersByNote = memo(() => isPage() && decisionCount() > 0 && !frame() && noteOpen() && !disabled());
+  const noteOnly = () => (answersByNote() ? <NoteOnlyButton note={note()} disabled={offline()} onAnswer={() => sendPage(undefined, undefined)} /> : null);
+  const place = memo(() => {
+    const current = root();
+    return current ? noteSlot(current) : null;
+  }, samePlace);
+  const slot = memo<Slot | null>(() => {
+    const at = place();
+    return at && noteShows() !== null ? { ...at, element: noteElement, hasTrailing: answersByNote, trailing: noteOnly } : null;
+  });
+
+  const lastTabs = memo(() => {
+    const children = blockProps.Stack.safeParse(blockNode.safeParse(root()).data?.props).data?.children ?? [];
+    return blockNode.safeParse(children.at(-1)).data?.typeName === "Tabs" ? blockPath("", children.length - 1) : null;
+  });
+  const sendInTabs = memo(() => sendLabel() !== null && !frame() && lastTabs() !== null);
+  const waitingForm: WaitingForm = {
+    waits: () => isPage() && submits(),
+    endPath: () => (isPage() && submits() && sendInTabs() ? lastTabs() : null),
+    end: () => (
+      <View class="gap-2">
+        {noteElement}
+        {sendButton}
+      </View>
+    ),
+  };
+
+  const replyForm = memo(() => !isPage() && props.complete && decisionCount() === 0 && fields().length > 0 && submits());
+  const hasValue = () => answerNotes() !== undefined || Object.values(answerValues()).some((value) => (Array.isArray(value) ? value.length > 0 : value.trim() !== ""));
+  const sendChosen = () => sendReply(untracked(chosen));
+  const noteBelow = memo(() => noteShows() !== null && !slot() && !sendInTabs());
+  const sendBelow = memo(() => sendLabel() !== null && !sendInTabs());
+  const replySend = memo(() => (isPage() || sent() ? null : replyForm() ? "form" : frame() && trimmedNote() ? "note" : null));
+  const statusShows = memo(() => replyForm() || ((decisionCount() > 0 || frame() !== null) && !isPage() && submits()));
+  const statusText = () => {
+    if (failed() && (!replyForm() || hasValue() || frame())) return <Text class="text-status-error">{t("chat.uiBlock.sendFailed")}</Text>;
+    if (sent()) return <Text>{t("chat.uiBlock.sent")}</Text>;
+    if (chosen().size > 0 && decisionCount() > 1) return <Text>{t("chat.uiBlock.chosenCount", { count: chosen().size, total: decisionCount() })}</Text>;
+    return null;
+  };
+  const problems = () => {
+    const current = parsed();
+    return current.kind === "ready" ? { dropped: current.dropped, unused: current.unused } : { dropped: [], unused: [] };
+  };
+
+  return () => {
+    if (kind() === "invalid") {
+      const current = parsed();
+      return current.kind === "invalid" ? <NotDrawn testID={props.testID} source={props.source} errors={current.errors} /> : null;
+    }
+    if (kind() === "empty") return null;
     return (
       <View testID={props.testID} class={cx(props.textClass ?? surroundingText[surface], props.marginClass ?? "my-3")}>
-        {offline() && !disabled() ? <Text class={cx("text-muted-foreground", META)}>{t("connection.unavailable.reconnectToSubmit")}</Text> : null}
-        <SurfaceContext.Provider value={surface}>
+        {() => (offline() && !disabled() ? <Text class={cx("text-muted-foreground", META)}>{t("connection.unavailable.reconnectToSubmit")}</Text> : null)}
         <TestIDContext.Provider value={props.testID}>
         <DirectoryContext.Provider value={props.directory ?? ""}>
-          <OfflineContext.Provider value={offline}>
-            <FormContext.Provider value={form}>
-              <SlotContext.Provider value={slot}>
-                <ExtensionBlocksContext.Provider value={extensionContext}>
-                  <WaitingFormContext.Provider value={waitingForm}>
-                    <Node value={parsedNow.root} />
-                  </WaitingFormContext.Provider>
-                </ExtensionBlocksContext.Provider>
-              </SlotContext.Provider>
-            </FormContext.Provider>
-            {showNote && !slot && noteElement && !sendInTabs ? (
-              <View class="mt-2 gap-2">
-                {noteElement}
-                {noteOnly ? <View>{noteOnly}</View> : null}
-              </View>
-            ) : null}
-            {sendBelow || props.actions ? (
-              <View class="mt-2 flex-row flex-wrap items-center gap-2">
-                {sendBelow ? (
-                  <FormContext.Provider value={form}>
-                    <BlockButton props={sendBelow} />
-                  </FormContext.Provider>
-                ) : null}
-                {props.actions ? <View class={cx("flex-row items-center", (disabled() || offline()) && "opacity-50")}>{props.actions}</View> : null}
-              </View>
-            ) : null}
-            {replyForm && !sent() ? (
-              <View class="mt-2">
-                <UiButton
-                  testID={part("send")}
-                  class="w-fit"
-                  label={t("chat.uiBlock.send")}
-                  disabled={disabled() || offline() || (!hasValue && !(frame && trimmedNote()))}
-                  onPress={() => sendReply(untracked(chosen))}
-                />
-              </View>
-            ) : null}
-            {currentHost.kind === "reply" && frame && trimmedNote() && !sent() && !replyForm ? (
-              <View class="mt-2">
-                <UiButton class="w-fit" label={t("chat.uiBlock.send")} disabled={disabled() || offline()} onPress={() => sendReply(untracked(chosen))} />
-              </View>
-            ) : null}
-            {replyForm || ((decisionCount > 0 || frame) && currentHost.kind === "reply" && (currentHost.submit || sent())) ? (
-              <View testID={part("status")} accessibilityLiveRegion="polite" class={cx("mt-1 min-h-6 flex-row items-center gap-2 text-muted-foreground", META)}>
-                {failed() && (!replyForm || hasValue || frame) ? (
-                  <Text class="text-status-error">{t("chat.uiBlock.sendFailed")}</Text>
-                ) : sent() ? (
-                  <Text>{t("chat.uiBlock.sent")}</Text>
-                ) : chosen().size > 0 && decisionCount > 1 ? (
-                  <Text>{t("chat.uiBlock.chosenCount", { count: chosen().size, total: decisionCount })}</Text>
-                ) : null}
-                {canSendChosen ? (
+          <SurfaceContext.Provider value={surface}>
+            <OfflineContext.Provider value={offline}>
+              <FormContext.Provider value={form}>
+                <SlotContext.Provider value={slot}>
+                  <ExtensionBlocksContext.Provider value={extensionContext}>
+                    <WaitingFormContext.Provider value={waitingForm}>
+                      <Node value={drawnRoot()} />
+                    </WaitingFormContext.Provider>
+                  </ExtensionBlocksContext.Provider>
+                </SlotContext.Provider>
+                <If when={noteBelow()}>
+                  <View class="mt-2 gap-2">
+                    {noteElement}
+                    <If when={answersByNote()}><View>{noteOnly}</View></If>
+                  </View>
+                </If>
+                <If when={sendBelow() || Boolean(props.actions)}>
+                  <View class="mt-2 flex-row flex-wrap items-center gap-2">
+                    {() => (sendBelow() ? sendButton() : null)}
+                    <If when={Boolean(props.actions)}>
+                      <View class={cx("flex-row items-center", (disabled() || offline()) && "opacity-50")}>{props.actions}</View>
+                    </If>
+                  </View>
+                </If>
+              </FormContext.Provider>
+              <If when={replySend() !== null}>
+                <View class="mt-2">
                   <UiButton
-                    variant="ghost"
-                    size="xs"
-                    class="text-foreground/80 hover:bg-transparent hover:text-foreground"
-                    label={t("chat.uiBlock.sendChosen")}
-                    disabled={disabled() || offline()}
-                    onPress={() => sendReply(untracked(chosen))}
+                    testID={part("send")}
+                    class="w-fit"
+                    label={t("chat.uiBlock.send")}
+                    disabled={disabled() || offline() || (replySend() === "form" && !hasValue() && !(frame() && trimmedNote()))}
+                    onPress={sendChosen}
                   />
-                ) : null}
-              </View>
-            ) : null}
-            {parsedNow.dropped.length > 0 ? (
-              <View class="mt-2">
-                <NotDrawn source={props.source} errors={parsedNow.dropped} partial />
-              </View>
-            ) : null}
-            {parsedNow.unused.length > 0 ? (
-              <Text class={cx("mt-2 text-muted-foreground", META)}>{t("chat.uiBlock.unusedNames", { names: parsedNow.unused.join(", ") })}</Text>
-            ) : null}
-          </OfflineContext.Provider>
+                </View>
+              </If>
+              <If when={statusShows()}>
+                <View testID={part("status")} accessibilityLiveRegion="polite" class={cx("mt-1 min-h-6 flex-row items-center gap-2 text-muted-foreground", META)}>
+                  {statusText}
+                  <If when={!isPage() && !sent() && chosen().size > 0}>
+                    <UiButton
+                      variant="ghost"
+                      size="xs"
+                      class="text-foreground/80 hover:bg-transparent hover:text-foreground"
+                      label={t("chat.uiBlock.sendChosen")}
+                      disabled={disabled() || offline()}
+                      onPress={sendChosen}
+                    />
+                  </If>
+                </View>
+              </If>
+              <If when={problems().dropped.length > 0}>
+                <View class="mt-2">
+                  <NotDrawn source={props.source} errors={problems().dropped} partial />
+                </View>
+              </If>
+              <If when={problems().unused.length > 0}>
+                <Text class={cx("mt-2 text-muted-foreground", META)}>{t("chat.uiBlock.unusedNames", { names: problems().unused.join(", ") })}</Text>
+              </If>
+            </OfflineContext.Provider>
+          </SurfaceContext.Provider>
         </DirectoryContext.Provider>
         </TestIDContext.Provider>
-        </SurfaceContext.Provider>
       </View>
     );
   };

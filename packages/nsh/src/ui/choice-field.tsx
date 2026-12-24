@@ -1,4 +1,4 @@
-import { signal, Text, View } from "nsh";
+import { computed, signal, Text, View } from "nsh";
 
 import type { FormState } from "@/components/chat/uiBlocks/blockForm";
 import { blockProps, choiceOption } from "@/components/chat/uiBlocks/catalog";
@@ -6,6 +6,7 @@ import type { BlockValue } from "@/components/chat/uiBlocks/catalog";
 import { dominantTextDirection } from "@/lib/i18n/textDirection";
 
 import { t } from "../lib/i18n";
+import { memo } from "../state/bind";
 import { Button } from "./button";
 import { Checkbox } from "./checkbox";
 import { cx } from "./class-names";
@@ -41,11 +42,11 @@ const part = (testID: string | undefined, suffix: string) => (testID ? `${testID
 
 export function Choice(props: ChoiceProps) {
   let last: ChoiceValue | null = null;
-  const value = (): ChoiceValue | null => {
+  const value = computed((): ChoiceValue | null => {
     const parsed = blockProps.Choice.safeParse(props.props);
     if (parsed.success) last = parsed.data;
     return last;
-  };
+  });
   const form = () => props.form ?? DEFAULT_FORM;
   const noteOpen = signal(false);
   const noteOpened = signal(false);
@@ -54,16 +55,21 @@ export function Choice(props: ChoiceProps) {
     return current ? form().fieldNotes.get(current.name) ?? "" : "";
   };
 
+  const showNote = memo(() => noteOpen() || note().trim() !== "");
+  const disabled = memo(() => form().disabled);
+  const showToggle = () => !disabled() && !showNote();
+
   return () => {
     const current = value();
     if (!current) return null;
     const question = current.label || current.name;
-    const showNote = noteOpen() || note().trim() !== "";
-    const disabled = form().disabled;
-    const stored = form().values[current.name];
-    const chosen = Array.isArray(stored) ? stored : stored ? [stored] : [];
+    const picks = () => {
+      const stored = form().values[current.name];
+      return Array.isArray(stored) ? stored : stored ? [stored] : [];
+    };
     const toggle = (option: string) => {
-      if (form().disabled) return;
+      if (disabled()) return;
+      const chosen = picks();
       if (!current.multiple) {
         form().setValue(current.name, chosen.includes(option) ? "" : option);
         return;
@@ -72,18 +78,17 @@ export function Choice(props: ChoiceProps) {
     };
     const options = current.options.map((entry) => choiceOption.parse(entry));
     const dir = dominantTextDirection(current.label, ...options.flatMap((option) => [option.label, option.description]));
-    const showToggle = !disabled && !showNote;
 
     return (
       <View testID={props.testID} class="flex flex-col gap-0.5" style={dir ? { direction: dir } : undefined}>
-        {current.label || showToggle ? (
+        <If when={Boolean(current.label) || showToggle()}>
           <View class="flex items-center gap-1">
             {current.label ? (
               <Text testID={part(props.testID, "label")} class="min-w-0 shrink text-[12.5px] leading-[18px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] font-medium text-foreground">
                 {current.label}
               </Text>
             ) : null}
-            {showToggle ? (
+            <If when={showToggle()}>
               <Button
                 testID={part(props.testID, "note-toggle")}
                 variant="ghost"
@@ -97,9 +102,9 @@ export function Choice(props: ChoiceProps) {
               >
                 <Icon name="sticky-note" class="size-3.5" />
               </Button>
-            ) : null}
+            </If>
           </View>
-        ) : null}
+        </If>
         <View
           testID={part(props.testID, "options")}
           class="flex flex-col gap-0.5"
@@ -107,33 +112,33 @@ export function Choice(props: ChoiceProps) {
           accessibilityLabel={question}
         >
           {options.map(({ label: option, description }, index) => {
-            const selected = chosen.includes(option);
+            const selected = memo(() => picks().includes(option));
             return (
               <View
                 testID={part(props.testID, `option-${index}`)}
                 onPress={() => toggle(option)}
-                class={cx("rounded-lg px-2.5 py-2 pointer-coarse:min-h-11", selected && "bg-interactive-selection", disabled && "opacity-60")}
+                class={cx("rounded-lg px-2.5 py-2 pointer-coarse:min-h-11", selected() && "bg-interactive-selection", disabled() && "opacity-60")}
               >
                 <View class="flex items-center gap-2">
                   {current.multiple ? (
                     <Checkbox
                       testID={part(props.testID, `option-${index}-control`)}
-                      checked={selected}
+                      checked={selected()}
                       onChange={() => toggle(option)}
-                      disabled={disabled}
+                      disabled={disabled()}
                       ariaLabel={option}
                     />
                   ) : (
                     <Radio
                       testID={part(props.testID, `option-${index}-control`)}
-                      checked={selected}
+                      checked={selected()}
                       onChange={() => toggle(option)}
-                      disabled={disabled}
+                      disabled={disabled()}
                       deselectable
                       accessibilityLabel={option}
                     />
                   )}
-                  <Text class={`min-w-0 shrink text-[12.5px] leading-[18px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] ${selected ? "font-medium text-interactive-selection-foreground" : "text-foreground/80"}`}>
+                  <Text class={`min-w-0 shrink text-[12.5px] leading-[18px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] ${selected() ? "font-medium text-interactive-selection-foreground" : "text-foreground/80"}`}>
                     {option}
                   </Text>
                 </View>
@@ -146,7 +151,7 @@ export function Choice(props: ChoiceProps) {
             );
           })}
         </View>
-        {showNote ? (
+        <If when={showNote()}>
           <ShortTextarea
             testID={part(props.testID, "note")}
             className="mt-1 min-h-10"
@@ -154,14 +159,14 @@ export function Choice(props: ChoiceProps) {
             value={note()}
             placeholder={t("chat.uiBlock.note.placeholder")}
             aria-label={t("chat.uiBlock.note.on", { question })}
-            disabled={disabled}
+            disabled={disabled()}
             autoFocus={noteOpened()}
             onChange={(event) => form().setFieldNote(current.name, event.target.value)}
             onBlur={() => {
               if (!note().trim()) noteOpen.set(false);
             }}
           />
-        ) : null}
+        </If>
       </View>
     );
   };

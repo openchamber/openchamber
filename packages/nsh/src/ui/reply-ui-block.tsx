@@ -52,6 +52,18 @@ export function ReplyUiBlock(props: ReplyUiBlockProps) {
     const block = uiBlockKey(props.code);
     return `oc.ui-block.reply-draft.v1:${JSON.stringify([getRuntimeKey(), directory, sessionId, messageId, block])}`;
   });
+  let shownKey = "";
+  let shownBlock = 0;
+  const shown = computed(() => {
+    const key = draftKey() ?? "";
+    if (key !== shownKey && shownKey !== "") shownBlock += 1;
+    shownKey = key;
+    return String(shownBlock);
+  });
+  const draft = computed(() => {
+    const key = draftKey();
+    return key === undefined ? undefined : draftStorage(key);
+  });
   const host = computed((): UiBlockHost => {
     const current = target();
     const answered = current ? props.answered ?? null : null;
@@ -66,12 +78,8 @@ export function ReplyUiBlock(props: ReplyUiBlockProps) {
   });
 
   return (
-    <Each of={[draftKey() ?? ""]}>
-      {(key) => {
-        const storageKey = key();
-        const draft = storageKey ? draftStorage(storageKey) : undefined;
-        return <UiBlock source={props.code} complete={props.complete} host={host()} draft={draft} marginClass={props.marginClass} />;
-      }}
+    <Each of={[shown()]}>
+      {() => <UiBlock source={props.code} complete={props.complete} host={host()} draft={draft()} marginClass={props.marginClass} />}
     </Each>
   );
 }

@@ -6,6 +6,7 @@ import { cx } from "./class-names";
 import { Icon } from "./icon";
 import { Textarea } from "./textarea";
 import type { TextareaProps } from "./textarea";
+import { SurfaceContext } from "./ui-block-tones";
 
 const NOTE_BUTTON = "text-muted-foreground hover:bg-transparent hover:text-foreground";
 
@@ -46,6 +47,7 @@ export type NoteOnlyButtonProps = {
 export function ShortTextarea(props: ShortTextareaProps) {
   const draft = signal(props.defaultValue ?? "");
   const value = () => props.value ?? draft();
+  const inReply = SurfaceContext() === "reply";
   return (
     <View class="w-full" onFocusIn={() => props.onFocus?.()} onFocusOut={() => props.onBlur?.()}>
       <Textarea
@@ -65,6 +67,7 @@ export function ShortTextarea(props: ShortTextareaProps) {
         hasError={props.hasError}
         simple={props.simple}
         rows={props.rows ?? 2}
+        lineHeight={props.lineHeight ?? (inReply ? 23 : undefined)}
         resizedHeight={props.resizedHeight}
         onResizeHeightChange={props.onResizeHeightChange}
         resizeLabel={props.resizeLabel ?? t("textarea.resizeHandleAria")}
