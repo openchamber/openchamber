@@ -1,4 +1,5 @@
 import { Storage, Text, View, mount, signal } from "nsh";
+import type { InputRef } from "nsh";
 import { Input } from "nsh/base";
 
 import { useSessionRowRename } from "../../../../../../src/ported/components/session/sidebar/sessions/useSessionRowRename";
@@ -10,6 +11,16 @@ const log: string[] = [];
 const record = (entry: string) => {
   log.push(entry);
   void Storage.setItem(ROW_RENAME_KEY, JSON.stringify(log));
+};
+
+const recordSelect = (input: InputRef | null) => {
+  if (!input) return null;
+  const setSelection = input.setSelection.bind(input);
+  input.setSelection = (start, end) => {
+    record(`select:${start}:${end}`);
+    setSelection(start, end);
+  };
+  return input;
 };
 
 function Button(props: { id: string; onPress: () => void }) {
@@ -39,7 +50,7 @@ function RenameRow() {
         <View testID="form" ref={(form) => rename().bindForm(form)} onFocusOut={() => rename().handleFormFocusOut()}>
           <Input
             testID="input"
-            ref={(input) => rename().bindRenameInput(input)}
+            ref={(input) => rename().bindRenameInput(recordSelect(input))}
             accessibilityLabel="Title"
             value={title()}
             onChange={({ value }) => title.set(value)}

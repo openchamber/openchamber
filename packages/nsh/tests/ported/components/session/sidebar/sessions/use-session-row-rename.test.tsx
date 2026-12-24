@@ -1,6 +1,7 @@
 import { describe, expect, open, test } from "nsh/test";
 import type { App } from "nsh/test";
 
+import { headless } from "../../../../../helpers/open-unit";
 import { ROW_RENAME_KEY } from "./use-session-row-rename-keys";
 
 const logOf = (app: App): string[] => JSON.parse(app.storage()[ROW_RENAME_KEY] ?? "[]");
@@ -15,7 +16,8 @@ async function startEditing() {
 describe("useSessionRowRename", () => {
   test("starting a rename focuses the field and selects the whole title", async () => {
     const app = await startEditing();
-    await app.waitUntil(() => logOf(app).includes("selection:0:9"));
+    expect(logOf(app).filter((entry) => entry.startsWith("select:"))).toEqual(["select:0:9"]);
+    if (!headless(app)) await app.waitUntil(() => logOf(app).includes("selection:0:9"));
     expect(logOf(app).filter((entry) => entry.startsWith("save:"))).toEqual([]);
   });
 
@@ -32,7 +34,7 @@ describe("useSessionRowRename", () => {
 
   test("outside the rename there is nothing to save", async () => {
     const app = await open("./use-session-row-rename-app.tsx", { platform: "macos" });
-    await app.press("id:outside");
+    await app.type("id:outside", "Elsewhere");
     await app.keyboard.press("tab");
     expect(logOf(app)).toEqual([]);
   });

@@ -1,10 +1,10 @@
-import { keymap, signal, Text, View } from "nsh";
+import { keymap, mount, signal, Text, View } from "nsh";
 import type { InputRef } from "nsh";
 import { Input } from "nsh/base";
 
 import { useEmojiPicker } from "../../../../src/ported/components/emoji/useEmojiPicker";
 
-export default function EmojiFixture() {
+function EmojiFixture() {
   const value = signal("");
   const submissions = signal(0);
   const escapes = signal(0);
@@ -44,3 +44,5 @@ export default function EmojiFixture() {
     </View>
   );
 }
+
+mount(EmojiFixture);

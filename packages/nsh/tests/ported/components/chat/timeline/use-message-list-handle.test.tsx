@@ -1,6 +1,10 @@
 import { expect, open, test } from "nsh/test";
 
-const fixture = () => open("./use-message-list-handle-app.tsx", { clock: {} });
+const fixture = async () => {
+  const app = await open("./use-message-list-handle-app.tsx", { clock: {} });
+  app.clock?.pause();
+  return app;
+};
 
 test("a jump to a message lands it 50 points down and follows its row while earlier rows grow", async () => {
   const app = await fixture();

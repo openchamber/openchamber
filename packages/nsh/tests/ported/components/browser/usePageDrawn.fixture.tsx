@@ -1,9 +1,9 @@
-import { host, signal, Text, View } from "nsh";
+import { host, mount, signal, Text, View } from "nsh";
 
 import { usePageDrawn } from "../../../../src/ported/components/browser/usePageDrawn";
 import { useHook } from "../../../../src/state/hooks/use-hook";
 
-export default function PageDrawnFixture() {
+function PageDrawnFixture() {
   const reveals = signal(0);
   const drawn = signal(false);
   const restored = signal(0);
@@ -57,3 +57,5 @@ export default function PageDrawnFixture() {
     </View>
   );
 }
+
+mount(PageDrawnFixture);

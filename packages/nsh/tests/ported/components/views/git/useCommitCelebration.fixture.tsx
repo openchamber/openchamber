@@ -1,9 +1,9 @@
-import { host, signal, Text, View } from "nsh";
+import { host, mount, signal, Text, View } from "nsh";
 
 import { useCommitCelebration } from "../../../../../src/ported/components/views/git/useCommitCelebration";
 import { Toaster } from "../../../../../src/ui/sonner";
 
-export default function CommitCelebrationFixture() {
+function CommitCelebrationFixture() {
   const bursts = signal("");
   const result = signal(false);
   const celebration = useCommitCelebration({
@@ -25,3 +25,5 @@ export default function CommitCelebrationFixture() {
     </View>
   );
 }
+
+mount(CommitCelebrationFixture);

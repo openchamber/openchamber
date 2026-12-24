@@ -28,10 +28,12 @@ describe("useScrollToLineTarget", () => {
 
   test("gives up after five seconds and still reports, so the caller clears its target", async () => {
     const app = await start(-1);
+    app.clock?.pause();
     await app.press("id:go");
-    await app.wait(4900);
+    await app.clock?.runFor(4900);
+    expect(logOf(app)).toContain("attempt:42:deletions:center");
     expect(logOf(app).includes("reached")).toBe(false);
-    await app.wait(300);
+    await app.clock?.runFor(300);
     expect(logOf(app).filter((entry) => entry === "reached")).toHaveLength(1);
   });
 });

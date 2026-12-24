@@ -6,6 +6,7 @@ import { useRef } from "react";
 import { useSessionSearchEffects } from "../../../../../../src/ported/components/session/sidebar/shell/useSessionSearchEffects";
 import { useHook } from "../../../../../../src/state/hooks/use-hook";
 
+const requested = signal("");
 const listeners = new Set<() => void>();
 const listenerCount = signal(0);
 const subscribeSearchRequest = (listener: () => void) => {
@@ -33,7 +34,16 @@ function Sidebar(props: { enabled: boolean }) {
   return (
     <Input
       testID="search"
-      ref={(control) => { ref().current = control; }}
+      ref={(control) => {
+        if (control) {
+          const setSelection = control.setSelection.bind(control);
+          control.setSelection = (start, end) => {
+            requested.set(`${start}:${end}`);
+            setSelection(start, end);
+          };
+        }
+        ref().current = control;
+      }}
       value={input()}
       onChange={({ value }) => input.set(value)}
     />
@@ -54,6 +64,7 @@ function App() {
       <View testID="hide" role="button" onPress={() => enabled.set(false)}><Text>Hide</Text></View>
       <View testID="show" role="button" onPress={() => enabled.set(true)}><Text>Show</Text></View>
       <View testID="unmount" role="button" onPress={() => mounted.set(false)}><Text>Unmount</Text></View>
+      <Text testID="selected">{requested()}</Text>
       <Text testID="subscriptions">{String(listenerCount())}</Text>
     </View>
   );

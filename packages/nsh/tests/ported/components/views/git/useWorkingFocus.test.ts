@@ -128,10 +128,11 @@ describe("useWorkingFocus", () => {
   test("without a status reader a missing file waits instead of expiring", async () => {
     const calls: string[] = [];
     let expired = 0;
+    const focusRequest: WorkingFocusRequest = { path: "gone.ts", staged: false, nonce: 1 };
     const hookRoot = createHookRoot(null, null);
     const Probe = () => {
       useWorkingFocus({
-        focusRequest: { path: "gone.ts", staged: false, nonce: 1 },
+        focusRequest,
         groups: [],
         root,
         repositories: [root],

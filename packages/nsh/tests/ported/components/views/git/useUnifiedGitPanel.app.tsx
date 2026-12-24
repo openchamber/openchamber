@@ -1,4 +1,4 @@
-import { signal, Text, View } from "nsh";
+import { mount, signal, Text, View } from "nsh";
 
 import { useUIStore } from "@/stores/useUIStore";
 
@@ -57,7 +57,7 @@ function Panel() {
   );
 }
 
-export default function Fixture() {
+function Fixture() {
   useUIStore.setState({ lastGitPanelScope: "working", pendingDiffFile: null, pendingDiffScope: null, pendingDiffStaged: false, pendingTurnDiffFile: null });
   const shown = signal(true);
   return (
@@ -67,3 +67,5 @@ export default function Fixture() {
     </View>
   );
 }
+
+mount(Fixture);

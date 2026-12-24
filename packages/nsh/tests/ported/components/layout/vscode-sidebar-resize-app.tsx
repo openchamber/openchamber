@@ -38,7 +38,7 @@ function App() {
     <View>
       <Text>{`${ready() ? "ready" : "loading"}:${resize().width}:${stored()}:${resize().isResizing}`}</Text>
       {reloaded() ? <Text>Reloaded from storage</Text> : null}
-      {shown() ? <View testID="handle" class="h-10 w-8" ref={resize().handleRef}
+      {shown() ? <View testID="handle" class="h-10 w-8" ref={(node) => resize().handleRef(node)}
         onStartShouldSetResponder={() => true} onResponderGrant={resize().onPointerDown}
         onResponderMove={resize().onPointerMove} onResponderRelease={resize().onPointerEnd}
         onResponderTerminate={resize().onPointerEnd} /> : null}

@@ -173,15 +173,15 @@ describe("createToolRowOpenActions", () => {
 
   test("an apply-patch file press stops propagation and does nothing while text is selected", () => {
     const { runtime, files, diffs } = editorRuntime();
-    const row = setup("apply_patch", {}, runtime);
+    const row = setup("patch", {}, runtime);
     row.actions.openApplyPatchFile({ filePath: "src/a.ts" }, { selectedText: "a" }, row.event);
-    expect(row.stopped).toEqual(["apply_patch"]);
+    expect(row.stopped).toEqual(["patch"]);
     expect(files).toEqual([]);
     expect(diffs).toEqual([]);
   });
 
   test("an apply-patch file press without an editor does nothing", () => {
-    const row = setup("apply_patch", {}, { runtime: { isVSCode: false } });
+    const row = setup("patch", {}, { runtime: { isVSCode: false } });
     row.actions.openApplyPatchFile({ filePath: "src/a.ts" }, { selectedText: "" }, row.event);
     expect(row.stopped).toEqual([]);
   });
@@ -190,14 +190,14 @@ describe("createToolRowOpenActions", () => {
     const { runtime, files } = editorRuntime();
     const edit = setup("edit", { filePath: "src/a.ts" }, runtime, false, diffUtils());
     edit.actions.handleMainRowClick({ selectedText: "" }, edit.event);
-    const patch = setup("apply_patch", {}, runtime, false, diffUtils());
+    const patch = setup("patch", {}, runtime, false, diffUtils());
     patch.actions.handleMainRowClick({ selectedText: "" }, patch.event);
     expect(files).toEqual([["/repo/src/a.ts", 9], ["/repo/src/patched.ts", 9]]);
   });
 
   test("without the diff helpers a patch row has no path and toggles, and quick open has no target", () => {
     const { runtime, files } = editorRuntime();
-    const patch = setup("apply_patch", {}, runtime);
+    const patch = setup("patch", {}, runtime);
     patch.actions.handleMainRowClick({ selectedText: "" }, patch.event);
     expect(files).toEqual([]);
     expect(patch.toggled).toEqual(["part-1"]);
@@ -210,9 +210,9 @@ describe("createToolRowOpenActions", () => {
   test("an apply-patch file press opens the file's changes with a relative label", () => {
     const opened: string[] = [];
     const { runtime } = editorRuntime();
-    const row = setup("apply_patch", {}, runtime, false, diffUtils(opened));
+    const row = setup("patch", {}, runtime, false, diffUtils(opened));
     row.actions.openApplyPatchFile({ filePath: "src/patched.ts" }, { selectedText: "" }, row.event);
     expect(opened).toEqual(["src/patched.ts (changes)"]);
-    expect(row.stopped).toEqual(["apply_patch"]);
+    expect(row.stopped).toEqual(["patch"]);
   });
 });

@@ -1,4 +1,4 @@
-import { signal, Storage, Text, View } from "nsh";
+import { mount, signal, Storage, Text, View } from "nsh";
 
 import { useUIStore } from "@/stores/useUIStore";
 
@@ -6,7 +6,7 @@ import { SettingsShortcutHostContext, useSettingsKeyboardShortcuts } from "../..
 import type { SettingsShortcutHost } from "../../../src/ported/hooks/useSettingsKeyboardShortcuts";
 import { provide, useHook } from "../../../src/state/hooks/use-hook";
 
-export default function SettingsShortcutsApp() {
+function SettingsShortcutsApp() {
   useUIStore.getState().setSettingsDialogOpen(true);
   const binding = signal("mod+comma");
   const prefix = signal(false);
@@ -50,3 +50,5 @@ export default function SettingsShortcutsApp() {
     </View>
   );
 }
+
+mount(SettingsShortcutsApp);

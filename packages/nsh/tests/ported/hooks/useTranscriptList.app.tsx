@@ -34,7 +34,7 @@ function Fixture() {
       <Button testID="append" label="Append row" onPress={() => rows.set([...rows(), item(9)])} />
       <Button testID="end" label="Scroll to end" onPress={() => listRef.current?.scrollToEnd({ animated: false })} />
       <Button testID="switch" label="Switch session" onPress={() => sessionKey.set("second")} />
-      <List {...binding().listProps} testID="list" class="h-28" estimatedItemSize={32} ref={binding().setScroller}
+      <List {...binding().listProps} each={binding().listProps.each} testID="list" class="h-28" estimatedItemSize={32} ref={binding().setScroller}
         header={<View class="h-8" onLayout={binding().onHeaderLayout}><Text>Header</Text></View>}
         footer={<View class="h-6" onLayout={binding().onFooterLayout}><Text>Footer</Text></View>}>
         {(row) => <View testID={row().key} class="h-8"><Text>{row().key}</Text></View>}

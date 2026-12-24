@@ -1,10 +1,10 @@
-import { signal, Text, View } from "nsh";
+import { mount, signal, Text, View } from "nsh";
 
 import { useFactsFit } from "../../../../../src/ported/components/chat/message/useFactsFit";
 import type { FactsFitTarget } from "../../../../../src/ported/components/chat/message/useFactsFit";
 import { useHook } from "../../../../../src/state/hooks/use-hook";
 
-export default function FactsFitFixture() {
+function FactsFitFixture() {
   const mounted = signal(false);
   const duration = signal("3s");
   const reads = signal(0);
@@ -47,3 +47,5 @@ export default function FactsFitFixture() {
     </View>
   );
 }
+
+mount(FactsFitFixture);

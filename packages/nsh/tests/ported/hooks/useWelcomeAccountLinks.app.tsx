@@ -1,4 +1,4 @@
-import { signal, Text, View } from "nsh";
+import { mount, signal, Text, View } from "nsh";
 import type { RevealOptions, ViewRef } from "nsh";
 import type { RefObject } from "react";
 
@@ -32,7 +32,7 @@ function Section(props: { enabled: boolean; route: FixtureRouter["route"]; secti
   return null;
 }
 
-export default function Fixture() {
+function Fixture() {
   const subscribed = signal(false);
   const mounted = signal(true);
   const count = signal(0);
@@ -59,3 +59,5 @@ export default function Fixture() {
     </View>
   );
 }
+
+mount(Fixture);

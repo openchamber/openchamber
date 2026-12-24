@@ -1,9 +1,9 @@
-import { cleanup, host, Scroll, signal, Text, View } from "nsh";
+import { cleanup, host, mount, Scroll, signal, Text, View } from "nsh";
 
 import { useListScrollMemory } from "../../../src/ported/hooks/useListScrollMemory";
 import { useHook } from "../../../src/state/hooks/use-hook";
 
-export default function ListScrollMemoryApp() {
+function ListScrollMemoryApp() {
   const key = signal<string | null>("a");
   const ready = signal(true);
   const visible = signal(true);
@@ -49,3 +49,5 @@ export default function ListScrollMemoryApp() {
     </View>
   );
 }
+
+mount(ListScrollMemoryApp);

@@ -1,13 +1,16 @@
 import { expect, open, test } from "nsh/test";
 
+import { headless } from "../../../../../helpers/open-unit";
+
 const fixture = "./useSessionSearchEffects-app.tsx";
 
 test("a search request focuses the native input and replaces its selected query", async () => {
   const app = await open(fixture);
   await app.type("id:elsewhere", "other");
   await app.keyboard.press("f6");
+  expect(app.texts()).toContain("0:5");
   await app.keyboard.press("x");
-  expect(app.value("id:search")).toBe("x");
+  if (!headless(app)) expect(app.value("id:search")).toBe("x");
   expect(app.value("id:elsewhere")).toBe("other");
 });
 
