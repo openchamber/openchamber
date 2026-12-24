@@ -1,0 +1,618 @@
+diff --git a/crates/nsh-core/src/core/mod.rs b/crates/nsh-core/src/core/mod.rs
+index 5f3bdb0..616903f 100644
+--- a/crates/nsh-core/src/core/mod.rs
++++ b/crates/nsh-core/src/core/mod.rs
+@@ -1425,6 +1425,105 @@ struct TextContext<P> {
+     metadata_changed: bool,
+     /// An alternative to greedy wrapping. Boxed: few texts request it.
+     line_wrap: Option<Box<LineWrap<P>>>,
++    /// Its attachments with a percentage maximum width. Boxed: few texts
++    /// have one.
++    caps: Option<Box<AttachmentCaps>>,
++}
++
++/// An attachment whose `maxWidth` is a percentage of its text's width.
++#[derive(Clone, Copy, PartialEq)]
++struct AttachmentCap {
++    id: NodeId,
++    /// Its place in [`AttributedText::attachments`].
++    at: usize,
++    /// The maximum, as a fraction of the text's content width.
++    fraction: f32,
++    /// Its minimum width, which wins over the maximum.
++    min: f32,
++}
++
++/// The attachments a text caps to a share of its width. A text asked for
++/// its max-content or min-content size has no width to take a share of:
++/// they count at their content size there, as in CSS, so a box shrunk to
++/// its text grows back with the space around it.
++struct AttachmentCaps {
++    caps: Vec<AttachmentCap>,
++    /// The text with every attachment at its content size, and its hash.
++    natural: (Arc<AttributedText>, u64),
++    /// The text last capped, and its hash: kept so that measuring at both
++    /// sizes in turn does not make a new text every time.
++    capped: Option<(Arc<AttributedText>, u64)>,
++    /// The width the attachments' own layouts are capped for.
++    laid: Option<f32>,
++    /// The sizes they took laid out for a text this wide, where not the
++    /// ones expected (content that wraps gets taller).
++    sizes: Option<(f32, Vec<Size<Points>>)>,
++}
++
++impl AttachmentCaps {
++    /// The attachments' sizes in a text `width` wide; none when they all
++    /// keep their content sizes.
++    fn sizes_in(&self, width: f32) -> Option<Vec<Size<Points>>> {
++        let natural = &self.natural.0.attachments;
++        let mut capped = false;
++        let sizes = self
++            .caps
++            .iter()
++            .map(|cap| {
++                let own = natural[cap.at];
++                let most = (cap.fraction * width).max(cap.min).max(0.0);
++                capped |= own.width.0 > most;
++                Size::new(own.width.min(Points(most)), own.height)
++            })
++            .collect();
++        if !capped {
++            return None;
++        }
++        match &self.sizes {
++            Some((at, sizes)) if (at - width).abs() < 0.01 => Some(sizes.clone()),
++            _ => Some(sizes),
++        }
++    }
++}
++
++/// Gives `cx` its text with the attachments as wide as they are in a text
++/// `width` wide (`None`: at their content sizes). True when some are capped.
++fn cap_attachments<P>(cx: &mut TextContext<P>, width: Option<f32>) -> bool {
++    let Some(caps) = cx.caps.as_deref_mut() else {
++        return false;
++    };
++    let sizes = width.and_then(|width| caps.sizes_in(width));
++    let capped = sizes.is_some();
++    let (text, hash) = match sizes {
++        None => caps.natural.clone(),
++        Some(sizes) => {
++            let same = caps.capped.as_ref().is_some_and(|(text, _)| {
++                caps.caps.iter().zip(&sizes).all(|(cap, size)| {
++                    let a = text.attachments[cap.at];
++                    a.width == size.width && a.height == size.height
++                })
++            });
++            if !same {
++                let mut text = AttributedText::clone(&caps.natural.0);
++                for (cap, size) in caps.caps.iter().zip(&sizes) {
++                    let a = &mut text.attachments[cap.at];
++                    (a.width, a.height) = (size.width, size.height);
++                }
++                let hash = text_layout_hash(&cx.alignments, &text, &cx.options);
++                caps.capped = Some((Arc::new(text), hash));
++            }
++            caps.capped.clone().expect("capped text")
++        }
++    };
++    if !Arc::ptr_eq(&cx.text, &text) {
++        cx.text = text;
++        cx.layout_hash = hash;
++        cx.prepared = None;
++        if let Some(p) = &mut cx.line_wrap {
++            p.reset();
++        }
++    }
++    capped
+ }
+ 
+ #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+@@ -1585,6 +1684,7 @@ impl<P> TextContext<P> {
+             laid_out: None,
+             metadata_changed: false,
+             line_wrap: None,
++            caps: None,
+         }
+     }
+     /// Remount metadata in the same box, keeping any fitted font sizes.
+@@ -1801,6 +1901,9 @@ pub struct Core<M: TextEngine> {
+     /// Text blocks with attachments (checked for attachments laid out
+     /// again).
+     attachment_blocks: Vec<Key>,
++    /// Capped attachments took other sizes than their texts were measured
++    /// with ([`Core::lay_out_capped`]): another round.
++    attachments_resized: bool,
+     /// Live list nodes.
+     lists: Vec<Key>,
+     /// The lists in their parent's viewport (`viewport="parent"`), outer
+@@ -2335,6 +2438,7 @@ impl<M: TextEngine> Core<M> {
+             work: WorkCounts::default(),
+             pending_text: Vec::new(),
+             attachment_blocks: Vec::new(),
++            attachments_resized: false,
+             max_nodes: usize::MAX,
+             fold_runs: true,
+             access: Arc::default(),
+@@ -4461,6 +4565,7 @@ impl<M: TextEngine> Core<M> {
+                 && !watched
+                 && !std::mem::take(&mut self.cull_made)
+                 && !std::mem::take(&mut self.placeholders_resized)
++                && !std::mem::take(&mut self.attachments_resized)
+                 // Views queried by `@md:` classes that changed size.
+                 && !self.sync_containers()
+                 && self.scrollbars_pending.is_empty()
+@@ -12299,8 +12404,17 @@ impl<M: TextEngine> Core<M> {
+                 .map(|indent| indent * multiplier),
+         );
+         options.balance = wrap == WrapStyle::Balance && self.text_engine.scores_balanced_lines();
+         options.exact_width = self.in_filled_table(key);
+-        let inserted = self.update_attachments(key);
++        let own_layout = self.nodes[key as usize]
++            .layout
++            .expect("text block has layout");
++        let cx = self.text_cx(own_layout);
++        cap_attachments(cx, None);
++        let old_caps = cx.caps.take();
++        // Attachments laid out narrower are back at their content sizes:
++        // they are capped and placed with the next final layout.
++        let inserted = self.update_attachments(key)
++            | old_caps.as_ref().is_some_and(|caps| caps.laid.is_some());
+         let baselines = self.attachment_baselines(key);
+         let mut parts = TextAttachments {
+             alignments: crate::AttachmentAlignments::default(),
+@@ -12328,7 +12442,6 @@ impl<M: TextEngine> Core<M> {
+         let layout = self.nodes[key as usize]
+             .layout
+             .expect("text block has layout");
+-        let colors_at_draw = self.text_engine.draws_colors_from_text();
+         let cx = self.text_cx(layout);
+         cx.deferred = deferred;
+         cx.spacers = spacers;
+@@ -12344,13 +12457,94 @@ impl<M: TextEngine> Core<M> {
+             self.layout.mark_dirty(layout);
+             self.needs_layout = true;
+         }
++        let caps = if text.no_wrap {
++            Vec::new()
++        } else {
++            self.attachment_caps(key, &text)
++        };
++        if old_caps.as_ref().map_or(&[][..], |old| &old.caps) != caps {
++            let cx = self.text_cx(layout);
++            cx.cache = None;
++            cx.baseline = None;
++            cx.same_lines = None;
++            self.layout.mark_dirty(layout);
++            self.needs_layout = true;
++        }
++        let changed = self.set_text(key, layout, text, alignments, options, inserted);
++        let cx = self.text_cx(layout);
++        cx.caps = (!caps.is_empty()).then(|| {
++            Box::new(AttachmentCaps {
++                caps,
++                natural: (cx.text.clone(), cx.layout_hash),
++                capped: None,
++                laid: None,
++                sizes: None,
++            })
++        });
++        changed || wrap_changed
++    }
++
++    /// The attachments of text block `key`, whose content is `text`, with a
++    /// percentage maximum width.
++    fn attachment_caps(&self, key: Key, text: &AttributedText) -> Vec<AttachmentCap> {
++        if text.attachments.is_empty() {
++            return Vec::new();
++        }
++        let mut keys = Vec::new();
++        self.attachments_of(key, &mut keys);
++        let spacers = match self.nodes[key as usize]
++            .layout
++            .and_then(|l| self.layout.get_node_context(l))
++        {
++            Some(LeafContext::Text(cx)) => &cx.spacers[..],
++            _ => &[],
++        };
++        let places = text
++            .attachments
++            .iter()
++            .enumerate()
++            .filter(|(_, a)| !spacers.contains(&a.index))
++            .map(|(at, _)| at);
++        keys.iter()
++            .filter_map(|&a| Some((self.nodes[a as usize].id, self.nodes[a as usize].layout?)))
++            .zip(places)
++            .filter_map(|((id, layout), at)| {
++                let style = self.layout.style(layout);
++                let max = style.max_size.width.into_raw();
++                let min = style.min_size.width.into_raw();
++                (max.tag() == taffy::CompactLength::PERCENT_TAG).then(|| AttachmentCap {
++                    id,
++                    at,
++                    fraction: max.value(),
++                    min: if min.tag() == taffy::CompactLength::LENGTH_TAG {
++                        min.value()
++                    } else {
++                        0.0
++                    },
++                })
++            })
++            .collect()
++    }
++
++    /// Makes `text` the content of text block `key`. True when it is to be
++    /// mounted again.
++    fn set_text(
++        &mut self,
++        key: Key,
++        layout: LayoutId,
++        text: AttributedText,
++        alignments: crate::AttachmentAlignments,
++        options: crate::TextOptions,
++        inserted: bool,
++    ) -> bool {
++        let colors_at_draw = self.text_engine.draws_colors_from_text();
+         let cx = self.text_cx(layout);
+         if *cx.text == text && cx.alignments == alignments && cx.options == options {
+             if inserted {
+                 // New attachment views: placed with the next final layout.
+                 cx.laid_out = None;
+             }
+-            return inserted || wrap_changed;
++            return inserted;
+         }
+         if !cx.text.metadata_eq(&text)
+             && !inserted
+@@ -12740,7 +12934,10 @@ impl<M: TextEngine> Core<M> {
+                 inserted = true;
+             }
+             let layout = self.nodes[a as usize].layout.expect("attachment layout");
+-            let dirty = self.layout.dirty(layout);
++            // One with a percentage maximum may have been laid out for its
++            // text's width ([`Core::lay_out_capped`]): back to its content.
++            let max = self.layout.style(layout).max_size.width.into_raw();
++            let dirty = self.layout.dirty(layout) || max.tag() == taffy::CompactLength::PERCENT_TAG;
+             if dirty {
+                 self.layout_root(
+                     layout,
+@@ -13656,9 +13853,83 @@ impl<M: TextEngine> Core<M> {
+         }
+     }
+ 
++    /// Lays out the attachments with a percentage maximum width of every
++    /// queued text block again, now that the block has a width. One that
++    /// took another size than its text was measured with (its content
++    /// wraps) has the text measured again, in another round.
++    fn lay_out_capped(&mut self) {
++        let mut next = 0;
++        // Texts inside the attachments are queued on the way.
++        while let Some(&key) = self.pending_text.get(next) {
++            next += 1;
++            let Some(node) = self.nodes.get(key as usize) else {
++                continue;
++            };
++            let (true, Some(layout)) = (node.created, node.layout) else {
++                continue;
++            };
++            if !matches!(self.layout.get_node_context(layout), Some(LeafContext::Text(cx)) if cx.caps.is_some())
++                || self.displays_none(key)
++            {
++                continue;
++            }
++            let width = content_box(self.layout.unrounded_layout(layout))
++                .size
++                .width
++                .0;
++            let caps = self.text_cx(layout).caps.as_deref_mut().expect("caps");
++            let expected = caps.sizes_in(width);
++            let laid = expected.is_some().then_some(width);
++            if caps.laid == laid {
++                continue;
++            }
++            caps.laid = laid;
++            let ids: Vec<NodeId> = caps.caps.iter().map(|cap| cap.id).collect();
++            let space = laid.map_or(AvailableSpace::MaxContent, AvailableSpace::Definite);
++            let mut sizes = Vec::with_capacity(ids.len());
++            for id in ids {
++                let Ok(a) = self.key(id) else { continue };
++                let Some(own) = self.nodes[a as usize].layout else {
++                    continue;
++                };
++                self.layout_root(
++                    own,
++                    taffy::Size {
++                        width: space,
++                        height: AvailableSpace::MaxContent,
++                    },
++                );
++                let children = std::mem::take(&mut self.nodes[a as usize].children);
++                for &child in &children {
++                    self.emit_frames(child);
++                }
++                self.nodes[a as usize].children = children;
++                let size = self.rounded_layout(own).size;
++                sizes.push(crate::geometry::size_pt(size.width, size.height));
++            }
++            let Some(expected) = expected else { continue };
++            // Less than a point is the rounding to device pixels.
++            let as_expected = sizes.len() != expected.len()
++                || sizes.iter().zip(&expected).all(|(size, expected)| {
++                    (size.width.0 - expected.width.0).abs() < 1.0
++                        && (size.height.0 - expected.height.0).abs() < 1.0
++                });
++            if !as_expected {
++                let cx = self.text_cx(layout);
++                cx.caps.as_deref_mut().expect("caps").sizes = Some((width, sizes));
++                cx.cache = None;
++                cx.baseline = None;
++                self.layout.mark_dirty(layout);
++                self.needs_layout = true;
++                self.attachments_resized = true;
++            }
++        }
++    }
++
+     /// Makes the final layout of every queued text block whose content or
+     /// box changed, and emits it.
+     fn flush_text(&mut self) {
++        self.lay_out_capped();
+         let mut pending = std::mem::take(&mut self.pending_text);
+         // Attachment views to place: (block, its final layout, content box).
+         let mut placements: Vec<(Key, TextLayout, Bounds<Points>)> = Vec::new();
+@@ -13780,6 +14051,7 @@ impl<M: TextEngine> Core<M> {
+                         content.size.height = height;
+                     }
+                 }
++                cap_attachments(cx, measured_width.or(Some(content.size.width)).map(|w| w.0));
+                 let mut narrowed = false;
+                 if cx.line_wrap.is_some() && fit.is_none() {
+                     // Lines broken narrower than the width they are typeset at
+@@ -15898,6 +16170,7 @@ fn min_content_width<M: TextEngine>(
+     if let Some(width) = cx.min_content {
+         return width;
+     }
++    cap_attachments(cx, None);
+     if cx.deferred {
+         // Its longest word, estimated (not kept: measured once it is made).
+         return cx
+@@ -16046,6 +16319,7 @@ fn text_baseline<M: TextEngine>(
+     {
+         return baseline;
+     }
++    cap_attachments(cx, Some(width));
+     let typeset = if is_balanced(cx) {
+         wrap_width(engine, cx, Points(width))
+     } else {
+@@ -16234,7 +16508,11 @@ fn measure_content<M: TextEngine>(
+                 && unwrapped.is_none()
+                 && (known.width.is_some() || matches!(available.width, AvailableSpace::Definite(_)))
+             {
+-                max_width.map(|limit| wrap_width(engine, cx, Points(width.unwrap_or(limit))).0)
++                max_width.map(|limit| {
++                    let width = width.unwrap_or(limit);
++                    cap_attachments(cx, Some(width));
++                    wrap_width(engine, cx, Points(width)).0
++                })
+             } else {
+                 max_width
+             };
+@@ -16283,6 +16561,7 @@ fn measure_text<M: TextEngine>(
+         return size;
+     }
+     let typed = max_width.map(Points);
++    let capped = cap_attachments(cx, max_width);
+     // Far from the screen with no view: estimated, unless the size is
+     // known (`cull.rs`).
+     if cx.deferred {
+@@ -16298,14 +16577,17 @@ fn measure_text<M: TextEngine>(
+         return size;
+     }
+     if let (Some(width), Some(same)) = (max_width, cx.same_lines)
++        && !capped
+         && (same.narrowest..=same.widest).contains(&width)
+     {
+         cx.cache = Some((max_width, same.size));
+         return same.size;
+     }
+     // Only wrapping, unclamped text can reuse its line breaks across widths.
+-    let greedy = engine.breaks_lines_greedily() && cx.text.max_lines == 0 && !cx.text.no_wrap;
++    // Capped attachments change size with the width.
++    let greedy =
++        engine.breaks_lines_greedily() && cx.text.max_lines == 0 && !cx.text.no_wrap && !capped;
+     let intrinsic_single_line = max_width.is_none()
+         && (cx.text.no_wrap || cx.text.max_lines == 1 || cx.options.exact_width);
+     let size = match cache.get(cx.layout_hash, typed) {
+         Some(size) => size,
+diff --git a/crates/nsh-core/src/core/tests.rs b/crates/nsh-core/src/core/tests.rs
+index bf0b838..66c0212 100644
+--- a/crates/nsh-core/src/core/tests.rs
++++ b/crates/nsh-core/src/core/tests.rs
+@@ -77366,3 +77366,186 @@ fn canvas_current_color_paints_with_the_text_color() {
+         CanvasOp::FillStyle(Paint::Color(Color(0xff00_00ff)))
+     );
+ }
++
++/// Lays attachments out in lines, each as tall as its tallest one.
++#[derive(Default)]
++struct ChipEngine;
++
++impl TextEngine for ChipEngine {
++    type Prepared = Vec<crate::text::TextAttachment>;
++
++    fn prepare(&self, text: &AttributedText) -> Self::Prepared {
++        text.attachments.clone()
++    }
++
++    fn measure(&self, chips: &Self::Prepared, max_width: Option<Points>) -> Size<Points> {
++        let room = max_width.map_or(f32::INFINITY, |w| w.0);
++        let (mut widest, mut above, mut line) = (0.0f32, 0.0f32, (0.0f32, 0.0f32));
++        for chip in chips {
++            if line.0 > 0.0 && line.0 + chip.width.0 > room {
++                above += line.1;
++                line = (0.0, 0.0);
++            }
++            line = (line.0 + chip.width.0, line.1.max(chip.height.0));
++            widest = widest.max(line.0);
++        }
++        size_pt(widest, above + line.1)
++    }
++
++    fn layout(&self, chips: &Self::Prepared, _: Size<Points>) -> TextLayout {
++        TextLayout(std::sync::Arc::new(chips.len()))
++    }
++
++    fn attachments(&self, layout: &TextLayout) -> Vec<Option<Point<Points>>> {
++        let count = *layout.0.downcast_ref::<usize>().unwrap();
++        vec![Some(Point::new(Points(0.0), Points(0.0))); count]
++    }
++}
++
++/// A box 2 as wide as asked, holding a text 3 shrunk to its content, with
++/// chip 4 (a row whose label 5 may shrink) in it.
++fn capped_chip(outer: f32, label: &[(&'static str, StyleValue)]) -> Core<ChipEngine> {
++    let mut c = Core::new(ChipEngine, size_pt(800.0, 600.0));
++    let insert = |parent, child| Op::Insert {
++        parent,
++        child,
++        before: None,
++    };
++    for op in [
++        Op::Create {
++            id: 2,
++            tag: Tag::View,
++        },
++        style_op(
++            2,
++            &[
++                ("width", StyleValue::Number(outer)),
++                ("alignItems", StyleValue::Str("flex-start")),
++            ],
++        ),
++        Op::Create {
++            id: 3,
++            tag: Tag::Text,
++        },
++        Op::Create {
++            id: 4,
++            tag: Tag::View,
++        },
++        style_op(
++            4,
++            &[
++                ("flexDirection", StyleValue::Str("row")),
++                ("maxWidth", StyleValue::Str("100%")),
++            ],
++        ),
++        Op::Create {
++            id: 5,
++            tag: Tag::View,
++        },
++        style_op(5, label),
++        insert(4, 5),
++        insert(3, 4),
++        insert(2, 3),
++        insert(ROOT_ID, 2),
++    ] {
++        c.apply(op).unwrap();
++    }
++    c.commit().unwrap();
++    c
++}
++
++fn resize_chip_box(c: &mut Core<ChipEngine>, width: f32) {
++    c.apply(style_op(
++        2,
++        &[
++            ("width", StyleValue::Number(width)),
++            ("alignItems", StyleValue::Str("flex-start")),
++        ],
++    ))
++    .unwrap();
++    c.commit();
++}
++
++fn chip_widths(c: &Core<ChipEngine>) -> [f32; 3] {
++    [3, 4, 5].map(|id| c.measure(id).unwrap().frame.size.width.0)
++}
++
++#[test]
++fn an_attachments_percentage_maximum_is_of_its_texts_width() {
++    let label = [
++        ("width", StyleValue::Number(300.0)),
++        ("height", StyleValue::Number(20.0)),
++        ("flexShrink", StyleValue::Number(1.0)),
++        ("minWidth", StyleValue::Number(0.0)),
++    ];
++    let mut c = capped_chip(180.0, &label);
++    assert_eq!(chip_widths(&c), [180.0; 3]);
++    // A text shrunk to its content grows back to it, and no further.
++    for (width, chip) in [(240.0, 240.0), (400.0, 300.0), (100.0, 100.0), (180.0, 180.0)] {
++        resize_chip_box(&mut c, width);
++        assert_eq!(chip_widths(&c), [chip; 3], "in {width}");
++    }
++    // Nothing changed: nothing is mounted again.
++    c.apply(Op::SetProp {
++        id: 2,
++        prop: Prop::TestId(Some("box".into())),
++    })
++    .unwrap();
++    let batch = c.commit();
++    assert!(batch.is_none_or(|b| !b.items.iter().any(|i| matches!(i, MountItem::Text { .. }))));
++    // Its content changes, and its maximum goes.
++    let mut shorter = label.clone();
++    shorter[0].1 = StyleValue::Number(150.0);
++    c.apply(style_op(5, &shorter)).unwrap();
++    c.commit();
++    assert_eq!(chip_widths(&c), [150.0; 3]);
++    c.apply(style_op(5, &label)).unwrap();
++    c.commit();
++    assert_eq!(chip_widths(&c), [180.0; 3]);
++    c.apply(style_op(4, &[("flexDirection", StyleValue::Str("row"))]))
++        .unwrap();
++    c.commit();
++    assert_eq!(chip_widths(&c), [180.0, 300.0, 300.0]);
++}
++
++#[test]
++fn a_capped_attachment_that_wraps_makes_its_text_taller() {
++    let mut c = capped_chip(
++        180.0,
++        &[
++            ("flexDirection", StyleValue::Str("row")),
++            ("flexWrap", StyleValue::Str("wrap")),
++            ("flexShrink", StyleValue::Number(1.0)),
++        ],
++    );
++    for id in [6, 7] {
++        c.apply(Op::Create {
++            id,
++            tag: Tag::View,
++        })
++        .unwrap();
++        c.apply(style_op(
++            id,
++            &[
++                ("width", StyleValue::Number(120.0)),
++                ("height", StyleValue::Number(20.0)),
++            ],
++        ))
++        .unwrap();
++        c.apply(Op::Insert {
++            parent: 5,
++            child: id,
++            before: None,
++        })
++        .unwrap();
++    }
++    c.commit();
++    let heights = |c: &Core<ChipEngine>| {
++        [3, 4].map(|id| c.measure(id).unwrap().frame.size.height.0)
++    };
++    assert_eq!(heights(&c), [40.0; 2]);
++    resize_chip_box(&mut c, 400.0);
++    assert_eq!((heights(&c), chip_widths(&c)[1]), ([20.0; 2], 240.0));
++    resize_chip_box(&mut c, 180.0);
++    assert_eq!(heights(&c), [40.0; 2]);
++}
