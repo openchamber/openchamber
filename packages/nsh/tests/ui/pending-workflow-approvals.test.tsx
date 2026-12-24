@@ -5,6 +5,7 @@ import { APPROVALS_UNIT, DIRECTORY, SESSION } from "../../src/ui/pending-workflo
 import reactDark from "../../units/pending-workflow-approvals/react.dark.layout.json";
 import reactLight from "../../units/pending-workflow-approvals/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactText } from "../helpers/react-text";
 
 const id = (suffix: string) => `id:${APPROVALS_UNIT}-${suffix}`;
 const open = (state?: string) => openUnit(state ? `${APPROVALS_UNIT}-${state}` : APPROVALS_UNIT);
@@ -20,9 +21,25 @@ describe("PendingWorkflowApprovals", () => {
       }
       const texts = react.nodes.filter((node: { text: string | null }) => node.text);
       expect(texts.length).toBeGreaterThan(0);
-      for (const node of texts) expect(app.texts()).toContain(node.text);
+      for (const node of texts) if (node.text) expectReactText(app.texts(), node.text);
     });
   }
+
+  test("cards stand 8 px apart, with 8 px around them outside the column and React's side inset, in every width and direction", async () => {
+    for (const state of ["", "narrow", "rtl", "uk"]) {
+      const app = await open(state || undefined);
+      await app.waitUntil(() => app.count(`id:${APPROVALS_UNIT}`) === 1);
+      const [frame, column, first, second] = ["id:fixture", `id:${APPROVALS_UNIT}`, id("first"), id("second")].map((selector) => app.layout(selector));
+      if (!frame || !column || !first || !second) throw new Error(`${state || "default"}: the cards are not drawn`);
+      expect({
+        above: first.y - column.y, between: second.y - (first.y + first.height), below: column.y + column.height - (second.y + second.height),
+        outsideAbove: column.y - frame.y, outsideBelow: frame.y + frame.height - (column.y + column.height),
+        side: Math.round(first.x - column.x),
+      }).toEqual({ above: 0, between: 8, below: 0, outsideAbove: 8, outsideBelow: 8, side: state === "narrow" ? 16 : 22 });
+    }
+    const one = await open("one-missing");
+    expect(one.layout(`id:${APPROVALS_UNIT}`)?.height).toBe(one.layout(id("second"))?.height);
+  });
 
   test("shows each missing approval but not a run already shown by its proposing call", async () => {
     const empty = await open("empty");

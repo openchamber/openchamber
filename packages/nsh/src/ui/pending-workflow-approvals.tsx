@@ -1,4 +1,4 @@
-import { computed, View, windowSize } from "nsh";
+import { computed, signal, View, windowSize } from "nsh";
 
 import type { ChatMessageEntry } from "@/components/chat/lib/turns/types";
 import { proposedWorkflowRunId } from "@/lib/opencode/tools";
@@ -46,23 +46,30 @@ export function PendingWorkflowApprovals(props: PendingWorkflowApprovalsProps) {
     }
     return runs.filter((run) => !shown.has(run.id));
   });
-  const padding = () => Math.min(16, Math.max(12, windowSize().width * 0.025));
+  const parentWidth = signal(0);
+  const inset = () => windowSize().width >= 1024
+    ? Math.min(24, Math.max(16, parentWidth() * 0.03))
+    : Math.min(16, Math.max(12, windowSize().width * 0.025));
   return (
     <>
       {missing().length > 0 ? (
-        <View testID={props.testID} class="w-full self-center" style={{ maxWidth: props.wider ? 1024 : 768, paddingHorizontal: padding() }}>
-          <Each of={missing()} key={(run) => run.id}>
-            {(run) => (
-              <WorkflowRunCard
-                {...props.cardProps}
-                sessionId={props.sessionId}
-                runId={run().id}
-                run={run()}
-                isVSCodeRuntime={props.isVSCodeRuntime}
-                testID={props.testID ? `${props.testID}-${run().id}` : undefined}
-              />
-            )}
-          </Each>
+        <View class="my-2 w-full" onLayout={({ bounds }) => parentWidth.set(bounds.size.width)}>
+          <View testID={props.testID} class="w-full gap-2 self-center" style={{ maxWidth: props.wider ? 1024 : 768, paddingHorizontal: inset() }}>
+            <Each of={missing()} key={(run) => run.id}>
+              {(run) => (
+                <View class="-my-2">
+                  <WorkflowRunCard
+                    {...props.cardProps}
+                    sessionId={props.sessionId}
+                    runId={run().id}
+                    run={run()}
+                    isVSCodeRuntime={props.isVSCodeRuntime}
+                    testID={props.testID ? `${props.testID}-${run().id}` : undefined}
+                  />
+                </View>
+              )}
+            </Each>
+          </View>
         </View>
       ) : null}
       <OperatorChildWorkflowApprovals {...props.childApprovalsProps} sessionId={props.sessionId} />
