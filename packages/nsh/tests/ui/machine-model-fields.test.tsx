@@ -18,6 +18,52 @@ const RTL = "machine-model-fields-rtl";
 const TOOLS_LABEL = "Appels d’outils";
 const IMAGE_LABEL = "Modèle de génération d’images";
 
+type Bounds = { x: number; y: number; width: number; height: number };
+
+const GAP = 8;
+const OPTION_LINE = 24 + GAP;
+const LABEL_LINE = 16.2;
+
+/** Height that comes only from wrapping. The test host has no fonts and its letters are wider, so options and labels take
+ * other numbers of lines here than in React. Each line of options still has to break exactly where the next one stops fitting. */
+function wrappedHeight(id: string, boundsOf: (target: string) => Bounds | undefined) {
+  const bounds = (target: string) => {
+    const found = boundsOf(`${id}-${target}`);
+    if (!found) throw new Error(`${id}-${target} has no box`);
+    return found;
+  };
+  const label = (target: string, height: number) => {
+    const lines = Math.round(height / LABEL_LINE);
+    expect({ target, height, wholeLines: lines > 0 && Math.abs(height - lines * LABEL_LINE) < 1 }).toEqual({ target, height, wholeLines: true });
+    return (lines - 1) * LABEL_LINE;
+  };
+  const extra: Record<string, number> = {};
+  for (const row of ["tools", "image-generation"]) extra[row] = label(row, bounds(row).height - 4);
+  for (const field of [...machineModelPriceIDs, "variants"]) {
+    extra[`${field}-row`] = label(field, bounds(field).y - bounds(`${field}-row`).y - GAP);
+  }
+  for (const direction of ["input", "output"]) {
+    const group = bounds(direction);
+    const options = MODEL_CAPABILITIES.map((kind) => bounds(`${direction}-${kind}`));
+    let lines = 0;
+    let used = Infinity;
+    const expected = options.map(({ width }) => {
+      if (used + GAP + width > group.width) {
+        lines += 1;
+        used = width;
+      } else {
+        used += GAP + width;
+      }
+      return lines;
+    });
+    const top = options[0]?.y ?? NaN;
+    expect({ id, direction, lines: options.map(({ y }) => Math.round((y - top) / OPTION_LINE) + 1) }).toEqual({ id, direction, lines: expected });
+    extra[direction] = label(direction, top - group.y - GAP) + (lines - 1) * OPTION_LINE;
+  }
+  const total = Object.values(extra).reduce((sum, height) => sum + height, 0);
+  return (target: string) => (target === id || target === `${id}-frame` ? total : extra[target.slice(id.length + 1)] ?? 0);
+}
+
 async function openFields(scheme: "light" | "dark" = "light") {
   const app = await openUnit("machine-model-fields", { colorScheme: scheme });
   await app.waitFor(`text:${TOOLS_LABEL}`);
@@ -45,11 +91,13 @@ describe("MachineModelFields", () => {
           ]),
           ...[...machineModelPriceIDs, "variants"].flatMap((field) => [`${id}-${field}-row`, `${id}-${field}`]),
         ];
+        const wrapped = wrappedHeight(id, (target) => app.layout(`id:${target}`));
+        const reactWrapped = wrappedHeight(id, (target) => nodes.find((node) => node.testID === target)?.bounds);
         for (const target of ids) {
           const expected = nodes.find((node) => node.testID === target);
           expect({ target, inReact: !!expected }).toEqual({ target, inReact: true });
-          expectReactBox({ id: expected?.testID, target, height: app.layout(`id:${target}`)?.height, fill: app.viewStyle(`id:${target}`)?.backgroundColor ?? null }, {
-            id: expected?.testID, target, height: expected?.bounds.height, fill: expected?.background,
+          expectReactBox({ id: expected?.testID, target, height: (app.layout(`id:${target}`)?.height ?? NaN) - wrapped(target), fill: app.viewStyle(`id:${target}`)?.backgroundColor ?? null }, {
+            id: expected?.testID, target, height: (expected?.bounds.height ?? NaN) - reactWrapped(target), fill: expected?.background,
           });
         }
       }
