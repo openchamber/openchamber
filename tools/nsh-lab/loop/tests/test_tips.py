@@ -124,6 +124,13 @@ class TipTests(unittest.TestCase):
             self.assertEqual(ask("four", a=True, broken=False), ["a"])
         self.assertEqual(runs, [["a", "lost"], ["b", "lost"], ["a"], ["broken"]])
 
+    def test_an_answer_cut_short_counts_only_for_the_failures_it_shows(self):
+        kept, _ = self.w.kept_answers(LAST, ["a"])
+        kept["a"].write_text(json.dumps(dict(results=[], seen=[[1, []]], short=True, shows=["x", "y"])))
+        for question, there in ((dict(flaky=True, signs=["x"]), True), (dict(flaky=True, signs=["x", "z"]), False), (dict(flaky=False, signs=["z"]), False),
+                                (dict(flaky=True), False)):  # A checkout from before names no failures.
+            self.assertEqual("a" in self.w.kept_answers(LAST, {"a": question})[1], there, question)
+
     def test_an_author_at_work_gets_the_answers_that_are_there_and_the_others_with_the_next_run(self):
         w, runs = self.w, []
         def clean_run(place, tip, missing, holder):

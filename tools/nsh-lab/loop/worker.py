@@ -1370,7 +1370,8 @@ def kept_answers(tip, asked):
         with contextlib.suppress(FileNotFoundError, ValueError):
             row = json.loads(path.read_text())
             # Runs that were killed can leave a file that races with too few to call a failure flaky.
-            if not asked[file]["flaky"] or sum(times for times, _ in row.get("seen", [])) > 2:
+            enough = set(asked[file].get("signs", [None])) <= set(row["shows"]) if row.get("short") else sum(times for times, _ in row.get("seen", [])) > 2
+            if enough or not asked[file]["flaky"] and not row.get("short"):
                 rows[file] = row
     return kept, rows
 

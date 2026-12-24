@@ -352,6 +352,18 @@ class LostTests(unittest.TestCase):
         found = run.remembered(rows, set(rows), rows, dict(commit="b" * 40, changes=["packages/nsh/units/git-header/registration.md"]), set(), "a" * 40)
         self.assertEqual({Path(file).name for file, row in found.items() if row["open"]}, {"git-header.test.tsx", "git-header-menus.test.tsx"})
 
+    def test_an_answer_cut_short_keeps_what_the_record_saw_come_and_go(self):
+        file, late = "packages/nsh/a.test.ts", dict(name="press", status="Failed", failure=dict(message="late"))
+        green = [dict(late, status="Passed", failure=None)]
+        rows = {file: dict(results=green, flaky=[dict(late, times=2, failed=2, runs=5, most=1)], deps=["packages/nsh/read.ts"])}
+        for short, label in ((dict(short=True), "KNOWN-FLAKY"), ({}, None)):
+            with tempfile.TemporaryDirectory() as folder, patch.object(run, "TOOLS", Path(folder) / "tools"):
+                kept = Path(folder) / "test-answers" / ("a" * 40) / f"{hashlib.sha256(file.encode()).hexdigest()[:20]}.json"
+                kept.parent.mkdir(parents=True)
+                kept.write_text(json.dumps(dict(results=green, deps=[], **short)))
+                found = run.remembered({file: dict(results=[late])}, {file}, rows, dict(commit="b" * 40, changes=[], answers=["a" * 40]), set(), "a" * 40)
+            self.assertEqual([found for _, found in run.classify([late], found[file])], [label])
+
     def test_a_failure_nobody_knows_is_asked_on_the_clean_base(self):
         file, late = "packages/nsh/a.test.ts", dict(name="press", status="Failed", failure=dict(message="late"))
         passed, bad = dict(late, status="Passed", failure=None), dict(late, failure=dict(message="broken"))
@@ -360,9 +372,9 @@ class LostTests(unittest.TestCase):
         code, text = self.play("bad", ask=True, **known)
         self.assertEqual((code, self.asked[file]["flaky"], "UNKNOWN" in text), (run.ASKS, False, False))
         self.play("bad", ask=True, races=[file], **known)
-        self.assertTrue(self.asked[file]["flaky"])
+        self.assertEqual((self.asked[file]["flaky"], self.asked[file]["rare"]), (True, False))
         self.play("bad", ask=True, landed=known["landed"], baseline={file: flaky})
-        self.assertTrue(self.asked[file]["flaky"])
+        self.assertEqual((self.asked[file]["flaky"], self.asked[file]["rare"]), (True, True))
         for ending, code in (("passed", 0), ("gone", 3)):
             self.assertEqual((self.play(ending, ask=True, **known)[0], self.asked), (code, None))
         # The record shows the same failure, so nobody has to ask.
@@ -396,17 +408,20 @@ class LostTests(unittest.TestCase):
 
     def test_the_clean_base_repeats_a_file_that_races(self):
         file, bad = "packages/nsh/a.test.ts", dict(name="press", status="Failed", failure=dict(message="broken"))
-        passed, killed = dict(bad, status="Passed", failure=None), dict(name="[file]", status="Failed", failure=dict(message="timeout"))
-        for flaky, rounds, seen in ((False, [passed], None), (True, [bad, passed, passed, passed, bad], 5), (True, [passed, bad, passed, bad, passed], 5), (True, [passed, killed, passed, passed, passed], 4), (False, [killed], "none")):
+        passed, killed, late = dict(bad, status="Passed", failure=None), dict(name="[file]", status="Failed", failure=dict(message="timeout")), dict(bad, failure=dict(message="late"))
+        for flaky, rounds, seen in ((False, [passed], None), (True, [bad, bad], 2), ("rare", [bad, bad, passed, passed, bad], 5), (True, [bad, passed, passed, passed, passed], 5), (True, [late, late, passed, passed, bad], 5), (True, [passed, bad, bad, bad, bad], 5), (True, [passed, killed, passed, passed, passed], 4), (False, [killed], "none")):
             left = list(rounds)
 
             async def suite(files, *_):
                 return {name: dict(results=[left.pop(0)], seconds=1, deps=[]) for name in files}
             with tempfile.TemporaryDirectory() as folder, patch.object(run, "suite", suite):
-                run.answer({file: dict(flaky=flaky, results=[bad])}, SimpleNamespace(jobs=1, timeout=1), Path(folder))
+                run.answer({file: dict(flaky=bool(flaky), rare=flaky == "rare", results=[bad], signs=["own"])}, SimpleNamespace(jobs=1, timeout=1), Path(folder))
                 rows = json.loads((Path(folder) / "answers.json").read_text())
             self.assertEqual((left, sum(times for times, _ in rows[file].get("seen", [])) or None if rows else "none"), ([], seen))
+            # Enough for whoever asks about this failure, and the worker sees that for which ones.
+            self.assertEqual(rows and rows[file].get("shows"), sorted(["own", *run.signs([bad])]) if seen == 2 else {} if not rows else None)
         self.assertEqual(rows, {})
+        self.assertEqual((len(run.signs([bad, bad])), set(run.signs([bad])) < set(run.signs([bad, bad])), set(run.signs([late])) & set(run.signs([bad]))), (2, True, set()))
         # A kill that no file reports leaves no answer of that round.
         killed, left = iter([0, 1, 1, 1]), [bad, passed]
         with tempfile.TemporaryDirectory() as folder, patch.multiple(run, suite=suite, kills=lambda: next(killed)):

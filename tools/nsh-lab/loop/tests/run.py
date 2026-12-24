@@ -16,7 +16,7 @@ import time
 import subprocess
 from collections import Counter, defaultdict
 
-from baseline import RUNNER, affected, borrow, category, cause, check_coverage, classify, clean_rate, closest, components, disagree, fixed, incomplete, judge, lost, naming, observe, outcome, pack, publish, racy, read, recall, recorded_ways, save, unpack, unsettled, write
+from baseline import RUNNER, affected, borrow, category, cause, check_coverage, classify, clean_rate, closest, components, disagree, fixed, incomplete, judge, lost, naming, observe, outcome, pack, publish, racy, read, recall, recorded_ways, save, signature, unpack, unsettled, write
 from engine import COMPILER, HOST, NSH, ROOT, TOOLS, run
 from pool import LANDING, RECORD, Pool
 
@@ -432,6 +432,8 @@ def remembered(report, unknown, recorded, nearest, changes, tip):
                 # One red run can be a busy machine, so on other tips a failure counts once two of them showed it.
                 twice = [item for item in last["results"] if not item["failure"] or any(label for one in (row, *others) for _, label in classify([item], one))]
                 last = dict(last, results=twice)
+            if last.get("short") and "flaky" in row:  # Too few runs to say that something no longer comes and goes.
+                last = dict(last, flaky=row["flaky"])
             found[file] = last
         found[file]["open"] = stem(file) in repaired or any(stem(file).startswith(name + "-") for name in repaired)
         # A known failure doesn't hide that the edit keeps another test from running.
@@ -449,14 +451,26 @@ def questions(report, unknown, recorded, known_racy, older={}):
         if not older.get(file, {}).get("open") and all(label == "KNOWN" for _, label in classify(row["results"], older.get(file, {}))):
             continue
         # A failure that comes and goes: one clean run that passes would make it the author's.
-        flaky = file in known_racy or any(label for _, label in classify(row["results"], recorded.get(file, {})))
-        asked[file] = dict(flaky=flaky, results=[item for item in row["results"] if item["failure"]])
+        labels = {label for _, label in classify(row["results"], recorded.get(file, {}))}
+        flaky = file in known_racy or bool(labels - {None})
+        red = [item for item in row["results"] if item["failure"]]
+        asked[file] = dict(flaky=flaky, rare="KNOWN-FLAKY" in labels, results=red, signs=signs(red))
     return asked
+
+
+def signs(items):
+    """Names each failure for the worker, which has no `signature`. The same failure twice gets two names."""
+    count = Counter()
+    for item in items:
+        count[signature(item)] += 1
+    return sorted(hashlib.sha256(json.dumps([key, number]).encode()).hexdigest()[:20] for key, most in count.items() for number in range(most))
 
 
 def answer(asked, args, directory):
     """On the clean base: what these files do there. One that did not come to its end gives no answer. A file that races runs
-    every round, also when the first shows this author's failure: the answer is for all copies on this base."""
+    CLEAN_ROUNDS more times. Only one is enough if both runs end the same way and show all that was asked about: on 24 December every
+    run did for 132 of 168 files. One run alone would hide an edit that makes a rare failure steady, and so would two if the record saw
+    this failure come and go. Such an answer is `short`, and `shows` says for which failures it is enough. Others run the file again."""
     def whole(files):
         for _ in range(2):
             killed = kills()
@@ -467,10 +481,25 @@ def answer(asked, args, directory):
         return {}
     rows = whole(sorted(asked))
     runs = {file: [row] for file, row in rows.items() if asked[file]["flaky"]}
-    for _ in range(CLEAN_ROUNDS if runs else 0):
-        for file, row in whole(sorted(runs)).items():
+    def steady(file):
+        return (len(runs[file]) == 2 and not asked[file].get("rare") and not disagree(runs[file])
+                and all(label == "KNOWN" for _, label in classify(asked[file]["results"], runs[file][0])))
+    left, short = sorted(runs), set()
+    for number in range(CLEAN_ROUNDS):
+        if not left:
+            break
+        for file, row in whole(left).items():
             runs[file].append(row)
-    write(directory / "answers.json", {file: recall(row, runs[file], [])[0] if file in runs else row for file, row in rows.items()})
+        if number == 0:
+            short = {file for file in left if steady(file)}
+            left = [file for file in left if file not in short]
+    found = {}
+    for file, row in rows.items():
+        found[file] = recall(row, runs[file], [])[0] if file in runs else row
+        if file in short:
+            # Those of the question too: an edit of `signature` would name them differently here.
+            found[file].update(short=True, shows=sorted({*signs(item for item in row["results"] if item["failure"]), *asked[file].get("signs", [])}))
+    write(directory / "answers.json", found)
 
 
 def finish(folder, args, complete, report, baseline, files):
