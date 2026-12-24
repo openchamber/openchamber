@@ -236,14 +236,31 @@ describe('a secret card answered from the hub', () => {
     expect(stand.sentToMachine).toEqual([]);
   });
 
-  it('refuses a browser that reached the hub over plain HTTP through a proxy, and sends nothing', async () => {
+  it('takes no typed value from a browser that reached the hub over plain HTTP, sends the machine nothing of it, and keeps the card waiting', async () => {
     const stand = await createStand();
+    const pending = stand.requests.run(printToken, { sessionId: 'ses_1', callId: 'call_1', directory: stand.directory, authorized: true });
+    await stand.waitForCard();
+
     const fields = await request(stand.hub).get(`/api/openchamber/nodes/${NODE}/secret/fields`).set('X-Forwarded-Proto', 'http').query({ sessionId: 'ses_1', callId: 'call_1' });
-    const answer = await request(stand.hub).post(`/api/openchamber/nodes/${NODE}/secret/answer`).set('X-Forwarded-For', '192.168.1.20').send({ sessionId: 'ses_1', callId: 'call_1', value: FAKE_TOKEN });
+    expect([fields.status, fields.body.card?.fields]).toEqual([200, ['API_TOKEN']]);
+    const typed = { sessionId: 'ses_1', callId: 'call_1', values: { API_TOKEN: FAKE_TOKEN }, remember: [], save: [], saveGlobally: [], saved: [] };
+    const answer = await request(stand.hub).post(`/api/openchamber/nodes/${NODE}/secret/answer`).set('X-Forwarded-For', '192.168.1.20').send(typed);
     const appended = await request(stand.hub).post(`/api/openchamber/nodes/${NODE}/secret/answer`).set('X-Forwarded-Proto', ['https', 'http']).send({ sessionId: 'ses_1', callId: 'call_1', value: FAKE_TOKEN });
-    expect([fields.status, answer.status, appended.status]).toEqual([403, 403, 403]);
-    expect([fields.body.code, answer.body.code, appended.body.code]).toEqual(['insecure_connection', 'insecure_connection', 'insecure_connection']);
-    expect(stand.sentToMachine).toEqual([]);
+    expect([answer.status, appended.status]).toEqual([403, 403]);
+    expect([answer.body.code, appended.body.code]).toEqual(['insecure_connection', 'insecure_connection']);
+    expect(stand.sentToMachine).toEqual(['']);
+    expect(stand.requests.isWaiting({ sessionId: 'ses_1', callId: 'call_1' })).toBe(true);
+
+    await request(stand.hub).post(`/api/openchamber/nodes/${NODE}/secret/answer`).send(typed).expect(200);
+    expect((await pending).stdout.trim()).toBe(`token-length=${FAKE_TOKEN.length}`);
+  });
+
+  it('lets a browser over plain HTTP decline a machine card', async () => {
+    const stand = await createStand();
+    const pending = stand.requests.run(printToken, { sessionId: 'ses_1', callId: 'call_1', directory: stand.directory, authorized: true });
+    await stand.waitForCard();
+    await request(stand.hub).post(`/api/openchamber/nodes/${NODE}/secret/answer`).set('X-Forwarded-Proto', 'http').send({ sessionId: 'ses_1', callId: 'call_1', declined: true }).expect(200);
+    await expect(pending).resolves.toMatchObject({ answer: { status: 'declined' } });
   });
 });
 
