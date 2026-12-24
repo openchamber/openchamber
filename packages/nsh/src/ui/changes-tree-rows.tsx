@@ -1,4 +1,4 @@
-import { Text, View } from "nsh";
+import { effect, keymap, signal, Text, View } from "nsh";
 import type { JSX } from "nsh";
 import { fileTreeRowPaddingLeft } from "@/components/views/files/fileTreeRow";
 import { describeChange } from "@/components/views/git/changeStatus";
@@ -118,6 +118,11 @@ export function ChangesTreeFileRow(props: ChangesTreeFileRowProps) {
   const reviewed = () => props.actions.review?.reviewed === true;
   const name = () => props.changedPathName?.(props.file.path)
     ?? props.file.path.slice(props.file.path.lastIndexOf("/", props.file.path.length - 2) + 1);
+  const focused = signal(false);
+  effect(() => {
+    if (!focused()) return;
+    return keymap.bind("space", () => props.actions.onStage(), { when: "always", forFocus: true, overFocused: true });
+  });
   return (
     <View testID={props.testID} class={ROW_CLASS}>
       <FileTreeIndentGuides depth={props.depth} />
@@ -128,11 +133,8 @@ export function ChangesTreeFileRow(props: ChangesTreeFileRowProps) {
         accessibilityHint={props.file.path}
         accessibilityState={{ current: props.isSelected || undefined }}
         onPress={props.onView}
-        captureKeys={["space"]}
-        onKeyDown={(event) => {
-          if (event.key !== " ") return;
-          props.actions.onStage();
-        }}
+        onFocus={() => focused.set(true)}
+        onBlur={() => focused.set(false)}
         class={cx(
           "w-full flex-row items-center gap-1.5 rounded-s-md py-1",
           FOCUS_FILL,

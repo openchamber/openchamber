@@ -50,7 +50,8 @@ describe("SessionReviewHintRow", () => {
 
   test("disabling review offers removes both controls and their keyboard stops", async () => {
     const app = await openUnit(unit, {}, { reviewOfferEnabled: "false" });
-    await app.waitFor(`id:${base}-frame`);
+    await app.waitFor("id:fixture");
+    expect(app.count(`id:${base}`)).toBe(0);
     expect(app.count(`id:${base}-ai-review`)).toBe(0);
     expect(app.count(`id:${base}-walkthrough`)).toBe(0);
     await app.keyboard.press("tab");

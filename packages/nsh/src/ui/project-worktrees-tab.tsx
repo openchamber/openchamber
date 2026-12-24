@@ -55,7 +55,10 @@ function CommandInput(props: {
     const value = props.value;
     untracked(() => draft.set(value));
   });
+  let committed = false;
   const commit = () => {
+    if (committed) return;
+    committed = true;
     const text = untracked(draft);
     if (text.trim() !== props.value) props.onCommit(text);
   };
@@ -67,9 +70,12 @@ function CommandInput(props: {
       autoFocus={props.autoFocus}
       placeholder={props.placeholder}
       label={props.ariaLabel}
-      onChange={(next) => draft.set(next)}
+      onChange={(next) => {
+        committed = false;
+        draft.set(next);
+      }}
+      onFocus={() => { committed = false; }}
       onBlur={commit}
-      onSubmit={commit}
       submitBehavior="blurAndSubmit"
       class="min-w-0 flex-1"
       inputClass="font-mono text-xs"

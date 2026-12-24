@@ -130,7 +130,9 @@ describe("BranchSelector (multirun)", () => {
 
   test("Escape closes without choosing and returns keyboard focus to the trigger", async () => {
     const app = await openUnit("multirun-branch-selector");
-    await app.press(selector("base"));
+    await app.keyboard.press("tab");
+    await app.keyboard.press("space");
+    expect(app.accessibility(selector("base"))?.expanded).toBe(true);
     await app.keyboard.press("escape");
     expect(app.accessibility(selector("base"))?.expanded).toBe(false);
     expect(app.storage()[PROBE_KEY]?.includes(`${id("base")}:onChange`) ?? false).toBe(false);

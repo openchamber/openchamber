@@ -69,17 +69,29 @@ export function FieldEdges(props: { radius: number; invalid?: boolean; class?: s
   );
 }
 
-export function NativeInput(props: BaseInputProps & { onEscape?: () => void }) {
-  const [keys, native] = split(props, ["onEscape", "onFocus", "onBlur", "onCompositionChange", "ref"]);
-  const escapeAction = InputEscapeAction();
-  const registerField = dialogTextField();
+export function useFieldEscape(own: () => (() => void) | undefined = () => undefined) {
+  const surface = InputEscapeAction();
   const focused = signal(false);
   const composing = signal(false);
   effect(() => {
     if (!focused() || composing()) return;
-    const action = keys.onEscape ?? escapeAction;
+    const action = own() ?? surface;
     if (action) return keymap.bind("escape", action, { when: "always", forFocus: true, overFocused: true });
   });
+  return {
+    onFocus: () => focused.set(true),
+    onBlur: () => {
+      focused.set(false);
+      composing.set(false);
+    },
+    onCompositionChange: (event: { composing: boolean }) => composing.set(event.composing),
+  };
+}
+
+export function NativeInput(props: BaseInputProps & { onEscape?: () => void }) {
+  const [keys, native] = split(props, ["onEscape", "onFocus", "onBlur", "onCompositionChange", "ref"]);
+  const escape = useFieldEscape(() => keys.onEscape);
+  const registerField = dialogTextField();
   return (
     <BaseInput
       {...native}
@@ -90,16 +102,15 @@ export function NativeInput(props: BaseInputProps & { onEscape?: () => void }) {
         if (typeof ref === "function") ref(node);
       }}
       onFocus={() => {
-        focused.set(true);
+        escape.onFocus();
         keys.onFocus?.();
       }}
       onBlur={() => {
-        focused.set(false);
-        composing.set(false);
+        escape.onBlur();
         keys.onBlur?.();
       }}
       onCompositionChange={(event) => {
-        composing.set(event.composing);
+        escape.onCompositionChange(event);
         keys.onCompositionChange?.(event);
       }}
     />

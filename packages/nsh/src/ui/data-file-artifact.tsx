@@ -101,7 +101,6 @@ function SqliteView(props: { path: string; document: SqliteDocument; sizeBytes: 
     return keymap.bind({
       "meta+enter": submit,
       "ctrl+enter": submit,
-      escape: closeQuery,
     }, { when: "always" });
   });
   const actions = (
@@ -167,6 +166,7 @@ function SqliteView(props: { path: string; document: SqliteDocument; sizeBytes: 
               testID={id("query")}
               value={query()}
               onChange={query.set}
+              onEscape={closeQuery}
               placeholder={defaultQuery()}
               accessibilityLabel={t("filesView.artifact.data.query")}
               resizeLabel={t("textarea.resizeHandleAria")}

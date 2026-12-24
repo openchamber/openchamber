@@ -172,15 +172,15 @@ export function InlineCommentInput(props: InlineCommentInputProps) {
     bindings = [];
   };
   cleanup(release);
+  const picking = (key: string, otherwise?: () => void) => () => {
+    const ctrlKey = key === "n" || key === "p";
+    const event = { key, ctrlKey, metaKey: false, altKey: false, shiftKey: false, preventDefault: () => {}, stopPropagation: () => {} };
+    if (!fieldPicker.handleKeyDown(event)) otherwise?.();
+  };
   const bindKeys = () => {
     release();
     if (untracked(composing)) return;
     const options = { forFocus: true, when: "always", overFocused: true } as const;
-    const picking = (key: string, otherwise?: () => void) => () => {
-      const ctrlKey = key === "n" || key === "p";
-      const event = { key, ctrlKey, metaKey: false, altKey: false, shiftKey: false, preventDefault: () => {}, stopPropagation: () => {} };
-      if (!fieldPicker.handleKeyDown(event)) otherwise?.();
-    };
     bindings = [keymap.bind("escape", picking("Escape", () => props.onCancel()), options)];
     if (props.enterSubmits !== false || fieldPicker.isOpen()) {
       bindings.push(keymap.bind("enter", picking("Enter", props.enterSubmits === false ? () => field?.insertText("\n") : save), options));
@@ -280,6 +280,7 @@ export function InlineCommentInput(props: InlineCommentInputProps) {
           value={text()}
           onChange={typeText}
           onComposingChange={(active) => composing.set(active)}
+          onEscape={picking("Escape", () => props.onCancel())}
           fieldRef={(ref) => { field = ref; }}
           onSelectionChange={({ start }) => {
             caret = start;

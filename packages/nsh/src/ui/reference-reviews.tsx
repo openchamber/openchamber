@@ -10,6 +10,7 @@ import type { SourceControlReviewWrites } from "@/lib/source-control/types";
 import type { useSourceControlAuthEntry } from "@/stores/useSourceControlAuthStore";
 
 import { t } from "../lib/i18n";
+import { memo } from "../state/bind";
 import { Button } from "./button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "./dialog/dialog";
 import { DropdownMenu, DropdownMenuItem } from "./dropdown-menu/dropdown-menu";
@@ -160,10 +161,13 @@ export function ReviewerRows(props: ReviewerRowsProps) {
         const restoring = () => (canAct() && props.canUndismiss && entry.state === "dismissed"
           ? entry.reviews.find((review) => review.state === "dismissed")
           : undefined);
+        const canDismiss = memo(() => action() !== undefined);
+        const canRestore = memo(() => restoring() !== undefined);
+        const hasMenu = memo(() => canDismiss() || canRestore());
         return (
           <View testID={rowID} class="min-w-0 flex-row items-center gap-1">
             <ReviewerState person={entry.person} state={entry.state} />
-            {action() || restoring() ? (
+            {hasMenu() ? (
               <DropdownMenu
                 testID={sub(rowID, "menu")}
                 align="end"
@@ -182,7 +186,7 @@ export function ReviewerRows(props: ReviewerRowsProps) {
                   </Tooltip>
                 }
               >
-                {action() ? (
+                {canDismiss() ? (
                   <DropdownMenuItem
                     testID={sub(rowID, props.mode === "own" ? "withdraw" : "dismiss")}
                     icon="close-circle"
@@ -195,7 +199,7 @@ export function ReviewerRows(props: ReviewerRowsProps) {
                     }}
                   />
                 ) : null}
-                {restoring() ? (
+                {canRestore() ? (
                   <DropdownMenuItem
                     testID={sub(rowID, "restore")}
                     icon="refresh"
@@ -240,20 +244,21 @@ export type ReferenceReviewsProps = {
 
 export function ReferenceReviews(props: ReferenceReviewsProps) {
   const target = () => (props.actions && props.reference.linked !== true && props.pull?.canDismissReviews === true ? props.actions : undefined);
-  const viewerLogin = () => {
+  const viewerLogin = memo(() => {
     const context = target()?.context;
     const status = props.sourceControlAuthEntry?.status;
     if (!context || status?.status !== "connected") return null;
     const account = status.accounts.find((item) => item.id === context.accountId) ?? status.accounts.find((item) => item.current);
     return account?.user.username ?? null;
-  };
-  const entries = () => (props.pull ? mergeReviewerEntries(props.pull) : []);
+  });
+  const entries = memo(() => (props.pull ? mergeReviewerEntries(props.pull) : []));
+  const showsReviewers = memo(() => entries().length > 0 || Boolean(props.reviewersControl));
   const confirmedEmpty = () => {
     const pull = props.pull;
     return pull !== null && entries().length === 0 && (pull.reviews?.length === 0 || pull.reviewerStates?.length === 0);
   };
-  const mode = () => (props.sourceControlProvider ? reviewDismissMode(props.sourceControlProvider) : null);
-  const canUndismiss = () => (props.sourceControlProvider ? reviewUndismiss(props.sourceControlProvider) : false);
+  const mode = memo(() => (props.sourceControlProvider ? reviewDismissMode(props.sourceControlProvider) : null));
+  const canUndismiss = memo(() => (props.sourceControlProvider ? reviewUndismiss(props.sourceControlProvider) : false));
 
   return (
     <>
@@ -262,7 +267,7 @@ export function ReferenceReviews(props: ReferenceReviewsProps) {
           <Text testID={sub(props.testID, "decision")}>{t(REVIEW_DECISION_KEYS[props.pull.reviewDecision])}</Text>
         </MetaRow>
       ) : null}
-      {entries().length > 0 || props.reviewersControl ? (
+      {showsReviewers() ? (
         <MetaRow label={t("references.picker.preview.reviews")}>
           <View testID={sub(props.testID, "reviewers")} class="min-w-0 flex-row flex-wrap items-center gap-x-2 gap-y-1">
             {confirmedEmpty() ? <Text class="text-muted-foreground">{t("sourceBoard.meta.none")}</Text> : null}

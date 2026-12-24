@@ -65,13 +65,18 @@ describe("ReferenceBranchRow", () => {
     expect((rtlHead?.x ?? 0) > (rtlBase?.x ?? 0)).toBe(true);
   });
 
-  test("long branch names stay inside a narrow row", async () => {
+  test("long branch names shorten in a narrow row, and the base change control follows them as in React", async () => {
     const app = await openUnit("reference-branch-row");
     const frame = app.layout("id:reference-branch-row-narrow");
     const base = app.layout(row("narrow", "base"));
     const control = app.layout(row("narrow", "change-base"));
-    expect((base?.x ?? 0) + (base?.width ?? 0) <= (frame?.x ?? 0) + (frame?.width ?? 0)).toBe(true);
-    expect((control?.x ?? 0) + (control?.width ?? 0) <= (frame?.x ?? 0) + (frame?.width ?? 0) + 0.5).toBe(true);
+    const react = (id: string) => reactLight.nodes.find((node: { testID: string | null }) => node.testID === id)?.bounds;
+    const reactFrame = react("reference-branch-row-narrow");
+    const reactControl = react("reference-branch-row-narrow-row-change-base");
+    if (!frame || !base || !control || !reactFrame || !reactControl) throw new Error("The narrow row is not drawn");
+    expect(base.x + base.width).toBeLessThanOrEqual(frame.x + frame.width);
+    expect(control.width).toBe(reactControl.width);
+    expect(Math.abs((control.x - frame.x) - (reactControl.x - reactFrame.x))).toBeLessThanOrEqual(1);
   });
 
   test("the base change control is a button named for changing the base", async () => {

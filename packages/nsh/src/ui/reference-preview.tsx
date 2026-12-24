@@ -20,18 +20,7 @@ import type { ReferencePickerItem } from "@/components/references/referencePicke
 import { buildReferenceTimeline, sortCommentsByTime } from "@/components/references/referenceTimeline";
 import type { ReferenceCommentItem } from "@/components/references/referenceTimeline";
 import { foldTrackerCollapsibles } from "@/components/references/trackerCollapsibles";
-import type {
-  CISummary,
-  ChangeRequestListStatus,
-  ChangeRequestRevision,
-  ChangeRequestRevisionKind,
-  PullRequestStackLayer,
-  RepositoryReference,
-  RepositoryReferenceComment,
-  RepositoryReferenceDetail,
-  TrackerItem,
-  TrackerItemSummary,
-} from "@/lib/api/types";
+import type { CISummary, ChangeRequestListStatus, PullRequestStackLayer, RepositoryReference, RepositoryReferenceComment, RepositoryReferenceDetail, TrackerItem, TrackerItemSummary } from "@/lib/api/types";
 import { getRuntimeKey } from "@/lib/runtime-switch";
 import { joinProjectPath } from "@/lib/source-control/projectPath";
 import { unknownProviderDescriptor } from "@/lib/source-control/providers/descriptor";
@@ -44,8 +33,7 @@ import { t, template } from "../lib/i18n";
 import { Button } from "./button";
 import { Checkbox } from "./checkbox";
 import { CollapsedBody, ReferenceBody } from "./collapsed-body";
-import { DiffCount } from "./diff-count/diff-count";
-import { DropdownMenu, DropdownMenuRadioGroup, DropdownMenuRadioItem } from "./dropdown-menu/dropdown-menu";
+import { DropdownMenu } from "./dropdown-menu/dropdown-menu";
 import { Icon } from "./icon";
 import { Input } from "./input/input";
 import { referenceTitleKeys } from "./reference-title-keys";
@@ -56,23 +44,21 @@ import { ReferenceBranchRow } from "./reference-branch-row";
 import type { ReferenceBranchRowProps } from "./reference-branch-row";
 import { ReferenceCommentsSection } from "./reference-comments-section";
 import { ReferenceMarkdownEditor } from "./reference-markdown-editor";
-import { LoadError, MetaRow, ReferenceAssigneesRow } from "./reference-meta-editors";
-import { ChecksGlyph, DiscussionCategory, ReferenceLabelChips } from "./reference-picker-row";
-import { ReferenceReviews } from "./reference-reviews";
+import { MetaRow, ReferenceAssigneesRow } from "./reference-meta-editors";
+import { DiscussionCategory, ReferenceLabelChips } from "./reference-picker-row";
 import type { ReferenceReviewsProps } from "./reference-reviews";
+import { PullDetailRows } from "./reference-pull-details";
+import type { RevisionChoice } from "./reference-pull-details";
 import { ScrollableOverlay } from "./scrollable-overlay";
 import { toast } from "./toast";
-import { Tooltip, TooltipContent, TooltipPressable } from "./tooltip";
+import { Tooltip, TooltipPressable } from "./tooltip";
 import { RelatedTrackerItem, TrackerItemMeta } from "./tracker-item-meta";
 import { useReferenceImagePreview } from "./use-reference-image-preview";
 
-export type ReferencePreviewPurpose = "attach" | "worktree";
+export { ChecksSummaryLine } from "./reference-pull-details";
+export type { RevisionChoice } from "./reference-pull-details";
 
-export type RevisionChoice = {
-  revisions: ChangeRequestRevision[];
-  selected: string | null;
-  onSelect: (sha: string | null) => void;
-};
+export type ReferencePreviewPurpose = "attach" | "worktree";
 
 export type ReferencePreviewDisplay = { newestFirst: boolean; collapseDescription: boolean };
 
@@ -178,22 +164,6 @@ const relativeLabel = (iso: string | null | undefined, now: number) => {
   return relative.key === "common.relative.justNow" ? t(relative.key) : t(relative.key, { count: relative.count });
 };
 
-const checksSummaryText = (checks: CISummary) => {
-  if (checks.state === "failure") return t("references.picker.preview.checksFailed", { failed: checks.failure, total: checks.total });
-  if (checks.state === "pending") return t("references.picker.preview.checksPending", { pending: checks.pending, total: checks.total });
-  if (checks.state === "success") return t("references.picker.preview.checksPassed");
-  return null;
-};
-
-export function ChecksSummaryLine(props: { checks: CISummary }) {
-  return (
-    <>
-      <ChecksGlyph checks={props.checks} />
-      {checksSummaryText(props.checks) ? <Text>{checksSummaryText(props.checks)}</Text> : null}
-    </>
-  );
-}
-
 const sendsLabel = (kind: RepositoryReference["kind"], purpose: ReferencePreviewPurpose) => {
   if (purpose === "worktree") {
     if (kind === "pull") return t("references.picker.preview.worktree.pull");
@@ -204,65 +174,6 @@ const sendsLabel = (kind: RepositoryReference["kind"], purpose: ReferencePreview
   if (kind === "discussion") return t("references.picker.preview.sends.discussion");
   return t("references.picker.preview.sends.issue");
 };
-
-const revisionKindLabel = (kind: ChangeRequestRevisionKind) => {
-  switch (kind) {
-    case "rework":
-      return t("references.picker.preview.revision.kind.rework");
-    case "trivial-rebase":
-      return t("references.picker.preview.revision.kind.trivialRebase");
-    case "merge-first-parent-update":
-      return t("references.picker.preview.revision.kind.mergeUpdate");
-    case "no-code-change":
-      return t("references.picker.preview.revision.kind.noCodeChange");
-    default:
-      return t("references.picker.preview.revision.kind.noChange");
-  }
-};
-
-const Pending = () => <Icon name="loader-4" class="size-3.5 animate-spin text-muted-foreground" />;
-
-function RevisionPicker(props: { choice: RevisionChoice; testID?: string }) {
-  const latest = () => props.choice.revisions.at(-1);
-  const shown = () => props.choice.revisions.find((revision) => revision.sha === props.choice.selected) ?? latest();
-  const labelOf = (revision: ChangeRequestRevision) =>
-    revision === latest()
-      ? t("references.picker.preview.revision.latest", { number: revision.number })
-      : t("references.picker.preview.revision.number", { number: revision.number });
-  return () => {
-    const last = latest();
-    const current = shown();
-    if (!last || !current || props.choice.revisions.length < 2) return null;
-    return (
-      <DropdownMenu
-        align="start"
-        contentClass="w-64"
-        trigger={
-          <Tooltip sideOffset={6} content={<Text>{t("contextTooltips.tracker.choosePatchset")}</Text>}>
-            <View
-              testID={props.testID}
-              role="button"
-              accessibilityLabel={t("references.picker.preview.revision.label")}
-              class="h-7 min-w-0 max-w-[14rem] flex-row items-center gap-1.5 rounded-[7px] bg-dropdown-trigger-bg px-2.5 hover:bg-dropdown-trigger-bg-hover"
-            >
-              <Text class="truncate text-[13.5px] leading-[20px] text-foreground">{labelOf(current)}</Text>
-              <Icon name="arrow-down-s" class="size-3.5" />
-            </View>
-          </Tooltip>
-        }
-      >
-        <DropdownMenuRadioGroup value={current.sha} onValueChange={(value: string) => props.choice.onSelect(value === last.sha ? null : value)}>
-          {[...props.choice.revisions].reverse().map((revision) => (
-            <DropdownMenuRadioItem
-              value={revision.sha}
-              label={revision.kind && revision.kind !== "rework" ? `${labelOf(revision)} · ${revisionKindLabel(revision.kind)}` : labelOf(revision)}
-            />
-          ))}
-        </DropdownMenuRadioGroup>
-      </DropdownMenu>
-    );
-  };
-}
 
 function ChangeFlags(props: { reference: RepositoryReference; testID?: string }) {
   return () => {
@@ -311,76 +222,6 @@ const previewChecks = (
   if (pullStatus.status === "ready" && pullStatus.value?.checks) return { status: "ready", value: pullStatus.value.checks };
   return mapDetail(detail, (value) => value.pull?.checks ?? null);
 };
-
-function PullDetailRows(props: {
-  detail: CachedValue<RepositoryReferenceDetail>;
-  reference: RepositoryReference;
-  checks: CachedValue<CISummary | null>;
-  links?: JSX.Element;
-  onOpenChecks?: () => void;
-  revisionChoice?: RevisionChoice;
-  reviewersControl?: JSX.Element;
-  reviewActions?: ReferenceThreadActions["reviews"];
-  reviewWrites?: ReferencePreviewProps["reviewWrites"];
-  testID?: string;
-}) {
-  return () => {
-    const detail = props.detail;
-    const pull = detail.status === "ready" ? detail.value.pull ?? null : null;
-    const checks = props.checks;
-    return (
-      <>
-        <MetaRow label={t("references.picker.preview.changes")}>
-          <View testID={part(props.testID, "changes")} class="flex-row flex-wrap items-center gap-x-3 gap-y-1">
-            {props.revisionChoice ? <RevisionPicker choice={props.revisionChoice} testID={part(props.testID, "revision")} /> : null}
-            {detail.status === "error" ? (
-              <LoadError error={detail.error} />
-            ) : pull ? (
-              <View class="flex-row items-center gap-2">
-                <DiffCount added={pull.additions} removed={pull.deletions} />
-                <View class="flex-row items-center gap-0.5">
-                  <Icon name="file-list-2" class="size-3.5 text-muted-foreground" />
-                  <Text class="text-muted-foreground">{String(pull.changedFiles)}</Text>
-                </View>
-              </View>
-            ) : (
-              <Pending />
-            )}
-            {props.links}
-          </View>
-        </MetaRow>
-        {checks.status === "ready" ? (
-          checks.value && checks.value.total > 0 ? (
-            <MetaRow label={t("references.picker.preview.checks")}>
-              {props.onOpenChecks ? (
-                <Button
-                  testID={part(props.testID, "checks")}
-                  variant="ghost"
-                  size="xs"
-                  onPress={props.onOpenChecks}
-                  tooltip={<TooltipContent sideOffset={6}><Text>{t("contextTooltips.tracker.showChecks")}</Text></TooltipContent>}
-                  class="-ms-1.5 gap-1.5 self-start px-1.5 font-normal text-muted-foreground"
-                >
-                  <ChecksSummaryLine checks={checks.value} />
-                  <Icon name="arrow-right-s" class="size-3.5 opacity-60" />
-                </Button>
-              ) : (
-                <View testID={part(props.testID, "checks")} class="flex-row items-center gap-1.5 pb-[3px]">
-                  <ChecksSummaryLine checks={checks.value} />
-                </View>
-              )}
-            </MetaRow>
-          ) : null
-        ) : (
-          <MetaRow label={t("references.picker.preview.checks")}>{checks.status === "error" ? <LoadError error={checks.error} /> : <Pending />}</MetaRow>
-        )}
-        {pull || props.reviewersControl ? (
-          <ReferenceReviews {...props.reviewWrites} pull={pull} reference={props.reference} reviewersControl={props.reviewersControl} actions={props.reviewActions} />
-        ) : null}
-      </>
-    );
-  };
-}
 
 function CopyReferenceLinkButton(props: { url: string; class?: string; testID?: string }) {
   const copy = () => {
@@ -731,17 +572,31 @@ function RepositoryPreview(props: RepositoryPreviewProps) {
     const reference = props.reference;
     return reference.kind === "pull" ? [reference] : [];
   });
-  const branchRow = <Each of={branchReferences()} key={(reference) => reference.url}>{(reference) => (
-    <ReferenceBranchRow
-      reference={reference()}
-      branchHeads={props.descriptor.features.branchHeads}
-      descriptor={props.descriptor}
-      directory={props.directory}
-      readContext={props.baseChange?.readContext}
-      baseWrites={props.baseChange?.baseWrites}
-      branchWriteAccess={branchWriteAllowed(props.detail)}
-      onChanged={props.onRefresh}
-    />
+  const pullRows = <Each of={branchReferences()} key={(reference) => reference.url}>{(reference) => (
+    <>
+      <ReferenceBranchRow
+        reference={reference()}
+        branchHeads={props.descriptor.features.branchHeads}
+        descriptor={props.descriptor}
+        directory={props.directory}
+        readContext={props.baseChange?.readContext}
+        baseWrites={props.baseChange?.baseWrites}
+        branchWriteAccess={branchWriteAllowed(props.detail)}
+        onChanged={props.onRefresh}
+      />
+      <PullDetailRows
+        testID={props.testID}
+        detail={props.detail}
+        reference={reference()}
+        checks={previewChecks(reference(), props.pullStatus, props.detail)}
+        links={props.pullLinks}
+        onOpenChecks={props.onOpenChecks}
+        reviewersControl={props.reviewersControl}
+        reviewActions={props.threadActions?.reviews}
+        reviewWrites={props.reviewWrites}
+        revisionChoice={props.descriptor.features.revisions ? props.revisionChoice : undefined}
+      />
+    </>
   )}</Each>;
   const meta = (
     <View class="grid items-center gap-x-4 gap-y-1.5" style={{ gridTemplateColumns: "max-content minmax(0, 1fr)" }}>
@@ -793,23 +648,7 @@ function RepositoryPreview(props: RepositoryPreviewProps) {
           ) : null}
         </>
       ) : null}
-      {branchRow}
-      {props.reference.kind === "pull" ? (
-        <>
-          <PullDetailRows
-            testID={props.testID}
-            detail={props.detail}
-            reference={props.reference}
-            checks={previewChecks(props.reference, props.pullStatus, props.detail)}
-            links={props.pullLinks}
-            onOpenChecks={props.onOpenChecks}
-            reviewersControl={props.reviewersControl}
-            reviewActions={props.threadActions?.reviews}
-            reviewWrites={props.reviewWrites}
-            revisionChoice={props.descriptor.features.revisions ? props.revisionChoice : undefined}
-          />
-        </>
-      ) : null}
+      {pullRows}
       {showsAssignees() ? <ReferenceAssigneesRow control={props.assigneesControl} assignees={assignees() ?? []} /> : null}
       {props.labelsControl ? (
         <MetaRow label={t("references.picker.preview.labels")}>{props.labelsControl}</MetaRow>

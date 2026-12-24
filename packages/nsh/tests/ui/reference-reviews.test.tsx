@@ -148,4 +148,17 @@ describe("ReferenceReviews", () => {
     await app.waitUntil(() => app.count(`id:${OTHERS}-dismiss-dialog`) === 0);
     expect(probeCount(app, `${OTHERS}:onChanged`)).toBe(0);
   });
+
+  test("the review menu opens and stays open while the board refreshes the details around it", async () => {
+    const app = await openUnit(UNIT, {}, { preview: OTHERS });
+    await app.press("role:button[Review actions] >> nth=0");
+    await app.waitFor("text:Dismiss review");
+    const passes = probeCount(app, "preview:pass");
+    await app.waitUntil(() => probeCount(app, "preview:pass") > passes + 3);
+    await app.press("text:Dismiss review");
+    await app.waitFor("text:A reason is required.");
+    await app.keyboard.press("escape");
+    await app.waitFor("text:A reason is required.", { state: "gone" });
+    expect(probeCount(app, `${OTHERS}:onChanged`)).toBe(0);
+  });
 });

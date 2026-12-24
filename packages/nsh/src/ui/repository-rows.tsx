@@ -1,5 +1,5 @@
 import { platform, Scroll, signal, Text, View } from "nsh";
-import type { JSX } from "nsh";
+import type { JSX, ViewRef } from "nsh";
 
 import type { ProjectRepository, RepositoryFileAction } from "@/lib/projectRepositories";
 
@@ -191,6 +191,7 @@ function CleanRepositoriesRow(props: {
   testID?: string;
 }) {
   const expanded = signal(false);
+  let toggle: ViewRef | undefined;
   return () => {
     const count = props.repositories.length;
     if (count === 0) return null;
@@ -209,7 +210,11 @@ function CleanRepositoriesRow(props: {
           role="button"
           focusable
           accessibilityState={{ expanded: expanded() }}
-          onPress={() => expanded.set(!expanded())}
+          ref={(node) => { toggle = node; }}
+          onPress={() => {
+            expanded.set(!expanded());
+            toggle?.focus();
+          }}
           class={cx(ROW_CLASS, "text-muted-foreground hover:bg-interactive-hover hover:text-foreground focus-visible:bg-interactive-hover")}
         >
           <View class="size-6 shrink-0 items-center justify-center"><FileTreeChevron expanded={expanded()} /></View>

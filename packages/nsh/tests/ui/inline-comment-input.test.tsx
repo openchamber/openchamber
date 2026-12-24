@@ -201,4 +201,14 @@ describe("InlineCommentInput", () => {
     expect(probeCount(app, `${id("floating-text")}:onCancel`)).toBe(1);
     expect(app.accessibility(`id:${id("floating")}-save`)?.disabled).toBe(true);
   });
+
+  test("Escape on a button of the comment cancels it once, as in the field", async () => {
+    const app = await openUnit(UNIT);
+    await app.type(`id:${id("line")}-text-field`, "Rename it.");
+    await app.keyboard.press("tab");
+    await app.keyboard.press("x");
+    expect(app.value(`id:${id("line")}-text-field`)).toBe("Rename it.");
+    await app.keyboard.press("escape");
+    expect(probeCount(app, `${id("line")}:onCancel`)).toBe(1);
+  });
 });

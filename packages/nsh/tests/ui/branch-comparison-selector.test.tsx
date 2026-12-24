@@ -66,18 +66,18 @@ describe("BranchComparisonSelector", () => {
       expect(app.count(row("refs/heads/feature"))).toBe(0);
       expect(app.count(row("refs/heads/main"))).toBe(1);
 
-      await app.keyboard.press("down");
-      expect(app.accessibility("role:option[parent]")?.selected).toBe(true);
-      await app.keyboard.press("up");
-      expect(app.accessibility("role:option[main]")?.selected).toBe(true);
-      await app.keyboard.press("ctrl+n");
-      expect(app.accessibility("role:option[parent]")?.selected).toBe(true);
-      await app.keyboard.press("ctrl+p");
-      expect(app.accessibility("role:option[main]")?.selected).toBe(true);
-      await app.keyboard.press("ctrl+j");
-      expect(app.accessibility("role:option[parent]")?.selected).toBe(true);
-      await app.keyboard.press("ctrl+k");
-      expect(app.accessibility("role:option[main]")?.selected).toBe(true);
+      const refs = ["refs/heads/main", "refs/heads/parent", "refs/remotes/origin/main"];
+      const fill = (ref: string) => app.viewStyle(row(ref))?.backgroundColor ?? null;
+      const highlight = fill("refs/heads/main");
+      expect(highlight).not.toBeNull();
+      for (const [key, ref] of [
+        ["down", "refs/heads/parent"], ["up", "refs/heads/main"],
+        ["ctrl+n", "refs/heads/parent"], ["ctrl+p", "refs/heads/main"],
+        ["ctrl+j", "refs/heads/parent"], ["ctrl+k", "refs/heads/main"],
+      ]) {
+        await app.keyboard.press(key);
+        expect({ key, highlighted: refs.filter((candidate) => fill(candidate) === highlight) }).toEqual({ key, highlighted: [ref] });
+      }
       await app.keyboard.press("return");
       await close(app);
       expect(probeCount(app, "onSelect:refs/heads/main")).toBe(1);

@@ -1,5 +1,4 @@
 import { effect, platform, Scroll, signal, Text, View } from "nsh";
-import { Input } from "nsh/base";
 
 import { captureRuntimeInstance } from "@/lib/runtime-switch";
 
@@ -8,7 +7,7 @@ import { Button } from "./button";
 import { Checkbox } from "./checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "./dialog/dialog";
 import { Icon } from "./icon";
-import { FieldEdges } from "./input/input";
+import { FieldEdges, NativeInput } from "./input/input";
 import { toast } from "./toast";
 import { Tooltip } from "./tooltip";
 import { TooltipPressable } from "./tooltip-hold";
@@ -124,7 +123,7 @@ export function DirtyBranchSwitchDialog(props: DirtyBranchSwitchDialogProps) {
             class="group relative flex-row items-center gap-2 rounded-lg px-3 py-2 dark:bg-surface-background/50 shadow-[inset_0_1px_2px_rgba(0,0,0,0.04)] dark:shadow-[0_1px_2px_rgba(0,0,0,0.4)]"
           >
             <FieldEdges radius={8} />
-            <Input
+            <NativeInput
               testID={id("message")}
               role="textbox"
               accessibilityLabel={placeholder()}

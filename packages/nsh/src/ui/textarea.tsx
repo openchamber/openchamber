@@ -5,7 +5,7 @@ import { Input } from "nsh/base";
 import { reportFocus } from "../host/focus";
 import { dialogTextField } from "./dialog/focus-scope";
 
-import { FieldEdges } from "./input/input";
+import { FieldEdges, useFieldEscape } from "./input/input";
 import { ScrollableOverlay } from "./scrollable-overlay";
 import resizeGlyph from "./textarea-resize.svg";
 
@@ -27,6 +27,7 @@ export type TextareaProps = {
   fieldRef?: (field: InputRef) => void;
   onSelectionChange?: (selection: { start: number; end: number }) => void;
   onComposingChange?: (composing: boolean) => void;
+  onEscape?: () => void;
   onCaretMove?: (caret: Bounds) => void;
   rows?: number;
   maxLength?: number;
@@ -47,6 +48,15 @@ export function Textarea(props: TextareaProps) {
   const value = () => props.value ?? own();
   const report = reportFocus("textarea", { value });
   const registerField = dialogTextField();
+  const escape = useFieldEscape(() => props.onEscape);
+  const focused = () => {
+    escape.onFocus();
+    report.onFocus();
+  };
+  const blurred = () => {
+    escape.onBlur();
+    report.onBlur();
+  };
   const fieldRef = (node: InputRef) => {
     registerField({
       focus: () => {
@@ -94,10 +104,13 @@ export function Textarea(props: TextareaProps) {
           onChange={({ value: next }) => change(next)}
           ref={fieldRef}
           onSelectionChange={({ start, end }) => props.onSelectionChange?.({ start, end })}
-          onCompositionChange={({ composing }) => props.onComposingChange?.(composing)}
+          onCompositionChange={(event) => {
+            escape.onCompositionChange(event);
+            props.onComposingChange?.(event.composing);
+          }}
           onCaretMove={({ pageBounds }) => props.onCaretMove?.(pageBounds)}
-          onFocus={report.onFocus}
-          onBlur={report.onBlur}
+          onFocus={focused}
+          onBlur={blurred}
           placeholder={props.placeholder}
           maxLength={props.maxLength}
           accessibilityLabel={props.accessibilityLabel}
@@ -140,8 +153,9 @@ export function Textarea(props: TextareaProps) {
           value={value()}
           onChange={({ value: next }) => change(next)}
           ref={fieldRef}
-          onFocus={report.onFocus}
-          onBlur={report.onBlur}
+          onFocus={focused}
+          onBlur={blurred}
+          onCompositionChange={escape.onCompositionChange}
           placeholder={props.placeholder}
           maxLength={props.maxLength}
           accessibilityLabel={props.accessibilityLabel}

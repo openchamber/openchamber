@@ -243,10 +243,7 @@ export function ReviewThreadCard(props: ReviewThreadCardProps) {
   effect(() => {
     if (!replying() || !replyFocused()) return;
     return keymap.bind(
-      {
-        "mod+enter": () => void sendReply(),
-        escape: () => replying.set(false),
-      },
+      { "mod+enter": () => void sendReply() },
       { when: "always" },
     );
   });
@@ -291,6 +288,7 @@ export function ReviewThreadCard(props: ReviewThreadCardProps) {
         testID={part(props.testID, "reply-input")}
         value={text()}
         onChange={(next) => text.set(next)}
+        onEscape={() => replying.set(false)}
         placeholder={t("references.picker.thread.replyPlaceholder")}
         accessibilityLabel={t("references.picker.thread.replyPlaceholder")}
         disabled={busy() !== null}
