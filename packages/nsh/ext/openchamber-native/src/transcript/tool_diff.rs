@@ -230,7 +230,7 @@ fn separator_label(lines: u32, start: f32) -> AnyElement {
                 .font_family(move || theme().font_sans.clone().unwrap_or_else(|| SharedString::from("sans-serif")))
                 .text_size(px(12.0))
                 .line_height(px(12.0))
-                .text_color(token("diff-fg-number")),
+                .text_color(token("tool-diff-number")),
         )
         .into_element()
 }
@@ -244,15 +244,15 @@ fn diff_styles() -> DiffViewStyles {
     let style = |f: fn(StyleRefinement) -> StyleRefinement| Some(PartStyle::from(Style::from(f(StyleRefinement::default()))));
     let mut styles = DiffViewStyles::default();
     styles.gutter = style(|s| s.bg(token("tool-diff-bg")));
-    styles.line_number = style(|s| s.text_color(token("diff-fg-number")));
-    styles.line_number_added = style(|s| s.text_color(token("diff-addition")));
-    styles.line_number_deleted = style(|s| s.text_color(token("diff-deletion")));
-    styles.gutter_added = style(|s| s.bg(token("diff-gutter-added-bg")));
-    styles.gutter_deleted = style(|s| s.bg(token("diff-gutter-deleted-bg")));
-    styles.line_added = style(|s| s.bg(token("diff-line-added-bg")));
-    styles.line_deleted = style(|s| s.bg(token("diff-line-deleted-bg")));
-    styles.word_added = style(|s| s.bg(token("diff-word-added-bg")));
-    styles.word_deleted = style(|s| s.bg(token("diff-word-deleted-bg")));
+    styles.line_number = style(|s| s.text_color(token("tool-diff-number")));
+    styles.line_number_added = style(|s| s.text_color(token("tool-diff-addition")));
+    styles.line_number_deleted = style(|s| s.text_color(token("tool-diff-deletion")));
+    styles.gutter_added = style(|s| s.bg(token("tool-diff-addition-gutter")).border_r(px(2.0)).border_color(token("tool-diff-bg")));
+    styles.gutter_deleted = style(|s| s.bg(token("tool-diff-deletion-gutter")).border_r(px(2.0)).border_color(token("tool-diff-bg")));
+    styles.line_added = style(|s| s.bg(token("tool-diff-addition-row")));
+    styles.line_deleted = style(|s| s.bg(token("tool-diff-deletion-row")));
+    styles.word_added = style(|s| s.bg(token("tool-diff-addition-emphasis")));
+    styles.word_deleted = style(|s| s.bg(token("tool-diff-deletion-emphasis")));
     styles
 }
 
