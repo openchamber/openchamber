@@ -24,9 +24,10 @@ function draftOf(state: KnowledgeComposerState): KnowledgeDraft {
 }
 
 export function KnowledgeComposerFixture() {
+  const states = knowledgeComposerStates.map((state) => ({ state, draft: draftOf(state) }));
   return (
     <View testID="fixture" class="self-start items-start gap-3 bg-background p-4 text-foreground">
-      {knowledgeComposerStates.map((state) => (
+      {states.map(({ state, draft }) => (
         <View testID={`${state.id}-frame`} style={{ width: state.width, direction: state.direction }}>
           <KnowledgeComposer
             testID={state.id}
@@ -38,7 +39,7 @@ export function KnowledgeComposerFixture() {
             multiline={state.multiline}
             dictation={state.dictation}
             disabled={state.disabled}
-            draft={draftOf(state)}
+            draft={draft}
             onSubmit={(text) => {
               probe(`${state.id}:submit:${text}`)();
               return state.id !== "knowledge-plan";

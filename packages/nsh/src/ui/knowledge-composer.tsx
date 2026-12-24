@@ -1,4 +1,4 @@
-import { effect, signal, Text, untracked, View } from "nsh";
+import { effect, keymap, signal, Text, untracked, View } from "nsh";
 import type { InputRef, JSX } from "nsh";
 import { Input as BaseInput } from "nsh/base";
 
@@ -100,6 +100,13 @@ export function KnowledgeComposer(props: KnowledgeComposerProps) {
   const text = () => draft().text;
   const fieldRef: InputHolder = { current: null };
   const emoji = useEmojiPicker(fieldRef, () => !disabled(), { value: () => untracked(text) });
+  const focused = signal(false);
+  const composing = signal(false);
+  effect(() => {
+    if (!focused() || composing() || disabled() || (multiline() && isMobile())) return;
+    const add = () => void submit();
+    return keymap.bind(multiline() ? { "alt+enter": add } : { "shift+enter": add, "alt+enter": add }, { when: "always", forFocus: true, overFocused: true });
+  });
   const showCounter = () => text().length >= props.maxLength * COUNTER_THRESHOLD;
   const canSend = () => !disabled() && !submitting() && text().trim().length > 0;
 
@@ -107,18 +114,32 @@ export function KnowledgeComposer(props: KnowledgeComposerProps) {
     <View
       testID={props.testID}
       class={cx(
-        "relative flex-row items-end gap-1 py-1 pe-1",
-        isMobile() ? "border-b border-edge-muted ps-1" : "rounded-lg bg-surface-elevated ps-3",
+        "group relative flex-row items-end gap-1 py-1 pe-1",
+        isMobile() ? "border-b border-edge-muted ps-1" : "rounded-lg bg-field-bg ps-3 shadow-[inset_0_1px_2px_rgba(0,0,0,0.04)] dark:shadow-[0_1px_2px_rgba(0,0,0,0.4)]",
         disabled() && "opacity-50",
       )}
     >
-      {isMobile() ? null : <FieldEdges radius={8} />}
+      {isMobile() ? null : <FieldEdges radius={9} />}
       <BaseInput
         {...emoji.input}
         ref={(ref) => { fieldRef.current = ref; }}
         testID={part(props.testID, "field")}
-        multiline={multiline()}
+        multiline
+        maxLength={props.maxLength}
         value={text()}
+        onFocus={() => {
+          emoji.input.onFocus();
+          focused.set(true);
+        }}
+        onBlur={() => {
+          emoji.input.onBlur();
+          focused.set(false);
+          composing.set(false);
+        }}
+        onCompositionChange={(event) => {
+          emoji.input.onCompositionChange?.(event);
+          composing.set(event.composing);
+        }}
         onChange={(event) => {
           draft().setText(normalize(event.value));
           emoji.input.onChange?.(event);
@@ -131,9 +152,12 @@ export function KnowledgeComposer(props: KnowledgeComposerProps) {
         autoComplete="off"
         accessibilityLabel={props.placeholder}
         class={cx(
-          phoneSurface() ? "text-[16px] leading-[23px]" : isMobile() ? "text-[12.5px] leading-[18px]" : "text-[14px] leading-[21px]",
+          phoneSurface()
+            ? cx("text-[16px] leading-[23px]", multiline() ? "max-h-[280px]" : "max-h-[142px]")
+            : isMobile()
+              ? cx("text-[12.5px] leading-[18px]", multiline() ? "max-h-[220px]" : "max-h-[112px]")
+              : cx("text-[14px] leading-[21px]", multiline() ? "max-h-[256px]" : "max-h-[130px]"),
           "min-h-6 w-full min-w-0 flex-1 bg-transparent py-0.5 text-foreground placeholder:text-muted-foreground",
-          multiline() ? "max-h-[244px]" : "max-h-[124px]",
         )}
       />
       {emoji.picker()}

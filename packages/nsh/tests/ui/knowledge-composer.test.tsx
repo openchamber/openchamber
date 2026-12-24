@@ -29,7 +29,11 @@ describe("KnowledgeComposer", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("knowledge-composer");
     const texts = app.texts().join("\n");
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) {
+      if (!node.text) continue;
+      if (node.testID?.endsWith("-field")) expect(app.value(`id:${node.testID}`)).toBe(node.text);
+      else expect(texts).toContain(node.text);
+    }
   });
 
   test("Add is named by its label and needs text", async () => {
