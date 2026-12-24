@@ -48,7 +48,7 @@ function CredentialField(props: {
   return (
     <View testID={props.id && `${props.id}-label`} class="gap-1">
       <View focusable={false} role="none" onPress={() => input?.focus()}>
-        <Text class="text-start text-[13.5px] leading-[20px] text-foreground">{label()}</Text>
+        <Text class="text-start text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-foreground">{label()}</Text>
       </View>
       <View class="group relative">
         <Input
@@ -64,7 +64,7 @@ function CredentialField(props: {
           autoComplete="off"
           autoCorrect={false}
           onChange={({ value }) => props.onChange(value)}
-          class={`${FIELD_SURFACE} h-7 w-full min-w-0 px-2.5 py-1 font-mono text-xs leading-[16px] placeholder:text-muted-foreground focus:hover:bg-field-bg`}
+          class={`${FIELD_SURFACE} h-7 w-full min-w-0 px-2.5 py-1 text-start font-mono text-xs leading-[16px] max-[1025px]:pointer-coarse:h-9 max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] placeholder:text-muted-foreground focus:hover:bg-field-bg`}
         />
         <FieldEdges radius={7} />
       </View>
@@ -137,19 +137,19 @@ export function QuotaCredentials(props: QuotaCredentialsProps) {
   return (
     <View testID={props.testID} class="mb-8">
       <View class="mb-1 px-1">
-        <Text testID={id("title")} role="header" accessibilityLevel={3} class="text-start text-[14px] leading-[20px] font-medium text-foreground">{props.providerName}</Text>
+        <Text testID={id("title")} role="header" accessibilityLevel={3} class="text-start text-[14px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-medium text-foreground">{props.providerName}</Text>
       </View>
       <View class="gap-3 px-2 pb-2">
         {props.providerId === "exe-dev" && (
           <View class="gap-1.5">
-            <Text testID={id("instructions")} class="text-start text-[12.5px] leading-[18px] text-muted-foreground">{t("settings.providers.page.quotaCredentials.exeDevTokenInstructions")}</Text>
+            <Text testID={id("instructions")} class="text-start text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{t("settings.providers.page.quotaCredentials.exeDevTokenInstructions")}</Text>
             <View testID={id("command")} class="rounded-[4px] bg-muted/50 px-2 py-1.5">
-              <Text class="select-text break-all whitespace-pre-wrap text-start font-mono text-xs leading-[16px] text-foreground">{EXE_DEV_TOKEN_COMMAND}</Text>
+              <Text class="select-text break-all whitespace-pre-wrap text-start font-mono text-xs leading-[16px] max-[1025px]:pointer-coarse:text-[14px] max-[1025px]:pointer-coarse:leading-[18.6667px] text-foreground">{EXE_DEV_TOKEN_COMMAND}</Text>
             </View>
           </View>
         )}
         {props.providerId === "zenmux" && (
-          <Text testID={id("instructions")} class="text-start text-[12.5px] leading-[18px] text-muted-foreground">{t("settings.providers.page.quotaCredentials.zenmuxInstructions")}</Text>
+          <Text testID={id("instructions")} class="text-start text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{t("settings.providers.page.quotaCredentials.zenmuxInstructions")}</Text>
         )}
         {FIELDS[props.providerId].map((name) => (
           <CredentialField

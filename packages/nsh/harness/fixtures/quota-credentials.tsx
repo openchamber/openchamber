@@ -1,4 +1,4 @@
-import { host, platform, signal, View } from "nsh";
+import { cleanup, host, platform, signal, View } from "nsh";
 
 import { direction, showLocale } from "../../src/lib/i18n";
 import { Button } from "../../src/ui/button";
@@ -23,11 +23,17 @@ function Frame({ state }: { state: QuotaCredentialsState }) {
   );
 }
 
+type Reply = { index: number; body: { configured: boolean; secretMasked?: string } };
+
 function RaceFixture() {
   const provider = signal<"cursor" | "exe-dev">("cursor");
+  const pending: ((body: Reply["body"]) => void)[] = [];
+  cleanup(host.on<Reply>("quota-credentials:reply", ({ index, body }) => pending[index]?.(body)));
   const runtimeFetch: QuotaCredentialsRequest = async (path, init) => {
-    const reply = await host.call<{ status: number; body: { configured: boolean; secretMasked?: string } }>("quotaRequest", { path, init });
-    return { ok: reply.status < 400, json: async () => reply.body };
+    const reply = new Promise<Reply["body"]>((done) => pending.push(done));
+    probe(`request:${JSON.stringify({ path, init })}`)();
+    const body = await reply;
+    return { ok: true, json: async () => body };
   };
   return (
     <View testID="fixture" class="self-start w-[350px] bg-background p-4">

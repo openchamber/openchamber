@@ -1,17 +1,50 @@
 import { expectReactBox } from "../helpers/react-box";
-import { describe, expect, open, test } from "nsh/test";
+import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
 import { quotaCredentialsReadPath, quotaCredentialsStates } from "../../src/ui/quota-credentials.states";
 import interactions from "../../units/quota-credentials/interactions.json";
 import reactDark from "../../units/quota-credentials/react.dark.layout.json";
 import reactLight from "../../units/quota-credentials/react.light.layout.json";
+import { PROBE_KEY } from "../../harness/probe";
 import { openUnit, probeCount } from "../helpers/open-unit";
 
 const unit = "quota-credentials";
 const prefix = (state: string) => `${unit}-${state}`;
 const part = (state: string, control: string) => `id:${prefix(state)}-${control}`;
 const calls = (app: App, state: string, method: string, route: string) => probeCount(app, `${prefix(state)}:${method}:${quotaCredentialsReadPath}${route}`);
+
+type Bounds = { x: number; y: number; width: number; height: number };
+
+function wrappedHeights(boundsOf: (id: string) => Bounds | undefined) {
+  const wrapped = new Map<string, number>();
+  const rows = new Map<number, { full: number; single: number }>();
+  for (const { id, props } of quotaCredentialsStates) {
+    const fields = { "exe-dev": ["usageToken"], cursor: ["accessToken", "refreshToken"], zenmux: ["platformApiKey"] }[props.providerId];
+    const blocks = [
+      { target: `${id}-title`, line: 20, rest: 0 },
+      ...(props.providerId === "cursor" ? [] : [{ target: `${id}-instructions`, line: 18, rest: 0 }]),
+      ...(props.providerId === "exe-dev" ? [{ target: `${id}-command`, line: 16, rest: 12 }] : []),
+      ...fields.map((field) => ({ target: `${id}-${field}-label`, line: 20, rest: 32 })),
+    ];
+    let total = 0;
+    for (const { target, line, rest } of blocks) {
+      const height = boundsOf(target)?.height ?? NaN;
+      const lines = Math.round((height - rest) / line);
+      expect({ target, height, wholeLines: lines > 0 && Math.abs(height - rest - lines * line) < 1 }).toEqual({ target, height, wholeLines: true });
+      wrapped.set(target, (lines - 1) * line);
+      total += (lines - 1) * line;
+    }
+    wrapped.set(id, total);
+    wrapped.set(`${id}-frame`, total);
+    const frame = boundsOf(`${id}-frame`);
+    if (!frame) throw new Error(`${id}-frame has no box`);
+    const row = rows.get(Math.round(frame.y)) ?? { full: 0, single: 0 };
+    rows.set(Math.round(frame.y), { full: Math.max(row.full, frame.height), single: Math.max(row.single, frame.height - total) });
+  }
+  wrapped.set(`${unit}-ready`, [...rows.values()].reduce((sum, { full, single }) => sum + full - single, 0));
+  return (id: string) => wrapped.get(id) ?? 0;
+}
 
 async function play(name: string) {
   const scenario = interactions.find((item) => item.id === prefix(name));
@@ -30,22 +63,30 @@ async function play(name: string) {
 describe("QuotaCredentials", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
     test(`draws each frame, field and action with React's height and fill in ${scheme}`, async () => {
-      const app = await openUnit(unit, { colorScheme: scheme });
+      const app = await openUnit(unit, { colorScheme: scheme, width: 1280, height: 1200 });
       await app.waitFor(part("cursor-saved", "delete"));
       for (const { id } of quotaCredentialsStates) {
         expect(react.nodes.some((node: { testID: string | null }) => node.testID === id)).toBe(true);
         expect(app.count(`id:${id}`)).toBe(1);
       }
       const texts = app.texts();
+      const wrapped = wrappedHeights((id) => app.layout(`id:${id}`));
+      const reactWrapped = wrappedHeights((id) => react.nodes.find((node: { testID: string | null }) => node.testID === id)?.bounds);
       for (const node of react.nodes) {
         if (!node.testID?.startsWith(unit)) continue;
-        expectReactBox({ id: node.testID, height: app.layout(`id:${node.testID}`)?.height, fill: app.viewStyle(`id:${node.testID}`)?.backgroundColor ?? null }, {
-          id: node.testID, height: node.bounds.height, fill: node.background,
+        expectReactBox({ id: node.testID, height: (app.layout(`id:${node.testID}`)?.height ?? NaN) - wrapped(node.testID), fill: app.viewStyle(`id:${node.testID}`)?.backgroundColor ?? null }, {
+          id: node.testID, height: node.bounds.height - reactWrapped(node.testID), fill: node.background,
         });
         if (node.text) expect(texts).toContain(node.text);
       }
     });
   }
+
+  test("on a phone, text and fields take React's touch sizes", async () => {
+    const app = await openUnit(unit, { platform: "ios", width: 390, height: 900 }, { state: prefix("cursor"), locale: "en" });
+    const height = (target: string) => app.layout(part("cursor", target))?.height;
+    expect({ title: height("title"), label: height("accessToken-label"), field: height("accessToken"), save: height("save") }).toEqual({ title: 23, label: 63, field: 36, save: 36 });
+  });
 
   test("names every field and action, including when the status read is unavailable or pending", async () => {
     const app = await openUnit(unit, {}, { locale: "en" });
@@ -146,17 +187,11 @@ describe("QuotaCredentials", () => {
   });
 
   test("provider changes clear drafts, ignore obsolete reads and preserve edits made during a save", async () => {
-    type Reply = { status: number; body: { configured: boolean; secretMasked?: string } };
-    type Finish = (result: Reply) => void;
-    const pending: Finish[] = [];
-    const app = await open("../../harness/Harness.tsx", {
-      platform: "macos",
-      host: { params: { unit, race: "true" }, handlers: { quotaRequest: () => new Promise<Reply>((done) => pending.push(done)) } },
-    });
-    const answer = async (index: number, body: Reply["body"]) => {
-      await app.waitUntil(() => pending.length > index);
-      pending[index]({ status: 200, body });
-      await app.wait(0);
+    const app = await openUnit(unit, {}, { race: "true", locale: "en" });
+    const requests = () => (app.storage()[PROBE_KEY] ?? "").split("\n").filter((line) => line.startsWith("request:")).map((line) => line.slice("request:".length));
+    const answer = async (index: number, body: { configured: boolean; secretMasked?: string }) => {
+      await app.waitUntil(() => requests().length > index);
+      await app.host.send("quota-credentials:reply", { index, body });
     };
     const access = part("race", "accessToken");
     const refresh = part("race", "refreshToken");
@@ -176,8 +211,8 @@ describe("QuotaCredentials", () => {
 
     await app.type(access, "new-access");
     await app.press(part("race", "save"));
-    await app.waitUntil(() => pending.length === 4);
-    expect(app.host.calls().map(({ data }) => data)).toContainEqual({
+    await app.waitUntil(() => requests().length === 4);
+    expect(JSON.parse(requests()[3])).toEqual({
       path: `${quotaCredentialsReadPath}cursor`,
       init: { method: "PUT", headers: { "Content-Type": "application/json" }, body: '{"accessToken":"new-access"}' },
     });
