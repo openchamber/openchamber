@@ -134,7 +134,7 @@ describe("SessionActivityIndicator", () => {
   test("Tab skips the passive marks and Space activates the focused fixture button once", async () => {
     const app = await openUnit(unit, { platform: "linux", clock: {} });
     expect(app.accessibility(`id:${indicatorFixture.animation}`)).toMatchObject({
-      role: "button", name: "Animated running indicators", pressed: false,
+      role: "button", name: "Animated running indicators", pressed: "false",
     });
     await play(app, "keyboard-animation");
     expect(app.shows(id("running-spinner"))).toBe(true);

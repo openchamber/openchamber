@@ -276,7 +276,7 @@ describe("ReferenceFilterPanel", () => {
     await openPanel(app, "filter-labels-limit-mobile", "labels-toggle");
     await app.press(`${prefix}-toggle`);
     await app.type(`${prefix}-search`, "enhancement");
-    expect(app.accessibility(`${prefix}-choice-enhancement`)).toMatchObject({ role: "button", label: "enhancement", disabled: true });
+    expect(app.accessibility(`${prefix}-choice-enhancement`)).toMatchObject({ role: "button", name: "enhancement", disabled: true });
     await expect(app.press(`${prefix}-choice-enhancement`)).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
     await app.press(`${prefix}-clear`);
     expect(probeCount(app, "filter-labels-limit-mobile:labels:")).toBe(1);
@@ -326,10 +326,10 @@ describe("ReferenceFilterPanel", () => {
     const app = await openFixture();
     await openPanel(app, "filter-mobile", "group-0-option-1");
     expect(app.accessibility("id:filter-mobile-sheet")).toMatchObject({ role: "dialog", label: "Filters" });
-    expect(app.accessibility("id:filter-mobile-group-0-option-1")).toMatchObject({ role: "button", label: "Closed", disabled: false });
+    expect(app.accessibility("id:filter-mobile-group-0-option-1")).toMatchObject({ role: "button", name: "Closed", disabled: false });
     await app.press("id:filter-mobile-group-0-option-1");
     expect(probeCount(app, "filter-mobile:group-0:closed")).toBe(1);
-    expect(app.accessibility("id:filter-mobile-clear-all")).toMatchObject({ role: "button", label: clearAll, disabled: false });
+    expect(app.accessibility("id:filter-mobile-clear-all")).toMatchObject({ role: "button", name: clearAll, disabled: false });
     await app.press("id:filter-mobile-clear-all");
     expect(probeCount(app, "filter-mobile:clear-all")).toBe(1);
     expect(app.accessibility("id:panel-close")).toMatchObject({ role: "button", label: t("dialog.common.actions.close"), disabled: false });
@@ -337,7 +337,7 @@ describe("ReferenceFilterPanel", () => {
     await app.waitFor("id:filter-mobile-sheet", { state: "gone" });
     await openPanel(app, "filter-mobile-icon", "group-0-option-1");
     const taken = "id:filter-mobile-icon-group-0-option-1";
-    expect(app.accessibility(taken)).toMatchObject({ role: "button", label: "Closed", disabled: true });
+    expect(app.accessibility(taken)).toMatchObject({ role: "button", name: "Closed", disabled: true });
     await expect(app.press(taken)).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
     expect(probeCount(app, "filter-mobile-icon:group-0:closed")).toBe(0);
   });
