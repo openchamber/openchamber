@@ -18,6 +18,7 @@ import { useUserSendAnimation } from './timeline/useUserSendAnimation';
 import { useTimelineRowIndexes } from './timeline/useTimelineRowIndexes';
 import { useFoldMotion } from '@/hooks/useFoldMotion';
 import { useScrollHoverPause } from '@/hooks/useScrollHoverPause';
+import { useUnattendedTitles } from '@/hooks/useUnattendedTitles';
 import { findUnreadReplyRow } from './lib/turns/unreadReply';
 import { toggleFromShown } from './lib/turns/stepExpansion';
 import { useMessageListHandle } from './timeline/useMessageListHandle';
@@ -184,6 +185,7 @@ const MessageList = React.forwardRef<MessageListHandle, MessageListProps>(({
     });
 
     useScrollHoverPause(transcript.scroller);
+    useUnattendedTitles(transcript.scroller);
     const tooltipRoot = React.useMemo(() => ({ current: transcript.scroller }), [transcript.scroller]);
     const onIslandsCommit = useStableEvent(() => {
         if (transcript.scroller) onTimelineDataChange?.();

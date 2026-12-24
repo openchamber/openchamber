@@ -238,6 +238,15 @@ Three ways to put React into the transcript, chosen by what the piece is:
      `HoverTooltip`, on top, after the same delay, opened by a mouse
      `pointerover` or a `:focus-visible` focus and closed on leave, press,
      key, click and scroll. No tooltip island per button.
+   - Native `title` tooltips: Chromium draws them in a system popup above other
+     apps, also for a window in the background: on a mouse move over it.
+     `useUnattendedTitles` empties the `title` under
+     the pointer while the window is unattended and puts it back on return or
+     leave, so every other title and the focused window stay as written. A
+     view may rewrite the title meanwhile; the new value is held instead.
+     The attribute is emptied, not removed, because Chromium otherwise takes
+     an ancestor's title. In-page tooltips stay in an unfocused window: they
+     cannot leave it.
    - `TranscriptSelectionMenu` (`native/TranscriptSelectionMenu.tsx`): one
      `TextSelectionMenu` in answer mode (`answerSelection`) on the scroll
      node. Its mouse, touch and `selectionchange` listeners stay mounted, so

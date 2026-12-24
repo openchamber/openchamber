@@ -796,6 +796,11 @@ minimize and restore. Shared quota readouts use it to stop provider refresh in
 hidden windows. Focus changes do not change visibility. Chromium's document
 visibility is insufficient here because desktop disables background throttling.
 
+`openchamber:window-focus` carries whether the native window is active. A page's
+`document.hasFocus()` is also false while the browser panel's `<webview>` holds
+the keyboard in the active window, so the transcript reads both before it holds
+back native `title` tooltips.
+
 On macOS, `openchamber:window-resized` asks the renderer to refresh titlebar
 geometry after a resize and when the window enters or leaves fullscreen. Native
 fullscreen transitions can change the titlebar insets without changing window

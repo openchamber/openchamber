@@ -38,14 +38,21 @@ test('native visibility follows show, hide and minimize independently of focus',
     isDestroyed: () => destroyed,
   });
   const reported = [];
+  const focus = [];
   attachWindowEvents(window, (target, event, detail) => {
     assert.equal(target, window);
+    if (event === 'openchamber:window-focus') {
+      focus.push(detail);
+      return;
+    }
     assert.equal(event, 'openchamber:window-visibility');
     reported.push(detail);
   });
   assert.equal(isNativeWindowVisible(window), true);
   window.emit('blur');
+  window.emit('focus');
   assert.deepEqual(reported, []);
+  assert.deepEqual(focus, [false, true]);
   minimized = true;
   window.emit('minimize');
   minimized = false;
