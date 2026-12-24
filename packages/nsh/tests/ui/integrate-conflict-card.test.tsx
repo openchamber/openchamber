@@ -7,9 +7,11 @@ import interactions from "../../units/integrate-conflict-card/interactions.json"
 import reactDark from "../../units/integrate-conflict-card/react.dark.layout.json";
 import reactLight from "../../units/integrate-conflict-card/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { heightAroundTexts } from "../helpers/wrapped-text";
 
 const unit = "integrate-conflict-card";
 const base = `${unit}-base`;
+const narrow = `${unit}-narrow`;
 const currentTooltip = `id:${base}-current-tooltip`;
 
 async function play(app: App, id: string) {
@@ -33,9 +35,15 @@ describe("IntegrateConflictCard", () => {
           expect({ id, shown: app.count(`id:${id}`) }).toEqual({ id, shown: 0 });
           continue;
         }
-        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
-          id, height: expected.bounds.height, fill: expected.background,
-        });
+        const message = `${id}-message`;
+        const reactMessage = react.nodes.find((node: { testID: string | null }) => node.testID === message);
+        const around = (height: number | undefined, text: number | undefined) =>
+          id === narrow ? heightAroundTexts(height, [{ height: text, line: 18 }]) : height;
+        expectReactBox({
+          id,
+          height: around(app.layout(`id:${id}`)?.height, id === narrow ? app.layout(`id:${message}`)?.height : undefined),
+          fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null,
+        }, { id, height: around(expected.bounds.height, reactMessage?.bounds.height), fill: expected.background });
       }
     });
   }

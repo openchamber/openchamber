@@ -309,7 +309,7 @@ export function BranchIntegrationSection(props: BranchIntegrationSectionProps) {
               class={`${dropdownTriggerVariants({ size: "default" })} w-full`}
             >
               <DropdownTriggerEdges />
-              <Text class={`min-w-0 truncate ${selected() ? "" : "text-muted-foreground"}`}>{dropdownLabel()}</Text>
+              <Text class={`min-w-0 shrink truncate ${selected() ? "" : "text-muted-foreground"}`}>{dropdownLabel()}</Text>
               <Icon name="arrow-down-s" class="size-4 shrink-0 opacity-60 text-muted-foreground" />
             </View>
           }

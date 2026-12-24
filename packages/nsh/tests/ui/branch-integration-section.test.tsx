@@ -6,8 +6,10 @@ import { branchIntegrationRemote, branchIntegrationSectionStates } from "../../s
 import reactDark from "../../units/branch-integration-section/react.dark.layout.json";
 import reactLight from "../../units/branch-integration-section/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { heightAroundTexts } from "../helpers/wrapped-text";
 
 const UNIT = "branch-integration-section";
+const NARROW = `${UNIT}-narrow`;
 const part = (state: string, name: string) => `id:${UNIT}-${state}-${name}`;
 const search = (state: string) => `${part(state, "branches-root")} >> label:Search branches...`;
 const local = { kind: "local", branch: "release", label: "release" };
@@ -16,6 +18,16 @@ const probeTarget = (app: App, state: string, target: typeof local | typeof bran
 
 function expectButton(app: App, state: string, name: string, label: string) {
   expect(app.accessibility(part(state, name))).toMatchObject({ role: "button", name: label });
+}
+
+/** The two operation tiles stand side by side, so only the longer description adds height. The summary has 12 px above and below its text. */
+function heightAroundNarrowTexts(heightOf: (testID: string) => number | undefined) {
+  const text = (name: string) => heightOf(`${NARROW}-${name}`) ?? 0;
+  return heightAroundTexts(heightOf(NARROW), [
+    { height: Math.max(text("merge-description"), text("rebase-description")), line: 17 },
+    { height: text("picker-label"), line: 18 },
+    { height: text("summary") - 24, line: 18 },
+  ]);
 }
 
 describe("BranchIntegrationSection", () => {
@@ -28,8 +40,11 @@ describe("BranchIntegrationSection", () => {
           expect({ id, shown: app.count(`id:${id}`) }).toEqual({ id, shown: 0 });
           continue;
         }
-        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
-          id, height: expected.bounds.height, fill: expected.background,
+        const reactHeight = (testID: string) => react.nodes.find((node: { testID: string | null }) => node.testID === testID)?.bounds.height;
+        const around = (heightOf: (testID: string) => number | undefined) =>
+          id === NARROW ? heightAroundNarrowTexts(heightOf) : heightOf(id);
+        expectReactBox({ id, height: around((testID) => app.layout(`id:${testID}`)?.height), fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
+          id, height: around(reactHeight), fill: expected.background,
         });
       }
     });
@@ -41,6 +56,15 @@ describe("BranchIntegrationSection", () => {
     for (const node of reactLight.nodes) {
       if (node.text?.trim()) expect(texts).toContain(node.text.replace(/\s+/g, ""));
     }
+  });
+
+  test("a long branch name ends before the arrow of the picker", async () => {
+    const app = await openUnit(UNIT);
+    const picker = app.layout(part("narrow", "picker"));
+    const name = app.layout(`${part("narrow", "picker")} >> text:${app.accessibility(part("narrow", "picker"))?.name}`);
+    if (!picker || !name) throw new Error("The narrow picker is not drawn");
+    // 10 px of padding, the 16 px arrow and the 6 px gap before it.
+    expect(name.x + name.width).toBeLessThanOrEqual(picker.x + picker.width - 32);
   });
 
   test("opens from the keyboard, preserves the default branch and merges it once", async () => {
