@@ -904,6 +904,44 @@ describe('session admission', () => {
     }
   });
 
+  for (const [title, heldRead, leaves] of [
+    ['an open that joins a background move asks about its declined folder', 'destination', false],
+    ['an open that joins a background registration asks about its declined canonical folder', 'canonical', false],
+    ['an open that joins a background move and is left does not ask about its declined folder', 'destination', true],
+  ] as const) test(title, async () => {
+    const alias = '/tmp/joined';
+    const folder = heldRead === 'canonical' ? requireCanonicalApproval('joined').canonical : alias;
+    const declined = requestOpenCodeTrust(folder, { deliberate: true });
+    await settle();
+    expect(await settleOpenCodeTrust('skip')).toBe('skipped');
+    expect(await declined).toBe(false);
+
+    const held = deferred<void>(), reading = deferred<void>();
+    onTrustRead = (directory) => {
+      if (directory === folder) { reading.resolve(); return held.promise; }
+    };
+    const stop = subscribeSessionAdmission();
+    const { prompt, unsubscribe } = watchTrustPrompt();
+    try {
+      moveSession('moving', alias);
+      await reading.promise;
+      let stillSelected = true;
+      const opened = admitSession('moving', alias, true, () => stillSelected);
+      if (leaves) stillSelected = false;
+      held.resolve();
+
+      expect(await Promise.race([opened, prompt])).toBe(leaves ? null : folder);
+      if (leaves) return;
+      expect(await settleOpenCodeTrust('trust')).toBe('saved');
+      expect(await opened).toBe(folder);
+      expect(isSessionAdmitted(folder)).toBe(true);
+    } finally {
+      held.resolve();
+      stop();
+      unsubscribe();
+    }
+  });
+
   for (const [title, liveResume] of [
     ['does not retry an abandoned registration after its canonical trust read fails', false],
     ['keeps the live resume error without retrying an abandoned registration', true],

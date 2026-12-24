@@ -38,7 +38,8 @@ type PendingOpenCodeTrustRequest = {
 
 let pendingRequest: PendingOpenCodeTrustRequest | null = null;
 const listeners = new Set<() => void>();
-const inFlight = new Map<string, { request: Promise<boolean>; spellings: Set<string>; owners: Map<() => boolean, boolean> }>();
+type TrustOwner = { isCurrent: () => boolean; wantsPrompt: () => boolean };
+const inFlight = new Map<string, { request: Promise<boolean>; spellings: Set<string>; owners: TrustOwner[] }>();
 const declined = new Set<string>();
 const paused = new Map<string, string>();
 let promptQueue: Promise<unknown> = Promise.resolve();
@@ -175,7 +176,8 @@ const alwaysCurrent = () => true;
 
 export const requestOpenCodeTrust = (directory: string, {
   deliberate, background = false, throwOnError = false, alias, activation = false, isCurrent = alwaysCurrent,
-}: { deliberate: boolean; activation?: boolean; background?: boolean; throwOnError?: boolean; alias?: string; isCurrent?: () => boolean }): Promise<boolean> => {
+  wantsPrompt = () => deliberate,
+}: { deliberate: boolean; activation?: boolean; background?: boolean; throwOnError?: boolean; alias?: string; isCurrent?: () => boolean; wantsPrompt?: () => boolean }): Promise<boolean> => {
   const generation = runtimeGeneration;
   const ownsRequest = () => generation === runtimeGeneration && isCurrent();
   if (!ownsRequest()) return Promise.resolve(false);
@@ -189,14 +191,15 @@ export const requestOpenCodeTrust = (directory: string, {
     },
   );
   const requestKey = activation ? `${directory}\nactivation` : directory;
+  const owner: TrustOwner = { isCurrent, wantsPrompt };
   const existing = inFlight.get(requestKey);
   if (existing) {
     if (alias) existing.spellings.add(alias);
-    if (deliberate || !existing.owners.has(isCurrent)) existing.owners.set(isCurrent, deliberate);
+    existing.owners.push(owner);
     return resultForCaller(existing.request);
   }
   const spellings = new Set([directory, ...(alias ? [alias] : [])]);
-  const owners = new Map([[isCurrent, deliberate]]);
+  const owners = [owner];
   const stillDeclined = (resolved: string): false => {
     if (paused.has(resolved) && [...spellings].some((spelling) => !paused.has(spelling))) {
       pauseFolder(resolved, spellings);
@@ -207,9 +210,9 @@ export const requestOpenCodeTrust = (directory: string, {
   const currentIntent = () => {
     if (generation !== runtimeGeneration) return null;
     let hasBackgroundOwner = false;
-    for (const [current, wantsPrompt] of owners) {
+    for (const { isCurrent: current, wantsPrompt } of owners) {
       if (!current()) continue;
-      if (wantsPrompt) return 'deliberate';
+      if (wantsPrompt()) return 'deliberate';
       hasBackgroundOwner = true;
     }
     return hasBackgroundOwner ? 'background' : null;

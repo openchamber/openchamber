@@ -61,7 +61,7 @@ interface ProjectsStore {
   manualProjectOrder: string[];
 
   addProject: (path: string, options?: { label?: string; id?: string }) => Promise<ProjectEntry | null>;
-  adoptSessionProject: (sessionId: string, directory: string, isCurrent: (directory: string) => boolean, deliberate?: boolean) => Promise<string | null>;
+  adoptSessionProject: (sessionId: string, directory: string, isCurrent: (directory: string) => boolean, wantsPrompt?: () => boolean) => Promise<string | null>;
   addProjects: (paths: string[]) => Promise<ProjectEntry[]>;
   removeProject: (id: string) => void;
   setActiveProject: (id: string) => void;
@@ -489,7 +489,7 @@ export const useProjectsStore = create<ProjectsStore>()(
       return { ok: true, normalizedPath: normalized };
     },
 
-    adoptSessionProject: async (sessionId, directory, isCurrent, deliberate = false) => {
+    adoptSessionProject: async (sessionId, directory, isCurrent, wantsPrompt = () => false) => {
       if (!isCurrent(directory)) return null;
       if (isVSCodeProjectsRuntime) {
         const add = getRegisteredRuntimeAPIs()?.vscode?.addWorkspaceFolder;
@@ -500,7 +500,7 @@ export const useProjectsStore = create<ProjectsStore>()(
         if (!get().projects.some((entry) => entry.path === directory)) throw new Error('The session workspace folder was not added');
         return directory;
       }
-      const response = await requestSessionProjectRegistration(sessionId, directory, () => isCurrent(directory), deliberate);
+      const response = await requestSessionProjectRegistration(sessionId, directory, () => isCurrent(directory), wantsPrompt);
       if (!response) return null;
       if (!response.ok) throw new Error(`Session project registration answered ${response.status}`);
       const { project, directory: answered } = z.object({
