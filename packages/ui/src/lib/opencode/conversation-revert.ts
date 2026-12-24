@@ -13,11 +13,10 @@ export function isConversationRevert(revert: Session["revert"]): revert is NonNu
 type ConversationRevertRequest = { messageID: string; expectedMessageID?: string; clear?: true }
 
 export class ConversationRevertRefused extends Error {
-  constructor(readonly reason: "staged-files" | "unsupported" | "cascade") {
+  constructor(readonly reason: "staged-files" | "unsupported") {
     super({
       "staged-files": "A file rewind is already staged",
       unsupported: "This OpenCode server cannot guarantee a conversation-only rewind",
-      cascade: "Conversation-only rewind cannot safely change several sessions together",
     }[reason])
   }
 }
