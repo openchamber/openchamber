@@ -44,7 +44,11 @@ describe("emojiInlinePicker", () => {
   });
 
   test("without the shortcode table nothing matches, as when the trigger rule finds nothing", () => {
-    for (const state of states) expect(emojiInlinePicker.match(state.value, state.caret)).toBe(null);
+    for (const state of states) expect(createEmojiInlinePicker().match(state.value, state.caret)).toBe(null);
+  });
+
+  test("the comment fields' picker matches by React's trigger rule", () => {
+    for (const state of states) expect(emojiInlinePicker.match(state.value, state.caret)).toEqual(state.match ?? null);
   });
 
   test("the fixture's matches are React's trigger rule: none for times, URLs and one letter", async () => {

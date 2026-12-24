@@ -1,3 +1,6 @@
+import { Emoji } from "openchamber-native";
+
+import { matchEmojiTrigger } from "@/lib/emoji/shortcodes";
 import type { EmojiEntry } from "@/lib/emoji/shortcodes";
 import { EmojiAutocomplete } from "./emoji-autocomplete";
 import type { EmojiTableLoad } from "./emoji-autocomplete";
@@ -9,6 +12,8 @@ export type EmojiShortcodeSources = {
   emojiTable?: EmojiTableLoad;
 };
 
+const EMOJI_RESULT_LIMIT = 40;
+
 export const createEmojiInlinePicker = (sources: EmojiShortcodeSources = {}): InlinePicker => ({
   id: "emoji",
   match: (value: string, caret: number) => {
@@ -17,17 +22,21 @@ export const createEmojiInlinePicker = (sources: EmojiShortcodeSources = {}): In
   },
   typedOnly: true,
   width: 280,
-  render: ({ ref, query, style, close, write }: InlinePickerRenderProps) => (
+  render: (picker: InlinePickerRenderProps) => (
     <EmojiAutocomplete
-      ref={ref}
-      searchQuery={query}
-      results={sources.searchResults?.(query)}
+      ref={picker.ref}
+      searchQuery={picker.query}
+      results={sources.searchResults?.(picker.query)}
       emojiTable={sources.emojiTable}
-      maxHeight={style?.maxHeight}
-      onEmojiSelect={(emoji: string) => write(`${emoji} `)}
-      onClose={close}
+      style={picker.style}
+      onEmojiSelect={(emoji: string) => picker.write(`${emoji} `)}
+      onClose={picker.close}
     />
   ),
 });
 
-export const emojiInlinePicker: InlinePicker = createEmojiInlinePicker();
+export const emojiInlinePicker: InlinePicker = createEmojiInlinePicker({
+  matchEmojiTrigger,
+  searchResults: (query) => Emoji.search(query, EMOJI_RESULT_LIMIT).map((match) => ({ emoji: match.emoji, names: [match.name], tags: [] })),
+  emojiTable: { loaded: true, failed: false },
+});

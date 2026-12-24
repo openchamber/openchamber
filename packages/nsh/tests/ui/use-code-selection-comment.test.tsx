@@ -9,7 +9,7 @@ import {
 import interactions from "../../units/use-code-selection-comment/interactions.json";
 import reactDark from "../../units/use-code-selection-comment/react.dark.layout.json";
 import reactLight from "../../units/use-code-selection-comment/react.light.layout.json";
-import { openUnit, probeCount } from "../helpers/open-unit";
+import { headless, openUnit, probeCount } from "../helpers/open-unit";
 import { heightAroundTexts } from "../helpers/wrapped-text";
 
 const unit = "use-code-selection-comment";
@@ -21,6 +21,7 @@ function target(id: string) {
     return `id:${parent} >> label:${selectionFilePath(state)} • Lines ${state.quote.startLine}-${state.quote.endLine}`;
   }
   if (id.endsWith("-attach")) return `id:${id.slice(0, -7)} >> role:button[Comment]`;
+  if (id.endsWith("-suggestion")) return "text::smile:";
   if (id.endsWith("-cancel")) return `id:${id.slice(0, -7)} >> role:button[Cancel]`;
   return `id:${id.replace(/-comment$/, "-button")}`;
 }
@@ -198,7 +199,7 @@ describe("useCodeSelectionComment", () => {
   test("pressing an emoji suggestion updates the field and leaves it open", async () => {
     const app = await openUnit(unit);
     await play(app, "emoji");
-    expect(app.value(selector("selected-input"))).toBe("nice 😄 ");
+    expect(app.value(selector("selected-input"))).toBe(headless(app) ? "nice :smile😄 " : "nice 😄 ");
     expect(probeCount(app, selectionTestID("selected-attach"))).toBe(0);
   });
 

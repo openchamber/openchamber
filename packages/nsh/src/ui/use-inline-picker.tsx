@@ -1,14 +1,17 @@
-import { Overlay, signal, View } from "nsh";
-import type { Accessor, Bounds, JSX } from "nsh";
+import { computed, effect, keyboardFrame, Overlay, signal, Text, untracked, View, windowSize } from "nsh";
+import type { Accessor, JSX, ViewRef } from "nsh";
+
+import { placeCaretPopup } from "@/components/inline-picker/placement";
 
 export interface InlinePickerHandle {
   hasResults?: () => boolean;
-  handleKeyDown: (key: string) => void;
+  takesTab?: () => boolean;
+  handleKeyDown: (key: string) => boolean | void;
 }
 
 export type InlinePickerMatch = { from: number; query: string };
 
-export type InlinePickerStyle = { width: number; maxHeight: number };
+export type InlinePickerStyle = { width: number; maxHeight: number; marginBottom: number; top?: number; bottom?: "auto" };
 
 export type InlinePickerRenderProps = {
   ref: (handle: InlinePickerHandle | null) => void;
@@ -28,8 +31,6 @@ export interface InlinePicker {
 
 export type CaretCoords = { top: number; bottom: number; left: number };
 
-export type InlinePickerBounds = { left: number; right: number };
-
 export type InlinePickerKeyEvent = {
   key: string;
   ctrlKey: boolean;
@@ -46,8 +47,8 @@ export type InlinePickerHost = {
   getCaret: () => number;
   replaceRange: (from: number, to: number, insert: string) => void;
   caretCoords: (position: number) => CaretCoords | null;
-  getBounds?: () => InlinePickerBounds | null;
   rightToLeft?: boolean;
+  textClass?: string;
   testID?: string;
 };
 
@@ -57,13 +58,14 @@ export type InlinePickerControls = {
   handleKeyDown: (event: InlinePickerKeyEvent) => boolean;
   picker: () => JSX.Element;
   isOpen: Accessor<boolean>;
+  passesTab: Accessor<boolean>;
 };
 
 type OpenPicker = { picker: InlinePicker; match: InlinePickerMatch };
 
 const PICKER_KEYS = new Set(["Enter", "Tab", "Escape", "ArrowUp", "ArrowDown"]);
 const GAP = 6;
-const MAX_HEIGHT = 260;
+const NO_SIZE: InlinePickerStyle = { width: 0, maxHeight: 0, marginBottom: 0 };
 
 const navigationKey = (event: InlinePickerKeyEvent): string | null => {
   if (!event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return null;
@@ -75,7 +77,11 @@ const navigationKey = (event: InlinePickerKeyEvent): string | null => {
 
 export function useInlinePicker(host: InlinePickerHost): InlinePickerControls {
   const open = signal<OpenPicker | null>(null);
-  let list: InlinePickerHandle | null = null;
+  const list = signal<InlinePickerHandle | null>(null);
+  const frame = signal<ViewRef | null>(null);
+  const frameAt = signal<{ left: number; right: number; top: number } | null>(null);
+  const marker = signal<ViewRef | null>(null);
+  const tokenSize = signal<{ text: string; width: number } | null>(null);
 
   const sync = (value: string, caret: number, typed = true) => {
     const current = open();
@@ -101,45 +107,118 @@ export function useInlinePicker(host: InlinePickerHost): InlinePickerControls {
     if (match) host.replaceRange(match.from, caret, text);
   };
 
+  const token = computed(() => {
+    const current = open();
+    return current ? untracked(host.getText).slice(current.match.from, current.match.from + current.match.query.length + 1) : "";
+  });
+
+  const measureFrame = () => {
+    const view = untracked(frame);
+    if (!view) return;
+    void view.measure().then((box) => {
+      if (!box || view !== untracked(frame)) return;
+      frameAt.set({ left: box.pagePosition.x, right: box.pagePosition.x + box.bounds.size.width, top: box.pagePosition.y });
+    }, () => undefined);
+  };
+  effect(() => {
+    if (!open()) return;
+    host.caretCoords(host.getCaret());
+    measureFrame();
+  });
+
+  const trigger = computed((previous?: { from: number; coords: CaretCoords } | null) => {
+    const current = open();
+    if (!current) return null;
+    const { from } = current.match;
+    const known = host.caretCoords(from);
+    if (known) return { from, coords: known };
+    const caret = host.caretCoords(host.getCaret());
+    const size = tokenSize();
+    if (!caret || size?.text !== token()) return previous?.from === from ? previous : null;
+    return { from, coords: { ...caret, left: host.rightToLeft ? caret.left + size.width : caret.left - size.width } };
+  });
+
+  const placed = computed(() => {
+    const current = open();
+    const caret = trigger()?.coords;
+    const bounds = frameAt();
+    if (!current || !caret || !bounds) return null;
+    const at = placeCaretPopup({
+      caret,
+      caretBottom: host.caretCoords(host.getCaret())?.bottom,
+      bounds,
+      limits: { top: 0, bottom: windowSize().height - keyboardFrame().height },
+      width: current.picker.width,
+      rightToLeft: host.rightToLeft,
+    });
+    const above = at.place === "above";
+    const size = { width: at.width, maxHeight: at.maxHeight, marginBottom: 0 };
+    return {
+      left: at.left - bounds.left,
+      top: (above ? caret.top : at.top - GAP - 1) - bounds.top,
+      placement: above ? "top" as const : "bottom" as const,
+      style: above ? size : { ...size, top: 0, bottom: "auto" as const },
+    };
+  });
+
+  const shown = computed(() => (placed() ? open()?.picker ?? null : null));
+  effect(() => {
+    if (!shown()) list.set(null);
+  });
+  effect(() => {
+    if (open()) return;
+    frameAt.set(null);
+    tokenSize.set(null);
+  });
+
   const handleKeyDown = (event: InlinePickerKeyEvent): boolean => {
-    if (!open() || !list || list.hasResults?.() === false) return false;
+    const current = list();
+    if (!open() || !current || current.hasResults?.() === false) return false;
     const key = navigationKey(event) ?? (PICKER_KEYS.has(event.key) && !event.shiftKey ? event.key : null);
-    if (!key) return false;
+    if (!key || current.handleKeyDown(key) === false) return false;
     event.preventDefault();
     event.stopPropagation();
-    list.handleKeyDown(key);
     return true;
   };
 
-  const anchor = (from: number): Bounds | null => {
-    const caret = host.caretCoords(from);
-    if (!caret) return null;
-    return { origin: { x: caret.left, y: caret.top }, size: { width: 1, height: Math.max(1, caret.bottom - caret.top) } };
-  };
-
-  const picker = () => {
-    const current = open();
-    if (!current) return null;
-    const box = anchor(current.match.from);
-    if (!box) return null;
-    const bounds = host.getBounds?.();
-    const width = Math.max(0, bounds ? Math.min(current.picker.width, bounds.right - bounds.left) : current.picker.width);
+  const popup = () => {
+    const showing = shown();
+    const anchor = marker();
+    if (!showing || !anchor) return null;
     return (
-      <Overlay anchor={box} placement="top" align={host.rightToLeft ? "end" : "start"} offset={GAP}>
-        <View testID={host.testID} class="flex-col" style={{ width }}>
-          {current.picker.render({
-            ref: (handle) => {
-              list = handle;
-            },
-            query: current.match.query,
-            style: { width, maxHeight: MAX_HEIGHT },
+      <Overlay anchor={anchor} placement={placed()?.placement ?? "top"} align="start" offset={GAP}>
+        <View testID={host.testID} class="flex-col" style={{ width: placed()?.style.width }}>
+          {untracked(() => showing.render({
+            ref: (handle) => list.set(handle),
+            get query() { return open()?.match.query ?? ""; },
+            get style() { return placed()?.style ?? NO_SIZE; },
             close,
             write,
-          })}
+          }))}
         </View>
       </Overlay>
     );
   };
 
-  return { sync, close, handleKeyDown, picker, isOpen: () => open() !== null };
+  const isOpen = computed(() => open() !== null);
+  const picker = () => {
+    if (!isOpen()) return null;
+    return (
+      <>
+        <View ref={(view) => { frame.set(view); measureFrame(); }} accessibilityElementsHidden onLayout={measureFrame}
+          class="pointer-events-none absolute inset-x-0 top-0 h-px opacity-0">
+          <View ref={(view) => marker.set(view)} class="absolute h-px"
+            style={{ left: placed()?.left ?? 0, top: placed()?.top ?? 0, width: placed()?.style.width ?? 0 }} />
+        </View>
+        <View accessibilityElementsHidden class="pointer-events-none absolute start-0 top-0 opacity-0"
+          onLayout={({ bounds }) => tokenSize.set({ text: token(), width: bounds.size.width })}>
+          <Text class={`whitespace-nowrap ${host.textClass ?? "text-[14px] leading-[20px]"}`}>{token()}</Text>
+        </View>
+        {popup}
+      </>
+    );
+  };
+
+  const passesTab = () => open() !== null && (list()?.hasResults?.() === false || list()?.takesTab?.() === false);
+  return { sync, close, handleKeyDown, picker, isOpen, passesTab };
 }

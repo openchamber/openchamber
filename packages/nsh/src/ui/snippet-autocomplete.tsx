@@ -14,7 +14,7 @@ import type { IconName } from "./icon";
 import { ScrollableOverlay } from "./scrollable-overlay";
 import { animateHeightOn } from "./size-morph";
 
-export type SnippetAutocompleteHandle = { handleKeyDown: (key: string) => boolean };
+export type SnippetAutocompleteHandle = { takesTab: () => boolean; handleKeyDown: (key: string) => boolean };
 
 export type SnippetQuickCreateRequest = { name?: string; content: string; onSaved?: (name: string) => void };
 
@@ -48,7 +48,7 @@ const snippetPreview = (snippet: Snippet): string => (snippet.description || sni
 
 export function SnippetAutocomplete(props: SnippetAutocompleteProps) {
   const selectedIndex = signal(NO_ROW);
-  let arrowChose = false;
+  const arrowChose = signal(false);
   let scroller: ScrollRef | undefined;
   let scrollY = 0;
   let viewport = 0;
@@ -93,11 +93,11 @@ export function SnippetAutocomplete(props: SnippetAutocompleteProps) {
 
   effect(() => {
     const first = filteredSnippets().length ? actions().length : NO_ROW;
-    arrowChose = false;
+    arrowChose.set(false);
     selectedIndex.set(first);
   });
   const pointAt = (index: number) => {
-    arrowChose = false;
+    arrowChose.set(false);
     selectedIndex.set(index);
   };
 
@@ -115,6 +115,11 @@ export function SnippetAutocomplete(props: SnippetAutocompleteProps) {
   };
 
   props.ref?.({
+    takesTab: () => {
+      const index = selectedIndex();
+      const count = actions().length;
+      return index >= count ? filteredSnippets()[index - count] !== undefined : index !== NO_ROW && arrowChose();
+    },
     handleKeyDown: (key: string) => {
       if (key === "Escape") {
         props.onClose();
@@ -125,12 +130,12 @@ export function SnippetAutocomplete(props: SnippetAutocompleteProps) {
       const itemCount = currentActions.length + currentSnippets.length;
       const index = selectedIndex();
       if (key === "ArrowDown") {
-        arrowChose = true;
+        arrowChose.set(true);
         selectedIndex.set((index + 1) % itemCount);
         return true;
       }
       if (key === "ArrowUp") {
-        arrowChose = true;
+        arrowChose.set(true);
         selectedIndex.set(index <= 0 ? itemCount - 1 : index - 1);
         return true;
       }
@@ -141,7 +146,7 @@ export function SnippetAutocomplete(props: SnippetAutocompleteProps) {
         return true;
       }
       const action = currentActions[index];
-      if (action && arrowChose) {
+      if (action && arrowChose()) {
         action.run();
         return true;
       }

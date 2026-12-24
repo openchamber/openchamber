@@ -55,7 +55,7 @@ function Field(props: { id: string; width: number; direction: "ltr" | "rtl"; val
       const found = INLINE_PICKER_TRIGGER.exec(text.slice(0, at));
       return found ? { from: at - found[0].length, query: found[1] } : null;
     },
-    render: (render) => <FruitList {...render} id={props.id} />,
+    render: (render) => <FruitList ref={render.ref} query={render.query} style={render.style} close={render.close} write={render.write} id={props.id} />,
   };
   const inline = useInlinePicker({
     pickers: [fruits],
@@ -99,7 +99,6 @@ function Field(props: { id: string; width: number; direction: "ltr" | "rtl"; val
         onCaretMove={({ pageBounds }) => {
           carets.set(caret, { top: pageBounds.origin.y, bottom: pageBounds.origin.y + pageBounds.size.height, left: pageBounds.origin.x });
         }}
-        onBlur={() => inline.close()}
       />
       {inline.picker()}
     </View>

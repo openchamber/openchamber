@@ -54,8 +54,9 @@ export const scenarios = [{ name: "composer", run: async (side, { note, wait, ki
 } }, { name: "comment", run: async (side, { note, wait, shot }) => {
   await side.waitText("пауза між повторами", { timeoutMs: 30_000 }); await wait(1500)
   const line = (await side.find({ contains: "пауза між повторами" })).at(-1)
-  await side.drag({ x: line.x + 4, y: line.y + 8 }, { x: 120 }); await wait(600)
+  await side.drag({ x: line.x + 4, y: line.y + 8 }, { x: 120 }); await wait(1200)
   await side.click({ text: "Comment" }); await wait(800)
+  note("the comment has the focus", await side.evaluate(`(()=>{${ACTIVE}return a.getBoundingClientRect().top<600})()`))
   for (const name of ["bold", "lines"]) {
     await CASES[name]({ side, wait, type: (text) => side.type(text), pause: () => wait(900) }); await wait(900)
     await walk(side, name, { note, wait })

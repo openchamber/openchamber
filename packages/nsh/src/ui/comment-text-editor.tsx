@@ -1,11 +1,12 @@
 import { colorScheme, computed, effect, View } from "nsh";
-import type { JSX, PasteEvent, ViewRef } from "nsh";
+import type { PasteEvent, ViewRef } from "nsh";
 
 import type { ComposerLanguageContext } from "@/components/chat/composer/language/tokenize";
 import { shouldSubmitEnter } from "@/components/chat/composer/keyboardPolicy";
 
 import { cx } from "./class-names";
-import { ComposerEditor } from "./composer-editor";
+import { useCommentFieldPicker } from "./comment-field-picker";
+import { ComposerEditor, INLINE_PICKER_KEYS } from "./composer-editor";
 import type { ComposerEditorHandle, ComposerKeyEvent } from "./composer-editor";
 
 const BASE_LINE_HEIGHT = 24;
@@ -17,21 +18,6 @@ export type CommentImageInsertion = { from: number; to: number; insertion: strin
 export type CommentImagePaste = {
   pendingFilenames: ReadonlySet<string>;
   takePastedImages: (paste: PasteEvent, value: string, selection: { start: number; end: number }) => CommentImageInsertion | null;
-};
-
-export type CommentCaretCoords = { top: number; bottom: number; left: number };
-
-export type CommentFieldPicker = {
-  picker: JSX.Element;
-  handleKeyDown: (event: ComposerKeyEvent) => boolean;
-  sync: (text: string, caret: number, typed: boolean) => void;
-};
-
-export type CommentFieldPickerEditor = {
-  text: () => string;
-  getCaret: () => number;
-  replaceRange: (from: number, to: number, insert: string) => void;
-  caretCoords: (position: number) => CommentCaretCoords | null;
 };
 
 export type CommentEnterSubmit = {
@@ -58,7 +44,6 @@ export type CommentTextEditorProps = {
   "aria-label"?: string;
   snippets?: readonly CommentSnippet[];
   attachedFilenames?: readonly string[];
-  fieldPicker?: (editor: CommentFieldPickerEditor) => CommentFieldPicker;
   commentKeys?: CommentEnterSubmit;
   testID?: string;
 };
@@ -101,8 +86,9 @@ export function CommentTextEditor(props: CommentTextEditorProps) {
     };
   });
 
-  const fieldPicker = props.fieldPicker?.({
-    text: () => props.value,
+  const fieldPicker = useCommentFieldPicker({
+    getText: () => editor?.getValue() ?? props.value,
+    get textClass() { return props.className ? "text-[14px] leading-[20px]" : "text-[16px] leading-[24px]"; },
     getCaret: () => editor?.getSelection().start ?? 0,
     replaceRange: (from, to, insert) => {
       editor?.replaceRange(from, to, insert);
@@ -121,7 +107,7 @@ export function CommentTextEditor(props: CommentTextEditorProps) {
   });
 
   const handleKeyDown = (event: ComposerKeyEvent): boolean => {
-    if (fieldPicker?.handleKeyDown(event)) return true;
+    if (fieldPicker.handleKeyDown(event)) return true;
     if (event.key === "Enter" && commentKeys().shouldSubmit(event)) {
       props.onSubmit();
       return true;
@@ -142,7 +128,7 @@ export function CommentTextEditor(props: CommentTextEditorProps) {
 
   return (
     <View testID={props.testID} ref={props.ref} class={cx("relative min-w-0 flex-1 text-base leading-6", props.className)}>
-      {fieldPicker?.picker}
+      {fieldPicker.picker}
       <ComposerEditor
         ref={(handle: ComposerEditorHandle) => {
           editor = handle;
@@ -152,10 +138,12 @@ export function CommentTextEditor(props: CommentTextEditorProps) {
         languageContext={languageContext()}
         onChange={(change: { value: string; selection: { start: number }; fromPaste?: boolean; fromValueProp?: boolean }) => {
           props.onChange(change.value);
-          fieldPicker?.sync(change.value, change.selection.start, !change.fromPaste && !change.fromValueProp);
+          fieldPicker.sync(change.value, change.selection.start, !change.fromPaste && !change.fromValueProp);
         }}
-        onSelectionChange={(selection: { start: number }) => fieldPicker?.sync(editor?.getValue() ?? props.value, selection.start, false)}
+        onSelectionChange={(selection: { start: number }) => fieldPicker.sync(editor?.getValue() ?? props.value, selection.start, false)}
         onKeyDown={handleKeyDown}
+        interceptKeys={fieldPicker.isOpen() ? INLINE_PICKER_KEYS : undefined}
+        passTab={fieldPicker.passesTab()}
         onPaste={handlePaste}
         onBlur={() => {
           if (props.holdsFocus?.()) setTimeout(() => editor?.focus({ preventScroll: true }), 0);

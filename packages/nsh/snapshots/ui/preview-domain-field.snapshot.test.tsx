@@ -8,6 +8,7 @@ import { headless, openUnit } from "../../tests/helpers/open-unit";
 for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
   test(`preview-domain-field fixture, ${scheme}`, async () => {
     const app = await openUnit("preview-domain-field", { platform: "linux", colorScheme: scheme }, { reportPlatform: "true" });
+    await app.waitFor("id:fixture");
     const fixture = app.layout("id:fixture");
     expect(fixture).not.toBeNull();
     if (!fixture || headless(app)) return;

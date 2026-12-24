@@ -1,11 +1,13 @@
-import { cleanup, keymap, signal, Text, View } from "nsh";
-import type { ViewRef } from "nsh";
+import { cleanup, effect, keymap, signal, Text, untracked, View } from "nsh";
+import type { InputRef, ViewRef } from "nsh";
 
 import type { GuestActionEntry } from "@/lib/guests/actions";
 
 import { t } from "../lib/i18n";
 import { Button } from "./button";
 import { cx } from "./class-names";
+import { useCommentFieldPicker } from "./comment-field-picker";
+import { insertedBetween } from "./composer-editor";
 import { GuestIcon } from "./guest-rail-icon";
 import { Icon } from "./icon";
 import { Spinner } from "./spinner";
@@ -77,6 +79,8 @@ function TipLabel(props: { text: string }) {
   return <Text>{props.text}</Text>;
 }
 
+const PICKER_KEYS = [["tab", "Tab"], ["up", "ArrowUp"], ["down", "ArrowDown"], ["ctrl+n", "n"], ["ctrl+p", "p"]] as const;
+
 export function InlineCommentInput(props: InlineCommentInputProps) {
   const text = signal(props.initialText ?? "");
   const closeTooltipOpen = signal(false);
@@ -92,6 +96,28 @@ export function InlineCommentInput(props: InlineCommentInputProps) {
     text.set(value);
     if (!value.trim()) closeTooltipOpen.set(false);
     props.onTextChange?.(value);
+  };
+
+  let field: InputRef | undefined;
+  let caret = text().length;
+  const caretBounds = signal<{ top: number; bottom: number; left: number } | null>(null);
+  const fieldPicker = useCommentFieldPicker({
+    getText: () => text(),
+    getCaret: () => caret,
+    replaceRange: (from, to, insert) => {
+      field?.focus();
+      field?.setSelection(from, to);
+      field?.insertText(insert);
+    },
+    caretCoords: (position) => (position === caret ? caretBounds() : null),
+    get textClass() { return isMobile() ? "text-[16px] leading-[24px]" : "text-[14px] leading-[20px]"; },
+    get testID() { return sub(props.testID, "picker"); },
+  });
+  const typeText = (value: string) => {
+    const inserted = insertedBetween(text(), value);
+    caret = inserted.start + inserted.text.length;
+    handleTextChange(value);
+    fieldPicker.sync(value, caret, inserted.text.length <= 1 || !inserted.text.includes(":"));
   };
 
   const displayRange = () => normalizeRange(props.lineRange);
@@ -147,9 +173,25 @@ export function InlineCommentInput(props: InlineCommentInputProps) {
   const bindKeys = () => {
     release();
     const options = { forFocus: true, when: "always", overFocused: true } as const;
-    bindings = [keymap.bind("escape", () => props.onCancel(), options)];
-    if (props.enterSubmits !== false) bindings.push(keymap.bind("enter", save, options));
+    const picking = (key: string, otherwise?: () => void) => () => {
+      const ctrlKey = key === "n" || key === "p";
+      const event = { key, ctrlKey, metaKey: false, altKey: false, shiftKey: false, preventDefault: () => {}, stopPropagation: () => {} };
+      if (!fieldPicker.handleKeyDown(event)) otherwise?.();
+    };
+    bindings = [keymap.bind("escape", picking("Escape", () => props.onCancel()), options)];
+    if (props.enterSubmits !== false || fieldPicker.isOpen()) {
+      bindings.push(keymap.bind("enter", picking("Enter", props.enterSubmits === false ? () => field?.insertText("\n") : save), options));
+    }
+    if (!fieldPicker.isOpen()) return;
+    for (const [keys, key] of PICKER_KEYS) {
+      bindings.push(keymap.bind(keys, picking(key), { ...options, repeat: true, passThrough: key === "Tab" && fieldPicker.passesTab() }));
+    }
   };
+  effect(() => {
+    fieldPicker.isOpen();
+    fieldPicker.passesTab();
+    if (bindings.length > 0) untracked(bindKeys);
+  });
 
   let container: ViewRef | undefined;
   const focusIn = () => {
@@ -221,13 +263,20 @@ export function InlineCommentInput(props: InlineCommentInputProps) {
         )}
       >
         {floating() ? cancelButton(isMobile() ? "size-6" : "size-5", isMobile() ? "size-3.5" : "size-3", true) : null}
+        {fieldPicker.picker}
         {isMobile() && !floating() ? <View class="px-3 pt-2">{commentContext()}</View> : null}
         <Textarea
           testID={sub(props.testID, "text")}
           simple
           autoFocus
           value={text()}
-          onChange={handleTextChange}
+          onChange={typeText}
+          fieldRef={(ref) => { field = ref; }}
+          onSelectionChange={({ start }) => {
+            caret = start;
+            fieldPicker.sync(text(), start, false);
+          }}
+          onCaretMove={({ origin, size }) => caretBounds.set({ top: origin.y, bottom: origin.y + size.height, left: origin.x })}
           placeholder={isMobile() ? t("inlineComment.input.placeholderShort") : t("inlineComment.input.placeholder", { shortcut: SAVE_SHORTCUT })}
           accessibilityLabel={ariaLabel()}
           outerClass={floating() ? "min-w-0 flex-1" : "w-full"}

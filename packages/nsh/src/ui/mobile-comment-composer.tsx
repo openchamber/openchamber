@@ -10,8 +10,9 @@ import type { Theme } from "@/types/theme";
 import { t } from "../lib/i18n";
 import { select } from "../state/bind";
 import { Button } from "./button";
+import { useCommentFieldPicker } from "./comment-field-picker";
 import { ComposerDictation } from "./composer-dictation";
-import { ComposerEditor } from "./composer-editor";
+import { ComposerEditor, INLINE_PICKER_KEYS } from "./composer-editor";
 import { Icon } from "./icon";
 
 export type MobileCommentComposerHandlers = {
@@ -33,23 +34,11 @@ export type CommentKeyEvent = {
   altKey: boolean;
   isComposing?: boolean;
   keyCode?: number;
-  preventDefault?: () => void;
+  preventDefault: () => void;
+  stopPropagation: () => void;
 };
 
 export type CommentCaretCoords = { top: number; bottom: number; left: number };
-
-export type CommentFieldPicker = {
-  picker: JSX.Element | null;
-  handleKeyDown(event: CommentKeyEvent): boolean;
-  sync(text: string, caret: number, typed: boolean): void;
-};
-
-export type CommentFieldPickerArgs = {
-  text: string;
-  getCaret: () => number;
-  replaceRange: (from: number, to: number, insert: string) => void;
-  caretCoords: (position: number) => CommentCaretCoords | null;
-};
 
 export type CommentSnippet = { name: string; aliases?: readonly string[] };
 
@@ -70,7 +59,6 @@ export type MobileCommentComposerProps = {
   handlers: MobileCommentComposerHandlers;
   snippets?: readonly CommentSnippet[];
   hasHardwareKeyboard?: boolean;
-  fieldPicker?: (args: CommentFieldPickerArgs) => CommentFieldPicker;
   testID?: string;
 };
 
@@ -93,8 +81,6 @@ const ICON_SIZE_CLASS = "h-[18px] w-[18px]";
 const SEND_ICON_SIZE_CLASS = "h-4 w-4";
 const PREVIEW_FADE_PX = 20;
 const IME_KEY_CODE = 229;
-const NO_PICKER: CommentFieldPicker = { picker: null, handleKeyDown: () => false, sync: () => {} };
-
 const part = (testID: string | undefined, suffix: string) => (testID ? `${testID}-${suffix}` : undefined);
 
 export function MobileCommentComposer(props: MobileCommentComposerProps) {
@@ -130,15 +116,19 @@ export function MobileCommentComposer(props: MobileCommentComposerProps) {
     editor?.focus();
   };
   const caretCoords = (position: number) => editor?.caretCoords(position) ?? null;
-  const fieldPicker = computed(
-    () => props.fieldPicker?.({ text: props.draft.text, getCaret, replaceRange, caretCoords }) ?? NO_PICKER,
-  );
+  const fieldPicker = useCommentFieldPicker({
+    getText: () => editor?.getValue() ?? props.draft.text,
+    getCaret,
+    replaceRange,
+    caretCoords,
+    textClass: "text-[16px] leading-[24px]",
+  });
 
   const handleKeyDown = (event: CommentKeyEvent): boolean => {
     if (event.isComposing === true || event.keyCode === IME_KEY_CODE) return false;
-    if (fieldPicker().handleKeyDown(event)) return true;
+    if (fieldPicker.handleKeyDown(event)) return true;
     if (event.key === "Enter" && shouldSubmit(event)) {
-      event.preventDefault?.();
+      event.preventDefault();
       props.handlers.onAttach();
       return true;
     }
@@ -187,7 +177,7 @@ export function MobileCommentComposer(props: MobileCommentComposerProps) {
         </Button>
       </View>
       <View class="relative flex items-end gap-1 pb-1 ps-1 pe-1.5">
-        {fieldPicker().picker}
+        {fieldPicker.picker}
         <ComposerEditor
           ref={(handle: EditorHandle | null) => {
             editor = handle;
@@ -197,12 +187,14 @@ export function MobileCommentComposer(props: MobileCommentComposerProps) {
           languageContext={languageContext()}
           onChange={(change: EditorChange) => {
             props.handlers.onTextChange(change.value);
-            fieldPicker().sync(change.value, change.selection.start, !change.fromPaste && !change.fromValueProp);
+            fieldPicker.sync(change.value, change.selection.start, !change.fromPaste && !change.fromValueProp);
           }}
           onSelectionChange={(selection: { start: number }) =>
-            fieldPicker().sync(editor?.getValue() ?? props.draft.text, selection.start, false)
+            fieldPicker.sync(editor?.getValue() ?? props.draft.text, selection.start, false)
           }
           onKeyDown={handleKeyDown}
+          interceptKeys={fieldPicker.isOpen() ? INLINE_PICKER_KEYS : undefined}
+          passTab={fieldPicker.passesTab()}
           onFocus={props.handlers.onEditorFocus}
           onBlur={props.handlers.onEditorBlur}
           placeholder={t("chat.textSelection.comment.placeholder")}

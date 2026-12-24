@@ -52,7 +52,7 @@ export interface ComposerEditorHandle {
   getScrollDOM(): null;
 }
 
-export type ComposerEditorKey = "enter" | "shift+enter" | "mod+enter" | "ctrl+enter" | "alt+enter" | "escape" | "tab" | "shift+tab" | "up" | "down";
+export type ComposerEditorKey = "enter" | "shift+enter" | "mod+enter" | "ctrl+enter" | "ctrl+n" | "ctrl+p" | "alt+enter" | "escape" | "tab" | "shift+tab" | "up" | "down";
 
 export type ComposerAutoCorrect = "on" | "off";
 
@@ -64,6 +64,7 @@ export interface ComposerEditorProps {
   onSelectionChange?: (selection: ComposerSelection) => void;
   onKeyDown?: (event: ComposerKeyEvent) => boolean;
   interceptKeys?: readonly ComposerEditorKey[];
+  passTab?: boolean;
   onFocus?: () => void;
   onBlur?: () => void;
   onPaste?: (event: ComposerPasteEvent) => void;
@@ -85,6 +86,7 @@ export interface ComposerEditorProps {
 }
 
 const DEFAULT_KEYS: readonly ComposerEditorKey[] = ["enter", "shift+enter", "mod+enter", "ctrl+enter", "alt+enter", "escape"];
+export const INLINE_PICKER_KEYS: readonly ComposerEditorKey[] = [...DEFAULT_KEYS, "tab", "up", "down", "ctrl+n", "ctrl+p"];
 const NEWLINE_KEYS = new Set<ComposerEditorKey>(["enter", "shift+enter", "mod+enter", "ctrl+enter", "alt+enter"]);
 const DEFAULT_LINE_HEIGHT = 21;
 const CHIP_FONT_SIZE = 14;
@@ -101,13 +103,15 @@ const KEY_NAMES = {
   "shift+tab": "Tab",
   up: "ArrowUp",
   down: "ArrowDown",
+  "ctrl+n": "n",
+  "ctrl+p": "p",
 } satisfies Record<ComposerEditorKey, string>;
 
 const keyEvent = (keystroke: ComposerEditorKey): ComposerKeyEvent => {
   const event: ComposerKeyEvent = {
     key: KEY_NAMES[keystroke],
     shiftKey: keystroke.startsWith("shift+"),
-    ctrlKey: keystroke === "ctrl+enter",
+    ctrlKey: keystroke.startsWith("ctrl+"),
     metaKey: keystroke === "mod+enter",
     altKey: keystroke === "alt+enter",
     defaultPrevented: false,
@@ -122,7 +126,7 @@ const keyEvent = (keystroke: ComposerEditorKey): ComposerKeyEvent => {
   return event;
 };
 
-const insertedBetween = (before: string, after: string) => {
+export const insertedBetween = (before: string, after: string) => {
   let start = 0;
   while (start < before.length && start < after.length && before[start] === after[start]) start += 1;
   let end = 0;
@@ -147,7 +151,7 @@ export function ComposerEditor(props: ComposerEditorProps) {
   let current = props.value;
   let selection: ComposerSelection = { start: props.value.length, end: props.value.length };
   let pasting = false;
-  let caret: { top: number; bottom: number; left: number } | null = null;
+  const caret = signal<{ top: number; bottom: number; left: number } | null>(null);
   const focused = signal(false);
   const contentHeight = signal(props.initialLineHeight ?? DEFAULT_LINE_HEIGHT);
   const lineHeight = signal(props.initialLineHeight ?? DEFAULT_LINE_HEIGHT);
@@ -194,9 +198,18 @@ export function ComposerEditor(props: ComposerEditorProps) {
     release();
     const keys = props.interceptKeys ?? DEFAULT_KEYS;
     const table: Record<string, () => void> = {};
-    for (const keystroke of keys) table[keystroke] = () => runKey(keystroke);
-    bindings.push(keymap.bind(table, { when: "always", forFocus: true, overFocused: true, repeat: true }));
+    const options = { when: "always", forFocus: true, overFocused: true, repeat: true } as const;
+    for (const keystroke of keys) {
+      if (keystroke === "tab" && props.passTab) bindings.push(keymap.bind("tab", () => runKey("tab"), { ...options, passThrough: true }));
+      else table[keystroke] = () => runKey(keystroke);
+    }
+    bindings.push(keymap.bind(table, options));
   };
+  effect(() => {
+    void props.interceptKeys;
+    void props.passTab;
+    if (untracked(focused)) untracked(bind);
+  });
 
   const handle: ComposerEditorHandle = {
     focus: () => input?.focus(),
@@ -220,7 +233,7 @@ export function ComposerEditor(props: ComposerEditorProps) {
       insert(text);
       if (selectionStart !== undefined) handle.setSelection(selectionStart, selectionEnd);
     },
-    caretCoords: (position) => (position === undefined || position === selection.end ? caret : null),
+    caretCoords: (position) => (position === undefined || position === selection.end ? caret() : null),
     getScrollDOM: () => null,
   };
   props.ref?.(handle);
@@ -285,7 +298,7 @@ export function ComposerEditor(props: ComposerEditorProps) {
           props.onSelectionChange?.({ ...selection });
         }}
         onCaretMove={({ pageBounds }) => {
-          caret = { top: pageBounds.origin.y, bottom: pageBounds.origin.y + pageBounds.size.height, left: pageBounds.origin.x };
+          caret.set({ top: pageBounds.origin.y, bottom: pageBounds.origin.y + pageBounds.size.height, left: pageBounds.origin.x });
           if (pageBounds.size.height > 0) lineHeight.set(pageBounds.size.height);
         }}
         onContentSizeChange={({ size }) => contentHeight.set(size.height)}

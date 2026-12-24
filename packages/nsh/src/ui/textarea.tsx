@@ -1,5 +1,5 @@
 import { Image, PanResponder, signal, View } from "nsh";
-import type { InputRef, JSX } from "nsh";
+import type { Bounds, InputRef, JSX } from "nsh";
 import { Input } from "nsh/base";
 
 import { reportFocus } from "../host/focus";
@@ -24,6 +24,9 @@ export type TextareaProps = {
   hasError?: boolean;
   simple?: boolean;
   autoFocus?: boolean;
+  fieldRef?: (field: InputRef) => void;
+  onSelectionChange?: (selection: { start: number; end: number }) => void;
+  onCaretMove?: (caret: Bounds) => void;
   rows?: number;
   maxLength?: number;
   lineHeight?: number;
@@ -53,6 +56,7 @@ export function Textarea(props: TextareaProps) {
       available: () => props.disabled !== true,
     });
     report.ref(node);
+    props.fieldRef?.(node);
   };
   const change = (next: string) => {
     own.set(next);
@@ -88,6 +92,8 @@ export function Textarea(props: TextareaProps) {
           value={value()}
           onChange={({ value: next }) => change(next)}
           ref={fieldRef}
+          onSelectionChange={({ start, end }) => props.onSelectionChange?.({ start, end })}
+          onCaretMove={({ pageBounds }) => props.onCaretMove?.(pageBounds)}
           onFocus={report.onFocus}
           onBlur={report.onBlur}
           placeholder={props.placeholder}

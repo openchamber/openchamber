@@ -68,6 +68,14 @@ describe("InlineCommentInput", () => {
     expect(probeCount(app, `${id("lines")}:attachCitedImages`)).toBe(1);
   });
 
+  test("Enter after a # word that is no snippet saves at once, as the list has nothing to pick", async () => {
+    const app = await openUnit(UNIT, { platform: "linux" });
+    await app.type(`id:${id("line")}-text-field`, "see #123");
+    await app.waitFor("text:No snippets found");
+    await app.keyboard.press("enter");
+    expect(probeCount(app, `${id("line")}:onSave:see #123:42-42`)).toBe(1);
+  });
+
   test("a save the owner refuses attaches no images", async () => {
     const app = await openUnit(UNIT, {}, { rejectSave: "true" });
     await app.press(`id:${id("lines")}-save`);

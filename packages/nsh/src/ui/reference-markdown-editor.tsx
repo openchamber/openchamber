@@ -4,7 +4,7 @@ import type { ComposerLanguageContext } from "@/components/chat/composer/languag
 
 import { direction } from "../lib/i18n";
 import { cx } from "./class-names";
-import { ComposerEditor } from "./composer-editor";
+import { ComposerEditor, INLINE_PICKER_KEYS } from "./composer-editor";
 import type { ComposerChange, ComposerEditorHandle, ComposerKeyEvent, ComposerSelection } from "./composer-editor";
 import { emojiInlinePicker } from "./emoji-inline-picker";
 import { FieldEdges } from "./input/input";
@@ -99,6 +99,8 @@ export function ReferenceMarkdownEditor(props: ReferenceMarkdownEditorProps) {
       }}
       onSelectionChange={(selection: ComposerSelection) => emojiPicker.sync(editor()?.getValue() ?? props.value, selection.start, false)}
       onKeyDown={handleKeyDown}
+      interceptKeys={emojiPicker.isOpen() ? INLINE_PICKER_KEYS : undefined}
+      passTab={emojiPicker.passesTab()}
       editable={!disabled()}
       placeholder={paintsPlaceholder() ? undefined : props.placeholder}
       spellCheck
