@@ -4,6 +4,7 @@ import type { GuestBlockContribution } from '@openchamber/sdk';
 import { isRecord } from '@/lib/utils';
 import { STRAY_QUOTE_ERROR, escapeStrayQuotes } from './strayQuote';
 import { closeDanglingCalls } from './danglingCall';
+import { addMissingRoot } from './missingRoot';
 import { protectLiteralExtensionArgs } from './literalExtensionArgs';
 
 
@@ -287,13 +288,19 @@ export type UiBlockParse =
   | { kind: 'ready'; root: BlockValue; dropped: string[]; unused: string[] }
   | { kind: 'invalid'; errors: string[] };
 
-export function parseUiBlock(source: string, complete: boolean, salvage = false, extensions: ExtensionBlocks = NO_EXTENSION_BLOCKS): UiBlockParse {
+export function parseUiBlock(source: string, complete: boolean, salvage = false, extensions: ExtensionBlocks = NO_EXTENSION_BLOCKS, addRoot: boolean | 'later' = true): UiBlockParse {
   const parsed = parseProgram(source, complete, salvage, extensions);
   const errors = parseProblems(parsed);
   const closed = complete && errors.includes(INCOMPLETE_ERROR) && withoutComments(source) !== null ? closeDanglingCalls(source.trimEnd()) : null;
   if (closed !== null) {
     const repaired = parseProgram(closed, complete, salvage, extensions);
     if (repaired.kind === 'ready' && !repaired.dropped.length) return repaired;
+  }
+  const code = addRoot && complete && parsed.kind === 'invalid' ? withoutComments(source) : null;
+  const rooted = code === null ? null : addMissingRoot(code);
+  if (rooted !== null) {
+    const repaired = parseProgram(rooted, complete, salvage, extensions);
+    if (repaired.kind === 'ready' && !repaired.dropped.length && !repaired.unused.length) return addRoot === 'later' ? { kind: 'empty' } : repaired;
   }
   const escaped = complete && errors.length ? escapeStrayQuotes(source) : null;
   if (escaped === null) return parsed;

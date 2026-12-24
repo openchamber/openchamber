@@ -16,8 +16,8 @@ let programCheck: ProgramCheck | null = null;
 
 export const loadProgramCheck = (): Promise<ProgramCheck> => programCheck
   ? Promise.resolve(programCheck)
-  : import('./catalog').then(({ parseUiBlock }) => {
-    programCheck = (source) => parseUiBlock(source, true).kind === 'ready';
+  : import('./catalog').then(({ NO_EXTENSION_BLOCKS, parseUiBlock }) => {
+    programCheck = (source) => parseUiBlock(source, true, false, NO_EXTENSION_BLOCKS, false).kind === 'ready';
     return programCheck;
   });
 

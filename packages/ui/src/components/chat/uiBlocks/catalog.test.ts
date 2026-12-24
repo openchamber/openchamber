@@ -204,6 +204,59 @@ describe('parseUiBlock', () => {
     expect(parsed.errors.join()).toContain('missing');
   });
 
+  test('a finished block without its root line draws as if the line were there', () => {
+    const repairs = [
+      ['Choice("next", ["Reboot now", "Later"], "What next?")', 'root = Stack([Choice("next", ["Reboot now", "Later"], "What next?")])'],
+      [
+        '// Status first\nCallout("The host restarted twice", "warning")\nChoice("next", [\n  "Reboot now",\n  "Later"\n], "What next?")\nInput("why", "Why?")',
+        'root = Stack([Callout("The host restarted twice", "warning"), Choice("next", ["Reboot now", "Later"], "What next?"), Input("why", "Why?")])',
+      ],
+      ['Stack([Text("a"), Badge("b")])', 'root = Stack([Text("a"), Badge("b")])'],
+      ['Stack([Text("a")]) Badge("b")', 'root = Stack([Stack([Text("a")]), Badge("b")])'],
+      ['Text("Run it like this:\n```\nls\n```")\nBadge("b")', 'root = Stack([Text("Run it like this:\n```\nls\n```"), Badge("b")])'],
+      ['Card("Deploy", [q])\nq = Choice("when", ["Now", "Tonight"])', 'root = Stack([Card("Deploy", [q])])\nq = Choice("when", ["Now", "Tonight"])'],
+      [
+        'q = Choice("when", ["Now", "Tonight"])\ngo = Button("Deploy")\ncard = Card("Deploy?", [q, go])',
+        'root = Stack([card])\ncard = Card("Deploy?", [q, go])\nq = Choice("when", ["Now", "Tonight"])\ngo = Button("Deploy")',
+      ],
+      ['q = Choice("when", ["Now", "Tonight"])\nlayout = Stack([q])', 'root = layout\nq = Choice("when", ["Now", "Tonight"])\nlayout = Stack([q])'],
+      ['label = Choice("when", [{label: "Now"}, {label: "Tonight"}])', 'root = Stack([label])\nlabel = Choice("when", [{label: "Now"}, {label: "Tonight"}])'],
+    ];
+    for (const [broken, intended] of repairs) {
+      const expected = parseUiBlock(intended, true);
+      expect(expected.kind).toBe('ready');
+      expect(parseUiBlock(broken, true)).toEqual(expected);
+      expect(parseUiBlock(broken, true, true)).toEqual(expected);
+    }
+    expect(parseUiBlock('Choice("next", ["Reboot now", "Later"], "What next?")', false)).toEqual({ kind: 'empty' });
+  });
+
+  test('a block without its root line and with more than one reading, or another mistake, keeps the root error', () => {
+    const unrepaired = [
+      'a = Text("The host restarted")\nb = Choice("next", ["Reboot now", "Later"])',
+      'Text("The host restarted")\nq = Choice("next", ["Reboot now", "Later"])',
+      '```\nChoice("next", ["Reboot now", "Later"])\n```',
+      'Card("Deploy", [\n  q = Choice("next", ["Reboot now", "Later"])\n])\nCard("Review", [q])',
+      'q = Choice("next", ["Reboot now", "Later"]) Button("Apply", "primary")',
+      'Card("Status", [a])\na = Text("First")\na = Text("Second")',
+      'confirm =\nChoice("next", ["Reboot now", "Later"])',
+      'root = Text("x")',
+      'Here is the question:\nChoice("next", ["Reboot now", "Later"])',
+      'Text("a")\n+ Text("b")',
+      'Card("Deploy", [missing])',
+      'Choice("next", ["Reboot now", "Later"]',
+      'Text("Press "Save" now")',
+      '$count = 1\nText("a")',
+    ];
+    for (const source of unrepaired) {
+      for (const salvage of [false, true]) {
+        const parsed = parseUiBlock(source, true, salvage);
+        if (parsed.kind !== 'invalid') throw new Error(`expected invalid, got ${parsed.kind} for ${source}`);
+        expect(parsed.errors).toContain('The block needs root = Stack([...])');
+      }
+    }
+  });
+
   test('Choice options take a label or a label with a description', () => {
     const parsed = parseUiBlock('root = Stack([Choice("plan", ["Keep", {label: "Move", description: "Moves the job to Monday"}])])', true);
     if (parsed.kind !== 'ready') throw new Error(`expected ready, got ${parsed.kind}`);
