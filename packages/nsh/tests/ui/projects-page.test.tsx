@@ -31,7 +31,7 @@ test("close prompts for Beta and Cancel leaves it in the store", async () => {
   expect(app.accessibility(close)).toMatchObject({ role: "button", name: "Close project" });
   await app.press(close);
   await app.waitFor(`${popup}-popup`);
-  expect(app.accessibility(`${popup}-popup`)).toMatchObject({ role: "dialog", name: "Close Beta?" });
+  expect(app.count(`role:dialog[Close Beta?] >> ${popup}-popup`)).toBe(1);
   expect(app.accessibility(`${popup}-decline`)).toMatchObject({ role: "button", name: "Cancel" });
   await app.press(`${popup}-decline`);
   await app.waitUntil(() => app.count(`${popup}-popup`) === 0);
@@ -80,7 +80,7 @@ test("invalid selection falls back to the first project; an empty list has no cl
 
 test("the desktop worktree button selects Alpha and closes Settings; mobile omits it", async () => {
   const desktop = await openUnit(`${unit}-worktrees`);
-  const manage = `id:${unit}-worktrees-panel-open-worktrees`;
+  const manage = `id:${unit}-worktrees-panel-worktrees-manage-open`;
   await desktop.waitFor(manage);
   expect(desktop.accessibility(manage)).toMatchObject({ role: "button", name: "Manage worktrees" });
   await desktop.press(manage);
@@ -88,14 +88,14 @@ test("the desktop worktree button selects Alpha and closes Settings; mobile omit
 
   const mobile = await openUnit(`${unit}-mobile`, { width: 390 });
   await mobile.waitFor(`id:${unit}-mobile-panel-close`);
-  expect(mobile.count(`id:${unit}-mobile-panel-open-worktrees`)).toBe(0);
+  expect(mobile.count(`id:${unit}-mobile-panel-worktrees-manage-open`)).toBe(0);
 });
 
 test("a pending setup command save keeps each project's commands separate", async () => {
   const alias = `${unit}-worktrees`;
   const app = await openUnit(alias);
-  const first = `id:${alias}-panel-setup-0`;
-  const second = `id:${alias}-panel-setup-1`;
+  const first = `id:${alias}-panel-worktrees-setup-commands-command-1-input`;
+  const second = `id:${alias}-panel-worktrees-setup-commands-command-2-input`;
   await app.waitFor(first);
   expect([app.value(first), app.value(second)]).toEqual(["echo alpha-1", "echo alpha-2"]);
   await app.clear(first);

@@ -39,6 +39,18 @@ describe("WorktreeWorkRow", () => {
     expect(probeCount(app, `${TREE}:open`)).toBe(1);
   });
 
+  test("Tab stops once on the row's name, and Escape in its keyboard menu gives the focus back to it", async () => {
+    const app = await openUnit(UNIT);
+    await app.keyboard.press("tab");
+    await app.keyboard.press("shift+f10");
+    await app.waitFor(`id:${TREE}-context-rename`);
+    await app.keyboard.press("escape");
+    await app.waitFor(`id:${TREE}-context-rename`, { state: "gone" });
+    expect(probeCount(app, `${TREE}:open`)).toBe(0);
+    await app.keyboard.press("enter");
+    expect(probeCount(app, `${TREE}:open`)).toBe(1);
+  });
+
   test("an expandable row toggles its group once and says whether it is open", async () => {
     const app = await openUnit(UNIT);
     const toggle = app.accessibility(`id:${EXPANDABLE}-toggle`);

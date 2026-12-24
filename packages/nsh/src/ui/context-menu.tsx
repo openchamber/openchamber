@@ -27,6 +27,7 @@ export type ContextMenuProps = {
   triggerClass?: string;
   triggerTestID?: string;
   triggerFocusable?: boolean;
+  returnFocus?: () => void;
   testID?: string;
 };
 
@@ -63,6 +64,7 @@ export function ContextMenu(props: ContextMenuProps) {
   };
   const tooltipScope = useMenuWindowDismiss(open, () => setOpen(false, "windowBlur"));
   let byPointer = false;
+  let returnsFocus = false;
   let unbind: (() => void) | undefined;
   const focusStaysInside = () => props.triggerFocusable === false;
   const releaseMenuKey = () => {
@@ -87,10 +89,15 @@ export function ContextMenu(props: ContextMenuProps) {
       margin={5}
       collisionSide="shift"
       onOpenChange={({ open: next, reason }) => {
-        byPointer = next && inputModality() !== "keyboard";
+        if (next) byPointer = inputModality() !== "keyboard";
+        returnsFocus = !next && !byPointer && reason === "cancel";
         setOpen(next, reason);
       }}
-      onClose={() => { byPointer = false; }}
+      onClose={() => {
+        byPointer = false;
+        if (returnsFocus) props.returnFocus?.();
+        returnsFocus = false;
+      }}
       popupClass={`${DROPDOWN_MENU_POPUP_CLASS} origin-top-left rtl:origin-top-right ${props.popupClass ?? ""}`}
       popupStartingClass={DROPDOWN_MENU_POPUP_STARTING_CLASS}
       popupEndingClass={DROPDOWN_MENU_POPUP_ENDING_CLASS}

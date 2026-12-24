@@ -6,7 +6,8 @@ import { headless, openUnit } from "../helpers/open-unit";
 import { expectReferenceBoxes } from "../helpers/react-reference";
 
 const unit = "session-project-icon";
-const failedProjectImage = "data:image/png;base64,AA==";
+/** The engine names an inline image by a digest of its bytes, here the one zero byte of the "failed" state. */
+const failedProjectImage = `data:image/png;nsh-key=${crypto.createHash("sha256").update(Uint8Array.of(0)).digest("hex").slice(0, 32)}`;
 
 test("one mounted icon follows the host mark, including a newly identified checkout", async () => {
   const app = await openUnit(unit, {}, { mode: "live" });

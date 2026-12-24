@@ -1,5 +1,5 @@
 import { computed, effect, platform, signal, View } from "nsh";
-import type { JSX, PressEvent } from "nsh";
+import type { JSX, PressEvent, ViewRef } from "nsh";
 
 import { resolveSessionRowActionLayout } from "@/components/session/sidebar/sessions/sessionRowLayout";
 import type { SessionNodeItemProps as ReactProps } from "@/components/session/sidebar/sessions/sessionNodeItemProps";
@@ -109,6 +109,7 @@ export function SessionNodeItem(props: SessionNodeItemProps) {
   const live = () => props.liveState;
   const hovered = signal(false);
   const focusWithin = signal(false);
+  let titleButton: ViewRef | null = null;
   const previewOpen = signal(false);
   const tooltipScope = MenuTooltipScope();
   const endBadgeCount = (): 0 | 1 | 2 => {
@@ -242,7 +243,7 @@ export function SessionNodeItem(props: SessionNodeItemProps) {
     <>
       <DraggableSessionRow sessionId={session().id} dragKey={props.dragKey ?? rowKey()} ownerKey={props.folderOwnerKey ?? props.place?.selectionScopeKey ?? props.selectionScopeKey}
         sessionDirectory={directory()} sessionTitle={title()} archivedBucket={props.archivedBucket}>
-        <ContextMenu triggerFocusable={false} open={menus.isContextMenuOpen} onOpenChange={(open) => {
+        <ContextMenu triggerFocusable={false} returnFocus={() => titleButton?.focus()} open={menus.isContextMenuOpen} onOpenChange={(open) => {
           menus.handleContextMenuOpenChange(open);
           if (!open) menus.handleMenuOpenChangeComplete(false, "context");
         }} trigger={
@@ -260,7 +261,7 @@ export function SessionNodeItem(props: SessionNodeItemProps) {
                 projectLabel={projectLabel()} branchLabel={branchLabel()} branchPlace={branchPlace()} machineName={machineName()}
                 branchPrIconColor={meta()?.branchPrIconColor} refLines={refs()} trackerDirectory={trackerDirectory()} guestMarks={guestMarks()}
                 recap={live()?.isStreaming ? null : props.recap ?? null} />}>
-              <TooltipPressable testID={`${testID()}-main`} role="button" accessibilityLabel={title()}
+              <TooltipPressable ref={(node) => { titleButton = node; }} testID={`${testID()}-main`} role="button" accessibilityLabel={title()}
                 accessibilityState={props.selectionModeEnabled ? { pressed: !!props.isRowSelected } : undefined} onPress={select}
                 onMouseEnter={() => { if (!touch) props.readAhead?.("hover"); }} onMouseLeave={() => props.readAhead?.("leave")}
                 onFocusIn={() => props.readAhead?.("hover")} onFocusOut={() => props.readAhead?.("leave")} onTouchStart={() => props.readAhead?.("press")}

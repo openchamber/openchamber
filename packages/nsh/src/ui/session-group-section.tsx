@@ -186,10 +186,10 @@ export function SessionGroupSection(props: SessionGroupSectionProps) {
     </View>;
   };
 
-  const renderSession = (node: SessionNode, groupDirectory: string | null) => (
-    <View testID={part(`session-${node.session.id}`)}>
+  const renderSession = (node: () => SessionNode, groupDirectory: () => string | null) => (
+    <View testID={part(`session-${node().session.id}`)}>
       <SessionTreeItem
-        node={node}
+        node={node()}
         pinnedSessionIds={props.pinnedSessionIds}
         expandedParents={props.expandedParents}
         editingId={props.editingId}
@@ -198,12 +198,12 @@ export function SessionGroupSection(props: SessionGroupSectionProps) {
         openSidebarMenuKey={props.openSidebarMenuKey}
         mobileVariant={props.mobileVariant}
         alwaysShowActions={props.alwaysShowActions}
-        groupDirectory={groupDirectory}
+        groupDirectory={groupDirectory()}
         projectId={props.projectId}
         folderOwnerKey={owner()}
         selectionScopeKey={owner()}
         archivedBucket={archived()}
-        renderExtras={props.renderExtrasFor?.(node)}
+        renderExtras={props.renderExtrasFor?.(node())}
         setEditingId={props.setEditingId}
         setEditingRowKey={props.setEditingRowKey}
         setEditTitle={props.setEditTitle}
@@ -231,27 +231,29 @@ export function SessionGroupSection(props: SessionGroupSectionProps) {
     } else props.deleteFolder?.(scopeKey, folder.id);
   };
 
-  const renderFolder = (entry: FolderProjection) => {
-    const { folder, scopeKey, scopeDirectory, nodes } = entry;
-    const renaming = () => props.folderRename?.folderId === folder.id && props.folderRename.scopeKey === scopeKey;
+  const renderFolder = (entry: () => FolderProjection) => {
+    const id = entry().folder.id;
+    const scopeKey = () => entry().scopeKey;
+    const groupDirectory = () => entry().scopeDirectory ?? directory();
+    const renaming = () => props.folderRename?.folderId === id && props.folderRename.scopeKey === scopeKey();
     const save = () => {
       const value = props.folderRename?.draft.trim();
-      if (renaming() && value) props.renameFolder?.(scopeKey, folder.id, value);
+      if (renaming() && value) props.renameFolder?.(scopeKey(), id, value);
       props.clearFolderRename();
     };
     return (
-      <DroppableFolderWrapper folderId={folder.id} scopeKey={scopeKey} ownerKey={owner()}>
+      <DroppableFolderWrapper folderId={id} scopeKey={scopeKey()} ownerKey={owner()}>
         {(ref: (node: ViewRef | null) => void, isDropTarget: boolean) => (
           <View ref={ref}>
             <SessionFolderItem
-              folder={folder}
-              sessions={nodes}
-              isCollapsed={folderCollapsed(folder.id)}
-              collapsedActivityState={folderCollapsed(folder.id) ? entry.collapsedActivityState : null}
-              onToggle={() => props.toggleFolderCollapse?.(folder.id)}
-              onRename={(name: string) => props.renameFolder?.(scopeKey, folder.id, name)}
-              onDelete={() => removeFolder(entry)}
-              groupDirectory={scopeDirectory ?? directory()}
+              folder={entry().folder}
+              sessions={entry().nodes}
+              isCollapsed={folderCollapsed(id)}
+              collapsedActivityState={folderCollapsed(id) ? entry().collapsedActivityState : null}
+              onToggle={() => props.toggleFolderCollapse?.(id)}
+              onRename={(name: string) => props.renameFolder?.(scopeKey(), id, name)}
+              onDelete={() => removeFolder(entry())}
+              groupDirectory={groupDirectory()}
               projectId={props.projectId}
               mobileVariant={props.mobileVariant}
               alwaysShowActions={props.alwaysShowActions}
@@ -262,12 +264,12 @@ export function SessionGroupSection(props: SessionGroupSectionProps) {
               onRenameCancel={props.clearFolderRename}
               isDropTarget={isDropTarget}
               depth={0}
-              onNewSession={() => startDraft(scopeDirectory ?? directory(), { folderId: folder.id })}
+              onNewSession={() => startDraft(groupDirectory(), { folderId: id })}
               archivedBucket={archived()}
-              testID={part(`folder-${folder.id}`)}
+              testID={part(`folder-${id}`)}
             >
-              <Each of={nodes} key={(node: SessionNode) => node.session.id}>
-                {(node: () => SessionNode) => renderSession(node(), scopeDirectory ?? directory())}
+              <Each of={entry().nodes} key={(node: SessionNode) => node.session.id}>
+                {(node: () => SessionNode) => renderSession(node, groupDirectory)}
               </Each>
             </SessionFolderItem>
           </View>
@@ -305,10 +307,10 @@ export function SessionGroupSection(props: SessionGroupSectionProps) {
         }}
       >
         <Each of={visibleFolders()} key={(entry: FolderProjection) => entry.folder.id}>
-          {(entry: () => FolderProjection) => renderFolder(entry())}
+          {(entry: () => FolderProjection) => renderFolder(entry)}
         </Each>
         <Each of={visible()} key={(node: SessionNode) => node.session.id}>
-          {(node: () => SessionNode) => renderSession(node(), directory())}
+          {(node: () => SessionNode) => renderSession(node, directory)}
         </Each>
         {ungrouped().length === 0 && folders().length === 0 ? emptyBody() : null}
         {ungrouped().length > 0 && showFailure() ? <View class="py-1 ps-[26px] text-status-error">{failureNotice()}</View> : null}

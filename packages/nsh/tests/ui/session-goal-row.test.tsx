@@ -114,8 +114,9 @@ describe("SessionGoalRow", () => {
 
   test("the goals preference hides an existing goal", async () => {
     const app = await openUnit(unit, {}, { goalsDisabled: "true" });
-    await app.waitFor(`${evaluating}-frame`);
-    expect(app.shows(evaluating)).toBe(false);
+    // The frames appear with the French strings. Without a row they are empty, so only their widths show.
+    await app.waitUntil(() => (app.layout("id:fixture")?.width ?? 0) > 500);
+    for (const { id } of sessionGoalRowStates) expect(app.count(`id:${id}`)).toBe(0);
   });
 
   test("blocked and budget-limited goals both resume through the regular action", async () => {

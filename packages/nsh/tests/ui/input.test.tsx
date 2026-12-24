@@ -37,6 +37,16 @@ describe("Input", () => {
     expect(app.value("label:Name")).toBe("onetwo");
   });
 
+  test("Return belongs to the input method while it composes a word", async () => {
+    const app = await openUnit("input");
+    await app.compose("label:Name", "かな");
+    await app.keyboard.press("enter");
+    expect(probeCount(app, "submit:input-placeholder")).toBe(0);
+    await app.compose("label:Name", "");
+    await app.keyboard.press("enter");
+    expect(probeCount(app, "submit:input-placeholder")).toBe(1);
+  });
+
   test("a disabled field takes no typing, says so and is dimmed to half", async () => {
     const app = await openUnit("input");
     expect(app.accessibility("label:Token")?.disabled).toBe(true);

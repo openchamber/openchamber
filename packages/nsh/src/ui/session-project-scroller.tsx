@@ -14,6 +14,7 @@ import { isChatCoveredByPage, useUIStore } from "@/stores/useUIStore";
 import { useSessionUIStore } from "@/sync/session-ui-store";
 
 import { t } from "../lib/i18n";
+import { shiftKeyListeners } from "../state/shift-key-held";
 import { memo, select } from "../state/bind";
 import { Button } from "./button";
 import { CollapsedSessionActivityIndicator } from "./collapsed-activity-indicator";
@@ -606,7 +607,7 @@ export function SessionProjectScroller(props: SessionProjectListProps) {
   };
   // Keep the scroller and its keyed list mounted while the row model changes.
   return (
-    <View testID={props.testID} class="relative min-h-0 flex-1" accessibilityState={{ busy: props.model.pendingRemoval === true }}
+    <View testID={props.testID} {...shiftKeyListeners} class="relative min-h-0 flex-1" accessibilityState={{ busy: props.model.pendingRemoval === true }}
       onLayout={tracing("sidebar") ? ({ bounds }) => trace("sidebar", "scroller-layout", bounds) : undefined}>
       <ScrollableOverlay testID={id("scroll")} ref={scrollRef.set} useScrollShadow hideTopScrollShadow scrollShadowSize={40}
         onScroll={(event) => {

@@ -110,10 +110,8 @@ export function QuickSessionAction(props: QuickSessionActionProps) {
           return;
         }
         close();
-        const deleteAction = event.clickCount === 0
-          ? props.shiftHeld || event.modifiers.shift
-          : props.shiftHeld ?? releaseShift;
-        if (deleteAction) props.onDelete(event);
+        const eventShift = event.clickCount === 0 ? event.modifiers.shift : releaseShift;
+        if (props.shiftHeld || eventShift) props.onDelete(event);
         else props.onArchive(event);
       }}
       onFocus={() => {

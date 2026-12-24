@@ -1,4 +1,4 @@
-import { cleanup, keymap, signal, Text, untracked, View } from "nsh";
+import { cleanup, computed, keymap, signal, Text, untracked, View } from "nsh";
 import type { JSX, ViewRef } from "nsh";
 import { Input as BaseInput } from "nsh/base";
 
@@ -54,8 +54,8 @@ export function SessionFolderItem<TSessionNode>(props: SessionFolderItemProps<TS
   const localDraft = signal("");
   const partID = (part: string) => (props.testID ? `${props.testID}-${part}` : undefined);
 
-  const externalRenaming = () => props.isRenaming ?? false;
-  const renaming = () => externalRenaming() || localRenaming();
+  const externalRenaming = computed(() => props.isRenaming ?? false);
+  const renaming = computed(() => externalRenaming() || localRenaming());
   const draft = () => (externalRenaming() ? props.renameDraft ?? "" : localDraft());
   const alwaysShowActions = () => props.alwaysShowActions ?? props.mobileVariant ?? false;
   const archived = () => props.archivedBucket ?? false;

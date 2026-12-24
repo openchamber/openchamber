@@ -111,4 +111,10 @@ describe("SessionNodeItem", () => {
     expect(app.texts()).toContain("Fixture");
     expect(app.count("role:image[Machine: Fixture runner]")).toBeGreaterThan(0);
   });
+
+  test("the row around a chat's title is not a button of its own", async () => {
+    const app = await openUnit("session-node-item");
+    expect(app.accessibility("id:session-node-item-plain-main")?.role).toBe("button");
+    expect(app.accessibility("id:session-node-item-plain")?.role).not.toBe("button");
+  });
 });

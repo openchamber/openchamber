@@ -569,14 +569,13 @@ function MobileSavedFilterGroup(props: { ids: Ids; index: number; group: Referen
     props.onDone?.();
   };
   const id = (part: string) => props.ids(`group-${props.index}-${part}`);
-  return () => {
-    const { all, shown } = savedFilters(props.group, query());
-    const height = savedFilterListHeight(shown.length, MOBILE_SAVED_FILTER_ROW_HEIGHT);
-    const touchHeight = savedFilterListHeight(shown.length, TOUCH_SAVED_FILTER_ROW_HEIGHT);
-    return (
+  const all = computed(() => savedFilters(props.group, "").all);
+  const shown = computed(() => savedFilters(props.group, query()).shown);
+  const height = (rowHeight: number) => savedFilterListHeight(shown().length, rowHeight);
+  return (
       <>
         <MobileSheetSearch testID={id("search")} value={query()} onChange={(next) => query.set(next)} placeholder={props.group.label} />
-        {all.map((option, index) => (
+        {all().map((option, index) => (
           <MobileSheetRow
             testID={id(`option-${index}`)}
             label={option.label}
@@ -586,17 +585,17 @@ function MobileSavedFilterGroup(props: { ids: Ids; index: number; group: Referen
         ))}
         <List
           testID={id("list")}
-          each={shown}
+          each={shown()}
           keyExtractor={(option) => option.value}
           estimatedItemSize={MOBILE_SAVED_FILTER_ROW_HEIGHT}
           role="group"
           accessibilityLabel={props.group.label}
-          class={`h-[${height}px] pointer-coarse:h-[${touchHeight}px]`}
+          class={`h-[${height(MOBILE_SAVED_FILTER_ROW_HEIGHT)}px] pointer-coarse:h-[${height(TOUCH_SAVED_FILTER_ROW_HEIGHT)}px]`}
           contentClass="py-1"
         >
           {(option, index) => (
             <MobileSheetRow
-              testID={id(`option-${all.length + index()}`)}
+              testID={id(`option-${all().length + index()}`)}
               label={option().label}
               selected={option().value === props.group.value}
               onPress={() => choose(option().value)}
@@ -604,8 +603,7 @@ function MobileSavedFilterGroup(props: { ids: Ids; index: number; group: Referen
           )}
         </List>
       </>
-    );
-  };
+  );
 }
 
 export function ReferenceFilterPanel(props: ReferenceFilterPanelProps) {

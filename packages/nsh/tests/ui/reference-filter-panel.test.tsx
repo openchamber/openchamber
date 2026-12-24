@@ -95,14 +95,14 @@ describe("ReferenceFilterPanel", () => {
     await app.keyboard.press("down");
     await app.keyboard.press("return");
     expect(probeCount(app, "filter-full:group-0:closed")).toBe(1);
-    expect(app.shows("id:filter-full-menu")).toBe(true);
+    expect(app.shows("id:filter-full-clear-all")).toBe(true);
     await app.keyboard.press("escape");
-    await app.waitFor("id:filter-full-menu", { state: "gone" });
+    await menuCloses(app, "filter-full", "clear-all");
     await app.keyboard.press("return");
     await app.waitFor("id:filter-full-clear-all");
     expect(app.accessibility("id:filter-full-clear-all")).toMatchObject({ role: "menuitem", name: clearAll, disabled: false });
     await app.press("id:filter-full-clear-all");
-    await app.waitFor("id:filter-full-menu", { state: "gone" });
+    await menuCloses(app, "filter-full", "clear-all");
     expect(probeCount(app, "filter-full:clear-all")).toBe(1);
   });
 
@@ -131,11 +131,10 @@ describe("ReferenceFilterPanel", () => {
       const app = await openFixture();
       await openPanel(app, id, `group-${index}-option-0`);
       const search = `id:${prefix}-search`;
-      expect(app.accessibility(mobile ? `${search} >> label:${savedSearch}` : search)).toMatchObject({
-        label: savedSearch,
-        role: mobile ? "textbox" : "combobox",
-        disabled: false,
-      });
+      const field = app.accessibility(mobile ? `${search} >> label:${savedSearch}` : search);
+      expect(field).toMatchObject({ label: savedSearch, disabled: false });
+      // A plain text field leaves its role to the platform, which the headless host reports as none.
+      expect(field?.role ?? "textbox").toBe(mobile ? "textbox" : "combobox");
       if (!mobile) {
         expect(app.accessibility(search)?.expanded).toBe(true);
         expect(app.accessibility(`id:${prefix}-option-0`)).toMatchObject({ role: "option", selected: true });
@@ -145,7 +144,7 @@ describe("ReferenceFilterPanel", () => {
       expect(mountedOptions(app, prefix, 41)).toEqual(["All", "Queue 17"]);
       await app.press(`id:${prefix}-option-1`);
       expect(probeCount(app, `${id}:group-${index}:f-17`)).toBe(1);
-      await app.waitFor(`id:${id}-${mobile ? "sheet" : "menu"}`, { state: "gone" });
+      await menuCloses(app, id, mobile ? "sheet" : `group-${index}-list`);
     });
   }
 
@@ -170,7 +169,7 @@ describe("ReferenceFilterPanel", () => {
       expect(app.accessibility(`id:filter-saved-group-0-option-${value}`)?.name).toBe(`Queue ${value}`);
       await app.keyboard.press("return");
       expect(probeCount(app, `filter-saved:group-0:f-${value}`)).toBe(1);
-      await app.waitFor("id:filter-saved-menu", { state: "gone" });
+      await menuCloses(app, "filter-saved", "group-0-list");
     });
   }
 
@@ -184,7 +183,7 @@ describe("ReferenceFilterPanel", () => {
     await app.keyboard.press("up");
     await app.keyboard.press("return");
     expect(probeCount(app, `${id}:group-0:`)).toBe(1);
-    await app.waitFor(`id:${id}-menu`, { state: "gone" });
+    await menuCloses(app, id, "group-0-list");
     await openPanel(app, id, "group-0-option-0");
     await app.type(search, " ");
     await app.keyboard.press("end");
@@ -202,7 +201,7 @@ describe("ReferenceFilterPanel", () => {
     await app.type(savedInput, "nothing matches");
     expect(mountedOptions(app, "filter-saved-group-0", 41)).toEqual(["All"]);
     await app.keyboard.press("escape");
-    await app.waitFor("id:filter-saved-menu", { state: "gone" });
+    await menuCloses(app, "filter-saved", "group-0-list");
     await openPanel(app, "filter-saved", "group-0-option-1");
     expect(app.value(savedInput)).toBe("");
   });
@@ -267,7 +266,7 @@ describe("ReferenceFilterPanel", () => {
     expect(probeCount(app, "filter-labels:labels:wontfix")).toBe(1);
     expect(app.value(search)).toBe("bug");
     await app.keyboard.press("escape");
-    await app.waitFor("id:filter-labels-menu", { state: "gone" });
+    await menuCloses(app, "filter-labels", "labels-toggle");
   });
 
   test("the mobile label limit dims an unapplied label and leaves clearing enabled", async () => {
@@ -305,7 +304,7 @@ describe("ReferenceFilterPanel", () => {
           expect(probeCount(app, `${id}:labels:wontfix,bug`)).toBe(1);
         }
         await app.keyboard.press("escape");
-        await app.waitFor(`id:${id}-${mobile ? "sheet" : "menu"}`, { state: "gone" });
+        await menuCloses(app, id, mobile ? "sheet" : "group-0-option-0");
       }
     });
   }
@@ -315,7 +314,7 @@ describe("ReferenceFilterPanel", () => {
     await openPanel(app, "filter-provider", "group-0-option-0");
     expect(app.shows("id:filter-provider-labels-heading")).toBe(false);
     await app.keyboard.press("escape");
-    await app.waitFor("id:filter-provider-menu", { state: "gone" });
+    await menuCloses(app, "filter-provider", "group-0-option-0");
     await openPanel(app, "filter-labels-empty", "labels-toggle");
     await app.press("id:filter-labels-empty-labels-toggle");
     await app.waitFor("id:filter-labels-empty-labels-empty");
@@ -342,3 +341,8 @@ describe("ReferenceFilterPanel", () => {
     expect(probeCount(app, "filter-mobile-icon:group-0:closed")).toBe(0);
   });
 });
+
+/** The desktop menu's test ID sits on its trigger, so the menu is gone when nothing in it is left. */
+function menuCloses(app: App, id: string, part: string) {
+  return app.waitUntil(() => app.count(`id:${id}-${part}`) === 0);
+}

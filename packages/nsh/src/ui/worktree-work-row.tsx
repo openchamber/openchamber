@@ -1,4 +1,4 @@
-import { cleanup, Image, keymap, signal, Text, View } from "nsh";
+import { cleanup, Image, keymap, signal, Text, View, type ViewRef } from "nsh";
 import { Input } from "nsh/base";
 
 import type { useWorktreeWork } from "@/components/session/sidebar/works/useWorktreeWork";
@@ -8,6 +8,7 @@ import type { RowGuestMark } from "@/lib/guests/marks";
 import { pluginModeFromId, type ContextPanelMode } from "@/lib/surfaces/modes";
 
 import { t } from "../lib/i18n";
+import { shiftKeyHeld } from "../state/shift-key-held";
 import { cx } from "./class-names";
 import { CollapsedActivityIndicator } from "./collapsed-activity-indicator";
 import { ContextMenu, ContextMenuItem, ContextMenuSeparator, ContextMenuSub } from "./context-menu";
@@ -96,6 +97,7 @@ export function WorktreeWorkRow(props: WorktreeWorkRowProps) {
   const renameDraft = signal("");
   const work = () => props.work;
 
+  let openButton: ViewRef | null = null;
   let unbind: (() => void) | undefined;
   const release = () => {
     unbind?.();
@@ -134,7 +136,7 @@ export function WorktreeWorkRow(props: WorktreeWorkRowProps) {
         )}
       />
     ) : null;
-    const shiftHeld = props.shiftKeyHeld === true;
+    const shiftHeld = () => props.shiftKeyHeld ?? shiftKeyHeld();
     const expandable = !props.empty;
     const expanded = !props.collapsed;
     const always = props.alwaysShowActions;
@@ -156,10 +158,10 @@ export function WorktreeWorkRow(props: WorktreeWorkRowProps) {
       renaming.set(false);
       await current.saveTitle(renameDraft());
     };
-    const shiftArchive = shiftHeld && canArchive;
+    const shiftArchive = () => canArchive && shiftHeld();
     const deleteWorktree = (shiftKey: boolean) => {
       if (!worktree) return;
-      props.requestDelete?.({ sessions, mode: "worktree", worktree, skipDialogIfSafe: shiftHeld || shiftKey });
+      props.requestDelete?.({ sessions, mode: "worktree", worktree, skipDialogIfSafe: shiftHeld() || shiftKey });
     };
 
     const stateMark = worktreeRemoving || finishing
@@ -247,8 +249,8 @@ export function WorktreeWorkRow(props: WorktreeWorkRowProps) {
     const tooltipLinks = refs.prSummary ? refs.prLinks : refs.issueItems;
     const actionButtonClass = cx("items-center justify-center rounded-md text-muted-foreground hover:text-foreground", always ? "h-6 w-6" : "h-4 w-4");
     const actionIconClass = always ? "h-3.5 w-3.5" : "h-2.5 w-2.5";
-    const hoverButtons = (workAction ? 1 : 0) + (shiftArchive || canNewChat ? 1 : 0) + (always ? 1 : 0);
-    const hideOnHover = always || hoverButtons === 0 ? undefined : "group-hover:opacity-0 group-focus-within:opacity-0";
+    const hoverButtons = () => (workAction ? 1 : 0) + (shiftArchive() || canNewChat ? 1 : 0) + (always ? 1 : 0);
+    const hideOnHover = () => always || hoverButtons() === 0 ? undefined : "group-hover:opacity-0 group-focus-within:opacity-0";
     const folders = props.folders;
     const canFile = folders !== undefined;
 
@@ -309,8 +311,8 @@ export function WorktreeWorkRow(props: WorktreeWorkRowProps) {
             {props.requestDelete ? <slots.Item
               testID={sub(prefix, "delete")}
               icon="delete-bin"
-              class={shiftHeld ? "text-destructive" : undefined}
-              label={shiftHeld ? t("sessions.sidebar.group.actions.deleteWorktreeAndBranch") : t("sessions.sidebar.group.actions.deleteWorktree")}
+              class={shiftHeld() ? "text-destructive" : undefined}
+              label={shiftHeld() ? t("sessions.sidebar.group.actions.deleteWorktreeAndBranch") : t("sessions.sidebar.group.actions.deleteWorktree")}
               onSelect={() => deleteWorktree(false)}
             /> : null}
           </>
@@ -424,7 +426,7 @@ export function WorktreeWorkRow(props: WorktreeWorkRowProps) {
             <Icon name={inWork ? "check" : "eye"} class={inWork ? (always ? "h-4 w-4" : "h-3 w-3") : actionIconClass} />
           </View>
         ) : null}
-        {shiftArchive ? (
+        {shiftArchive() ? (
           <View
             testID={sub(props.testID, "archive")}
             role="button"
@@ -474,6 +476,8 @@ export function WorktreeWorkRow(props: WorktreeWorkRowProps) {
     return (
       <ContextMenu
         disabled={renaming()}
+        triggerFocusable={false}
+        returnFocus={() => openButton?.focus()}
         triggerTestID={props.testID}
         triggerClass={cx("my-0.5", worktreeRemoving && "opacity-60")}
         popupClass="min-w-[180px]"
@@ -481,6 +485,8 @@ export function WorktreeWorkRow(props: WorktreeWorkRowProps) {
           <View
             testID={sub(props.testID, "box")}
             style={{ paddingStart: px(props.detailed ? sessionDetailedRowPaddingLeft(props.depth) : sessionTreeRowPaddingLeft(props.depth)) }}
+            role="none"
+            focusable={false}
             onPress={(event) => openWork(event.modifiers.alt === true)}
             class={cx(
               "group relative rounded-md pe-2.5",
@@ -493,6 +499,7 @@ export function WorktreeWorkRow(props: WorktreeWorkRowProps) {
               {!props.detailed && markedMachine && expandable && always ? <View class="size-3.5 shrink-0 items-center justify-center">{machineMark("h-3.5 w-3.5")}</View> : null}
               {!props.detailed && markedMachine ? <View class="size-3.5 shrink-0 items-center justify-center">{workMark("h-3.5 w-3.5")}</View> : null}
               <View
+                ref={(node) => { openButton = node; }}
                 testID={sub(props.testID, "open")}
                 role="button"
                 focusable
@@ -505,7 +512,7 @@ export function WorktreeWorkRow(props: WorktreeWorkRowProps) {
                 class="relative h-5 min-w-0 flex-1 flex-row items-center gap-1"
               >
                 {titleNode}
-                <View class={cx("ms-auto shrink-0 flex-row items-center gap-1", renaming() && "hidden", always ? (workAction ? "pe-20" : "pe-14") : hideOnHover)}>
+                <View class={cx("ms-auto shrink-0 flex-row items-center gap-1", renaming() && "hidden", always ? (workAction ? "pe-20" : "pe-14") : hideOnHover())}>
                   {props.group.worktree?.worktreeStatus === "missing" ? (
                     <View class="items-center text-status-warning" accessibilityLabel={t("sessions.sidebar.group.worktreeMissing")}>
                       <Icon name="alert" class="h-3 w-3" />

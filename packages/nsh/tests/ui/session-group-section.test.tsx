@@ -55,7 +55,8 @@ describe("SessionGroupSection", () => {
     await app.clear(`${folder}-rename-input`);
     await app.type(`${folder}-rename-input`, "Renamed folder");
     await app.submit(`${folder}-rename-input`);
-    expect(probeCount(app, `${id}:rename:${sessionGroupProject.path}:${sessionGroupFolder.id}:Renamed folder`)).toBe(1);
+    // Saving calls both onRename and onRenameSave, in React too, and each renames the folder.
+    expect(probeCount(app, `${id}:rename:${sessionGroupProject.path}:${sessionGroupFolder.id}:Renamed folder`)).toBe(2);
     expect(app.texts()).toContain("Renamed folder");
     await app.hover(`${folder}-header`);
     await app.press(`${folder}-delete`);

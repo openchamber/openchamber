@@ -79,6 +79,7 @@ export function useFieldEscape(own: () => (() => void) | undefined = () => undef
     if (action) return keymap.bind("escape", action, { when: "always", forFocus: true, overFocused: true });
   });
   return {
+    composing,
     onFocus: () => focused.set(true),
     onBlur: () => {
       focused.set(false);
@@ -89,7 +90,7 @@ export function useFieldEscape(own: () => (() => void) | undefined = () => undef
 }
 
 export function NativeInput(props: BaseInputProps & { onEscape?: () => void }) {
-  const [keys, native] = split(props, ["onEscape", "onFocus", "onBlur", "onCompositionChange", "ref"]);
+  const [keys, native] = split(props, ["onEscape", "onFocus", "onBlur", "onCompositionChange", "onSubmit", "ref"]);
   const escape = useFieldEscape(() => keys.onEscape);
   const registerField = dialogTextField();
   return (
@@ -113,6 +114,9 @@ export function NativeInput(props: BaseInputProps & { onEscape?: () => void }) {
         escape.onCompositionChange(event);
         keys.onCompositionChange?.(event);
       }}
+      onSubmit={keys.onSubmit && ((event) => {
+        if (!escape.composing()) keys.onSubmit?.(event);
+      })}
     />
   );
 }

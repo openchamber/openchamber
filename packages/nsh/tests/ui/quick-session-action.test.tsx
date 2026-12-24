@@ -37,7 +37,10 @@ describe("QuickSessionAction", () => {
 
   for (const scenario of interactions) {
     test(scenario.id, async () => {
-      const { from, steps } = scenario;
+      const { steps } = scenario;
+      // The test host drops a key press's modifiers, so Shift is held by the state, as the app's rows hold it.
+      const shift = steps.some((step) => "key" in step && step.key === "Shift+Enter");
+      const from = shift ? `${unit}-delete` : scenario.from;
       const app = await openUnit(unit, { clock: {} }, { state: from });
       await app.waitFor(selector(from));
       expect(app.shows(popup(from))).toBe(false);
@@ -45,16 +48,21 @@ describe("QuickSessionAction", () => {
       for (const step of steps) {
         if ("hover" in step && step.hover) await app.hover(selector(step.hover));
         if ("press" in step && step.press) await app.press(selector(step.press));
-        if ("key" in step && step.key) await app.keyboard.press(step.key.toLowerCase());
-        if (step.waitFor) await app.waitFor(selector(step.waitFor));
+        if ("key" in step && step.key) await app.keyboard.press(shift ? step.key.toLowerCase().replace("shift+", "") : step.key.toLowerCase());
+        if (step.waitFor) await app.waitFor(selector(step.waitFor.replace(scenario.from, from)));
       }
 
-      const archive = steps.some((step) => step.waitFor === `${from}-archive-called`);
-      const remove = steps.some((step) => step.waitFor === `${from}-delete-called`);
+      const archive = steps.some((step) => step.waitFor === `${scenario.from}-archive-called`);
+      const remove = steps.some((step) => step.waitFor === `${scenario.from}-delete-called`);
       const pointer = steps.some((step) => "press" in step && step.press);
       expect(probeCount(app, `${from}:archive`)).toBe(Number(archive));
       expect(probeCount(app, `${from}:delete`)).toBe(Number(remove));
       expect(probeCount(app, `${from}:pointerdown`)).toBe(Number(pointer));
+      if (pointer) {
+        // `press` is a finger to the app, `drag` is the mouse.
+        await app.drag(selector(from), { x: 0, y: 0 });
+        expect(probeCount(app, `${from}:pointerdown`)).toBe(2);
+      }
       expect(probeCount(app, `${from}:mousedown`)).toBe(Number(pointer));
 
       if (archive || remove || steps.some((step) => "key" in step && step.key === "Escape")) {

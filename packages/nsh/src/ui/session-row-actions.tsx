@@ -5,6 +5,7 @@ import type { resolveSessionRowActionLayout } from "@/components/session/sidebar
 import type { Session } from "@/lib/opencode/model";
 
 import { t } from "../lib/i18n";
+import { shiftKeyHeld } from "../state/shift-key-held";
 import { cx } from "./class-names";
 import { DropdownMenu } from "./dropdown-menu/dropdown-menu";
 import { Icon } from "./icon";
@@ -86,6 +87,7 @@ export function SessionRowActions(props: SessionRowActionsProps) {
         ) : null}
         {showArchive() ? (
           <QuickSessionAction
+            shiftHeld={shiftKeyHeld()}
             archiveLabel={t("sessions.sidebar.bulkActions.archive")}
             shortcut={props.isCurrentSession ? props.archiveShortcut : undefined}
             deleteLabel={t("sessions.sidebar.bulkActions.delete")}

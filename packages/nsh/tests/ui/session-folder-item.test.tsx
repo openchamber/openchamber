@@ -76,7 +76,8 @@ describe("SessionFolderItem", () => {
     expect(app.count(part("archived", "rename-start"))).toBe(0);
     expect(app.count(part("archived", "new-session"))).toBe(0);
     expect(app.accessibility(part("archived", "delete"))?.label).toBe(t("sessions.sidebar.folderItem.deleteArchivedInFolderAria", { folderName: "Archived" }));
-    await app.press(part("archived", "header"));
+    expect(app.accessibility(part("archived", "header"))?.role).not.toBe("button");
+    await expect(app.press(part("archived", "header"))).rejects.toMatchObject({ code: "ERR_NSH_TEST_NOT_FOUND" });
     expect(probeCount(app, probeOf("archived", "toggle"))).toBe(0);
   });
 
@@ -94,7 +95,6 @@ describe("SessionFolderItem", () => {
   test("Escape cancels a rename the host started", async () => {
     const app = await openUnit("session-folder-item");
     expect(app.shows(part("renaming", "rename-input"))).toBe(true);
-    await app.press(part("renaming", "rename-input"));
     await app.keyboard.press("escape");
     expect(probeCount(app, probeOf("renaming", "rename-cancel"))).toBe(1);
   });

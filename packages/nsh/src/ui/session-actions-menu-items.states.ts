@@ -46,7 +46,7 @@ export const sessionActionsMenuItemsStates: readonly SessionActionsMenuItemsStat
   { ...BASE, id: "session-actions-menu-items-archived", archived: true, work: null },
   { ...BASE, id: "session-actions-menu-items-subtask", session: session("ses_menu_child", "Explore the sync layer", { parentID: "ses_menu_base" }), work: null },
   { ...BASE, id: "session-actions-menu-items-lead", session: session("ses_menu_lead", "Lead the release", { metadata: { openchamber: { lead: { at: 1 } } } }) },
-  { ...BASE, id: "session-actions-menu-items-operator-child", session: session("ses_menu_operator", "Run the migration", { metadata: { openchamber: { parentID: "ses_menu_base" } } }) },
+  { ...BASE, id: "session-actions-menu-items-operator-child", session: session("ses_menu_operator", "Run the migration", { metadata: { openchamber: { kind: "operator-child", parentID: "ses_menu_base" } } }) },
   { ...BASE, id: "session-actions-menu-items-untitled", session: session("ses_menu_untitled", "") },
   { ...BASE, id: "session-actions-menu-items-rtl", direction: "rtl", session: session("ses_menu_rtl", "إصلاح حلقة إعادة الاتصال") },
 ];
