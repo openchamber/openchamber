@@ -304,7 +304,7 @@ export function ParallelComposerStrip(props: ParallelComposerStripProps) {
                 class={cx("h-6 flex-row items-center gap-1 rounded-md border border-border bg-surface-elevated ps-1.5 pe-0.5 text-foreground", MICRO)}
               >
                 <ProviderLogo providerId={model.providerID} class="size-3.5" />
-                <Text class="max-w-[10rem] truncate">{name}</Text>
+                <View class="max-w-[10rem] flex-row"><Text class="min-w-0 shrink truncate">{name}</Text></View>
                 <ModelEffortMenu
                   providerID={model.providerID}
                   modelID={model.modelID}
@@ -362,7 +362,7 @@ export function ParallelComposerStrip(props: ParallelComposerStripProps) {
               class={cx(dropdownTriggerVariants(), "max-w-[18rem] gap-1.5")}
             >
               {state.fuse ? <FusionIcon class="size-3.5 text-primary-base" /> : <Icon name="settings-3" />}
-              <Text class="truncate">{summary}</Text>
+              <Text class="min-w-0 shrink truncate">{summary}</Text>
             </View>
           </View>
           <View class="flex-row" tooltip={tip(t("chat.parallel.exit"))}>
