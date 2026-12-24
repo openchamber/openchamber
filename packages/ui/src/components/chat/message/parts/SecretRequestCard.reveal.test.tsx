@@ -29,6 +29,7 @@ let readCard: () => Promise<SecretCardRead | null> = async () => cardRead;
 let answer: () => Promise<void> = async () => undefined;
 let forget: () => Promise<SecretRunFields | null> = async () => null;
 let connection: SecretConnection | null = { canSendValues: true, route: () => true };
+let readConnection: () => Promise<SecretConnection | null> = async () => connection;
 const answers: unknown[] = [];
 mock.module('@/lib/i18n', () => ({
   useI18n: () => ({ t: (key: string, params?: { machine?: string }) => (params?.machine ? `${key}:${params.machine}` : key) }),
@@ -45,7 +46,7 @@ mock.module('@/lib/secretRequestAnswer', () => ({
     return readCard();
   },
   forgetSavedSecret: async () => forget(),
-  readSecretConnection: async () => connection,
+  readSecretConnection: async () => readConnection(),
 }));
 mock.module('@/components/ui', () => ({ toast: { error: () => undefined } }));
 mock.module('@/components/chat/lib/scroll/timelineScrollIntent', () => ({ dispatchPageWaiting: () => undefined }));
@@ -194,6 +195,25 @@ test('on a connection that may not carry a typed value, the note takes the place
     cardRead = null;
     answers.length = 0;
     resetGlobalBlockingRequests();
+  }
+});
+
+test('a connection read that gets no answer is read again, and the card takes a value once it is answered', async () => {
+  directory = '/project';
+  connection = null;
+  jest.useFakeTimers();
+  try {
+    await renderCard(async (container) => {
+      expect(container.querySelectorAll('input:not([disabled])').length).toBe(0);
+      connection = { canSendValues: true, route: () => true };
+      await advance(1_999);
+      expect(container.querySelectorAll('input:not([disabled])').length).toBe(0);
+      await advance(1);
+      expect(container.querySelector<HTMLInputElement>('input[aria-label="chat.secretRequest.inputLabel"]')!.disabled).toBe(false);
+    });
+  } finally {
+    jest.useRealTimers();
+    connection = { canSendValues: true, route: () => true };
   }
 });
 
