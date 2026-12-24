@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, jest, spyOn, test } from 'bun:test';
 import { Window } from 'happy-dom';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -9,18 +9,23 @@ import { readTempFileSource } from '@/lib/opencode/temp-files';
 import { useInputStore, type AddAttachedFileOptions } from '@/sync/input-store';
 import { useUIStore } from '@/stores/useUIStore';
 import { attachmentsCitedIn } from '@/lib/attachmentIdentity';
+import { useConfigStore } from '@/stores/useConfigStore';
 import { getChatDraftIdentityKey, type ChatDraftIdentity } from '@/lib/chatDraftPersistence';
 import type { LargeTextPasteChoiceAction, LargeTextPasteChoiceKind } from '../ui/LargeTextPasteChoice';
-import { useComposerFileIntake } from './useComposerFileIntake';
+import { useComposerFileIntake, useComposerVideoOffer, videoDraftKey } from './useComposerFileIntake';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import type { AttachedFile } from '@/stores/types/sessionTypes';
+import { I18nProvider } from '@/lib/i18n';
+import type { DownscaleReply } from '@/lib/video/downscale';
+import { createComposerText } from '../state/composerText';
+import { AttachmentDownscaleRow } from './AttachmentDownscaleRow';
 
 type Offer = { id: number; kind: LargeTextPasteChoiceKind; resolve: (action: LargeTextPasteChoiceAction, explicitlyChosen: boolean, typedText?: string) => void; onDismiss?: () => void };
 type Intake = ReturnType<typeof useComposerFileIntake>;
 
 const DOCX = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 1, 2, 3]);
 
-describe('useComposerFileIntake with office documents', () => {
+describe('useComposerFileIntake', () => {
     let windowInstance: Window;
     let root: Root;
     let draft: string;
@@ -38,6 +43,8 @@ describe('useComposerFileIntake with office documents', () => {
     let sharedCalls: Array<{ name: string; target?: ChatDraftIdentity | null; options?: AddAttachedFileOptions }>;
     let gate: Promise<void> | null;
     let modelInput: string[] | undefined;
+    let identity: ChatDraftIdentity | null;
+    let newDraftId: number | null;
     const heldForSend = () => sharedCalls.filter((call) => call.options?.saveOnSend === 'reference').map((call) => call.name);
 
     let selection: { start: number; end: number } | null;
@@ -52,10 +59,12 @@ describe('useComposerFileIntake with office documents', () => {
 
     const Harness = () => {
         const offerIdRef = React.useRef(0);
+        const composerRef = React.useRef(editor);
+        const [composerText] = React.useState(() => ({ ...createComposerText(''), get: () => draft }));
         // SAFETY: the hook reads only the members these fakes provide; the rest of each dependency is never touched.
         const dependencies: Parameters<typeof useComposerFileIntake>[0] = {
-            editorState: { composerRef: { current: editor } } as never,
-            draftText: { composerText: { get: () => draft } } as never,
+            editorState: { composerRef } as never,
+            draftText: { composerText },
             i18n: { t: ((key: string, vars?: Record<string, string>) => `${key}${vars ? JSON.stringify(vars) : ''}`) as never },
             attachmentWork: {
                 pendingPastedAttachmentFilenamesRef: { current: reservedNames },
@@ -68,11 +77,20 @@ describe('useComposerFileIntake with office documents', () => {
                     selection = selection && { start: start + text.length, end: start + text.length };
                 },
             },
-            selection: { currentModelMetadata: modelInput ? { modalities: { input: modelInput } } : undefined } as never,
+            selection: { currentModelMetadata: modelInput ? { id: 'test', providerId: 'google', modalities: { input: modelInput } } : undefined } as never,
             sessionScope: {
-                chatDraftIdentity: null,
+                chatDraftIdentity: identity,
+                newSessionDraftOpen: newDraftId !== null,
+                newSessionDraft: { draftId: newDraftId },
                 attachedFiles: [],
-                addAttachedFile: async (file: File, target?: ChatDraftIdentity | null, onAttached?: (files: Array<{ filename: string; agentPath?: string }>) => void, options?: AddAttachedFileOptions) => {
+                addAttachedFile: async (file: File, target?: ChatDraftIdentity | null, onAttached?: (files: ReadonlyArray<{ filename: string; agentPath?: string }>) => void, options?: AddAttachedFileOptions) => {
+                    if (file.type.startsWith('video/')) {
+                        if (gate) await gate;
+                        return useInputStore.getState().addAttachedFile(file, target, (files) => {
+                            attached.push(file.name);
+                            onAttached?.(files);
+                        }, options);
+                    }
                     if (options) sharedCalls.push({ name: file.name, target, options });
                     if (options && gate) await gate;
                     if (options?.shared) {
@@ -96,7 +114,12 @@ describe('useComposerFileIntake with office documents', () => {
             mobileShell: { mobileShell: { expanded: true, expand: () => undefined } as never },
         };
         intake = useComposerFileIntake(dependencies);
-        return null;
+        const video = useComposerVideoOffer(dependencies.editorState.composerRef, videoDraftKey(identity, newDraftId));
+        return (
+            <I18nProvider>
+                {video && <AttachmentDownscaleRow offer={video} isMobile radius="12px" />}
+            </I18nProvider>
+        );
     };
 
     const docx = (name: string) => new File([DOCX], name, { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
@@ -119,6 +142,8 @@ describe('useComposerFileIntake with office documents', () => {
         sharedCalls = [];
         gate = null;
         modelInput = undefined;
+        identity = null;
+        newDraftId = null;
         writes = [];
         writeResult = (files) => files.map(({ filename }) => ({ filename, path: `/oc-tmp/openchamber/abc/${filename}` }));
         useInputStore.setState({ attachmentDraftKey: 'draft-a', attachedFiles: [] });
@@ -149,6 +174,358 @@ describe('useComposerFileIntake with office documents', () => {
         await act(async () => root.unmount());
         useUIStore.getState().setAttachmentSaveMode('none');
         windowInstance.close();
+    });
+
+    describe('video compression choices', () => {
+        const workers: EncoderWorker[] = [];
+        class EncoderWorker {
+            terminated = false;
+            onmessage?: (event: { data: DownscaleReply }) => void;
+            constructor() { workers.push(this); }
+            postMessage() {}
+            terminate() { this.terminated = true; }
+            reply(data: DownscaleReply) { this.onmessage?.({ data }); }
+        }
+        // The attachment store reads small clips inline. Bun has File but no FileReader.
+        class DataUrlReader {
+            result = '';
+            onload?: () => void;
+            async readAsDataURL(file: File) {
+                this.result = `data:${file.type};base64,${Buffer.from(await file.arrayBuffer()).toString('base64')}`;
+                this.onload?.();
+            }
+        }
+        const capabilities = { Worker: EncoderWorker, VideoEncoder: class {}, VideoDecoder: class {} };
+        const globals = { ...capabilities, FileReader: DataUrlReader };
+        const previous = Object.keys(globals).map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
+        const nativePaths = new WeakMap<File, string>();
+        const video = (size: number, name = `clip-${size}.mp4`) => {
+            const file = new File([new Uint8Array(8)], name, { type: 'video/mp4' });
+            Object.defineProperty(file, 'size', { value: size * 1024 * 1024 });
+            if (size !== 151) nativePaths.set(file, `/Users/me/${name}`);
+            return file;
+        };
+        const pick = async (...files: File[]) => {
+            await act(async () => root.render(<Harness />));
+            await act(async () => { await intake?.attachFilesWithCitation(files); });
+        };
+        const click = async (name: string) => {
+            const button = Array.from(document.querySelectorAll('button')).find((entry) => entry.textContent?.startsWith(name));
+            expect(button).toBeDefined();
+            await act(async () => button?.click());
+        };
+        const bar = () => document.querySelector<HTMLElement>('[role="progressbar"]');
+        const output = new File([new Uint8Array([0, 1, 2, 3])], 'small.webm', { type: 'video/webm' });
+
+        beforeEach(() => {
+            workers.length = 0;
+            for (const [key, value] of Object.entries(globals)) {
+                Object.defineProperty(globalThis, key, { value, configurable: true });
+            }
+            draft = 'Keep this';
+        });
+        afterEach(() => {
+            for (const [key, descriptor] of previous) {
+                if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+                else Reflect.deleteProperty(globalThis, key);
+            }
+        });
+
+        for (const missing of Object.keys(capabilities)) {
+            test(`without ${missing} the upload limit applies and smaller videos attach unchanged without a choice`, async () => {
+                Object.defineProperty(globalThis, missing, { value: undefined, configurable: true });
+                spies.push(spyOn(console, 'error').mockImplementation(() => {}));
+                modelInput = ['video'];
+                const originals = [video(12), video(35), video(100)];
+                await pick(video(167), ...originals);
+                expect(document.querySelectorAll('button').length).toBe(0);
+                expect(workers).toHaveLength(0);
+                expect(errorToasts).toEqual([['clip-167.mp4 is too large to attach (over 100.0 MB).']]);
+                const files = useInputStore.getState().attachedFiles;
+                expect(files).toHaveLength(originals.length);
+                originals.forEach((file, index) => expect(files[index].file).toBe(file));
+                expect(draft).toBe('Keep this [clip-12.mp4] [clip-35.mp4] [clip-100.mp4]');
+                expect(pendingWork.size).toBe(0);
+            });
+        }
+
+        test('an oversized clip waits for Compress and Cancel stops live progress without attaching or losing text', async () => {
+            await pick(video(142));
+            expect(document.body.textContent).toContain('142 MB · 100 MB upload limit');
+            expect(document.body.textContent).not.toContain('Attach original');
+            expect(workers).toHaveLength(0);
+            expect(attached).toEqual([]);
+            const row = document.querySelector('button')?.closest('div.relative.typography-meta');
+            await click('Compress to ~85 MB (1080p)');
+            expect(workers).toHaveLength(1);
+            expect(bar()?.parentElement).toBe(row);
+            expect(bar()?.style.transform).toBe('scaleX(0)');
+            await act(async () => workers[0].reply({ progress: { phase: 'encoding', fraction: 0.43, bytes: 1024 } }));
+            expect(bar()?.style.transform).toBe('scaleX(0.43)');
+            expect(document.body.textContent).toContain('43%');
+            await click('Cancel');
+            expect(workers[0].terminated).toBe(true);
+            await act(async () => workers[0].reply({ file: output }));
+            expect(bar()).toBeNull();
+            expect(attached).toEqual([]);
+            expect(pendingWork.size).toBe(0);
+            expect(draft).toBe('Keep this');
+            expect(errorToasts).toEqual([]);
+        });
+
+        test('only direct video models offer the smaller target, and attaching the original never starts an encoder', async () => {
+            modelInput = ['text'];
+            await pick(video(35));
+            expect(attached).toEqual(['clip-35.mp4']);
+            expect(document.querySelector('button')).toBeNull();
+            modelInput = ['video'];
+            await pick(video(34), video(23));
+            expect(document.body.textContent).toContain('34 MB · 20 MB direct model limit');
+            await click('Attach original');
+            expect(attached).toEqual(['clip-35.mp4', 'clip-34.mp4']);
+            expect(workers).toHaveLength(0);
+            expect(document.body.textContent).toContain('clip-23.mp4');
+            await click('Compress to ~17 MB (720p)');
+            await act(async () => workers[0].reply({ file: output }));
+            expect(attached).toEqual(['clip-35.mp4', 'clip-34.mp4', 'small.webm']);
+            expect(draft).toBe('Keep this [clip-35.mp4] [clip-34.mp4] [small.webm]');
+            expect(workers[0].terminated).toBe(true);
+            expect(document.querySelector('button')).toBeNull();
+        });
+
+        test('attaching the original shows no compression progress and ignores another choice', async () => {
+            modelInput = ['video'];
+            let release = () => {};
+            gate = new Promise((resolve) => { release = resolve; });
+            await pick(video(34));
+            await click('Attach original');
+            expect(bar()).toBeNull();
+            expect(document.body.textContent).not.toContain('Compressing');
+            await click('Attach original');
+            await click('Compress');
+            expect(workers).toHaveLength(0);
+            await act(async () => { release(); });
+            expect(attached).toEqual(['clip-34.mp4']);
+            expect(document.querySelector('button')).toBeNull();
+        });
+
+        test('a provider route that cannot carry video attaches the clip without a choice', async () => {
+            const { providers } = useConfigStore.getState();
+            // SAFETY: the route check reads only the provider's id, package and models.
+            const route = (pkg: string) => useConfigStore.setState({
+                providers: [{ id: 'google', name: 'Google', package: pkg, models: [] }] as never,
+            });
+            modelInput = ['video'];
+            try {
+                route('@opencode/ai/providers/google-vertex/chat');
+                await pick(video(34));
+                expect(document.querySelector('button')).toBeNull();
+                expect(attached).toEqual(['clip-34.mp4']);
+                route('@opencode/ai/providers/google-vertex/gemini');
+                await pick(video(35));
+                expect(document.body.textContent).toContain('35 MB · 20 MB direct model limit');
+                await click('Cancel');
+            } finally {
+                useConfigStore.setState({ providers });
+            }
+        });
+
+        const showLocalDesktop = () => {
+            const { origin } = windowInstance.location;
+            Object.assign(windowInstance, {
+                __OPENCHAMBER_ELECTRON__: { runtime: 'electron' },
+                __OPENCHAMBER_LOCAL_ORIGIN__: origin,
+                __OPENCHAMBER_API_BASE_URL__: origin,
+                __OPENCHAMBER_DESKTOP__: { invoke: async () => null, pathForFile: (file: File) => nativePaths.get(file) ?? '' },
+            });
+        };
+
+        test('on the local desktop a video renamed for its citation still attaches by its original path', async () => {
+            showLocalDesktop();
+            // The rename copies the clip, and a copy of a fake 150 MB file is 8 bytes, so keep the size.
+            const NativeFile = globalThis.File;
+            class SizedFile extends NativeFile {
+                constructor(parts: BlobPart[], name: string, options?: FilePropertyBag) {
+                    super(parts, name, options);
+                    const [source] = parts;
+                    if (source instanceof NativeFile) Object.defineProperty(this, 'size', { value: source.size });
+                }
+            }
+            globalThis.File = SizedFile;
+            try {
+                await pick(video(150, 'Talk [1080p].mp4'), video(140, 'same.mp4'), video(130, 'same.mp4'));
+            } finally {
+                globalThis.File = NativeFile;
+            }
+            expect(errorToasts).toEqual([]);
+            expect(useInputStore.getState().attachedFiles.map(({ filename, agentPath }) => [filename, agentPath])).toEqual([
+                ['Talk (1080p).mp4', '/Users/me/Talk [1080p].mp4'],
+                ['same.mp4', '/Users/me/same.mp4'],
+                ['same-2.mp4', '/Users/me/same.mp4'],
+            ]);
+            expect(draft).toBe('Keep this [Talk (1080p).mp4] [same.mp4] [same-2.mp4]');
+        });
+
+        test('on the local desktop a native path skips the upload limit but still offers to fit the direct model limit', async () => {
+            showLocalDesktop();
+            modelInput = ['video'];
+            const paths = () => useInputStore.getState().attachedFiles.map(({ agentPath }) => agentPath);
+            await pick(video(150));
+            expect(document.querySelector('button')).toBeNull();
+            expect(paths()).toEqual(['/Users/me/clip-150.mp4']);
+            await pick(video(34));
+            expect(document.body.textContent).toContain('34 MB · 20 MB direct model limit');
+            expect(paths()).toEqual(['/Users/me/clip-150.mp4']);
+            const landed = new Promise<void>((resolve) => { spies.push({ mockRestore: useInputStore.subscribe(() => resolve()) }); });
+            await click('Attach original');
+            await act(() => landed);
+            expect(paths()).toEqual(['/Users/me/clip-150.mp4', '/Users/me/clip-34.mp4']);
+            expect(workers).toHaveLength(0);
+            modelInput = ['text'];
+            await pick(video(35));
+            expect(document.querySelector('button')).toBeNull();
+            expect(paths()).toEqual(['/Users/me/clip-150.mp4', '/Users/me/clip-34.mp4', '/Users/me/clip-35.mp4']);
+            expect(errorToasts).toEqual([]);
+            await pick(video(151));
+            expect(document.body.textContent).toContain('151 MB · 100 MB upload limit');
+            await click('Cancel');
+        });
+
+        test('the finished clip leaves text selected during compression intact', async () => {
+            await pick(video(111));
+            await click('Compress');
+            editor.setSelection(0, 4);
+            await act(async () => workers[0].reply({ file: output }));
+            expect(draft).toBe('Keep this [small.webm]');
+            expect(attached).toEqual(['small.webm']);
+            expect(useInputStore.getState().attachedFiles[0]).toMatchObject({
+                mimeType: 'video/webm', dataUrl: 'data:video/webm;base64,AAECAw==', saveOnSend: true,
+            });
+            expect(writes).toEqual([]);
+        });
+
+        test('the working dot blinks while a moving bar keeps the last percentage', async () => {
+            jest.useFakeTimers();
+            try {
+                await pick(video(111));
+                await click('Compress');
+                await act(async () => workers[0].reply({ progress: { phase: 'retry', fraction: 0.12, bytes: 1000 } }));
+                const dot = document.querySelector('span[aria-hidden="true"]');
+                const dim = dot?.classList.contains('waiting-dim');
+                await act(async () => { jest.advanceTimersByTime(1000); });
+                expect(dot?.classList.contains('waiting-dim')).toBe(!dim);
+                expect(bar()?.style.transform).toBe('scaleX(0.12)');
+                expect(bar()?.classList.contains('waiting-dim')).toBe(false);
+                await click('Cancel');
+            } finally {
+                jest.useRealTimers();
+            }
+        });
+
+        test('a server change drops both the active job and unchosen clips', async () => {
+            await pick(video(111), video(121));
+            await click('Compress');
+            await act(async () => {
+                windowInstance.dispatchEvent(new windowInstance.CustomEvent('openchamber:runtime-endpoint-will-change', {
+                    detail: { previousRuntimeKey: 'local', runtimeKey: 'remote' },
+                }));
+            });
+            expect(workers).toHaveLength(1);
+            expect(workers[0].terminated).toBe(true);
+            expect(document.querySelector('button')).toBeNull();
+            expect(draft).toBe('Keep this');
+            expect(attached).toEqual([]);
+        });
+
+        test('moving a new-session draft to another folder keeps the job and the unchosen clip, and another draft drops them', async () => {
+            const show = async (directory: string, id: number) => {
+                const from = identity;
+                identity = { runtimeKey: 'runtime', sessionId: null, directory };
+                newDraftId = id;
+                await act(async () => {
+                    root.render(<Harness />);
+                    useInputStore.getState().selectAttachmentDraft(identity);
+                    useInputStore.getState().moveAttachedFiles(from, identity);
+                });
+            };
+            const names = () => useInputStore.getState().attachedFiles.map(({ filename }) => filename);
+            await show('/repo', 1);
+            await pick(video(111), video(121));
+            await click('Compress');
+            await show('/worktree', 1);
+            expect(workers[0].terminated).toBe(false);
+            await act(async () => workers[0].reply({ file: output }));
+            expect(names()).toEqual(['small.webm']);
+            expect(draft).toBe('Keep this [small.webm]');
+
+            await click('Compress');
+            const read = spyOn(DataUrlReader.prototype, 'readAsDataURL').mockImplementation(async function (this: DataUrlReader) {
+                await show('/third', 1);
+                this.result = 'data:video/webm;base64,AAECAw==';
+                this.onload?.();
+            });
+            await act(async () => workers[1].reply({ file: output }));
+            await act(async () => { await Promise.resolve(); });
+            read.mockRestore();
+            expect(names()).toEqual(['small.webm', 'small-2.webm']);
+            expect(draft).toBe('Keep this [small.webm] [small-2.webm]');
+
+            await pick(video(131));
+            await click('Compress');
+            await show('/third', 2);
+            expect(workers[2].terminated).toBe(true);
+            expect(document.querySelector('button')).toBeNull();
+        });
+
+        test('text that the browser labels as video attaches without a choice', async () => {
+            modelInput = ['video'];
+            const source = (size: number) => {
+                const file = new File(['export const value = 1;'], `module-${size}.ts`, { type: 'video/mp2t' });
+                Object.defineProperty(file, 'size', { value: size * 1024 * 1024 });
+                return file;
+            };
+            spies.push(spyOn(console, 'error').mockImplementation(() => {}));
+            await pick(source(30), source(120));
+            expect(document.querySelector('button')).toBeNull();
+            expect(attached).toEqual(['module-30.ts']);
+            expect(errorToasts).toEqual([['module-120.ts is too large to attach (over 100.0 MB).']]);
+        });
+
+        test('VS Code, whose webview cannot start the worker, keeps the normal limit instead of an offer', async () => {
+            Object.assign(windowInstance, { __VSCODE_CONFIG__: {} });
+            spies.push(spyOn(console, 'error').mockImplementation(() => {}));
+            await pick(video(120));
+            expect(document.querySelector('button')).toBeNull();
+            expect(errorToasts).toEqual([['clip-120.mp4 is too large to attach (over 100.0 MB).']]);
+        });
+
+        test('missing worker support and oversized results release the draft without attaching anything', async () => {
+            await pick(video(110), video(111));
+            await click('Compress');
+            await act(async () => workers[0].reply({ file: video(101) }));
+            expect(workers[0].terminated).toBe(true);
+            Object.defineProperty(globalThis, 'Worker', { value: undefined, configurable: true });
+            await click('Compress');
+            expect(errorToasts).toEqual([['chat.downscale.tooLarge'], ['chat.downscale.unsupported']]);
+            expect(document.querySelector('button')).toBeNull();
+            expect(draft).toBe('Keep this');
+            expect(attached).toEqual([]);
+        });
+
+        test('unsupported inputs leave other picks intact and switching drafts cancels the remaining job', async () => {
+            await pick(video(101), text('notes.txt'), video(102));
+            await click('Compress');
+            await act(async () => workers[0].reply({ error: 'decode' }));
+            expect(workers[0].terminated).toBe(true);
+            expect(errorToasts).toEqual([['chat.downscale.decode']]);
+            await click('Compress');
+            identity = { runtimeKey: 'runtime', sessionId: 'other', directory: '/repo' };
+            await act(async () => root.render(<Harness />));
+            expect(workers[1].terminated).toBe(true);
+            expect(document.querySelector('button')).toBeNull();
+            expect(attached).toEqual(['notes.txt']);
+            expect(draft).toBe('Keep this [notes.txt]');
+        });
     });
 
     test('Save holds the documents in the draft until Send, writing nothing; other files attach as before', async () => {

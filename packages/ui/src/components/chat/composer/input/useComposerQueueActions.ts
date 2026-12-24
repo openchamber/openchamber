@@ -51,6 +51,7 @@ import { blockedSharedPage } from '../../sharePages/received/takeShareLink';
 import { collectInlineSkillMentions } from './composerMentionTokens';
 import { recordLinkedReferences } from './recordLinkedReferences';
 import { saveAttachmentsHeldForSend } from './saveAttachmentsHeldForSend';
+import { pendingVideoOffer, videoDraftKey } from './useComposerFileIntake';
 import { isAutoModel } from '@/lib/routing/autoModel';
 
 type QueuedContextOwner = {
@@ -116,7 +117,7 @@ export function useComposerQueueActions({
         if (isChatActionUnavailable() || isMobileCommentOpen()) return;
         const draftKey = chatDraftIdentity ? getChatDraftIdentityKey(chatDraftIdentity) : null;
         if (startedInDraft !== undefined && startedInDraft !== draftKey) return;
-        if (largeTextPasteOffer) return;
+        if (largeTextPasteOffer || pendingVideoOffer(composerRef, videoDraftKey(chatDraftIdentity, null))) return;
         const pendingPartsAtStart = useInputStore.getState().getPendingSyntheticParts(mailboxTarget) ?? [];
         const editor = composerRef.current;
         if (isMobile && editor) holdSend(true);

@@ -7,6 +7,7 @@ import { OpenCode } from '@opencode/client';
 import { installHookTestDom } from '@/components/session/sidebar/test-utils/testDom';
 import { useConnectionRecoveryStore } from '@/components/connection/connectionRecovery';
 import { I18nProvider } from '@/lib/i18n';
+import { getChatDraftIdentityKey } from '@/lib/chatDraftPersistence';
 import { opencodeClient } from '@/lib/opencode/client';
 import type { PermissionRequest, Session } from '@/lib/opencode/model';
 import { useAuthSessionStore } from '@/lib/runtime-auth-expiry';
@@ -27,7 +28,8 @@ import type { ComposerReference } from '../composerReferences';
 import { sharedPageChipFor } from '../../sharePages/received/addReceivedPageToChat';
 import { createComposerText } from '../state/composerText';
 import { useParallelComposer } from '../parallel/useParallelComposer';
-import type { ComposerSendHandlers } from './composerSendHandlers';
+import { beginPreparation, type ComposerSendHandlers } from './composerSendHandlers';
+import { offerComposerVideo, useComposerVideoOffer, videoDraftKey } from './useComposerFileIntake';
 import { useComposerSubmission } from './useComposerSubmission';
 
 const DIR = '/repo';
@@ -37,6 +39,7 @@ const WORKER_ID = 'ses_worker';
 const SUBAGENT_ID = 'ses_subagent';
 const SPACE_ID = 'a1b2c3d4e5f6';
 let liveText = createComposerText('');
+const composerRef = { current: null };
 
 const makeSession = (id: string, extra?: Partial<Session>): Session => ({
     id,
@@ -138,6 +141,7 @@ function Probe({
         [directory, runtimeKey, sessionId],
     );
 
+    useComposerVideoOffer(composerRef, videoDraftKey(identity, null));
     submission = useComposerSubmission({
         i18n: { t: (key) => key },
         attachmentWork: { waitForPendingAttachments: waitForPendingAttachments ?? (async () => false) },
@@ -149,7 +153,7 @@ function Probe({
             composerText,
         },
         historySearchState: { setPromptHistorySearch: () => {} },
-        editorState: { composerRef: { current: null } },
+        editorState: { composerRef },
         column: { openTimelineDialog: () => {} },
         sending: {
             sendMessage: async (content, _providerID, _modelID, _agent, attachments, _agentMention, _additionalParts, _variant, _inputMode, options) => {
@@ -241,6 +245,7 @@ function Probe({
             currentProviderId: 'prov',
             currentModelId: 'mod',
             currentModelMetadata: undefined,
+            btwModelMetadata: uploadTarget === 'btw' ? useConfigStore.getState().getModelMetadata('google', 'viewer') : undefined,
             currentAgentName: 'build',
             currentVariant: undefined,
             mailboxTarget: null,
@@ -331,6 +336,55 @@ afterEach(() => {
     useSpacesStore.getState().resetForRuntimeSwitch();
     dom.restore();
 });
+
+test('canceling an earlier upload leaves Send blocked until the new video choice is settled', async () => {
+    renderProbe({ text: 'review the recording', sessionPhase: 'idle' });
+    const identity = { runtimeKey: getRuntimeKey(), directory: DIR, sessionId: PARENT_ID };
+    const finishUpload = beginPreparation(sendHandlers.preparationsRef.current, getChatDraftIdentityKey(identity));
+    let offer: ReturnType<typeof offerComposerVideo>;
+    act(() => {
+        offer = offerComposerVideo(composerRef, {
+            draftKey: videoDraftKey(identity, null), file: new File(['video'], 'clip.mp4', { type: 'video/mp4' }),
+            target: { bytes: 20 * 1024 * 1024, resolution: 720 }, t: (key) => key, attach: async () => {},
+        });
+    });
+    finishUpload();
+    await act(async () => { await submission.handleSubmit(); });
+    expect(sentCalls).toEqual([]);
+    expect(liveText.get()).toBe('review the recording');
+    act(() => offer?.cancel());
+    await act(async () => { await submission.handleSubmit(); });
+    expect(sentCalls.map((call) => call.content)).toEqual(['review the recording']);
+});
+
+for (const { name, text, presetText, afterWait, kept } of [
+    { name: 'dictated text already in the draft is not added again', text: 'foo bar ', presetText: 'foo bar ', afterWait: 'foo bar [a.png] ', kept: 'foo bar [a.png] ' },
+    { name: 'dictated text split by a citation is not added again', text: 'foo bar ', presetText: 'foo bar ', afterWait: 'foo [a.png] bar ', kept: 'foo [a.png] bar ' },
+    { name: 'a new starter is added even when its words occur in the draft', text: '', presetText: 'fix', afterWait: 'prefix [a.png]', kept: 'prefix [a.png]\n\nfix\n\n' },
+]) {
+    test(`a send held back by a waiting video: ${name}`, async () => {
+        const intake = deferred<boolean>();
+        renderProbe({ text, sessionPhase: 'idle', waitForPendingAttachments: () => intake.promise });
+        const send = submission.handleSubmit({ presetText });
+        const identity = { runtimeKey: getRuntimeKey(), directory: DIR, sessionId: PARENT_ID };
+        let offer: ReturnType<typeof offerComposerVideo>;
+        act(() => {
+            offer = offerComposerVideo(composerRef, {
+                draftKey: videoDraftKey(identity, null), file: new File(['video'], 'clip.mp4', { type: 'video/mp4' }),
+                target: { bytes: 20 * 1024 * 1024, resolution: 720 }, t: (key) => key, attach: async () => {},
+            });
+        });
+        try {
+            liveText.set(afterWait);
+            intake.resolve(true);
+            await act(async () => { await send; });
+            expect(sentCalls).toEqual([]);
+            expect(liveText.get()).toBe(kept);
+        } finally {
+            act(() => offer?.cancel());
+        }
+    });
+}
 
 test('an open page still waiting for its document keeps the message in the composer and reveals the page', async () => {
     const text = 'check https://share.test/p/rp_1';

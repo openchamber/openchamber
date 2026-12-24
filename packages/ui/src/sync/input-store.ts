@@ -296,6 +296,7 @@ export type AddAttachedFileOptions = {
   shared?: boolean
   saveOnSend?: "reference" | "copy"
   signal?: AbortSignal
+  nativePath?: string
 }
 
 export type PendingInputMode = "replace" | "append" | "append-inline" | "slash-command"
@@ -561,7 +562,7 @@ export const useInputStore = create<InputState>()((set, get) => ({
     const generation = attachmentReadGeneration
     const isStale = () => options?.signal?.aborted === true || (!(options?.shared && target) && generation !== attachmentReadGeneration)
     const redacted = INTAKE_REDACTED_FILENAME.test(file.name)
-    const referencePath = redacted ? null : pathForDroppedFile(file)
+    const referencePath = redacted ? null : options?.nativePath ?? pathForDroppedFile(file)
     const media = /^(audio|video)\//i.test(file.type)
     const declaredVideo = getAttachmentInputModality(file.type) === "video"
     const largeText = declaredVideo && !redacted && file.size > MAX_INLINE_ATTACHMENT_BYTES

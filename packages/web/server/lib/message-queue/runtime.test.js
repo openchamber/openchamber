@@ -1914,6 +1914,27 @@ describe('message queue runtime', () => {
     });
   });
 
+  it.each([
+    ['same-2.mp4', '/Users/me/Movies/same.mp4', 'same-2.mp4'],
+    ['Talk (1080p).mp4', 'C:\\Users\\me\\Talk [1080p].mp4', 'Talk (1080p).mp4'],
+    ['talk.mp4', 'C:\\Users\\me\\talk.mp4', 'C:\\Users\\me\\talk.mp4'],
+    ['talk.mp4', '\\\\nas\\media\\talk.mp4', '\\\\nas\\media\\talk.mp4'],
+  ])('names %s from %s so its citation still matches, leaving the path note intact', async (filename, agentPath, name) => {
+    const { runtime, openCode, emit } = createRuntime();
+    runtime.start();
+    const dataUrl = `data:text/plain;base64,${Buffer.from(`File on disk: ${agentPath}\n`).toString('base64')}`;
+    await runtime.enqueue(SESSION, DIRECTORY, item({
+      text: `watch [${filename}]`,
+      attachments: [{ id: 'a', filename, mimeType: 'text/plain', size: 1, source: 'local', dataUrl, agentPath, serverPath: agentPath }],
+    }));
+    emit({ type: 'session.status', properties: { sessionID: SESSION, status: { type: 'idle' } } });
+    await vi.waitFor(() => {
+      expect(openCode.state.sent.at(-1)?.body).toEqual({ text: `watch [${filename}]`, files: [{ uri: dataUrl, name }] });
+    });
+    runtime.stop();
+    await runtime.flush();
+  });
+
   it('admits captured context as synthetic messages and still runs a queued command through the command route', async () => {
     // The command route takes attachments only, so the context goes ahead as
     // synthetic messages; the command itself keeps its route, because sending
