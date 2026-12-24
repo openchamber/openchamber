@@ -5,6 +5,7 @@ declare module "nsh/base" {
     numberPaddingStart?: number;
     numberPaddingEnd?: number;
     textPadding?: number;
+    separatorHeight?: number;
   }
 
   interface DiffViewClasses {

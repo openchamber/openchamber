@@ -7,6 +7,7 @@ import {
   diffPatch,
   diffViewSource,
   fileLines,
+  gutterDigits,
   hoveredAnchor,
   hunkActionChanges,
   lineAnnotations,
@@ -50,6 +51,14 @@ describe("PierreDiffViewer", () => {
     const hunk = diff.hunks[0];
     expect({ start: hunk?.additionStart, count: hunk?.additionCount, collapsed: hunk?.collapsedBefore }).toEqual({ start: 2, count: 9, collapsed: 1 });
     expect(hunk?.hunkSpecs).toBe("@@ -2,9 +2,9 @@");
+  });
+
+  test("the number column is four digits wide until a line number needs five, while DiffView makes room for the line after the last", () => {
+    const digits = (count: number) => gutterDigits(diffViewSource("", "line\n".repeat(count), undefined, false));
+    expect([7, 98, 99, 300, 9999, 10000].map(digits)).toEqual([
+      { digits: 2, column: 4 }, { digits: 2, column: 4 }, { digits: 3, column: 4 },
+      { digits: 3, column: 4 }, { digits: 5, column: 4 }, { digits: 5, column: 5 },
+    ]);
   });
 
   test("identical files make no hunks, and far apart changes make two", () => {

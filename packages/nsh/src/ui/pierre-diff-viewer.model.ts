@@ -5,6 +5,7 @@ export type FileDiffMetadata = Parameters<typeof hideWhitespaceChanges>[0];
 type Hunk = FileDiffMetadata["hunks"][number];
 
 export const DIFF_CONTEXT_LINES = 3;
+export const SEPARATOR_HEIGHT = 24;
 // A diff the viewer computes from two file texts keeps React's context: Pierre's parseDiffFromFile
 // calls jsdiff's createTwoFilesPatch without options, whose default context is 4 lines. A patch
 // (git's -U3) keeps the context it was read with, DIFF_CONTEXT_LINES.
@@ -269,11 +270,22 @@ export const sameSource = (left: DiffViewSource, right: DiffViewSource): boolean
 
 export const estimatedHeight = (diff: FileDiffMetadata | undefined, split: boolean, lineHeight: number): number => {
   if (!diff) return lineHeight;
-  const rows = diff.hunks.reduce((total, hunk) => total + 1 + hunk.hunkContent.reduce(
+  const rows = diff.hunks.reduce((total, hunk) => total + hunk.hunkContent.reduce(
     (sum, part) => sum + (part.type === "context" ? part.lines : split ? Math.max(part.deletions, part.additions) : part.deletions + part.additions),
     0,
   ), 0);
-  return Math.max(1, rows) * lineHeight;
+  const separators = diff.hunks.filter((hunk) => hunk.collapsedBefore > 0).length;
+  return Math.max(1, rows) * lineHeight + separators * Math.max(SEPARATOR_HEIGHT, lineHeight);
+};
+
+export const isUnchanged = (source: DiffViewSource): boolean =>
+  source.kind === "texts" ? source.oldValue === source.newValue : source.diff.hunks.length === 0;
+
+export const gutterDigits = (source: DiffViewSource) => {
+  const last = source.kind === "texts"
+    ? Math.max(splitLines(source.oldValue).length, splitLines(source.newValue).length)
+    : Math.max(0, ...source.diff.hunks.flatMap((hunk) => [hunk.deletionStart + hunk.deletionCount - 1, hunk.additionStart + hunk.additionCount - 1]));
+  return { digits: Math.max(2, String(last + 1).length), column: Math.max(4, String(last).length) };
 };
 
 const hunkStart = (hunk: Hunk, side: DiffSide) => (side === "deletions" ? hunk.deletionStart : hunk.additionStart);

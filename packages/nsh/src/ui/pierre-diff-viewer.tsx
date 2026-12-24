@@ -30,9 +30,12 @@ import {
   FILE_DIFF_CONTEXT_LINES,
   diffViewSource,
   estimatedHeight,
+  gutterDigits,
+  SEPARATOR_HEIGHT,
   EXPANSION_LINES,
   fileLines,
   hoveredAnchor,
+  isUnchanged,
   hunkActionChanges,
   isLargeContent,
   lineAnnotations,
@@ -84,11 +87,11 @@ const TRAILING_ANNOTATION = "trailing-expand";
 const TOUCH = platform.idiom === "phone" || platform.idiom === "pad";
 // The collapsed-lines labels are UI text, not code: Pierre's line-info separator sets them in the UI font.
 // Named as a style: the diff view hands its code font (fontFamily) down to everything it draws, classes included.
-const LABEL_CLASS = TOUCH ? "truncate whitespace-nowrap text-[12px] leading-none text-muted-foreground" : "truncate whitespace-nowrap text-[12px] leading-[17px] text-muted-foreground";
+const LABEL_CLASS = TOUCH ? "truncate whitespace-nowrap text-[12px] leading-none text-diff-fg-number" : "truncate whitespace-nowrap text-[12px] leading-[17px] text-diff-fg-number";
 const LABEL_STYLE = { fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif' };
-const SEPARATOR_CLASS = TOUCH ? "h-6 w-full flex-row items-center gap-2 px-3 pointer-coarse:ps-14 pointer-coarse:pe-3" : "h-6 w-full flex-row items-center gap-2 bg-muted/50";
-const SEPARATOR_LABEL_GAP = 9;
-const SEPARATOR_BUTTON_CLASS = `${SEPARATOR_CLASS} hover:bg-interactive-hover`;
+const SEPARATOR_CLASS = TOUCH ? "h-6 w-full flex-row items-center gap-2 px-3 pointer-coarse:ps-14 pointer-coarse:pe-3 bg-diff-bg" : "h-6 w-full flex-row items-center pb-[0.5px] bg-diff-bg";
+const LABEL_HOVER_CLASS = `${LABEL_CLASS} hover:text-foreground`;
+const GLYPH_INSET = 29;
 
 const DIFF_CLASSES = {
   gutter: "bg-diff-bg",
@@ -109,7 +112,6 @@ export function PierreDiffViewer(props: PierreDiffViewerProps) {
   const hovered = signal<number | null>(null);
   const contentHeight = signal<number | null>(null);
   const editorFontSize = select(useUIStore, (state) => state.editorFontSize);
-  const separatorStyle = () => ({ backgroundColor: token("syntax-background") });
   // Desktop follows the editor font size like the React viewer; touch layouts keep the fixed metrics.
   const fontSize = () => (TOUCH ? DIFF_TOUCH_FONT_SIZE : editorFontSize());
   const lineHeight = () => (TOUCH ? DIFF_LINE_HEIGHT : editorCodeLineHeight(editorFontSize()));
@@ -151,11 +153,12 @@ export function PierreDiffViewer(props: PierreDiffViewerProps) {
   // Use the file diff's monospace gutter in each visible column.
   const inlineGutter = () => inline();
   const ch = () => 0.602 * fontSize();
+  const gutter = memo(() => gutterDigits(source()));
   // React aligns separator labels with the code column; the row is full width.
-  const separatorInset = () => 18 + 7 * ch();
-  const labelInset = () => ({ paddingLeft: separatorInset() + SEPARATOR_LABEL_GAP });
-  const gutterGlyph = (glyph: string) => (
-    <Text class={`absolute text-right ${LABEL_CLASS}`} style={{ ...LABEL_STYLE, left: separatorInset() - 20, width: 14 }}>{glyph}</Text>
+  const labelInset = () => 10.8 + (4 + gutter().column) * ch();
+  const rowInset = () => (TOUCH ? undefined : { paddingLeft: labelInset() - GLYPH_INSET });
+  const gutterGlyph = (glyph: string, hover = "hover:text-foreground") => (
+    <Text class={`text-right ${LABEL_CLASS} ${hover}`} style={{ ...LABEL_STYLE, width: 14, marginRight: 15 }}>{glyph}</Text>
   );
   const hunkActions = () => (props.hideWhitespace ? undefined : props.hunkActions);
   const changeList = memo(() => {
@@ -281,25 +284,30 @@ export function PierreDiffViewer(props: PierreDiffViewerProps) {
       const hidden = current.kind === "patch" ? current.diff.hunks[gap]?.collapsedBefore ?? 0 : 0;
       const label = hidden > 0 ? unmodifiedLines(hidden) : "";
       const icon = () => {
-        if (!expandLoading()) return gutterGlyph(gap === 0 ? "\u2191" : "\u2195");
-        return <View class="absolute" style={{ left: separatorInset() - 20 }}><Icon name="loader-4" class="size-3.5 animate-spin text-muted-foreground" /></View>;
+        if (!expandLoading()) return gutterGlyph(gap === 0 ? "\u2191" : "\u2195", "group-hover/gap:text-foreground");
+        return <View style={{ marginRight: 15 }}><Icon name="loader-4" class="size-3.5 animate-spin text-diff-fg-number" /></View>;
       };
       return expandOnDemand() ? (
-        <View testID={testID} role="button" accessibilityLabel={label || t("diffView.actions.expandAll")} class={SEPARATOR_BUTTON_CLASS} style={TOUCH ? separatorStyle() : labelInset()} onPress={() => requestExpansion(gap)}>
+        <View testID={testID} role="button" accessibilityLabel={label || t("diffView.actions.expandAll")} class={SEPARATOR_CLASS} style={rowInset()} onPress={() => requestExpansion(gap)}>
           {TOUCH ? (
             expandLoading() ? (
-              <Icon name="loader-4" class="size-3.5 animate-spin text-muted-foreground" />
+              <Icon name="loader-4" class="size-3.5 animate-spin text-diff-fg-number" />
             ) : gap === 0 ? (
-              <Text class="w-3.5 shrink-0 text-center text-[12px] leading-none text-muted-foreground">{"\u2191"}</Text>
+              <Text class="w-3.5 shrink-0 text-center text-[12px] leading-none text-diff-fg-number">{"\u2191"}</Text>
             ) : (
-              <Icon name="expand-up-down" class="size-3.5 text-muted-foreground" />
+              <Icon name="expand-up-down" class="size-3.5 text-diff-fg-number" />
             )
-          ) : icon()}
-          <Text class={LABEL_CLASS} style={LABEL_STYLE}>{label}</Text>
+          ) : null}
+          {TOUCH ? <Text class={LABEL_CLASS} style={LABEL_STYLE}>{label}</Text> : (
+            <View class="group/gap flex-row items-center">
+              {icon()}
+              <Text class={`${LABEL_CLASS} group-hover/gap:text-foreground`} style={LABEL_STYLE}>{label}</Text>
+            </View>
+          )}
         </View>
       ) : (
-        <View testID={testID} class={SEPARATOR_CLASS} style={TOUCH ? separatorStyle() : labelInset()}>
-          <Text class={LABEL_CLASS} style={LABEL_STYLE}>{label}</Text>
+        <View testID={testID} class={SEPARATOR_CLASS} style={TOUCH ? undefined : { paddingLeft: labelInset() }}>
+          <Text class={LABEL_HOVER_CLASS} style={LABEL_STYLE}>{label}</Text>
         </View>
       );
     };
@@ -307,7 +315,7 @@ export function PierreDiffViewer(props: PierreDiffViewerProps) {
 
   const expandButton = (testID: string | undefined, icon: "arrow-up-s" | "arrow-down-s", label: string, onPress: () => void) => (
     <View testID={testID} role="button" accessibilityLabel={label} class="size-5 items-center justify-center rounded hover:bg-interactive-hover" onPress={onPress}>
-      <Icon name={icon} class="size-3.5 text-muted-foreground" />
+      <Icon name={icon} class="size-3.5 text-diff-fg-number" />
     </View>
   );
 
@@ -318,7 +326,7 @@ export function PierreDiffViewer(props: PierreDiffViewerProps) {
   });
 
   const glyphButton = (testID: string | undefined, glyph: string, label: string, onPress: () => void) => (
-    <Text testID={testID} role="button" accessibilityLabel={label} class={`${LABEL_CLASS} hover:text-foreground`} style={LABEL_STYLE} onPress={onPress}>{glyph}</Text>
+    <Text testID={testID} role="button" accessibilityLabel={label} class={LABEL_HOVER_CLASS} style={LABEL_STYLE} onPress={onPress}>{glyph}</Text>
   );
 
   const textSeparator = (separator: DiffSeparator) => {
@@ -328,11 +336,11 @@ export function PierreDiffViewer(props: PierreDiffViewerProps) {
     if (lines > EXPANSION_LINES) steppedGaps.add(gap);
     if (!steppedGaps.has(gap)) {
       return (
-        <View testID={testID} role="button" accessibilityLabel={label} class={SEPARATOR_BUTTON_CLASS} style={TOUCH ? separatorStyle() : labelInset()} onPress={() => expand(gap, "all")}>
+        <View testID={testID} role="button" accessibilityLabel={label} class={SEPARATOR_CLASS} style={rowInset()} onPress={() => expand(gap, "all")}>
           {TOUCH
-            ? <Icon name={first ? "arrow-up-s" : last ? "arrow-down-s" : "expand-up-down"} class="size-3.5 text-muted-foreground" />
+            ? <Icon name={first ? "arrow-up-s" : last ? "arrow-down-s" : "expand-up-down"} class="size-3.5 text-diff-fg-number" />
             : gutterGlyph(first ? "\u2191" : last ? "\u2193" : "\u2195")}
-          <Text class={LABEL_CLASS} style={LABEL_STYLE}>{label}</Text>
+          <Text class={LABEL_HOVER_CLASS} style={LABEL_STYLE}>{label}</Text>
         </View>
       );
     }
@@ -344,21 +352,21 @@ export function PierreDiffViewer(props: PierreDiffViewerProps) {
     };
     if (TOUCH) {
       return (
-        <View testID={testID} class={SEPARATOR_CLASS} style={separatorStyle()}>
+        <View testID={testID} class={SEPARATOR_CLASS}>
           {first ? null : expandButton(part(`gap-${gap}-below`), "arrow-down-s", label, down)}
           {last ? null : expandButton(part(`gap-${gap}-above`), "arrow-up-s", label, up)}
-          <Text role="button" class={`${LABEL_CLASS} hover:text-foreground`} style={LABEL_STYLE} onPress={expandBoth}>{label}</Text>
+          <Text role="button" class={LABEL_HOVER_CLASS} style={LABEL_STYLE} onPress={expandBoth}>{label}</Text>
         </View>
       );
     }
     return (
-      <View testID={testID} class="h-6 w-full flex-row items-center bg-muted/50" style={first || last ? labelInset() : { paddingLeft: separatorInset() - 29 }}>
+      <View testID={testID} class={SEPARATOR_CLASS} style={first || last ? rowInset() : { paddingLeft: labelInset() - 39 }}>
         {first || last ? null : glyphButton(part(`gap-${gap}-below`), "\u2193", label, down)}
         {first || last ? null : glyphButton(part(`gap-${gap}-above`), "\u2191", label, up)}
         {first ? gutterGlyph("\u2191") : last ? gutterGlyph("\u2193") : null}
-        <Text role="button" class={`${LABEL_CLASS} hover:text-foreground`} style={{ ...LABEL_STYLE, marginLeft: first || last ? 0 : SEPARATOR_LABEL_GAP }} onPress={expandBoth}>{label}</Text>
-        <View class="size-[3px] rounded-full bg-muted-foreground" style={{ marginLeft: 6, marginRight: 5 }} />
-        <Text testID={part(`gap-${gap}-all`)} role="button" class={`${LABEL_CLASS} hover:text-foreground hover:underline`} style={LABEL_STYLE} onPress={() => expand(gap, "all")}>{t("diffView.actions.expandAll").toLowerCase()}</Text>
+        <Text role="button" class={LABEL_HOVER_CLASS} style={{ ...LABEL_STYLE, marginLeft: first || last ? 0 : 9 }} onPress={expandBoth}>{label}</Text>
+        <View class="size-[3px] rounded-full bg-diff-fg-number" style={{ marginLeft: 6, marginRight: 5 }} />
+        <Text testID={part(`gap-${gap}-all`)} role="button" class={`${LABEL_HOVER_CLASS} hover:underline`} style={LABEL_STYLE} onPress={() => expand(gap, "all")}>{t("diffView.actions.expandAll").toLowerCase()}</Text>
       </View>
     );
   };
@@ -388,7 +396,7 @@ export function PierreDiffViewer(props: PierreDiffViewerProps) {
       role="button"
       accessibilityLabel={t("diffView.actions.showLinesBelow")}
       class="h-6 w-full flex-row items-center gap-1.5 hover:bg-interactive-hover"
-      style={{ paddingLeft: TOUCH ? 12 + 6 * ch() : separatorInset() }}
+      style={{ paddingLeft: TOUCH ? 12 + 6 * ch() : 18 + 7 * ch() }}
       onPress={() => {
         if (!expandLoading()) props.onExpandContextRequest?.({ gap: "after-last-hunk" });
       }}
@@ -544,7 +552,7 @@ export function PierreDiffViewer(props: PierreDiffViewerProps) {
         view.setSelectedLines(untracked(commentLines));
       }}
       class={fills ? "min-h-0 w-full flex-1 bg-diff-bg" : "w-full bg-diff-bg"}
-      style={fills ? undefined : { height: contentHeight() ?? estimatedHeight(visibleDiff(), props.renderSideBySide, lineHeight()) }}
+      style={fills ? undefined : { height: isUnchanged(source()) ? 0 : contentHeight() ?? estimatedHeight(visibleDiff(), props.renderSideBySide, lineHeight()) }}
       oldValue={texts()?.oldValue ?? null}
       newValue={texts()?.newValue ?? null}
       patch={patch()}
@@ -556,10 +564,11 @@ export function PierreDiffViewer(props: PierreDiffViewerProps) {
       contextLines={props.fileDiff ? DIFF_CONTEXT_LINES : FILE_DIFF_CONTEXT_LINES}
       expandAll={texts()?.expandAll ?? false}
       unifiedNumbers="one"
-      numberPaddingStart={inlineGutter() ? 4 * ch() + (props.renderSideBySide ? 0 : 2) : undefined}
-      numberPaddingEnd={inlineGutter() ? ch() : undefined}
+      numberPaddingStart={inlineGutter() ? (2 + gutter().column - gutter().digits) * ch() : undefined}
+      numberPaddingEnd={inlineGutter() ? ch() + (props.renderSideBySide ? 0 : 2) : undefined}
       textPadding={inlineGutter() ? ch() + (props.renderSideBySide ? 2 : 0) : undefined}
       topSeparator={false}
+      separatorHeight={SEPARATOR_HEIGHT}
       fontSize={fontSize()}
       lineHeight={lineHeight()}
       softWrap={props.wrapLines === true}
