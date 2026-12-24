@@ -174,6 +174,11 @@ export function settingsShellContext(open: Accessor<boolean>): SettingsShellCont
   const accountPageClosed = select(useOpenChamberAccountStore, (state) => state.status !== null && !accountsAvailableIn(state.status));
   const mcpSkillsFlagSupported = useHook(() => useMcpSkillsFlagAvailability(open()));
   const newRevision = signal(0);
+  const availabilityRevision = signal(0);
+  const isolatedSpacesEnabled = select(useUIStore, (state) => state.isolatedSpacesEnabled);
+  const recheckAvailability = () => availabilityRevision.update((value) => value + 1);
+  effect(() => { if (open()) untracked(recheckAvailability); });
+  effect(() => { if (isolatedSpacesEnabled()) untracked(recheckAvailability); });
 
   const searchContext = computed((): SettingsSearchAvailabilityContext => ({
     ...runtime(),
@@ -187,21 +192,25 @@ export function settingsShellContext(open: Accessor<boolean>): SettingsShellCont
     mcpSkillsFlagSupported: mcpSkillsFlagSupported(),
   }));
 
-  const pages = computed(() => SETTINGS_PAGE_METADATA
-    .filter((page) => page.slug !== "home")
-    .map((page) => {
-      const icon = getSettingsNavIcon(page.slug);
-      return {
-        slug: page.slug,
-        group: page.group,
-        kind: page.kind,
-        icon: icon && isIconName(icon) ? icon : undefined,
-        available: page.isAvailable?.(searchContext()) ?? true,
-      };
-    }));
+  const pages = computed(() => {
+    availabilityRevision();
+    return SETTINGS_PAGE_METADATA
+      .filter((page) => page.slug !== "home")
+      .map((page) => {
+        const icon = getSettingsNavIcon(page.slug);
+        return {
+          slug: page.slug,
+          group: page.group,
+          kind: page.kind,
+          icon: icon && isIconName(icon) ? icon : undefined,
+          available: page.isAvailable?.(searchContext()) ?? true,
+        };
+      });
+  });
 
   const newSettingPages = computed(() => {
     newRevision();
+    availabilityRevision();
     return getNewSettingPages(searchContext());
   });
 

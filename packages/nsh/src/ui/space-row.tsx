@@ -43,6 +43,7 @@ export type SpaceRowProps = {
   spaceActions?: SpaceActionsState;
   spaceStatus?: Omit<SpaceStatusLinesProps, "spaceId" | "className" | "hideStopped">;
   openSpaceApply?: (spaceId: string) => void;
+  openSpaceAccess?: (spaceId: string) => void;
   pickSpaceAction?: (spaceId: string, action: SpaceAction) => void;
   openActionsSheet?: (spaceId: string) => void;
   formatPathForDisplay?: (path: string) => string;
@@ -118,7 +119,8 @@ export function SpaceRow(props: SpaceRowProps) {
                 onPress={() => props.pickSpaceAction?.(entry.id, toggle)}
               />
             ) : null,
-            <SpaceActionsMenu spaceId={entry.id} label={entry.name} className={ACTION_BUTTON_CLASS} omit={["apply", "start", "stop"]} />,
+            <SpaceActionsMenu spaceId={entry.id} label={entry.name} className={ACTION_BUTTON_CLASS} omit={["apply", "start", "stop"]}
+              menu={state()} onApply={props.openSpaceApply} onAccess={props.openSpaceAccess} onPick={props.pickSpaceAction} />,
           ] : (
             <View
               testID={id("sheet")}
@@ -139,7 +141,8 @@ export function SpaceRow(props: SpaceRowProps) {
     if (props.actions !== "menu") return row();
     return (
       <ContextMenu triggerTestID={props.testID} popupClass="min-w-[200px]" trigger={row()}>
-        <SpaceMenuItems spaceId={props.entry.id} slots={contextSessionMenuSlots} />
+        <SpaceMenuItems spaceId={props.entry.id} slots={contextSessionMenuSlots}
+          menu={state()} onApply={props.openSpaceApply} onAccess={props.openSpaceAccess} onPick={props.pickSpaceAction} />
       </ContextMenu>
     );
   };

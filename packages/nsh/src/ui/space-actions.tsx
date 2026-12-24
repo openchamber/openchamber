@@ -16,6 +16,7 @@ import { MobileOverlayPanel } from "./mobile-overlay-panel/mobile-overlay-panel"
 import { MobileSheetRow } from "./mobile-sheet-list/mobile-sheet-list";
 import { rowTooltip } from "./row-tooltip";
 import { SpaceStatusLines } from "./space-status";
+import type { SpaceStatusLinesProps } from "./space-status";
 import { toast } from "./toast";
 
 const ACTION_ICON = {
@@ -147,6 +148,7 @@ export function SpaceActionsMenu(props: SpaceActionsMenuProps) {
 export type SpaceActionsSheetProps = SpaceActionHandlers & {
   spaceId?: string | null;
   name?: string;
+  status?: Omit<SpaceStatusLinesProps, "spaceId" | "className" | "hideStopped">;
   onClose?: () => void;
   testID?: string;
 };
@@ -160,7 +162,7 @@ export function SpaceActionsSheet(props: SpaceActionsSheetProps) {
     <MobileOverlayPanel testID={props.testID} open={spaceId() !== null} title={props.name ?? t("spaces.actions.menu")} onClose={close}>
       {() => {
         const id = spaceId();
-        return id ? <SpaceStatusLines spaceId={id} className="px-2 pb-2" onAction={close} /> : null;
+        return id ? <SpaceStatusLines {...props.status} spaceId={id} className="px-2 pb-2" onAction={close} /> : null;
       }}
       {spaceId() && menu().applicable ? (
         <MobileSheetRow
@@ -258,8 +260,9 @@ export function SpaceDeleteDialog(props: SpaceDeleteDialogProps) {
   const confirm = () => {
     const id = props.spaceId;
     if (!id) return;
+    const deleteUnsavedChats = props.unsaved != null;
     close();
-    props.onConfirm?.(id, { deleteUnsavedChats: props.unsaved != null });
+    props.onConfirm?.(id, { deleteUnsavedChats });
   };
   const applyFirst = () => {
     const id = props.spaceId;

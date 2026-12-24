@@ -10,7 +10,7 @@ import { Icon } from "./icon";
 import { NewSpaceDialog } from "./new-space-dialog";
 import { ScrollableOverlay } from "./scrollable-overlay";
 import { SettingsSection } from "./settings-section";
-import { SpaceRow } from "./space-row";
+import { SpaceRowHost } from "./space-row-host";
 import { t } from "../lib/i18n";
 import { select } from "../state/bind";
 
@@ -30,9 +30,9 @@ export function SpacesView(props: SpacesViewProps) {
     const project = projects().find((entry) => entry.id === projectId());
     if (!project) return null;
     const projectPath = normalizePath(project.path);
-    const journey = props.journey ?? null;
-    const error = props.errorReason ?? null;
-    const spaces = projectPath !== null && journey ? Array.from(journey.values()).filter((entry) => normalizePath(entry.projectDirectory) === projectPath) : [];
+    const journey = () => props.journey ?? null;
+    const error = () => props.errorReason ?? null;
+    const spaces = () => projectPath === null ? [] : Array.from(journey()?.values() ?? []).filter((entry) => normalizePath(entry.projectDirectory) === projectPath);
     return (
       <View testID={props.testID} class="absolute inset-0 z-10 flex-col bg-background">
         <ScrollableOverlay outerClass="min-h-0 flex-1" class="px-6 py-4" disableHorizontal>
@@ -43,10 +43,12 @@ export function SpacesView(props: SpacesViewProps) {
                 <Text>{t("spaces.page.new")}</Text>
               </Button>
             )}>
-              {error !== null ? <Text class={`${META} text-status-error`}>{t("spaces.page.loadFailed", { reason: error })}</Text> : null}
-              {journey === null && error === null ? <Text class={`${META} text-muted-foreground`}>{t("spaces.page.loading")}</Text> : null}
-              {journey !== null && error === null && spaces.length === 0 ? <Text class={`${META} text-muted-foreground`}>{t("spaces.page.empty")}</Text> : null}
-              {spaces.length > 0 ? <View class="gap-1">{spaces.map((entry) => <SpaceRow entry={entry} actions="menu" />)}</View> : null}
+              {error() !== null ? <Text class={`${META} text-status-error`}>{t("spaces.page.loadFailed", { reason: error() ?? "" })}</Text> : null}
+              {journey() === null && error() === null ? <Text class={`${META} text-muted-foreground`}>{t("spaces.page.loading")}</Text> : null}
+              {journey() !== null && error() === null && spaces().length === 0 ? <Text class={`${META} text-muted-foreground`}>{t("spaces.page.empty")}</Text> : null}
+              <If when={spaces().length > 0}>
+                <View class="gap-1"><Each of={spaces()} key={(entry) => entry.id}>{(entry) => <SpaceRowHost entry={entry()} actions="menu" />}</Each></View>
+              </If>
             </SettingsSection>
           </View>
         </ScrollableOverlay>

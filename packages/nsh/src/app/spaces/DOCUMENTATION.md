@@ -1,4 +1,16 @@
-# Space access dialog host
+# Live isolated spaces
+
+## Rows, dialogs and the Settings page
+
+`src/ui/space-row-host.tsx` is the store-bound space row: every live surface that shows a space (the Isolated spaces page, the spaces page, the phone's project editor) renders `SpaceRowHost`, never the bare `SpaceRow`, whose status, menu and disk size are props. `src/ui/space-live.ts` computes the status props and names the provider in an access failure as React's `SpaceStatus` does.
+
+`src/ui/space-dialog-hosts.tsx` binds the actions sheet and the delete, apply and setup output dialogs to `useSpacesStore`. `SpaceDialogHosts` mounts them in `AppRoot` and the phone shell while isolated spaces are on, as React's `MainLayout` and `MobileApp` do. Without it a row's button sets the store and nothing opens.
+
+`src/app/settings-pages/openchamber/spaces.tsx` gives the page its requests, the journey and the formatters. The host object is constant, so a journey refresh does not read the disk again or clear a half-typed machine name.
+
+`isIsolatedSpacesPageVisible` reads the store without subscribing. `settings-context.tsx` therefore checks page availability again when Settings opens and when `isolatedSpacesEnabled` turns on. It does not when the setting turns off, so the page that turned it off stays open, as in React.
+
+## Space access dialog host
 
 `SpaceAccessDialogHost` mounts the ported space access dialog (`src/ui/space-access-dialog.tsx`) where React mounts `SpaceAccessDialog`: the desktop test build's `AppRoot` and the phone shell (`src/app/mobile-shell/index.tsx`) both render it, as React's `MainLayout` and `MobileApp` do. `useSpacesStore`'s `accessDialog` is the target, the journey entry is the dialog's entry, and `isMobile` comes from `useUIStore`.
 

@@ -58,7 +58,8 @@ import icon_instance from "./instance.svg";
 
 - `host` supplies places and disk requests, image pull, cleanup and machine updates from `spaces-api`, journey refresh from `spaces-store`, and an optional override of the save-state notification (`reportSaveState`); without it the unit calls the admitted `@/lib/persistence` `reportSettingsSaveState`, as React does. Without it, the settings stays in its initial reading state.
 - `spaces` and `journeyError` are the resolved entries and error from `useSpacesJourneyRead`; absent values show no counts or journey error.
-- `failureText` supplies `spaceFailureText` with `failureOfError` applied to exceptions; the generic unexpected-failure text includes the original reason by default.
+- `host.dockerSetup` supplies the Docker setup notice's requests. Rows are `SpaceRowHost`, which reads the spaces store itself.
+- `failureText(failure, params?)` supplies `spaceFailureText` with `failureOfError` applied to exceptions; the generic unexpected-failure text includes the original reason by default.
 - `diskSize` supplies the formatted label from `formatDiskSize`; without it the label reports the byte count.
 
 ## Dependencies and controls

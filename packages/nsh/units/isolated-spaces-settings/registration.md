@@ -38,6 +38,7 @@ import { IsolatedSpacesSettingsFixture } from "./isolated-spaces-settings";
 - `spacesWithoutProject`, `refreshSpacesJourney` and `forgetForSwitchOff`: journey store results and operations. The list defaults to no known spaces. Rows whose containers are missing stay absent.
 - `resetSpaceModelAccess`: `lib/spaces/space-model-offer`. It is called after the server confirms the switch is off.
 - `reportSettingsSaveState`: settings save feedback from `lib/persistence`. Nothing shows a synthetic saved state without a successful write.
+- `places`: the props of `SpacePlacesSettings`; its `failureText` also words the rows without a project.
 - `enabled`, `setIsolatedSpacesEnabled`, and `isMobile`: optional overrides for fixture or host binding. They otherwise use the admitted UI store.
 
 ## Integration notes

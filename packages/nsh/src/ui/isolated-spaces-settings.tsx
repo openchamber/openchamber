@@ -11,8 +11,10 @@ import { Button } from "./button";
 import { Icon } from "./icon";
 import { NumberInput } from "./number-input/number-input";
 import { SettingsCheckboxRow, SettingsFieldRow, SettingsInset, SettingsSection, SETTINGS_ICON_BUTTON_CLASS, SETTINGS_NUMBER_INPUT_CLASS, SETTINGS_OPTION_STACK_CLASS } from "./settings-section";
+import { liveProps } from "./live-props";
 import { SpacePlacesSettings } from "./space-places-settings";
-import { SpaceRow } from "./space-row";
+import type { SpacePlacesSettingsProps } from "./space-places-settings";
+import { SpaceRowHost } from "./space-row-host";
 import { Tooltip } from "./tooltip";
 
 type TurnOffNotice = { kind: "stops"; count: number } | { kind: "unknown" };
@@ -36,6 +38,7 @@ export type IsolatedSpacesSettingsProps = IdleProps & {
   refreshSpacesJourney?: () => Promise<void>;
   forgetForSwitchOff?: () => void;
   resetSpaceModelAccess?: () => void;
+  places?: SpacePlacesSettingsProps;
 };
 
 const defaultIdleHours = 4;
@@ -227,13 +230,17 @@ export function IsolatedSpacesSettings(props: IsolatedSpacesSettingsProps) {
         </View>
       </SettingsSection>
       {enabled() ? (
-        <SettingsSection testID={part(props.testID, "places")} title={t("settings.openchamber.spaces.places.title")}><SpacePlacesSettings /></SettingsSection>
+        <SettingsSection testID={part(props.testID, "places")} title={t("settings.openchamber.spaces.places.title")}><SpacePlacesSettings {...liveProps(() => props.places ?? {})} /></SettingsSection>
       ) : null}
-      {enabled() && unfiled().length > 0 ? (
+      <If when={enabled() && unfiled().length > 0}>
         <SettingsSection testID={part(props.testID, "without-project")} title={t("settings.openchamber.spaces.withoutProject.title")}>
-          <View class="gap-1">{unfiled().map((entry) => <SpaceRow entry={entry} actions={(props.isMobile ?? isMobile()) ? "sheet" : "menu"} showFolder />)}</View>
+          <View class="gap-1">
+            <Each of={unfiled()} key={(entry) => entry.id}>
+              {(entry) => <SpaceRowHost entry={entry()} actions={(props.isMobile ?? isMobile()) ? "sheet" : "menu"} showFolder describe={props.places?.failureText} />}
+            </Each>
+          </View>
         </SettingsSection>
-      ) : null}
+      </If>
     </>
   );
 }

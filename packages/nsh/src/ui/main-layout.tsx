@@ -28,7 +28,7 @@ import { Sidebar } from "./sidebar";
 import type { SidebarPeek } from "./sidebar";
 import type { SidebarListControlsSlot } from "./sidebar-header";
 import { SidebarTopBar } from "./sidebar-top-bar";
-import { SpaceActionsSheet, SpaceDeleteDialog } from "./space-actions";
+import { SpaceActionsSheetHost, SpaceDeleteDialogHost } from "./space-dialog-hosts";
 import { TitlebarLeftControls } from "./titlebar-left-controls";
 import { ZoneDropOverlay } from "./zone-drop-overlay";
 
@@ -211,7 +211,7 @@ export function MainLayout(props: MainLayoutProps = {}) {
         ))}
         <SessionDialogs />
         <LeadAppearanceHost />
-        {props.isolatedSpacesEnabled ? <><SpaceActionsSheet /><SpaceDeleteDialog /></> : null}
+        {props.isolatedSpacesEnabled ? <><SpaceActionsSheetHost /><SpaceDeleteDialogHost testID={part(props.testID, "space-delete")} /></> : null}
         <TitlebarLeftControls />
         <View class="min-w-0 flex-1 flex-row overflow-hidden bg-oc-shell">
           <LeftSidebar {...props} />

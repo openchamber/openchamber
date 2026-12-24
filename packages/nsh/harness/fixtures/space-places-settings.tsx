@@ -56,9 +56,9 @@ function Fixture({ state }: { state: SpacePlacesSettingsState }) {
           host={host}
           spaces={scenario.spaces}
           journeyError={scenario.journeyError}
-          failureText={(failure, machine) => {
-            if (!(failure instanceof Error) && failure.code === "docker_cli_missing") return machine
-              ? t("spaces.failure.dockerMissingOn", { machine })
+          failureText={(failure, params) => {
+            if (!(failure instanceof Error) && failure.code === "docker_cli_missing") return params?.machine
+              ? t("spaces.failure.dockerMissingOn", { machine: params.machine })
               : t("spaces.failure.dockerMissing");
             if (!(failure instanceof Error) && failure.code === "image_pull_failed") return t("spaces.failure.imagePull");
             return t("spaces.failure.unexpected", { message: failure.message });

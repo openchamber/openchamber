@@ -159,7 +159,7 @@ function SpacesPage() {
   const spaces = useHook(() => {
     const { t: uiT } = useI18n();
     const { journey, error } = useSpacesJourneyRead();
-    return { journey, errorReason: error ? uiT("spaces.page.loadFailed", { reason: spaceFailureText(uiT, failureOfError(error)) }) : null };
+    return { journey, errorReason: error ? spaceFailureText(uiT, failureOfError(error)) : null };
   });
   return <SpacesView journey={spaces().journey} errorReason={spaces().errorReason} />;
 }

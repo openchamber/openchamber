@@ -182,11 +182,10 @@ function ApplyDialogFor({ spaceId, options: props }: { spaceId: string; options:
     applying.set(true);
     refusal.set(null);
     const result = await props.applySpace(spaceId, request);
-    if (!mounted) return;
-    applying.set(false);
+    if (mounted) applying.set(false);
     if (result.kind === "overtaken") return;
     if (result.kind === "refused") {
-      refusal.set(result.refusal);
+      if (mounted) refusal.set(result.refusal);
       return;
     }
     const { applied, kept } = result.outcome;
@@ -198,7 +197,7 @@ function ApplyDialogFor({ spaceId, options: props }: { spaceId: string; options:
         : t("spaces.apply.done.changesPlural", { count: applied.appliedPaths }));
     }
     if (kept) toast.warning(t("spaces.apply.keptChatsNotSaved", { name }));
-    close();
+    if (mounted) close();
   };
 
   const changeBranch = (value: string) => {

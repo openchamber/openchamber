@@ -38,6 +38,7 @@ import { MobileUpdatePage, SETTINGS_PAGE_REGISTRY } from "../settings-pages/page
 import { AppQuestions } from "../shell/app-questions";
 import { MachineWorkHost } from "../shell/machine-work-host";
 import { SpaceAccessDialogHost } from "../spaces/space-access-dialog-host";
+import { SpaceDialogHosts } from "../../ui/space-dialog-hosts";
 import { connectSpacesJourney } from "../spaces/spaces-journey";
 import { terminalScreenWiring } from "../../testbuild/terminal-wiring";
 import { TerminalScreen } from "../terminal/TerminalScreen";
@@ -207,6 +208,7 @@ export function MobileShell(props: MobileShellProps) {
         }
       />
       <SpaceAccessDialogHost />
+      <SpaceDialogHosts />
       <SharedTrustConfirmHost sheet />
       <AppQuestions sheet />
       <MachineWorkHost />

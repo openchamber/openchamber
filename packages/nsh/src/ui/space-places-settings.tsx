@@ -3,11 +3,7 @@ import type { JSX } from "nsh";
 
 import { IMAGE_SETTLE_REFRESH_MS, nextDiskReadDelay } from "@/components/sections/openchamber/spacePlacesDisk";
 import { reportSettingsSaveState } from "@/lib/persistence";
-import { spaceAccessNoticeOf } from "@/lib/spaces/space-access";
-import { runSpaceAction, spaceConditionOf } from "@/lib/spaces/space-repair";
-import { providerGrantOf } from "@/lib/spaces/spaces-api";
 import type { SpaceCleanUp, SpaceDisk, SpaceEntry, SpaceFailure, SpacePlace } from "@/lib/spaces/spaces-api";
-import { useSpacesStore } from "@/lib/spaces/spaces-store";
 import { useUIStore } from "@/stores/useUIStore";
 
 import { currentIntlLocale, t } from "../lib/i18n";
@@ -16,12 +12,13 @@ import { select } from "../state/bind";
 import { Button } from "./button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "./dialog/dialog";
 import { DockerSetupNotice } from "./docker-setup-notice";
+import type { DockerSetupNoticeProps } from "./docker-setup-notice";
 import { Icon } from "./icon";
 import { Input } from "./input/input";
 import { MobileOverlayPanel } from "./mobile-overlay-panel/mobile-overlay-panel";
 import { SettingsControlGroup, SettingsFieldRow } from "./settings-section";
-import { SpaceRow } from "./space-row";
-import type { SpaceRowProps } from "./space-row";
+import type { DescribeSpaceFailure } from "./space-live";
+import { SpaceRowHost } from "./space-row-host";
 import { Spinner } from "./spinner";
 
 type SaveState = "saving" | "saved" | "error";
@@ -35,13 +32,14 @@ export type SpacePlacesHost = {
   setMachine: (machine: string) => Promise<SpacePlace | null>;
   refreshJourney: () => Promise<void>;
   reportSaveState?: (state: SaveState) => void;
+  dockerSetup?: Pick<DockerSetupNoticeProps, "startDockerSetup" | "readDockerSetupJob" | "copyTextToClipboard" | "openExternalUrl">;
 };
 
 export type SpacePlacesSettingsProps = {
   host?: SpacePlacesHost;
   spaces?: readonly SpaceEntry[] | null;
   journeyError?: Error | null;
-  failureText?: (failure: Failure, machine?: string) => string;
+  failureText?: DescribeSpaceFailure;
   diskSize?: (bytes: number) => string;
   testID?: string;
 };
@@ -148,7 +146,7 @@ function CleanUpOutcome(props: { outcome: SpaceCleanUp; size: (bytes: number) =>
 
 type DiskProps = {
   placeId: string; host?: SpacePlacesHost; mobile: boolean;
-  describe: (failure: Failure, machine?: string) => string;
+  describe: DescribeSpaceFailure;
   size: (bytes: number) => string;
   testID?: string;
 };
@@ -347,35 +345,10 @@ function MachineField(props: {
   );
 }
 
-function PlaceSpaceRow(props: { entry: SpaceEntry; mobile: boolean; describe: (failure: Failure) => string; testID?: string }) {
-  const mark = select(useSpacesStore, (state) => state.spaces.get(props.entry.id));
-  const action = select(useSpacesStore, (state) => state.actions.get(props.entry.id));
-  const status = (): NonNullable<SpaceRowProps["spaceStatus"]> => {
-    const entry = props.entry;
-    const current = action();
-    const store = useSpacesStore.getState();
-    return {
-      testID: part(props.testID, "status"),
-      entry,
-      mark: mark(),
-      action: current,
-      spaceCondition: spaceConditionOf(entry, mark(), current),
-      spaceAccessNotice: spaceAccessNoticeOf(entry),
-      providerGrants: new Map(entry.grants.flatMap((grant) => "provider" in grant ? [[grant.provider, providerGrantOf(entry.grants, grant.provider)] as const] : [])),
-      spaceFailureText: {
-        creation: entry.failure ? props.describe(entry.failure) : undefined,
-        action: current?.kind === "failed" ? props.describe(current.failure) : undefined,
-        access: entry.accessFailures.map((failure) => props.describe(failure)),
-      },
-      runSpaceAction: (spaceId, next) => void runSpaceAction(spaceId, next),
-      openDeleteDialog: (spaceId) => store.openDeleteDialog(spaceId),
-      openAccessDialog: (spaceId, providerId) => store.openAccessDialog(spaceId, providerId),
-      openSetupOutputDialog: (spaceId) => store.openSetupOutputDialog(spaceId),
-    };
-  };
+function PlaceSpaceRow(props: { entry: SpaceEntry; mobile: boolean; describe: DescribeSpaceFailure; testID?: string }) {
   return (
     <View testID={props.testID}>
-      <SpaceRow entry={props.entry} actions={props.mobile ? "sheet" : "menu"} showFolder spaceStatus={status()} />
+      <SpaceRowHost entry={props.entry} actions={props.mobile ? "sheet" : "menu"} showFolder describe={props.describe} statusTestID={part(props.testID, "status")} />
     </View>
   );
 }
@@ -385,23 +358,24 @@ function PlaceBlock(props: DiskProps & {
   journeyError?: Error | null; retry: () => void;
 }) {
   const id = (suffix: string) => part(props.testID, suffix);
-  const row = (entry: SpaceEntry) => (
-    <PlaceSpaceRow testID={id(`space-${entry.id}`)} entry={entry} mobile={props.mobile} describe={props.describe} />
-  );
+  const spaces = () => props.spaces ?? [];
+  const inState = (state: SpaceEntry["state"]) => spaces().filter((entry) => entry.state === state);
+  const running = () => inState("running").length;
+  const stopped = () => inState("exited").length;
+  const gone = () => inState("missing");
   const content = () => {
     const place = props.place;
-    const spaces = props.spaces;
     if (!place.available) {
       const setup = Boolean(place.setup?.remedy || place.setup?.job);
       return (
         <>
-          {setup ? <DockerSetupNotice place={place} onRecheck={props.retry} withCheck /> : (
-            <StatusLine testID={id("unavailable")} tone="info" label={props.describe(place, place.machine ?? undefined)} />
+          {setup ? <DockerSetupNotice {...props.host?.dockerSetup} place={place} onRecheck={props.retry} withCheck /> : (
+            <StatusLine testID={id("unavailable")} tone="info" label={props.describe(place, place.machine === null ? undefined : { machine: place.machine })} />
           )}
-          {spaces?.length ? (
+          {spaces().length ? (
             <View class="gap-1">
-              <Text class={`${META} text-muted-foreground`}>{spaces.length === 1 ? t("settings.openchamber.spaces.places.lastSeenSingle") : t("settings.openchamber.spaces.places.lastSeenPlural", { count: spaces.length })}</Text>
-              {spaces.map((entry) => (
+              <Text class={`${META} text-muted-foreground`}>{spaces().length === 1 ? t("settings.openchamber.spaces.places.lastSeenSingle") : t("settings.openchamber.spaces.places.lastSeenPlural", { count: spaces().length })}</Text>
+              {spaces().map((entry) => (
                 <View testID={id(`space-${entry.id}`)} class="flex-row items-center gap-2 opacity-60">
                   <Icon name="instance" class="size-4 text-muted-foreground" />
                   <Text class="min-w-0 shrink truncate text-[13.5px] leading-5 text-foreground">{entry.name}</Text>
@@ -413,28 +387,27 @@ function PlaceBlock(props: DiskProps & {
         </>
       );
     }
-    const running = spaces?.filter(({ state }) => state === "running").length ?? 0;
-    const stopped = spaces?.filter(({ state }) => state === "exited").length ?? 0;
-    const gone = spaces?.filter(({ state }) => state === "missing") ?? [];
     const engine = place.setup?.memory?.engine;
     const engineKey = engine === "colima" ? "settings.openchamber.spaces.places.dockerRunningColima"
       : engine === "docker_desktop" ? "settings.openchamber.spaces.places.dockerRunningDesktop" : "settings.openchamber.spaces.places.dockerRunning";
     return (
       <>
         {(place.id === "docker" || place.id === SSH_PLACE) && place.version ? <StatusLine tone="ready" label={t(engineKey, { version: place.version })} /> : null}
-        <DockerSetupNotice place={place} onRecheck={props.retry} />
+        <DockerSetupNotice {...props.host?.dockerSetup} place={place} onRecheck={props.retry} />
         <PlaceDisk placeId={place.id} host={props.host} mobile={props.mobile} size={props.size} describe={props.describe} testID={id("disk")} />
-        {running + stopped > 0 ? (
-          <Text class={`${META} text-muted-foreground`}>{t("settings.openchamber.spaces.places.spaceCount", { running, stopped })}</Text>
+        {running() + stopped() > 0 ? (
+          <Text class={`${META} text-muted-foreground`}>{t("settings.openchamber.spaces.places.spaceCount", { running: running(), stopped: stopped() })}</Text>
         ) : props.journeyError ? (
           <Text testID={id("journey-error")} class={`${META} text-status-error`}>{t("spaces.page.loadFailed", { reason: props.describe(props.journeyError) })}</Text>
         ) : null}
-        {gone.length ? (
+        <If when={gone().length > 0}>
           <View class="gap-1 pt-1">
             <Text class="text-[13.5px] leading-5 text-foreground">{t("settings.openchamber.spaces.places.leftBehind")}</Text>
-            {gone.map(row)}
+            <Each of={gone()} key={(entry) => entry.id}>
+              {(entry) => <PlaceSpaceRow testID={id(`space-${entry().id}`)} entry={entry()} mobile={props.mobile} describe={props.describe} />}
+            </Each>
           </View>
-        ) : null}
+        </If>
       </>
     );
   };
@@ -454,7 +427,7 @@ export function SpacePlacesSettings(props: SpacePlacesSettingsProps = {}) {
   const mobile = select(useUIStore, (state) => state.isMobile);
   const places = readOnChange((abort) => props.host?.listPlaces(abort));
   const id = (suffix: string) => part(props.testID, suffix);
-  const describe = (failure: Failure, machine?: string) => (props.failureText ?? describeFailure)(failure, machine);
+  const describe: DescribeSpaceFailure = (failure, params) => (props.failureText ?? describeFailure)(failure, params);
   const size = (bytes: number) => (props.diskSize ?? sizeInBytes)(bytes);
   const refresh = () => { void props.host?.refreshJourney().catch(() => {}); };
   const retry = () => {
@@ -482,7 +455,7 @@ export function SpacePlacesSettings(props: SpacePlacesSettingsProps = {}) {
     const ssh = current.value.find((place) => place.id === SSH_PLACE);
     const field = () => <MachineField machine={ssh?.machine ?? null} host={props.host} describe={describe} onChange={machineChanged} testID={id("machine")} />;
     const spacesAt = (placeId: string) => props.spaces?.filter((entry) => entry.placeId === placeId);
-    const leftBehind = ssh ? [] : spacesAt(SSH_PLACE) ?? [];
+    const leftBehind = () => ssh ? [] : spacesAt(SSH_PLACE) ?? [];
     return (
       <View class="gap-6">
         {current.value.map((place) => (
@@ -505,11 +478,13 @@ export function SpacePlacesSettings(props: SpacePlacesSettingsProps = {}) {
           <SettingsControlGroup title={t("settings.openchamber.spaces.places.machine.title")}>
             <View class="gap-2">
               {field()}
-              {leftBehind.length ? (
-                <View class="gap-1 pt-1">{leftBehind.map((entry) => (
-                  <PlaceSpaceRow testID={id(`unassigned-${entry.id}`)} entry={entry} mobile={mobile()} describe={describe} />
-                ))}</View>
-              ) : null}
+              <If when={leftBehind().length > 0}>
+                <View class="gap-1 pt-1">
+                  <Each of={leftBehind()} key={(entry) => entry.id}>
+                    {(entry) => <PlaceSpaceRow testID={id(`unassigned-${entry().id}`)} entry={entry()} mobile={mobile()} describe={describe} />}
+                  </Each>
+                </View>
+              </If>
             </View>
           </SettingsControlGroup>
         )}

@@ -18,7 +18,7 @@ import { MobileDeleteWorktreeDialog } from "./mobile-delete-worktree-dialog";
 import { MobileFullscreenSurface } from "./mobile-fullscreen-surface";
 import { ProjectPicture } from "./project-picture";
 import { ScrollableOverlay } from "./scrollable-overlay";
-import { SpaceRow } from "./space-row";
+import { SpaceRowHost } from "./space-row-host";
 import { toast } from "./toast";
 import { TooltipContent } from "./tooltip";
 
@@ -228,7 +228,7 @@ export function MobileProjectEditSurface(props: MobileProjectEditSurfaceProps) {
         <View testID={part(props.testID, "spaces")} class="flex-col gap-2">
           <Text class={labelClass}>{t("mobile.projectEdit.spacesTitle")}</Text>
           {props.projectSpaces?.length === 0 ? <Text class={metaClass}>{t("spaces.page.empty")}</Text> : null}
-          {props.projectSpaces?.map((entry) => <SpaceRow entry={entry} actions="sheet" />)}
+          <Each of={props.projectSpaces ?? []} key={(entry) => entry.id}>{(entry) => <SpaceRowHost entry={entry()} actions="sheet" />}</Each>
         </View>
       ) : null}
     </ScrollableOverlay>

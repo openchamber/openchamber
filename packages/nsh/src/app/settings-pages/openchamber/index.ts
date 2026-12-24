@@ -20,6 +20,7 @@ import { chatData } from "./chat";
 import { generalData } from "./general";
 import { notificationsData } from "./notifications";
 import { sessionsData } from "./sessions";
+import { spacesData } from "./spaces";
 import { tunnelData } from "./tunnel";
 import { voiceData } from "./voice";
 
@@ -54,6 +55,7 @@ export function openChamberChildSettings(section: OpenChamberSection): Accessor<
     case "shortcuts": return () => SHORTCUTS;
     case "voice": return voiceData();
     case "tunnel": return tunnelData();
+    case "spaces": return spacesData();
     default: return NONE;
   }
 }
