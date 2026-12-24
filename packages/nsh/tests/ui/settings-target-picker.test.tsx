@@ -79,6 +79,16 @@ describe("SettingsTargetPicker", () => {
     expect(app.layout(`id:${REMOTE}-item-local`)?.height).toBe(28);
   });
 
+  test("a machine that cannot be reached is marked offline, in the menu's own letter case", async () => {
+    const app = await openUnit("settings-target-picker");
+    const picker = "settings-target-picker-group-mobile-picker";
+    expect(app.texts()).not.toContain("offline");
+    await app.press(`id:${picker}`);
+    await opened(app, picker);
+    expect(app.texts().filter((text) => text.toLowerCase() === "offline")).toEqual(["offline"]);
+    expect(app.texts()).not.toContain("STUDIO MAC");
+  });
+
   test("choosing another machine selects it once for the picker's area and closes the menu", async () => {
     const app = await openUnit("settings-target-picker");
     await app.press(`id:${REMOTE}`);

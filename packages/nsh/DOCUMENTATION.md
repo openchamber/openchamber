@@ -388,7 +388,7 @@ Escape on a focused info hint closes only the hint. On a hint opened by hover it
 
 The chips of `SettingsChipGroup` open their hint on hover and on keyboard focus. A disabled chip takes neither, so its hint sits on a focusable wrapper around it. A link inside a chip's hint is `focusable={false}`: Tab goes from chip to chip, as in React. `Button` takes `focusable` for a button that answers keys but has no `onPress`, such as the drag handle of `SettingsSortableVisibilityList`. In that handle only the arrows repeat: a held Enter would drop the row it has just picked up.
 
-`SessionWorkSettings` returns its view directly. As a render function it would rebuild the day picker after a choice, and the picker would lose the focus it gets back. `OpenChamberPage` passes its sections `liveProps` for the same reason: spreading a changing object rebuilds the section and drops the focus inside it.
+`SessionWorkSettings` returns its view directly. As a render function it would rebuild the day picker after a choice, and the picker would lose the focus it gets back. `OpenChamberPage` passes its sections `liveProps` for the same reason: spreading a changing object rebuilds the section and drops the focus inside it. `SettingsMachinePicker` and `SettingsNavGroup` keep `shown` and `area` in a `computed`: each machine update brings a new target object, and reading it directly in the condition would rebuild the picker and close its open menu.
 
 ### Focus of a context menu opened from the keyboard
 

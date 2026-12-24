@@ -1,4 +1,4 @@
-import { context, platform, signal, Text, View, windowSize } from "nsh";
+import { computed, context, platform, signal, Text, View, windowSize } from "nsh";
 import type { JSX } from "nsh";
 import type { NodeMark } from "@/lib/locations/nodes-store";
 import type { SettingsTargetArea } from "@/lib/settings/machine-target";
@@ -63,7 +63,7 @@ export function SettingsMachinePicker(props: SettingsMachinePickerProps) {
   const select = SettingsTargetSelection();
   const open = signal(false);
   const machine = () => props.machine ?? null;
-  const shown = () => Boolean(machine()) || props.hasMachines === true;
+  const shown = computed(() => Boolean(machine()) || props.hasMachines === true);
   const localName = () => t("settings.machines.thisComputer");
   const name = () =>
     props.pending ? t("common.loading") : (props.nodes ?? []).find((node) => node.id === machine())?.name || machine() || localName();
@@ -72,12 +72,15 @@ export function SettingsMachinePicker(props: SettingsMachinePickerProps) {
     if (id !== (machine() ?? "local")) void select?.(props.area, id === "local" ? null : id, null);
   };
   const itemID = (id: string | null) => (props.testID ? `${props.testID}-item-${id ?? "local"}` : undefined);
-  const option = (id: string | null, label: string, online: boolean) => (
+  const option = (id: string | null, row: () => { label: string; online: boolean }) => (
     <DropdownMenuRadioItem
       testID={itemID(id)}
       value={id ?? "local"}
-      label={label}
-      disabled={!online}
+      leading={<View class={cx("size-1.5 shrink-0 rounded-full", row().online ? "bg-status-success" : "bg-muted-foreground")} />}
+      label={row().label}
+      detail={row().online ? undefined : t("settings.view.nav.machineOffline")}
+      detailClass="ps-2"
+      disabled={!row().online}
       closeOnSelect
       class={cx("items-center", touch && "min-h-11")}
     />
@@ -87,7 +90,7 @@ export function SettingsMachinePicker(props: SettingsMachinePickerProps) {
       <Tooltip side="top" sideOffset={6} triggerClass="min-w-0 shrink" content={hint()} testID={props.testID ? `${props.testID}-tooltip` : undefined}>
         <DropdownMenu
           align="end"
-          contentClass="w-max min-w-44 max-w-80"
+          contentClass="w-max min-w-44 max-w-80 normal-case tracking-normal font-normal"
           onOpenChange={(next) => {
             open.set(next);
             if (next && props.pending) void refreshRecentGlobalSessions();
@@ -109,8 +112,10 @@ export function SettingsMachinePicker(props: SettingsMachinePickerProps) {
           }
         >
           <DropdownMenuRadioGroup value={machine() ?? "local"} onValueChange={(value) => choose(String(value))}>
-            {option(null, localName(), true)}
-            {(props.nodes ?? []).map((node) => option(node.id, node.name || node.id, node.reach === "online"))}
+            {option(null, () => ({ label: localName(), online: true }))}
+            <Each of={props.nodes ?? []} key={(node) => node.id}>
+              {(node) => option(node().id, () => ({ label: node().name || node().id, online: node().reach === "online" }))}
+            </Each>
           </DropdownMenuRadioGroup>
         </DropdownMenu>
       </Tooltip>
@@ -149,7 +154,7 @@ export type SettingsNavGroupProps = SettingsMachineTarget & {
 };
 
 export function SettingsNavGroup(props: SettingsNavGroupProps) {
-  const area = () => props.area ?? null;
+  const area = computed(() => props.area ?? null);
   const title = () => t(`settings.view.nav.group.${props.group}`);
   const headerTypeScale = () => {
     if (!props.mobile) return "text-[13.5px] leading-[20px] font-medium";

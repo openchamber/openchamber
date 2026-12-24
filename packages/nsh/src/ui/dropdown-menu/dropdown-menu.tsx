@@ -1,4 +1,4 @@
-import { cleanup, context, effect, keymap, signal, Text, untracked, View } from "nsh";
+import { cleanup, context, effect, keymap, signal, Text, untracked, View, windowSize } from "nsh";
 import type { Bounds, JSX, ViewRef } from "nsh";
 import { Menu, MenuItem, MenuSeparator, Popover, Submenu } from "nsh/base";
 import type { Align, MenuProps, OpenChangeReason, Placement } from "nsh/base";
@@ -78,6 +78,8 @@ const MenuRegistry = context<Registry | null>(null);
 export const MainCollisionBoundary = context<(() => ViewRef | null) | null>(null);
 
 const BASE_UI_COLLISION_PADDING = 5;
+
+const windowWidthCap = () => `max-w-[${windowSize().width - 2 * BASE_UI_COLLISION_PADDING}px]`;
 const MenuLevel = context<number>(0);
 
 export function DropdownMenuSearchInput(props: InputProps) {
@@ -136,6 +138,8 @@ export const DROPDOWN_MENU_ORIGIN = {
 const ROW = "relative flex-row gap-2 rounded-[9px] text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] hover:bg-interactive-hover focus-visible:bg-interactive-hover";
 
 export const DROPDOWN_MENU_ITEM_CLASS = `group ${ROW} ${FOCUS_FILL} items-center px-2 py-1 disabled:bg-transparent disabled:opacity-50 data-destructive:text-destructive data-destructive:hover:bg-dropdown-item-destructive-hover data-destructive:focus-visible:bg-dropdown-item-destructive-hover`;
+
+const META_TEXT = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 
 const CHECKABLE_ITEM_CLASS = `group ${ROW} items-start py-1 ps-2 pe-8 disabled:bg-transparent disabled:opacity-50`;
 
@@ -197,7 +201,7 @@ export function DropdownMenu(props: DropdownMenuProps) {
       collisionBoundary={(props.constrainToMain ? main?.() : props.portalToBody ? null : dialog?.()) ?? undefined}
       collisionSide={props.collisionSide}
       onPosition={props.onPosition ? ({ placement, bounds, available }) => props.onPosition?.({ placement, bounds, available }) : undefined}
-      popupClass={[DROPDOWN_MENU_POPUP_CLASS, DROPDOWN_MENU_ORIGIN[side()][align()], props.contentClass].filter(Boolean).join(" ")}
+      popupClass={[DROPDOWN_MENU_POPUP_CLASS, DROPDOWN_MENU_ORIGIN[side()][align()], windowWidthCap(), props.contentClass].filter(Boolean).join(" ")}
       popupStartingClass={DROPDOWN_MENU_POPUP_STARTING_CLASS}
       popupEndingClass={DROPDOWN_MENU_POPUP_ENDING_CLASS}
       trigger={props.trigger}
@@ -236,10 +240,10 @@ export function DropdownMenuNavigation(props: { open: () => boolean; children?: 
   );
 }
 
-export function DropdownMenuLabel(props: { label: string; inset?: boolean; testID?: string }) {
+export function DropdownMenuLabel(props: { label: string; inset?: boolean; meta?: boolean; truncate?: boolean; testID?: string }) {
   return (
     <View testID={props.testID} class={`items-start px-2 py-1 ${props.inset ? "ps-8" : ""}`}>
-      <Text class="text-[13.5px] leading-[20px] font-medium text-muted-foreground">{props.label}</Text>
+      <Text class={`${props.meta ? META_TEXT : "text-[13.5px] leading-[20px] font-medium"} text-muted-foreground ${props.truncate ? "max-w-full truncate" : ""}`}>{props.label}</Text>
     </View>
   );
 }
@@ -305,6 +309,10 @@ type CheckableProps = {
   description?: string;
   /** A leading icon, as React's DropdownMenuCheckboxItem children carry (the diff view options row). */
   icon?: IconName;
+  leading?: JSX.Element;
+  detail?: string;
+  detailClass?: string;
+  truncate?: boolean;
   disabled?: boolean;
   closeOnSelect?: boolean;
   testID?: string;
@@ -328,12 +336,14 @@ function CheckableItem(props: CheckableProps & { role: "menuitemcheckbox" | "men
         class={[CHECKABLE_ITEM_CLASS, props.class].filter(Boolean).join(" ")}
       >
         {props.icon ? <Icon name={props.icon} class="size-4" /> : null}
-        {props.description === undefined ? <Text class="min-w-0 shrink">{props.label}</Text> : (
+        {props.leading}
+        {props.description === undefined ? <Text class={`min-w-0 ${props.detail === undefined ? "shrink" : "flex-1"} ${props.truncate ? "truncate" : ""}`}>{props.label}</Text> : (
           <View class="min-w-0 shrink">
             <Text>{props.label}</Text>
             <Text class="max-w-48 text-[12.5px] leading-[18px] text-muted-foreground">{props.description}</Text>
           </View>
         )}
+        {props.detail === undefined ? null : <Text class={`shrink-0 ${META_TEXT} text-muted-foreground ${props.detailClass ?? ""}`}>{props.detail}</Text>}
         <CheckMark />
       </MenuItem>
     </View>
@@ -419,7 +429,7 @@ export function DropdownMenuSub(props: DropdownMenuSubProps) {
         alignOffset={DROPDOWN_MENU_SUB_ALIGN_OFFSET}
         collisionPadding={BASE_UI_COLLISION_PADDING}
         collisionBoundary={dialog?.() ?? undefined}
-        popupClass={[DROPDOWN_MENU_SUB_POPUP_CLASS, props.contentClass].filter(Boolean).join(" ")}
+        popupClass={[DROPDOWN_MENU_SUB_POPUP_CLASS, windowWidthCap(), props.contentClass].filter(Boolean).join(" ")}
         disabled={disabled()}
         onOpenChange={({ open }) => props.onOpenChange?.(open)}
         trigger={
