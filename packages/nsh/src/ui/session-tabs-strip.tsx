@@ -2,9 +2,11 @@ import { computed, effect, PanResponder, platform, Scroll, signal, Text, View } 
 import type { JSX, ScrollRef } from "nsh";
 
 import { sessionTabRevealDelta, SESSION_TAB_EDGE_FADE_PX } from "@/components/layout/sessionTabReveal";
+import { useOptionalThemeSystem } from "@/contexts/useThemeSystem";
 import type { Session } from "@/lib/opencode/model";
 import { getRuntimeKey } from "@/lib/runtime-switch";
 import { getLeadAvatar } from "@/lib/sessionLead";
+import { themes } from "@/lib/theme/themes";
 import { resolveGlobalSessionDirectory, useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 import { useProjectsStore } from "@/stores/useProjectsStore";
 import { GLOBAL_SESSION_TAB_SCOPE, useSessionTabsStore } from "@/stores/useSessionTabsStore";
@@ -13,6 +15,7 @@ import { useSessionUIStore } from "@/sync/session-ui-store";
 
 import { t } from "../lib/i18n";
 import { select, snapshot } from "../state/bind";
+import { useHook } from "../state/hooks/use-hook";
 import { TooltipLabelWithShortcut } from "./action-toolbar/action-toolbar";
 import { ContextMenu } from "./context-menu";
 import { Icon } from "./icon";
@@ -80,6 +83,7 @@ type TabItemProps = {
   separator: boolean;
   dragOffset: number | undefined;
   strip: SessionTabsStripProps;
+  activeFill: () => string;
   onSelect: (tab: SessionTab) => void;
   onPin: (id: string) => void;
   onClose: (id: string) => void;
@@ -96,6 +100,7 @@ const NO_PROJECT_MARK: SessionProjectMark = { kind: "none" };
 
 const touch = platform.idiom === "phone" || platform.idiom === "pad";
 const TITLE_CLASS = "max-w-full text-start text-[13px] font-medium leading-[16px]";
+const TITLE_BOX = "-my-[3.25px] py-[3.25px]";
 const RTL_TEXT = /[֐-ࣿיִ-﷿ﹰ-﻿]/;
 const LTR_TEXT = /[A-Za-zÀ-ɏͰ-ϿЀ-ӿ]/;
 
@@ -107,6 +112,15 @@ const titleMask = (title: string) => {
 };
 
 const part = (testID: string | undefined, suffix: string) => (testID ? `${testID}-${suffix}` : undefined);
+
+function useActiveTabFill(): () => string {
+  const theme = useHook(() => useOptionalThemeSystem()?.currentTheme);
+  return () => {
+    const current = theme();
+    if (!current || !themes.includes(current)) return "bg-interactive-selection";
+    return current.metadata.variant === "light" ? "bg-foreground/7" : "bg-foreground/13";
+  };
+}
 
 function SessionTabItem(props: TabItemProps) {
   const menuOpen = signal(false);
@@ -232,7 +246,7 @@ function SessionTabItem(props: TabItemProps) {
               onPress={press}
               class={`relative flex h-7 w-full min-w-0 items-center rounded-md px-2 ${
                 props.isActive
-                  ? "bg-interactive-selection text-interactive-selection-foreground"
+                  ? `${props.activeFill()} text-interactive-selection-foreground`
                   : "text-muted-foreground hover:bg-interactive-hover hover:text-foreground"
               }`}
             >
@@ -283,7 +297,7 @@ function SessionTabItem(props: TabItemProps) {
                 }}
                 <View
                   testID={part(props.testID, "title")}
-                  class={`min-w-0 flex-1 overflow-hidden whitespace-nowrap ${props.isPreview && !props.suppressControls ? "italic" : ""}`}
+                  class={`min-w-0 flex-1 overflow-hidden whitespace-nowrap ${props.suppressControls ? "" : `${TITLE_BOX} ${props.isPreview ? "italic" : ""}`}`}
                   style={props.suppressControls ? undefined : { maskImage: titleMask(title()) }}
                 >
                   {props.isActive ? (
@@ -325,6 +339,7 @@ function SessionTabItem(props: TabItemProps) {
 }
 
 export function SessionTabsStrip(props: SessionTabsStripProps) {
+  const activeFill = useActiveTabFill();
   const tabIds = select(useSessionTabsStore, (state) => state.tabIds);
   const previewTabId = select(useSessionTabsStore, (state) => state.previewTabId);
   const currentSessionId = select(useSessionUIStore, (state) => state.currentSessionId);
@@ -535,6 +550,7 @@ export function SessionTabsStrip(props: SessionTabsStripProps) {
                 separator={separatorBefore(index)}
                 dragOffset={drag()?.id === tab.id ? drag()?.offset : undefined}
                 strip={props}
+                activeFill={activeFill}
                 onSelect={handleSelect}
                 onPin={(id) => snapshot(useSessionTabsStore).pinTab(id)}
                 onClose={handleClose}
@@ -559,12 +575,12 @@ export function SessionTabsStrip(props: SessionTabsStripProps) {
                 role="tab"
                 desktop={{ windowDrag: false }}
                 accessibilityState={{ selected: true }}
-                class="relative flex h-7 w-44 shrink-0 items-center rounded-md bg-interactive-selection px-2 text-interactive-selection-foreground"
+                class={`relative flex h-7 w-44 shrink-0 items-center rounded-md px-2 text-interactive-selection-foreground ${activeFill()}`}
                 onLayout={({ bounds }) => boxes.set(new Map(boxes()).set("draft", { x: bounds.origin.x, width: bounds.size.width }))}
               >
                 <Icon name="edit" class="me-1.5 size-3.5 shrink-0" />
                 <View
-                  class="min-w-0 flex-1 overflow-hidden whitespace-nowrap italic"
+                  class={`min-w-0 flex-1 overflow-hidden whitespace-nowrap italic ${TITLE_BOX}`}
                   style={{ maskImage: titleMask(draftFirstLine() || t("sessions.switcher.draftTitle")) }}
                 >
                   <Text class={`${TITLE_CLASS} italic`}>{draftFirstLine() || t("sessions.switcher.draftTitle")}</Text>
@@ -577,7 +593,7 @@ export function SessionTabsStrip(props: SessionTabsStripProps) {
                 role="tab"
                 desktop={{ windowDrag: false }}
                 accessibilityState={{ selected: true }}
-                class="relative flex h-7 w-44 shrink-0 items-center rounded-md bg-interactive-selection px-2"
+                class={`relative flex h-7 w-44 shrink-0 items-center rounded-md px-2 ${activeFill()}`}
               >
                 <View class="min-w-0 flex-1 overflow-hidden whitespace-nowrap">{props.children}</View>
               </View>

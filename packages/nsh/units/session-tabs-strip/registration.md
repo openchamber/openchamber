@@ -87,6 +87,10 @@ The SVG files `src/ui/icons/edit.svg` and `src/ui/icons/shield.svg` (written by 
 | `currentDirectory` | `useDirectoryStore.getState().currentDirectory` (`stores/useDirectoryStore.ts`, not admitted) | `null` |
 | `tabShortcut`, `closeTabShortcut`, `newChatShortcut` | the formatted shortcuts from `lib/shortcuts` (`getEffectiveShortcutPrefix`, `getEffectiveShortcutCombo`, `formatShortcutForDisplay`, not admitted; `isDesktopShell` picks `mod+w` for closing) | no shortcut in the tooltips |
 
+## Active tab fill
+
+React's theme provider adds a rule for its built-in themes (`lib/theme/themeLook.ts`): the active tab, the draft tab and the pending tab take 7% of the text colour in a light theme and 13% in a dark one, in place of `interactive.selection`. An imported theme keeps its own selection colour. The strip reads the current theme from `ThemeSystemContext` to do the same. Neither fixture has a theme provider, so both draw `interactive.selection` there.
+
 ## Fixture
 
 The stores are global, so every frame shows the same eight tabs: the current one (its title is the strip's `children`, and it is marked unread, so it shows the unread dot React shows for a marked current tab), an unread one, a running lead, one waiting on a permission (a Hebrew title), a failed one, one waiting on a question, one whose title is being generated, and an untitled preview tab. The React fixture sets the session status and blocking requests stores, starts a never-ending title generation for the renaming tab (`runSessionTitleGeneration`) and provides the sync runtime context `useIsSessionAiRenamePending` reads; its menu item runs `closeOtherTabs` as the NSH fixture's does. The NSH fixture gives the same through the lifted props: unread and marked-unread computed from the sessions with `sync/session-unread`'s rule, and `closeSessionTab` / `activateSessionTabByIndex` doing what `lib/sessionTabs` does for global tabs, so closing a tab changes both sides alike.
