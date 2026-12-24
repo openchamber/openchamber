@@ -108,6 +108,7 @@ import {
   worktreeBranch,
 } from "./shell-state";
 import { CommentsProvider } from "../comments/CommentsProvider";
+import { createKeptPanes, KeptPanesContext, KeptPanesOwner } from "../context-panel/kept-panes";
 import { loadSurface } from "../load-surface";
 import { GlobalShortcuts } from "./global-shortcuts";
 import { OverviewHost } from "./overview";
@@ -329,23 +330,27 @@ export function AppShell(props: AppShellProps) {
     onClearGuestBadge: (pluginId) => snapshot(useGuestBadgeStore).clearBadge(pluginId),
   } satisfies ContextPanelRailProps;
   const renderPanelWindow = (returnToOwner: () => void) => {
+    const windowPanes = createKeptPanes();
     const rail: ContextPanelRailProps = Object.defineProperties(
       { testID: "context-window-rail", onReturnToOwner: returnToOwner },
       Object.getOwnPropertyDescriptors(railProps),
     );
     return (
       <ToasterScope.Provider value={CONTEXT_WINDOW_TOASTER}>
+      <KeptPanesContext.Provider value={windowPanes}>
         <View class="flex-1 text-[16px] leading-[1.5] antialiased">
           <ContextWindowLayout
             testID="context-window"
             effectiveDirectory={hooked().effectiveDirectory ?? ""}
             rail={rail}
+            paneOwner={<CommentsProvider><KeptPanesOwner panes={windowPanes} /></CommentsProvider>}
             renderPanel={(zone, variant) => (
               <CommentsProvider>{props.contextPanels?.({ zone, variant }) ?? null}</CommentsProvider>
             )}
           />
           <ContextWindowToaster />
         </View>
+      </KeptPanesContext.Provider>
       </ToasterScope.Provider>
     );
   };
@@ -461,8 +466,11 @@ export function AppShell(props: AppShellProps) {
   if (webPanel?.parent) {
     return <View class="flex-1 bg-background">{webPanel.ready() ? renderPanelWindow(webPanel.bringBack) : null}</View>;
   }
+  const panes = createKeptPanes();
   return (
     <ZoneDragContext.Provider value={zoneDrag}>
+    <KeptPanesContext.Provider value={panes}>
+    <KeptPanesOwner panes={panes} />
     <View
       testID={props.testID}
       class="relative h-full flex-row bg-background"
@@ -590,6 +598,7 @@ export function AppShell(props: AppShellProps) {
       </View>
       <ZoneDropOverlay testID={part(props.testID, "zone-drop")} drag={zoneDrag.overlay.drag} hovered={zoneDrag.overlay.hovered} pointer={zoneDrag.overlay.pointer} />
     </View>
+    </KeptPanesContext.Provider>
     </ZoneDragContext.Provider>
   );
 }

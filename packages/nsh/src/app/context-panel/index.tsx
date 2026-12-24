@@ -19,11 +19,10 @@ import { useEffectiveDirectory } from "@/hooks/useEffectiveDirectory";
 import { useGuestSurfaces, useGuestTabsInScope } from "@/hooks/useGuestSurfaces";
 import { useRuntimeAPIs } from "@/hooks/useRuntimeAPIs";
 import { traitsOf } from "@/lib/locations/traits";
-import { subscribeRuntimeEndpointWillChange } from "@/lib/runtime-switch";
 import { useBrowserFaviconStore } from "@/stores/useBrowserFaviconStore";
 import { useGitStatus } from "@/stores/useGitStore";
 
-import { createCloseTabPlace, RegisterCloseTabContext } from "../../host/close-tab-place";
+import { createCloseTabPlace } from "../../host/close-tab-place";
 import type { RegisterCloseTab } from "../../host/close-tab-place";
 import { t } from "../../lib/i18n";
 import { WORK_STATUS_COLUMN_WIDTH } from "../../ported/components/chat/work-status/useWorkStatusVisibility";
@@ -31,8 +30,9 @@ import { useRightSlotStore } from "../../ported/components/layout/rightSlot";
 import { withLocalReveal } from "../../sources/server-locality";
 import { memo, select, snapshot, track } from "../../state/bind";
 import { useHook } from "../../state/hooks/use-hook";
-import { ArrowKeyRegion, arrowKeyRegion, pressArrowKeyRegion } from "../../ui/arrow-key-region";
+import { arrowKeyRegion, pressArrowKeyRegion } from "../../ui/arrow-key-region";
 import { ContextPanel } from "../../ui/context-panel";
+import { createContextPanelHeaderSlot } from "../../ui/context-panel-header-slot";
 import { expandedChatSizeOf } from "../../ui/context-panel-size";
 import { DiffViewIcon } from "../../ui/diff-icon";
 import { FileTypeIcon } from "../../ui/file-type-icon";
@@ -40,14 +40,15 @@ import { GuestModePane } from "../../ui/guest-mode-pane";
 import { Icon } from "../../ui/icon";
 import { toast } from "../../ui/toast";
 import { useContextFileTabDrafts } from "../../ui/use-context-file-tab-drafts";
-import { TabDragOutContext, ZoneDragContext } from "../../ui/zone-drag";
+import { ZoneDragContext } from "../../ui/zone-drag";
 import type { TabDragOut } from "../../ui/zone-drag";
 import { LeadSurface } from "../lead/lead-panel";
 import { ReceivedPagesSurface, WorkflowsSurface } from "../surfaces";
 import { followViewedChat } from "../viewed-chats";
-import { guestTabsOf, keptGuestPanes, seenGuestTabs } from "./guest-panes";
+import { guestTabsOf, keptGuestPanes } from "./guest-panes";
+import { createKeptPanes, isMovable, KeptPanesContext, KeptPanesOwner } from "./kept-panes";
+import type { PaneHome } from "./kept-panes";
 import { BrowserPanel } from "../browser";
-import { RegisterFileTabClose, type CloseFileTabs } from "../files/tab-close";
 import { otherSideReserved } from "../other-side-zone";
 import { ChatSurface } from "./chat-surface";
 import { modeLabel, modeTabs, tabTexts } from "./panel-state";
@@ -91,6 +92,8 @@ function surfaceIcon(tab: ContextPanelTab, look: { favicons: Record<string, stri
 
 export function ContextPanelScreen(props: ContextPanelScreenProps) {
   const zone = (): ContextZone => props.zone ?? "right";
+  const sharedPanes = KeptPanesContext();
+  const panes = sharedPanes ?? createKeptPanes();
 
   const directory = useHook(() => useEffectiveDirectory() ?? "");
   const directoryKey = memo(() => normalizeContextPanelDirectoryKey(directory()));
@@ -165,14 +168,9 @@ export function ContextPanelScreen(props: ContextPanelScreenProps) {
     return useGitStatus(activeTab()?.mode === "pr" && key ? key : null)?.current ?? null;
   });
 
-  let closeFromEditor: CloseFileTabs | undefined;
-  const registerFileTabClose = (handler: CloseFileTabs) => {
-    closeFromEditor = handler;
-    return () => { if (closeFromEditor === handler) closeFromEditor = undefined; };
-  };
   const draftKeys = select(useFileDraftsStore, (state) => Object.keys(state.drafts), shallow);
   const drafts = () => useContextFileTabDrafts(directoryKey(), tabs(), {
-    closeFilesKeepingDrafts: closeFromEditor ?? closeFilesKeepingDrafts,
+    closeFilesKeepingDrafts: panes.closeFileTabs() ?? closeFilesKeepingDrafts,
     hasFileDraft: (path) => draftKeys().includes(fileDraftKey(path)),
   });
   const closeTabs = (ids: string[]) => drafts().closeTabsKeepingDrafts(ids);
@@ -180,15 +178,9 @@ export function ContextPanelScreen(props: ContextPanelScreenProps) {
   const closeTabPlace = createCloseTabPlace();
   const sharesMainRuntime = Boolean(props.variant) && platform.os !== "web";
   const registerCloseTab: RegisterCloseTab = sharesMainRuntime ? () => () => undefined : closeTabPlace.register;
-  const editorFile = signal<{ close: () => void } | null>(null);
-  const registerEditorFile: RegisterCloseTab = (close) => {
-    const file = { close };
-    editorFile.set(file);
-    return () => { if (untracked(editorFile) === file) editorFile.set(null); };
-  };
   const filesShown = memo(() => isOpen() && activeTab()?.mode === "file");
   effect(() => {
-    const file = editorFile();
+    const file = panes.editorFile();
     if (file && filesShown()) return registerCloseTab(file.close);
   });
   const shortcutTabId = memo(() => {
@@ -238,63 +230,44 @@ export function ContextPanelScreen(props: ContextPanelScreenProps) {
     return tab && !MULTI_INSTANCE_MODES.has(tab.mode) ? surfaceIcon(tab, { favicons: favicons(), guestSurfaces: guestSurfaces(), active: true, visible: true }) : undefined;
   };
   const arrowKeys = arrowKeyRegion(() => isOpen() && activeTab()?.mode === "file");
-  const filesContent = <RegisterCloseTabContext.Provider value={registerEditorFile}>
-    <RegisterFileTabClose.Provider value={registerFileTabClose}>
-      <ArrowKeyRegion.Provider value={arrowKeys}>{props.files}</ArrowKeyRegion.Provider>
-    </RegisterFileTabClose.Provider>
-  </RegisterCloseTabContext.Provider>;
-  const diffContent = (id: string, first: ContextPanelTab) => {
-    const render = props.diff;
-    if (!render) return undefined;
-    let last = first;
-    return untracked(() => render({
-      tab: () => {
-        last = tabs().find((tab) => tab.id === id) ?? last;
-        return last;
-      },
-      visible: () => isOpen() && activeTab()?.id === id,
-    }));
-  };
-  const terminalContent = () => {
-    const render = props.terminal;
-    return render ? untracked(() => render({
-      visible: () => isOpen() && activeTab()?.mode === "terminal",
-      onLastTabClosed: () => {
-        const tab = untracked(tabs).find((entry) => entry.mode === "terminal");
-        const key = untracked(directoryKey);
-        if (tab && key) snapshot(useUIStore).closeContextPanelTab(key, tab.id);
-      },
-    })) : undefined;
-  };
-  const walkthroughContent = () => {
-    const render = props.walkthrough;
-    if (!render) return undefined;
-    return untracked(() => render({
-      directory: () => tabs().find((tab) => tab.mode === "walkthrough")?.targetDirectory ?? directory(),
-      visible: () => isOpen() && activeTab()?.mode === "walkthrough",
-    }));
-  };
   const chatTab = memo(() => {
     const tab = activeTab();
     const sessionId = tab?.mode === "chat" ? getSessionIDFromDedupeKey(tab.dedupeKey) : null;
     return sessionId ? { sessionId, directory: tab?.targetDirectory ?? directory() } : null;
   }, (a, b) => a?.sessionId === b?.sessionId && a?.directory === b?.directory);
   followViewedChat(memo(() => (isOpen() ? chatTab() : null)));
-  const chatContent = () => {
-    const chat = chatTab();
-    return chat ? untracked(() => <ChatSurface sessionId={chat.sessionId} directory={chat.directory} panelDirectory={directory} testID={props.testID ? `${props.testID}-chat` : undefined} />) : undefined;
-  };
   const bodyTab = memo(activeTab, (a, b) => a === b || Boolean(a && b && a.id === b.id && a.mode === b.mode && a.targetPath === b.targetPath));
+  const GuestPaneOfTab = props.guestPane ?? GuestModePane;
+  const renderPane = ({ tab, zone: home, visible }: PaneHome): JSX.Element => {
+    const { id, mode, dedupeKey, targetDirectory } = untracked(tab);
+    const homeTestID = (part: string) => home().testID() ? `${home().testID()}-${part}` : undefined;
+    if (isPluginContextPanelMode(mode)) return <GuestPaneOfTab mode={mode} active={home().shownId() === id} panelOpen={home().panelOpen()} />;
+    switch (mode) {
+      case "chat": {
+        const sessionId = getSessionIDFromDedupeKey(dedupeKey);
+        return sessionId
+          ? <ChatSurface sessionId={sessionId} directory={targetDirectory ?? untracked(home().directory)} panelDirectory={() => home().directory()} testID={homeTestID("chat")} />
+          : null;
+      }
+      case "diff": return props.diff?.({ tab, visible }) ?? null;
+      case "walkthrough": return props.walkthrough?.({ directory: () => tab().targetDirectory ?? home().directory(), visible }) ?? null;
+      case "terminal": return props.terminal?.({
+        visible,
+        onLastTabClosed: () => {
+          const key = normalizeContextPanelDirectoryKey(untracked(() => home().directory()));
+          if (key) snapshot(useUIStore).closeContextPanelTab(key, untracked(tab).id);
+        },
+      }) ?? null;
+      case "git": return props.git ?? null;
+      case "file": return props.files ?? null;
+      case "browser": return <BrowserPanel directory={home().directory()} tabId={id} inContextWindow={Boolean(props.variant)} />;
+      default: return null;
+    }
+  };
   const retainedContent = () => {
     const tab = bodyTab();
+    if (tab && isMovable(tab)) return isPluginContextPanelMode(tab.mode) ? undefined : panes.place(panes.keyOf(tab, directory()));
     switch (tab?.mode) {
-      case "chat": return chatContent();
-      case "diff": return diffContent(tab.id, tab);
-      case "walkthrough": return walkthroughContent();
-      case "git": return props.git;
-      case "terminal": return <TabDragOutContext.Provider value={(isOutside) => startDrag("terminal", isOutside)}><RegisterCloseTabContext.Provider value={registerCloseTab}>{terminalContent()}</RegisterCloseTabContext.Provider></TabDragOutContext.Provider>;
-      case "file": return filesContent;
-      case "browser": return <BrowserPanel directory={directory()} tabId={tab.id} inContextWindow={Boolean(props.variant)} />;
       case "pr": return tab.targetPath ? (
         <TrackerTab
           testID={props.testID ? `${props.testID}-tracker` : undefined}
@@ -316,31 +289,19 @@ export function ContextPanelScreen(props: ContextPanelScreenProps) {
   };
 
   const guestTabs = memo(() => guestTabsOf(tabs(), (mode) => zoneOfMode(placement() ?? {}, mode) === zone()));
-  let lastGuestId: string | null = null;
-  const shownGuestId = memo(() => {
+  let lastShownId: string | null = null;
+  const shownTabId = memo(() => {
     const id = activeTab()?.id ?? null;
-    if (isOpen()) lastGuestId = id;
-    return id === lastGuestId ? id : null;
+    if (isOpen()) lastShownId = id;
+    return id === lastShownId ? id : null;
   });
-  const seenGuests = signal<ReadonlySet<string>>(new Set());
-  const runtimeGeneration = signal(0);
-  effect(() => {
-    runtimeGeneration();
-    seenGuests.set(seenGuestTabs(untracked(seenGuests), guestTabs(), shownGuestId()));
-  });
-  cleanup(subscribeRuntimeEndpointWillChange(({ runtimeKey, previousRuntimeKey }) => {
-    if (runtimeKey === previousRuntimeKey) return;
-    seenGuests.set(new Set());
-    runtimeGeneration.update((count) => count + 1);
-  }));
-  const keptGuests = memo(() => keptGuestPanes(guestTabs(), seenGuests(), shownGuestId()));
+  const keptGuests = memo(() => keptGuestPanes(guestTabs(), panes.seenGuests(), shownTabId()).map((guest) => ({ ...guest, key: panes.keyOf(guest, "") })));
   const guestsPanelOpen = memo(() => zoneView().isOpen || isZoneDisplaced(directoryKey(), zone()));
-  const GuestPaneOfTab = props.guestPane ?? GuestModePane;
   const keptContent = (
-    <Each of={keptGuests()} key={(pane) => `${untracked(runtimeGeneration)}:${pane.id}`}>
+    <Each of={keptGuests()} key={(pane) => pane.key}>
       {(pane) => (
         <View testID={props.testID ? `${props.testID}-guest-pane` : undefined} accessibilityElementsHidden={!pane().active} class={pane().active ? "absolute inset-0" : "invisible pointer-events-none absolute inset-0"}>
-          <GuestPaneOfTab mode={pane().mode} active={pane().active} panelOpen={guestsPanelOpen()} />
+          {panes.place(pane().key)}
         </View>
       )}
     </Each>
@@ -363,6 +324,23 @@ export function ContextPanelScreen(props: ContextPanelScreenProps) {
     zoneDrag?.setCard(ownZone, null);
   });
 
+  const bodyShown = signal(untracked(isOpen));
+  const toolbar = createContextPanelHeaderSlot();
+  panes.join(ownZone, {
+    directory,
+    tabs,
+    bodyTab: memo(() => isOpen() || bodyShown() ? activeTab() : null),
+    shownId: shownTabId,
+    isOpen: memo(isOpen),
+    panelOpen: guestsPanelOpen,
+    toolbar,
+    registerCloseTab,
+    arrowKeys,
+    testID: () => props.testID,
+    startDrag,
+    render: renderPane,
+  });
+
   const withKey = (run: (key: string) => void) => {
     const key = directoryKey();
     if (key) run(key);
@@ -370,8 +348,12 @@ export function ContextPanelScreen(props: ContextPanelScreenProps) {
   const ui = () => snapshot(useUIStore);
 
   return (
+    <>
+    {sharedPanes ? null : <KeptPanesOwner panes={panes} />}
     <ContextPanel
       testID={props.testID}
+      toolbarSlot={toolbar}
+      onBodyShown={bodyShown.set}
       zone={zone()}
       variant={props.variant}
       onDetach={props.onDetach}
@@ -440,5 +422,6 @@ export function ContextPanelScreen(props: ContextPanelScreenProps) {
         else ui().setContextZoneSize(zone(), size);
       }}
     />
+    </>
   );
 }

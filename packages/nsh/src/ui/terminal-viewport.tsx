@@ -23,6 +23,7 @@ import { select } from "../state/bind";
 import { terminalTrace, terminalTraceBytes, traceTerminalWrite, traceInputAllowed } from "../testbuild/terminal-trace";
 import { ContextMenu, ContextMenuItem } from "./context-menu";
 import { plainToast as toast } from "./toast";
+import { PaneZoneContext } from "./zone-pane";
 
 type TerminalSize = { cols: number; rows: number };
 type TerminalFont = { family: string; size: number };
@@ -421,8 +422,10 @@ export function TerminalViewport(props: TerminalViewportProps) {
     if (!visible()) native()?.node.blur();
   });
 
+  const paneZone = PaneZoneContext();
   effect(() => {
     props.sessionKey;
+    paneZone();
     if (props.autoFocus === false || !visible() || !surface()) return;
     const timer = setTimeout(focus, 0);
     cleanup(() => clearTimeout(timer));

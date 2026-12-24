@@ -27,6 +27,7 @@ export type ContextWindowLayoutProps = {
   desktop?: { macosMajor?: number; framelessControlsSide?: Side };
   windowControls?: Omit<Parameters<typeof WindowsWindowControls>[0], "visible" | "position">;
   panels?: Partial<Record<ContextZone, PanelInputs>>;
+  paneOwner?: JSX.Element;
   renderPanel?: (zone: ContextZone, variant: "center" | "side") => JSX.Element;
   rail?: RailInputs;
   panes?: Parameters<typeof ContextSurfacePanes>[0];
@@ -102,6 +103,7 @@ export function ContextWindowLayout(props: ContextWindowLayoutProps) {
                 )}
               </View>
               {centerZone() === "right" ? null : panel("right", "side")}
+              {props.paneOwner}
               {!props.renderPanel || props.panes ? <ContextSurfacePanes {...(props.panes ?? {})} /> : null}
               <ZoneDropOverlay drag={zoneDrop().drag} hovered={zoneDrop().hovered} pointer={zoneDrop().pointer} inContextWindow />
             </View>

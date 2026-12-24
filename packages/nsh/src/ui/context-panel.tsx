@@ -15,6 +15,7 @@ import { ContextMenu, ContextMenuItem, ContextMenuSeparator } from "./context-me
 import { ContextPagesHeader } from "./context-pages-header";
 import { ContextPanelOpenChatButton, ContextPanelOpenChatMenuItem } from "./context-panel-chat-actions";
 import { ContextPanelHeaderSlotProvider, createContextPanelHeaderSlot, useInContextPanelHeader } from "./context-panel-header-slot";
+import type { ContextPanelHeaderSlot } from "./context-panel-header-slot";
 import { ContextPanelRevealMenuItem } from "./context-panel-reveal-menu-item";
 import type { ContextPanelRevealMenuItemProps } from "./context-panel-reveal-menu-item";
 import { CLOSED_ZONE_SIZE, clampContextZoneSize, contextZoneSize, draggedTreeWidth } from "./context-panel-size";
@@ -60,6 +61,7 @@ export type ContextPanelProps = {
   modeLabel?: string;
   modeIcon?: JSX.Element;
   headerToolbar?: JSX.Element;
+  toolbarSlot?: ContextPanelHeaderSlot;
   retainedContent?: JSX.Element;
   keptContent?: JSX.Element;
   fileVisibility?: { tree: boolean; editor: boolean; treeSide: "left" | "right"; treeWidth: number; hasEditorFile: boolean };
@@ -79,6 +81,7 @@ export type ContextPanelProps = {
   onPressInside?: () => void;
   onFocusInside?: () => void;
   onCardRef?: (ref: ViewRef | null) => void;
+  onBodyShown?: (shown: boolean) => void;
   onHeaderDragOut?: (tab: ContextPanelTab) => TabDragOut | null;
   onCopyPath?: (path: string, relative: boolean) => void;
   fileReveal?: Pick<ContextPanelRevealMenuItemProps, "revealPath" | "isBrowserClient" | "foreignDisk">;
@@ -194,6 +197,7 @@ export function ContextPanel(props: ContextPanelProps) {
   const slides = () => animated() && !reduceMotion();
   const kept = signal(untracked(open));
   const cardLive = computed(() => open() || kept());
+  effect(() => props.onBodyShown?.(cardLive()));
   const opened = signal(untracked(open));
   effect(() => {
     if (open()) opened.set(true);
@@ -304,7 +308,7 @@ export function ContextPanel(props: ContextPanelProps) {
       : translate(CONTEXT_SURFACES.find((surface) => surface.mode === current)?.labelKey ?? "contextPanel.mode.context"));
   };
   const multiInstance = computed(() => MULTI_INSTANCE_MODES.has(mode() ?? ""));
-  const toolbar = createContextPanelHeaderSlot();
+  const toolbar = props.toolbarSlot ?? createContextPanelHeaderSlot();
   const headerSlot = () => !multiInstance() && !props.headerToolbar ? toolbar : null;
   let headerDrag: TabDragOut | null = null;
   let bareHeaderPressed = false;

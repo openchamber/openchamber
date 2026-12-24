@@ -9,6 +9,7 @@ import { PauseClock } from "./pause-clock";
 export const DockedPanelSurfaceContext = context(false);
 export const ZoneInteractiveContext = context<Accessor<boolean>>(() => true);
 export const ZoneClosingContext = context<Accessor<boolean>>(() => false);
+export const PaneZoneContext = context<Accessor<ContextZone | null>>(() => null);
 const ZoneInertContext = context<Accessor<boolean>>(() => false);
 
 export const useZoneInteractive = () => ZoneInteractiveContext()();
