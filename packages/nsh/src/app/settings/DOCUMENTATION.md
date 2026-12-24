@@ -39,6 +39,8 @@ The machine target takes the page as a function and builds it inside its provide
 
 NSH matches `keymap` bindings before delivering `captureKeys` events. While Find by key or the Edit recorder has focus, the shortcut bridge releases its registered chords and any armed sequence, and Settings gives up its Escape binding. Blur, close and unmount release the capture so those bindings come back.
 
+In a browser `platform.os` is `web` on every system. The recorders therefore ask React's `isMacOS()` there, so Command on a Mac is recorded as `mod`, the way the bindings are stored.
+
 ## Layout
 
 ### Why the selected page owns its error boundary

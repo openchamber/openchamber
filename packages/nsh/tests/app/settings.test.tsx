@@ -1,10 +1,11 @@
 import { expect, open, test } from "nsh/test";
 
-const app = () => open("./settings-app.tsx", { platform: "macos", width: 1280, height: 800 });
+const app = (platform: "macos" | "linux" = "macos") => open("./settings-app.tsx", { platform, width: 1280, height: 800 });
 const shortcuts = "id:shortcuts-page-shortcuts";
 
+// The test host delivers onKeyDown to a focused view only when it plays Linux; the recorders listen with it.
 async function openShortcuts() {
-  const settings = await app();
+  const settings = await app("linux");
   await settings.press("id:open");
   await settings.waitFor("text:registered about page");
   await settings.press("id:settings-view-nav-shortcuts");

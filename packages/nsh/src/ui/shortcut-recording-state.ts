@@ -1,5 +1,6 @@
 import { keymap, platform } from "nsh";
 import type { ShortcutCombo } from "@/lib/shortcuts";
+import { isMacOS } from "@/lib/utils";
 
 export interface RecordingKeyboardEvent {
   altKey: boolean;
@@ -27,7 +28,7 @@ interface RecordingOptions {
 
 export const DEFAULT_MAX_KEY_COUNT = 3;
 export const emptyRecording: ShortcutRecordingState = { chords: [], livePreview: null, settled: false };
-export const usesMacShortcutModifiers = () => platform.os === "macos" || platform.os === "ios";
+export const usesMacShortcutModifiers = () => platform.os === "macos" || platform.os === "ios" || (platform.os === "web" && isMacOS());
 
 const MODIFIER_KEYS = ["meta", "control", "shift", "alt"];
 const NATIVE_KEY_TOKENS = new Map([
