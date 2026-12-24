@@ -10,6 +10,7 @@ import type {
   SourceControlCapabilities,
   SourceControlReadContext,
 } from '@/lib/api/types';
+import type { MergeBypass } from '@/lib/source-control/types';
 import type { SourceControlProviderDescriptor } from '@/lib/source-control/providers/descriptor';
 
 const browser = new Window({ url: 'http://localhost/' });
@@ -70,7 +71,7 @@ const capabilities: SourceControlCapabilities = {
 };
 
 let sent: string[] = [];
-let payloads: Array<{ target: { head?: string; base?: string; headSha?: string } }> = [];
+let payloads: Array<{ target: { head?: string; base?: string; headSha?: string }; bypassRules?: boolean }> = [];
 
 const receipt = (input: { repositoryId: string; bindingRevision: number; primaryRemote: string }) => ({
   status: 'succeeded' as const,
@@ -91,6 +92,8 @@ type RenderOptions = {
   shown?: RepositoryChangeRequestReference;
   setBase?: () => Promise<void>;
   onChanged?: () => Promise<void>;
+  mergeBypass?: MergeBypass;
+  refuseMerge?: string;
 };
 
 async function render(options: RenderOptions = {}) {
@@ -117,7 +120,7 @@ async function render(options: RenderOptions = {}) {
       capabilities: async () => capabilities,
       projectBranches: async () => ['main', 'release'],
       changeRequestSetBase: async (input) => { sent.push('base'); payloads.push(input); await options.setBase?.(); return receipt(input); },
-      changeRequestMerge: async (input) => { sent.push('merge'); return { ...receipt(input), result: { merged: true } }; },
+      changeRequestMerge: async (input) => { sent.push('merge'); payloads.push(input); if (options.refuseMerge) throw new Error(options.refuseMerge); return { ...receipt(input), result: { merged: true } }; },
       changeRequestUpdateBranch: async (input) => { sent.push('update'); payloads.push(input); return receipt(input); },
       changeRequestRebase: async (input) => { sent.push('rebase'); payloads.push(input); return receipt(input); },
     },
@@ -139,6 +142,7 @@ async function render(options: RenderOptions = {}) {
               onChanged={onChanged}
               worktreeAvailable
               branchWriteAccess={access.branchWriteAccess}
+              mergeBypass={options.mergeBypass}
             />
           </RuntimeAPIContext.Provider>
         </I18nProvider>
@@ -263,5 +267,64 @@ describe('one write at a time on a change request', () => {
 
     expect(sent).toEqual(['base']);
     expect(payloads[0]?.target).toMatchObject({ number: pull.number, head: 'feature', base: 'main' });
+  });
+});
+
+describe('merging past the branch rules', () => {
+  const mergeBypass: MergeBypass = { headSha: pull.headSha, holds: [{ kind: 'review' }, { kind: 'checks', names: ['build'] }] };
+  const openMenu = async () => {
+    const trigger = host.querySelector<HTMLButtonElement>('button[aria-label="Merge method"]');
+    expect(trigger).not.toBeNull();
+    await act(async () => { trigger?.click(); });
+    await settle();
+  };
+  const bypassItem = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent?.includes('Merge past branch rules'));
+  const askToBypass = async () => {
+    await openMenu();
+    await act(async () => { bypassItem()?.click(); });
+    await settle();
+    return document.querySelector('[role="dialog"]');
+  };
+
+  test('is absent when the read offers no bypass, and for another commit than the one shown', async () => {
+    await render();
+    expect(host.querySelector('button[aria-label="Merge method"]')).toBeNull();
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    await render({ mergeBypass: { ...mergeBypass, headSha: 'a'.repeat(40) } });
+    expect(host.querySelector('button[aria-label="Merge method"]')).toBeNull();
+  });
+
+  test('names the pull request, the branch and the skipped rules, and sends nothing when cancelled', async () => {
+    await render({ mergeBypass });
+    const dialog = await askToBypass();
+    for (const text of ['#12', 'Login flow', 'main', 'A required approval is missing.', 'build']) expect(dialog?.textContent).toContain(text);
+    await act(async () => { button('Cancel', dialog ?? host)?.click(); });
+    expect(sent).toEqual([]);
+  });
+
+  test('sends the bypass for the commit shown only from its own confirmation', async () => {
+    await render({ mergeBypass });
+    const dialog = await askToBypass();
+    await act(async () => { button('Merge anyway', dialog ?? host)?.click(); });
+    await settle();
+    expect(payloads).toHaveLength(1);
+    expect(payloads[0]).toMatchObject({ bypassRules: true, target: { base: 'main', headSha: pull.headSha } });
+
+    await press('Create a merge commit');
+    const normal = document.querySelector('[role="dialog"]');
+    expect(normal?.textContent).not.toContain('rules');
+    await act(async () => { button('Merge', normal ?? host)?.click(); });
+    await settle();
+    expect(payloads).toHaveLength(2);
+    expect(payloads[1]).not.toHaveProperty('bypassRules');
+  });
+
+  test('a refused bypass sends nothing further', async () => {
+    await render({ mergeBypass, refuseMerge: 'Commits must have verified signatures.' });
+    const dialog = await askToBypass();
+    await act(async () => { button('Merge anyway', dialog ?? host)?.click(); });
+    await settle();
+    expect(sent).toEqual(['merge']);
   });
 });

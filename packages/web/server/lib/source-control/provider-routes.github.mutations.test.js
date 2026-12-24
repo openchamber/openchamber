@@ -712,7 +712,95 @@ describe('canonical GitHub mutations', () => {
     paths.length = 0;
     const classic = await request(app).post('/api/source-control/github/pr/merge').send({ ...mergeBody(account.accountId), idempotencyKey: 'request-two' }).expect(200);
     expect(classic.body.result).toEqual({ merged: true });
-    expect(paths).toEqual(['GET /repos/acme/app/pulls/7', 'PUT /repos/acme/app/pulls/7/merge-async', 'PUT /repos/acme/app/pulls/7/merge']);
+    expect(paths).toEqual(['GET /repos/acme/app/pulls/7', 'PUT /repos/acme/app/pulls/7/merge-async', 'POST /graphql', 'PUT /repos/acme/app/pulls/7/merge']);
+  });
+
+  describe('merging past the branch rules', () => {
+    const eligibility = (fields = {}) => ({
+      id: 'PR_7', state: 'OPEN', isDraft: false, headRefOid: 'abc123', mergeable: 'MERGEABLE', mergeStateStatus: 'BLOCKED',
+      viewerCanMergeAsAdmin: true, isInMergeQueue: false, mergeQueue: null, autoMergeRequest: null, ...fields,
+    });
+    const stubGitHub = ({ merge, classic, pull = {}, viewer = {} }) => {
+      const calls = [];
+      vi.stubGlobal('fetch', vi.fn(async (url, options) => {
+        const { pathname } = new URL(url);
+        const body = options.body ? JSON.parse(options.body) : null;
+        if (pathname === '/graphql') {
+          calls.push(body.query.includes('enablePullRequestAutoMerge') ? 'enable auto-merge' : 'read');
+          return body.query.includes('enablePullRequestAutoMerge')
+            ? jsonResponse({ data: { enablePullRequestAutoMerge: { pullRequest: { autoMergeRequest: { enabledAt: '2026-12-24T10:00:00Z' } } } } })
+            : jsonResponse({ data: { repository: { mergeQueue: null, pullRequest: eligibility(viewer) } } });
+        }
+        if (options.method === 'GET') return jsonResponse(pullRequest(pull));
+        calls.push({ path: pathname.split('/').at(-1), body });
+        return pathname.endsWith('/merge-async') ? merge() : classic();
+      }));
+      return calls;
+    };
+    const send = async (fields = {}) => {
+      const account = await auth.setGitHubAuth({ accessToken: 'token-one', user: { id: 1, login: 'actor' } });
+      const { app } = makeApp();
+      return request(app).post('/api/source-control/github/pr/merge').send({ ...mergeBody(account.accountId), ...fields });
+    };
+    const bypassed = { path: 'merge-async', body: { merge_method: 'merge', sha: 'abc123', merge_action: 'direct_merge', bypass_rules: true } };
+
+    it('asks GitHub to bypass, directly and for the commit shown, only when the request says so', async () => {
+      const calls = stubGitHub({ merge: () => jsonResponse({ status: 'merged', details: { message: 'Merged' } }) });
+      expect((await send({ bypassRules: true }).then((response) => response.body)).result).toEqual({ merged: true });
+      expect(calls).toEqual([bypassed]);
+      calls.length = 0;
+      expect((await send({ bypassRules: false, idempotencyKey: 'request-two' })).status).toBe(200);
+      expect(calls).toEqual([{ path: 'merge-async', body: { merge_method: 'merge', sha: 'abc123' } }]);
+    });
+
+    it.each([
+      ['a failed result', () => jsonResponse({ status: 'failed', details: { message: 'Commits must have verified signatures.' } }), 422],
+      ['a failed result sent as HTTP 400', () => jsonResponse({ status: 'failed', details: { message: 'Commits must have verified signatures.' } }, 400), 422],
+      ['an HTTP refusal', () => jsonResponse({ message: 'Commits must have verified signatures.' }, 403), 403],
+    ])('answers %s with GitHub\'s reason and leaves auto-merge off', async (_name, merge, status) => {
+      const calls = stubGitHub({ merge });
+      const response = await send({ bypassRules: true });
+      expect(response.status).toBe(status);
+      expect(response.body.error).toBe('Commits must have verified signatures.');
+      expect(calls).toEqual([bypassed]);
+    });
+
+    it('does not report a pull request GitHub left in the merge queue as merged or queued by the bypass', async () => {
+      stubGitHub({ merge: () => jsonResponse({ status: 'enqueued', details: { message: 'Already queued' } }) });
+      const response = await send({ bypassRules: true });
+      expect(response.status).toBe(409);
+      expect(response.body.error).toContain('merge queue');
+    });
+
+    it('never retries a refused normal merge as a bypass', async () => {
+      const calls = stubGitHub({ merge: () => jsonResponse({ status: 'failed', details: { message: 'Review required' } }) });
+      expect((await send()).body.result).toEqual({ merged: false, outcome: 'auto-merge' });
+      expect(JSON.stringify(calls)).not.toContain('bypass_rules');
+    });
+
+    it('keeps a normal merge off the classic endpoint while rules hold it for someone it would let through', async () => {
+      const classic = vi.fn(() => jsonResponse({ merged: true, message: 'Merged' }));
+      const missing = () => jsonResponse({ message: 'Not Found' }, 404);
+      stubGitHub({ merge: missing, classic });
+      expect((await send()).body.result).toEqual({ merged: false, outcome: 'auto-merge' });
+      stubGitHub({ merge: missing, classic, viewer: { mergeStateStatus: 'BEHIND' } });
+      const refused = await send({ idempotencyKey: 'request-two' });
+      expect(refused.status).toBe(405);
+      expect(classic).not.toHaveBeenCalled();
+      expect((await send({ bypassRules: true, idempotencyKey: 'request-three' })).body.result).toEqual({ merged: true });
+      expect(classic).toHaveBeenCalledTimes(1);
+    });
+
+    it('refuses a moved head, a missing head and a malformed or contradictory request before any merge', async () => {
+      const merge = vi.fn();
+      stubGitHub({ merge, pull: { head: { ...pullRequest().head, sha: 'moved' } } });
+      expect((await send({ bypassRules: true })).status).toBe(409);
+      expect((await send({ bypassRules: 'yes' })).status).toBe(400);
+      expect((await send({ bypassRules: true, cancel: true })).status).toBe(400);
+      const { headSha: _headSha, ...target } = mergeBody('x').target;
+      expect((await send({ bypassRules: true, target })).status).toBe(400);
+      expect(merge).not.toHaveBeenCalled();
+    });
   });
 
   it.each([
