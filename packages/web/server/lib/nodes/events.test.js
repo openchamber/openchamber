@@ -338,6 +338,30 @@ describe('createNodeEventSources', () => {
     expect(sessions.index.claimedBy('ses_unknown')).toBeNull();
   });
 
+  it('passes on a failed safety check only for a session the machine holds, with a bounded error', async () => {
+    const { events, streams, ui, sessions, injected } = start();
+    await events.follow();
+    await ui.next((event) => event.type === 'openchamber:node-queue-stream');
+    sessions.index.observeHostRecords([{ id: 'ses_hub' }]);
+    sessions.index.acceptList(`node:${NODE}`, [{ id: 'ses_held', location: { directory: '/home/me/repo' } }], { complete: true });
+    sessions.index.acceptList('node:111111111111', [{ id: 'ses_other', location: { directory: '/home/other/repo' } }], { complete: true });
+    const type = 'openchamber:routing.safety-skipped';
+    const skipped = (properties) => send(streams.control, { type, properties });
+    for (const sessionId of ['ses_hub', 'ses_other', 'ses_unknown', '', 42]) skipped({ sessionId, directory: null, error: 'Jev responded 500' });
+    for (const broken of [undefined, null, 42, { text: 'no' }]) skipped({ sessionId: 'ses_held', directory: null, error: broken });
+    send(streams.control, { type });
+    skipped({ sessionId: 'ses_held', directory: '/home/me/repo', error: 'Jev responded 500', nodeId: '111111111111' });
+    skipped({ sessionId: 'ses_held', directory: null, error: 'x'.repeat(10_000) });
+    send(streams.control, { type: 'openchamber:guests-changed' });
+    await ui.next((event) => event.type === 'openchamber:node-guests-changed');
+    expect(ui.seen.filter((event) => event.type === type)).toEqual([
+      { type, properties: { sessionId: 'ses_held', error: 'Jev responded 500' } },
+      { type, properties: { sessionId: 'ses_held', error: 'x'.repeat(300) } },
+    ]);
+    expect(injected.seen.some((event) => event.payload.type === type)).toBe(false);
+    expect(sessions.index.claimedBy('ses_unknown')).toBeNull();
+  });
+
   it('opens no streams for a relay-only machine nobody wants', async () => {
     const { events, streams } = start({ route: 'relay' });
     await events.follow();
