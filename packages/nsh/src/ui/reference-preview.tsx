@@ -17,10 +17,8 @@ import {
   repositoryStateLook,
 } from "@/components/references/referencePickerItems";
 import type { ReferencePickerItem } from "@/components/references/referencePickerItems";
-import { buildReferenceTimeline, sortCommentsByTime } from "@/components/references/referenceTimeline";
-import type { ReferenceCommentItem } from "@/components/references/referenceTimeline";
 import { foldTrackerCollapsibles } from "@/components/references/trackerCollapsibles";
-import type { CISummary, ChangeRequestListStatus, PullRequestStackLayer, RepositoryReference, RepositoryReferenceComment, RepositoryReferenceDetail, TrackerItem, TrackerItemSummary } from "@/lib/api/types";
+import type { CISummary, ChangeRequestListStatus, PullRequestStackLayer, RepositoryReference, RepositoryReferenceDetail, TrackerItem, TrackerItemSummary } from "@/lib/api/types";
 import { getRuntimeKey } from "@/lib/runtime-switch";
 import { joinProjectPath } from "@/lib/source-control/projectPath";
 import { unknownProviderDescriptor } from "@/lib/source-control/providers/descriptor";
@@ -51,6 +49,7 @@ import { DiscussionCategory, ReferenceLabelChips } from "./reference-picker-row"
 import type { ReferenceReviewsProps } from "./reference-reviews";
 import { PullDetailRows } from "./reference-pull-details";
 import type { RevisionChoice } from "./reference-pull-details";
+import { repositoryTimeline, trackerTimeline } from "./reference-timeline-entries";
 import { ScrollableOverlay } from "./scrollable-overlay";
 import { toast } from "./toast";
 import { Tooltip, TooltipPressable } from "./tooltip";
@@ -203,13 +202,6 @@ function ChangeFlags(props: { reference: RepositoryReference; testID?: string })
     );
   };
 }
-
-const reviewVerdictLabel = (review: "approved" | "changes_requested" | "dismissed") =>
-  review === "approved"
-    ? t("references.picker.preview.review.approved")
-    : review === "changes_requested"
-      ? t("references.picker.preview.review.changesRequested")
-      : t("references.picker.comment.dismissed");
 
 const mapDetail = <T, R>(state: CachedValue<T>, map: (value: T) => R): CachedValue<R> =>
   state.status === "ready" ? { status: "ready", value: map(state.value) } : state;
@@ -366,46 +358,8 @@ function RepositoryPreview(props: RepositoryPreviewProps) {
   const canReply = computed(() =>
     canReplyToReference(props.reference, props.detail) || (props.detail.status === "loading" && replyShownFor() === props.reference.url));
 
-  const comments = () =>
-    mapDetail(props.detail, (value) => {
-      const commentItem = (comment: RepositoryReferenceComment, key: string): ReferenceCommentItem => {
-        const location = comment.path ? `${comment.path}${comment.line ? `:${comment.line}` : ""}` : null;
-        const item: ReferenceCommentItem = {
-          kind: "comment",
-          key,
-          author: comment.author?.login ?? null,
-          avatarUrl: comment.author?.avatarUrl ?? null,
-          body: comment.body,
-          createdAt: comment.createdAt,
-          context: location ?? (comment.review && comment.review !== "commented" ? reviewVerdictLabel(comment.review) : null),
-          location,
-        };
-        if (comment.id !== undefined) item.id = comment.id;
-        if (comment.canUpdate !== undefined) item.canUpdate = comment.canUpdate;
-        if (comment.canDelete !== undefined) item.canDelete = comment.canDelete;
-        if (comment.answer) item.answer = comment.answer;
-        if (comment.excerpt) item.excerpt = comment.excerpt;
-        if (comment.thread) {
-          item.thread = {
-            ...comment.thread,
-            replies: comment.thread.replies.map((reply, index) => ({ ...commentItem(reply, `${key}/${index}`), context: null })),
-          };
-        }
-        return item;
-      };
-      return buildReferenceTimeline(
-        value.comments.map((comment, index) => commentItem(comment, `${comment.url}#${index}`)),
-        (value.pull?.commits ?? []).map((commit) => ({
-          sha: commit.sha,
-          headline: commit.headline,
-          author: commit.author?.login ?? commit.authorName,
-          avatarUrl: commit.author?.avatarUrl ?? null,
-          committedAt: commit.committedAt,
-          url: commit.url,
-        })),
-        value.references ?? [],
-      );
-    });
+  const readDetail = computed(() => props.detail);
+  const comments = computed(() => mapDetail(readDetail(), repositoryTimeline));
 
   const look = () => repositoryStateLook(props.reference, props.pullStatus.status === "ready" ? props.pullStatus.value : null);
   const labels = () => props.reference.labels.map((label) => ({ name: label.name, color: labelColor(label.color) }));
@@ -760,22 +714,9 @@ function TrackerPreview(props: {
       ? (issue().labels ?? full()?.labels ?? props.issue.labels ?? []).map((label) => ({ name: label.name, color: labelColor(label.color) }))
       : [];
   const parent = () => (capabilities().children ? issue().parent ?? full()?.parent ?? props.issue.parent ?? null : null);
-  const comments = () =>
-    mapDetail(props.detail, (value) => {
-      const items = (value.comments ?? []).map(
-        (comment): ReferenceCommentItem => ({
-          kind: "comment",
-          key: comment.id,
-          author: comment.author?.name ?? null,
-          avatarUrl: comment.author?.avatarUrl ?? null,
-          body: foldTrackerCollapsibles(comment.body),
-          createdAt: comment.createdAt,
-          context: null,
-          location: null,
-        }),
-      );
-      return display().newestFirst ? sortCommentsByTime(items, true) : items;
-    });
+  const readDetail = computed(() => props.detail);
+  const newestFirst = computed(() => display().newestFirst);
+  const comments = computed(() => mapDetail(readDetail(), (value) => trackerTimeline(value, newestFirst())));
 
   const footer = () =>
     props.footer ?? (

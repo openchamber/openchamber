@@ -70,28 +70,40 @@ export function ReferenceCommentsSection(props: ReferenceCommentsSectionProps) {
     const label = t(activeOption().labelKey);
     return filter === "all" ? label : `${label} · ${counts()[filter]}`;
   };
-  const showFilter = () => activity() && props.state.status === "ready" && allEntries().length > 0 && !threadsUnavailable();
+  const showFilter = computed(() => activity() && props.state.status === "ready" && allEntries().length > 0 && !threadsUnavailable());
+  const showLatest = computed(() => props.state.status === "ready" && props.total !== null && props.total > counts().comments);
+  const showAttachAll = computed(() => props.attachments !== undefined && props.state.status === "ready" && visibleComments().length > 0);
+  const shownBody = computed(() => {
+    if (props.state.status === "error") return "error";
+    if (props.state.status !== "ready") return "pending";
+    if (allEntries().length === 0 && !threadsUnavailable()) return "empty";
+    return visibleEntries().length === 0 && effectiveFilter() !== "all" ? "empty-filter" : "entries";
+  });
   const optionLabel = (value: ReferenceActivityFilter, labelKey: (typeof ACTIVITY_FILTER_OPTIONS)[number]["labelKey"]) =>
     (value === "all" ? t(labelKey) : `${t(labelKey)} ${counts()[value]}`);
 
   const body = () => {
-    const state = props.state;
-    if (state.status === "error") {
-      return <Text testID={testID("error")} class={`text-status-error-text ${META}`}>{t("references.picker.error.load", { error: state.error })}</Text>;
+    const shown = shownBody();
+    if (shown === "error") {
+      return (
+        <Text testID={testID("error")} class={`text-status-error-text ${META}`}>
+          {t("references.picker.error.load", { error: props.state.status === "error" ? props.state.error : "" })}
+        </Text>
+      );
     }
-    if (state.status !== "ready") {
+    if (shown === "pending") {
       return (
         <View testID={testID("pending")} class="flex-row items-center text-muted-foreground">
           <Icon name="loader-4" class="size-3.5 animate-spin" />
         </View>
       );
     }
-    if (allEntries().length === 0 && !threadsUnavailable()) {
+    if (shown === "empty") {
       return <Text testID={testID("empty")} class={`text-muted-foreground ${META}`}>{t("references.picker.preview.commentsEmpty")}</Text>;
     }
-    const filter = effectiveFilter();
-    if (visibleEntries().length === 0 && filter !== "all") {
-      return <Text testID={testID("empty-filter")} class={`text-muted-foreground ${META}`}>{t(EMPTY_FILTER_KEYS[filter])}</Text>;
+    if (shown === "empty-filter") {
+      const filter = effectiveFilter();
+      return filter === "all" ? null : <Text testID={testID("empty-filter")} class={`text-muted-foreground ${META}`}>{t(EMPTY_FILTER_KEYS[filter])}</Text>;
     }
     return (
       <ReferenceComments
@@ -137,12 +149,12 @@ export function ReferenceCommentsSection(props: ReferenceCommentsSectionProps) {
             </DropdownMenuRadioGroup>
           </DropdownMenu>
         ) : null}
-        {props.state.status === "ready" && props.total !== null && props.total > counts().comments ? (
+        {showLatest() ? (
           <Text class={cx(META, "font-normal", REFERENCE_META_TEXT)}>
-            {t("references.picker.preview.commentsLatest", { shown: counts().comments, total: props.total })}
+            {t("references.picker.preview.commentsLatest", { shown: counts().comments, total: props.total ?? 0 })}
           </Text>
         ) : null}
-        {props.attachments && visibleComments().length > 0 && props.state.status === "ready" ? (
+        {showAttachAll() ? (
           <View
             testID={testID("attach-all")}
             role="button"

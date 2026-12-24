@@ -1,4 +1,4 @@
-import { Image, openUrl, platform, signal, Text, View } from "nsh";
+import { computed, effect, Image, openUrl, platform, signal, Text, untracked, View } from "nsh";
 import type { JSX } from "nsh";
 
 import { commentDraft, commentDraftKey, forgetCommentDraft, rememberCommentDraft } from "@/components/references/referenceCommentDrafts";
@@ -101,12 +101,14 @@ function Spin(props: { class?: string }) {
   return <Icon name="loader-4" class={cx("size-3.5 animate-spin", props.class)} />;
 }
 
-function useCommentMenu(comment: ReferenceCommentItem, actions: ScopedCommentActions | undefined, revealClass: string, testID?: string) {
+function useCommentMenu(props: { comment: ReferenceCommentItem; shared: Shared; testID?: string }, revealClass: string) {
+  const { testID } = props;
+  const actions = () => props.shared.commentActions;
   const confirmDialog = useConfirmDialog({ cancel: t("dialog.common.actions.cancel") }, part(testID, "confirm"));
   const editing = signal<{ key: string; text: string } | null>(null);
   const busy = signal<"save" | "delete" | null>(null);
   let writing = false;
-  const draftKey = () => commentDraftKey(actions?.draftScope ?? "", comment.id);
+  const draftKey = () => commentDraftKey(actions()?.draftScope ?? "", props.comment.id);
   const draft = () => {
     const current = editing();
     return current?.key === draftKey() ? current.text : null;
@@ -116,23 +118,28 @@ function useCommentMenu(comment: ReferenceCommentItem, actions: ScopedCommentAct
     forgetCommentDraft(draftKey());
     setDraft(null);
   };
-  const conversation = actions !== undefined && isConversationComment(comment);
-  const canUpdate = conversation && comment.canUpdate !== false;
-  const canDelete = conversation && comment.canDelete !== false;
+  const conversation = () => actions() !== undefined && isConversationComment(props.comment);
+  const canUpdate = computed(() => conversation() && props.comment.canUpdate !== false);
+  const canDelete = computed(() => conversation() && props.comment.canDelete !== false);
+  const hasMenu = computed(() => canUpdate() || canDelete());
+  const isEditing = computed(() => draft() !== null);
   const changed = () => {
     const text = draft();
-    return text !== null && text.trim().length > 0 && text !== comment.body;
+    return text !== null && text.trim().length > 0 && text !== props.comment.body;
   };
 
   const save = async () => {
     const text = draft();
-    if (!actions || !changed() || text === null || writing) return;
+    const write = actions();
+    const { comment } = props;
+    const key = draftKey();
+    if (!write || !changed() || text === null || writing) return;
     writing = true;
     busy.set("save");
     try {
-      await actions.update(comment, text);
-      forgetCommentDraft(draftKey());
-      setDraft(null);
+      await write.update(comment, text);
+      forgetCommentDraft(key);
+      if (editing()?.key === key) editing.set(null);
     } catch (error) {
       toast.error(t("sourceBoard.comment.saveFailed"), { description: error instanceof Error ? error.message : String(error) });
     } finally {
@@ -142,7 +149,9 @@ function useCommentMenu(comment: ReferenceCommentItem, actions: ScopedCommentAct
   };
 
   const remove = async () => {
-    if (!actions || !canDelete || writing) return;
+    const write = actions();
+    const { comment } = props;
+    if (!write || !canDelete() || writing) return;
     const confirmed = await confirmDialog.confirm({
       title: t("sourceBoard.comment.deleteTitle"),
       message: t("sourceBoard.comment.deleteMessage"),
@@ -153,7 +162,7 @@ function useCommentMenu(comment: ReferenceCommentItem, actions: ScopedCommentAct
     writing = true;
     busy.set("delete");
     try {
-      await actions.remove(comment);
+      await write.remove(comment);
     } catch (error) {
       toast.error(t("sourceBoard.comment.deleteFailed"), { description: error instanceof Error ? error.message : String(error) });
     } finally {
@@ -162,7 +171,7 @@ function useCommentMenu(comment: ReferenceCommentItem, actions: ScopedCommentAct
     }
   };
 
-  const menu = canUpdate || canDelete ? (
+  const menu = () => hasMenu() ? (
     <View class="flex-row">
       <DropdownMenu
         align="end"
@@ -182,13 +191,13 @@ function useCommentMenu(comment: ReferenceCommentItem, actions: ScopedCommentAct
           </View>
         )}
       >
-        {canUpdate ? (
-          <DropdownMenuItem testID={part(testID, "edit")} onSelect={() => setDraft(commentDraft(draftKey()) ?? comment.body)}>
+        {canUpdate() ? (
+          <DropdownMenuItem testID={part(testID, "edit")} onSelect={() => setDraft(commentDraft(draftKey()) ?? props.comment.body)}>
             <Icon name="edit" class="me-1 size-3.5" />
             <Text>{t("sourceBoard.comment.edit")}</Text>
           </DropdownMenuItem>
         ) : null}
-        {canDelete ? (
+        {canDelete() ? (
           <DropdownMenuItem testID={part(testID, "delete")} onSelect={() => void remove()}>
             <Icon name="delete-bin" class="me-1 size-3.5" />
             <Text>{t("sourceBoard.comment.delete")}</Text>
@@ -199,36 +208,32 @@ function useCommentMenu(comment: ReferenceCommentItem, actions: ScopedCommentAct
     </View>
   ) : null;
 
-  const editor = () => {
-    const text = draft();
-    if (text === null) return null;
-    return (
-      <View testID={part(testID, "editor")} class="mt-2 gap-2">
-        <ReferenceMarkdownEditor
-          value={text}
-          onChange={(next: string) => {
-            rememberCommentDraft(draftKey(), next);
-            setDraft(next);
-          }}
-          onSubmit={() => void save()}
-          onCancel={closeEditor}
-          placeholder={t("sourceBoard.comment.edit")}
-          disabled={busy() !== null}
-          autoFocus
-          aria-label={t("sourceBoard.comment.edit")}
-        />
-        <View class="flex-row items-center justify-end gap-2">
-          <Button testID={part(testID, "edit-cancel")} size="sm" variant="ghost" onPress={closeEditor} disabled={busy() !== null} label={t("sourceBoard.comment.cancel")} />
-          <Button testID={part(testID, "edit-save")} size="sm" onPress={() => void save()} disabled={!changed() || busy() !== null}>
-            {busy() === "save" ? <Spin /> : null}
-            <Text>{t("sourceBoard.comment.save")}</Text>
-          </Button>
-        </View>
+  const editor = () => (
+    <View testID={part(testID, "editor")} class="mt-2 gap-2">
+      <ReferenceMarkdownEditor
+        value={draft() ?? ""}
+        onChange={(next: string) => {
+          rememberCommentDraft(draftKey(), next);
+          setDraft(next);
+        }}
+        onSubmit={() => void save()}
+        onCancel={closeEditor}
+        placeholder={t("sourceBoard.comment.edit")}
+        disabled={busy() !== null}
+        autoFocus
+        aria-label={t("sourceBoard.comment.edit")}
+      />
+      <View class="flex-row items-center justify-end gap-2">
+        <Button testID={part(testID, "edit-cancel")} size="sm" variant="ghost" onPress={closeEditor} disabled={busy() !== null} label={t("sourceBoard.comment.cancel")} />
+        <Button testID={part(testID, "edit-save")} size="sm" onPress={() => void save()} disabled={!changed() || busy() !== null}>
+          {busy() === "save" ? <Spin /> : null}
+          <Text>{t("sourceBoard.comment.save")}</Text>
+        </Button>
       </View>
-    );
-  };
+    </View>
+  );
 
-  return { menu, editor };
+  return { menu, hasMenu, editor, isEditing };
 }
 
 function Avatar(props: { author: string | null; avatarUrl: string | null; class: string; testID?: string }) {
@@ -257,9 +262,11 @@ function CommentBody(props: { comment: ReferenceCommentItem; shared: Shared; tes
     const rewrite = props.shared.rewriteMarkdown ?? around().rewrite;
     return rewrite ? rewrite(props.comment.body) : props.comment.body;
   };
+  const visible = computed(() => shown().trim().length > 0);
+  const suggestion = computed(() => (props.comment.location ? { excerpt: props.comment.excerpt ?? null } : null));
   return () =>
-    shown().trim() ? (
-      <MarkdownSuggestionContext.Provider value={props.comment.location ? { excerpt: props.comment.excerpt ?? null } : null}>
+    visible() ? (
+      <MarkdownSuggestionContext.Provider value={suggestion()}>
         <SimpleMarkdownRenderer
           testID={props.testID}
           content={shown()}
@@ -279,14 +286,16 @@ function CommentBody(props: { comment: ReferenceCommentItem; shared: Shared; tes
 function CommentRowActions(props: {
   comment: ReferenceCommentItem;
   onAttachComment?: (comment: ReferenceCommentItem) => void;
-  menu: JSX.Element;
+  menu: () => JSX.Element;
+  hasMenu: boolean;
   revealClass: string;
   testID?: string;
 }) {
-  if (!props.onAttachComment && !props.menu) return null;
-  return (
+  const canAttach = computed(() => props.onAttachComment !== undefined);
+  const shown = computed(() => canAttach() || props.hasMenu);
+  return () => shown() ? (
     <View class="ms-auto flex-row items-center gap-1">
-      {props.onAttachComment ? (
+      {canAttach() ? (
         <View tooltip={rowTooltip(t("contextTooltips.tracker.attachComment"))} class="flex-row">
           <View
             testID={part(props.testID, "attach")}
@@ -301,12 +310,16 @@ function CommentRowActions(props: {
       ) : null}
       {props.menu}
     </View>
-  );
+  ) : null;
 }
 
 function ReplyEntry(props: { reply: ReferenceCommentItem; shared: Shared; testID?: string }) {
   const reveal = "group-hover/reply:opacity-100";
-  const { menu, editor } = useCommentMenu(props.reply, props.shared.commentActions, reveal, props.testID);
+  const { menu, hasMenu, editor, isEditing } = useCommentMenu({
+    get comment() { return props.reply; },
+    shared: props.shared,
+    testID: props.testID,
+  }, reveal);
   const relative = () => relativeLabel(props.reply.createdAt, props.shared.now);
   return (
     <View testID={props.testID} class="group/reply min-w-0">
@@ -319,10 +332,11 @@ function ReplyEntry(props: { reply: ReferenceCommentItem; shared: Shared; testID
           comment={props.reply}
           onAttachComment={props.shared.onAttachComment}
           menu={menu}
+          hasMenu={hasMenu()}
           revealClass={reveal}
         />
       </View>
-      {() => editor() ?? <CommentBody testID={part(props.testID, "body")} comment={props.reply} shared={props.shared} />}
+      {() => isEditing() ? editor() : <CommentBody testID={part(props.testID, "body")} comment={props.reply} shared={props.shared} />}
     </View>
   );
 }
@@ -350,18 +364,21 @@ function ThreadRest(props: {
   const replying = signal(false);
   const text = signal("");
   const busy = signal<"reply" | "resolve" | "answer" | null>(null);
-  let shownResolved = props.thread.resolved;
   const writtenOn = signal<ReferenceCommentThread | null>(null);
   const settling = () => writtenOn() === props.thread;
   const actions = () => props.shared.threadActions;
 
-  const isOpen = () => {
-    if (shownResolved !== props.thread.resolved) {
-      shownResolved = props.thread.resolved;
-      open.set(!props.thread.resolved);
-    }
-    return open();
-  };
+  const resolved = computed(() => props.thread.resolved);
+  effect(() => open.set(!resolved()));
+  const view = computed(() => (open() ? "open" : props.editing() ? "editing" : "folded"));
+  const outdated = computed(() => props.thread.outdated === true);
+  const hasReplies = computed(() => props.thread.replies.length > 0);
+  const canReply = computed(() => actions()?.reply !== undefined && props.thread.canReply && !replying());
+  const canResolve = computed(() => actions()?.setResolved !== undefined && props.thread.canResolve);
+  const canAnswer = computed(() => actions()?.setAnswer !== undefined && props.comment.answer?.canChange === true);
+  const chosen = computed(() => props.comment.answer?.chosen === true);
+  const spinning = computed(() => busy() === "resolve" || settling());
+  const answerSpinning = computed(() => busy() === "answer" || settling());
 
   const count = () => props.thread.replies.length;
   const summary = () =>
@@ -408,8 +425,8 @@ function ThreadRest(props: {
   };
 
   return () => {
-    if (!isOpen()) {
-      if (props.editing()) return props.body();
+    if (view() === "editing") return props.body();
+    if (view() === "folded") {
       return (
         <View tooltip={rowTooltip(t("contextTooltips.tracker.showThread"))} class="min-h-[26px] flex-row items-start">
           <View
@@ -421,7 +438,7 @@ function ThreadRest(props: {
           >
             <Icon name="check" class="size-3.5 text-status-success" />
             <Text>{summary()}</Text>
-            {props.thread.outdated ? (
+            {outdated() ? (
               <View class={OUTDATED_CLASS}><Text>{t("review.card.outdated")}</Text></View>
             ) : null}
             <Icon name="arrow-right-s" class="size-3.5 opacity-70" />
@@ -429,18 +446,14 @@ function ThreadRest(props: {
         </View>
       );
     }
-    const answer = props.comment.answer;
-    const setAnswer = actions()?.setAnswer;
-    const spinning = busy() === "resolve" || settling();
-    const answerSpinning = busy() === "answer" || settling();
     return (
       <>
-        {props.body()}
-        {count() > 0 ? (
+        {props.body}
+        {hasReplies() ? (
           <View testID={part(props.testID, "replies")} class="mt-2 gap-3 border-s border-edge ps-3">
-            {props.thread.replies.map((reply, index) => (
-              <ReplyEntry testID={part(props.testID, `reply-${index}`)} reply={reply} shared={props.shared} />
-            ))}
+            <Each of={props.thread.replies} key={(reply) => reply.key}>{(reply, index) => (
+              <ReplyEntry testID={part(props.testID, `reply-${index()}`)} reply={reply()} shared={props.shared} />
+            )}</Each>
           </View>
         ) : null}
         {replying() ? (
@@ -477,10 +490,10 @@ function ThreadRest(props: {
           </View>
         ) : null}
         <View testID={part(props.testID, "actions")} class="mt-1 -ms-1.5 flex-row flex-wrap items-center gap-1">
-          {props.thread.outdated ? (
+          {outdated() ? (
             <View class={OUTDATED_CLASS}><Text>{t("review.card.outdated")}</Text></View>
           ) : null}
-          {actions()?.reply && props.thread.canReply && !replying() ? (
+          {canReply() ? (
             <ThreadAction
               testID={part(props.testID, "reply")}
               label={t("references.picker.thread.reply")}
@@ -490,27 +503,27 @@ function ThreadRest(props: {
               disabled={busy() !== null}
             />
           ) : null}
-          {actions()?.setResolved && props.thread.canResolve ? (
+          {canResolve() ? (
             <ThreadAction
               testID={part(props.testID, "resolve")}
-              label={t(props.thread.resolved ? "references.picker.thread.unresolve" : "references.picker.thread.resolve")}
-              tooltip={t(props.thread.resolved ? "contextTooltips.tracker.reopenThread" : "contextTooltips.tracker.resolveThread")}
-              icon={spinning ? <Spin /> : <Icon name={props.thread.resolved ? "arrow-go-back" : "check"} class="size-3.5" />}
+              label={t(resolved() ? "references.picker.thread.unresolve" : "references.picker.thread.resolve")}
+              tooltip={t(resolved() ? "contextTooltips.tracker.reopenThread" : "contextTooltips.tracker.resolveThread")}
+              icon={spinning() ? <Spin /> : <Icon name={resolved() ? "arrow-go-back" : "check"} class="size-3.5" />}
               onPress={() => void toggleResolved()}
               disabled={busy() !== null || settling()}
             />
           ) : null}
-          {setAnswer && answer?.canChange ? (
+          {canAnswer() ? (
             <ThreadAction
               testID={part(props.testID, "answer")}
-              label={t(answer.chosen ? "references.picker.discussion.unmarkAnswer" : "references.picker.discussion.markAnswer")}
-              tooltip={t(answer.chosen ? "contextTooltips.tracker.unmarkAnswer" : "contextTooltips.tracker.markAnswer")}
-              icon={answerSpinning ? <Spin /> : <Icon name={answer.chosen ? "arrow-go-back" : "checkbox-circle"} class="size-3.5" />}
+              label={t(chosen() ? "references.picker.discussion.unmarkAnswer" : "references.picker.discussion.markAnswer")}
+              tooltip={t(chosen() ? "contextTooltips.tracker.unmarkAnswer" : "contextTooltips.tracker.markAnswer")}
+              icon={answerSpinning() ? <Spin /> : <Icon name={chosen() ? "arrow-go-back" : "checkbox-circle"} class="size-3.5" />}
               onPress={() => void toggleAnswer()}
               disabled={busy() !== null || settling()}
             />
           ) : null}
-          {props.thread.resolved ? (
+          {resolved() ? (
             <ThreadAction
               testID={part(props.testID, "collapse")}
               label={t("references.picker.thread.collapse")}
@@ -527,9 +540,11 @@ function ThreadRest(props: {
 
 function CommentEntry(props: { comment: ReferenceCommentItem; shared: Shared; testID?: string }) {
   const reveal = "group-hover:opacity-100";
-  const { menu, editor } = useCommentMenu(props.comment, props.shared.commentActions, reveal, props.testID);
+  const { menu, hasMenu, editor, isEditing } = useCommentMenu(props, reveal);
   const relative = () => relativeLabel(props.comment.createdAt, props.shared.now);
-  const body = () => editor() ?? <CommentBody testID={part(props.testID, "body")} comment={props.comment} shared={props.shared} />;
+  const threads = computed(() => (props.comment.thread ? [props.comment.thread] : []));
+  const hasThread = computed(() => threads().length > 0);
+  const body = () => isEditing() ? editor() : <CommentBody testID={part(props.testID, "body")} comment={props.comment} shared={props.shared} />;
   return (
     <>
       <Avatar
@@ -553,22 +568,21 @@ function CommentEntry(props: { comment: ReferenceCommentItem; shared: Shared; te
           comment={props.comment}
           onAttachComment={props.shared.onAttachComment}
           menu={menu}
+          hasMenu={hasMenu()}
           revealClass={reveal}
         />
       </View>
-      {() => {
-        const thread = props.comment.thread;
-        return thread ? (
-          <ThreadRest
-            testID={part(props.testID, "thread")}
-            comment={props.comment}
-            thread={thread}
-            body={body}
-            editing={() => editor() !== null}
-            shared={props.shared}
-          />
-        ) : body();
-      }}
+      <Each of={threads()} key={() => "thread"}>{(thread) => (
+        <ThreadRest
+          testID={part(props.testID, "thread")}
+          comment={props.comment}
+          thread={thread()}
+          body={body}
+          editing={isEditing}
+          shared={props.shared}
+        />
+      )}</Each>
+      {() => hasThread() ? null : body()}
     </>
   );
 }
@@ -673,37 +687,42 @@ function CommitGroup(props: { group: ReferenceCommitGroup; shared: Shared; testI
   );
 }
 
+function Entry(props: { entry: ReferenceTimelineEntry; shared: Shared; testID?: string }) {
+  const comments = computed(() => (props.entry.kind === "comment" ? [props.entry] : []));
+  const commits = computed(() => (props.entry.kind === "commits" ? [props.entry] : []));
+  const references = computed(() => (props.entry.kind === "reference" ? [props.entry] : []));
+  return (
+    <>
+      <Each of={comments()} key={(entry) => entry.key}>{(entry) => <CommentEntry testID={props.testID} comment={entry()} shared={props.shared} />}</Each>
+      <Each of={commits()} key={(entry) => entry.key}>{(entry) => <CommitGroup testID={props.testID} group={entry()} shared={props.shared} />}</Each>
+      <Each of={references()} key={(entry) => entry.key}>{(entry) => <ReferenceEntry testID={props.testID} entry={entry()} shared={props.shared} />}</Each>
+    </>
+  );
+}
+
 export function ReferenceComments(props: ReferenceCommentsProps) {
-  const shared = (): Shared => ({
-    now: props.now,
-    links: props.links ?? NO_LINKS,
-    rewriteMarkdown: props.rewriteMarkdown,
-    emojiShortcodesOf: props.emojiShortcodesOf,
-    openLink: props.openLink ?? ((url) => void openUrl(url)),
-    onAttachComment: props.onAttachComment,
-    threadActions: props.threadActions,
-    commentActions: props.commentActions,
-  });
+  const shared: Shared = {
+    get now() { return props.now; },
+    get links() { return props.links ?? NO_LINKS; },
+    get rewriteMarkdown() { return props.rewriteMarkdown; },
+    get emojiShortcodesOf() { return props.emojiShortcodesOf; },
+    get openLink() { return props.openLink ?? ((url: string) => void openUrl(url)); },
+    get onAttachComment() { return props.onAttachComment; },
+    get threadActions() { return props.threadActions; },
+    get commentActions() { return props.commentActions; },
+  };
   return (
     <View testID={props.testID}>
-      {() =>
-        props.entries.map((entry, index) => {
-          const isLast = index === props.entries.length - 1;
-          const id = part(props.testID, entry.key);
-          return (
-            <View testID={id} class={cx("group relative ps-9", isLast ? "pb-0" : "pb-4")}>
-              {!isLast ? <View class="absolute bottom-1 start-3 top-8 w-px bg-edge" /> : null}
-              {entry.kind === "commits" ? (
-                <CommitGroup testID={id} group={entry} shared={shared()} />
-              ) : entry.kind === "reference" ? (
-                <ReferenceEntry testID={id} entry={entry} shared={shared()} />
-              ) : (
-                <CommentEntry testID={id} comment={entry} shared={shared()} />
-              )}
-            </View>
-          );
-        })
-      }
+      <Each of={props.entries} key={(entry) => entry.key}>{(entry, index) => {
+        const isLast = computed(() => index() === props.entries.length - 1);
+        const id = part(props.testID, untracked(entry).key);
+        return (
+          <View testID={id} class={cx("group relative ps-9", isLast() ? "pb-0" : "pb-4")}>
+            {!isLast() ? <View class="absolute bottom-1 start-3 top-8 w-px bg-edge" /> : null}
+            <Entry testID={id} entry={entry()} shared={shared} />
+          </View>
+        );
+      }}</Each>
     </View>
   );
 }

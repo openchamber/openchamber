@@ -44,6 +44,12 @@ let statuses = 0;
 let applied = 0;
 const record = () => void Storage.setItem(PULL_READS, JSON.stringify({ logs, statuses, applied }));
 
+const COMMENT = { author: { login: "mona" }, createdAt: "2026-12-20T09:00:00Z", canUpdate: false, canDelete: false, line: 3, review: null };
+const comments = [
+  { ...COMMENT, id: "1", body: "Folded remark", url: `${REPO}/pull/3#1`, path: "a.ts", thread: { id: "T1", resolved: true, canResolve: true, canReply: true, replies: [] } },
+  { ...COMMENT, id: "2", body: "Open remark", url: `${REPO}/pull/3#2`, path: "a.ts", thread: { id: "T2", resolved: false, canResolve: true, canReply: true, replies: [] } },
+];
+
 const pull = () => ({
   ...HOST, id: "acme/app#3", number: 3, project, title, body: "Keeps the actions visible.", url: `${REPO}/pull/3`,
   state: "open", draft: false, base: "main", head: "feature", headSha: "b".repeat(40), author: user,
@@ -71,7 +77,7 @@ const answers = {
   "/api/source-control/github/references/detail": () => ({
     connected: true,
     detail: {
-      number: 3, body: "Keeps the actions visible.", writeAccess: true, branchWriteAccess: true, comments: [], commentTotal: 0,
+      number: 3, body: "Keeps the actions visible.", writeAccess: true, branchWriteAccess: true, comments: host.params.threads ? comments : [], commentTotal: host.params.threads ? comments.length : 0,
       pull: { reviewDecision: null, reviewers: [], additions: 2, deletions: 1, changedFiles: 1, commits: [], commitTotal: 1 },
     },
   }),
