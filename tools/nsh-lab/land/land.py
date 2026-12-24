@@ -1308,6 +1308,14 @@ def replays(_):
             return start_replays()
 
 
+def tidy():
+    """Removes what landed from this Mac, apart from everybody: see tidy.py. It does nothing when it has just run."""
+    code = git("show", f"{SOURCE}:tools/nsh-lab/land/tidy.py", check=False)
+    if code.returncode == 0:
+        with (ROOT / "tidy.log").open("ab") as log:
+            subprocess.Popen([sys.executable, "-c", code.stdout.decode(), str(ROOT), TIP], stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True, cwd=ROOT)
+
+
 def start_replays():
     if owed() or late():
         with (ROOT / "replays.log").open("ab") as log:
@@ -1421,6 +1429,7 @@ def lead(_):
         if commit and git("merge-base", "--is-ancestor", commit, tip, check=False).returncode == 0:
             owe_replay(ticket, commit, tip)
             ticket.answer(True, f"Landed {commit}\nIf the preview is behind, run `land publish`.", commit=tip)
+    tidy()
     start_replays()
     for ticket in tickets:
         # A repair can land while a revert waits for its turn.
@@ -2268,7 +2277,7 @@ def drop(args):
     if not args.discard and git("rev-list", "HEAD", f"^{TIP}", cwd=target):
         raise Refused("The copy has commits that did not land; add --discard to lose them")
     git("worktree", "remove", *flags, str(target))
-    forget(target.name, ["saved", "--delete", "--all"], ["close"])
+    forget(target.name, *([["close", "--landed"]] if args.keep_saved else [["saved", "--delete", "--all"], ["close"]]))
 
 
 def landed_since(at):
@@ -2311,6 +2320,15 @@ def status(_):
     print(f"Preview: {config()['preview']} shows {published[:10] if published else 'a build made before this tool'}"
           + ("" if published == tip else "; behind the branch, run `land publish`"))
     print(f"Worker:  {disk['freeGiB']} GiB free" + (f"; most compiled in {', '.join(f'{name} {size} GiB' for name, size in disk['largest'])}" if disk.get("largest") else ""))
+    free = shutil.disk_usage(ROOT).free / 2**30
+    print(f"Mac:     {free:.0f} GiB free")
+    stay = (read_json(ROOT / "tidy.json") or {}).get("stay", [])  # Empty while there is room.
+    if stay := [one for one in stay if (ROOT / "copies" / one["copy"]).exists()]:
+        print(f"  {len(stay)} copies were idle for over 6 hours and hold work that is not on the branch, {sum(one['size'] for one in stay) / 2**30:.0f} GiB. "
+              "Nothing removes them. `land drop NAME --discard` does, with that work:")
+        for one in stay:
+            print(f"  {one['size'] / 2**30:.1f} GiB  {one['copy']}: {one['why']}, idle for {one['idle'] / 3600:.0f} h")
+    tidy()
     line = waiting()
     ordinary = [ticket for ticket in line if not ticket.state.get("new_rust")]
     print(f"Rate:    {landed_since(time.time() - 3600)} changes landed in the last hour; {len(ordinary)} wait"
@@ -2397,6 +2415,7 @@ def main():
     remove = commands.add_parser("drop", help="remove a private checkout")
     remove.add_argument("name")
     remove.add_argument("--discard", action="store_true", help="also lose edits that did not land")
+    remove.add_argument("--keep-saved", action="store_true", help="leave what a shell made on the server to its own sweep, as the automatic cleanup does")
     remove.set_defaults(run=drop)
     for name, check, text in (("check", True, "gate, build and smoke a change; push nothing"),
                               ("submit", False, "check a change, commit and push it, show it in the preview")):

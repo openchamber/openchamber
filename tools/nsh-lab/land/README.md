@@ -65,6 +65,14 @@ These late pairs play in the background when fewer than two others wait and no m
 
 `land status` shows the landings of the last hour, the oldest waiting change, how many pairs are owed, the differences of the last day and the flaky facts of seven days. Both also name the tests that the last [record](../loop/tests/README.md) found newly broken, with the landings that can be at fault: nothing is taken back for those. `land news` prints only findings that nobody has read yet, and nothing if there are none. Both name the session of the author. Every result is a line in `replays/history.jsonl`, and `replays/logs` has the output of all that were not the same at once.
 
+## Disk of the Mac
+
+A copy takes about 320 MB, and 240 of them once left 5 GiB free. [tidy.py](tidy.py) runs after `land status` and at the start of a round, at most every ten minutes, and `tidy.log` names what it removed.
+
+- **Copies.** One whose change landed goes an hour after its last use, any other after six, if all its files and commits are on the branch. One of nine copies lands a second change, most within that hour. A copy in which a process works stays. It goes by `land drop`, which is `git worktree remove` without `--force`. What `loop sh` made on the server stays there as an archive until the server's own sweep: make a copy with the same name and run `loop saved`.
+- **Copies with work of their own** are never removed. While the Mac has under 30 GiB free, `land status` lists those idle for over six hours with their size.
+- **Pictures of comparisons** in `$TMPDIR/nsh-loop` go after six hours, and beyond 4 GiB the oldest first, but none within an hour. The scenario of a pair stays as long as its copy, because the landing needs it.
+
 ## New Rust
 
 The compile starts before the change is in the queue: `land finish` asks for it when its checks begin, with and without `--no-submit`, and `land submit` before its own checks. Whoever submits this Rust within 90 minutes finds it compiled. Changes that wait in the queue compile first. An early compile stops when a change with other Rust comes into the queue: once that lands, it would have to compile again anyway. Its request stays in `early`, one for each copy, and starts again after that landing. The newest request goes first and counts for 40 minutes. A finished early compile waits 20 minutes for its author before another one takes its place.

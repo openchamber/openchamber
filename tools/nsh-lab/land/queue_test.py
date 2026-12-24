@@ -1,5 +1,6 @@
 """The landing queue against a local stand-in for GitHub and the worker: `python3 -B queue_test.py`."""
 
+import fcntl
 import hashlib
 import importlib.util
 import json
@@ -130,7 +131,7 @@ class Queue(unittest.TestCase):
         files = {f"packages/nsh/src/{name}.ts": f"{name}\n" for name in "abcdefghij"}
         files["packages/nsh/patches/a.ts"] = "a\n"
         files["packages/nsh/tests/a.ts"] = "a\n"
-        files.update({"tools/nsh-lab/land/land.py": (HERE / "land.py").read_text(), "tools/nsh-lab/land/worker.sh": WORKER})
+        files.update({"tools/nsh-lab/land/land.py": (HERE / "land.py").read_text(), "tools/nsh-lab/land/tidy.py": (HERE / "tidy.py").read_text(), "tools/nsh-lab/land/worker.sh": WORKER})
         for name, text in files.items():
             (seed / name).parent.mkdir(parents=True, exist_ok=True)
             (seed / name).write_text(text)
@@ -1290,6 +1291,73 @@ if "sh" in sys.argv:
         self.git("push", "-q", str(self.hub), "HEAD:port/nsh", cwd=root)
         done = subprocess.run([str(self.home / "land"), "submit", "-m", "fix: late"], cwd=copy, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         self.assertEqual(done.returncode, 1, done.stdout)
+
+    def test_landed_copies_and_old_pictures_go_and_work_stays(self):
+        land, copies, hours = str(self.home / "land"), self.home / "copies", lambda count: time.time() - count * 3600
+        self.env.update(NSH_TIDY_EVERY="0", NSH_TIDY_LITTLE_GIB="999999", NSH_TIDY_CAP_GIB="0.02")
+        self.assertEqual([code for _, code in self.queue({"a": "new"}).values()], [0])
+
+        def tidied():
+            for _ in range(300):
+                if (self.home / "tidy.json").exists():
+                    return (self.home / "tidy.json").unlink()
+                time.sleep(0.1)
+            self.fail((self.home / "tidy.log").read_text())
+        tidied()  # The landing started one too.
+        names = ("landed", "young", "idle", "edited", "untracked", "ignored", "committed", "used", "locked", "typing", "broken")
+        for name in names:
+            subprocess.run([land, "copy", name], env=self.env, check=True, stdout=subprocess.DEVNULL)
+        folder = lambda name: Path(self.git("rev-parse", "--absolute-git-dir", cwd=copies / name).strip())
+        (copies / "edited/packages/nsh/src/a.ts").write_text("mine\n")
+        (copies / "untracked/new.ts").write_text("mine\n")
+        (folder("ignored") / "../../info/exclude").resolve().write_text("*.log\nnode_modules\n")
+        (copies / "ignored/notes.log").write_text("mine\n")
+        (copies / "idle/node_modules").mkdir()
+        (copies / "idle/node_modules/a.js").write_text("made\n")
+        self.git("commit", "-q", "--allow-empty", "-m", "mine", cwd=copies / "committed")
+        for name in names:
+            if name in ("landed", "young"):
+                (folder(name) / "nsh-landed").touch()
+            for path in (copies / name / ".git", *folder(name).glob("*"), *(copies / name).glob("*.*"), copies / "edited/packages/nsh/src/a.ts"):
+                os.utime(path, (hours(0.5 if name == "young" else 2 if name == "landed" else 7),) * 2)
+        # Edited a minute ago, and Git's own files do not show it.
+        (copies / "typing/packages/nsh/src/a.ts").write_text("mine\n")
+        (copies / "broken/.git").write_text("nothing")
+        runs = self.top / "nsh-loop"
+        (runs / "kit").mkdir(parents=True)
+        (runs / "kit/worker.py").write_text("import sys; print(*sys.argv[1:], file=open('../asked', 'a'))".replace("../asked", str(self.top / "asked")))
+        for name, age, extra in (("idle/old", 7, "scenario"), ("edited/old", 7, "scenario"), ("edited/older", 8, "shots"), ("edited/new", 0.5, "scenario"), ("gone/big", 3, "shots"), ("gone/less", 2, "shots")):
+            (runs / name / extra).mkdir(parents=True)
+            (runs / name / extra / "a.mjs").write_text("scenario")
+            (runs / name / "a.png").write_bytes(b"0" * 15 * 2**20)
+            os.utime(runs / name, (hours(age),) * 2)
+        inside = subprocess.Popen(["sleep", "60"], cwd=copies / "used/packages")
+        self.addCleanup(inside.wait)
+        self.addCleanup(inside.kill)
+        with (folder("locked") / "nsh-loop-locked.lock").open("a") as lock:
+            os.utime(folder("locked") / "nsh-loop-locked.lock", (hours(7),) * 2)
+            fcntl.flock(lock, fcntl.LOCK_SH)
+            first = subprocess.run([land, "status"], env=self.env, stdout=subprocess.PIPE, text=True, check=True).stdout
+            tidied()
+        self.assertRegex(first, r"Mac:     \d+ GiB free")
+        self.assertEqual({path.name for path in copies.iterdir()}, {"a", *names} - {"landed", "idle"}, (self.home / "tidy.log").read_text())
+        self.assertEqual((copies / "edited/packages/nsh/src/a.ts").read_text(), "mine\n")
+        # The archives of a shell on the server are nowhere else, so nothing deletes them here.
+        self.assertEqual((self.top / "asked").read_text(), "idle close --landed\nlanded close --landed\n")
+        self.assertIn("removed 2 copies (idle, landed)", (self.home / "tidy.log").read_text())
+        self.assertEqual({str(path.relative_to(runs)) for path in runs.glob("*/*/*")},
+                         {"edited/old/scenario", "edited/new/scenario", "edited/new/a.png"})
+        subprocess.run([land, "status"], env=self.env, stdout=subprocess.DEVNULL, check=True)
+        for _ in range(300):
+            if (self.home / "tidy.json").exists():
+                break
+            time.sleep(0.1)
+        said = subprocess.run([land, "status"], env=self.env, stdout=subprocess.PIPE, text=True, check=True).stdout
+        self.assertIn("4 copies were idle for over 6 hours", said)
+        self.assertNotIn("typing:", said)
+        self.assertIn("broken stays", (self.home / "tidy.log").read_text())
+        for name, why in (("edited", "1 files"), ("untracked", "1 files"), ("ignored", "1 files"), ("committed", "commits")):
+            self.assertRegex(said, f"GiB  {name}: {why} not on the branch, idle for 7 h")
 
     def test_react_layouts_are_merged_by_line(self):
         path = "packages/nsh/tools/test-layouts/react.jsonl.xz"
