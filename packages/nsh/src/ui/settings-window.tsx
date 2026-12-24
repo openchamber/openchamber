@@ -5,7 +5,7 @@ import { Dialog } from "nsh/base";
 import { shortcutCaptureFocused } from "../host/focus";
 import { t } from "../lib/i18n";
 import { DIALOG_BACKDROP, dialogRoot, DialogRootContext, NestedDialogShade } from "./dialog/dialog";
-import { dialogGrowthClass } from "./dialog/growth";
+import { dialogGrowth } from "./dialog/growth";
 import { holdDialogOpen } from "./dialog/open-dialogs";
 import { Edge } from "./edge";
 import { WINDOW_CORNERS, WINDOW_RADIUS } from "./window-corners";
@@ -30,7 +30,7 @@ const SHADOW = "shadow-[0_2px_6px_-1px_rgba(0,0,0,0.053),0_12px_28px_-6px_rgba(0
 export function SettingsWindow(props: SettingsWindowProps) {
   const root = dialogRoot(() => props.open, (open) => props.onOpenChange(open));
   const area = signal<ViewRef | null>(null);
-  const growth = dialogGrowthClass(() => props.open);
+  const { growthClass, onLayout } = dialogGrowth(() => props.open);
   const close = () => {
     if (props.open && !props.floatingMenuOpen && !root.nestedOpen()) props.onOpenChange(false);
   };
@@ -83,7 +83,8 @@ export function SettingsWindow(props: SettingsWindowProps) {
           ref={area.set}
           focusable
           testID={props.testID}
-          class={`relative pointer-events-auto ${WINDOW_CORNERS} bg-background ${SHADOW} ${growth()}`}
+          class={`relative pointer-events-auto ${WINDOW_CORNERS} bg-background ${SHADOW} ${growthClass()}`}
+          onLayout={onLayout}
           style={{ width: Math.min(windowSize().width * 0.9, 1200), height: Math.min(windowSize().height * 0.85, 900) }}
         >
           <View class={`h-full w-full overflow-hidden ${WINDOW_CORNERS}`}>

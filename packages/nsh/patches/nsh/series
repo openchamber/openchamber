@@ -131,3 +131,4 @@ text-attachment-percent-width.patch
 web-modal-fade-timing.patch
 text-view-code-block-slots.patch
 image-tint-inherits-color-transition.patch
+web-modal-fades-from-first-frame.patch

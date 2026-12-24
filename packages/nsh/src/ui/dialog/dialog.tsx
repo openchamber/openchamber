@@ -3,7 +3,7 @@ import type { JSX, ViewProps, ViewRef } from "nsh";
 import { Dialog as BaseDialog } from "nsh/base";
 import { DialogFocusScopeContext, initialFocusTarget } from "./focus-scope";
 import type { DialogFocusTarget } from "./focus-scope";
-import { dialogGrowthClass } from "./growth";
+import { dialogGrowth } from "./growth";
 import { holdDialogOpen } from "./open-dialogs";
 import { WINDOW_CORNERS, WINDOW_CORNERS_TOP, WINDOW_RADIUS } from "../window-corners";
 
@@ -185,7 +185,7 @@ export function DialogContent(props: DialogContentProps) {
     },
   };
   const open = () => root?.open() ?? true;
-  const growth = dialogGrowthClass(open);
+  const { growthClass, onLayout } = dialogGrowth(open);
   effect(() => {
     if (!open() || props.autoFocus !== undefined) return;
     // A view removed with the focus inside it hears no focus-out: start each opening afresh.
@@ -241,7 +241,8 @@ export function DialogContent(props: DialogContentProps) {
       <View
         ref={(node) => { box = node; }}
         testID={props.testID}
-        class={`${popupClass()} ${growth()}`}
+        class={`${popupClass()} ${growthClass()}`}
+        onLayout={onLayout}
         focusable={boxFocusable()}
         onFocusIn={() => { focusedInside = true; }}
         onFocusOut={() => { focusedInside = false; }}

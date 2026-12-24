@@ -1,0 +1,62 @@
+diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/nsh.js
+--- a/crates/nsh-platform-web/web/nsh.js
++++ b/crates/nsh-platform-web/web/nsh.js
+@@ -9774,7 +9774,9 @@
+     this.scopeFocus();
+     this.syncHistorySoon();
+     // In two frames, once its starting place has been drawn, or without
+-    // frames after a while (a hidden tab: its `onShow` still comes).
++    // frames after a while (a hidden tab: its `onShow` still comes). A fade
++    // needs no drawing of its unseen start, which is slow for a full window:
++    // the page takes that look as it is, and the fade runs in the first frame.
+     const enter = () => {
+       // Dismissed before it came in (`endPresentation` reported it shown),
+       // or presented again meanwhile: nothing more to do.
+@@ -9797,7 +9799,10 @@
+         this.event(el._id, "onShow");
+       }, MODAL_MS[motion] ?? 0);
+     };
+-    requestAnimationFrame(() => requestAnimationFrame(enter));
++    requestAnimationFrame(motion !== "fade" ? () => requestAnimationFrame(enter) : () => {
++      void getComputedStyle(el).opacity;
++      enter();
++    });
+     setTimeout(enter, ENTER_LATE_MS);
+   }
+ 
+diff --git a/crates/nsh-platform-web/web/nsh.test.mjs b/crates/nsh-platform-web/web/nsh.test.mjs
+--- a/crates/nsh-platform-web/web/nsh.test.mjs
++++ b/crates/nsh-platform-web/web/nsh.test.mjs
+@@ -8059,6 +8059,7 @@
+       player.placeModal = () => {};
+       player.endNavShader = () => {};
+       player.dropLeftWith = () => {};
++      player.raiseTopLayers = () => {};
+       player.scopeFocus = () => {};
+       player.views = new Map([[3, dialog]]);
+ 
+@@ -8076,6 +8077,9 @@
+ 
+       // Fresh non-slide modal (config -> present -> op_s): base transform applies immediately
+       // while transitions are disabled, rather than waiting for enter().
++      // A fade takes its starting look as computed and enters in the first frame.
++      const savedComputedStyle = globalThis.getComputedStyle;
++      globalThis.getComputedStyle = (el) => el.style;
+       for (const motion of ["none", "fade"]) {
+         const fresh = makeEl(4, "modal");
+         player.views = new Map([[4, fresh]]);
+@@ -8086,9 +8090,13 @@
+         player.op_s(["s", 4, "nsh-11111111", null, null, "scale(0.9)"]);
+         assert.equal(fresh.style.transform, "scale(0.9)");
+         rafs.shift()();
+-        rafs.shift()();
++        if (motion === "none") rafs.shift()();
++        assert.equal(rafs.length, 0);
++        assert.equal(fresh.style.transition, "");
++        assert.equal(fresh.style.opacity, "");
+         assert.equal(fresh.style.transform, "scale(0.9)");
+       }
++      globalThis.getComputedStyle = savedComputedStyle;
+ 
+       // Fresh slide modal (config -> present -> op_s): stays offscreen until enter(), then restores.
+       const sliding = makeEl(5, "modal");
