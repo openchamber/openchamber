@@ -5,7 +5,7 @@ import interactions from "../../units/use-ssh-confirmation/interactions.json";
 import reactDark from "../../units/use-ssh-confirmation/react.dark.layout.json";
 import reactLight from "../../units/use-ssh-confirmation/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
-import { expectReactBox } from "../helpers/react-box";
+import { expectReactBox, matchesReactColor } from "../helpers/react-box";
 import { expectHeightsAndFills, type ReferenceDump } from "../helpers/reference-a";
 
 const unit = "use-ssh-confirmation";
@@ -31,6 +31,9 @@ describe("useSshConfirmation", () => {
   for (const scheme of ["light", "dark"] as const) {
     test(`matches React's text, height and fill in ${scheme}`, async () => {
       const app = await openUnit(unit, { colorScheme: scheme });
+      // The dialog moves the focus just after it opens, and React's reference shows the focused control.
+      const focused = reference[scheme].nodes.find((node) => node.testID === "use-ssh-confirmation-cancel")?.background;
+      await app.waitUntil(() => matchesReactColor(app.viewStyle("id:use-ssh-confirmation-cancel")?.backgroundColor, focused));
       expectHeightsAndFills(app, reference[scheme]);
       for (const { text } of reference[scheme].nodes) if (text) expect(app.texts()).toContain(text);
     });

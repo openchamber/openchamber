@@ -4,6 +4,7 @@ import type { JSX, ViewRef } from "nsh";
 import type { ButtonSize, ButtonVariant } from "./button.states";
 import { ButtonIconSlotProvider, createButtonIconSlot } from "./button-icon-slot";
 import { dialogPreferredFocus } from "./dialog/focus-scope";
+import { FOCUS_FILL } from "./focus";
 
 export type ButtonProps = {
   variant?: ButtonVariant;
@@ -42,6 +43,25 @@ const VARIANT = {
   link: "text-btn-link-fg hover:underline",
 } satisfies Record<ButtonVariant, string>;
 
+const FOCUS = {
+  default: FOCUS_FILL,
+  destructive: FOCUS_FILL,
+  info: FOCUS_FILL,
+  neutral: "focus-visible:bg-btn-neutral-bg-hover focus-visible:active:bg-btn-neutral-bg-hover",
+  outline: "focus-visible:bg-btn-outline-bg-hover focus-visible:active:bg-btn-outline-bg-hover",
+  chip: FOCUS_FILL,
+  secondary: "focus-visible:bg-btn-secondary-bg-hover focus-visible:active:bg-btn-secondary-bg-hover",
+  ghost: FOCUS_FILL,
+  link: FOCUS_FILL,
+} satisfies Record<ButtonVariant, string>;
+
+function withFocusFill(variant: ButtonVariant, own = "") {
+  const rest = own.replace(FOCUS_FILL, "");
+  if (rest.includes("focus-visible:bg-")) return rest;
+  const ownBackground = /(^|\s)bg-/.test(rest);
+  return `${ownBackground ? FOCUS_FILL : FOCUS[variant]} ${rest}`;
+}
+
 const SIZE = {
   default: "h-8 px-3 rounded-[7px] text-[13.5px] leading-[20px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px]",
   sm: "h-7 gap-1.5 px-2.5 rounded-[7px] text-[13.5px] leading-[20px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px]",
@@ -62,8 +82,9 @@ export function Button(props: ButtonProps) {
   const preferFocus = dialogPreferredFocus();
   const icon = createButtonIconSlot();
   const size = () => props.size ?? "default";
+  const variant = () => props.variant ?? "default";
   const classes = () =>
-    [BASE, VARIANT[props.variant ?? "default"], SIZE[size()], props.class, icon.hasIcon() ? ICON_PADDING[size()] : ""].filter(Boolean).join(" ");
+    [BASE, VARIANT[variant()], SIZE[size()], withFocusFill(variant(), props.class), icon.hasIcon() ? ICON_PADDING[size()] : ""].filter(Boolean).join(" ");
   return (
     <View
       ref={(node) => {

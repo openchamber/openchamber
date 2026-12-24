@@ -159,7 +159,7 @@ describe("useBranchPush", () => {
     await app.press(push("publish-ready"));
     await app.waitUntil(() => app.shows("role:dialog[Publish]"));
     expect(app.enabled("role:button[Publish]")).toBe(true);
-    await app.keyboard.press("enter");
+    await app.press("role:button[Publish]");
     await app.waitUntil(() => probeCount(app, "publish-ready:result:true") === 1);
     expect(probeCount(app, 'publish-ready:publish-select:{"push":{"remoteName":"origin","ref":"refs/heads/feature/sidebar"}}')).toBe(1);
     expect(probeCount(app, "publish-ready:pushed:refs/heads/feature/sidebar")).toBe(1);

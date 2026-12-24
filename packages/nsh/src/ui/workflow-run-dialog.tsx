@@ -55,7 +55,6 @@ type ArgFieldProps = {
   onText: (value: string) => void;
   onFlag: (value: boolean) => void;
   onSubmit?: () => void;
-  autoFocus?: boolean;
   testID?: string;
 };
 
@@ -139,7 +138,6 @@ function ArgField(props: ArgFieldProps) {
         <Input
           testID={sub(props.testID, "control")}
           label={label()}
-          autoFocus={props.autoFocus}
           value={text()}
           placeholder={props.spec.type === "array" ? t("workflows.panel.args.listHint") : undefined}
           onChange={(next) => props.onText(next)}
@@ -153,7 +151,6 @@ function ArgField(props: ArgFieldProps) {
 export function WorkflowRunDialog(props: WorkflowRunDialogProps) {
   const spec = () => (props.request && hasWorkflowArgs(props.request.spec) ? props.request.spec : null);
   const fields = computed(() => Object.entries(spec() ?? {}));
-  const firstTextField = computed(() => fields().find(([, arg]) => isTextField(arg))?.[0]);
   const draft = signal<WorkflowArgDraft>(EMPTY_DRAFT);
   const error = signal<string | null>(null);
   const busy = signal(false);
@@ -238,7 +235,6 @@ export function WorkflowRunDialog(props: WorkflowRunDialogProps) {
                 onText={(value) => draft.set({ ...draft(), text: { ...draft().text, [name]: value } })}
                 onFlag={(value) => draft.set({ ...draft(), flags: { ...draft().flags, [name]: value } })}
                 onSubmit={implicitSubmit() ? () => void submit() : undefined}
-                autoFocus={name === firstTextField()}
               />
             ))}
           </Scroll>

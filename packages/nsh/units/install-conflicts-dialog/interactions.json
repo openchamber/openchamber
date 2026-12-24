@@ -62,9 +62,6 @@
     "id": "install-conflicts-dialog-picker-keyboard",
     "from": "install-conflicts-dialog-base",
     "steps": [
-      { "key": "Tab" },
-      { "key": "Tab" },
-      { "key": "Tab" },
       { "key": "ArrowDown" },
       { "waitFor": "install-conflicts-dialog-base-row-1-decision-item-skip" },
       { "key": "Escape" },

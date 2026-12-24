@@ -82,7 +82,7 @@ export function NativeInput(props: BaseInputProps & { onEscape?: () => void }) {
       {...native}
       submitBehavior={native.submitBehavior ?? (native.multiline ? undefined : "submit")}
       ref={(node: InputRef) => {
-        registerField({ focus: () => node.focus(), available: () => native.disabled !== true });
+        registerField({ focus: () => node.focus(), measure: () => node.measure(), available: () => native.disabled !== true });
         const ref = keys.ref;
         if (typeof ref === "function") ref(node);
       }}

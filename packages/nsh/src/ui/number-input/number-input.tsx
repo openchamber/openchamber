@@ -194,7 +194,7 @@ export function NumberInput(props: NumberInputProps) {
         </View>
       ) : (
         <Input
-          ref={(node) => registerField({ focus: () => node.focus(), available: () => props.disabled !== true })}
+          ref={(node) => registerField({ focus: () => node.focus(), measure: () => node.measure(), available: () => props.disabled !== true })}
           testID={partID("field")}
           value={draft()}
           placeholder={props.placeholder}

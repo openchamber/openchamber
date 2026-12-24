@@ -1,10 +1,14 @@
 import { cleanup, context } from "nsh";
+import type { ViewRef } from "nsh";
+
+import { direction } from "../../lib/i18n";
 
 /** What a dialog can give the keyboard focus as it opens. */
 export type DialogFocusTarget = {
   focus(): void;
   /** False while it cannot take the focus (a disabled field), which React's choice skips. */
   available?: () => boolean;
+  measure?: ViewRef["measure"];
 };
 
 type DialogFocusScope = {
@@ -41,12 +45,33 @@ export function dialogPreferredFocus(): (target: DialogFocusTarget | null) => vo
 
 /** The dialog's choice as it opens, as React's DialogContent makes it: what the app
  * named, else a control asked for, else the first text field, else the dialog's box. */
-export function initialFocusTarget(options: {
+export async function initialFocusTarget(options: {
   named: DialogFocusTarget | null | undefined;
   preferred: readonly DialogFocusTarget[];
   fields: readonly DialogFocusTarget[];
   box: DialogFocusTarget | null;
-}): DialogFocusTarget | null {
+}): Promise<DialogFocusTarget | null> {
   const usable = (target: DialogFocusTarget) => target.available?.() !== false;
-  return options.named ?? options.preferred.find(usable) ?? options.fields.find(usable) ?? options.box;
+  const chosen = options.named ?? options.preferred.find(usable);
+  if (chosen) return chosen;
+  const field = await firstShown(options.fields.filter(usable));
+  if (field && !options.fields.includes(field)) return initialFocusTarget(options);
+  return field ?? options.box;
+}
+
+type Box = Awaited<ReturnType<ViewRef["measure"]>>;
+
+function comesBefore(a: Box, b: Box): boolean {
+  if (!a || !b) return false;
+  const aEnd = a.pagePosition.y + a.bounds.size.height;
+  const bEnd = b.pagePosition.y + b.bounds.size.height;
+  if (aEnd <= b.pagePosition.y) return true;
+  if (bEnd <= a.pagePosition.y) return false;
+  return direction() === "rtl" ? a.pagePosition.x > b.pagePosition.x : a.pagePosition.x < b.pagePosition.x;
+}
+
+async function firstShown(fields: readonly DialogFocusTarget[]): Promise<DialogFocusTarget | undefined> {
+  if (fields.length < 2) return fields[0];
+  const placed = await Promise.all(fields.map(async (field) => ({ field, box: (await field.measure?.()) ?? null })));
+  return placed.reduce((first, next) => (comesBefore(next.box, first.box) ? next : first)).field;
 }

@@ -6,6 +6,7 @@ import interactions from "../../units/use-theme-package-installer/interactions.j
 import reactDark from "../../units/use-theme-package-installer/react.dark.layout.json";
 import reactLight from "../../units/use-theme-package-installer/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { matchesReactColor } from "../helpers/react-box";
 import { expectHeightsAndFills, expectHoverFill } from "../helpers/reference-a";
 import type { ReferenceNode } from "../helpers/reference-a";
 
@@ -33,9 +34,16 @@ describe("useThemePackageInstaller", () => {
     test(`the link prompt uses React's boxes, fills and text in ${scheme}`, async () => {
       const app = await openUnit(UNIT, { colorScheme: scheme });
       const reference: TextReference = react;
+      // The dialog moves the focus just after it opens, and React's reference shows the focused control.
+      const focused = reference.nodes.find((node) => node.testID === ids.cancel)?.background;
+      await app.waitUntil(() => matchesReactColor(app.viewStyle(selector(ids.cancel))?.backgroundColor, focused));
       expectHeightsAndFills(app, reference);
       const texts = app.texts();
-      for (const node of reference.nodes) if (node.text) expect(texts).toContain(node.text);
+      for (const node of reference.nodes) {
+        // React hides the word on the dialog's cross; NSH gives it as the button's name.
+        if (node.text === "Close") expect(app.accessibility("label:Close")?.name).toBe(node.text);
+        else if (node.text) expect(texts).toContain(node.text);
+      }
       await expectHoverFill(app, reference, ids.accept);
     });
   }

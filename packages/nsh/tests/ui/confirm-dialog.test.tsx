@@ -1,6 +1,7 @@
 import { describe, expect, test } from "nsh/test";
 
 import { CONFIRM_FRAME } from "../../src/ui/confirm-dialog.states";
+import { matchesReactColor } from "../helpers/react-box";
 import { expectHeightsAndFills } from "../helpers/reference-a";
 import { openUnit, probeCount } from "../helpers/open-unit";
 import reactDark from "../../units/confirm-dialog/react.dark.layout.json";
@@ -53,6 +54,9 @@ describe("useConfirmDialog", () => {
   for (const scheme of ["light", "dark"] as const) {
     test(`every part has the React height and fill, the destructive action its own (${scheme})`, async () => {
       const app = await openUnit("confirm-dialog", { ...frame, colorScheme: scheme });
+      // The dialog moves the focus just after it opens, and React's reference shows the focused control.
+      const focused = reference[scheme].nodes.find((node) => node.testID === "confirm-decline")?.background;
+      await app.waitUntil(() => matchesReactColor(app.viewStyle("id:confirm-decline")?.backgroundColor, focused));
       expectHeightsAndFills(app, reference[scheme]);
     });
   }

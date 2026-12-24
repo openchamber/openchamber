@@ -92,7 +92,6 @@
     "id": "workflow-run-dialog-choice-key",
     "from": "workflow-run-dialog-choice-invalid",
     "steps": [
-      { "key": "Tab" },
       { "key": "ArrowDown" },
       { "waitFor": "workflow-run-dialog-choice-invalid-arg-channel-control-item-nightly" },
       { "key": "End" },

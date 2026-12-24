@@ -60,6 +60,16 @@ describe("ScheduledTaskEditorDialog", () => {
     expect(app.count("id:sched-existing-project")).toBe(1);
   });
 
+  for (const [state, first, option] of [["sched-daily", "session-mode", "existing"], ["sched-existing", "project", "proj-docs"]] as const) {
+    test(`${state} opens with the keyboard on its first select, ${first}`, async () => {
+      const app = await open(state);
+      const resting = app.viewStyle(`id:${state}-timezone`)?.backgroundColor;
+      await app.waitUntil(() => app.viewStyle(`id:${state}-${first}`)?.backgroundColor !== resting);
+      await app.keyboard.press("space");
+      await app.waitFor(`id:${state}-${first}-item-${option}`);
+    });
+  }
+
   test("weekly shows the weekdays, once hides the times, cron flags an invalid expression", async () => {
     expect((await open("sched-weekly")).count("id:sched-weekly-weekdays")).toBe(1);
     expect((await open("sched-once")).count("id:sched-once-add-time")).toBe(0);

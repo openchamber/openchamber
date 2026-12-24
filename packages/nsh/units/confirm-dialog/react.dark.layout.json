@@ -32,17 +32,18 @@
       "text": "Close",
       "textBounds": {
         "x": 519.5,
-        "y": 155.5,
-        "width": 40.90625,
-        "height": 18
+        "y": 153.5,
+        "width": 40.609375,
+        "height": 22
       },
       "font": {
         "size": 16,
         "weight": 400,
         "lineHeight": 24,
-        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
       },
       "shadow": "rgba(255, 255, 255, 0.08) 0px 0px 0px 0.5px, rgba(0, 0, 0, 0.3) 0px 2px 6px -1px, rgba(0, 0, 0, 0.45) 0px 12px 28px -6px, rgba(0, 0, 0, 0.6) 0px 32px 72px -12px",
+      "fonts": [],
       "states": {
         "hover": {
           "background": "#120f0eff",
@@ -83,7 +84,7 @@
         "size": 16,
         "weight": 400,
         "lineHeight": 24,
-        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
       },
       "shadow": null,
       "states": {
@@ -123,17 +124,24 @@
       "text": "Delete this session?",
       "textBounds": {
         "x": 116,
-        "y": 147,
-        "width": 134.65625,
-        "height": 17
+        "y": 146,
+        "width": 137.28125,
+        "height": 19
       },
       "font": {
         "size": 14,
         "weight": 600,
         "lineHeight": 14,
-        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
       },
       "shadow": null,
+      "fonts": [
+        {
+          "family": "Noto Sans",
+          "postScriptName": "NotoSans-Bold",
+          "glyphs": 20
+        }
+      ],
       "states": {
         "hover": {
           "background": null,
@@ -171,17 +179,24 @@
       "text": "The session and its messages are removed from this device.\nThis cannot be undone.",
       "textBounds": {
         "x": 116,
-        "y": 172,
-        "width": 352.453125,
-        "height": 33
+        "y": 171,
+        "width": 350.515625,
+        "height": 35
       },
       "font": {
         "size": 12.5,
         "weight": 400,
         "lineHeight": 18,
-        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
       },
       "shadow": null,
+      "fonts": [
+        {
+          "family": "Noto Sans",
+          "postScriptName": "NotoSans-Regular",
+          "glyphs": 80
+        }
+      ],
       "states": {
         "hover": {
           "background": null,
@@ -222,7 +237,7 @@
         "size": 16,
         "weight": 400,
         "lineHeight": 24,
-        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
       },
       "shadow": null,
       "states": {
@@ -245,12 +260,12 @@
       "effectiveOpacity": 1,
       "kind": "view",
       "bounds": {
-        "x": 388.640625,
+        "x": 390.90625,
         "y": 223,
-        "width": 63.9375,
+        "width": 62.03125,
         "height": 28
       },
-      "background": "#1e1c1bff",
+      "background": "#282726ff",
       "color": "#ebe7dcff",
       "border": null,
       "opacity": 1,
@@ -261,18 +276,25 @@
       },
       "text": "Cancel",
       "textBounds": {
-        "x": 398.640625,
-        "y": 229,
-        "width": 43.9375,
-        "height": 16
+        "x": 400.90625,
+        "y": 228,
+        "width": 42.03125,
+        "height": 18
       },
       "font": {
         "size": 13.5,
         "weight": 500,
         "lineHeight": 20,
-        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
       },
       "shadow": "color(srgb 0.921569 0.905882 0.862745 / 0.08) 0px 0.5px 0px 0px inset, color(srgb 0.921569 0.905882 0.862745 / 0.14) 0px 0px 0px 0.5px inset, rgba(0, 0, 0, 0.4) 0px 1px 2px 0px",
+      "fonts": [
+        {
+          "family": "Noto Sans",
+          "postScriptName": "NotoSans-Regular",
+          "glyphs": 6
+        }
+      ],
       "states": {
         "hover": {
           "background": "#282726ff",
@@ -293,9 +315,9 @@
       "effectiveOpacity": 1,
       "kind": "view",
       "bounds": {
-        "x": 460.578125,
+        "x": 460.9375,
         "y": 223,
-        "width": 63.421875,
+        "width": 63.0625,
         "height": 28
       },
       "background": "#e26c631a",
@@ -312,18 +334,25 @@
       },
       "text": "Delete",
       "textBounds": {
-        "x": 471.578125,
-        "y": 229,
-        "width": 41.421875,
-        "height": 16
+        "x": 471.9375,
+        "y": 228,
+        "width": 41.0625,
+        "height": 18
       },
       "font": {
         "size": 13.5,
         "weight": 500,
         "lineHeight": 20,
-        "family": "-apple-system, \"system-ui\", \"Segoe UI\", system-ui, sans-serif"
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
       },
       "shadow": "color(srgb 0.921569 0.905882 0.862745 / 0.015) 0px 1px 0px 0px inset, rgba(0, 0, 0, 0.28) 0px 1px 1px 0px, rgba(0, 0, 0, 0.2) 0px 2px 3px -2px",
+      "fonts": [
+        {
+          "family": "Noto Sans",
+          "postScriptName": "NotoSans-Regular",
+          "glyphs": 6
+        }
+      ],
       "states": {
         "hover": {
           "background": "#df695527",

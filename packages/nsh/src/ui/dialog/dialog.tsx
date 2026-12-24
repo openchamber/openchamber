@@ -192,7 +192,9 @@ export function DialogContent(props: DialogContentProps) {
     let cancelled = false;
     const frame = requestAnimationFrame(() => {
       if (cancelled || focusedInside) return;
-      untracked(() => initialFocusTarget({ named: props.initialFocus?.(), preferred, fields, box: boxTarget }))?.focus();
+      void untracked(() => initialFocusTarget({ named: props.initialFocus?.(), preferred, fields, box: boxTarget })).then((target) => {
+        if (!cancelled && !focusedInside) target?.focus();
+      });
     });
     return () => {
       cancelled = true;

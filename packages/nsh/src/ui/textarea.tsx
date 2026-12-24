@@ -46,6 +46,7 @@ export function Textarea(props: TextareaProps) {
         node.setSelection(0);
         node.focus();
       },
+      measure: () => node.measure(),
       available: () => props.disabled !== true,
     });
     report.ref(node);

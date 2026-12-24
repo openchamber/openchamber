@@ -8,6 +8,7 @@ import { INSTALL_SKILL_FRAME, INSTALL_SKILL_UNIT, installSkillState } from "../.
 import reactDark from "../../units/install-skill-dialog/react.dark.layout.json";
 import reactLight from "../../units/install-skill-dialog/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { matchesReactColor } from "../helpers/react-box";
 import { expectHeightsAndFills } from "../helpers/reference-a";
 import type { ReferenceNode } from "../helpers/reference-a";
 
@@ -57,6 +58,9 @@ describe("InstallSkillDialog", () => {
       const reference: InstallSkillReference = dump;
       const ids = [dialog, ...["title", "description", "warnings", "destination", "cancel", "install", "close", "backdrop"].map(part)];
       for (const testID of ids) expect(reference.nodes.some((node) => node.testID === testID)).toBe(true);
+      // The dialog moves the focus just after it opens, and React's reference shows the focused control.
+      const focused = reference.nodes.find((node) => node.testID === part("destination"))?.background;
+      await app.waitUntil(() => matchesReactColor(app.viewStyle(`id:${part("destination")}`)?.backgroundColor, focused));
       expectHeightsAndFills(app, reference, ids);
       const texts = app.texts().join(" ").replace(/\s+/g, " ");
       for (const name of ["title", "description", "warnings", "destination", "cancel", "install"]) {
@@ -190,9 +194,8 @@ describe("InstallSkillDialog", () => {
     });
   }
 
-  test("Tab reaches Destination first; arrows choose, and Escape returns focus to the trigger without a change", async () => {
+  test("Destination has the focus as the dialog opens; arrows choose, and Escape returns focus to the trigger without a change", async () => {
     const app = await open();
-    await app.keyboard.press("tab");
     await app.keyboard.press("arrowdown");
     await app.waitFor(id("destination-item-project-opencode"));
     const first = app.accessibility("role:option[User / OpenCode Global OpenCode config location]");
@@ -210,7 +213,7 @@ describe("InstallSkillDialog", () => {
 
   test("Tab skips the disabled install button and Space activates the close button", async () => {
     const app = await open("installing");
-    for (let tab = 0; tab < 3; tab += 1) await app.keyboard.press("tab");
+    for (let tab = 0; tab < 2; tab += 1) await app.keyboard.press("tab");
     await app.keyboard.press("space");
     expect(probeCount(app, "open:false")).toBe(1);
     expect(probeCount(app, install())).toBe(0);
@@ -218,7 +221,6 @@ describe("InstallSkillDialog", () => {
 
   test("Cancel follows Destination in the tab order and Space activates it", async () => {
     const app = await open();
-    await app.keyboard.press("tab");
     await app.keyboard.press("tab");
     await app.keyboard.press("space");
     expect(probeCount(app, "open:false")).toBe(1);
