@@ -51,7 +51,10 @@ export function GuestFrameView(props: {
       onLoad={({ url: loaded }) => {
         ownsNavigation = !url || loaded === url;
         if (ownsNavigation) props.bridge?.onLoad?.();
-        else props.onError?.();
+        else {
+          props.bridge?.onLeft?.();
+          props.onError?.();
+        }
       }}
       onError={() => props.onError?.()}
       onMessage={({ data }) => {

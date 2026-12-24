@@ -3,6 +3,7 @@ import { cleanup, effect, keymap, signal, Text, View } from "nsh";
 import { resolveGlobalSessionDirectory, useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 import { useUIStore } from "@/stores/useUIStore";
 import type { ContextPanelMode } from "@/stores/useUIStore";
+import { guardGuestPageLeave } from "@/lib/guests/page-dirty";
 import { useSessionUIStore } from "@/sync/session-ui-store";
 
 import { getSessionIDFromDedupeKey } from "../lib/context-session-title-map";
@@ -45,26 +46,28 @@ function openInMainChat(props: ContextPanelOpenChatButtonProps) {
   const sessionID = sessionForTab(tab);
   if (hidden || !tab || !sessionID) return;
 
-  const known = useGlobalSessionsStore.getState().entityById.get(sessionID);
-  const targetDirectory = tab.targetDirectory || (known ? resolveGlobalSessionDirectory(known) : null) || effectiveDirectory || null;
-  let settled = false;
-  const stop = () => {
-    settled = true;
-    unsubscribe();
-  };
-  const finish = () => {
-    if (settled) return;
-    stop();
-    useUIStore.getState().closeMainSurfaces();
-    if (directoryKey) useUIStore.getState().closeContextPanelTab(directoryKey, tab.id);
-  };
-  const unsubscribe = useSessionUIStore.subscribe((state, previous) => {
-    if (state.currentSessionId === sessionID) finish();
-    else if (state.currentSessionId !== previous.currentSessionId) stop();
+  guardGuestPageLeave(() => {
+    const known = useGlobalSessionsStore.getState().entityById.get(sessionID);
+    const targetDirectory = tab.targetDirectory || (known ? resolveGlobalSessionDirectory(known) : null) || effectiveDirectory || null;
+    let settled = false;
+    const stop = () => {
+      settled = true;
+      unsubscribe();
+    };
+    const finish = () => {
+      if (settled) return;
+      stop();
+      useUIStore.getState().closeMainSurfaces();
+      if (directoryKey) useUIStore.getState().closeContextPanelTab(directoryKey, tab.id);
+    };
+    const unsubscribe = useSessionUIStore.subscribe((state, previous) => {
+      if (state.currentSessionId === sessionID) finish();
+      else if (state.currentSessionId !== previous.currentSessionId) stop();
+    });
+    void Promise.resolve(useSessionUIStore.getState().setCurrentSession(sessionID, targetDirectory)).then(() => {
+      if (!settled && useSessionUIStore.getState().currentSessionId === sessionID) finish();
+    }, stop);
   });
-  void Promise.resolve(useSessionUIStore.getState().setCurrentSession(sessionID, targetDirectory)).then(() => {
-    if (!settled && useSessionUIStore.getState().currentSessionId === sessionID) finish();
-  }, stop);
 }
 
 function OpenChatButton(props: ContextPanelOpenChatButtonProps) {

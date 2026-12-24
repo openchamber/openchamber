@@ -10,6 +10,7 @@ import { useGuestSurfaces, useGuestTabsInScope } from "@/hooks/useGuestSurfaces"
 import { useDeviceInfo } from "@/lib/device";
 import { useGuestBadgeStore } from "@/lib/guests/badge-store";
 import { useI18n } from "@/lib/i18n/useI18n";
+import { pluginModeFromId } from "@/lib/surfaces/modes";
 import { getRuntimeKey } from "@/lib/runtime-switch";
 import { normalizeProjectActionDirectory } from "@/lib/projectActions";
 import { resolveSessionProject } from "@/lib/sessionProjectResolution";
@@ -59,6 +60,8 @@ import { t } from "../../lib/i18n";
 import { memo, select, snapshot, track } from "../../state/bind";
 import { useHook } from "../../state/hooks/use-hook";
 import { AccountConsentHost } from "./account-consent-host";
+import { closeGuestPage, openGuestPage } from "../guests/guest-page";
+import { PluginPane } from "../../ui/plugin-pane";
 import { syncGuestScope } from "./guest-scope";
 import { currentLead } from "../lead/lead-view";
 import { workStatusContextUsage } from "../chat/work-status-card";
@@ -376,7 +379,8 @@ export function AppShell(props: AppShellProps) {
   effect(() => {
     if (sourceBoardOpen()) sourceBoardOpened.set(true);
   });
-  const guestPageOpen = select(useUIStore, (state) => state.openGuestPageId !== null);
+  const guestPage = openGuestPage();
+  const guestPageIds = memo(() => { const page = guestPage(); return page ? [page.id] : []; });
   const spacesOpen = select(useUIStore, (state) => state.isolatedSpacesEnabled && state.spacesPageProjectId !== null);
   const settingsOpen = select(useUIStore, (state) => state.isSettingsDialogOpen);
   const chatActive = () => !covered() && !settingsOpen();
@@ -426,7 +430,13 @@ export function AppShell(props: AppShellProps) {
         {overviewOpen() ? <ErrorBoundary><OverviewHost /></ErrorBoundary> : null}
         {worktreesOpen() ? <ErrorBoundary><WorktreesView renderSection={(project) => <ProjectWorktreesSection project={project} />} /></ErrorBoundary> : null}
         {spacesOpen() ? <ErrorBoundary><SpacesPage /></ErrorBoundary> : null}
-        {guestPageOpen() ? <View testID={part(props.testID, "guest")} class="absolute inset-0 z-10 bg-background" /> : null}
+        <Each of={guestPageIds()} key={(id) => id}>
+          {(id) => (
+            <View testID={part(props.testID, "guest")} class="absolute inset-0 z-10 bg-background">
+              <ErrorBoundary><PluginPane mode={pluginModeFromId(id())} surface="page" item={null} onDismiss={() => closeGuestPage(id())} /></ErrorBoundary>
+            </View>
+          )}
+        </Each>
       </MainCollisionBoundary.Provider>
     </View>
   );

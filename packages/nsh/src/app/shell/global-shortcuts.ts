@@ -39,6 +39,7 @@ import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 import { normalizeContextPanelDirectoryKey, useUIStore } from "@/stores/useUIStore";
 import { useSelectionStore } from "@/sync/selection-store";
 import { openOrToggleLeadDraft } from "@/sync/session-lead";
+import { guardGuestPageLeave } from "@/lib/guests/page-dirty";
 import { useSessionUIStore } from "@/sync/session-ui-store";
 
 import { useHook } from "../../state/hooks/use-hook";
@@ -189,16 +190,22 @@ function globalShortcutHandlers(cycleTheme: ShortcutHandler): GlobalShortcutHand
       if (sessionId) closeSessionTabAndActivateNeighbour(sessionId);
     },
     new_chat: () => {
-      useUIStore.getState().setSessionSwitcherOpen(false);
-      useSessionUIStore.getState().openNewSessionDraft(draftHere());
+      guardGuestPageLeave(() => {
+        useUIStore.getState().setSessionSwitcherOpen(false);
+        useSessionUIStore.getState().openNewSessionDraft(draftHere());
+      });
     },
     new_chat_worktree: () => {
-      useUIStore.getState().setSessionSwitcherOpen(false);
-      void createDraftQuickWorktree(machineProjectInView());
+      guardGuestPageLeave(() => {
+        useUIStore.getState().setSessionSwitcherOpen(false);
+        void createDraftQuickWorktree(machineProjectInView());
+      });
     },
     new_lead: () => {
-      useUIStore.getState().setSessionSwitcherOpen(false);
-      openOrToggleLeadDraft(draftHere());
+      guardGuestPageLeave(() => {
+        useUIStore.getState().setSessionSwitcherOpen(false);
+        openOrToggleLeadDraft(draftHere());
+      });
     },
     cycle_theme: cycleTheme,
     // React's handleSettingsShortcut without its VS Code exception.

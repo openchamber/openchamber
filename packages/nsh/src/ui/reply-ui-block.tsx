@@ -2,12 +2,15 @@ import { computed } from "nsh";
 
 import { uiBlockKey, uiBlockReplyDraft } from "@/components/chat/uiBlocks/answer";
 import type { UiBlockReplyAnswerData, UiBlockReplyDraft } from "@/components/chat/uiBlocks/answer";
+import { replyUiBlockProgram } from "@/components/chat/uiBlocks/taggedBlocks";
 
 import { getRuntimeKey } from "../state/runtime-switch";
 import { sessionStorage } from "../state/storage";
 import { replyExtensionBlocks, replyExtensionPane } from "./reply-extension-blocks";
 import { UiBlock } from "./ui-block";
 import type { UiBlockHost } from "./ui-block";
+
+const RECOVERED_BODY_LABEL = "oc-recovered-body-label";
 
 type ReplyTarget = { sessionId: string; messageId: string; directory: string; block: string };
 
@@ -89,7 +92,7 @@ export function ReplyUiBlock(props: ReplyUiBlockProps) {
     <Each of={[shown()]}>
       {() => (
         <UiBlock
-          source={props.code}
+          source={replyUiBlockProgram(props.code, RECOVERED_BODY_LABEL)}
           complete={props.complete}
           host={host()}
           draft={draft()}

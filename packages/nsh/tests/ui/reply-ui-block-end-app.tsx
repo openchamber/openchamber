@@ -1,11 +1,13 @@
 import "../../src/host/install";
 
-import { mount, signal, View } from "nsh";
+import { host, mount, signal, View } from "nsh";
 
 import { Button } from "../../src/ui/button";
 import { ReplyUiBlock } from "../../src/ui/reply-ui-block";
 
 const code = 'root = Stack([more, card])\ncard = Card("Plan", [go])\nmore = Details("More", [inside])\ninside = Text("The small print")\ngo = Button("Go", "primary", "Plan")';
+
+const labeled = host.params.labeled === "true";
 
 mount(() => {
   const ended = signal(false);
@@ -17,7 +19,7 @@ mount(() => {
       <Button testID="open" label="open" onPress={() => open.set(true)} />
       <If when={open()}>
         <ReplyUiBlock
-          code={code}
+          code={labeled ? `\nopenui-lang\n# a plan\n${code}` : code}
           complete
           directory="/work/alpha"
           sessionId="ses_1"

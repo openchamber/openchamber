@@ -16,12 +16,13 @@ export const guestHostDevice = (mobile: boolean, tablet: boolean): HostDevice =>
   keyboard: 0,
 });
 
-export const guestHostFeatures = (frame: { deviceStorage: boolean; statusControls: boolean; headless: boolean }): NonNullable<HostReadyContext["features"]> => {
+export const guestHostFeatures = (frame: { deviceStorage: boolean; statusControls: boolean; pageDirtyGuard: boolean; headless: boolean }): NonNullable<HostReadyContext["features"]> => {
   const features: NonNullable<HostReadyContext["features"]> = {
     openSessionAnchor: true, serviceBytes: true, urlSchemes: true, sessionLinks: true, notify: true, opencodePluginOptions: true,
   };
   if (frame.deviceStorage) features.deviceStorage = true;
   if (frame.statusControls) features.statusControls = true;
+  if (frame.pageDirtyGuard) features.pageDirtyGuard = true;
   if (!frame.headless) features.lateGenerateResults = true;
   return features;
 };

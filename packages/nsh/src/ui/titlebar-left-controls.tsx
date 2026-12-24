@@ -1,6 +1,7 @@
 import { platform, Text, View } from "nsh";
 import type { JSX, Point, ViewRef } from "nsh";
 
+import { guardGuestPageLeave } from "@/lib/guests/page-dirty";
 import { isChatCoveredByPage, useUIStore } from "@/stores/useUIStore";
 import { useSessionUIStore } from "@/sync/session-ui-store";
 
@@ -87,8 +88,10 @@ export function TitlebarLeftControls(props: TitlebarLeftControlsProps) {
   };
 
   const handleNewSession = () => {
-    useUIStore.getState().closeMainSurfaces();
-    useSessionUIStore.getState().openNewSessionDraft();
+    guardGuestPageLeave(() => {
+      useUIStore.getState().closeMainSurfaces();
+      useSessionUIStore.getState().openNewSessionDraft();
+    });
   };
 
   return (

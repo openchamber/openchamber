@@ -40,6 +40,7 @@ export function usePluginPaneConnection(props: PluginPaneProps): PluginPaneConne
     bridge: {
       attach: (send) => host().attach(send),
       onLoad: () => host().onLoad(),
+      onLeft: () => host().onLeft(),
       onMessage: (data) => host().onMessage(data),
     },
   };

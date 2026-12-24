@@ -45,6 +45,10 @@ The native navigation allowlist matches hosts. It does not establish that an inc
 
 The shim defines `window.parent` as non-configurable and confirms that reading it returns the same frozen parent used for the synthetic SDK events. If an engine refuses the definition or the readback, the bridge stays off. This check is about transport identity. Code in the same guest script world can still synthesize events for its own listeners or interfere with its own SDK. Capability authorization stays in the host and server; it does not trust the guest's copy of `window.parent`.
 
+## Extension pages with unsaved changes
+
+`guest-page.ts` follows the full-screen page open in the shell and closes it when its extension leaves the scope or the catalog. A page may say it has unsaved changes (`page-dirty`, offered as `features.pageDirtyGuard`). Whatever then takes its place goes through `guardGuestPageLeave`, and `GuestPageLeaveDialog`, mounted with `GuestActionHosts`, asks first. A page that closes itself, loads another document or loses its extension leaves without a question. The browser asks on its own before the tab closes. The desktop app does not ask yet before its window closes, and the phone shell does not open extension pages yet.
+
 ## What differs from React
 
 Answered `UNSUPPORTED` (the SDK's code for a host that lacks a feature):

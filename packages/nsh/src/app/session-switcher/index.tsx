@@ -269,8 +269,10 @@ function paletteCommands(isMobile: boolean, overviewAvailable: boolean): Palette
     t,
     run,
     startSession: () => {
-      ui().setSessionSwitcherOpen(false);
-      snapshot(useSessionUIStore).openNewSessionDraft();
+      guardGuestPageLeave(() => {
+        ui().setSessionSwitcherOpen(false);
+        snapshot(useSessionUIStore).openNewSessionDraft();
+      });
     },
     createWorktreeSession: () => createDraftQuickWorktree(machineProjectInView()),
     openNewWorktreeDialog,
@@ -544,7 +546,7 @@ export function CommandPalette(props: CommandPaletteProps) {
         snapshot(useUIStore).setSettingsDialogOpen(true);
       },
       openProject: (project: ProjectEntry) => {
-        snapshot(useSessionUIStore).openNewSessionDraft({ selectedProjectId: project.id, directoryOverride: project.path });
+        guardGuestPageLeave(() => snapshot(useSessionUIStore).openNewSessionDraft({ selectedProjectId: project.id, directoryOverride: project.path }));
       },
       openFile,
     }, query);

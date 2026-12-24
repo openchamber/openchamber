@@ -13,11 +13,11 @@ import {
 
 import { useShowTrackerItem } from "@/components/sourceBoard/openTrackerItem";
 import { useChatSessionSelection } from "@/components/chat/chatColumnSession";
-import { isForegroundShellStopping } from "@/components/chat/message/parts/foregroundShellStop";
 import { openGuestFrameSurface } from "@/components/layout/openGuestFrameSurface";
 import { usePanelItem } from "@/components/layout/usePanelItem";
 import { useThemeSystem } from "@/contexts/useThemeSystem";
 import { useEffectiveDirectory, useVisibleDirectory } from "@/hooks/useEffectiveDirectory";
+import { useGuestPageDirtyToken } from "@/hooks/useGuestPageDirtyToken";
 import { usePageColors } from "@/hooks/usePageColors";
 import { copyTextToClipboard } from "@/lib/clipboard";
 import { useTabletLayout } from "@/lib/device";
@@ -52,10 +52,10 @@ import {
 import { useGuestOauthStore } from "@/lib/guests/oauth-store";
 import { guestOpenCodePluginEffects, pushGuestOpenCodePluginOptions } from "@/lib/guests/opencode-plugin-effects";
 import { openGuestLink } from "@/lib/guests/open-url";
+import { canUseGuestPageDirtyGuard } from "@/lib/guests/ready-features";
 import { registerGuestResolver, type GuestResolveOutcome } from "@/lib/guests/resolve";
 import { loadGuestServiceStatus, proxyPanelServiceRequest } from "@/lib/guests/service";
 import { frameContext, frameContextLimit, frameSessionFields, sameFrameContextReading, sameFrameSessionFields, selectFrameContextReading } from "@/lib/guests/session-usage";
-import { observeGuestShells, readGuestShellOutput } from "@/lib/guests/shells";
 import { guestSessionLinkEffects, promptGuestSession, startGuestSession } from "@/lib/guests/start-session";
 import { createGuestStatusControls } from "@/lib/guests/status-controls";
 import { guestStorageOperation } from "@/lib/guests/storage";
@@ -69,14 +69,11 @@ import { guestReadEffects } from "@/lib/guests/workflows-effects";
 import { guestWorkspaceEffects } from "@/lib/guests/workspace-effects";
 import { useI18n } from "@/lib/i18n/useI18n";
 import { subscribeOpenchamberEvents } from "@/lib/openchamberEvents";
-import { opencodeClient } from "@/lib/opencode/client";
 import { getRuntimeKey, subscribeRuntimeEndpointWillChange } from "@/lib/runtime-switch";
 import { isMobileSurfaceRuntime } from "@/lib/runtimeSurface";
 import { openExternalUrl } from "@/lib/url";
 import { pluginIdFromMode } from "@/lib/surfaces/modes";
 import { selectProvidersForDirectory, useConfigStore } from "@/stores/useConfigStore";
-import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
-import { useBackgroundShellsStore } from "@/sync/background-shells";
 import { useInputStore } from "@/sync/input-store";
 import { useSessionMessagesSelector, useSessionSelector, useSessionStatus } from "@/sync/sync-context";
 
@@ -86,6 +83,7 @@ import type { PluginPaneProps } from "../../ui/plugin-pane";
 import { answerGuestBlock } from "./block-answer";
 import { readGuestFrameMessage } from "./read-message";
 import { guestHostDevice, guestHostFeatures, guestHostTheme } from "./ready-context";
+import { guestShellEffects } from "./shell-effects";
 import { showGuestToast } from "./toast";
 
 export type GuestFrameHostInput = Omit<PluginPaneProps, "frame" | "bridge" | "guestActive" | "testID">;
@@ -99,6 +97,7 @@ export type GuestFrameHost = {
   guestActive: boolean;
   attach: (send: ((data: string) => void) | null) => void;
   onLoad: () => void;
+  onLeft: () => void;
   onMessage: (data: string) => void;
 };
 
@@ -171,6 +170,7 @@ export function useGuestFrameHost(input: GuestFrameHostInput): GuestFrameHost {
 
   const pageColors = usePageColors();
   const device = useMemo(() => guestHostDevice(isMobileSurfaceRuntime(), tablet), [tablet]);
+  const pageDirtyGuard = canUseGuestPageDirtyGuard({ surface, headless, isPopover: Boolean(popover) });
   const ready = useMemo<HostReadyContext>(() => {
     const context: HostReadyContext = {
       theme: guestHostTheme(currentTheme, pageColors),
@@ -183,11 +183,11 @@ export function useGuestFrameHost(input: GuestFrameHostInput): GuestFrameHost {
       settings: oauthStatus?.settings ?? {},
       item,
       popover,
-      features: guestHostFeatures({ deviceStorage: Boolean(guest?.storageId) && "indexedDB" in globalThis, statusControls: surface === "status" && Boolean(onStatusControls), headless }),
+      features: guestHostFeatures({ deviceStorage: Boolean(guest?.storageId) && "indexedDB" in globalThis, statusControls: surface === "status" && Boolean(onStatusControls), pageDirtyGuard, headless }),
       device,
     };
     return context;
-  }, [block, connection, currentTheme, device, pageColors, directory, guest?.backgroundEntry, guest?.storageId, headless, item, locale, oauthStatus, onStatusControls, popover, baseSessionSnapshot, surface]);
+  }, [block, connection, currentTheme, device, pageColors, directory, guest?.backgroundEntry, guest?.storageId, headless, item, locale, oauthStatus, onStatusControls, pageDirtyGuard, popover, baseSessionSnapshot, surface]);
   const hostState = useMemo<HostReadyContext>(() => ({ ...ready, session: sessionSnapshot }), [ready, sessionSnapshot]);
 
   const fileEditorEntry = surface === "file" && fileEditor
@@ -271,6 +271,13 @@ export function useGuestFrameHost(input: GuestFrameHostInput): GuestFrameHost {
   const resolveWaitersRef = useRef(new Map<string, (outcome: GuestResolveOutcome) => void>());
   const resolveIdsRef = useRef(0);
   const frameDocumentRef = useRef(Symbol());
+  const pageDirty = useGuestPageDirtyToken({ enabled: pageDirtyGuard, guestEnabled, guestId, frameKey, src, srcDoc });
+  const pageDirtyRef = useRef(pageDirty);
+  pageDirtyRef.current = pageDirty;
+
+  useEffect(() => {
+    if (guest && !guestEnabled) pageDirtyRef.current.clear();
+  }, [guest, guestEnabled]);
 
   const stopOauthPoll = useCallback(() => {
     if (oauthPollRef.current != null) {
@@ -421,15 +428,13 @@ export function useGuestFrameHost(input: GuestFrameHostInput): GuestFrameHost {
     const requireSessions = () => {
       if (!guestMay(currentGuest(), "sessions")) throw new HostRequestError("NOT_GRANTED", NOT_GRANTED_MESSAGE);
     };
-    const requireShells = () => {
-      if (!guestMay(currentGuest(), "shells")) throw new HostRequestError("NOT_GRANTED", NOT_GRANTED_MESSAGE);
-    };
     const disabled = { ok: false as const, code: "DISABLED" as const, message: "This extension is disabled in Settings → Extensions." };
 
     onRetiredRef.current = () => {
       retiredFrameRef.current = attachedRef.current;
       disposed = true;
       frameDocumentRef.current = Symbol();
+      pageDirtyRef.current.clear();
       clearSubscriptions();
       stopLateGenerateListening();
       stopOauthPoll();
@@ -463,6 +468,7 @@ export function useGuestFrameHost(input: GuestFrameHostInput): GuestFrameHost {
 
       if (message.type === "hello") {
         frameDocumentRef.current = Symbol();
+        pageDirtyRef.current.handleHello();
         stopLateGenerateListening();
         acknowledgeHandshake();
         clearSubscriptions();
@@ -497,6 +503,11 @@ export function useGuestFrameHost(input: GuestFrameHostInput): GuestFrameHost {
         return;
       }
 
+      if (message.type === "page-dirty") {
+        pageDirtyRef.current.report(runtimeKey, requestingGuestId, message.payload.dirty, message.payload.reason);
+        return;
+      }
+
       const requestOwner = message.type === "generate" && !headless ? generateOwner() : null;
       const requestDocument = frameDocumentRef.current;
       const isCurrentDocument = () => frameDocumentRef.current === requestDocument;
@@ -511,31 +522,7 @@ export function useGuestFrameHost(input: GuestFrameHostInput): GuestFrameHost {
           post: postToGuest,
           theme: () => ({ variant: themeRef.current.metadata.variant, iconColor: themeRef.current.colors.surface.foreground }),
         }),
-        shellsSubscribe: ({ subscriptionId, scope }) => {
-          requireShells();
-          subscribeTo(subscriptionId, () => observeGuestShells(scope, (snapshot) => {
-            if (ownsFrame() && guestMay(guestRef.current, "shells")) postToGuest({ channel: OPENCHAMBER_SDK_CHANNEL, v: OPENCHAMBER_SDK_API_VERSION,
-              type: "shells", payload: { subscriptionId, snapshot } });
-          }));
-        },
-        shellsUnsubscribe: unsubscribeFrom,
-        shellOutput: async ({ shellId, cursor, tailBytes }) => {
-          requireShells();
-          return readGuestShellOutput(shellId, cursor, tailBytes);
-        },
-        shellStop: async ({ shellId }) => {
-          requireShells();
-          const shell = useBackgroundShellsStore.getState().byId.get(shellId);
-          if (!shell) throw new HostRequestError("NOT_FOUND", "That shell is not running.");
-          if (isForegroundShellStopping(shellId)) throw new HostRequestError("HOST_REJECTED", "That shell is already being stopped.");
-          const owner = useGlobalSessionsStore.getState().entityById.get(shell.sessionID);
-          await opencodeClient.stopBackgroundShells({
-            sessionID: shell.sessionID,
-            sessionDirectory: owner?.directory ?? shell.directory,
-            shells: [{ shellID: shell.id, shellDirectory: shell.directory, command: shell.command }],
-          });
-          return { stopped: true as const };
-        },
+        ...guestShellEffects({ currentGuest, guest: () => guestRef.current, ownsFrame, subscribeTo, unsubscribeFrom, post: postToGuest }),
         ...guestReadEffects({
           currentGuest, ownsFrame, isCurrentDocument, postToGuest, subscribeTo, unsubscribeFrom, directoryRef, effectiveDirectoryRef, visibleDirectoryRef,
           workflowIdentity: installation?.storageId ? { guestId: requestingGuestId, storageId: installation.storageId } : null,
@@ -615,6 +602,7 @@ export function useGuestFrameHost(input: GuestFrameHostInput): GuestFrameHost {
             onPopoverClosedRef.current?.({ id: popover.id, reason: "closed" });
             return;
           }
+          pageDirtyRef.current.clear();
           onDismissRef.current?.();
         },
         oauthStart: async () => {
@@ -779,11 +767,14 @@ export function useGuestFrameHost(input: GuestFrameHostInput): GuestFrameHost {
 
   const onLoad = useCallback(() => {
     if (recoverRef.current()) return;
+    pageDirtyRef.current.handleLoad();
     pushHostState();
     connectFileChannel();
     registerResolver();
     sendBackgroundAction();
   }, [connectFileChannel, pushHostState, registerResolver, sendBackgroundAction]);
+
+  const onLeft = useCallback(() => onRetiredRef.current?.(), []);
 
   const onMessage = useCallback((data: string) => {
     const opened = openGuestPageMessage(channel.receive(data), { srcDoc });
@@ -792,7 +783,7 @@ export function useGuestFrameHost(input: GuestFrameHostInput): GuestFrameHost {
   }, [channel, srcDoc]);
 
   return useMemo(
-    () => ({ src, srcDoc, instanceKey: frameKey, status: frameStatus, retry: retryFrame, guestActive: guestEnabled, attach, onLoad, onMessage }),
-    [attach, frameKey, frameStatus, guestEnabled, onLoad, onMessage, retryFrame, src, srcDoc],
+    () => ({ src, srcDoc, instanceKey: frameKey, status: frameStatus, retry: retryFrame, guestActive: guestEnabled, attach, onLoad, onLeft, onMessage }),
+    [attach, frameKey, frameStatus, guestEnabled, onLeft, onLoad, onMessage, retryFrame, src, srcDoc],
   );
 }

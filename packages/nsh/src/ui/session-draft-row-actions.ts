@@ -1,5 +1,6 @@
 import { openSessionDraft } from "@/components/session/sidebar/works/openSessionDraft";
 import { clearChatDraft, createChatDraftIdentity, workDraftComposerKey } from "@/lib/chatDraftPersistence";
+import { guardGuestPageLeave } from "@/lib/guests/page-dirty";
 import { getRuntimeKey } from "@/lib/runtime-switch";
 import { useSessionDraftsStore, type SessionDraft } from "@/stores/useSessionDraftsStore";
 import { useUIStore } from "@/stores/useUIStore";
@@ -38,11 +39,13 @@ export const SESSION_DRAFT_ROW_DEPS: SessionDraftRowDeps = {
 
 export function sessionDraftRowActions(draft: SessionDraft, onNavigate: () => void, deps: SessionDraftRowDeps = SESSION_DRAFT_ROW_DEPS) {
   const open = (): void => {
-    deps.closeMainSurfaces();
-    onNavigate();
-    if (deps.isOpen(draft.id)) return;
-    void deps.openDraft(draft).then((complete) => {
-      if (!complete) deps.error(t("sessions.sidebar.draft.attachmentsMissing"));
+    guardGuestPageLeave(() => {
+      deps.closeMainSurfaces();
+      onNavigate();
+      if (deps.isOpen(draft.id)) return;
+      void deps.openDraft(draft).then((complete) => {
+        if (!complete) deps.error(t("sessions.sidebar.draft.attachmentsMissing"));
+      });
     });
   };
   const discard = (): void => {

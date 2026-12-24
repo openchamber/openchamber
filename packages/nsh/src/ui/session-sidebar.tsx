@@ -54,7 +54,6 @@ type SidebarActions = Pick<CollectionActions, "setActiveProjectIdOnly" | "setSes
   openProjectPicker: () => void;
   openWorktreesPage: (id: string) => void;
   openSettings: () => void;
-  closeMainSurfaces: () => void;
   openWorktreeDraft: (path: string, projectId?: string) => void;
   saveProject: (projectId: string, data: Parameters<Edit["onSave"]>[0]) => void;
 };
@@ -368,7 +367,6 @@ export function SessionSidebar(props: SessionSidebarProps) {
         open={props.worktreeDialog?.open ?? localWorktreeOpen()}
         onOpenChange={(open: boolean) => setWorktreeOpen(open)}
         onWorktreeCreated={(path: string, project: { id: string }) => {
-          props.actions?.closeMainSurfaces?.();
           closeSwitcher();
           props.actions?.openWorktreeDraft?.(path, project.id);
         }}

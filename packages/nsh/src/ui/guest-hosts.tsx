@@ -10,6 +10,7 @@ import { pluginModeFromId } from "@/lib/surfaces/modes";
 import { select } from "../state/bind";
 import { GuestAttachDialog } from "./guest-attach-dialog";
 import { GuestModelPicker } from "./guest-model-picker";
+import { GuestPageLeaveDialog } from "./guest-page-leave-dialog";
 import { PluginPane } from "./plugin-pane";
 
 type BackgroundAction = {
@@ -80,6 +81,7 @@ export function GuestActionHosts() {
         closeDialog={() => useGuestDialogStore.getState().close()}
       />
       <GuestResolverSurface guestId={resolving()} />
+      <GuestPageLeaveDialog testID="guest-page-leave" />
     </>
   );
 }

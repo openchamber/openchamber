@@ -36,6 +36,7 @@ export type PluginPaneBridge = {
   injectedJavaScriptBeforeContentLoaded?: string;
   attach?: (send: ((data: string) => void) | null) => void;
   onLoad?: () => void;
+  onLeft?: () => void;
   onMessage?: (data: string) => void;
 };
 

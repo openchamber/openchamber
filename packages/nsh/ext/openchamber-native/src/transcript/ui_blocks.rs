@@ -124,9 +124,11 @@ fn mentions_program(text: &str) -> bool {
 /// React's `streamingStartsUiProgram`: the first statement past `//`
 /// comments opens the root stack.
 fn starts_program(body: &[&str]) -> bool {
-    for line in body {
+    let label = body.iter().position(|line| !line.trim().is_empty()).filter(|&at| body[at].trim() == LANGUAGE);
+    let program = &body[label.map_or(0, |at| at + 1)..];
+    for line in program {
         let statement = line.trim();
-        if statement.is_empty() || statement.starts_with("//") {
+        if statement.is_empty() || statement.starts_with("//") || (label.is_some() && statement.starts_with('#')) {
             continue;
         }
         return opens_program(line);
@@ -414,6 +416,12 @@ mod tests {
             blocks("```\n// a page\nroot = Stack([a])\n```", false),
             "```openui-lang oc-ui-block:0:first:last\n// a page\nroot = Stack([a])\n```"
         );
+        assert_eq!(
+            blocks("```\n\n openui-lang\n# a page\nroot = Stack([a])\n```", false),
+            "```openui-lang oc-ui-block:0:first:last\n\n openui-lang\n# a page\nroot = Stack([a])\n```"
+        );
+        assert_eq!(blocks("```\n# a page\nroot = Stack([a])\n```", false), "```\n# a page\nroot = Stack([a])\n```");
+        assert_eq!(blocks("```\nopenui-lang\nnpm install\n```", false), "```\nopenui-lang\nnpm install\n```");
         assert_eq!(blocks("```\nconst root = Stack()\n```", false), "```\nconst root = Stack()\n```");
         assert_eq!(blocks("```text\nroot = Stack([])\n```", false), "```text\nroot = Stack([])\n```");
         assert_eq!(blocks("- item\n  ```\n  root = Stack([])\n  ```", false), "- item\n  ```\n  root = Stack([])\n  ```");

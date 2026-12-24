@@ -1,3 +1,4 @@
+import { guardGuestPageLeave } from "@/lib/guests/page-dirty";
 import { useProjectsStore } from "@/stores/useProjectsStore";
 import { useUIStore } from "@/stores/useUIStore";
 import { useSessionUIStore } from "@/sync/session-ui-store";
@@ -16,9 +17,11 @@ export type SidebarCallbacks = {
 };
 export function sidebarActions(callbacks: SidebarCallbacks): Actions {
   const openDraft = (options: DraftOptions) => {
-    useUIStore.getState().closeMainSurfaces();
-    useSessionUIStore.getState().openNewSessionDraft(options);
-    callbacks.onNewSession?.(options);
+    guardGuestPageLeave(() => {
+      useUIStore.getState().closeMainSurfaces();
+      useSessionUIStore.getState().openNewSessionDraft(options);
+      callbacks.onNewSession?.(options);
+    });
   };
   return {
     setActiveProjectIdOnly: (id: string) => {
@@ -35,11 +38,13 @@ export function sidebarActions(callbacks: SidebarCallbacks): Actions {
     openProjectPicker: () => callbacks.onAddProject?.(),
     openWorktreesPage: (id: string) => useUIStore.getState().setWorktreesPageProjectId(id),
     openSettings: () => useUIStore.getState().setSettingsDialogOpen(true),
-    closeMainSurfaces: () => useUIStore.getState().closeMainSurfaces(),
     openWorktreeDraft: (path: string, projectId?: string) => {
       const options = { selectedProjectId: projectId, directoryOverride: path, preserveDirectoryOverride: true };
-      useSessionUIStore.getState().openNewSessionDraft(options);
-      callbacks.onNewSession?.(options);
+      guardGuestPageLeave(() => {
+        useUIStore.getState().closeMainSurfaces();
+        useSessionUIStore.getState().openNewSessionDraft(options);
+        callbacks.onNewSession?.(options);
+      });
     },
     saveProject: (projectId: string, data: SaveData) => {
       useProjectsStore.getState().updateProjectMeta(projectId, {

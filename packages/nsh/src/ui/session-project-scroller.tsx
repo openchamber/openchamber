@@ -76,7 +76,6 @@ export type SessionProjectScrollerActions = Omit<ReactProps["actions"], "renderP
   onVisibleSessionRow?: () => void;
   renderProjectStatusIndicator?: (projectId: string, groups: Group[]) => JSX.Element;
   defaultChatProjectId?: string;
-  closeMainSurfaces?: () => void;
   openProjectOnBoard?: (id: string) => void;
   openSpacesPage?: (id: string) => void;
   revealProjectFolder?: (path: string) => Promise<void>;
@@ -520,7 +519,6 @@ export function SessionProjectScroller(props: SessionProjectListProps) {
       return named ?? (isBuiltinActivityKey(activityKey) ? t(ACTIVITY_TITLE_KEY[activityKey]) : "");
     };
     const newChat = () => {
-      props.actions.closeMainSurfaces?.();
       if (props.view.mobileVariant) props.actions.setSessionSwitcherOpen(false);
       props.actions.openNewSessionDraft({ selectedProjectId: props.actions.defaultChatProjectId, directoryOverride: null });
     };

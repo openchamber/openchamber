@@ -6,6 +6,7 @@ import type { SessionTreeItemProps as ReactProps } from "@/components/session/si
 import type { SessionNodeItemProps as ReactNodeProps } from "@/components/session/sidebar/sessions/sessionNodeItemProps";
 import type { DeleteSessionConfirmState } from "@/components/session/sidebar/shell/ConfirmDialogs";
 import type { SessionNode } from "@/components/session/sidebar/types";
+import { guardGuestPageLeave } from "@/lib/guests/page-dirty";
 import { getRuntimeKey } from "@/lib/runtime-switch";
 import { useUIStore } from "@/stores/useUIStore";
 import type { BlockingRequestKind } from "@/sync/session-request-hooks";
@@ -102,15 +103,17 @@ export function SessionTreeItem(props: SessionTreeItemProps) {
     }
   };
   const selectSession = (sessionId: string, directory: string | null) => {
-    const ui = snapshot(useUIStore);
-    ui.closeMainSurfaces();
-    if (props.mobileVariant) ui.setSessionSwitcherOpen(false);
-    if (snapshot(useSessionUIStore).currentSessionId === sessionId) {
-      if (props.allowReselect) props.onSessionSelected?.(sessionId);
-      return;
-    }
-    void (props.selectSession ?? snapshot(useSessionUIStore).setCurrentSession)(sessionId, directory);
-    props.onSessionSelected?.(sessionId);
+    guardGuestPageLeave(() => {
+      const ui = snapshot(useUIStore);
+      ui.closeMainSurfaces();
+      if (props.mobileVariant) ui.setSessionSwitcherOpen(false);
+      if (snapshot(useSessionUIStore).currentSessionId === sessionId) {
+        if (props.allowReselect) props.onSessionSelected?.(sessionId);
+        return;
+      }
+      void (props.selectSession ?? snapshot(useSessionUIStore).setCurrentSession)(sessionId, directory);
+      props.onSessionSelected?.(sessionId);
+    });
   };
 
   return (
