@@ -39,12 +39,15 @@ const isAllowedSsePath = (pathname: string) => {
 };
 
 const SPACE_WS_PATH = /^\/api\/spaces\/[0-9a-f]{12}\/(?:terminal\/ws|event\/ws|global\/event\/ws)$/;
+const GUEST_SURFACE_WS_PATH = /^\/api\/guests\/[a-z][a-z0-9-]*\/surface\/ws$/;
 
 const isAllowedWebSocketPath = (pathname: string) => {
   return pathname === '/api/event/ws'
     || pathname === '/api/global/event/ws'
     || pathname === '/api/terminal/ws'
-    || SPACE_WS_PATH.test(pathname);
+    || pathname === '/api/dictation/ws'
+    || SPACE_WS_PATH.test(pathname)
+    || GUEST_SURFACE_WS_PATH.test(pathname);
 };
 
 const normalizeBaseUrl = (value: string | undefined) => {
