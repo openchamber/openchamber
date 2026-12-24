@@ -1,5 +1,4 @@
 import { effect, signal, Text, View } from "nsh";
-import { useShallow } from "zustand/shallow";
 import type { DesktopSettings, DesktopWindowControlsPosition, DesktopWindowControlsStyle } from "@/lib/desktop";
 import {
   CODE_FONT_OPTIONS, CODE_FONT_OPTION_MAP, CUSTOM_FONT_ID, DEFAULT_MONO_FONT, DEFAULT_UI_FONT,
@@ -23,7 +22,9 @@ import {
 import { ThemeAppearancePicker } from "./theme-appearance-picker";
 import { label, locale, LOCALES, setLocale, t, translate } from "../lib/i18n";
 import type { I18nKey, Locale } from "../lib/i18n";
+import { select } from "../state/bind";
 import { captureRuntimeInstance } from "../state/runtime-switch";
+import { shallow } from "../state/zustand-shallow";
 
 export type VisibleSetting = "theme" | "windowControlsPosition" | "pwaInstallName" | "pwaOrientation" | "mobileKeyboardMode"
   | "timeFormat" | "weekStart" | "fontSize" | "terminalFontSize" | "editorFontSize" | "spacing" | "scrollbars"
@@ -183,7 +184,8 @@ function Choice<T extends string>(props: {
 export function OpenChamberVisualSettings(props: OpenChamberVisualSettingsProps) {
   const store = useUIStore.getState;
   const has = (name: VisibleSetting) => props.visibleSettings?.includes(name) ?? true;
-  const mobile = () => props.isMobile ?? useUIStore((state) => state.isMobile);
+  const storeMobile = select(useUIStore, (state) => state.isMobile);
+  const mobile = () => props.isMobile ?? storeMobile();
   const enabledTheme = () => has("theme") && !props.isVSCode;
   const scrollbar = () => has("scrollbars") && !enabledTheme();
   const installName = signal("");
@@ -204,10 +206,11 @@ export function OpenChamberVisualSettings(props: OpenChamberVisualSettingsProps)
     const normalized = name.trim().replace(/\s+/g, " ").slice(0, 64);
     const revision = ++editRevision;
     const current = captureRuntimeInstance();
+    const fallback = props.defaultPwaAppName ?? "";
     await props.saveSettings?.({ pwaAppName: normalized });
     if (!current() || revision !== editRevision) return;
     const resolved = await props.applyInstallName?.(normalized);
-    if (current() && revision === editRevision) installName.set(resolved ?? (normalized || props.defaultPwaAppName || ""));
+    if (current() && revision === editRevision) installName.set(resolved ?? (normalized || fallback));
   };
 
   const applyOrientation = async (next: Orientation) => {
@@ -233,6 +236,19 @@ export function OpenChamberVisualSettings(props: OpenChamberVisualSettingsProps)
     />
   );
 
+  const settings = select(useUIStore, (state) => ({
+    uiFont: state.uiFont, setUiFont: state.setUiFont,
+    monoFont: state.monoFont, setMonoFont: state.setMonoFont,
+    customUiFont: state.customUiFont, setCustomUiFont: state.setCustomUiFont,
+    customMonoFont: state.customMonoFont, setCustomMonoFont: state.setCustomMonoFont,
+    uiFontWeight: state.uiFontWeight, setUiFontWeight: state.setUiFontWeight,
+    fontSize: state.fontSize, setFontSize: state.setFontSize,
+    chatFontSize: state.chatFontSize, setChatFontSize: state.setChatFontSize,
+    terminalFontSize: state.terminalFontSize, setTerminalFontSize: state.setTerminalFontSize,
+    editorFontSize: state.editorFontSize, setEditorFontSize: state.setEditorFontSize,
+    padding: state.padding, setPadding: state.setPadding,
+    inputBarOffset: state.inputBarOffset, setInputBarOffset: state.setInputBarOffset,
+  }), shallow);
   const density = () => {
     const interfaceFont = has("fontSize") && !mobile();
     const terminal = has("terminalFontSize");
@@ -240,78 +256,65 @@ export function OpenChamberVisualSettings(props: OpenChamberVisualSettingsProps)
     const spacing = has("spacing");
     const offset = has("inputBarOffset") && mobile();
     const blocked = props.webFontsBlocked === true;
-    const settings = useUIStore(useShallow((state) => ({
-      uiFont: state.uiFont, setUiFont: state.setUiFont,
-      monoFont: state.monoFont, setMonoFont: state.setMonoFont,
-      customUiFont: state.customUiFont, setCustomUiFont: state.setCustomUiFont,
-      customMonoFont: state.customMonoFont, setCustomMonoFont: state.setCustomMonoFont,
-      uiFontWeight: state.uiFontWeight, setUiFontWeight: state.setUiFontWeight,
-      fontSize: state.fontSize, setFontSize: state.setFontSize,
-      chatFontSize: state.chatFontSize, setChatFontSize: state.setChatFontSize,
-      terminalFontSize: state.terminalFontSize, setTerminalFontSize: state.setTerminalFontSize,
-      editorFontSize: state.editorFontSize, setEditorFontSize: state.setEditorFontSize,
-      padding: state.padding, setPadding: state.setPadding,
-      inputBarOffset: state.inputBarOffset, setInputBarOffset: state.setInputBarOffset,
-    })));
     if (!has("fontSize") && !terminal && !editor && !spacing && !scrollbar() && !offset) return null;
-    const uiFont = blocked && UI_FONT_OPTION_MAP[settings.uiFont]?.source ? DEFAULT_UI_FONT : settings.uiFont;
-    const monoFont = blocked && CODE_FONT_OPTION_MAP[settings.monoFont]?.source ? DEFAULT_MONO_FONT : settings.monoFont;
+    const uiFont = () => blocked && UI_FONT_OPTION_MAP[settings().uiFont]?.source ? DEFAULT_UI_FONT : settings().uiFont;
+    const monoFont = () => blocked && CODE_FONT_OPTION_MAP[settings().monoFont]?.source ? DEFAULT_MONO_FONT : settings().monoFont;
     const numberId = (name: string) => part(props.testID, `${name}-size`);
     const onUiFont = (font: FontValue) => {
       const selected = UI_FONT_OPTIONS.find(({ id }) => id === font);
-      if (selected || font === CUSTOM_FONT_ID) settings.setUiFont(selected?.id ?? CUSTOM_FONT_ID);
+      if (selected || font === CUSTOM_FONT_ID) settings().setUiFont(selected?.id ?? CUSTOM_FONT_ID);
     };
     const onMonoFont = (font: FontValue) => {
       const selected = CODE_FONT_OPTIONS.find(({ id }) => id === font);
-      if (selected || font === CUSTOM_FONT_ID) settings.setMonoFont(selected?.id ?? CUSTOM_FONT_ID);
+      if (selected || font === CUSTOM_FONT_ID) settings().setMonoFont(selected?.id ?? CUSTOM_FONT_ID);
     };
     return (
       <SettingsSection title={t("settings.openchamber.visual.section.densityAndType")} contentClass={SETTINGS_FIELDS_STACK_CLASS}>
         {interfaceFont || terminal ? <SettingsTwoColumn>
           {interfaceFont ? <FontPicker
-            testID={part(props.testID, "interface-font")} value={uiFont} defaultValue={DEFAULT_UI_FONT} options={UI_FONT_OPTIONS} popupClass="min-w-[194px]"
+            testID={part(props.testID, "interface-font")} value={uiFont()} defaultValue={DEFAULT_UI_FONT} options={UI_FONT_OPTIONS} popupClass="min-w-[194px]"
             label={t("settings.openchamber.visual.field.interfaceFont")} selectLabel={t("settings.openchamber.visual.field.selectInterfaceFontAria")}
             resetLabel={t("settings.openchamber.visual.actions.resetInterfaceFontAria")} settingsItem="appearance.interface-font-size"
-            onChange={onUiFont} custom={settings.customUiFont} onCustomChange={settings.setCustomUiFont} blocked={blocked}
+            onChange={onUiFont} custom={settings().customUiFont} onCustomChange={settings().setCustomUiFont} blocked={blocked}
           /> : null}
           {terminal ? <FontPicker
-            testID={part(props.testID, "code-font")} value={monoFont} defaultValue={DEFAULT_MONO_FONT} options={CODE_FONT_OPTIONS} popupClass="min-w-44"
+            testID={part(props.testID, "code-font")} value={monoFont()} defaultValue={DEFAULT_MONO_FONT} options={CODE_FONT_OPTIONS} popupClass="min-w-44"
             label={t("settings.openchamber.visual.field.codeFont")} selectLabel={t("settings.openchamber.visual.field.selectCodeFontAria")}
             resetLabel={t("settings.openchamber.visual.actions.resetCodeFontAria")}
-            onChange={onMonoFont} custom={settings.customMonoFont} onCustomChange={settings.setCustomMonoFont} blocked={blocked}
+            onChange={onMonoFont} custom={settings().customMonoFont} onCustomChange={settings().setCustomMonoFont} blocked={blocked}
           /> : null}
         </SettingsTwoColumn> : null}
         {blocked && (interfaceFont || terminal) ? <Text class={SETTINGS_HELPER_CLASS}>{t("settings.openchamber.visual.field.webFontsEnterprise")}</Text> : null}
         {interfaceFont || terminal || editor ? <SettingsTwoColumn>
           {interfaceFont ? <>
             <NumberSetting testID={numberId("interface")} label={t("settings.openchamber.visual.field.interfaceFontSize")}
-              inputLabel={t("settings.openchamber.visual.field.fontSizePercentageAria")} value={settings.fontSize} update={settings.setFontSize}
+              inputLabel={t("settings.openchamber.visual.field.fontSizePercentageAria")} value={settings().fontSize} update={settings().setFontSize}
               min={50} max={200} step={5} initial={100} unit="%" mobile={mobile()} resetLabel={t("settings.openchamber.visual.actions.resetFontSizeAria")} />
             <NumberSetting testID={numberId("chat")} label={t("settings.openchamber.visual.field.chatFontSize")}
-              inputLabel={t("settings.openchamber.visual.field.chatFontSizePercentageAria")} value={settings.chatFontSize} update={settings.setChatFontSize}
+              inputLabel={t("settings.openchamber.visual.field.chatFontSizePercentageAria")} value={settings().chatFontSize} update={settings().setChatFontSize}
               min={50} max={200} step={5} initial={100} unit="%" mobile={mobile()} resetLabel={t("settings.openchamber.visual.actions.resetChatFontSizeAria")} settingsItem="appearance.chat-font-size" />
             <SettingsStackedField label={t("settings.openchamber.visual.field.interfaceFontWeight")} info={t("settings.openchamber.visual.field.interfaceFontWeightInfo")}
               settingsItem="appearance.interface-font-weight" controlClass="w-full">
-              <SettingsChipGroup
-                value={settings.uiFontWeight} onChange={settings.setUiFontWeight} accessibilityLabel={t("settings.openchamber.visual.field.interfaceFontWeight")}
+              <SettingsChipGroup testID={part(props.testID, "font-weight")}
+                value={settings().uiFontWeight} onChange={settings().setUiFontWeight} accessibilityLabel={t("settings.openchamber.visual.field.interfaceFontWeight")}
                 options={UI_FONT_WEIGHT_OPTIONS.map((value) => ({ value, label: translate(WEIGHT_KEYS[value]) }))}
               />
             </SettingsStackedField>
           </> : null}
           {terminal ? <NumberSetting testID={numberId("terminal")} label={t("settings.openchamber.visual.field.terminalFontSize")}
-            settingsItem="appearance.terminal-font-size" value={settings.terminalFontSize} update={settings.setTerminalFontSize}
+            settingsItem="appearance.terminal-font-size" value={settings().terminalFontSize} update={settings().setTerminalFontSize}
             min={9} max={52} step={1} initial={14} unit="px" mobile={mobile()} resetLabel={t("settings.openchamber.visual.actions.resetTerminalFontSizeAria")} /> : null}
           {editor ? <NumberSetting testID={numberId("editor")} label={t("settings.openchamber.visual.field.editorFontSize")}
-            settingsItem="appearance.editor-font-size" value={settings.editorFontSize} update={settings.setEditorFontSize}
+            settingsItem="appearance.editor-font-size" value={settings().editorFontSize} update={settings().setEditorFontSize}
             min={9} max={32} step={1} initial={DEFAULT_EDITOR_FONT_SIZE} unit="px" mobile={mobile()} resetLabel={t("settings.openchamber.visual.actions.resetEditorFontSizeAria")} /> : null}
         </SettingsTwoColumn> : null}
         {spacing || offset ? <SettingsTwoColumn>
           {spacing ? <NumberSetting testID={part(props.testID, "spacing")} label={t("settings.openchamber.visual.field.spacingDensity")}
-            settingsItem="appearance.spacing-density" value={settings.padding} update={settings.setPadding}
+            settingsItem="appearance.spacing-density" value={settings().padding} update={settings().setPadding}
             min={50} max={200} step={5} initial={100} unit="%" mobile={mobile()} resetLabel={t("settings.openchamber.visual.actions.resetSpacingAria")} /> : null}
           {offset ? <NumberSetting testID={part(props.testID, "input-offset")} label={t("settings.openchamber.visual.field.inputBarOffset")}
             info={t("settings.openchamber.visual.field.inputBarOffsetTooltip")} settingsItem="appearance.input-bar-offset"
-            value={settings.inputBarOffset} update={settings.setInputBarOffset} min={0} max={100} step={5} initial={0} unit="px" mobile={mobile()}
+            value={settings().inputBarOffset} update={settings().setInputBarOffset} min={0} max={100} step={5} initial={0} unit="px" mobile={mobile()}
             resetLabel={t("settings.openchamber.visual.actions.resetInputBarOffsetAria")} /> : null}
         </SettingsTwoColumn> : null}
         {scrollbar() ? scrollbarRow() : null}

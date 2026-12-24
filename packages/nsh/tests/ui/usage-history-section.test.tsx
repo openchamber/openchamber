@@ -1,7 +1,7 @@
 import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import { expectReactText } from "../helpers/react-text";
-
+import { expectChoiceKeepsFocus } from "../helpers/chip-focus";
 import { t } from "../../src/lib/i18n";
 import { usageHistorySectionStates } from "../../src/ui/usage-history-section.states";
 import reactDark from "../../units/usage-history-section/react.dark.layout.json";
@@ -74,5 +74,13 @@ describe("UsageHistorySection", () => {
   test("the chart is a group named by the section title", async () => {
     const app = await openUnit("usage-history-section");
     expect(app.accessibility("id:history-all-chart-bars")).toMatchObject({ role: "group", label: t("usageStats.history.title") });
+  });
+
+  test("Space and Enter on a grouping keep the focus on it and regroup the rows", async () => {
+    const app = await openUnit("usage-history-section");
+    const chip = (dimension: string) => `id:history-all-dimension-chip-${dimension}`;
+    const before = app.texts();
+    await expectChoiceKeepsFocus(app, { from: chip("provider"), to: chip("model"), tabsToTarget: 2 });
+    expect(app.texts()).not.toEqual(before);
   });
 });

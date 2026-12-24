@@ -1,6 +1,6 @@
 import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
-
+import { expectChoiceKeepsFocus } from "../helpers/chip-focus";
 import { t } from "../../src/lib/i18n";
 import { codeFailure, codeVersion, command, offeredVersion, updateFailure } from "../../src/ui/about-settings.states";
 import reactDark from "../../units/about-settings/react.dark.layout.json";
@@ -75,5 +75,11 @@ describe("AboutSettings", () => {
     await installed.press(part("code-installed", "reload-code"));
     expect(probeCount(installed, "reload-code")).toBe(1);
     expect(probeCount(installed, "check")).toBe(1);
+  });
+
+  test("Space and Enter on an update channel keep the focus on it", async () => {
+    const app = await open("base");
+    const chip = (channel: string) => `${part("base", "channel")}-chip-${channel}`;
+    await expectChoiceKeepsFocus(app, { from: chip("stable"), to: chip("canary"), tabsToTarget: 7 });
   });
 });

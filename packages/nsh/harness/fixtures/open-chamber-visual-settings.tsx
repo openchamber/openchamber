@@ -40,7 +40,7 @@ export function OpenChamberVisualSettingsFixture() {
       {visualSettingStates.map(({ id, width, dir, visibleSettings }) => (
         <View testID={`${id}-frame`} style={{ width, direction: dir }}>
           <OpenChamberVisualSettings
-            testID={id} visibleSettings={visibleSettings} isMobile={runtime() === "mobile"} isVSCode={runtime() === "vscode"}
+            testID={id} visibleSettings={visibleSettings} isMobile={runtime() === "mobile" || undefined} isVSCode={runtime() === "vscode"}
             showWindowControlsPosition={runtime() === "desktop"} showPwaInstallName={web() && runtime() !== "pwa"} showPwaOrientation={web()}
             showMobileKeyboardMode={web()} webFontsBlocked={blocked()}
             defaultPwaAppName={defaultInstallName} pwaAppName="OpenChamber preview" pwaOrientation="portrait"

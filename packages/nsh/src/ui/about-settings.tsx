@@ -235,131 +235,175 @@ export function AboutSettings(props: AboutSettingsProps) {
     };
   };
   const hasRemote = computed(() => remote() !== null);
-  const page = () => {
-    const mobile = props.isMobile ?? false;
+  const mobile = computed(() => props.isMobile ?? false);
+  const hasChannel = computed(() => channel() !== null && props.saveUpdateChannel !== undefined);
+  const view = computed(() => {
     const current = update();
     const remoteUpdate = remote();
     const isChecking = current.checking || checking();
-    const offer = !isChecking && current.available && !blocked(current.info);
     const remoteOffer = remoteUpdate?.available === true && !remoteUpdate.checking;
-    const remoteAction = remoteOffer && !blocked(remoteUpdate.info);
-    const appDownload = android() && props.dialog?.runtimeType === "mobile" && local().available ? local().info?.downloadUrl : null;
-    const installed = props.isDesktopRemote ? props.desktopAppVersion || local().info?.currentVersion : props.openChamberVersion || current.info?.currentVersion;
     const offered = current.available ? current.info?.version : null;
-    const currentVersion = describeVersion(props.openChamberVersion || current.info?.currentVersion || "unknown", offered);
-    const appVersion = describeVersion(props.desktopAppVersion || local().info?.currentVersion || "unknown", offered);
-    const serverVersion = props.openChamberVersion || remoteUpdate?.info?.currentVersion || "unknown";
     const nativeVersion = props.nativeAppVersion;
-    const codeVersion = props.openCode?.status?.currentVersion || t("settings.openchamber.about.state.unknown");
-    const code = codeUpdate();
-    const currentNotice = current.available ? manualNotice(current.info) : null;
-    const remoteNotice = remoteOffer ? manualNotice(remoteUpdate.info) : null;
-    const errors = [current.error, remoteUpdate?.error].filter(Boolean).map((error) => note(error ?? "", `${META} rounded-[8px] bg-status-error-background px-3 py-2 text-status-error`));
-    const selectedChannel = channel();
-    const channelLabel = t("settings.openchamber.about.field.updateChannel");
-    const channelControl = selectedChannel && props.saveUpdateChannel ? (
-      <SettingsChipGroup value={selectedChannel} onChange={(next: UpdateChannel) => void chooseChannel(next)} accessibilityLabel={channelLabel} class="flex-nowrap" options={[
-        { value: "stable", label: t("settings.openchamber.about.option.updateChannel.stable") },
-        { value: "canary", label: t("settings.openchamber.about.option.updateChannel.canary"), selectedClass: "bg-brand-canary text-brand-canary-foreground hover:bg-brand-canary hover:text-brand-canary-foreground" },
-      ]} />
-    ) : null;
-    const checkLabel = t(mobile && isChecking ? "settings.openchamber.about.state.checking" : mobile && native() && !android() ? "settings.openchamber.about.actions.checkServerForUpdates" : "settings.openchamber.about.actions.checkForUpdates");
-    const checkButton = <Button testID={part("check")} size="sm" variant={mobile ? "outline" : "ghost"} disabled={isChecking} onPress={checkAll}>
-      {mobile && isChecking ? <Spinner class="size-4" /> : <Icon name="refresh" class="size-4" />}<Text>{checkLabel}</Text>
+    return {
+      current,
+      remoteUpdate,
+      isChecking,
+      remoteOffer,
+      offered,
+      nativeVersion,
+      offer: !isChecking && current.available && !blocked(current.info),
+      remoteAction: remoteOffer && !blocked(remoteUpdate.info),
+      appDownload: android() && props.dialog?.runtimeType === "mobile" && local().available ? local().info?.downloadUrl : null,
+      installed: props.isDesktopRemote ? props.desktopAppVersion || local().info?.currentVersion : props.openChamberVersion || current.info?.currentVersion,
+      currentVersion: describeVersion(props.openChamberVersion || current.info?.currentVersion || "unknown", offered),
+      appVersion: describeVersion(props.desktopAppVersion || local().info?.currentVersion || "unknown", offered),
+      serverVersion: props.openChamberVersion || remoteUpdate?.info?.currentVersion || "unknown",
+      codeVersion: props.openCode?.status?.currentVersion || t("settings.openchamber.about.state.unknown"),
+      apkVersion: describeVersion(local().info?.version ?? "", nativeVersion),
+    };
+  });
+  const currentNotice = () => view().current.available ? manualNotice(view().current.info) : null;
+  const remoteNotice = () => view().remoteOffer ? manualNotice(view().remoteUpdate?.info ?? null) : null;
+  const errors = () => [view().current.error, view().remoteUpdate?.error].filter(Boolean).map((error) => note(error ?? "", `${META} rounded-[8px] bg-status-error-background px-3 py-2 text-status-error`));
+  const channelLabel = () => t("settings.openchamber.about.field.updateChannel");
+  const channelControl = () => (
+    <SettingsChipGroup testID={part("channel")} value={channel() ?? "stable"} onChange={(next: UpdateChannel) => void chooseChannel(next)} accessibilityLabel={channelLabel()} class="flex-nowrap" options={[
+      { value: "stable", label: t("settings.openchamber.about.option.updateChannel.stable") },
+      { value: "canary", label: t("settings.openchamber.about.option.updateChannel.canary"), selectedClass: "bg-brand-canary text-brand-canary-foreground hover:bg-brand-canary hover:text-brand-canary-foreground" },
+    ]} />
+  );
+  const checkButton = () => {
+    const { isChecking } = view();
+    const label = t(mobile() && isChecking ? "settings.openchamber.about.state.checking" : mobile() && native() && !android() ? "settings.openchamber.about.actions.checkServerForUpdates" : "settings.openchamber.about.actions.checkForUpdates");
+    return <Button testID={part("check")} size="sm" variant={mobile() ? "outline" : "ghost"} disabled={isChecking} onPress={checkAll}>
+      {mobile() && isChecking ? <Spinner class="size-4" /> : <Icon name="refresh" class="size-4" />}<Text>{label}</Text>
     </Button>;
-    const releaseNotes = <>
-      {android() ? renderReleaseNotes(local().info?.currentVersion, local().available ? local().info?.version : null, "app") : null}
-      {renderReleaseNotes(installed, offered, android() ? "server" : "installed")}
+  };
+  const releaseNotes = () => <>
+    {android() ? renderReleaseNotes(local().info?.currentVersion, local().available ? local().info?.version : null, "app") : null}
+    {renderReleaseNotes(view().installed, view().offered, android() ? "server" : "installed")}
+  </>;
+  const applicationLabel = (info: UpdateInfo | null) => t(info?.packageManager === "electron" ? "settings.openchamber.about.actions.updateDesktopToVersion" : "settings.openchamber.about.actions.updateServerToVersion", { version: describeVersion(info?.version ?? "", info?.currentVersion) });
+
+  const phoneVersions = () => {
+    const { currentVersion, appVersion, serverVersion, codeVersion, nativeVersion } = view();
+    if (native()) return <>
+      <Text>{t("settings.openchamber.about.native.serverOpenChamberVersion", { version: currentVersion })}</Text>
+      <Text>{t("settings.openchamber.about.native.serverOpenCodeVersion", { version: codeVersion })}</Text>
+      {nativeVersion ? <Text>{t("settings.openchamber.about.native.appVersion", { version: nativeVersion })}</Text> : null}
     </>;
-    const applicationLabel = (info: UpdateInfo | null) => t(info?.packageManager === "electron" ? "settings.openchamber.about.actions.updateDesktopToVersion" : "settings.openchamber.about.actions.updateServerToVersion", { version: describeVersion(info?.version ?? "", info?.currentVersion) });
-    const apkVersion = describeVersion(local().info?.version ?? "", nativeVersion);
-    if (mobile) {
-      return (
-        <View testID={props.testID} class="w-full gap-6 pb-2">
-          <View class="items-center">
-            <AboutLogo size={72} />
-            <Text role="header" accessibilityLevel={2} class={`mt-4 ${SETTINGS_BRAND_TITLE_CLASS}`}>OpenChamber</Text>
-            <View class="mt-2 items-center gap-1 text-muted-foreground">
-              {native() ? <>
-                <Text>{t("settings.openchamber.about.native.serverOpenChamberVersion", { version: currentVersion })}</Text>
-                <Text>{t("settings.openchamber.about.native.serverOpenCodeVersion", { version: codeVersion })}</Text>
-                {nativeVersion ? <Text>{t("settings.openchamber.about.native.appVersion", { version: nativeVersion })}</Text> : null}
-              </> : props.isDesktopRemote ? <>
-                <Text>{t("aboutDialog.appVersionLabel", { version: appVersion })}</Text>
-                <Text>{t("settings.openchamber.about.native.serverOpenChamberVersion", { version: serverVersion })}</Text>
-                <Text>{t("settings.openchamber.about.native.serverOpenCodeVersion", { version: codeVersion })}</Text>
-              </> : <>
-                <Text>{t("aboutDialog.openChamberVersionLabel", { version: currentVersion })}</Text>
-                <Text>{t("aboutDialog.openCodeVersionLabel", { version: codeVersion })}</Text>
-              </>}
-            </View>
-            <InstanceServiceUrls info={props.instanceServiceUrls} openExternalUrl={external} />
-          </View>
-          {channelControl ? <View class="flex-row justify-center">{channelControl}</View> : null}
-          <View class="flex-row justify-center">
-            {!current.available && !current.error ? checkButton : null}
-            {offer ? <Button testID={part("update")} size="sm" variant="default" disabled={needsNewerCode(current.info)} onPress={() => updateOpen.set(true)}>
-              <Icon name="download" class="size-4" />
-              <Text>{native() ? applicationLabel(current.info) : t(props.isDesktopRemote ? "settings.openchamber.about.actions.updateAppToVersion" : "settings.openchamber.about.actions.updateOpenChamberToVersion", { version: describeVersion(current.info?.version ?? "", current.info?.currentVersion) })}</Text>
-            </Button> : null}
-          </View>
-          {appDownload ? <View class="items-center"><Button size="sm" variant="outline" onPress={() => external(appDownload)}>
-            <Icon name="download" class="size-4" /><Text>{t("settings.openchamber.about.actions.downloadAppVersion", { version: apkVersion })}</Text>
-          </Button></View> : null}
-          {currentNotice}
-          {remoteAction || remoteNotice ? <View class="items-center gap-2">
-            {remoteAction ? <Button size="sm" variant="outline" onPress={() => remoteOpen.set(true)} disabled={needsNewerCode(remoteUpdate?.info)}>
-              <Icon name="download" class="size-4" /><Text>{applicationLabel(remoteUpdate?.info ?? null)}</Text>
-            </Button> : null}
-            {remoteNotice}
-          </View> : null}
-          {code ? <View class="items-center gap-2">{code.note}{code.action}</View> : null}
-          {errors}
-          <View class="items-center gap-3"><View class="flex-row gap-5">{links(true)}</View>{links(true, true)}</View>
-          <Text class="text-center text-muted-foreground">{t("aboutDialog.footerNote")}</Text>
-          {releaseNotes}
-        </View>
-      );
-    }
-    const status = isChecking || (!current.available && !current.error) ? <>
+    return props.isDesktopRemote ? <>
+      <Text>{t("aboutDialog.appVersionLabel", { version: appVersion })}</Text>
+      <Text>{t("settings.openchamber.about.native.serverOpenChamberVersion", { version: serverVersion })}</Text>
+      <Text>{t("settings.openchamber.about.native.serverOpenCodeVersion", { version: codeVersion })}</Text>
+    </> : <>
+      <Text>{t("aboutDialog.openChamberVersionLabel", { version: currentVersion })}</Text>
+      <Text>{t("aboutDialog.openCodeVersionLabel", { version: codeVersion })}</Text>
+    </>;
+  };
+  const phoneUpdates = () => {
+    const { current, remoteUpdate, offer, remoteAction, appDownload, apkVersion } = view();
+    const remoteText = remoteNotice();
+    const code = codeUpdate();
+    return <>
+      <View class="flex-row justify-center">
+        {!current.available && !current.error ? checkButton() : null}
+        {offer ? <Button testID={part("update")} size="sm" variant="default" disabled={needsNewerCode(current.info)} onPress={() => updateOpen.set(true)}>
+          <Icon name="download" class="size-4" />
+          <Text>{native() ? applicationLabel(current.info) : t(props.isDesktopRemote ? "settings.openchamber.about.actions.updateAppToVersion" : "settings.openchamber.about.actions.updateOpenChamberToVersion", { version: describeVersion(current.info?.version ?? "", current.info?.currentVersion) })}</Text>
+        </Button> : null}
+      </View>
+      {appDownload ? <View class="items-center"><Button size="sm" variant="outline" onPress={() => external(appDownload)}>
+        <Icon name="download" class="size-4" /><Text>{t("settings.openchamber.about.actions.downloadAppVersion", { version: apkVersion })}</Text>
+      </Button></View> : null}
+      {currentNotice()}
+      {remoteAction || remoteText ? <View class="items-center gap-2">
+        {remoteAction ? <Button size="sm" variant="outline" onPress={() => remoteOpen.set(true)} disabled={needsNewerCode(remoteUpdate?.info)}>
+          <Icon name="download" class="size-4" /><Text>{applicationLabel(remoteUpdate?.info ?? null)}</Text>
+        </Button> : null}
+        {remoteText}
+      </View> : null}
+      {code ? <View class="items-center gap-2">{code.note}{code.action}</View> : null}
+      {errors()}
+    </>;
+  };
+  const phone = () => (
+    <View testID={props.testID} class="w-full gap-6 pb-2">
+      <View class="items-center">
+        <AboutLogo size={72} />
+        <Text role="header" accessibilityLevel={2} class={`mt-4 ${SETTINGS_BRAND_TITLE_CLASS}`}>OpenChamber</Text>
+        <View class="mt-2 items-center gap-1 text-muted-foreground">{phoneVersions}</View>
+        <InstanceServiceUrls info={props.instanceServiceUrls} openExternalUrl={external} />
+      </View>
+      {() => hasChannel() ? <View class="flex-row justify-center">{channelControl()}</View> : null}
+      {phoneUpdates}
+      <View class="items-center gap-3"><View class="flex-row gap-5">{links(true)}</View>{links(true, true)}</View>
+      <Text class="text-center text-muted-foreground">{t("aboutDialog.footerNote")}</Text>
+      {releaseNotes}
+    </View>
+  );
+
+  const valueRow = { alignEnd: false, controlClass: "min-h-8 flex-wrap content-center" };
+  const value = (version: string) => note(version, `${MUTED} font-mono`);
+  const status = () => {
+    const { isChecking, current } = view();
+    return isChecking || (!current.available && !current.error) ? <>
       <Text accessibilityElementsHidden class={`${META} text-muted-foreground/60`}>·</Text>
       {isChecking ? <Spinner class="size-4" /> : null}
       {note(t(isChecking ? "settings.openchamber.about.state.checking" : "settings.openchamber.about.state.upToDate"))}
     </> : null;
-    const valueRow = { alignEnd: false, controlClass: "min-h-8 flex-wrap content-center" };
-    const value = (version: string) => note(version, `${MUTED} font-mono`);
-    return (
-      <View testID={props.testID} class="w-full">
-        <SettingsSection>
-          <View class="flex-row items-center gap-4"><AboutLogo size={48} /><View class="min-w-0 gap-1">
-            <Text role="header" accessibilityLevel={2} class={SETTINGS_BRAND_TITLE_CLASS}>OpenChamber</Text>
-            <View class="flex-row flex-wrap items-center gap-x-4 gap-y-1">{links(false)}</View>
-          </View></View>
-        </SettingsSection>
-        <SettingsSection contentClass="gap-4">
-          <AboutUpdateBanners describeVersion={describeVersion}
-            main={offer ? { info: current.info, owner: props.isDesktopRemote ? "app" : native() ? "server" : "openchamber", onUpdate: () => updateOpen.set(true) } : null}
-            remoteHost={remoteAction ? { info: remoteUpdate?.info ?? null, onUpdate: () => remoteOpen.set(true) } : null}
-            appDownload={appDownload ? { version: apkVersion, url: appDownload } : null} />
-          <View>
-            {props.isDesktopRemote ? <>
-              <SettingsFieldRow label={t("settings.openchamber.about.field.appVersion")} {...valueRow}>{value(appVersion)}{status}</SettingsFieldRow>
-              <SettingsFieldRow label={t("settings.openchamber.about.field.serverVersion")} {...valueRow}>{value(serverVersion)}</SettingsFieldRow>
-            </> : native() ? <>
-              {nativeVersion ? <SettingsFieldRow label={t("settings.openchamber.about.field.appVersion")} {...valueRow}>{value(describeVersion(nativeVersion, local().info?.version))}</SettingsFieldRow> : null}
-              <SettingsFieldRow label={t("settings.openchamber.about.field.serverVersion")} {...valueRow}>{value(currentVersion)}{status}</SettingsFieldRow>
-            </> : <SettingsFieldRow label={t("settings.openchamber.about.field.version")} {...valueRow}>{value(currentVersion)}{status}</SettingsFieldRow>}
-            <SettingsFieldRow label={channelLabel} info={channelControl ? t("settings.openchamber.about.field.updateChannelHint") : undefined} {...valueRow}>{channelControl}{checkButton}</SettingsFieldRow>
-            <DesktopAutoUpdateRow enabled={props.dialog?.runtimeType === "desktop"} onEnabled={() => void current.check()} />
-            <SettingsFieldRow label={t("settings.openchamber.about.field.openCodeVersion")} {...valueRow}>{value(codeVersion)}{code?.action}</SettingsFieldRow>
-            <InstanceServiceUrls label={t("settings.openchamber.about.field.instanceUrls")} info={props.instanceServiceUrls} openExternalUrl={external} />
-          </View>
-          {currentNotice || remoteNotice || code?.note || errors.length ? <View class="gap-3">{currentNotice}{remoteNotice}{code?.note}{errors}</View> : null}
-        </SettingsSection>
-        {releaseNotes}
-      </View>
-    );
   };
+  const banners = () => {
+    const { current, remoteUpdate, offer, remoteAction, appDownload, apkVersion } = view();
+    return <AboutUpdateBanners describeVersion={describeVersion}
+      main={offer ? { info: current.info, owner: props.isDesktopRemote ? "app" : native() ? "server" : "openchamber", onUpdate: () => updateOpen.set(true) } : null}
+      remoteHost={remoteAction ? { info: remoteUpdate?.info ?? null, onUpdate: () => remoteOpen.set(true) } : null}
+      appDownload={appDownload ? { version: apkVersion, url: appDownload } : null} />;
+  };
+  const versionRows = () => {
+    const { currentVersion, appVersion, serverVersion, nativeVersion } = view();
+    if (props.isDesktopRemote) return <>
+      <SettingsFieldRow label={t("settings.openchamber.about.field.appVersion")} {...valueRow}>{value(appVersion)}{status()}</SettingsFieldRow>
+      <SettingsFieldRow label={t("settings.openchamber.about.field.serverVersion")} {...valueRow}>{value(serverVersion)}</SettingsFieldRow>
+    </>;
+    return native() ? <>
+      {nativeVersion ? <SettingsFieldRow label={t("settings.openchamber.about.field.appVersion")} {...valueRow}>{value(describeVersion(nativeVersion, local().info?.version))}</SettingsFieldRow> : null}
+      <SettingsFieldRow label={t("settings.openchamber.about.field.serverVersion")} {...valueRow}>{value(currentVersion)}{status()}</SettingsFieldRow>
+    </> : <SettingsFieldRow label={t("settings.openchamber.about.field.version")} {...valueRow}>{value(currentVersion)}{status()}</SettingsFieldRow>;
+  };
+  const notices = () => {
+    const currentText = currentNotice();
+    const remoteText = remoteNotice();
+    const code = codeUpdate();
+    const failed = errors();
+    return currentText || remoteText || code?.note || failed.length ? <View class="gap-3">{currentText}{remoteText}{code?.note}{failed}</View> : null;
+  };
+  const desktop = () => (
+    <View testID={props.testID} class="w-full">
+      <SettingsSection>
+        <View class="flex-row items-center gap-4"><AboutLogo size={48} /><View class="min-w-0 gap-1">
+          <Text role="header" accessibilityLevel={2} class={SETTINGS_BRAND_TITLE_CLASS}>OpenChamber</Text>
+          <View class="flex-row flex-wrap items-center gap-x-4 gap-y-1">{links(false)}</View>
+        </View></View>
+      </SettingsSection>
+      <SettingsSection contentClass="gap-4">
+        {banners}
+        <View>
+          {versionRows}
+          <SettingsFieldRow label={channelLabel()} info={hasChannel() ? t("settings.openchamber.about.field.updateChannelHint") : undefined} {...valueRow}>
+            {() => hasChannel() ? channelControl() : null}
+            {checkButton}
+          </SettingsFieldRow>
+          <DesktopAutoUpdateRow enabled={props.dialog?.runtimeType === "desktop"} onEnabled={() => void update().check()} />
+          <SettingsFieldRow label={t("settings.openchamber.about.field.openCodeVersion")} {...valueRow}>{() => <>{value(view().codeVersion)}{codeUpdate()?.action}</>}</SettingsFieldRow>
+          <InstanceServiceUrls label={t("settings.openchamber.about.field.instanceUrls")} info={props.instanceServiceUrls} openExternalUrl={external} />
+        </View>
+        {notices}
+      </SettingsSection>
+      {releaseNotes}
+    </View>
+  );
+  const page = () => mobile() ? phone() : desktop();
   return (
     <>
       {page}

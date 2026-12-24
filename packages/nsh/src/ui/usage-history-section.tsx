@@ -1,4 +1,4 @@
-import { keymap, signal, Text, View } from "nsh";
+import { computed, keymap, signal, Text, View } from "nsh";
 import type { HistoryBar, HistoryDimension, HistoryGroup, HistoryMetric, HistoryTotals } from "@/components/views/usage/usageHistoryModel";
 import {
   OTHER_GROUP,
@@ -22,6 +22,7 @@ import { currentIntlLocale, t } from "../lib/i18n";
 import type { I18nKey } from "../lib/i18n";
 import { DateTimeFormat } from "../lib/i18n/intl";
 import { phoneSurface } from "../host/phone-surface";
+import { select } from "../state/bind";
 import { cx } from "./class-names";
 import { Icon } from "./icon";
 import { LiveAnnouncement } from "./live-announcement";
@@ -349,133 +350,147 @@ function HistoryGroupList(props: {
 export function UsageHistorySection(props: UsageHistorySectionProps) {
   const chosenDimension = signal<HistoryDimension>("provider");
   const id = (part: string) => (props.testID ? `${props.testID}-${part}` : undefined);
-  const providers = () => useConfigStore((state) => state.providers);
-  const modelsMetadata = () => useConfigStore((state) => state.modelsMetadata);
+  const providers = select(useConfigStore, (state) => state.providers);
+  const modelsMetadata = select(useConfigStore, (state) => state.modelsMetadata);
 
-  return () => {
-    const entry = props.entry ?? EMPTY_ENTRY;
-    const history = entry.history;
+  const entry = () => props.entry ?? EMPTY_ENTRY;
+  const dimension = (): HistoryDimension => (props.project !== null && chosenDimension() === "project" ? "provider" : chosenDimension());
+
+  const view = computed(() => {
+    const history = entry().history;
     const project = props.project;
-    const dimension: HistoryDimension = project !== null && chosenDimension() === "project" ? "provider" : chosenDimension();
     const opencodeProjectID = props.opencodeProjectID ?? null;
     const projectKey =
       project === null
         ? null
         : history?.projects.find((known) => opencodeProjectID !== null && known.opencodeProjectIDs.includes(opencodeProjectID))?.key ?? project.id;
-    const metadata = modelsMetadata();
-    const priceOf = createPriceLookup((providerID, modelID) => props.modelCost?.(providerID, modelID), metadata);
-    const providerList = providers();
+    if (!history) return null;
+    const days = historyDayRange(props.range, history.days[0]?.date ?? null, new Date());
+    if (!days) return null;
+    const priceOf = createPriceLookup((providerID, modelID) => props.modelCost?.(providerID, modelID), modelsMetadata());
+    const selected = selectHistoryDays(history, days, projectKey);
+    const groups = groupHistory(selected, dimension(), priceOf);
+    const totals = historyTotals(selected, priceOf);
+    const metric: HistoryMetric = totals.cost + totals.estimate > 0 ? "spend" : "tokens";
+    const chartKeys = chartGroupKeys(groups);
+    const series = buildHistorySeries(selected, days, dimension(), chartKeys, metric, priceOf);
+    return { groups, totals, metric, chartKeys, series, empty: selected.length === 0 };
+  });
+  const caption = () => {
+    const shown = view();
+    return shown && !shown.empty ? t(CAPTION_KEYS[shown.series.unit][shown.metric]) : undefined;
+  };
 
-    const view = (() => {
-      if (!history) return null;
-      const days = historyDayRange(props.range, history.days[0]?.date ?? null, new Date());
-      if (!days) return null;
-      const selected = selectHistoryDays(history, days, projectKey);
-      const groups = groupHistory(selected, dimension, priceOf);
-      const totals = historyTotals(selected, priceOf);
-      const metric: HistoryMetric = totals.cost + totals.estimate > 0 ? "spend" : "tokens";
-      const chartKeys = chartGroupKeys(groups);
-      const series = buildHistorySeries(selected, days, dimension, chartKeys, metric, priceOf);
-      return { groups, totals, metric, chartKeys, series, empty: selected.length === 0 };
-    })();
+  const groupLabel = (group: { key: string; providerID: string | null; modelID: string | null; projectKey: string | null }) => {
+    if (group.key === OTHER_GROUP) return t("usageStats.history.other");
+    if (group.key === UNATTRIBUTED_GROUP) return t("usageStats.history.unattributed");
+    if (group.projectKey === CHATS_PROJECT_KEY) return t("usageStats.history.chats");
+    if (group.projectKey !== null) return projectLabel(group.projectKey, entry().history, props.projectLabels, t("usageStats.history.noProject"));
+    const provider = providers().find((candidate) => candidate.id === group.providerID);
+    if (group.modelID !== null) return getProviderModelDisplayName(provider, group.modelID) || group.modelID;
+    return provider?.name || group.providerID || "";
+  };
 
-    const groupLabel = (group: { key: string; providerID: string | null; modelID: string | null; projectKey: string | null }) => {
-      if (group.key === OTHER_GROUP) return t("usageStats.history.other");
-      if (group.key === UNATTRIBUTED_GROUP) return t("usageStats.history.unattributed");
-      if (group.projectKey === CHATS_PROJECT_KEY) return t("usageStats.history.chats");
-      if (group.projectKey !== null) return projectLabel(group.projectKey, history, props.projectLabels, t("usageStats.history.noProject"));
-      const provider = providerList.find((candidate) => candidate.id === group.providerID);
-      if (group.modelID !== null) return getProviderModelDisplayName(provider, group.modelID) || group.modelID;
-      return provider?.name || group.providerID || "";
-    };
+  const money = (value: { cost: number; estimate: number }) => {
+    if (value.cost > 0 && value.estimate > 0) {
+      return t("usageStats.history.costAndEstimate", {
+        cost: props.formats.cost.format(value.cost),
+        estimate: props.formats.cost.format(value.estimate),
+      });
+    }
+    if (value.estimate > 0) return t("usageStats.history.estimate", { estimate: props.formats.cost.format(value.estimate) });
+    return props.formats.cost.format(value.cost);
+  };
 
-    const money = (value: { cost: number; estimate: number }) => {
-      if (value.cost > 0 && value.estimate > 0) {
-        return t("usageStats.history.costAndEstimate", {
-          cost: props.formats.cost.format(value.cost),
-          estimate: props.formats.cost.format(value.estimate),
-        });
-      }
-      if (value.estimate > 0) return t("usageStats.history.estimate", { estimate: props.formats.cost.format(value.estimate) });
-      return props.formats.cost.format(value.cost);
-    };
+  const dimensionOptions = computed(() => DIMENSIONS.filter((option) => option !== "project" || props.project === null).map((option) => ({
+    value: option,
+    label: t(DIMENSION_LABEL_KEYS[option]),
+  })));
 
-    const dimensionOptions = DIMENSIONS.filter((option) => option !== "project" || project === null).map((option) => ({
-      value: option,
-      label: t(DIMENSION_LABEL_KEYS[option]),
-    }));
+  const savedTime = (timestamp: number) => (props.formatSavedTime ?? defaultSavedTime)(timestamp);
 
-    const savedTime = (timestamp: number) => (props.formatSavedTime ?? defaultSavedTime)(timestamp);
-
-    return (
-      <Section
-        testID={props.testID}
-        title={t("usageStats.history.title")}
-        subtitle={view && !view.empty ? t(CAPTION_KEYS[view.series.unit][view.metric]) : undefined}
-        actions={
-          <SettingsChipGroup
-            value={dimension}
-            onChange={(next: HistoryDimension) => chosenDimension.set(next)}
-            accessibilityLabel={t("usageStats.history.groupBy")}
-            options={dimensionOptions}
+  const details = () => {
+    const shown = view();
+    const current = entry();
+    return shown && !shown.empty ? (
+      <>
+        <View testID={id("card")} class="flex-col gap-3 rounded-lg border border-edge bg-surface-elevated px-3 pb-2 pt-3">
+          <HistoryTotalsRow testID={id("totals")} totals={shown.totals} formats={props.formats} />
+          <HistoryChart
+            testID={id("chart")}
+            bars={shown.series.bars}
+            metric={shown.metric}
+            chartKeys={shown.chartKeys}
+            formats={props.formats}
+            labelOf={(key) => {
+              const group = shown.groups.find((candidate) => candidate.key === key);
+              return group ? groupLabel(group) : t("usageStats.history.other");
+            }}
+            title={t("usageStats.history.title")}
           />
-        }
-      >
-        <>
-          {view && !view.empty ? (
-            <>
-              <View testID={id("card")} class="flex-col gap-3 rounded-lg border border-edge bg-surface-elevated px-3 pb-2 pt-3">
-                <HistoryTotalsRow testID={id("totals")} totals={view.totals} formats={props.formats} />
-                <HistoryChart
-                  testID={id("chart")}
-                  bars={view.series.bars}
-                  metric={view.metric}
-                  chartKeys={view.chartKeys}
-                  formats={props.formats}
-                  labelOf={(key) => {
-                    const group = view.groups.find((candidate) => candidate.key === key);
-                    return group ? groupLabel(group) : t("usageStats.history.other");
-                  }}
-                  title={t("usageStats.history.title")}
-                />
-              </View>
-              <HistoryGroupList
-                testID={id("groups")}
-                groups={view.groups}
-                chartKeys={view.chartKeys}
-                formats={props.formats}
-                labelOf={groupLabel}
-                providerOf={(group) =>
-                  group.modelID !== null && group.providerID !== null
-                    ? providerList.find((candidate) => candidate.id === group.providerID)?.name || group.providerID
-                    : null
-                }
-                money={money}
-              />
-            </>
-          ) : (
-            <Text testID={id("empty")} class={`py-6 text-center text-muted-foreground ${historyType("text-[12px] leading-[17px]")}`}>
-              {entry.syncing && !history?.syncedAt ? t("usageStats.history.firstSync") : t("usageStats.history.empty")}
-            </Text>
-          )}
-          <View testID={id("status")} class={`min-h-6 min-w-0 flex-row items-center gap-1.5 text-muted-foreground ${historyType("text-[12px] leading-[17px]")}`}>
-            {entry.syncing ? (
-              <View class="min-w-0 flex-row items-center gap-1.5" accessibilityLiveRegion="polite">
-                <LiveAnnouncement message={t("usageStats.history.syncing")} />
-                <Spinner class="size-3 shrink-0" />
-                <Text class="truncate">{t("usageStats.history.syncing")}</Text>
-              </View>
-            ) : entry.error ? (
-              <View role="alert" class="min-w-0">
-                <LiveAnnouncement message={t("usageStats.history.syncFailed", { error: entry.error })} />
-                <Text class="truncate text-status-error" tooltip={entry.error}>{t("usageStats.history.syncFailed", { error: entry.error })}</Text>
-              </View>
-            ) : history?.syncedAt ? (
-              <Text class="min-w-0 flex-1 truncate">{t("usageStats.history.saved", { time: savedTime(history.syncedAt) })}</Text>
-            ) : null}
-          </View>
-        </>
-      </Section>
+        </View>
+        <HistoryGroupList
+          testID={id("groups")}
+          groups={shown.groups}
+          chartKeys={shown.chartKeys}
+          formats={props.formats}
+          labelOf={groupLabel}
+          providerOf={(group) =>
+            group.modelID !== null && group.providerID !== null
+              ? providers().find((candidate) => candidate.id === group.providerID)?.name || group.providerID
+              : null
+          }
+          money={money}
+        />
+      </>
+    ) : (
+      <Text testID={id("empty")} class={`py-6 text-center text-muted-foreground ${historyType("text-[12px] leading-[17px]")}`}>
+        {current.syncing && !current.history?.syncedAt ? t("usageStats.history.firstSync") : t("usageStats.history.empty")}
+      </Text>
     );
   };
+
+  const status = () => {
+    const current = entry();
+    return (
+      <View testID={id("status")} class={`min-h-6 min-w-0 flex-row items-center gap-1.5 text-muted-foreground ${historyType("text-[12px] leading-[17px]")}`}>
+        {current.syncing ? (
+          <View class="min-w-0 flex-row items-center gap-1.5" accessibilityLiveRegion="polite">
+            <LiveAnnouncement message={t("usageStats.history.syncing")} />
+            <Spinner class="size-3 shrink-0" />
+            <Text class="truncate">{t("usageStats.history.syncing")}</Text>
+          </View>
+        ) : current.error ? (
+          <View role="alert" class="min-w-0">
+            <LiveAnnouncement message={t("usageStats.history.syncFailed", { error: current.error })} />
+            <Text class="truncate text-status-error" tooltip={current.error}>{t("usageStats.history.syncFailed", { error: current.error })}</Text>
+          </View>
+        ) : current.history?.syncedAt ? (
+          <Text class="min-w-0 flex-1 truncate">{t("usageStats.history.saved", { time: savedTime(current.history.syncedAt) })}</Text>
+        ) : null}
+      </View>
+    );
+  };
+
+  return (
+    <Section
+      testID={props.testID}
+      title={t("usageStats.history.title")}
+      subtitle={caption()}
+      actions={
+        <SettingsChipGroup
+          testID={id("dimension")}
+          value={dimension()}
+          onChange={(next: HistoryDimension) => chosenDimension.set(next)}
+          accessibilityLabel={t("usageStats.history.groupBy")}
+          options={dimensionOptions()}
+        />
+      }
+    >
+      <>
+        {details}
+        {status}
+      </>
+    </Section>
+  );
 }

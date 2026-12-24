@@ -1,6 +1,6 @@
 import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
-
+import { expectChoiceKeepsFocus } from "../helpers/chip-focus";
 import { visualSettingStates } from "../../src/ui/open-chamber-visual-settings.states";
 import reactDark from "../../units/open-chamber-visual-settings/react.dark.layout.json";
 import reactLight from "../../units/open-chamber-visual-settings/react.light.layout.json";
@@ -100,5 +100,11 @@ describe("OpenChamberVisualSettings", () => {
     await app.press("id:visual-mode-vscode");
     expect(app.shows("id:visual-theme-scrollbars")).toBe(true);
     expect(app.shows("id:visual-install-pwa-name")).toBe(false);
+  });
+
+  test("Space and Enter on a font weight keep the focus on it", async () => {
+    const app = await open();
+    const chip = (weight: string) => `id:visual-density-font-weight-chip-${weight}`;
+    await expectChoiceKeepsFocus(app, { from: chip("regular"), to: chip("balanced"), tabsToTarget: 20 });
   });
 });

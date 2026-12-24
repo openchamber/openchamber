@@ -1,7 +1,7 @@
 import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import { expectReactText } from "../helpers/react-text";
-
+import { expectChoiceKeepsFocus } from "../helpers/chip-focus";
 import { permissionDefaultModeFieldStates } from "../../src/ui/permission-default-mode-field.states";
 import reactDark from "../../units/permission-default-mode-field/react.dark.layout.json";
 import reactLight from "../../units/permission-default-mode-field/react.light.layout.json";
@@ -37,5 +37,11 @@ describe("PermissionDefaultModeField", () => {
     const scope = "id:permission-default-mode-field-base";
     expect(app.enabled(`${scope} >> text:Safety net`)).toBe(false);
     expect(app.enabled(`${scope} >> text:Accept everything`)).toBe(true);
+  });
+
+  test("Space and Enter on a mode keep the focus on it", async () => {
+    const app = await openUnit("permission-default-mode-field");
+    const chip = (mode: string) => `id:permission-default-mode-field-base-modes-chip-${mode}`;
+    await expectChoiceKeepsFocus(app, { from: chip("ask"), to: chip("auto"), tabsToTarget: 4, tabsBetween: 2 });
   });
 });

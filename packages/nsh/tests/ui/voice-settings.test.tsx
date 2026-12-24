@@ -1,6 +1,6 @@
 import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
-
+import { expectChoiceKeepsFocus } from "../helpers/chip-focus";
 import { PROBE_KEY } from "../../harness/probe";
 import { voiceSettingsStates } from "../../src/ui/voice-settings.states";
 import reactDark from "../../units/voice-settings/react.dark.layout.json";
@@ -102,4 +102,25 @@ describe("VoiceSettings", () => {
     const blocked = await open("openai-enterprise");
     expect(blocked.count("id:voice-settings-openai-enterprise-voice")).toBe(0);
   });
+
+  test("the spoken language field keeps the caret between two edits", async () => {
+    const app = await open("dictation-local-models");
+    const field = "id:voice-settings-dictation-local-models-language";
+    await app.type(field, "german");
+    await app.keyboard.press("backspace");
+    await app.keyboard.press("backspace");
+    expect(app.value(field)).toBe("ukgerm");
+  });
+
+  for (const [name, state, from, to, tabsToTarget] of [
+    ["speech recognition provider", "dictation-local-empty", "stt-provider-chip-local", "stt-provider-chip-openai-compatible", 8],
+    ["voice provider", "browser", "tts-provider-chip-browser", "tts-provider-chip-local", 13],
+    ["spoken text", "browser", "input-mode-chip-sanitized", "input-mode-chip-raw", 22],
+  ] as const) {
+    test(`Space and Enter on a ${name} keep the focus on it`, async () => {
+      const app = await open(state);
+      const chip = (id: string) => `id:voice-settings-${state}-${id}`;
+      await expectChoiceKeepsFocus(app, { from: chip(from), to: chip(to), tabsToTarget });
+    });
+  }
 });
