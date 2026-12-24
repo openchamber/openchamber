@@ -80,7 +80,7 @@ test('the server says whether this window may send a typed value, and a server o
   }
 });
 
-test('a connection read the server failed is read again rather than judged by the window\'s address, and one OpenCode answered in its place is an older server', async () => {
+test('a signed-out connection read is read again, and any other answer without the server\'s judgement is judged by the window\'s address, since an older server hands the read to OpenCode', async () => {
   const realFetch = globalThis.fetch;
   let answer = () => json(200, '{}');
   globalThis.fetch = Object.assign(async () => answer(), realFetch);
@@ -91,7 +91,11 @@ test('a connection read the server failed is read again rather than judged by th
       answer = () => json(status, body);
       read.push([status, (await readSecretConnection())?.canSendValues ?? null]);
     }
-    expect(read).toEqual([[401, null], [403, null], [500, null], [502, null], [503, null]]);
+    expect(read).toEqual([[401, null], [403, true], [500, true], [502, true], [503, true]]);
+    configureRuntimeUrlResolver({ apiBaseUrl: 'http://192.168.1.36:3631' });
+    answer = () => json(502, 'Bad Gateway');
+    expect((await readSecretConnection())?.canSendValues).toBe(false);
+    configureRuntimeUrlResolver({ apiBaseUrl: 'https://hub.example.com' });
 
     answer = () => new Response('<!doctype html><title>OpenCode</title>', { status: 200, headers: { 'content-type': 'text/html' } });
     expect((await readSecretConnection())?.canSendValues).toBe(true);
