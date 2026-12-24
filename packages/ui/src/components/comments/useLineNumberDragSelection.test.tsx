@@ -176,6 +176,30 @@ describe('useLineNumberDragSelection', () => {
     expect(drag?.isDragReleaseClick()).toBe(false);
   });
 
+  test('a tap, whose mouse events follow pointerup, selects its line and ends the drag', async () => {
+    const editor = await render();
+    release();
+    pressLineNumber(editor, 3);
+    act(() => {
+      window.dispatchEvent(new MouseEvent('mouseup', { button: 0 }));
+    });
+    expect(selection).toEqual({ start: 3, end: 3 });
+    expect(drag?.isDragging).toBe(false);
+  });
+
+  test('releasing another mouse button does not end the drag', async () => {
+    const editor = await render();
+    pressLineNumber(editor, 3);
+    act(() => {
+      window.dispatchEvent(new MouseEvent('mouseup', { button: 2 }));
+    });
+    expect(drag?.isDragging).toBe(true);
+    moveTo(5, lineY(editor, 6));
+    expect(selection).toEqual({ start: 3, end: 6 });
+    release();
+    expect(drag?.isDragging).toBe(false);
+  });
+
   test('scrolls while the pointer is held below the editor and extends to the lines it reveals', async () => {
     const editor = await render();
     pressLineNumber(editor, 4);
