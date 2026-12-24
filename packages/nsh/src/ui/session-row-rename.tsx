@@ -1,4 +1,4 @@
-import { cleanup, Image, Overlay, signal, Text, View } from "nsh";
+import { cleanup, Overlay, signal, Text, View } from "nsh";
 import type { JSX, Point, ViewRef } from "nsh";
 
 import { sessionDetailedRowPaddingLeft, sessionTreeRowPaddingLeft } from "@/components/session/sidebar/sessions/sessionTreeGeometry";
@@ -15,6 +15,7 @@ import { Input, InputEscapeAction } from "./input/input";
 import { rowPlaceMark } from "./row-place-mark";
 import { rowTooltip } from "./row-tooltip";
 import { SessionTimelineRowBody } from "./session-timeline-row-body";
+import { StateIcon } from "./state-icon";
 
 export type SessionRefLine = SidebarRefLink;
 
@@ -129,11 +130,7 @@ export function SessionRowRename(props: SessionRowRenameProps) {
     return (
       <View testID={sub(props.testID, "ref")} class="shrink-0 flex-row items-center gap-1 text-[12px] leading-[17px] text-muted-foreground">
         {isIconName(ref.icon) ? (
-          ref.color ? (
-            <Image src={icons[ref.icon]} class="h-3 w-3 shrink-0" style={{ tintColor: ref.color }} />
-          ) : (
-            <Icon name={ref.icon} class="h-3 w-3" />
-          )
+          <StateIcon name={ref.icon} color={ref.color} class="size-3" />
         ) : null}
         {props.isOneLineTimelineRow ? null : (
           <>

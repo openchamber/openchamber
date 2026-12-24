@@ -121,6 +121,9 @@ there, unless the focus has moved since (`search-request.ts`).
   lineage, then `runSessionSubtreeAction` with its toasts and Undo.
   `collection.ts` also saves a dragged section or a project dragged inside a
   custom section (`saveSidebarSections`), as React's scroller does on drop.
+- `shown-references.ts` collects the linked issues, pull requests and worktree branches of the
+  sections that are open, and `useShownReferences` asks the server for their state as React's
+  collection does. Without it the marks have no state and stay grey.
 - `worktree-lists.ts` picks each project's worktrees. The native list shows until
   the app's own discovery (`app/worktrees/worktree-topology.ts`) has published one;
   from then on the published list wins, since it carries titles and pins and changes

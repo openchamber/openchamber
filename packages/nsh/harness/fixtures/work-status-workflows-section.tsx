@@ -1,4 +1,4 @@
-import { token, View } from "nsh";
+import { View } from "nsh";
 
 import { WorkStatusWorkflowsSection } from "../../src/ui/work-status-workflows-section";
 import type { WorkflowStateLook } from "../../src/ui/work-status-workflows-section";
@@ -14,7 +14,7 @@ import { probe } from "../probe";
 const look = ({ icon, colorToken, labelKey }: FixtureLook): WorkflowStateLook => ({
   icon,
   labelKey,
-  color: colorToken ? token(colorToken) : undefined,
+  color: colorToken && `var(--${colorToken})`,
 });
 
 export function WorkStatusWorkflowsSectionFixture() {

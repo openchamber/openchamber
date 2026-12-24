@@ -1,4 +1,4 @@
-import { Image, Text, View } from "nsh";
+import { Text, View } from "nsh";
 import type { JSX } from "nsh";
 import { z } from "zod";
 
@@ -53,10 +53,11 @@ import { useUIStore } from "@/stores/useUIStore";
 import { t, translate } from "../lib/i18n";
 import type { I18nKey } from "../lib/i18n";
 import { select } from "../state/bind";
+import { customColor, tokenTextClass } from "./class-names";
 import { GeneratedImages } from "./generated-images";
 import { Icon } from "./icon";
 import type { IconName } from "./icon";
-import { icons } from "./icons";
+import { StateIcon } from "./state-icon";
 import { Actions, Field, List, ListRow, RawToggleContext, Section, SessionLinkRow, Warning, WebLinkRow, type OpenActionInput } from "./tool-result-parts";
 import { UsageProgressBar } from "./usage-progress-bar";
 import { PrWatchedBody, WaitListedBody, WaitStartedBody } from "./wait-tool-output";
@@ -677,13 +678,8 @@ function WorkflowRunState(props: { state: WorkflowRun["state"]; look?: OpenChamb
   if (!look) return <Text>{props.state}</Text>;
   return (
     <View class="flex-row items-center gap-1">
-      <Image
-        src={icons[look.icon]}
-        accessibilityElementsHidden
-        class="tint-current size-3.5 shrink-0"
-        style={look.color ? { tintColor: look.color } : undefined}
-      />
-      <Text style={look.color ? { color: look.color } : undefined}>{translate(look.labelKey)}</Text>
+      <StateIcon name={look.icon} color={look.color} class="size-3.5" />
+      <Text class={tokenTextClass(look.color)} style={{ color: customColor(look.color) }}>{translate(look.labelKey)}</Text>
     </View>
   );
 }

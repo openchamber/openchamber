@@ -1,4 +1,4 @@
-import { effect, Image, signal, View } from "nsh";
+import { effect, signal, View } from "nsh";
 import type { JSX } from "nsh";
 
 import type { WorkflowRunAction } from "@/lib/workflows/api";
@@ -16,6 +16,7 @@ import { t, translate } from "../lib/i18n";
 import type { I18nKey } from "../lib/i18n";
 import { icons } from "./icons";
 import { ScrollableOverlay } from "./scrollable-overlay";
+import { StateIcon } from "./state-icon";
 import { WorkStatusCollapsibleSection, WorkStatusRow, WorkStatusRowAction, WorkStatusValue } from "./work-status-primitives";
 
 export type WorkflowStateLook = { icon: keyof typeof icons; color?: string; labelKey: I18nKey };
@@ -45,12 +46,7 @@ function StateGlyph(props: { look: WorkflowStateLook | undefined }) {
   return (
     <View class="size-[0.8125rem] shrink-0 items-center justify-center">
       {props.look ? (
-        <Image
-          src={icons[props.look.icon]}
-          accessibilityElementsHidden
-          class="tint-current size-3"
-          style={props.look.color ? { tintColor: props.look.color } : undefined}
-        />
+        <StateIcon name={props.look.icon} color={props.look.color} class="size-3" />
       ) : null}
     </View>
   );

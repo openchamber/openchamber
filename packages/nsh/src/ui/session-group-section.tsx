@@ -1,4 +1,4 @@
-import { computed, Image, signal, Text, View } from "nsh";
+import { computed, signal, Text, View } from "nsh";
 import type { JSX, ViewRef } from "nsh";
 
 import type { SessionGroupSectionProps as ReactGroupProps } from "@/components/session/sidebar/projects/SessionGroupSection";
@@ -16,12 +16,13 @@ import { FolderDeleteConfirmDialog } from "./confirm-dialogs";
 import { DirectoryActionIndicator } from "./directory-action-indicator";
 import { FileTreeChevron } from "./file-tree-row-parts";
 import { Icon } from "./icon";
-import { icons, type IconName } from "./icons";
+import type { IconName } from "./icons";
 import { DroppableFolderWrapper, SessionFolderDndScope } from "./session-folder-dnd";
 import { SessionFolderItem } from "./session-folder-item";
 import { SessionTreeItem } from "./session-tree-item";
 import { SidebarRefLinks } from "./sidebar-ref-links";
 import { Spinner } from "./spinner";
+import { StateIcon } from "./state-icon";
 import { Tooltip } from "./tooltip";
 import { TooltipPressable } from "./tooltip-hold";
 
@@ -339,7 +340,7 @@ export function SessionGroupSection(props: SessionGroupSectionProps) {
     const more = issue ? Math.max(0, refs.issueItems.length - 1) : 0;
     return <View class="ms-auto flex-row shrink-0 items-center gap-1" style={{ opacity: !props.alwaysShowActions && actionsVisible() ? 0 : 1 }}>
       <TooltipPressable testID={part("reference")} role="button" focusable={!props.alwaysShowActions || undefined} disabled={!url} accessibilityLabel={label} class="flex-row items-center gap-1 rounded-md text-muted-foreground hover:text-foreground" onPress={() => { if (url) props.openTrackerItem?.(url, props.boardDirectory ?? directory()); }}>
-        {issue ? <Image src={icons[issue.icon]} class="size-3 shrink-0 tint-current" style={{ tintColor: issue.color ?? undefined }} /> : null}
+        {issue ? <StateIcon name={issue.icon} color={issue.color} class="size-3" /> : null}
         <Text class="text-[11.52px] leading-none font-medium">{issue?.label ?? refs.prReference}</Text>
       </TooltipPressable>
       {more ? <Text class="text-[11.52px] leading-none text-muted-foreground">{`+${more}`}</Text> : null}
@@ -353,7 +354,7 @@ export function SessionGroupSection(props: SessionGroupSectionProps) {
       <TooltipPressable class="min-w-0 flex-1 overflow-hidden" testID={part("toggle")} role={props.isEmpty ? undefined : "button"} focusable={!props.isEmpty} accessibilityLabel={props.isEmpty ? undefined : t(collapsed() ? "sessions.sidebar.group.expandAria" : "sessions.sidebar.group.collapseAria", { label: group().label })} accessibilityState={props.isEmpty ? undefined : { expanded: !collapsed() }} onPress={props.isEmpty ? undefined : toggle}>
         <View class={`min-w-0 flex-row items-center gap-0.5 ${props.alwaysShowActions ? "pe-7" : "pe-2"}`}>
           {group().isMain && !archived() ? chevron : <View class="me-1 size-3.5 shrink-0 items-center justify-center text-muted-foreground">
-            {iconSwapped() ? chevron : <Image src={icons[archived() ? "archive" : "worktree"]} class="size-3 shrink-0 tint-current" style={{ tintColor: props.refs?.prColor }} />}
+            {iconSwapped() ? chevron : <StateIcon name={archived() ? "archive" : "worktree"} color={props.refs?.prColor} class="size-3" />}
           </View>}
           <Text class={`min-w-0 shrink truncate text-foreground/92 ${LABEL} ${!group().isMain && !archived() ? "font-medium oc-group-label" : "font-normal"}`}>{group().label}</Text>
           {collapsed() ? <CollapsedSessionActivityIndicator nodes={group().sessions} state={props.collapsedActivity} /> : null}

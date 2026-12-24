@@ -1384,6 +1384,10 @@
       "executable": false,
       "sha256": "0f9e49a86c7fa0420e6deedb87960d6d45e0adb602fd891ea8244598038b6197"
     },
+    "loop/scenarios/reference-tints.mjs": {
+      "executable": false,
+      "sha256": "efeceefb860aab5c92801a812ded7ee159c532fafb68d01e9ae52ffdcd224aa0"
+    },
     "loop/scenarios/rest.mjs": {
       "executable": false,
       "sha256": "fae5da03adfe590076c965e4b4562fc1698b7eda3c60ff4d37315d3a456d2d18"

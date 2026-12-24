@@ -1,4 +1,4 @@
-import { cleanup, Image, keymap, signal, Text, View, type ViewRef } from "nsh";
+import { cleanup, keymap, signal, Text, View, type ViewRef } from "nsh";
 import { Input } from "nsh/base";
 
 import type { useWorktreeWork } from "@/components/session/sidebar/works/useWorktreeWork";
@@ -32,6 +32,7 @@ import { SidebarRowMarkTooltip } from "./sidebar-row-mark-tooltip";
 import { SpaceMenuItems } from "./space-actions";
 import { SpaceStatusLines, SpaceStatusMark } from "./space-status";
 import { Spinner } from "./spinner";
+import { StateIcon } from "./state-icon";
 import { TakeOverWorktreeItem } from "./take-over-worktree-item";
 import { TooltipContent } from "./tooltip";
 
@@ -86,10 +87,9 @@ const isIconName = (name: string): name is IconName => Object.hasOwn(icons, name
 const px = (value: string) => (value.match(/-?\d+(\.\d+)?px/g) ?? []).reduce((sum, part) => sum + Number.parseFloat(part), 0);
 
 function TintedIcon(props: { name: string; color?: string | null; class: string }) {
-  if (!isIconName(props.name)) return null;
-  return props.color
-    ? <Image src={icons[props.name]} class={`shrink-0 ${props.class}`} style={{ tintColor: props.color }} />
-    : <Icon name={props.name} class={`text-muted-foreground ${props.class}`} />;
+  return () => isIconName(props.name)
+    ? <StateIcon name={props.name} color={props.color} class={cx(!props.color && "text-muted-foreground", props.class)} />
+    : null;
 }
 
 export function WorktreeWorkRow(props: WorktreeWorkRowProps) {

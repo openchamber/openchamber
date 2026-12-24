@@ -1,4 +1,4 @@
-import { computed, Image, Text, View } from "nsh";
+import { computed, Text, View } from "nsh";
 import type { JSX } from "nsh";
 
 import type { MobileSidebarActions } from "@/apps/mobileSidebar/mobileSidebarState";
@@ -18,7 +18,6 @@ import { DirectoryActionIndicator } from "./directory-action-indicator";
 import { MenuAvailability } from "./dropdown-menu/menu-availability";
 import { Icon } from "./icon";
 import type { IconName } from "./icon";
-import { icons } from "./icons";
 import { LeadAvatarIcon } from "./lead-avatar-icon";
 import { MachineStatusMark } from "./machine-status";
 import type { MachineStatusMarkProps } from "./machine-status";
@@ -37,6 +36,7 @@ import { TimelineProjectName, type TimelineRowProject } from "./session-timeline
 import { SpaceStatusMark } from "./space-status";
 import type { SpaceStatusMarkProps } from "./space-status";
 import { Spinner } from "./spinner";
+import { StateIcon } from "./state-icon";
 import { TakeOverWorktreeItem } from "./take-over-worktree-item";
 import type { TakeOverWorktreeItemProps } from "./take-over-worktree-item";
 
@@ -195,7 +195,7 @@ export function MobileWorktreeRow(props: MobileWorktreeRowProps) {
       accessibilityLabel={t(inSpace() ? "sessions.sidebar.group.space" : "sessions.sidebar.work.worktreeMark")}
       class="shrink-0 text-muted-foreground"
     >
-      <Image src={icons[inSpace() ? "instance" : "git-branch"]} class="size-3.5 tint-current" style={{ tintColor: !inSpace() ? props.branchColor ?? undefined : undefined }} />
+      <StateIcon name={inSpace() ? "instance" : "git-branch"} color={inSpace() ? null : props.branchColor} class="size-3.5" />
     </View>
   );
   const title = () => <Text testID={id("title")} class={cx(TITLE, selected() ? MOBILE_ACTIVE_TITLE_CLASS : REST_TITLE,
@@ -234,7 +234,7 @@ export function MobileWorktreeRow(props: MobileWorktreeRowProps) {
   const marks = () => <If when={props.guestMarks}>{(held) => <MobileGuestMarks {...held()} onOpenRow={() => props.work?.open()} />}</If>;
   const ref = () => <If when={props.refMark}>{(held) => (
     <View class={cx("shrink-0 flex-row items-center gap-0.5 text-muted-foreground", MICRO)}>
-      <Image src={icons[held().icon]} class="size-3 tint-current" style={{ tintColor: held().color ?? undefined }} />
+      <StateIcon name={held().icon} color={held().color} class="size-3" />
       <If when={detailed() && held().text}><Text class="leading-none tabular-nums">{held().text}</Text></If>
     </View>
   )}</If>;

@@ -414,7 +414,8 @@ export function sidebarZones(input: SidebarZonesInput) {
     draftsByGroupKey: () => draftPlacement().byGroupKey,
     worktreeArchiveAnchors: () => worktreeArchive().anchors,
     timelineTodayStart: () => input.timeGrouping() ? clock().dayStart : 0,
-    blocks, pageById, pinnedItems, pinnedWorktrees, workEntries, workSessions, moved,
+    blocks, pageById, pinnedItems, pinnedWorktrees, workEntries, workSessions, moved, customEntries, folderByMember,
+    groupWorks: () => workIndex().groupWorks,
     chatGroup: () => showChats() ? chatGroup() : null,
     detailedZoneRows: () => display().detailedZoneRows,
     liveSectionKeys: memo((): ReadonlySet<string> => new Set(customTimeSections().flatMap((section) => (

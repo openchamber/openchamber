@@ -75,6 +75,7 @@ import { nestedSessionOwners } from "./nested-owners";
 import type { SidebarPages } from "./pages";
 import { projectActions, projectNames } from "./project-actions";
 import { sidebarSessionActions } from "./session-actions";
+import { followShownReferences } from "./shown-references";
 import { SidebarWorktreeWorkRow } from "./worktree-work";
 import { sidebarSearch } from "./search";
 import { sidebarSearchRow } from "./search-rows";
@@ -346,6 +347,7 @@ export function sidebarCollection(input: SidebarCollectionInput) {
   });
   zonesReady.set(zones);
   useHook(() => useRevealMachineCheckoutInTree(projectSections(), zones.projectGroups(), input.view.state(), input.view.actions));
+  followShownReferences({ ...zones, projectSections, branches, view: input.view.state });
   const groupStatusByKey = sidebarGroupStatus({
     sections: projectSections,
     chatGroup: () => zones.chatGroup(),

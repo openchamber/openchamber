@@ -18,3 +18,12 @@ export function cx(...values: ClassValue[]): string {
   for (const value of values) collect(value, out);
   return out.join(" ");
 }
+
+export function tokenTextClass(color: string | null | undefined): string | undefined {
+  const name = /^var\(--([\w-]+)\)$/.exec(color ?? "")?.[1];
+  return name ? `text-${name}` : undefined;
+}
+
+export function customColor(color: string | null | undefined): string | undefined {
+  return color && !tokenTextClass(color) ? color : undefined;
+}

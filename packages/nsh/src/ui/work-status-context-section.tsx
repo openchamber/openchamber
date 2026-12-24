@@ -12,7 +12,7 @@ import type { RepositoryUrlMatcher } from "@/lib/source-control/repositoryUrlMat
 import { trackerPresentation } from "@/lib/trackers/presentation";
 
 import { t, translate } from "../lib/i18n";
-import { cx } from "./class-names";
+import { customColor, cx, tokenTextClass } from "./class-names";
 import { icons } from "./icons";
 import { plainToast as toast } from "./toast";
 import { TooltipContent } from "./tooltip";
@@ -191,8 +191,8 @@ export function WorkStatusContextSection(props: WorkStatusContextSectionProps) {
       <Image
         src={iconSources.get(name)}
         accessibilityElementsHidden
-        class={cx(GLYPH, !color && "text-muted-foreground")}
-        style={color ? { tintColor: color } : undefined}
+        class={cx(GLYPH, color ? tokenTextClass(color) : "text-muted-foreground")}
+        style={{ tintColor: customColor(color) }}
       />
     );
   };
@@ -203,7 +203,7 @@ export function WorkStatusContextSection(props: WorkStatusContextSectionProps) {
       .join(SEPARATOR);
     return (
       <Text>
-        <Text class="tabular-nums" style={look ? { color: look.color } : undefined}>{reference}</Text>
+        <Text class={cx("tabular-nums", tokenTextClass(look?.color))} style={{ color: customColor(look?.color) }}>{reference}</Text>
         {entry.title ? `${SEPARATOR}${entry.title}` : null}
       </Text>
     );

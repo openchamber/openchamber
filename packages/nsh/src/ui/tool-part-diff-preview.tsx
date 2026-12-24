@@ -94,13 +94,10 @@ function DiffLine(props: {
       </View>
       <View
         testID={props.testID && `${props.testID}-code`}
-        class={`flex-1 min-w-0 ${classes()?.[1] ?? ""}`}
+        class={`flex-1 min-w-0 ${props.divider === "before" ? "border-r" : props.divider === "after" ? "border-l" : ""} border-tool-diff-bg ${classes()?.[1] ?? ""}`}
         style={{
           paddingStart: props.ch,
           paddingEnd: props.ch,
-          borderRightWidth: props.divider === "before" ? 1 : 0,
-          borderLeftWidth: props.divider === "after" ? 1 : 0,
-          borderColor: "var(--tool-diff-bg)",
           backgroundImage: props.cell ? undefined : "repeating-linear-gradient(-45deg, transparent 0px, transparent 4.24px, var(--tool-diff-buffer) 4.24px, var(--tool-diff-buffer) 5.66px)",
         }}
       >

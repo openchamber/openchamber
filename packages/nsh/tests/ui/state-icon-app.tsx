@@ -1,0 +1,19 @@
+import "../../src/host/install";
+
+import { mount, signal, View } from "nsh";
+
+import { StateIcon } from "../../src/ui/state-icon";
+
+function StateIconApp() {
+  const color = signal<string | null>("var(--pr-open)");
+  return (
+    <View class="text-muted-foreground">
+      <StateIcon testID="icon" name="record-circle" color={color()} class="size-3 bg-current" />
+      {["var(--pr-merged)", "var(--status-warning)", null].map((next, index) => (
+        <View testID={`next-${index}`} role="button" accessibilityLabel={`next ${index}`} onPress={() => color.set(next)} class="size-6" />
+      ))}
+    </View>
+  );
+}
+
+mount(StateIconApp);
