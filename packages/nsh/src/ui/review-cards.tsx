@@ -17,6 +17,7 @@ import { SimpleMarkdownRenderer } from "./markdown-renderer";
 import { Spinner } from "./spinner";
 import { Textarea } from "./textarea";
 import { Tooltip } from "./tooltip";
+import { TooltipPressable } from "./tooltip-hold";
 
 export type ReviewAvatarProps = {
   person: ReviewPerson | null;
@@ -96,7 +97,7 @@ function HeaderAction(props: {
 }) {
   return (
     <Tooltip sideOffset={6} triggerClass="shrink-0 flex-row" content={<Text>{props.label}</Text>}>
-      <View
+      <TooltipPressable
         testID={props.testID}
         role="button"
         class={HEADER_ACTION_CLASS}
@@ -106,7 +107,7 @@ function HeaderAction(props: {
         accessibilityState={{ disabled: props.disabled }}
       >
         {props.children}
-      </View>
+      </TooltipPressable>
     </Tooltip>
   );
 }

@@ -7,6 +7,7 @@ import { t } from "../lib/i18n";
 import { Button } from "./button";
 import { Icon } from "./icon";
 import { Tooltip } from "./tooltip";
+import { TooltipPressable } from "./tooltip-hold";
 
 export type WorktreeBranchDisplayProps = {
   currentBranch: string | null | undefined;
@@ -84,7 +85,7 @@ export function WorktreeBranchDisplay(props: WorktreeBranchDisplayProps) {
         onCompositionChange={({ composing: active }) => composing.set(active)}
       />
       <Tooltip content={saveLabel()} testID={id("save-tooltip")} side="bottom" sideOffset={6} delay={TOOLTIP_DELAY} triggerClass="shrink-0">
-        <View
+        <TooltipPressable
           testID={id("save")}
           role="button"
           accessibilityLabel={saveLabel()}
@@ -95,10 +96,10 @@ export function WorktreeBranchDisplay(props: WorktreeBranchDisplayProps) {
           {saving() ? (
             <Icon name="loader-4" testID={id("saving-icon")} class="size-4 animate-spin" />
           ) : <Icon name="check" />}
-        </View>
+        </TooltipPressable>
       </Tooltip>
       <Tooltip content={t("gitView.branch.renameCancel")} testID={id("cancel-tooltip")} side="bottom" sideOffset={6} delay={TOOLTIP_DELAY} triggerClass="shrink-0">
-        <View
+        <TooltipPressable
           testID={id("cancel")}
           role="button"
           accessibilityLabel={t("gitView.branch.renameCancel")}
@@ -107,7 +108,7 @@ export function WorktreeBranchDisplay(props: WorktreeBranchDisplayProps) {
           onPress={cancel}
         >
           <Icon name="close" />
-        </View>
+        </TooltipPressable>
       </Tooltip>
     </View>
   ) : (

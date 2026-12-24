@@ -23,6 +23,7 @@ import { SessionTreeItem } from "./session-tree-item";
 import { SidebarRefLinks } from "./sidebar-ref-links";
 import { Spinner } from "./spinner";
 import { Tooltip } from "./tooltip";
+import { TooltipPressable } from "./tooltip-hold";
 
 type FolderProjection = {
   folder: SessionFolder;
@@ -335,10 +336,10 @@ export function SessionGroupSection(props: SessionGroupSectionProps) {
     const label = refs.prSummary ? refs.prLabel : refs.issueItems.map(({ text }) => text).join(", ");
     const more = issue ? Math.max(0, refs.issueItems.length - 1) : 0;
     return <View class="ms-auto flex-row shrink-0 items-center gap-1" style={{ opacity: !props.alwaysShowActions && actionsVisible() ? 0 : 1 }}>
-      <View testID={part("reference")} role="button" focusable={!props.alwaysShowActions || undefined} disabled={!url} accessibilityLabel={label} class="flex-row items-center gap-1 rounded-md text-muted-foreground hover:text-foreground" onPress={() => { if (url) props.openTrackerItem?.(url, props.boardDirectory ?? directory()); }}>
+      <TooltipPressable testID={part("reference")} role="button" focusable={!props.alwaysShowActions || undefined} disabled={!url} accessibilityLabel={label} class="flex-row items-center gap-1 rounded-md text-muted-foreground hover:text-foreground" onPress={() => { if (url) props.openTrackerItem?.(url, props.boardDirectory ?? directory()); }}>
         {issue ? <Image src={icons[issue.icon]} class="size-3 shrink-0 tint-current" style={{ tintColor: issue.color ?? undefined }} /> : null}
         <Text class="text-[11.52px] leading-none font-medium">{issue?.label ?? refs.prReference}</Text>
-      </View>
+      </TooltipPressable>
       {more ? <Text class="text-[11.52px] leading-none text-muted-foreground">{`+${more}`}</Text> : null}
     </View>;
   };
@@ -347,7 +348,7 @@ export function SessionGroupSection(props: SessionGroupSectionProps) {
     const chevron = <View class="size-3.5 shrink-0 items-center justify-center">{!props.isEmpty ? <FileTreeChevron expanded={!collapsed()} /> : null}</View>;
     const subtitle = () => !group().isMain ? (props.branchSubtitle === undefined ? group().branch !== group().label ? group().branch : null : props.branchSubtitle) : null;
     const label = (
-      <View class="min-w-0 flex-1 overflow-hidden" testID={part("toggle")} role={props.isEmpty ? undefined : "button"} focusable={!props.isEmpty} accessibilityLabel={props.isEmpty ? undefined : t(collapsed() ? "sessions.sidebar.group.expandAria" : "sessions.sidebar.group.collapseAria", { label: group().label })} accessibilityState={props.isEmpty ? undefined : { expanded: !collapsed() }} onPress={props.isEmpty ? undefined : toggle}>
+      <TooltipPressable class="min-w-0 flex-1 overflow-hidden" testID={part("toggle")} role={props.isEmpty ? undefined : "button"} focusable={!props.isEmpty} accessibilityLabel={props.isEmpty ? undefined : t(collapsed() ? "sessions.sidebar.group.expandAria" : "sessions.sidebar.group.collapseAria", { label: group().label })} accessibilityState={props.isEmpty ? undefined : { expanded: !collapsed() }} onPress={props.isEmpty ? undefined : toggle}>
         <View class={`min-w-0 flex-row items-center gap-0.5 ${props.alwaysShowActions ? "pe-7" : "pe-2"}`}>
           {group().isMain && !archived() ? chevron : <View class="me-1 size-3.5 shrink-0 items-center justify-center text-muted-foreground">
             {iconSwapped() ? chevron : <Image src={icons[archived() ? "archive" : "worktree"]} class="size-3 shrink-0 tint-current" style={{ tintColor: props.refs?.prColor }} />}
@@ -362,7 +363,7 @@ export function SessionGroupSection(props: SessionGroupSectionProps) {
             <Text class="min-w-0 shrink truncate text-[11px] font-medium text-muted-foreground">{subtitle()}</Text>
           </View>
         ) : null}
-      </View>
+      </TooltipPressable>
     );
     const refs = props.refs;
     const links = refs?.prLinks.length ? refs.prLinks : refs?.prSummary ? [] : refs?.issueItems ?? [];

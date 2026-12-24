@@ -11,6 +11,7 @@ import { Icon } from "./icon";
 import { InlineDictationButton } from "./inline-dictation-button";
 import { toast } from "./toast";
 import { Tooltip } from "./tooltip";
+import { TooltipPressable } from "./tooltip-hold";
 
 const POPOVER_GAP_PX = 8;
 const VIEWPORT_MARGIN_PX = 12;
@@ -124,7 +125,7 @@ export function ChatQuoteMarkPopover(props: ChatQuoteMarkPopoverProps) {
             />
           )}
           <Tooltip content={<Text>{t("chat.textSelection.comment.save")}</Text>}>
-            <View
+            <TooltipPressable
               testID={part("save")}
               role="button"
               accessibilityLabel={t("chat.textSelection.comment.save")}
@@ -133,7 +134,7 @@ export function ChatQuoteMarkPopover(props: ChatQuoteMarkPopoverProps) {
               class="size-8 shrink-0 items-center justify-center rounded-full bg-primary-base text-primary-foreground hover:opacity-90 disabled:opacity-50"
             >
               <Icon name="check" class="size-4" />
-            </View>
+            </TooltipPressable>
           </Tooltip>
         </View>
       </View>
@@ -147,14 +148,14 @@ export function ChatQuoteMarkPopover(props: ChatQuoteMarkPopoverProps) {
       ) : null}
       <View class={cx("shrink-0 flex-row items-center", !props.comment && "-ms-2")}>
         <Tooltip content={<Text>{t("chat.chatInput.contextPreview.edit")}</Text>}>
-          <View testID={part("edit")} role="button" accessibilityLabel={t("chat.chatInput.contextPreview.edit")} onPress={() => props.onEditingChange(true)} class={ACTION_CLASS}>
+          <TooltipPressable testID={part("edit")} role="button" accessibilityLabel={t("chat.chatInput.contextPreview.edit")} onPress={() => props.onEditingChange(true)} class={ACTION_CLASS}>
             <Icon name="pencil" class="size-3.5" />
-          </View>
+          </TooltipPressable>
         </Tooltip>
         <Tooltip content={<Text>{t("chat.chatInput.contextPreview.remove")}</Text>}>
-          <View testID={part("remove")} role="button" accessibilityLabel={t("chat.chatInput.contextPreview.remove")} onPress={props.onRemove} class={ACTION_CLASS}>
+          <TooltipPressable testID={part("remove")} role="button" accessibilityLabel={t("chat.chatInput.contextPreview.remove")} onPress={props.onRemove} class={ACTION_CLASS}>
             <Icon name="delete-bin" class="size-3.5" />
-          </View>
+          </TooltipPressable>
         </Tooltip>
       </View>
     </View>

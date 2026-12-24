@@ -243,4 +243,16 @@ describe("SourceBoardChoicePicker", () => {
     expect(rtlApp.accessibility(byID(`${rtl}-search`))?.label).toBe("البحث في التسميات");
     expect(rtlApp.accessibility(row(rtl, "build"))?.label).toBe("البناء");
   });
+
+  test("a finger held on the picker shows its hint, and lifting it does not open the choices", async () => {
+    const base = choicePickerID("base");
+    const app = await openUnit(unit, { platform: "ios", clock: {} }, { state: base });
+    const button = byID(base);
+    await app.dragAndHold(button, { x: 0 }, { hold: 650 });
+    expect(app.shows(`${button}-tooltip`)).toBe(true);
+    await app.drop();
+    expect(app.count(`${button}-row-build`)).toBe(0);
+    await app.press(button);
+    expect(app.count(`${button}-row-build`)).toBe(1);
+  });
 });

@@ -10,6 +10,7 @@ import { DropdownMenu } from "./dropdown-menu/dropdown-menu";
 import { Icon } from "./icon";
 import { QuickSessionAction } from "./quick-session-action";
 import { Tooltip } from "./tooltip";
+import { TooltipPressable } from "./tooltip-hold";
 
 export type SessionRowActionsProps = {
   layout: ReturnType<typeof resolveSessionRowActionLayout>;
@@ -72,7 +73,7 @@ export function SessionRowActions(props: SessionRowActionsProps) {
       <View testID={id} class={cx("absolute z-10 flex-row items-center gap-0.5", INSET[layout().actionsInsetClass], placement(), visibility())}>
         {showWork() ? (
           <Tooltip content={<Text>{workActionLabel()}</Text>} side="top" sideOffset={6} delay={TOOLTIP_DELAY}>
-            <View
+            <TooltipPressable
               testID={part(id, "work")}
               role="button"
               accessibilityLabel={workActionLabel()}
@@ -80,7 +81,7 @@ export function SessionRowActions(props: SessionRowActionsProps) {
               class={cx(BUTTON, layout().actionButtonSizeClass, props.isInWork ? "text-status-success" : "text-muted-foreground hover:text-foreground")}
             >
               <Icon name={props.isInWork ? "check" : "eye"} class={props.isInWork ? layout().checkIconSizeClass : layout().actionIconSizeClass} />
-            </View>
+            </TooltipPressable>
           </Tooltip>
         ) : null}
         {showArchive() ? (
@@ -104,7 +105,7 @@ export function SessionRowActions(props: SessionRowActionsProps) {
         ) : null}
         {showEditor() ? (
           <Tooltip content={<Text>{t("sessions.sidebar.session.actions.openInEditor")}</Text>} side="top" sideOffset={6} delay={TOOLTIP_DELAY}>
-            <View
+            <TooltipPressable
               testID={part(id, "open-in-editor")}
               role="button"
               accessibilityLabel={t("sessions.sidebar.session.actions.openInEditor")}
@@ -112,7 +113,7 @@ export function SessionRowActions(props: SessionRowActionsProps) {
               class={cx(BUTTON, "text-muted-foreground hover:text-foreground", layout().actionButtonSizeClass)}
             >
               <Icon name="external-link" class={layout().actionIconSizeClass} />
-            </View>
+            </TooltipPressable>
           </Tooltip>
         ) : null}
         <DropdownMenu

@@ -18,6 +18,7 @@ import type { ModelPickerEntry, ModelPickerProvider } from "./model-picker-list"
 import { ProviderLogo } from "./provider-logo";
 import { Select } from "./select";
 import { Tooltip } from "./tooltip";
+import { TooltipPressable } from "./tooltip-hold";
 import { t } from "../lib/i18n";
 import { select } from "../state/bind";
 import { useHook } from "../state/hooks/use-hook";
@@ -218,7 +219,7 @@ export function ModelMultiSelect(props: ModelMultiSelectProps) {
   });
 
   const triggerButton = () => (
-    <View
+    <TooltipPressable
       testID={partID("add")}
       ref={(node: ViewRef) => {
         trigger = node;
@@ -234,7 +235,7 @@ export function ModelMultiSelect(props: ModelMultiSelectProps) {
       <DropdownTriggerEdges />
       {props.triggerIcon ?? <Icon name="add" class="h-3.5 w-3.5 me-1" />}
       <Text>{props.addButtonLabel ?? t("multirun.modelMultiSelect.actions.addModel")}</Text>
-    </View>
+    </TooltipPressable>
   );
 
   const popup = () => (

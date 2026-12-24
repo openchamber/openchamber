@@ -109,9 +109,10 @@ describe("ContextZoneWindowButtons", () => {
   test("a touch long press shows the detach label without detaching", async () => {
     const app = await openUnit(unit, { platform: "ios", clock: {} });
     await app.waitFor(`id:${base}-detach`);
-    await app.longPress(`id:${base}-detach`);
+    await app.dragAndHold(`id:${base}-detach`, { x: 0 }, { hold: 650 });
     await app.waitFor(`id:${base}-detach-tooltip`);
     expect(app.texts()).toContain(detach);
+    await app.drop();
     expect(probeCount(app, `${base}:detach`)).toBe(0);
     await app.waitUntil(() => !app.shows(`id:${base}-detach-tooltip`));
   });

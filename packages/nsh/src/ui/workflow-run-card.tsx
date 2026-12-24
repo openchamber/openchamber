@@ -11,6 +11,7 @@ import { Button } from "./button";
 import { Icon, type IconName } from "./icon";
 import { toast } from "./toast";
 import { Tooltip } from "./tooltip";
+import { TooltipPressable } from "./tooltip-hold";
 import { WorkflowQuestionBlock } from "./workflow-question-block";
 
 export type WorkflowRunStateLabelKey =
@@ -104,7 +105,7 @@ function WorkflowRunCardBody(props: WorkflowRunCardProps & { run: WorkflowRun })
         <Icon name="flow-chart" class="size-4 shrink-0 text-muted-foreground" />
         {panelAvailable() ? (
           <Tooltip content={<Text>{openRunLabel()}</Text>} sideOffset={6} triggerClass="min-w-0 shrink">
-            <View
+            <TooltipPressable
               testID={id("name")}
               role="button"
               accessibilityLabel={openRunLabel()}
@@ -112,7 +113,7 @@ function WorkflowRunCardBody(props: WorkflowRunCardProps & { run: WorkflowRun })
               onPress={() => props.openWorkflowRunInPanel?.(props.run.directory, props.run.parentSessionId ?? `directory:${props.run.directory}`, props.run.id)}
             >
               <Text class="min-w-0 truncate text-start text-[13.5px] leading-[20px] text-foreground/80 hover:text-foreground">{props.run.name}</Text>
-            </View>
+            </TooltipPressable>
           </Tooltip>
         ) : (
           <Text testID={id("name")} class="min-w-0 truncate text-[13.5px] leading-[20px] text-foreground">{props.run.name}</Text>

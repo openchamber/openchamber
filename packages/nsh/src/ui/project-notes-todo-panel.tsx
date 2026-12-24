@@ -33,6 +33,7 @@ import { toast } from "./toast";
 import { TodoSendDialog } from "./todo-send-dialog";
 import { TodosSection } from "./todos-section";
 import { Tooltip } from "./tooltip";
+import { TooltipPressable } from "./tooltip-hold";
 import { getRuntimeKey, subscribeRuntimeEndpointChanged } from "@/lib/runtime-switch";
 import { t } from "../lib/i18n";
 import { NumberFormat } from "../lib/i18n/intl";
@@ -218,7 +219,7 @@ export function ProjectNotesTodoPanel(props: ProjectNotesTodoPanelProps) {
     const tooltip = t(spec.tooltip);
     const unseenTitle = unseen ? t("rightSidebar.contextNotesTodo.memory.unseenTitle", { count: unseen }) : "";
     const tab = (
-      <View testID={interactive ? part(`tab-${id}`) : undefined} role={interactive ? "button" : undefined} focusable={interactive}
+      <TooltipPressable testID={interactive ? part(`tab-${id}`) : undefined} role={interactive ? "button" : undefined} focusable={interactive}
         accessibilityLabel={interactive ? [label, number, unseenTitle].filter(Boolean).join(" ") : undefined} accessibilityState={{ selected: active }}
         onPress={interactive ? () => switchTab(id) : undefined}
         class={`shrink-0 flex-row items-center gap-1.5 rounded-md px-2 focus-visible:ring-2 focus-visible:ring-ring ${phoneSurface() ? "h-9 min-w-9" : "h-7"} ${active ? "bg-interactive-selection text-interactive-selection-foreground" : "text-muted-foreground hover:text-foreground"}`}>
@@ -226,7 +227,7 @@ export function ProjectNotesTodoPanel(props: ProjectNotesTodoPanelProps) {
         {showLabel ? <Text class={`whitespace-nowrap ${phoneSurface() ? "text-[16px] leading-[23px]" : META}`}>{label}</Text> : null}
         <Text class={`${phoneSurface() ? "text-[16px] leading-[23px]" : MICRO} opacity-70`}>{number}</Text>
         {unseen > 0 ? <Text accessibilityLabel={unseenTitle} class={`rounded-full bg-status-success/15 px-1 ${MICRO} font-medium leading-4 text-status-success-text`}>{`+${unseen}`}</Text> : null}
-      </View>
+      </TooltipPressable>
     );
     return interactive ? <Tooltip content={<View><Text>{tooltip}</Text>{unseen ? <Text class="text-muted-foreground">{unseenTitle}</Text> : null}</View>} side="bottom" sideOffset={6}>{tab}</Tooltip> : tab;
   };

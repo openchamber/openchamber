@@ -27,6 +27,7 @@ import { SearchStatusMark } from "./search-status-mark";
 import { SessionSearchInput } from "./session-search-input";
 import { toast } from "./toast";
 import { Tooltip } from "./tooltip";
+import { TooltipPressable } from "./tooltip-hold";
 
 export type ArchiveBucket = {
   key: string;
@@ -508,7 +509,7 @@ export function ArchiveSessionsView(props: ArchiveSessionsViewProps) {
       {sessionsForDelete ? (
         <View class="absolute end-1 top-0 bottom-0 justify-center">
           <Tooltip side="bottom" sideOffset={4} content={t("sessions.archivePage.deleteProject")}>
-            <View
+            <TooltipPressable
               testID={part(`delete-bucket-${key}`)}
               role="button"
               accessibilityLabel={t("sessions.archivePage.deleteProjectAria", { label })}
@@ -516,7 +517,7 @@ export function ArchiveSessionsView(props: ArchiveSessionsViewProps) {
               class="h-6 w-6 items-center justify-center rounded-md text-muted-foreground opacity-0 group-hover:opacity-100 focus:opacity-100 hover:text-destructive"
             >
               <Icon name="delete-bin" class="h-3.5 w-3.5" />
-            </View>
+            </TooltipPressable>
           </Tooltip>
         </View>
       ) : null}

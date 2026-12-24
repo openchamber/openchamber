@@ -125,8 +125,9 @@ describe("WorkStatusTasksSection", () => {
     const id = `${UNIT}-touch`;
     const app = await openUnit(UNIT, { platform: "ios", clock: {} }, { state: id });
     const popup = selector(`${id}-row-0-tooltip`);
-    await app.longPress(row(id, 0));
+    await app.dragAndHold(row(id, 0), { x: 0 }, { hold: 650 });
     await app.waitFor(popup);
+    await app.drop();
     expect(app.shows(`${popup} >> text:Verify on a phone`)).toBe(true);
     expect(app.accessibility(trigger(id))?.expanded).toBe(true);
     expect(probeCount(app, `expand:${id}:false`)).toBe(0);

@@ -15,6 +15,7 @@ import { Icon } from "./icon";
 import { panelSpringLayout, panelSpringTiming } from "./motion/panel-spring";
 import { ScrollShadow } from "./scroll-shadow";
 import { Tooltip } from "./tooltip";
+import { TooltipPressable } from "./tooltip-hold";
 import { WorkStatusSectionList } from "./work-status-section-list";
 import type { WorkStatusSectionListProps } from "./work-status-section-list";
 import { WorkStatusSectionsDialog } from "./work-status-sections-dialog";
@@ -196,13 +197,13 @@ export function WorkStatusPanel(props: WorkStatusPanelProps) {
           auto-height card it gave the card no height and every section was clipped away. */}
       <View class={`relative min-h-0 shrink ${overlay() ? `rounded-xl bg-oc-glass-panel backdrop-blur-[22px] dark:backdrop-blur-[26px] transition-opacity ${duration()} ${present().interactive ? "" : "opacity-0"}` : "grow border-s border-edge-muted"}`} style={overlay() ? undefined : { width: WORK_STATUS_COLUMN_WIDTH }}>
         <Tooltip side="bottom" sideOffset={6} triggerClass={`absolute z-10 ${overlay() ? "end-2 top-2" : "end-3 top-3"}`} disabled={!present().interactive} content={<Text>{title()}</Text>}>
-          <View
+          <TooltipPressable
             testID={part("choose")} role="button" accessibilityLabel={title()}
             disabled={!present().interactive} onPress={open}
             class="h-6 flex-row items-center rounded px-1 text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
           >
             <Icon name="list-settings" class="size-[0.8125rem]" />
-          </View>
+          </TooltipPressable>
         </Tooltip>
         {mounted() ? (
           <ScrollShadow

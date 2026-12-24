@@ -124,8 +124,9 @@ describe("SkillUseField", () => {
   test("touch can show chip and info hints without changing selection", async () => {
     const from = `${unit}-auto`;
     const app = await openUnit(unit, { platform: "ios", clock: {} }, { locale: "en", state: from });
-    await app.longPress(`id:${from}-manual`);
+    await app.dragAndHold(`id:${from}-manual`, { x: 0 }, { hold: 650 });
     await app.waitFor(`text:${tips.manual}`);
+    await app.drop();
     expect(app.texts()).toContain(tips.manual);
     expectSelection(app, from, "auto");
     expectWrites(app, from);

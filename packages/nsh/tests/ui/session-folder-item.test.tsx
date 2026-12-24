@@ -1,5 +1,5 @@
 import { expectReactBox } from "../helpers/react-box";
-import { describe, expect, test } from "nsh/test";
+import { describe, expect, open, test } from "nsh/test";
 import { expectReactText } from "../helpers/react-text";
 
 import { t } from "../../src/lib/i18n";
@@ -41,6 +41,17 @@ describe("SessionFolderItem", () => {
     expect(probeCount(app, probeOf("collapsed", "toggle"))).toBe(1);
     expect(app.shows(part("collapsed", "body"))).toBe(true);
     expect(app.accessibility(part("collapsed", "header"))?.label).toBe(t("sessions.sidebar.folderItem.collapseAria", { folderName: "Design reviews" }));
+  });
+
+  test("lifting a finger held on the folder's name for its hint does not toggle the folder", async () => {
+    const app = await open("../../harness/Harness.tsx", { platform: "ios", clock: {}, host: { params: { unit: "session-folder-item" } } });
+    await app.dragAndHold(part("collapsed", "name"), { x: 0 }, { hold: 650 });
+    expect(app.shows(part("collapsed", "name-tooltip"))).toBe(true);
+    await app.drop();
+    expect(probeCount(app, probeOf("collapsed", "toggle"))).toBe(0);
+    await app.dragAndHold(part("collapsed", "name"), { x: 0 }, { hold: 100 });
+    await app.drop();
+    expect(probeCount(app, probeOf("collapsed", "toggle"))).toBe(1);
   });
 
   test("an expanded folder shows its sessions; an empty one says so", async () => {

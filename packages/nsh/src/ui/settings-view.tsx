@@ -48,6 +48,7 @@ import { SkillsSidebar } from "./skills-sidebar";
 import { SnippetsPage } from "./snippets-page";
 import { SnippetsSidebar } from "./snippets-sidebar";
 import { Tooltip } from "./tooltip";
+import { TooltipPressable } from "./tooltip-hold";
 import { UsagePage } from "./usage-page";
 import { UsageSidebar } from "./usage-sidebar";
 import { WebSearchPage } from "./web-search-page";
@@ -482,11 +483,11 @@ export function SettingsView(props: SettingsViewProps) {
   const closeButton = () => {
     if (!props.onClose) return null;
     const button = (
-      <View testID={part(props.testID, "close")} role="button" focusable onPress={close}
+      <TooltipPressable testID={part(props.testID, "close")} role="button" focusable onPress={close}
         accessibilityLabel={t("settings.view.actions.closeSettings")}
         class={mobile() ? MOBILE_HEADER_BUTTON_CLASS : "size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-interactive-hover/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"}>
         <Icon name="close" class={`${mobile() ? "size-5" : "size-4"} tint-current`} accessibilityElementsHidden />
-      </View>
+      </TooltipPressable>
     );
     const shortcut = props.closeShortcut;
     return <Tooltip content={<Text>{shortcut ? t("settings.view.actions.closeSettingsWithShortcut", { shortcut }) : t("settings.view.actions.closeSettings")}</Text>}>{button}</Tooltip>;

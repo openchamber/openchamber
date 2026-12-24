@@ -1,6 +1,7 @@
 import { Text, View } from "nsh";
 
 import { Tooltip } from "../../src/ui/tooltip";
+import { TooltipPressable } from "../../src/ui/tooltip-hold";
 import { TOOLTIP_TRIGGER, tooltipStates } from "../../src/ui/tooltip.states";
 import { probe } from "../probe";
 
@@ -19,9 +20,9 @@ export function TooltipFixture() {
           triggerClass="items-center justify-center rounded-[7px] bg-interactive-hover text-[13px] leading-[19.5px] antialiased"
           content={state.content}
         >
-          <View style={TOOLTIP_TRIGGER} class="items-center justify-center" onPress={probe(`press:${state.id}`)}>
+          <TooltipPressable style={TOOLTIP_TRIGGER} class="items-center justify-center" onPress={probe(`press:${state.id}`)}>
             <Text>{state.label}</Text>
-          </View>
+          </TooltipPressable>
         </Tooltip>
       ))}
     </View>

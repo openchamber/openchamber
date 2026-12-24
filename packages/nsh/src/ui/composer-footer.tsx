@@ -20,6 +20,7 @@ import { PermissionAutoAcceptButton } from "./permission-auto-accept-button";
 import { SessionGoalButton, SessionGoalObjectiveCounter } from "./session-goal-button";
 import type { SessionGoalButtonProps } from "./session-goal-button";
 import { Tooltip } from "./tooltip";
+import { TooltipPressable } from "./tooltip-hold";
 import { select } from "../state/bind";
 import { t } from "../lib/i18n";
 
@@ -199,7 +200,7 @@ export function ComposerFooter(props: ComposerFooterProps) {
         <View class="shrink-0 flex-row items-center gap-x-1">
           {!props.isBtw && showDictation() ? (
             <Tooltip side="top" content={<TooltipLabelWithShortcut label={t("chat.dictation.start")} shortcut={props.dictationShortcut ?? ""} />}>
-              <View
+              <TooltipPressable
                 testID={partID("dictation-start")}
                 role="button"
                 accessibilityLabel={t("chat.dictation.start")}
@@ -210,7 +211,7 @@ export function ComposerFooter(props: ComposerFooterProps) {
                 class={`rounded-md ${props.footerIconButtonClass}`}
               >
                 <Icon name="mic" class={`${props.iconSizeClass} text-current`} />
-              </View>
+              </TooltipPressable>
             </Tooltip>
           ) : null}
           {actionButtons()}

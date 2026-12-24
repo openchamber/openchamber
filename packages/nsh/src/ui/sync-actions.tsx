@@ -10,6 +10,7 @@ import { Icon } from "./icon";
 import { longPressTooltip } from "./row-tooltip";
 import { Spinner } from "./spinner";
 import { Tooltip, TooltipContent } from "./tooltip";
+import { TooltipPressable } from "./tooltip-hold";
 
 type SyncAction = "fetch" | "pull" | "sync" | "publish" | null;
 
@@ -200,7 +201,7 @@ export function SyncActions(props: SyncActionsProps) {
                     sideOffset={8}
                     content={<Text>{t("gitView.header.removeRemoteTitle", { name })}</Text>}
                   >
-                    <View focusable={false} onPress={busy() ? ignorePress : undefined}>
+                    <TooltipPressable focusable={false} onPress={busy() ? ignorePress : undefined}>
                       <Button
                         testID={id(`remove-${name}`)}
                         variant="destructive"
@@ -214,7 +215,7 @@ export function SyncActions(props: SyncActionsProps) {
                           ? <Spinner testID={id(`remove-spinner-${name}`)} class="size-3.5" />
                           : <Icon name="close" class="size-3.5" />}
                       </Button>
-                    </View>
+                    </TooltipPressable>
                   </Tooltip>
                 ) : null}
               </View>

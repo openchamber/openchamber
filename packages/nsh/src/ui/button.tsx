@@ -5,6 +5,7 @@ import type { ButtonSize, ButtonVariant } from "./button.states";
 import { ButtonIconSlotProvider, createButtonIconSlot } from "./button-icon-slot";
 import { dialogPreferredFocus } from "./dialog/focus-scope";
 import { FOCUS_FILL } from "./focus";
+import { takesTooltipPress } from "./tooltip-hold";
 
 export type ButtonProps = {
   variant?: ButtonVariant;
@@ -96,7 +97,9 @@ export function Button(props: ButtonProps) {
       accessibilityLabel={props.accessibilityLabel ?? props.label}
       accessibilityState={{ disabled: props.disabled === true, pressed: props.pressed }}
       disabled={props.disabled}
-      onPress={props.onPress}
+      onPress={props.onPress ? () => {
+        if (!takesTooltipPress()) props.onPress?.();
+      } : undefined}
       onFocus={props.onFocus}
       onBlur={props.onBlur}
       tooltip={props.tooltip}

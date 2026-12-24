@@ -10,6 +10,7 @@ import { DiffCount } from "./diff-count/diff-count";
 import { FileTypeIcon } from "./file-type-icon";
 import { Icon } from "./icon";
 import { Tooltip, TooltipContent } from "./tooltip";
+import { TooltipPressable } from "./tooltip-hold";
 
 export type TurnChangedFilePillsProps = {
   files?: TurnChangedFile[];
@@ -45,7 +46,7 @@ function ChangedFileOverflow(props: { expanded: boolean; hiddenCount: number; on
     : t("chat.changedFiles.actions.otherFiles", { count: props.hiddenCount }));
   return (
     <Tooltip content={<Text>{label()}</Text>}>
-      <View
+      <TooltipPressable
         ref={(node: ViewRef) => { toggle = node; }}
         testID={props.testID}
         role="button"
@@ -66,7 +67,7 @@ function ChangedFileOverflow(props: { expanded: boolean; hiddenCount: number; on
             </View>
           ) : <Text>{`+${props.hiddenCount}`}</Text>}
         </View>
-      </View>
+      </TooltipPressable>
     </Tooltip>
   );
 }

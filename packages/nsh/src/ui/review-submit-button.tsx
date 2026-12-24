@@ -18,6 +18,7 @@ import { SourceBoardVotes } from "./source-board-votes";
 import { Spinner } from "./spinner";
 import { Textarea } from "./textarea";
 import { Tooltip } from "./tooltip";
+import { takesTooltipPress } from "./tooltip-hold";
 import { t } from "../lib/i18n";
 import { select } from "../state/bind";
 
@@ -261,7 +262,9 @@ export function ReviewSubmitButton(props: ReviewSubmitButtonProps) {
     return (
       <Popover
         open={open()}
-        onOpenChange={({ open: next }) => open.set(next)}
+        onOpenChange={({ open: next }) => {
+          if (!next || !takesTooltipPress()) open.set(next);
+        }}
         placement="bottom"
         align="end"
         offset={4}

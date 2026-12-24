@@ -12,6 +12,7 @@ import { cx } from "./class-names";
 import { Icon } from "./icon";
 import { ScrollableOverlay } from "./scrollable-overlay";
 import { Tooltip } from "./tooltip";
+import { TooltipPressable } from "./tooltip-hold";
 import { t, translate } from "../lib/i18n";
 
 export type QueuedMessagesStripProps = {
@@ -279,7 +280,7 @@ export function QueuedMessagesStrip(props: QueuedMessagesStripProps) {
             sideOffset={6}
             content={<Text>{t(expanded() ? "contextTooltips.chat.queueHide" : "contextTooltips.chat.queueShow")}</Text>}
           >
-            <View
+            <TooltipPressable
               testID={part(props.testID, "header")}
               role="button"
               accessibilityState={{ expanded: expanded() }}
@@ -289,7 +290,7 @@ export function QueuedMessagesStrip(props: QueuedMessagesStripProps) {
               <Icon name="time" class="size-3.5 shrink-0" />
               <Text class="min-w-0 flex-1 truncate text-start">{`${t("chat.queuedMessage.title")} ${messages.length}`}</Text>
               <Icon name={expanded() ? "arrow-up-s" : "arrow-down-s"} class="size-4 shrink-0" />
-            </View>
+            </TooltipPressable>
           </Tooltip>
         </View>
         {expanded() ? (

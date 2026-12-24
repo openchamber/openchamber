@@ -17,6 +17,7 @@ import { HighlightedCode } from "./highlighted-code";
 import { Icon } from "./icon";
 import { ScrollableOverlay } from "./scrollable-overlay";
 import { Tooltip } from "./tooltip";
+import { TooltipPressable } from "./tooltip-hold";
 
 type SessionMessage = { info: Message; parts: Part[] };
 
@@ -281,7 +282,7 @@ function RawMessageRow(props: {
           <ScrollableOverlay outerClass="max-h-[26rem] bg-surface-background" class="group relative" disableHorizontal>
             <View class="absolute top-1 end-2 z-10 opacity-0 group-hover:opacity-100">
               <Tooltip sideOffset={6} content={copyLabel()}>
-                <View
+                <TooltipPressable
                   testID={props.testID ? `${props.testID}-copy` : undefined}
                   role="button"
                   accessibilityLabel={copyLabel()}
@@ -289,7 +290,7 @@ function RawMessageRow(props: {
                   class="rounded p-1 text-muted-foreground hover:bg-interactive-hover/60 hover:text-foreground"
                 >
                   <Icon name={props.isCopied ? "check" : "file-copy"} class="size-3.5" />
-                </View>
+                </TooltipPressable>
               </Tooltip>
             </View>
             <HighlightedCode language="json" code={json()} wrap style={{ margin: 0, padding: 12 }} />

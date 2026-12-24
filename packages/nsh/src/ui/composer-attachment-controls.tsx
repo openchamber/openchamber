@@ -13,6 +13,7 @@ import { ProviderIcon } from "./provider-icon";
 import { select } from "../state/bind";
 import { useSourceControlProviderRegistry } from "@/lib/source-control/providers/registry";
 import { Tooltip } from "./tooltip";
+import { TooltipPressable } from "./tooltip-hold";
 
 export type ComposerTrackerPicker = { provider: string; icon: IconName; label: string; open: () => void };
 
@@ -82,7 +83,7 @@ export function ComposerAttachmentControls(props: ComposerAttachmentControlsProp
           </View>
         ) : props.isVSCode || filesOnly() ? (
           <Tooltip side="top" sideOffset={8} content={<Text>{t("chat.chatInput.actions.attachFiles")}</Text>}>
-            <View
+            <TooltipPressable
               testID={part(props.testID, "attach-files")}
               role="button"
               accessibilityLabel={t("chat.chatInput.actions.attachFiles")}
@@ -90,7 +91,7 @@ export function ComposerAttachmentControls(props: ComposerAttachmentControlsProp
               class={props.footerIconButtonClass}
             >
               <Icon name="attachment-2" class={iconClass()} />
-            </View>
+            </TooltipPressable>
           </Tooltip>
         ) : (
           <DropdownMenu
@@ -152,7 +153,7 @@ export function ComposerAttachmentControls(props: ComposerAttachmentControlsProp
 
       {props.onOpenSettings ? (
         <Tooltip side="top" sideOffset={8} content={<Text>{t("chat.chatInput.actions.modelAgentSettings")}</Text>}>
-          <View
+          <TooltipPressable
             testID={part(props.testID, "settings")}
             role="button"
             accessibilityLabel={t("chat.chatInput.actions.modelAgentSettings")}
@@ -160,7 +161,7 @@ export function ComposerAttachmentControls(props: ComposerAttachmentControlsProp
             class={props.footerIconButtonClass}
           >
             <Icon name="ai-agent" class={iconClass()} />
-          </View>
+          </TooltipPressable>
         </Tooltip>
       ) : null}
     </View>

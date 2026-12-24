@@ -1,5 +1,5 @@
 import { expectReactBox } from "../helpers/react-box";
-import { describe, expect, test } from "nsh/test";
+import { describe, expect, open, test } from "nsh/test";
 
 import { sessionMenuItemHintStates } from "../../src/ui/session-menu-item-hint.states";
 import reactDark from "../../units/session-menu-item-hint/react.dark.layout.json";
@@ -29,5 +29,13 @@ describe("SessionMenuItemHint", () => {
     const app = await openUnit("session-menu-item-hint");
     const texts = app.texts();
     for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+  });
+
+  test("a held finger opens no hint, as React's controlled tooltip does not", async () => {
+    const app = await open("../../harness/Harness.tsx", { platform: "ios", clock: {}, host: { params: { unit: "session-menu-item-hint" } } });
+    const { id, props } = states[0];
+    await app.dragAndHold(`id:${id}`, { x: 0 }, { hold: 650 });
+    expect(app.texts()).not.toContain(props.hint);
+    await app.drop();
   });
 });

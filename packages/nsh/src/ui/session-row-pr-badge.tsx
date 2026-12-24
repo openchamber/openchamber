@@ -5,6 +5,7 @@ import { Icon } from "./icon";
 import { SidebarRefLinks } from "./sidebar-ref-links";
 import type { SidebarRefLink } from "./sidebar-ref-links";
 import { Tooltip } from "./tooltip";
+import { TooltipPressable } from "./tooltip-hold";
 
 export type SessionRefLine = SidebarRefLink;
 
@@ -52,7 +53,7 @@ export function SessionRowPrBadge(props: SessionRowPrBadgeProps) {
       testID={part("tooltip")}
       content={<SidebarRefLinks items={props.refLines} directory={props.trackerDirectory} />}
     >
-      <View
+      <TooltipPressable
         testID={props.testID}
         role="button"
         accessibilityLabel={label()}
@@ -69,13 +70,13 @@ export function SessionRowPrBadge(props: SessionRowPrBadgeProps) {
           <>
             <Text class="leading-none tabular-nums">{props.primaryRef.label}</Text>
             {props.moreRefCount > 0 ? (
-              <View testID={part("more")} onPress={() => undefined}>
+              <TooltipPressable testID={part("more")} onPress={() => undefined}>
                 <Text class="leading-none tabular-nums text-muted-foreground">{`+${props.moreRefCount}`}</Text>
-              </View>
+              </TooltipPressable>
             ) : null}
           </>
         )}
-      </View>
+      </TooltipPressable>
     </Tooltip>
   );
 }

@@ -11,6 +11,7 @@ import { Icon } from "./icon";
 import { FieldEdges } from "./input/input";
 import { toast } from "./toast";
 import { Tooltip } from "./tooltip";
+import { TooltipPressable } from "./tooltip-hold";
 
 export type DirtyBranchSwitchDialogProps = {
   open: boolean;
@@ -144,7 +145,7 @@ export function DirtyBranchSwitchDialog(props: DirtyBranchSwitchDialogProps) {
               sideOffset={8}
               content={<Text>{t("gitView.commit.generateAria")}</Text>}
             >
-              <View
+              <TooltipPressable
                 testID={id("generate")}
                 role="button"
                 accessibilityLabel={t("gitView.commit.generate")}
@@ -156,7 +157,7 @@ export function DirtyBranchSwitchDialog(props: DirtyBranchSwitchDialogProps) {
                 {pendingAction() === "generate"
                   ? spinner("generate")
                   : <Icon name="ai-generate-2" class="size-4 text-primary" />}
-              </View>
+              </TooltipPressable>
             </Tooltip>
           </View>
 

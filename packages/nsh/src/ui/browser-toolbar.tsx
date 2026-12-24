@@ -14,6 +14,7 @@ import { Icon } from "./icon";
 import type { IconName } from "./icon";
 import { FieldEdges } from "./input/input";
 import { Tooltip } from "./tooltip";
+import { TooltipPressable } from "./tooltip-hold";
 import { t } from "../lib/i18n";
 import { select } from "../state/bind";
 
@@ -214,7 +215,7 @@ export function BrowserToolbar(props: BrowserToolbarProps) {
         {zoomed() && props.onZoomReset ? (
           <View class="absolute end-1 top-0 h-7 justify-center">
             <Tooltip side="bottom" content={<Text>{t("contextPanel.browser.zoomReset")}</Text>}>
-              <View
+              <TooltipPressable
                 testID={part(props.testID, "zoom-reset")}
                 role="button"
                 accessibilityLabel={t("contextPanel.browser.zoomReset")}
@@ -222,7 +223,7 @@ export function BrowserToolbar(props: BrowserToolbarProps) {
                 class="h-[18px] justify-center rounded-full bg-foreground/8 px-1.5 text-muted-foreground hover:text-foreground"
               >
                 <Text class="text-[12px] leading-[17px] tabular-nums">{`${zoomPercent()}%`}</Text>
-              </View>
+              </TooltipPressable>
             </Tooltip>
           </View>
         ) : null}

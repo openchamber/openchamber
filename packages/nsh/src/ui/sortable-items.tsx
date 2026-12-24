@@ -17,6 +17,7 @@ import { SortableSidebarBlock } from "./sortable-sidebar-section";
 import type { SidebarBlockSortable } from "./sortable-sidebar-section";
 import { toast } from "./toast";
 import { Tooltip } from "./tooltip";
+import { TooltipPressable } from "./tooltip-hold";
 
 type ProjectIdentityProps = {
   id: string;
@@ -341,7 +342,7 @@ export function SortableProjectItem(props: SortableProjectItemProps) {
       </DropdownMenu>
     ) : (
       <Tooltip content={<Text>{props.projectDescription}</Text>} side="right" sideOffset={8} triggerClass="min-w-0 flex-1">
-        <View
+        <TooltipPressable
           testID={part(id, "toggle")}
           role="button"
           accessibilityLabel={props.projectLabel}
@@ -363,7 +364,7 @@ export function SortableProjectItem(props: SortableProjectItemProps) {
           ) : null}
           {props.statusIndicator ? <View class={`ms-1 shrink-0 items-center ${coveredFade()}`}>{props.statusIndicator}</View> : null}
           {props.projectDirectory ? <DirectoryActionIndicator directory={props.projectDirectory} class={`ms-auto ${coveredFade()}`} /> : null}
-        </View>
+        </TooltipPressable>
       </Tooltip>
     );
 
@@ -381,7 +382,7 @@ export function SortableProjectItem(props: SortableProjectItemProps) {
           <View class={`absolute inset-y-0 z-10 flex-row items-center gap-1 ${create() ? "end-7" : "end-0.5"}`}>
             {create() && props.isRepo && controls() && props.onNewWorktreeSession ? (
               <Tooltip content={<Text>{t("sessions.sidebar.project.actions.newWorktreeEllipsis")}</Text>} side="bottom" sideOffset={4}>
-                <View
+                <TooltipPressable
                   testID={part(id, "new-worktree")}
                   role="button"
                   accessibilityLabel={t("sessions.sidebar.project.actions.newWorktree")}
@@ -389,7 +390,7 @@ export function SortableProjectItem(props: SortableProjectItemProps) {
                   class={`${ICON_BUTTON} ${hoverAction()}`}
                 >
                   <Icon name="worktree" class="h-3.5 w-3.5" />
-                </View>
+                </TooltipPressable>
               </Tooltip>
             ) : null}
             {controls() ? (
@@ -421,7 +422,7 @@ export function SortableProjectItem(props: SortableProjectItemProps) {
                 side="bottom"
                 sideOffset={4}
               >
-                <View
+                <TooltipPressable
                   testID={part(id, "new-session")}
                   role="button"
                   accessibilityLabel={props.isRepo ? t("sessions.sidebar.project.actions.newDraftSession") : t("sessions.sidebar.project.actions.newSession")}
@@ -429,7 +430,7 @@ export function SortableProjectItem(props: SortableProjectItemProps) {
                   class={`${ICON_BUTTON} ${hoverAction()}`}
                 >
                   <Icon name="add" class="h-4 w-4" />
-                </View>
+                </TooltipPressable>
               </Tooltip>
             </NewSessionMenu>
           ) : null}

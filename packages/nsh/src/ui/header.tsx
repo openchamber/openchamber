@@ -25,6 +25,7 @@ import { SessionTabsStrip } from "./session-tabs-strip";
 import type { SessionTabMenuArgs } from "./session-tabs-strip";
 import { toast } from "./toast";
 import { Tooltip } from "./tooltip";
+import { TooltipPressable } from "./tooltip-hold";
 import { useSessionMarkdownExport } from "./use-session-markdown-export";
 import { WindowsWindowControls } from "./windows-window-controls";
 import { registerWorkStatusToggle } from "./work-status-toggles";
@@ -113,9 +114,9 @@ type HeaderIcon = keyof typeof icons;
 function RenameControl(props: { label: string; icon: HeaderIcon; testID?: string; onPress: () => void }) {
   return (
     <Tooltip side="bottom" content={<Text>{props.label}</Text>}>
-      <View role="button" testID={props.testID} accessibilityLabel={props.label} class="size-4 shrink-0 text-muted-foreground hover:text-foreground" onPress={props.onPress}>
+      <TooltipPressable role="button" testID={props.testID} accessibilityLabel={props.label} class="size-4 shrink-0 text-muted-foreground hover:text-foreground" onPress={props.onPress}>
         <Image src={icons[props.icon]} class="size-4 tint-current" accessibilityElementsHidden />
-      </View>
+      </TooltipPressable>
     </Tooltip>
   );
 }
@@ -126,7 +127,7 @@ function HeaderControl(props: { label: string; hint?: string; shortcut?: string;
       side="bottom"
       content={<Text>{props.hint ?? props.label}{props.shortcut ? ` ${props.shortcut}` : ""}</Text>}
     >
-      <View
+      <TooltipPressable
         ref={props.viewRef}
         role="button"
         testID={props.testID}
@@ -136,7 +137,7 @@ function HeaderControl(props: { label: string; hint?: string; shortcut?: string;
         onPress={props.onPress}
       >
         <Image src={icons[props.icon]} class="size-4 tint-current" accessibilityElementsHidden />
-      </View>
+      </TooltipPressable>
     </Tooltip>
   );
 }

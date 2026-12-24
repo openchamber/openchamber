@@ -16,6 +16,7 @@ import type { IconName } from "./icon";
 import { OpenInAppButton } from "./open-in-app-button";
 import { ProjectActionAgentBadge, ProjectActionRunIndicator } from "./project-action-run-indicator";
 import { Tooltip } from "./tooltip";
+import { TooltipPressable } from "./tooltip-hold";
 
 const MICRO = "text-[12px] leading-[17px]";
 const LABEL = "text-[13.5px] leading-[20px]";
@@ -72,7 +73,7 @@ export function HeaderProjectAction(props: HeaderProjectActionProps) {
           <Tooltip testID={part("preview-tooltip")} side="bottom" delay={0}
             open={previewFocusVisible() ? true : undefined}
             content={<Text>{t("projectActions.actions.openPreview")}</Text>}>
-            <View
+            <TooltipPressable
               testID={part("preview")}
               role="button"
               accessibilityLabel={t("projectActions.actions.openPreview")}
@@ -85,7 +86,7 @@ export function HeaderProjectAction(props: HeaderProjectActionProps) {
               }}
             >
               <Icon name="global" class="size-4" />
-            </View>
+            </TooltipPressable>
           </Tooltip>
         ) : null}
         <ContextMenu
@@ -111,7 +112,7 @@ export function HeaderProjectAction(props: HeaderProjectActionProps) {
                 </View>
               }
             >
-              <View
+              <TooltipPressable
                 testID={props.testID}
                 role="button"
                 accessibilityLabel={label}
@@ -136,7 +137,7 @@ export function HeaderProjectAction(props: HeaderProjectActionProps) {
                 ) : (
                   <Icon name={actionIcon(shown)} class="size-4" />
                 )}
-              </View>
+              </TooltipPressable>
             </Tooltip>
           }
         >

@@ -26,6 +26,7 @@ import type { SessionMenuSlots } from "./session-menu-slots";
 import { SessionProjectIcon } from "./session-project-icon";
 import type { SessionProjectMark } from "./session-project-icon";
 import { Tooltip } from "./tooltip";
+import { TooltipPressable } from "./tooltip-hold";
 
 type SessionTab = { id: string; session: Session };
 
@@ -237,7 +238,7 @@ function SessionTabItem(props: TabItemProps) {
             triggerClass="flex h-7 w-full min-w-0"
             content={<TooltipLabelWithShortcut label={title()} shortcut={tabShortcut()} />}
           >
-            <View
+            <TooltipPressable
               testID={part(props.testID, "tab")}
               role="tab"
               accessibilityLabel={title()}
@@ -267,7 +268,7 @@ function SessionTabItem(props: TabItemProps) {
                         />
                       }
                     >
-                      <View
+                      <TooltipPressable
                         testID={part(props.testID, "close")}
                         role="button"
                         accessibilityLabel={t("header.sessionTabs.closeTab")}
@@ -278,7 +279,7 @@ function SessionTabItem(props: TabItemProps) {
                         style={{ opacity: showControls() ? 1 : 0 }}
                       >
                         <Icon name="close" class="size-3.5" />
-                      </View>
+                      </TooltipPressable>
                     </Tooltip>
                   ) : null}
                 </View>
@@ -328,7 +329,7 @@ function SessionTabItem(props: TabItemProps) {
                   <SessionActivityIndicator state={turnActivity() ?? (isFailed() ? "failed" : "unread")} className="ms-1.5 shrink-0" />
                 ) : null}
               </View>
-            </View>
+            </TooltipPressable>
           </Tooltip>
         }
       >
@@ -606,7 +607,7 @@ export function SessionTabsStrip(props: SessionTabsStripProps) {
         sideOffset={6}
         content={<TooltipLabelWithShortcut label={t("sessions.sidebar.header.actions.newSession")} shortcut={props.newChatShortcut} />}
       >
-        <View
+        <TooltipPressable
           testID={part(props.testID, "new")}
           role="button"
           accessibilityLabel={t("sessions.sidebar.header.actions.newSession")}
@@ -614,7 +615,7 @@ export function SessionTabsStrip(props: SessionTabsStripProps) {
           class="ms-1 size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
         >
           <Icon name="add" class="size-4" />
-        </View>
+        </TooltipPressable>
       </Tooltip>
     </View>
   );

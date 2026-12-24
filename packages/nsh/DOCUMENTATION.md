@@ -622,6 +622,12 @@ It bundles `tools/i18n/differential/react-runner.ts`, which calls the React app'
 
 Dropdowns, context menus, selects and draft picker popovers register an active tooltip scope. `TooltipContent` only opens inside that scope while a menu is open, so the button's hover label cannot cover the menu and the menu's own tooltips still work.
 
+A finger held for 600 ms opens a `Tooltip`, as React's does, and lifting it presses nothing. The control inside takes the touch, so the view around it hears no long press and follows the captured touches instead. The engine sends the press right after the lift, so `takesTooltipPress` in `src/ui/tooltip-hold.tsx` answers for 50 ms and once. It is module state because a button can be created before its `Tooltip`, where a context would miss it. `Button`, `Switch` and menu items ask it already. Any other view with `onPress` inside a `Tooltip`, or around one, must be a `TooltipPressable`. A menu or select trigger opens without asking, because Base UI opens those on mouse down and React stops only the click.
+
+Pass `hold={false}` where React's `Tooltip` is controlled: React opens nothing on a hold there and the press goes through.
+
+`Tooltip` changes `delayLongPress` with its open state only to make the browser draw: the engine draws after a view changes, and not after only a component's prop does (`components.js`, op 206).
+
 The web sidebar's Open sessions, New session and Display mode hints take hover and keyboard focus from the actual header buttons. The app owns the web hover delay and cancels it when a menu opens or the button unmounts. Native builds keep the engine's hint events.
 
 ## The transcript

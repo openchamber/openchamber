@@ -20,6 +20,7 @@ import { MobileOverlayPanel } from "./mobile-overlay-panel/mobile-overlay-panel"
 import { DEFAULT_PULL_REQUEST_FILTER, PullRequestFilterButton } from "./pull-request-filter-button";
 import { Spinner } from "./spinner";
 import { Tooltip } from "./tooltip";
+import { TooltipPressable } from "./tooltip-hold";
 import { template } from "../lib/i18n";
 
 export type PullRequestSource = Extract<WalkthroughSource, { kind: "pr" }>;
@@ -76,7 +77,7 @@ export function PullRequestComparisonSelector(props: PullRequestComparisonSelect
   };
 
   const trigger = () => (
-    <View
+    <TooltipPressable
       testID={partID("trigger")}
       role="button"
       accessibilityLabel={label()}
@@ -87,7 +88,7 @@ export function PullRequestComparisonSelector(props: PullRequestComparisonSelect
       <DropdownTriggerEdges />
       <Text class="truncate">{selectedLabel()}</Text>
       <Icon name="arrow-down-s" class="size-3.5" />
-    </View>
+    </TooltipPressable>
   );
 
   const retryButton = (id: string) => (

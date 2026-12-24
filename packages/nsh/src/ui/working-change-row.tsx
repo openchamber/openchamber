@@ -11,6 +11,7 @@ import { MultiFileDiffEntry } from "./multi-file-diff-entry";
 import type { MultiFileDiffEntryProps } from "./multi-file-diff-entry";
 import { rowTooltip } from "./row-tooltip";
 import { Tooltip } from "./tooltip";
+import { TooltipPressable } from "./tooltip-hold";
 import { t } from "../lib/i18n";
 import { typography } from "./typography";
 
@@ -151,12 +152,12 @@ export function WorkingChangeRow(props: WorkingChangeRowProps) {
           }
           extraFileActions={props.showRevert ? (
             <Tooltip side="top" sideOffset={6} content={<Text>{t("gitView.changes.revertFileConfirm")}</Text>}>
-              <View testID={part("revert")} role="button" disabled={props.isReverting} onPress={revert}
+              <TooltipPressable testID={part("revert")} role="button" disabled={props.isReverting} onPress={revert}
                 accessibilityLabel={t("gitView.changes.revertFileAria", { path: path() })}
                 class={`${ACTION_CLASS} hover:text-status-error`}>
                 <Icon name={props.isReverting ? "loader-4" : "arrow-go-back"}
                   class={props.isReverting ? "size-3.5 animate-spin" : "size-3.5"} />
-              </View>
+              </TooltipPressable>
             </Tooltip>
           ) : null}
         />

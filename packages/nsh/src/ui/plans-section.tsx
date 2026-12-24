@@ -14,6 +14,7 @@ import { KnowledgeEntryRefs } from "./knowledge-card";
 import { KnowledgeComposer } from "./knowledge-composer";
 import { toast } from "./toast";
 import { Tooltip } from "./tooltip";
+import { TooltipPressable } from "./tooltip-hold";
 import { select } from "../state/bind";
 import { currentIntlLocale, t } from "../lib/i18n";
 import { dateToLocaleDateString, dateToLocaleTimeString, formatNumberToLocaleString } from "../lib/i18n/intl";
@@ -236,7 +237,7 @@ export function PlansSection(props: PlansSectionProps) {
         onSubmit={create}
         extraActions={(
           <Tooltip triggerClass="shrink-0" content={<Text>{t("rightSidebar.contextNotesTodo.plans.importFromFile")}</Text>}>
-            <View
+            <TooltipPressable
               testID={part(props.testID, "import")}
               role="button"
               accessibilityLabel={t("rightSidebar.contextNotesTodo.plans.importFromFile")}
@@ -245,7 +246,7 @@ export function PlansSection(props: PlansSectionProps) {
               class={IMPORT_BUTTON}
             >
               <Icon name="upload-2" class="size-3.5" />
-            </View>
+            </TooltipPressable>
           </Tooltip>
         )}
       />

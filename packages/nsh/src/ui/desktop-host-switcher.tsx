@@ -18,6 +18,7 @@ import { MachineUpdateAction } from "./machine-update-action";
 import { ScrollableOverlay } from "./scrollable-overlay";
 import { Spinner } from "./spinner";
 import { Tooltip } from "./tooltip";
+import { TooltipPressable } from "./tooltip-hold";
 
 type HostStatus = HostProbeResult["status"];
 type HostDisplayStatus = HostStatus | "checking" | null;
@@ -145,7 +146,7 @@ function IconAction(props: {
 }) {
   return (
     <Tooltip sideOffset={6} content={<Text>{props.tooltip}</Text>}>
-      <View
+      <TooltipPressable
         testID={props.testID}
         role="button"
         accessibilityLabel={props.label}
@@ -155,7 +156,7 @@ function IconAction(props: {
         class={`size-8 items-center justify-center rounded-md hover:bg-interactive-hover ${props.class}`}
       >
         {props.children}
-      </View>
+      </TooltipPressable>
     </Tooltip>
   );
 }

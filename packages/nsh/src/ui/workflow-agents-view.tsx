@@ -14,6 +14,7 @@ import { Icon } from "./icon";
 import { ScrollableOverlay } from "./scrollable-overlay";
 import { SubagentActivityText } from "./subagent-live";
 import { Tooltip } from "./tooltip";
+import { TooltipPressable } from "./tooltip-hold";
 import { WorkflowAgentPlace } from "./workflow-agent-place";
 import { WorkflowAnswerBlock } from "./workflow-answer-block";
 import { WorkflowQuestionBlock } from "./workflow-question-block";
@@ -158,7 +159,7 @@ export function AgentDetails(props: AgentDetailsProps) {
               sideOffset={6}
               content={<Text>{t(promptOpen() ? "contextTooltips.workspace.workflow.promptHide" : "contextTooltips.workspace.workflow.promptShow")}</Text>}
             >
-              <View
+              <TooltipPressable
                 testID={props.testID ? `${props.testID}-prompt-toggle` : undefined}
                 role="button"
                 accessibilityLabel={t("workflows.panel.agent.prompt")}
@@ -168,7 +169,7 @@ export function AgentDetails(props: AgentDetailsProps) {
               >
                 <Icon name="arrow-right-s" class={cx("size-3.5", promptOpen() && "rotate-90 rtl:-rotate-90")} />
                 <Text>{t("workflows.panel.agent.prompt")}</Text>
-              </View>
+              </TooltipPressable>
             </Tooltip>
             {promptOpen() ? (
               <ScrollableOverlay outerClass="mt-1 max-h-72" disableHorizontal>

@@ -20,6 +20,7 @@ import { Icon } from "./icon";
 import { ScrollableOverlay } from "./scrollable-overlay";
 import { toast } from "./toast";
 import { Tooltip } from "./tooltip";
+import { TooltipPressable } from "./tooltip-hold";
 import { consentFailure, WebSearchConsentDock } from "./web-search-consent";
 import type { WebSearchConsentDockProps } from "./web-search-consent";
 
@@ -258,8 +259,8 @@ function Panel(props: PanelProps) {
         </View>
       </If>
       <Waiting count={(props.forms?.length ?? 0) - 1} />
-      <Tooltip content={<Text>{t("chat.questionCard.copyMarkdown")}</Text>} sideOffset={6}><View testID={part("copy-markdown")} role="button" focusable accessibilityLabel={t("chat.questionCard.copyMarkdown")} class={GLYPH} onPress={() => void copy("markdown")}><Icon name="file-text" class="size-3" /></View></Tooltip>
-      <Tooltip content={<Text>{t("chat.questionCard.copyJson")}</Text>} sideOffset={6}><View testID={part("copy-json")} role="button" focusable accessibilityLabel={t("chat.questionCard.copyJson")} class={GLYPH} onPress={() => void copy("json")}><Icon name="code" class="size-3" /></View></Tooltip>
+      <Tooltip content={<Text>{t("chat.questionCard.copyMarkdown")}</Text>} sideOffset={6}><TooltipPressable testID={part("copy-markdown")} role="button" focusable accessibilityLabel={t("chat.questionCard.copyMarkdown")} class={GLYPH} onPress={() => void copy("markdown")}><Icon name="file-text" class="size-3" /></TooltipPressable></Tooltip>
+      <Tooltip content={<Text>{t("chat.questionCard.copyJson")}</Text>} sideOffset={6}><TooltipPressable testID={part("copy-json")} role="button" focusable accessibilityLabel={t("chat.questionCard.copyJson")} class={GLYPH} onPress={() => void copy("json")}><Icon name="code" class="size-3" /></TooltipPressable></Tooltip>
     </>}>
       <If when={!compact()}>
         <View onKeyDown={(event) => { if (isShortcut(event)) void respond("reply"); }} onFocusIn={() => focused.set(true)} onFocusOut={() => focused.set(false)}>

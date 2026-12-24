@@ -14,6 +14,7 @@ export function SessionMenuItemHint(props: SessionMenuItemHintProps) {
   return () => (
     <Tooltip
       triggerTestID={props.testID}
+      hold={false}
       delay={SESSION_MENU_HINT_DELAY_MS}
       side="right"
       sideOffset={8}

@@ -24,6 +24,7 @@ import type { IconName } from "./icons";
 import { Switch } from "./switch";
 import { toast } from "./toast";
 import { Tooltip } from "./tooltip";
+import { TooltipPressable } from "./tooltip-hold";
 import { WorkStatusPill } from "./work-status-primitives";
 import { registerWorkStatusPopup } from "./work-status-toggles";
 import { currentIntlLocale, t } from "../lib/i18n";
@@ -267,7 +268,7 @@ function Chip(props: { chip: GuestStatusChip; testID?: string }) {
           </View>
         }
       >
-        <View
+        <TooltipPressable
           testID={props.testID}
           role="button"
           accessibilityLabel={props.chip.label}
@@ -279,7 +280,7 @@ function Chip(props: { chip: GuestStatusChip; testID?: string }) {
           )}
         >
           <Text>{props.chip.label}</Text>
-        </View>
+        </TooltipPressable>
       </Tooltip>
     );
   };

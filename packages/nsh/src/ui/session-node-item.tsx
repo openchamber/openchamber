@@ -41,6 +41,7 @@ import { SessionRowRename } from "./session-row-rename";
 import { SessionRowTooltipBody } from "./session-row-tooltip-body";
 import { RowPlaceSlot, SessionTimelineRowBody } from "./session-timeline-row-body";
 import { Tooltip } from "./tooltip";
+import { TooltipPressable } from "./tooltip-hold";
 import { useSessionRowMenus } from "./use-session-row-menus";
 import { typography } from "./typography";
 
@@ -253,7 +254,7 @@ export function SessionNodeItem(props: SessionNodeItemProps) {
                 projectLabel={projectLabel()} branchLabel={branchLabel()} branchPlace={branchPlace()} machineName={machineName()}
                 branchPrIconColor={meta()?.branchPrIconColor} refLines={refs()} trackerDirectory={trackerDirectory()} guestMarks={guestMarks()}
                 recap={live()?.isStreaming ? null : props.recap ?? null} />}>
-              <View testID={`${testID()}-main`} role="button" accessibilityLabel={title()}
+              <TooltipPressable testID={`${testID()}-main`} role="button" accessibilityLabel={title()}
                 accessibilityState={props.selectionModeEnabled ? { pressed: !!props.isRowSelected } : undefined} onPress={select}
                 class={`min-w-0 flex-1 flex-col overflow-hidden text-start focus-visible:ring-2 focus-visible:ring-ring text-foreground ${timeline() || !props.alwaysShowActions ? "" : (props.isVSCode ? layout().vscodeAlwaysActionPaddingClass : layout().alwaysActionPaddingClass) ?? ""}`}>
                 <SessionTimelineRowBody testID={`${testID()}-body`} compact={!twoLines()} project={meta()?.timelineProject ?? null} projectLabel={projectLabel()} projectNamesShown={zoneProjectNames()}
@@ -277,7 +278,7 @@ export function SessionNodeItem(props: SessionNodeItemProps) {
                   hideMetaOnHoverClass={props.alwaysShowActions && !props.isVSCode ? "" : sessionRowClasses(layout().coveredMetaFadeClass)}
                   actionsReserveClass={layout().actionsReserveClass} actionsMaskClass={layout().actionsMaskClass}
                   actionsHovered={hovered()} actionsFocused={focusWithin()} />
-              </View>
+              </TooltipPressable>
             </Tooltip>
             {!timeline() && !props.mobileVariant && live()?.isZombie ? <View class="absolute inset-e-1 top-1/2 -translate-y-1/2 z-10">{warning()}</View> : null}
             <SessionRowActions testID={`${testID()}-actions`} layout={layout()} session={session()} sessionTitle={title()} archivedBucket={props.archivedBucket ?? false}

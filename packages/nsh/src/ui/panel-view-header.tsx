@@ -6,6 +6,7 @@ import { cx } from "./class-names";
 import { Icon } from "./icon";
 import type { IconName } from "./icon";
 import { Tooltip } from "./tooltip";
+import { TooltipPressable } from "./tooltip-hold";
 
 type PanelView<Id extends string> = { id: Id; icon: IconName; labelKey: I18nKey };
 
@@ -38,7 +39,7 @@ export function PanelViewHeader<Id extends string>(props: PanelViewHeaderProps<I
       <View role="navigation" accessibilityLabel={props.label} class="shrink-0 flex-row items-center gap-1">
         {props.tabs.map((entry) => (
           <Tooltip side="bottom" sideOffset={6} content={<Text>{translate(entry.labelKey)}</Text>}>
-            <View
+            <TooltipPressable
               testID={id(entry.id)}
               role="button"
               accessibilityLabel={translate(entry.labelKey)}
@@ -53,7 +54,7 @@ export function PanelViewHeader<Id extends string>(props: PanelViewHeaderProps<I
               <If when={width() >= LABELS_WIDTH}>
                 <Text class="whitespace-nowrap text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[14px] max-[1025px]:pointer-coarse:leading-[20px]">{translate(entry.labelKey)}</Text>
               </If>
-            </View>
+            </TooltipPressable>
           </Tooltip>
         ))}
       </View>

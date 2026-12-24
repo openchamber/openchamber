@@ -22,6 +22,7 @@ import { Text } from "./text";
 import { getToolIcon } from "./tool-presentation";
 import { toolRowText } from "./tool-row-text";
 import { Tooltip } from "./tooltip";
+import { TooltipPressable } from "./tooltip-hold";
 
 export type StaticToolDetails = {
   getToolFilePath: (activity: TurnActivityPart) => string | null | undefined;
@@ -169,7 +170,7 @@ export function StaticToolRow(props: StaticToolRowProps) {
             <>
               {props.canOpenImageExpanded && isImageFile(entry.path) ? (
                 <Tooltip content={<NativeText>{t("contextTooltips.chat.openImage")}</NativeText>}>
-                  <View
+                  <TooltipPressable
                     testID={part(`image-${entry.path}`)}
                     role="button"
                     accessibilityLabel={t("chat.toolPart.openImageExpanded")}
@@ -177,7 +178,7 @@ export function StaticToolRow(props: StaticToolRowProps) {
                     onPress={() => details()?.openImage(entry.path)}
                   >
                     <Icon name="fullscreen" class="h-3 w-3" />
-                  </View>
+                  </TooltipPressable>
                 </Tooltip>
               ) : null}
               <View

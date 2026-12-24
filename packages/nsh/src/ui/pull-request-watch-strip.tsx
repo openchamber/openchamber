@@ -13,6 +13,7 @@ import { FOCUS_FILL } from "./focus";
 import { icons } from "./icons";
 import { toast } from "./toast";
 import { Tooltip, TooltipContent } from "./tooltip";
+import { TooltipPressable } from "./tooltip-hold";
 
 export type PullRequestWatchStripProps = {
   sessionId: string | null;
@@ -119,7 +120,7 @@ export function PullRequestWatchStrip(props: PullRequestWatchStripProps) {
               sideOffset={6}
               content={<Text>{t(expanded() ? "contextTooltips.chat.prWatchesHide" : "contextTooltips.chat.prWatchesShow")}</Text>}
             >
-              <View
+              <TooltipPressable
                 testID={id("toggle")}
                 role="button"
                 accessibilityLabel={countLabel()}
@@ -131,7 +132,7 @@ export function PullRequestWatchStrip(props: PullRequestWatchStripProps) {
                 <Image src={icons["git-pull-request"]} accessibilityElementsHidden class="size-3.5 shrink-0 tint-current" />
                 <Text class="min-w-0 flex-1 truncate text-start">{countLabel()}</Text>
                 <Image src={icons[expanded() ? "arrow-up-s" : "arrow-down-s"]} accessibilityElementsHidden class="size-4 shrink-0 tint-current" />
-              </View>
+              </TooltipPressable>
             </Tooltip>
             <StopButton all testID={id("stop-all")} disabled={!props.stopPrWatch} onPress={() => void stop()} />
           </View>

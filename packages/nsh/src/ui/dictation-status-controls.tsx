@@ -11,6 +11,7 @@ import { Icon } from "./icon";
 import type { IconName } from "./icon";
 import { rowTooltip } from "./row-tooltip";
 import { Tooltip } from "./tooltip";
+import { TooltipPressable } from "./tooltip-hold";
 
 const META = "text-[12.5px] leading-[18px]";
 
@@ -34,7 +35,7 @@ export function DictationStatusControls(props: DictationStatusControlsProps) {
 
   const actionButton = (key: string, label: string, icon: IconName, run: () => void, extraClass?: string) => (
     <Tooltip side="top" sideOffset={6} content={<Text>{label}</Text>} triggerClass="shrink-0">
-      <View
+      <TooltipPressable
         testID={part(key)}
         role="button"
         accessibilityLabel={label}
@@ -42,7 +43,7 @@ export function DictationStatusControls(props: DictationStatusControlsProps) {
         class={cx(props.buttonClassName, extraClass)}
       >
         <Icon name={icon} class={iconClass()} />
-      </View>
+      </TooltipPressable>
     </Tooltip>
   );
 

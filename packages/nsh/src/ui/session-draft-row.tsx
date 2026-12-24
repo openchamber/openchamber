@@ -10,6 +10,7 @@ import { cx } from "./class-names";
 import { Icon } from "./icon";
 import { TimelineProjectIcon, TimelineProjectName } from "./session-timeline-row-body";
 import { Tooltip } from "./tooltip";
+import { TooltipPressable } from "./tooltip-hold";
 
 export type SessionDraftRowProps = {
   draft: SessionDraft;
@@ -128,7 +129,7 @@ export function SessionDraftRow(props: SessionDraftRowProps) {
         )}
       >
         <Tooltip side="top" sideOffset={6} content={t("sessions.sidebar.draft.discard")}>
-          <View
+          <TooltipPressable
             testID={props.testID ? `${props.testID}-discard` : undefined}
             role="button"
             focusable
@@ -140,7 +141,7 @@ export function SessionDraftRow(props: SessionDraftRowProps) {
             )}
           >
             <Icon name="close" class={props.alwaysShowActions ? "size-3.5" : "size-3"} />
-          </View>
+          </TooltipPressable>
         </Tooltip>
       </View>
     </View>

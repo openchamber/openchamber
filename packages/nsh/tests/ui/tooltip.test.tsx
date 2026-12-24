@@ -49,8 +49,43 @@ describe("Tooltip", () => {
     expect(app.shows("id:tooltip-closed-content")).toBe(false);
     await app.longPress("id:tooltip-closed-trigger");
     expect(app.shows("id:tooltip-closed-content")).toBe(true);
-    await app.clock?.runFor(1700);
+    await app.clock?.runFor(1750);
     expect(app.shows("id:tooltip-closed-content")).toBe(false);
+  });
+
+  test("a finger held on a button for 600 ms shows it, and lifting that finger does not press the button", async () => {
+    const app = await open("../../harness/Harness.tsx", {
+      platform: "ios",
+      clock: {},
+      host: { params: { unit: "tooltip" } },
+    });
+    await app.dragAndHold("text:Closed", { x: 0 }, { hold: 500 });
+    expect(app.shows("id:tooltip-closed-content")).toBe(false);
+    await app.clock?.runFor(150);
+    expect(app.shows("id:tooltip-closed-content")).toBe(true);
+    await app.clock?.runFor(3000);
+    expect(app.shows("id:tooltip-closed-content")).toBe(true);
+    await app.drop();
+    expect(probeCount(app, "press:tooltip-closed")).toBe(0);
+    await app.dragAndHold("text:Closed", { x: 0 }, { hold: 100 });
+    await app.drop();
+    expect(probeCount(app, "press:tooltip-closed")).toBe(1);
+    await app.clock?.runFor(150);
+    expect(app.shows("id:tooltip-closed-content")).toBe(false);
+  });
+
+  test("a finger that moves more than 10 px does not show it", async () => {
+    const app = await open("../../harness/Harness.tsx", {
+      platform: "ios",
+      clock: {},
+      host: { params: { unit: "tooltip" } },
+    });
+    await app.dragAndHold("text:Closed", { x: 12 }, { hold: 100 });
+    await app.clock?.runFor(1000);
+    expect(app.shows("id:tooltip-closed-content")).toBe(false);
+    await app.drop();
+    await app.press("text:Closed");
+    expect(probeCount(app, "press:tooltip-closed")).toBe(1);
   });
 
   for (const scheme of ["light", "dark"] as const) {

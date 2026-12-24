@@ -99,7 +99,7 @@ describe("RowMarkTooltip", () => {
     await app.longPress(`id:${base}`);
     await app.clock?.runFor(50);
     expect(app.texts()).toContain(labels[base]);
-    await app.clock?.runFor(1600);
+    await app.clock?.runFor(1750);
     expect(app.shows(`id:${base}-popup`)).toBe(false);
   });
 

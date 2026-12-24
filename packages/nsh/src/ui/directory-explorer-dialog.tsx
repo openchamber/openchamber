@@ -51,7 +51,7 @@ import { Input } from "./input/input";
 import { MobileOverlayPanel } from "./mobile-overlay-panel/mobile-overlay-panel";
 import { ScrollableOverlay } from "./scrollable-overlay";
 import { toast } from "./toast";
-import { Tooltip } from "./tooltip";
+import { Tooltip, TooltipPressable } from "./tooltip";
 import type { CloneRecovery, CloneSelection, DirectoryExplorerDialogProps } from "./directory-explorer-dialog.types";
 
 export type * from "./directory-explorer-dialog.types";
@@ -802,7 +802,7 @@ export function DirectoryExplorerDialog(props: DirectoryExplorerDialogProps) {
     const selected = selectedPaths().includes(path);
     return (
       <Tooltip side="top" content={<Text>{t("directoryExplorerDialog.browse.selectForAdd")}</Text>}>
-        <View
+        <TooltipPressable
           role="button"
           accessibilityLabel={t("directoryExplorerDialog.browse.selectForAdd")}
           accessibilityState={{ pressed: selected }}
@@ -810,7 +810,7 @@ export function DirectoryExplorerDialog(props: DirectoryExplorerDialogProps) {
           class={`shrink-0 items-center justify-center text-muted-foreground transition-colors hover:text-foreground ${isMobile() ? "h-11 w-9 -ms-2.5" : ""}`}
         >
           {selected ? <Icon name="checkbox" class="size-4 text-primary" /> : <Icon name="checkbox-blank" class="size-4" />}
-        </View>
+        </TooltipPressable>
       </Tooltip>
     );
   };
@@ -818,7 +818,7 @@ export function DirectoryExplorerDialog(props: DirectoryExplorerDialogProps) {
   const renderRow = (row: { key: string; path: string; index: number; selectable: boolean; onActivate: () => void; children: JSX.Element }) => {
     const isActive = () => row.index === highlightedIndex();
     return (
-      <View
+      <TooltipPressable
         testID={part(props.testID, `row-${row.index}`)}
         role="button"
         accessibilityLabel={row.key}
@@ -837,7 +837,7 @@ export function DirectoryExplorerDialog(props: DirectoryExplorerDialogProps) {
           <Icon name="folder-6" class="size-4 shrink-0 text-muted-foreground" />
         )}
         {row.children}
-      </View>
+      </TooltipPressable>
     );
   };
 

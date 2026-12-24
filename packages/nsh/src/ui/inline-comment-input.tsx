@@ -11,6 +11,7 @@ import { Icon } from "./icon";
 import { Spinner } from "./spinner";
 import { Textarea } from "./textarea";
 import { Tooltip } from "./tooltip";
+import { TooltipPressable } from "./tooltip-hold";
 
 export type CommentRange = { start: number; end: number; side?: "additions" | "deletions" };
 
@@ -239,7 +240,7 @@ export function InlineCommentInput(props: InlineCommentInputProps) {
         />
         {floating() ? (
           <Tooltip content={<TipLabel text={t("inlineComment.actions.comment")} />} side="top" sideOffset={6}>
-            <View
+            <TooltipPressable
               testID={sub(props.testID, "save")}
               role="button"
               focusable
@@ -253,7 +254,7 @@ export function InlineCommentInput(props: InlineCommentInputProps) {
               )}
             >
               <Icon name="attachment-2" class="h-4 w-4" />
-            </View>
+            </TooltipPressable>
           </Tooltip>
         ) : (
           <View testID={sub(props.testID, "toolbar")} class="min-w-0 flex-row items-center gap-1.5 pb-1.5 pe-1.5 ps-3">

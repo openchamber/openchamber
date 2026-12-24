@@ -22,6 +22,7 @@ import { SessionsTabTitle } from "./sessions-tab-title";
 import { SessionSwitcherDropdown } from "./session-switcher-dropdown";
 import { toast } from "./toast";
 import { Tooltip } from "./tooltip";
+import { TooltipPressable } from "./tooltip-hold";
 import { registerWorkStatusToggle } from "./work-status-toggles";
 
 type Page = "sessions" | "chat";
@@ -123,9 +124,9 @@ function bindRename(shortcut: string, run: () => void) {
 }
 
 function HeaderButton(props: { id?: string; label: string; tooltip?: string; icon: IconName; size?: 4 | 5; pressed?: boolean; class?: string; viewRef?: (node: ViewRef) => void; onPress?: () => void }) {
-  const button = <View ref={props.viewRef} testID={props.id} role="button" focusable accessibilityLabel={props.label}
+  const button = <TooltipPressable ref={props.viewRef} testID={props.id} role="button" focusable accessibilityLabel={props.label}
     accessibilityState={props.pressed === undefined ? undefined : { pressed: props.pressed }} class={`${TOOL} ${props.class ?? ""}`} onPress={props.onPress}
-  ><Icon name={props.icon} class={props.size === 4 ? "size-4" : "size-5"} /></View>;
+  ><Icon name={props.icon} class={props.size === 4 ? "size-4" : "size-5"} /></TooltipPressable>;
   return () => props.tooltip ? <Tooltip content={props.tooltip}>{button}</Tooltip> : button;
 }
 

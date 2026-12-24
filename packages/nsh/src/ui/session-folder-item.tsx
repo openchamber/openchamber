@@ -10,6 +10,7 @@ import { CollapsedActivityIndicator } from "./collapsed-activity-indicator";
 import { FileTreeChevron } from "./file-tree-row-parts";
 import { Icon } from "./icon";
 import { Tooltip } from "./tooltip";
+import { TooltipPressable } from "./tooltip-hold";
 import { t } from "../lib/i18n";
 
 export type SessionFolderItemProps<TSessionNode> = {
@@ -198,7 +199,7 @@ export function SessionFolderItem<TSessionNode>(props: SessionFolderItemProps<TS
     const showBody = !props.isCollapsed && (props.renderBody ?? true);
     return (
       <View testID={props.testID} class="flex-col">
-        <View
+        <TooltipPressable
           testID={partID("header")}
           role={toggleable ? "button" : undefined}
           focusable={toggleable}
@@ -224,7 +225,7 @@ export function SessionFolderItem<TSessionNode>(props: SessionFolderItemProps<TS
             {renaming() ? renameForm() : label()}
           </View>
           {!renaming() && (!(props.hideActions ?? false) || archived()) ? actions() : null}
-        </View>
+        </TooltipPressable>
         {showBody ? (
           <View testID={partID("body")} class="pb-1">
             {props.subFolderItems}

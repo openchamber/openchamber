@@ -210,4 +210,16 @@ describe("DiffViewToolbar", () => {
     await choose(mobileApp, mobile, "wrap");
     expect(probeCount(mobileApp, `${mobile}:wrap:true`)).toBe(1);
   });
+
+  test("a finger held on the menu button shows its hint, and lifting it opens the menu in its place, as React's menus open on mouse down", async () => {
+    const app = await openUnit(unit, { platform: "ios", clock: {} }, { state: base });
+    await app.waitFor(selector(base));
+    await app.dragAndHold(part(base, "trigger"), { x: 0 }, { hold: 650 });
+    expect(app.texts()).toContain(triggerLabel);
+    expect(app.texts()).not.toContain(itemLabels.wrap);
+    await app.drop();
+    await app.clock?.runFor(400);
+    expect(app.texts()).toContain(itemLabels.wrap);
+    expect(app.texts()).not.toContain(triggerLabel);
+  });
 });

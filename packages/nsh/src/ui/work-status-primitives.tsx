@@ -6,6 +6,7 @@ import { cx } from "./class-names";
 import { Icon } from "./icon";
 import type { IconName } from "./icon";
 import { Tooltip } from "./tooltip";
+import { TooltipPressable } from "./tooltip-hold";
 
 export { WorkStatusMeter, WorkStatusValue } from "./work-status-value-meter";
 
@@ -289,7 +290,7 @@ export function WorkStatusRow(props: WorkStatusRowProps) {
     );
     const name = props.ariaLabel ?? (isText(props.label) ? String(props.label) : undefined);
     const row = props.onClick ? (
-      <View
+      <TooltipPressable
         testID={props.testID}
         role="button"
         accessibilityLabel={name}
@@ -298,7 +299,7 @@ export function WorkStatusRow(props: WorkStatusRowProps) {
         class={cx(shared, "hover:text-foreground focus-visible:ring-1 focus-visible:ring-interactive-focus-ring")}
       >
         {body}
-      </View>
+      </TooltipPressable>
     ) : (
       <View testID={props.testID} focusable={props.tooltip ? true : undefined} class={shared}>
         {body}
@@ -328,7 +329,7 @@ export function WorkStatusRowAction(props: WorkStatusRowActionProps) {
     const tone = props.tone ?? "default";
     const token = tone === "default" ? null : TONE_TOKEN[tone];
     const button = (
-      <View
+      <TooltipPressable
         testID={props.testID}
         role="button"
         accessibilityLabel={props.ariaLabel ?? (isText(props.children) ? String(props.children) : undefined)}
@@ -342,7 +343,7 @@ export function WorkStatusRowAction(props: WorkStatusRowActionProps) {
         )}
       >
         {isText(props.children) ? <Text>{String(props.children)}</Text> : props.children}
-      </View>
+      </TooltipPressable>
     );
     if (!props.ariaLabel) return button;
     return (

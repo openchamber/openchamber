@@ -20,6 +20,7 @@ import { Icon } from "./icon";
 import type { IconName } from "./icon";
 import { ScrollableOverlay } from "./scrollable-overlay";
 import { Tooltip } from "./tooltip";
+import { TooltipPressable } from "./tooltip-hold";
 import { toast } from "./toast";
 import { WorkflowAgentsView } from "./workflow-agents-view";
 import type { WorkflowAgentsHost } from "./workflow-agents-view";
@@ -237,14 +238,14 @@ export function WorkflowRunView(props: WorkflowRunViewProps) {
         <View role="navigation" accessibilityLabel={t("workflows.panel.view.label")} class="ms-1 shrink-0 flex-row items-center gap-1">
           {TABS.map((entry) => (
             <Tooltip side="bottom" content={<Text>{template(entry.tooltip)}</Text>}>
-              <View
+              <TooltipPressable
                 testID={part(entry.id)} role="button" accessibilityLabel={template(entry.label)} accessibilityState={{ selected: entry.id === display }}
                 class={cx("h-7 shrink-0 flex-row items-center gap-1.5 rounded-md px-2 transition-colors focus-visible:bg-interactive-hover", entry.id === display ? "bg-interactive-selection text-interactive-selection-foreground" : "text-muted-foreground hover:text-foreground")}
                 onPress={() => tab.set(entry.id)}
               >
                 <Icon name={entry.icon} class="size-3.5 shrink-0" />
                 {props.wide && fit === "full" ? <Text class={cx(META, "whitespace-nowrap")}>{template(entry.label)}</Text> : null}
-              </View>
+              </TooltipPressable>
             </Tooltip>
           ))}
         </View>

@@ -5,6 +5,7 @@ import { cx } from "./class-names";
 import { FOCUS_FILL } from "./focus";
 import { icons } from "./icons";
 import { Tooltip } from "./tooltip";
+import { TooltipPressable } from "./tooltip-hold";
 
 export type ChangesGroupHeaderProps = {
   title: string;
@@ -65,7 +66,7 @@ export function ChangesGroupHeader(props: ChangesGroupHeaderProps) {
         open={tooltipDismissed() ? false : keyboardTooltip() ? true : undefined}
         onOpenChange={tooltipShowing.set}
       >
-        <View
+        <TooltipPressable
           testID={id("action")}
           role="button"
           accessibilityLabel={props.actionAllLabel}
@@ -98,7 +99,7 @@ export function ChangesGroupHeader(props: ChangesGroupHeaderProps) {
           ) : (
             <Text class={`${props.isMobile ? PHONE_TEXT : MICRO} font-semibold`}>{props.actionSymbol}</Text>
           )}
-        </View>
+        </TooltipPressable>
       </Tooltip>
       <View
         testID={id("toggle")}

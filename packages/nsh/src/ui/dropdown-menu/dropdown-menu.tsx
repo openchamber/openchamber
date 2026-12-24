@@ -7,6 +7,7 @@ import { FLOATING_SHADOW } from "../elevation";
 import { Icon } from "../icon";
 import type { IconName } from "../icon";
 import { Input, type InputProps } from "../input/input";
+import { takesTooltipPress } from "../tooltip-hold";
 import { DROPDOWN_NAVIGATION_KEYS, nextNavigableItem } from "./dropdown-navigation";
 import type { DropdownNavigationKey } from "./dropdown-navigation";
 import { useMenuDisabledReason } from "./menu-availability";
@@ -270,7 +271,9 @@ export function DropdownMenuItem(props: DropdownMenuItemProps) {
         disabled={disabled()}
         destructive={props.variant === "destructive"}
         closeOnSelect={props.closeOnSelect}
-        onSelect={props.onSelect}
+        onSelect={() => {
+          if (!takesTooltipPress()) props.onSelect?.();
+        }}
         accessibilityLabel={props.accessibilityLabel ?? props.label}
         // React's Base UI marks the highlighted row with `data-highlighted`; NSH's highlight is the
         // row's focus, so the focused item reports itself as the selected one for assistive tech.

@@ -35,6 +35,7 @@ import { toast } from "./toast";
 import { formatInputForDisplay, parseReadToolOutput, renderGlobOutput, renderGrepOutput, renderWebSearchOutput, tryParseJsonOutput } from "./tool-renderers";
 import { getToolIcon } from "./tool-presentation";
 import { Tooltip } from "./tooltip";
+import { TooltipPressable } from "./tooltip-hold";
 import { VirtualizedCodeBlock } from "./virtualized-code-block";
 import type { CodeLine } from "./virtualized-code-block";
 import { direction, t, translate } from "../lib/i18n";
@@ -193,7 +194,7 @@ function ImagePreviewDialog(props: PreviewProps & { downloadImage?: ToolOutputDi
   const navButton = (kind: "previous" | "next") => (
     <View class={cx("absolute top-0 bottom-0 z-10 justify-center", kind === "previous" ? "start-3" : "end-3")}>
       <Tooltip side="top" sideOffset={6} content={<Text>{t(kind === "previous" ? "chat.toolOutputDialog.image.previousAria" : "chat.toolOutputDialog.image.nextAria")}</Text>}>
-        <View
+        <TooltipPressable
           testID={part(props.testID, kind)}
           role="button"
           accessibilityLabel={t(kind === "previous" ? "chat.toolOutputDialog.image.previousAria" : "chat.toolOutputDialog.image.nextAria")}
@@ -201,7 +202,7 @@ function ImagePreviewDialog(props: PreviewProps & { downloadImage?: ToolOutputDi
           class="pointer-events-auto h-10 w-10 items-center justify-center rounded-full bg-surface-elevated/90 text-surface-elevated-foreground hover:bg-surface-elevated focus:ring-2 focus:ring-ring"
         >
           <Icon name={kind === "previous" ? "arrow-left-s" : "arrow-right-s"} class="h-6 w-6" />
-        </View>
+        </TooltipPressable>
       </Tooltip>
     </View>
   );

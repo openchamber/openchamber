@@ -4,7 +4,7 @@ import { describe, expect, test } from "nsh/test";
 import { unreviewedFilesToggleStates } from "../../src/ui/unreviewed-files-toggle.states";
 import reactDark from "../../units/unreviewed-files-toggle/react.dark.layout.json";
 import reactLight from "../../units/unreviewed-files-toggle/react.light.layout.json";
-import { openUnit } from "../helpers/open-unit";
+import { openUnit, probeCount } from "../helpers/open-unit";
 
 const states = [...unreviewedFilesToggleStates];
 
@@ -29,5 +29,19 @@ describe("UnreviewedFilesToggle", () => {
     const app = await openUnit("unreviewed-files-toggle");
     const texts = app.texts();
     for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+  });
+
+  test("a finger held on the compact button shows its hint, and lifting it changes nothing", async () => {
+    const app = await openUnit("unreviewed-files-toggle", { platform: "ios", clock: {} });
+    const id = "unreviewed-files-toggle-compact";
+    const label = app.accessibility(`id:${id}`)!.name!;
+    const shown = () => app.texts().filter((text) => text === label).length;
+    const before = shown();
+    await app.dragAndHold(`id:${id}`, { x: 0 }, { hold: 650 });
+    expect(shown()).toBe(before + 1);
+    await app.drop();
+    expect(probeCount(app, `${id}:onChange`)).toBe(0);
+    await app.press(`id:${id}`);
+    expect(probeCount(app, `${id}:onChange`)).toBe(1);
   });
 });

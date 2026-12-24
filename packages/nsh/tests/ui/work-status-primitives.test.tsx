@@ -167,4 +167,14 @@ describe("actions, pills, callouts, notes", () => {
     expect(Math.abs(app.layout("id:wsp-callout-long")!.height - height)).toBeLessThanOrEqual(1);
     expect(app.layout("id:wsp-note-truncate")!.height).toBeLessThan(app.layout("id:wsp-note-wrap")!.height);
   });
+
+  test("a finger held on a row action shows its hint, and lifting it does not press the action", async () => {
+    const app = await openUnit("work-status-primitives", { platform: "ios", clock: {} });
+    await app.dragAndHold("id:wsp-action-info", { x: 0 }, { hold: 650 });
+    expect(app.texts()).toContain("Open the pull request");
+    await app.drop();
+    expect(probeCount(app, "wsp-action-info:click")).toBe(0);
+    await app.press("id:wsp-action-info");
+    expect(probeCount(app, "wsp-action-info:click")).toBe(1);
+  });
 });

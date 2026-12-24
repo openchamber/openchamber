@@ -18,6 +18,8 @@ import { MobileOverlayPanel } from "./mobile-overlay-panel/mobile-overlay-panel"
 import { MobileSheetRow, MobileSheetSearch, MobileSheetSection } from "./mobile-sheet-list/mobile-sheet-list";
 import { OverlayScroll } from "./overlay-scrollbar/overlay-scrollbar";
 import { Tooltip } from "./tooltip";
+import { takesTooltipPress } from "./tooltip-hold";
+import { TooltipPressable } from "./tooltip-hold";
 
 interface BranchInfo {
   ahead?: number;
@@ -411,7 +413,9 @@ export function BranchSelector(props: BranchSelectorProps) {
               accessibilityLabel={searchLabel()}
               empty={t("gitView.branch.empty")}
               onQueryChange={search.set}
-              onSelect={select}
+              onSelect={(key) => {
+                if (!takesTooltipPress()) select(key);
+              }}
               onHighlightChange={key => { highlighted = key; }}
               onCancel={() => changeOpen(false)}
               shouldFilter={false}
@@ -442,7 +446,7 @@ export function BranchSelector(props: BranchSelectorProps) {
                     onSubmit={() => { void createBranch(); }}
                     class={`min-w-0 flex-1 bg-transparent placeholder:text-muted-foreground ${META}`}
                   />
-                  <View
+                  <TooltipPressable
                     {...focusControl("confirm")}
                     testID={id("confirm")}
                     role="button"
@@ -453,8 +457,8 @@ export function BranchSelector(props: BranchSelectorProps) {
                     class="size-4 shrink-0 text-muted-foreground hover:text-foreground disabled:opacity-50"
                   >
                     {creating() ? <Icon name="loader-4" class="animate-spin" /> : <Icon name="add" />}
-                  </View>
-                  <View
+                  </TooltipPressable>
+                  <TooltipPressable
                     {...focusControl("cancel")}
                     testID={id("cancel")}
                     role="button"
@@ -465,7 +469,7 @@ export function BranchSelector(props: BranchSelectorProps) {
                     class="size-4 shrink-0 text-muted-foreground hover:text-foreground disabled:opacity-50"
                   >
                     <Icon name="close" />
-                  </View>
+                  </TooltipPressable>
                 </View>
               ) : null}
             </View>

@@ -33,6 +33,7 @@ import {
 } from "./settings-section";
 import { Spinner } from "./spinner";
 import { Tooltip } from "./tooltip";
+import { TooltipPressable } from "./tooltip-hold";
 import { TranscriptCorrectionRow } from "./transcript-correction-row";
 import { TranscriptionPromptField } from "./transcription-prompt-field";
 import { VoiceApiKeyField } from "./voice-api-key-field";
@@ -268,7 +269,7 @@ function LocalModelPicker(props: { savedModelId: string; state?: VoiceSettingsPr
           const id = props.testID ? `${props.testID}-${entry.id}` : undefined;
           return (
             <View class={cx("flex-row items-start gap-2 rounded-lg px-3 py-2.5", selected ? "bg-interactive-selection text-interactive-selection-foreground" : "bg-oc-tile")}>
-              <View testID={id} role="button" accessibilityLabel={t(entry.labelKey)} onPress={choose} class="min-w-0 flex-1 flex-row items-start gap-2 focus-visible:bg-interactive-hover">
+              <TooltipPressable testID={id} role="button" accessibilityLabel={t(entry.labelKey)} onPress={choose} class="min-w-0 flex-1 flex-row items-start gap-2 focus-visible:bg-interactive-hover">
                 <View class="pt-0.5"><Radio checked={selected} onChange={choose} accessibilityLabel={t(entry.labelKey)} /></View>
                 <View class="min-w-0 flex-1 gap-1">
                   <Text class={cx(UI_LABEL, PHONE_MODEL_TYPE, "truncate text-foreground")}>{t(entry.labelKey)}</Text>
@@ -280,7 +281,7 @@ function LocalModelPicker(props: { savedModelId: string; state?: VoiceSettingsPr
                   </View>
                   {model?.downloadError ? <Text class={cx(META, "text-status-error")}>{model.downloadError}</Text> : null}
                 </View>
-              </View>
+              </TooltipPressable>
               <View class="h-6 shrink-0 flex-row items-center gap-1">
                 <ModelDownload testID={id ? `${id}-download` : undefined} id={entry.id} model={model} state={props.state} busy={props.state?.requestingId === entry.id} />
               </View>

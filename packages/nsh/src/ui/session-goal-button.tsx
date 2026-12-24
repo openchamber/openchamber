@@ -1,4 +1,4 @@
-import { computed, signal, Text, View } from "nsh";
+import { computed, signal, Text } from "nsh";
 
 import { SESSION_GOAL_OBJECTIVE_CHAR_LIMIT } from "@/lib/sessionGoalMetadata";
 import type { SessionGoalPayload } from "@/lib/sessionGoalMetadata";
@@ -10,6 +10,7 @@ import { select, snapshot } from "../state/bind";
 import { Icon } from "./icon";
 import { SessionGoalDialog, type SessionGoalDialogProps } from "./session-goal-dialog";
 import { Tooltip } from "./tooltip";
+import { TooltipPressable } from "./tooltip-hold";
 
 export type SessionGoalButtonProps = Pick<SessionGoalDialogProps, "objectiveContent" | "setSessionGoal" | "clearSessionGoal" | "isMobile"> & {
   sessionId: string | null;
@@ -83,7 +84,7 @@ export function SessionGoalButton(props: SessionGoalButtonProps) {
   };
 
   const button = () => (
-    <View
+    <TooltipPressable
       testID={props.testID}
       role="button"
       accessibilityLabel={label()}
@@ -96,7 +97,7 @@ export function SessionGoalButton(props: SessionGoalButtonProps) {
       ) : (
         <Icon name="target" class={`${props.iconSizeClass} text-current`} />
       )}
-    </View>
+    </TooltipPressable>
   );
 
   return (

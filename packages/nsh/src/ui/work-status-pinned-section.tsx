@@ -11,6 +11,7 @@ import { select } from "../state/bind";
 import { Icon } from "./icon";
 import { plainToast as toast } from "./toast";
 import { Tooltip } from "./tooltip";
+import { TooltipPressable } from "./tooltip-hold";
 import { WorkStatusRow, WorkStatusSection } from "./work-status-primitives";
 
 export type WorkStatusPinnedSectionProps = {
@@ -140,7 +141,7 @@ export function WorkStatusPinnedSection(props: WorkStatusPinnedSectionProps) {
                 triggerClass="pointer-events-auto shrink-0 flex-row"
                 content={t("chat.workStatus.pinned.unpin")}
               >
-                <View
+                <TooltipPressable
                   testID={props.testID ? `${props.testID}-unpin-${index}` : undefined}
                   role="button"
                   accessibilityLabel={t("chat.workStatus.pinned.unpin")}
@@ -150,7 +151,7 @@ export function WorkStatusPinnedSection(props: WorkStatusPinnedSectionProps) {
                   class={`-m-0.5 shrink-0 rounded p-0.5 ${busyId() === entry.id ? "opacity-40" : "opacity-70 hover:opacity-100"}`}
                 >
                   <Icon name="pushpin-2-fill" class="size-[13px] text-primary" />
-                </View>
+                </TooltipPressable>
               </Tooltip>
             )}
             muted

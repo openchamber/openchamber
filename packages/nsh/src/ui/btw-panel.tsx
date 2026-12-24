@@ -14,6 +14,7 @@ import { SessionErrorNotice } from "./session-error-notice";
 import { Spinner } from "./spinner";
 import { toast } from "./toast";
 import { Tooltip } from "./tooltip";
+import { TooltipPressable } from "./tooltip-hold";
 
 type SessionRef = { parentSessionId: string; btwSessionId: string; directory: string };
 type ListProps = Parameters<typeof MessageList>[0];
@@ -103,11 +104,11 @@ export function BtwPanel(props: BtwPanelProps) {
         header={<>
           {toggle ? (
             <Tooltip side="top" sideOffset={6} content={label}>
-              <View testID={id("toggle")} role="button" accessibilityLabel={label} accessibilityState={{ disabled: false }} onPress={toggle}
+              <TooltipPressable testID={id("toggle")} role="button" accessibilityLabel={label} accessibilityState={{ disabled: false }} onPress={toggle}
                 class={`min-w-0 flex-row items-center justify-center gap-2 text-muted-foreground hover:text-foreground max-[1025px]:pointer-coarse:min-h-9 max-[1025px]:pointer-coarse:min-w-9 ${FOCUS_FILL}`}>
                 {collapsed && props.collapsedBusy ? <Spinner class="size-3.5" /> : <Icon name="chat-ai-3" class="size-3.5" />}
                 <Icon name={collapsed ? "arrow-up-s" : "arrow-down-s"} class="size-4" />
-              </View>
+              </TooltipPressable>
             </Tooltip>
           ) : (
             <View class="min-w-0 flex-row items-center gap-2 text-muted-foreground">

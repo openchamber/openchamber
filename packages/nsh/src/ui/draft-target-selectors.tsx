@@ -28,6 +28,7 @@ import type { IconName } from "./icon";
 import { MobileOverlayPanel } from "./mobile-overlay-panel/mobile-overlay-panel";
 import { MobileSheetRow, MobileSheetSearch, MobileSheetSection } from "./mobile-sheet-list/mobile-sheet-list";
 import { Tooltip } from "./tooltip";
+import { takesTooltipPress } from "./tooltip-hold";
 
 export { ProjectIcon, ProjectLabel } from "./draft-project-label";
 
@@ -232,6 +233,7 @@ export function DraftTargetSelectors(props: DraftTargetProps) {
       <MenuPopover
         open={openPicker() === "project"}
         onOpenChange={({ open, reason }) => {
+          if (open && takesTooltipPress()) return;
           if (open) projectFocusReturn = false;
           else if (reason === "cancel") projectFocusReturn = true;
           openPicker.set(open ? "project" : null);

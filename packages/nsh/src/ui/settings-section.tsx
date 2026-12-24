@@ -13,6 +13,7 @@ import { Radio } from "./radio";
 import { settingsAnchor } from "./settings-anchors";
 import { SettingsInfoHint } from "./settings-info-hint";
 import { Tooltip } from "./tooltip";
+import { TooltipPressable } from "./tooltip-hold";
 
 const SETTINGS_TRIGGER_WIDTH_CLASS = "w-fit max-w-[216px]";
 
@@ -584,12 +585,13 @@ function ChipTooltip(props: { disabled?: boolean; content: JSX.Element; children
         sideOffset={6}
         delay={0}
         class="max-w-xs"
+        hold={false}
         open={open() ? true : undefined}
         onOpenChange={(next) => open.set(next)}
       >
-        <View testID={props.testID} focusable onPress={() => open.set(true)} class="flex flex-row">
+        <TooltipPressable testID={props.testID} focusable onPress={() => open.set(true)} class="flex flex-row">
           {props.children}
-        </View>
+        </TooltipPressable>
       </Tooltip>
     ) : (
       <Tooltip content={props.content} side="top" sideOffset={6} delay={0} class="max-w-xs">

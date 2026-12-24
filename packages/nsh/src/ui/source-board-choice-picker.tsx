@@ -15,6 +15,7 @@ import { MobileOverlayPanel } from "./mobile-overlay-panel/mobile-overlay-panel"
 import { MobileSheetRow, MobileSheetSearch } from "./mobile-sheet-list/mobile-sheet-list";
 import { OverlayScroll } from "./overlay-scrollbar/overlay-scrollbar";
 import { Tooltip } from "./tooltip";
+import { takesTooltipPress } from "./tooltip-hold";
 
 export type BoardChoice = {
   id: string;
@@ -255,7 +256,9 @@ export function SourceBoardChoicePicker(props: SourceBoardChoicePickerProps) {
       offset={4}
       margin={8}
       closeOnEscape={!composing()}
-      onOpenChange={({ open: next }) => changeOpen(next)}
+      onOpenChange={({ open: next }) => {
+        if (!next || !takesTooltipPress()) changeOpen(next);
+      }}
       onOpen={() => searchRef?.focus()}
       popupClass={POPUP}
       popupStartingClass={DROPDOWN_MENU_POPUP_STARTING_CLASS}

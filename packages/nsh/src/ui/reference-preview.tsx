@@ -61,7 +61,7 @@ import { ReferenceReviews } from "./reference-reviews";
 import type { ReferenceReviewsProps } from "./reference-reviews";
 import { ScrollableOverlay } from "./scrollable-overlay";
 import { toast } from "./toast";
-import { Tooltip, TooltipContent } from "./tooltip";
+import { Tooltip, TooltipContent, TooltipPressable } from "./tooltip";
 import { RelatedTrackerItem, TrackerItemMeta } from "./tracker-item-meta";
 import { useReferenceImagePreview } from "./use-reference-image-preview";
 
@@ -390,7 +390,7 @@ function CopyReferenceLinkButton(props: { url: string; class?: string; testID?: 
   };
   return (
     <Tooltip side="bottom" sideOffset={6} content={<Text>{t("references.link.copy")}</Text>}>
-      <View
+      <TooltipPressable
         testID={props.testID}
         role="button"
         accessibilityLabel={t("references.link.copy")}
@@ -398,7 +398,7 @@ function CopyReferenceLinkButton(props: { url: string; class?: string; testID?: 
         class={`size-6 shrink-0 items-center justify-center rounded-md hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring ${REFERENCE_META_TEXT} ${props.class ?? ""}`}
       >
         <Icon name="link" class="size-3.5" />
-      </View>
+      </TooltipPressable>
     </Tooltip>
   );
 }
@@ -406,7 +406,7 @@ function CopyReferenceLinkButton(props: { url: string; class?: string; testID?: 
 function HostLink(props: { url: string; label: string; testID?: string }) {
   return (
     <Tooltip side="bottom" sideOffset={6} content={<Text>{t("contextTooltips.tracker.openOnHost", { host: props.label })}</Text>}>
-      <View
+      <TooltipPressable
         testID={props.testID}
         role="link"
         accessibilityLabel={props.label}
@@ -415,7 +415,7 @@ function HostLink(props: { url: string; label: string; testID?: string }) {
       >
         <Text class={`text-[12.5px] leading-[18px] ${REFERENCE_META_TEXT}`}>{props.label}</Text>
         <Icon name="external-link" class="size-3.5" />
-      </View>
+      </TooltipPressable>
     </Tooltip>
   );
 }
@@ -686,7 +686,7 @@ function RepositoryPreview(props: RepositoryPreviewProps) {
         </Text>
         {showEdit() ? (
           <Tooltip side="bottom" content={<Text>{t("sourceBoard.edit.action")}</Text>} triggerClass="ms-auto shrink-0">
-            <View
+            <TooltipPressable
               testID={part(props.testID, "edit")}
               ref={editButtonRef}
               role="button"
@@ -695,7 +695,7 @@ function RepositoryPreview(props: RepositoryPreviewProps) {
               class={`size-6 shrink-0 items-center justify-center rounded-md hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring ${REFERENCE_META_TEXT}`}
             >
               <Icon name="pencil" class="size-3.5" />
-            </View>
+            </TooltipPressable>
           </Tooltip>
         ) : null}
         {props.onRefresh ? <PreviewRefreshButton onRefresh={props.onRefresh} className={showEdit() ? undefined : "ms-auto"} /> : null}

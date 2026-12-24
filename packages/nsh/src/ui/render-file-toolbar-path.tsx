@@ -1,4 +1,3 @@
-import { View } from "nsh";
 import type { JSX } from "nsh";
 
 import { TooltipLabelWithShortcut } from "./action-toolbar/action-toolbar";
@@ -6,6 +5,7 @@ import { cx } from "./class-names";
 import { FilePathLabel } from "./file-path-label";
 import { Icon } from "./icon";
 import { Tooltip } from "./tooltip";
+import { TooltipPressable } from "./tooltip-hold";
 
 export type FileToolbarClipboard = {
   copiedPath: boolean;
@@ -33,7 +33,7 @@ export function renderFileToolbarPath(args: RenderFileToolbarPathArgs): JSX.Elem
   if (!pathLabelCopies) return <FilePathLabel path={fileKinds.displaySelectedPath} className={META} />;
   return (
     <Tooltip side="bottom" sideOffset={6} triggerClass="min-w-0 flex-1" content={<TooltipLabelWithShortcut label={copyPathLabel} />}>
-      <View
+      <TooltipPressable
         testID={args.testID}
         role="button"
         accessibilityLabel={copyPathLabel}
@@ -53,7 +53,7 @@ export function renderFileToolbarPath(args: RenderFileToolbarPathArgs): JSX.Elem
             />
           }
         />
-      </View>
+      </TooltipPressable>
     </Tooltip>
   );
 }

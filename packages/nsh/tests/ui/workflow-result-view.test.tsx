@@ -115,8 +115,9 @@ describe("CopyValueButton", () => {
     const app = await openUnit(unit, { platform: "ios", clock: {} });
     const state = copyValueStates[0];
     const tooltip = `id:${state.id}-tooltip`;
-    await app.longPress(`id:${state.id}`);
+    await app.dragAndHold(`id:${state.id}`, { x: 0 }, { hold: 650 });
     expect(app.shows(tooltip)).toBe(true);
+    await app.drop();
     expect(probeCount(app, copyProbe(state))).toBe(0);
     await app.clock?.runFor(1800);
     expect(app.shows(tooltip)).toBe(false);

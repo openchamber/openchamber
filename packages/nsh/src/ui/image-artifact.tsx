@@ -18,6 +18,7 @@ import { ContentLoadingState, ContentState } from "./content-state";
 import { Icon } from "./icon";
 import { ScrollableOverlay } from "./scrollable-overlay";
 import { Tooltip } from "./tooltip";
+import { TooltipPressable } from "./tooltip-hold";
 
 type Size = { width: number; height: number };
 
@@ -258,7 +259,7 @@ function ImageArtifactView(props: ImageArtifactProps) {
         content={<Text>{label()}</Text>}
         triggerClass={cx(NEIGHBOR_PLACE_CLASS, side === "previous" ? "start-3" : "end-3")}
       >
-        <View
+        <TooltipPressable
           testID={part(side)}
           role="button"
           accessibilityLabel={label()}
@@ -266,7 +267,7 @@ function ImageArtifactView(props: ImageArtifactProps) {
           onPress={() => neighbor()?.open()}
         >
           <Icon name={side === "previous" ? "arrow-left-s" : "arrow-right-s"} class="h-6 w-6" />
-        </View>
+        </TooltipPressable>
       </Tooltip>
     );
   };

@@ -1,14 +1,18 @@
 import { cleanup, effect, inputModality, keymap, platform, signal, Text, View } from "nsh";
-import type { JSX } from "nsh";
+import type { GestureResponderEvent, JSX } from "nsh";
 import { Tooltip as BaseTooltip } from "nsh/base";
 
 import { menuOpen, MenuTooltipScope, tooltipBlockedByMenu } from "./dropdown-menu/menu-window-dismiss";
 import { FLOATING_SHADOW } from "./elevation";
+import { liftTooltipHold } from "./tooltip-hold";
 import type { TooltipSide } from "./tooltip.states";
+
+export { TooltipPressable } from "./tooltip-hold";
 
 export const TOOLTIP_DELAY = 300;
 const LONG_PRESS_DELAY = 600;
 const LONG_PRESS_CLOSE_DELAY = 1600;
+const LONG_PRESS_MOVE_TOLERANCE = 10;
 
 export type TooltipContentProps = {
   side?: TooltipSide;
@@ -80,6 +84,7 @@ export type TooltipProps = TooltipContentProps & {
   content: JSX.Element;
   triggerClass?: string;
   triggerTestID?: string;
+  hold?: boolean;
 };
 
 const touch = platform.idiom === "phone" || platform.idiom === "pad";
@@ -141,15 +146,66 @@ export function useTooltipTrigger(props: TooltipProps) {
   };
 }
 
+function touchHold(controlled: () => boolean) {
+  const open = signal(false);
+  let start: { x: number; y: number } | undefined;
+  let holdTimer: ReturnType<typeof setTimeout> | undefined;
+  let closeTimer: ReturnType<typeof setTimeout> | undefined;
+  let held = false;
+  cleanup(() => {
+    clearTimeout(holdTimer);
+    clearTimeout(closeTimer);
+  });
+  const end = () => {
+    clearTimeout(holdTimer);
+    start = undefined;
+    if (!held) return;
+    held = false;
+    liftTooltipHold();
+    clearTimeout(closeTimer);
+    closeTimer = setTimeout(() => open.set(false), LONG_PRESS_CLOSE_DELAY);
+  };
+  return {
+    open,
+    events: {
+      onTouchStartCapture: (event: GestureResponderEvent) => {
+        if (event.pointerType !== "touch" && event.pointerType !== "pen") return;
+        clearTimeout(holdTimer);
+        clearTimeout(closeTimer);
+        open.set(false);
+        start = { x: event.pageX, y: event.pageY };
+        holdTimer = setTimeout(() => {
+          if (controlled()) return;
+          held = true;
+          open.set(true);
+        }, LONG_PRESS_DELAY);
+      },
+      onTouchMoveCapture: (event: GestureResponderEvent) => {
+        if (!start) return;
+        if (Math.abs(event.pageX - start.x) <= LONG_PRESS_MOVE_TOLERANCE && Math.abs(event.pageY - start.y) <= LONG_PRESS_MOVE_TOLERANCE) return;
+        clearTimeout(holdTimer);
+        start = undefined;
+      },
+      onTouchEndCapture: end,
+      onTouchCancelCapture: end,
+    },
+  };
+}
+
 export function Tooltip(props: TooltipProps) {
-  const trigger = useTooltipTrigger(props);
+  const finger = touchHold(() => props.open !== undefined || props.hold === false);
+  const open = () => (props.open !== undefined ? props.open : finger.open() ? true : undefined);
   return (
     <View
       testID={props.triggerTestID}
       class={props.triggerClass}
-      delayLongPress={trigger.delayLongPress}
-      onLongPress={trigger.onLongPress()}
-      tooltip={trigger.tooltip()}
+      delayLongPress={finger.open() ? LONG_PRESS_CLOSE_DELAY : LONG_PRESS_DELAY}
+      {...finger.events}
+      tooltip={
+        <TooltipContent {...props} open={open()}>
+          {props.content}
+        </TooltipContent>
+      }
     >
       {props.children}
     </View>

@@ -5,6 +5,7 @@ import { BackgroundWorkButton } from "./background-work-button";
 import { cx } from "./class-names";
 import { Icon } from "./icon";
 import { Tooltip } from "./tooltip";
+import { TooltipPressable } from "./tooltip-hold";
 import { t } from "../lib/i18n";
 
 export type ScrollToBottomButtonProps = {
@@ -25,7 +26,7 @@ const part = (testID: string | undefined, name: string) => (testID ? `${testID}-
 function ScrollAction(props: { onClick: () => void; testID?: string; children?: JSX.Element }) {
   return (
     <Tooltip triggerClass="min-w-0 max-w-full flex-1 flex-row" side="top" sideOffset={6} content={<Text>{t("chat.scrollToBottom.aria")}</Text>}>
-      <View
+      <TooltipPressable
         testID={props.testID}
         role="button"
         onPress={props.onClick}
@@ -36,7 +37,7 @@ function ScrollAction(props: { onClick: () => void; testID?: string; children?: 
           <Icon name="arrow-down" class="h-4 w-4" />
         </View>
         {props.children}
-      </View>
+      </TooltipPressable>
     </Tooltip>
   );
 }

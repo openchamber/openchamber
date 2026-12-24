@@ -27,6 +27,7 @@ import { SettingsColorField } from "./settings-color-field";
 import { SETTINGS_FIELD_LABEL_CLASS } from "./settings-section";
 import { toast } from "./toast";
 import { Tooltip } from "./tooltip";
+import { TooltipPressable } from "./tooltip-hold";
 
 export type LeadAppearanceAnchor = { at: ViewRef; side: "inline-end" | "bottom" };
 
@@ -71,7 +72,7 @@ function SymbolButton(props: { symbol: LeadBotKey; selected: boolean; onPress: (
   return (
     <View class="min-w-0 flex-1 basis-0 items-start">
       <Tooltip testID={part(props.testID, `tooltip-${props.symbol}`)} side="top" sideOffset={6} delay={0} open={keyboardHint() || undefined} content={<Text>{label()}</Text>}>
-        <View
+        <TooltipPressable
           testID={part(props.testID, `symbol-${props.symbol}`)}
           role="button"
           accessibilityLabel={label()}
@@ -89,7 +90,7 @@ function SymbolButton(props: { symbol: LeadBotKey; selected: boolean; onPress: (
           )}
         >
           <Icon name={LEAD_BOT_ICONS[props.symbol]} class="size-4" />
-        </View>
+        </TooltipPressable>
       </Tooltip>
     </View>
   );

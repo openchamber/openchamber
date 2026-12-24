@@ -40,7 +40,7 @@ import { NumberInput } from "./number-input/number-input";
 import { ScrollableOverlay } from "./scrollable-overlay";
 import { SettingsChipGroup } from "./settings-section";
 import { Switch } from "./switch";
-import { Tooltip } from "./tooltip";
+import { Tooltip, TooltipPressable } from "./tooltip";
 import { direction, t, type I18nKey } from "../lib/i18n";
 
 const BUILTIN_TITLE_KEY = {
@@ -301,7 +301,7 @@ function IconButton(props: { label: string; icon: "edit" | "delete-bin" | "arrow
 function SectionChip(props: { on: boolean; set: (on: boolean) => void; label: string; hint: string; testID?: string }) {
   return (
     <Tooltip side="top" content={props.hint}>
-      <View
+      <TooltipPressable
         testID={props.testID}
         role="button"
         accessibilityLabel={props.label}
@@ -311,7 +311,7 @@ function SectionChip(props: { on: boolean; set: (on: boolean) => void; label: st
       >
         <Icon name={props.on ? "check" : "add"} class="size-3" />
         <Text>{props.label}</Text>
-      </View>
+      </TooltipPressable>
     </Tooltip>
   );
 }

@@ -2,6 +2,7 @@ import { Canvas, signal, Text, token, View } from "nsh";
 import { Icon } from "../icon";
 import { MobileOverlayPanel } from "../mobile-overlay-panel/mobile-overlay-panel";
 import { Tooltip } from "../tooltip";
+import { TooltipPressable } from "../tooltip-hold";
 
 type Reading = { state: "compacted" } | { state: "measured"; totalTokens: number; percentage: number; colorPercentage?: number };
 type Detail = "usedTokens" | "contextLimit" | "outputLimit" | "cost" | "usage";
@@ -82,7 +83,7 @@ export function ContextUsageDisplay(props: Props) {
     return rows;
   };
   const control = () => (
-    <View testID={props.testID} role={interactive() ? "button" : undefined}
+    <TooltipPressable testID={props.testID} role={interactive() ? "button" : undefined}
       accessibilityLabel={props.strings.label} accessibilityState={{ pressed: interactive() ? props.pressed ?? false : undefined }}
       onPress={props.isMobile ? () => shown.set(true) : props.onClick}
       class={`flex-row items-center gap-1.5 ${props.size === "compact" ? "text-[12px] leading-[17px]" : "text-[12.5px] leading-[18px]"} ${interactive() ? "rounded-[6px] px-2 py-1.5 text-foreground hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring" : "text-muted-foreground"} ${props.class ?? ""}`}>
@@ -93,7 +94,7 @@ export function ContextUsageDisplay(props: Props) {
           <Text class="text-foreground">{percent()}</Text>
         </> : measured() ? <><Text class={color()}>{number()}</Text><Text>%</Text></> : <Text>—</Text>}
       </View>
-    </View>
+    </TooltipPressable>
   );
   return <>{props.isMobile ? <>
     {control()}

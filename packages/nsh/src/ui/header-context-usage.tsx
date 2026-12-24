@@ -6,6 +6,7 @@ import { normalizeContextPanelDirectoryKey, useUIStore } from "@/stores/useUISto
 import { cx } from "./class-names";
 import { ContextRailTooltipDetails, ContextRing } from "./context-rail-usage";
 import { Tooltip } from "./tooltip";
+import { TooltipPressable } from "./tooltip-hold";
 import { t } from "../lib/i18n";
 
 const UNKNOWN_PERCENT = "—";
@@ -75,7 +76,7 @@ export function HeaderContextUsage(props: HeaderContextUsageProps) {
           </View>
         }
       >
-        <View
+        <TooltipPressable
           testID={props.testID}
           role="button"
           accessibilityLabel={t("contextUsage.aria.label")}
@@ -88,7 +89,7 @@ export function HeaderContextUsage(props: HeaderContextUsageProps) {
             {percent === null ? UNKNOWN_PERCENT : `${Math.min(percent, 999).toFixed(1)}%`}
             {cost() ? <Text class="text-muted-foreground">{cost()}</Text> : null}
           </Text>
-        </View>
+        </TooltipPressable>
       </Tooltip>
     );
   };

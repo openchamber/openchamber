@@ -7,6 +7,7 @@ import { Icon } from "./icon";
 import type { IconName } from "./icons";
 import { ScrollableOverlay } from "./scrollable-overlay";
 import { Tooltip, TooltipContent } from "./tooltip";
+import { TooltipPressable } from "./tooltip-hold";
 import { t } from "../lib/i18n";
 
 export type DictationStatus = "idle" | "recording" | "uploading" | "failed";
@@ -280,7 +281,7 @@ export function ComposerDictation(props: ComposerDictationProps) {
       sideOffset={8}
       content={<TooltipLabelWithShortcut label={t("chat.dictation.start")} shortcut={props.dictationShortcut ?? ""} />}
     >
-      <View
+      <TooltipPressable
         testID={partID("start")}
         role="button"
         accessibilityLabel={t("chat.dictation.start")}
@@ -291,7 +292,7 @@ export function ComposerDictation(props: ComposerDictationProps) {
         class={props.footerIconButtonClass}
       >
         <Icon name="mic" class={`${props.iconSizeClass} text-current`} />
-      </View>
+      </TooltipPressable>
     </Tooltip>
   );
 

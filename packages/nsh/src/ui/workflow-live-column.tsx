@@ -8,6 +8,7 @@ import { Icon } from "./icon";
 import { ScrollableOverlay } from "./scrollable-overlay";
 import { SubagentActivityText } from "./subagent-live";
 import { Tooltip, TooltipContent } from "./tooltip";
+import { TooltipPressable } from "./tooltip-hold";
 import { WorkflowAgentPlace } from "./workflow-agent-place";
 import { AgentDetails } from "./workflow-agents-view";
 import type { WorkflowAgentsHost } from "./workflow-agents-view";
@@ -121,11 +122,11 @@ function AgentLane(props: AgentProps) {
       else props.onSelect(agent.key);
     };
     const lane = (
-      <View testID={idFor(props.testID, `lane-${agent.key}`)} role="button" onPress={action} class="w-full min-w-0 flex-col gap-1 rounded-[8px] bg-oc-tile hover:bg-interactive-hover px-3 py-2 text-start">
+      <TooltipPressable testID={idFor(props.testID, `lane-${agent.key}`)} role="button" onPress={action} class="w-full min-w-0 flex-col gap-1 rounded-[8px] bg-oc-tile hover:bg-interactive-hover px-3 py-2 text-start">
         <AgentHeading agent={agent} wait={wait} />
         {agent.sessionId ? <View class={`w-full ${MICRO} text-muted-foreground`}><SubagentActivityText childId={agent.sessionId} directory={dir} identity="" /></View> : null}
         {calls.length > 0 ? <Calls testID={idFor(props.testID, `lane-${agent.key}`)} calls={calls} /> : null}
-      </View>
+      </TooltipPressable>
     );
     return answer ? <Tooltip content={t("workflows.panel.agent.answerInSession")} triggerClass="w-full">{lane}</Tooltip> : lane;
   };

@@ -268,10 +268,12 @@ describe("LeadQuestionCard", () => {
 
   test("a long press shows the effect on a touch screen until 1.6 s after", async () => {
     const app = await openUnit(unit, { platform: "ios", clock: {} });
-    await app.longPress(full("option:drop"));
+    await app.dragAndHold(full("option:drop"), { x: 0 }, { hold: 650 });
     expect(app.texts()).toContain(effectOf("drop"));
+    await app.drop();
+    expect(app.shows(tooltip)).toBe(true);
     expect(probeCount(app, "pick:full")).toBe(0);
-    await app.clock?.runFor(1700);
+    await app.clock?.runFor(1750);
     expect(app.shows(tooltip)).toBe(false);
   });
 });

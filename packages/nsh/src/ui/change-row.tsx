@@ -11,6 +11,7 @@ import { FileTypeIcon } from "./file-type-icon";
 import { Icon } from "./icon";
 import { rowTooltip } from "./row-tooltip";
 import { Tooltip, TooltipContent } from "./tooltip";
+import { TooltipPressable } from "./tooltip-hold";
 
 export type ChangeStatsProps = {
   insertions: number;
@@ -103,7 +104,7 @@ export function ChangeRow(props: ChangeRowProps) {
   const revertButton = () =>
     showRevert() && !isMobile() ? (
       <Tooltip sideOffset={8} content={<Text>{t("gitView.changes.revertFileTooltip")}</Text>}>
-        <View
+        <TooltipPressable
           testID={part("revert")}
           role="button"
           onPress={() => props.onRevert()}
@@ -116,7 +117,7 @@ export function ChangeRow(props: ChangeRowProps) {
           ) : (
             <Icon name="arrow-go-back" class="size-3.5" />
           )}
-        </View>
+        </TooltipPressable>
       </Tooltip>
     ) : null;
 
