@@ -13,6 +13,7 @@ import type { ShownTranscript } from "../stores/kept-transcript";
 import type { PartMatch } from "../stores/transcript-search";
 import { ChatHistoryHeader } from "../ui/chat-history-header";
 import type { ScrollGeometry } from "../ui/scroll-shadow";
+import { createHoverPause } from "./hover-pause";
 import { holdMatchInMiddle } from "./match-hold";
 import { ANCHOR_HOLD_MAX_FRAMES, ANCHOR_HOLD_STABLE_FRAMES } from "./open-position";
 import type { ListPosition, RowAnchor } from "./open-position";
@@ -431,7 +432,9 @@ export function Transcript(props: {
     takeViewport();
     props.onUserScroll?.();
   };
+  const hoverPause = createHoverPause();
   const wheel = (event: WheelEvent) => {
+    hoverPause.wheel(event);
     userScroll();
     follow.wheel(event.delta.y);
   };
@@ -501,6 +504,7 @@ export function Transcript(props: {
       }
     : undefined;
   const onScroll = (event: ScrollEvent) => {
+    hoverPause.scrolled();
     if (store.rows().length > 0) follow.scrolled({ offset: event.offset.y, content: event.contentSize.height, viewport: event.size.height });
     reportScrolled(event);
     selection?.scrolled();
@@ -588,7 +592,8 @@ export function Transcript(props: {
         textSelection={selection.driver}
       />
     ) : null}
-    <View ref={selection?.within} class="min-h-0 flex-1" selectable={selection !== undefined} onSelectionChange={selection?.observe}>
+    <View ref={selection?.within} class="min-h-0 flex-1" selectable={selection !== undefined} onSelectionChange={selection?.observe}
+      onTouchStartCapture={hoverPause.press} onTouchEndCapture={hoverPause.release} onTouchCancelCapture={hoverPause.release} onMouseMove={hoverPause.moved()}>
     <List
       keptIndices={selection?.held()}
       onLayout={({ bounds }) => {
@@ -615,7 +620,7 @@ export function Transcript(props: {
       scrollEventThrottle={100}
       testID={props.testID ?? "transcript"}
       header={() => (
-        <View ref={(node: ViewRef) => { contentStart = node; }}>
+        <View ref={(node: ViewRef) => { contentStart = node; }} style={hoverPause.contentStyle()}>
           {history ? (
             <ChatHistoryHeader
               buttonTestID={history.testID}
@@ -630,7 +635,7 @@ export function Transcript(props: {
         </View>
       )}
       footer={() => (
-        <View onLayout={reportGeometry}>
+        <View onLayout={reportGeometry} style={hoverPause.contentStyle()}>
           <View ref={(node: ViewRef) => { rowsEnd = node; }} />
           {props.footer?.()}
           <View ref={(node: ViewRef) => { contentEnd = node; }} />
@@ -663,6 +668,7 @@ export function Transcript(props: {
         return (
           <View
             class={`w-full ${props.rowClass ?? (props.selecting?.() ? "" : "bg-background")}`}
+            style={hoverPause.contentStyle()}
             onLayout={({ bounds }) => {
               if (bounds.size.height === cellHeight) return;
               cellHeight = bounds.size.height;
