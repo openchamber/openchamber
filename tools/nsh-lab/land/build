@@ -26,6 +26,7 @@ import os
 from pathlib import Path
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -336,6 +337,50 @@ def drop_engine_records(output):
             shutil.rmtree(path, ignore_errors=True)
 
 
+def flatten(target, layers):
+    """One layer that shows what these show together, the newest first. All its files are links, so it takes no room and
+    a few seconds, and whoever has the old layers mounted keeps them. Runs as root, for the files of root."""
+    def merge(target, folders):
+        first = os.lstat(folders[0])
+        os.mkdir(target)
+        done = set()
+        for number, folder in enumerate(folders):
+            for entry in os.scandir(folder):
+                if entry.name in done:
+                    continue
+                done.add(entry.name)
+                if entry.is_dir(follow_symlinks=False):
+                    below = []
+                    for path in (os.path.join(other, entry.name) for other in folders[number:]):
+                        if not os.path.lexists(path):
+                            continue
+                        if not stat.S_ISDIR(os.lstat(path).st_mode):
+                            break
+                        below.append(path)
+                        if is_opaque(path):
+                            break
+                    merge(os.path.join(target, entry.name), below)
+                elif not is_deleted(entry.stat(follow_symlinks=False)):
+                    os.link(entry.path, os.path.join(target, entry.name), follow_symlinks=False)
+        os.chown(target, first.st_uid, first.st_gid)
+        os.chmod(target, stat.S_IMODE(first.st_mode))
+        os.utime(target, ns=(first.st_atime_ns, first.st_mtime_ns))
+    merge(str(target), [str(layer) for layer in layers])
+
+
+def is_deleted(found):
+    """How an overlay writes down that a file of a lower layer is gone."""
+    return stat.S_ISCHR(found.st_mode) and found.st_rdev == 0
+
+
+def is_opaque(folder):
+    """A folder that was deleted and made again shows nothing of the lower layers."""
+    try:
+        return os.getxattr(folder, "trusted.overlay.opaque") == b"y"
+    except OSError:
+        return False
+
+
 def prepare_folders():
     for folder in (MOUNT, LAYERS / "empty/files", KEYS, RUNS, REQUESTS, WAITING, DECLARATIONS):
         folder.mkdir(parents=True, exist_ok=True)
@@ -350,6 +395,30 @@ def counted_as_waiting(source):
         yield path
     finally:
         path.unlink(missing_ok=True)
+
+
+def one_layer(key, layers, held):
+    """Without this each Rust landing adds a layer, and past the limit the next one compiles again all that landed since the base."""
+    started, run = time.time(), RUNS / uuid.uuid4().hex
+    with contextlib.ExitStack() as own:
+        with locked(SLOTS / "index.lock"):
+            run.mkdir()
+            fcntl.flock(own.enter_context((run / "lock").open("a")), fcntl.LOCK_SH)
+        if subprocess.run(["sudo", "-n", sys.executable, "-B", str(Path(__file__).resolve()), "--flatten", str(run / "files"), *(str(LAYERS / layer / "files") for layer in layers)]).returncode:
+            print("The layers could not be made one", flush=True)
+            return layers
+        with locked(SLOTS / "index.lock"):
+            saved = read_key(key)
+            if saved["layers"] != layers:
+                return layers  # Another build of this Rust added something or was first.
+            layer = f"{key[:12]}-{uuid.uuid4().hex[:8]}"
+            (LAYERS / layer).mkdir()
+            (run / "files").rename(LAYERS / layer / "files")
+            (LAYERS / layer / "lock").touch()
+            held.enter_context(hold([layer]))
+            write(KEYS / key, json.dumps({**saved, "layers": [layer]}))
+    print(f"Made one layer of {len(layers)} in {time.time() - started:.0f}s", flush=True)
+    return [layer]
 
 
 def build(source, out, steps, new_base, keep=None):
@@ -367,8 +436,8 @@ def build(source, out, steps, new_base, keep=None):
                 (run / folder).mkdir(parents=True)
             own = (run / "lock").open("a")
             fcntl.flock(own, fcntl.LOCK_SH)
-            holding = hold(below)
-            holding.__enter__()
+            held = contextlib.ExitStack()  # Until the tip that uses them is written.
+            held.enter_context(hold(below))
         waited = round(time.time() - started)
         waiting.unlink(missing_ok=True)
         missing = sorted({kind(step) for step in steps} - {"types"} - set(known["steps"]))
@@ -386,11 +455,15 @@ def build(source, out, steps, new_base, keep=None):
                     (LAYERS / layer).mkdir()
                     (run / "files").rename(LAYERS / layer / "files")
                     (LAYERS / layer / "lock").touch()
+                    held.enter_context(hold([layer]))
                     if new_base and not code:
                         write(BASE, layer)
                     write(KEYS / key, json.dumps({"layers": [layer, *below], "steps": sorted({*known["steps"], *result["steps"]}),
                                                   "has": sorted({*has, *result["steps"]}), "files": files}))
                     below = [layer, *below]
+            if not code and len(below) >= MOST_LAYERS:
+                below = one_layer(key, below, held)
+            with locked(SLOTS / "index.lock"):
                 if keep:
                     keep.mkdir(parents=True, exist_ok=True)
                     if (run / "files").exists():
@@ -400,7 +473,7 @@ def build(source, out, steps, new_base, keep=None):
                     history.write(json.dumps({"at": started, "source": str(source), "waited": waited, "compiled": missing,
                                               "failed": code, "key": key[:12], "times": result["times"]}) + "\n")
         finally:
-            holding.__exit__(None, None, None)
+            held.close()
             own.close()
     clean_up()
     return code
@@ -601,6 +674,8 @@ def build_mounted(mounts, source, out, steps):
 
 
 def main():
+    if sys.argv[1:2] == ["--flatten"]:
+        return flatten(sys.argv[2], sys.argv[3:])
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("source", type=Path)
     parser.add_argument("--out", type=Path)

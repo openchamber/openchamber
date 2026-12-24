@@ -954,11 +954,11 @@
     },
     "land/build": {
       "executable": true,
-      "sha256": "aff44253b8b762ecd71ca00e5f85b8ecb41e04995b64baf5611b0efc4f1ec651"
+      "sha256": "8cc626d3b312b25a97100f91b51aee3d780c35503414d926b15788b6d940e295"
     },
     "land/build_test.py": {
       "executable": true,
-      "sha256": "ee223c7e4eda5d389c5e7b25a5deea09c63fe62602f9cd0f4ed2908a32aacf76"
+      "sha256": "f978f3e92fa83eb20c6db58468a31f2c7e9d2a4a66cdb986c7673530a9a576d0"
     },
     "land/disk_sweep.py": {
       "executable": false,
@@ -1346,7 +1346,7 @@
     },
     "loop/second.py": {
       "executable": false,
-      "sha256": "a3412c9d6e42fc309fe0c2d4f1fc54491e4946cd367227ab074abbfae31fbe3a"
+      "sha256": "832b9640a122e883cfe28f41b796ee36cd9c28f6a159ace511922479347d7520"
     },
     "loop/side.mjs": {
       "executable": false,

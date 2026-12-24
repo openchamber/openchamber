@@ -126,7 +126,9 @@ def send_tip(other, commit, there):
     layers = json.loads((TIPS / commit / "layers.json").read_text())
     for layer in layers:
         if layer not in there["layers"]:
-            other.copy(f"{build.LAYERS / layer}/", f"{INCOMING}/layers/{layer}/", *COMPILED)
+            # One made of many has the files of those, which are there already.
+            known = [f"--link-dest={build.LAYERS / old}" for old in there["layers"][-20:]]
+            other.copy(f"{build.LAYERS / layer}/", f"{INCOMING}/layers/{layer}/", *known, *COMPILED)
     # Files equal to those of a tip that is there become links to it, as they are here.
     links = [f"--link-dest={TIPS / tip}" for tip in there["tips"][-3:]]
     other.copy(f"{TIPS / commit}/", f"{INCOMING}/tips/{commit}/", *links, "--delete", *COMPILED,

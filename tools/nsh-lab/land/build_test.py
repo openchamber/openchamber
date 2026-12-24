@@ -4,6 +4,7 @@
   python3 -B build_test.py
 """
 
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -273,6 +274,57 @@ class Builds(unittest.TestCase):
         (source / "bun.lock").write_text("new, so it installs")
         code, text = self.build(source, "check")
         self.assertEqual(code, 1, text)
+
+    def test_a_long_chain_becomes_one_layer_that_shows_the_same(self):
+        slots = self.root / "nsh-slots"
+        chains = []
+        for number in range(6):
+            source = self.source("s", rust=f"r{number}")
+            (source / f"packages/nsh/ext/more{number}.rs").touch()  # Most like the one before it.
+            self.assertEqual(self.build(source, "check")[0], 0)
+            chains.append(max((path.stat().st_mtime, len(json.loads(path.read_text())["layers"])) for path in (slots / "keys").glob("[!.]*"))[1])
+        self.assertEqual(chains, [3, 4, 5, 1, 2, 3])
+        self.compiled.write_text("")
+        self.assertEqual(self.build(self.source("s", rust="r0"), "check")[0], 0)  # Compiled in the oldest layer of the chain.
+        self.assertEqual(self.compiled.read_text(), "")
+
+    def test_layers_are_not_made_one_over_another_builds_result(self):
+        self.assertEqual(self.build(self.source("s", rust="r1"), "check")[0], 0)
+        build = runpy.run_path(str(self.root / "land/build"))
+        key = max((self.root / "nsh-slots/keys").glob("[!.]*"), key=lambda path: path.stat().st_mtime)
+        before = key.read_text()
+        now = json.loads(before)["layers"]
+        with contextlib.ExitStack() as held:
+            self.assertEqual(build["one_layer"](key.name, now[1:], held), now[1:])
+            self.assertEqual(key.read_text(), before)
+            [flat] = build["one_layer"](key.name, now, held)
+            key.unlink()
+            build["clean_up"]()
+            self.assertTrue((self.root / "nsh-slots/layers" / flat).exists())
+        build["clean_up"]()
+        self.assertFalse((self.root / "nsh-slots/layers" / flat).exists())
+
+    def test_flat_folders_are_what_an_overlay_shows(self):
+        layers = [self.root / f"layers/{name}" for name in ("old", "middle", "new")]
+        show = '''mount -t overlay overlay -o "lowerdir=$1" "$2" && cd "$2" && find . -printf "%p %y %m %U %s %T@ %l\\n" | sort'''
+        def write(number, script):
+            """Through a mount, so that the kernel writes down what was deleted."""
+            upper, work, there = layers[number], self.root / "work", self.root / "there"
+            for folder in (upper, work, there, self.root / "nothing"):
+                folder.mkdir(parents=True, exist_ok=True)
+            lower = ":".join(map(str, [*reversed(layers[:number]), self.root / "nothing"]))
+            subprocess.run(["sudo", "-n", "unshare", "-m", "bash", "-ec", f'mount -t overlay overlay -o "lowerdir={lower},upperdir={upper},workdir={work}" {there}; cd {there}; {script}'], check=True)
+            subprocess.run(["sudo", "-n", "rm", "-rf", str(work)], check=True)
+        write(0, "mkdir -p a/b gone again file2folder; echo 1 > a/b/one; echo 2 > a/two; echo 3 > gone/x; echo 4 > again/old; echo 5 > folder2file; echo 6 > file2folder/f; ln -s two a/link; chmod 700 a/b; chown 1234 a/two; ln a/two a/same")
+        write(1, "rm -r gone again a/link; mkdir again; echo new > again/new; echo changed > a/two; rm folder2file; mkdir folder2file; echo 7 > folder2file/g; rm -r file2folder; echo 8 > file2folder")
+        write(2, "rm a/b/one; mkdir gone; echo back > gone/y; touch -d @1000 a")
+        lower, flat, there = ":".join(map(str, reversed(layers))), self.root / "flat", self.root / "there"
+        subprocess.run(["sudo", "-n", sys.executable, "-B", str(self.root / "land/build"), "--flatten", str(flat), *map(str, reversed(layers))], check=True)
+        seen = [subprocess.run(["sudo", "-n", "unshare", "-m", "bash", "-c", show, "_", folders, str(there)], stdout=subprocess.PIPE, check=True, text=True).stdout
+                for folders in (lower, f"{flat}:{self.root / 'nothing'}")]
+        self.assertIn("again/new", seen[0])
+        self.assertNotIn("again/old", seen[0])
+        self.assertEqual(seen[1], seen[0])
 
     def test_layers_nobody_uses_are_deleted(self):
         for number in range(14):
