@@ -67,8 +67,9 @@ export function useDelegatedTooltipAnchor(containerRef: React.RefObject<HTMLElem
         };
 
         const handlePointerOver = (event: PointerEvent) => {
-            if (event.pointerType === 'mouse' && event.buttons === 0) moveTo(anchorOf(event.target));
+            if (event.pointerType === 'mouse' && event.buttons === 0 && document.hasFocus()) moveTo(anchorOf(event.target));
         };
+        const handleWindowBlur = () => close();
         const handleLeave = () => moveTo(null);
         const handleFocusIn = (event: FocusEvent) => {
             if (event.target instanceof Element && event.target.matches(':focus-visible')) moveTo(anchorOf(event.target));
@@ -120,6 +121,7 @@ export function useDelegatedTooltipAnchor(containerRef: React.RefObject<HTMLElem
         };
 
         container.addEventListener('pointerover', handlePointerOver);
+        window.addEventListener('blur', handleWindowBlur);
         container.addEventListener('pointerleave', handleLeave);
         container.addEventListener('pointerdown', handlePointerDown, true);
         container.addEventListener('pointermove', handlePointerMove, true);
@@ -137,6 +139,7 @@ export function useDelegatedTooltipAnchor(containerRef: React.RefObject<HTMLElem
             cancelPressClose?.();
             watched?.disconnect();
             container.removeEventListener('pointerover', handlePointerOver);
+            window.removeEventListener('blur', handleWindowBlur);
             container.removeEventListener('pointerleave', handleLeave);
             container.removeEventListener('pointerdown', handlePointerDown, true);
             container.removeEventListener('pointermove', handlePointerMove, true);
@@ -161,18 +164,24 @@ export function useHoverTooltipAnchor() {
         cancelDelay.current?.();
         cancelDelay.current = undefined;
     }, []);
+    const close = React.useCallback(() => {
+        clearDelay();
+        setAnchor(null);
+    }, [clearDelay]);
     React.useEffect(() => clearDelay, [clearDelay]);
+    React.useEffect(() => {
+        window.addEventListener('blur', close);
+        return () => window.removeEventListener('blur', close);
+    }, [close]);
     return {
         anchor,
         focus: (target: HTMLElement) => setAnchor(target),
         enter: (target: HTMLElement) => {
+            if (!document.hasFocus()) return;
             clearDelay();
             cancelDelay.current = afterDelay(OPEN_DELAY_MS, () => setAnchor(target));
         },
-        close: () => {
-            clearDelay();
-            setAnchor(null);
-        },
+        close,
     };
 }
 

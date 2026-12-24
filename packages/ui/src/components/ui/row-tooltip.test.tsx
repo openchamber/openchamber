@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeEach, expect, jest, test } from 'bun:test';
+import { afterAll, afterEach, beforeEach, describe, expect, jest, test } from 'bun:test';
 import React, { act } from 'react';
 import type { Root } from 'react-dom/client';
 import { Window } from 'happy-dom';
@@ -194,6 +194,77 @@ test('delegated: a long touch press shows the label and swallows the click on re
   await dispatch('pin', pointer('pointerup', { pointerType: 'touch' }));
   await dispatch('pin', new window.MouseEvent('click', { bubbles: true, cancelable: true }));
   expect(clicks).toBe(1);
+});
+
+describe('window focus gating for background windows', () => {
+  const setWindowFocused = (focused: boolean) => {
+    browser.document.hasFocus = () => focused;
+  };
+
+  afterEach(() => {
+    // happy-dom always reports focus; remove the per-test own stub so the prototype default returns.
+    Reflect.deleteProperty(browser.document, 'hasFocus');
+  });
+
+  test('delegated: a hover while the window is unfocused never arms the delay', async () => {
+    setWindowFocused(false);
+    const { over } = await mountDelegated();
+    await over('pin');
+    await wait(DELAY_MS);
+    expect(tooltipText()).toBeNull();
+  });
+
+  test('delegated: window blur cancels a pending hover delay and closes an open tooltip', async () => {
+    const { over } = await mountDelegated();
+    await over('pin');
+    await act(async () => { window.dispatchEvent(new window.Event('blur')); });
+    await wait(DELAY_MS);
+    expect(tooltipText()).toBeNull();
+
+    await over('send');
+    await wait(DELAY_MS);
+    expect(tooltipText()).toBe('Send it');
+    await act(async () => { window.dispatchEvent(new window.Event('blur')); });
+    expect(tooltipText()).toBeNull();
+  });
+
+  test('delegated: hovering again after the window refocuses opens the tooltip', async () => {
+    setWindowFocused(false);
+    const { over } = await mountDelegated();
+    await over('pin');
+    await wait(DELAY_MS);
+    expect(tooltipText()).toBeNull();
+
+    setWindowFocused(true);
+    await over('pin');
+    await wait(DELAY_MS);
+    expect(tooltipText()).toBe('Pin it');
+  });
+
+  test('hover: enter while the window is unfocused opens nothing, and blur closes an open one', async () => {
+    setWindowFocused(false);
+    await render(
+      <HoverTooltip label="Copy code">
+        <button type="button">x</button>
+      </HoverTooltip>,
+    );
+    const button = host?.querySelector('button');
+    await act(async () => {
+      button?.dispatchEvent(new window.PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
+    });
+    await wait(DELAY_MS);
+    expect(tooltipText()).toBeNull();
+
+    setWindowFocused(true);
+    await act(async () => {
+      button?.dispatchEvent(new window.PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
+    });
+    await wait(DELAY_MS);
+    expect(tooltipText()).toBe('Copy code');
+
+    await act(async () => { window.dispatchEvent(new window.Event('blur')); });
+    expect(tooltipText()).toBeNull();
+  });
 });
 
 const EagerTooltip = ({ label, children }: { label: string; children: React.ReactElement }) => (
