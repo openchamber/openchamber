@@ -47,6 +47,7 @@ function installDesktop() {
   Object.assign(window, {
     __OPENCHAMBER_ELECTRON__: { runtime: "electron" },
     __OPENCHAMBER_LOCAL_ORIGIN__: DESKTOP_HOST_SWITCHER_LOCAL_ORIGIN,
+    __OPENCHAMBER_API_BASE_URL__: DESKTOP_HOST_SWITCHER_LOCAL_ORIGIN,
     __OPENCHAMBER_DESKTOP__: {
       invoke: answer,
     },

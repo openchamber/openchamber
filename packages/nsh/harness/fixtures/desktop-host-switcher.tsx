@@ -1,4 +1,4 @@
-import { signal, View } from "nsh";
+import { host, signal, View } from "nsh";
 
 import { t } from "../../src/lib/i18n";
 import { DesktopHostSwitcherDialog } from "../../src/ui/desktop-host-switcher";
@@ -95,9 +95,10 @@ function Frame(props: { id: string; width: number; direction: "ltr" | "rtl" }) {
 }
 
 export function DesktopHostSwitcherDialogFixture() {
+  const only = host.params.state;
   return (
     <View testID="fixture" class="self-start items-start gap-3 bg-background p-4 text-foreground antialiased">
-      {desktopHostSwitcherStates.map((state) => (
+      {desktopHostSwitcherStates.filter((state) => !only || state.id === only).map((state) => (
         <Frame id={state.id} width={state.width} direction={state.direction} />
       ))}
     </View>

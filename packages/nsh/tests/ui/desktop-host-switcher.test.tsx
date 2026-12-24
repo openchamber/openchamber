@@ -14,8 +14,9 @@ const parts = ["", "-refresh", "-add", ...hostIds.flatMap((host) => [`-host-${ho
 describe("DesktopHostSwitcherDialog", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
     test(`every part is drawn where React draws one, with React's height and fill, ${scheme}`, async () => {
-      const app = await openUnit("desktop-host-switcher", { colorScheme: scheme });
       for (const { id: state } of desktopHostSwitcherStates) {
+        // The height follows the window, and React was read in one of 800 px.
+        const app = await openUnit("desktop-host-switcher", { colorScheme: scheme, height: 800 }, { state });
         for (const part of parts) {
           const testID = `${state}${part}`;
           const expected = react.nodes.find((node: { testID: string | null }) => node.testID === testID);

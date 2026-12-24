@@ -1,4 +1,4 @@
-import { Text, View } from "nsh";
+import { Text, View, windowSize } from "nsh";
 import type { JSX } from "nsh";
 
 import { sshPhaseLabelKey, sshPhaseToHostStatus } from "@/components/desktop/desktopSshPhase";
@@ -15,6 +15,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Icon } from "./icon";
 import { Input } from "./input/input";
 import { MachineUpdateAction } from "./machine-update-action";
+import { ScrollableOverlay } from "./scrollable-overlay";
 import { Spinner } from "./spinner";
 import { Tooltip } from "./tooltip";
 
@@ -164,6 +165,7 @@ export function DesktopHostSwitcherDialog(props: DesktopHostSwitcherDialogProps)
   const hosts = () => props.hosts ?? NO_HOSTS;
   const desktopAvailable = () => props.desktopAvailable ?? true;
   const modal = () => props.switchModal ?? CLOSED_MODAL;
+  const maxHeight = () => windowSize().height * 0.7;
   const part = (name: string) => (props.testID ? `${props.testID}-${name}` : undefined);
 
   const statusOf = (host: DesktopHostSwitcherRow): HostDisplayStatus => {
@@ -338,13 +340,18 @@ export function DesktopHostSwitcherDialog(props: DesktopHostSwitcherDialogProps)
         </View>
       ) : null}
 
-      <View testID={part("list")} class={cx("min-h-0 flex-1 gap-1", props.embedded && "gap-1.5 px-3 py-1")}>
+      <ScrollableOverlay
+        testID={part("list")}
+        outerClass="flex-1 min-h-0"
+        contentClass={cx("gap-1", props.embedded && "gap-1.5 px-3 py-1")}
+        disableHorizontal
+      >
         {props.isLoading ? (
           <Text class="px-2 py-2 text-[14px] leading-[20px] text-muted-foreground">{t("desktopHostSwitcher.state.loading")}</Text>
         ) : (
           hosts().map(row)
         )}
-      </View>
+      </ScrollableOverlay>
 
       {desktopAvailable() && props.editing && !hosts().find((host) => host.id === props.editing?.id)?.local ? (
         <View testID={part("edit")} class="shrink-0 rounded-lg border border-oc-edge bg-muted/20 p-3">
@@ -445,12 +452,12 @@ export function DesktopHostSwitcherDialog(props: DesktopHostSwitcherDialogProps)
   return (
     <>
       {props.embedded ? (
-        <View testID={props.testID} class="w-full max-h-[70vh] flex-col gap-2 overflow-hidden">
+        <View testID={props.testID} class={`w-full max-h-[${maxHeight()}px] flex-col gap-2 overflow-hidden`}>
           {content()}
         </View>
       ) : (
         <Dialog open={props.open} onOpenChange={props.onOpenChange}>
-          <DialogContent testID={props.testID} class="w-[672px] max-w-none max-h-[70vh] flex-col gap-3 overflow-hidden">
+          <DialogContent testID={props.testID} class={`w-[672px] max-w-none max-h-[${maxHeight()}px] flex-col gap-3 overflow-hidden`}>
             {content()}
           </DialogContent>
         </Dialog>
