@@ -39,7 +39,7 @@ import { Icon } from "./icon";
 import { Input } from "./input/input";
 import { referenceTitleKeys } from "./reference-title-keys";
 import { PreviewDisplayMenu } from "./preview-display-menu";
-import { PreviewRefreshButton } from "./preview-refresh-button";
+import { OptionalRefreshButton } from "./preview-refresh-button";
 import { PullStackRows } from "./pull-stack-rows";
 import { ReferenceBranchRow } from "./reference-branch-row";
 import type { ReferenceBranchRowProps } from "./reference-branch-row";
@@ -297,7 +297,7 @@ function RepositoryPreview(props: RepositoryPreviewProps) {
   const saving = () => savingKeys().has(draftKey());
   const storedBody = () => (props.detail.status === "ready" ? props.detail.value.body : undefined) ?? props.reference.body;
   const canEditText = () => canEditReferenceText(props.reference, props.detail, props.descriptor.features, props.onSaveText !== undefined);
-  const showEdit = () => canEditText() && editing() === null;
+  const showEdit = computed(() => canEditText() && editing() === null);
   const trimmedTitle = () => editing()?.title.trim() ?? "";
   const changed = () => {
     const current = editing();
@@ -410,11 +410,11 @@ function RepositoryPreview(props: RepositoryPreviewProps) {
   const look = () => repositoryStateLook(props.reference, props.pullStatus.status === "ready" ? props.pullStatus.value : null);
   const labels = () => props.reference.labels.map((label) => ({ name: label.name, color: labelColor(label.color) }));
   const assignees = () => (props.reference.kind === "issue" && props.detail.status === "ready" ? props.detail.value.assignees : undefined);
-  const showsAssignees = () =>
+  const showsAssignees = computed(() =>
     props.reference.kind === "issue" &&
     (props.detail.status === "ready"
       ? assignees() !== undefined && (Boolean(props.assigneesControl) || (assignees()?.length ?? 0) > 0)
-      : props.detail.status !== "error" && Boolean(props.assigneesControl));
+      : props.detail.status !== "error" && Boolean(props.assigneesControl)));
   const updated = () => relativeLabel(props.reference.updatedAt, props.now);
   const body = () => (props.reference.body.trim() ? props.reference.body : "");
   const stack = () => (props.reference.kind === "pull" && props.detail.status === "ready" ? props.detail.value.pull?.stack ?? null : null);
@@ -491,7 +491,7 @@ function RepositoryPreview(props: RepositoryPreviewProps) {
             </TooltipPressable>
           </Tooltip>
         ) : null}
-        {props.onRefresh ? <PreviewRefreshButton testID={part(props.testID, "refresh")} onRefresh={props.onRefresh} className={showEdit() ? undefined : "ms-auto"} /> : null}
+        <OptionalRefreshButton testID={part(props.testID, "refresh")} onRefresh={props.onRefresh} className={showEdit() ? undefined : "ms-auto"} />
         <CopyReferenceLinkButton testID={part(props.testID, "copy-link")} url={props.reference.url} class={props.onRefresh || showEdit() ? undefined : "ms-auto"} />
         <HostLink testID={part(props.testID, "host-link")} url={props.reference.url} label={props.descriptor.label} />
         <PreviewDisplayMenu referencePreviewNewestFirst={display().newestFirst} referencePreviewCollapseDescription={display().collapseDescription}
@@ -792,7 +792,7 @@ function TrackerPreview(props: {
         <Text testID={part(props.testID, "number")} class={`truncate text-[12.5px] leading-[18px] ${REFERENCE_META_TEXT}`}>
           {issue().identifier}
         </Text>
-        {props.onRefresh ? <PreviewRefreshButton testID={part(props.testID, "refresh")} onRefresh={props.onRefresh} className="ms-auto" /> : null}
+        <OptionalRefreshButton testID={part(props.testID, "refresh")} onRefresh={props.onRefresh} className="ms-auto" />
         <CopyReferenceLinkButton testID={part(props.testID, "copy-link")} url={issue().url} class={props.onRefresh ? undefined : "ms-auto"} />
         <HostLink testID={part(props.testID, "host-link")} url={issue().url} label={descriptor().name} />
         <PreviewDisplayMenu referencePreviewNewestFirst={display().newestFirst} referencePreviewCollapseDescription={display().collapseDescription}

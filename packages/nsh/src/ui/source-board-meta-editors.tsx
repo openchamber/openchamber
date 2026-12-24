@@ -179,19 +179,24 @@ export function SourceBoardReviewerPicker(props: SourceBoardReviewerPickerProps)
     }
   };
 
+  const shown = computed(() => {
+    if (props.detail.status === "error") return "nothing";
+    if (!reviewers()) return "loading";
+    return props.pull.state === "open" ? "picker" : "nothing";
+  });
+  const people = () => reviewers() ?? [];
+
   return () => {
-    if (props.detail.status === "error") return null;
-    const people = reviewers();
-    if (!people) return <Icon testID={props.testID ? `${props.testID}-loading` : undefined} name="loader-4" class={SPINNER_CLASS} />;
-    if (props.pull.state !== "open") return null;
+    if (shown() === "loading") return <Icon testID={props.testID ? `${props.testID}-loading` : undefined} name="loader-4" class={SPINNER_CLASS} />;
+    if (shown() === "nothing") return null;
     return (
       <SourceBoardChoicePicker
         testID={props.testID}
         ariaLabel={t("sourceBoard.reviewers.edit")}
         searchPlaceholder={t("sourceBoard.reviewers.search")}
         emptyText={t("sourceBoard.reviewers.empty")}
-        selected={people.map((person) => person.id)}
-        selectedChoices={people.map(reviewerChoice)}
+        selected={people().map((person) => person.id)}
+        selectedChoices={people().map(reviewerChoice)}
         loadChoices={async () => {
           const pull = props.pull;
           const descriptor = descriptorFor(props, pull.provider);
@@ -356,26 +361,33 @@ export function SourceBoardAssignees(props: SourceBoardAssigneesProps) {
     }
   };
 
+  const loading = computed(() => props.detail.status === "idle" || props.detail.status === "loading");
+  const listed = computed(() => assignees() !== null);
+  const people = () => assignees() ?? [];
+  const editable = computed(() => {
+    if (!canEdit()) return false;
+    if (props.assigneeCandidates !== undefined) return props.assigneeCandidates !== null;
+    const key = candidateKey();
+    return key !== null && supportedKey() === key;
+  });
+
   return () => {
-    if (props.detail.status === "idle" || props.detail.status === "loading") {
+    if (loading()) {
       return <Icon testID={props.testID ? `${props.testID}-loading` : undefined} name="loader-4" class={SPINNER_CLASS} />;
     }
-    const people = assignees();
-    if (!people) return null;
-    const key = candidateKey();
-    const available = props.assigneeCandidates !== undefined ? props.assigneeCandidates !== null : key !== null && supportedKey() === key;
+    if (!listed()) return null;
     return (
       <MetaValue
         testID={props.testID}
         empty={false}
-        picker={canEdit() && available ? (
+        picker={editable() ? (
           <SourceBoardChoicePicker
             testID={props.testID ? `${props.testID}-picker` : undefined}
             ariaLabel={t("sourceBoard.assignees.edit")}
             searchPlaceholder={t("sourceBoard.reviewers.search")}
             emptyText={t("sourceBoard.reviewers.empty")}
-            selected={people.map((person) => person.id)}
-            selectedChoices={people.map(reviewerChoice)}
+            selected={people().map((person) => person.id)}
+            selectedChoices={people().map(reviewerChoice)}
             loadChoices={async () => {
               const { owner, repo } = props.issue.sourceRepo;
               const { onAssigneeCandidates } = props;
@@ -389,11 +401,11 @@ export function SourceBoardAssignees(props: SourceBoardAssigneesProps) {
           />
         ) : null}
       >
-        {people.length === 0
+        {people().length === 0
           ? <Text testID={props.testID ? `${props.testID}-empty` : undefined} class="text-muted-foreground">{t("sourceBoard.assignees.empty")}</Text>
           : (
             <>
-              {people.map((person) => (
+              {people().map((person) => (
                 <View testID={props.testID ? `${props.testID}-person-${person.login}` : undefined}>
                   <ReviewerPerson person={person} />
                 </View>

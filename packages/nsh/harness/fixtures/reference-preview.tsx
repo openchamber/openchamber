@@ -1,4 +1,4 @@
-import { signal, View } from "nsh";
+import { cleanup, host, signal, View } from "nsh";
 
 import { Button } from "../../src/ui/button";
 import { DropdownMenuItem } from "../../src/ui/dropdown-menu/dropdown-menu";
@@ -9,6 +9,7 @@ import { probe } from "../probe";
 
 function PreviewState(propsForState: {
   state: (typeof referencePreviewStates)[number];
+  reads: number;
   display: ReferencePreviewDisplay;
   onDisplayChange: (display: ReferencePreviewDisplay) => void;
 }) {
@@ -27,6 +28,7 @@ function PreviewState(propsForState: {
     <View testID={`${id}-frame`} style={{ width, height, direction }} class="flex-col">
       <ReferencePreview
         {...props}
+        repositoryDetail={propsForState.reads ? { ...props.repositoryDetail } : props.repositoryDetail}
         testID={id}
         directory={null}
         now={1775045100000}
@@ -42,7 +44,7 @@ function PreviewState(propsForState: {
         onTextDraftChange={(_, next) => draft.set(next)}
         display={propsForState.display}
         onDisplayChange={propsForState.onDisplayChange}
-        onRefresh={options.slots ? async () => probe(`${id}:refresh`)() : undefined}
+        onRefresh={options.slots && propsForState.reads >= 0 ? async () => probe(`${id}:refresh`)() : undefined}
         revisionChoice={options.revisions ? {
           revisions: revisionsFor(options.revisions), selected: revision(),
           onSelect: (sha) => {
@@ -64,6 +66,11 @@ function PreviewState(propsForState: {
 }
 
 export function StatePillFixture() {
+  const reads = signal(0);
+  if (host.params.rereads) {
+    const timer = setInterval(() => reads.update((count) => count + 1), 100);
+    cleanup(() => clearInterval(timer));
+  }
   const display = signal({ newestFirst: false, collapseDescription: false });
   return (
     <View testID="fixture" class="self-start items-start gap-3 bg-background p-4 text-foreground">
@@ -73,7 +80,7 @@ export function StatePillFixture() {
       {checksStates.map(({ id, checks }) => (
         <View testID={id} class="w-80 flex-row items-center"><ChecksSummaryLine checks={checks} /></View>
       ))}
-      {referencePreviewStates.map((state) => <PreviewState state={state} display={display()} onDisplayChange={display.set} />)}
+      {referencePreviewStates.map((state) => <PreviewState state={state} reads={reads()} display={display()} onDisplayChange={display.set} />)}
     </View>
   );
 }

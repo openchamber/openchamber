@@ -1,4 +1,4 @@
-import { inputModality, signal, Text, View } from "nsh";
+import { computed, signal, Text, View } from "nsh";
 import { Button } from "nsh/base";
 
 import { REFERENCE_META_TEXT } from "@/components/references/referencePickerItems";
@@ -6,7 +6,7 @@ import { REFERENCE_META_TEXT } from "@/components/references/referencePickerItem
 import { t } from "../lib/i18n";
 import { cx } from "./class-names";
 import { Icon } from "./icon";
-import { Tooltip } from "./tooltip";
+import { Tooltip, useKeyboardHint } from "./tooltip";
 
 export type PreviewRefreshButtonProps = {
   onRefresh: () => Promise<void>;
@@ -16,13 +16,13 @@ export type PreviewRefreshButtonProps = {
 
 export function PreviewRefreshButton(props: PreviewRefreshButtonProps) {
   const refreshing = signal(false);
-  const keyboardTooltip = signal(false);
+  const hint = useKeyboardHint();
   const label = () => t("references.picker.preview.refresh");
 
   const finish = () => refreshing.set(false);
   const refresh = () => {
     if (refreshing()) return;
-    keyboardTooltip.set(false);
+    hint.dismiss();
     refreshing.set(true);
     void props.onRefresh().then(finish, finish);
   };
@@ -30,17 +30,12 @@ export function PreviewRefreshButton(props: PreviewRefreshButtonProps) {
   return (
     <View
       class={cx("flex-row shrink-0", props.className)}
-      onFocusIn={() => keyboardTooltip.set(inputModality() === "keyboard")}
-      onFocusOut={() => keyboardTooltip.set(false)}
-      captureKeys={keyboardTooltip() ? ["escape"] : undefined}
-      onKeyDown={({ key }) => {
-        if (key === "Escape") keyboardTooltip.set(false);
-      }}
+      {...hint.events}
     >
       <Tooltip
         triggerTestID={props.testID ? `${props.testID}-trigger` : undefined}
         testID={props.testID ? `${props.testID}-tooltip` : undefined}
-        open={keyboardTooltip() ? true : undefined}
+        open={hint.open()}
         side="bottom"
         sideOffset={6}
         content={<Text>{label()}</Text>}
@@ -63,4 +58,10 @@ export function PreviewRefreshButton(props: PreviewRefreshButtonProps) {
       </Tooltip>
     </View>
   );
+}
+
+export function OptionalRefreshButton(props: Omit<PreviewRefreshButtonProps, "onRefresh"> & { onRefresh?: () => Promise<void> }) {
+  const available = computed(() => props.onRefresh !== undefined);
+  const refresh = async () => { await props.onRefresh?.(); };
+  return () => available() ? <PreviewRefreshButton testID={props.testID} onRefresh={refresh} className={props.className} /> : null;
 }

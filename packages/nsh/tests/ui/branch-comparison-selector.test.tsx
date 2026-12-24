@@ -192,12 +192,14 @@ describe("BranchComparisonSelector", () => {
   test("the desktop tooltip follows the selected base", async () => {
     const app = await openUnit(UNIT, {}, { scenario: "selection" });
     await app.hover(TRIGGER);
-    await app.waitFor("text:Choose branch to compare against");
+    await app.waitFor("text:Choose a branch to compare with");
     await app.press(TRIGGER);
+    // The pointer goes to the row, so it comes back to the button as a person's does.
+    await app.hover(row("refs/remotes/origin/main"));
     await app.press(row("refs/remotes/origin/main"));
     await close(app);
     await app.hover(TRIGGER);
-    await app.waitFor("text:Changes compared to origin/main");
+    await app.waitFor("text:Comparing with origin/main");
     expect(probeCount(app, "onSelect:refs/remotes/origin/main")).toBe(1);
   });
 });

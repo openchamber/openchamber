@@ -1,4 +1,4 @@
-import { signal, View } from "nsh";
+import { cleanup, host, signal, View } from "nsh";
 
 import { Button } from "../../src/ui/button";
 import {
@@ -19,7 +19,7 @@ import { probe } from "../probe";
 let mutation = 0;
 const newMutationKey = () => `fixture-mutation-${(mutation += 1)}`;
 
-function Editor(props: { state: SourceBoardMetaEditorsState }) {
+function Editor(props: { state: SourceBoardMetaEditorsState; reads: number }) {
   const state = props.state;
   const id = state.id;
   const shared = {
@@ -34,7 +34,7 @@ function Editor(props: { state: SourceBoardMetaEditorsState }) {
     case "labels":
       return <SourceBoardLabels {...shared} reference={state.reference} onWritten={probe(`${id}:written`)} onChanged={onChanged} />;
     case "reviewers":
-      return <SourceBoardReviewerPicker {...shared} pull={state.pull} detail={state.detail} onChanged={onChanged} />;
+      return <SourceBoardReviewerPicker {...shared} pull={state.pull} detail={props.reads ? { ...state.detail } : state.detail} onChanged={onChanged} />;
     case "base":
       return <SourceBoardBase {...shared} pull={state.pull} write={state.write} sheet={state.sheet} onChanged={onChanged} />;
     case "assignees": {
@@ -57,7 +57,7 @@ function Editor(props: { state: SourceBoardMetaEditorsState }) {
             {...shared}
             sourceControl={sourceControl}
             issue={state.issue}
-            detail={state.detail}
+            detail={props.reads ? { ...state.detail } : state.detail}
             writeAccess={writeAccess()}
             sheet={state.sheet}
             onChanged={onChanged}
@@ -82,11 +82,16 @@ function Editor(props: { state: SourceBoardMetaEditorsState }) {
 }
 
 export function SourceBoardMetaEditorsFixture() {
+  const reads = signal(0);
+  if (host.params.rereads) {
+    const timer = setInterval(() => reads.update((count) => count + 1), 100);
+    cleanup(() => clearInterval(timer));
+  }
   return (
     <View testID="fixture" class="self-start items-start gap-3 bg-background p-4 text-foreground">
       {sourceBoardMetaEditorsStates.map((state) => (
         <View testID={`${state.id}-frame`} style={{ width: state.width, direction: state.direction }}>
-          <Editor state={state} />
+          <Editor state={state} reads={reads()} />
         </View>
       ))}
     </View>

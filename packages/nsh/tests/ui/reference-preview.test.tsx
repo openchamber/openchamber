@@ -201,4 +201,12 @@ describe("ReferencePreview", () => {
       }
     }
   });
+
+  test("the refresh and edit buttons show their hints while the card is read again", async () => {
+    const app = await openUnit("reference-preview", {}, { rereads: "true" });
+    await app.hover(target("issue-worktree", "refresh"));
+    await app.waitFor(target("issue-worktree", "refresh-tooltip"), { timeout: 2000 });
+    await app.hover(target("edit", "edit"));
+    await app.waitFor("text:Edit title and description", { timeout: 2000 });
+  });
 });

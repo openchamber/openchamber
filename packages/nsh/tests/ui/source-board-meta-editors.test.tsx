@@ -103,4 +103,13 @@ describe("SourceBoardMetaEditors", () => {
     expect(probeCount(app, `${state}:written`)).toBe(1);
     expect(probeCount(app, `${state}:changed`)).toBe(1);
   });
+
+  test("the assignee and reviewer pickers show their hints while the detail is read again", async () => {
+    const app = await openUnit("source-board-meta-editors", {}, { rereads: "true" });
+    await app.waitFor(`${id("assignees")}-picker`);
+    await app.hover(`${id("assignees")}-picker`);
+    await app.waitFor(`${id("assignees")}-picker-tooltip`, { timeout: 2000 });
+    await app.hover(id("reviewers"));
+    await app.waitFor(`${id("reviewers")}-tooltip`, { timeout: 2000 });
+  });
 });

@@ -58,6 +58,15 @@ describe("NestedRepoPicker", () => {
     test(scenario.id, async () => {
       const app = await openUnit(unit);
       await app.waitFor("id:fixture");
+      if (scenario.id === `${unit}-hover-tooltip`) {
+        // One picker of the page starts open, and React shows no hint while a list is open.
+        await app.waitFor(`id:${unit}-open-item-/src/tools/runner`);
+        await app.hover(`id:${scenario.from}`);
+        await expect(app.waitFor(`id:${scenario.from}-tooltip`, { timeout: 1000 })).rejects.toThrow();
+        await app.keyboard.press("escape");
+        await app.waitFor(`id:${unit}-open-item-/src/tools/runner`, { state: "gone" });
+        await app.hover(baseTrigger);
+      }
       await play(app, scenario);
       switch (scenario.id) {
         case `${unit}-press-open`:

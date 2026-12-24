@@ -90,7 +90,8 @@ describe("PullRequestListPanel branches", () => {
   test("a merge request provider uses its own words and reference prefix", async () => {
     const app = await openUnit("pull-request-list-panel");
     expect(app.texts().join("\n")).toContain("!7");
-    expect(app.accessibility(`id:${id("gitlab")}-search`)?.name).not.toBe("Search using GitHub code search syntax");
+    expect(app.count(`id:${id("gitlab")}-search`)).toBe(1);
+    expect(app.count(`id:${id("gitlab")}-search >> label:Search using GitHub code search syntax`)).toBe(0);
   });
 
   test("with focusSelected the selected row takes the focus and reports it once", async () => {
@@ -101,7 +102,10 @@ describe("PullRequestListPanel branches", () => {
 
   test("the search is named by its hint and the refresh button by its action", async () => {
     const app = await openUnit("pull-request-list-panel");
-    expect(app.accessibility(`id:${id("list")}-search`)?.name).toBe("Search using GitHub code search syntax");
+    const search = `id:${id("list")}-search >> label:Search using GitHub code search syntax`;
+    expect(app.accessibility(search)?.name).toBe("Search using GitHub code search syntax");
+    await app.type(search, "retry");
+    expect(probeCount(app, `query:${id("list")}:retry`)).toBe(1);
     const refresh = app.accessibility(`id:${id("list")}-refresh`);
     expect({ role: refresh?.role, name: refresh?.name }).toEqual({ role: "button", name: "Refresh" });
   });
