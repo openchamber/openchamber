@@ -79,6 +79,10 @@ class MemoryTests(unittest.TestCase):
         # One that fits starts in a moment, so its room is gone.
         self.assertFalse(self.turn(4, 9, self.row(3), small))
 
+    def test_nobody_passes_a_new_tip(self):
+        self.assertFalse(self.turn(4, 9, dict(self.row(6), kind="tip"), self.row(2)))
+        self.assertTrue(self.turn(4, 9, dict(self.row(6), kind="seal"), self.row(2)))
+
     def test_processors_count_too_but_never_stop_everything(self):
         self.assertFalse(self.turn(20, 1, self.row(1, 2)))
         self.assertTrue(self.turn(20, 2, self.row(1, 2)))

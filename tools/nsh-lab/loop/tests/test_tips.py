@@ -206,7 +206,7 @@ class RefitTests(unittest.TestCase):
         for path, plain in (("packages/nsh/src/app/a.tsx", True), ("packages/nsh/units/a/react.json", True), ("packages/nsh/tests/fixtures/a.png", True), ("tools/nsh-lab/loop/worker.py", True),
                             ("packages/nsh/ext/openchamber-native/DOCUMENTATION.md", True), ("packages/nsh/ext/openchamber-native/src/lib.rs", False), ("packages/nsh/patches/nsh/a.patch", False),
                             ("packages/nsh/patches/nsh/a.d.ts", False), ("packages/nsh/nsh.json", False), ("packages/nsh/package.json", False), ("bun.lock", False), ("packages/ui/src/a.ts", False),
-                            ("packages/nsh/src/icon.png", False), ("packages/nsh/tools/i18n/codegen.mjs", False), ("packages/nsh/scripts/nsh", False), ("scripts/design/shots.mjs", False)):
+                            ("packages/nsh/src/icon.png", False), ("packages/nsh/tools/i18n/codegen.mjs", False), ("packages/nsh/scripts/nsh", False), ("scripts/design/shots.mjs", False), ("scripts/reference/unit-dump.mjs", True), ("scripts/build.mjs", False)):
             with self.subTest(path):
                 self.assertEqual(self.w.plain_changes(self.git, first, self.commit(**{path: str(time.time_ns())})) is not None, plain)
                 subprocess.run([*self.git, "reset", "-q", "--hard", first], check=True)

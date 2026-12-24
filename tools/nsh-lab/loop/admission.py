@@ -150,7 +150,8 @@ class Line:
             return gib >= row["need"] and (cores >= row["cores"] or running < max(2, os.cpu_count() // 8))
         for row in ahead:
             starts = fits(row)
-            if starts or time.time() - row["since"] > PATIENCE:
+            # Nobody passes a new tip that compiles nothing: it takes half a minute, and everybody works on an old one until then.
+            if starts or row.get("kind") == "tip" or time.time() - row["since"] > PATIENCE:
                 gib, cores, running = gib - row["need"], cores - row["cores"], running + starts
         return fits(mine)
 

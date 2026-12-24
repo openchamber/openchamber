@@ -1237,7 +1237,7 @@ def share(last, stage):
 
 
 # What a place takes over from its author without a build. Everything else, such as packages/ui, needs the whole one.
-PLAIN = re.compile(r"(?:tools/nsh-lab|docs|\.agents)/.+|(?:[^/]+/)*[^/]+\.md"
+PLAIN = re.compile(r"(?:tools/nsh-lab|scripts/reference|docs|\.agents)/.+|(?:[^/]+/)*[^/]+\.md"
                    r"|packages/nsh/(?:src|harness|tools)/.+\.(?:tsx?|m?js|json|py|xz)|packages/nsh/(?:tests|snapshots|units|reference)/.+")
 # What makes the translations, and what our Rust takes into itself.
 COMPILED = ("packages/nsh/tools/i18n/", "packages/nsh/tests/fixtures/transcript-small/")
