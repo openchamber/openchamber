@@ -211,6 +211,14 @@ function splitCheckContexts(contexts: CheckContext[]) {
 
 const PASSING_CONCLUSIONS = new Set(['success', 'neutral', 'skipped']);
 
+export function unpassedCheckNames(contexts: CheckContext[]) {
+  const { checkRuns, statuses } = splitCheckContexts(contexts);
+  return [...new Set([
+    ...dedupeCheckRuns(checkRuns).filter((run) => !run.conclusion || !PASSING_CONCLUSIONS.has(run.conclusion)).map((run) => run.name),
+    ...statuses.filter((status) => status.state !== 'success').map((status) => status.name),
+  ])];
+}
+
 function failedCheckNames(contexts: CheckContext[]) {
   const { checkRuns, statuses } = splitCheckContexts(contexts);
   return [...new Set([

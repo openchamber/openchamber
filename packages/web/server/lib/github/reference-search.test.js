@@ -570,6 +570,23 @@ describe('fetchReferenceDetail', () => {
     expect(closed.pull?.canDismissReviews).toBe(canDismissReviews === undefined ? undefined : false);
   });
 
+  it('carries the bypass GitHub allows the viewer, and leaves it out when that read fails', async () => {
+    const answering = (bypass) => ({
+      graphql: async (query) => {
+        if (query.includes('query MergeBypassHolds')) throw new Error('not allowed');
+        if (query.includes('query MergeBypass(')) return bypass();
+        return query.includes('query ReferenceThreads') ? threadAnswer(pull()) : { repository: { issueOrPullRequest: pull() } };
+      },
+    });
+    const allowed = () => ({ repository: { pullRequest: {
+      state: 'OPEN', isDraft: false, headRefOid: 'abc1234', mergeable: 'MERGEABLE', mergeStateStatus: 'BLOCKED',
+      viewerCanMergeAsAdmin: true, isInMergeQueue: false, mergeQueue: null,
+    } } });
+    const read = (bypass) => fetchReferenceDetail({ octokit: answering(bypass), owner: 'acme', repo: 'app', number: 9 });
+    expect((await read(allowed)).pull.mergeBypass).toEqual({ headSha: 'abc1234', holds: [{ kind: 'unknown' }] });
+    expect((await read(() => { throw new Error('timeout'); })).pull).not.toHaveProperty('mergeBypass');
+  });
+
   it('merges a PR review into its comments, oldest first, with size and review', async () => {
     const detail = await fetchReferenceDetail({ octokit: graphqlReturning(pull([
       { author, body: '', state: 'COMMENTED', createdAt: '2026-10-01T09:00:00Z', url: 'r1' },

@@ -25,7 +25,7 @@ import {
     type ReferencePickerItem,
     type ReferencePickerSelection,
 } from '@/components/references/referencePickerItems';
-import { branchWriteAllowed } from '@/components/references/referenceControls';
+import { pullWriteAccess } from '@/components/references/referenceControls';
 import { itemDirectory } from '@/components/references/acrossRepositories';
 import { usePreviewReturnScroll } from '@/components/references/usePreviewReturnScroll';
 import { forgetRepositoryPullStatus, forgetRepositoryPullStatuses, refreshTrackerBoard, useRepositoryAcrossReferenceList, useTrackerItemDetail, useRepositoryHostProvider, useRepositoryReadContext, useRepositoryReferenceList } from '@/components/references/referenceSources';
@@ -537,7 +537,7 @@ const SourceBoardBody: React.FC<{
             project={actionProject}
             context={readContext}
             onStartWorktree={(target, selection) => setWorktreeRequest({ project: target, selection })}
-            onChanged={refreshRepositoryItem} branchWriteAccess={branchWriteAllowed(browser.repositoryDetail)}
+            onChanged={refreshRepositoryItem} {...pullWriteAccess(browser.repositoryDetail)}
             startIn={startIn}
             onLeave={onLeave}
             worktreeAvailable={!readsNestedRepository && !previewLinked}

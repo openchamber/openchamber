@@ -1233,6 +1233,16 @@ describe('createWebSourceControlAPI', () => {
     }));
   });
 
+  it('names a rule bypass only when the merge asks for one', async () => {
+    runtimeFetchMock.mockImplementation(async () => Response.json(mutationReceipt({ merged: true })));
+    const api = createWebSourceControlAPI({ fetch: runtimeFetchMock });
+    await api.changeRequestMerge({ ...mutationContext, method: 'squash' });
+    await api.changeRequestMerge({ ...mutationContext, method: 'squash', bypassRules: true });
+    const bodies = runtimeFetchMock.mock.calls.map(([, init]) => String(init?.body));
+    expect(bodies[0]).not.toContain('bypass');
+    expect(bodies[1]).toContain('"bypassRules":true');
+  });
+
   it('sends an issue and a discussion edit to their own routes', async () => {
     runtimeFetchMock
       .mockResolvedValueOnce(Response.json(mutationReceipt()))

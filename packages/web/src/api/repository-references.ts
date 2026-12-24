@@ -197,6 +197,13 @@ const referenceDetailResultSchema = z.discriminatedUnion('connected', [
             head: z.string(),
           })),
         }).nullable().optional().catch(undefined),
+        mergeBypass: z.object({
+          headSha: z.string().min(1),
+          holds: z.array(z.union([
+            z.object({ kind: z.literal('checks'), names: z.array(z.string()) }),
+            z.object({ kind: z.enum(['review', 'changes_requested', 'conversations', 'behind', 'queue', 'unknown']) }),
+          ])).min(1),
+        }).optional().catch(undefined),
       }).nullable(),
       discussion: z.object({ canComment: z.boolean(), canClose: z.boolean(), canReopen: z.boolean() }).optional(),
     }).nullable(),
