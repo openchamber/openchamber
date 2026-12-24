@@ -475,9 +475,8 @@ export function SettingsCheckboxRow(props: SettingsCheckboxRowProps) {
             class="absolute inset-0"
           />
         ) : null}
-        <View class={hasDescription ? "mt-0.5 self-start" : "self-center"}>
-          <Checkbox testID={props.controlTestID ?? part(testID, "checkbox")} checked={props.checked} onChange={onChange} disabled={disabled} ariaLabel={ariaLabel} />
-        </View>
+        <Checkbox testID={props.controlTestID ?? part(testID, "checkbox")} checked={props.checked} onChange={onChange} disabled={disabled} ariaLabel={ariaLabel}
+          wrapperClass={hasDescription ? "mt-0.5 self-start" : "self-center"} />
         <View class="flex min-w-0 shrink flex-col">
           <View testID={part(testID, "label-row")} class="flex flex-row min-w-0 items-center gap-1.5">
             <Content node={label} class={cx(SETTINGS_FIELD_LABEL_CLASS, "shrink", disabled && "opacity-60")} testID={part(testID, "label")} />

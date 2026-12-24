@@ -1,7 +1,7 @@
 import { cleanup, colorScheme, Image, keymap, signal, View } from "nsh";
 import { Checkbox as BaseCheckbox } from "nsh/base";
 
-import { Icon } from "./icon";
+import { icons } from "./icons";
 
 export type CheckboxProps = {
   checked: boolean;
@@ -10,6 +10,7 @@ export type CheckboxProps = {
   indeterminate?: boolean;
   ariaLabel?: string;
   class?: string;
+  wrapperClass?: string;
   iconClass?: string;
   testID?: string;
   variant?: "default" | "native";
@@ -23,20 +24,21 @@ const NATIVE_CHECK_MARK = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="
 export const NATIVE_CHECKBOX =
   "size-[13px] items-center justify-center rounded-[2.5px] border border-machine-capability-border bg-machine-capability-bg checked:rounded-[2px] checked:border-transparent checked:bg-machine-capability-accent";
 
-export function NativeCheckMark() {
-  return <Image src={NATIVE_CHECK_MARK} fadeDuration={0} accessibilityElementsHidden class="size-[13px] shrink-0 text-machine-capability-mark tint-current" />;
+export function NativeCheckMark(props: { testID?: string }) {
+  return <Image testID={props.testID} src={NATIVE_CHECK_MARK} fadeDuration={0} accessibilityElementsHidden class="size-[13px] shrink-0 text-machine-capability-mark tint-current" />;
 }
 
 export function Checkbox(props: CheckboxProps) {
   const on = () => props.checked || props.indeterminate === true;
   const native = props.variant === "native";
+  const mark = () => props.testID ? `${props.testID}-mark` : undefined;
   const armed = signal(false);
   const armedFill = () => (colorScheme() === "dark" ? "#d1e6ff" : "#005cc8");
   let unbind: (() => void) | undefined;
   const release = () => { unbind?.(); unbind = undefined; };
   cleanup(release);
   return (
-    <View class="self-center shrink-0" onFocusIn={() => {
+    <View class={`shrink-0 ${props.wrapperClass ?? "self-center"}`} onFocusIn={() => {
       release();
       unbind = keymap.bind("enter", () => {}, { forFocus: true, when: "always", overFocused: true });
     }} onFocusOut={() => {
@@ -57,13 +59,9 @@ export function Checkbox(props: CheckboxProps) {
       indicatorClass={native
         ? `items-center justify-center ${on() ? "flex" : "hidden"} ${props.iconClass ?? ""}`
         : `items-center justify-center text-foreground ${on() ? "flex" : "hidden"} ${props.iconClass ?? ""}`}
-      indicator={
-        <View testID={props.testID && on() ? `${props.testID}-mark` : undefined}>
-          {native
-            ? <NativeCheckMark />
-            : <Icon name={props.indeterminate ? "subtract" : "check"} class="size-2.5 min-h-2.5 min-w-2.5" />}
-        </View>
-      }
+      indicator={() => !on() ? null : native
+        ? <NativeCheckMark testID={mark()} />
+        : <Image testID={mark()} src={icons[props.indeterminate ? "subtract" : "check"]} fadeDuration={0} class="shrink-0 size-2.5 min-h-2.5 min-w-2.5 tint-current" />}
     />
     </View>
   );

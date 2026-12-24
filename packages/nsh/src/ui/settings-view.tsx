@@ -131,6 +131,10 @@ function SettingsPageNavItem(props: {
   onSelect: () => void;
 }) {
   let row: ViewRef | null = null;
+  const badged = () => props.page.slug === "tunnel" || props.isNew;
+  const name = () => (
+    <Text class={`pointer-events-none min-w-0 shrink truncate ${props.mobile ? "text-[16px] leading-[23px]" : "text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]"} font-normal ${props.selected ? "text-interactive-selection-foreground" : "text-foreground"}`}>{pageTitle(props.page.slug)}</Text>
+  );
   return (
     <View ref={(view) => { row = view; }} testID={props.testID} role="button" focusable
       accessibilityLabel={pageName(props.page.slug, props.isNew)} accessibilityState={{ selected: props.selected }}
@@ -138,16 +142,16 @@ function SettingsPageNavItem(props: {
         if (!props.mobile) row?.focus();
         props.onSelect();
       }}
-      class={`h-11 w-full flex-row items-center overflow-hidden rounded-md px-3 sm:h-8 sm:px-2 ${props.selected ? "bg-oc-selected text-interactive-selection-foreground" : "text-foreground hover:bg-interactive-hover focus-visible:bg-interactive-hover"}`}>
-      <View class="pointer-events-none min-w-0 shrink flex-row items-center gap-2.5 sm:gap-2">
-        {props.page.slug === "mcp" ? <McpIcon class="size-[18px] shrink-0 sm:size-4" />
-          : props.page.icon ? <Image src={icons[props.page.icon]} class="size-[18px] shrink-0 tint-current sm:size-4" accessibilityElementsHidden /> : null}
-        <View class="min-w-0 shrink flex-row items-center gap-1.5">
-          <Text class={`min-w-0 shrink truncate ${props.mobile ? "text-[16px] leading-[23px]" : "text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]"} font-normal ${props.selected ? "text-interactive-selection-foreground" : "text-foreground"}`}>{pageTitle(props.page.slug)}</Text>
+      class={`h-11 w-full flex-row items-center gap-2.5 overflow-hidden rounded-md px-3 sm:h-8 sm:gap-2 sm:px-2 ${props.selected ? "bg-oc-selected text-interactive-selection-foreground" : "text-foreground hover:bg-interactive-hover focus-visible:bg-interactive-hover"}`}>
+      {props.page.slug === "mcp" ? <McpIcon class="pointer-events-none size-[18px] shrink-0 sm:size-4" />
+        : props.page.icon ? <Image src={icons[props.page.icon]} class="pointer-events-none size-[18px] shrink-0 tint-current sm:size-4" accessibilityElementsHidden /> : null}
+      <If when={badged()} else={<>{name()}</>}>
+        <View class="pointer-events-none min-w-0 shrink flex-row items-center gap-1.5">
+          {name()}
           {props.page.slug === "tunnel" ? <SettingsBadge>{t("settings.view.badge.beta")}</SettingsBadge> : null}
           {props.isNew ? <SettingsBadge>{t("settings.view.badge.new")}</SettingsBadge> : null}
         </View>
-      </View>
+      </If>
     </View>
   );
 }

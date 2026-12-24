@@ -29,4 +29,14 @@ describe("EnvironmentVariablesSettings", () => {
     expect(app.count(`id:${ENVIRONMENT_SETTINGS_ID}-failed`)).toBe(0);
     expect(app.count(`id:${ENVIRONMENT_SETTINGS_ID}-restart-row`)).toBe(0);
   });
+
+  test("a half-typed new variable stays while another one is removed", async () => {
+    const app = await openUnit("environment-variables-settings");
+    const editor = `id:${ENVIRONMENT_SETTINGS_ID}-editor`;
+    await app.waitUntil(() => app.shows(`${editor}-row-ANTHROPIC_BASE_URL-remove`));
+    await app.type(`${editor}-name`, "HALF_TYPED");
+    await app.press(`${editor}-row-ANTHROPIC_BASE_URL-remove`);
+    await app.waitUntil(() => !app.shows(`${editor}-row-ANTHROPIC_BASE_URL`));
+    expect(app.value(`${editor}-name`)).toBe("HALF_TYPED");
+  });
 });

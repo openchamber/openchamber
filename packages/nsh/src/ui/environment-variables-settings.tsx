@@ -1,4 +1,4 @@
-import { cleanup, signal, Text, View } from "nsh";
+import { cleanup, computed, signal, Text, View } from "nsh";
 
 import { reportSettingsSaveState } from "@/lib/persistence";
 
@@ -69,6 +69,7 @@ export function EnvironmentVariablesSettings(props: EnvironmentVariablesSettings
     }
   };
 
+  const failed = computed(() => load().state === "failed");
   const ready = () => {
     const current = load();
     return current.state === "ready" ? current : null;
@@ -83,11 +84,12 @@ export function EnvironmentVariablesSettings(props: EnvironmentVariablesSettings
     >
       <View testID={props.testID} class="gap-3">
         {props.enterpriseMode ? <Text class={SETTINGS_HELPER_CLASS}>{t("settings.environment.user.enterpriseNote")}</Text> : null}
-        {load().state === "failed" ? (
+        {failed() ? (
           <Text testID={part("failed")} class="text-[12.5px] leading-[18px] text-status-error">{t("settings.environment.editor.loadFailed")}</Text>
         ) : (
           <>
             <EnvironmentVariablesEditor
+              testID={part("editor")}
               names={ready()?.names ?? []}
               disabled={!ready()}
               onSet={(name: string, value: string) => save({ variables: { [name]: value } })}
