@@ -86,7 +86,7 @@ export function GitHeaderFixture() {
   return (
     <View testID="fixture" class="self-start items-start gap-3 bg-background p-4 text-foreground antialiased">
       {gitHeaderFrames(String(host.params.state ?? "")).map((state) => (
-        <View testID={`${state.id}-frame`} style={{ width: state.panel && host.params.narrow === "true" ? 560 : state.width, direction: state.direction }}>
+        <View testID={`${state.id}-frame`} style={{ width: state.panel && host.params.narrow === "true" ? 360 : state.width, direction: state.direction }}>
           {state.panel ? <Panel state={state} /> : <Case state={state} />}
         </View>
       ))}

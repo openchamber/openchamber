@@ -51,17 +51,17 @@ describe("GitPage", () => {
 
   test("setting a default goes through the store and says so", async () => {
     const app = await openUnit(UNIT);
-    await app.press("id:git-page-base-row-github-more");
-    await app.waitFor("id:git-page-base-row-github-menu-default");
-    await app.press("id:git-page-base-row-github-menu-default");
+    await app.rightClick("id:git-page-base-row-github");
+    await app.waitFor("id:git-page-base-row-github-context-default");
+    await app.press("id:git-page-base-row-github-context-default");
     await app.waitUntil(() => probeCount(app, "git-page-base:default:github") === 1);
   });
 
   test("deleting asks first, then removes the profile", async () => {
     const app = await openUnit(UNIT);
-    await app.press("id:git-page-base-row-work-more");
-    await app.waitFor("id:git-page-base-row-work-menu-delete");
-    await app.press("id:git-page-base-row-work-menu-delete");
+    await app.rightClick("id:git-page-base-row-work");
+    await app.waitFor("id:git-page-base-row-work-context-delete");
+    await app.press("id:git-page-base-row-work-context-delete");
     await app.waitFor("id:git-page-base-delete-dialog");
     await app.press("id:git-page-base-delete-confirm");
     await app.waitUntil(() => probeCount(app, "git-page-base:delete:work") === 1);
@@ -70,8 +70,8 @@ describe("GitPage", () => {
 
   test("the system identity cannot be deleted", async () => {
     const app = await openUnit(UNIT);
-    await app.press("id:git-page-base-row-global-more");
-    await app.waitFor("id:git-page-base-row-global-menu-default");
-    expect(app.count("id:git-page-base-row-global-menu-delete")).toBe(0);
+    await app.rightClick("id:git-page-base-row-global");
+    await app.waitFor("id:git-page-base-row-global-context-default");
+    expect(app.count("id:git-page-base-row-global-context-delete")).toBe(0);
   });
 });

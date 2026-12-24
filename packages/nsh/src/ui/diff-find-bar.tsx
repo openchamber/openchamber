@@ -140,7 +140,7 @@ export function DiffFindBar(props: DiffFindBarProps) {
           />
           <FieldEdges radius={7} />
         </View>
-        <View testID={id("count")} class="min-w-12 shrink px-1" accessibilityLiveRegion="polite" accessibilityLabel={countLabel()}>
+        <View testID={id("count")} class="min-h-px min-w-12 shrink px-1" accessibilityLiveRegion="polite" accessibilityLabel={countLabel()}>
           {countText() ? (
             <Text class={`${MICRO} text-center text-muted-foreground tabular-nums`}>{countText()}</Text>
           ) : null}

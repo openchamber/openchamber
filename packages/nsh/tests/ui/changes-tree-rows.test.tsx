@@ -57,16 +57,16 @@ describe("ChangesTreeRows", () => {
 
   test("stage and revert each act once; a revert in flight is disabled", async () => {
     const app = await openUnit("changes-tree-rows");
-    await app.press("id:changes-tree-rows-modified-stage");
+    await app.press("id:changes-tree-rows-modified-lane-stage");
     expect(probeCount(app, "stage:changes-tree-rows-modified")).toBe(1);
-    await app.press("id:changes-tree-rows-modified-revert");
+    await app.press("id:changes-tree-rows-modified-lane-revert");
     expect(probeCount(app, "revert:changes-tree-rows-modified")).toBe(1);
-    expect(app.accessibility("id:changes-tree-rows-reverting-revert")?.disabled).toBe(true);
-    await expect(app.press("id:changes-tree-rows-reverting-revert")).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
+    expect(app.accessibility("id:changes-tree-rows-reverting-lane-revert")?.disabled).toBe(true);
+    await expect(app.press("id:changes-tree-rows-reverting-lane-revert")).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
     expect(probeCount(app, "revert:changes-tree-rows-reverting")).toBe(0);
     expect(probeCount(app, "view:changes-tree-rows-modified")).toBe(0);
-    expect(app.count("id:changes-tree-rows-untracked-revert")).toBe(0);
-    expect(app.accessibility("id:changes-tree-rows-staged-stage")?.name).toBe("Unstage");
+    expect(app.count("id:changes-tree-rows-untracked-lane-revert")).toBe(0);
+    expect(app.accessibility("id:changes-tree-rows-staged-lane-stage")?.name).toBe("Unstage");
   });
 
   test("a directory row toggles, names its action, and shows its file count only while collapsed", async () => {

@@ -31,6 +31,7 @@ export type MobileSheetRowProps = {
   icon?: IconName;
   leading?: JSX.Element;
   meta?: string;
+  trailing?: JSX.Element;
   action?: JSX.Element;
   selected?: boolean;
   destructive?: boolean;
@@ -70,6 +71,7 @@ export function MobileSheetRow(props: MobileSheetRowProps) {
         {props.icon ? <Icon name={props.icon} class={`size-4 ${iconTone()}`} /> : props.leading}
         {props.content ? <View class="min-w-0 flex-1 flex-row items-center">{props.content}</View> : <Text class="min-w-0 flex-1 truncate text-start" style={props.labelDirection ? { writingDirection: props.labelDirection } : undefined}>{props.label}</Text>}
         {props.meta ? <Text class="shrink-0 font-normal text-muted-foreground">{props.meta}</Text> : null}
+        {props.trailing}
         {props.selected ? <Icon name="check" class="size-4" /> : null}
       </View>
       {props.action}

@@ -282,7 +282,7 @@ export function WalkthroughView(props: WalkthroughViewProps) {
   const header = () => (
     <ContextPanelHeaderToolbar>
       <View testID={part("header")} class={cx("min-w-0 flex-row overflow-hidden", props.inPanelHeader ? "flex-1" : "shrink-0 border-b border-oc-edge")} onLayout={({ bounds }) => fit.onAvailable(bounds.size.width)}>
-      <View class={cx("grow flex-row items-center gap-2", fit.isLast() ? "min-w-0 shrink" : "shrink-0", props.inPanelHeader ? "py-1 pe-1" : "px-3 py-2")} onLayout={({ bounds }) => fit.onContent(bounds.size.width)}>
+      <View class={cx("grow flex-row items-center gap-2", fit.isLast() ? "min-w-0 shrink" : "shrink-0", props.inPanelHeader ? "py-1 pe-1" : "px-3 py-2")} ref={fit.row} onLayout={fit.onContent}>
         {props.repository?.repositoryOptions ? (
           <View class="shrink-0">
             <NestedRepoPicker repositories={props.repository.repositoryOptions} selectedRepository={props.repository.gitDirectory} repositoryRoot={root()}

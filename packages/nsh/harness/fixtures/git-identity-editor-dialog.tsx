@@ -5,6 +5,7 @@ import { Button } from "../../src/ui/button";
 import { GitIdentityEditorDialog } from "../../src/ui/git-identity-editor-dialog";
 import { gitIdentityEditorDialogStates, profileById } from "../../src/ui/git-identity-editor-dialog.states";
 import type { GitIdentityEditorDialogState } from "../../src/ui/git-identity-editor-dialog.states";
+import { Toaster } from "../../src/ui/sonner";
 import { probe } from "../probe";
 
 function EditorFrame(props: { state: GitIdentityEditorDialogState }) {
@@ -60,6 +61,7 @@ export function GitIdentityEditorDialogFixture() {
           <EditorFrame state={state} />
         </View>
       ))}
+      <Toaster />
     </View>
   );
 }

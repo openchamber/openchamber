@@ -1,4 +1,4 @@
-import { computed, effect, signal, Text, untracked, View } from "nsh";
+import { batch, computed, effect, signal, Text, untracked, View } from "nsh";
 import type { JSX, ViewRef } from "nsh";
 
 import type { DiffViewMode } from "@/components/chat/message/types";
@@ -345,11 +345,11 @@ export function MultiFileDiffEntry(props: MultiFileDiffEntryProps) {
     return () => untracked(() => register(path, null));
   });
 
-  const invalidate = () => {
+  const invalidate = () => batch(() => {
     localFailure.set(null);
     localRead.set(null);
     retryNonce.set(retryNonce() + 1);
-  };
+  });
   const applyHunk = async (index: number, action: HunkDiffAction) => {
     const path = props.file.path;
     const directory = props.directory;

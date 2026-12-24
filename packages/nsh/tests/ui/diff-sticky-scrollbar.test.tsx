@@ -57,6 +57,7 @@ describe("DiffStickyScrollbar", () => {
   test("positions tracks over their physical columns, including in an RTL frame", async () => {
     const app = await openUnit(unit);
     for (const { id, columns, tall } of diffStickyScrollbarStates) {
+      if (tall) await app.scroll(`id:${id}-${columns?.[0]?.id}`, 100 + 10 - diffViewportHeight);
       const frame = app.layout(`id:${id}-frame`);
       if (!frame) throw new Error(`Missing ${id} frame`);
       for (const column of columns ?? []) {
@@ -86,9 +87,9 @@ describe("DiffStickyScrollbar", () => {
       expect(app.accessibility(`${unified}-${id}`)).toMatchObject({ role: "button", label });
     }
     expect(app.count("role:scrollbar")).toBe(0);
-    await app.drag(`${unified}-unified`, { x: 45 });
+    await app.drag(`${unified}-thumb`, { x: 45 });
     await app.waitFor(`${unified}-offset`);
-    expect(app.layout(`${unified}-offset`)?.width).toBeGreaterThan(0);
+    expect(app.layout(`${unified}-offset`)?.width).toBe(135);
   });
 
   for (const scenario of interactions) {

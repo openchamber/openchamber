@@ -9,7 +9,7 @@ import { openUnit, probeCount } from "../helpers/open-unit";
 
 const id = (suffix: string) => `multirun-branch-selector-${suffix}`;
 const selector = (suffix: string) => `id:${id(suffix)}`;
-const disabled = new Set(["loading", "loading-status", "not-git", "no-directory", "unknown", "disabled"].map(id));
+const disabled = new Set(["loading", "loading-status", "not-git", "no-directory", "unknown", "disabled", "rtl"].map(id));
 const prompt = "Select source branch...";
 
 describe("BranchSelector (multirun)", () => {

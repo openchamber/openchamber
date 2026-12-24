@@ -46,7 +46,7 @@ describe("CommitComparisonSelector", () => {
       expect(app.count("role:dialog[Select commit]")).toBe(mode === "phone" ? 1 : 0);
       if (mode === "phone") {
         expect(app.accessibility("label:Close")).toMatchObject({ role: "button", name: "Close" });
-        await app.press(search);
+        await app.type(search, "");
       }
       expect(app.accessibility(search)?.name).toBe("Search commits...");
       const options = JSON.stringify(app.accessibility(`id:${picker}-commits-root`));

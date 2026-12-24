@@ -41,7 +41,8 @@ describe("GitOperationStatus", () => {
   test("a restored reference shows uncertainty and never offers to cancel a transfer it hasn't read", async () => {
     const app = await openUnit("git-operation-status");
     const panel = selector("restored");
-    expect(app.shows(`${selector("restored", "restored-0-reference")} >> text:git_saved`)).toBe(true);
+    expect(app.shows(`${panel} >> text:git_saved`)).toBe(true);
+    expect(app.accessibility(selector("restored", "restored-0-reference"))?.name).toBe("git_saved");
     expect(app.shows(selector("restored", "restored-1-status"))).toBe(true);
     expect(app.count(`${panel} >> text:Status unknown`)).toBe(2);
     expect(app.count(`${panel} >> text:Checking the previous Git transfer…`)).toBe(1);

@@ -587,7 +587,7 @@ export function GitHeader(props: GitHeaderProps) {
         <>
           <ContextPanelHeaderToolbar>
             <View class="min-w-0 flex-1 flex-row overflow-hidden" onLayout={({ bounds }) => fit.onAvailable(bounds.size.width)}>
-              <View class={cx("grow flex-row items-center gap-1.5 pe-1", fit.isLast() ? "min-w-0 shrink" : "shrink-0")} onLayout={({ bounds }) => fit.onContent(bounds.size.width)}>
+              <View class={cx("grow flex-row items-center gap-1.5 pe-1", fit.isLast() ? "min-w-0 shrink" : "shrink-0")} ref={fit.row} onLayout={fit.onContent}>
                 {props.scopeControl}
                 <View class="min-w-0 flex-1" />
                 <SpaceApplyButton directory={props.directory} compact={fit.step() >= 2} />

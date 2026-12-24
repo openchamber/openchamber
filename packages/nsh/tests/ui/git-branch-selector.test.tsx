@@ -224,7 +224,7 @@ describe("BranchSelector", () => {
     const mobile = `${UNIT}-mobile`;
     expectControl(app, node(mobile), "button", "main");
     expectControl(app, node("panel-close"), "button", "Close");
-    expectControl(app, node(`${mobile}-local-feature/review`), "button", "feature/review");
+    expectControl(app, node(`${mobile}-local-feature/review`), "button", "feature/review 1 commit not pushed");
     expect(app.accessibility(node(`${mobile}-panel`))?.name).toBe("Current branch");
     expect(app.accessibility(`id:${mobile}-search >> label:Search branches... >> nth=0`)?.name).toBe("Search branches...");
     await app.press(node("panel-close"));

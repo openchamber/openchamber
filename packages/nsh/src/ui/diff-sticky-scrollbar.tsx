@@ -43,6 +43,7 @@ export function DiffStickyScrollbar(props: DiffStickyScrollbarProps) {
               axis="horizontal"
               mode="always"
               minThumbLength={20}
+              thumbTestID={props.testID && `${props.testID}-thumb`}
               focusable={false}
               class="h-full w-full justify-end"
               thumbClass="h-1.5 rounded-full bg-oc-scrollbar-thumb hover:bg-oc-scrollbar-thumb-hover active:bg-oc-scrollbar-thumb-hover"

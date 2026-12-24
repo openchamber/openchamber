@@ -40,7 +40,8 @@ describe("ChangesPanel", () => {
     const app = await openUnit("changes-panel");
     expect(app.count("id:changes-panel-base-item-6")).toBe(1);
     expect(app.count("id:changes-panel-base-item-7")).toBe(0);
-    expect(app.count("id:changes-panel-base-revert-all")).toBe(1);
+    expect(app.count("id:changes-panel-revert-in-revert-all")).toBe(1);
+    expect(app.count("id:changes-panel-base-revert-all")).toBe(0);
     expect(app.count("id:changes-panel-working-only-revert-all")).toBe(0);
     expect(app.count("id:changes-panel-empty-item-0")).toBe(0);
   });
@@ -53,13 +54,13 @@ describe("ChangesPanel", () => {
 
   test("Revert all asks first; cancelling reverts nothing, confirming reverts every change once", async () => {
     const app = await openUnit("changes-panel");
-    await app.press("id:changes-panel-base-revert-all");
-    await app.waitFor("id:changes-panel-base-revert-all-cancel");
-    await app.press("id:changes-panel-base-revert-all-cancel");
-    expect(probeCount(app, "changes-panel-base:revertAll:5")).toBe(0);
-    await app.press("id:changes-panel-base-revert-all");
-    await app.press("id:changes-panel-base-revert-all-confirm");
-    await app.waitUntil(() => probeCount(app, "changes-panel-base:revertAll:5") === 1);
+    await app.press("id:changes-panel-revert-in-revert-all");
+    await app.waitFor("id:changes-panel-revert-in-revert-all-cancel");
+    await app.press("id:changes-panel-revert-in-revert-all-cancel");
+    expect(probeCount(app, "changes-panel-revert-in:revertAll:5")).toBe(0);
+    await app.press("id:changes-panel-revert-in-revert-all");
+    await app.press("id:changes-panel-revert-in-revert-all-confirm");
+    await app.waitUntil(() => probeCount(app, "changes-panel-revert-in:revertAll:5") === 1);
   });
 
   test("the file list is a list named for screen readers", async () => {

@@ -65,10 +65,12 @@ function BlockedNotice(props: { notice: string; mobile?: boolean; testID?: strin
   );
 }
 
+const unpushedLabel = (count: number) => count === 1
+  ? t("gitView.branch.unpushedSingle")
+  : t("gitView.branch.unpushedPlural", { count });
+
 function UnpushedCount(props: { count: number; testID?: string }) {
-  const label = () => props.count === 1
-    ? t("gitView.branch.unpushedSingle")
-    : t("gitView.branch.unpushedPlural", { count: props.count });
+  const label = () => unpushedLabel(props.count);
   return (
     <Tooltip
       triggerClass={`shrink-0 flex-row items-center gap-1 rounded-full px-1.5 py-0.5 text-muted-foreground ${CAPTION}`}
@@ -308,7 +310,13 @@ export function BranchSelector(props: BranchSelectorProps) {
       rowTestID={id(`${section}-${branch}-frame`)}
       label={branch}
       selected={props.currentBranch === branch}
-      meta={ahead(branch) > 0 ? COUNT.format(ahead(branch)) : undefined}
+      accessibilityLabel={ahead(branch) > 0 ? `${branch} ${unpushedLabel(ahead(branch))}` : undefined}
+      trailing={ahead(branch) > 0 ? (
+        <View class="shrink-0 flex-row items-center gap-1">
+          <Icon name="arrow-up" class="size-3 text-muted-foreground" />
+          <Text testID={id(`${section}-${branch}-ahead`)} class={`font-normal text-muted-foreground ${CAPTION}`}>{COUNT.format(ahead(branch))}</Text>
+        </View>
+      ) : undefined}
       onPress={() => checkout(branch)}
     />
   );
@@ -397,7 +405,11 @@ export function BranchSelector(props: BranchSelectorProps) {
       <DropdownMenu
         testID={id("menu")}
         open={open()}
-        onOpenChange={changeOpen}
+        onOpenChange={(next, reason) => {
+          if (reason === "cancel" && createFocused() === "name") {
+            if (!composing()) cancelCreate();
+          } else changeOpen(next);
+        }}
         align="start"
         contentClass="w-72 p-0"
         trigger={trigger(false)}

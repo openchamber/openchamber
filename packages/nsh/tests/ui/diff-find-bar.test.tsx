@@ -62,7 +62,14 @@ describe("DiffFindBar", () => {
         expect(app.count(`id:${id}`)).toBe(1);
         expect(app.value(`id:${id}-input`)).toBe(props.query);
       }
-      expectReferenceBoxes(app, reference);
+      const emptyCounts = reference.nodes
+        .filter(({ testID, bounds }) => testID.endsWith("-count") && bounds.height === 0)
+        .map(({ testID }) => testID);
+      expectReferenceBoxes(app, reference, emptyCounts);
+      for (const id of emptyCounts) {
+        expect(app.layout(`id:${id}`)?.height).toBe(1);
+        expect(app.viewStyle(`id:${id}`)?.backgroundColor ?? null).toBeNull();
+      }
       const texts = app.texts();
       for (const node of reference.nodes) if (node.text) expect(texts).toContain(node.text);
       expect(app.accessibility(part("empty", "input"))?.name).toBe("Rechercher dans les modifications");
@@ -121,7 +128,7 @@ describe("DiffFindBar", () => {
     const app = await english();
     if (!headless(app)) return;
     await app.compose(part("empty", "input"), "k");
-    await app.submit(part("empty", "input"));
+    await app.keyboard.press("enter");
     expect(probeCount(app, `${state("empty")}:next`)).toBe(0);
     expect(app.count(`id:${state("empty")}`)).toBe(1);
   });

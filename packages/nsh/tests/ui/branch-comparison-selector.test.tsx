@@ -146,14 +146,21 @@ describe("BranchComparisonSelector", () => {
     await app.keyboard.press("return");
     expect(app.shows(`${row("automatic")}-check`)).toBe(true);
     expect(app.shows(`${row("refs/remotes/origin/main")}-check`)).toBe(false);
+    const fill = (ref: string) => app.viewStyle(row(ref))?.backgroundColor ?? null;
+    const highlight = fill("automatic");
+    expect(highlight).not.toBeNull();
+    const expectHighlighted = (ref: string) => {
+      const refs = ["automatic", "refs/heads/main", "refs/remotes/origin/main"];
+      expect(refs.filter((candidate) => fill(candidate) === highlight)).toEqual([ref]);
+    };
     await app.keyboard.press("cmd+down");
-    expect(app.accessibility("role:option[origin/main]")?.selected).toBe(true);
+    expectHighlighted("refs/remotes/origin/main");
     await app.keyboard.press("alt+up");
-    expect(app.accessibility("role:option[Automatic]")?.selected).toBe(true);
+    expectHighlighted("automatic");
     await app.keyboard.press("alt+down");
-    expect(app.accessibility("role:option[main]")?.selected).toBe(true);
+    expectHighlighted("refs/heads/main");
     await app.keyboard.press("cmd+up");
-    expect(app.accessibility("role:option[Automatic]")?.selected).toBe(true);
+    expectHighlighted("automatic");
     await app.type(SEARCH, "main");
     expect(app.shows(row("automatic"))).toBe(false);
     await app.press(row("refs/heads/main"));
