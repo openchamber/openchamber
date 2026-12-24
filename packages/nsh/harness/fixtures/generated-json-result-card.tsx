@@ -14,15 +14,17 @@ export function GeneratedJsonResultCardFixture() {
         <View class="flex-row items-start gap-3">
           {row.map(({ id, width, direction, props, clipboardFails }) => (
             <View testID={`${id}-frame`} style={{ width, direction }}>
-              <GeneratedJsonResultCard
-                {...props}
-                testID={id}
-                copyTextToClipboard={async (text) => {
-                  probe(`copy:${id}`)();
-                  probe(`payload:${id}:${JSON.stringify(text)}`)();
-                  return { ok: !clipboardFails && await Clipboard.writeText(text) !== "failed" };
-                }}
-              />
+              <View class="my-4">
+                <GeneratedJsonResultCard
+                  {...props}
+                  testID={id}
+                  copyTextToClipboard={async (text) => {
+                    probe(`copy:${id}`)();
+                    probe(`payload:${id}:${JSON.stringify(text)}`)();
+                    return { ok: !clipboardFails && await Clipboard.writeText(text) !== "failed" };
+                  }}
+                />
+              </View>
             </View>
           ))}
         </View>

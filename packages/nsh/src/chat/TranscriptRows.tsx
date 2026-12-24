@@ -726,7 +726,7 @@ export function TextRow(props: {
     return source ? parseGeneratedJsonResult(source) : null;
   });
   return (
-    <View ref={(node: ViewRef) => view.set(node)} class="relative my-1" style={indent(props.row().depth)}>
+    <View ref={(node: ViewRef) => view.set(node)} class={result() ? "relative my-4" : "relative my-1"} style={indent(props.row().depth)}>
       <SelectionMark kind="answer" selection={props.selection} />
       <If when={result()} else={
         <ChatPartText

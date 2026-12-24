@@ -24,6 +24,8 @@ const reference = {
 async function openReview(scheme: "light" | "dark" = "light") {
   const app = await openUnit(unit, { colorScheme: scheme });
   await app.waitFor(`id:${form}`);
+  // The reviews appear after the locale loads, so openUnit could not fit the window to them.
+  await app.setViewport(1280, Math.max(800, Math.ceil(app.layout("id:fixture")?.height ?? 0)));
   return app;
 }
 

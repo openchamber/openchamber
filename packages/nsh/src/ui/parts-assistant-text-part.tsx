@@ -43,7 +43,7 @@ export default function AssistantTextPart(props: AssistantTextPartProps) {
     const generated = !isStreaming() && isFinalized() && !props.range ? parseGeneratedJsonResult(shown) : null;
     if (generated) {
       return (
-        <View testID={props.testID} class="relative my-1">
+        <View testID={props.testID} class="relative my-4">
           <GeneratedJsonResultCard result={generated} />
         </View>
       );

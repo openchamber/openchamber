@@ -112,7 +112,7 @@ export function GeneratedJsonResultCard(props: GeneratedJsonResultCardProps) {
   };
 
   return (
-    <View testID={props.testID} selectable class="group my-4 overflow-hidden rounded-2xl bg-oc-tile antialiased">
+    <View testID={props.testID} selectable class="group overflow-hidden rounded-2xl bg-oc-tile antialiased">
       <View class="flex-row items-center justify-between border-b border-oc-edge px-3 py-1.5">
         <Text testID={id("heading")} class="min-w-0 shrink font-mono text-[13px] leading-[19.5px] text-muted-foreground">
           {title()}

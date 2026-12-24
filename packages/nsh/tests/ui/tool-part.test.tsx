@@ -18,7 +18,7 @@ describe("ToolPart", () => {
 
   test("expands the pressed tool and reports its part ID once", async () => {
     const app = await openUnit("tool-part", { width: 600, height: 2400 });
-    const row = "id:tool-part-collapsed-row";
+    const row = "id:tool-part-collapsed-row-header";
     expect(app.accessibility(row)?.role).toBe("button");
     const before = app.layout("id:tool-part-collapsed")?.height ?? 0;
     await app.press(row);

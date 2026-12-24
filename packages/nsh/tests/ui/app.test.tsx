@@ -76,7 +76,7 @@ describe("Application startup", () => {
 
   test("CLI incompatibility replaces startup and reconnect returns to the same gate when still incompatible", async () => {
     const app = await openCase("compatibility");
-    const reconnect = target("compatibility-compatibility-reconnect");
+    const reconnect = target("compatibility-compatibility-check");
     await app.waitFor(reconnect);
     expect(app.count(target("compatibility"))).toBe(0);
     expect(app.accessibility(reconnect)?.name).toBe(t("opencodeCompatibility.reconnect"));

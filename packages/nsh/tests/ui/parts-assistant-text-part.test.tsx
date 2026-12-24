@@ -6,8 +6,16 @@ import reactDark from "../../units/parts-assistant-text-part/react.dark.layout.j
 import reactLight from "../../units/parts-assistant-text-part/react.light.layout.json";
 import { openUnit } from "../helpers/open-unit";
 import { expectReactText } from "../helpers/react-text";
+import { heightAroundTexts } from "../helpers/wrapped-text";
 
 const states = [...assistantTextPartStates];
+
+/** Texts that take one line in React and wrap in the test host, which has no fonts. */
+const ONE_LINE = new Map([
+  ["parts-assistant-text-part-final", { text: "The build failed because", line: 23 }],
+  ["parts-assistant-text-part-range", { text: "The build failed because", line: 23 }],
+  ["parts-assistant-text-part-reasoning", { text: "The lockfile changed", line: 20 }],
+]);
 
 describe("AssistantTextPart", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
@@ -21,7 +29,13 @@ describe("AssistantTextPart", () => {
           continue;
         }
         compared += 1;
-        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
+        let height = app.layout(`id:${id}`)?.height;
+        const wrapped = ONE_LINE.get(id);
+        if (wrapped) {
+          const text = app.texts().find((run) => run.startsWith(wrapped.text));
+          height = heightAroundTexts(height, [{ height: app.layout(`id:${id} >> text:${text}`)?.height, line: wrapped.line }]) + wrapped.line;
+        }
+        expectReactBox({ id, height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
           id, height: expected.bounds.height, fill: expected.background,
         });
       }

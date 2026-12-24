@@ -26,6 +26,7 @@ describe("GuestFileEditor", () => {
         }
         if (!expected) throw new Error(`Missing React loading state for ${id}`);
         const label = `${id}-label`;
+        await app.waitFor(`id:${label}`);
         if (!react.nodes.some((node: { testID: string | null }) => node.testID === label)) throw new Error(`Missing React loading label for ${id}`);
         expect(app.count(`id:${id}`)).toBe(1);
         expect(app.count(`id:${label}`)).toBe(1);

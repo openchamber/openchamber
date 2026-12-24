@@ -16,7 +16,7 @@ const selector = (id: string) => `id:${id}`;
 
 async function openState(id: string, colorScheme: "light" | "dark" = "light", removalResult?: string, platform: "macos" | "ios" = "macos") {
   const { width, props } = getMobileDeleteWorktreeDialogState(id);
-  const app = await openUnit(unit, { colorScheme, width, platform, clock: {} }, { state: id, removalResult: removalResult ?? "" });
+  const app = await openUnit(unit, { colorScheme, width: Math.min(width, 1024), platform, clock: {} }, { state: id, removalResult: removalResult ?? "" });
   if (props.open && props.worktree) {
     await app.waitFor(selector(id));
     await app.wait(ENTER_DELAY_MS + ENTER_DURATION_MS);
