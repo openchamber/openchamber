@@ -118,7 +118,7 @@ export function SortableItemsFixture() {
         <SortableContext items={states.map((state) => state.props.id)}>
           <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 12, padding: 16 }}>
             {states.map((state) => (
-              <div key={state.id} dir={state.direction} data-testid={`${state.id}-frame`} className="bg-sidebar ps-2.5 pe-2" style={{ width: state.width }}>
+              <div key={state.id} dir={state.direction} data-testid={`${state.id}-frame`} className="oc-workspace bg-sidebar ps-2.5 pe-2" style={{ width: state.width }}>
                 <Item state={state} />
               </div>
             ))}

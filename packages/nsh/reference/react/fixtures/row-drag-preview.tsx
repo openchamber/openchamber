@@ -21,7 +21,7 @@ function PreviewFrame({ id, width, direction, copy }: RowDragPreviewState) {
   }, [id, title]);
 
   return (
-    <div dir={direction} data-testid={`${id}-frame`} style={{ width, height: rowDragPreviewHeight }}>
+    <div dir={direction} data-testid={`${id}-frame`} className="oc-workspace" style={{ width, height: rowDragPreviewHeight }}>
       <div hidden>
         {copy === null ? <div ref={source} /> : (
           <div ref={source} className={`flex h-7 items-center gap-2 px-2 ${copy.selected ? "bg-interactive-selection" : ""}`}>

@@ -69,7 +69,7 @@ function ProviderLogos(props: { providerIDs: readonly string[]; ringClass: strin
     <View class="flex shrink-0 flex-row items-center">
       <Each of={props.providerIDs.slice(0, MAX_LOGOS)}>
         {(providerID, index) => (
-          <View class={cx("h-4 w-4 items-center justify-center rounded-full bg-sidebar border", props.ringClass, index() > 0 && "-ms-1")}>
+          <View class={cx("h-4 w-4 items-center justify-center rounded-full bg-oc-shell border", props.ringClass, index() > 0 && "-ms-1")}>
             <ProviderLogo providerId={providerID()} class="h-3 w-3" />
           </View>
         )}
@@ -194,7 +194,7 @@ export function RunSidebarRow(props: RunSidebarRowProps) {
       directoryIndicator={null}
       prBadge={null}
       zombieIndicator={null}
-      badges={<ProviderLogos providerIDs={props.run.providerIDs} ringClass="border-sidebar opacity-60" />}
+      badges={<ProviderLogos providerIDs={props.run.providerIDs} ringClass="border-oc-shell opacity-60" />}
       hideMetaOnHoverClass={hoverOut() ?? ""}
     />
   ) : (
@@ -211,7 +211,7 @@ export function RunSidebarRow(props: RunSidebarRowProps) {
           props.alwaysShowActions ? (work().sessionWorkEnabled ? "pe-14" : "pe-7") : hoverOut(),
         )}
       >
-        <ProviderLogos providerIDs={props.run.providerIDs} ringClass="border-sidebar" />
+        <ProviderLogos providerIDs={props.run.providerIDs} ringClass="border-oc-shell" />
         {activity()}
       </View>
     </View>

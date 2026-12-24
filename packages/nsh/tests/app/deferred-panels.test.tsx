@@ -57,14 +57,14 @@ describe("context zones whose code is still loading", () => {
     const before = main(app)?.width ?? 0;
     await app.press("id:fail");
     await app.waitFor("id:context-zone-space-right", { state: "gone" });
-    expect(main(app)?.width).toBe(before + 500);
+    expect(main(app)?.width).toBe(before + 500 - 6);
   });
 
   test("a wide left panel counts against the Session card's place", async () => {
     const app = await openApp({ open: "notes" }, 1244);
     await app.waitUntil(() => space(app, "left")?.width === 640);
     expect(column(app)).toBe(0);
-    expect(main(app)?.width).toBe(560);
+    expect(main(app)?.width).toBe(558);
   });
 });
 
@@ -106,7 +106,7 @@ describe("two zones share the row", () => {
     await app.waitUntil(() => column(app) === COLUMN);
     const bottom = app.layout("id:panel-bottom");
     const card = app.layout("id:shell-status-column");
-    expect(bottom?.width).toBe(width(app, "shell-main") + COLUMN);
+    expect(bottom?.width).toBe(width(app, "shell-main") + COLUMN + 8);
     expect((card?.y ?? 0) + (card?.height ?? 0)).toBe(bottom?.y);
   });
 });

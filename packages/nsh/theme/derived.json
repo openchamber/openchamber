@@ -236,8 +236,8 @@
     "status-warning-10": "color-mix(in oklab, var(--status-warning) 10%, transparent)",
     "status-success-10": "color-mix(in oklab, var(--status-success) 10%, transparent)",
     "status-error-10": "color-mix(in oklab, var(--status-error) 10%, transparent)",
-    "oc-panel-card": {
-      "light": "color-mix(in srgb, var(--surface-muted) 50%, var(--oc-chat-background))",
+    "oc-shell": {
+      "light": "color-mix(in srgb, var(--surface-foreground) 4%, var(--oc-chat-background))",
       "dark": "var(--surface-muted)"
     },
     "oc-status-column": {

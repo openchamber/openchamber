@@ -1,11 +1,12 @@
 import { Canvas, View, windowSize } from "nsh";
-import type { CanvasRenderingContext2D, ImageAsset, Size } from "nsh";
+import type { CanvasRenderingContext2D, ImageAsset, Point, Size } from "nsh";
 
 import { activeThemeBackdrop, type BackdropBackground } from "../state/theme-backdrop";
 import { DOT_RADIUS, dotPatternLayout } from "./theme-backdrop-geometry";
 
 export type ThemeBackdropProps = {
   background?: BackdropBackground;
+  origin?: Point;
   testID?: string;
 };
 
@@ -72,8 +73,10 @@ export function ThemeBackdrop(props: ThemeBackdropProps = {}) {
       <View
         testID={props.testID}
         accessibilityElementsHidden
-        class="pointer-events-none absolute inset-y-0 end-0"
-        style={{ width: windowSize().width }}
+        class={`pointer-events-none absolute ${props.origin ? "" : "inset-y-0 end-0"}`}
+        style={props.origin
+          ? { left: -props.origin.x, top: -props.origin.y, ...windowSize() }
+          : { width: windowSize().width }}
       >
         {image && background ? (
           <Canvas class="absolute inset-0" draw={(cx, size) => drawImage(cx, size, image, background)} />

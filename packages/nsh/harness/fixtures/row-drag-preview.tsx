@@ -11,7 +11,7 @@ export function RowDragPreviewFixture() {
   return (
     <View testID="fixture" class="self-start items-start gap-3 bg-background p-4 text-foreground antialiased">
       {rowDragPreviewStates.map(({ id, width, direction, copy }) => (
-        <View testID={`${id}-frame`} style={{ width, height: rowDragPreviewHeight, direction }}>
+        <View testID={`${id}-frame`} class="bg-oc-shell" style={{ width, height: rowDragPreviewHeight, direction }}>
           <RowDragPreview
             testID={id}
             copy={copy === null ? <View testID={`${id}-copy`} /> : (

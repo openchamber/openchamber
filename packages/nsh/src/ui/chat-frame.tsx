@@ -1,0 +1,36 @@
+import { signal, View } from "nsh";
+import type { JSX, Point, ViewRef } from "nsh";
+
+import { RAISED_SHADOW, WorkspacePanelEdge } from "./elevation";
+import { ThemeBackdrop } from "./theme-backdrop";
+
+export type ChatFrameProps = {
+  flushStart: boolean;
+  bottomGap: boolean;
+  covered: boolean;
+  class?: string;
+  children: JSX.Element;
+  testID?: string;
+};
+
+export function ChatFrame(props: ChatFrameProps) {
+  const origin = signal<Point>({ x: 0, y: 0 });
+  let frame: ViewRef | undefined;
+  const place = async () => {
+    const box = await frame?.measure();
+    if (box) origin.set(box.pagePosition);
+  };
+  return (
+    <View
+      testID={props.testID}
+      ref={(ref) => { frame = ref; }}
+      class={`relative min-h-0 min-w-0 flex-1 overflow-hidden rounded-[12px] bg-background ${RAISED_SHADOW} ${props.class ?? ""}`}
+      style={{ marginStart: props.flushStart ? 0 : 8, marginBottom: props.bottomGap ? 8 : 0 }}
+      onLayout={() => void place()}
+    >
+      {props.covered ? null : <ThemeBackdrop origin={origin()} />}
+      {props.children}
+      <WorkspacePanelEdge />
+    </View>
+  );
+}

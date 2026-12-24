@@ -21,7 +21,7 @@ describe("ContextPanelScreen", () => {
 
     await app.press("id:panel >> role:button[Expand panel]");
     await app.waitUntil(() => width("shell-row") === row + 360 && width("panel") === row);
-    expect(width("shell-main")).toBe(360);
+    expect(width("shell-main")).toBe(360 - 8);
 
     await app.press("id:panel >> role:button[Collapse panel]");
     await app.waitUntil(() => width("shell-row") === row && width("panel") === 640);

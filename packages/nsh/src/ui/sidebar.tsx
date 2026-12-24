@@ -43,6 +43,7 @@ export type SidebarProps = {
   className?: string;
   class?: string;
   topBar?: JSX.Element;
+  headerHeight?: number;
   peek?: SidebarPeek;
   direction?: LayoutDirection;
   layoutAnimationMs?: number;
@@ -214,28 +215,9 @@ export function Sidebar(props: SidebarProps) {
       <View
         ref={(node) => { panel = node; }}
         testID={props.testID}
-        class={cx("relative h-full shrink-0 flex-row bg-sidebar", peekState() ? "overflow-visible" : "overflow-hidden", props.class, props.className)}
+        class={cx("relative h-full shrink-0 flex-row bg-oc-shell", peekState() ? "overflow-visible" : "overflow-hidden", props.class, props.className)}
         style={{ width: panelWidth(), minWidth: panelWidth(), maxWidth: panelWidth(), direction: props.direction }}
       >
-        <If when={open()}>
-          <View
-            class="pointer-events-none absolute inset-0 z-30 border-oc-edge-strong"
-            style={{ borderEndWidth: 0.5, borderStyle: "solid" }}
-            accessibilityElementsHidden
-          />
-          <View
-            {...pan.panHandlers}
-            testID={part("resize")}
-            role="adjustable"
-            focusable={false}
-            accessibilityLabel={t("sidebar.resize.leftPanelAria")}
-            class={cx(
-              "absolute end-0 top-0 z-20 h-full w-[3px] hover:bg-interactive-border/80 transition-colors",
-              resizing() && "bg-interactive-border",
-            )}
-            style={{ cursor: "col-resize" }}
-          />
-        </If>
         <View
           ref={(node) => {
             overlay = node;
@@ -248,7 +230,7 @@ export function Sidebar(props: SidebarProps) {
           accessibilityElementsHidden={!visible()}
           class={cx(
             "h-full shrink-0 flex-col",
-            peekState() ? "absolute start-0 top-0 z-[25] bg-sidebar shadow-xl" :
+            peekState() ? "absolute start-0 top-0 z-[25] bg-oc-shell shadow-xl" :
               "relative z-10",
             fades() && "transition-opacity",
           )}
@@ -273,6 +255,19 @@ export function Sidebar(props: SidebarProps) {
           </View>
         </View>
       </View>
+      <If when={open()}>
+        <View
+          {...pan.panHandlers}
+          testID={part("resize")}
+          role="adjustable"
+          focusable={false}
+          accessibilityLabel={t("sidebar.resize.leftPanelAria")}
+          class="group relative z-20 -me-1 mb-2 w-1 shrink-0"
+          style={{ cursor: "col-resize", marginTop: props.headerHeight ?? 0 }}
+        >
+          <View testID={part("resize-grip")} class={cx("absolute inset-y-0 start-0 w-[3px] rounded-full transition-colors group-hover:bg-interactive-border/80", resizing() && "bg-interactive-border")} />
+        </View>
+      </If>
     </If>
   );
 }

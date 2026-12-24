@@ -10,7 +10,7 @@ import { normalizeContextPanelDirectoryKey, useUIStore } from "@/stores/useUISto
 import { useRightSlotStore } from "../ported/components/layout/rightSlot";
 import { memo, track } from "../state/bind";
 import { useHook } from "../state/hooks/use-hook";
-import { contextZoneSize, expandedChatSizeOf } from "../ui/context-panel-size";
+import { CLOSED_ZONE_SIZE, contextZoneSize, expandedChatSizeOf } from "../ui/context-panel-size";
 import { loadSurface } from "./load-surface";
 import { otherSideReserved } from "./other-side-zone";
 
@@ -37,7 +37,7 @@ function ContextZoneSpace(props: Pick<ContextPanelSlot, "zone" | "availableSize"
     const tab = shown && !props.detached && !(vertical && slot.chatCovered) && isZoneShown(shown, ui.contextSurfaceZones, zone)
       ? resolveZoneActiveTab(shown, ui.contextSurfaceZones, zone)
       : null;
-    if (!shown || !tab) return 0;
+    if (!shown || !tab) return CLOSED_ZONE_SIZE[zone];
     const treeOnly = !vertical && showsFileTreeOnly(shown, tab, ui);
     const expanded = getZoneView(shown, zone).expanded && !treeOnly;
     return contextZoneSize({
@@ -64,7 +64,11 @@ export function deferredContextPanels<T>(needed: () => boolean, load: () => Prom
   return (panel: ContextPanelSlot): JSX.Element => <>{() => {
     const loaded = surfaces();
     if (loaded) return render(loaded, panel);
-    if (panel.variant || failed()) return null;
+    if (panel.variant) return null;
+    if (failed()) {
+      const size = CLOSED_ZONE_SIZE[panel.zone];
+      return <View class="shrink-0" style={panel.zone === "bottom" ? { height: size } : { width: size }} />;
+    }
     return <ContextZoneSpace zone={panel.zone} availableSize={panel.availableSize} detached={panel.detached} />;
   }}</>;
 }

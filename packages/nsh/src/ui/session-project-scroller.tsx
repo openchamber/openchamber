@@ -504,7 +504,7 @@ export function SessionProjectScroller(props: SessionProjectListProps) {
       />}
     </DroppableFolderWrapper>;
   };
-  const sticky = (child: JSX.Element) => <View class={props.view.mobileVariant ? "bg-background" : "bg-sidebar"}>{child}</View>;
+  const sticky = (child: JSX.Element) => <View class={props.view.mobileVariant ? "bg-background" : "bg-oc-shell"}>{child}</View>;
   const sortableSection = (row: () => SessionSidebarRow, label: () => string, header: () => JSX.Element, preview: boolean): JSX.Element => {
     const savedId = computed(() => {
       const sectionId = sectionIdOfRow(row());
@@ -675,7 +675,7 @@ export function SessionProjectScroller(props: SessionProjectListProps) {
       onLayout={tracing("sidebar") ? ({ bounds }) => trace("sidebar", "scroller-layout", bounds) : undefined}>
       <ScrollableOverlay testID={id("scroll")} ref={scrollRef.set} useScrollShadow hideTopScrollShadow scrollShadowSize={40}
         onScroll={tracing("sidebar") ? (event) => trace("sidebar", "scroll", event) : undefined}
-        scrollShadowSurfaceClass={props.view.mobileVariant ? "from-background" : "from-sidebar"} outerClass="min-h-0 flex-1" class="pb-1 ps-2.5 pe-2"
+        scrollShadowSurfaceClass={props.view.mobileVariant ? "from-background" : "from-oc-shell"} outerClass="min-h-0 flex-1" class="pb-1 ps-2.5 pe-2"
       >
         <SessionFolderOwnersProvider ownerKeys={folderOwners()}>
           <SessionFolderDndScope scopeKey={PROJECTS} hasFolders={rowModel().folderDropTargets.length > 0} onSessionDroppedOnFolder={dropSession}

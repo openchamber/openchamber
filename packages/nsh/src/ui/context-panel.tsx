@@ -16,10 +16,10 @@ import { ContextPanelOpenChatButton, ContextPanelOpenChatMenuItem } from "./cont
 import { ContextPanelHeaderSlotProvider, createContextPanelHeaderSlot, useInContextPanelHeader } from "./context-panel-header-slot";
 import { ContextPanelRevealMenuItem } from "./context-panel-reveal-menu-item";
 import type { ContextPanelRevealMenuItemProps } from "./context-panel-reveal-menu-item";
-import { clampContextZoneSize, contextZoneSize, draggedTreeWidth } from "./context-panel-size";
+import { CLOSED_ZONE_SIZE, clampContextZoneSize, contextZoneSize, draggedTreeWidth } from "./context-panel-size";
 import { ContextPanelContent } from "./context-sidebar-tab";
 import { ContextZoneWindowButtons } from "./context-zone-window-buttons";
-import { Edge } from "./edge";
+import { RAISED_SHADOW, WorkspacePanelEdge } from "./elevation";
 import { Icon } from "./icon";
 import type { IconName } from "./icons";
 import { PullRequestPanelContent } from "./pull-request-panel-content";
@@ -33,7 +33,6 @@ import { TrackerItemView } from "./tracker-item-view";
 import { WorkflowsPanel } from "./workflows-panel";
 import { ZoneMoveMenuItems } from "./zone-move-menu-items";
 import type { TabDragOut } from "./zone-drag";
-import { DockedPanelSurfaceContext } from "./zone-pane";
 
 type PanelTab = { tab: ContextPanelTab; item: SortableTabsStripProps["items"][number] };
 
@@ -51,7 +50,7 @@ export type ContextPanelProps = {
   statusColumnWidth?: number;
   chatCovered?: boolean;
   leftZoneShown?: boolean;
-  rightSlotFilled?: boolean;
+  besideSidebar?: boolean;
   effectiveDirectory?: string;
   directoryKey?: string;
   layoutDirection?: "ltr" | "rtl";
@@ -85,18 +84,6 @@ export type ContextPanelProps = {
 const HEADER_DRAG_DISTANCE = 8;
 const touch = platform.idiom === "phone" || platform.idiom === "pad";
 const MULTI_INSTANCE_MODES = new Set(["file", "chat", "browser", "pr", "pages"]);
-const PANEL_TONE =
-  "bg-oc-panel-card shadow-[0_1px_2px_-0.5px_rgba(0,0,0,0.06),0_4px_10px_-2px_rgba(0,0,0,0.07)] dark:shadow-[0_2px_4px_0_rgba(0,0,0,0.25),0_1px_2px_0_rgba(0,0,0,0.25)]";
-
-function PanelEdge() {
-  return (
-    <>
-      <Edge radius={10} class="z-50 border-oc-elevation-ring" />
-      <View class="pointer-events-none absolute inset-x-0 top-0 z-50 hidden h-[0.5px] bg-white/6 dark:flex" />
-    </>
-  );
-}
-
 function MenuRow(props: { icon: IconName; label: string; disabled?: boolean; onSelect: () => void }) {
   return (
     <ContextMenuItem accessibilityLabel={props.label} disabled={props.disabled} onSelect={props.onSelect}>
@@ -178,7 +165,14 @@ export function ContextPanel(props: ContextPanelProps) {
     });
   };
   const id = (part: string) => props.testID ? `${props.testID}-${part}` : undefined;
-  const bodyWidth = () => vertical() ? undefined : Math.max(0, size() - 14);
+  const closedSize = () => props.variant ? 0 : CLOSED_ZONE_SIZE[zone()];
+  const startMargin = () => {
+    if (center() || (zone() !== "right" && props.besideSidebar)) return 0;
+    if (zone() === "left") return 6;
+    return zone() === "bottom" && props.leftZoneShown ? 0 : 8;
+  };
+  const endMargin = () => zone() === "left" ? 8 : 6;
+  const bodyWidth = () => vertical() ? undefined : Math.max(0, size() - startMargin() - endMargin());
   const bodyHeight = () => vertical() && !center() ? Math.max(0, size() - 16) : undefined;
   const visible = () => open() && props.exposed !== false;
 
@@ -267,10 +261,10 @@ export function ContextPanel(props: ContextPanelProps) {
     <View
       testID={props.testID}
       ref={(ref) => props.onZoneRef?.(ref)}
-      class={`relative min-h-0 shrink-0 overflow-hidden ${center() ? "w-full flex-1 bg-background" : vertical() ? "w-full" : "h-full"}`}
+      class={`relative min-h-0 shrink-0 ${zone() !== "right" && props.besideSidebar ? "" : "overflow-hidden"} ${center() ? "w-full flex-1" : vertical() ? "w-full" : "h-full"}`}
       style={center() ? undefined : vertical()
-        ? { height: open() ? size() : 0, maxHeight: "100%" }
-        : { width: open() ? size() : 0, maxWidth: "100%" }}
+        ? { height: open() ? size() : closedSize(), maxHeight: "100%" }
+        : { width: open() ? size() : closedSize(), maxWidth: "100%" }}
     >
       <View class="absolute size-0 overflow-hidden" ref={(ref) => { focusSink = ref; }} focusable accessibilityElementsHidden />
       {open() && !center() ? (
@@ -309,17 +303,15 @@ export function ContextPanel(props: ContextPanelProps) {
         <View
           testID={id("card")}
           ref={(ref) => { card = ref; props.onCardRef?.(ref); }}
-          class={`relative z-10 mb-2 min-h-0 shrink-0 overflow-hidden rounded-[10px] ${PANEL_TONE} ${vertical() && !center() ? "mt-2" : "flex-1"}`}
+          class={`relative z-10 mb-2 min-h-0 shrink-0 overflow-hidden rounded-[12px] bg-background ${RAISED_SHADOW} ${vertical() && !center() ? "mt-2" : "flex-1"}`}
           style={{
             width: bodyWidth(),
             height: bodyHeight(),
-            marginStart: vertical() ? (props.leftZoneShown || center() ? 0 : 8) : (zone() === "right" ? 8 : 6),
-            marginEnd: vertical() && !props.rightSlotFilled && !center() ? 6 : 0,
+            marginStart: startMargin(),
             pointerEvents: visible() ? "auto" : "none",
           }}
           accessibilityElementsHidden={!visible()}
         >
-          <DockedPanelSurfaceContext.Provider value={true}>
           <View
             testID={id("header")}
             class="min-h-10 flex-row items-stretch border-b border-border"
@@ -392,8 +384,7 @@ export function ContextPanel(props: ContextPanelProps) {
               {props.keptContent}
             </ContextPanelHeaderSlotProvider>
           </View>
-          </DockedPanelSurfaceContext.Provider>
-          <PanelEdge />
+          <WorkspacePanelEdge />
           {menu() && props.directoryKey ? (
             <View class="absolute size-0" style={{ left: menu()?.point.x ?? 0, top: menu()?.point.y ?? 0 }}>
               <ContextMenu trigger={<View />} open popupClass="w-52" onOpenChange={(open) => { if (!open) menu.set(null); }}>

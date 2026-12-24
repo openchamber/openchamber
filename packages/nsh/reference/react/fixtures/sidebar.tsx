@@ -17,7 +17,7 @@ function labelSidebarParts(root: HTMLElement) {
       const frame = root.querySelector(`[data-testid="${id}-frame"]`);
       const sidebar = frame?.querySelector("[data-left-sidebar]");
       sidebar?.setAttribute("data-testid", id);
-      sidebar?.querySelector(":scope > [role=separator]")?.setAttribute("data-testid", `${id}-resize`);
+      frame?.querySelector(":scope > [role=separator]")?.setAttribute("data-testid", `${id}-resize`);
       sidebar?.querySelector(":scope > aside")?.setAttribute("data-testid", `${id}-pane`);
     }
   }
@@ -81,7 +81,7 @@ function SidebarFrame({ state, variant }: { state: SidebarState; variant?: Sideb
     <div
       data-testid={`${id}-frame`}
       dir={direction}
-      className="relative flex shrink-0"
+      className="oc-workspace relative flex shrink-0"
       style={{ width: state.width ?? FRAME_WIDTH, height: FRAME_HEIGHT }}
     >
       <I18nContext.Provider value={{ ...i18n, direction }}>

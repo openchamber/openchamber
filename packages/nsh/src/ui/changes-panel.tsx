@@ -248,7 +248,7 @@ export function ChangesPanel(props: ChangesPanelProps) {
       alwaysTree={alwaysTree()}
       nestedInRepositories={nested()}
       isMobile={props.isMobile}
-      headerBackgroundClassName={props.headerBackgroundClassName ?? "bg-sidebar"}
+      headerBackgroundClassName={props.headerBackgroundClassName ?? "bg-oc-shell"}
       rowPaddingClassName={ROW_PADDING_CLASSNAME}
       onActionAll={() => group.onActionAll(group.entries.map((entry) => entry.path))}
       onToggleCollapsed={() => collapsedGroups.set(toggled(collapsedGroups(), group.id))}

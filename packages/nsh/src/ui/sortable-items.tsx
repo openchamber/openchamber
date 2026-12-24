@@ -370,7 +370,7 @@ export function SortableProjectItem(props: SortableProjectItemProps) {
     const header = (
       <View
         testID={part(id, "header")}
-        class={`-ms-2.5 -me-2 ${props.mobileVariant ? "bg-background" : "bg-sidebar"}`}
+        class={`-ms-2.5 -me-2 ${props.mobileVariant ? "bg-background" : "bg-oc-shell"}`}
         onMouseEnter={() => hovered.set(true)}
         onMouseLeave={() => hovered.set(false)}
         onFocusIn={() => focusWithin.set(true)}

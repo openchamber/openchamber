@@ -8,7 +8,7 @@ import type { ProjectActionRun } from "@/components/layout/useProjectActionsRunn
 import { watchZoneFit, type SidebarFoldReason } from "@/components/layout/zoneFitWatch";
 import { failureOfError, spaceFailureText } from "@/components/session/spaces/spaceFailureText";
 import { getRegisteredRuntimeAPIs } from "@/contexts/runtimeAPIRegistry";
-import { useGuestSurfaces } from "@/hooks/useGuestSurfaces";
+import { useGuestSurfaces, useGuestTabsInScope } from "@/hooks/useGuestSurfaces";
 import { useDeviceInfo } from "@/lib/device";
 import { useGuestBadgeStore } from "@/lib/guests/badge-store";
 import { useI18n } from "@/lib/i18n/useI18n";
@@ -24,7 +24,7 @@ import { UNASSIGNED_SHORTCUT } from "@/lib/shortcuts/combo";
 import { getEffectiveShortcutCombo } from "@/lib/shortcuts/effectiveCombo";
 import { getEffectiveShortcutPrefix } from "@/lib/shortcuts/schema";
 import type { ShortcutActionId } from "@/lib/shortcuts/schema";
-import { railDockOf } from "@/lib/workspace/zones";
+import { isZoneShown, railDockOf } from "@/lib/workspace/zones";
 import type { ContextZone } from "@/lib/workspace/zones";
 import { useEffectiveDirectory } from "@/hooks/useEffectiveDirectory";
 import { usePaletteShortcuts } from "@/hooks/usePaletteShortcuts";
@@ -68,6 +68,7 @@ import { chatAreaWidth } from "../chat/work-status-placement";
 import { ArchiveView } from "../../ui/archive-view";
 import { archiveData } from "../sidebar/archive-data";
 import { MainCollisionBoundary } from "../../ui/dropdown-menu/dropdown-menu";
+import { ChatFrame } from "../../ui/chat-frame";
 import { ContextPanelRail, type ContextPanelRailProps } from "../../ui/context-panel-rail";
 import { ContextWindowLayout } from "../../ui/context-window-layout";
 import { DetachedPanelRail } from "../../ui/detached-panel-rail";
@@ -85,7 +86,6 @@ import { ProjectWorktreesSection } from "../worktrees/project-worktrees-section"
 import { Header } from "../../ui/header";
 import { Sidebar } from "../../ui/sidebar";
 import { SidebarTopBar } from "../../ui/sidebar-top-bar";
-import { ThemeBackdrop } from "../../ui/theme-backdrop";
 import { TitlebarLeftControls } from "../../ui/titlebar-left-controls";
 import { createZoneDragSurface, ZoneDragContext } from "../../ui/zone-drag";
 import { ZoneDropOverlay } from "../../ui/zone-drop-overlay";
@@ -430,7 +430,15 @@ export function AppShell(props: AppShellProps) {
     </View>
   );
 
-  const statusColumn = () => <WorkStatusColumn testID={part(props.testID, "status-column")} />;
+  const scopedPanel = useHook(() => useGuestTabsInScope(panelState()));
+  const besideFrame = () => (Boolean(props.renderSidebar || props.sidebar) && isSidebarOpen() && !isMobile())
+    || (!detached() && isZoneShown(scopedPanel(), contextSurfaceZones(), "left"));
+  const chatFrame = () => (
+    <ChatFrame testID={part(props.testID, "chat-frame")} class="flex-row" flushStart={besideFrame()} bottomGap={!props.contextPanels} covered={covered()}>
+      {center()}
+      <WorkStatusColumn testID={part(props.testID, "status-column")} />
+    </ChatFrame>
+  );
 
   if (webPanel?.parent) {
     return <View class="flex-1 bg-background">{webPanel.ready() ? renderPanelWindow(webPanel.bringBack) : null}</View>;
@@ -457,12 +465,13 @@ export function AppShell(props: AppShellProps) {
         windowControls={{ usesFramelessChrome: titleBarChrome() === "frameless", side: windowControlsSide() }}
         onOpenAppMenu={props.onOpenAppMenu}
       />
-      <View class="min-w-0 flex-1 flex-row overflow-hidden">
+      <View testID={part(props.testID, "frame")} class="min-w-0 flex-1 flex-row overflow-hidden bg-oc-shell">
         {props.renderSidebar || props.sidebar ? (
           <Sidebar
             testID={part(props.testID, "sidebar")}
             isOpen={isSidebarOpen()}
             isMobile={isMobile()}
+            headerHeight={headerHeight() ?? currentTitleBar().height}
             class="border-border"
             topBar={props.renderSidebar ? <SidebarTopBar actionsSlotRef={() => undefined} titlebarStartInset={currentTitleBar().startInset} dragEnabled={windowDragEnabled()} titlebarControlsWidth={titlebarControlsWidth()} headerHeight={headerHeight() ?? currentTitleBar().height}>{listControls()}</SidebarTopBar> : undefined}
           >
@@ -470,8 +479,7 @@ export function AppShell(props: AppShellProps) {
             {() => props.renderSidebar ? props.renderSidebar({ listControlsSlot }) : props.sidebar}
           </Sidebar>
         ) : null}
-        <View class="relative min-w-0 flex-1 flex-col overflow-hidden">
-          <ThemeBackdrop />
+        <View class="relative min-w-0 flex-1 flex-col">
           <Header
             testID={part(props.testID, "header")}
             titlebar={{ ...currentTitleBar(), controlsWidth: titlebarControlsWidth(), drag: windowDragEnabled() }}
@@ -513,11 +521,11 @@ export function AppShell(props: AppShellProps) {
             projectActionAgentBadges={actionAgentBadges()}
             allProjectActionsShortcut={shortcutLabel("open_project_actions", "")}
           />
-          <View testID={part(props.testID, "workspace")} class={`relative min-h-0 flex-1 overflow-hidden ${railAtBottom() ? "flex-col" : "flex-row"}`}>
+          <View testID={part(props.testID, "workspace")} class={`relative min-h-0 flex-1 ${railAtBottom() ? "flex-col" : "flex-row"}`}>
             <View
               ref={zoneDrag.setRow}
               testID={part(props.testID, "row")}
-              class="relative min-h-0 min-w-0 flex-1 flex-row overflow-hidden"
+              class="relative min-h-0 min-w-0 flex-1 flex-row"
               onLayout={({ bounds }) => {
                 contextAreaHeight.set(Math.round(bounds.size.height) || undefined);
                 const width = Math.round(bounds.size.width);
@@ -527,25 +535,22 @@ export function AppShell(props: AppShellProps) {
               {props.contextPanels ? (
                 <>
                   {props.contextPanels({ zone: "left", get availableSize() { return contextAreaWidth(); }, get detached() { return detached(); }, get onDetach() { return detachPanel(); } })}
-                  <View testID={part(props.testID, "chat-area")} class="min-h-0 min-w-0 flex-1 flex-row overflow-hidden" onLayout={publishChatArea}>
+                  <View testID={part(props.testID, "chat-area")} class="min-h-0 min-w-0 flex-1 flex-row" onLayout={publishChatArea}>
                     <View ref={zoneDrag.setChat} class="min-h-0 min-w-0 flex-1 flex-col">
-                      <View class="min-h-0 min-w-0 flex-1 flex-row">
-                        {center()}
-                        {statusColumn()}
-                      </View>
+                      {chatFrame()}
                       {props.contextPanels({ zone: "bottom", get availableSize() { return contextAreaHeight(); }, get detached() { return detached(); }, get onDetach() { return detachPanel(); } })}
                     </View>
                     {props.contextPanels({ zone: "right", get availableSize() { return contextAreaWidth(); }, get detached() { return detached(); }, get onDetach() { return detachPanel(); } })}
                   </View>
                 </>
               ) : (
-                <View testID={part(props.testID, "chat-area")} class="min-h-0 min-w-0 flex-1 flex-row overflow-hidden" onLayout={publishChatArea}>
-                  {center()}{statusColumn()}{props.renderContextPanel ? props.renderContextPanel(contextAreaWidth) : props.contextPanel ?? null}
+                <View testID={part(props.testID, "chat-area")} class="min-h-0 min-w-0 flex-1 flex-row" onLayout={publishChatArea}>
+                  {chatFrame()}{props.renderContextPanel ? props.renderContextPanel(contextAreaWidth) : props.contextPanel ?? null}
                 </View>
               )}
             </View>
             {props.chromeReady?.() === false ? (
-              directoryKey() ? <View testID={part(props.testID, "rail-space")} class={`shrink-0 ${railAtBottom() ? "h-11 w-full" : "h-full w-11"}`} /> : null
+              directoryKey() ? <View testID={part(props.testID, "rail-space")} class={`shrink-0 ${railAtBottom() ? "h-11 w-full" : "h-full w-10"}`} /> : null
             ) : detached() && panelWindow ? (
               <DetachedPanelRail
                 testID={part(props.testID, "detached-rail")}

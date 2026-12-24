@@ -86,7 +86,7 @@ function SidebarFrame({ state, variant }: { state: SidebarState; variant?: Sideb
   return (
     <View
       testID={`${id}-frame`}
-      class="relative flex-row"
+      class="relative flex-row bg-oc-shell"
       style={{ width: state.width ?? FRAME_WIDTH, height: FRAME_HEIGHT, direction: state.rtl ? "rtl" : "ltr" }}
     >
       <Sidebar

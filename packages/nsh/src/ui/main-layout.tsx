@@ -5,6 +5,7 @@ import { railDockOf } from "@/lib/workspace/zones";
 import type { ContextZonePlacement } from "@/lib/workspace/zones";
 import type { useSessionUIStore } from "@/sync/session-ui-store";
 
+import { ChatFrame } from "./chat-frame";
 import { ChatView } from "./chat-view";
 import type { CommandPalette } from "./command-palette/command-palette";
 import { ContextPanel } from "./context-panel";
@@ -28,7 +29,6 @@ import type { SidebarPeek } from "./sidebar";
 import type { SidebarListControlsSlot } from "./sidebar-header";
 import { SidebarTopBar } from "./sidebar-top-bar";
 import { SpaceActionsSheet, SpaceDeleteDialog } from "./space-actions";
-import { ThemeBackdrop } from "./theme-backdrop";
 import { TitlebarLeftControls } from "./titlebar-left-controls";
 import { ZoneDropOverlay } from "./zone-drop-overlay";
 
@@ -213,38 +213,44 @@ export function MainLayout(props: MainLayoutProps = {}) {
         <LeadAppearanceHost />
         {props.isolatedSpacesEnabled ? <><SpaceActionsSheet /><SpaceDeleteDialog /></> : null}
         <TitlebarLeftControls />
-        <View class="min-w-0 flex-1 flex-row overflow-hidden">
+        <View class="min-w-0 flex-1 flex-row overflow-hidden bg-oc-shell">
           <LeftSidebar {...props} />
-          <View class="relative min-w-0 flex-1 flex-col overflow-hidden">
-            <ThemeBackdrop />
+          <View class="relative min-w-0 flex-1 flex-col">
             <Header />
-            <View testID={part(props.testID, "workspace")} class={`relative min-h-0 flex-1 overflow-hidden ${railAtBottom() ? "flex-col" : "flex-row"}`}>
-              <View class="relative min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-                <View testID={part(props.testID, "row")} class="relative min-h-0 flex-1 flex-row overflow-hidden">
+            <View testID={part(props.testID, "workspace")} class={`relative min-h-0 flex-1 ${railAtBottom() ? "flex-col" : "flex-row"}`}>
+              <View class="relative min-h-0 min-w-0 flex-1 flex-col">
+                <View testID={part(props.testID, "row")} class="relative min-h-0 flex-1 flex-row">
                   {panel("left")}
-                  <View class="relative min-h-0 min-w-0 flex-1 flex-row overflow-hidden">
-                    <View class="relative min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-                      <View testID={part(props.testID, "main")} ref={main.set} role="region" class="relative min-h-0 flex-1 overflow-hidden">
-                        <View testID={part(props.testID, "chat")} ref={props.onChatFrameRef} class="absolute inset-0"
-                          style={{ visibility: covered() ? "hidden" : "visible" }} accessibilityElementsHidden={covered()}>
-                          <MainCollisionBoundary.Provider value={main}>
-                            <ErrorBoundary>{props.renderCenter ? props.renderCenter({ active: chatActive() }) : <ChatView active={chatActive()} />}</ErrorBoundary>
-                          </MainCollisionBoundary.Provider>
+                  <View class="relative min-h-0 min-w-0 flex-1 flex-row">
+                    <View class="relative min-h-0 min-w-0 flex-1 flex-col">
+                      <ChatFrame
+                        testID={part(props.testID, "chat-frame")}
+                        flushStart={props.isSidebarOpen === true && !props.isMobile}
+                        bottomGap={props.contextPanelDetached === true}
+                        covered={covered()}
+                      >
+                        <View testID={part(props.testID, "main")} ref={main.set} role="region" class="relative min-h-0 flex-1 overflow-hidden">
+                          <View testID={part(props.testID, "chat")} ref={props.onChatFrameRef} class="absolute inset-0"
+                            style={{ visibility: covered() ? "hidden" : "visible" }} accessibilityElementsHidden={covered()}>
+                            <MainCollisionBoundary.Provider value={main}>
+                              <ErrorBoundary>{props.renderCenter ? props.renderCenter({ active: chatActive() }) : <ChatView active={chatActive()} />}</ErrorBoundary>
+                            </MainCollisionBoundary.Provider>
+                          </View>
+                          {SURFACES.map((surface) => surface === "usage" ? (
+                            surfaceOpen(surface) ? <View testID={part(props.testID, "usage")} class="absolute inset-0 z-10 bg-background"><ErrorBoundary>{lazySurface(surface)}</ErrorBoundary></View> : null
+                          ) : surface === "spaces" && !surfaceOpen(surface) ? null : (
+                            <ErrorBoundary>{lazySurface(surface)}</ErrorBoundary>
+                          ))}
+                          {(() => {
+                            const guestPage = guest();
+                            return guestPage ? (
+                              <View testID={part(props.testID, "guest")} class="absolute inset-0 z-10 bg-background">
+                                <ErrorBoundary><PluginPane mode={`plugin:${guestPage.id}`} surface="page" item={null} onDismiss={props.closeGuestPage} /></ErrorBoundary>
+                              </View>
+                            ) : null;
+                          })()}
                         </View>
-                        {SURFACES.map((surface) => surface === "usage" ? (
-                          surfaceOpen(surface) ? <View testID={part(props.testID, "usage")} class="absolute inset-0 z-10 bg-background"><ErrorBoundary>{lazySurface(surface)}</ErrorBoundary></View> : null
-                        ) : surface === "spaces" && !surfaceOpen(surface) ? null : (
-                          <ErrorBoundary>{lazySurface(surface)}</ErrorBoundary>
-                        ))}
-                        {(() => {
-                          const guestPage = guest();
-                          return guestPage ? (
-                            <View testID={part(props.testID, "guest")} class="absolute inset-0 z-10 bg-background">
-                              <ErrorBoundary><PluginPane mode={`plugin:${guestPage.id}`} surface="page" item={null} onDismiss={props.closeGuestPage} /></ErrorBoundary>
-                            </View>
-                          ) : null;
-                        })()}
-                      </View>
+                      </ChatFrame>
                       {panel("bottom")}
                     </View>
                     {panel("right")}

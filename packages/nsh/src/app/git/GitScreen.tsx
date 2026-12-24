@@ -449,7 +449,7 @@ export function GitScreen(props: GitScreenProps) {
   });
 
   return (
-    <View class="flex-1 bg-oc-panel-card" testID={props.testID}>
+    <View class="flex-1 bg-background" testID={props.testID}>
       <GitView
         isActive={isActive()}
         view={view()}

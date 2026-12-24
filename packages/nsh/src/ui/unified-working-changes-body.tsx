@@ -533,12 +533,12 @@ export function UnifiedWorkingChangesBody(props: UnifiedWorkingChangesBodyProps)
             onRevertDirectory={(paths: string[], group: ChangesGroupConfig) => props.onRevertDirectory(group.repository ?? props.scopeDirectory, paths)}
             memoryKey={`changes:${props.runtimeKey ?? ""}:${props.scopeDirectory}`} memoryReady
             selectedKey={wideKey()} alwaysTree nestedInRepositories={hasListing()}
-            headerBackgroundClassName="bg-oc-panel-card" scrollSurface="var(--background)" changesTree={props.changesTree}
+            headerBackgroundClassName="bg-background" scrollSurface="var(--background)" changesTree={props.changesTree}
           />
         </View>
-        <View class="shrink-0 border-t border-edge-muted bg-oc-panel-card px-3">{props.commitSlot}</View>
+        <View class="shrink-0 border-t border-edge-muted bg-background px-3">{props.commitSlot}</View>
       </GitSidebarColumn>
-      <View class="min-w-0 flex-1 flex-col overflow-hidden bg-oc-panel-card">{wideEntry}</View>
+      <View class="min-w-0 flex-1 flex-col overflow-hidden bg-background">{wideEntry}</View>
     </View>
   );
   const narrowBlocks = computed(() => {
@@ -607,7 +607,7 @@ export function UnifiedWorkingChangesBody(props: UnifiedWorkingChangesBodyProps)
           </View>
         </ScrollableOverlay>
       </If>
-      <View class="shrink-0 border-t border-edge-muted bg-oc-panel-card px-4">{props.commitSlot}</View>
+      <View class="shrink-0 border-t border-edge-muted bg-background px-4">{props.commitSlot}</View>
     </View>
   );
   const hasFind = computed(() => props.find !== undefined);

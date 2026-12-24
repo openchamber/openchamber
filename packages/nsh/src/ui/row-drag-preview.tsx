@@ -12,7 +12,7 @@ export function RowDragPreview(props: RowDragPreviewProps) {
       testID={props.testID}
       accessibilityElementsHidden
       focusable={false}
-      class="pointer-events-none relative h-full cursor-grabbing overflow-hidden rounded-[7px] bg-sidebar"
+      class="pointer-events-none relative h-full cursor-grabbing overflow-hidden rounded-[7px] bg-oc-shell"
     >
       <View>{props.copy}</View>
       <View

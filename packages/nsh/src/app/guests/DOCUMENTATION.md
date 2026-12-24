@@ -59,7 +59,7 @@ Answered `UNSUPPORTED` (the SDK's code for a host that lacks a feature):
 Other differences:
 
 - Typography in the ready context is React's fallback fonts at 14 px, and the radius is React's fallback: React reads `--font-sans`, `--font-mono`, `--text-markdown` and `--radius` from the DOM. The device's insets and keyboard are zero (React measures CSS safe areas); the form factor and pointer follow `isMobileSurfaceRuntime` and `useTabletLayout`.
-- Page colors are an undocked panel's (`usePageColors` without `DockedPanelSurfaceContext`), also in a docked guest page.
+- Page colors are the page's own (`usePageColors` without `DockedPanelSurfaceContext`), also in a docked guest page.
 - Device storage (`scope: "device"`) needs IndexedDB, which NSH has not; `features.deviceStorage` is off and the host passes no device store.
 - `openSession` does not switch the phone shell to the chat afterwards (React's `useMobileAppActions().showChat`).
 - Toasts (`toast.ts`) keep React's rate limit and put Copy and OK on the native toaster's action and cancel buttons instead of `GuestToastActions`.

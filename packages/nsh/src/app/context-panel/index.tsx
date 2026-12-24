@@ -107,6 +107,7 @@ export function ContextPanelScreen(props: ContextPanelScreenProps) {
     : props.availableSize - otherSideReserved(zone(), panelState(), track(useUIStore), track(useRightSlotStore)));
   const expandedChatManual = memo(() => track(useUIStore).contextZoneExpandedChatSizes[zone()]);
   const sidebarWidth = select(useUIStore, (state) => state.sidebarWidth);
+  const sidebarOpen = select(useUIStore, (state) => state.isSidebarOpen && !state.isMobile);
   const guests = select(useGuestsStore, (state) => state.guests);
   const guestSurfaces = useHook(() => useGuestSurfaces());
   const guestLabels = memo(() => ({ guests: guests(), surfaces: guestSurfaces() }));
@@ -320,7 +321,7 @@ export function ContextPanelScreen(props: ContextPanelScreenProps) {
       statusColumnWidth={statusColumnWidth()}
       chatCovered={chatCovered()}
       leftZoneShown={zone() === "bottom" && isZoneShown(panelState(), placement(), "left")}
-      rightSlotFilled={zone() === "bottom" && isZoneShown(panelState(), placement(), "right")}
+      besideSidebar={!props.variant && sidebarOpen()}
       effectiveDirectory={directory()}
       directoryKey={directoryKey()}
       modeLabel={pluginLabel()}

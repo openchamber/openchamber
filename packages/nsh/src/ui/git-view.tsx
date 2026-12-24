@@ -330,7 +330,7 @@ export function GitView(props: GitViewProps) {
     <View
       testID={props.testID}
       onLayout={props.onLayout}
-      class={`h-full w-full overflow-hidden ${props.view?.kind === "ready" ? "bg-oc-panel-card" : ""}`}
+      class={`h-full w-full overflow-hidden ${props.view?.kind === "ready" ? "bg-background" : ""}`}
     >
       <GitViewContent {...props} />
     </View>

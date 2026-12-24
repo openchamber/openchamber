@@ -58,7 +58,7 @@ export function SortableItemsFixture() {
   return (
     <View testID="fixture" class="self-start items-start gap-3 bg-background p-4 text-foreground">
       {states.map((state) => (
-        <View testID={`${state.id}-frame`} class="bg-sidebar ps-2.5 pe-2" style={{ width: state.width, direction: state.direction }}>
+        <View testID={`${state.id}-frame`} class="bg-oc-shell ps-2.5 pe-2" style={{ width: state.width, direction: state.direction }}>
           <Item state={state} />
         </View>
       ))}

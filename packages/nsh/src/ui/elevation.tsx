@@ -27,3 +27,14 @@ export function SurfaceEdges(props: { radius: number }) {
 }
 
 export const FloatingEdges = SurfaceEdges;
+
+export function WorkspacePanelEdge() {
+  return (
+    <>
+      <View class="pointer-events-none absolute inset-0 z-50 rounded-[12px] ring-[0.5px] ring-inset ring-oc-elevation-ring" />
+      <View class="pointer-events-none absolute inset-0 z-50 hidden dark:flex">
+        <TopLight radius={12} class="h-[0.5px] bg-white/6" />
+      </View>
+    </>
+  );
+}

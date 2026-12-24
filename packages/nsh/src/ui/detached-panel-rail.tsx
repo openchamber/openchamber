@@ -122,7 +122,7 @@ export function DetachedPanelRail(props: DetachedPanelRailProps) {
       accessibilityLabel={t("contextRail.aria.rail")}
       class={`flex shrink-0 items-center justify-between ${props.horizontal
         ? "h-11 w-full flex-row px-2"
-        : "h-full w-11 flex-col py-2"}`}
+        : "h-full w-10 flex-col py-2 pe-1"}`}
     >
       <RailButton
         testID={part("show")}

@@ -41,9 +41,9 @@ describe("Sidebar", () => {
 
     test(`hover paints the otherwise transparent resize grip, ${scheme}`, async () => {
       const app = await openUnit("sidebar", { colorScheme: scheme });
-      const rest = app.viewStyle("id:sidebar-open-resize")?.backgroundColor;
+      const rest = app.viewStyle("id:sidebar-open-resize-grip")?.backgroundColor;
       await play(app, "sidebar-resize-hovered");
-      await app.waitUntil(() => app.viewStyle("id:sidebar-open-resize")?.backgroundColor !== rest);
+      await app.waitUntil(() => app.viewStyle("id:sidebar-open-resize-grip")?.backgroundColor !== rest);
     });
   }
 

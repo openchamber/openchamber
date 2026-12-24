@@ -1,4 +1,5 @@
 import { CONTEXT_ZONE_DEFAULT_WIDTH } from "@/lib/workspace/zones";
+import type { ContextZone } from "@/lib/workspace/zones";
 import { clampContextEditorTreeWidth } from "@/stores/useUIStore";
 
 export type ContextZoneSizing = {
@@ -9,6 +10,8 @@ export type ContextZoneSizing = {
   available?: number;
   expandedChatSize?: number;
 };
+
+export const CLOSED_ZONE_SIZE = { left: 0, right: 6, bottom: 8 } as const satisfies Record<ContextZone, number>;
 
 const minimum = (vertical: boolean) => vertical ? 160 : 320;
 const chatMinimum = (vertical: boolean) => vertical ? 200 : 320;
