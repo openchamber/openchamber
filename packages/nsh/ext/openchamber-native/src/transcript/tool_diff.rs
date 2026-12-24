@@ -1,7 +1,7 @@
 //! A file tool's change, as the React chat's tool row draws it with
 //! `@pierre/diffs`: [`ToolDiff`] and the geometry it takes from the patch.
 
-use nsh_base::{DiffIndicators, DiffLayout, DiffSeparator, DiffUnifiedNumbers, DiffViewElement, DiffViewEvent, DiffViewStyles, diff_view, text_view::PartStyle, theme};
+use nsh_base::{DiffIndicators, DiffInline, DiffLayout, DiffSeparator, DiffUnifiedNumbers, DiffViewElement, DiffViewEvent, DiffViewStyles, diff_view, text_view::PartStyle, theme};
 use nsh_core::element::{Style, StyleRefinement};
 use nsh_core::prelude::*;
 use serde_json::Value;
@@ -309,6 +309,7 @@ fn change(patch: Memo<Option<SharedString>>, split: Prop<bool>) -> DiffViewEleme
         .layout(move || if split.get() { DiffLayout::Split } else { DiffLayout::Unified })
         .unified_numbers(DiffUnifiedNumbers::One)
         .indicators(DiffIndicators::None)
+        .inline(DiffInline::WordLine)
         .background(false)
         .number_padding_start(move || Some(if number_digits(&parsed.get()) < 2 { COLUMN } else { 2.0 * COLUMN }))
         .number_padding_end(Some(number_end))

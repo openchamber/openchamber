@@ -51,7 +51,7 @@ import { PierreDiffViewerFixture } from "./pierre-diff-viewer";
 
 | What | Why |
 | --- | --- |
-| `word-line` | `DiffView` has `word`, `wordAlt` and `char`. `wordAlt` is the nearest; React marks one run from a line's first change to its last |
+| `word-line` | `DiffView` has it as `wordLine` (patch `0021-diff-word-line`); this viewer still uses `wordAlt`. React marks one run from a line's first change to its last |
 | `onFindWordRequest` | `onLineNumberPress` reports a line, not the character pressed |
 | Comments: what the port lacks | A drag over the code selects text, React's selects lines (drag the line numbers instead). With an unsaved comment a press on another line number does nothing; React drops the text. Phone Return always adds a line. Review threads need `ChangeRequestReviewContext` provided to the hooks, which nothing does yet |
 | One `DiffView` for the whole stacked list | Does not fit. Several files are possible only as a `patch`, where a gap never expands in place and any file's new text parses the whole patch again and drops the selection. A file header is exactly one line tall and never sticks; a file with no changed lines (loading, error, Render anyway, image, submodule) has no place for its content; `layout` is one for the view while React keeps it per file; an annotation's and a selection's line counts over all the files, with no file named |

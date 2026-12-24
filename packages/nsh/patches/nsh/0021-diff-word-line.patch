@@ -1,0 +1,459 @@
+diff --git a/crates/nsh-base/src/diff/controller.rs b/crates/nsh-base/src/diff/controller.rs
+index a0e694d..eacbbdc 100644
+--- a/crates/nsh-base/src/diff/controller.rs
++++ b/crates/nsh-base/src/diff/controller.rs
+@@ -345,13 +345,14 @@ impl State {
+             context: props.context_lines.get_untracked() as usize,
+             expand_all: props.expand_all.get_untracked(),
+             headers: self.headers.clone(),
++            placed: props.inline.get_untracked() == DiffInline::WordLine,
+         };
+         self.split = options.layout == Layout::Split;
+         self.rows = if self.files.any() {
+             let headers =
+                 self.files.count() > 1 || props.render_file_header.get_untracked().is_some();
+             self.files
+-                .rows(options.layout, headers, props.top_separator.get_untracked())
++                .rows(options.layout, headers, props.top_separator.get_untracked(), options.placed)
+         } else {
+             layout::rows(
+                 &self.model,
+@@ -490,6 +491,11 @@ impl State {
+         else {
+             return None;
+         };
++        if self.inline_mode != inline {
++            self.inline.clear();
++            self.pairs.clear();
++            self.inline_mode = inline;
++        }
+         use layout::Kind;
+         let (old_tint, new_tint) = match kind {
+             Kind::Context => (Tint::Context, Tint::Context),
+@@ -527,10 +533,17 @@ impl State {
+         let hunk = hunk?;
+         let (old_text, new_text) = (&self.old.text, &self.new.text);
+         let model = &self.model;
++        let placed = self.inline_mode == DiffInline::WordLine;
+         let pairs = self
+             .pairs
+             .entry(hunk)
+-            .or_insert_with(|| model.pairs(hunk, old_text, new_text));
++            .or_insert_with(|| {
++                if placed {
++                    model.placed_pairs(hunk, old_text, new_text)
++                } else {
++                    model.pairs(hunk, old_text, new_text)
++                }
++            });
+         pairs.iter().find_map(|pair| match (old, new) {
+             (Some(o), _) if pair.old == Some(o) => pair.new,
+             (_, Some(n)) if pair.new == Some(n) => pair.old,
+@@ -539,12 +552,9 @@ impl State {
+     }
+ 
+     fn inline_of(&mut self, old: usize, new: usize, inline: DiffInline) -> Changed {
+-        if self.inline_mode != inline {
+-            self.inline.clear();
+-            self.inline_mode = inline;
+-        }
+         let mode = match inline {
+             DiffInline::WordAlt => InlineMode::WordAlt,
++            DiffInline::WordLine => InlineMode::WordLine,
+             DiffInline::Word => InlineMode::Word,
+             DiffInline::Char => InlineMode::Char,
+             DiffInline::None => return Default::default(),
+@@ -1011,6 +1021,7 @@ impl Dv {
+         let dv = self.clone();
+         effect(move || {
+             dv.props.layout.get();
++            dv.props.inline.get();
+             dv.props.context_lines.get();
+             dv.props.expand_all.get();
+             dv.props.soft_wrap.get();
+diff --git a/crates/nsh-base/src/diff/files.rs b/crates/nsh-base/src/diff/files.rs
+index f494136..72d9e8c 100644
+--- a/crates/nsh-base/src/diff/files.rs
++++ b/crates/nsh-base/src/diff/files.rs
+@@ -406,7 +406,7 @@ impl Files {
+     /// The rows: each file's (its header first when `headers`), unless it
+     /// is collapsed, moved into the joined texts. Without `top_separator`,
+     /// a first hunk at the file's first line has no separator above it.
+-    pub(crate) fn rows(&self, layout: Layout, headers: bool, top_separator: bool) -> Vec<Row> {
++    pub(crate) fn rows(&self, layout: Layout, headers: bool, top_separator: bool, placed: bool) -> Vec<Row> {
+         let mut rows = Vec::new();
+         for (i, f) in self.sections.iter().enumerate() {
+             if headers {
+@@ -420,6 +420,7 @@ impl Files {
+                 context: 0,
+                 expand_all: true,
+                 headers: f.headers.clone(),
++                placed,
+             };
+             let first_hunk = f.file.first_hunk as usize;
+             let file_rows =
+@@ -721,7 +722,7 @@ Binary files a/logo.png and b/logo.png differ
+         let joined = join(PATCH, None, false);
+         let mut files = Files::default();
+         files.set(joined.sections);
+-        let rows = files.rows(Layout::Unified, true, true);
++        let rows = files.rows(Layout::Unified, true, true, false);
+         assert_eq!(rows[0], Row::File { file: 0 });
+         assert_eq!(file_row(&rows, 1), Some(10));
+         assert_eq!(file_row(&rows, 2), Some(14));
+@@ -752,14 +753,14 @@ Binary files a/logo.png and b/logo.png differ
+         assert_eq!(files.set_collapsed("a.rs", Some(true)), None);
+         assert_eq!(files.collapsed_file_of_hunk(1).as_deref(), Some("a.rs"));
+         assert_eq!(files.collapsed_file_of_hunk(2), None);
+-        let rows = files.rows(Layout::Unified, true, true);
++        let rows = files.rows(Layout::Unified, true, true, false);
+         assert_eq!(&rows[..2], &[Row::File { file: 0 }, Row::File { file: 1 }]);
+         assert_eq!(rows.len(), 6);
+         // Without headers there is no header row.
+         files.set_collapsed("a.rs", Some(false));
+         assert!(
+             !files
+-                .rows(Layout::Split, false, true)
++                .rows(Layout::Split, false, true, false)
+                 .contains(&Row::File { file: 0 })
+         );
+         assert_eq!(files.set_collapsed("missing", None), None);
+diff --git a/crates/nsh-base/src/diff/layout.rs b/crates/nsh-base/src/diff/layout.rs
+index 1226c31..db12abd 100644
+--- a/crates/nsh-base/src/diff/layout.rs
++++ b/crates/nsh-base/src/diff/layout.rs
+@@ -92,6 +92,8 @@ pub(crate) struct Options {
+     /// patch's (only the lines its hunks show): nothing collapses, and each
+     /// header is a separator before the first row of its hunk.
+     pub(crate) headers: Vec<Header>,
++    /// Pairs a change's lines by their place (`DiffModel::placed_pairs`).
++    pub(crate) placed: bool,
+ }
+ 
+ impl Default for Options {
+@@ -101,6 +103,7 @@ impl Default for Options {
+             context: 3,
+             expand_all: false,
+             headers: Vec::new(),
++            placed: false,
+         }
+     }
+ }
+@@ -221,7 +224,12 @@ pub(crate) fn rows(
+         };
+         match options.layout {
+             Layout::Split => {
+-                for pair in model.pairs(gap, old, new) {
++                let pairs = if options.placed {
++                    model.placed_pairs(gap, old, new)
++                } else {
++                    model.pairs(gap, old, new)
++                };
++                for pair in pairs {
+                     let kind = match (pair.old, pair.new) {
+                         (Some(_), Some(_)) => Kind::Modified,
+                         (Some(_), None) => Kind::Deleted,
+@@ -230,6 +238,19 @@ pub(crate) fn rows(
+                     out.line(pair.old, pair.new, kind, Some(gap));
+                 }
+             }
++            Layout::Unified if options.placed => {
++                let pairs = model.placed_pairs(gap, old, new);
++                for run in pairs.chunk_by(|a, b| {
++                    (a.old.is_some(), a.new.is_some()) == (b.old.is_some(), b.new.is_some())
++                }) {
++                    for line in run.iter().filter_map(|pair| pair.old) {
++                        out.line(Some(line), None, Kind::Deleted, Some(gap));
++                    }
++                    for line in run.iter().filter_map(|pair| pair.new) {
++                        out.line(None, Some(line), Kind::Added, Some(gap));
++                    }
++                }
++            }
+             Layout::Unified => {
+                 let a: Vec<&str> = hunk
+                     .old
+diff --git a/crates/nsh-base/src/diff/mod.rs b/crates/nsh-base/src/diff/mod.rs
+index 0eceaeb..973c366 100644
+--- a/crates/nsh-base/src/diff/mod.rs
++++ b/crates/nsh-base/src/diff/mod.rs
+@@ -38,6 +38,10 @@ pub enum DiffInline {
+     /// change.
+     #[default]
+     WordAlt,
++    /// One range from a line's first changed word to its last, however much
++    /// of the line it is, as web diff views mark it. Such a view pairs a
++    /// change's lines by their place, not by how alike they are.
++    WordLine,
+     /// Each word.
+     Word,
+     /// Characters.
+diff --git a/crates/nsh-base/src/diff/model.rs b/crates/nsh-base/src/diff/model.rs
+index ec9d2e9..c785d67 100644
+--- a/crates/nsh-base/src/diff/model.rs
++++ b/crates/nsh-base/src/diff/model.rs
+@@ -38,6 +38,8 @@ pub(crate) enum InlineMode {
+     /// Words, joining changed words one character apart into one range.
+     #[default]
+     WordAlt,
++    /// One range from the first changed word to the last.
++    WordLine,
+     /// Each changed word.
+     Word,
+     /// Each changed character (grapheme).
+@@ -56,6 +58,12 @@ const MOSTLY_CHANGED: f32 = 0.7;
+ /// Lines longer than this (bytes) get no inline ranges: diffing their
+ /// characters would cost more than the highlight is worth.
+ const INLINE_MAX_LEN: usize = 10_000;
++/// The same for [`InlineMode::WordLine`], in UTF-16 units, as web views limit it.
++const WORD_LINE_MAX_LEN: usize = 1_000;
++/// [`DiffModel::placed_pairs`] looks for a better place only while it compares at most this many lines.
++const MAX_PLACES: usize = 4096;
++/// How much more alike each pair must be on average for a place other than the first.
++const BETTER_PLACE: f64 = 0.5;
+ 
+ /// The line diff of an old and a new text.
+ #[derive(Debug, Clone, Default, PartialEq, Eq)]
+@@ -195,6 +203,56 @@ impl DiffModel {
+         out
+     }
+ 
++    /// The pairs of hunk `index`'s lines by their place: the shorter side's lines against as many of the longer
++    /// side's, all in order, from the first line or from where they are clearly more alike. The longer side's other
++    /// lines are alone, before and after. Pairs are together, so a unified view can show their old lines, then their
++    /// new ones.
++    pub(crate) fn placed_pairs(&self, index: usize, old: &str, new: &str) -> Vec<Pair> {
++        let Some(hunk) = self.hunks.get(index) else {
++            return Vec::new();
++        };
++        let solid = |line: &str| -> Vec<u16> {
++            line.encode_utf16()
++                .filter(|unit| !char::from_u32(u32::from(*unit)).is_some_and(char::is_whitespace))
++                .collect()
++        };
++        let (olds, news) = (hunk.old.len(), hunk.new.len());
++        let (count, surplus) = (olds.min(news), olds.abs_diff(news));
++        let mut place = 0;
++        if count > 0 && surplus > 0 && count * (surplus + 1) <= MAX_PLACES {
++            let a: Vec<_> = hunk.old.clone().map(|line| solid(self.old_line(old, line))).collect();
++            let b: Vec<_> = hunk.new.clone().map(|line| solid(self.new_line(new, line))).collect();
++            let score = |at: usize| -> f64 {
++                (0..count)
++                    .map(|k| if news > olds { affix(&a[k], &b[k + at]) } else { affix(&a[k + at], &b[k]) })
++                    .sum()
++            };
++            let mut best = score(0) + count as f64 * BETTER_PLACE;
++            for at in 1..=surplus {
++                let alike = score(at);
++                if alike > best {
++                    (best, place) = (alike, at);
++                }
++            }
++        }
++        let (old_place, new_place) = if news > olds { (0, place) } else { (place, 0) };
++        let alone = |k: usize| {
++            if news > olds {
++                Pair { old: None, new: Some(hunk.new.start + k) }
++            } else {
++                Pair { old: Some(hunk.old.start + k), new: None }
++            }
++        };
++        (0..place)
++            .map(alone)
++            .chain((0..count).map(|k| Pair {
++                old: Some(hunk.old.start + old_place + k),
++                new: Some(hunk.new.start + new_place + k),
++            }))
++            .chain((place + count..olds.max(news)).map(alone))
++            .collect()
++    }
++
+     /// The changed byte ranges within a paired old line and new line (each relative to its line, without '\n'), by
+     /// `mode`: words (letter / digit / `_` runs, whitespace runs, any other grapheme alone; CJK ideographs, kana
+     /// and hangul are words of one grapheme each), `WordAlt` joining changed words one character apart (a separator
+@@ -206,6 +264,10 @@ impl DiffModel {
+         mode: InlineMode,
+     ) -> (Vec<Range<usize>>, Vec<Range<usize>>) {
+         let none = (Vec::new(), Vec::new());
++        if mode == InlineMode::WordLine {
++            let short = |line: &str| line.encode_utf16().take(WORD_LINE_MAX_LEN + 1).count() <= WORD_LINE_MAX_LEN;
++            return if short(old_line) && short(new_line) { word_line(old_line, new_line) } else { none };
++        }
+         if mode == InlineMode::None
+             || old_line == new_line
+             || old_line.is_empty()
+@@ -508,6 +570,135 @@ fn similarity(a: &str, b: &str, ta: &[&str], tb: &[&str]) -> f32 {
+     affix.max(dice)
+ }
+ 
++/// The share of the longer of two texts that its common start and end with the other take.
++fn affix(a: &[u16], b: &[u16]) -> f64 {
++    if a == b {
++        return 1.0;
++    }
++    let shorter = a.len().min(b.len());
++    if shorter == 0 {
++        return 0.0;
++    }
++    let prefix = a.iter().zip(b).take_while(|(x, y)| x == y).count();
++    let suffix = a.iter().rev().zip(b.iter().rev()).take(shorter - prefix).take_while(|(x, y)| x == y).count();
++    (prefix + suffix) as f64 / a.len().max(b.len()) as f64
++}
++
++/// How far a search of [`word_line`] has come on one diagonal: the old tokens it has passed, and the first and last
++/// token it deleted and added.
++#[derive(Clone, Copy, Default)]
++struct Reach {
++    old: usize,
++    deleted: Option<(usize, usize)>,
++    added: Option<(usize, usize)>,
++}
++
++/// The range from the first changed word to the last on each side. Several shortest edits can join two lines, and they
++/// end at different words; this takes the one the web's `diff` package takes, in the same order of search.
++fn word_line(old_line: &str, new_line: &str) -> (Vec<Range<usize>>, Vec<Range<usize>>) {
++    let (a, b) = (latin_tokens(old_line), latin_tokens(new_line));
++    let (olds, news) = (a.len() as isize, b.len() as isize);
++    let most = olds + news;
++    let extend = |reach: &mut Reach, diagonal: isize| -> isize {
++        let mut new = reach.old as isize - diagonal;
++        while new < news
++            && (reach.old as isize) < olds
++            && old_line[a[reach.old].clone()] == new_line[b[new as usize].clone()]
++        {
++            new += 1;
++            reach.old += 1;
++        }
++        new
++    };
++    let found = |reach: &Reach| {
++        let range = |tokens: &[Range<usize>], ends: Option<(usize, usize)>| {
++            ends.map(|(first, last)| tokens[first].start..tokens[last].end).into_iter().collect()
++        };
++        (range(&a, reach.deleted), range(&b, reach.added))
++    };
++    let to = |ends: Option<(usize, usize)>, token: usize| Some((ends.map_or(token, |(first, _)| first), token));
++    // Diagonal `d` (old tokens passed less new ones) is at `d + most + 1`.
++    let at = |diagonal: isize| (diagonal + most + 1) as usize;
++    let mut best: Vec<Option<Reach>> = vec![None; 2 * most as usize + 3];
++    let mut start = Reach::default();
++    let new = extend(&mut start, 0);
++    if start.old as isize >= olds && new >= news {
++        return found(&start);
++    }
++    best[at(0)] = Some(start);
++    let (mut low, mut high) = (-most, most);
++    for edits in 1..=most {
++        let mut diagonal = low.max(-edits);
++        // The search may leave a diagonal of the other parity as its bound.
++        if (diagonal + edits) % 2 != 0 {
++            diagonal += 1;
++        }
++        while diagonal <= high.min(edits) {
++            let delete = best[at(diagonal - 1)].take().filter(|reach| (reach.old as isize) < olds);
++            let add = best[at(diagonal + 1)].filter(|reach| {
++                let new = reach.old as isize - diagonal - 1;
++                0 <= new && new < news
++            });
++            let next = match (delete, add) {
++                (Some(delete), add) if add.is_none_or(|add| delete.old >= add.old) => Some(Reach {
++                    old: delete.old + 1,
++                    deleted: to(delete.deleted, delete.old),
++                    ..delete
++                }),
++                (_, Some(add)) => Some(Reach {
++                    added: to(add.added, (add.old as isize - diagonal - 1) as usize),
++                    ..add
++                }),
++                _ => None,
++            };
++            best[at(diagonal)] = next.map(|mut reach| {
++                let new = extend(&mut reach, diagonal);
++                (reach, new)
++            }).map(|(reach, new)| {
++                if reach.old as isize >= olds {
++                    high = high.min(diagonal - 1);
++                }
++                if new >= news {
++                    low = low.max(diagonal + 1);
++                }
++                reach
++            });
++            if let Some(reach) = best[at(diagonal)]
++                && reach.old as isize >= olds
++                && reach.old as isize - diagonal >= news
++            {
++                return found(&reach);
++            }
++            diagonal += 2;
++        }
++    }
++    Default::default()
++}
++
++/// Words as the web's `diff` package splits them: runs of Latin letters, digits and `_`, runs of whitespace, any other
++/// character alone (so a changed Cyrillic letter is a change of its own).
++fn latin_tokens(line: &str) -> Vec<Range<usize>> {
++    let class = |c: char| match c {
++        'a'..='z' | 'A'..='Z' | '0'..='9' | '_' | '\u{AD}' => Class::Word,
++        '\u{C0}'..='\u{2FF}' if !matches!(c, '\u{D7}' | '\u{F7}' | '\u{2C7}' | '\u{2D8}'..='\u{2DD}') => Class::Word,
++        '\u{1E00}'..='\u{1EFF}' => Class::Word,
++        c if c.is_whitespace() => Class::Space,
++        _ => Class::Other,
++    };
++    let mut out: Vec<Range<usize>> = Vec::new();
++    let mut last = Class::Other;
++    for (at, c) in line.char_indices() {
++        let class = class(c);
++        let end = at + c.len_utf8();
++        match out.last_mut() {
++            Some(range) if class == last && class != Class::Other => range.end = end,
++            _ => out.push(at..end),
++        }
++        last = class;
++    }
++    out
++}
++
+ /// A line's word tokens without its whitespace (for similarity).
+ fn content_tokens(line: &str) -> Vec<&str> {
+     word_tokens(line)
+@@ -873,6 +1064,38 @@ mod tests {
+         assert_eq!((ra, rb), (vec![7..8], vec![7..8]));
+     }
+ 
++    #[test]
++    fn word_line_marks_from_the_first_change_to_the_last() {
++        let marks = |old, new| {
++            let (ra, rb) = DiffModel::inline(old, new, InlineMode::WordLine);
++            (marked(old, &ra).concat(), marked(new, &rb).concat())
++        };
++        assert_eq!(marks("old", "new"), ("old".into(), "new".into()));
++        assert_eq!(
++            marks("const first = load(alpha);", "const second = read(beta, gamma);"),
++            ("first = load(alpha".into(), "second = read(beta, gamma".into())
++        );
++        assert_eq!(marks("a b", "a b c"), (String::new(), " c".into()));
++        assert_eq!(marks("show(key());", "show(key(), !on());"), (String::new(), ", !on())".into()));
++        assert_eq!(marks("", "a line"), (String::new(), "a line".into()));
++        assert_eq!(marks("foo", ""), ("foo".into(), String::new()));
++        let long = "x".repeat(WORD_LINE_MAX_LEN + 1);
++        assert_eq!(marks(&long, "y"), (String::new(), String::new()));
++    }
++
++    #[test]
++    fn placed_pairs_keep_the_order_and_shift_only_when_clearly_alike() {
++        let pairs = |old, new| {
++            DiffModel::compute(old, new).placed_pairs(0, old, new).into_iter().map(|p| (p.old, p.new)).collect::<Vec<_>>()
++        };
++        assert_eq!(
++            pairs("removed line here\nanother = value.name\n", "another = value.title\n"),
++            [(Some(0), None), (Some(1), Some(0))]
++        );
++        assert_eq!(pairs("one\n", "two\nthree\n"), [(Some(0), Some(0)), (None, Some(1))]);
++        assert_eq!(pairs("call(alpha)\nx\n", "y\ncall(alpine)\n"), [(Some(0), Some(0)), (Some(1), Some(1))]);
++    }
++
+     #[test]
+     fn word_alt_joins_a_phrase() {
+         let old = "the quick brown fox jumps";
