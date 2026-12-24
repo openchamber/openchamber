@@ -316,7 +316,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
         expandTables={!phoneSurface()}
         filePanelDirectory={() => scope.directory() ?? ""}
         openSession={props.openSession}
-        gutterPx={(width) => composerColumnPadding(Math.min(windowSize().width, phoneSurface() ? 1023 : Infinity), width)}
+        gutterInsideColumn gutterPx={(width) => composerColumnPadding(Math.min(windowSize().width, phoneSurface() ? 1023 : Infinity), width)}
         initialScrollAtEnd={!untracked(entry.hasRememberedPosition)}
         floor={() => composer}
         tailReserve={composerTail.tailInset() + (panelClearance()?.tailReserve ?? 0)}

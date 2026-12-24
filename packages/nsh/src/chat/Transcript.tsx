@@ -46,9 +46,9 @@ const asFooter = (row: Row) => (row.kind === "footer" ? row : null);
 const ANSWER_TOP = 4;
 const FOLLOW_ANY_DISTANCE = 1_000_000;
 export const TAIL_RESERVE = 208;
-/** The rows' width (`max-w-[45rem]` below): the message column, whatever the chat width setting says. */
+/** The rows' width where the gutter takes its full 1.5rem: the message column, whatever the chat width setting says. */
 export const messageColumnWidth = () => rem(45);
-const selectionColumnWidth = () => rem(48);
+const chatColumnWidth = () => rem(48);
 const SELECTION_GUTTER = 40;
 const HISTORY_REACH_VIEWPORTS = 2;
 const ALIGNED_WITHIN = 1;
@@ -83,6 +83,7 @@ export function Transcript(props: {
   tailReserve?: number;
   gutter?: string;
   gutterPx?: (viewportWidth: number) => number;
+  gutterInsideColumn?: boolean;
   /** The view floating over the list's end, the composer. */
   floor?: () => ViewRef | null;
   /** Read once, when the list is made; off when the owner restores a remembered position. */
@@ -524,10 +525,13 @@ export function Transcript(props: {
     const width = viewportWidth();
     const usual = props.gutterPx(width || Infinity);
     if (!props.selecting?.() || width === 0) return { paddingHorizontal: usual };
-    const outside = Math.max(0, (width - selectionColumnWidth()) / 2);
-    const start = Math.max(usual, Math.min(SELECTION_GUTTER, SELECTION_GUTTER + selectionColumnWidth() / 2 - width / 2));
+    const outside = Math.max(0, (width - chatColumnWidth()) / 2);
+    const start = Math.max(usual, Math.min(SELECTION_GUTTER, SELECTION_GUTTER + chatColumnWidth() / 2 - width / 2));
     return { paddingStart: outside + start, paddingEnd: outside + usual };
   };
+  const rowWidth = () => ({
+    maxWidth: props.gutterPx && props.gutterInsideColumn ? chatColumnWidth() - props.gutterPx(viewportWidth() || Infinity) * 2 : messageColumnWidth(),
+  });
   const leftOut = (row: Row) => props.selecting?.() === true && !(row.kind === "user" ? !row.blank : row.kind === "text" && row.depth === 0 && !row.turnId.startsWith("head:"));
   const linkDirectory = () => props.filePanelDirectory?.() || store.session()?.directory || "";
   const linkChipsOf = props.contextsOf ? createPromptLinkChips(linkDirectory) : null;
@@ -695,7 +699,8 @@ export function Transcript(props: {
                     motions.measured(untracked(row).key, height);
                   }
                 }}
-                class={`w-full max-w-[45rem] shrink-0 ${gapBelow(row())}`}
+                class={`w-full shrink-0 ${gapBelow(row())}`}
+                style={rowWidth()}
                 onMouseEnter={props.renderActions ? () => {
                   const current = row();
                   if (current.kind === "user" || current.kind === "footer" || current.kind === "page" || (current.kind === "text" && current.depth === 0)) {
@@ -713,7 +718,7 @@ export function Transcript(props: {
               {(box) => (
                 <View class={`w-full items-center ${gutterClass()}`} style={[gutterStyle(), { pointerEvents: "none" }, box().style()]} accessibilityElementsHidden>
                   <Each of={box().rows} key={(left) => left.key}>
-                    {(left) => <View class={`w-full max-w-[45rem] shrink-0 ${gapBelow(left())}`}>{drawRow(left)}</View>}
+                    {(left) => <View class={`w-full shrink-0 ${gapBelow(left())}`} style={rowWidth()}>{drawRow(left)}</View>}
                   </Each>
                 </View>
               )}

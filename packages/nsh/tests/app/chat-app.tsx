@@ -276,6 +276,7 @@ function ChatApp() {
           </>
         )}
       />
+      {host.params.beside ? <View class="shrink-0" style={{ width: Number(host.params.beside) }} /> : null}
       {scenario === "timeline-closed" ? <Button testID="stream" label="Stream" onPress={streamTurn} /> : null}
       {scenario === "prompts" ? (
         <Button testID="toggle-navigator" label="Toggle navigator" onPress={() => useUIStore.getState().togglePromptNavigatorPanel()} />

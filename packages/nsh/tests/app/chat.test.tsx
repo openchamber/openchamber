@@ -347,4 +347,16 @@ describe("the chat screen", () => {
     for (const label of ["Edit", "Send after the current reply", "Delete", "Select messages"]) await app.waitFor(`label:${label}`);
     expect(app.count("label:Fork from here")).toBe(0);
   });
+
+  test("the space beside the messages is 3% of the chat's own width, from 16 to 24, and 16 in a window under 1024", async () => {
+    for (const [width, beside, start, messages] of [[1280, 0, 280, 720], [1280, 500, 29.4, 721.2], [1280, 680, 18, 564], [1280, 880, 16, 368], [1000, 0, 132, 736]]) {
+      const app = await open("./chat-app.tsx", { platform: "macos", width, height: 800, host: { params: { case: "session", beside: String(beside || "") } } });
+      await app.waitFor("id:transcript-row-u:m1");
+      const chat = app.layout("id:chat");
+      const row = app.layout("id:transcript-row-u:m1");
+      expect(chat?.width).toBe(width - beside);
+      expect(Math.abs((row?.x ?? 0) - start)).toBeLessThanOrEqual(0.5);
+      expect(Math.abs((row?.width ?? 0) - messages)).toBeLessThanOrEqual(1);
+    }
+  });
 });
