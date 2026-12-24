@@ -122,7 +122,6 @@ export function ReferenceCommentsSection(props: ReferenceCommentsSectionProps) {
                 accessibilityLabel={`${t("references.picker.preview.activityFilter.label")}: ${triggerLabel()}`}
               >
                 <Text class="min-w-0 truncate">{triggerLabel()}</Text>
-                <Icon name="arrow-down-s" class="size-3.5" />
               </DropdownTrigger>
             )}
           >

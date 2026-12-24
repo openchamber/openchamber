@@ -1,6 +1,4 @@
-import { signal, View } from "nsh";
-
-import { Button } from "../../src/ui/button";
+import { signal, Text, View } from "nsh";
 
 import { ReferenceCommentsSection } from "../../src/ui/reference-comments-section";
 import { REFERENCE_COMMENTS_NOW, referenceCommentsSectionStates } from "../../src/ui/reference-comments-section.states";
@@ -12,7 +10,13 @@ function SectionFrame(props: { state: ReferenceCommentsSectionState }) {
   const lost = signal(props.state.threadsUnavailable === true);
   return (
     <View testID={`${id}-frame`} style={{ width, direction }}>
-      {toggleThreads ? <Button testID={`${id}-toggle-threads`} size="xs" variant="outline" label="Lose the thread read" onPress={() => lost.set(true)} /> : null}
+      {toggleThreads ? (
+        <View class="h-[26px] flex-row items-end">
+          <View testID={`${id}-toggle-threads`} role="button" onPress={() => lost.set(true)} class="h-6 flex-row items-center rounded-[5px] border border-border px-2 text-[12px] leading-[18px]">
+            <Text>Lose the thread read</Text>
+          </View>
+        </View>
+      ) : null}
       <ReferenceCommentsSection
         testID={id}
         state={state}

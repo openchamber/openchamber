@@ -402,7 +402,7 @@ function ThreadRest(props: {
     if (!isOpen()) {
       if (props.editing()) return props.body();
       return (
-        <View tooltip={rowTooltip(t("contextTooltips.tracker.showThread"))} class="flex-row">
+        <View tooltip={rowTooltip(t("contextTooltips.tracker.showThread"))} class="min-h-[26px] flex-row items-start">
           <View
             testID={part(props.testID, "show")}
             role="button"
@@ -582,7 +582,7 @@ function ReferenceEntry(props: { entry: ReferenceReferenceItem; shared: Shared; 
         avatarUrl={reference().author?.avatarUrl ?? null}
         class="absolute start-0 top-0 size-6"
       />
-      <View testID={part(props.testID, "meta")} class={cx("min-h-6 min-w-0 flex-row flex-wrap items-center gap-x-1.5", META, REFERENCE_META_TEXT)}>
+      <View testID={part(props.testID, "meta")} class={cx("min-h-6 min-w-0 flex-row flex-wrap content-center items-center gap-x-1.5", META, REFERENCE_META_TEXT)}>
         <Text class="font-medium text-muted-foreground">{reference().author?.login ?? "—"}</Text>
         {relative() ? <Text>{relative()}</Text> : null}
         <Text>{t("sourceBoard.references.mentionedIn")}</Text>
