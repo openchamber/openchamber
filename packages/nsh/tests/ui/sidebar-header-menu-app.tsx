@@ -28,6 +28,10 @@ const state = (late: boolean): SidebarHeaderProps => ({
 function App() {
   const current = signal(state(false));
   cleanup(host.on("arrive", () => { current.set(state(true)); }));
+  const search = (searchScope: SidebarHeaderProps["searchScope"]) => current.set({
+    ...state(false), sessionSearchQuery: "ve", searchScope, searchScopes: ["everything", "titles"], setSearchScope: search,
+  });
+  cleanup(host.on("search", () => search("everything")));
   return (
     <View class="flex-1 gap-4 p-4">
       <View class="h-8 flex-row">{controls()}</View>
@@ -48,6 +52,7 @@ function App() {
           searchScope={current().searchScope}
           setSearchScope={current().setSearchScope}
           searchStatus={current().searchStatus}
+          searchScopes={current().searchScopes}
           searchMatchCount={current().searchMatchCount}
           collapseAll={current().collapseAll}
           expandAll={current().expandAll}

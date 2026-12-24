@@ -1,4 +1,4 @@
-import { cleanup, platform, signal, Text, View } from "nsh";
+import { cleanup, computed, platform, signal, Text, untracked, View } from "nsh";
 import type { JSX } from "nsh";
 
 import type { SearchScope } from "@/lib/search/omniQuery";
@@ -26,7 +26,8 @@ const SCOPE_LABEL_KEYS = {
 } as const;
 
 export function SearchInMenu(props: SearchInMenuProps) {
-  return () => (props.scopes?.length || props.actions) ? <SearchInDropdown {...props} /> : null;
+  const shown = computed(() => Boolean(props.scopes?.length || props.actions));
+  return () => shown() ? untracked(() => <SearchInDropdown {...props} />) : null;
 }
 
 function SearchInDropdown(props: SearchInMenuProps) {

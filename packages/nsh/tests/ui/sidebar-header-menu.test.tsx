@@ -25,3 +25,14 @@ test("the open sections manager is not built again when the sidebar's data arriv
   await app.waitFor("id:header-mark-all-read");
   expect(app.texts()).toContain("manager 1");
 });
+
+test("the Search in menu leaves with its closing motion after a scope is picked", async () => {
+  const app = await open("./sidebar-header-menu-app.tsx", { platform: "macos", width: 800, height: 700 });
+  await app.host.send("search", null);
+  await app.press("label:Search in: Titles and messages");
+  await app.waitFor("text:Titles only");
+  await app.press("text:Titles only");
+  await app.waitFor("label:Search in: Titles only");
+  expect(app.count("text:Titles only")).toBe(1);
+  await app.waitFor("text:Titles only", { state: "gone" });
+});

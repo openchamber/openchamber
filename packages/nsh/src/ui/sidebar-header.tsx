@@ -374,11 +374,11 @@ export function SidebarHeader(props: SidebarHeaderProps) {
   };
 
   const searchText = () => props.sessionSearchQuery.trim();
-  const canSaveSearch = () => {
+  const canSaveSearch = computed(() => {
     const text = searchText();
     return props.showSectionControls && text !== "" && !text.toLowerCase().startsWith("ses_")
       && (props.canAddSidebarSection?.(display().sections) ?? true);
-  };
+  });
   const saveSearchAsSection = () => {
     const text = searchText();
     const section = createSidebarSectionFromTemplate("blank", text.slice(0, SIDEBAR_SECTION_NAME_MAX));
@@ -386,7 +386,8 @@ export function SidebarHeader(props: SidebarHeaderProps) {
     props.closeSessionSearch();
   };
 
-  const searchTrailing = () => (props.sessionSearchQuery.trim() !== "" || props.searchScope !== "everything" ? [
+  const showsSearchTrailing = computed(() => props.sessionSearchQuery.trim() !== "" || props.searchScope !== "everything");
+  const searchTrailing = () => (showsSearchTrailing() ? untracked(() => [
     <SearchStatusMark status={props.searchStatus} scope={props.searchScope} />,
     <SearchInMenu
       scope={props.searchScope}
@@ -402,7 +403,7 @@ export function SidebarHeader(props: SidebarHeaderProps) {
         />
       ) : undefined}
     />,
-  ] : null);
+  ]) : null);
 
   const listControls = () => untracked(() => [
     () => showsSectionControls() ? (
@@ -440,7 +441,7 @@ export function SidebarHeader(props: SidebarHeaderProps) {
             placeholder={t("sessions.sidebar.header.search.placeholder")}
             clearLabel={t("sessions.sidebar.header.search.clear")}
             trailing={[
-              props.searchMatchCount !== null ? (
+              () => props.searchMatchCount !== null ? (
                 <Text
                   testID={id("match-count")}
                   class="shrink-0 px-1 text-[12px] leading-[17px] tabular-nums text-muted-foreground"
@@ -451,7 +452,7 @@ export function SidebarHeader(props: SidebarHeaderProps) {
                   {String(props.searchMatchCount)}
                 </Text>
               ) : null,
-              searchTrailing(),
+              searchTrailing,
             ]}
           />
         </View>
@@ -471,7 +472,7 @@ export function SidebarHeader(props: SidebarHeaderProps) {
                 label={t("sessions.sidebar.header.actions.searchSessions")}
                 clearLabel={t("sessions.sidebar.header.search.clear")}
                 quiet
-                trailing={searchTrailing()}
+                trailing={searchTrailing}
               />
             </View>
             {props.listControlsSlot ? null : listControls()}
