@@ -31,9 +31,10 @@ test("a declaration opens its options whether the runtime is ready or unavailabl
   for (const state of ["base", "error"]) {
     const app = await open(state);
     expect(app.count(row(state, "memory-package"))).toBe(0);
-    await app.press(row(state, "memory-config"));
+    await app.press(row(state, "memory-config-card"));
     expect(probeCount(app, `${pluginsID(state)}:select:memory-config:{"owner":"user"}`)).toBe(1);
-    expect(app.count(row(state, "unavailable"))).toBe(state === "error" ? 1 : 0);
+    const banner = app.texts().filter((text) => text === t("settings.plugins.status.sidebar.unavailable"));
+    expect(banner).toHaveLength(state === "error" ? 1 : 0);
   }
 });
 
@@ -41,8 +42,8 @@ test("same-name and nested targets keep independent cards and select their own d
   const state = "separate-declarations";
   const app = await open(state);
   for (const id of ["user", "project", "different", "nested", "alias"]) expect(app.count(row(state, id))).toBe(1);
-  await app.press(row(state, "user"));
-  await app.press(row(state, "project"));
+  await app.press(row(state, "user-card"));
+  await app.press(row(state, "project-card"));
   expect(probeCount(app, `${pluginsID(state)}:select:user:{"owner":"user"}`)).toBe(1);
   expect(probeCount(app, `${pluginsID(state)}:select:project:{"owner":"project"}`)).toBe(1);
 });
@@ -60,9 +61,9 @@ test("linked and real package cards are separate and a declared file keeps its e
   expect(linked.count(row("linked", "alias"))).toBe(1);
   const file = await open("declared-file");
   expect(file.count(row("declared-file", "file-config"))).toBe(1);
-  await file.press(row("declared-file", "memory-file"));
+  await file.press(row("declared-file", "memory-file-card"));
   expect(probeCount(file, 'plugins-grid-declared-file:select:memory-file:null')).toBe(1);
-  await file.press(`label:${t("settings.plugins.grid.actionsAria", { name: "memory.ts" })}`);
+  await file.rightClick(row("declared-file", "memory-file"));
   await file.press(`role:menuitem[${t("settings.common.actions.delete")}]`);
   expect(probeCount(file, 'plugins-grid-declared-file:delete:{"kind":"file","id":"memory-file","label":"memory.ts"}')).toBe(1);
 });
@@ -88,13 +89,19 @@ test("toggle state follows settings, locks unavailable switches and keeps pendin
   expect(app.accessibility(second)?.disabled).toBe(false);
 });
 
-test("an overriding allow has a disabled but checked switch, with the reason on tap", async () => {
+test("an overriding allow has a disabled but checked switch, with the reason on hover or tap", async () => {
   const app = await open("allow");
   for (const id of ["stored-off", "server-said"]) {
     expect(app.accessibility(row("allow", `${id}-switch`))).toMatchObject({ checked: "true", disabled: true });
   }
-  await app.press(row("allow", "stored-off-hint"));
-  await app.waitUntil(() => app.texts().includes(t("settings.plugins.switch.overriddenByConfig")));
+  const reason = t("settings.plugins.switch.overriddenByConfig");
+  expect(app.texts()).not.toContain(reason);
+  await app.hover(row("allow", "stored-off-hint-trigger"));
+  await app.waitUntil(() => app.texts().includes(reason));
+  const phone = await openUnit("plugins-grid", { platform: "ios" }, { only: "allow" });
+  expect(phone.texts()).not.toContain(reason);
+  await phone.press(row("allow", "stored-off-hint-trigger"));
+  await phone.waitUntil(() => phone.texts().includes(reason));
 });
 
 test("only real policy rules block switches, and the policy refresh settles the old denial", async () => {

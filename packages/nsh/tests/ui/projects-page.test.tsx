@@ -50,6 +50,20 @@ test("close confirmation calls the store for the displayed project", async () =>
   expect(probeCount(app, "close:alpha")).toBe(0);
 });
 
+test("the appearance picker stays open while colours are picked and saved", async () => {
+  const app = await openUnit(unit);
+  await app.waitFor(close);
+  const trigger = `id:${unit}-panel-header-appearance`;
+  await app.press(trigger);
+  for (const color of ["#e5484d", "#f76b15"]) {
+    await app.waitFor(`label:Color ${color}`);
+    await app.press(`label:Color ${color}`);
+    await app.waitUntil(() => probeCount(app, `color:beta:${color}`) === 1);
+    await app.wait(300);
+    expect(app.count(`${trigger}-popup`)).toBe(1);
+  }
+});
+
 test("invalid selection falls back to the first project; an empty list has no close action", async () => {
   const fallback = await openUnit(`${unit}-fallback`);
   await fallback.waitFor(`id:${unit}-fallback-panel-close`);

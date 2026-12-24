@@ -1,5 +1,5 @@
 import { context, createAnimatedValue, effect, reduceMotion, signal, Text, View } from "nsh";
-import type { JSX } from "nsh";
+import type { JSX, ViewRef } from "nsh";
 import { Collapsible as BaseCollapsible } from "nsh/base";
 
 type CollapsibleState = {
@@ -53,14 +53,19 @@ export type CollapsibleTriggerProps = {
 
 export function CollapsibleTrigger(props: CollapsibleTriggerProps) {
   const state = CollapsibleContext();
+  let trigger: ViewRef | null = null;
   return (
     <View
+      ref={(node) => { trigger = node; }}
       testID={props.testID}
       role="button"
       accessibilityLabel={props.accessibilityLabel}
       accessibilityState={{ expanded: state?.open() ?? false, disabled: state?.disabled() ?? false }}
       disabled={state?.disabled()}
-      onPress={() => state?.toggle()}
+      onPress={() => {
+        trigger?.focus();
+        state?.toggle();
+      }}
       class={`w-full flex-row items-center justify-between rounded-[9px] px-2 py-1.5 text-foreground hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring ${props.class ?? ""}`}
     >
       {props.label === undefined ? props.children : <Text>{props.label}</Text>}

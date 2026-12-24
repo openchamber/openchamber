@@ -9,7 +9,8 @@ import { probe } from "../probe";
 export function McpPageFixture() {
   const state = mcpPageState(String(host.params.state ?? ""));
   const server = signal<McpPageServer | null>(state.form ? { draft: state.form, isNew: state.isNew, legacy: state.legacy } : null);
-  const status = state.status.status;
+  const status = signal(state.status);
+  const statusError = () => { const current = status(); return "error" in current ? current.error : undefined; };
   const writes: (() => void)[] = [];
   return () => (
     <View testID="fixture" class="self-start bg-background p-4 text-foreground" style={{ direction: state.rtl ? "rtl" : "ltr" }}>
@@ -20,11 +21,12 @@ export function McpPageFixture() {
       </View> : null}
       <View class="h-[720px]" style={{ width: state.width }}>
         <McpPage testID={state.id} server={server()} directory={state.hasCheckout ? mcpDirectory : null} hasCheckout={state.hasCheckout}
-          runtime={{ rawStatus: status, error: "error" in state.status ? state.status.error : undefined, blocked: state.policyBlocked, policyReady: true,
+          runtime={{ rawStatus: status().status, error: statusError(), blocked: state.policyBlocked, policyReady: true,
             oauthConfigured: state.methods > 0, oauthMethods: state.methods, reconnecting: false }}
           automaticReconnectAllowed={(allowed) => probe(`reconnect-allowed:${allowed}`)()}
           refreshStatus={(dir, silent) => probe(`refresh:${dir}:${silent}`)()}
-          changeConnection={async (name, dir, action) => { probe(`${action}:${name}:${dir}`)(); return { status: "connected" }; }}
+          changeConnection={async (name, dir, action) => { probe(`${action}:${name}:${dir}`)();
+            status.set({ status: action === "disconnect" ? "disabled" : "connected" }); return { status: status().status }; }}
           mutations={{
             createMcp: async (draft, dir) => { probe(`create:${draft.name}:${draft.type}:${dir}`)(); server.set({ draft, isNew: false }); return { ok: true }; },
             updateMcp: async (name, draft, dir) => { probe(`update:${name}:${draft.url}:${String(draft.disabled)}:${dir}`)();

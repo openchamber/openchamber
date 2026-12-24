@@ -1,4 +1,4 @@
-import { Clipboard, effect, signal, Text, untracked, View } from "nsh";
+import { Clipboard, computed, effect, signal, Text, untracked, View } from "nsh";
 import { Input as BaseInput } from "nsh/base";
 
 import { MCP_DRAFT_OAUTH_UNSET, normalizeMcpServerName } from "@/components/sections/mcp/mcpDraft";
@@ -104,12 +104,14 @@ function statusDescription(status: string | undefined, error: string | undefined
 }
 
 function Status(props: { status?: string; enabled: boolean; pill?: boolean }) {
-  if (!props.status || !props.enabled) return null;
-  const colors = props.status === "connected" ? "text-status-success" : props.status === "failed" ? "text-status-error" : ["needs_auth", "blocked"].includes(props.status) ? "text-status-warning" : "text-muted-foreground";
-  const background = props.status === "connected" ? "bg-status-success/10" : props.status === "failed" ? "bg-status-error/10" : ["needs_auth", "blocked"].includes(props.status) ? "bg-status-warning/10" : "";
-  const label = props.status === "connected" ? t("settings.mcp.page.status.label.connected") : props.status === "failed" ? t("settings.mcp.page.status.label.failed")
-    : props.status === "needs_auth" ? t("settings.mcp.page.status.label.needsAuth") : props.status === "blocked" ? t("settings.mcp.grid.status.blockedByPolicy") : props.status;
-  return <Text class={`${MICRO} font-medium ${colors} ${props.pill ? `rounded-full px-2 py-0.5 ${background}` : ""}`}>{`● ${label}`}</Text>;
+  return () => {
+    if (!props.status || !props.enabled) return null;
+    const colors = props.status === "connected" ? "text-status-success" : props.status === "failed" ? "text-status-error" : ["needs_auth", "blocked"].includes(props.status) ? "text-status-warning" : "text-muted-foreground";
+    const background = props.status === "connected" ? "bg-status-success/10" : props.status === "failed" ? "bg-status-error/10" : ["needs_auth", "blocked"].includes(props.status) ? "bg-status-warning/10" : "";
+    const label = props.status === "connected" ? t("settings.mcp.page.status.label.connected") : props.status === "failed" ? t("settings.mcp.page.status.label.failed")
+      : props.status === "needs_auth" ? t("settings.mcp.page.status.label.needsAuth") : props.status === "blocked" ? t("settings.mcp.grid.status.blockedByPolicy") : props.status;
+    return <Text class={`${MICRO} font-medium ${colors} ${props.pill ? `rounded-full px-2 py-0.5 ${background}` : ""}`}>{`● ${label}`}</Text>;
+  };
 }
 
 type Pair = { key: string; value: string };
@@ -148,10 +150,10 @@ function ValueEditor(props: { pairs: Pair[]; change: (pairs: Pair[]) => void; co
       toast.success(t("settings.mcp.page.toast.importedVariablesCount", { count: parsed.length }));
     } catch { toast.error(t("settings.mcp.page.toast.clipboardReadFailed")); }
   };
-  return () => <View class="gap-2">
+  return <View class="gap-2">
     <View class="gap-1.5" onLayout={({ bounds }) => gridWidth.set(bounds.size.width)}>
     <View class="mb-0.5 flex-row items-center gap-x-2">
-      <Text class={`${MICRO} shrink-0 text-muted-foreground`} style={{ width: keyWidth() }}>{t("settings.mcp.page.env.key")}</Text>
+      <Text class={`${MICRO} shrink-0 text-muted-foreground`} style={props.pairs.length ? { width: keyWidth() } : undefined}>{t("settings.mcp.page.env.key")}</Text>
       <View class="min-w-0 flex-1 flex-row flex-wrap items-center justify-between gap-x-2">
         <Text class={`${MICRO} text-muted-foreground`}>{t("settings.mcp.page.env.value")}</Text>
         <Tooltip content={t(props.header ? "settings.mcp.page.advanced.pasteHeadersTitle" : "settings.mcp.page.env.pasteEnvTitle")}>
@@ -159,25 +161,26 @@ function ValueEditor(props: { pairs: Pair[]; change: (pairs: Pair[]) => void; co
         </Tooltip>
       </View>
     </View>
-    {props.pairs.map((pair, i) => {
-      const show = revealed().has(i);
-      const displayLabel = t(show ? "settings.mcp.page.env.hide" : "settings.mcp.page.env.show");
+    <Each of={props.pairs} key="index">{(pair, index) => {
+      const show = () => revealed().has(index());
+      const displayLabel = () => t(show() ? "settings.mcp.page.env.hide" : "settings.mcp.page.env.show");
       return <View class="flex-row items-center gap-2">
-        <View class="shrink-0" style={{ width: keyWidth() }}><Input value={pair.key} onBlur={props.commit} onChange={(value) => update(i, { key: props.header ? value.trimStart() : value.toUpperCase().replace(/[^A-Z0-9_]/g, "_") })}
+        <View class="shrink-0" style={{ width: keyWidth() }}><Input value={pair().key} onBlur={props.commit} onChange={(value) => update(index(), { key: props.header ? value.trimStart() : value.toUpperCase().replace(/[^A-Z0-9_]/g, "_") })}
           label={t("settings.mcp.page.env.key")} placeholder={keyPlaceholder()} class="w-full" inputClass={`font-mono ${META}`} /></View>
         <View class={`${FIELD_SURFACE} h-8 min-w-0 flex-1 flex-row items-center px-2.5`}>
-          <FieldEdges radius={7} /><BaseInput value={pair.value} masked={!show} autoComplete="off" autoCorrect={false} autoCapitalize="none" onBlur={props.commit}
-            accessibilityLabel={t("settings.mcp.page.env.value")} placeholder={t("settings.mcp.page.env.valuePlaceholder")} onChange={({ value }) => update(i, { value })} class={`h-7 min-w-0 flex-1 font-mono ${META}`} />
-          <Button size="xs" variant="ghost" class="size-6 px-0" accessibilityLabel={displayLabel} onPress={() => {
-            const next = new Set(untracked(revealed)); if (!next.delete(i)) next.add(i); revealed.set(next);
-          }}><Icon name={show ? "eye-off" : "eye"} class="size-3.5" /></Button>
+          <FieldEdges radius={7} /><BaseInput value={pair().value} masked={!show()} autoComplete="off" autoCorrect={false} autoCapitalize="none" onBlur={props.commit}
+            accessibilityLabel={t("settings.mcp.page.env.value")} placeholder={t("settings.mcp.page.env.valuePlaceholder")} onChange={({ value }) => update(index(), { value })} class={`h-7 min-w-0 flex-1 font-mono ${META}`} />
+          <Button size="xs" variant="ghost" class="size-6 px-0" accessibilityLabel={displayLabel()} onPress={() => {
+            const next = new Set(untracked(revealed)); if (!next.delete(index())) next.add(index()); revealed.set(next);
+          }}><Icon name={show() ? "eye-off" : "eye"} class="size-3.5" /></Button>
         </View>
         <Button size="sm" variant="ghost" class="size-7 px-0 text-muted-foreground hover:text-status-error" accessibilityLabel={t("settings.mcp.page.env.removeVariableAria")} onPress={() => {
+          const i = index();
           revealed.set(new Set([...untracked(revealed)].filter((at) => at !== i).map((at) => at > i ? at - 1 : at)));
           props.change(props.pairs.filter((_, at) => at !== i)); props.commit();
         }}><Icon name="delete-bin" class="size-3.5" /></Button>
       </View>;
-    })}
+    }}</Each>
     </View>
     <Button variant="outline" size="xs" class="self-start gap-1.5 font-normal" onPress={() => props.change([...props.pairs, { key: "", value: "" }])}><Icon name="add" class="size-3.5" /><Text>{t("settings.mcp.page.env.addVariable")}</Text></Button>
     {props.pairs.some(({ value }) => value) ? <Text class={`${MICRO} text-muted-foreground`}>{t("settings.mcp.page.env.plainTextWarning")}</Text> : null}
@@ -310,112 +313,115 @@ export function McpPage(props: McpPageProps) {
     try { importText.set(await clipboard()); importError.set(null); } catch { toast.error(t("settings.mcp.page.toast.clipboardReadFailed")); }
   };
 
-  return () => {
-    const server = props.server;
-    if (!server) return <McpGrid />;
-    const draft = form();
-    const fresh = server.isNew;
-    const runtime = props.runtime;
-    const status = runtime?.blocked ? "blocked" : runtime?.status ?? runtime?.rawStatus;
-    const connected = runtime?.rawStatus === "connected";
-    const signInAgain = status === "failed" && (runtime?.oauthMethods ?? 0) > 0;
-    const authorize = (runtime?.oauthMethods ?? 0) > 0 && !signInAgain && status !== "needs_auth" && status !== "blocked";
-    const signIn = !runtime?.reconnecting && (status === "needs_auth" || oauthRun() > 0 || oauthActive());
-    const busy = activity();
-    const disabled = draft.disabled || !!runtime?.reconnecting;
-    const showDetails = status === "failed" || status === "needs_auth" || status === "blocked" || oauthRun() > 0 || oauthActive();
-    const remote = draft.type === "remote";
-    const advancedSummary = summary(draft);
-    const invalid = metadataError(draft);
+  const shown = computed(() => props.server != null);
+  const server = computed<McpPageServer | null>((previous) => props.server ?? previous ?? null);
+  const serverName = () => server()?.draft.name ?? "";
+  const fresh = computed(() => server()?.isNew === true);
+  const status = computed(() => props.runtime?.blocked ? "blocked" : props.runtime?.status ?? props.runtime?.rawStatus);
+  const connected = computed(() => props.runtime?.rawStatus === "connected");
+  const methods = () => props.runtime?.oauthMethods ?? 0;
+  const signInAgain = computed(() => status() === "failed" && methods() > 0);
+  const authorize = computed(() => methods() > 0 && !signInAgain() && status() !== "needs_auth" && status() !== "blocked");
+  const signIn = computed(() => !props.runtime?.reconnecting && (status() === "needs_auth" || oauthRun() > 0 || oauthActive()));
+  const disabled = computed(() => form().disabled || !!props.runtime?.reconnecting);
+  const showDetails = computed(() => status() === "failed" || status() === "needs_auth" || status() === "blocked" || oauthRun() > 0 || oauthActive());
+  const remote = computed(() => form().type === "remote");
+  const advancedSummary = computed(() => summary(form()));
+  const invalid = computed(() => metadataError(form()));
+  const hasEnvironment = computed(() => form().environment.length > 0);
+
+  const page = () => {
     const timeoutRow = (field: "timeoutStartup" | "timeoutCatalog" | "timeoutExecution", label: string, hint: string, placeholder: string) => <SettingsFieldRow label={label} info={hint} alignEnd={false}>
-      <Input testID={part(field)} value={draft[field]} label={label} placeholder={placeholder} onChange={(value) => patch({ [field]: value })} onBlur={commit} size="compact" class="w-32" inputClass="font-mono" />
+      <Input testID={part(field)} value={form()[field]} label={label} placeholder={placeholder} onChange={(value) => patch({ [field]: value })} onBlur={commit} size="compact" class="w-32" inputClass="font-mono" />
     </SettingsFieldRow>;
     const testButton = (full: boolean) => <Button testID={part("test")} variant={full ? "outline" : "ghost"} size="xs" class={full ? "ms-auto font-normal" : "font-normal text-muted-foreground"}
-      disabled={disabled || busy === "test" || !!runtime?.blocked} onPress={() => void connect("test")} label={t(busy === "test" ? "settings.mcp.page.actions.testing" : full ? "settings.mcp.page.actions.testConnection" : "settings.mcp.page.actions.test")} />;
-    const header = !fresh ? <View class="flex-row flex-wrap items-center gap-2">
-      {signInAgain ? <Button testID={part("sign-in-again")} size="xs" disabled={disabled} onPress={oauthStart} label={t("settings.mcp.page.actions.signInAgain")} />
-        : <Button testID={part("connect")} size="xs" variant={connected ? "outline" : "default"} disabled={disabled || busy === "connect" || busy === "disconnect" || !!runtime?.blocked} onPress={() => void connect(connected ? "disconnect" : "connect")}
-            label={t(busy === "connect" || busy === "disconnect" ? "settings.mcp.page.actions.working" : connected ? "settings.mcp.page.actions.disconnect" : "settings.mcp.page.actions.connect")} />}
-      {authorize ? <Button testID={part("authorize")} variant="outline" size="xs" disabled={disabled} onPress={oauthStart} label={t("settings.mcp.page.actions.authorize")} /> : null}
-      {connected ? testButton(false) : null}
+      disabled={disabled() || activity() === "test" || !!props.runtime?.blocked} onPress={() => void connect("test")} label={t(activity() === "test" ? "settings.mcp.page.actions.testing" : full ? "settings.mcp.page.actions.testConnection" : "settings.mcp.page.actions.test")} />;
+    const header = () => !fresh() ? <View class="flex-row flex-wrap items-center gap-2">
+      {signInAgain() ? <Button testID={part("sign-in-again")} size="xs" disabled={disabled()} onPress={oauthStart} label={t("settings.mcp.page.actions.signInAgain")} />
+        : <Button testID={part("connect")} size="xs" variant={connected() ? "outline" : "default"} disabled={disabled() || activity() === "connect" || activity() === "disconnect" || !!props.runtime?.blocked} onPress={() => void connect(connected() ? "disconnect" : "connect")}
+            label={t(activity() === "connect" || activity() === "disconnect" ? "settings.mcp.page.actions.working" : connected() ? "settings.mcp.page.actions.disconnect" : "settings.mcp.page.actions.connect")} />}
+      {authorize() ? <Button testID={part("authorize")} variant="outline" size="xs" disabled={disabled()} onPress={oauthStart} label={t("settings.mcp.page.actions.authorize")} /> : null}
+      {connected() ? testButton(false) : null}
     </View> : null;
-    const deleteTitle = t("settings.mcp.page.deleteDialog.title", { name: server.draft.name });
-    const deleteDescription = `${t("settings.mcp.page.deleteDialog.descriptionPrefix")} opencode.json. ${t("settings.mcp.page.deleteDialog.descriptionSuffix")}`;
+    const deleteTitle = () => t("settings.mcp.page.deleteDialog.title", { name: serverName() });
+    const deleteDescription = () => `${t("settings.mcp.page.deleteDialog.descriptionPrefix")} opencode.json. ${t("settings.mcp.page.deleteDialog.descriptionSuffix")}`;
     return <View testID={props.testID} class="h-full min-h-0 w-full">
-      <SettingsPageLayout title={fresh ? t("settings.mcp.page.header.newServer") : server.draft.name} titleLeading={<SettingsBackButton label={t("settings.mcp.page.back")} onClick={back} />}
-        description={fresh ? t("settings.mcp.page.header.configureNewServer") : t("settings.mcp.page.header.transport", { type: t(remote ? "settings.mcp.page.transport.remote" : "settings.mcp.page.transport.local") })}
-        titleAccessory={!fresh ? <Status status={status} enabled={!draft.disabled} pill /> : null} headerEnd={header}>
-        {!fresh ? <SettingsLegacyFormatNote legacy={server.legacy === true} path={server.path} /> : null}
-        {!fresh && showDetails ? <SettingsSection><View class={`gap-4 rounded-[8px] p-3 ${status === "failed" ? "bg-status-error-background" : status === "needs_auth" || status === "blocked" ? "bg-status-warning-background" : "bg-oc-tile"}`}>
-          <View class="gap-1"><View class="flex-row flex-wrap items-center gap-x-2 gap-y-1"><Text class={SETTINGS_FIELD_LABEL_CLASS}>{t("settings.mcp.page.status.runtimeStatus")}</Text><Status status={status} enabled={!draft.disabled} />{!connected ? testButton(true) : null}</View>
-            <Text class={`${META} text-muted-foreground`}>{statusDescription(status, runtime?.error)}</Text>
-            <Text class={`${MICRO} text-muted-foreground`}>{draft.scope === "project" ? t("settings.mcp.page.status.projectScopedTo", { directory: dir() ?? t("settings.mcp.page.status.activeProject") }) : t("settings.mcp.page.status.userScoped")}</Text></View>
-          {signIn ? <Each of={[oauthRun()]}>{() => <McpOAuthSignIn serverName={server.draft.name} directory={dir()} onConnected={oauthConnected} onActiveChange={(active: boolean) => oauthActive.set(active)}
-            autoStart={oauthRun() > 0} showStartButton={oauthRun() === 0 || (runtime?.oauthMethods ?? 0) > 1} connectLabel={oauthRun() === 0 ? t("settings.mcp.page.actions.signIn") : undefined} />}</Each> : null}
+      <SettingsPageLayout title={fresh() ? t("settings.mcp.page.header.newServer") : serverName()} titleLeading={<SettingsBackButton label={t("settings.mcp.page.back")} onClick={back} />}
+        description={fresh() ? t("settings.mcp.page.header.configureNewServer") : t("settings.mcp.page.header.transport", { type: t(remote() ? "settings.mcp.page.transport.remote" : "settings.mcp.page.transport.local") })}
+        titleAccessory={!fresh() ? <Status status={status()} enabled={!form().disabled} pill /> : null} headerEnd={header()}>
+        {!fresh() ? <SettingsLegacyFormatNote legacy={server()?.legacy === true} path={server()?.path} /> : null}
+        {!fresh() && showDetails() ? <SettingsSection><View class={`gap-4 rounded-[8px] p-3 ${status() === "failed" ? "bg-status-error-background" : status() === "needs_auth" || status() === "blocked" ? "bg-status-warning-background" : "bg-oc-tile"}`}>
+          <View class="gap-1"><View class="flex-row flex-wrap items-center gap-x-2 gap-y-1"><Text class={SETTINGS_FIELD_LABEL_CLASS}>{t("settings.mcp.page.status.runtimeStatus")}</Text><Status status={status()} enabled={!form().disabled} />{!connected() ? testButton(true) : null}</View>
+            <Text class={`${META} text-muted-foreground`}>{statusDescription(status(), props.runtime?.error)}</Text>
+            <Text class={`${MICRO} text-muted-foreground`}>{form().scope === "project" ? t("settings.mcp.page.status.projectScopedTo", { directory: dir() ?? t("settings.mcp.page.status.activeProject") }) : t("settings.mcp.page.status.userScoped")}</Text></View>
+          {signIn() ? <Each of={[oauthRun()]}>{() => <McpOAuthSignIn serverName={serverName()} directory={dir()} onConnected={oauthConnected} onActiveChange={(active: boolean) => oauthActive.set(active)}
+            autoStart={oauthRun() > 0} showStartButton={oauthRun() === 0 || methods() > 1} connectLabel={oauthRun() === 0 ? t("settings.mcp.page.actions.signIn") : undefined} />}</Each> : null}
         </View></SettingsSection> : null}
-        <SettingsSection title={t("settings.mcp.page.server.title")} settingsItem="mcp.server" titleAccessory={fresh ? <Tooltip content={t("settings.mcp.page.server.importJsonTitle")}>
+        <SettingsSection title={t("settings.mcp.page.server.title")} settingsItem="mcp.server" titleAccessory={fresh() ? <Tooltip content={t("settings.mcp.page.server.importJsonTitle")}>
           <Button testID={part("import")} size="xs" variant="ghost" class="gap-1.5 font-normal text-muted-foreground" onPress={() => setImport(true)}><Icon name="file-code" class="size-3.5" /><Text>{t("settings.mcp.page.server.importJson")}</Text></Button>
         </Tooltip> : null}>
-          {fresh ? <SettingsFieldRow label={t("settings.mcp.page.server.name")} controlClass="flex-wrap @xl:w-auto @xl:flex-1">
-            <Input testID={part("name")} value={draft.name} onChange={(value) => patch({ name: normalizeMcpServerName(value) })} label={t("settings.mcp.page.server.name")} placeholder={t("settings.mcp.page.server.namePlaceholder")} class="w-48 min-w-0" inputClass="font-mono" size="compact" autoFocus />
-            <Select label={t("settings.plugins.page.field.scope")} value={draft.scope} onValueChange={(value) => { if (value === "user" || value === "project") patch({ scope: value }); }} options={[
+          {fresh() ? <SettingsFieldRow label={t("settings.mcp.page.server.name")} controlClass="flex-wrap @xl:w-auto @xl:flex-1">
+            <Input testID={part("name")} value={form().name} onChange={(value) => patch({ name: normalizeMcpServerName(value) })} label={t("settings.mcp.page.server.name")} placeholder={t("settings.mcp.page.server.namePlaceholder")} class="w-48 min-w-0" inputClass="font-mono" size="compact" autoFocus />
+            <Select label={t("settings.plugins.page.field.scope")} value={form().scope} onValueChange={(value) => { if (value === "user" || value === "project") patch({ scope: value }); }} options={[
               { value: "user", title: t("settings.mcp.page.scope.everywhere") }, { value: "project", title: t("settings.mcp.page.scope.thisProject"), disabled: !props.hasCheckout },
-            ]} renderValue={(option) => <View class="flex-row items-center gap-1.5"><Icon name={draft.scope === "user" ? "user-3" : "folder"} class="size-3.5" /><Text>{option?.title}</Text></View>} align="end" fitContent />
+            ]} renderValue={(option) => <View class="flex-row items-center gap-1.5"><Icon name={form().scope === "user" ? "user-3" : "folder"} class="size-3.5" /><Text>{option?.title}</Text></View>} align="end" fitContent />
           </SettingsFieldRow> : null}
-          <SettingsCheckboxRow testID={part("enable")} checked={!draft.disabled} onChange={(next: boolean) => setting({ disabled: !next })} label={t("settings.mcp.page.server.enable")} ariaLabel={t("settings.mcp.page.server.enableAria")} />
+          <SettingsCheckboxRow testID={part("enable")} checked={!form().disabled} onChange={(next: boolean) => setting({ disabled: !next })} label={t("settings.mcp.page.server.enable")} ariaLabel={t("settings.mcp.page.server.enableAria")} />
         </SettingsSection>
         <SettingsSection title={t("settings.mcp.page.connection.title")} description={t("settings.mcp.page.connection.description")} settingsItem="mcp.command" contentClass="gap-3">
           <SortableTabsStrip items={[
             { id: "local", label: t("settings.mcp.page.connection.kindCommand"), icon: <Icon name="terminal" class="size-3.5" /> },
             { id: "remote", label: t("settings.mcp.page.connection.kindLink"), icon: <Icon name="global" class="size-3.5" /> },
-          ]} label={t("settings.mcp.page.connection.title")} closeLabel={(name) => name} activeId={draft.type} onSelect={(id) => { if (id === "local" || id === "remote") setting({ type: id }); }} layoutMode="scrollable" intrinsicWidth variant="active-pill" pillSize="form" activePillButtonClass="px-3" class="h-8" />
-          {remote ? <Input testID={part("url")} value={draft.url} onBlur={commit} placeholder={t("settings.mcp.page.connection.serverUrlPlaceholder")} inputClass="font-mono" onChange={(value) => {
+          ]} label={t("settings.mcp.page.connection.title")} closeLabel={(name) => name} activeId={form().type} onSelect={(id) => { if (id === "local" || id === "remote") setting({ type: id }); }} layoutMode="scrollable" intrinsicWidth variant="active-pill" pillSize="form" activePillButtonClass="px-3" class="h-8" />
+          {remote() ? <Input testID={part("url")} value={form().url} onBlur={commit} placeholder={t("settings.mcp.page.connection.serverUrlPlaceholder")} inputClass="font-mono" onChange={(value) => {
             const text = value.trim();
             if (text && !/^[a-z][a-z0-9+.-]*:\/\//i.test(text) && /\s/.test(text)) patch({ url: "", type: "local", command: parseShellCommand(text) });
             else patch({ url: value });
-          }} /> : <CommandTextarea value={draft.command} onChange={(command: string[]) => setting({ command })} preview={(count: number) => t("settings.mcp.page.connection.previewArgs", { count })}
+          }} /> : <CommandTextarea value={form().command} onChange={(command: string[]) => setting({ command })} preview={(count: number) => t("settings.mcp.page.connection.previewArgs", { count })}
             onDetectUrl={(url: string) => setting({ url, type: "remote", command: [] })} />}
-          <Text class={`${MICRO} text-muted-foreground`}>{t(remote ? "settings.mcp.page.connection.hintLink" : "settings.mcp.page.connection.hintCommand")}</Text>
+          <Text class={`${MICRO} text-muted-foreground`}>{t(remote() ? "settings.mcp.page.connection.hintLink" : "settings.mcp.page.connection.hintCommand")}</Text>
         </SettingsSection>
         <SettingsSection title={t("settings.mcp.page.advanced.title")} settingsItem="mcp.advanced">
           <Collapsible open={advanced()} onOpenChange={advanced.set}>
             <CollapsibleTrigger testID={part("advanced")} class="group w-full flex-row items-center justify-between py-0.5"><View class="flex-row items-center gap-1.5"><Text class="text-[13.5px] leading-[20px] font-normal text-foreground">{t("settings.mcp.page.advanced.configure")}</Text>
-              {advancedSummary ? <Text class={`${MICRO} text-muted-foreground`}>{`(${advancedSummary})`}</Text> : null}</View>
+              {advancedSummary() ? <Text class={`${MICRO} text-muted-foreground`}>{`(${advancedSummary()})`}</Text> : null}</View>
               <Icon name={advanced() ? "arrow-down-s" : "arrow-right-s"} class="size-4 text-muted-foreground transition-colors group-hover:text-foreground" /></CollapsibleTrigger>
             <CollapsibleContent class="gap-4 pt-2">
               <SettingsFieldRow label={t("settings.mcp.page.advanced.protocol")} info={t("settings.mcp.page.advanced.protocolHint")} alignEnd={false}>
-                <Select label={t("settings.mcp.page.advanced.protocol")} value={draft.protocol} options={(["legacy", "auto", "2026-07-28"] as const).map((id) => ({ value: id, title: t(PROTOCOL[id]) }))} onValueChange={(value) => {
+                <Select label={t("settings.mcp.page.advanced.protocol")} value={form().protocol} options={(["legacy", "auto", "2026-07-28"] as const).map((id) => ({ value: id, title: t(PROTOCOL[id]) }))} onValueChange={(value) => {
                   const protocol = protocolOf(value); if (protocol) setting({ protocol });
                 }} fitContent />
               </SettingsFieldRow>
               <View class="gap-2">
-                {!remote ? timeoutRow("timeoutStartup", t("settings.mcp.page.advanced.timeoutStartupMs"), t("settings.mcp.page.advanced.timeoutStartupHint"), "5000") : null}
+                {!remote() ? timeoutRow("timeoutStartup", t("settings.mcp.page.advanced.timeoutStartupMs"), t("settings.mcp.page.advanced.timeoutStartupHint"), "5000") : null}
                 {timeoutRow("timeoutCatalog", t("settings.mcp.page.advanced.timeoutCatalogMs"), t("settings.mcp.page.advanced.timeoutCatalogHint"), "30000")}
                 {timeoutRow("timeoutExecution", t("settings.mcp.page.advanced.timeoutExecutionMs"), t("settings.mcp.page.advanced.timeoutExecutionHint"), "30000")}
               </View>
-              <McpAdvancedSharingFields mcpType={draft.type} codemode={draft.codemode} onCodemodeChange={(codemode: McpDraft["codemode"]) => patch({ codemode })}
-                pool={draft.pool ?? "default"} onPoolChange={(pool: McpDraft["pool"]) => patch({ pool })} cwd={draft.cwd ?? ""} onCwdChange={(cwd: string) => patch({ cwd })} onCommit={commit} />
-              {remote ? <>
-                <View><SettingsGroupTitle class="mb-2">{t("settings.mcp.page.advanced.requestHeaders")}{draft.headers.length ? <Text class={`ms-1.5 ${MICRO} text-muted-foreground`}>{`(${draft.headers.length})`}</Text> : null}</SettingsGroupTitle>
-                  <ValueEditor header pairs={draft.headers} change={(headers) => patch({ headers })} commit={commit} clipboard={clipboard} /></View>
+              <McpAdvancedSharingFields mcpType={form().type} codemode={form().codemode} onCodemodeChange={(codemode: McpDraft["codemode"]) => patch({ codemode })}
+                pool={form().pool ?? "default"} onPoolChange={(pool: McpDraft["pool"]) => patch({ pool })} cwd={form().cwd ?? ""} onCwdChange={(cwd: string) => patch({ cwd })} onCommit={commit} />
+              {remote() ? <>
+                <View><SettingsGroupTitle as="div" class="mb-2 flex-row items-baseline"><Text>{t("settings.mcp.page.advanced.requestHeaders")}</Text>{form().headers.length ? <Text class={`ms-1.5 ${MICRO} text-muted-foreground`}>{`(${form().headers.length})`}</Text> : null}</SettingsGroupTitle>
+                  <ValueEditor header pairs={form().headers} change={(headers) => patch({ headers })} commit={commit} clipboard={clipboard} /></View>
                 <View><SettingsGroupTitle class="mb-2">{t("settings.mcp.page.advanced.oauth")}</SettingsGroupTitle>
-                  <SettingsFieldRow label={t("settings.mcp.page.advanced.oauthMetadataUrl")} info={<SettingsInfoHint>{t("settings.mcp.page.advanced.oauthMetadataUrlHint")}</SettingsInfoHint>} alignEnd={false}>
-                    <View class="min-w-0 flex-1 gap-1"><Input testID={part("metadata-url")} value={draft.oauthAuthServerMetadataUrl} label={t("settings.mcp.page.advanced.oauthMetadataUrl")} invalid={invalid !== null}
-                      placeholder={t("settings.mcp.page.advanced.oauthMetadataUrlPlaceholder")} onChange={(oauthAuthServerMetadataUrl) => patch({ oauthAuthServerMetadataUrl })} onBlur={commit} size="compact" inputClass="font-mono" />
-                      {invalid ? <Text class={`${MICRO} text-status-error`}>{invalid}</Text> : null}</View>
-                  </SettingsFieldRow></View>
+                  <View class="flex flex-col gap-2 @xl:flex-row @xl:items-center @xl:gap-8">
+                    <View class="min-w-0 shrink-0 flex-row items-center gap-1 @xl:w-56"><Text class={`min-w-0 shrink ${SETTINGS_FIELD_LABEL_CLASS}`}>{t("settings.mcp.page.advanced.oauthMetadataUrl")}</Text>
+                      <SettingsInfoHint>{t("settings.mcp.page.advanced.oauthMetadataUrlHint")}</SettingsInfoHint></View>
+                    <View class="min-w-0 flex-1 gap-1"><Input testID={part("metadata-url")} value={form().oauthAuthServerMetadataUrl} label={t("settings.mcp.page.advanced.oauthMetadataUrl")} invalid={invalid() !== null}
+                      placeholder={t("settings.mcp.page.advanced.oauthMetadataUrlPlaceholder")} onChange={(oauthAuthServerMetadataUrl) => patch({ oauthAuthServerMetadataUrl })} onBlur={commit} size="compact" class="w-full max-w-96" inputClass="font-mono" />
+                      {invalid() ? <Text class={`${MICRO} text-status-error`}>{invalid()}</Text> : null}</View>
+                  </View></View>
               </> : null}
             </CollapsibleContent>
           </Collapsible>
         </SettingsSection>
-        {!remote ? <SettingsSection title={t("settings.mcp.page.env.title")} description={t("settings.mcp.page.env.description")} settingsItem="mcp.environment"
-          titleAccessory={draft.environment.length ? <Text class={`${MICRO} text-muted-foreground`}>{`(${draft.environment.length})`}</Text> : null}>
-          {draft.environment.length ? <ValueEditor header={false} pairs={draft.environment} change={(environment) => patch({ environment })} commit={commit} clipboard={clipboard} />
+        {!remote() ? <SettingsSection title={t("settings.mcp.page.env.title")} description={t("settings.mcp.page.env.description")} settingsItem="mcp.environment"
+          titleAccessory={hasEnvironment() ? <Text class={`${MICRO} text-muted-foreground`}>{`(${form().environment.length})`}</Text> : null}>
+          {hasEnvironment() ? <ValueEditor header={false} pairs={form().environment} change={(environment) => patch({ environment })} commit={commit} clipboard={clipboard} />
             : <Button testID={part("add-env")} size="xs" variant="outline" class="self-start" onPress={() => patch({ environment: [{ key: "", value: "" }] })}><Icon name="add" class="size-3.5" /><Text>{t("settings.mcp.page.env.addEnvironmentVariable")}</Text></Button>}
         </SettingsSection> : null}
         <View class="flex-row items-center gap-2 border-t border-border/40 pb-8 pt-5">
-          {fresh ? <><Button testID={part("create")} size="xs" disabled={busy === "create" || !draft.name.trim()} onPress={() => void mutate("create")} label={t(busy === "create" ? "settings.common.actions.saving" : "settings.common.actions.create")} />
-            <Button size="xs" variant="ghost" disabled={busy === "create"} onPress={back} label={t("settings.common.actions.cancel")} /></>
+          {fresh() ? <><Button testID={part("create")} size="xs" disabled={activity() === "create" || !form().name.trim()} onPress={() => void mutate("create")} label={t(activity() === "create" ? "settings.common.actions.saving" : "settings.common.actions.create")} />
+            <Button size="xs" variant="ghost" disabled={activity() === "create"} onPress={back} label={t("settings.common.actions.cancel")} /></>
             : <Button testID={part("delete")} size="xs" variant="destructive" onPress={() => deleteOpen.set(true)} label={t("settings.common.actions.delete")} />}
         </View>
       </SettingsPageLayout>
@@ -431,13 +437,14 @@ export function McpPage(props: McpPageProps) {
             <Button testID={part("import-confirm")} disabled={!importText().trim()} onPress={importConfig} size="sm" label={t("settings.common.actions.import")} /></DialogFooter>
         </DialogContent>
       </Dialog>
-      <Dialog open={deleteOpen()} onOpenChange={(open) => { if (!open && busy !== "delete") deleteOpen.set(false); }}>
-        <DialogContent class="max-w-[28rem]" accessibilityLabel={deleteTitle} accessibilityDescription={deleteDescription}>
-          <DialogHeader><DialogTitle>{deleteTitle}</DialogTitle><DialogDescription>{deleteDescription}</DialogDescription></DialogHeader>
-          <DialogFooter><Button variant="outline" onPress={() => deleteOpen.set(false)} disabled={busy === "delete"} label={t("settings.common.actions.cancel")} />
-            <Button testID={part("delete-confirm")} variant="destructive" size="sm" onPress={() => void mutate("delete")} disabled={busy === "delete"} label={t(busy === "delete" ? "settings.mcp.page.actions.deleting" : "settings.common.actions.delete")} /></DialogFooter>
+      <Dialog open={deleteOpen()} onOpenChange={(open) => { if (!open && activity() !== "delete") deleteOpen.set(false); }}>
+        <DialogContent class="max-w-[28rem]" accessibilityLabel={deleteTitle()} accessibilityDescription={deleteDescription()}>
+          <DialogHeader><DialogTitle>{deleteTitle()}</DialogTitle><DialogDescription>{deleteDescription()}</DialogDescription></DialogHeader>
+          <DialogFooter><Button variant="outline" onPress={() => deleteOpen.set(false)} disabled={activity() === "delete"} label={t("settings.common.actions.cancel")} />
+            <Button testID={part("delete-confirm")} variant="destructive" size="sm" onPress={() => void mutate("delete")} disabled={activity() === "delete"} label={t(activity() === "delete" ? "settings.mcp.page.actions.deleting" : "settings.common.actions.delete")} /></DialogFooter>
         </DialogContent>
       </Dialog>
     </View>;
   };
+  return () => shown() ? page() : <McpGrid />;
 }

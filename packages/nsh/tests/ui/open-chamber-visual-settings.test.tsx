@@ -25,10 +25,11 @@ describe("OpenChamberVisualSettings", () => {
     expect(app.shows("id:visual-activity-session-activity")).toBe(true);
     expect(app.shows("id:visual-activity-language")).toBe(false);
     const toggle = "id:visual-activity-activity-toggle";
-    expect(app.accessibility(toggle)?.role).toBe("checkbox");
-    expect(app.accessibility(toggle)?.checked).toBe("false");
+    expect(app.accessibility(toggle)).toMatchObject({ role: "button", pressed: "false" });
+    expect(app.accessibility(`${toggle}-checkbox`)).toMatchObject({ role: "checkbox", checked: "false" });
     await app.press(toggle);
-    expect(app.accessibility(toggle)?.checked).toBe("true");
+    expect(app.accessibility(toggle)?.pressed).toBe("true");
+    expect(app.accessibility(`${toggle}-checkbox`)?.checked).toBe("true");
     expect(probeCount(app, "activity:true")).toBe(1);
   });
 

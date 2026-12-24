@@ -35,16 +35,16 @@ describe("McpOAuthSignIn", () => {
       for (const { id, visible, integration, props } of mcpOAuthSignInStates) {
         expect(referenceIDs.has(ids.frame(id))).toBe(true);
         expect(referenceIDs.has(id)).toBe(visible);
-        expect(app.count(`id:${id}`)).toBe(visible ? 1 : 0);
+        expect({ id, count: app.count(`id:${id}`) }).toEqual({ id, count: visible ? 1 : 0 });
         const methods = integration?.methods.filter((method) => method.type === "oauth") ?? [];
         for (const method of methods) {
           expect(referenceIDs.has(ids.method(id, method.id))).toBe(true);
-          expect(referenceIDs.has(ids.part(id, method.id, "start"))).toBe(
+          expect(referenceIDs.has(ids.part(id, method.id, "connect"))).toBe(
             (props.showStartButton ?? true) || methods.length > 1,
           );
         }
       }
-      expect(referenceIDs.has(ids.part(auto, "personal", "field-workspace"))).toBe(true);
+      expect(referenceIDs.has(ids.part(auto, "personal", "field-workspace-input"))).toBe(true);
       expectHeightsAndFills(app, { nodes });
       const texts = app.texts();
       for (const { text } of nodes) if (text) expect(texts).toContain(text);
@@ -67,29 +67,29 @@ describe("McpOAuthSignIn", () => {
   test("filters out API keys and starts automatically only when there is one OAuth method", async () => {
     const app = await openUnit(unit);
     expect(app.texts()).not.toContain("API key");
-    expectButton(app, selector(base, "start"), "Connect");
-    expect(app.shows(selector(ids.state("hidden"), "start"))).toBe(false);
-    expect(app.shows(selector(auto, "start"))).toBe(false);
-    expect(app.accessibility(selector(auto, "field-workspace"))?.name).toBe("Workspace");
+    expectButton(app, selector(base, "connect"), "Connect");
+    expect(app.shows(selector(ids.state("hidden"), "connect"))).toBe(false);
+    expect(app.shows(selector(auto, "connect"))).toBe(false);
+    expect(app.accessibility(selector(auto, "field-workspace-input"))?.children[0]?.name).toBe("Workspace");
     expectButton(app, selector(auto, "continue"), "Continue");
     expectButton(app, selector(auto, "cancel"), "Cancel");
     expect(probeCount(app, `${auto}:active:true`)).toBe(1);
-    expectButton(app, selector(choice, "start"), "Connect");
-    expectButton(app, selector(choice, "start", "work"), "Connect");
+    expectButton(app, selector(choice, "connect"), "Connect");
+    expectButton(app, selector(choice, "connect", "work"), "Connect");
     expect(probeCount(app, `${choice}:active:true`)).toBe(0);
-    expectButton(app, selector(ids.state("rtl"), "start", "work"), "تسجيل الدخول مرة أخرى");
+    expectButton(app, selector(ids.state("rtl"), "connect", "work"), "تسجيل الدخول مرة أخرى");
   });
 
   test("a new directory resets the active form even with the same integration ID", async () => {
     const app = await openUnit(unit);
-    const field = selector(base, "field-workspace");
-    await app.press(selector(base, "start"));
+    const field = selector(base, "field-workspace-input");
+    await app.press(selector(base, "connect"));
     await app.type(field, "Previous workspace");
     expect(app.value(field)).toBe("Previous workspace");
     await app.host.send("mcp-o-auth-sign-in:directory", "/projects/other");
     expect(app.shows(field)).toBe(false);
     expect(probeCount(app, `${base}:active:false`)).toBe(1);
-    await app.press(selector(base, "start"));
+    await app.press(selector(base, "connect"));
     expect(app.value(field)).toBe("");
   });
 
@@ -110,14 +110,14 @@ describe("McpOAuthSignIn", () => {
         expect(app.texts()).toContain("Fill in “Workspace” to continue");
       }
       if (id === ids.state("cancel")) {
-        expect(app.shows(selector(base, "field-workspace"))).toBe(false);
-        expectButton(app, selector(base, "start"), "Connect");
+        expect(app.shows(selector(base, "field-workspace-input"))).toBe(false);
+        expectButton(app, selector(base, "connect"), "Connect");
       }
       if (id === ids.state("work-choice")) {
-        const field = selector(choice, "field-workspace", "work");
-        expect(app.accessibility(field)?.name).toBe("Organization");
+        const field = selector(choice, "field-workspace-input", "work");
+        expect(app.accessibility(field)?.children[0]?.name).toBe("Organization");
         expect(app.value(field)).toBe("Docs team");
-        expect(app.shows(selector(choice, "field-workspace"))).toBe(false);
+        expect(app.shows(selector(choice, "field-workspace-input"))).toBe(false);
       }
     });
   }

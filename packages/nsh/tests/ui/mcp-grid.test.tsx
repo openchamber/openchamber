@@ -39,8 +39,9 @@ describe("MCP settings grid", () => {
     expect(app.texts()).toContain(runtimeName);
     expect(app.texts()).toContain(t("settings.mcp.grid.runtimeProvided"));
     expect(app.accessibility(target(`configured-and-runtime-row-${runtimeName}`))?.role ?? null).not.toBe("button");
+    expect(app.accessibility(target(`configured-and-runtime-row-${runtimeName}-card`))?.role ?? null).not.toBe("button");
     expect(app.count(`label:${t("settings.mcp.grid.actionsAria", { name: runtimeName })}`)).toBe(0);
-    await app.press(target("configured-and-runtime-row-docs"));
+    await app.press(target("configured-and-runtime-row-docs-card"));
     expect(probeCount(app, `${unit}-configured-and-runtime:draft:null`)).toBe(1);
     expect(probeCount(app, `${unit}-configured-and-runtime:select:docs`)).toBe(1);
     expect(probeCount(app, `${unit}-configured-and-runtime:select:${runtimeName}`)).toBe(0);
@@ -106,7 +107,7 @@ describe("MCP settings grid", () => {
     const app = await openCase(part);
     const row = target(`${part}-row-docs`);
     const dialog = target(`${part}-delete-dialog`);
-    const menuItem = target(`${part}-row-docs-delete`);
+    const menuItem = target(`${part}-row-docs-delete-context`);
     await app.rightClick(row);
     await app.press(menuItem);
     expect(app.texts()).toContain(t("settings.mcp.page.deleteDialog.title", { name: "docs" }));
@@ -126,7 +127,7 @@ describe("MCP settings grid", () => {
     for (const part of ["delete-pending", "delete-failed", "delete-reload-failed"]) {
       const app = await openCase(part);
       await app.rightClick(target(`${part}-row-docs`));
-      await app.press(target(`${part}-row-docs-delete`));
+      await app.press(target(`${part}-row-docs-delete-context`));
       await app.press(target(`${part}-confirm-delete`));
       expect(probeCount(app, `${unit}-${part}:delete:docs:/workspace/${part}`)).toBe(1);
       if (part === "delete-pending") {

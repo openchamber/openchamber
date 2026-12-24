@@ -46,7 +46,11 @@ function Fixture({ state }: { state: PageState }) {
   useProjectsStore.setState({
     projects: state.variant === "empty" ? [] : fixtureProjects,
     removeProject: (id) => { probe(`close:${id}`)(); },
-    updateProjectMeta: (id, data) => { probe(`identity:${id}:${data.label}`)(); },
+    updateProjectMeta: (id, data) => {
+      probe(`identity:${id}:${data.label}`)();
+      useProjectsStore.setState((current) => ({ projects: current.projects.map((project) => project.id === id ? { ...project, color: data.color } : project) }));
+      probe(`color:${id}:${data.color}`)();
+    },
   });
   useUIStore.setState({
     settingsProjectsSelectedId: state.selected,

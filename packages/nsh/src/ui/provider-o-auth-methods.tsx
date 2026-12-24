@@ -461,6 +461,7 @@ export function ProviderOAuthMethods(props: ProviderOAuthMethodsProps) {
           {(prompting) => (
             <View testID={methodID("prompting")} class="gap-3">
               <ProviderFormFields
+                testID={methodID("field")}
                 fields={prompting().fields}
                 values={fieldValues()}
                 onChange={(key: string, value: FormValue) => fieldValues.set({ ...fieldValues(), [key]: value })}

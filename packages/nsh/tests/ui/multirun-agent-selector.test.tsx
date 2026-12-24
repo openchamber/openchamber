@@ -55,7 +55,7 @@ describe("AgentSelector", () => {
     const app = await openFixture();
     const texts = app.texts();
     const nodes: { text?: string | null }[] = reactLight.nodes;
-    for (const node of nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of nodes) if (node.text) expect(texts).toContain(node.text.trim());
     for (const text of [build, plan, review, placeholder, "retired-agent"]) expect(texts).toContain(text);
   });
 

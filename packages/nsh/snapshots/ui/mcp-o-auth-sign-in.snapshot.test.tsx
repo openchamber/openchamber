@@ -6,7 +6,7 @@ import { headless, openUnit } from "../../tests/helpers/open-unit";
 for (const scheme of ["light", "dark"] as const) {
   test(`mcp-o-auth-sign-in fixture, ${scheme}`, async () => {
     const app = await openUnit("mcp-o-auth-sign-in", { colorScheme: scheme });
-    await app.waitFor(`id:${ids.part(ids.state("auto-start"), "personal", "field-workspace")}`);
+    await app.waitFor(`id:${ids.part(ids.state("auto-start"), "personal", "field-workspace-input")}`);
     const fixture = app.layout("id:fixture");
     expect(fixture).not.toBeNull();
     if (!fixture) return;

@@ -5,6 +5,7 @@ import { expectReactText } from "../helpers/react-text";
 import { isolatedSpacesSettingsStates } from "../../src/ui/isolated-spaces-settings.states";
 import reactDark from "../../units/isolated-spaces-settings/react.dark.layout.json";
 import reactLight from "../../units/isolated-spaces-settings/react.light.layout.json";
+import type { App } from "nsh/test";
 import { openUnit, probeCount } from "../helpers/open-unit";
 
 const id = (state: string) => `isolated-spaces-settings-${state}`;
@@ -14,6 +15,11 @@ const openState = (state: string) => {
   if (!frame) throw new Error(`Unknown isolated spaces fixture ${state}`);
   return openUnit("isolated-spaces-settings", { width: frame.width + 32 }, { state: frame.id });
 };
+
+function expectRow(app: App, row: string, checked: boolean, disabled = false) {
+  expect(app.accessibility(row)).toMatchObject({ role: "button", pressed: String(checked), disabled });
+  expect(app.accessibility(`${row}-checkbox`)).toMatchObject({ role: "checkbox", checked: String(checked), disabled });
+}
 
 describe("IsolatedSpacesSettings", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
@@ -38,11 +44,11 @@ describe("IsolatedSpacesSettings", () => {
   test("turns on once, reports the save and does not reset disabled-space state", async () => {
     const app = await openState("disabled");
     const toggle = target("disabled", "enabled");
-    expect(app.accessibility(toggle)).toMatchObject({ role: "checkbox", checked: "false", disabled: false });
+    expectRow(app, toggle, false);
     expect(app.count(target("disabled", "places"))).toBe(0);
     await app.press(toggle);
     await app.waitUntil(() => probeCount(app, `${id("disabled")}:refresh`) === 1);
-    expect(app.accessibility(toggle)?.checked).toBe("true");
+    expectRow(app, toggle, true);
     expect(app.count(target("disabled", "places"))).toBe(1);
     expect(probeCount(app, `${id("disabled")}:switch:true`)).toBe(1);
     expect(probeCount(app, `${id("disabled")}:save:saved`)).toBe(1);
@@ -63,11 +69,11 @@ describe("IsolatedSpacesSettings", () => {
       expect(app.texts()).toContain(copy);
       expect(probeCount(app, `${id(state)}:read`)).toBe(2);
       expect(probeCount(app, `${id(state)}:switch:false`)).toBe(0);
-      expect(app.accessibility(toggle)).toMatchObject({ checked: "true", disabled: true });
+      expectRow(app, toggle, true, true);
       expect(app.accessibility(target(state, "confirm"))).toMatchObject({ role: "button", name: "Turn off" });
       await app.press(target(state, "cancel"));
       expect(app.count(target(state, "notice"))).toBe(0);
-      expect(app.accessibility(toggle)?.checked).toBe("true");
+      expectRow(app, toggle, true);
       expect(probeCount(app, `${id(state)}:switch:false`)).toBe(0);
     }
   });
@@ -80,7 +86,7 @@ describe("IsolatedSpacesSettings", () => {
     const remaining = target(state, "still-running-000000000001");
     await app.waitFor(remaining);
     expect(app.texts().some((text) => text.startsWith('Could not stop "Підготовка змін":'))).toBe(true);
-    expect(app.accessibility(target(state, "enabled"))?.checked).toBe("false");
+    expectRow(app, target(state, "enabled"), false);
     expect(probeCount(app, `${id(state)}:switch:false`)).toBe(1);
     expect(probeCount(app, `${id(state)}:forget`)).toBe(1);
     expect(probeCount(app, `${id(state)}:reset-access`)).toBe(1);
@@ -91,14 +97,14 @@ describe("IsolatedSpacesSettings", () => {
     await app.press(target("enabled", "enabled"));
     await app.waitUntil(() => probeCount(app, `${id("enabled")}:switch:false`) === 1);
     expect(app.count(target("enabled", "notice"))).toBe(0);
-    expect(app.accessibility(target("enabled", "enabled"))?.checked).toBe("false");
+    expectRow(app, target("enabled", "enabled"), false);
   });
 
   test("switch failure leaves the feature off; a pending write disables repeat presses", async () => {
     const failed = await openState("switch-error");
     await failed.press(target("switch-error", "enabled"));
     await failed.waitFor(target("switch-error", "switch-error"));
-    expect(failed.accessibility(target("switch-error", "enabled"))).toMatchObject({ checked: "false", disabled: false });
+    expectRow(failed, target("switch-error", "enabled"), false);
     const saving = await openState("switch-saving");
     const toggle = target("switch-saving", "enabled");
     await saving.press(toggle);
@@ -131,7 +137,7 @@ describe("IsolatedSpacesSettings", () => {
     expect(failed.count(target("idle-error", "idle-toggle"))).toBe(0);
     const off = await openState("idle-off");
     await off.waitFor(target("idle-off", "idle-toggle"));
-    expect(off.accessibility(target("idle-off", "idle-toggle"))?.checked).toBe("false");
+    expectRow(off, target("idle-off", "idle-toggle"), false);
     expect(off.count(target("idle-off", "hours"))).toBe(0);
   });
 });

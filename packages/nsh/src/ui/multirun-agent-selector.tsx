@@ -56,7 +56,7 @@ export function AgentSelector(props: AgentSelectorProps) {
 
   const value = () => props.value.trim() ? props.value : null;
   const placeholder = () => t("multirun.agentSelector.placeholder");
-  const title = () => options().find((option) => option.value === value())?.title ?? value() ?? placeholder();
+  const title = () => options().find((option) => option.value === value())?.title ?? value()?.trim() ?? placeholder();
 
   return (
     <Select

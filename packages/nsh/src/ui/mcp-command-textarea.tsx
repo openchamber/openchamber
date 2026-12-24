@@ -120,7 +120,7 @@ export function CommandTextarea(props: CommandTextareaProps) {
           onResizeHeightChange={resizedHeight.set}
         />
       </View>
-      {props.value.length > 0 ? <CommandPreview {...props} /> : null}
+      <If when={props.value.length > 0}><CommandPreview {...props} /></If>
     </View>
   );
 }

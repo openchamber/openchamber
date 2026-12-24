@@ -1,4 +1,4 @@
-import { cleanup, keymap, signal, Text, View } from "nsh";
+import { cleanup, computed, keymap, signal, Text, View } from "nsh";
 
 import { configEntryRuntimeTarget, pluginFileRuntimeTarget } from "@/components/sections/plugins/pluginLoadState";
 import type { PluginDraft, PluginEntry, PluginFile } from "@/stores/usePluginsStore";
@@ -124,53 +124,68 @@ export function PluginsPage(props: PluginsPageProps = {}) {
   const release = signal<(() => void) | null>(null);
   cleanup(() => release()?.());
 
-  const render = () => {
+  const kind = computed(() => editor().kind);
+  const entryEditor = computed<Extract<Editor, { kind: "entry" }> | null>((previous) => {
     const current = editor();
-    if (current.kind === "grid") return <><PluginsGrid {...props.gridProps} onAdd={openAdd} onDelete={target.set} />{dialogs()}</>;
-    if (current.kind === "failed") return <SettingsPageLayout title={current.file.fileName} titleLeading={back()}>
+    return current.kind === "entry" ? current : previous ?? null;
+  });
+  const fileEditor = computed<Extract<Editor, { kind: "file" }> | null>((previous) => {
+    const current = editor();
+    return current.kind === "file" ? current : previous ?? null;
+  });
+  const failedName = () => {
+    const current = editor();
+    return current.kind === "failed" ? current.file.fileName : "";
+  };
+
+  const render = () => {
+    if (kind() === "grid") return <><PluginsGrid {...props.gridProps} onAdd={openAdd} onDelete={target.set} />{dialogs()}</>;
+    if (kind() === "failed") return <SettingsPageLayout title={failedName()} titleLeading={back()}>
       <Text testID={id("read-error")} role="alert">{t("filesView.error.readFileFailed")}</Text>
     </SettingsPageLayout>;
-    if (current.kind === "entry") {
-      const { draft, entry } = current;
-      const valid = optionsValid(draft.optionsJson);
+    if (kind() === "entry") {
+      const entry = () => entryEditor()?.entry;
+      const draft = () => entryEditor()?.draft;
+      const spec = () => entry()?.spec ?? "";
+      const valid = computed(() => optionsValid(draft()?.optionsJson ?? ""));
       return <>
         <SettingsPageLayout title={t("settings.plugins.page.header.entry")} titleLeading={back()} headerEnd={deleteButton()}
-          titleAccessory={<Text class={`${badgeClass} font-medium text-muted-foreground`}>{entry.scope === "project" ? t("settings.plugins.sidebar.group.projectEntries") : t("settings.plugins.sidebar.group.userEntries")}</Text>}>
+          titleAccessory={<Text class={`${badgeClass} font-medium text-muted-foreground`}>{entry()?.scope === "project" ? t("settings.plugins.sidebar.group.projectEntries") : t("settings.plugins.sidebar.group.userEntries")}</Text>}>
           <SettingsSection>
             <View class="flex-col gap-3">
-              <PluginStatusBanner {...props.statusProps} target={configEntryRuntimeTarget(entry.spec, entry.sourcePath)} name={entry.spec} />
-              {blocked(current.blockedByConfig)}
-              <RegistryBanner {...props.registryProps} entryId={entry.id} registryKey={current.registryKey ?? ""} />
+              <PluginStatusBanner {...props.statusProps} target={configEntryRuntimeTarget(spec(), entry()?.sourcePath)} name={spec()} />
+              {blocked(entryEditor()?.blockedByConfig)}
+              <RegistryBanner {...props.registryProps} entryId={entry()?.id ?? ""} registryKey={entryEditor()?.registryKey ?? ""} />
             </View>
           </SettingsSection>
           <SettingsSection title={t("settings.plugins.page.field.spec")} settingsItem="plugins.spec">
-            <Input testID={id("spec")} value={draft.spec} onChange={(value) => change("spec", value)} onBlur={save}
+            <Input testID={id("spec")} value={draft()?.spec ?? ""} onChange={(value) => change("spec", value)} onBlur={save}
               label={t("settings.plugins.page.field.spec")} placeholder={t("settings.plugins.page.field.spec.placeholder")} inputClass={`font-mono ${META}`} />
           </SettingsSection>
           <SettingsSection title={t("settings.plugins.page.field.options")} settingsItem="plugins.options">
             <View style={{ direction: "ltr" }} onFocusOut={save}>
-              <Textarea testID={id("options")} value={draft.optionsJson} onChange={(value) => change("optionsJson", value)}
-                accessibilityLabel={t("settings.plugins.page.field.options")} placeholder="{ }" hasError={!valid}
+              <Textarea testID={id("options")} value={draft()?.optionsJson ?? ""} onChange={(value) => change("optionsJson", value)}
+                accessibilityLabel={t("settings.plugins.page.field.options")} placeholder="{ }" hasError={!valid()}
                 class={`font-mono ${META} min-h-[200px]`} />
-              {!valid ? <Text testID={id("invalid")} class={`${MICRO} text-status-error`}>{t("settings.plugins.page.field.options.invalidJson")}</Text> : null}
+              {!valid() ? <Text testID={id("invalid")} class={`${MICRO} text-status-error`}>{t("settings.plugins.page.field.options.invalidJson")}</Text> : null}
             </View>
           </SettingsSection>
         </SettingsPageLayout>
         {dialogs()}
       </>;
     }
-    if (current.kind === "file") {
-      const { draft, file } = current;
+    if (kind() === "file") {
+      const file = () => fileEditor()?.file;
       return <>
         <SettingsPageLayout title={t("settings.plugins.page.header.file")} titleLeading={back()} headerEnd={deleteButton()}
           titleAccessory={<View class="flex-row gap-2">
-            <Text class={`${badgeClass} font-medium text-muted-foreground`}>{file.scope === "project" ? t("settings.plugins.sidebar.group.projectFiles") : t("settings.plugins.sidebar.group.userFiles")}</Text>
-            <Text class={`${badgeClass} font-mono text-foreground`}>{file.fileName}</Text>
+            <Text class={`${badgeClass} font-medium text-muted-foreground`}>{file()?.scope === "project" ? t("settings.plugins.sidebar.group.projectFiles") : t("settings.plugins.sidebar.group.userFiles")}</Text>
+            <Text class={`${badgeClass} font-mono text-foreground`}>{file()?.fileName ?? ""}</Text>
           </View>}>
           <SettingsSection>
             <View class="flex-col gap-3">
-              <PluginStatusBanner {...props.statusProps} target={pluginFileRuntimeTarget(file.absolutePath)} name={file.fileName} />
-              {blocked(current.blockedByConfig)}
+              <PluginStatusBanner {...props.statusProps} target={pluginFileRuntimeTarget(file()?.absolutePath ?? "")} name={file()?.fileName ?? ""} />
+              {blocked(fileEditor()?.blockedByConfig)}
             </View>
           </SettingsSection>
           <SettingsSection title={t("settings.plugins.page.field.content")} settingsItem="plugins.content">
@@ -179,8 +194,8 @@ export function PluginsPage(props: PluginsPageProps = {}) {
               release.set(null);
               save();
             }}>
-              <Textarea testID={id("content")} value={draft.content} onChange={(value) => change("content", value)}
-                accessibilityLabel={t("settings.plugins.page.field.content")} disabled={current.loading}
+              <Textarea testID={id("content")} value={fileEditor()?.draft.content ?? ""} onChange={(value) => change("content", value)}
+                accessibilityLabel={t("settings.plugins.page.field.content")} disabled={fileEditor()?.loading}
                 class={`font-mono ${META} min-h-[320px]`} />
             </View>
           </SettingsSection>
@@ -192,5 +207,5 @@ export function PluginsPage(props: PluginsPageProps = {}) {
       <Icon name="loader-4" class="mb-3 h-6 w-6 animate-spin opacity-50 text-muted-foreground" />
     </View>;
   };
-  return render();
+  return () => render();
 }

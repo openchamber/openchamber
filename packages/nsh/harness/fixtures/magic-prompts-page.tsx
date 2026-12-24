@@ -79,7 +79,7 @@ export function MagicPromptsPageFixture() {
   const project = signal<ProjectEntry | null>(state.noProject ? null : PROJECT);
   const read = signal<(() => void) | null>(null);
   const write = signal<(() => void) | null>(null);
-  const api = fixtureApi(state, (release) => read.set(() => release), (release) => write.set(() => release));
+  const api = fixtureApi(state, read.set, write.set);
   if (state.locale) void showLocale(state.locale).then(() => mounted.set(true));
   return () => mounted() ? (
     <View testID="fixture" class="bg-background" style={{ width: state.width ?? 780, height: 760, direction: state.locale === "ar" ? "rtl" : "ltr" }}>

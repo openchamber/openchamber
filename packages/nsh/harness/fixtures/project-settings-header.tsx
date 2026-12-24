@@ -59,18 +59,25 @@ function formFor(state: ProjectSettingsHeaderState): ProjectIdentityFormState {
   };
 }
 
+function HeaderInState(props: { state: ProjectSettingsHeaderState }) {
+  const form = formFor(props.state);
+  return (
+    <ProjectSettingsHeader
+      testID={props.state.id}
+      form={form}
+      projectIcons={FIXTURE_PROJECT_ICONS}
+      resolveProjectColor={resolveProjectColor}
+      iconBackgroundForProjectColor={(next) => (next && next.startsWith("#") ? next.toLowerCase() : null)}
+    />
+  );
+}
+
 export function ProjectSettingsHeaderFixture() {
   return (
     <View testID="fixture" class="self-start items-start gap-3 bg-background p-4 text-foreground">
       {projectSettingsHeaderStates.map((state) => (
         <View testID={`${state.id}-frame`} style={{ width: state.width, direction: state.direction }}>
-          <ProjectSettingsHeader
-            testID={state.id}
-            form={formFor(state)}
-            projectIcons={FIXTURE_PROJECT_ICONS}
-            resolveProjectColor={resolveProjectColor}
-            iconBackgroundForProjectColor={(next) => (next && next.startsWith("#") ? next.toLowerCase() : null)}
-          />
+          <HeaderInState state={state} />
         </View>
       ))}
     </View>

@@ -437,18 +437,23 @@ export function MagicPromptsPage(props: MagicPromptsPageProps) {
     </View>
   );
 
-  const blockView = (target: EditorContext, api: MagicPromptApi, state: Extract<Editable, { kind: "editable" }>, block: PromptBlock) => {
+  const blockView = (target: EditorContext, api: MagicPromptApi, block: PromptBlock) => {
     const definition = api.getMagicPromptDefinition(block.id);
-    const resolved = api.resolveMagicPromptTemplate(state.layers, block.id);
-    const draft = drafts().get(target.key)?.get(block.id) ?? resolved.template;
-    const dirty = draft !== resolved.template;
     const visible = isVisiblePromptId(block.id);
-    const invalid = visible && !draft.trim();
-    const write = writing();
-    const own = write && write.kind !== "resetAll" && write.id === block.id ? write.kind : null;
-    const status = dirty ? "settings.magicPrompts.page.status.unsavedChanges"
-      : resolved.source === "project" ? "settings.magicPrompts.page.status.usingProjectOverride"
-        : resolved.source === "global" ? target.scope === "project" ? "settings.magicPrompts.page.status.inheritedFromGlobal" : "settings.magicPrompts.page.status.usingGlobalOverride"
+    const state = computed<Extract<Editable, { kind: "editable" }> | null>((previous) => {
+      const load = loads().get(target.key);
+      const next = load?.status === "ready" ? editableOf(load.data) : null;
+      return next?.kind === "editable" ? next : previous ?? null;
+    });
+    const resolved = computed(() => api.resolveMagicPromptTemplate(state()?.layers ?? { project: null, global: new Map() }, block.id));
+    const draft = () => drafts().get(target.key)?.get(block.id) ?? resolved().template;
+    const dirty = computed(() => draft() !== resolved().template);
+    const invalid = computed(() => visible && !draft().trim());
+    const write = computed(() => writes().get(target.key));
+    const own = () => { const current = write(); return current && current.kind !== "resetAll" && current.id === block.id ? current.kind : null; };
+    const status = () => dirty() ? "settings.magicPrompts.page.status.unsavedChanges"
+      : resolved().source === "project" ? "settings.magicPrompts.page.status.usingProjectOverride"
+        : resolved().source === "global" ? target.scope === "project" ? "settings.magicPrompts.page.status.inheritedFromGlobal" : "settings.magicPrompts.page.status.usingGlobalOverride"
           : "settings.magicPrompts.page.status.usingBuiltinDefault";
     return (
       <SettingsSection
@@ -461,29 +466,36 @@ export function MagicPromptsPage(props: MagicPromptsPageProps) {
         <Textarea
           testID={id(block.id)}
           accessibilityLabel={translate(block.titleKey)}
-          value={draft}
+          value={draft()}
           fieldMinHeight={220}
           outerClass="h-[250px] bg-surface-elevated"
           class="font-mono text-sm leading-[20px]"
           onChange={(value) => setDraft(target, block.id, value)}
         />
-        {invalid ? <Text class={`${MICRO} text-status-error`}>{t("settings.magicPrompts.page.validation.visiblePromptRequired")}</Text> : null}
+        {invalid() ? <Text class={`${MICRO} text-status-error`}>{t("settings.magicPrompts.page.validation.visiblePromptRequired")}</Text> : null}
         <View class="flex-row flex-wrap items-center justify-between gap-2">
-          <Text testID={id(`${block.id}-status`)} class={`${MICRO} text-muted-foreground`}>{t(status)}</Text>
+          <Text testID={id(`${block.id}-status`)} class={`${MICRO} text-muted-foreground`}>{t(status())}</Text>
           <View class="flex-row flex-wrap items-center gap-2">
-            <Button testID={id(`${block.id}-reset`)} variant="outline" size="sm" disabled={!state.scopeOverrides.has(block.id) || Boolean(write)} onPress={() => reset(target, api, block.id)} label={t(own === "reset" ? "settings.magicPrompts.page.actions.resetting" : target.scope === "project" ? "settings.magicPrompts.page.actions.removeProjectOverride" : "settings.magicPrompts.page.actions.resetToDefault")} />
-            <Button testID={id(`${block.id}-save`)} size="sm" disabled={!dirty || Boolean(write) || invalid} onPress={() => save(target, api, block.id, draft)} label={t(own === "save" ? "settings.common.actions.saving" : "settings.magicPrompts.page.actions.save")} />
+            <Button testID={id(`${block.id}-reset`)} variant="outline" size="sm" disabled={!state()?.scopeOverrides.has(block.id) || Boolean(write())} onPress={() => reset(target, api, block.id)} label={t(own() === "reset" ? "settings.magicPrompts.page.actions.resetting" : target.scope === "project" ? "settings.magicPrompts.page.actions.removeProjectOverride" : "settings.magicPrompts.page.actions.resetToDefault")} />
+            <Button testID={id(`${block.id}-save`)} size="sm" disabled={!dirty() || Boolean(write()) || invalid()} onPress={() => save(target, api, block.id, untracked(draft))} label={t(own() === "save" ? "settings.common.actions.saving" : "settings.magicPrompts.page.actions.save")} />
           </View>
         </View>
       </SettingsSection>
     );
   };
+  const shown = computed(() => {
+    const load = current();
+    if (!context()) return null;
+    if (!load || load.status === "loading" || !props.api) return "loading";
+    return load.status === "failed" ? "failed" : editable()?.kind ?? null;
+  });
+  const editors = computed(() => page()?.blocks ?? []);
   const body = () => {
+    const kind = shown();
     const active = context();
     const api = props.api;
-    if (!active) return null;
-    const load = current();
-    if (!load || load.status === "loading" || !api) {
+    if (!active || kind === null) return null;
+    if (kind === "loading" || !api) {
       return (
         <View testID={id("loading")} class="flex-row items-center gap-2 text-muted-foreground">
           <View class={`size-1.5 rounded-full bg-muted-foreground ${blink() ? "opacity-40" : ""}`} accessibilityLabel={t("settings.magicPrompts.page.loading.aria")} />
@@ -491,19 +503,21 @@ export function MagicPromptsPage(props: MagicPromptsPageProps) {
         </View>
       );
     }
-    if (load.status === "failed") return errorView(active, api, t("settings.magicPrompts.page.error.loadFailed", { reason: load.reason }));
+    if (kind === "editable") return editors().map((block) => blockView(active, api, block));
+    const load = current();
+    if (load?.status === "failed") return errorView(active, api, t("settings.magicPrompts.page.error.loadFailed", { reason: load.reason }));
     const edit = editable();
-    if (edit?.kind === "blocked") {
-      const message = edit.error === "projectInvalid" ? t("settings.magicPrompts.page.error.projectInvalid", { reason: edit.reason }) : t("settings.magicPrompts.page.error.globalInvalid", { reason: edit.reason });
-      return errorView(active, api, message, edit.path);
-    }
-    return edit?.kind === "editable" ? page()?.blocks.map((block) => blockView(active, api, edit, block)) : null;
+    if (edit?.kind !== "blocked") return null;
+    const message = edit.error === "projectInvalid" ? t("settings.magicPrompts.page.error.projectInvalid", { reason: edit.reason }) : t("settings.magicPrompts.page.error.globalInvalid", { reason: edit.reason });
+    return errorView(active, api, message, edit.path);
   };
+  const canResetAll = computed(() => {
+    const edit = editable();
+    return Boolean(context()) && edit?.kind === "editable" && edit.scopeOverrides.size > 0 && !writing();
+  });
   return () => {
     const config = page();
     if (!config) return null;
-    const edit = editable();
-    const canResetAll = context() && edit?.kind === "editable" && edit.scopeOverrides.size > 0 && !writing();
     return (
       <View testID={props.testID} class="min-h-0 flex-1">
         <SettingsPageLayout
@@ -514,7 +528,7 @@ export function MagicPromptsPage(props: MagicPromptsPageProps) {
               testID={id("reset-all")}
               variant="outline"
               size="sm"
-              disabled={!canResetAll}
+              disabled={!canResetAll()}
               label={t(writing()?.kind === "resetAll" ? "settings.magicPrompts.page.actions.resetting" : scope() === "project" ? "settings.magicPrompts.page.actions.resetAllProjectOverrides" : "settings.magicPrompts.page.actions.resetAllOverrides")}
               onPress={() => { const active = context(); if (active && props.api) resetAll(active, props.api); }}
             />

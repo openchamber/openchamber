@@ -20,14 +20,14 @@ function tagSignIn(root: HTMLElement) {
       if (!row) return;
       row.setAttribute("data-testid", ids.method(id, method.id));
       const start = showStart ? row.firstElementChild?.querySelector("button") : undefined;
-      start?.setAttribute("data-testid", ids.part(id, method.id, "start"));
+      start?.setAttribute("data-testid", ids.part(id, method.id, "connect"));
       const prompt = row.children[showStart ? 1 : 0];
       if (!prompt) return;
-      prompt.querySelector("input")?.setAttribute("data-testid", ids.part(id, method.id, "field-workspace"));
+      prompt.querySelector("input")?.setAttribute("data-testid", ids.part(id, method.id, "field-workspace-input"));
       const actions = prompt.lastElementChild?.querySelectorAll("button");
       actions?.[0]?.setAttribute("data-testid", ids.part(id, method.id, "continue"));
       actions?.[1]?.setAttribute("data-testid", ids.part(id, method.id, "cancel"));
-      prompt.querySelector("p[dir=auto]")?.setAttribute("data-testid", ids.part(id, method.id, "error"));
+      prompt.querySelector("p[dir=auto]")?.setAttribute("data-testid", ids.part(id, method.id, "prompt-error"));
     });
   }
 }

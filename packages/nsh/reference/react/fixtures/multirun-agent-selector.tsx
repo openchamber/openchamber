@@ -63,11 +63,16 @@ function SelectorTags({ states }: { states: readonly AgentSelectorState[] }) {
 function CatalogFixture({ scenario }: { scenario?: AgentSelectorCatalogState }) {
   const [ready, setReady] = React.useState(false);
   React.useLayoutEffect(() => {
-    const { agents, currentAgentName, loadAgents } = useConfigStore.getState();
+    const config = useConfigStore.getState();
+    const catalog = {
+      agents: agentsForCatalog(scenario),
+      agentsLoaded: true,
+      currentAgentName: scenario === "fallback" ? "delegate" : multirunAgentSelectorDefault,
+    };
     const { locale, dictionary } = useI18nStore.getState();
     useConfigStore.setState({
-      agents: agentsForCatalog(scenario),
-      currentAgentName: scenario === "fallback" ? "delegate" : multirunAgentSelectorDefault,
+      ...catalog,
+      directoryScoped: { "/": { ...config, ...catalog } },
       loadAgents: async () => {
         if (scenario === "loading") return new Promise<boolean>(() => undefined);
         return scenario !== "error";
@@ -76,7 +81,7 @@ function CatalogFixture({ scenario }: { scenario?: AgentSelectorCatalogState }) 
     useI18nStore.setState({ locale: "fr", dictionary: frMessages });
     setReady(true);
     return () => {
-      useConfigStore.setState({ agents, currentAgentName, loadAgents });
+      useConfigStore.setState(config);
       useI18nStore.setState({ locale, dictionary });
     };
   }, [scenario]);

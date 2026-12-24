@@ -145,6 +145,8 @@ describe("KeyboardShortcutsSettings", () => {
     expect(app.accessibility(`id:${ID}-edit-new_chat`)?.role).toBe("button");
     await app.press(`id:${ID}-edit-new_chat`);
     await app.waitUntil(() => app.count("role:dialog") > 0);
-    expect(app.texts().filter((text) => text === t("settings.openchamber.keyboardShortcuts.action.new_chat.label")).length).toBeGreaterThan(1);
+    expect(app.accessibility("role:dialog")?.name).toBe(
+      `Edit ${t("settings.openchamber.keyboardShortcuts.action.new_chat.label")}`,
+    );
   });
 });

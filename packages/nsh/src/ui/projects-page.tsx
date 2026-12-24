@@ -1,4 +1,4 @@
-import { effect, signal, Text, View } from "nsh";
+import { computed, effect, signal, Text, untracked, View } from "nsh";
 
 import type { ProjectSettingsTab } from "@/components/sections/projects/projectSettingsTabs";
 import type { ProjectIdentitySaveData } from "@/components/sections/projects/useProjectIdentityForm";
@@ -71,26 +71,32 @@ export function ProjectsPage(props: ProjectsPageProps = {}) {
     props.onTabChange?.(tab);
   };
 
+  const shownId = computed(() => selected()?.id ?? null);
   const content = () => {
-    const project = selected();
-    if (!project) return (
+    const id = shownId();
+    const initialProject = untracked(selected);
+    if (!id || !initialProject) return (
       <SettingsPageLayout title={t("settings.page.projects.title")} showSaveStatus namedBySidebar>
         <Text class="text-[12.5px] leading-[18px] text-muted-foreground">{t("settings.projects.page.empty.noProjects")}</Text>
       </SettingsPageLayout>
     );
+    const project = () => {
+      const current = selected();
+      return current?.id === id ? current : initialProject;
+    };
     return (
       <>
         <ProjectSettingsPanel
           {...props.panel}
           testID={props.testID ? `${props.testID}-panel` : undefined}
           frame="page"
-          project={project}
-          onIdentitySave={(data: ProjectIdentitySaveData) => updateIdentity(project.id, data)}
+          project={project()}
+          onIdentitySave={(data: ProjectIdentitySaveData) => updateIdentity(id, data)}
           tab={props.tab ?? lastTab()}
           onTabChange={changeTab}
-          setupState={props.setupState?.(project)}
-          onOpenWorktrees={(props.isMobile ?? mobile()) ? undefined : () => openWorktrees(project.id)}
-          onCloseProject={() => closeProject(project)}
+          setupState={props.setupState?.(project())}
+          onOpenWorktrees={(props.isMobile ?? mobile()) ? undefined : () => openWorktrees(id)}
+          onCloseProject={() => closeProject(project())}
         />
         {dialog}
       </>

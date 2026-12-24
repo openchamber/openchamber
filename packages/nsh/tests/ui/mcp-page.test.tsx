@@ -73,11 +73,26 @@ describe("McpPage", () => {
 
   test("advanced toggles the remote metadata field, with an invalid URL explained", async () => {
     const app = await open("base");
-    const field = `role:textbox[${t("settings.mcp.page.advanced.oauthMetadataUrl")}]`;
+    const field = part("base", "metadata-url");
     expect(app.count(field)).toBe(0);
     await app.press(part("base", "advanced"));
+    expect(app.count(field)).toBe(1);
+    expect(app.texts()).not.toContain(t("settings.mcp.page.advanced.oauthMetadataUrlInvalid"));
     await app.type(field, "not a URL");
     expect(app.texts()).toContain(t("settings.mcp.page.advanced.oauthMetadataUrlInvalid"));
+  });
+
+  test("the status words follow the server while its page stays open", async () => {
+    const app = await open("failed");
+    const failed = `● ${t("settings.mcp.page.status.label.failed")}`;
+    const connected = `● ${t("settings.mcp.page.status.label.connected")}`;
+    expect(app.texts().filter((text) => text === failed)).toHaveLength(2);
+    await app.press(part("failed", "connect"));
+    await app.waitUntil(() => !app.texts().includes(failed));
+    expect(app.texts()).toContain(connected);
+    await app.press(part("failed", "connect"));
+    await app.waitUntil(() => app.texts().includes("● disabled"));
+    expect(app.texts()).not.toContain(connected);
   });
 
   test("delete sends the exact name and directory", async () => {
@@ -87,7 +102,7 @@ describe("McpPage", () => {
     expect(probeCount(app, `delete:${mcpName}:${mcpDirectory}`)).toBe(1);
   });
 
-  test("a catalog echo keeps a newer draft before and after the save completes", async () => {
+  test("a catalog echo keeps a newer draft until its own save completes", async () => {
     const app = await open("echo");
     const url = part("echo", "url");
     const write = (value: string) => `update:${mcpName}:${value}:false:${mcpDirectory}`;
@@ -103,13 +118,12 @@ describe("McpPage", () => {
     await app.press("id:mcp-release");
     await app.press("id:mcp-echo");
     expect(app.value(url)).toBe("https://newer.test");
-    await app.press(url);
     await app.keyboard.press("tab");
     await app.waitUntil(() => probeCount(app, write("https://newer.test")) === 1);
     await app.press("id:mcp-release");
     expect(probeCount(app, write(`${mcpEchoUrl} `))).toBe(1);
     await app.press("id:mcp-echo");
-    expect(app.value(url)).toBe("https://newer.test");
+    expect(app.value(url)).toBe(mcpEchoUrl);
     await app.press("id:mcp-switch");
     expect(app.value(url)).toBe(`${mcpEchoUrl} `);
   });

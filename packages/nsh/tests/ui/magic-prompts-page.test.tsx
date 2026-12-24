@@ -95,8 +95,19 @@ describe("MagicPromptsPage", () => {
     await readVisible(app, GLOBAL_VISIBLE);
     await replaceText(app, field(VISIBLE), builtin);
     await app.press(save(VISIBLE));
-    expect(probeCount(app, `write:global:${VISIBLE}:reset`)).toBe(1);
     await app.waitUntil(() => app.texts().includes("Using built-in default"));
+    expect(probeCount(app, `write:global:${VISIBLE}:reset`)).toBe(1);
+  });
+
+  test("the prompt field keeps every key while it is typed in", async () => {
+    const app = await open();
+    await readVisible(app, builtin);
+    await app.clear(field(VISIBLE));
+    await app.type(field(VISIBLE), "a");
+    for (const key of ["b", "c"]) await app.keyboard.press(key);
+    expect(app.value(field(VISIBLE))).toBe("abc");
+    await app.press(save(VISIBLE));
+    await app.waitUntil(() => probeCount(app, `write:global:${VISIBLE}:abc`) === 1);
   });
 
   test("an unreadable project scope has Retry, no editor, and does not block Global", async () => {

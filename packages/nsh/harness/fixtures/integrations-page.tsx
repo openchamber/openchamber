@@ -8,6 +8,7 @@ import { Button } from "../../src/ui/button";
 import { IntegrationsPage } from "../../src/ui/integrations-page";
 import { integrationsFixtureData, integrationsPageStates } from "../../src/ui/integrations-page.states";
 import type { IntegrationsPageState } from "../../src/ui/integrations-page.states";
+import { fixtureProviderSettings } from "../../src/ui/source-control-provider-card.states";
 import { select } from "../../src/state/bind";
 import { bridgeRuntimeAPIs } from "../../src/state/runtime-apis-bridge";
 import { probe } from "../probe";
@@ -57,6 +58,7 @@ export function IntegrationsPageFixture() {
             isMobile={data().isMobile}
             mobileSurface={data().mobileSurface}
             trackersAvailable={data().trackersAvailable}
+            sourceControlCard={() => ({ sourceControlProviderSettings: fixtureProviderSettings })}
             trackerSettings={() => ({
               trackerAuth: {
                 entry: { status: { connected: false }, isLoading: false, hasChecked: true },
