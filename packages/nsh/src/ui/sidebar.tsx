@@ -8,13 +8,14 @@ import type { LayoutDirection } from "../lib/i18n";
 import { select } from "../state/bind";
 import { cx } from "./class-names";
 import { ErrorBoundary } from "./error-boundary/error-boundary";
+import { panelCloseMs, panelFade, panelSpringLayout } from "./motion/panel-spring";
 import { ScrollableOverlay } from "./scrollable-overlay";
 
 const CONTENT_WIDTH = 280;
 const MIN_WIDTH = 264;
 const MAX_WIDTH = 500;
-const ANIMATION_MS = 180;
-const EASING: [number, number, number, number] = [0.4, 0, 0.2, 1];
+const REDUCED_FADE_MS = 150;
+const PEEK_EASING: [number, number, number, number] = [0.4, 0, 0.2, 1];
 
 type PeekState = false | "in" | "out";
 
@@ -55,12 +56,14 @@ const clamp = (width: number) => Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, width))
 export function Sidebar(props: SidebarProps) {
   const sidebarWidth = select(useUIStore, (state) => state.sidebarWidth);
   const layoutAnimations = select(useUIStore, (state) => state.layoutAnimations);
-  const open = () => props.isOpen && !props.isMobile;
+  const laidOut = signal(props.isOpen);
+  const open = () => props.isOpen && laidOut() && !props.isMobile;
   const peekState = () => props.isOpen || props.isMobile ? false : props.peek?.state ?? false;
   const visible = () => open() || peekState() !== false;
   const rtl = () => (props.direction ?? direction()) === "rtl";
-  const duration = () => reduceMotion() ? 0 : props.layoutAnimationMs ??
-    (layoutAnimations() ? ANIMATION_MS : 0);
+  const animated = () => props.layoutAnimationMs !== 0 && layoutAnimations();
+  const slides = () => animated() && !reduceMotion();
+  const fades = () => !peekState() && slides();
   const storedWidth = () => clamp(sidebarWidth() || CONTENT_WIDTH);
   const liveWidth = signal<number | null>(null);
   const resizing = () => open() && liveWidth() !== null;
@@ -68,7 +71,9 @@ export function Sidebar(props: SidebarProps) {
   const panelWidth = () => open() ? publishedWidth() : 0;
   const skipContent = signal(!props.isOpen);
   const motion = createMotion();
+  const reducedFade = createMotion();
   let previousOpen = props.isOpen;
+  let peeked = false;
   let previousWidth = panelWidth();
   let panel: ViewRef | undefined;
   let overlay: ViewRef | null = null;
@@ -118,13 +123,24 @@ export function Sidebar(props: SidebarProps) {
     const next = props.isOpen;
     if (next === previousOpen) return;
     previousOpen = next;
-    const ms = untracked(duration);
+    const ms = untracked(() => slides() ? panelCloseMs(storedWidth()) : 0);
     const coordinator = untracked(() => props.layoutAnimation);
     coordinator?.begin(ms);
     if (next) {
+      const layOutFirst = untracked(() => slides() && skipContent()) && !peeked;
       skipContent.set(false);
+      if (layOutFirst) {
+        const frame = requestAnimationFrame(() => laidOut.set(true));
+        return () => cancelAnimationFrame(frame);
+      }
+      laidOut.set(true);
+      if (untracked(() => animated() && reduceMotion())) {
+        reducedFade.opacity.set(0);
+        void reducedFade.play({ duration: REDUCED_FADE_MS, easing: "easeOut", ignoreReduceMotion: true, keyframes: { opacity: [0, 1] } });
+      }
       return;
     }
+    laidOut.set(false);
     const skip = () => {
       if (!props.isOpen) skipContent.set(true);
     };
@@ -140,15 +156,15 @@ export function Sidebar(props: SidebarProps) {
   effect(() => {
     const width = panelWidth();
     const dragging = resizing();
-    const ms = untracked(duration);
-    if (!dragging && ms > 0 && width !== previousWidth) {
-      panel?.animateLayout({ duration: ms, type: "bezier", bezier: EASING });
+    if (!dragging && untracked(slides) && Boolean(width) !== Boolean(previousWidth)) {
+      panel?.animateLayout(panelSpringLayout(width || previousWidth));
     }
     previousWidth = width;
   });
 
   effect(() => {
     const state = peekState();
+    peeked = state !== false;
     const ms = props.peek?.animationMs ?? 0;
     const reduced = reduceMotion();
     const finishWithoutMotion = state === "out" && (leavingWithMotion || ms > 0);
@@ -167,7 +183,7 @@ export function Sidebar(props: SidebarProps) {
     motion.translateX.set(from.translateX);
     void motion.play({
       duration: ms,
-      easing: EASING,
+      easing: PEEK_EASING,
       keyframes: { opacity: [from.opacity, to.opacity], translateX: [from.translateX, to.translateX] },
     }).then(({ finished }) => {
       if (!active || !finished || peekState() !== state) return;
@@ -233,14 +249,15 @@ export function Sidebar(props: SidebarProps) {
           class={cx(
             "h-full shrink-0 flex-col",
             peekState() ? "absolute start-0 top-0 z-[25] bg-sidebar shadow-xl" :
-              "relative z-10 transition-opacity ease-out motion-reduce:transition-none",
+              "relative z-10",
+            fades() && "transition-opacity",
           )}
           style={{
             width: publishedWidth(),
             pointerEvents: !visible() || resizing() ? "none" : "auto",
-            opacity: peekState() ? motion.opacity : Number(visible()),
+            opacity: peekState() ? motion.opacity : open() && animated() && reduceMotion() ? reducedFade.opacity : Number(visible()),
             transform: peekState() ? [{ translateX: motion.translateX }] : undefined,
-            transitionDuration: duration(),
+            ...(fades() ? panelFade(storedWidth(), open()) : undefined),
           }}
           onMouseEnter={enterPeek}
           onMouseLeave={leavePeek}

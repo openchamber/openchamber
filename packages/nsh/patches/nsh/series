@@ -118,3 +118,4 @@ rank6-parity-engine-delta.patch
 web-selection-list-order.patch
 theme-font-lists.patch
 web-input-undo-steps.patch
+web-first-look-without-transition.patch

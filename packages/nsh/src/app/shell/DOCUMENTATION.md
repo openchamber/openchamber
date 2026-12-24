@@ -4,6 +4,8 @@
 
 `MainLayout` is not mounted: its children are fixed (ChatView, ContextPanel, SessionSidebar), and the shell takes them as slots. The frame repeats MainLayout's structure, including `ThemeBackdrop` behind the workspace.
 
+The sidebar opens and closes on React's panel spring (`src/ui/motion/panel-spring.ts`, whose duration follows the distance its edge travels). `FADE_START_RADIANS` and `FADE_END_RADIANS` are where that spring has 15% and 0.15% of its way left. A closing pane stays opaque until the first and fades to the second, as React's `panelOpacity` does, and an opening one is opaque at once. While closed, its content is `hidden`: laid out but invisible, it re-laid the session list on every change and cost about a quarter more main thread time during an answer. So opening shows the content first and moves the edge a frame later, or the content would grow from no size with it. With reduced motion the edge moves at once and an opening pane fades in over 150 ms.
+
 `shell-state.ts` holds the derivations Header.tsx computes inline:
 
 - `openDirectory` is Header.tsx's: the session's worktree, its directory, or the draft's directory (`panelContentDirectory` with `useDraftRemoteTarget`, so a draft bound for a space shows its directory once the space is ready).

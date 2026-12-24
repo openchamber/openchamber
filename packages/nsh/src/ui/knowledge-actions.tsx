@@ -9,7 +9,7 @@ import { cx } from "./class-names";
 import { ContextMenu, ContextMenuItem } from "./context-menu";
 import { DropdownMenu, DropdownMenuItem } from "./dropdown-menu/dropdown-menu";
 import { Icon } from "./icon";
-import { rowTooltip } from "./row-tooltip";
+import { INSTANT_TOOLTIP, rowTooltip } from "./row-tooltip";
 
 const KNOWLEDGE_ICON_BUTTON_CLASS =
   "inline-flex flex-shrink-0 items-center justify-center rounded-md text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-40";
@@ -49,7 +49,7 @@ export function KnowledgePinToggle(props: KnowledgePinToggleProps) {
       class={cx(KNOWLEDGE_ICON_BUTTON_CLASS, iconButtonSize(props.phone), reveal())}
       accessibilityLabel={label()}
       accessibilityState={{ pressed: props.pinned }}
-      tooltip={rowTooltip(label())}
+      tooltip={rowTooltip(label(), INSTANT_TOOLTIP)}
     >
       <Icon name={props.pinned ? "pushpin-2-fill" : "pushpin-2"} class="h-3.5 w-3.5" />
     </View>
@@ -93,7 +93,7 @@ export function KnowledgeMenu(props: KnowledgeMenuProps) {
           disabled={props.disabled}
           class={cx(KNOWLEDGE_ICON_BUTTON_CLASS, iconButtonSize(props.phone), reveal())}
           accessibilityLabel={label()}
-          tooltip={rowTooltip(label())}
+          tooltip={rowTooltip(label(), INSTANT_TOOLTIP)}
         >
           <Icon name="more" class="h-3.5 w-3.5" />
         </View>

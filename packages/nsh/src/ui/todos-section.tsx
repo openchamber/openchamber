@@ -16,7 +16,7 @@ import { DropdownMenu, DropdownMenuItem } from "./dropdown-menu/dropdown-menu";
 import { Icon } from "./icon";
 import { KnowledgeMenu, KnowledgeRowContextMenu, type KnowledgeMenuItem } from "./knowledge-actions";
 import { KnowledgeComposer } from "./knowledge-composer";
-import { rowTooltip } from "./row-tooltip";
+import { INSTANT_TOOLTIP, rowTooltip } from "./row-tooltip";
 
 const ACTION = "size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40";
 const REVEAL = "opacity-0 group-hover/knowledge:opacity-100 group-focus-within/knowledge:opacity-100 focus-visible:opacity-100 aria-expanded:opacity-100";
@@ -229,12 +229,12 @@ export function TodosSection(props: TodosSectionProps) {
             onPress={() => undefined}
             {...pan.panHandlers}
             accessibilityLabel={t("rightSidebar.contextNotesTodo.todo.actions.reorder", { text: todo().text })}
-            tooltip={rowTooltip(t("contextTooltips.workspace.todo.reorder"))}
+            tooltip={rowTooltip(t("contextTooltips.workspace.todo.reorder"), INSTANT_TOOLTIP)}
             class={cx("h-6 w-4 shrink-0 items-center justify-center text-muted-foreground hover:text-foreground", reveal())}
           >
             <Icon name="draggable" class="size-3.5" />
           </View>
-          <View class="h-6 justify-center" tooltip={rowTooltip(t(todo().completed ? "contextTooltips.workspace.todo.reopen" : "contextTooltips.workspace.todo.complete"))}>
+          <View class="h-6 justify-center" tooltip={rowTooltip(t(todo().completed ? "contextTooltips.workspace.todo.reopen" : "contextTooltips.workspace.todo.complete"), INSTANT_TOOLTIP)}>
             <Checkbox
               testID={rowID("check")}
               checked={todo().completed}
@@ -248,11 +248,11 @@ export function TodosSection(props: TodosSectionProps) {
             </View>
           ) : (
             <View class="min-h-6 min-w-0 flex-1 flex-row items-center gap-2">
-              <View testID={rowID("text")} role="button" accessibilityLabel={label()} class="min-w-0 shrink" onPress={() => editing.set(todoId)} tooltip={rowTooltip(todo().text)}>
+              <View testID={rowID("text")} role="button" accessibilityLabel={label()} class="min-w-0 shrink" onPress={() => editing.set(todoId)} tooltip={rowTooltip(todo().text, INSTANT_TOOLTIP)}>
                 <Text class={cx("truncate text-start", LABEL, todo().completed ? "text-muted-foreground line-through" : "text-foreground")} style={{ writingDirection: "auto" }}>{todo().text}</Text>
               </View>
               {waiting().length > 0 && !todo().completed ? (
-                <View testID={rowID("waiting")} accessibilityLabel={waitingLabel()} class="shrink-0 text-muted-foreground" tooltip={rowTooltip(waitingLabel())}>
+                <View testID={rowID("waiting")} accessibilityLabel={waitingLabel()} class="shrink-0 text-muted-foreground" tooltip={rowTooltip(waitingLabel(), INSTANT_TOOLTIP)}>
                   <Icon name="lock" class="size-3" />
                 </View>
               ) : null}
@@ -262,7 +262,7 @@ export function TodosSection(props: TodosSectionProps) {
                   role="button"
                   onPress={() => { const planId = todo().planId; if (planId) props.onOpenPlan(planId); }}
                   class="ms-auto min-w-12 max-w-[40%] shrink-[4] text-muted-foreground hover:text-foreground"
-                  tooltip={rowTooltip(t("rightSidebar.contextNotesTodo.todo.openPlan"))}
+                  tooltip={rowTooltip(t("rightSidebar.contextNotesTodo.todo.openPlan"), INSTANT_TOOLTIP)}
                 >
                   <Text class={cx("truncate", MICRO)} style={{ writingDirection: "auto" }}>{plan()}</Text>
                 </View>
@@ -280,7 +280,7 @@ export function TodosSection(props: TodosSectionProps) {
                   role="button"
                   disabled={props.sendingTodoId === todoId}
                   accessibilityLabel={t("rightSidebar.contextNotesTodo.todo.actions.send", { text: todo().text })}
-                  tooltip={rowTooltip(t("contextTooltips.workspace.todo.send"))}
+                  tooltip={rowTooltip(t("contextTooltips.workspace.todo.send"), INSTANT_TOOLTIP)}
                   class={cx(ACTION, reveal())}
                 >
                   <Icon name="send-plane" class="size-3.5" />

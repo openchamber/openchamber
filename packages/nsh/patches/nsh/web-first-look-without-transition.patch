@@ -1,0 +1,115 @@
+--- a/crates/nsh-platform-web/web/nsh.js
++++ b/crates/nsh-platform-web/web/nsh.js
+@@ -3837,6 +3837,7 @@
+   // Mounting ------------------------------------------------------------
+ 
+   apply(batch) {
++    this.batches = (this.batches ?? 0) + 1;
+     this.measureBatchBaselines(batch);
+     // Opt in at the initial mount, before the input takes focus or receives text.
+     let decorated;
+@@ -4187,6 +4188,7 @@
+     if (kind === "modal") el.classList.add("nsh-modal");
+     if (kind === "stack") el.classList.add("nsh-clip");
+     if (this.layoutAnimation?.create) this.appearing.push(el);
++    el._bornIn = this.batches;
+     this.views.set(id, el);
+   }
+ 
+@@ -4432,6 +4434,34 @@
+   op_css([, name, text]) {
+     const own = name.charCodeAt(0) === 105;
+     defineClass(own ? this.classPrefix + name : name, text, own);
++  }
++
++  /** `el`'s first look, in the batch that made it: the view can be measured before it has one, and its transitions
++   * would then bring it there from no look at all. They run from its next change on. */
++  holdFirstLook(el) {
++    if (el._kind === "modal" || !el.isConnected) return;
++    const duration = CLASSES.rules.get(el._class)?.style.transitionDuration;
++    if (!duration || duration === "0s") return;
++    el.style.transition = "none";
++    el._firstLook = true;
++    if (this.firstLooks) {
++      this.firstLooks.push(el);
++      return;
++    }
++    this.firstLooks = [el];
++    requestAnimationFrame(() => this.settleFirstLooks());
++  }
++
++  /** The page takes the first looks as they are, and their transitions are back. */
++  settleFirstLooks() {
++    const looks = this.firstLooks;
++    if (!looks) return;
++    this.firstLooks = null;
++    for (const el of looks) void getComputedStyle(el).opacity;
++    for (const el of looks) {
++      el._firstLook = false;
++      el.style.transition = "";
++    }
+   }
+ 
+   /** Visual style: its class replaces the previous one; the frame,
+@@ -4439,7 +4469,11 @@
+   op_s([, id, css, border, tint, transform, ...corners]) {
+     const el = this.view(id);
+     if (!el) return;
++    const first = !el._class && el._bornIn === this.batches;
++    // Changed before a frame: a popup leaving its starting look.
++    if (el._firstLook) this.settleFirstLooks();
+     swapClass(el, "_class", this.styleClass(css));
++    if (first) this.holdFirstLook(el);
+     const nextTransform = transform || "";
+     if (nextTransform !== (el._transform || "")) {
+       el._transform = nextTransform;
+--- a/crates/nsh-platform-web/web/nsh.test.mjs
++++ b/crates/nsh-platform-web/web/nsh.test.mjs
+@@ -7945,6 +7945,47 @@
+   assert.equal(el.style.transform, "");
+ });
+ 
++test("a view takes its first look without its transition, and every later one with it", (t) => {
++  const { player } = fakePlayer();
++  const saved = [globalThis.requestAnimationFrame, globalThis.getComputedStyle];
++  t.after(() => {
++    [globalThis.requestAnimationFrame, globalThis.getComputedStyle] = saved;
++    for (const name of ["nsh-start", "nsh-open"]) CLASSES.rules.delete(name);
++  });
++  const frames = [];
++  const read = [];
++  globalThis.requestAnimationFrame = (run) => frames.push(run);
++  globalThis.getComputedStyle = (el) => { read.push([el._id, el._class, el.style.transition]); return { opacity: "0" }; };
++  for (const name of ["nsh-start", "nsh-open"]) CLASSES.rules.set(name, { style: { transitionDuration: "0.24s" } });
++  player.placeCorners = () => {};
++  const view = (id, bornIn) => ({
++    _id: id, _kind: "view", _bornIn: bornIn, isConnected: true, style: { transition: "" },
++    classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
++  });
++  player.batches = 1;
++  const popup = view(1, 1), quiet = view(2, 1), late = view(3, 1);
++  player.views = new Map([[1, popup], [2, quiet], [3, late]]);
++  const style = (id, name) => player.op_s(["s", id, name, null, null, null]);
++
++  style(1, "nsh-start");
++  style(2, "nsh-start");
++  style(3, "");
++  assert.deepEqual([popup.style.transition, quiet.style.transition, late.style.transition], ["none", "none", ""]);
++  assert.equal(frames.length, 1, "one frame settles them all");
++
++  // The popup opens before a frame: its starting look is taken first, and the way from it runs.
++  player.batches = 2;
++  style(1, "nsh-open");
++  assert.deepEqual(read, [[1, "nsh-start", "none"], [2, "nsh-start", "none"]]);
++  assert.deepEqual([popup.style.transition, quiet.style.transition], ["", ""]);
++
++  // A view that was there without a class goes to its first one with the transition.
++  style(3, "nsh-open");
++  assert.equal(late.style.transition, "");
++  frames[0]();
++  assert.equal(read.length, 2, "nothing is left for the frame");
++});
++
+ test("navigation and modal cleanup restore a view's cached style transform", () => {
+   const { player } = fakePlayer();
+   const makeEl = (id, kind) => {

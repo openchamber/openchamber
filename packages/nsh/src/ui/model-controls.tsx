@@ -25,6 +25,7 @@ import type { ModelMetadata } from "@/types";
 
 import { direction, t } from "../lib/i18n";
 import { select, snapshot } from "../state/bind";
+import { AgentDescriptionTooltip } from "./agent-description-tooltip";
 import { TooltipLabelWithShortcut } from "./action-toolbar/action-toolbar";
 import { ArrowsMerge } from "./arrows-merge";
 import { Button } from "./button";
@@ -950,13 +951,7 @@ export function ModelControls(props: ModelControlsProps) {
     firstAgentItem?.focus();
   };
   const agentMenuItem = (agent: Agent, first = false) => (
-    <Tooltip
-      delay={450}
-      side="right"
-      sideOffset={8}
-      disabled={!agent.description}
-      content={<Text class="max-w-xs text-start text-[12.5px] leading-[18px] text-muted-foreground">{agent.description ?? ""}</Text>}
-    >
+    <AgentDescriptionTooltip description={agent.description}>
       <DropdownMenuItem testID={part(`agent-${agent.name}`)} accessibilityLabel={agentLabel(agent, t)} class="text-[12.5px] leading-[18px]" itemRef={first ? rememberFirstAgent : undefined} onSelect={() => selectAgent(agent.name)}>
         <View class="w-full flex-row items-center gap-1.5">
           {(() => {
@@ -976,7 +971,7 @@ export function ModelControls(props: ModelControlsProps) {
           </View>
         </View>
       </DropdownMenuItem>
-    </Tooltip>
+    </AgentDescriptionTooltip>
   );
 
   const agentSelector = () => {
