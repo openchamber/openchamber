@@ -14,7 +14,7 @@ const open = (branch: string) => openUnit(unit, { platform: "ios", width: 390, h
 describe("renderComposerDialogs", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
     test(`the attach menu matches the React fixture in ${scheme}`, async () => {
-      const app = await openUnit(unit, { platform: "ios", colorScheme: scheme, width: 390, height: 840 });
+      const app = await openUnit(unit, { colorScheme: scheme });
       for (const id of [sheet, `${sheet}-camera`, `${sheet}-files`, `${sheet}-repository`, `${sheet}-tracker-linear`, `${sheet}-guest-fixture`]) {
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
         if (!expected) throw new Error(`Missing React layout for ${id}`);
@@ -24,8 +24,22 @@ describe("renderComposerDialogs", () => {
           id: expected?.testID, height: expected.bounds.height, fill: expected.background,
         });
       }
+      const dimming = react.nodes.find((node: { testID: string | null }) => node.testID === `${sheet}-attach`);
+      if (!dimming) throw new Error("Missing React layout for the dimming layer");
+      expectReactBox({ id: dimming.testID, height: app.layout("id:panel-overlay")?.height, fill: app.viewStyle("id:panel-overlay")?.backgroundColor ?? null }, {
+        id: dimming.testID, height: dimming.bounds.height, fill: dimming.background,
+      });
     });
   }
+
+  test("on a touch screen every row of the attach menu is 44 points tall", async () => {
+    const app = await open("attachment");
+    for (const id of ["camera", "files", "repository", "tracker-linear", "guest-fixture"]) {
+      const selector = `id:${sheet}-${id}`;
+      await app.waitFor(selector);
+      expect({ id, height: app.layout(selector)?.height }).toEqual({ id, height: 44 });
+    }
+  });
 
   for (const [id, name, restore, action] of [
     ["camera", "Take photo", "cancel", "camera"],

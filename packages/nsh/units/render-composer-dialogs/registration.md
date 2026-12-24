@@ -58,5 +58,6 @@ import icon_camera from "./camera.svg";
 ## Needs from other units
 
 - The 12 mapped dialog, picker, and icon imports need to land together. `tool-output-dialog` and `guest-attach-dialog` replace the React-only lazy imports from `ComposerLazyDialogs`.
+- The stored React layout of the attachment sheet was read with a mouse at 1280×800, so its rows are 31 px there and the test compares under the same conditions. On a touch screen the rows are 44 px in both apps.
 - The default layout compares the attachment sheet; both fixtures accept `state` for the remaining render branches. Native picker results, guest content, and dialog focus still need runtime proof.
 
