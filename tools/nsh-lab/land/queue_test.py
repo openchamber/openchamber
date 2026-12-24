@@ -39,7 +39,7 @@ echo "verified $2"
 
 CLIENT = '''import os, subprocess, sys
 if sys.argv[1] in ("test", "pair"):
-    import json
+    import json, shutil
     from pathlib import Path
     git = lambda *args: subprocess.run(["git", *args], check=True, stdout=subprocess.PIPE, text=True).stdout.strip()
     home, words = Path(os.environ["NSH_LAND_HOME"]), " ".join(sys.argv[1:])
@@ -52,6 +52,8 @@ if sys.argv[1] in ("test", "pair"):
     if "edits" in words:
         Path("packages/nsh/src/a.ts").write_text("edited meanwhile")
     if sys.argv[1] == "test":
+        if "shelled" in words:
+            (Path(git("rev-parse", "--absolute-git-dir")) / f"nsh-loop-{Path.cwd().name}.json").write_text('{"shell": true}')
         sys.exit(1 if "red" in words else 5 if "flaky" in words else 3 if "killed" in words else 0)
     if "lost" in words:
         sys.exit(1)
@@ -59,9 +61,17 @@ if sys.argv[1] in ("test", "pair"):
     tree = git("write-tree")
     git("reset", "-q")
     pictures = home / "pictures-of-a-pair"
-    (pictures / "scenario").mkdir(parents=True, exist_ok=True)
+    options = sys.argv[3:]
+    for name in ("--on", "--sides"):  # The real receipt leaves them out too.
+        if name in options:
+            at = options.index(name)
+            options[at:at + 2] = []
+    shutil.rmtree(pictures, ignore_errors=True)
+    (pictures / "scenario").mkdir(parents=True)
+    for path in Path(sys.argv[2]).parent.glob("*.mjs"):
+        shutil.copy(path, pictures / "scenario")
     (home / "pairs" / f"{tree}.json").write_text(json.dumps(dict(tree=tree, tip="0" * 40, base=git("rev-parse", "HEAD"), copy=Path.cwd().name, scenarios=["a"], sides=["react", "nsh"],
-        arguments=sys.argv[2:], pictures=str(pictures), differs="differs" in words, rule="same " + Path.cwd().name)))
+        arguments=[Path(sys.argv[2]).name, *options], pictures=str(pictures), differs="differs" in words, rule="same " + Path.cwd().name)))
     sys.exit(1 if "differs" in words else 0)
 if sys.argv[1] == "gate":
     with open(os.environ["NSH_LAND_HOME"] + "/steps", "a") as log:
@@ -728,7 +738,8 @@ if "sh" in sys.argv:
             (self.top / f"{scenario}.mjs").touch()
         options = [str(self.top / option) if option.endswith(".mjs") else option for option in options]
         steps.unlink(missing_ok=True)
-        done = subprocess.run([land, "finish", "-m", f"fix: {name}", *options], cwd=copy, env=self.env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=90)
+        goal = [] if "--no-submit" in options else ["-m", f"fix: {name}"]
+        done = subprocess.run([land, "finish", *goal, *options], cwd=copy, env=self.env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=90)
         return done.returncode, done.stdout, steps.read_text().replace(f"{self.top}/", "").splitlines() if steps.exists() else []
 
     def test_finish_takes_the_last_steps_and_lands(self):
@@ -738,6 +749,43 @@ if "sh" in sys.argv:
         self.assertEqual((code, steps), (0, ["test a.test.ts", "gate", "pair a.mjs --only recall", "gate"]), said)
         self.assertIn("Landed", said)
         self.assertEqual(len(self.landed()), 2)
+
+    def test_the_author_takes_the_steps_and_the_check_task_lands(self):
+        self.pairs()
+        steps = ["--test", "a.test.ts", "--pair", "a.mjs"]
+        code, said, taken = self.finish_with("whole", "new", "--no-submit", *steps)
+        self.assertEqual((code, taken, len(self.landed())), (0, ["test a.test.ts", "gate", "pair a.mjs"], 1), said)
+        self.assertIn("Nothing was submitted", said)
+        # Another test, other options and another scenario of the same name are not what passed.
+        self.assertEqual(self.finish_with("whole", None, "--no-submit", "--test", "packages/nsh/a.test.ts", "b.test.ts", "--pair", "a.mjs", "--only", "x")[2],
+                         ["test packages/nsh/a.test.ts b.test.ts", "gate", "pair a.mjs --only x"])
+        self.finish_with("whole", None, "--no-submit", *steps)
+        (self.top / "a.mjs").write_text("other steps")
+        self.assertEqual(self.finish_with("whole", None, "--no-submit", *steps)[2], ["gate", "pair a.mjs"])
+        code, said, taken = self.finish_with("whole", None, *steps)
+        self.assertEqual((code, taken, len(self.landed())), (0, ["gate", "gate"], 2), said)
+
+    def test_a_pass_that_proves_nothing_for_these_files_is_not_kept(self):
+        self.pairs()
+        both = ["--no-submit", "--pair", "a.mjs", "--test"]
+        self.finish_with("whole", "new", *both, "a.test.ts")
+        self.assertEqual(self.finish_with("whole", None, *both, "a.test.ts", "flaky.test.ts")[0], 1)
+        self.assertEqual(self.finish_with("whole", None, *both, "a.test.ts")[2], ["test a.test.ts", "gate"])
+        for _ in range(2):
+            self.assertIn("test shelled.test.ts", self.finish_with("whole", None, *both, "shelled.test.ts")[2])
+
+    def test_a_pair_with_all_sides_counts_for_any_machine(self):
+        self.pairs()
+        pair = ["--no-submit", "--pair", "a.mjs"]
+        self.finish_with("whole", "new", *pair, "--sides", "react,nsh")
+        self.assertEqual(self.finish_with("whole", None, *pair, "--on", "second")[2], ["gate"])
+        self.assertEqual(len(self.finish_with("whole", None, *pair, "--before", "HEAD")[2]), 2)
+
+    def test_an_edit_after_the_steps_takes_them_again(self):
+        self.pairs()
+        steps = ["--test", "a.test.ts", "--pair", "a.mjs"]
+        self.finish_with("whole", "new", "--no-submit", *steps)
+        self.assertEqual(self.finish_with("whole", "newer", "--no-submit", *steps)[2], ["test a.test.ts", "gate", "pair a.mjs"])
 
     def test_finish_stops_at_the_first_step_that_fails(self):
         self.pairs()

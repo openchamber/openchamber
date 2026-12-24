@@ -52,6 +52,10 @@ For lab edits [refresh the inventory](DOCUMENTATION.md#update-the-inventory) bef
 
 It looks for a conflict with what has landed, runs the test, the checks of `loop gate` and the pair on the same files, and submits. It stops at the first failure and submits nothing then. Leave `--pair` out if the last pair of this copy still counts. For a merge of `main` use `submit`.
 
+If somebody else lands your change, give `--no-submit` instead of `-m`: the command takes the same steps and stops before the queue. `land finish -m` on the same files then does not run again what passed.
+
+The pair has to play the files that land. A component that the app does not show yet you compare with `loop compare`. If you still put its fixture into `App.tsx` for a look, take it out before `finish` and name a scenario that the app itself can play.
+
 `submit` first makes the checks of `loop gate`, unless this tree passed them already, and refuses a change with a finding. The queue then checks your change together with the others, builds, opens the app in Chrome and pushes. A failed check leaves your edits in place. After any edit, repeat the affected checks.
 
 **Do not wait for the landing.** Run `submit` in the background and start the next task at once, in another copy. It prints how long the last changes took from this command to the branch, usually minutes, and `land status` shows the same. A change with new Rust takes longer, because it [compiles first](land/README.md#new-rust). The command ends with the landed commit or with what to fix.

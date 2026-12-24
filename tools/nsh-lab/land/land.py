@@ -76,6 +76,7 @@ REVERTS = 3
 # Only tests read these, and React's stored layouts and pictures. The app is compiled with some of the fixtures.
 UNDRAWN = re.compile(r"\.md$|\.test\.tsx?$|^packages/nsh/tests/(?!fixtures/)|^packages/nsh/tools/test-layouts/|^packages/nsh/units/[^/]+/react\.")
 REVERTED = re.compile(r"^This takes back [0-9a-f]{40}\.", re.M)
+OWN_TESTS = "the tests of the loop"
 PAIR_OPTIONS = "only", "sides", "theme", "before", "on"  # Not --held: such a pair is no proof.
 SUBJECT = re.compile(r"(feat|fix|perf|refactor|docs|test|build|ci|chore|style|revert)(\([a-z0-9,/ -]+\))?!?: \S.*")
 
@@ -1452,11 +1453,12 @@ def submit(args, seen=None):
 
 def finish(args):
     """What stands between a finished edit and the queue, in one command, the cheapest reason for a refusal first. Every step
-    is about the same files, and nothing is submitted that a step did not see."""
-    if not SUBJECT.fullmatch((args.message or "").split("\n")[0]):
+    is about the same files, and nothing is submitted that a step did not see. What passed once for these files is not run
+    again, whoever ran it: with --no-submit the author takes the steps, and the one who lands the change goes on from there."""
+    if not args.no_submit and not SUBJECT.fullmatch((args.message or "").split("\n")[0]):
         raise Refused("Give -m a conventional subject, for example: fix(nsh): keep the form header on one line")
     closed = ROOT / "closed"
-    if closed.exists() and closed.read_text().strip() != os.environ.get("OPENCODE_SESSION_ID"):
+    if not args.no_submit and closed.exists() and closed.read_text().strip() != os.environ.get("OPENCODE_SESSION_ID"):
         raise Refused("Landings are paused. Your edits and loop commands still work.")
     here = Path.cwd()
     copy = Path(git("rev-parse", "--show-toplevel", cwd=here))
@@ -1507,20 +1509,44 @@ def finish(args):
         proof = read_json(ROOT / "pairs" / f"{tree}.json") or earlier_pair(copy, base, change, (args.same_drawing or "").strip())
         if proof.get("differs"):
             raise Refused("Your last pair reported differences. Fix them and name the scenario with --pair, or explain an expected one with `land submit --accept-diff 'reason'`.")
-    if any(path.startswith("tools/nsh-lab/loop/") and not path.endswith((".md", ".mjs")) for path in changed):
+    passed = ROOT / "tested" / f"{tree}.json"
+    known = set(read_json(passed) or [])
+
+    def remember(names):
+        """After `loop sh` this copy's place on the server may hold edits that Git here never sees, so a pass there is not one of these files."""
+        state = Path(git("rev-parse", "--absolute-git-dir", cwd=copy)) / f"nsh-loop-{copy.name}.json"
+        if not state.exists() or read_json(state).get("shell", True) is False:
+            passed.parent.mkdir(exist_ok=True)
+            write_json(passed, sorted(known | names))
+    if OWN_TESTS not in known and any(path.startswith("tools/nsh-lab/loop/") and not path.endswith((".md", ".mjs")) for path in changed):
         # The queue does not run them.
         files = sorted((copy / "tools/nsh-lab/loop/tests").glob("test_*.py"))
         step("tests of the loop", ["sh", "-c", 'for file; do "$0" -B "$file" || { echo "FAILED $file"; exit 1; }; done', sys.executable, *map(str, files)], {1}, copy)
-    if args.test:
+        known.add(OWN_TESTS)
+        remember(set())
+    # The same file has three names: from here, from the top of the copy and from packages/nsh.
+    tests = {(str((here / file).resolve().relative_to(copy)) if (here / file).exists() else file).removeprefix("packages/nsh/") for file in args.test or []}
+    if tests and tests <= known:
+        print("== test: passed for these files already", flush=True)
+    elif tests:
+        if tests & known:
+            # Should they fail now, the earlier pass counts no more.
+            known -= tests
+            write_json(passed, sorted(known))
         code = step("test", loop("test", *args.test), {1, 2, 4})
         if code == 5:
             raise Refused("A test fails now and then, or failed in every run here while the clean commit passes sometimes. Nothing was submitted. Run its file several times "
                           "and compare how often it fails. If your edit is not the cause, go on with this command without that file.")
         if code:
             raise Refused("The test did not finish, which says nothing about your change. Nothing was submitted. Run the same command again.")
-    step("types, lint, comments, file sizes", loop("gate", tree), {10})
-    if args.pair:
-        receipt = ROOT / "pairs" / f"{tree}.json"
+        remember(tests)
+    code = step("types, lint, comments, file sizes", loop("gate", tree), {10})
+    if code and args.no_submit:
+        raise Refused("The checks did not finish, which says nothing about your change. Run the same command again.")
+    receipt = ROOT / "pairs" / f"{tree}.json"
+    if args.pair and played(read_json(receipt), here / args.pair, args):
+        print("== pair: the same for these files already", flush=True)
+    elif args.pair:
         code = step("pair", loop("pair", args.pair, *options), ())
         proof = read_json(receipt)
         if proof and proof.get("differs"):
@@ -1528,8 +1554,22 @@ def finish(args):
                           "`land submit -m '...' --accept-diff 'reason'`.")
         if code or not proof:
             raise Refused(f"The pair did not come to its end (code {code}). Nothing was submitted. The lines above say why: a step that did not find its part, or the server.")
-    print(f"Before the queue: {', '.join(took)}", flush=True)
+    print(f"Before the queue: {', '.join(took) or 'nothing left to do'}", flush=True)
+    if args.no_submit:
+        print("Ready to land. Nothing was submitted. `land finish` without --no-submit on the same files goes on from here."
+              + (" Give --same-drawing there again." if args.same_drawing else ""))
+        return
     submit(args, tree)
+
+
+def played(proof, scenario, args):
+    """Whether this receipt is of the same scenario with the same options, came to its end and found no difference."""
+    if args.before or "before" in (args.sides or "") or not proof or proof.get("differs") or not {"react", "nsh"} <= set(proof.get("sides", [])):
+        return False
+    options = [part for name in ("only", "theme") if (value := getattr(args, name)) for part in (f"--{name}", value)]
+    # With its neighbours, because scenarios share helpers.
+    saved = {path.name: path.read_bytes() for path in (Path(proof.get("pictures", "")) / "scenario").glob("*.mjs")}
+    return proof.get("arguments") == [scenario.name, *options] and saved == {path.name: path.read_bytes() for path in scenario.parent.glob("*.mjs")}
 
 
 def alone(copy, tree):
@@ -1782,7 +1822,9 @@ def main():
         command.add_argument("--same-drawing", help="why the edits after the last pair do not change what is drawn; goes into the commit message")
         command.set_defaults(run=submit, check=check)
     whole = commands.add_parser("finish", allow_abbrev=False, help="the last steps of a change in one command: test, checks, pair, submit. Run it in the background")
-    whole.add_argument("-m", "--message", required=True, help="commit message")
+    goal = whole.add_mutually_exclusive_group(required=True)
+    goal.add_argument("-m", "--message", help="commit message")
+    goal.add_argument("--no-submit", action="store_true", help="stop before the submit, when somebody else lands the change")
     whole.add_argument("--same-drawing", help="as for submit")
     whole.add_argument("--test", nargs="+", metavar="FILE", help="the test files of this change")
     whole.add_argument("--pair", metavar="SCENARIO", help="the scenario of `loop pair`. Without it the last pair of this copy has to count")
