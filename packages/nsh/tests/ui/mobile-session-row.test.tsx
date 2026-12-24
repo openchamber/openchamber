@@ -93,8 +93,13 @@ describe("MobileSessionRow", () => {
       expect(app.accessibility(`id:${id}-lead`)?.name).toBe("Lead");
       expect(bounds(app, `${id}-lead`).x).toBeLessThan(bounds(app, `${id}-title`).x);
     }
-    const fill = (id: string) => app.spanStyle(`id:${id}-title`).color;
-    const react = (id: string) => reactLight.nodes.find((node: { testID: string | null }) => node.testID === `${id}-title`)?.color;
+    const reactTitle = (id: string) => {
+      const title = reactLight.nodes.find((node: { testID: string | null }) => node.testID === `${id}-title`);
+      if (!title?.text) throw new Error(`Missing React title for ${id}`);
+      return title;
+    };
+    const fill = (id: string) => app.spanStyle(`id:${id}-title >> text:${reactTitle(id).text}`).color;
+    const react = (id: string) => reactTitle(id).color;
     expect(react("current-hidden-child")).toBeTruthy();
     expect(fill("current")).toBe(react("current"));
     expect(fill("current-hidden-child")).toBe(react("current-hidden-child"));
