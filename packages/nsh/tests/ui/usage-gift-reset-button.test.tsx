@@ -1,4 +1,4 @@
-import { expectReactBox } from "../helpers/react-box";
+import { expectReactBox, matchesReactColor } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -39,7 +39,10 @@ describe("UsageGiftResetButton", () => {
       const app = await openUnit(unit, { colorScheme: scheme });
       await app.waitFor(id("rtl-tooltip"));
       for (const { id: stateId, shown, tooltipOpen, pending } of usageGiftResetButtonStates) {
-        const expectedIds = [`${stateId}-frame`];
+        const frame = react.nodes.find((node: { testID: string }) => node.testID === `${stateId}-frame`);
+        expect(frame && frame.bounds.height > 0).toBe(shown);
+        expect(app.count(`id:${stateId}-frame`)).toBe(shown ? 1 : 0);
+        const expectedIds: string[] = [];
         if (shown) expectedIds.push(stateId, `${stateId}-trigger`, `${stateId}-${pending ? "spinner" : "gift"}`);
         if (tooltipOpen) expectedIds.push(`${stateId}-tooltip`);
         for (const expected of expectedIds) {
@@ -55,8 +58,10 @@ describe("UsageGiftResetButton", () => {
       const texts = app.texts().join("");
       for (const node of react.nodes) if (node.text) expect(texts).toContain(node.text);
       await play(app, "hovered");
+      await app.hover(id("base"));
       const expectedHover = referenceState(react, `${unit}-base`, "hover");
       expect(expectedHover).not.toBeNull();
+      await app.waitUntil(() => matchesReactColor(app.viewStyle(id("base"))?.backgroundColor, expectedHover));
       expectReactBox({ id: `${unit}-base`, hover: app.viewStyle(id("base"))?.backgroundColor ?? null }, { id: `${unit}-base`, hover: expectedHover });
     });
   }

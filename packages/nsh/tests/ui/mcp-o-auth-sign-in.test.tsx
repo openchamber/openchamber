@@ -12,6 +12,8 @@ const unit = "mcp-o-auth-sign-in";
 const base = ids.state("base");
 const choice = ids.state("choice");
 const auto = ids.state("auto-start");
+const LABEL_LINE = 20;
+const BUTTON = 24;
 const selector = (id: string, part: string, method = "personal") => `id:${ids.part(id, method, part)}`;
 
 type Node = {
@@ -35,7 +37,9 @@ describe("McpOAuthSignIn", () => {
       for (const { id, visible, integration, props } of mcpOAuthSignInStates) {
         expect(referenceIDs.has(ids.frame(id))).toBe(true);
         expect(referenceIDs.has(id)).toBe(visible);
-        expect({ id, count: app.count(`id:${id}`) }).toEqual({ id, count: visible ? 1 : 0 });
+        const drawn = nodes.some((node) => node.testID === id && node.bounds.height > 0);
+        expect(drawn).toBe(visible && id !== ids.state("hidden"));
+        expect({ id, count: app.count(`id:${id}`) }).toEqual({ id, count: drawn ? 1 : 0 });
         const methods = integration?.methods.filter((method) => method.type === "oauth") ?? [];
         for (const method of methods) {
           expect(referenceIDs.has(ids.method(id, method.id))).toBe(true);
@@ -45,7 +49,24 @@ describe("McpOAuthSignIn", () => {
         }
       }
       expect(referenceIDs.has(ids.part(auto, "personal", "field-workspace-input"))).toBe(true);
-      expectHeightsAndFills(app, { nodes });
+      // The test host's wider letters may wrap a method's label, which stands beside a 24 px button.
+      const wrapped = new Set<string>();
+      for (const { id, integration } of mcpOAuthSignInStates.filter(({ id }) => id === ids.state("narrow") || id === ids.state("rtl"))) {
+        for (const method of integration?.methods ?? []) {
+          if (method.type !== "oauth") continue;
+          const row = ids.method(id, method.id);
+          const label = app.layout(`id:${ids.part(id, method.id, "label")}`);
+          const react = nodes.find((node) => node.testID === row)?.bounds.height ?? 0;
+          const lines = (label?.height ?? 0) / LABEL_LINE;
+          expect({ row, lines, whole: Number.isInteger(lines) && lines > 0 }).toEqual({ row, lines, whole: true });
+          expect({ row, wraps: react > BUTTON, whole: react <= BUTTON || Number.isInteger(react / LABEL_LINE) }).toEqual({ row, wraps: id === ids.state("narrow"), whole: true });
+          for (const around of [ids.frame(id), id, row]) {
+            expect({ around, height: app.layout(`id:${around}`)?.height }).toEqual({ around, height: Math.max(BUTTON, label?.height ?? 0) });
+            wrapped.add(around);
+          }
+        }
+      }
+      expectHeightsAndFills(app, { nodes: nodes.filter((node) => !wrapped.has(node.testID)) });
       const texts = app.texts();
       for (const { text } of nodes) if (text) expect(texts).toContain(text);
       expect(texts).toContain("Personal account");

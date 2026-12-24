@@ -49,16 +49,16 @@ function tagFixture() {
 
 function StateFrame({ state }: { state: UsageGiftResetButtonState }) {
   useEffect(() => {
-    if (state.tooltipOpen) {
-      document.querySelector(`[data-testid="${state.id}-trigger"]`)
-        ?.dispatchEvent(new MouseEvent("mouseenter"));
-    }
+    queueMicrotask(() => {
+      if (state.pending) document.querySelector<HTMLButtonElement>(`[data-testid="${state.id}-frame"] button`)?.click();
+      if (state.tooltipOpen) {
+        document.querySelector(`[data-testid="${state.id}-trigger"]`)
+          ?.dispatchEvent(new MouseEvent("mouseenter"));
+      }
+    });
   }, [state]);
   return (
     <div
-      ref={(frame) => {
-        if (state.pending) frame?.querySelector("button")?.click();
-      }}
       data-testid={`${state.id}-frame`}
       dir={state.direction}
       style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", width: state.width }}

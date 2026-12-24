@@ -10,7 +10,7 @@ import interactions from "../../units/finished-worktrees-settings/interactions.j
 import reactDark from "../../units/finished-worktrees-settings/react.dark.layout.json";
 import reactLight from "../../units/finished-worktrees-settings/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
-import { expectHeightsAndFills, expectHoverFill } from "../helpers/reference-a";
+import { expectReactBox } from "../helpers/react-box";
 
 const selector = (id: string) => `id:${id}`;
 
@@ -83,15 +83,24 @@ describe("FinishedWorktreesSettings", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
     test(`matches the React boxes, fills, and text in ${scheme}`, async () => {
       const app = await openUnit(unit, { colorScheme: scheme });
-      for (const id of [`${unit}-base-frame`, ids.section, ids.hint, ids.done, ids.doneCheckbox, ids.merged, ids.mergedCheckbox]) {
-        expect(react.nodes.some((node: { testID: string | null }) => node.testID === id)).toBe(true);
-        expect(app.count(selector(id))).toBe(1);
+      // The section has no id or role in NSH. It is the only view in the frame, which React measures alike.
+      const find = (id: string) => id === ids.section ? selector(`${unit}-base-frame`) : controls(english)(id);
+      const expected = [`${unit}-base-frame`, ids.section, ids.hint, ids.done, ids.doneCheckbox, ids.merged, ids.mergedCheckbox];
+      expect(react.nodes.map((node: { testID: string | null }) => node.testID).sort()).toEqual([...expected].sort());
+      for (const node of react.nodes) {
+        const target = find(node.testID);
+        expect({ id: node.testID, count: app.count(target) }).toEqual({ id: node.testID, count: 1 });
+        expectReactBox({ id: node.testID, height: app.layout(target)?.height, fill: app.viewStyle(target)?.backgroundColor ?? null }, {
+          id: node.testID, height: node.bounds.height, fill: node.background,
+        });
       }
-      expectHeightsAndFills(app, react);
       expect(app.texts()).toContain(english.title);
       for (const node of react.nodes) if (node.text) expect(app.texts()).toContain(node.text);
-      await expectHoverFill(app, react, ids.doneCheckbox);
-      await expectHoverFill(app, react, ids.mergedCheckbox);
+      for (const id of [ids.doneCheckbox, ids.mergedCheckbox]) {
+        const hover = react.nodes.find((node: { testID: string | null }) => node.testID === id)?.states?.hover?.background ?? null;
+        await app.hover(find(id));
+        expectReactBox({ id, hover: app.viewStyle(find(id))?.backgroundColor ?? null }, { id, hover });
+      }
     });
   }
 

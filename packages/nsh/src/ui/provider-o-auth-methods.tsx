@@ -445,7 +445,7 @@ export function ProviderOAuthMethods(props: ProviderOAuthMethodsProps) {
         <If when={props.showStartButton ?? true}>
           <View class="flex flex-row items-center justify-between gap-2">
             <If when={props.showMethodLabels ?? true}>
-              <Text testID={methodID("label")} class="text-[13.5px] leading-[20px] text-foreground">{method().label}</Text>
+              <Text testID={methodID("label")} class="min-w-0 shrink text-[13.5px] leading-[20px] text-foreground">{method().label}</Text>
             </If>
             <Button
               testID={methodID("connect")}

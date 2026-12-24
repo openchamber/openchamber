@@ -11,7 +11,8 @@ describe("QuotaProviderLogo", () => {
     test(`every state is drawn where React draws one, with React's height and fill, ${scheme}`, async () => {
       const app = await openUnit("quota-provider-logo", { colorScheme: scheme });
       for (const { id, height } of quotaProviderLogoStates) {
-        expect(app.count(`id:${id}`)).toBe(1);
+        // NSH keeps no box for the empty logo, which React lists 0 px high.
+        expect(app.count(`id:${id}`)).toBe(height > 0 ? 1 : 0);
         const reference = react.nodes.find((node: { testID: string | null }) => node.testID === id);
         expect({ id, height: reference?.bounds.height }).toEqual({ id, height });
         expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {

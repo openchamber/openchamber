@@ -20,9 +20,9 @@ function tag(root: HTMLElement) {
   const fields = frame.querySelector("fieldset");
   frame.firstElementChild?.setAttribute("data-testid", fields ? id : `${id}-empty`);
   if (!fields) return;
-  const [name, description, aliases] = fields.querySelectorAll("input");
+  const [name, description, aliases] = fields.querySelectorAll('input:not([aria-hidden="true"])');
   name?.setAttribute("data-testid", `${id}-name`);
-  description?.setAttribute("data-testid", `${id}-description`);
+  description?.setAttribute("data-testid", `${id}-description-input`);
   aliases?.setAttribute("data-testid", `${id}-aliases-input`);
   aliases?.parentElement?.setAttribute("data-testid", `${id}-aliases`);
   aliases?.parentElement?.querySelectorAll("button").forEach((button) => {
@@ -40,9 +40,9 @@ function tag(root: HTMLElement) {
   modes?.children[1]?.setAttribute("data-testid", `${id}-preview-mode`);
   section?.querySelector("h2 + button, h2 ~ button")?.setAttribute("data-testid", `${id}-hint`);
   const textarea = section?.querySelector("textarea");
-  textarea?.setAttribute("data-testid", `${id}-content-field`);
-  textarea?.parentElement?.parentElement?.setAttribute("data-testid", `${id}-content`);
-  section?.querySelector('[role="separator"]')?.setAttribute("data-testid", `${id}-content-resize`);
+  textarea?.setAttribute("data-testid", `${id}-text-field`);
+  textarea?.parentElement?.parentElement?.setAttribute("data-testid", `${id}-text`);
+  section?.querySelector('[role="separator"]')?.setAttribute("data-testid", `${id}-text-resize`);
   const preview = section?.querySelector(".oc-tile");
   preview?.setAttribute("data-testid", `${id}-preview`);
   preview?.querySelector("pre")?.setAttribute("data-testid", `${id}-preview-ready`);

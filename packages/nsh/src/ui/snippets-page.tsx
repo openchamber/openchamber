@@ -252,7 +252,7 @@ function SnippetEditor(props: {
           </SettingsStackedField>
           <SettingsStackedField label={t("settings.common.field.description")}>
             <Input
-              testID={part(props.testID, "description")}
+              testID={part(props.testID, "description-input")}
               value={form().description}
               onChange={(value) => updateForm({ description: value })}
               placeholder={t("settings.snippets.page.field.descriptionPlaceholder")}
@@ -294,7 +294,7 @@ function SnippetEditor(props: {
           {() =>
             contentMode() === "edit" ? (
               <Textarea
-                testID={part(props.testID, "content")}
+                testID={part(props.testID, "text")}
                 value={form().content}
                 onChange={(value) => updateForm({ content: value })}
                 placeholder={t("settings.snippets.page.field.contentPlaceholder")}
@@ -327,7 +327,7 @@ function SnippetEditor(props: {
               </ScrollableOverlay>
             )
           }
-          <View class="flex-row pt-3">
+          <View class="flex-row pt-[13.5px]">
             <Button
               testID={part(props.testID, "save")}
               onPress={() => void handleSave()}

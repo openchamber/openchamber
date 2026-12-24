@@ -7,6 +7,7 @@ import interactions from "../../units/snippets-page/interactions.json";
 import reactDark from "../../units/snippets-page/react.dark.layout.json";
 import reactLight from "../../units/snippets-page/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { withoutTriggerSheen } from "../helpers/react-box";
 import { expectReferenceBoxes } from "../helpers/react-reference";
 
 type Step = { press?: string; hover?: string; key?: string; type?: string; text?: string; waitFor?: string; focus?: string };
@@ -48,12 +49,11 @@ describe("SnippetsPage", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
     test(`the mounted editor matches React's boxes and text in ${scheme}`, async () => {
       const app = await openUnit("snippets-page", { colorScheme: scheme });
-      const required = ["frame", "name", "description", "scope", "content", "save"];
-      for (const part of required) {
+      for (const part of ["frame", "name", "description-input", "scope", "text", "save"]) {
         expect(react.nodes.some((node: { testID: string | null }) => node.testID === `${EDIT}-${part}`)).toBe(true);
         expect(app.count(selector(EDIT, part))).toBe(1);
       }
-      expectReferenceBoxes(app, react);
+      expectReferenceBoxes(app, withScopeAsReported(react));
       const referenceText = react.nodes.map((node: { text?: string }) => node.text ?? "").join("");
       for (const label of [
         "#review", REVIEW.filePath, "#rv", "#check", t("snippets.field.name"),
@@ -80,7 +80,7 @@ describe("SnippetsPage", () => {
         return;
       }
       expect(app.value(selector(state.id, "name"))).toBe(state.editorDraft?.name ?? snippet?.name ?? draft?.name);
-      expect(app.value(selector(state.id, "content-field"))).toBe(state.editorDraft?.content ?? snippet?.content ?? draft?.content ?? "");
+      expect(app.value(selector(state.id, "text-field"))).toBe(state.editorDraft?.content ?? snippet?.content ?? draft?.content ?? "");
       expect(app.enabled(selector(state.id, "save"))).toBe(Boolean(draft || state.editorDraft));
       if (snippet) expect(app.texts()).toContain(`#${snippet.name}`);
       if (state.locale === "ar") {
@@ -103,11 +103,11 @@ describe("SnippetsPage", () => {
     expect(unchanged.accessibility(selector(EDIT, "save"))).toMatchObject({
       role: "button", name: t("settings.common.actions.saveChanges"), disabled: true,
     });
-    expect(unchanged.count(field("description", t("settings.snippets.page.field.descriptionPlaceholder")))).toBe(1);
-    expect(unchanged.accessibility(selector(EDIT, "content-field"))).toMatchObject({
+    expect(unchanged.count(field("description-input", t("settings.snippets.page.field.descriptionPlaceholder")))).toBe(1);
+    expect(unchanged.accessibility(selector(EDIT, "text-field"))).toMatchObject({
       name: t("settings.snippets.page.field.contentPlaceholder"), disabled: false,
     });
-    expect(unchanged.value(selector(EDIT, "description"))).toBe(REVIEW.description);
+    expect(unchanged.value(selector(EDIT, "description-input"))).toBe(REVIEW.description);
     const step: Step | undefined = interactions.find((entry) => entry.id === "disabled-save")?.steps[0];
     expect(step?.press).toBe(`${EDIT}-save`);
     await expect(unchanged.press(`id:${step?.press}`)).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
@@ -116,7 +116,7 @@ describe("SnippetsPage", () => {
 
   test("typing preserves the draft and sends only the changed name on rename", async () => {
     const typed = await play("description-typed");
-    expect(typed.app.value(selector(EDIT, "description"))).toBe(`${REVIEW.description} now`);
+    expect(typed.app.value(selector(EDIT, "description-input"))).toBe(`${REVIEW.description} now`);
     expect(typed.app.enabled(selector(EDIT, "save"))).toBe(true);
     expect(count(typed.app, EDIT, "draft", {
       name: REVIEW.name, scope: REVIEW.source, description: `${REVIEW.description} now`, aliases: REVIEW.aliases, content: REVIEW.content,
@@ -185,7 +185,7 @@ describe("SnippetsPage", () => {
     expect(loading.app.shows(selector(loading.id, "preview-empty"))).toBe(false);
     expect(loading.app.shows(selector(loading.id, "preview-failed"))).toBe(false);
     const edit = await play("edit-again");
-    expect(edit.app.value(selector(EDIT, "content-field"))).toBe(REVIEW.content);
+    expect(edit.app.value(selector(EDIT, "text-field"))).toBe(REVIEW.content);
     expect(edit.app.accessibility(selector(EDIT, "edit-mode"))?.pressed).toBe("true");
     const keyboard = await play("preview-keyboard", tabs(9));
     expect(keyboard.app.accessibility(selector(EDIT, "preview-mode"))?.pressed).toBe("true");
@@ -245,7 +245,7 @@ describe("SnippetsPage", () => {
   test("while saving no field or action can be used and the save request runs only once", async () => {
     const { app, id } = await play("save-pending");
     expect(app.texts()).toContain(t("settings.common.actions.saving"));
-    for (const control of ["name", "scope", "description", "aliases-input", "hint", "edit-mode", "preview-mode", "content-field", "save"]) {
+    for (const control of ["name", "scope", "description-input", "aliases-input", "hint", "edit-mode", "preview-mode", "text-field", "save"]) {
       expect(app.count(selector(id, control))).toBe(1);
       expect(app.enabled(selector(id, control))).toBe(false);
     }
@@ -255,3 +255,9 @@ describe("SnippetsPage", () => {
     })).toBe(1);
   });
 });
+
+/** Only the scope's trigger has the sheen the test host does not report. The pressed mode button has the same fill without one. */
+function withScopeAsReported<R extends { nodes: readonly { testID: string; background: string | null }[] }>(react: R): R {
+  const plain = withoutTriggerSheen(react);
+  return { ...react, nodes: react.nodes.map((node, index) => node.testID === `${EDIT}-scope` ? plain.nodes[index] : node) };
+}

@@ -5,6 +5,7 @@ import { workStatusSubagentsSectionStates } from "../../src/ui/work-status-subag
 import reactDark from "../../units/work-status-subagents-section/react.dark.layout.json";
 import reactLight from "../../units/work-status-subagents-section/react.light.layout.json";
 import { expectHeightsAndFills } from "../helpers/reference-a";
+import { expectReactTexts } from "../helpers/react-text";
 import { openUnit, probeCount } from "../helpers/open-unit";
 
 const UNIT = "work-status-subagents-section";
@@ -31,8 +32,7 @@ describe("WorkStatusSubagentsSection", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit(UNIT);
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    expectReactTexts(app, reactLight.nodes);
   });
 
   test("the summary counts running subagents among all of them, or all of them when none runs", async () => {
