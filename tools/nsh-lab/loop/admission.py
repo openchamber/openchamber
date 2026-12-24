@@ -21,8 +21,11 @@ import time
 USUAL = dict(pair=(2.8, 2, 60), recapture=(2.5, 2, 120), rust=(5, 2, 300), bundle=(1.5, 2, 20), types=(3, 4, 30), types_ui=(6, 2, 60), gate=(4, 3, 40),
              test=(1.5, 1.5, 60), pages=(0.8, 1, 30), record=(8, 4, 600), tip=(4, 4, 30), seal=(8, 12, 300))
 KNOWN, ENOUGH = 60, 5
-# Seconds in which a smaller command may pass one that does not fit.
+# Seconds in which a smaller command may pass one that does not fit. After that the room that becomes free is kept for it.
 PATIENCE = 60
+# Most type checks and tests need no more GiB than this and are over in less than a minute. A compiler that needs 6 would not have
+# started in their room, so they may pass it for longer. Not without end: one after another they could keep it out.
+SMALL, PATIENCE_WITH_SMALL = 2, 300
 # How much of what the running commands may still take counts. They peak one after another, hardly ever together.
 # All of it counted left half of the memory empty while a dozen commands waited.
 TOGETHER = 0.5
@@ -148,18 +151,21 @@ class Line:
 
     def turn(self, room, ahead, mine):
         """Whether `mine` starts now. Those ahead that fit are about to start. Everybody finds the same answer."""
-        gib, cores, running = room
-        def fits(row):
-            if not running and gib + self.spare() >= row["need"]:
-                return True  # Alone it needs nothing spare for others. Open pages can hold the rest for hours.
-            # A few always run, whoever keeps the machine busy.
-            return gib >= row["need"] and (cores >= row["cores"] or running < max(2, os.cpu_count() // 8))
-        for row in ahead:
-            starts = fits(row)
+        (gib, cores, running), stand, now = room, [], time.time()
+        for row in [*ahead, mine]:
+            patience = PATIENCE_WITH_SMALL if row["need"] <= SMALL else PATIENCE
             # Nobody passes a new tip that compiles nothing: it takes half a minute, and everybody works on an old one until then.
-            if starts or row.get("kind") == "tip" or time.time() - row["since"] > PATIENCE:
-                gib, cores, running = gib - row["need"], cores - row["cores"], running + starts
-        return fits(mine)
+            first = [other for other in stand if other.get("kind") == "tip" or now - other["since"] > patience]
+            memory, processors = gib - sum(other["need"] for other in first), cores - sum(other["cores"] for other in first)
+            # Alone it needs nothing spare for others: open pages can hold the rest for hours. A few always run, whoever keeps the
+            # machine busy.
+            starts = not running and memory + self.spare() >= row["need"] or memory >= row["need"] and (
+                processors >= row["cores"] or running < max(2, os.cpu_count() // 8))
+            if starts:
+                gib, cores, running = gib - row["need"], cores - row["cores"], running + 1
+            else:
+                stand.append(row)
+        return starts
 
     def row(self, kind, name="", since=None):
         rank = ORDINARY

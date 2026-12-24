@@ -71,13 +71,22 @@ class MemoryTests(unittest.TestCase):
                 self.assertEqual(real.spare(), 7 if limit == "max" and free > 35 else min(7, (free if limit == "max" else limit) / 5))
 
     def test_a_small_command_passes_a_big_one_for_a_minute(self):
-        big, small = self.row(6), self.row(2)
+        big, small = self.row(6), self.row(2.1)
         self.assertTrue(self.turn(4, 9, big, small))
         big["since"] -= 61
         self.assertFalse(self.turn(4, 9, big, small))
-        self.assertTrue(self.turn(8, 9, big, small))
+        self.assertTrue(self.turn(9, 9, big, small))
         # One that fits starts in a moment, so its room is gone.
         self.assertFalse(self.turn(4, 9, self.row(3), small))
+
+    def test_a_test_or_type_check_passes_it_for_longer(self):
+        big, small = self.row(6, waited=290), self.row(2)
+        self.assertTrue(self.turn(4, 9, big, small))
+        # The next one in the line is no small one. It stays, and holds nobody up whom the first one lets pass.
+        self.assertTrue(self.turn(4, 9, big, self.row(3, waited=200), small))
+        self.assertFalse(self.turn(4, 9, big, self.row(2), self.row(1), self.row(1.5)))
+        big["since"] -= 11
+        self.assertFalse(self.turn(4, 9, big, small))
 
     def test_nobody_passes_a_new_tip(self):
         self.assertFalse(self.turn(4, 9, dict(self.row(6), kind="tip"), self.row(2)))
