@@ -7,6 +7,7 @@ import interactions from "../../units/file-tree-crud-dialog/interactions.json";
 import reactDark from "../../units/file-tree-crud-dialog/react.dark.layout.json";
 import reactLight from "../../units/file-tree-crud-dialog/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 const UNIT = "file-tree-crud-dialog";
 const BASE = `${UNIT}-base`;
@@ -39,16 +40,15 @@ describe("FileTreeCrudDialog", () => {
       for (const state of states) {
         const app = await openCase(state, scheme);
         await app.waitFor(id(state, "frame"));
-        const texts = app.texts();
         const dialogPresent = react.nodes.some((node: { testID: string | null }) => node.testID === state);
         expect(dialogPresent).toBe(Boolean(fileTreeCrudDialogState(state).props.activeDialog));
-        for (const node of react.nodes) {
-          if (!node.testID || (node.testID !== state && !node.testID.startsWith(`${state}-`))) continue;
+        const nodes = react.nodes.filter((node: { testID: string | null }) => node.testID === state || node.testID?.startsWith(`${state}-`));
+        for (const node of nodes) {
           expectReactBox({ id: node.testID, height: app.layout(id(node.testID))?.height, fill: app.viewStyle(id(node.testID))?.backgroundColor ?? null }, {
             id: node.testID, height: node.bounds.height, fill: node.background,
           });
-          if (node.text) expect(texts).toContain(node.text);
         }
+        expectReactTexts(app, nodes);
         if (state === BASE) {
           const cancel = react.nodes.find((node: { testID: string | null }) => node.testID === `${BASE}-cancel`);
           await app.hover(id(BASE, "cancel"));

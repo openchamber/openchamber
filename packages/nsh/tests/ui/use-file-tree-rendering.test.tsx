@@ -6,6 +6,7 @@ import { TREE_FRAME } from "../../src/ui/use-file-tree-rendering.states";
 import reactDark from "../../units/use-file-tree-rendering/react.dark.layout.json";
 import reactLight from "../../units/use-file-tree-rendering/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 const frame = { width: TREE_FRAME.width, height: TREE_FRAME.height };
 const ids = ["tree", "tree-/repo/docs", "tree-/repo/docs-error", "tree-/repo/docs-retry", "tree-/repo/src", "tree-/repo/src/lib", "tree-/repo/src/app.ts", "tree-/repo/src/cache.ts", "tree-/repo/README.md"];
@@ -29,8 +30,7 @@ describe("useFileTreeRendering", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("use-file-tree-rendering", frame);
-    const texts = app.texts().join("\n");
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    expectReactTexts(app, reactLight.nodes);
   });
 
   test("an expanded folder shows its children, a collapsed one none", async () => {
