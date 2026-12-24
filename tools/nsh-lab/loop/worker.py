@@ -2035,7 +2035,7 @@ TYPES = f"(cd {NSH} && ../../node_modules/.bin/tsc --noEmit --incremental --tsBu
 
 
 # GiB of a new layer of compiled Rust. Measured on 24 December.
-LAYER = 10
+LAYER = 14
 MEASURED = {**os.environ, "NSH_BUILD_SCOPE": "1"}
 
 

@@ -85,6 +85,19 @@ export NSH_HOME="$home/home"
 export CARGO_BUILD_BUILD_DIR="${CARGO_BUILD_BUILD_DIR:-$home/target}"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$package/.nsh/target}"
 
+# The landing queue (tools/nsh-lab/land) compiles every change of Rust before
+# it lands. rustc keeps what it knows of each crate there, so a patch of
+# nsh-core compiles the parts it changes and not all that depends on it. The
+# web runtime goes without link-time optimization, which starts over from
+# the whole engine each time; its page is about 0.7 MB larger to download
+# and as fast. Not opt-level s or z: without that optimization `nsh` then
+# splits the runtime wrongly, and the page stops with "null function".
+# The edit loop has its own settings (NSH_LOOP_PROFILE, land/build).
+if [ "${OPENCHAMBER_NSH_IN_PARTS:-}" = 1 ] && [ -z "${NSH_LOOP_PROFILE:-}" ]; then
+  export CARGO_INCREMENTAL=1 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_DESCRIBE_INCREMENTAL=true
+  export CARGO_PROFILE_WEB_INCREMENTAL=true CARGO_PROFILE_WEB_LTO=off CARGO_PROFILE_WEB_CODEGEN_UNITS=64 CARGO_PROFILE_WEB_OPT_LEVEL=1
+fi
+
 # Nested NSH apps inherit the resolver config; keep their own project root.
 # From elsewhere, enter this package and preserve existing relative paths.
 caller="$(pwd -P)"

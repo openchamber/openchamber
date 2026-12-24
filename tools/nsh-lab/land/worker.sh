@@ -33,6 +33,8 @@ asked=$verb
 verb=$asked
 # An engine patch then compiles the crates it touches and what uses them, and not the whole engine (scripts/nsh-patches.sh).
 export OPENCHAMBER_NSH_ONE_TREE=1
+# And of these crates only the parts that change (scripts/nsh).
+export OPENCHAMBER_NSH_IN_PARTS=1
 app='OpenChamber NSH Test'
 
 free_gib() { df --output=avail -BG "$L" | tail -1 | tr -dc 0-9; }
@@ -401,10 +403,19 @@ verify() {
   if (($(free_gib) < 55)) && [[ -s $L/disk_sweep.args ]]; then
     python3 "$L/disk_sweep.py" "@$L/disk_sweep.args" || true
   fi
-  # Full after one compile it holds 8 GiB, and every new engine patch adds to that. Compiling it again takes two minutes.
-  if [[ -z ${NSH_LAND_ABOVE:-} && ! -d $L/warm/cache ]] && (($(size_gib "$CARGO_TARGET_DIR/debug" "$CARGO_BUILD_BUILD_DIR/debug") >= 16)); then
-    echo "Dropping this worker's native debug cache: over 16 GiB"
-    rm -rf "$CARGO_TARGET_DIR/debug" "$CARGO_BUILD_BUILD_DIR/debug"
+  # Full after one compile it holds 14 GiB. Compiling it again takes 50 CPU minutes within a round, so first only
+  # what nobody used for two weeks goes. A patch of the web crate alone leaves the native programs as old as they were.
+  if [[ -z ${NSH_LAND_ABOVE:-} && ! -d $L/warm/cache ]] && (($(size_gib "$CARGO_TARGET_DIR/debug" "$CARGO_BUILD_BUILD_DIR/debug") >= 32)); then
+    python3 -B - "$L/build" "$L/cache" <<'PY' || true
+import runpy, shutil, sys
+from pathlib import Path
+for folder in runpy.run_path(sys.argv[1])["replaced"](Path(sys.argv[2]), 14 * 86400):
+    shutil.rmtree(folder, ignore_errors=True)
+PY
+    if (($(size_gib "$CARGO_TARGET_DIR/debug" "$CARGO_BUILD_BUILD_DIR/debug") >= 48)); then
+      echo "Dropping this worker's native debug cache: over 48 GiB"
+      rm -rf "$CARGO_TARGET_DIR/debug" "$CARGO_BUILD_BUILD_DIR/debug"
+    fi
   fi
   if [[ -z ${NSH_LAND_ABOVE:-} && ! -d $L/warm/cache ]]; then
     forget_old_rust "$CARGO_BUILD_BUILD_DIR"/{describe,wasm32-unknown-unknown/web}/build || true

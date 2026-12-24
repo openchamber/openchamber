@@ -336,15 +336,7 @@ def instead_of_the_same_build(arguments, source):
                 path.unlink()
 
 
-def drop_engine_records(output):
-    """What rustc keeps to compile the engine's own crates again in part: 4 of a layer's 14 GiB. Only an engine patch
-    needs it, and then the records in the layers below serve. Those of our own Rust stay, because places edit it."""
-    for path in output.glob("**/incremental/nsh_*"):
-        if not path.name.startswith("nsh_app"):
-            shutil.rmtree(path, ignore_errors=True)
-
-
-def replaced(files):
+def replaced(files, age=PROGRAM_AGE):
     """What Cargo left from builds that newer ones replaced. It never deletes any of it, and links keep it in every layer made of
     others: one held 69 GiB, 50 of them for nobody. Each unit notes which units it was made from, so all that the newest programs
     are made of is found from there. Without its unit a record for compiling a crate again in part serves nobody either."""
@@ -361,7 +353,7 @@ def replaced(files):
         if own not in used:
             programs[program] = max(programs.get(program, (0, note)), (at, note))
     last = max((at for at, _ in programs.values()), default=0)
-    left, live = [note for at, note in programs.values() if at > last - PROGRAM_AGE], set()
+    left, live = [note for at, note in programs.values() if at > last - age], set()
     while left:
         if (note := left.pop()) not in live:
             live.add(note)
@@ -495,8 +487,6 @@ def build(source, out, steps, new_base, keep=None):
             result = json.loads(report.read_text()) if report.exists() else {"steps": [], "times": {}}
             with locked(SLOTS / "index.lock"):
                 if set(result["steps"]) - set(known["steps"]):
-                    if not new_base:
-                        drop_engine_records(run / "files/build")
                     layer = f"{key[:12]}-{uuid.uuid4().hex[:8]}"
                     (LAYERS / layer).mkdir()
                     (run / "files").rename(LAYERS / layer / "files")
@@ -538,6 +528,7 @@ def environment(slot, make=True):
     if make and cli and not (slot / "nsh" / cli.name / "bin/nsh").exists():
         subprocess.run(["cp", "-a", f"{LAND}/cache/nsh/.", str(slot / "nsh")], check=True)
     # One path for the patched engine: at a new one Cargo compiles all of it for every patch.
+    env.pop("OPENCHAMBER_NSH_IN_PARTS", None)  # The queue's own settings, which are not part of the key here.
     env.update(PROFILE, CARGO_BUILD_JOBS="10", OPENCHAMBER_NSH_ONE_TREE="1")
     return env
 
