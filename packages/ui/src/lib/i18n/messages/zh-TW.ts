@@ -2268,6 +2268,7 @@ export const dict: Record<I18nKey, string> = {
   'inlineComment.actions.deleteComment': '刪除留言',
   'inlineComment.toast.selectSessionToSave': '請選擇會話以儲存留言',
   'inlineComment.toast.noRoom': '無法儲存留言：未傳送的留言已占滿可用空間。請在此會話或其他會話中傳送或刪除部分留言，然後再試一次。',
+  'inlineComment.toast.emptyEdit': '訊息未傳送：對 {file} 的留言修改後為空。請填寫內容或移除該留言。',
   'header.services.openWithCurrent': '開啟機器、用量和 MCP（目前：{current}）',
   'header.services.open': '開啟服務、用量和 MCP',
   'header.services.title': '服務',

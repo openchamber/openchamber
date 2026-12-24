@@ -2020,6 +2020,7 @@ export const dict = {
   'inlineComment.actions.deleteComment': "Elimina commento",
   'inlineComment.toast.selectSessionToSave': "Seleziona una sessione per salvare il commento",
   'inlineComment.toast.noRoom': "Impossibile salvare il commento: i commenti non inviati hanno esaurito lo spazio disponibile. Inviane o eliminane alcuni, in questa sessione o in un'altra, poi riprova.",
+  'inlineComment.toast.emptyEdit': 'Messaggio non inviato: il commento modificato su {file} è vuoto. Aggiungi del testo o rimuovi il commento.',
   'header.services.openWithCurrent': "Apri istanza, utilizzo e MCP (corrente: {current})",
   'header.services.open': "Apri servizi, utilizzo e MCP",
   'header.services.title': "Servizi",

@@ -9,6 +9,7 @@ import {
     type ChatQuoteAnchor,
 } from '@/lib/chatQuoteAnchor';
 import { cn } from '@/lib/utils';
+import { useCommentEditorSave } from '@/hooks/useCommentEditorSave';
 
 import type { ChatQuoteHighlightStore } from '../hooks/chatQuoteHighlightStore';
 import { ChatColumnSessionContext } from '../chatColumnSession';
@@ -467,6 +468,8 @@ export const ChatQuoteHighlightLayer = React.memo(function ChatQuoteHighlightLay
     const openMark = popover ? marks.find((mark) => mark.id === popover.markId) ?? null : null;
     const editingRef = React.useRef(editing);
     editingRef.current = editing && !openMark?.readOnly;
+    const saveEditRef = React.useRef<() => boolean>(null);
+    useCommentEditorSave((editing && openMark && !openMark.readOnly && openMark.draftTarget) || null, saveEditRef);
     const popoverRef = React.useRef(popover);
     popoverRef.current = popover;
     const openTimerRef = React.useRef<number | null>(null);
@@ -498,20 +501,22 @@ export const ChatQuoteHighlightLayer = React.memo(function ChatQuoteHighlightLay
         setEditing(false);
     }, [clearTimers]);
 
+    const dismissPopover = React.useCallback((): boolean => {
+        if (editingRef.current && saveEditRef.current?.() === false) return false;
+        closePopover();
+        return true;
+    }, [closePopover]);
+
     React.useEffect(() => onPageMarkClick((click) => {
         if (!click.markId) {
             if (popoverRef.current?.measure && !editingRef.current) closePopover();
             return;
         }
         if (!marksRef.current.some((mark) => mark.id === click.markId && mark.anchor.page?.partId === click.partId)) return;
-        if (popoverRef.current?.markId === click.markId) {
-            closePopover();
-            return;
-        }
-        clearTimers();
-        setEditing(false);
+        const wasOpen = popoverRef.current?.markId === click.markId;
+        if (!dismissPopover() || wasOpen) return;
         setPopover({ markId: click.markId, rect: click.measure(), measure: click.measure, portal: click.portalTarget });
-    }), [clearTimers, closePopover]);
+    }), [closePopover, dismissPopover]);
 
     const showPopover = React.useCallback((markId: string) => {
         const parts = rangesRef.current.get(markId);
@@ -572,12 +577,8 @@ export const ChatQuoteHighlightLayer = React.memo(function ChatQuoteHighlightLay
             if (capsuleMark) {
                 event.preventDefault();
                 event.stopPropagation();
-                if (popoverRef.current?.markId === capsuleMark) {
-                    closePopover();
-                    return;
-                }
-                clearTimers();
-                showPopover(capsuleMark);
+                const wasOpen = popoverRef.current?.markId === capsuleMark;
+                if (dismissPopover() && !wasOpen) showPopover(capsuleMark);
                 return;
             }
             if (window.getSelection()?.isCollapsed === false) return;
@@ -587,12 +588,8 @@ export const ChatQuoteHighlightLayer = React.memo(function ChatQuoteHighlightLay
                 const mark = marksRef.current.find((candidate) => candidate.id === hit);
                 if (!mark?.readOnly) return;
             }
-            if (popoverRef.current?.markId === hit) {
-                closePopover();
-            } else {
-                clearTimers();
-                showPopover(hit);
-            }
+            const wasOpen = popoverRef.current?.markId === hit;
+            if (dismissPopover() && !wasOpen) showPopover(hit);
         };
 
         scrollNode.addEventListener('pointerdown', handlePointerDown);
@@ -603,12 +600,13 @@ export const ChatQuoteHighlightLayer = React.memo(function ChatQuoteHighlightLay
             scrollNode.removeEventListener('pointermove', handlePointerMove);
             scrollNode.removeEventListener('click', handleClick);
         };
-    }, [clearTimers, closePopover, marks.length, scrollNode, showPopover]);
+    }, [dismissPopover, marks.length, scrollNode, showPopover]);
 
     const openMarkId = popover?.markId ?? null;
     React.useEffect(() => {
         if (!openMarkId) return;
         let frame: number | null = null;
+        let refusedOutOfView = false;
         const follow = () => {
             if (frame !== null) return;
             frame = window.requestAnimationFrame(() => {
@@ -616,9 +614,10 @@ export const ChatQuoteHighlightLayer = React.memo(function ChatQuoteHighlightLay
                 const parts = rangesRef.current.get(openMarkId);
                 const rect = parts ? boundsOf(parts) : popoverRef.current?.measure?.();
                 if (!rect) {
-                    closePopover();
+                    if (!refusedOutOfView) refusedOutOfView = !dismissPopover();
                     return;
                 }
+                refusedOutOfView = false;
                 setPopover((current) => (current && current.markId === openMarkId ? { ...current, rect } : current));
             });
         };
@@ -640,7 +639,7 @@ export const ChatQuoteHighlightLayer = React.memo(function ChatQuoteHighlightLay
             }
             if (capsuleMarkIdAt(event.target) === openMarkId) return;
             if (markAtPoint(rangesRef.current, event.clientX, event.clientY) === openMarkId) return;
-            closePopover();
+            dismissPopover();
         };
         document.addEventListener('scroll', follow, { capture: true, passive: true });
         window.addEventListener('resize', follow);
@@ -653,7 +652,7 @@ export const ChatQuoteHighlightLayer = React.memo(function ChatQuoteHighlightLay
             document.removeEventListener('pointerdown', handlePressOutside);
             document.removeEventListener('pointermove', handlePointerMove, { capture: true });
         };
-    }, [clearTimers, closePopover, isInPopoverCorridor, openMarkId, scheduleClose]);
+    }, [clearTimers, dismissPopover, isInPopoverCorridor, openMarkId, scheduleClose]);
 
     const capsules = capsuleOverlay?.scrollNode === scrollNode
         ? capsuleOverlay.items.flatMap((item) => {
@@ -684,6 +683,7 @@ export const ChatQuoteHighlightLayer = React.memo(function ChatQuoteHighlightLay
     const popoverElement = popover && openMark ? (
         <ChatQuoteMarkPopover
             ref={popoverElementRef}
+            saveEditRef={saveEditRef}
             anchorRect={popover.rect}
             portalTarget={popover.portal}
             number={openMark.readOnly ? undefined : openMark.number}

@@ -330,7 +330,7 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProject
       if (target.closest('.cm-gutterElement')) return;
       if (target.closest('[data-sonner-toast]') || target.closest('[data-sonner-toaster]')) return;
 
-      if (!commentText.trim()) {
+      if (!editingDraftId && !commentText.trim()) {
         cancel();
       }
     };

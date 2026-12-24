@@ -110,7 +110,7 @@ export function useFileComments({ draft, editor, fileDocument, scope, tabs, isMo
       if (target.closest('.cm-gutterElement')) return;
       if (target.closest('[data-sonner-toast]') || target.closest('[data-sonner-toaster]')) return;
 
-      if (!commentText.trim()) {
+      if (!editingDraftId && !commentText.trim()) {
         cancel();
       }
     };

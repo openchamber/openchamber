@@ -6,6 +6,7 @@ import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { useLatestRef } from '@/hooks/useLatestRef';
 import { useFittedCommentField } from '@/hooks/useFittedCommentField';
 import { useDeviceInfo } from '@/lib/device';
 import { useI18n } from '@/lib/i18n';
@@ -77,7 +78,6 @@ export function InlineCommentInput({
   const [addingToReview, setAddingToReview] = React.useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const saveShortcut = formatShortcutForDisplay('enter');
-  void isEditing;
 
   const handleTextChange = (value: string) => {
     setText(value);
@@ -156,10 +156,23 @@ export function InlineCommentInput({
 
   const save = () => {
     if (text.trim() && !saving) {
+      const landing = isEditing ? imagePaste.landCitedImages(text) : null;
+      if (landing) {
+        if (landingRef.current) return;
+        landingRef.current = true;
+        void landing.then((landed) => {
+          landingRef.current = false;
+          if (landed) saveRef.current();
+        });
+        return;
+      }
       if (onSave(text, normalizeRange(stableRangeRef.current)) === false) return;
       void imagePaste.attachCitedImages(text);
     }
   };
+
+  const landingRef = useRef(false);
+  const saveRef = useLatestRef(save);
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (isIMECompositionEvent(event)) return;

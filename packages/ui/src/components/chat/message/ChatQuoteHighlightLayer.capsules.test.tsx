@@ -1,14 +1,22 @@
 import React, { act } from 'react';
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import type { Root } from 'react-dom/client';
 import { Window } from 'happy-dom';
 
+import { toast } from '@/components/ui';
 import { I18nProvider } from '@/lib/i18n';
 
 import { ChatColumnSessionContext } from '../chatColumnSession';
 import { useChatQuoteHighlightStore, type ChatQuoteHighlightStore, type ChatQuoteMark } from '../hooks/chatQuoteHighlightStore';
 import { ChatQuoteHighlightLayer } from './ChatQuoteHighlightLayer';
-import { getPageMarks } from './pageQuoteBridge';
+import { emitPageMarkClick, getPageMarks } from './pageQuoteBridge';
+
+const importDom = new Window();
+Object.assign(globalThis, { window: importDom, document: importDom.document });
+const { createRoot } = await import('react-dom/client');
+Reflect.deleteProperty(globalThis, 'window');
+Reflect.deleteProperty(globalThis, 'document');
+await importDom.happyDOM.close();
 
 type TestRect = { left: number; top: number; right: number; bottom: number; width: number; height: number };
 
@@ -410,6 +418,81 @@ describe('chat quote capsules', () => {
         await act(async () => { draftCapsule.click(); });
         await act(async () => { document.querySelector<HTMLButtonElement>('button[aria-label="Edit comment"]')?.click(); });
         expect(document.querySelector('textarea')).not.toBeNull();
+    });
+
+    test('a press outside, such as Send, saves the comment being edited, and a refused save keeps the editor open', async () => {
+        rangeRects.set('quoted text', testRect(140, 110, 80, 20));
+        const saved: string[] = [];
+        let accepts = false;
+        await mount();
+        await publish([mark({
+            id: 'draft-a', number: 1, readOnly: false, comment: 'Draft note',
+            updateComment: (text) => { if (accepts) saved.push(text); return accepts; },
+        })]);
+        await act(async () => { capsule('draft-a')?.click(); });
+        await act(async () => { document.querySelector<HTMLButtonElement>('button[aria-label="Edit comment"]')?.click(); });
+        const field = document.querySelector('textarea');
+        if (!field) throw new Error('the editor did not open');
+        await act(async () => {
+            Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value')?.set?.call(field, 'Edited note');
+            field.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        const pressOutside = () => act(async () => { document.body.dispatchEvent(new Event('pointerdown', { bubbles: true })); });
+
+        await pressOutside();
+        expect(document.querySelector('textarea')?.value).toBe('Edited note');
+        accepts = true;
+        await pressOutside();
+        expect(saved).toEqual(['Edited note']);
+        expect(document.querySelector('textarea')).toBeNull();
+    });
+
+    for (const place of ['its number', 'a mark in a page']) {
+        test(`pressing ${place} saves the comment being edited`, async () => {
+            rangeRects.set('quoted text', testRect(140, 110, 80, 20));
+            const saved: string[] = [];
+            await mount();
+            const page = { text: 'page words', prefix: '', suffix: '', start: 0, page: { partId: 'page-part' } };
+            await publish([
+                mark({ id: 'draft-a', number: 1, readOnly: false, comment: 'Draft note', updateComment: (text) => { saved.push(text); return true; } }),
+                mark({ id: 'page-b', number: 2, readOnly: false, comment: 'Page note', anchor: page, updateComment: () => true }),
+            ]);
+            await act(async () => { capsule('draft-a')?.click(); });
+            await act(async () => { document.querySelector<HTMLButtonElement>('button[aria-label="Edit comment"]')?.click(); });
+            const field = document.querySelector('textarea');
+            if (!field) throw new Error('the editor did not open');
+            await act(async () => {
+                Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value')?.set?.call(field, 'Edited note');
+                field.dispatchEvent(new Event('input', { bubbles: true }));
+            });
+            await act(async () => {
+                if (place === 'its number') capsule('draft-a')?.click();
+                else emitPageMarkClick({ partId: 'page-part', markId: 'page-b', measure: () => new DOMRect(1, 1, 10, 10), portalTarget: null });
+            });
+            expect(saved).toEqual(['Edited note']);
+            expect(document.querySelector('textarea')).toBeNull();
+        });
+    }
+
+    test('scrolling past an edited quote that cannot be saved shows one message', async () => {
+        rangeRects.set('quoted text', testRect(140, 110, 80, 20));
+        const error = spyOn(toast, 'error').mockImplementation(() => 'toast');
+        try {
+            await mount();
+            await publish([mark({ id: 'draft-a', number: 1, readOnly: false, comment: 'Draft note', updateComment: () => false })]);
+            await act(async () => { capsule('draft-a')?.click(); });
+            await act(async () => { document.querySelector<HTMLButtonElement>('button[aria-label="Edit comment"]')?.click(); });
+            await act(async () => { messageRoot.textContent = ''; });
+            await settle();
+            for (let step = 0; step < 3; step += 1) {
+                await act(async () => { scrollNode.dispatchEvent(new Event('scroll', { bubbles: true })); });
+                await frame();
+            }
+            expect(error).toHaveBeenCalledTimes(1);
+            expect(document.querySelector('textarea')).not.toBeNull();
+        } finally {
+            error.mockRestore();
+        }
     });
 
     test('history underline click opens the read-only popover without a capsule and jump navigates', async () => {

@@ -2285,6 +2285,7 @@ export const dict: Record<I18nKey, string> = {
   'inlineComment.actions.deleteComment': '댓글 삭제',
   'inlineComment.toast.selectSessionToSave': '댓글을 저장할 세션을 선택하세요',
   'inlineComment.toast.noRoom': '댓글을 저장할 수 없습니다. 보내지 않은 댓글이 사용 가능한 공간을 모두 차지했습니다. 이 세션이나 다른 세션에서 일부를 보내거나 삭제한 뒤 다시 시도하세요.',
+  'inlineComment.toast.emptyEdit': '메시지를 보내지 않았습니다. {file}에서 수정한 댓글이 비어 있습니다. 내용을 입력하거나 댓글을 제거하세요.',
   'header.services.openWithCurrent': '머신, 사용량, MCP 열기(현재: {current})',
   'header.services.open': '서비스, 사용량, MCP 열기',
   'header.services.title': '서비스',

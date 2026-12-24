@@ -3205,6 +3205,7 @@ export const dict: Record<I18nKey, string> = {
   'inlineComment.card.codeChanged': 'Kod pod tym komentarzem się zmienił',
   'inlineComment.toast.selectSessionToSave': 'Select a session to save comment',
   'inlineComment.toast.noRoom': 'Nie udało się zapisać komentarza: niewysłane komentarze zajęły całe dostępne miejsce. Wyślij lub usuń część z nich, w tej lub innej sesji, a potem spróbuj ponownie.',
+  'inlineComment.toast.emptyEdit': 'Nie wysłano wiadomości: edytowany komentarz do {file} jest pusty. Dodaj tekst lub usuń komentarz.',
   'mainLayout.mobile.closeDrawerAria': 'Zamknij szufladę',
   'markdownRenderer.mermaid.actions.copySourceTitle': 'Kopiuj źródło',
   'markdownRenderer.mermaid.actions.copyTitle': 'Kopiuj',

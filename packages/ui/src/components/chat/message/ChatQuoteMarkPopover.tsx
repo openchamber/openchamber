@@ -37,6 +37,7 @@ export interface ChatQuoteMarkPopoverProps {
     onRemove?: () => void;
     onJumpToMessage?: () => void;
     portalTarget?: HTMLElement | null;
+    saveEditRef?: React.Ref<() => boolean>;
 }
 
 export function ChatQuoteMarkPopover({
@@ -51,6 +52,7 @@ export function ChatQuoteMarkPopover({
     onRemove,
     onJumpToMessage,
     portalTarget,
+    saveEditRef,
 }: ChatQuoteMarkPopoverProps) {
     const { t } = useI18n();
     const inputRef = React.useRef<HTMLTextAreaElement>(null);
@@ -61,13 +63,18 @@ export function ChatQuoteMarkPopover({
     const editBoxRef = React.useRef<HTMLDivElement>(null);
     useFieldHeightMorph(editBoxRef);
 
-    const save = () => {
-        if (!onSave || dictating) return;
+    const commit = (): boolean => {
+        if (!editingMode || !onSave) return true;
         if (!onSave(draft.trim())) {
             toast.error(t('inlineComment.toast.noRoom'));
-            return;
+            return false;
         }
         onEditingChange(false);
+        return true;
+    };
+    React.useImperativeHandle(saveEditRef, () => commit);
+    const save = () => {
+        if (!dictating) commit();
     };
 
     const placeBelow = anchorRect.top < PLACE_BELOW_THRESHOLD_PX;

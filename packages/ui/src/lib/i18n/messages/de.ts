@@ -2018,6 +2018,7 @@ export const dict = {
   'inlineComment.actions.deleteComment': 'Kommentar löschen',
   'inlineComment.toast.selectSessionToSave': 'Sitzung zum Speichern des Kommentars auswählen',
   'inlineComment.toast.noRoom': 'Der Kommentar konnte nicht gespeichert werden: Nicht gesendete Kommentare belegen den gesamten verfügbaren Platz. Sende oder lösche einige davon, in dieser oder einer anderen Sitzung, und versuche es dann erneut.',
+  'inlineComment.toast.emptyEdit': 'Nachricht nicht gesendet: Der bearbeitete Kommentar zu {file} ist leer. Füge Text hinzu oder entferne den Kommentar.',
   'header.services.openWithCurrent': 'Maschine öffnen, Nutzung und MCP (aktuell: {current})',
   'header.services.open': 'Dienste öffnen, Nutzung und MCP',
   'header.services.title': 'Dienste',

@@ -2281,6 +2281,7 @@ export const dict: LocaleDictionary = {
   'inlineComment.actions.deleteComment': 'Commentaar verwijderen',
   'inlineComment.toast.selectSessionToSave': 'Selecteer een sessie om het commentaar op te slaan',
   'inlineComment.toast.noRoom': 'Het commentaar kon niet worden opgeslagen: niet-verzonden commentaren nemen alle beschikbare ruimte in. Verzend of verwijder er een paar, in deze of een andere sessie, en probeer het opnieuw.',
+  'inlineComment.toast.emptyEdit': 'Bericht niet verzonden: het bewerkte commentaar bij {file} is leeg. Voeg tekst toe of verwijder het commentaar.',
   'header.sourceControl.connectedWithLogin': '{provider}: {login}',
   'header.sourceControl.connected': '{provider} verbonden',
   'header.sourceControl.avatarWithLogin': 'Avatar van {login}',

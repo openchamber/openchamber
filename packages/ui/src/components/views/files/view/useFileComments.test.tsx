@@ -1,10 +1,11 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import React, { act } from 'react';
 import type { Root } from 'react-dom/client';
 import type { EditorView } from '@codemirror/view';
 import { OpenCode } from '@opencode/client';
 import { installHookTestDom } from '@/components/session/sidebar/test-utils/testDom';
 import { I18nProvider } from '@/lib/i18n';
+import { afterDelay } from '@/lib/timing/afterDelay';
 import { beginFilePathMove } from '@/lib/filePathMoves';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { SyncProvider } from '@/sync/sync-context';
@@ -460,6 +461,31 @@ describe('file comments across file switches', () => {
     await render(sibling, 'b1\nb2');
     expect(comments.lineSelection).toEqual({ start: 1, end: 1 });
     expect(comments.commentText).toBe('sibling');
+  });
+
+  test('a press outside keeps an emptied edit of a saved comment and closes an empty new one', async () => {
+    const draft = saveDraft();
+    await render(A, 'a1\na2\na3');
+    const clicks = new Set<EventListenerOrEventListenerObject>();
+    const added = spyOn(document, 'addEventListener').mockImplementation((type: string, listener: EventListenerOrEventListenerObject) => { if (type === 'click') clicks.add(listener); });
+    const removed = spyOn(document, 'removeEventListener').mockImplementation((_type: string, listener: EventListenerOrEventListenerObject) => { clicks.delete(listener); });
+    const outside = Object.defineProperty(new Event('click'), 'target', { value: { closest: () => null } });
+    const pressOutside = async () => {
+      await act(async () => { await new Promise((resolve) => { afterDelay(120, () => resolve(null)); }); });
+      await act(async () => { for (const click of clicks) if (click instanceof Function) click(outside); });
+    };
+    await act(async () => comments.startEdit(draft));
+    await act(async () => comments.setCommentText(''));
+    await pressOutside();
+    expect(comments.editingDraftId).toBe(draft.id);
+    expect(comments.commentText).toBe('');
+
+    await act(async () => comments.cancel());
+    await act(async () => comments.setLineSelection({ start: 1, end: 1 }));
+    await pressOutside();
+    expect(comments.lineSelection).toBeNull();
+    added.mockRestore();
+    removed.mockRestore();
   });
 
   test('carries file comment identity through a directory rename', async () => {

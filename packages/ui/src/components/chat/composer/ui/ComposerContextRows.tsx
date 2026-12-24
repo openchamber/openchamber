@@ -3,6 +3,8 @@ import React from 'react';
 import { flushSync } from 'react-dom';
 
 import { CommentTextEditor } from '@/components/comments/CommentTextEditor';
+import { reportEmptyCommentEdit } from '@/components/comments/openCommentEdits';
+import { useCommentEditorSave } from '@/hooks/useCommentEditorSave';
 import { useCommentImagePaste } from '@/components/comments/useCommentImagePaste';
 import { opensDiff, useOpenCommentSource } from '@/components/comments/useOpenCommentSource';
 import { Icon } from '@/components/icon/Icon';
@@ -15,6 +17,7 @@ import { legacyChatQuoteAnchor } from '@/lib/chatQuoteAnchor';
 import { chatQuoteExcerpt, quoteDisplayText } from '@/lib/messages/quoteDisplayText';
 import { ChatQuoteBody } from '../../ChatQuoteBody';
 import { fileWithDiffCommentOrigin } from '@/lib/diffCommentOrigin';
+import { useLatestRef } from '@/hooks/useLatestRef';
 import { useI18n } from '@/lib/i18n';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { changeRequestCopy } from '@/lib/source-control/changeRequestCopy';
@@ -82,7 +85,13 @@ const location = (file: string, start: number, end: number): string => {
     return start === end ? `${file}:${start}` : `${file}:${start}-${end}`;
 };
 
+type FinishEdit = (forSend?: boolean) => boolean | Promise<boolean>;
+
+const NEEDS_COMMENT_TEXT = new Set<InlineCommentDraft['source']>(['diff', 'plan', 'file']);
+
 const DraftRow: React.FC<{
+    finishEditRef: React.RefObject<FinishEdit | null>;
+    draftTarget: InlineCommentDraftTarget;
     draft: InlineCommentDraft;
     view: RowView;
     open: boolean;
@@ -104,7 +113,7 @@ const DraftRow: React.FC<{
     onOpenScreenshot: (() => void) | null;
     onRemoveScreenshot: () => void;
     quoteNumber: number | null;
-}> = ({ draft, view, open, editsInPlace, phoneLayout, onToggle, onClose, onRemove, onSaveComment, composing, onComposeText, onComposeFinish, onComposeCancel, onFocusQuote, onRevealQuote, onOpenSource, openSourceLabel, attachmentFilenames, onOpenScreenshot, onRemoveScreenshot, quoteNumber }) => {
+}> = ({ finishEditRef, draftTarget, draft, view, open, editsInPlace, phoneLayout, onToggle, onClose, onRemove, onSaveComment, composing, onComposeText, onComposeFinish, onComposeCancel, onFocusQuote, onRevealQuote, onOpenSource, openSourceLabel, attachmentFilenames, onOpenScreenshot, onRemoveScreenshot, quoteNumber }) => {
     const { t } = useI18n();
     const [typedText, setTypedText] = React.useState<string | null>(null);
     const editText = typedText ?? view.comment;
@@ -119,15 +128,27 @@ const DraftRow: React.FC<{
         setTypedText(null);
     }, [editing]);
 
-    const commitEdit = () => {
-        if (settledRef.current) return;
+    const finishAfterLanding = (landing: Promise<boolean>, forSend?: boolean): Promise<boolean> => landing.then((landed) => {
+        if (settledRef.current) return true;
+        if (landed) return finishRef.current(forSend);
+        if (!openRowRef.current) onSaveComment(finishRef.current.text);
+        return false;
+    });
+    const commitEdit: FinishEdit = (forSend) => {
+        if (settledRef.current) return true;
+        if (!editText.trim() && view.comment.trim() && NEEDS_COMMENT_TEXT.has(draft.source)) {
+            if (forSend) reportEmptyCommentEdit(t, draft.fileLabel);
+            return false;
+        }
+        const landing = imagePaste.landCitedImages(editText);
+        if (landing) return finishAfterLanding(landing, forSend);
         if (editText !== view.comment && !onSaveComment(editText)) {
             toast.error(t('inlineComment.toast.noRoom'));
-            return;
+            return false;
         }
         settledRef.current = true;
-        void imagePaste.attachCitedImages(editText);
         onClose();
+        return true;
     };
     const cancelEdit = () => {
         settledRef.current = true;
@@ -145,15 +166,17 @@ const DraftRow: React.FC<{
         if (!composeRejectedRef.current) toast.error(t('inlineComment.toast.noRoom'));
         composeRejectedRef.current = true;
     };
-    const finishComposing = () => {
-        if (settledRef.current) return;
+    const finishComposing: FinishEdit = () => {
+        if (settledRef.current) return true;
+        const landing = imagePaste.landCitedImages(editText);
+        if (landing) return finishAfterLanding(landing);
         if (editText !== view.comment && !onComposeText(editText)) {
             toast.error(t('inlineComment.toast.noRoom'));
-            return;
+            return false;
         }
         settledRef.current = true;
-        void imagePaste.attachCitedImages(editText);
         onComposeFinish();
+        return true;
     };
     const cancelComposing = () => {
         settledRef.current = true;
@@ -162,6 +185,10 @@ const DraftRow: React.FC<{
     };
     const finish = writeThrough ? finishComposing : commitEdit;
     const cancel = writeThrough ? cancelComposing : cancelEdit;
+    const finishRef = useLatestRef(Object.assign((forSend?: boolean) => finish(forSend), { text: editText }));
+    const saveForSendRef = useLatestRef(() => finish(true));
+    useCommentEditorSave(editing ? draftTarget : null, saveForSendRef);
+    React.useImperativeHandle(editing ? finishEditRef : null, () => () => finishRef.current(), [finishRef]);
     const openRowRef = React.useRef<HTMLDivElement>(null);
     const fieldRef = React.useRef<HTMLDivElement>(null);
     useRevealOnOpen(fieldRef, writeThrough);
@@ -169,7 +196,7 @@ const DraftRow: React.FC<{
         const row = openRowRef.current;
         window.setTimeout(() => {
             if (row?.isConnected && row.contains(document.activeElement)) return;
-            finish();
+            void finishRef.current();
         }, 0);
     };
     const keepEditorFocus = (event: React.PointerEvent) => {
@@ -312,12 +339,12 @@ const DraftRow: React.FC<{
                 tabIndex={0}
                 aria-expanded
                 onPointerDown={keepEditorFocus}
-                onClick={editing ? finish : onToggle}
+                onClick={editing ? () => void finish() : onToggle}
                 onKeyDown={(event) => {
                     if (event.target !== event.currentTarget) return;
                     if (event.key !== 'Enter' && event.key !== ' ') return;
                     event.preventDefault();
-                    if (editing) finish();
+                    if (editing) void finish();
                     else onToggle();
                 }}
             >
@@ -396,7 +423,7 @@ const DraftRow: React.FC<{
                     <CommentTextEditor
                         value={editText}
                         onChange={writeThrough ? composeText : setTypedText}
-                        onSubmit={finish}
+                        onSubmit={() => void finish()}
                         onCancel={cancel}
                         enterSubmits
                         imagePaste={imagePaste}
@@ -436,6 +463,7 @@ function ComposerContextRowsView({ draftTarget, isMobile, onOpenAttachment, surf
     const [openId, setOpenId] = React.useState<string | null>(null);
     const [showAll, setShowAll] = React.useState(false);
     const openRowEditsRef = React.useRef(false);
+    const finishEditRef = React.useRef<FinishEdit | null>(null);
     const listRef = React.useRef<HTMLDivElement>(null);
 
     const descriptorOf = useSourceControlDescriptorOf();
@@ -530,6 +558,7 @@ function ComposerContextRowsView({ draftTarget, isMobile, onOpenAttachment, surf
                 comment: draft.text,
                 number,
                 readOnly: false,
+                draftTarget,
                 updateComment: (text: string) => updateDraft(draftTarget, draft.id, { text }),
                 remove: () => removeDraft(draftTarget, draft.id),
             });
@@ -563,7 +592,8 @@ function ComposerContextRowsView({ draftTarget, isMobile, onOpenAttachment, surf
             // SAFETY: a pointer event target inside the document is always a Node; `contains` only needs that.
             if (listRef.current?.contains(event.target as Node)) return;
             if (openRowEditsRef.current && listRef.current?.contains(document.activeElement)) return;
-            setOpenId(null);
+            if (finishEditRef.current) void finishEditRef.current();
+            else setOpenId(null);
         };
         document.addEventListener('pointerdown', handlePointerDown);
         return () => document.removeEventListener('pointerdown', handlePointerDown);
@@ -588,6 +618,7 @@ function ComposerContextRowsView({ draftTarget, isMobile, onOpenAttachment, surf
             setOpenId(null);
             return;
         }
+        if (finishEditRef.current && finishEditRef.current() !== true) return;
         if (isMobile && mobileComment && view.editable) {
             if (draft.source === 'preview-annotation' && !draft.text && readBrowserAnnotationPrompt(draft.code).comment !== null) {
                 saveComment(draft, view.comment);
@@ -613,6 +644,8 @@ function ComposerContextRowsView({ draftTarget, isMobile, onOpenAttachment, surf
         return (
             <DraftRow
                 key={draft.id}
+                finishEditRef={finishEditRef}
+                draftTarget={draftTarget}
                 draft={draft}
                 view={view}
                 open={openDraftId === draft.id}

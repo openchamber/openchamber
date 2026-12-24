@@ -58,6 +58,24 @@ to [review](../review/DOCUMENTATION.md).
   an accepted send frees it without a signal. This holds for callers without `kept` too: their fields
   live in a store of their own and end with the view. `hasUnfinished` counts
   hidden edits, so a virtualized row that holds one stays mounted.
+- Send and Queue first save the changed open edits of their own composer target
+  (`saveCommentEditsForSend` in `openCommentEdits.ts`), so the message carries
+  the text on screen. An edit still equal to the text it opened with
+  (`savedText`) is skipped, because the comment may have changed elsewhere.
+  An emptied edit, a full store or a pasted image that fails to attach holds
+  the send with a toast. Only the text is saved; the code and range stay as
+  they were. An editor that keeps its text in component state (a composer
+  context row, the quote popover) takes part through `useCommentEditorSave`.
+- That step can wait for images or for a detached panel window, while the user
+  switches chats or keeps typing in the one shared composer. After a wait the
+  send stops if another draft is shown, and otherwise starts again from the
+  current render without asking the panel twice (`panelAsked`).
+- An edit keeps its form and pasted images until every cited image is attached.
+  Each file attaches once per draft, so a retry sends only the missing ones.
+- A press outside closes an empty new field but never an emptied edit of a
+  saved comment: desktop Send submits after that press has bubbled. A quote may
+  be sent without a comment, so emptying one in its row or popover is a save;
+  a code comment needs text and its row stays open.
 - A move carries unfinished comments to the new path and relabels the saved
   comment of an unsaved edit in that edit's target. `closeDeletedPath` drops
   everything under a deleted path. Both work with no files view mounted.

@@ -2144,6 +2144,7 @@ export const dict = {
   'inlineComment.actions.deleteComment': 'Yorumu sil',
   'inlineComment.toast.selectSessionToSave': 'Yorumu kaydetmek için bir session seçin',
   'inlineComment.toast.noRoom': 'Yorum kaydedilemedi: gönderilmemiş yorumlar kullanılabilir alanın tamamını doldurdu. Bu session\'da veya başka bir session\'da bazılarını gönderin ya da silin, sonra yeniden deneyin.',
+  'inlineComment.toast.emptyEdit': 'Mesaj gönderilmedi: {file} için düzenlenen yorum boş. Metin ekleyin veya yorumu kaldırın.',
   'header.sourceControl.connectedWithLogin': '{provider}: {login}',
   'header.sourceControl.connected': '{provider} bağlandı',
   'header.sourceControl.avatarWithLogin': '{login} avatarı',

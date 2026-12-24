@@ -50,6 +50,9 @@ turn projection and scroll-follow policy.
   mount virtualized rows. Page frames and lazy Markdown can appear later, so
   resolution waits for them. Long answers advance through their mounted slices
   after releasing the first-row navigation hold to avoid competing scrolls.
+- A press outside a popover whose comment is being edited, on its own mark or on
+  another one saves the change, since pressing Send is such a press. A refused save keeps the editor open; Escape
+  discards.
 - Desktop mark popovers wait for a resting pointer and remain open across the
   corridor between mark and popover. Position checks cross portals reliably.
   Touch taps ending a selection leave it to the selection menu. Page marks use

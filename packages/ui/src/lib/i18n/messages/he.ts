@@ -2140,6 +2140,7 @@ export const dict = {
   'inlineComment.actions.deleteComment': 'מחק הערה',
   'inlineComment.toast.selectSessionToSave': 'יש לבחור הפעלה כדי לשמור את ההערה',
   'inlineComment.toast.noRoom': 'לא ניתן לשמור את ההערה: הערות שלא נשלחו תפסו את כל המקום הזמין. יש לשלוח או למחוק חלק מהן, בהפעלה הזו או באחרת, ולנסות שוב.',
+  'inlineComment.toast.emptyEdit': 'ההודעה לא נשלחה: ההערה הערוכה על {file} ריקה. יש להוסיף טקסט או להסיר את ההערה.',
   'header.services.openWithCurrent': 'פתח מחשב, שימוש ו-MCP (נוכחי: {current})',
   'header.services.open': 'פתח שירותים, שימוש ו-MCP',
   'header.services.title': 'שירותים',

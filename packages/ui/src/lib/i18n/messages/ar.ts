@@ -2141,6 +2141,7 @@ export const dict: Record<I18nKey, string> = {
   'inlineComment.actions.deleteComment': 'حذف التعليق',
   'inlineComment.toast.selectSessionToSave': 'اختر جلسة لحفظ التعليق',
   'inlineComment.toast.noRoom': 'تعذّر حفظ التعليق: استهلكت التعليقات غير المرسلة المساحة المتاحة. أرسل بعضها أو احذفه، في هذه الجلسة أو في جلسة أخرى، ثم حاول مرة أخرى.',
+  'inlineComment.toast.emptyEdit': 'لم تُرسل الرسالة: التعليق المعدّل على {file} فارغ. أضف نصًا أو أزل التعليق.',
   'header.services.openWithCurrent': 'فتح الجهاز والاستخدام وMCP (الحالي: {current})',
   'header.services.open': 'فتح الخدمات والاستخدام وMCP',
   'header.services.title': 'الخدمات',

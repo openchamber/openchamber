@@ -2281,6 +2281,7 @@ export const dict: Record<I18nKey, string> = {
   'inlineComment.actions.deleteComment': 'コメントを削除',
   'inlineComment.toast.selectSessionToSave': 'コメントを保存するセッションを選択してください',
   'inlineComment.toast.noRoom': 'コメントを保存できませんでした。未送信のコメントが使用可能な容量を使い切っています。このセッションまたは別のセッションでいくつか送信または削除してから、もう一度お試しください。',
+  'inlineComment.toast.emptyEdit': 'メッセージは送信されていません。{file} の編集中のコメントが空です。テキストを入力するか、コメントを削除してください。',
   'header.services.openWithCurrent': 'マシン、使用量、MCPを開く（現在: {current}）',
   'header.services.open': 'サービス、使用量、MCPを開く',
   'header.services.title': 'サービス',

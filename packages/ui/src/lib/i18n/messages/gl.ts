@@ -2266,6 +2266,7 @@ export const dict: LocaleDictionary = {
   "inlineComment.actions.deleteComment": "Eliminar o comentario",
   "inlineComment.toast.selectSessionToSave": "Selecciona unha sesión para gardar o comentario",
   "inlineComment.toast.noRoom": "Non se puido gardar o comentario: os comentarios sen enviar ocuparon todo o espazo dispoñible. Envía ou elimina algúns, nesta sesión ou noutra, e téntao de novo.",
+  "inlineComment.toast.emptyEdit": "Mensaxe non enviada: o comentario editado de {file} está baleiro. Engade texto ou retira o comentario.",
   "header.services.openWithCurrent": "Abrir máquina, uso e MCP (actual: {current})",
   "header.services.open": "Abrir servizos, uso e MCP",
   "header.services.title": "Servizos",

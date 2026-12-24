@@ -19,7 +19,7 @@ const withPlanView = async (run: (fixture: PlanFixture) => Promise<void>, option
     Element: dom.Element, HTMLElement: dom.HTMLElement, HTMLInputElement: dom.HTMLInputElement, Node: dom.Node,
     Document: dom.Document, Text: dom.Text, Range: dom.Range,
     customElements: dom.customElements, CSSStyleSheet: dom.CSSStyleSheet,
-    Event: dom.Event, CustomEvent: dom.CustomEvent, KeyboardEvent: dom.KeyboardEvent, MouseEvent: dom.MouseEvent,
+    Event: dom.Event, CustomEvent: dom.CustomEvent, KeyboardEvent: dom.KeyboardEvent, MouseEvent: dom.MouseEvent, InputEvent: dom.InputEvent,
     MutationObserver: dom.MutationObserver, ResizeObserver: dom.ResizeObserver,
     getComputedStyle: dom.getComputedStyle.bind(dom), requestAnimationFrame: dom.requestAnimationFrame.bind(dom),
     cancelAnimationFrame: dom.cancelAnimationFrame.bind(dom), IS_REACT_ACT_ENVIRONMENT: true,
@@ -121,6 +121,46 @@ test('an open plan takes agent saves and file edits while clean and keeps unsave
     expect(writes).toEqual(['# Plan A\n\nAgent edit\nMine']);
     expect(stored.raw).toBe('# Plan A\n\nAgent edit\nMine');
   }, { viewMode: 'edit' });
+});
+
+test('a press outside keeps an emptied edit of a saved plan comment', async () => {
+  const { useInputStore } = await import('@/sync/input-store');
+  const { useInlineCommentDraftStore } = await import('@/stores/useInlineCommentDraftStore');
+  useInputStore.setState({ composerAddress: { inline: { directory: '/plan-fixture', sessionKey: 'ses_plan' }, attachments: null } });
+  try {
+    await withPlanView(async ({ host, wait }) => {
+      const lineNumber = [...host.querySelectorAll('.cm-lineNumbers .cm-gutterElement')].find((element) => element.textContent === '3');
+      if (!lineNumber) throw new Error('Missing line number');
+      await act(async () => {
+        lineNumber.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
+        document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+      });
+      await wait(30);
+      const type = (text: string) => act(async () => {
+        const field = host.querySelector<HTMLTextAreaElement>('[data-comment-input] textarea');
+        if (!field) throw new Error(`Missing comment field: ${host.textContent}`);
+        Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value')?.set?.call(field, text);
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      const press = async (label: string) => {
+        const button = host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+        if (!button) throw new Error(`Missing ${label}`);
+        await act(async () => { button.click(); });
+        await wait(30);
+      };
+      await type('old words');
+      await press('Attach');
+      await press('Edit comment');
+      await type('');
+      await wait(120);
+      await act(async () => { document.body.click(); });
+      await wait(30);
+      expect(host.querySelector<HTMLTextAreaElement>('[data-comment-input] textarea')?.value).toBe('');
+    }, { viewMode: 'edit' });
+  } finally {
+    useInlineCommentDraftStore.setState({ drafts: {} });
+    useInputStore.setState({ composerAddress: null });
+  }
 });
 
 test('a plan opens to read without repeating its title, and an empty one opens to be written', async () => {

@@ -2285,6 +2285,7 @@ export const dict = {
   'inlineComment.actions.deleteComment': 'Delete comment',
   'inlineComment.toast.selectSessionToSave': 'Select a session to save comment',
   'inlineComment.toast.noRoom': 'Couldn\'t save the comment: unsent comments have used up the available space. Send or delete some, in this session or another, then try again.',
+  'inlineComment.toast.emptyEdit': 'Message not sent: the edited comment on {file} is empty. Add text to it or remove the comment.',
   'header.services.openWithCurrent': 'Open machine, usage and MCP (current: {current})',
   'header.services.open': 'Open services, usage and MCP',
   'header.services.title': 'Services',

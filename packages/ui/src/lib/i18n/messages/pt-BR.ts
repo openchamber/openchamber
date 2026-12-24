@@ -2266,6 +2266,7 @@ export const dict: Record<I18nKey, string> = {
   "inlineComment.actions.deleteComment": "Excluir comentário",
   "inlineComment.toast.selectSessionToSave": "Selecione uma sessão para salvar o comentário",
   "inlineComment.toast.noRoom": "Não foi possível salvar o comentário: os comentários não enviados ocuparam todo o espaço disponível. Envie ou exclua alguns, nesta sessão ou em outra, e tente novamente.",
+  "inlineComment.toast.emptyEdit": "Mensagem não enviada: o comentário editado em {file} está vazio. Adicione texto ou remova o comentário.",
   "header.services.openWithCurrent": "Abrir máquina, uso e MCP (atual: {current})",
   "header.services.open": "Abrir serviços, uso e MCP",
   "header.services.title": "Serviços",

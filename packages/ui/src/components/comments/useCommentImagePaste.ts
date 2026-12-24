@@ -1,6 +1,5 @@
 import React from 'react';
 
-import { toast } from '@/components/ui';
 import {
   assignImageAttachmentFilenames,
   buildAttachmentCitationText,
@@ -12,6 +11,7 @@ import { heldCommentImageNames, type CommentImages } from '@/lib/unfinishedComme
 import { useInputStore } from '@/sync/input-store';
 import { readComposerAttachmentTarget } from '@/hooks/useComposerAddress';
 import type { ChatDraftIdentity } from '@/lib/chatDraftPersistence';
+import { attachCommentImages, reportCommentImageFailure } from './openCommentEdits';
 
 const clipboardImages = (data: DataTransfer): File[] => {
   const images = new Map<string, File>();
@@ -63,17 +63,20 @@ export const useCommentImagePaste = (initialImages?: CommentImages) => {
   }, []);
 
   const attachCitedImages = React.useCallback(async (commentText: string, target: ChatDraftIdentity | null = readComposerAttachmentTarget()): Promise<void> => {
-    const cited = Array.from(pendingRef.current)
-      .filter(([filename]) => commentText.includes(buildAttachmentCitationText([filename])))
-      .map(([, file]) => file);
+    const images = new Map(pendingRef.current);
     pendingRef.current.clear();
     pendingFilenamesRef.current.clear();
+    if (await attachCommentImages(images, commentText, target) === false) reportCommentImageFailure(t('chat.chatInput.toast.clipboardAttachFailed'));
+  }, [t]);
 
-    const { addAttachedFile } = useInputStore.getState();
-    for (const file of cited) {
-      const attached = await addAttachedFile(file, target).catch(() => false);
-      if (!attached) toast.error(t('chat.chatInput.toast.clipboardAttachFailed'));
-    }
+  const landingRef = React.useRef<Promise<boolean> | null>(null);
+  const landCitedImages = React.useCallback((commentText: string): Promise<boolean> | null => {
+    landingRef.current ??= attachCommentImages(pendingRef.current, commentText, readComposerAttachmentTarget())?.then((landed) => {
+      landingRef.current = null;
+      if (!landed) reportCommentImageFailure(t('chat.chatInput.toast.clipboardAttachFailed'));
+      return landed;
+    }) ?? null;
+    return landingRef.current;
   }, [t]);
 
   const discardPastedImages = React.useCallback(() => {
@@ -93,6 +96,7 @@ export const useCommentImagePaste = (initialImages?: CommentImages) => {
   return {
     takePastedImages,
     attachCitedImages,
+    landCitedImages,
     discardPastedImages,
     snapshotPastedImages,
     adoptPastedImages,

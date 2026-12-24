@@ -2266,6 +2266,7 @@ export const dict: Record<I18nKey, string> = {
   "inlineComment.actions.deleteComment": "Видалити коментар",
   "inlineComment.toast.selectSessionToSave": "Виберіть сесію, щоб зберегти коментар",
   "inlineComment.toast.noRoom": "Не вдалося зберегти коментар: ненадіслані коментарі зайняли весь доступний простір. Надішліть або видаліть деякі з них у цій чи іншій сесії та спробуйте ще раз.",
+  "inlineComment.toast.emptyEdit": "Повідомлення не надіслано: відредагований коментар до {file} порожній. Додайте текст або вилучіть коментар.",
   "header.services.openWithCurrent": "Відкрити машину, використання та MCP (поточна: {current})",
   "header.services.open": "Відкрити сервіси, використання та MCP",
   "header.services.title": "Сервіси",
