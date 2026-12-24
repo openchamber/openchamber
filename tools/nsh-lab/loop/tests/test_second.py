@@ -215,6 +215,63 @@ class Routing(unittest.TestCase):
         self.assertEqual(forget.call_count, 8)
 
 
+class Checks(unittest.TestCase):
+    """`loop gate`, whose types may be compared on the second machine."""
+
+    def run_gate(self, types, rest=0, changed=("packages/nsh/src/a.ts",), room=True, aside=False, there=None):
+        """The exit code, what ran where, and whether the tree counts as checked."""
+        ran = []
+
+        def alone(name, root, verb, arguments, to, tree):
+            ran.append("types there")
+            if isinstance(types, SystemExit):
+                raise types
+            return types
+
+        def send(name, root, arguments, version=None):
+            ran.append(" ".join(arguments) + (" aside" if name.startswith("pair_") else ""))
+            return rest
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / ".openchamber-nsh/land").mkdir(parents=True)
+            way = Path(folder) / "second.sh"
+            way.write_text("#!/bin/sh\n")
+            way.chmod(0o755)
+            with contextlib.ExitStack() as patches:
+                for patch in (mock.patch.object(loop.Path, "home", return_value=Path(folder)), mock.patch.object(loop, "SECOND", [str(way)]), mock.patch.object(loop, "ASIDE", aside),
+                              mock.patch.object(loop, "come_back"), mock.patch.object(loop, "place_there", there or mock.Mock()), mock.patch.object(loop, "forget"), mock.patch.object(loop, "base_of", return_value=TIP),
+                              mock.patch.object(loop, "edits", return_value=list(changed)), mock.patch.object(loop, "has_room", return_value=room),
+                              mock.patch.object(loop, "alone", alone), mock.patch.object(loop, "send", send), contextlib.redirect_stdout(io.StringIO())):
+                    patches.enter_context(patch)
+                with self.assertRaises(SystemExit) as stopped:
+                    loop.gate("gate", "chat", Path("/copy"), "tree", None, None)
+                return stopped.exception.code, ran, (Path(folder) / ".openchamber-nsh/land/gates/tree").exists()
+
+    def test_types_go_over_and_the_rest_stays(self):
+        self.assertEqual(self.run_gate(0), (0, ["types there", "gate --typed"], True))
+        self.assertEqual(self.run_gate(0, aside=True), (0, ["types there", "gate --typed aside"], True))
+
+    def test_errors_in_types_or_in_the_rest_refuse_the_change(self):
+        self.assertEqual(self.run_gate(1), (10, ["types there", "gate --typed"], False))
+        self.assertEqual(self.run_gate(0, 10), (10, ["types there", "gate --typed"], False))
+        self.assertEqual(self.run_gate(1, 1), (10, ["types there", "gate --typed"], False), "the other checks broke off")
+        self.assertEqual(self.run_gate(1, 255), (255, ["types there", "gate --typed"], False), "a server that is gone blames nobody")
+
+    def test_nothing_starts_after_the_signal_that_broke_it_off(self):
+        ending = []
+
+        def place_there(root, quiet):
+            ending.append(15)
+            raise SystemExit(143)
+        with mock.patch.object(loop, "ENDING", ending):
+            code, ran, passed = self.run_gate(0, there=place_there)
+        self.assertEqual((code, ran, passed), (143, [], False))
+
+    def test_the_server_does_all_when_the_second_machine_cannot(self):
+        self.assertEqual(self.run_gate(SystemExit(255)), (0, ["types there", "gate"], True))
+        self.assertEqual(self.run_gate(0, room=False), (0, ["gate"], True))
+        self.assertEqual(self.run_gate(0, changed=["packages/nsh/ext/a/src/lib.rs"]), (0, ["gate"], True))
+
+
 class Machine(unittest.TestCase):
     """What the second machine takes and keeps."""
 

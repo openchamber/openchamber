@@ -286,6 +286,8 @@ def on_second(kind, root, where, work, places=(), promised=False):
     def in_use():
         with contextlib.suppress(SystemExit):
             place_there(root, QUIET)  # Work over there leaves no trace in the copy's place, which would be closed under its author.
+        if ENDING:
+            sys.exit(128 + ENDING[0])
     try:
         in_use()
         found = work(SECOND)
@@ -314,10 +316,10 @@ ASIDE = "NSH_LOOP_ASIDE" in os.environ
 ENDING = []
 
 
-def edits(root):
-    """What this copy changes on its base, or None if Git here doesn't know the base."""
+def edits(root, tree=None):
+    """What this copy, or the tree it hands over, changes on its base. None if Git here doesn't know the base."""
     base = base_of(root)
-    return git("diff", "--name-only", "-z", "--no-renames", base, tree_now()).split("\0")[:-1] if base and git("cat-file", "-t", base, check=False) else None
+    return git("diff", "--name-only", "-z", "--no-renames", base, tree or tree_now()).split("\0")[:-1] if base and git("cat-file", "-t", base, check=False) else None
 
 
 def only_server(name, verb, arguments, changed):
@@ -730,7 +732,7 @@ def main():
     if verb == "probe":
         sys.exit(probe(name, root, caller, arguments, own))
     if verb in ("lint", "gate"):
-        return gate(verb, name, root, arguments[0] if arguments else tree_now(), own)
+        return gate(verb, name, root, arguments[0] if arguments else tree_now(), own, where)
     if verb not in ("show", "bundle", "test", "types", "pair", "sh"):
         sys.exit(__doc__)
     if verb == "pair" and "--before" in arguments:
@@ -826,21 +828,43 @@ def probe(name, root, caller, arguments, own):
     return code
 
 
-def gate(verb, name, root, tree, own):
-    """`land submit` asks for exactly the tree it hands over. What passed once is not checked again."""
+def gate(verb, name, root, tree, own, where):
+    """`land submit` asks for exactly the tree it hands over. What passed once is not checked again. The types are most of it and
+    may be compared on the second machine. The rest compares with the landing's Git, which only the build server has."""
     passed = Path.home() / ".openchamber-nsh/land/gates" / tree
     if not own and passed.exists():
         print("This tree already passed its own checks")
         return
     if not own and not ASIDE:
         come_back(root, moves=False)  # `land submit` asks for the tree it holds, so nothing may move here. The round checks it then.
-    code = 94 if ASIDE and not own else send(name, root, [verb], version=tree)
-    if code == 94:
+
+    def here(*typed):
+        code = 94 if ASIDE and not own else send(name, root, [verb, *typed], version=tree)
+        if code != 94:
+            return code
         isolated = "pair_" + uuid.uuid4().hex
         try:
-            code = send(isolated, root, [verb], version=tree)
+            return send(isolated, root, [verb, *typed], version=tree)
         finally:
             forget(isolated)
+
+    if verb != "gate" or own:
+        code = here()
+    else:
+        errors = []
+
+        def there(to):
+            errors.append(alone(name, root, "types", [], to, tree))
+            return "typed"
+        changed = edits(root, tree)
+        if only_server(name, "pair", [], changed):  # Like a pair this leaves out what `loop sh` changed.
+            where = "server"
+        shared = any(path.startswith("packages/ui/") for path in changed or [])
+        code = either("types_ui" if shared else "types", root, where, there, here)
+        if code == "typed":
+            code = here("--typed")
+            if errors[-1] and code in (0, 1):  # As in the worker: errors count also when the other checks broke off.
+                code = 10  # FOUND in worker.py.
     if verb == "gate" and not code and not own:
         passed.parent.mkdir(exist_ok=True)
         passed.touch()

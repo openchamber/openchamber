@@ -1502,10 +1502,11 @@ def types(place):
     return int(bool(code))
 
 
-def gate(place):
-    """What the landing queue would refuse this change for by itself: its types, and the findings, comments and file sizes it
-    adds. The checkout has no Git, so the checks get a folder of their own that borrows the landing's objects."""
-    wrong = types(place)
+def gate(place, typed=False):
+    """What the landing queue would refuse this change for by itself: its types, unless the second machine compared them, and the
+    findings, comments and file sizes it adds. The checkout has no Git, so the checks get a folder of their own that borrows the
+    landing's objects."""
+    wrong = 0 if typed else types(place)
     if wrong == KILLED:
         return wrong
     wait_for_memory("gate", place)
@@ -2495,7 +2496,7 @@ def command(place, verb, rest):
         place.save(shown=None, shell=True)
         return place.run(rest[0])
     return {"test": lambda: test(place, rest), "types": lambda: types(place), "pair": lambda: pair(place, rest),
-            "recapture": lambda: recapture(place, rest), "gate": lambda: gate(place), "lint": lambda: lint(place),
+            "recapture": lambda: recapture(place, rest), "gate": lambda: gate(place, "--typed" in rest), "lint": lambda: lint(place),
             "probe": lambda: probe(place, rest), "probed": lambda: probed(place, rest)}[verb]()
 
 
