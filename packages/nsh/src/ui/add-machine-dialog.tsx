@@ -5,7 +5,7 @@ import { captureRuntimeInstance } from "@/lib/runtime-switch";
 
 import { t } from "../lib/i18n";
 import { Button } from "./button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "./dialog/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogRootContext, DialogTitle } from "./dialog/dialog";
 import { Input } from "./input/input";
 import { SettingsCheckboxRow, SettingsChipGroup, SettingsStackedField } from "./settings-section";
 import { SettingsStackedPanels } from "./settings-stacked-panels";
@@ -38,6 +38,7 @@ export type AddMachineDialogProps = {
 const part = (testID: string | undefined, name: string) => (testID ? `${testID}-${name}` : undefined);
 
 export function AddMachineDialog(props: AddMachineDialogProps) {
+  const overDialog = DialogRootContext() !== null;
   const method = signal<Method>("pairing");
   const install = signal(false);
   const adding = signal(false);
@@ -100,7 +101,7 @@ export function AddMachineDialog(props: AddMachineDialogProps) {
         if (!open && !adding()) props.onClose();
       }}
     >
-      <DialogContent testID={props.testID} class="sm:max-w-lg" showCloseButton={!adding()} closeOnEscape={!adding()} closeOnBackdropPress={!adding()}>
+      <DialogContent testID={props.testID} backdropTestID={part(props.testID, "backdrop")} class="sm:max-w-lg" showCloseButton={!adding()} closeOnEscape={!adding()} closeOnBackdropPress={!overDialog && !adding()}>
         <DialogHeader>
           <DialogTitle>{t("settings.machines.add.title")}</DialogTitle>
           <DialogDescription class="hidden">{t("settings.machines.description")}</DialogDescription>

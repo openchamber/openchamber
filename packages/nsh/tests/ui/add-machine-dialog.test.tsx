@@ -71,4 +71,18 @@ describe("AddMachineDialog", () => {
     await app.press(id("cancel"));
     expect(probeCount(app, `${ADD_MACHINE_ID}:close`)).toBe(1);
   });
+
+  test("a press outside closes it on its own, but over another dialog it stays with the typed link", async () => {
+    const alone = await openUnit("add-machine-dialog", frame);
+    await alone.press(id("backdrop"), { position: { x: 3, y: 3 } });
+    expect(probeCount(alone, `${ADD_MACHINE_ID}:close`)).toBe(1);
+
+    const nested = await openUnit("add-machine-dialog", frame, { nested: "true" });
+    await nested.type(id("link"), "oc://pair/abc");
+    await nested.press(id("backdrop"), { position: { x: 3, y: 3 } });
+    expect(probeCount(nested, `${ADD_MACHINE_ID}:close`)).toBe(0);
+    expect(nested.value(id("link"))).toBe("oc://pair/abc");
+    await nested.press(id("cancel"));
+    expect(probeCount(nested, `${ADD_MACHINE_ID}:close`)).toBe(1);
+  });
 });
