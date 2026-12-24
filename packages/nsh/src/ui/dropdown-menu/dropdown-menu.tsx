@@ -3,6 +3,7 @@ import type { Bounds, JSX, ViewRef } from "nsh";
 import { Menu, MenuItem, MenuSeparator, Popover, Submenu } from "nsh/base";
 import type { Align, MenuProps, OpenChangeReason, Placement } from "nsh/base";
 
+import { DialogCollisionBoundary } from "../dialog/collision-boundary";
 import { FLOATING_SHADOW } from "../elevation";
 import { FOCUS_FILL } from "../focus";
 import { Icon } from "../icon";
@@ -153,6 +154,7 @@ export type DropdownMenuProps = {
   collisionPadding?: number;
   collisionSide?: MenuProps["collisionSide"];
   constrainToMain?: boolean;
+  portalToBody?: boolean;
   /** The popup was placed: its side, its frame in the root view (its whole box) and the room on that side. */
   onPosition?: (event: { placement: Placement; bounds: Bounds; available: { width: number; height: number } }) => void;
   contentClass?: string;
@@ -179,6 +181,7 @@ export function DropdownMenu(props: DropdownMenuProps) {
   const side = () => props.side ?? "bottom";
   const align = () => props.align ?? "start";
   const main = MainCollisionBoundary();
+  const dialog = DialogCollisionBoundary();
   return (
     <Menu
       testID={props.testID}
@@ -191,7 +194,7 @@ export function DropdownMenu(props: DropdownMenuProps) {
       alignOffset={props.alignOffset ?? 0}
       margin={props.margin}
       collisionPadding={props.collisionPadding ?? (props.margin === undefined ? BASE_UI_COLLISION_PADDING : undefined)}
-      collisionBoundary={props.constrainToMain ? main?.() ?? undefined : undefined}
+      collisionBoundary={(props.constrainToMain ? main?.() : props.portalToBody ? null : dialog?.()) ?? undefined}
       collisionSide={props.collisionSide}
       onPosition={props.onPosition ? ({ placement, bounds, available }) => props.onPosition?.({ placement, bounds, available }) : undefined}
       popupClass={[DROPDOWN_MENU_POPUP_CLASS, DROPDOWN_MENU_ORIGIN[side()][align()], props.contentClass].filter(Boolean).join(" ")}
@@ -389,6 +392,7 @@ export type DropdownMenuSubProps = {
 };
 
 export function DropdownMenuSub(props: DropdownMenuSubProps) {
+  const dialog = DialogCollisionBoundary();
   const registry = MenuRegistry();
   const reason = useMenuDisabledReason();
   const disabled = () => Boolean(reason()) || props.disabled === true;
@@ -413,6 +417,8 @@ export function DropdownMenuSub(props: DropdownMenuSubProps) {
         open={props.open}
         offset={-4}
         alignOffset={DROPDOWN_MENU_SUB_ALIGN_OFFSET}
+        collisionPadding={BASE_UI_COLLISION_PADDING}
+        collisionBoundary={dialog?.() ?? undefined}
         popupClass={[DROPDOWN_MENU_SUB_POPUP_CLASS, props.contentClass].filter(Boolean).join(" ")}
         disabled={disabled()}
         onOpenChange={({ open }) => props.onOpenChange?.(open)}

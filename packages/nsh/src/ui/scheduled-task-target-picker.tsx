@@ -205,6 +205,7 @@ export function ScheduledTaskTargetPicker(props: ScheduledTaskTargetPickerProps)
     return (
       <DropdownMenu
         testID={id("menu")}
+        portalToBody
         open={open()}
         onOpenChange={(next) => changeOpen(next)}
         trigger={trigger()}

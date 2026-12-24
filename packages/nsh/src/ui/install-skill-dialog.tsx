@@ -214,6 +214,7 @@ export function InstallSkillDialog(props: InstallSkillDialogProps) {
                 <Text class={`${LABEL} text-foreground`}>{t("settings.skills.catalog.installSkill.field.destination")}</Text>
                 <Select
                   testID={part("destination")}
+                  portalToBody
                   label={locationLabelText(location())}
                   options={locationOptions()}
                   value={location()}
@@ -255,6 +256,7 @@ export function InstallSkillDialog(props: InstallSkillDialogProps) {
                   ) : (
                     <Select
                       testID={part("project")}
+                      portalToBody
                       label={projectLabel()}
                       options={projectOptions()}
                       value={resolvedTargetProjectId() ?? ""}

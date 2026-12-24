@@ -33,6 +33,7 @@ export function ThinkingLevelMenu(props: ThinkingLevelMenuProps) {
       side={props.contentProps?.side}
       align={props.contentProps?.align ?? "start"}
       alignOffset={props.contentProps?.alignOffset}
+      portalToBody={props.contentProps?.portalToBody}
       contentClass={`w-max min-w-[10rem] max-w-[${Math.max(160, windowSize().width - 32)}px]`}
     >
       <View testID={id("heading")} class={PICKER_SECTION_HEADER_CLASS}>

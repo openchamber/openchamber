@@ -159,6 +159,7 @@ export function ReviewFlowDialog(props: ReviewFlowDialogProps) {
         testID={props.testID}
         backdropTestID={id("backdrop")}
         class="max-w-md overflow-visible"
+        clipsPopups={false}
         showCloseButton={false}
         closeOnEscape={!submitting()}
         closeOnBackdropPress={!submitting()}

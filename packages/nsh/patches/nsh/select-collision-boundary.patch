@@ -1,0 +1,119 @@
+diff --git a/crates/nsh-base/src/combobox.rs b/crates/nsh-base/src/combobox.rs
+index fc70688..e1c3c83 100644
+--- a/crates/nsh-base/src/combobox.rs
++++ b/crates/nsh-base/src/combobox.rs
+@@ -521,6 +521,8 @@ pub fn Combobox(props: ComboboxProps, cx: Scope<ComboboxEvent>) -> impl IntoElem
+             align: props.align,
+             offset: props.offset,
+             margin: props.margin,
++            collision_boundary: Prop::from(None::<nsh_core::element::ElementTarget>),
++            collision_padding: Prop::from(None::<nsh_core::EdgeInsets>),
+             popup_class: props.popup_class,
+             popup_style: props.popup_style,
+             popup_starting_class: props.popup_starting_class,
+diff --git a/crates/nsh-base/src/date_picker.rs b/crates/nsh-base/src/date_picker.rs
+index 21c757f..ac85dd3 100644
+--- a/crates/nsh-base/src/date_picker.rs
++++ b/crates/nsh-base/src/date_picker.rs
+@@ -763,6 +763,8 @@ pub fn DatePicker(props: DatePickerProps, cx: Scope<DatePickerEvent>) -> impl In
+         align: props.align,
+         offset: props.offset,
+         margin: props.margin,
++        collision_boundary: Prop::from(None::<nsh_core::element::ElementTarget>),
++        collision_padding: Prop::from(None::<nsh_core::EdgeInsets>),
+         popup_class: props.popup_class,
+         popup_style: props.popup_style,
+         popup_starting_class: props.popup_starting_class,
+diff --git a/crates/nsh-base/src/menu.rs b/crates/nsh-base/src/menu.rs
+index 9de706c..ae26ea4 100644
+--- a/crates/nsh-base/src/menu.rs
++++ b/crates/nsh-base/src/menu.rs
+@@ -3479,6 +3479,14 @@ pub struct SubmenuProps {
+     /// the row, as theirs is).
+     #[prop(default)]
+     pub align_offset: Prop<Points>,
++    /// As a popup: an element it is kept inside as well as the safe area
++    /// (TS: a `ViewRef`; Base UI's and Radix's `collisionBoundary`).
++    #[prop(default)]
++    pub collision_boundary: Prop<Option<ElementTarget>>,
++    /// As a popup: the distance it keeps from each edge of the area it is
++    /// kept in (Base UI's and Radix's `collisionPadding`).
++    #[prop(default)]
++    pub collision_padding: Prop<Option<EdgeInsets>>,
+     /// As a popup: its own classes instead of its menu's `popupClass` (a
+     /// submenu narrower than its menu, as Base UI's and Radix's
+     /// `SubContent` takes classes of its own). Its states' looks stay its
+@@ -4004,6 +4012,8 @@ pub fn Submenu(props: SubmenuProps, cx: Scope<SubmenuEvent>) -> impl IntoElement
+                     .anchor_beside(&anchor, &edges)
+                     .offset(props.offset)
+                     .align_offset(props.align_offset)
++                    .collision_boundary(props.collision_boundary)
++                    .collision_padding(props.collision_padding)
+                     .placement(Placement::Right)
+                     .align(Align::Start)
+                     .role(AccessibilityRole::Menu)
+diff --git a/crates/nsh-base/src/popup.rs b/crates/nsh-base/src/popup.rs
+index f1dd1d4..9d2b421 100644
+--- a/crates/nsh-base/src/popup.rs
++++ b/crates/nsh-base/src/popup.rs
+@@ -20,7 +20,11 @@
+ 
+ use std::{rc::Rc, time::Duration};
+ 
+-use nsh_core::{element::Style, prelude::*};
++use nsh_core::{
++    EdgeInsets,
++    element::{ElementTarget, Style},
++    prelude::*,
++};
+ 
+ use crate::roving::leave_bar;
+ 
+@@ -799,6 +803,8 @@ pub(crate) struct DropdownFrame {
+     pub(crate) align: Prop<Align>,
+     pub(crate) offset: Prop<Points>,
+     pub(crate) margin: Prop<Points>,
++    pub(crate) collision_boundary: Prop<Option<ElementTarget>>,
++    pub(crate) collision_padding: Prop<Option<EdgeInsets>>,
+     pub(crate) popup_class: Prop<Option<SharedString>>,
+     pub(crate) popup_style: Prop<Style>,
+     /// The desktop popup's states' looks (a sheet keeps its motion).
+@@ -1016,6 +1022,8 @@ pub(crate) fn dropdown(
+             .align(frame.align)
+             .offset(frame.offset)
+             .margin(frame.margin)
++            .collision_boundary(frame.collision_boundary)
++            .collision_padding(frame.collision_padding)
+             // A list as wide as the trigger, unless the app's popup style
+             // sets a width (`gpui-component`'s `menu_width`); a calendar
+             // at least that wide.
+diff --git a/crates/nsh-base/src/select.rs b/crates/nsh-base/src/select.rs
+index b9fefbf..eb20368 100644
+--- a/crates/nsh-base/src/select.rs
++++ b/crates/nsh-base/src/select.rs
+@@ -284,6 +284,16 @@ pub struct SelectProps {
+     /// Desktops: the distance it keeps from the edges of the safe area.
+     #[prop(default)]
+     pub margin: Prop<Points>,
++    /// Desktops: an element the list is kept inside as well as the safe
++    /// area (TS: a `ViewRef`; Base UI's and Radix's `collisionBoundary`), as
++    /// a dialog's list stays inside the dialog.
++    #[prop(default)]
++    pub collision_boundary: Prop<Option<nsh_core::element::ElementTarget>>,
++    /// Desktops: the distance it keeps from each edge of the area it is
++    /// kept in, instead of `margin` (Base UI's and Radix's
++    /// `collisionPadding`).
++    #[prop(default)]
++    pub collision_padding: Prop<Option<nsh_core::EdgeInsets>>,
+     /// Desktops: the list opens with the chosen item's row over the
+     /// trigger, the rows before it above (`true`), or on the `placement`
+     /// side of the trigger (`false`). Left out, the platform's way: over
+@@ -688,6 +698,8 @@ pub fn Select(props: SelectProps, cx: Scope<SelectEvent>) -> impl IntoElement {
+             align: props.align,
+             offset: props.offset,
+             margin: props.margin,
++            collision_boundary: props.collision_boundary,
++            collision_padding: props.collision_padding,
+             popup_class: props.popup_class,
+             popup_style: props.popup_style,
+             popup_starting_class: props.popup_starting_class,

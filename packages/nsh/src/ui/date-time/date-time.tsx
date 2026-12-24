@@ -3,11 +3,13 @@ import type { InputRef } from "nsh";
 import { Input, Popover, Select } from "nsh/base";
 
 import { Button } from "../button";
+import { DialogCollisionBoundary } from "../dialog/collision-boundary";
 import { DropdownTrigger } from "../dropdown-trigger/dropdown-trigger";
 import { FLOATING_SHADOW } from "../elevation";
 import { Edge } from "../edge";
 import { Icon } from "../icon";
 import { FieldEdges } from "../input/input";
+import { COLLISION_PADDING } from "../select";
 import { calendarPreferences } from "./calendar-preferences";
 import type { TimeFormatPreference, WeekStartPreference } from "./calendar-preferences";
 
@@ -137,6 +139,7 @@ const TIME_FIELD =
   "h-6 w-7 shrink-0 rounded-[4px] bg-transparent text-center font-mono text-[14px] tabular-nums text-foreground focus:bg-interactive-hover";
 
 export function TimePill(props: TimePillProps) {
+  const dialog = DialogCollisionBoundary();
   const parts = computed(() => parse24hTime(props.value));
   const hourDraft = signal<string | null>(null);
   const minuteDraft = signal<string | null>(null);
@@ -345,7 +348,10 @@ export function TimePill(props: TimePillProps) {
           onChange={({ value }) => {
             if (value === "AM" || value === "PM") setPeriod(value);
           }}
+          align="center"
           offset={4}
+          collisionPadding={COLLISION_PADDING}
+          collisionBoundary={dialog?.() ?? undefined}
           trigger={
             <View testID={partID("period")} class="ms-1 h-6 min-h-6 flex-row items-center gap-1.5 rounded-[7px] ps-2 pe-1 text-[13.5px] leading-[20px] whitespace-nowrap hover:bg-time-period-bg-hover">
               <Text testID={partID("period-value")} class="text-foreground">{parts().meridiem === "PM" ? props.pmLabel : props.amLabel}</Text>

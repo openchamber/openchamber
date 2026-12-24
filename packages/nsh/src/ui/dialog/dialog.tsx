@@ -1,6 +1,7 @@
 import { computed, context, effect, signal, Text, untracked, View } from "nsh";
 import type { JSX, ViewProps, ViewRef } from "nsh";
 import { Dialog as BaseDialog } from "nsh/base";
+import { DialogCollisionBoundary } from "./collision-boundary";
 import { DialogFocusScopeContext, initialFocusTarget } from "./focus-scope";
 import type { DialogFocusTarget } from "./focus-scope";
 import { dialogGrowth } from "./growth";
@@ -106,6 +107,7 @@ export type DialogContentProps = {
   /** Laid over the dialog's box (not its backdrop) while it is open: a region that
    * tracks the box, such as WorkStatusPopupRegion. */
   boxOverlay?: JSX.Element;
+  clipsPopups?: boolean;
   rim?: "shadow";
   class?: string;
   layerClass?: string;
@@ -173,6 +175,7 @@ export function DialogContent(props: DialogContentProps) {
   };
   const focusScope = { preferred: add(preferred), field: add(fields) };
   let box: ViewRef | null = null;
+  const boundary = signal<ViewRef | null>(null);
   let focusedInside = false;
   // The box is a focus stop only while it holds the focus, as React's popup (tabindex -1)
   // takes it without joining the Tab order.
@@ -239,7 +242,7 @@ export function DialogContent(props: DialogContentProps) {
       style={props.layerStyle}
     >
       <View
-        ref={(node) => { box = node; }}
+        ref={(node) => { box = node; boundary.set(node); }}
         testID={props.testID}
         class={`${popupClass()} ${growthClass()}`}
         onLayout={onLayout}
@@ -251,7 +254,9 @@ export function DialogContent(props: DialogContentProps) {
         {props.boxOverlay && (root?.open() ?? true) ? props.boxOverlay : null}
         <InputEscapeAction.Provider value={root ? escape : null}>
           <DialogFocusScopeContext.Provider value={focusScope}>
-            <SurfaceContext.Provider value={surface}>{props.children}</SurfaceContext.Provider>
+            <DialogCollisionBoundary.Provider value={props.clipsPopups === false ? null : boundary}>
+              <SurfaceContext.Provider value={surface}>{props.children}</SurfaceContext.Provider>
+            </DialogCollisionBoundary.Provider>
           </DialogFocusScopeContext.Provider>
         </InputEscapeAction.Provider>
         {props.showCloseButton === false ? null : (

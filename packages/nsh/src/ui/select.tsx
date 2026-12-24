@@ -2,6 +2,7 @@ import { platform, signal, Text, View } from "nsh";
 import type { JSX } from "nsh";
 import { Popover, Select as BaseSelect } from "nsh/base";
 
+import { DialogCollisionBoundary } from "./dialog/collision-boundary";
 import { DROPDOWN_MENU_ORIGIN } from "./dropdown-menu/dropdown-menu";
 import { MenuTooltipScope, useMenuTooltipScope } from "./dropdown-menu/menu-window-dismiss";
 import { FLOATING_SHADOW } from "./elevation";
@@ -34,10 +35,12 @@ export type SelectProps = {
   fitMaxWidth?: number;
   testID?: string;
   popover?: boolean;
+  portalToBody?: boolean;
 };
 
 // React's SelectContent is at least 8rem wide (min-w-[8rem]) as well as at least its trigger, unless it fits its content.
 const POPUP_MIN_WIDTH = 128;
+export const COLLISION_PADDING = { top: 4, right: 8, bottom: 4, left: 8 };
 // With fitContent React's popup is as wide as its widest row (w-max min-w-0), whatever its trigger. The host sizes a
 // popup by its trigger unless told, so it is pinned to the widest row content measured: + the row's ps-2 / pe-8, the
 // list's p-1 on both sides and the popup's pr-1.5. A caller's min-w class still wins over it.
@@ -46,6 +49,8 @@ const FIT_CONTENT_CHROME = 8 + 32 + 8 + 6;
 const sheetList = () => platform.idiom === "phone" || platform.idiom === "pad";
 
 export function Select(props: SelectProps) {
+  const dialog = DialogCollisionBoundary();
+  const boundary = () => props.portalToBody ? null : dialog?.();
   const own = signal<string | null>(props.defaultValue ?? null);
   const ownOpen = signal(props.defaultOpen ?? false);
   const tooltipScope = useMenuTooltipScope(() => props.open ?? ownOpen());
@@ -79,7 +84,8 @@ export function Select(props: SelectProps) {
         placement={props.side ?? "bottom"}
         align={props.align ?? "start"}
         offset={props.sideOffset ?? 4}
-        margin={8}
+        collisionPadding={COLLISION_PADDING}
+        collisionBoundary={boundary() ?? undefined}
         popupClass={`relative rounded-xl bg-oc-glass-popover pr-1.5 text-surface-elevated-foreground antialiased backdrop-blur-[22px] dark:backdrop-blur-[26px] transition duration-[251ms] ease-[cubic-bezier(0.26,0.2,0.13,1)] motion-reduce:transition-opacity ${FLOATING_SHADOW} ${DROPDOWN_MENU_ORIGIN[props.side ?? "bottom"][props.align ?? "start"]} ${props.popupClass ?? ""}`}
         popupStyle={{ minWidth: Math.max(155, triggerWidth() + 30) }}
         trigger={
@@ -144,6 +150,8 @@ export function Select(props: SelectProps) {
       placement={props.side ?? "bottom"}
       align={props.align ?? "center"}
       offset={props.sideOffset ?? 4}
+      collisionPadding={COLLISION_PADDING}
+      collisionBoundary={boundary() ?? undefined}
       cover={false}
       onChange={({ value: next }) => {
         if (next === null) return;

@@ -61,6 +61,7 @@ export function AgentSelector(props: AgentSelectorProps) {
   return (
     <Select
       testID={props.testID ?? props.id}
+      portalToBody={props.portalToBody}
       options={options()}
       value={value()}
       onValueChange={(next) => props.onChange(next)}

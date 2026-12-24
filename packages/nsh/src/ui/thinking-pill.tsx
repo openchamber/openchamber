@@ -55,7 +55,7 @@ export function ThinkingPill(props: ThinkingPillProps) {
     <ThinkingPillTrigger testID={props.testID} value={props.value} disabled={props.disabled} isMobile={props.isMobile} />
   );
   return () => props.disabled ? trigger() : (
-    <DropdownMenu defaultOpen={props.defaultOpen} trigger={trigger()} align="start" contentClass="max-w-[220px]">
+    <DropdownMenu portalToBody defaultOpen={props.defaultOpen} trigger={trigger()} align="start" contentClass="max-w-[220px]">
       <ThinkingOption
         testID={id("default")}
         label={t(DEFAULT_KEY)}

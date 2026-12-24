@@ -114,6 +114,7 @@ export function CanonicalProviderPicker(props: CanonicalProviderPickerProps) {
       <View class="w-full max-w-full" onLayout={(event) => anchorWidth.set(event.bounds.size.width)}>
         <DropdownMenu
           testID={partID("content")}
+          portalToBody
           open={open()}
           onOpenChange={(next) => changeOpen(next)}
           align="start"

@@ -101,6 +101,7 @@ export function LongVoicePicker(props: LongVoicePickerProps) {
   const desktop = () => (
     <DropdownMenu
       testID={part("menu")}
+      portalToBody
       open={open()}
       onOpenChange={changeOpen}
       align="start"

@@ -91,6 +91,7 @@ export function AskOtherModelsDialog(props: AskOtherModelsDialogProps) {
         testID={id("popup")}
         backdropTestID={id("backdrop")}
         class="max-w-lg overflow-visible"
+        clipsPopups={false}
         layerStyle={{ direction: direction() }}
         showCloseButton={false}
       >

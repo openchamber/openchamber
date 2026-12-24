@@ -367,6 +367,7 @@ export function ModelSelector(props: ModelSelectorProps) {
     const modelMenu = (
       <DropdownMenu
         testID={part(props.testID, "menu")}
+        portalToBody={props.dropdownPortalToBody}
         trigger={trigger}
         open={canOpen() && dropdownOpen()}
         onOpenChange={(open) => {
@@ -386,6 +387,7 @@ export function ModelSelector(props: ModelSelectorProps) {
       <View testID={part(props.testID, "group")} class="-ms-1.5 min-w-0 max-w-full flex-row items-center self-start">
         {modelMenu}
         <ThinkingLevelMenu
+          contentProps={{ portalToBody: props.dropdownPortalToBody }}
           variants={currentVariants()}
           value={normalizedVariant()}
           onSelect={onVariantChange}

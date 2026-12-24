@@ -67,7 +67,7 @@ function LaunchSettingsDialog(props: {
     };
     return (
       <Dialog open={props.open} onOpenChange={(next) => { if (!next) close(); }}>
-        <DialogContent testID={props.testID} class="max-w-3xl" accessibilityDescription={t("chat.parallel.settings.title")}>
+        <DialogContent testID={props.testID} class="max-w-3xl overflow-visible" clipsPopups={false} accessibilityDescription={t("chat.parallel.settings.title")}>
           <DialogHeader>
             <DialogTitle>{t("chat.parallel.settings.title")}</DialogTitle>
           </DialogHeader>

@@ -269,6 +269,7 @@ export function NewWorktreeBranchPicker(props: NewWorktreeBranchPickerProps) {
     return (
       <View class="w-full" onLayout={({ bounds }) => triggerWidth.set(bounds.size.width)}>
         <DropdownMenu
+          portalToBody
           open={open()}
           onOpenChange={changeOpen}
           trigger={

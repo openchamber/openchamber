@@ -168,7 +168,7 @@ export function TodoSendDialog(props: TodoSendDialogProps) {
         if (!submitting()) props.onOpenChange(nextOpen);
       }}
     >
-      <DialogContent testID={props.testID} class="max-w-md overflow-visible">
+      <DialogContent testID={props.testID} class="max-w-md overflow-visible" clipsPopups={false}>
         <DialogHeader>
           <DialogTitle>{title()}</DialogTitle>
         </DialogHeader>

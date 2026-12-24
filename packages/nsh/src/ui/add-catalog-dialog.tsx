@@ -349,6 +349,7 @@ export function AddCatalogDialog(props: AddCatalogDialogProps) {
               <View class="flex-row">
                 <Select
                   testID={part("identity")}
+                  portalToBody
                   label={t("settings.skills.catalog.shared.auth.description")}
                   options={identityOptions()}
                   value={selectedValue()}

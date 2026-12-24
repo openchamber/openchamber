@@ -80,6 +80,7 @@ export function ModelKeySource(props: ModelKeySourceProps) {
         <View class="items-start">
           <Select
             testID={part("select")}
+            portalToBody
             options={sources().map((value) => ({ value, title: labelOf(value) }))}
             value={props.choice.source}
             onValueChange={(value) => {

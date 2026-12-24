@@ -191,6 +191,7 @@ export function AgentSelector(props: AgentSelectorProps) {
     </View>
   ) : (
     <DropdownMenu
+      portalToBody={props.dropdownPortalToBody}
       open={desktopOpen()}
       onOpenChange={(next) => desktopOpen.set(next)}
       align="center"
