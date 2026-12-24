@@ -4,7 +4,7 @@ import { Window } from 'happy-dom';
 
 import type { ToolPart } from '@/lib/opencode/model';
 import type { RequestedSecret, RequestedSecretRun } from '@/lib/opencode/tools';
-import type { SecretCardRead, SecretRunFields } from '@/lib/secretRequestAnswer';
+import type { SecretCardRead, SecretConnection, SecretRunFields } from '@/lib/secretRequestAnswer';
 
 const browser = new Window({ url: 'http://localhost/' });
 Object.assign(globalThis, {
@@ -28,6 +28,7 @@ let reads = 0;
 let readCard: () => Promise<SecretCardRead | null> = async () => cardRead;
 let answer: () => Promise<void> = async () => undefined;
 let forget: () => Promise<SecretRunFields | null> = async () => null;
+let connection: SecretConnection | null = { canSendValues: true, route: () => true };
 const answers: unknown[] = [];
 mock.module('@/lib/i18n', () => ({
   useI18n: () => ({ t: (key: string, params?: { machine?: string }) => (params?.machine ? `${key}:${params.machine}` : key) }),
@@ -44,6 +45,7 @@ mock.module('@/lib/secretRequestAnswer', () => ({
     return readCard();
   },
   forgetSavedSecret: async () => forget(),
+  readSecretConnection: async () => connection,
 }));
 mock.module('@/components/ui', () => ({ toast: { error: () => undefined } }));
 mock.module('@/components/chat/lib/scroll/timelineScrollIntent', () => ({ dispatchPageWaiting: () => undefined }));
@@ -145,6 +147,50 @@ test('a run card keeps each secret field alone in its form, so Safari finds no u
       answers.length = 0;
     }
   } finally {
+    cardRead = null;
+    answers.length = 0;
+    resetGlobalBlockingRequests();
+  }
+});
+
+test('on a connection that may not carry a typed value, the note takes the place of the fields, the card keeps waiting and still declines', async () => {
+  directory = '/project';
+  answers.length = 0;
+  connection = { canSendValues: false, route: () => true };
+  const run: RequestedSecretRun = { reason: 'Needed for the test run', command: 'deploy', program: 'deploy', fields: [{ env: 'API_KEY', label: 'API key', placeholder: undefined }] };
+  const click = (container: HTMLDivElement, label: string) => act(async () => [...container.querySelectorAll('button')].find((button) => button.textContent === label)!.click());
+  useGlobalBlockingRequestsStore.setState({
+    bySession: new Map([[part.sessionID, { directory, permissions: [], forms: [], pages: [{ id: part.callID, sessionID: part.sessionID, title: 'deploy' }] }]]),
+  });
+  try {
+    await renderCard(async (container) => {
+      expect(container.querySelectorAll('input').length).toBe(0);
+      expect(container.textContent).toContain('chat.secretRequest.insecureNote');
+      expect(container.querySelectorAll('[data-secret-request-status="waiting"]').length).toBe(1);
+      await click(container, 'chat.secretRequest.decline');
+      expect(answers).toEqual([{ sessionId: 'ses-1', callId: 'call-1', declined: true }]);
+    });
+
+    answers.length = 0;
+    cardRead = { kind: 'card', card: { fields: ['API_KEY'], reused: [], saved: [], savedGlobally: [], savedInBoth: [], canSave: true, canSaveGlobally: false } };
+    await renderCard(async (container) => {
+      expect(container.querySelectorAll('input[aria-label="API key"]').length).toBe(0);
+      expect(container.textContent).toContain('API_KEY');
+      expect(container.textContent).toContain('chat.secretRequest.insecureNote');
+      expect([...container.querySelectorAll('button')].find((button) => button.textContent === 'chat.secretRun.submit')!.disabled).toBe(true);
+      await click(container, 'chat.secretRequest.decline');
+      expect(answers).toEqual([{ sessionId: 'ses-1', callId: 'call-1', declined: true }]);
+    }, <SecretRunCard part={part} run={run} />);
+
+    answers.length = 0;
+    cardRead = { kind: 'card', card: { fields: ['API_KEY'], reused: [], saved: ['API_KEY'], savedGlobally: [], savedInBoth: [], canSave: true, canSaveGlobally: false } };
+    await renderCard(async (container) => {
+      expect(container.textContent).not.toContain('chat.secretRequest.insecureNote');
+      await click(container, 'chat.secretRun.submit');
+      expect(answers).toEqual([{ sessionId: 'ses-1', callId: 'call-1', values: {}, remember: [], save: [], saveGlobally: [], saved: ['API_KEY'] }]);
+    }, <SecretRunCard part={part} run={run} />);
+  } finally {
+    connection = { canSendValues: true, route: () => true };
     cardRead = null;
     answers.length = 0;
     resetGlobalBlockingRequests();

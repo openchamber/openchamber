@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 
 import { configureRuntimeUrlResolver } from './runtime-url';
-import { answerSecretRequest, forgetSavedSecret, readSecretCard, readSecretCardAnswer, secretRoute } from './secretRequestAnswer';
+import { answerSecretRequest, forgetSavedSecret, readSecretCard, readSecretCardAnswer, readSecretConnection, secretRoute } from './secretRequestAnswer';
 
 const MACHINE_DIRECTORY = '/nodes/a1b2c3d4e5f6/home/me/app';
 const json = (status: number, body: string) => new Response(body, { status, headers: { 'content-type': 'application/json' } });
@@ -53,26 +53,61 @@ test('a hub older than these routes shows the machine-only note instead of readi
   expect(await readSecretCardAnswer(json(200, JSON.stringify({ sessions: {} })), true)).toEqual({ kind: 'machine-only', needsUpdate: false, retry: null });
 });
 
-test('a machine answer never leaves over plain HTTP to another computer, and goes out over HTTPS or to this computer', async () => {
+test('the server says whether this window may send a typed value, and a server older than that answer is judged by the window\'s address', async () => {
+  const realFetch = globalThis.fetch;
+  let answer = () => json(200, JSON.stringify({ canSendValues: false }));
+  globalThis.fetch = Object.assign(async () => answer(), realFetch);
+  try {
+    configureRuntimeUrlResolver({ apiBaseUrl: 'http://localhost:3631' });
+    expect((await readSecretConnection())?.canSendValues).toBe(false);
+    answer = () => json(200, JSON.stringify({ canSendValues: true }));
+    configureRuntimeUrlResolver({ apiBaseUrl: 'http://192.168.1.36:3631' });
+    expect((await readSecretConnection())?.canSendValues).toBe(true);
+
+    answer = () => json(404, JSON.stringify({ error: 'Not Found' }));
+    const judged: Array<[string, boolean | undefined]> = [];
+    for (const base of ['http://192.168.1.36:3631', 'https://hub.example.com', 'http://127.0.0.1:3631', 'http://localhost:3631', 'http://[::1]:3631']) {
+      configureRuntimeUrlResolver({ apiBaseUrl: base });
+      judged.push([base, (await readSecretConnection())?.canSendValues]);
+    }
+    expect(judged).toEqual([['http://192.168.1.36:3631', false], ['https://hub.example.com', true], ['http://127.0.0.1:3631', true], ['http://localhost:3631', true], ['http://[::1]:3631', true]]);
+
+    answer = () => { throw new TypeError('Failed to fetch'); };
+    expect(await readSecretConnection()).toBeNull();
+  } finally {
+    globalThis.fetch = realFetch;
+    configureRuntimeUrlResolver({});
+  }
+});
+
+test('a typed value leaves only on the connection the server allowed it on, and a decline, a confirmation or a Forget leaves on any', async () => {
   const sent: string[] = [];
   const realFetch = globalThis.fetch;
   globalThis.fetch = Object.assign(async (input: RequestInfo | URL) => {
-    sent.push(input instanceof Request ? input.url : String(input));
-    return json(200, JSON.stringify({ card }));
+    sent.push(new URL(input instanceof Request ? input.url : String(input)).pathname);
+    return json(200, JSON.stringify(card));
   }, realFetch);
   const call = { sessionId: 'ses_1', callId: 'call_1' };
+  const confirmed = { ...call, values: {}, remember: [], save: [], saveGlobally: [], saved: ['API_TOKEN'] };
+  const refused = { canSendValues: false, route: () => true };
   try {
     configureRuntimeUrlResolver({ apiBaseUrl: 'http://192.168.1.36:3631' });
-    await expect(answerSecretRequest({ ...call, value: 'fixture-not-a-secret' }, MACHINE_DIRECTORY)).rejects.toThrow('plain HTTP');
-    await expect(forgetSavedSecret({ ...call, env: 'API_TOKEN' }, MACHINE_DIRECTORY)).rejects.toThrow('plain HTTP');
-    expect(await readSecretCard(call, MACHINE_DIRECTORY)).toEqual({ kind: 'machine-only', needsUpdate: false, retry: null });
+    await expect(answerSecretRequest({ ...call, value: 'fixture-not-a-secret' }, MACHINE_DIRECTORY, refused)).rejects.toThrow('plain HTTP');
+    await expect(answerSecretRequest({ ...confirmed, values: { API_TOKEN: 'fixture-not-a-secret' }, saved: [] }, '/home/me/app', refused)).rejects.toThrow('plain HTTP');
+    await expect(answerSecretRequest({ ...call, value: 'fixture-not-a-secret' }, '/home/me/app', null)).rejects.toThrow('plain HTTP');
+    await expect(answerSecretRequest({ ...call, value: 'fixture-not-a-secret' }, MACHINE_DIRECTORY, { canSendValues: true, route: () => false })).rejects.toThrow('server changed');
     expect(sent).toEqual([]);
 
-    for (const base of ['https://hub.example.com', 'http://127.0.0.1:3631', 'http://localhost:3631', 'http://[::1]:3631']) {
-      configureRuntimeUrlResolver({ apiBaseUrl: base });
-      await answerSecretRequest({ ...call, value: 'fixture-not-a-secret' }, MACHINE_DIRECTORY);
-    }
-    expect(sent.map((url) => new URL(url).host)).toEqual(['hub.example.com', '127.0.0.1:3631', 'localhost:3631', '[::1]:3631']);
+    await answerSecretRequest({ ...call, declined: true }, MACHINE_DIRECTORY, refused);
+    await answerSecretRequest(confirmed, '/home/me/app', null);
+    await forgetSavedSecret({ ...call, env: 'API_TOKEN' }, MACHINE_DIRECTORY);
+    await answerSecretRequest({ ...call, value: 'fixture-not-a-secret' }, MACHINE_DIRECTORY, { canSendValues: true, route: () => true });
+    expect(sent).toEqual([
+      '/api/openchamber/nodes/a1b2c3d4e5f6/secret/answer',
+      '/api/openchamber/secret/answer',
+      '/api/openchamber/nodes/a1b2c3d4e5f6/secret/forget-saved',
+      '/api/openchamber/nodes/a1b2c3d4e5f6/secret/answer',
+    ]);
   } finally {
     globalThis.fetch = realFetch;
     configureRuntimeUrlResolver({});
