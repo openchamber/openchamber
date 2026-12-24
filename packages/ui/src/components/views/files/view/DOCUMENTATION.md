@@ -77,6 +77,16 @@ functions.
 - A file's freshness baseline advances only after an observed read. Unsaved
   text or draw.io edits and failed reads leave it pending. Text that becomes
   binary takes the full reload path so binary guards run before rendering.
+- New text from disk goes into the open editor in place, for every text file
+  up to `MAX_OPEN_FILE_BYTES` and SVG source, so the cursor, selection, scroll
+  and focus stay on the same text and keys pressed meanwhile land there. Undo
+  afterwards takes back only the user's own edits, so autosave never writes
+  the text from before the disk change back. A full reload
+  remounts the editor and loses all of them; it remains for binaries, files
+  over the limit, a file found again after it was missing, and a replaced
+  file (`notifyFileContentInvalidated`). Every observed read records the
+  encoding it was read in, also when the text is unchanged, so saving after a
+  re-encode on disk sends the new encoding.
 - Known binaries never load as UTF-8 because a later autosave could corrupt
   them. A text file the server reads in `unknown` encoding (`X-File-Encoding`)
   opens read-only with a notice, in the source editor and in a guest file

@@ -12,6 +12,7 @@ import { AttachedOverlayScrollbar } from '@/components/ui/AttachedOverlayScrollb
 import { guardEditorLanguage } from '@/lib/codemirror/safeSyntaxParsing';
 import { searchPanelSpace } from '@/lib/codemirror/searchPanelSpace';
 import { createVimModeExtensions } from '@/lib/codemirror/vimModeExtension';
+import { hostValueUpdate } from '@/lib/codemirror/textChanges';
 import { cn } from '@/lib/utils';
 import { searchKeymapWithFindShortcut } from '@/lib/codemirror/findShortcut';
 
@@ -604,9 +605,7 @@ export function CodeMirrorEditor({
 
     const current = view.state.doc.toString();
     if (current !== value) {
-      view.dispatch({
-        changes: { from: 0, to: current.length, insert: value },
-      });
+      view.dispatch(hostValueUpdate(view.state, current, value));
       forceParsing(view, view.state.doc.length, 300);
       view.requestMeasure();
       requestAnimationFrame(() => syncEditorCssVars(view));

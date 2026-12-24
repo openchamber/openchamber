@@ -1,6 +1,7 @@
 import React, { act } from 'react';
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { Window } from 'happy-dom';
+import type { FileTextEncoding } from '@/lib/api/types';
 
 // The editor's own hooks run for real; only the file API, the edge to the server, is replaced.
 const dom = new Window({ url: 'http://localhost' });
@@ -51,8 +52,10 @@ const B = '/repo/notes/b.txt';
 const D = '/repo/notes/d.drawio';
 const PDF = '/repo/notes/book.pdf';
 const MD = '/repo/notes/c.md';
+const SVG = '/repo/notes/e.svg';
 
 const disk = new Map<string, string>();
+const diskEncodings = new Map<string, FileTextEncoding>();
 const writes: Array<[string, string]> = [];
 let failWrites = false;
 let holdWrites = false;
@@ -72,7 +75,7 @@ const files: Omit<typeof web.files, 'statFile'> & { statFile?: typeof stat } = {
   statFile: undefined,
   readFile: async (path: string) => {
     reads.push(path);
-    return { path, content: disk.get(path) ?? '' };
+    return { path, content: disk.get(path) ?? '', encoding: diskEncodings.get(path) };
   },
   writeFile: async (path: string, content: string) => {
     if (failWrites) return { success: false, path };
@@ -184,6 +187,7 @@ let root: ReturnType<typeof createRoot>;
 let container: HTMLElement;
 beforeEach(async () => {
   disk.clear();
+  diskEncodings.clear();
   disk.set(A, 'alpha\n');
   disk.set(B, 'bravo\n');
   disk.set(D, '<mxfile>old</mxfile>\n');
@@ -354,7 +358,6 @@ test('Discard in the canvas prompt also drops the text waiting for that file', a
 });
 
 test('a large file stays in the editor when the watcher reports its own save before the save finishes', async () => {
-  // Above 200 KB the freshness check compares only the file's size and time, never its text.
   const large = `${'x'.repeat(250_000)}\n`;
   disk.set(B, large);
   files.statFile = stat;
@@ -383,6 +386,56 @@ test('a large file stays in the editor when the watcher reports its own save bef
   expect(current().saving.isDirty).toBe(false);
   expect(current().document.loadedFilePath).toBe(B);
   expect(reads.length).toBe(readsBefore);
+});
+
+test('a large file changed on disk while no text waits takes the new text without leaving the editor', async () => {
+  const large = `${'x'.repeat(250_000)}\n`;
+  disk.set(B, large);
+  files.statFile = stat;
+  await show(B);
+  expect(current().document.loadedFilePath).toBe(B);
+
+  shown.length = 0;
+  disk.set(B, `agent line\n${large}`);
+  await act(async () => notifyWatchedFileChanged(B));
+  await settle();
+
+  expect(shown.map((entry) => entry.view)).not.toContain('loading');
+  expect(shown.at(-1)?.text).toBe(`agent line\n${large}`);
+  expect(current().saving.isDirty).toBe(false);
+});
+
+test('an SVG source changed on disk takes the new text without leaving the editor', async () => {
+  const image = '<svg xmlns="http://www.w3.org/2000/svg"/>\n';
+  disk.set(SVG, image);
+  files.statFile = stat;
+  await show(SVG);
+  await act(async () => current().previewModes.saveSvgViewMode('edit'));
+  expect(shown.at(-1)?.view).toBe('editor');
+
+  shown.length = 0;
+  disk.set(SVG, `<!-- agent -->\n${image}`);
+  await act(async () => notifyWatchedFileChanged(SVG));
+  await settle();
+
+  expect(shown.map((entry) => entry.view)).not.toContain('loading');
+  expect(shown.at(-1)).toEqual({ path: SVG, view: 'editor', text: `<!-- agent -->\n${image}` });
+});
+
+test('a file re-encoded on disk with the same text records its new encoding', async () => {
+  disk.set(B, 'café\n');
+  diskEncodings.set(B, 'windows-1252');
+  let changedAt = 0;
+  files.statFile = async (path: string) => ({ ...(await stat(path)), mtimeMs: changedAt });
+  await show(B);
+  expect(current().document.loadedFileEncoding).toBe('windows-1252');
+
+  diskEncodings.set(B, 'utf-8');
+  changedAt = 60_000;
+  await act(async () => notifyWatchedFileChanged(B));
+  await settle();
+
+  expect(current().document.loadedFileEncoding).toBe('utf-8');
 });
 
 test('a newly shown file never renders with the previous file\'s text', async () => {
