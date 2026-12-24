@@ -25,6 +25,7 @@ import { SettingsViewFixture } from "./fixtures/settings-view";
 import { SettingsMachineTargetFixture } from "./fixtures/settings-machine-target";
 import { ProviderInstanceAccountsFixture } from "./fixtures/provider-instance-accounts";
 import { SettingsEditorsRefreshFixture } from "./fixtures/settings-editors-refresh";
+import { SettingsPagesRefreshFixture } from "./fixtures/settings-pages-refresh";
 import { ProviderSignInOwnerFixture } from "./fixtures/provider-sign-in-owner";
 import { WebSearchPageFixture } from "./fixtures/web-search-page";
 import { EnvironmentVariablesEditorFixture } from "./fixtures/environment-variables-editor";
@@ -338,6 +339,7 @@ const fixtures = new Map([
   ["settings-machine-target", SettingsMachineTargetFixture],
   ["provider-instance-accounts", ProviderInstanceAccountsFixture],
   ["settings-editors-refresh", SettingsEditorsRefreshFixture],
+  ["settings-pages-refresh", SettingsPagesRefreshFixture],
   ["provider-sign-in-owner", ProviderSignInOwnerFixture],
   ["web-search-page", WebSearchPageFixture],
   ["space-places-settings", SpacePlacesSettingsFixture],

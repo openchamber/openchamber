@@ -16,6 +16,7 @@ import { Icon } from "./icon";
 import { Input } from "./input/input";
 import { CompatibleKeyProviderField, SttKeyProviderField } from "./key-provider-field";
 import type { KeyProviderSupport } from "./key-provider-field";
+import { liveProps } from "./live-props";
 import { NumberInput } from "./number-input/number-input";
 import { Radio } from "./radio";
 import { Select } from "./select";
@@ -605,7 +606,7 @@ export function VoiceSettings(props: VoiceSettingsProps) {
                   <VoiceTextInput testID={part("stt-url")} label={serverLabel()} placeholder="http://localhost:8001/v1" value={config().sttServerUrl} onChange={config().setSttServerUrl} onFocus={() => sttFocused.set(true)} onBlur={() => sttFocused.set(false)} commit={commitSttUrl} ltr />
                 </SettingsStackedField>
                 <SettingsStackedField label={apiKeyLabel()} description={t("settings.voice.page.field.apiKeyOptional")}><VoiceApiKeyField kind="stt" /></SettingsStackedField>
-                <SttKeyProviderField {...props.sttKeySupport} testID={part("stt-key-provider")} serverUrl={config().sttServerUrl} committedUrl={committedSttUrl()} />
+                <SttKeyProviderField {...liveProps(() => props.sttKeySupport ?? {})} testID={part("stt-key-provider")} serverUrl={config().sttServerUrl} committedUrl={committedSttUrl()} />
                 <SettingsStackedField label={modelLabel()}>
                   <VoiceTextInput testID={part("stt-model-name")} label={modelLabel()} placeholder="deepdml/faster-whisper-large-v3-turbo-ct2" value={config().sttModel} onChange={config().setSttModel} />
                 </SettingsStackedField>
@@ -646,7 +647,7 @@ export function VoiceSettings(props: VoiceSettingsProps) {
                   <VoiceTextInput testID={part("tts-url")} label={serverLabel()} placeholder="http://localhost:8880/v1" value={config().openaiCompatibleUrl} onChange={config().setOpenaiCompatibleUrl} commit={commitCompatibleUrl} ltr />
                 </SettingsStackedField>
                 <SettingsStackedField label={apiKeyLabel()} description={t("settings.voice.page.field.apiKeyOptional")}><VoiceApiKeyField kind="openaiCompatible" speechServer={keyServer()} onSaved={reloadVoices} /></SettingsStackedField>
-                <CompatibleKeyProviderField {...props.compatibleKeySupport} testID={part("tts-key-provider")} serverUrl={config().openaiCompatibleUrl} committedUrl={committedCompatibleUrl()} />
+                <CompatibleKeyProviderField {...liveProps(() => props.compatibleKeySupport ?? {})} testID={part("tts-key-provider")} serverUrl={config().openaiCompatibleUrl} committedUrl={committedCompatibleUrl()} />
                 <SettingsStackedField label={modelLabel()}>
                   <VoiceTextInput testID={part("tts-model-name")} label={modelLabel()} placeholder="speaches-ai/Kokoro-82M-v1.0-ONNX" value={config().openaiCompatibleTtsModel} onChange={config().setOpenaiCompatibleTtsModel} />
                 </SettingsStackedField>

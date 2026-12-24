@@ -91,19 +91,19 @@ function General(props: { surface: OpenChamberSettingsSurface; epoch: number; ch
     const local = props.surface === "desktop-local";
     const desktop = local || props.surface === "desktop-remote";
     return <>
-      {desktop ? <DesktopAppSettings {...(props.childSettings?.desktopApp ?? {})} /> : null}
-      <MobileAppSettings {...(props.childSettings?.mobileApp ?? {})} />
-      {!vscode ? <OpenChamberToolsSettings {...(props.childSettings?.tools ?? {})} /> : null}
-      {local ? <DesktopNetworkSettings {...(props.childSettings?.desktopNetwork ?? {})} /> : null}
-      {props.surface === "web" ? <PasskeySettings {...(props.childSettings?.passkey ?? {})} /> : null}
-      <GeneralInterfaceSettings {...(props.childSettings?.interface ?? {})} />
-      {local ? <DesktopQuickAccessSettings {...(props.childSettings?.quickAccess ?? {})} /> : null}
-      {!vscode ? <OpenCodeCliSettings {...(props.childSettings?.cli ?? {})} /> : null}
-      <SettingsAnchorGate id="general.outbound-proxy"><Each of={[props.epoch]}>{() => <OutboundProxySettings {...(props.childSettings?.outboundProxy ?? {})} />}</Each></SettingsAnchorGate>
-      {!vscode ? <Each of={[props.epoch]}>{() => <EnvironmentVariablesSettings {...(props.childSettings?.environment ?? {})} />}</Each> : null}
-      <GeneralFilesAndTerminalSettings {...(props.childSettings?.filesAndTerminal ?? {})} />
-      <AppLinkSecuritySettings {...(props.childSettings?.appLinkSecurity ?? {})} />
-      <GeneralConnectionAndPrivacySettings {...(props.childSettings?.connectionAndPrivacy ?? {})} />
+      {desktop ? <DesktopAppSettings {...liveProps(() => props.childSettings?.desktopApp ?? {})} /> : null}
+      <MobileAppSettings {...liveProps(() => props.childSettings?.mobileApp ?? {})} />
+      {!vscode ? <OpenChamberToolsSettings {...liveProps(() => props.childSettings?.tools ?? {})} /> : null}
+      {local ? <DesktopNetworkSettings {...liveProps(() => props.childSettings?.desktopNetwork ?? {})} /> : null}
+      {props.surface === "web" ? <PasskeySettings {...liveProps(() => props.childSettings?.passkey ?? {})} /> : null}
+      <GeneralInterfaceSettings {...liveProps(() => props.childSettings?.interface ?? {})} />
+      {local ? <DesktopQuickAccessSettings {...liveProps(() => props.childSettings?.quickAccess ?? {})} /> : null}
+      {!vscode ? <OpenCodeCliSettings {...liveProps(() => props.childSettings?.cli ?? {})} /> : null}
+      <SettingsAnchorGate id="general.outbound-proxy"><Each of={[props.epoch]}>{() => <OutboundProxySettings {...liveProps(() => props.childSettings?.outboundProxy ?? {})} />}</Each></SettingsAnchorGate>
+      {!vscode ? <Each of={[props.epoch]}>{() => <EnvironmentVariablesSettings {...liveProps(() => props.childSettings?.environment ?? {})} />}</Each> : null}
+      <GeneralFilesAndTerminalSettings {...liveProps(() => props.childSettings?.filesAndTerminal ?? {})} />
+      <AppLinkSecuritySettings {...liveProps(() => props.childSettings?.appLinkSecurity ?? {})} />
+      <GeneralConnectionAndPrivacySettings {...liveProps(() => props.childSettings?.connectionAndPrivacy ?? {})} />
     </>;
   };
 }
@@ -117,8 +117,8 @@ export function OpenChamberPage(props: OpenChamberPageProps) {
     const content = () => {
       switch (section) {
         case "general": return <General surface={surface} epoch={epoch} childSettings={props.childSettings} />;
-        case "visual": return <OpenChamberVisualSettings {...props.childSettings?.visual} visibleSettings={vscode ? [...VISUAL_FIRST, ...VISUAL_LAST] : [...VISUAL_FIRST, "weekStart", ...VISUAL_LAST]} />;
-        case "chat": return <ChatSettings {...(props.childSettings?.chat ?? {})} />;
+        case "visual": return <OpenChamberVisualSettings {...liveProps(() => props.childSettings?.visual ?? {})} visibleSettings={vscode ? [...VISUAL_FIRST, ...VISUAL_LAST] : [...VISUAL_FIRST, "weekStart", ...VISUAL_LAST]} />;
+        case "chat": return <ChatSettings {...liveProps(() => props.childSettings?.chat ?? {})} />;
         case "sessions": return <>
           <Each of={[`defaults-${epoch}`]}>{() => <DefaultsSettings {...liveProps(() => props.childSettings?.defaults ?? {})} />}</Each>
           <SessionWorkSettings {...liveProps(() => props.childSettings?.sessionWork ?? {})} />
@@ -128,11 +128,11 @@ export function OpenChamberPage(props: OpenChamberPageProps) {
           <Each of={[`context-${epoch}`]}>{() => <SessionContextSettings {...liveProps(() => props.childSettings?.sessionContext ?? {})} />}</Each>
         </>;
         case "shortcuts": return <KeyboardShortcutsSettings testID={props.testID ? `${props.testID}-shortcuts` : undefined} {...props.childSettings?.shortcuts} />;
-        case "git": return <GitSettings {...(props.childSettings?.git ?? {})} />;
-        case "notifications": return <NotificationSettings {...(props.childSettings?.notifications ?? {})} />;
-        case "voice": return vscode ? null : <VoiceSettings {...(props.childSettings?.voice ?? {})} />;
-        case "tunnel": return vscode ? null : <TunnelSettings {...(props.childSettings?.tunnel ?? {})} />;
-        case "spaces": return vscode ? null : <IsolatedSpacesSettings {...(props.childSettings?.spaces ?? {})} />;
+        case "git": return <GitSettings {...liveProps(() => props.childSettings?.git ?? {})} />;
+        case "notifications": return <NotificationSettings {...liveProps(() => props.childSettings?.notifications ?? {})} />;
+        case "voice": return vscode ? null : <VoiceSettings {...liveProps(() => props.childSettings?.voice ?? {})} />;
+        case "tunnel": return vscode ? null : <TunnelSettings {...liveProps(() => props.childSettings?.tunnel ?? {})} />;
+        case "spaces": return vscode ? null : <IsolatedSpacesSettings {...liveProps(() => props.childSettings?.spaces ?? {})} />;
         default: return null;
       }
     };

@@ -69,6 +69,7 @@ export function generalData(): Accessor<OpenChamberChildSettings> {
   const bridge = desktopAppBridge();
   const miniChatAction = getCustomizableShortcutActions().find((action) => action.id === "mini_chat_global") ?? null;
   const environment = { isMobile: isMobile(), isVSCode: false, isDesktopShell: desktop() };
+  const listShells = async () => (await getRegisteredRuntimeAPIs()?.terminal.listShells?.()) ?? [];
   const restartOpenCode = () => restartOpenCodeWithFeedback(translateUi);
   return () => ({
     desktopApp: {
@@ -128,7 +129,7 @@ export function generalData(): Accessor<OpenChamberChildSettings> {
       isMobile: isMobile(),
       directoryShowHidden: showHidden(),
       setDirectoryShowHidden: (show) => setDirectoryShowHidden(show),
-      listShells: async () => (await getRegisteredRuntimeAPIs()?.terminal.listShells?.()) ?? [],
+      listShells,
       shortcutLabels: { control: formatShortcutForDisplay("ctrl"), alt: formatShortcutForDisplay("alt") },
       onFileViewerPreviewChange: (enabled) => {
         emitToPackagesUi("openchamber:file-viewer-preview-mode-changed", { enabled });
