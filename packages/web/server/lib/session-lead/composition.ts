@@ -1,4 +1,5 @@
 import { createSessionLeadServer } from './server.js';
+import { createSubagentContextCallback } from '../dispatch-results/subagent-context.js';
 import { createManagedSessionKnowledgeRuntime } from '../session-knowledge/managed-runtime.js';
 import { createContextObligatoryRuntime } from '../context-obligatory/runtime.js';
 import { createSessionWarmingRuntime, type SessionWarmingRuntimeOptions } from '../session-warming/runtime.js';
@@ -116,5 +117,6 @@ export const createSessionContext = ({
       }
     }, { remotes: true });
   };
-  return { guestInstructions, guestAgentContext, sessionLead, sessionKnowledgeRuntime, contextObligatoryRuntime, sessionWarmingRuntime, observeTeam };
+  const subagentContext = createSubagentContextCallback({ client: context.openCodeSessionClient, resolveDirectory: lead.resolveSessionDirectory });
+  return { guestInstructions, guestAgentContext, sessionLead, sessionKnowledgeRuntime, contextObligatoryRuntime, sessionWarmingRuntime, subagentContext, observeTeam };
 };

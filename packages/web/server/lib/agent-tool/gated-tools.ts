@@ -3,6 +3,7 @@ import { REPORT_TOOL, WORKFLOW_ANSWER_TOOL } from '../openchamber-control/action
 import { workerReport } from '../pools/contracts.js';
 import { workerActions, workerGuidance } from '../pools/worker-policy.js';
 import { MODEL_REQUEST_HOOKS } from '../opencode/model-request-hooks.js';
+export { SUBAGENT_CONTEXT_HOOK } from '../dispatch-results/subagent-context.js';
 import { INTERIM_NOTE_ENTRY, INTERIM_NOTE_HOOK } from './interim-note.js';
 import {
   REPORT_MAX_MINUTES,
