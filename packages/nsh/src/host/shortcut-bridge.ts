@@ -89,6 +89,24 @@ export function invokeShortcutAction(actionId: ShortcutActionId): boolean {
   return invoke(actionId, "");
 }
 
+// One keystroke NSH refuses (reserved or invalid) would drop all: bind them one by one. A
+// refused one has no key here, as an unassigned shortcut has none.
+function bindAccepted(bindings: Record<string, () => void>, options: { when?: "always"; passThrough?: boolean }): () => void {
+  try {
+    return keymap.bind(bindings, options);
+  } catch {
+    const stops: (() => void)[] = [];
+    for (const [keystroke, handler] of Object.entries(bindings)) {
+      try {
+        stops.push(keymap.bind(keystroke, handler, options));
+      } catch {
+        continue;
+      }
+    }
+    return () => stops.forEach((stop) => stop());
+  }
+}
+
 let installed: (() => void) | null = null;
 
 const shortcutFocus = () => {
@@ -148,7 +166,7 @@ export function installShortcutBridge(): () => void {
     // An armed sequence's second chord is consumed even in a text field: a bare `c` or
     // Backspace that completes `mod+k c` must not also type or delete there. Keys that are
     // not a second chord stay unbound and reach the field.
-    const stop = keymap.bind(bindings, { when: "always" });
+    const stop = bindAccepted(bindings, { when: "always" });
     const timer = setTimeout(clearPrefix, SEQUENCE_TIMEOUT_MS);
     disarm = () => {
       clearTimeout(timer);
@@ -205,18 +223,7 @@ export function installShortcutBridge(): () => void {
     for (const { when, bindings: group } of groups) {
       // An app chord in a field is consumed (see firesInTextField); the rest pass keys on in a field.
       const options = when === "always" ? { passThrough: false, when } : { passThrough };
-      try {
-        stops.push(keymap.bind(group, options));
-      } catch {
-        // One keystroke NSH refuses (reserved or invalid) would drop all: bind them one by one.
-        for (const [keystroke, handler] of Object.entries(group)) {
-          try {
-            stops.push(keymap.bind(keystroke, handler, options));
-          } catch {
-            // That action has no key here, as an unassigned shortcut has none.
-          }
-        }
-      }
+      stops.push(bindAccepted(group, options));
     }
     unbind = () => stops.forEach((stop) => stop());
   };

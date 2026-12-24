@@ -67,7 +67,7 @@ function deliverFrame(socket: RelayTunnelWebSocket | null, title = `Print frame 
   const { width, height, mime, base64 } = GUEST_SURFACE_FRAME;
   const bytes = base64ToBytes(base64);
   if (!bytes) throw new Error("Invalid surface fixture image");
-  socket.onmessage?.({ data: JSON.stringify({ type: "frame", seq: latest, width, height, mime, title, agentActive: false }) });
+  socket.onmessage?.({ data: JSON.stringify({ type: "frame", seq: latest, width, height, mime, bytes: bytes.length, title, agentActive: false }) });
   socket.onmessage?.({ data: bytes.slice().buffer });
 }
 
