@@ -54,7 +54,7 @@ index 9874f4a6de6e869bfb65dce0dcb0bc89ce7f1fd7..7c6f76b4c5c2e5dd5554a513c759dda0
      pub links: Prop<bool>,
 +    /// The program gets the mouse while it asks for it (default false;
 +    /// read as the terminal is made): presses, drags, moves and the wheel
-+    /// go to it as `onData`, and Shift gives them back to the user. On the
++    /// go to it as `onData`, and Shift, Control or Command gives them back to the user. On the
 +    /// alternate screen of a program that does not, the wheel sends
 +    /// arrows. A context menu around the terminal is the app's to keep
 +    /// closed meanwhile (`onMouseReportingChange`). Desktops and the web.
@@ -182,7 +182,7 @@ index 9874f4a6de6e869bfb65dce0dcb0bc89ce7f1fd7..7c6f76b4c5c2e5dd5554a513c759dda0
 +                    if report {
 +                        moved.mouse_moved(e);
 +                    }
-+                    if moved.reports(e.modifiers) {
++                    if moved.held.get().is_some() || moved.reports(e.modifiers) {
 +                        moved.unhover();
 +                    } else if moved.links.get_untracked() {
                          moved.hover(e.position.x.0, e.position.y.0, e.modifiers);
@@ -375,9 +375,9 @@ index 0000000000000000000000000000000000000000..549258d1c4aca2a1adaaf482627fa197
 +
 +impl Term {
 +    /// Whether the mouse with `modifiers` held is the program's: it asked
-+    /// for it, and the user does not take it back with Shift.
++    /// for it, and the user does not take it back with Shift, Control or Command.
 +    pub(super) fn reports(&self, modifiers: Modifiers) -> bool {
-+        self.report_mouse && !modifiers.shift && self.tracked()
++        self.report_mouse && !(modifiers.shift || modifiers.ctrl || modifiers.cmd) && self.tracked()
 +    }
 +
 +    /// Whether the program asked for the mouse.
@@ -462,7 +462,7 @@ index 0000000000000000000000000000000000000000..549258d1c4aca2a1adaaf482627fa197
 +            let shift = shift_of(e.position, e.page_position);
 +            self.held.set(Some((button, shift)));
 +            self.report(TerminalMouseAction::Press, Some(button), at, e.modifiers);
-+        } else if button == TerminalMouseButton::Middle {
++        } else if button == TerminalMouseButton::Middle && !(e.modifiers.ctrl || e.modifiers.cmd) {
 +            self.cx.emit(TerminalEvent::MiddleClick(e.modifiers.shift));
 +        }
 +    }

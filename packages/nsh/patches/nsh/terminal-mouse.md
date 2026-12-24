@@ -4,7 +4,7 @@ Programs such as `vim`, `htop` and `tmux` ask the terminal for the mouse. `Termi
 
 With `reportMouse` (read when the terminal is made, off by default):
 
-- While the program asks, presses, drags, moves and the wheel go to it through `onData`, in the format it chose. Shift gives the mouse back to the user. A primary button's drag that leaves the terminal is followed until its release; another button comes up for the program as the mouse leaves.
+- While the program asks, presses, drags, moves and the wheel go to it through `onData`, in the format it chose. Shift, Control or Command gives the mouse back to the user, so a link opens there too. A primary button's drag that leaves the terminal is followed until its release; another button comes up for the program as the mouse leaves.
 - On the alternate screen of a program that does not ask, the wheel sends arrows, so `less` scrolls.
 - `onMouseReportingChange` and the ref's `mouseReporting()` say whether the program asks. A context menu around the terminal is the app's to keep closed meanwhile.
 - `onMiddleClick` reports a middle press that is not the program's, for pasting the selection on Linux.
@@ -30,6 +30,6 @@ Not compiled or run yet. Who gets the press, the drag outside and the wheel need
 ## TypeScript declarations
 
 - `mouseReporting`: Whether the program asks for the mouse.
-- `reportMouse`: The program gets the mouse while it asks for it, and Shift gives it back to the user (default false; read when the terminal is made).
+- `reportMouse`: The program gets the mouse while it asks for it, and Shift, Control or Command gives it back to the user (default false; read when the terminal is made).
 - `onMouseReportingChange`: The program asked for the mouse, or no longer does.
 - `onMiddleClick`: The middle button was pressed, and not for the program, with Shift or without.

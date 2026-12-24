@@ -69,6 +69,6 @@ The terminal screen (`src/app/terminal/terminal-host.tsx`) mounts the viewport w
 | `pasteFromClipboard` | writing text into the emulator as a paste, so the emulator applies bracketed-paste framing when the program asked for it | app Paste (touch header button, context menu); keyboard paste already works inside the emulator |
 | `resetAndWrite(data, size)` | a reset that replays a snapshot at the PTY's recorded size, and a way to drop the emulator's replies to replayed output instead of sending them through `onData` | snapshot replay at the recorded size; without it replay uses `reset` + `write` at the view's size |
 | `selectWordAt`, `extendSelectionTo`, `scrollLines` | selecting by cell and scrolling by lines from the app | touch selection and the touch scroll gesture (`terminal-viewport-touch`) |
-| mouse tracking state (`mouseReporting`) | whether the running program enabled mouse reporting | the context menu yielding to the program, with Shift+secondary click overriding it |
+| mouse tracking state (`mouseReporting`) | whether the running program enabled mouse reporting | the context menu yielding to the program, with Shift, Control or Command+secondary click overriding it |
 
 `setTheme`, `setFont`, `setVisible`, `fit`, `refresh`, `focus` and `dispose` have native counterparts (the `Terminal` props, `TerminalRef.focus`, unmounting), so they need nothing new.

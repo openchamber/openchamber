@@ -142,6 +142,12 @@ describe("TerminalViewport", () => {
     await tracked.rightClick(id("narrow"));
     await tracked.keyboard.up("shift");
     await opened(tracked, "narrow");
+    await tracked.keyboard.press("escape");
+    await gone(tracked, "narrow");
+    await tracked.keyboard.down("ctrl");
+    await tracked.rightClick(id("narrow"));
+    await tracked.keyboard.up("ctrl");
+    await opened(tracked, "narrow");
   });
 
   test("shows the same menu translated in the RTL frame", async () => {

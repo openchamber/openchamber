@@ -7,13 +7,19 @@ import { selectTerminalChunkReplay } from "@/components/terminal/terminalChunkRe
 import type { TerminalController, TerminalSurface } from "@/components/terminal/TerminalViewport";
 import type { ClipboardAPI } from "@/lib/api/types";
 import type { MonoFontOption } from "@/lib/fontOptions";
+import { getEffectiveShortcutCombo } from "@/lib/shortcuts/effectiveCombo";
 import { shortcutRegistry } from "@/lib/shortcuts/registry";
 import { toGhosttyTheme } from "@/lib/terminalTheme";
 import type { TerminalTheme } from "@/lib/terminalTheme";
 import { isExternalHttpUrl } from "@/lib/url";
 import type { TerminalChunk } from "@/stores/useTerminalStore";
+import { useUIStore } from "@/stores/useUIStore";
+import { useInputStore } from "@/sync/input-store";
+import { useSessionUIStore } from "@/sync/session-ui-store";
 
+import { toNshChord } from "../host/shortcut-bridge";
 import { t } from "../lib/i18n";
+import { select } from "../state/bind";
 import { terminalTrace, terminalTraceBytes, traceTerminalWrite, traceInputAllowed } from "../testbuild/terminal-trace";
 import { ContextMenu, ContextMenuItem } from "./context-menu";
 import { plainToast as toast } from "./toast";
@@ -427,10 +433,22 @@ export function TerminalViewport(props: TerminalViewportProps) {
     return keymap.bind("escape", closeAndFocus, { when: "always", overFocused: true });
   });
 
+  const attachChord = select(useUIStore, (state) => getEffectiveShortcutCombo("add_selection_to_chat", state.shortcutOverrides).trim());
+  const inComposer = select(useInputStore, (state) => state.composerAddress?.inline != null);
+  const inChat = select(useSessionUIStore, (state) => Boolean(state.currentSessionId || state.newSessionDraft?.open));
   effect(() => {
     const attach = props.onAttachSelection;
+    if (!inComposer() && !inChat()) return;
     if (!attach || !visible() || !focused() || !selected()?.text.trim()) return;
-    return shortcutRegistry.register("add_selection_to_chat", attach);
+    cleanup(shortcutRegistry.register("add_selection_to_chat", attach));
+    const chord = attachChord();
+    if (!chord || /\s/.test(chord)) return;
+    const run = () => { if (!shortcutRegistry.isSuspended()) attach(); };
+    try {
+      cleanup(keymap.bind(toNshChord(chord), run, { when: "always", forFocus: true, overFocused: true }));
+    } catch {
+      return;
+    }
   });
 
   effect(() => {
@@ -534,7 +552,7 @@ export function TerminalViewport(props: TerminalViewportProps) {
               if (!props.createSurface) props.onResize(cols, rows);
             }}
             onContextMenu={mouseReporting()
-              ? (event) => { if (event.modifiers.shift && event.pointerType === "mouse") openMenu(); }
+              ? ({ modifiers, pointerType }) => { if ((modifiers.shift || modifiers.control || modifiers.platform) && pointerType === "mouse") openMenu(); }
               : undefined}
           />
         }
