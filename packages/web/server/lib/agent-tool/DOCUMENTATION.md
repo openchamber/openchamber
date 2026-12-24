@@ -595,7 +595,7 @@ switch to Build and back. The helper appends the note on every request whose
 system prompt carries that text, whichever agent runs now, so the system
 message is the same on every turn and the cached prefix stays valid. After a
 switch back to Plan mode a request holds the note twice, once in the system
-prompt and once after the new reminder, about 300 characters. A guard that
+prompt and once after the new reminder, about 400 characters. A guard that
 skipped the system prompt once the history had a note dropped it from the
 system prompt on that turn and changed the cached prefix. Compaction and
 `generate` requests, which reuse a turn's cached prefix, carry the same note.
