@@ -57,7 +57,7 @@ A change of tests, docs or the lab draws nothing, so its pair is not played (`un
 
 ## New Rust
 
-The compile starts before the change is in the queue: `land finish` asks for it when its checks begin, with and without `--no-submit`, and `land submit` before its own checks. Whoever submits this Rust within 90 minutes finds it compiled. Changes that wait in the queue compile first. Of those that do not, only the newest request is kept (`early.json`), and it takes the place of another early compile after 20 minutes or when that one has landed.
+The compile starts before the change is in the queue: `land finish` asks for it when its checks begin, with and without `--no-submit`, and `land submit` before its own checks. Whoever submits this Rust within 90 minutes finds it compiled. Changes that wait in the queue compile first. An early compile stops when a change with other Rust comes into the queue: once that lands, it would have to compile again anyway. Its request stays in `early`, one for each copy, and starts again after that landing. The newest request goes first and counts for 40 minutes. A finished early compile waits 20 minutes for its author before another one takes its place.
 
 The patched engine lies at one path (`nsh-patched-*/current`, `OPENCHAMBER_NSH_ONE_TREE`), so a patch compiles the crates it touches and what uses them. At a path of its own for every revision Cargo compiled the whole engine each time.
 

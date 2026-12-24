@@ -306,6 +306,31 @@ class Queue(unittest.TestCase):
         self.assertEqual(self.finish_one(self.submit("b", "b2"))[1], 0)
         self.wait_for_calls("warm", 2)
 
+    def test_an_early_compile_gives_way_to_the_queue_and_comes_again(self):
+        self.pairs()
+        (self.worker / "warm-delay").write_text("60")
+        land, copy = str(self.home / "land"), self.home / "copies/early"
+        subprocess.run([land, "copy", "early"], env=self.env, check=True, stdout=subprocess.DEVNULL)
+        (copy / "packages/nsh/patches/early").write_text("rust\n")
+        self.assertEqual(self.finish_with("early", None, "--no-submit", "--pair", "a.mjs")[0], 0)
+        self.wait_for_calls("warm", 1)
+        (self.worker / "warm-delay").write_text("1")
+        began = time.time()
+        self.assertEqual(self.finish_one(self.submit("b", "b2", "../patches/b"))[1], 0)
+        self.assertLess(time.time() - began, 45)
+        self.wait_for_calls("warm", 3)
+        self.assertEqual((json.loads((self.home / "warm.json").read_text())["early"], len(self.landed())), (True, 2))
+
+    def test_an_early_compile_goes_on_when_its_own_change_comes(self):
+        self.pairs()
+        (self.worker / "warm-delay").write_text("15")
+        land, copy = str(self.home / "land"), self.home / "copies/early"
+        subprocess.run([land, "copy", "early"], env=self.env, check=True, stdout=subprocess.DEVNULL)
+        (copy / "packages/nsh/patches/early").write_text("rust\n")
+        code, said, _ = self.finish_with("early", None, "--pair", "a.mjs")
+        self.assertEqual(code, 0, said)
+        self.assertEqual(len(self.calls("warm")), 1)
+
     def test_rust_gives_way_to_other_rust_only_once(self):
         (self.worker / "warm-delay").write_text("4")
         change, seed = self.submit("x", "x rust", file="../patches/x"), self.top / "seed"
