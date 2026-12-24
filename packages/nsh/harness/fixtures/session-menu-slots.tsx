@@ -1,7 +1,7 @@
 import { host, signal, Text, View } from "nsh";
 import { t as catalogText } from "nsh/i18n";
 
-import { loadLocale, t } from "../../src/lib/i18n";
+import { t } from "../../src/lib/i18n";
 import { ContextMenu } from "../../src/ui/context-menu";
 import { DropdownMenu } from "../../src/ui/dropdown-menu/dropdown-menu";
 import { Icon } from "../../src/ui/icon";
@@ -13,6 +13,7 @@ import {
   sessionMenuSlotsStates,
 } from "../../src/ui/session-menu-slots.states";
 import type { SessionMenuSlotsState } from "../../src/ui/session-menu-slots.states";
+import { loadEngineLocale } from "../engine-locale";
 import { probe } from "../probe";
 
 function MenuItems({ state }: { state: SessionMenuSlotsState }) {
@@ -90,7 +91,7 @@ function MenuState({ state }: { state: SessionMenuSlotsState }) {
 export function SessionMenuSlotsFixture() {
   const selected = sessionMenuSlotsStates.find(({ id }) => id === host.params.state);
   const ready = signal(false);
-  if (!selected || selected.localized) void loadLocale("uk").then(() => ready.set(true));
+  if (!selected || selected.localized) void loadEngineLocale("uk").then(() => ready.set(true));
   return (
     <View testID="fixture" class="self-start flex-row flex-wrap bg-background p-4 text-foreground antialiased" style={{ width: 2 * sessionMenuSlotsColumnWidth + 32 }}>
       {(selected ? [selected] : sessionMenuSlotsStates).map((state) => (

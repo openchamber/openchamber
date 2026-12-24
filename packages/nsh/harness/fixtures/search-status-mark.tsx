@@ -1,13 +1,13 @@
 import { resource, View } from "nsh";
 import { t as translateForLocale } from "nsh/i18n";
 
-import { loadLocale } from "../../src/lib/i18n";
 import { SearchStatusMark } from "../../src/ui/search-status-mark";
 import { searchStatusMarkStates } from "../../src/ui/search-status-mark.states";
+import { loadEngineLocale } from "../engine-locale";
 
 export function SearchStatusMarkFixture() {
   const arabic = resource(async () => {
-    await loadLocale("ar");
+    await loadEngineLocale("ar");
     return translateForLocale("search.omni.status.errorMessagesOnly", { locale: "ar" });
   });
 

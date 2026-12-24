@@ -2,10 +2,11 @@ import { host, platform, signal, View } from "nsh";
 import type { ViewRef } from "nsh";
 import { t as catalogText } from "nsh/i18n";
 
-import { loadLocale, t } from "../../src/lib/i18n";
+import { t } from "../../src/lib/i18n";
 import { DoneHintMark, FolderGoneMark, HubOwnedMark, PendingRequestBadges, PinnedMark, SessionActionSpinner, SessionGoalMark } from "../../src/ui/session-row-marks";
 import { sessionRowMarksFrame as frame, sessionRowMarksStates } from "../../src/ui/session-row-marks.states";
 import type { SessionRowMarksState } from "../../src/ui/session-row-marks.states";
+import { loadEngineLocale } from "../engine-locale";
 import { probe } from "../probe";
 
 function Marks({ state }: { state: SessionRowMarksState }) {
@@ -69,7 +70,7 @@ function Marks({ state }: { state: SessionRowMarksState }) {
 
 export function SessionRowMarksFixture() {
   if (host.params.reportPlatform === "true") probe(`platform:${platform.os}`)();
-  void loadLocale("ar");
+  void loadEngineLocale("ar");
   return (
     <View
       testID="fixture"

@@ -3,10 +3,11 @@ import { t as nativeText } from "nsh/i18n";
 
 import type { SpaceAction } from "@/lib/spaces/spaces-store";
 
-import { loadLocale, translate } from "../../src/lib/i18n";
+import { translate } from "../../src/lib/i18n";
 import { resolveSessionPlaceholder } from "../../src/ui/session-placeholder";
 import { placeholderInput, sessionPlaceholderStates, stoppedSpace } from "../../src/ui/session-placeholder.states";
 import type { SessionPlaceholderState } from "../../src/ui/session-placeholder.states";
+import { loadEngineLocale } from "../engine-locale";
 import { probe } from "../probe";
 
 function PlaceholderCase({ state }: { state: SessionPlaceholderState }) {
@@ -52,7 +53,7 @@ function PlaceholderCase({ state }: { state: SessionPlaceholderState }) {
 }
 
 export function SessionPlaceholderFixture() {
-  void loadLocale("he");
+  void loadEngineLocale("he");
   return (
     <View testID="fixture" class="w-[1232px] self-start flex-row flex-wrap items-start gap-3 bg-background p-4">
       {sessionPlaceholderStates.map((state) => <PlaceholderCase state={state} />)}

@@ -1,4 +1,4 @@
-import { computed, localeSettings, signal, Storage } from "nsh";
+import { computed, locale as engineLocale, localeSettings, signal, Storage } from "nsh";
 import { addTranslations, setLocale as setNshLocale, t as nshT, type TranslationKey } from "nsh/i18n";
 
 import { CATALOG_URLS, type I18nParameters, type I18nValue } from "./catalog.generated";
@@ -43,23 +43,36 @@ const systemIntlLocale = () => getIntlLocale(normalizeLocale(localeSettings().la
 
 setDefaultIntlTag(systemIntlLocale);
 
-function registerDictionary(target: Locale, dictionary: Readonly<Record<string, string>>): void {
-  const normalized = Object.fromEntries(Object.entries(dictionary).map(([key, text]) => {
-    // Raw app catalogs use {name}; the engine uses %{name}. Leave ICU bodies and
-    // already encoded placeholders intact so app-side plural formatting still works.
-    let depth = 0;
-    const template = text.replace(/%?\{([A-Za-z_]\w*)\}|[{}]/g, (token, name?: string) => {
-      if (name !== undefined) return depth === 0 ? `%{${name}}` : token;
-      depth += token === "{" ? 1 : depth > 0 ? -1 : 0;
-      return token;
-    });
-    return [key, template];
-  }));
-  addTranslations({ [target]: normalized });
+type Dictionary = Readonly<Record<string, string>>;
+
+const dictionaries = new Map<string, { source: Dictionary; templates: Map<string, string> }>();
+
+function registerDictionary(target: Locale, source: Dictionary): void {
+  dictionaries.set(target, { source, templates: new Map() });
+  if (target !== DEFAULT_LOCALE) addTranslations({ [target]: {} });
 }
 
-// The host's built-in English catalogue holds only nsh's own strings: without the app's English
-// dictionary, every app key the host does not know renders as "en.<key>" (row actions, menu items).
+function encodePlaceholders(text: string): string {
+  if (!text.includes("{")) return text;
+  let depth = 0;
+  return text.replace(/%?\{([A-Za-z_]\w*)\}|[{}]/g, (token, name?: string) => {
+    if (name !== undefined) return depth === 0 ? `%{${name}}` : token;
+    depth += token === "{" ? 1 : depth > 0 ? -1 : 0;
+    return token;
+  });
+}
+
+function dictionaryText(target: string, key: string): string | undefined {
+  const dictionary = dictionaries.get(target);
+  if (!dictionary) return undefined;
+  let text = dictionary.templates.get(key);
+  if (text === undefined && Object.hasOwn(dictionary.source, key)) {
+    text = encodePlaceholders(dictionary.source[key]);
+    dictionary.templates.set(key, text);
+  }
+  return text;
+}
+
 registerDictionary(DEFAULT_LOCALE, englishDictionary);
 
 export const loadingLocale = signal<Locale | null>(null);
@@ -143,7 +156,16 @@ export async function initializeLocale(hostLanguage?: string): Promise<Locale> {
 }
 
 // SAFETY: called without parameters, nsh's t returns the text with its %{name} placeholders as written, which formatTemplate fills.
-const translateRaw = nshT as (key: I18nKey) => string;
+const engineText = nshT as (key: I18nKey) => string;
+
+function translateRaw(key: I18nKey): string {
+  const shown = engineLocale();
+  const missing = `${shown}.${key}`;
+  const text = dictionaryText(shown, key);
+  if (text !== undefined) return text;
+  const other = dictionaries.has(shown) ? missing : engineText(key);
+  return other === missing ? dictionaryText(DEFAULT_LOCALE, key) ?? missing : other;
+}
 
 export function template(key: I18nKey): string {
   return formatTemplate(translateRaw(key));

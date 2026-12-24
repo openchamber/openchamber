@@ -1,9 +1,10 @@
 import { host, signal, View } from "nsh";
 import { t as localeText } from "nsh/i18n";
 
-import { loadLocale, t } from "../../src/lib/i18n";
+import { t } from "../../src/lib/i18n";
 import { QuickSessionAction } from "../../src/ui/quick-session-action";
 import { archiveLabelKey, deleteLabelKey, quickSessionActionFixtureStates } from "../../src/ui/quick-session-action.states";
+import { loadEngineLocale } from "../engine-locale";
 import { probe } from "../probe";
 
 type State = ReturnType<typeof quickSessionActionFixtureStates>[number];
@@ -13,7 +14,7 @@ function ActionFrame({ state }: { state: State }) {
   const loaded = signal(!state.locale);
   const releaseShiftOnDown = host.params.releaseShiftOnDown === "true";
   const shiftHeld = signal(releaseShiftOnDown ? true : state.props.shiftHeld);
-  if (state.locale) void loadLocale(state.locale).then(() => loaded.set(true));
+  if (state.locale) void loadEngineLocale(state.locale).then(() => loaded.set(true));
 
   const labels = (key: typeof archiveLabelKey | typeof deleteLabelKey) =>
     state.locale ? localeText(key, { locale: state.locale }) : t(key);

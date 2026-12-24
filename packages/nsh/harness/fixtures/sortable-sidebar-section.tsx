@@ -1,10 +1,11 @@
 import { host, platform, signal, Text, View } from "nsh";
 import { t as catalogText } from "nsh/i18n";
 
-import { loadLocale, t } from "../../src/lib/i18n";
+import { t } from "../../src/lib/i18n";
 import { formatTemplate } from "../../src/lib/i18n/format";
 import { SortableSidebarSection, type SidebarSectionDragSource, type SidebarSectionSortable } from "../../src/ui/sortable-sidebar-section";
 import { sectionFixtureRowHeight as height, sortableSidebarSectionStates, type SectionFixtureRow } from "../../src/ui/sortable-sidebar-section.states";
+import { loadEngineLocale } from "../engine-locale";
 import { probe } from "../probe";
 
 type Frame = (typeof sortableSidebarSectionStates)[number];
@@ -149,7 +150,7 @@ function SectionFrame(frame: Frame) {
 export function SortableSidebarSectionFixture() {
   if (host.params.reportPlatform === "true") probe(`platform:${platform.os}`)();
   const ready = signal(false);
-  void loadLocale("ar").then(() => ready.set(true));
+  void loadEngineLocale("ar").then(() => ready.set(true));
   return (
     <View testID="fixture" class="self-start items-start gap-3 bg-background p-4 text-foreground antialiased">
       <Each of={sortableSidebarSectionStates} key={(frame) => frame.id}>

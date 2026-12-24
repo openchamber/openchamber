@@ -1,10 +1,11 @@
 import { computed, host, signal, Text, View } from "nsh";
 import { t as translateLocale } from "nsh/i18n";
 
-import { loadLocale, t } from "../../src/lib/i18n";
+import { t } from "../../src/lib/i18n";
 import { Command } from "../../src/ui/command";
 import { appearanceCommands } from "../../src/ui/command-palette-appearance";
 import { appearanceFrameHeight, appearanceStates } from "../../src/ui/command-palette-appearance.states";
+import { loadEngineLocale } from "../engine-locale";
 import { probe } from "../probe";
 
 type FixtureKey = Parameters<Parameters<typeof appearanceCommands>[0]>[0]
@@ -62,7 +63,7 @@ export function CommandPaletteAppearanceFixture() {
   const states = requested ? [requested] : appearanceStates;
   const arabicReady = signal(false);
   if (states.some(({ locale }) => locale === "ar")) {
-    void loadLocale("ar").then(() => arabicReady.set(true));
+    void loadEngineLocale("ar").then(() => arabicReady.set(true));
   }
   return (
     <View testID="fixture" class="self-start items-start gap-3 bg-background p-4 text-foreground antialiased">

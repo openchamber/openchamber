@@ -1,12 +1,13 @@
 import { computed, host, platform, signal, View } from "nsh";
 import { t as nativeT } from "nsh/i18n";
 
-import { loadLocale, t } from "../../src/lib/i18n";
+import { t } from "../../src/lib/i18n";
 import { Icon } from "../../src/ui/icon";
 import { MobileSheetRow } from "../../src/ui/mobile-sheet-list/mobile-sheet-list";
 import { Toaster } from "../../src/ui/sonner";
 import { buildFooterSheetActions, useFooterSheetActions } from "../../src/ui/use-footer-sheet-actions";
 import { footerSheetColumns, footerSheetFixtureParams } from "../../src/ui/use-footer-sheet-actions.states";
+import { loadEngineLocale } from "../engine-locale";
 import { probe } from "../probe";
 
 type Frame = (typeof footerSheetColumns)[number][number];
@@ -48,7 +49,7 @@ function ActionFrame({ frame }: { frame: Frame }) {
 
 export function FooterSheetActionsFixture() {
   if (host.params.reportPlatform === "true") probe(`platform:${platform.os}`)();
-  void loadLocale("ar");
+  void loadEngineLocale("ar");
   return (
     <View testID="fixture" class="self-start flex-row items-start gap-3 bg-background p-4 text-foreground antialiased">
       {footerSheetColumns.map((column) => (

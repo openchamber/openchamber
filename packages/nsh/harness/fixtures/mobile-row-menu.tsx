@@ -1,7 +1,7 @@
 import { host, platform, Text, View } from "nsh";
 import { t as localeText } from "nsh/i18n";
 
-import { loadLocale, t } from "../../src/lib/i18n";
+import { t } from "../../src/lib/i18n";
 import { ContextMenuItem } from "../../src/ui/context-menu";
 import { MobileRowMenu } from "../../src/ui/mobile-row-menu";
 import {
@@ -11,6 +11,7 @@ import {
   mobileRowMenuStates,
   type MobileRowMenuState,
 } from "../../src/ui/mobile-row-menu.states";
+import { loadEngineLocale } from "../engine-locale";
 import { probe } from "../probe";
 
 function FixtureRow({ state }: { state: MobileRowMenuState }) {
@@ -48,7 +49,7 @@ function FixtureRow({ state }: { state: MobileRowMenuState }) {
 
 export function MobileRowMenuFixture() {
   if (host.params.reportPlatform) probe(`platform:${platform.os}`)();
-  void loadLocale("fr");
+  void loadEngineLocale("fr");
   return (
     <View testID="fixture" class="self-start items-start gap-3 bg-background p-4 pb-[100px] text-foreground antialiased">
       {mobileRowMenuStates.map((state) => <FixtureRow state={state} />)}
