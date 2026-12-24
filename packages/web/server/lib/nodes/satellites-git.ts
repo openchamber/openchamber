@@ -6,6 +6,7 @@ import { directoryReachability } from '../directory-reachability/index.js';
 import { REMOTE_MACHINES_BLOCKED_ERROR, areRemoteMachinesBlocked } from '../enterprise-mode.js';
 import { GIT_LAUNCH_DIRECTORY, gitArgsIn } from '../git/git-launch.js';
 import { withoutNoglob } from '../git/network-env.js';
+import { normalizeGitOutputPath } from '../git/output-path.js';
 import { redactGitText } from '../git/redaction.js';
 import { createRemoteCredentials, type ManagedGitAccounts, type RemoteCredential } from '../git/remote-credential.js';
 import { buildGitEnv, getGitBinary, getRemotes, resolveWorktreeTopLevel, runGitCommand } from '../git/service.js';
@@ -126,6 +127,6 @@ export const satelliteGit: SatelliteGit = {
   identityOf: async (directory) => repositoryIdentityOfRemotes(await getRemotes(directory)),
   topLevel: async (directory) => {
     const result = await runGitCommand(directory, ['rev-parse', '--show-toplevel']);
-    return result.success ? result.stdout.trim() || null : null;
+    return result.success ? normalizeGitOutputPath(result.stdout.trim()) || null : null;
   },
 };

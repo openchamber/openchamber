@@ -102,6 +102,23 @@ describe('satellite projects on a machine', () => {
     expect(registerProject).toHaveBeenLastCalledWith(path.join(root, 'app', 'web'), 'app');
   });
 
+  it.each(['', 'web'])('keeps a fresh clone under the spelling git reports for it, with prefix "%s"', async (prefix) => {
+    const { root, git, registerProject, present, satellites } = await setup();
+    const onDisk = path.join(path.dirname(root), 'Projects', 'app');
+    const project = path.join(onDisk, prefix);
+    present.add(project);
+    git.topLevel.mockImplementation(async (directory) => [path.join(root, 'app'), onDisk, project].includes(directory) ? onDisk : null);
+    await satellites.apply(HUB, [{ identity: IDENTITY, cloneUrl: CLONE_URL, prefix }]);
+
+    expect(await settle(satellites)).toMatchObject({ state: 'ready', directory: project.replace(/\\/g, '/') });
+    expect(git.clone).toHaveBeenCalledWith(CLONE_URL, path.join(root, 'app'), expect.any(AbortSignal));
+    expect(registerProject.mock.calls).toEqual([[project, 'app']]);
+    await satellites.settled();
+    const stored = JSON.parse(await fs.readFile(path.join(path.dirname(root), 'satellites.json'), 'utf8'));
+    expect(stored.clones).toEqual({ [IDENTITY]: project });
+    await expect(satellites.startSessionIn(project)).resolves.toEqual({ root: project, source: SOURCE });
+  });
+
   it('retries a failed project registration without cloning again or fetching before registration', async () => {
     const { git, registerProject, timers, satellites } = await setup();
     registerProject.mockRejectedValueOnce(new Error('Settings are busy'));
