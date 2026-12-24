@@ -2253,11 +2253,12 @@ describe('managed agent tool runtime', () => {
     ['not a url', 'localhost', 'localhost'],
   ])('keeps the callback %s away from an environment proxy', async (callbackUrl, existing, expected) => {
     const { runtime, dataDir } = await createRuntime();
-    await prepareManagedEnv(runtime);
-    const keys = ['OPENCHAMBER_AGENT_TOOL_URL', 'NO_PROXY', 'no_proxy'];
+    const { OPENCHAMBER_AGENT_TOOL_TOKEN: token } = await prepareManagedEnv(runtime);
+    const keys = ['OPENCHAMBER_AGENT_TOOL_URL', 'OPENCHAMBER_AGENT_TOOL_TOKEN', 'NO_PROXY', 'no_proxy'];
     const previous = keys.map((key) => process.env[key]);
     try {
       process.env.OPENCHAMBER_AGENT_TOOL_URL = callbackUrl;
+      process.env.OPENCHAMBER_AGENT_TOOL_TOKEN = token;
       for (const key of ['NO_PROXY', 'no_proxy']) {
         if (existing === undefined) delete process.env[key];
         else process.env[key] = existing;
