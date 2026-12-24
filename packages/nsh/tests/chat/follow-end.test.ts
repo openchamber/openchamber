@@ -167,3 +167,22 @@ test("a pinned transcript keeps the end of a tall reply, without a glide", async
   expect(page.seen).toEqual([]);
   expect(page.atEnd).toEqual([]);
 });
+
+test("the old end reported after a jump up is no arrival at the end", async () => {
+  const page = reader({ running: false });
+  page.follow.release();
+  page.list.scroll = 100;
+  page.follow.scrolled({ offset: 900, content: 1000, viewport: 600 });
+  page.grow(200);
+  await page.settle();
+  expect(page.list.scroll).toBe(100);
+});
+
+test("a chat shorter than its viewport is at the end", async () => {
+  const page = reader({ running: false });
+  page.follow.release();
+  page.follow.scrolled({ offset: 0, content: 1000, viewport: 600 });
+  page.follow.scrolled({ offset: 0, content: 300, viewport: 600 });
+  await page.settle();
+  expect(page.atEnd).toEqual([false, true]);
+});

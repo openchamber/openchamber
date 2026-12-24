@@ -310,6 +310,8 @@ export function createEndFollow(options: EndFollowOptions) {
         if (up && !shrank && following && below > 1) release();
       }
       if (following || landing) return;
+      const staleOffsetPastEnd = below < -1 && offset > 1;
+      if (staleOffsetPastEnd) return;
       if (below <= 1 || (below <= AT_END_BAND && !atEnd)) arrive();
       else if (below > AT_END_BAND) reportAtEnd(false);
     },

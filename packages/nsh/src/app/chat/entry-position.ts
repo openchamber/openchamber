@@ -60,11 +60,14 @@ export function createEntryPosition(input: {
     });
   };
 
+  const rememberPosition = () => {
+    const view = input.view();
+    if (entry?.decided && view) rememberOutgoingSessionScrollPosition(entry.key, view.atEnd(), view.anchor());
+  };
   const leave = () => {
     if (!entry) return;
     endSessionVisitSoon(entry.sessionId);
-    const view = input.view();
-    if (entry.decided && view) rememberOutgoingSessionScrollPosition(entry.key, view.atEnd(), view.anchor());
+    rememberPosition();
   };
 
   const loadOlder = (sessionId: string): Promise<void> => {
@@ -208,6 +211,11 @@ export function createEntryPosition(input: {
       entry.decided = true;
       entry.taken = true;
       if (linkShowing) settleMessageFocus(linkShowing);
+    },
+    rememberPosition,
+    hasRememberedPosition() {
+      const sessionId = input.sessionId();
+      return sessionId !== null && readSessionScrollPosition(sessionScrollKey(sessionId, input.directory())) !== null;
     },
     show,
     loadOlder,

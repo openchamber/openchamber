@@ -18,6 +18,9 @@ const topOf = (app: App, key: string): number => {
   return row.y - list.y;
 };
 
+// The unread reply's first row: one lone call, which stands without a group as in React.
+const UNREAD_REPLY = "x:main-a4:tool:0";
+
 const lastFooter = (session: string) => `f:${session}-a${TURNS}`;
 
 const settled = async (app: App, session: string) => {
@@ -52,7 +55,7 @@ describe("where the chat opens", () => {
   test("an unread reply taller than the viewport opens at its start, below the top fade", async () => {
     const app = await openChat("unread-tall");
     await settled(app, "main");
-    expect(Math.abs(topOf(app, "fold:main-u4") - UNREAD_REPLY_TOP_GAP)).toBeLessThanOrEqual(2);
+    expect(Math.abs(topOf(app, UNREAD_REPLY) - UNREAD_REPLY_TOP_GAP)).toBeLessThanOrEqual(2);
     expect(atBottom(app, "main")).toBe(false);
   });
 
@@ -73,15 +76,13 @@ describe("where the chat opens", () => {
     const app = await openChat("last-running");
     await app.waitFor(rowId(`t:main-a${TURNS}:text:1`), { timeout: 5000 });
     await app.wait(300);
-    const last = app.layout(rowId(`t:main-a${TURNS}:text:1`));
-    const list = app.layout("id:transcript");
-    expect(last && list ? Math.abs(last.y + last.height - (list.y + list.height - TAIL_RESERVE)) : Infinity).toBeLessThanOrEqual(2);
+    expect(atBottom(app, "main")).toBe(true);
   });
 
   test("after reading an unread session, coming back opens at the remembered position, not the unread reply", async () => {
     const app = await openChat("unread-tall");
     await settled(app, "main");
-    expect(Math.abs(topOf(app, "fold:main-u4") - UNREAD_REPLY_TOP_GAP)).toBeLessThanOrEqual(2);
+    expect(Math.abs(topOf(app, UNREAD_REPLY) - UNREAD_REPLY_TOP_GAP)).toBeLessThanOrEqual(2);
     await app.scroll("id:transcript", 400);
     await app.wait(300);
     const probe = promptInView(app, "main");
@@ -92,8 +93,8 @@ describe("where the chat opens", () => {
     await app.press("id:open-main");
     await settled(app, "main");
     expect(Math.abs(topOf(app, probe) - before)).toBeLessThanOrEqual(2);
-    const fold = app.layout(rowId("fold:main-u4"));
-    expect(fold === null || Math.abs(topOf(app, "fold:main-u4") - UNREAD_REPLY_TOP_GAP) > 2).toBe(true);
+    const reply = app.layout(rowId(UNREAD_REPLY));
+    expect(reply === null || Math.abs(topOf(app, UNREAD_REPLY) - UNREAD_REPLY_TOP_GAP) > 2).toBe(true);
   });
 
   test("leaving scrolled up and coming back restores the position; leaving at the bottom returns to the bottom", async () => {

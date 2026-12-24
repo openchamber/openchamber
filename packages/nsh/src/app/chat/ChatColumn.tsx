@@ -22,8 +22,6 @@ import { useSnippetsStore } from "@/stores/useSnippetsStore";
 import { useUIStore } from "@/stores/useUIStore";
 
 import {
-  readSessionScrollPosition,
-  sessionScrollKey,
   UNREAD_REPLY_TOP_GAP,
 } from "../../chat/open-position";
 import { createMessageContexts } from "../../chat/message-contexts";
@@ -285,12 +283,11 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
   const mountTranscript = () => {
     let ownedView: TranscriptView | null = null;
     cleanup(() => {
-      if (view === ownedView) view = null;
+      if (view !== ownedView) return;
+      entry.rememberPosition();
+      view = null;
     });
-    const opensAtRemembered = untracked(() => {
-      const sessionId = props.sessionId;
-      return sessionId !== null && readSessionScrollPosition(sessionScrollKey(sessionId, props.directory)) !== null;
-    });
+    const opensAtRemembered = untracked(entry.hasRememberedPosition);
     return (
       <Transcript
         onUserScroll={entry.takeViewport}
