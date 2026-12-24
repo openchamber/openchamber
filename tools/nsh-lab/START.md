@@ -24,6 +24,8 @@ Run the relevant test and scenario before editing. Pick the actual files for you
 ~/.openchamber-nsh/loop pair tools/nsh-lab/loop/scenarios/composer.mjs --only recall
 ```
 
+For how a component looks, `~/.openchamber-nsh/loop compare UNIT` [names every difference from React at once](loop/README.md#compare-a-unit), without a scenario. Fix them all, run it again, then play one pair.
+
 Edit in the copy. **While you work, one named test file and one scenario with `--only` are enough.** Make the full proof once, right before `submit`: `loop test`, `loop gate` and the whole pair. After `~/.openchamber-nsh/loop update`, repeat it only if the update touched files you edited.
 
 `~/.openchamber-nsh/loop test` runs the 40 affected test files closest to your edit, including new files. `--wide` runs every affected one: use it for code that much of the app shares. `--all` runs all NSH tests. You can also name files, including any `packages/ui` tests. Check the [report](loop/tests/README.md) for new failures. Until the record of your base is ready, they are compared with the last one before it.

@@ -9,6 +9,7 @@
   loop pin NAME                 remember this version for pair --before NAME
   loop bisect GOOD BAD SCENARIO find the first change that differs from React
   loop test [--wide|--all|FILE...]  run the 40 affected test files closest to the edit; --wide runs every affected one
+  loop compare UNIT... [--all]  everything in which these units differ from React, in one table
   loop types                    type-check
   loop pair SCENARIO [...]      play a scenario in React and NSH, print what is the same and what differs
   loop pair SCENARIO --held     the same on a held clock, for movements a busy server spoils; no landing receipt
@@ -538,6 +539,11 @@ def main():
     if root.name.endswith(OWN_KIT):
         sys.exit(f"A copy cannot be called *{OWN_KIT}: that is where loop --own-kit works")
     name = root.name + (OWN_KIT if own else "")
+    if verb == "compare":
+        # The worker runs it as a test, in the same line and on either machine.
+        if not arguments or any(not re.fullmatch(r"[a-z0-9][a-z0-9-]*|--all", unit) for unit in arguments):
+            sys.exit("Name the units, as in packages/nsh/units: loop compare parallel-composer-strip")
+        verb, arguments = "test", [f"unit:{unit}" for unit in arguments]
     if own and (verb not in ("show", "bundle", "test", "types", "gate", "pair", "view", "sh", "recapture", "inspect", "close") or verb == "recapture" and "--check" not in arguments):
         sys.exit("--own-kit works with show, bundle, test, types, gate, pair, view, sh, inspect, close and recapture --check. Only a landed kit may store references.")
     if own:

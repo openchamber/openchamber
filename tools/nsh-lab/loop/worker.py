@@ -7,6 +7,7 @@ remembers. An author's place is an overlay over it, so it starts in a second and
 import contextlib
 import fcntl
 import filecmp
+import gzip
 import hashlib
 from importlib.machinery import SourceFileLoader
 import json
@@ -1063,6 +1064,11 @@ def finished(place, code, *files):
     build.write(place.folder / "verdict.json", json.dumps(dict(tree=place.read().get("tree"), code=code, files=list(map(str, files)))))
 
 
+def prepare_host(place):
+    took = place.quiet("host", "./scripts/nsh test tests/chat/list-scroll-anchor.test.tsx --filter __prepare_host__", NSH)
+    print(f"Compiled the test host in {took:.0f}s", flush=True)
+
+
 def runner(place, args, tip, native):
     changes = place.folder / "changes.json"
     env = [f"NSH_TEST_TIP={tip}", f"NSH_TEST_CHANGES={changes}", f"NSH_TEST_SHELL={int(bool(place.read().get('shell')))}"]
@@ -1089,8 +1095,7 @@ def runner(place, args, tip, native):
         env.append(f"NSH_TEST_NEAREST={place.folder / 'nearest.json'}")
     if native:
         # Here and not in the runner, where one killed test must not stop the others: this is under what `compiling` reserved.
-        took = place.quiet("host", "./scripts/nsh test tests/chat/list-scroll-anchor.test.tsx --filter __prepare_host__", NSH)
-        print(f"Compiled the test host in {took:.0f}s", flush=True)
+        prepare_host(place)
     if MIRRORED.exists() and "--jobs" not in args:
         args = ["--jobs", str(LENT_JOBS), *args]
     wait_for_memory("test", place)
@@ -1113,11 +1118,25 @@ def test(place, files):
     if not files or files == ["--wide"]:
         files = ["--affected", *files]
     failed = 0
+    units = [file.removeprefix("unit:") for file in files if file.startswith("unit:")]
+    if units:
+        with compiling(place, *TEST_HOST) as compiled:
+            if compiled:
+                prepare_host(place)
+            wait_for_memory("test", place)
+            code = differences(place, *units)
+        if code not in (0, 10, 11):  # It broke off. As for a test run, KILLED then says that this is no result.
+            return KILLED if code == 1 else code
+        finished(place, int(bool(code)))
+        return int(bool(code))
     nsh = [file for file in files if not file.startswith("packages/ui/")]
     with compiling(place, *TEST_HOST) if nsh else contextlib.nullcontext(False) as compiled:
         if nsh and place.run("test -f tools/nsh-lab/loop/tests/run.py") == 0:
             failed = runner(place, nsh, place.read()["tip"], compiled)
             whole = failed in (0, 1, 5) and bool(reports(place, begun))
+            # A test stops at its first wrong box. The author gets them all at once, also those of a known failure.
+            if whole and len(nsh) <= 3 and (red := failures(reports(place, begun))) and differences(place, "--tests", *red) == KILLED:
+                print("Only the table of differences is missing. The test results above are complete.", flush=True)
             files = [file for file in files if file not in nsh]
         arrived("test", place)  # Tests of packages/ui take a second and wait for no room.
         for file in files:
@@ -1137,6 +1156,20 @@ def test(place, files):
     if whole:
         finished(place, int(failed), *reports(place, begun))
     return int(failed)
+
+
+def differences(place, *arguments):
+    """Every difference between units and their React readings, by tests/compare.py of this kit: an older checkout has none."""
+    return place.run(shlex.join(["python3", "-B", f"{KIT}/tests/compare.py", *arguments]), longest="20min")
+
+
+def failures(folders):
+    """The test files in which a test failed, whatever the clean commit does."""
+    found = set()
+    for folder in folders:
+        with gzip.open(folder / "results.json.gz", "rt") as report:
+            found |= {file for file, row in json.load(report).items() if any(item["failure"] for item in row["results"])}
+    return sorted(found)[:3]
 
 
 def reports(place, since):

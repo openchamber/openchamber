@@ -7,6 +7,7 @@ Run `~/.openchamber-nsh/loop` in a [landing copy](../START.md). It sends the cha
 | `loop show` | your edits are on a page of your own, with a made-up project and chats behind it | 8 s; the first time 19 s |
 | `loop bundle` | update the page files without starting a server | 30 simultaneous string edits: 1.90 s median on BB at `28a0b2fa1` |
 | `loop test FILE...` | these test files have no failure that the base lacks | 5 s for logic, 38 s for a file that opens the whole chat |
+| `loop compare UNIT...` | everything in which a unit differs from React, at once | 25 s for four units |
 | `loop types` | the app type-checks | 3 s |
 | `loop gate` | the landing queue would take this change by itself: types, lint, new comments, file sizes | 23 s at load 13 |
 | `loop pair SCENARIO` | React and NSH do the same, and move the same | 16 s for a look, 60 s for six recorded movements |
@@ -92,6 +93,27 @@ Each side has a real local server and Git project under `state.project`. Use `no
 Every side runs on its own copy of the OpenCode server the app ships, configured as the app configures it, so our own routes such as `/revert/conversation-only` answer. It is `packages/web/build/opencode-server` of the sealed tip. The seal builds it when `packages/web`, `ui`, `sdk`, `account-core`, `extensions`, `bun.lock` or `bun-patches` changed and otherwise keeps the last tip's. Your own edit to our OpenCode patches shows after `loop sh 'cd packages/web && bun scripts/prepare-opencode-server.mjs'`. A checkout from before this change runs the stock OpenCode until `loop update`. An open `loop show` page keeps the server it started with; `pair` starts a new one. The landing's smoke runs on its own older fixture server.
 
 `pair` stops its servers when finished. The [receipt](../DOCUMENTATION.md#landing-and-paired-evidence) points to a temporary Mac directory containing the scenario and its sibling `.mjs` files. Replay needs that directory. A new pair on the same tree replaces the receipt, even clearing it on an incomplete run. Preserve evidence needed for handoff separately. Make a fresh comparison after `update`.
+
+## Compare a unit
+
+Start here when a component looks different, before you write a scenario. A unit is a folder of `packages/nsh/units`, and about 1070 of them have a stored React reading:
+
+```sh
+loop compare parallel-composer-strip
+```
+
+```
+part (+ others alike)    property                  React  NSH  theme  drawn at
+parallel-narrow-models   height                    88     118         src/ui/parallel-composer-strip.tsx:298
+```
+
+It draws the unit's fixture in NSH, in light and dark, and names every part with an id of its own that is not drawn or differs in height, place, width, fill, fill under the pointer, opacity, or the color, size, weight or line height of its text. When a test fails, `loop test FILE` prints the same table for the units whose readings FILE imports, three at most, because a test stops at its first wrong box. Fix all lines, run it again, and play one pair at the end.
+
+- `+3` means that three more parts differ in the same way at the same line of the source.
+- The headless host has another font. Widths and left edges within 8% or 4 px are not named, nor a label's own width within 18%, and one just above may still come from the font.
+- `drawn at` is a guess from the part's id.
+- It does not see borders, corners, shadows, icons, motion, or what the fixture does not draw. Those need a pair.
+- An outdated reading shows up as a difference too. `loop recapture --check UNIT` tells.
 
 ## Refresh a React reference
 
