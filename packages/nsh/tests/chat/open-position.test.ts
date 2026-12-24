@@ -1,12 +1,15 @@
+import { computed, signal } from "nsh";
 import { expect, test } from "nsh/test";
 import type { MessageShell } from "openchamber-native";
 
+import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
+
+import { createEntryPosition } from "../../src/app/chat/entry-position";
 import {
   findUnreadReply,
   opensAtUnreadStart,
   readSessionScrollPosition,
   rememberOutgoingSessionScrollPosition,
-  visitBaseline,
 } from "../../src/chat/open-position";
 import { splitTurns, turnRows } from "../../src/chat/rows";
 import { unreadReplyStart } from "../../src/ui/unread-reply-start";
@@ -52,16 +55,6 @@ test("a reply opens at its start only when it runs past the viewport scrolled to
   expect(opensAtUnreadStart(3, null)).toBe(false);
 });
 
-test("the visit baseline is the global record's, and the native row's viewed time (or 0) only without a record", () => {
-  expect(visitBaseline({ baseline: 300 }, { viewed: 120 })).toBe(300);
-  expect(visitBaseline({ baseline: undefined }, { viewed: 120 })).toBeUndefined();
-  expect(visitBaseline(null, { viewed: 120 })).toBe(120);
-  expect(visitBaseline(null, { viewed: null })).toBe(0);
-  expect(visitBaseline(null, { parentId: "p", viewed: 120 })).toBeUndefined();
-  expect(visitBaseline(null, { archived: 5, viewed: 120 })).toBeUndefined();
-  expect(visitBaseline(null, undefined)).toBeUndefined();
-});
-
 test("a position is remembered only when leaving away from the bottom, and leaving at the bottom forgets it", () => {
   const anchor = { rowKey: "u:u2", messageId: "u2", offsetTop: -30 };
   rememberOutgoingSessionScrollPosition("s", false, anchor);
@@ -70,4 +63,56 @@ test("a position is remembered only when leaving away from the bottom, and leavi
   expect(readSessionScrollPosition("s")).toEqual(anchor);
   rememberOutgoingSessionScrollPosition("s", true, anchor);
   expect(readSessionScrollPosition("s")).toBeNull();
+});
+
+test("the visit's baseline is the one known when the first rows are drawn; without a record the chat opens at the end", async () => {
+  const opened = async (sessionId: string, recordedBeforeRows: boolean) => {
+    const shownRows = signal(false);
+    const scrolled: number[] = [];
+    const asked: (number | undefined)[] = [];
+    const entry = createEntryPosition({
+      data: { sessions: () => [], opened: () => ({ session: sessionId, loaded: true }) },
+      transcript: {
+        rows: computed(() => (shownRows() ? rows : [])),
+        busy: signal(false),
+        unreadReply: (since) => {
+          asked.push(since);
+          return findUnreadReply(turns, rows, since, false, owner);
+        },
+        indexOfRowKey: (anchor) => rows.findIndex((row) => row.key === anchor.rowKey),
+        indexOfAnchor: () => -1,
+        rowOfMessage: () => -1,
+        firstMessageId: () => undefined,
+        scrollToEnd: () => undefined,
+      },
+      sessionId: () => sessionId,
+      directory: () => "/work",
+      view: () => ({
+        endPosition: async () => ({ index: rows.length, offset: 0 }),
+        scrollToRow: (index) => { scrolled.push(index); },
+        holdAnchor: () => undefined,
+        anchor: () => null,
+        atEnd: () => true,
+      }),
+      hasLayout: () => true,
+      hasOlder: () => false,
+      loaded: () => true,
+    });
+    entry.enter(sessionId);
+    entry.show();
+    if (recordedBeforeRows) {
+      useGlobalSessionsStore.getState().upsertSessions([{
+        id: sessionId, title: sessionId, projectID: "project", directory: "/work", cost: 0,
+        tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+        time: { created: 1, updated: 200, idle: 200, viewed: 150 },
+      }]);
+    }
+    shownRows.set(true);
+    entry.show();
+    await Promise.resolve();
+    await Promise.resolve();
+    return { asked, scrolled };
+  };
+  expect(await opened("known", true)).toEqual({ asked: [150], scrolled: [rows.findIndex((row) => row.key === "t:a2:text")] });
+  expect(await opened("unknown", false)).toEqual({ asked: [undefined], scrolled: [] });
 });

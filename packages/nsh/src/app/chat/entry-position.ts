@@ -1,7 +1,6 @@
 import { signal } from "nsh";
 import type { Accessor } from "nsh";
 
-import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 import { beginSessionVisit, endSessionVisitSoon, readVisitBaseline } from "@/sync/session-unread";
 
 import { markMessageFocusShown, peekMessageFocus, settleMessageFocus } from "../../chat/message-focus";
@@ -11,7 +10,6 @@ import {
   rememberOutgoingSessionScrollPosition,
   sessionScrollKey,
   UNREAD_REPLY_TOP_GAP,
-  visitBaseline,
 } from "../../chat/open-position";
 import type { RowAnchor } from "../../chat/open-position";
 import type { TranscriptView } from "../../chat/Transcript";
@@ -26,15 +24,18 @@ const REMEMBERED_OLDER_PAGES = 3;
 const REMEMBERED_PLACE_WAIT_MS = 800;
 const nextFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 
-type Entry = { sessionId: string; key: string; decided: boolean; since: number | undefined; taken?: boolean; older?: "reading" | "read" };
+type Entry = { sessionId: string; key: string; decided: boolean; visit?: { since: number | undefined }; taken?: boolean; older?: "reading" | "read" };
 type MessageLink = NonNullable<ReturnType<typeof peekMessageFocus>>;
 
 export function createEntryPosition(input: {
-  data: ChatData;
-  transcript: ReturnType<typeof createTranscriptStore>;
+  data: Pick<ChatData, "sessions" | "opened" | "loadOlder" | "checkMessage">;
+  transcript: Pick<
+    ReturnType<typeof createTranscriptStore>,
+    "rows" | "busy" | "unreadReply" | "indexOfRowKey" | "indexOfAnchor" | "rowOfMessage" | "firstMessageId" | "scrollToEnd"
+  >;
   sessionId: () => string | null;
   directory: () => string | null;
-  view: () => TranscriptView | null;
+  view: () => Pick<TranscriptView, "endPosition" | "scrollToRow" | "holdAnchor" | "anchor" | "atEnd"> | null;
   hasLayout: Accessor<boolean>;
   hasOlder: Accessor<boolean>;
   loaded: Accessor<boolean>;
@@ -156,9 +157,10 @@ export function createEntryPosition(input: {
     }
     if (transcript.rows().length === 0 || current.decided) return;
     showRowsInTime();
+    current.visit ??= { since: readVisitBaseline(current.sessionId) };
     const row = data.sessions().find((candidate) => candidate.id === current.sessionId);
     const working = transcript.busy() || row?.busy === true;
-    const unread = unreadReplyStart(transcript.unreadReply(current.since, working), transcript.indexOfRowKey);
+    const unread = unreadReplyStart(transcript.unreadReply(current.visit.since, working), transcript.indexOfRowKey);
     const remembered = readSessionScrollPosition(current.key);
     if (unread) {
       current.decided = true;
@@ -195,9 +197,7 @@ export function createEntryPosition(input: {
       leave();
       showRows();
       beginSessionVisit(sessionId);
-      const recorded = useGlobalSessionsStore.getState().entityById.has(sessionId) ? { baseline: readVisitBaseline(sessionId) } : null;
-      const row = data.sessions().find((candidate) => candidate.id === sessionId);
-      entry = { sessionId, key: sessionScrollKey(sessionId, input.directory()), decided: false, since: visitBaseline(recorded, row) };
+      entry = { sessionId, key: sessionScrollKey(sessionId, input.directory()), decided: false };
       findingPlace.set(true);
     },
     close() {

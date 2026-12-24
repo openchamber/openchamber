@@ -178,6 +178,31 @@ test("the old end reported after a jump up is no arrival at the end", async () =
   expect(page.list.scroll).toBe(100);
 });
 
+test("the chat's own jump to the end, reported after a jump up, does not pull the reader back while a turn works", async () => {
+  const page = reader();
+  page.follow.toEnd();
+  page.follow.release();
+  page.list.scroll = 50;
+  page.follow.scrolled({ offset: 400, content: 1000, viewport: 600 });
+  await page.settle();
+  expect(page.list.scroll).toBe(50);
+  page.scrollBy(1000);
+  page.grow(300);
+  await page.settle();
+  expect(page.below()).toBe(0);
+});
+
+test("a jump that lands at the end keeps following it, though the report came from the chat's own jump", async () => {
+  const page = reader({ running: false });
+  page.follow.toEnd();
+  page.follow.release();
+  page.scrollBy(0);
+  await page.settle();
+  page.grow(300);
+  await page.settle();
+  expect(page.below()).toBe(0);
+});
+
 test("a chat shorter than its viewport is at the end", async () => {
   const page = reader({ running: false });
   page.follow.release();

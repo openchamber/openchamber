@@ -32,14 +32,6 @@ export function findUnreadReply(
   return messageId === undefined ? null : { rowKey: row.key, messageId };
 }
 
-export type VisitedRow = { readonly parentId?: string | null; readonly viewed?: number | null; readonly archived?: number | null };
-
-export function visitBaseline(recorded: { readonly baseline: number | undefined } | null, row: VisitedRow | undefined): number | undefined {
-  if (recorded) return recorded.baseline;
-  if (!row || row.parentId || row.archived != null) return undefined;
-  return row.viewed ?? 0;
-}
-
 export function opensAtUnreadStart(unreadIndex: number, endPosition: ListPosition | null): boolean {
   if (!endPosition) return false;
   return unreadIndex < endPosition.index || (unreadIndex === endPosition.index && endPosition.offset > 0.5);

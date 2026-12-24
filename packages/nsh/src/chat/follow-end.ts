@@ -10,6 +10,7 @@ const LANDING_SNAP = 4;
 const MAX_YIELD_CHECKS = 2;
 const END_CHECKS_MS = [150, 400, 800];
 const NESTED_WHEEL_CHECK_MS = 120;
+const END_JUMP_REPORT_MS = 1000;
 const REMEMBERED_WRITES = 32;
 
 export type ReplyBox = { key: string; top: number; bottom: number };
@@ -60,6 +61,7 @@ export function createEndFollow(options: EndFollowOptions) {
   let position = 0;
   let contentLength = 0;
   let writes: number[] = [];
+  let endJumpUntil = 0;
   let gliding = false;
   let disposed = false;
   let followFrame: (() => void) | null = null;
@@ -78,6 +80,10 @@ export function createEndFollow(options: EndFollowOptions) {
     writes.push(offset);
     if (writes.length > REMEMBERED_WRITES) writes.shift();
     options.scrollTo(offset);
+  };
+  const jumpToEnd = () => {
+    endJumpUntil = now() + END_JUMP_REPORT_MS;
+    options.scrollToEnd();
   };
   const forgetTimers = () => {
     for (const timer of timers) clearTimeout(timer);
@@ -143,7 +149,7 @@ export function createEndFollow(options: EndFollowOptions) {
     if (remaining <= 1) return;
     if (remaining <= LANDING_SNAP) write(geometry.end);
     else if (live()) follow();
-    else options.scrollToEnd();
+    else jumpToEnd();
   };
 
   const stopAtReply = () => {
@@ -219,6 +225,12 @@ export function createEndFollow(options: EndFollowOptions) {
     if (live()) follow();
   };
 
+  const arriveIfStillAtEnd = () => {
+    nextFrame(() => void read(null).then((geometry) => {
+      if (geometry && !following && geometry.end - geometry.scroll <= 1) arrive();
+    }));
+  };
+
   const offerEnd = () => {
     offerFrame ??= nextFrame(() => {
       offerFrame = null;
@@ -250,13 +262,13 @@ export function createEndFollow(options: EndFollowOptions) {
     resume();
     stopGlide();
     forgetTimers();
-    options.scrollToEnd();
+    jumpToEnd();
     if (live()) unpin();
     for (const ms of END_CHECKS_MS) later(ms, () => {
       if (!following || asked !== generation) return;
       void read(null).then((geometry) => {
         if (!geometry || !following || geometry.end - position <= AT_END_BAND || glide.isAimedAt(geometry.end)) return;
-        options.scrollToEnd();
+        jumpToEnd();
         if (live()) unpin();
       });
     });
@@ -301,6 +313,8 @@ export function createEndFollow(options: EndFollowOptions) {
       const shrank = content < contentLength - 1;
       contentLength = content;
       const below = content - offset - viewport;
+      const ownEndJump = now() < endJumpUntil;
+      endJumpUntil = 0;
       const own = writes.length > 0 && offset >= Math.min(...writes) - 1 && offset <= Math.max(...writes) + 1;
       if (own) writes = writes.slice(-REMEMBERED_WRITES / 4);
       else {
@@ -312,6 +326,10 @@ export function createEndFollow(options: EndFollowOptions) {
       if (following || landing) return;
       const staleOffsetPastEnd = below < -1 && offset > 1;
       if (staleOffsetPastEnd) return;
+      if (ownEndJump && below <= 1) {
+        arriveIfStillAtEnd();
+        return;
+      }
       if (below <= 1 || (below <= AT_END_BAND && !atEnd)) arrive();
       else if (below > AT_END_BAND) reportAtEnd(false);
     },
@@ -330,7 +348,7 @@ export function createEndFollow(options: EndFollowOptions) {
       yields = 0;
       if (following) {
         if (live()) follow();
-        else options.scrollToEnd();
+        else jumpToEnd();
       } else if (atEnd || expanded) {
         offerEnd();
       }
@@ -357,6 +375,7 @@ export function createEndFollow(options: EndFollowOptions) {
       stoppedAt = null;
       sendUntil = 0;
       turnEndUntil = 0;
+      endJumpUntil = 0;
       writes = [];
       wasRunning = options.running();
       reportAtEnd(true);
