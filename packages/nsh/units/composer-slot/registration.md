@@ -52,4 +52,4 @@ import { ComposerSlotFixture } from "./composer-slot";
 
 ## Fixture limits
 
-The React stand seeds illustrative session data and mounts its real slot. The native stand puts the composer form around the bare native editor, as `ComposerHost` does, because the form owns the 16 px under the composer; the application host owns the full draft, attachment and dictation integration. These fixtures do not start a recording or connect to a server.
+The React stand seeds illustrative session data and mounts its real slot. The native stand puts the composer form around the bare native editor, as `ComposerHost` does, because the form owns the 16 px under the composer; the application host owns the full draft, attachment and dictation integration. `compact` draws a draft that is leaving, as React's stand does: the heading and the target pickers keep their place at opacity 0, and the slot shrinks to the 156 px frame. The live app has no such phase yet; `ChatColumn` always passes `draftPresentationExiting={false}`. These fixtures do not start a recording or connect to a server.

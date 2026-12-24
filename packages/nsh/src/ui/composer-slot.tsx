@@ -170,7 +170,7 @@ export function ComposerSlot(props: ComposerSlotProps) {
       ref={(node) => props.attachComposerSlot?.(node)}
       onLayout={props.onLayout}
       class={[
-        "z-10 min-h-0",
+        "z-10 min-h-0 shrink",
         props.floatingComposer ? "absolute inset-x-0 bottom-0" : "relative",
         // Expanded, the slot is a column that fills the chat surface (React's flex-1 min-h-0).
         props.isDesktopExpandedInput ? "flex flex-col" : connectionHost() && props.connectionUnavailable ? "flex-col" : "flex-row",
