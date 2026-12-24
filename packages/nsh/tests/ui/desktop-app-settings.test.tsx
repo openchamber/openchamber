@@ -27,8 +27,7 @@ describe("DesktopAppSettings", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("desktop-app-settings");
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    expect(app.texts().join("")).toBe(reactLight.nodes.map((node) => node.text ?? "").join(""));
   });
 
   test("a supported Mac shell lists its rows", async () => {
@@ -40,10 +39,11 @@ describe("DesktopAppSettings", () => {
     expect(app.count("id:desktop-ltr-linux-native-frame")).toBe(0);
   });
 
-  test("toggling keep awake writes it once", async () => {
+  test("choosing when to keep the computer awake writes it once", async () => {
     const app = await openUnit("desktop-app-settings");
     await app.waitFor("id:desktop-ltr-keep-awake");
     await app.press("id:desktop-ltr-keep-awake");
+    await app.press(`text:${t("settings.openchamber.desktopNetwork.option.keepAwakePlugged")}`);
     await app.waitUntil(() => probeCount(app, "desktop-keep-awake-set") === 1);
   });
 

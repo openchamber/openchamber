@@ -78,3 +78,7 @@ import icon_key from "./key.svg";
 
 - `dialog`: `DialogDescription` takes a string, so `SKILL.md` is plain text instead of React's `font-mono` code span.
 - `settings-info-hint` and `provider-icon` (not written yet): used with React's props (`children`; `descriptor`, `className` as `class`).
+
+## Identity menu width
+
+React caps the menu with `max-w-80` on `SelectContent`. The NSH `Select` pins a `fitContent` popup with inline widths, which beat a class, so the dialog passes `fitMaxWidth={320}`: rows wrap inside it as in React.

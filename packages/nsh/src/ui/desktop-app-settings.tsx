@@ -1,19 +1,23 @@
 import { cleanup, effect, signal, Text, View } from "nsh";
 import type { JSX } from "nsh";
 
+import { DESKTOP_KEEP_AWAKE_MODES, isDesktopKeepAwakeMode } from "@/lib/desktop";
+import type { DesktopKeepAwakeMode } from "@/lib/desktop";
 import type { DesktopServerServiceStatus } from "@/lib/desktopServerService";
-import { loadDesktopSettings, updateDesktopSettings } from "@/lib/persistence";
+import { loadDesktopSettings, reportSettingsSaveState, updateDesktopSettings } from "@/lib/persistence";
 import type { CustomizableShortcutAction } from "@/lib/shortcuts/schema";
 import { useUIStore } from "@/stores/useUIStore";
 
 import { t } from "../lib/i18n";
-import { select } from "../state/bind";
+import { memo, select } from "../state/bind";
 import { Button } from "./button";
 import { DesktopQuakeModeSettings } from "./desktop-quake-mode-settings";
 import { DesktopServerSection } from "./desktop-server-settings";
+import { Select } from "./select";
 import {
   SETTINGS_HELPER_CLASS,
   SETTINGS_OPTION_STACK_CLASS,
+  SETTINGS_SELECT_ROW_TRIGGER_CLASS,
   SettingsCheckboxRow,
   SettingsFieldRow,
   SettingsSection,
@@ -22,6 +26,7 @@ import { ShortcutRecordingDialog } from "./shortcut-recording-dialog";
 
 type ToggleStatus = { supported: boolean; enabled: boolean };
 type MiniChatShortcutStatus = { supported: boolean; combo: string | null; active: boolean; error?: "unsupported-combo" };
+type KeepAwakeModeStatus = { supported: boolean; supportsPowerSource: boolean; mode: DesktopKeepAwakeMode };
 type RestartPatch = { desktopMacMenuBarEnabled?: boolean; desktopLinuxNativeFrame?: boolean };
 
 export type DesktopAppBridge = {
@@ -32,8 +37,8 @@ export type DesktopAppBridge = {
   setLaunchAtLogin: (enabled: boolean) => Promise<ToggleStatus | null>;
   getMinimizeToTray: () => Promise<ToggleStatus | null>;
   setMinimizeToTray: (enabled: boolean) => Promise<ToggleStatus | null>;
-  getKeepAwake: () => Promise<ToggleStatus | null>;
-  setKeepAwake: (enabled: boolean) => Promise<ToggleStatus | null>;
+  getKeepAwake: () => Promise<KeepAwakeModeStatus | null>;
+  setKeepAwake: (mode: DesktopKeepAwakeMode) => Promise<KeepAwakeModeStatus | null>;
   getMiniChatGlobalShortcut: () => Promise<MiniChatShortcutStatus | null>;
   setMiniChatGlobalShortcut: (combo: string | null) => Promise<MiniChatShortcutStatus | null>;
   restart: () => Promise<boolean>;
@@ -107,6 +112,14 @@ const NO_QUAKE: DesktopQuakeState = {
   release: () => undefined,
 };
 
+const KEEP_AWAKE_LABELS = {
+  off: "settings.mobileApp.keepScreenAwake.option.off",
+  working: "settings.mobileApp.keepScreenAwake.option.working",
+  plugged: "settings.openchamber.desktopNetwork.option.keepAwakePlugged",
+  "working-or-plugged": "settings.openchamber.desktopNetwork.option.keepAwakeWorkingOrPlugged",
+  always: "settings.mobileApp.keepScreenAwake.option.always",
+} as const satisfies Record<DesktopKeepAwakeMode, string>;
+
 const MICRO = "text-[12px] leading-[17px]";
 
 function SettingsErrorLine(props: { message: string | null; testID?: string }) {
@@ -163,7 +176,21 @@ export function DesktopAppSettings(props: DesktopAppSettingsProps) {
 
   const launchAtLogin = useToggle(() => desktop().getLaunchAtLogin(), isLocalDesktop);
   const minimizeToTray = useToggle(() => desktop().getMinimizeToTray(), isLocalDesktop);
-  const keepAwake = useToggle(() => desktop().getKeepAwake(), isLocalDesktop);
+  const keepAwake = signal<KeepAwakeModeStatus | null>(null);
+  const savingKeepAwake = signal(false);
+  effect(() => {
+    if (!isLocalDesktop()) {
+      keepAwake.set(null);
+      return;
+    }
+    let cancelled = false;
+    void desktop().getKeepAwake().then((status) => {
+      if (!cancelled) keepAwake.set(status);
+    });
+    cleanup(() => {
+      cancelled = true;
+    });
+  });
 
   effect(() => {
     if (!isLocalDesktop() || (!isMacDesktop() && !isLinuxDesktop())) {
@@ -241,12 +268,49 @@ export function DesktopAppSettings(props: DesktopAppSettingsProps) {
     t("settings.openchamber.desktopNetwork.error.minimizeToTrayUnsupported"),
     t("settings.openchamber.desktopNetwork.error.minimizeToTraySaveFailed"),
   );
-  const toggleKeepAwake = () => toggle(
-    keepAwake,
-    (enabled) => desktop().setKeepAwake(enabled),
-    null,
-    t("settings.openchamber.desktopNetwork.error.keepAwakeUnsupported"),
-    t("settings.openchamber.desktopNetwork.error.keepAwakeSaveFailed"),
+  const chooseKeepAwake = async (mode: DesktopKeepAwakeMode) => {
+    const previous = keepAwake();
+    if (!previous?.supported || savingKeepAwake() || mode === previous.mode) return;
+    keepAwake.set({ ...previous, mode });
+    savingKeepAwake.set(true);
+    appError.set(null);
+    reportSettingsSaveState("saving");
+    try {
+      const status = await desktop().setKeepAwake(mode);
+      if (!status) throw new Error(t("settings.openchamber.desktopNetwork.error.keepAwakeSaveFailed"));
+      if (!status.supported) throw new Error(t("settings.openchamber.desktopNetwork.error.keepAwakeUnsupported"));
+      keepAwake.set(status);
+      reportSettingsSaveState("saved");
+    } catch (cause) {
+      keepAwake.set(previous);
+      reportSettingsSaveState("error");
+      appError.set(cause instanceof Error ? cause.message : t("settings.openchamber.desktopNetwork.error.keepAwakeSaveFailed"));
+    } finally {
+      savingKeepAwake.set(false);
+    }
+  };
+  const keepAwakeRow = () => (
+    <SettingsFieldRow
+      settingsItem="sessions.desktop-keep-awake"
+      label={t("settings.openchamber.desktopNetwork.field.keepAwake")}
+      info={t("settings.openchamber.desktopNetwork.field.keepAwakeDescription")}
+    >
+      <Select
+        testID={part("keep-awake")}
+        label={t("settings.openchamber.desktopNetwork.field.keepAwakeAria")}
+        value={keepAwake()?.mode ?? "off"}
+        options={DESKTOP_KEEP_AWAKE_MODES
+          .filter((mode) => keepAwake()?.supportsPowerSource || (mode !== "plugged" && mode !== "working-or-plugged"))
+          .map((mode) => ({ value: mode, title: t(KEEP_AWAKE_LABELS[mode]) }))}
+        onValueChange={(mode) => {
+          if (isDesktopKeepAwakeMode(mode)) void chooseKeepAwake(mode);
+        }}
+        disabled={savingKeepAwake()}
+        triggerClass={SETTINGS_SELECT_ROW_TRIGGER_CLASS}
+        align="end"
+        fitContent
+      />
+    </SettingsFieldRow>
   );
 
   const saveAndRestart = async () => {
@@ -272,6 +336,8 @@ export function DesktopAppSettings(props: DesktopAppSettingsProps) {
     </View>
   );
 
+  const keepAwakeSupported = memo(() => keepAwake()?.supported === true);
+
   return () => {
     const service = props.serverService;
     const loginStartsOnlyServer = service?.status?.keepRunning === true && service.status.blockedReason === null;
@@ -292,8 +358,9 @@ export function DesktopAppSettings(props: DesktopAppSettingsProps) {
         ariaLabel={t("settings.openchamber.desktopNetwork.field.launchAtLoginAria")}
       />
     ) : null;
-    const hasDesktopAppRows = (!serverSectionShown() && launchAtLogin.supported())
-      || isMacDesktop() || isLinuxDesktop() || minimizeToTray.supported() || keepAwake.supported() || dockBadgeSupported();
+    const hasCheckboxes = (!serverSectionShown() && launchAtLogin.supported())
+      || isMacDesktop() || isLinuxDesktop() || minimizeToTray.supported() || dockBadgeSupported();
+    const hasDesktopAppRows = keepAwakeSupported() || hasCheckboxes;
     if (!service && !hasDesktopAppRows) return null;
     const saving = isSaving();
     const loading = isLoading();
@@ -303,7 +370,8 @@ export function DesktopAppSettings(props: DesktopAppSettingsProps) {
         {service ? <DesktopServerSection service={service} launchAtLogin={launchAtLoginRow} /> : null}
         {hasDesktopAppRows ? (
           <SettingsSection testID={part("section")} title={t("settings.layout.general.desktopApp.title")} contentClass="gap-3">
-            <View class={SETTINGS_OPTION_STACK_CLASS}>
+            {keepAwakeSupported() ? keepAwakeRow() : null}
+            {hasCheckboxes ? <View class={SETTINGS_OPTION_STACK_CLASS}>
               {serverSectionShown() ? null : launchAtLoginRow}
               {minimizeToTray.supported() ? (
                 <SettingsCheckboxRow
@@ -318,21 +386,6 @@ export function DesktopAppSettings(props: DesktopAppSettingsProps) {
                   label={t("settings.openchamber.desktopNetwork.field.minimizeToTray")}
                   info={t("settings.openchamber.desktopNetwork.field.minimizeToTrayDescription")}
                   ariaLabel={t("settings.openchamber.desktopNetwork.field.minimizeToTrayAria")}
-                />
-              ) : null}
-              {keepAwake.supported() ? (
-                <SettingsCheckboxRow
-                  testID={part("keep-awake")}
-                  settingsItem="sessions.desktop-keep-awake"
-                  checked={keepAwake.enabled()}
-                  onChange={(checked: boolean) => {
-                    if (checked === keepAwake.enabled()) return;
-                    void toggleKeepAwake();
-                  }}
-                  disabled={keepAwake.saving()}
-                  label={t("settings.openchamber.desktopNetwork.field.keepAwake")}
-                  info={t("settings.openchamber.desktopNetwork.field.keepAwakeDescription")}
-                  ariaLabel={t("settings.openchamber.desktopNetwork.field.keepAwakeAria")}
                 />
               ) : null}
               {dockBadgeSupported() ? (
@@ -372,7 +425,7 @@ export function DesktopAppSettings(props: DesktopAppSettingsProps) {
                   footer={saving || draftLinuxNativeFrame() !== savedLinuxNativeFrame() ? restartPending() : undefined}
                 />
               ) : null}
-            </View>
+            </View> : null}
             <SettingsErrorLine testID={part("error")} message={appError()} />
           </SettingsSection>
         ) : null}

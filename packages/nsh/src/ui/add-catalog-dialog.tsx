@@ -358,7 +358,7 @@ export function AddCatalogDialog(props: AddCatalogDialogProps) {
                   }}
                   align="start"
                   fitContent
-                  popupClass="max-w-80"
+                  fitMaxWidth={320}
                   renderOption={renderIdentityOption}
                 />
               </View>

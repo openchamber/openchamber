@@ -30,15 +30,16 @@ export type SelectProps = {
   renderOption?: (option: SelectOption) => JSX.Element;
   triggerClass?: string;
   popupClass?: string;
+  fitMaxWidth?: number;
   testID?: string;
   popover?: boolean;
 };
 
 // React's SelectContent is at least 8rem wide (min-w-[8rem]) as well as at least its trigger, unless it fits its content.
 const POPUP_MIN_WIDTH = 128;
-// With fitContent React's popup is as wide as its widest row (w-max min-w-0), narrower than the trigger when the rows
-// are. The host keeps a popup at least as wide as its trigger but honours a max width, so the popup is capped at the
-// widest row content measured: + the row's ps-2 / pe-8, the list's p-1 on both sides and the popup's pr-1.5.
+// With fitContent React's popup is as wide as its widest row (w-max min-w-0), whatever its trigger. The host sizes a
+// popup by its trigger unless told, so it is pinned to the widest row content measured: + the row's ps-2 / pe-8, the
+// list's p-1 on both sides and the popup's pr-1.5. A caller's min-w class still wins over it.
 const FIT_CONTENT_CHROME = 8 + 32 + 8 + 6;
 // Phones and tablets show the list as a bottom sheet, which popupStyle also styles: no width cap there.
 const sheetList = () => platform.idiom === "phone" || platform.idiom === "pad";
@@ -59,6 +60,7 @@ export function Select(props: SelectProps) {
     if (measuredFor !== key) { measuredFor = key; contentWidth.set(0); }
     if (width > contentWidth()) contentWidth.set(width);
   };
+  const fitWidth = () => Math.ceil(contentWidth()) + FIT_CONTENT_CHROME;
   const chosen = () => props.options.find((option) => option.value === value());
   const groups = () => [...new Set(props.options.map((option) => option.group ?? ""))];
   const optionOf = (entryValue: string) => props.options.find((option) => option.value === entryValue);
@@ -153,7 +155,7 @@ export function Select(props: SelectProps) {
       }}
       popupClass={`relative rounded-xl bg-oc-glass-popover pr-1.5 text-surface-elevated-foreground antialiased backdrop-blur-[22px] dark:backdrop-blur-[26px] transition duration-[251ms] ease-out ${FLOATING_SHADOW} ${props.popupClass ?? ""}`}
       popupStyle={props.fitContent
-        ? (fitPopup() && contentWidth() > 0 ? { maxWidth: Math.ceil(contentWidth()) + FIT_CONTENT_CHROME } : undefined)
+        ? (fitPopup() && contentWidth() > 0 ? { width: fitWidth(), maxWidth: fitWidth() } : undefined)
         : { minWidth: Math.max(POPUP_MIN_WIDTH, triggerWidth() + 6) }}
       popupStartingClass="opacity-0 scale-95"
       popupEndingClass="opacity-0 scale-95 duration-[110ms] ease-in"
@@ -177,7 +179,7 @@ export function Select(props: SelectProps) {
           <View testID={props.testID ? `${props.testID}-item-${entry.value}` : undefined} class="relative flex-1 flex-row items-center gap-2 rounded-[9px] py-1.5 pe-8 ps-2 group-hover:bg-interactive-hover group-focus:bg-interactive-hover group-disabled:opacity-50">
             <MenuTooltipScope.Provider value={tooltipScope}>
               {fitPopup() ? (
-                <View class="shrink-0 flex-row items-center gap-2" onLayout={({ bounds }) => measure(bounds.size.width)}>
+                <View class="shrink-0 flex-row items-center gap-2" style={props.fitMaxWidth === undefined ? undefined : { maxWidth: props.fitMaxWidth - FIT_CONTENT_CHROME }} onLayout={({ bounds }) => measure(bounds.size.width)}>
                   {option && props.renderOption ? props.renderOption(option) : <Text class="shrink">{entry.title}</Text>}
                 </View>
               ) : option && props.renderOption ? props.renderOption(option) : <Text class="shrink">{entry.title}</Text>}

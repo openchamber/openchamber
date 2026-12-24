@@ -4,6 +4,7 @@ import type { DesktopQuakeMode } from "@/components/sections/openchamber/useDesk
 import type * as Shortcuts from "@/lib/shortcuts";
 
 import { t } from "../lib/i18n";
+import { memo } from "../state/bind";
 import { Button } from "./button";
 import { Select } from "./select";
 import { SETTINGS_SELECT_ROW_TRIGGER_CLASS, SettingsCheckboxRow, SettingsFieldRow } from "./settings-section";
@@ -62,96 +63,94 @@ export function DesktopQuakeModeSettings(props: DesktopQuakeModeSettingsProps) {
     });
   };
 
-  return (
+  const supported = memo(() => props.quake.supported);
+
+  return () => (supported() ? (
     <View testID={props.testID}>
-      {props.quake.supported ? (
-        <>
-          <SettingsCheckboxRow
-            testID={id("enabled")}
-            settingsItem="sessions.desktop-quake-mode"
-            checked={props.quake.enabled}
-            onChange={(checked: boolean) => {
-              if (checked === props.quake.enabled) return;
-              props.quake.setEnabled(checked);
+      <SettingsCheckboxRow
+        testID={id("enabled")}
+        settingsItem="sessions.desktop-quake-mode"
+        checked={props.quake.enabled}
+        onChange={(checked: boolean) => {
+          if (checked === props.quake.enabled) return;
+          props.quake.setEnabled(checked);
+        }}
+        disabled={props.quake.isSaving}
+        label={t("settings.openchamber.desktopNetwork.field.quakeMode")}
+        info={t("settings.openchamber.desktopNetwork.field.quakeModeDescription")}
+        ariaLabel={t("settings.openchamber.desktopNetwork.field.quakeModeAria")}
+      />
+
+      {props.quake.enabled ? (
+        <SettingsFieldRow
+          testID={id("shortcut")}
+          label={t("settings.openchamber.desktopNetwork.field.quakeModeShortcut")}
+          info={t("settings.openchamber.desktopNetwork.field.quakeModeShortcutDescription")}
+          description={
+            props.quake.combo && !props.quake.active ? (
+              <Text testID={id("inactive")} class="block text-[12.5px] leading-[18px] text-status-warning">
+                {t("settings.openchamber.desktopNetwork.field.quakeModeShortcutInactive")}
+              </Text>
+            ) : undefined
+          }
+        >
+          <View testID={id("combo")} class="min-w-32 items-center justify-center rounded-md bg-tile-inset px-2 py-1 text-center">
+            <Text class="text-center text-[12.5px] leading-[18px] text-foreground">{comboText()}</Text>
+          </View>
+          <Button
+            testID={id("edit")}
+            variant="secondary"
+            size="xs"
+            class="font-normal"
+            disabled={props.quake.isSaving}
+            label={t("settings.openchamber.keyboardShortcuts.actions.edit")}
+            onPress={() => editingShortcut.set(true)}
+          />
+          {props.quake.storedCombo ? (
+            <Button
+              testID={id("reset")}
+              variant="ghost"
+              size="xs"
+              class="font-normal"
+              disabled={props.quake.isSaving}
+              label={t("settings.common.actions.reset")}
+              onPress={() => void props.quake.saveShortcut(null)}
+            />
+          ) : null}
+        </SettingsFieldRow>
+      ) : null}
+
+      {props.quake.enabled ? (
+        <SettingsFieldRow
+          testID={id("height")}
+          label={t("settings.openchamber.desktopNetwork.field.quakeModeHeight")}
+          info={t("settings.openchamber.desktopNetwork.field.quakeModeHeightDescription")}
+        >
+          <Select
+            testID={id("height-select")}
+            options={QUAKE_HEIGHT_OPTIONS.map((option) => ({ value: String(option), title: formatHeight(option) }))}
+            value={heightValue()}
+            onValueChange={(value: string) => {
+              const parsed = Number(value);
+              if (Number.isFinite(parsed)) props.quake.setHeight(parsed);
             }}
             disabled={props.quake.isSaving}
-            label={t("settings.openchamber.desktopNetwork.field.quakeMode")}
-            info={t("settings.openchamber.desktopNetwork.field.quakeModeDescription")}
-            ariaLabel={t("settings.openchamber.desktopNetwork.field.quakeModeAria")}
+            label={t("settings.openchamber.desktopNetwork.field.quakeModeHeightAria")}
+            triggerClass={SETTINGS_SELECT_ROW_TRIGGER_CLASS}
           />
-
-          {props.quake.enabled ? (
-            <SettingsFieldRow
-              testID={id("shortcut")}
-              label={t("settings.openchamber.desktopNetwork.field.quakeModeShortcut")}
-              info={t("settings.openchamber.desktopNetwork.field.quakeModeShortcutDescription")}
-              description={
-                props.quake.combo && !props.quake.active ? (
-                  <Text testID={id("inactive")} class="block text-[12.5px] leading-[18px] text-status-warning">
-                    {t("settings.openchamber.desktopNetwork.field.quakeModeShortcutInactive")}
-                  </Text>
-                ) : undefined
-              }
-            >
-              <View testID={id("combo")} class="min-w-32 items-center justify-center rounded-md bg-tile-inset px-2 py-1 text-center">
-                <Text class="text-center text-[12.5px] leading-[18px] text-foreground">{comboText()}</Text>
-              </View>
-              <Button
-                testID={id("edit")}
-                variant="secondary"
-                size="xs"
-                class="font-normal"
-                disabled={props.quake.isSaving}
-                label={t("settings.openchamber.keyboardShortcuts.actions.edit")}
-                onPress={() => editingShortcut.set(true)}
-              />
-              {props.quake.storedCombo ? (
-                <Button
-                  testID={id("reset")}
-                  variant="ghost"
-                  size="xs"
-                  class="font-normal"
-                  disabled={props.quake.isSaving}
-                  label={t("settings.common.actions.reset")}
-                  onPress={() => void props.quake.saveShortcut(null)}
-                />
-              ) : null}
-            </SettingsFieldRow>
-          ) : null}
-
-          {props.quake.enabled ? (
-            <SettingsFieldRow
-              testID={id("height")}
-              label={t("settings.openchamber.desktopNetwork.field.quakeModeHeight")}
-              info={t("settings.openchamber.desktopNetwork.field.quakeModeHeightDescription")}
-            >
-              <Select
-                testID={id("height-select")}
-                options={QUAKE_HEIGHT_OPTIONS.map((option) => ({ value: String(option), title: formatHeight(option) }))}
-                value={heightValue()}
-                onValueChange={(value: string) => {
-                  const parsed = Number(value);
-                  if (Number.isFinite(parsed)) props.quake.setHeight(parsed);
-                }}
-                disabled={props.quake.isSaving}
-                label={t("settings.openchamber.desktopNetwork.field.quakeModeHeightAria")}
-                triggerClass={SETTINGS_SELECT_ROW_TRIGGER_CLASS}
-              />
-            </SettingsFieldRow>
-          ) : null}
-
-          <ShortcutRecordingDialog
-            action={editingShortcut() ? shortcutAction() : null}
-            overrides={recorderOverrides()}
-            onSave={handleRecorderSave}
-            onOpenChange={(open: boolean) => {
-              if (!open) editingShortcut.set(false);
-            }}
-            maxChords={1}
-            maxKeys={5}
-          />
-        </>
+        </SettingsFieldRow>
       ) : null}
+
+      <ShortcutRecordingDialog
+        action={editingShortcut() ? shortcutAction() : null}
+        overrides={recorderOverrides()}
+        onSave={handleRecorderSave}
+        onOpenChange={(open: boolean) => {
+          if (!open) editingShortcut.set(false);
+        }}
+        maxChords={1}
+        maxKeys={5}
+      />
     </View>
-  );
+  ) : null);
 }

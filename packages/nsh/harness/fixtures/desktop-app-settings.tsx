@@ -1,11 +1,18 @@
-import { View } from "nsh";
+import { cleanup, View } from "nsh";
 
 import { DesktopAppSettings, DesktopQuickAccessSettings } from "../../src/ui/desktop-app-settings";
 import type { DesktopAppBridge } from "../../src/ui/desktop-app-settings";
-import { DESKTOP_APP_SETTINGS_WIDTH, desktopAppDirections, desktopAppStatuses } from "../../src/ui/desktop-app-settings.states";
+import { DESKTOP_APP_SETTINGS_WIDTH, desktopAppDirections, desktopAppSavedSettings, desktopAppStatuses } from "../../src/ui/desktop-app-settings.states";
 import { probe } from "../probe";
 
 export function DesktopAppSettingsFixture() {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    const target = String(input instanceof Request ? input.url : input);
+    if (target.includes("/api/config/settings")) return Response.json(desktopAppSavedSettings);
+    return originalFetch(input, init);
+  };
+  cleanup(() => { globalThis.fetch = originalFetch; });
   const restarted = probe("desktop-restart");
   const keepAwakeSet = probe("desktop-keep-awake-set");
   const bridge: DesktopAppBridge = {
@@ -17,9 +24,9 @@ export function DesktopAppSettingsFixture() {
     getMinimizeToTray: async () => desktopAppStatuses.minimizeToTray,
     setMinimizeToTray: async (enabled) => ({ supported: true, enabled }),
     getKeepAwake: async () => desktopAppStatuses.keepAwake,
-    setKeepAwake: async (enabled) => {
+    setKeepAwake: async (mode) => {
       keepAwakeSet();
-      return { supported: true, enabled };
+      return { supported: true, supportsPowerSource: true, mode };
     },
     getMiniChatGlobalShortcut: async () => desktopAppStatuses.miniChatShortcut,
     setMiniChatGlobalShortcut: async (combo) => ({ supported: true, combo, active: true }),
