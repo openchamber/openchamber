@@ -11,6 +11,7 @@ Run `~/.openchamber-nsh/loop` in a [landing copy](../START.md). It sends the cha
 | `loop types` | the app type-checks | 3 s |
 | `loop gate` | the landing queue would take this change by itself: types, lint, new comments, file sizes | 23 s at load 13 |
 | `loop pair SCENARIO` | React and NSH do the same, and move the same | 16 s for a look, 60 s for six recorded movements |
+| `loop probe` | what one step does in React and NSH, for [finding the steps of a scenario](#take-single-steps) | 30 to 45 s to open, 4 to 8 s a step |
 | `loop recapture UNIT...` | what React measures for these units now, stored for the tests | 45 s for one unit in light and dark, about 10 s for each further one |
 | `loop view` | forwards the worker ports until Ctrl+C; open the printed local URLs yourself after `show` | |
 | `loop sh 'COMMAND'` | anything else in your checkout on the worker | |
@@ -71,7 +72,7 @@ The installed kit opens the place and transfers the files, so changes to mountin
 
 ## Scenarios
 
-A scenario plays once in each app. Each app has a server, chats, files and a Chrome of its own, new for every pair, with a temporary folder too, and both see them at the same paths. The servers start while your page is bundled, and then the apps play at the same time. Before the next scenario each server goes back to the same chats and files (about 6 s), so a scenario may change and delete things. Each app also loads the scenario file for itself: a variable at its top is not shared between them. A file that says `motion` anywhere, or imports one beside it that does, plays one app after the other, so that they don't disturb each other's movement. Then `pair` prints `same` or `DIFF` for every fact it notes. Exit code 1 means something differs. `--sides react,nsh,tip` adds the branch tip without your edits, `--only NAME` picks one scenario. Pictures come to this Mac; the last line says where.
+Find its steps with [`loop probe`](#take-single-steps), not by playing a file again and again. A scenario plays once in each app. Each app has a server, chats, files and a Chrome of its own, new for every pair, with a temporary folder too, and both see them at the same paths. The servers start while your page is bundled, and then the apps play at the same time. Before the next scenario each server goes back to the same chats and files (about 6 s), so a scenario may change and delete things. Each app also loads the scenario file for itself: a variable at its top is not shared between them. A file that says `motion` anywhere, or imports one beside it that does, plays one app after the other, so that they don't disturb each other's movement. Then `pair` prints `same` or `DIFF` for every fact it notes. Exit code 1 means something differs. `--sides react,nsh,tip` adds the branch tip without your edits, `--only NAME` picks one scenario. Pictures come to this Mac; the last line says where.
 
 ```js
 export const scenarios = [{ name: "rename", run: async (side, { note, shot, motion, net, wait }) => {
@@ -91,6 +92,22 @@ When a step fails, `pair` prints the line of the scenario and, for each app it f
 Each side has a real local server and Git project under `state.project`. Use `node:fs` in the scenario for file assertions. `state.server` is the direct server port, `state[kind]` goes through the fault proxy. `setup({ net, state, sessions })` runs before navigation. `await net.unanswered()` keeps the successful idle record but withholds the assistant messages from the last turn. `net.clear()` makes the reply available on the next read. `net.cut()` closes the streams and returns `{ count }`; pass seconds to hold the connection offline. See [recovery.mjs](scenarios/recovery.mjs).
 
 Every side runs on its own copy of the OpenCode server the app ships, configured as the app configures it, so our own routes such as `/revert/conversation-only` answer. It is `packages/web/build/opencode-server` of the sealed tip. The seal builds it when `packages/web`, `ui`, `sdk`, `account-core`, `extensions`, `bun.lock` or `bun-patches` changed and otherwise keeps the last tip's. Your own edit to our OpenCode patches shows after `loop sh 'cd packages/web && bun scripts/prepare-opencode-server.mjs'`. A checkout from before this change runs the stock OpenCode until `loop update`. An open `loop show` page keeps the server it started with; `pair` starts a new one. The landing's smoke runs on its own older fixture server.
+
+### Take single steps
+
+```sh
+loop probe start                                       # opens both apps, once through the line
+loop probe 'await side.click({ label: "Settings" })'   # one or more steps, each one argument
+loop probe 'note("dialogs", await side.count({ role: "dialog" }))'
+loop probe again                                       # after an edit: your files of now, fresh chats, all kept steps
+loop probe save /tmp/mine/settings.mjs                 # then loop pair /tmp/mine/settings.mjs
+```
+
+A step is a line of a scenario, with the same names: `side`, `note`, `shot`, `net`, `wait`, `state`, `sessions`, `kind` and `react`. A variable ends with its step. Each step runs in both apps at once and prints its facts, the keyboard focus, new errors of the page, what appeared and went on the screen, and what only one app has. `loop probe look` prints the whole screen. A step that fails in one app is not kept, but what it did stays done there. `steps` lists the kept ones, `drop N` leaves out the last N, and `again` then plays the rest from the start. The saved file waits between the steps as the session did. It needs a step with `note`, and a movement is added to the file by hand, with `motion`.
+
+`start` takes `--width`, `--height`, `--touch`, `--theme`, `--locale`, `--reduced-motion`, `--query '?settings=agents'` and `--setup 'await net.fault({ ... })'`, and keeps them for the next start. A session holds about 3 GiB, so there are two at a time on the build server. One ends 4 minutes after its last step, or after one minute if somebody has waited that long in the line, and when `pair` runs in the same copy. The steps stay: `start` opens the apps again and plays them, `start --new` begins without them. A session is no proof. The receipt comes from a pair of the saved file.
+
+### Servers and receipts
 
 `pair` stops its servers when finished. The [receipt](../DOCUMENTATION.md#landing-and-paired-evidence) points to a temporary Mac directory containing the scenario and its sibling `.mjs` files. Replay needs that directory. A new pair on the same tree replaces the receipt, even clearing it on an incomplete run. Preserve evidence needed for handoff separately. Make a fresh comparison after `update`.
 

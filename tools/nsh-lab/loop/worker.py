@@ -28,6 +28,7 @@ import tarfile
 import time
 import admission
 import literals
+from probe import Session, scenario, told
 
 KIT = Path(__file__).resolve().parent
 # `loop --own-kit` runs the kit of an author's checkout from inside that author's place, work/COPY_ownkit/kit.
@@ -87,7 +88,9 @@ PROMISES = ROOT / "promised"
 MIRRORED = ROOT / "mirrored.json"
 # Test files one run has at once there, unless it asks for another number.
 LENT_JOBS = 4
-OWN_KIT_VERBS = ("start", "show", "bundle", "test", "types", "lint", "gate", "pair", "ports", "sh", "recapture", "inspect", "close", "pictures", "recaptured")
+# How the unit of a session of `loop probe` ends. A copy named x-probe has a unit that ends with -probe.
+PROBING = "_probing"
+OWN_KIT_VERBS = ("start", "show", "bundle", "test", "types", "lint", "gate", "pair", "probe", "probed", "ports", "sh", "recapture", "inspect", "close", "pictures", "recaptured")
 FOUND = 10  # `gate` found something in the change. Every other failure ends with another code, most with 1, and blames nobody.
 ARCHIVE = "packages/nsh/tools/test-layouts/react.jsonl.xz"
 TIP_TEST = "tests/chat/list-scroll-anchor.test.tsx"
@@ -283,7 +286,8 @@ class Place:
         stop_unit(f"{self.unit}-pages", *self.stands())
 
     def stands(self):
-        return [f"{self.unit}-stand-{side}" for side in SIDES]
+        """What a pair or a session of steps runs its apps on, and that session itself."""
+        return [f"{self.unit}{PROBING}", *(f"{self.unit}-stand-{side}" for side in SIDES)]
 
     def inside(self, *command, through=()):
         """`through` runs as root and starts the rest."""
@@ -903,7 +907,7 @@ def ask_second():
 def wait_for_memory(kind, place, **more):
     """Without this all big commands start at once, and the kernel then kills a hundred processes of everybody. Test files have a
     pool of their own. Says why it waits on stderr, because `ports` prints for the client."""
-    units = [f"{place.unit}{part}" for part in {"pair": ("_command", *(f"-stand-{side}" for side in SIDES)), "pages": ("-pages",)}.get(kind, ("_command",))]
+    units = [f"{place.unit}{part}" for part in {"pair": ("_command", *(f"-stand-{side}" for side in SIDES)), "pages": ("-pages",), "probe": ("_command", PROBING, *(f"-stand-{side}" for side in SIDES))}.get(kind, ("_command",))]
     if kind == "test":
         units.append(f"nsh-loop-{clean_name(place)}_command")
     # The client says what it would ask the second machine for, if its command may run there: "TIP KIND FILES".
@@ -1028,8 +1032,8 @@ def show(place, pages=True, proof=False):
     fast = not proof and literals.preview(TIPS / place.read()["tip"] / "template", place.folder / "files/repo/packages/nsh", output, changes)
     if not fast:
         fit_description(place)
-        # A pair is in already, with its servers.
-        if not (reserved := getattr(place, "reserved", None)) or reserved[2]["kind"] != "pair":
+        # A pair or a session is in already, with its servers.
+        if not (reserved := getattr(place, "reserved", None)) or reserved[2]["kind"] not in ("pair", "probe"):
             wait_for_memory("bundle", place)
         place.quiet("bundle", f"{TOOLS}/live_bundle {NSH}/bundle.tsx {NSH}/.nsh/rust-describe/description.json {output}", NSH)
     seconds = time.monotonic() - start
@@ -1561,6 +1565,221 @@ def pair(place, arguments):
         stop_unit(*place.stands())
 
 
+# Sessions of `loop probe` at a time, each with two servers and two browsers, and the seconds without a step after which one ends:
+# at once if somebody has waited so long for memory, else later. Its steps stay, so starting it again costs its author a minute.
+PROBES, YIELDS, FORGOTTEN = 2, 60, 240
+
+
+def probing(place):
+    return subprocess.run(["systemctl", "--user", "is-active", "--quiet", f"{place.unit}{PROBING}.service"], env=user_env(), check=False).returncode == 0
+
+
+def too_many_probes(place):
+    units = subprocess.run(["systemctl", "--user", "list-units", "--plain", "--no-legend", "--state=active,activating", f"nsh-loop-*{PROBING}.service"],
+                           env=user_env(), stdout=subprocess.PIPE, text=True, check=True).stdout
+    others = [line.split()[0].removeprefix("nsh-loop-").removesuffix(f"{PROBING}.service") for line in units.splitlines() if line.strip()]
+    others = [name for name in others if name != place.name]
+    if len(others) >= PROBES:
+        print(f"{len(others)} sessions are open already, by {' and '.join(others)}, and there is memory for no more. One ends {FORGOTTEN // 60} minutes after its last step, "
+              "often sooner. Your steps are kept: try again then, or play a pair.", flush=True)
+        return True
+    return False
+
+
+def page_for(place):
+    """Bundles the author's files if the page is of others. What the command ends with if that fails."""
+    try:
+        show(place, pages=False, proof=True)
+    except SystemExit as error:
+        if error.code != 1:
+            raise
+        return UNBUILT
+    return None
+
+
+def session_of(place):
+    # An unlanded kit may write only in its own place.
+    return Session(place.folder, None if OWN else ROOT / "probe-steps" / f"{place.name}.json")
+
+
+def probe(place, arguments):
+    """Starts a session of steps in both apps, or plays its steps again on fresh chats with the author's files of now."""
+    how, given = arguments[0], json.loads(arguments[1])
+    session = session_of(place)
+    session.home.mkdir(exist_ok=True)
+    with build.locked(session.home / "busy"):
+        stale = place.read().get("shown") != place.read()["tree"] or place.read().get("fast")
+        if how == "again":
+            if not probing(place):
+                return ended(session)
+            if stale:
+                wait_for_memory("bundle", place)
+                if failed := page_for(place):
+                    return failed
+            try:
+                session.both({"again": True})
+            except (OSError, ValueError):
+                stop_unit(*place.stands())
+                session.save(ended="an app stopped or gave no answer for 2 minutes")
+                return ended(session)
+        else:
+            if given.pop("new", False) or not session.read():
+                session.save(options={}, steps=[])
+            session.save(options={**session.read()["options"], **given}, ended=None)
+            session.moved()
+            cancelled = session.home / "cancelled"
+            cancelled.unlink(missing_ok=True)
+            if too_many_probes(place):
+                return 1
+            stop_unit(f"{place.unit}-pages", *place.stands())
+            (session.home / "bundled").unlink(missing_ok=True)
+            compiles = stale and (rust_of(place) != tip_rust(place) or place.read().get("rust", tip_rust(place)) != rust_of(place) or not described(place))
+            if compiles and (failed := page_for(place)):
+                return failed
+            wait_for_memory("probe", place)
+            try:
+                with build.locked(build.SLOTS / "probes.lock"):  # Others may have come while this one waited.
+                    if too_many_probes(place):
+                        return 1
+                    if cancelled.exists():
+                        print("loop probe stop ended this start", flush=True)
+                        return 1
+                    start_stands(place, ["react", "nsh"])
+                    log = place.folder / "logs/probe.log"
+                    log.parent.mkdir(exist_ok=True)
+                    unit(f"{place.unit}{PROBING}", *leave_result(session.home / "ended"), "-p", "TimeoutStopSec=4", "-p", f"StandardOutput=file:{log}", "-p", f"StandardError=file:{log}",
+                         *place.inside(sys.executable, "-B", str(KIT / "worker.py"), "--probe", str(place.folder), place.name))
+                if stale and not compiles and (failed := page_for(place)):
+                    stop_unit(*place.stands())
+                    return failed
+                build.write(session.home / "bundled", "")
+                if lost := stands_ready(place, ["react", "nsh"]):
+                    stop_unit(*place.stands())
+                    return lost
+            except BaseException:
+                stop_unit(*place.stands())
+                raise
+        try:
+            first = session.opened(lambda: probing(place))
+        except (TimeoutError, OSError):
+            first = None
+        if not first:
+            stop_unit(*place.stands())
+            print(f"The apps did not open. See loop inspect 'tail -40 {place.folder}/logs/probe.log'", flush=True)
+            return STOPPED
+        session.save(tree=place.read()["tree"])
+        try:
+            worked, last = session.play(session.read()["steps"])
+        except (OSError, ValueError):
+            stop_unit(*place.stands())
+            session.save(ended="an app stopped or gave no answer for 2 minutes while the steps were played")
+            return ended(session)
+        last = last or first
+        session.save(last=last)
+        session.moved()
+        lines, opened = told({side: {**last[side], "notes": [], "error": None} for side in last})
+        print("The screen now:", *lines, sep="\n", flush=True)
+        return 0 if worked else 1
+
+
+def ended(session):
+    known = session.read()
+    if not known:
+        # Not on stdout, which `save` writes into the file.
+        print("There is no session here. loop probe start opens one.", file=sys.stderr, flush=True)
+    else:
+        print(f"The session is over: {known.get('ended') or 'it was stopped'}. `loop probe start` brings it back with its {len(known['steps'])} kept steps, `loop probe start --new` without them.", flush=True)
+    return 1
+
+
+def probed(place, arguments):
+    """What takes no turn in the line and does not wait for other commands of the same copy, such as a long test run."""
+    verb, *rest = arguments
+    session = session_of(place)
+    known = session.read()
+    if not known:
+        return ended(session)
+    if verb == "pictures":
+        subprocess.run(["tar", "c", "-C", str(place.folder / "out/probe"), "."], check=True)
+        return 0
+    if verb == "save":
+        if not any(re.search(r"\bnote\(", step) for step in known["steps"]):
+            print("No kept step notes anything, so a pair of them would compare nothing. Take a step such as: note(\"open menus\", await side.count({ role: \"menu\" }))", file=sys.stderr, flush=True)
+            return 1
+        print(scenario(rest[0], known["options"], known["steps"]), flush=True)
+        return 0
+    if verb == "stop":
+        if not place.folder.exists() or not probing(place):
+            # The servers may be those of a pair. A start that waits in the line or compiles looks at this file.
+            session.home.exists() and (session.home / "cancelled").touch()
+            print("No session runs here now. If one is starting, it ends before it opens the apps. The steps are kept.", flush=True)
+            return 0
+        session.save(ended="you stopped it")
+        stop_unit(*place.stands())
+        print("Stopped. Its steps are kept: loop probe save FILE, or loop probe start.", flush=True)
+        return 0
+    if not place.folder.exists():
+        return ended(session)
+    session.home.mkdir(exist_ok=True)
+    with build.locked(session.home / "busy"):
+        known = session.read()
+        if verb in ("steps", "drop"):
+            if verb == "drop":
+                session.save(steps=known["steps"][:-int(rest[0])])
+            print(*(f"{number}. {step.strip()}" for number, step in enumerate(session.read()["steps"], 1)), sep="\n", flush=True)
+            if verb == "drop":
+                print("The apps stay as they are. loop probe again plays these from the start.", flush=True)
+            return 0
+        if not probing(place):
+            return ended(session)
+        place.rest()
+        tree, *steps = rest
+        session.moved()
+        if tree != known.get("tree"):
+            print("Your files changed since this page was bundled: it shows the older ones until loop probe again.", flush=True)
+        last, code = known.get("last"), 0
+        for step in steps or [None]:
+            try:
+                answers, step = (session.both({"code": "await side.still()"}), None) if step is None else session.step(step, last)
+            except (OSError, ValueError) as error:
+                stop_unit(*place.stands())
+                if not session.read().get("ended"):
+                    session.save(ended=f"an app stopped or gave no answer for 2 minutes ({error})")
+                return ended(session)
+            lines, worked = told(answers, last if step else None, everything=not step)
+            last = answers
+            # Before the output, which nobody may read any more.
+            session.save(last=last, **(dict(steps=[*session.read()["steps"], step]) if step and worked else {}))
+            session.moved()
+            print(*([f"> {step.strip()}"] if step else []), *lines, sep="\n", flush=True)
+            if not worked:
+                print("Not kept. What it did in an app stays done there. If it should work in both, correct the app: loop probe again plays the kept steps on your files of now.", flush=True)
+                code = 1
+                break
+        return code
+
+
+def watch_probe(place):
+    """The session's own process: the player with its browsers, until nobody takes steps or somebody else needs the memory."""
+    session, why = Session(place.folder), None  # In the place's mount, where the second file cannot be written.
+    player = subprocess.Popen(place.inside("bash", "-c", f"cd {REPO} && until [ -e {session.home}/bundled ] && [ -e {place.folder}/stands/react/stand.json ] && [ -e {place.folder}/stands/nsh/stand.json ]; "
+                                           f"do sleep 0.2; done; exec node {KIT}/play.mjs {KIT}/probe.mjs"), stdin=subprocess.DEVNULL)
+    while not why:
+        time.sleep(1)
+        with build.locked(session.home / "busy", fcntl.LOCK_EX | fcntl.LOCK_NB) as free:
+            if not free:
+                session.moved()
+            elif player.poll() is not None:
+                why = "its apps stopped by themselves"
+            elif session.quiet() > FORGOTTEN:
+                why = f"nobody took a step for {FORGOTTEN // 60} minutes"
+            elif session.quiet() > YIELDS and any(time.time() - row["since"] > YIELDS for _, row in line.tickets()):
+                why = "no step for a minute while others waited for its memory"
+            if why and not session.read().get("ended"):
+                session.save(ended=why)
+    stop_unit(*(name for name in place.stands() if not name.endswith(PROBING)))
+
+
 def reuse(git, commit, stage):
     """React takes four minutes to build, so the last tip's is kept while nothing it is made of changed."""
     if not (TIPS / "current").exists():
@@ -1969,6 +2188,10 @@ def prune_tips(commit):
     for answers in (ROOT / "test-answers").glob("*"):
         if not (TIPS / answers.name).exists():
             shutil.rmtree(answers, ignore_errors=True)
+    for steps in (ROOT / "probe-steps").glob("*"):
+        with contextlib.suppress(FileNotFoundError):
+            if time.time() - steps.stat().st_mtime > 2 * 86400:
+                steps.unlink()
 
 
 def baseline(commit):
@@ -2184,7 +2407,8 @@ def command(place, verb, rest):
         place.save(shown=None, shell=True)
         return place.run(rest[0])
     return {"test": lambda: test(place, rest), "types": lambda: types(place), "pair": lambda: pair(place, rest),
-            "recapture": lambda: recapture(place, rest), "gate": lambda: gate(place), "lint": lambda: lint(place)}[verb]()
+            "recapture": lambda: recapture(place, rest), "gate": lambda: gate(place), "lint": lambda: lint(place),
+            "probe": lambda: probe(place, rest), "probed": lambda: probed(place, rest)}[verb]()
 
 
 def main():
@@ -2192,6 +2416,9 @@ def main():
     if arguments[0] == "--hold":
         signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
         Place(Path(arguments[1]), arguments[2]).hold()
+        return 0
+    if arguments[0] == "--probe":
+        watch_probe(Place(Path(arguments[1]), arguments[2]))
         return 0
     if arguments[0] == "--share":
         started = time.time()
@@ -2256,6 +2483,8 @@ def main():
         if shutil.disk_usage(ROOT).free < LEAST * 2**30:
             print(f"Under {LEAST} GiB free after sweeping. Close unused loop copies.", file=sys.stderr, flush=True)
             sys.exit(NO_ROOM)
+    if verb == "probed" and (not own or rest[0] in ("save", "pictures")):  # These two only read what the session wrote.
+        return probed(Place(WORK / name, name), rest)
     with build.locked(WORK / f".{name}.lock"), contextlib.ExitStack() as archive_lock:
         place = Place(WORK / name, name)
         saved = ROOT / "saved" / name

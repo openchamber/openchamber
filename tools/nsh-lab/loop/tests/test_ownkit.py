@@ -37,7 +37,7 @@ class OwnKit(unittest.TestCase):
         shutil.copy(LOOP.parent / "land/build", home / "nsh-land/build")
         for kit in (self.root / "kit", self.place / "kit"):
             kit.mkdir(parents=True)
-            for name in ("worker.py", "admission.py", "literals.py"):
+            for name in ("worker.py", "admission.py", "literals.py", "probe.py"):
                 shutil.copy(LOOP / name, kit / name)
 
     def test_the_pages_get_ports_the_system_gives_to_nobody_else(self):

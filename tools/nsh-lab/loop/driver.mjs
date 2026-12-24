@@ -320,6 +320,20 @@ export class Side {
 
   async settle() { return this.going ? this.pause(600) : this.page.settle() }
 
+  /** Until the page has something to press and its words and controls stay the same for `quiet` ms, at most `limit` ms after that.
+   * A clock on the page never stops. */
+  async still({ quiet = 500, limit = 3000 } = {}) {
+    let last, left, same = 0
+    for (const first = this.patience(20_000); first(); await this.pause(250)) {
+      // While an app opens, it can load its page once more and take the question with it.
+      const here = await this.here().catch(() => undefined), now = JSON.stringify(here)
+      if (here?.page.controls.length || here?.open?.controls.length) left ??= this.patience(limit)
+      same = here && now === last ? same + 250 : 0
+      if (left && (same >= quiet || !left())) return
+      last = now
+    }
+  }
+
   async shot(file) { await this.page.screenshot(file) }
 
   here(spec) { return inTime(this.evaluate(`window.__kit.here(${JSON.stringify(spec ?? {})})`), "reading the screen", 5000) }

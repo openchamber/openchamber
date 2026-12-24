@@ -13,6 +13,7 @@
   loop types                    type-check
   loop pair SCENARIO [...]      play a scenario in React and NSH, print what is the same and what differs
   loop pair SCENARIO --held     the same on a held clock, for movements a busy server spoils; no landing receipt
+  loop probe start|'STEP'...|again|look|steps|drop [N]|save FILE|stop  take single steps in both apps and save them as a scenario
   loop recapture [--check] UNIT... [--all-fonts] [--allow-page-errors] [--replace-fonts]  read these units' React fixtures again and store what they measure now
   loop view                     open your pages on this Mac until Ctrl+C
   loop sh 'COMMAND'             run something in your checkout on the worker
@@ -23,6 +24,7 @@
 Run it inside a landing copy (`land copy NAME`). Every command first sends what changed since the last one.
 """
 
+import argparse
 import contextlib
 import fcntl
 import io
@@ -622,8 +624,8 @@ def main():
         if not arguments or any(not re.fullmatch(r"[a-z0-9][a-z0-9-]*|--all", unit) for unit in arguments):
             sys.exit("Name the units, as in packages/nsh/units: loop compare parallel-composer-strip")
         verb, arguments = "test", [f"unit:{unit}" for unit in arguments]
-    if own and (verb not in ("show", "bundle", "test", "types", "lint", "gate", "pair", "view", "sh", "recapture", "inspect", "close") or verb == "recapture" and "--check" not in arguments):
-        sys.exit("--own-kit works with show, bundle, test, types, lint, gate, pair, view, sh, inspect, close and recapture --check. Only a landed kit may store references.")
+    if own and (verb not in ("show", "bundle", "test", "types", "lint", "gate", "pair", "probe", "view", "sh", "recapture", "inspect", "close") or verb == "recapture" and "--check" not in arguments):
+        sys.exit("--own-kit works with show, bundle, test, types, lint, gate, pair, probe, view, sh, inspect, close and recapture --check. Only a landed kit may store references.")
     if own:
         print("RESULTS OF AN UNLANDED KIT. Not proof of anything about the app, and never a landing receipt.", flush=True)
     where = None
@@ -637,9 +639,9 @@ def main():
         if where == "second":
             sys.exit("An unlanded kit runs only on the build server")
         where = "server"
-    if verb in ("show", "bundle", "test", "types", "view", "sh", "recapture", "pair", "bisect", "lint", "gate"):
+    if verb in ("show", "bundle", "test", "types", "view", "sh", "recapture", "pair", "bisect", "lint", "gate", "probe"):
         working(root)
-    if not own and (verb in ("show", "bundle", "test", "types", "view", "sh", "recapture") or verb in ("pair", "bisect") and arguments or verb in ("lint", "gate") and not arguments):
+    if not own and (verb in ("show", "bundle", "test", "types", "view", "sh", "recapture") or verb in ("pair", "bisect") and arguments or verb in ("lint", "gate") and not arguments or verb == "probe" and arguments[:1] == ["start"]):
         if come_back(root) and verb == "view" and (code := send(name, root, ["show"])):
             sys.exit(code)
     # A held clock hides how long the app took for a frame, so what it finds stands beside the receipt and never for it.
@@ -711,6 +713,8 @@ def main():
         os.execvp(WORKER[0], [*WORKER, "-N", *forwards])
     if verb == "recapture":
         return recapture(root, arguments, name if own else None, where)
+    if verb == "probe":
+        sys.exit(probe(name, root, caller, arguments, own))
     if verb in ("lint", "gate"):
         return gate(verb, name, root, arguments[0] if arguments else tree_now(), own)
     if verb not in ("show", "bundle", "test", "types", "pair", "sh"):
@@ -744,6 +748,68 @@ def main():
             print("While you edit: `loop compare UNIT` shows every difference in looks. You need no test run for the landing: `land finish` runs the NSH tests of your edit.", flush=True)
         sys.exit(code)
     sys.exit(send(name, root, [verb, *arguments], extra))
+
+
+PROBE = argparse.ArgumentParser(prog="loop probe start", description="Both apps on one screen, for single steps")
+PROBE.add_argument("--new", action="store_true", help="without the steps of the last session")
+for side in ("width", "height"):
+    PROBE.add_argument(f"--{side}", type=int)
+PROBE.add_argument("--touch", action="store_true", default=None)
+PROBE.add_argument("--theme", choices=("dark", "light"))
+PROBE.add_argument("--locale")
+PROBE.add_argument("--reduced-motion", dest="reducedMotion", action="store_true", default=None)
+PROBE.add_argument("--query", help="opens this address instead of the main chat, as in ?settings=agents")
+PROBE.add_argument("--setup", help="JavaScript before the apps open, with state, sessions, kind and net")
+
+
+def probe(name, root, caller, arguments, own):
+    """Steps are lines of a scenario: loop probe 'await side.click({ text: "Settings" })'. Always on the build server, because a
+    session there outlives its command."""
+    if not arguments:
+        sys.exit("loop probe start, then loop probe 'await side.click({ label: \"Settings\" })' and so on")
+    verb, *rest = arguments
+    def short(*asked, **how):
+        # An unlanded kit is brought along with the files of every command.
+        return send(name, root, ["probed", *asked]) if own else call(name, ["probed", *asked], **how).returncode
+    if verb == "start":
+        return send(name, root, ["probe", "start", json.dumps({key: value for key, value in vars(PROBE.parse_args(rest)).items() if value not in (None, False)})])
+    if verb == "again":
+        return send(name, root, ["probe", "again", "{}"])
+    if verb in ("stop", "steps"):
+        return short(verb)
+    if verb == "drop":
+        if rest and not re.fullmatch(r"[1-9][0-9]*", rest[0]):
+            sys.exit("Say how many of the last steps to drop, as in: loop probe drop 2")
+        return short("drop", *(rest or ["1"]))
+    if verb == "save":
+        if len(rest) != 1 or not rest[0].endswith(".mjs"):
+            sys.exit("Name the new file, as in: loop probe save /tmp/mine/menu.mjs")
+        target = caller / rest[0]
+        if target.exists():
+            sys.exit(f"{target} is there already")
+        saved = call(name, ["probed", "save", target.stem], stdout=subprocess.PIPE)
+        if not saved.returncode:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(saved.stdout)
+            print(f"Saved {target}. Read it, then: loop pair {rest[0]}")
+        return saved.returncode
+    if verb == "look":
+        return short("step", tree_now())
+    if re.fullmatch(r"[a-z-]+", verb):
+        sys.exit(f"loop probe has no {verb}. A step is JavaScript, as in: loop probe 'await side.press(\"Escape\")'")
+    code = short("step", tree_now(), *arguments)
+    if any("shot(" in step for step in arguments):
+        out = Path(tempfile.gettempdir()) / "nsh-loop" / name / "probe"
+        shutil.rmtree(out, ignore_errors=True)
+        out.mkdir(parents=True)
+        packed = call(name, ["probed", "pictures"], stdout=subprocess.PIPE)
+        if not packed.returncode:
+            with tarfile.open(fileobj=io.BytesIO(packed.stdout)) as tar:
+                for entry in tar:
+                    if entry.isfile() and out.resolve() in (out / entry.name).resolve().parents:
+                        tar.extract(entry, out)
+            print(f"Pictures: {out}")
+    return code
 
 
 def gate(verb, name, root, tree, own):
