@@ -202,6 +202,7 @@ export const createLimitFailoverSetupCode = ({ callbackExpr }: { callbackExpr: s
         if (!response.ok) return
         const answer = await response.json()
         if (answer.action === "retry") {
+          // Without a borrow, a Console summary goes out with the active account, so its next refusal still counts.
           if (summary && accounts.integrationID !== CONSOLE_INTEGRATION_ID) keepOutdatedSummary(event)
           else event.decision = { retry: true, delay: 0 }
           return

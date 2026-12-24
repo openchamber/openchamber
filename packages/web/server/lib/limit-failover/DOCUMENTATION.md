@@ -258,8 +258,7 @@ session's model when the configured one is unavailable. A summary event with
 
 What remains: a router set as the fallback model fails under the routed
 model's id, which looks like a turn sent before the move, so it is retried
-until OpenCode's own limit, without further notices. Account switching still
-counts accounts a resent summary never used (#9377).
+until OpenCode's own limit, without further notices.
 
 ### Why the generated plugin has no imports and not shared server dependencies
 
