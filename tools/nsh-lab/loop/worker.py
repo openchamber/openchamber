@@ -1502,6 +1502,15 @@ def types(place):
     return int(bool(code))
 
 
+# No other package reads these, so a change of nothing else leaves the types and the lint of the others as they were on the tip.
+# On 24 December each of the last 150 landings was such a change, and the whole check took 150 processor seconds every time.
+ALONE = "packages/nsh/", "tools/nsh-lab/"
+
+
+def reaches_others(paths):
+    return not paths or not all(path.startswith(ALONE) or path.endswith(".md") for path in paths)
+
+
 def gate(place, typed=False):
     """What the landing queue would refuse this change for by itself: its types, unless the second machine compared them, and the
     findings, comments and file sizes it adds. The checkout has no Git, so the checks get a folder of their own that borrows the
@@ -1509,15 +1518,25 @@ def gate(place, typed=False):
     wrong = 0 if typed else types(place)
     if wrong == KILLED:
         return wrong
-    wait_for_memory("gate", place)
-    code = changed_files(place, "--fast")
+    if reaches_others(json.loads((place.folder / "changes.json").read_text())):
+        wait_for_memory("gate", place)
+        code = changed_files(place, "--fast")
+    else:
+        code = lint(place)
     return code if code == KILLED or not wrong else FOUND
 
 
 def lint(place):
     """The findings, comments and file sizes that this change adds, and what `check:changed` always looks at: translation keys
-    and the lint of the server. It needs 0.4 GB, so it does not wait in the line."""
-    return changed_files(place, "--ratchet-only")
+    and the lint of the server. It needs 0.4 GB, so it does not wait in the line. `land finish` asks before the gate does."""
+    this = [place.read()["tip"], place.read()["tree"]]
+    if place.read().get("linted") == this and not place.read().get("shell"):
+        print("ok check:changed, as before on these files", flush=True)
+        return 0
+    code = changed_files(place, "--ratchet-only")
+    if not code:
+        place.save(linted=this)
+    return code
 
 
 def changed_files(place, how):

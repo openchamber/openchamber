@@ -384,6 +384,19 @@ smoke() {
   return 1
 }
 
+# What only touches the port leaves the types and the lint of all other packages as they were, see `reaches_others` in the loop.
+# A diff that fails or is empty gets the whole check.
+how_to_check() {
+  local paths path how=--ratchet-only IFS=$'\n'
+  paths=$(git -c core.quotePath=false diff --no-renames --name-only "$1" "$2") || paths=
+  [[ -n $paths ]] || how=--fast
+  set -f  # Called in a subshell, so this ends with it.
+  for path in $paths; do
+    case $path in packages/nsh/* | tools/nsh-lab/* | *.md) ;; *) how=--fast ;; esac
+  done
+  echo "$how"
+}
+
 verify() {
   local parent=$1 gate=${2:-$1} build=$L/builds/$commit types site tree failed=0 broken=0 tests_rc=0 rc tool nsh rust
   [[ $parent =~ ^[0-9a-f]{40}$ && $gate =~ ^[0-9a-f]{40}$ ]] || { echo "Expected a full parent id" >&2; exit 64; }
@@ -441,11 +454,12 @@ PY
   mapfile -t nsh < <(git diff --name-only --diff-filter=AMR "$parent" "$commit" -- 'packages/nsh/*.test.ts' 'packages/nsh/*.test.tsx')
   # Job control gives each lane its own process group, so a failed gate can stop the others with all they started.
   set -m
-  step check-changed bun run check:changed -- --fast --base "$gate" &
+  step check-changed bun run check:changed -- "$(how_to_check "$gate" "$commit")" --base "$gate" &
   checks=$!
   (
     cd packages/nsh
-    step native-check ./scripts/nsh check || exit 1
+    # Without its type check: the next step makes the same one.
+    step native-check env NSH_TSC=/usr/bin/true ./scripts/nsh check || exit 1
     : > "$logs/native"
     step types ../../node_modules/.bin/tsc --noEmit -p tsconfig.json &
     types=$!
@@ -592,7 +606,8 @@ compile() {
   # Every command first patches the engine and writes what is generated. Once that is done, the two long compiles go side by side.
   step prepare ./scripts/nsh --version || exit 65
   (
-    step native-check ./scripts/nsh check || exit 1
+    # Without its type check here and below: the author's gate made it, and the round makes it in the step `types`.
+    step native-check env NSH_TSC=/usr/bin/true ./scripts/nsh check || exit 1
     step test-host ./scripts/nsh test tests/chat/list-scroll-anchor.test.tsx --filter __prepare_host__ || true  # The round builds what is missing.
   ) &
   checks=$!
@@ -600,7 +615,7 @@ compile() {
   wait "$checks" || unchecked=1
   # They share generated files. Only what fails alone too is the change's fault.
   if ((unchecked)); then
-    step native-check-alone ./scripts/nsh check || exit 65
+    step native-check-alone env NSH_TSC=/usr/bin/true ./scripts/nsh check || exit 65
     step test-host-alone ./scripts/nsh test tests/chat/list-scroll-anchor.test.tsx --filter __prepare_host__ || true
   fi
   ((!unpacked)) || step package-alone ./scripts/nsh package --target web --out "$TMPDIR/out-alone" || exit 65

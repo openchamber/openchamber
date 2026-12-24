@@ -950,7 +950,7 @@
     },
     "land/README.md": {
       "executable": false,
-      "sha256": "568576a461d38e8f065118c26d7adba2f08f9bbaf8b8446337b5c55d3925aaa3"
+      "sha256": "e408dca40681e4ac156d384b40bfa58d2b2a359c1035e1806f0418ffde6f61b7"
     },
     "land/build": {
       "executable": true,
@@ -994,7 +994,7 @@
     },
     "land/worker.sh": {
       "executable": true,
-      "sha256": "c6f63f8ac1b8afa543bd51d5e65e2d4608dc38b95a124b22a2fb1ee18a68d448"
+      "sha256": "34b0b9077635308cf19fa811a7e16d88e11da6e7c88ec2ae7aeebc447b7b32cf"
     },
     "live/README.md": {
       "executable": false,
@@ -1230,7 +1230,7 @@
     },
     "loop/README.md": {
       "executable": false,
-      "sha256": "4f9a35e1a09800809a5b7341bdbce6a4821ce55fdc8121f438895600eb7fd93e"
+      "sha256": "851570166f8bef75e7a07d0534c8a6e739d3a2cc9e3f93159da1ea070f0bf4b5"
     },
     "loop/admission.py": {
       "executable": false,
@@ -1339,6 +1339,10 @@
     "loop/scenarios/fields.mjs": {
       "executable": false,
       "sha256": "0bd7d2aeb4e79638d128bfad33d0953088cb463bc06f0c86ed77fd728a78d91f"
+    },
+    "loop/scenarios/hover.mjs": {
+      "executable": false,
+      "sha256": "d51c3e562549caed8beb7f2a73406da39344bd2b9ba8b05c4c6333e9c79c33d9"
     },
     "loop/scenarios/json-and-voices.mjs": {
       "executable": false,
@@ -1486,7 +1490,7 @@
     },
     "loop/tests/test_memory.py": {
       "executable": false,
-      "sha256": "d7c935399c036754439482d9149176641e89d9eb94170acf202095fab015ba83"
+      "sha256": "cdbb7b96188a947092fe229132d682e734f96d0a16270244a91b94c8d97b0359"
     },
     "loop/tests/test_motion.mjs": {
       "executable": false,
@@ -1542,7 +1546,7 @@
     },
     "loop/worker.py": {
       "executable": false,
-      "sha256": "763ca0230162a112c88c7523d26167491d2461026f1ef5f9618f6a686fc619b4"
+      "sha256": "6a611246157405bc0abe6ef18f96741f802690eaa48298660fd0f78ba793aac6"
     },
     "native/DOCUMENTATION.md": {
       "executable": false,

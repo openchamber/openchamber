@@ -69,6 +69,41 @@ class MemoryTests(unittest.TestCase):
             with mock.patch.object(Path, "read_text", lambda path: texts[path.name]), mock.patch.object(real.build, "free_memory", lambda: free):
                 self.assertAlmostEqual(real.memory_left(), left, 1)
 
+    def test_the_gate_checks_other_packages_only_when_they_changed(self):
+        place, asked = self.worker.Place(self.root / "gate", "gate"), []
+        place.folder.mkdir()
+        place.save(tip="a", tree="b")
+        for paths, how, waits in ((["packages/nsh/src/a.tsx", "tools/nsh-lab/loop/loop", "packages/ui/README.md"], "--ratchet-only", []),
+                                  (["packages/nsh/src/a.tsx", "packages/ui/src/a.tsx"], "--fast", ["gate"]), (["packages/nsh-other/a.ts"], "--fast", ["gate"])):
+            (place.folder / "changes.json").write_text(json.dumps(paths))
+            waited = []
+            with mock.patch.object(self.worker, "types", lambda place: 0), mock.patch.object(self.worker, "wait_for_memory", lambda kind, place: waited.append(kind)), \
+                    mock.patch.object(self.worker, "changed_files", lambda place, how: asked.append(how) or 0), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(self.worker.gate(place), 0)
+            self.assertEqual((asked.pop(), waited), (how, waits))
+
+    def test_the_loop_and_a_round_choose_the_same_check(self):
+        source = Path(__file__).resolve().parents[2] / "land/worker.sh"
+        choose = "how_to_check() {" + source.read_text().split("\nhow_to_check() {", 1)[1].split("\n}\n", 1)[0] + "\n}\n"
+        port = ["packages/nsh/src/a b.tsx", "tools/nsh-lab/loop/loop", "docs/ї.md"]
+        rows = [(port, "--ratchet-only"), ([], "--fast")] + [([*port, path], "--fast") for path in (
+            "scripts/a.mjs", "package.json", "bun.lock", "tsconfig.json", "packages/ui/tsconfig.json", "packages/web/server/a.js", "packages/nsh-other/a.ts")]
+        for paths, how in rows:
+            script = "set -euo pipefail; CHANGED=$1; git() { echo \"$CHANGED\"; }; " + choose + "how_to_check a b"
+            said = subprocess.run(["bash", "-c", script, "bash", "\n".join(paths)], stdout=subprocess.PIPE, check=True).stdout.decode().strip()
+            self.assertEqual((said, "--fast" if self.worker.reaches_others(paths) else "--ratchet-only"), (how, how), paths)
+        failed = subprocess.run(["bash", "-c", "git() { echo packages/nsh/a.ts; return 128; }; set -euo pipefail; " + choose + "how_to_check a b"], stdout=subprocess.PIPE, check=True)
+        self.assertEqual(failed.stdout.decode().strip(), "--fast")
+
+    def test_a_lint_that_passed_is_not_made_again_for_the_same_files(self):
+        place, made, codes = self.worker.Place(self.root / "lint", "lint"), [], [1, 0, 0]
+        place.folder.mkdir()
+        with mock.patch.object(self.worker, "changed_files", lambda place, how: made.append(how) or codes[len(made) - 1]), contextlib.redirect_stdout(io.StringIO()):
+            for tree, times in (("b", 1), ("b", 2), ("b", 2), ("c", 3)):
+                place.save(tip="a", tree=tree)
+                self.worker.lint(place)
+                self.assertEqual(len(made), times)
+
     def test_others_pass_a_big_command_for_five_minutes(self):
         big, small = self.row(6, waited=290), self.row(3)
         self.assertTrue(self.turn(4, 9, big, small))
