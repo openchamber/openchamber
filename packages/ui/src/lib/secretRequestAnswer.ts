@@ -116,16 +116,25 @@ export async function readSecretCardAnswer(response: Response, onMachine: boolea
     return parsed.data.card ? { kind: 'card', card: parsed.data.card } : { kind: 'open' };
 }
 
-export async function readSecretCard(
-    input: { sessionId: string; callId: string },
-    directory: string | undefined,
-): Promise<SecretCardRead | null> {
-    const route = secretRoute(directory, 'fields');
-    const query = new URLSearchParams({ sessionId: input.sessionId, callId: input.callId });
-    const fetched = runtimeFetch(`${route.path}?${query.toString()}`, { directory: route.directory });
+const readCardAnswer = async (path: string, route: ReturnType<typeof secretRoute>, signal: AbortSignal): Promise<SecretCardRead | null> => {
+    const fetched = runtimeFetch(path, { directory: route.directory, signal });
     if (!route.onMachine) return readSecretCardAnswer(await fetched, false);
     const response = await fetched.catch(() => null);
     return response ? readSecretCardAnswer(response, true) : machineOnlyUntil('unreachable');
+};
+
+export async function readSecretCard(
+    input: { sessionId: string; callId: string },
+    directory: string | undefined,
+    deadlineMs: number,
+): Promise<SecretCardRead | null> {
+    const route = secretRoute(directory, 'fields');
+    const query = new URLSearchParams({ sessionId: input.sessionId, callId: input.callId });
+    const controller = new AbortController();
+    return withDeadline(deadlineMs, readCardAnswer(`${route.path}?${query.toString()}`, route, controller.signal), 'The secret card read').catch((error: unknown) => {
+        controller.abort();
+        throw error;
+    });
 }
 
 export async function forgetSavedSecret(

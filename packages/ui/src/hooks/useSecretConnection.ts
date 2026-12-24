@@ -5,8 +5,9 @@ import { subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { afterDelay } from '@/lib/timing/afterDelay';
 
 const RETRY_MS = 2_000;
-const FIRST_READ_DEADLINE_MS = 8_000;
+export const FIRST_READ_DEADLINE_MS = 8_000;
 const LAST_READ_DEADLINE_MS = 64_000;
+export const nextReadDeadline = (deadline: number, answered: boolean) => (answered ? FIRST_READ_DEADLINE_MS : Math.min(deadline * 2, LAST_READ_DEADLINE_MS));
 const idleRefresh = async () => undefined;
 
 export function useSecretConnection(enabled: boolean) {
@@ -25,7 +26,7 @@ export function useSecretConnection(enabled: boolean) {
       reading = readSecretConnection(deadline).then((next) => {
         if (!current || mine !== generation) return;
         reading = null;
-        deadline = next ? FIRST_READ_DEADLINE_MS : Math.min(deadline * 2, LAST_READ_DEADLINE_MS);
+        deadline = nextReadDeadline(deadline, next !== null);
         setConnection(next);
         if (!next) cancelRetry = afterDelay(RETRY_MS, () => void load());
       });
