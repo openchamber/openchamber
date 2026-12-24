@@ -541,7 +541,7 @@ class Replays:
             return found
         # One at a time, and on the server also during a round: this is rare, and everybody works on a wrong branch meanwhile.
         with self.reverting:
-            apart = f"replay_{uuid.uuid4().hex}"
+            apart = f"bisect_{uuid.uuid4().hex}"  # A place called `replay_*` waits behind everybody on the server.
             # What differed must not get lost if this never comes to its end.
             job["seen"] = found["keys"]
             write_json(REPLAYS / job["commit"] / "job.json", job)

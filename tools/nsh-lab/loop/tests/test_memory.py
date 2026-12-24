@@ -107,8 +107,9 @@ class MemoryTests(unittest.TestCase):
         self.assertFalse(self.turn(2, 32, self.row(need), running=1))
         self.assertFalse(self.turn(1, 32, self.row(need), running=0))
 
-    def test_a_record_does_not_wait_for_ever(self):
-        rows = {"1": self.row(1, waited=100), "2-old": self.row(8, waited=1300, rank=1), "2-new": self.row(8, waited=1100, rank=1), "0": self.row(1)}
+    def test_records_and_replays_do_not_wait_for_ever(self):
+        rows = {"1": self.row(1, waited=100), "2-old": self.row(8, waited=1300, rank=1), "2-new": self.row(8, waited=1100, rank=1), "0": self.row(1),
+                "1-replay": self.row(3, waited=590, rank=0.5), "1-late": self.row(3, waited=610, rank=0.5)}
         self.line.waiting.mkdir(parents=True)
         files = []
         for name, row in rows.items():
@@ -116,7 +117,7 @@ class MemoryTests(unittest.TestCase):
             self.worker.fcntl.flock(files[-1], self.worker.fcntl.LOCK_EX)
             files[-1].write(json.dumps(row))
             files[-1].flush()
-        self.assertEqual([name for name, _ in self.line.tickets()], ["2-old", "1", "0", "2-new"])
+        self.assertEqual([name for name, _ in self.line.tickets()], ["2-old", "1-late", "1", "0", "1-replay", "2-new"])
         for file in files:
             file.close()
         self.assertEqual((self.line.tickets(), list(self.line.waiting.iterdir())), ([], []))
@@ -179,9 +180,9 @@ class MemoryTests(unittest.TestCase):
             rows[1]["since"] = time.time()
             self.assertEqual(self.line.room()[1], 7)
 
-    def test_the_rank_of_a_record(self):
-        found = [self.line.row(kind, name)[key] for kind, name in (("pair", "replay_1"), ("test", "chat"), ("test", "record_1"), ("types", "record_1")) for key in ("rank", "kind")]
-        self.assertEqual(found, [0, "pair", 0, "test", 1, "record", 0, "types"])
+    def test_the_rank_of_replays_and_records(self):
+        found = [self.line.row(kind, name)[key] for kind, name in (("pair", "replay_1"), ("rust", "replay_1"), ("test", "chat"), ("test", "record_1"), ("types", "record_1")) for key in ("rank", "kind")]
+        self.assertEqual(found, [0.5, "pair", 0.5, "rust", 0, "test", 1, "record", 0, "types"])
 
     def test_a_new_tip_goes_before_everybody(self):
         ranks = [self.line.row(kind, name)["rank"] for kind, name in (("tip", "seal"), ("seal", "ahead"), ("pair", "chat"), ("test", "record_1"))]
@@ -203,7 +204,7 @@ class MemoryTests(unittest.TestCase):
         self.assertEqual(seen, [[]])
 
     def test_the_line_in_its_order(self):
-        """The oldest first, a record after all, a replay like everybody, and a pair with the turn it had for its first step."""
+        """The oldest first, replays after them, records last, and a pair with the turn it had for its first step."""
         self.left, order, threads = -7, [], []
         def reserve(place, mine, units):
             order.append(place.name)

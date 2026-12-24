@@ -28,10 +28,11 @@ PATIENCE = 60
 TOGETHER = 0.5
 # The processors of a command that has just started are not in the measured load yet.
 FRESH = 15
-# Seconds after which a record no longer lets everybody pass. Later records wait for it.
-OVERDUE = 1200
-# A new tip goes before all others: until it is there, everybody works on an old one.
-TIP, ORDINARY, RECORD = range(-1, 2)
+# A new tip goes before all others: until it is there, everybody works on an old one. Nobody waits for the replay of a landed
+# pair or for a record. Workers of an older kit stand in the same line for a while, so a number never gets another meaning.
+TIP, ORDINARY, REPLAY, RECORD = -1, 0, 0.5, 1
+# Seconds after which these no longer let everybody pass. Later records wait for a record, and a replay may have to take a landing back.
+OVERDUE = {REPLAY: 600, RECORD: 1200}
 
 
 def share(values, part):
@@ -141,7 +142,7 @@ class Line:
                     path.unlink(missing_ok=True)
         def order(ticket):
             name, row = ticket
-            late = row["rank"] == RECORD and time.time() - row["since"] > OVERDUE
+            late = time.time() - row["since"] > OVERDUE.get(row["rank"], float("inf"))
             return ORDINARY if late else row["rank"], row["since"], name
         return sorted(found, key=order)
 
@@ -164,6 +165,8 @@ class Line:
         rank = ORDINARY
         if kind == "test" and name.startswith("record_"):
             kind, rank = "record", RECORD
+        elif name.startswith("replay_"):
+            rank = REPLAY
         elif kind in ("tip", "seal"):
             rank = TIP
         need, cores, settles = self.usual(kind, name)
