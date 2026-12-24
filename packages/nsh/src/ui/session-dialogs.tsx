@@ -1,4 +1,4 @@
-import { effect, signal, Text, View } from "nsh";
+import { effect, signal, Text, View, windowSize } from "nsh";
 import type { Session } from "@/lib/opencode/model";
 import type { WorktreeMetadata } from "@/types/worktree";
 
@@ -182,9 +182,12 @@ export function SessionDialogs(props: SessionDialogsProps = {}) {
       {sessions().length > 0 ? (
         <View testID={id("sessions")} class={cx(TILE, worktree() ? "gap-2" : "gap-1.5")}>
           {worktree() ? (
-            <Text class={`${META} font-medium text-foreground`}>
-              {sessions().length === 1 ? t("sessions.sidebar.sessionDialogs.linkedSessionSingle") : t("sessions.sidebar.sessionDialogs.linkedSessionPlural")}
-            </Text>
+            <View class="flex-row items-center gap-2">
+              <Text class={`${META} font-medium text-foreground`}>
+                {sessions().length === 1 ? t("sessions.sidebar.sessionDialogs.linkedSessionSingle") : t("sessions.sidebar.sessionDialogs.linkedSessionPlural")}
+              </Text>
+              <Text class={cx(MICRO, "text-muted-foreground")}>{String(sessions().length)}</Text>
+            </View>
           ) : null}
           <View class={worktree() ? "gap-1" : "gap-0.5"}>
             {sessions().slice(0, 5).map((session) => (
@@ -272,7 +275,7 @@ export function SessionDialogs(props: SessionDialogsProps = {}) {
         </MobileOverlayPanel>
       ) : (
         <Dialog open={Boolean(request())} onOpenChange={(open) => { if (!open) close(); }}>
-          <DialogContent testID={props.testID} role="dialog" closeOnEscape={!processing()} closeOnBackdropPress={!processing()} class={worktree() ? "max-w-xl max-h-[70vh] gap-3" : "max-w-[520px] gap-6 pb-2"}>
+          <DialogContent testID={props.testID} role="dialog" closeOnEscape={!processing()} closeOnBackdropPress={!processing()} class={worktree() ? `max-w-xl max-h-[${Math.round(windowSize().height * 0.7)}px] gap-3` : "max-w-[520px] gap-6 pb-2"}>
             <DialogHeader>
               <DialogTitle testID={id("title")} icon={worktree() ? "delete-bin" : undefined}>{title()}</DialogTitle>
               <DialogDescription testID={id("description")}>{description()}</DialogDescription>

@@ -21,7 +21,12 @@ describe("SessionDialogs", () => {
         expectReactBox({ id: react?.testID, height: native.height }, { id: react?.testID, height: react.bounds.height });
         expectReactBox({ id, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id, fill: react.background });
       }
-      for (const node of reference.nodes) if (node.text) expect(app.texts()).toContain(node.text);
+      // The dialog and its two tiles report all their texts as one string, so only the single texts are looked up.
+      for (const part of ["title", "keep", "local", "remote", "cancel", "confirm"]) {
+        const node = reference.nodes.find(({ testID }: { testID: string | null }) => testID === `worktree-many-${part}`);
+        expect(app.texts()).toContain(node?.text);
+      }
+      expect(app.texts()).toContain("7");
     });
   }
 

@@ -59,7 +59,8 @@ describe("SpaceAccessDialog", () => {
 
   for (const scheme of ["light", "dark"] as const) {
     test(`the dialog has React's heights and fills (${scheme})`, async () => {
-      const app = await openUnit("space-access-dialog", { ...frame, colorScheme: scheme });
+      // React read its layout on a page 800 px high, and the dialog is at most 80% of the window.
+      const app = await openUnit("space-access-dialog", { ...frame, height: 800, colorScheme: scheme });
       expectHeightsAndFills(app, reference[scheme], ["access", "access-models", "access-network-section", "access-blocked-section"]);
     });
   }

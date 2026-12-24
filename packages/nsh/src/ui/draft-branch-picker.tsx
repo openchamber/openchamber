@@ -1,4 +1,4 @@
-import { computed, effect, keymap, List, Scroll, signal, Text, View } from "nsh";
+import { computed, effect, keymap, List, Scroll, signal, Text, View, windowSize } from "nsh";
 import type { ListRef, ViewRef } from "nsh";
 import { Input as BaseInput } from "nsh/base";
 
@@ -8,16 +8,19 @@ import { matchesRankQuery, rankByQuery } from "@/lib/search/fuzzySearch";
 import { t } from "../lib/i18n";
 import { TooltipLabelWithShortcut } from "./action-toolbar/action-toolbar";
 import { cx } from "./class-names";
-import { DROPDOWN_MENU_POPUP_CLASS, MenuPopover } from "./dropdown-menu/dropdown-menu";
+import { DROPDOWN_MENU_POPUP_CLASS, MainCollisionBoundary, MenuPopover } from "./dropdown-menu/dropdown-menu";
 import { dropdownTriggerVariants } from "./dropdown-trigger/dropdown-trigger";
 import { Icon } from "./icon";
 import { WorktreeCreateActions, type CreateMachineWorktree } from "./machine-target-items";
+import { createPopupSide } from "./popup-side";
 import { TooltipContent } from "./tooltip";
 
 const ACTION_CLASS = "w-full flex-row items-center gap-2 rounded-md px-2 py-1.5 text-[13.5px] leading-[20px] hover:bg-interactive-hover focus-visible:bg-interactive-hover";
 const META = "text-[12.5px] leading-[18px]";
 const ROW_HEIGHT = 32;
 const MAX_LIST_HEIGHT = 600;
+const POPUP_OFFSET = 4;
+const POPUP_PADDING = 5;
 
 export interface DraftBranchOption {
   value: string;
@@ -70,7 +73,9 @@ export interface DraftBranchPickerProps {
 
 export function DraftBranchPicker(props: DraftBranchPickerProps) {
   const part = (name: string) => (props.testID ? `${props.testID}-${name}` : undefined);
-  const searchAtBottom = signal(false);
+  const main = MainCollisionBoundary();
+  const place = createPopupSide(() => props.open, main, "bottom");
+  const panelHeight = () => place.room() > 0 ? `max-h-[${Math.floor(place.room() - POPUP_OFFSET - POPUP_PADDING)}px]` : "";
   let trigger: ViewRef | null = null;
   let returnFocus = false;
 
@@ -102,22 +107,24 @@ export function DraftBranchPicker(props: DraftBranchPickerProps) {
       )}
     >
       <MenuPopover
-        open={props.open}
+        open={props.open && place.ready()}
         onOpenChange={({ open, reason }) => change(open, reason)}
         onClose={() => {
           if (!returnFocus) return;
           returnFocus = false;
           (props.getComposerInput?.() ?? trigger)?.focus();
         }}
-        onPosition={({ placement }) => searchAtBottom.set(placement === "top")}
-        placement="bottom"
+        placement={place.side()}
         align="start"
-        offset={4}
+        offset={POPUP_OFFSET}
+        collisionPadding={POPUP_PADDING}
+        collisionBoundary={main?.() ?? undefined}
         popupClass={`${DROPDOWN_MENU_POPUP_CLASS} w-72 p-0`}
         trigger={(
           <View
             ref={(node: ViewRef) => {
               trigger = node;
+              place.ref(node);
               props.triggerRef?.(node);
             }}
             testID={props.testID}
@@ -154,7 +161,8 @@ export function DraftBranchPicker(props: DraftBranchPickerProps) {
       >
         {props.open ? <BranchPickerPanel
           testID={part("panel")}
-          searchAtBottom={searchAtBottom()}
+          searchAtBottom={place.side() === "top"}
+          heightClass={panelHeight()}
           selectedValue={props.selectedValue}
           selectedDirectory={props.selectedDirectory}
           selectedBranchLabel={props.selectedBranchLabel}
@@ -184,6 +192,7 @@ export function DraftBranchPicker(props: DraftBranchPickerProps) {
 type BranchPickerPanelProps = {
   testID?: string;
   searchAtBottom: boolean;
+  heightClass: string;
   selectedValue: string;
   selectedDirectory: string | null;
   selectedBranchLabel: string | null;
@@ -263,6 +272,7 @@ function BranchPickerPanel(props: BranchPickerPanelProps) {
     return (current !== null && list.some((row) => row.value === current) ? current : list[0]?.value) ?? null;
   };
   const indexOf = (value: string | null) => items().findIndex((item) => item.kind === "row" && item.row.value === value);
+  const listHeight = () => Math.min(MAX_LIST_HEIGHT, windowSize().height - 160);
   const virtual = () => items().length * ROW_HEIGHT > MAX_LIST_HEIGHT;
 
   const move = (delta: 1 | -1) => {
@@ -359,13 +369,13 @@ function BranchPickerPanel(props: BranchPickerPanelProps) {
         estimatedItemSize={ROW_HEIGHT}
         initialScrollIndex={Math.max(0, indexOf(activeRow()))}
         keyExtractor={(item) => item.key}
-        class="h-[600px] min-h-0"
+        class={`h-[${listHeight()}px] min-h-0 shrink`}
         contentClass="p-1"
       >
         {(item, index) => renderItem(item(), index())}
       </List>
     ) : (
-      <Scroll testID={part("list")} role="listbox" accessibilityLabel={t("chat.chatInput.branch")} class="max-h-[600px] min-h-0 p-1">
+      <Scroll testID={part("list")} role="listbox" accessibilityLabel={t("chat.chatInput.branch")} class={`max-h-[${listHeight()}px] min-h-0 shrink p-1`}>
         {list.length === 0 ? (
           <View testID={part("empty")} accessibilityLiveRegion="polite" class="px-3 py-6">
             <Text class="text-center text-[13.5px] leading-[20px] text-muted-foreground">{t("chat.chatInput.draftPicker.noBranchesFound")}</Text>
@@ -387,12 +397,12 @@ function BranchPickerPanel(props: BranchPickerPanelProps) {
         testID={props.testID}
         role="dialog"
         accessibilityLabel={t("chat.chatInput.branch")}
-        class="min-h-0 w-full flex-1 flex-col overflow-hidden rounded-xl text-surface-elevated-foreground"
+        class={cx("min-h-0 w-full flex-col overflow-hidden rounded-xl text-surface-elevated-foreground", props.heightClass)}
       >
-        {props.searchAtBottom ? null : search}
-        {actions}
+        {props.searchAtBottom ? space : search}
+        {props.searchAtBottom ? null : actions}
         {listView}
-        {space}
+        {props.searchAtBottom ? actions : space}
         {props.searchAtBottom ? search : null}
       </View>
     );

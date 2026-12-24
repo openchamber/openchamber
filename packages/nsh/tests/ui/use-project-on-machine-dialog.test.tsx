@@ -1,10 +1,12 @@
 import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
+import { t } from "../../src/lib/i18n";
 import { USE_PROJECT_STATE_PARAM, useProjectOnMachineDialogStates } from "../../src/ui/use-project-on-machine-dialog.states";
 import reactDark from "../../units/use-project-on-machine-dialog/react.dark.layout.json";
 import reactLight from "../../units/use-project-on-machine-dialog/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { heightAroundTexts } from "../helpers/wrapped-text";
 
 const UNIT = "use-project-on-machine-dialog";
 
@@ -21,9 +23,13 @@ describe("UseProjectOnMachineDialog", () => {
         expect({ id, shown: app.count(`id:${id}`) }).toEqual({ id, shown: 0 });
         return;
       }
-      expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
-        id, height: expected.bounds.height, fill: expected.background,
-      });
+      // The test host gives every letter one width, so the hint takes another number of lines here than in React.
+      const hint = react.nodes.find((node: { testID: string | null }) => node.testID === `${id}-keep-hint`);
+      expectReactBox({
+        id,
+        height: heightAroundTexts(app.layout(`id:${id}`)?.height, [{ height: app.layout(`text:${t("machineWork.send.keepHint")}`)?.height, line: 18 }]),
+        fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null,
+      }, { id, height: heightAroundTexts(expected.bounds.height, [{ height: hint?.bounds.height, line: 18 }]), fill: expected.background });
     });
   }
 

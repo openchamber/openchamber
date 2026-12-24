@@ -1,7 +1,7 @@
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
-import { fileOperationDialogsStates } from "../../src/ui/file-operation-dialogs.states";
+import { FILE_OPERATION_FRAME_HEIGHT, fileOperationDialogsStates } from "../../src/ui/file-operation-dialogs.states";
 import interactions from "../../units/file-operation-dialogs/interactions.json";
 import reactDark from "../../units/file-operation-dialogs/react.dark.layout.json";
 import reactLight from "../../units/file-operation-dialogs/react.light.layout.json";
@@ -10,6 +10,10 @@ import { expectReactBox } from "../helpers/react-box";
 import { expectHeightsAndFills } from "../helpers/reference-a";
 
 const unit = "file-operation-dialogs";
+// The test host gives every letter one width, so these Arabic descriptions take another line here than in React and
+// in the app. Their boxes are compared with that line added, up to the dialog's largest height.
+const wrapped = [`${unit}-narrow`, `${unit}-rtl`];
+const DESCRIPTION_LINE = 18;
 const selector = (id: string, part: string) => `id:${id}-${part}`;
 const openCase = (id: string) => openUnit(unit, {}, { case: id });
 
@@ -40,7 +44,22 @@ describe("File operation dialogs", () => {
           expect(react.nodes.filter((node: { testID: string }) => node.testID === expected)).toHaveLength(1);
         }
         expect(app.count(`id:${id}`)).toBe(props.activeDialog === null ? 0 : 1);
-        expectHeightsAndFills(app, react, ids);
+        if (!wrapped.includes(id)) {
+          expectHeightsAndFills(app, react, ids);
+          continue;
+        }
+        const around = [id, `${id}-header`, `${id}-description`];
+        expectHeightsAndFills(app, react, ids.filter((part) => !around.includes(part)));
+        const heightInReact = (part: string) => react.nodes.find((node: { testID: string }) => node.testID === part)?.bounds.height ?? Number.NaN;
+        const text = app.layout(`id:${id}-description`)?.height ?? Number.NaN;
+        expect(text % DESCRIPTION_LINE).toBe(0);
+        const extra = text - heightInReact(`${id}-description`);
+        for (const part of around) {
+          const height = Math.min(heightInReact(part) + extra, FILE_OPERATION_FRAME_HEIGHT - 32);
+          expectReactBox({ id: part, height: app.layout(`id:${part}`)?.height, fill: app.viewStyle(`id:${part}`)?.backgroundColor ?? null }, {
+            id: part, height, fill: react.nodes.find((node: { testID: string }) => node.testID === part)?.background ?? null,
+          });
+        }
       }
     });
 

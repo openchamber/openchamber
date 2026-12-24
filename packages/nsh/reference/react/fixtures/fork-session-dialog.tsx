@@ -17,8 +17,8 @@ function tag() {
   const popup = document.querySelector<HTMLElement>('[data-slot="dialog-content"]');
   if (!popup) return;
   popup.dataset.testid = FORK_SESSION_DIALOG_ID;
-  popup.querySelector("textarea")?.setAttribute("data-testid", `${FORK_SESSION_DIALOG_ID}-instructions`);
-  const buttons = [...popup.querySelectorAll<HTMLElement>("button")];
+  popup.querySelector("textarea")?.closest(".oc-field")?.setAttribute("data-testid", `${FORK_SESSION_DIALOG_ID}-instructions`);
+  const buttons = [...popup.querySelectorAll<HTMLElement>('button:not([data-slot="dialog-close"])')];
   const footer = buttons.slice(-2);
   footer[0]?.setAttribute("data-testid", `${FORK_SESSION_DIALOG_ID}-cancel`);
   footer[1]?.setAttribute("data-testid", `${FORK_SESSION_DIALOG_ID}-send`);

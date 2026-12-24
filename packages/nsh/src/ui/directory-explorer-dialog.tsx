@@ -1,4 +1,4 @@
-import { computed, effect, keymap, platform, Scroll, signal, Text, untracked, View } from "nsh";
+import { computed, effect, keymap, platform, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
 import type { InputRef, JSX, ScrollRef } from "nsh";
 import { Input as BaseInput } from "nsh/base";
 
@@ -1126,9 +1126,9 @@ export function DirectoryExplorerDialog(props: DirectoryExplorerDialogProps) {
           autoFocus={false}
           accessibilityLabel={t("directoryExplorerDialog.actions.addProject")}
           accessibilityDescription={t("directoryExplorerDialog.description")}
-          class="h-[576px] max-h-[80%] w-[720px] max-w-full flex-row gap-0 overflow-hidden p-0"
+          class={`h-[576px] max-h-[${Math.round(windowSize().height * 0.8)}px] w-[720px] max-w-full flex-row gap-0 overflow-hidden p-0`}
         >
-          <View testID={part(props.testID, "places")} class="w-44 shrink-0 flex-col gap-0.5 bg-surface-muted p-2 max-sm:w-32">
+          <View testID={part(props.testID, "places")} class="w-44 shrink-0 flex-col gap-0.5 bg-oc-tile p-2 max-sm:w-32">
             <DialogTitle class="px-2 pb-2.5 pt-1.5">{t("directoryExplorerDialog.actions.addProject")}</DialogTitle>
             <DialogDescription class="hidden">{t("directoryExplorerDialog.description")}</DialogDescription>
             {places().map((place) => (

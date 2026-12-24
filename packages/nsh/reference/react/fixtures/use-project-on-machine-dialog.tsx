@@ -40,7 +40,9 @@ const tagParts = (root: HTMLElement) => {
   if (!popup) return;
   popup.setAttribute("data-testid", state.id);
   popup.querySelector("h2")?.setAttribute("data-testid", `${state.id}-title`);
-  popup.querySelector('[role="switch"]')?.setAttribute("data-testid", `${state.id}-keep`);
+  const keep = popup.querySelector('[role="switch"]');
+  keep?.setAttribute("data-testid", `${state.id}-keep`);
+  keep?.closest("label")?.nextElementSibling?.setAttribute("data-testid", `${state.id}-keep-hint`);
   popup.querySelectorAll('[role="checkbox"]').forEach((box, index) => box.setAttribute("data-testid", `${state.id}-file-${index}`));
   const radios = Array.from(popup.querySelectorAll('[role="radio"]'));
   radios.forEach((radio, index) => radio.setAttribute("data-testid", index === radios.length - 1 && state.match !== "pending" && state.match !== "failed" && !state.match.kept && state.match.checkouts.length > 0 ? `${state.id}-clone` : `${state.id}-checkout-${index}`));

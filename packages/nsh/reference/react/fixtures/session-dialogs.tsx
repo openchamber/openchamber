@@ -1,6 +1,7 @@
 import * as React from "react";
 
 import { SessionDialogs } from "@/components/session/SessionDialogs";
+import { OverlayContainerContext } from "@/components/ui/overlay-container";
 import { RuntimeAPIContext } from "@/contexts/runtimeAPIContext";
 import { registerRuntimeAPIs } from "@/contexts/runtimeAPIRegistry";
 import type { RuntimeAPIs } from "@/lib/api/types";
@@ -17,7 +18,6 @@ import { SyncRuntimeContext, type SyncRuntime } from "@/sync/sync-runtime-contex
 import { useSessionUIStore } from "@/sync/session-ui-store";
 
 import { sessionDialogCase, sessionDialogInput, sessionDialogsStates } from "../../../src/ui/session-dialogs.states";
-import { PortalsInFixture } from "./portals";
 
 type State = ReturnType<typeof sessionDialogCase>;
 
@@ -69,7 +69,7 @@ function initialize(state: State, pending: boolean) {
 function useDialogTestIDs(id: string) {
   React.useLayoutEffect(() => {
     const tag = () => {
-      const dialog = document.querySelector('[role="dialog"], [role="alertdialog"]');
+      const dialog = document.querySelector('[data-slot="dialog-content"]') ?? document.querySelector('[role="dialog"], [role="alertdialog"]');
       if (!dialog) return;
       dialog.setAttribute("data-testid", id);
       dialog.querySelector("h2")?.setAttribute("data-testid", `${id}-title`);
@@ -108,18 +108,25 @@ export function SessionDialogsFixture(props: { caseId?: string } = {}) {
   const params = new URLSearchParams(location.search);
   const state = sessionDialogCase(props.caseId ?? params.get("case") ?? undefined);
   const [{ apis, request, runtime }] = React.useState(() => initialize(state, params.get("pending") === "true"));
+  const [frame, setFrame] = React.useState<HTMLDivElement | null>(null);
   useDialogTestIDs(state.id);
   React.useEffect(() => {
+    if (!frame) return;
     if (request) sessionEvents.requestDelete({ ...request, sessions: [...request.sessions] });
     else if (state.id === "directory") sessionEvents.requestDirectoryDialog();
     return () => registerRuntimeAPIs(null);
-  }, [request, state.id]);
+  }, [frame, request, state.id]);
   return (
     <I18nProvider>
       <RuntimeAPIContext.Provider value={apis}>
         <SyncRuntimeContext.Provider value={runtime}>
-          <SessionDialogs />
-          <PortalsInFixture />
+          <div ref={setFrame} style={{ position: "relative", width: "100vw", height: "100vh", overflow: "hidden", transform: "translateZ(0)" }}>
+            {frame ? (
+              <OverlayContainerContext.Provider value={frame}>
+                <SessionDialogs />
+              </OverlayContainerContext.Provider>
+            ) : null}
+          </div>
         </SyncRuntimeContext.Provider>
       </RuntimeAPIContext.Provider>
     </I18nProvider>

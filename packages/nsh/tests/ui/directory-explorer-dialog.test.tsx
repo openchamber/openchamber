@@ -7,7 +7,8 @@ import reactLight from "../../units/directory-explorer-dialog/react.light.layout
 import { openUnit, probeCount } from "../helpers/open-unit";
 
 const ID = "directory-explorer-dialog-folder";
-const frame = { width: 840, height: 640 };
+// React read its layout on a page 800 px high, and the dialog is at most 80% of the window.
+const frame = { width: 840, height: 800 };
 const part = (state: string, name: string) => `id:directory-explorer-dialog-${state}-${name}`;
 const open = (state: string, width = frame.width) => openUnit("directory-explorer-dialog", { ...frame, width }, { state: `directory-explorer-dialog-${state}` });
 
