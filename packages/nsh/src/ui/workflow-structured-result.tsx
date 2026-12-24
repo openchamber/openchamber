@@ -214,17 +214,18 @@ function TableCards(props: { columns: ResultColumn[]; rows: ResultRow[]; testID?
               ) : null}
             </View>
             {facts().length > 0 ? (
-              <View class={`min-w-0 gap-y-0.5 ${MICRO}`}>
+              <View class={`grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-3 gap-y-0.5 ${MICRO}`}>
                 {facts().map(({ column, value }) => (
-                  <View class="min-w-0 flex-row items-baseline gap-x-3">
-                    <Text class="shrink-0 text-muted-foreground">{column.key}</Text>
+                  <>
+                    <Text class="text-muted-foreground">{column.key}</Text>
                     <Text
-                      class={cx("min-w-0 flex-1 truncate", value.type === "string" ? "text-foreground" : "font-mono text-muted-foreground")}
+                      testID={sub(props.testID, `card-${index}-${column.key}`)}
+                      class={cx("min-w-0 truncate", value.type === "string" ? "text-foreground" : "font-mono leading-[18px] text-muted-foreground")}
                       style={column.badges ? toneStyle(value.text) : undefined}
                     >
                       {value.text}
                     </Text>
-                  </View>
+                  </>
                 ))}
               </View>
             ) : null}
@@ -280,12 +281,12 @@ function ResultTree(props: { node: ResultNode; compact?: boolean; path?: readonl
       return (
         <View class="min-w-0 flex-col gap-3">
           {node.facts.length > 0 ? (
-            <View class={`gap-y-1 ${META}`}>
+            <View class={`grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 ${META}`}>
               {node.facts.map(([key, value]) => (
-                <View class="flex-row items-baseline gap-x-4">
-                  <Text class={`shrink-0 ${MICRO} text-muted-foreground`}>{key}</Text>
-                  <View class="min-w-0 flex-1"><ScalarText node={value} /></View>
-                </View>
+                <>
+                  <Text class={`${MICRO} text-muted-foreground`}>{key}</Text>
+                  <View class="min-w-0"><ScalarText node={value} /></View>
+                </>
               ))}
             </View>
           ) : null}

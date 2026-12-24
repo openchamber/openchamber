@@ -62,7 +62,7 @@ export const workflowScriptViewStates: readonly WorkflowScriptViewState[] = [
   state("failed", { detail: null, failed: true, liveLogs: null }),
   state("unsaved", { detail: { ...baseDetail, logs: [] }, failed: false, liveLogs: null }),
   state("saved", { detail: { ...baseDetail, saved, argsTree: record }, failed: false, liveLogs: null }, { width: 560 }),
-  state("changed", { detail: { ...baseDetail, saved: { ...saved, status: "changed" }, argsTree: scalar("Review all files") }, failed: false, liveLogs: null }),
+  state("changed", { detail: { ...baseDetail, saved: { ...saved, status: "changed" }, argsTree: scalar("Review all files") }, failed: false, liveLogs: null }, { width: 480 }),
   state("missing", { detail: { ...baseDetail, saved: { ...saved, status: "missing" }, argsTree: scalar("null", "null") }, failed: false, liveLogs: [] }),
   state("live", {
     detail: { ...baseDetail, argsTree: { kind: "list", items: [scalar("7", "number"), scalar("true", "boolean")] } },

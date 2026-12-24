@@ -22,6 +22,7 @@ export const DPR = 2
 export const DEFAULTS = Object.freeze({ theme: "dark", lang: "en", width: 1440, height: 900 })
 // A unit's fixture is read in the window packages/nsh's units were read in.
 const UNIT_WINDOW = Object.freeze({ width: 1280, height: 800 })
+const UNIT_WINDOWS = Object.freeze({ "workflow-run-dialog-narrow": Object.freeze({ width: 360, height: 720 }) })
 
 // What draws a reference: the UI and the server that feeds it, the stand and
 // steps that drive it, and this tool, which reads it.
@@ -125,8 +126,9 @@ const stable = (value) => JSON.stringify(value, (_, inner) => (inner && Object.g
 /** The full key of a read: what reaches the state and how the window looks. */
 export const buildKey = ({ target, state = null, extra = [], theme = DEFAULTS.theme, lang = DEFAULTS.lang, width, height }) => {
   const unit = unitOf(target)
-  width ??= unit ? UNIT_WINDOW.width : DEFAULTS.width
-  height ??= unit ? UNIT_WINDOW.height : DEFAULTS.height
+  const usual = unit ? UNIT_WINDOWS[unit] ?? UNIT_WINDOW : DEFAULTS
+  width ??= usual.width
+  height ??= usual.height
   if (!Number.isInteger(width) || width < 320 || width > 3840) throw new Error(`--width takes 320 to 3840, got ${width}`)
   if (!Number.isInteger(height) || height < 320 || height > 2400) throw new Error(`--height takes 320 to 2400, got ${height}`)
   if (unit && (!["light", "dark"].includes(theme) || lang !== "en" || state || extra.length)) throw new Error("A unit's fixture takes --theme light or dark and nothing else: no --lang, --state or --steps")

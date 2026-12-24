@@ -80,7 +80,7 @@ export const workflowRunDialogStates: readonly WorkflowRunDialogFixtureState[] =
       "Runs the saved file as it is now, else the run's own script, with the run's args or the ones this form changed, and keeps the old run's owner.",
       "The report goes to this session.",
     ],
-    spec: { "a-very-long-argument-name-that-runs-past-the-row": { type: "string", description: "A description long enough to wrap onto a second line inside the dialog's form column." } },
+    spec: { "a-very-long-argument-name-that-runs-well-past-the-end-of-the-row": { type: "string", description: "A description long enough to wrap onto a second line inside the dialog's form column." } },
     run: "resolve",
   },
   { id: "workflow-run-dialog-narrow", frame: { width: 360, height: 720 }, direction: "ltr", title: "Run audit-routes", notes, spec: everyType, run: "resolve" },

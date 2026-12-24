@@ -14,6 +14,7 @@ import { ContextPanelHeaderToolbar } from "./context-panel-header-slot";
 import { FOCUS_FILL } from "./focus";
 import { Icon } from "./icon";
 import { Input } from "./input/input";
+import { ScrollableOverlay } from "./scrollable-overlay";
 import { Tooltip } from "./tooltip";
 import { formatRunDuration, ownerLabel, runOrigin, runTimeLabel, savedWorkflowIcon, workflowRunLook } from "./workflows-navigator.labels";
 import type { SessionTitles } from "./workflows-navigator.labels";
@@ -248,7 +249,7 @@ export function WorkflowsNavigator(props: WorkflowsNavigatorProps) {
       <TouchContext.Provider value={props.touch}>
         <View testID={props.testID} class="h-full min-h-0 flex-col">
           {props.ownsHeader ? <ContextPanelHeaderToolbar>{searchRow()}</ContextPanelHeaderToolbar> : searchRow()}
-          <View testID={part("list")} class="min-h-0 flex-1 px-1.5 pb-3">
+          <ScrollableOverlay testID={part("list")} outerClass="min-h-0 flex-1" contentClass="px-1.5 pb-3" disableHorizontal>
             {empty() && searching() ? (
               <Text testID={part("no-matches")} class="px-2 pt-4 text-[12.5px] leading-[18px] text-muted-foreground">
                 {t("workflows.panel.nav.noMatches", { query: query().trim() })}
@@ -301,7 +302,7 @@ export function WorkflowsNavigator(props: WorkflowsNavigatorProps) {
                 ))}
               </Section>
             ) : null}
-          </View>
+          </ScrollableOverlay>
         </View>
       </TouchContext.Provider>
     </TestIDContext.Provider>

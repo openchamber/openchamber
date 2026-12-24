@@ -23,6 +23,7 @@ function tag(root: HTMLElement) {
     args?.setAttribute("data-testid", `${id}-args`);
     logs?.setAttribute("data-testid", `${id}-logs`);
     logs?.querySelector("h4 > span")?.setAttribute("data-testid", `${id}-log-count`);
+    logs?.querySelector("p")?.setAttribute("data-testid", `${id}-log-empty`);
     logs?.querySelector("ol")?.setAttribute("data-testid", `${id}-log-list`);
     logs?.querySelectorAll("li").forEach((row, index) => row.setAttribute("data-testid", `${id}-log-${index}`));
     args?.querySelectorAll("dt").forEach((key, index) => key.setAttribute("data-testid", `${id}-key-${index}`));
@@ -54,6 +55,7 @@ export function WorkflowScriptViewFixture() {
             </div>
           ))}
         </div>
+        <style>{`[data-testid="workflow-script-view-loading"] [data-busy-dots] > .invisible { visibility: visible; opacity: 0; }`}</style>
         <Tagger apply={tag} />
         <Toaster />
       </TooltipProvider>

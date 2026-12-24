@@ -78,6 +78,13 @@ describe("WorkflowStructuredResult", () => {
     expect(app.count("id:workflow-structured-result-cards-table-findings-card-0")).toBe(1);
   });
 
+  test("a card starts all its values at one column", async () => {
+    const app = await openUnit(UNIT);
+    const starts = ["status", "severity", "lines"].map((key) => app.layout(`id:workflow-structured-result-cards-table-findings-card-0-${key}`)?.x ?? 0);
+    expect(starts[0]).toBeGreaterThan(0);
+    expect(new Set(starts).size).toBe(1);
+  });
+
   test("a long text folds after 600 characters and Show all unfolds it", async () => {
     const app = await openUnit(UNIT);
     expect(app.texts()).toContain("Show all");

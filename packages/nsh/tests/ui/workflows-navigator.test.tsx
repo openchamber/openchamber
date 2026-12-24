@@ -1,4 +1,5 @@
 import { expectReactBox } from "../helpers/react-box";
+import { expectReactText } from "../helpers/react-text";
 import { describe, expect, test } from "nsh/test";
 
 import { workflowsNavigatorStates } from "../../src/ui/workflows-navigator.states";
@@ -7,7 +8,8 @@ import reactLight from "../../units/workflows-navigator/react.light.layout.json"
 import { openUnit, probeCount } from "../helpers/open-unit";
 
 const id = "workflows-navigator-base";
-const frame = { width: 1280, height: 1300 };
+// Tall enough for every state: what lies below the window has no frame.
+const frame = { width: 1280, height: 3400 };
 
 describe("WorkflowsNavigator", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
@@ -30,7 +32,7 @@ describe("WorkflowsNavigator", () => {
     const app = await openUnit("workflows-navigator", frame);
     const texts = app.texts();
     expect(reactLight.nodes.some((node: { text?: string | null }) => Boolean(node.text))).toBe(true);
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("a run waiting on a question leads with the question", async () => {
@@ -74,6 +76,16 @@ describe("WorkflowsNavigator", () => {
     const app = await openUnit("workflows-navigator", frame);
     await app.type(`id:${id}-search`, "zzz-nothing");
     expect(app.shows(`id:${id}-no-matches`)).toBe(true);
+  });
+
+  test("a list longer than its panel scrolls", async () => {
+    const app = await openUnit("workflows-navigator", frame);
+    const header = "workflows-navigator-header";
+    await app.press(`id:${header}-group-audit-routes-more`);
+    const top = () => app.layout(`id:${header}-history`)?.y ?? Number.NaN;
+    const before = top();
+    await app.scroll(`id:${header}-list`, 60);
+    expect(top()).toBe(before - 60);
   });
 
   test("New starts a workflow once", async () => {

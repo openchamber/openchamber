@@ -28,17 +28,22 @@ function tagParts() {
     });
     const sections = [...root.querySelectorAll("section")];
     let at = 0;
+    const tagSection = (part: string) => {
+      const section = sections[at++];
+      section?.setAttribute("data-testid", `${id}-${part}`);
+      return section;
+    };
     const tagRuns = (section: Element | undefined, runs: { id: string }[]) => {
       if (!section) return;
       [...section.querySelectorAll(":scope > button")].forEach((button, index) => {
         if (runs[index]) button.setAttribute("data-testid", `${id}-run-${runs[index].id}`);
       });
     };
-    if (nav.needsYou.length > 0) tagRuns(sections[at++], nav.needsYou);
-    if (nav.running.length > 0) tagRuns(sections[at++], nav.running);
+    if (nav.needsYou.length > 0) tagRuns(tagSection("needs-you"), nav.needsYou);
+    if (nav.running.length > 0) tagRuns(tagSection("running"), nav.running);
     if (nav.saved.length > 0) {
-      const section = sections[at++];
-      [...(section?.querySelectorAll(":scope > div") ?? [])].forEach((row, index) => {
+      const section = tagSection("saved");
+      [...(section?.querySelectorAll(":scope > div") ?? [])].slice(1).forEach((row, index) => {
         const workflow = nav.saved[index];
         if (!workflow) return;
         row.setAttribute("data-testid", `${id}-saved-${workflow.name}`);
@@ -48,8 +53,8 @@ function tagParts() {
       });
     }
     if (nav.history.length > 0) {
-      const section = sections[at++];
-      [...(section?.querySelectorAll(":scope > div") ?? [])].forEach((groupRoot, index) => {
+      const section = tagSection("history");
+      [...(section?.querySelectorAll(":scope > div") ?? [])].slice(1).forEach((groupRoot, index) => {
         const group = nav.history[index];
         if (!group) return;
         groupRoot.querySelector(":scope > button")?.setAttribute("data-testid", `${id}-group-${group.name}`);
