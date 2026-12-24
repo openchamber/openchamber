@@ -191,6 +191,9 @@ import { Service as OCPty } from "./pty.js";\n${code}`
   },
 });
 
+// Without this, Bun folds the build's NODE_ENV into npm's config code, which then sets NODE_ENV=production for agent shells
+const RUNTIME_NODE_ENV = { 'process.env.NODE_ENV': 'process.env.NODE_ENV' };
+
 const headWatchPlugin = (rewritten) => ({
   name: 'opencode-head-watch',
   setup(build) {
@@ -659,6 +662,7 @@ export const bundleOpenCodeServer = async ({
     define: {
       __OPENCODE_SERVER_VERSION__: JSON.stringify(serverVersion),
       'process.env.WS_NO_BUFFER_UTIL': JSON.stringify('1'),
+      ...RUNTIME_NODE_ENV,
     },
     plugins: [
       claudeAgentSdkPlugin(claudeAgentSdkEntry),
@@ -724,6 +728,7 @@ export const bundleOpenCodeServer = async ({
     define: {
       __OPENCODE_SERVER_VERSION__: JSON.stringify(serverVersion),
       'process.env.WS_NO_BUFFER_UTIL': JSON.stringify('1'),
+      ...RUNTIME_NODE_ENV,
     },
     plugins: [claudeAgentSdkPlugin(claudeAgentSdkEntry), workerUrlPlugin(new Set()), nativeLoaderPlugin],
   });
