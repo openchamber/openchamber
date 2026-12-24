@@ -1,5 +1,5 @@
 diff --git a/crates/nsh-platform-web/web/browser/bootstrap.js b/crates/nsh-platform-web/web/browser/bootstrap.js
-index 46de55d..44330c2 100644
+index 46de55d..fe8273b 100644
 --- a/crates/nsh-platform-web/web/browser/bootstrap.js
 +++ b/crates/nsh-platform-web/web/browser/bootstrap.js
 @@ -2732,6 +2732,10 @@
@@ -13,14 +13,16 @@ index 46de55d..44330c2 100644
  	const NUMBER_KEY_GENERATIONS = 2 ** 21;
  	const { setTimeout: collectLater, clearTimeout: cancelCollect } = globalThis;
  	const pageNow = globalThis.performance.now.bind(globalThis.performance);
-@@ -2883,10 +2887,16 @@
+@@ -2883,10 +2887,18 @@
  			this.lastCollect = 0;
  			// How long the last accounting took, in ms.
  			this.lastCollectCost = 0;
 +			this.lastInput = -Infinity;
 +			this.collectBy = 0;
 +			this.noteInput = () => { this.lastInput = pageNow(); };
-+			for (const type of INPUTS) globalThis.addEventListener?.(type, this.noteInput, INPUT_LISTENER);
++			// The app runs in a hidden frame of its page. What the person does reaches the page only.
++			this.inputWindows = globalThis.frameElement ? [globalThis, globalThis.parent] : [globalThis];
++			for (const target of this.inputWindows) for (const type of INPUTS) target.addEventListener?.(type, this.noteInput, INPUT_LISTENER);
  			this.collectDue = () => {
  				this.collectTimer = 0;
  				if (this.closed) return;
@@ -30,7 +32,7 @@ index 46de55d..44330c2 100644
  				else this.collect(this.trace);
  			};
  		}
-@@ -2968,7 +2978,8 @@
+@@ -2968,7 +2980,8 @@
  		}
  		schedule() {
  			if (!this.trace || this.collectTimer) return;
@@ -40,16 +42,16 @@ index 46de55d..44330c2 100644
  			this.collectTimer = collectLater(this.collectDue, wait);
  		}
  		// The key of accessor `owner` at `generation` in `accessors`: a number
-@@ -3163,6 +3174,7 @@
+@@ -3163,6 +3176,7 @@
  			if (this.closed) return;
  			this.closed = true;
  			cancelCollect(this.collectTimer);
-+			for (const type of INPUTS) globalThis.removeEventListener?.(type, this.noteInput, INPUT_LISTENER);
++			for (const target of this.inputWindows) for (const type of INPUTS) target.removeEventListener?.(type, this.noteInput, INPUT_LISTENER);
  			this.collectTimer = 0;
  			this.slots.length = 0;
  			this.freeSlots.length = 0;
 diff --git a/crates/nsh-platform-web/web/browser/values.js b/crates/nsh-platform-web/web/browser/values.js
-index 42d56d5..2647127 100644
+index 42d56d5..d250f46 100644
 --- a/crates/nsh-platform-web/web/browser/values.js
 +++ b/crates/nsh-platform-web/web/browser/values.js
 @@ -17,6 +17,14 @@ const COLLECT_MS = 100;
@@ -67,14 +69,16 @@ index 42d56d5..2647127 100644
  // Accessor generations below this make a number key (`accessorKey`) that is
  // exact: an owner is a u32, so the key stays under 2^53.
  const NUMBER_KEY_GENERATIONS = 2 ** 21;
-@@ -175,10 +183,16 @@ export class Values {
+@@ -175,10 +183,18 @@ export class Values {
      this.lastCollect = 0;
      // How long the last accounting took, in ms.
      this.lastCollectCost = 0;
 +    this.lastInput = -Infinity;
 +    this.collectBy = 0;
 +    this.noteInput = () => { this.lastInput = pageNow(); };
-+    for (const type of INPUTS) globalThis.addEventListener?.(type, this.noteInput, INPUT_LISTENER);
++    // The app runs in a hidden frame of its page. What the person does reaches the page only.
++    this.inputWindows = globalThis.frameElement ? [globalThis, globalThis.parent] : [globalThis];
++    for (const target of this.inputWindows) for (const type of INPUTS) target.addEventListener?.(type, this.noteInput, INPUT_LISTENER);
      this.collectDue = () => {
        this.collectTimer = 0;
        if (this.closed) return;
@@ -84,7 +88,7 @@ index 42d56d5..2647127 100644
        else this.collect(this.trace);
      };
    }
-@@ -265,7 +279,8 @@ export class Values {
+@@ -265,7 +281,8 @@ export class Values {
    }
    schedule() {
      if (!this.trace || this.collectTimer) return;
@@ -94,19 +98,19 @@ index 42d56d5..2647127 100644
      this.collectTimer = collectLater(this.collectDue, wait);
    }
    // The key of accessor `owner` at `generation` in `accessors`: a number
-@@ -461,6 +476,7 @@ export class Values {
+@@ -461,6 +478,7 @@ export class Values {
      if (this.closed) return;
      this.closed = true;
      cancelCollect(this.collectTimer);
-+    for (const type of INPUTS) globalThis.removeEventListener?.(type, this.noteInput, INPUT_LISTENER);
++    for (const target of this.inputWindows) for (const type of INPUTS) target.removeEventListener?.(type, this.noteInput, INPUT_LISTENER);
      this.collectTimer = 0;
      this.slots.length = 0;
      this.freeSlots.length = 0;
 diff --git a/crates/nsh-platform-web/web/browser/values.test.mjs b/crates/nsh-platform-web/web/browser/values.test.mjs
-index 54b649e..7c4a376 100644
+index 54b649e..38d26ed 100644
 --- a/crates/nsh-platform-web/web/browser/values.test.mjs
 +++ b/crates/nsh-platform-web/web/browser/values.test.mjs
-@@ -251,6 +251,52 @@ test("an accounting waits twenty times as long as the last one took, and at leas
+@@ -251,6 +251,55 @@ test("an accounting waits twenty times as long as the last one took, and at leas
    assert.equal(values.collectDelay(1010), 190);
  });
  
@@ -116,8 +120,11 @@ index 54b649e..7c4a376 100644
 +  const clock = t.mock.method(performance, "now", () => now);
 +  const tick = ms => { now += ms; t.mock.timers.tick(ms); };
 +  const listeners = new Map();
-+  globalThis.addEventListener = (type, listener) => listeners.set(type, listener);
-+  globalThis.removeEventListener = (type, listener) => { if (listeners.get(type) === listener) listeners.delete(type); };
++  globalThis.frameElement = {};
++  globalThis.parent = {
++    addEventListener: (type, listener) => listeners.set(type, listener),
++    removeEventListener: (type, listener) => { if (listeners.get(type) === listener) listeners.delete(type); },
++  };
 +  try {
 +    const { Values: Timed } = await import("./values.js?input");
 +    const values = new Timed();
@@ -151,8 +158,8 @@ index 54b649e..7c4a376 100644
 +    assert.equal(listeners.size, 0);
 +  } finally {
 +    clock.mock.restore();
-+    delete globalThis.addEventListener;
-+    delete globalThis.removeEventListener;
++    delete globalThis.frameElement;
++    delete globalThis.parent;
 +  }
 +});
 +
