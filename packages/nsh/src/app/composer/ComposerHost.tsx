@@ -36,7 +36,7 @@ import { runGuestCommand } from "@/lib/guests/run-command";
 import { useAuthSessionStore } from "@/lib/runtime-auth-expiry";
 import { selectCommandsForComposer, useCommandsStore } from "@/stores/useCommandsStore";
 
-import { bindComposerFocus } from "./composer-focus";
+import { bindComposerAddress, bindComposerFocus, TakesAppInput } from "./composer-focus";
 import { useInlineCommentDraftStore, type InlineCommentDraft, type InlineCommentDraftTarget } from "@/stores/useInlineCommentDraftStore";
 import { shortcutRegistry } from "@/lib/shortcuts/registry";
 import { useInputStore } from "@/sync/input-store";
@@ -1065,17 +1065,14 @@ export function ComposerHost(props: ComposerHostProps) {
     const target = inlineTarget();
     return target ? useInlineCommentDraftStore.getState().getDrafts(target) : [];
   };
-  effect(() => {
-    const inline = inlineTarget();
-    const attachments = referenceTarget();
-    untracked(() => useInputStore.getState().setComposerAddress({ inline, attachments }));
-  });
-  cleanup(() => useInputStore.getState().setComposerAddress(null));
+  const takesAppInput = TakesAppInput();
+  if (takesAppInput) bindComposerAddress(inlineTarget, referenceTarget);
 
   const hasContext = computed(() => inlineDrafts().length > 0 || linkedPages().length > 0);
 
   bindComposerFocus({
     api,
+    takesAppInput,
     mobile: IS_MOBILE,
     chatOpen: () => !props.draft && Boolean(props.sessionId),
     draftOpen: () => props.draft === true && newDraft().open,

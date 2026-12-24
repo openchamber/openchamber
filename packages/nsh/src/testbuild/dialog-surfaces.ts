@@ -1,4 +1,5 @@
 export { AppQuestions } from "../app/shell/app-questions";
+export { AboutDialogHost } from "../app/about";
 export { HelpDialogHost } from "../app/help";
 export { SpaceAccessDialogHost } from "../app/spaces/space-access-dialog-host";
 export { SpaceDialogHosts } from "../ui/space-dialog-hosts";

@@ -1,6 +1,6 @@
 import { appInfo, Notifications, UrlScheme, openUrl } from "nsh";
 import { AlertDialog } from "nsh/base";
-import { BrowserNative, DesktopHosts, DesktopNative, DesktopOpenIn, DesktopSsh, KeepAwake } from "openchamber-native";
+import { BrowserNative, DesktopHosts, DesktopNative, DesktopOpenIn, DesktopSsh } from "openchamber-native";
 import { Application, Menu, focusedWindow, windows } from "nsh/desktop";
 import type { MenuItem, WindowRef } from "nsh/desktop";
 import { z } from "zod";
@@ -34,8 +34,10 @@ import { DesktopHotkeys, type MiniChatTarget } from "./hotkeys";
 import { IdleUpdateQueue, type UpdateIdleState } from "./idle-update";
 import { desktopCleanupDeadline, flushDesktopState } from "./persistence";
 import { DesktopServerLink, type ServerRequestMethod } from "./server";
+import { KeepAwakeControl } from "./keep-awake";
 import { readFlag, writeFlag } from "./settings";
 import { DesktopUpdater } from "./updater";
+import { watchLocalWork } from "./work-stream";
 
 export type DesktopPlatform = "macos" | "windows" | "linux";
 
@@ -55,6 +57,7 @@ export type DesktopShellOptions = {
   sessionLinkFallbackMs?: number | null;
   tray?: boolean;
   trayMiniChat?: boolean;
+  companionWindows?: readonly string[];
   deepLinkScheme?: string;
   deferAutoUpdates?: boolean;
 };
@@ -88,7 +91,6 @@ export type HostWindowTarget = {
 };
 
 export type SupportedSetting = { supported: boolean; enabled: boolean };
-export type KeepAwakeStatus = SupportedSetting & { active: boolean };
 
 const MAIN = "main";
 const BROWSER_SIGN_IN_TIMEOUT_MS = 5 * 60_000;
@@ -144,6 +146,7 @@ export class DesktopShell {
   private readonly modesBeforeFullScreen = new Map<string, "normal" | "maximized">();
   readonly hotkeys: DesktopHotkeys;
   readonly idleUpdate: IdleUpdateQueue;
+  readonly keepAwake = new KeepAwakeControl(watchLocalWork);
   readonly server: DesktopServerLink;
   private tray: TrayController | null = null;
   private trayLocale = "en";
@@ -222,12 +225,10 @@ export class DesktopShell {
       void BrowserNative.restrictSpacePreviews().catch((error: Error) => console.warn(`[desktop] space previews: ${error.message}`));
     }
     void this.hotkeys.apply();
-    void readFlag("keepAwake").then((enabled) => {
-      if (enabled && !this.quitSignal.aborted) KeepAwake.set(true);
-    });
+    void this.keepAwake.start().catch((error: Error) => console.warn("[desktop] could not start keep-awake:", error));
     if (this.minimizeToTraySupported()) void this.readTraySetting();
     return () => {
-      KeepAwake.set(false);
+      this.keepAwake.dispose();
       this.hotkeys.dispose();
       this.idleUpdate.stop();
       for (const stop of this.stops.splice(0)) stop();
@@ -591,7 +592,7 @@ export class DesktopShell {
       this.hotkeys.dispose();
       this.quitting.abort();
       try {
-        KeepAwake.set(false);
+        this.keepAwake.dispose();
       } catch (error) {
         console.warn("[desktop] could not release keep-awake:", error);
       }
@@ -645,17 +646,6 @@ export class DesktopShell {
       Application.quit();
     }
     return true;
-  }
-
-  async keepAwake(): Promise<KeepAwakeStatus> {
-    const state = KeepAwake.state();
-    return { supported: state.supported, enabled: await readFlag("keepAwake"), active: state.active };
-  }
-
-  async setKeepAwake(enabled: boolean): Promise<KeepAwakeStatus> {
-    await writeFlag("keepAwake", enabled);
-    const state = KeepAwake.set(enabled);
-    return { supported: state.supported, enabled, active: state.active };
   }
 
   minimizeToTraySupported(): boolean {
@@ -818,7 +808,7 @@ export class DesktopShell {
         this.emit(MAIN, "openchamber:tray-action", action);
         return;
       case "new-mini-chat":
-        this.emit(this.menuTarget()?.id ?? MAIN, "openchamber:open-mini-chat");
+        this.showMiniChat();
         return;
       case "focus-session":
         if (action.sessionId) this.emit(MAIN, "openchamber:open-session", { sessionId: action.sessionId, directory: action.directory });
@@ -856,7 +846,7 @@ export class DesktopShell {
       handlers: {
         action: (action) => this.menuAction(action),
         checkForUpdates: () => this.emitAll("openchamber:check-for-updates"),
-        openMiniChat: () => (this.options.openMiniChat ? this.options.openMiniChat({ directory: "" }) : this.emit(this.menuTarget()?.id ?? MAIN, "openchamber:open-mini-chat")),
+        openMiniChat: () => this.showMiniChat(),
         newWindow: () => this.openAppWindow(),
         closeTabOrWindow: () => {
           const target = this.menuTarget();
@@ -896,12 +886,19 @@ export class DesktopShell {
     return focusedWindow() ?? this.mainWindow() ?? windows()[0] ?? null;
   }
 
+  private showMiniChat(): void {
+    if (this.options.openMiniChat) this.options.openMiniChat({ directory: "" });
+    else this.emit(this.menuTarget()?.id ?? MAIN, "openchamber:open-mini-chat");
+  }
+
   private menuAction(action: string): void {
-    const target = this.menuTarget()?.id ?? MAIN;
+    const focused = this.menuTarget()?.id ?? MAIN;
+    const target = this.options.companionWindows?.includes(focused) ? MAIN : focused;
     if (action === "zoom-in" || action === "zoom-out" || action === "zoom-reset") {
       this.emit(target, "openchamber:zoom", action);
       return;
     }
+    if (target !== focused) this.revealMainWindow();
     this.emit(target, "openchamber:menu-action", action);
   }
 }

@@ -4,6 +4,7 @@ import { Routes } from "openchamber-native";
 import { getRuntimeApiBaseUrl, getRuntimeKey, IN_APP_ORIGIN } from "../state/runtime-switch";
 import { terminalTrace, terminalTraceRuntime, terminalTraceUrl } from "../testbuild/terminal-trace";
 import { trackRead } from "./open-reads";
+import { browserPreviewAvailable } from "../lib/browser/preview-availability";
 import { acceptsEventStream, streamedRoute } from "./route-stream";
 
 const PARSE_BASE = "http://route.invalid";
@@ -96,6 +97,7 @@ async function bridged(route: ServerRoute, input: FetchInput, init: RequestInit 
   const eventStream = pathname === "/api/event";
   if (method === "GET" && eventStream && platform.os === "web") return hostFetch(input, init);
   if (method === "GET" && (fileDownload || eventStream || acceptsEventStream(request.headers))) {
+    if (pathname === "/api/openchamber/events" && !browserPreviewAvailable) target.searchParams.delete("browser");
     return streamedRoute(`${pathname}${target.search}`, headers, expectedBase, signal);
   }
   const send = () => Routes.request(method, `${pathname}${target.search}`, headers, bytes && bytes.byteLength > 0 ? bytes : null, expectedBase);

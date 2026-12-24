@@ -17,6 +17,7 @@ import { currentTitleBar, titleBarChrome, windowControlsSide, windowDragEnabled 
 import { SELECTION_KEY } from "./src/perf/selection-probe";
 import { DataScreen } from "./src/session/session-screen";
 import { AppRoot } from "./src/testbuild/AppRoot";
+import { enterDesktopShell } from "./src/testbuild/desktop-identity";
 import { connectionFailed, ConnectScreen, connectTestBuild, discoveryError, discovering, DiscoveringScreen, everConnected, needsConnection, WiredList } from "./src/testbuild/TestBuild";
 import { WindowResizeEdges } from "./src/ui/window-resize-edges";
 import { WindowsWindowControls } from "./src/ui/windows-window-controls";
@@ -27,6 +28,7 @@ import { status } from "./src/sources/desktop-data";
 import { fixtureSource } from "./src/sources/transcript-source";
 import { installRuntimeEndpointReset } from "@/apps/runtimeEndpointReset";
 import { useUIStore } from "@/stores/useUIStore";
+import { useSessionUIStore } from "@/sync/session-ui-store";
 import { phoneSurface } from "./src/host/phone-surface";
 
 const fixtures = host.params.fixtures ? String(host.params.fixtures) : undefined;
@@ -55,7 +57,11 @@ setDeepLinkScheme(deepLinkScheme);
 export const desktopShell = phone ? null : startDesktopShell({
   deferAutoUpdates: backgroundLaunch,
   sessionLinkFallbackMs: null,
-  trayMiniChat: false,
+  openMiniChat: platform.os !== "macos" ? undefined : ({ sessionId }) => void import("./src/app/mini-chat/mini-chat-window")
+    .then(({ openMiniChatWindow }) => openMiniChatWindow(sessionId, (id) => void useSessionUIStore.getState().setCurrentSession(id)))
+    .catch((error: Error) => console.warn(`[desktop] could not open the mini chat: ${error.message}`)),
+  trayMiniChat: platform.os === "macos",
+  companionWindows: ["mini-chat"],
   deepLinkScheme,
   dispatch: (windowId, event, detail) => {
     if (windowId === "main") emitToPackagesUi(event, detail);
@@ -67,6 +73,7 @@ if (desktopShell && DesktopNative.updaterProbe()) void runUpdaterProbe(desktopSh
 
 export function Shell() {
   useDesktopBridge();
+  if (!replay) enterDesktopShell();
   void startAppConnection();
   const mobileShell = loadSurface(() => !replay && phoneSurface(), () => import("./src/app/mobile-shell"));
   effect(() => {

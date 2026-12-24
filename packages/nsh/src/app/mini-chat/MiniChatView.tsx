@@ -9,6 +9,7 @@ import { memo, track } from "../../state/bind";
 import { MiniChatLayout } from "../../ui/mini-chat-layout";
 import type { MiniChatLayoutProps } from "../../ui/mini-chat-layout";
 import { ChatColumn } from "../chat/ChatColumn";
+import { TakesAppInput } from "../composer/composer-focus";
 import { sessionSwitcherSources, switcherNative } from "../session-switcher";
 import type { SwitcherNative } from "../session-switcher";
 import type { ChatComposerInput } from "../chat/ChatColumn";
@@ -25,6 +26,7 @@ export type MiniChatViewProps = {
   renderComposer?: (input: ChatComposerInput) => JSX.Element;
   windowActions?: MiniChatWindowActions;
   switcherNative?: SwitcherNative;
+  macosMajor?: number;
   testID?: string;
 };
 
@@ -93,6 +95,7 @@ export function MiniChatView(props: MiniChatViewProps & { data: MiniChatData }) 
       <MiniChatLayout
         testID={part(props.testID, "layout")}
         mode="session"
+        macosMajor={props.macosMajor}
         unavailable={unavailable()}
         unavailableTestID={part(props.testID, "unavailable")}
         session={session()}
@@ -114,17 +117,19 @@ export function MiniChatView(props: MiniChatViewProps & { data: MiniChatData }) 
           onSelectSession: (id) => sessionId.set(id),
         }}
         body={(
-          <ChildOpensHere.Provider value={(id) => sessionId.set(id)}>
-            <ChatColumn
-              standalone
-              data={data}
-              testID={part(props.testID, "chat")}
-              sessionId={sessionId()}
-              directory={directory()}
-              openSession={(id) => sessionId.set(id)}
-              renderComposer={props.renderComposer}
-            />
-          </ChildOpensHere.Provider>
+          <TakesAppInput.Provider value={false}>
+            <ChildOpensHere.Provider value={(id) => sessionId.set(id)}>
+              <ChatColumn
+                standalone
+                data={data}
+                testID={part(props.testID, "chat")}
+                sessionId={sessionId()}
+                directory={directory()}
+                openSession={(id) => sessionId.set(id)}
+                renderComposer={props.renderComposer}
+              />
+            </ChildOpensHere.Provider>
+          </TakesAppInput.Provider>
         )}
       />
     </View>

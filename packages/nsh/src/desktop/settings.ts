@@ -5,6 +5,7 @@ const PREFIX = "openchamber.desktop.";
 
 export type DesktopSettingKey =
   | "keepAwake"
+  | "keepAwakeMode"
   | "minimizeToTray"
   | "miniChatShortcut"
   | "quakeMode"

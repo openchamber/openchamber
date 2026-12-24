@@ -58,7 +58,7 @@ const EXTENSION_ACTIONS: CatalogExtensionActions = {
 const GUEST_HOST: GuestIntegrationHost = {
   runtimeKey: getRuntimeKey,
   iconSrcOf: (guest: InstalledGuest) => guestPackageIconSrc(guest.id, guest.icon, getRuntimeUrlResolver().authenticatedAsset) ?? undefined,
-  isDesktopShell: isDesktopShell(),
+  get isDesktopShell() { return isDesktopShell(); },
   onFocusWindow: () => void focusDesktopWindow(),
   openExternalUrl: (url) => void openUrl(url),
   copyText: async (text) => ({ ok: await Clipboard.writeText(text) !== "failed" }),

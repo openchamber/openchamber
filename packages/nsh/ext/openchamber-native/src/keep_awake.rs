@@ -20,6 +20,8 @@ static HOLD: Mutex<Option<platform::Hold>> = Mutex::new(None);
 pub struct KeepAwakeState {
     /// This platform can hold the machine awake.
     pub supported: bool,
+    /// This platform can tell whether the machine runs on its battery.
+    pub supports_power_source: bool,
     /// A hold is in place now.
     pub active: bool,
 }
@@ -33,7 +35,7 @@ impl KeepAwake {
     /// The hold's state now.
     pub fn state() -> KeepAwakeState {
         let active = HOLD.lock().map(|hold| hold.is_some()).unwrap_or(false);
-        KeepAwakeState { supported: platform::SUPPORTED, active }
+        KeepAwakeState { supported: platform::SUPPORTED, supports_power_source: platform::POWER_SOURCE, active }
     }
 
     /// Takes the hold (`true`) or releases it (`false`); resolves with the
@@ -45,7 +47,13 @@ impl KeepAwake {
         } else if !enabled {
             hold.take();
         }
-        Ok(KeepAwakeState { supported: platform::SUPPORTED, active: hold.is_some() })
+        Ok(KeepAwakeState { supported: platform::SUPPORTED, supports_power_source: platform::POWER_SOURCE, active: hold.is_some() })
+    }
+
+    /// Whether the machine runs on its battery now; false where
+    /// `supportsPowerSource` is.
+    pub fn on_battery() -> bool {
+        platform::on_battery()
     }
 }
 
@@ -56,6 +64,20 @@ mod platform {
     use nsh_platform_macos::objc2_foundation::NSString;
 
     pub(super) const SUPPORTED: bool = true;
+    pub(super) const POWER_SOURCE: bool = true;
+
+    #[link(name = "IOKit", kind = "framework")]
+    unsafe extern "C" {
+        fn IOPSGetTimeRemainingEstimate() -> f64;
+    }
+
+    /// `kIOPSTimeRemainingUnlimited`: running from a power adapter.
+    const ON_ADAPTER: f64 = -2.0;
+
+    pub(super) fn on_battery() -> bool {
+        // SAFETY: takes no argument and only reads the power sources.
+        (unsafe { IOPSGetTimeRemainingEstimate() } - ON_ADAPTER).abs() > f64::EPSILON
+    }
 
     #[link(name = "IOKit", kind = "framework")]
     unsafe extern "C" {
@@ -105,6 +127,30 @@ mod platform {
     use std::sync::mpsc;
 
     pub(super) const SUPPORTED: bool = true;
+    pub(super) const POWER_SOURCE: bool = true;
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct PowerStatus {
+        ac_line: u8,
+        battery_flag: u8,
+        battery_percent: u8,
+        system_flag: u8,
+        battery_seconds: u32,
+        battery_full_seconds: u32,
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetSystemPowerStatus(status: *mut PowerStatus) -> i32;
+    }
+
+    pub(super) fn on_battery() -> bool {
+        let mut status = PowerStatus::default();
+        // SAFETY: `status` is a valid SYSTEM_POWER_STATUS to write to.
+        let read = unsafe { GetSystemPowerStatus(&mut status) } != 0;
+        read && status.ac_line == 0
+    }
 
     #[link(name = "kernel32")]
     unsafe extern "system" {
@@ -155,6 +201,11 @@ mod platform {
     use std::process::{Child, Command, Stdio};
 
     pub(super) const SUPPORTED: bool = true;
+    pub(super) const POWER_SOURCE: bool = false;
+
+    pub(super) fn on_battery() -> bool {
+        false
+    }
 
     pub(super) struct Hold(Child);
 
@@ -192,6 +243,11 @@ mod platform {
 #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
 mod platform {
     pub(super) const SUPPORTED: bool = false;
+    pub(super) const POWER_SOURCE: bool = false;
+
+    pub(super) fn on_battery() -> bool {
+        false
+    }
 
     pub(super) struct Hold;
 

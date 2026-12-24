@@ -19,6 +19,7 @@ import { useSessionUIStore } from "@/sync/session-ui-store";
 
 import { toNshChord } from "../host/shortcut-bridge";
 import { t } from "../lib/i18n";
+import { zoomTerminalWhile } from "../lib/zoom";
 import { select } from "../state/bind";
 import { terminalTrace, terminalTraceBytes, traceTerminalWrite, traceInputAllowed } from "../testbuild/terminal-trace";
 import { ContextMenu, ContextMenuItem } from "./context-menu";
@@ -186,6 +187,7 @@ export function TerminalViewport(props: TerminalViewportProps) {
   const selected = signal<TerminalSelection | null>(null);
   const programMouse = signal(false);
   const focused = signal(false);
+  zoomTerminalWhile(focused);
   const menuOpen = signal(false);
   const menuSelection = signal("");
   const visible = () => props.isVisible !== false;

@@ -1,6 +1,7 @@
 import { platform } from "nsh";
 import { Application } from "nsh/desktop";
 
+import { getDesktopKeepAwake, getDesktopLaunchAtLogin, getDesktopMinimizeToTray, isDesktopShell, restartDesktopApp as restartDesktopShell, setDesktopKeepAwake, setDesktopLaunchAtLogin, setDesktopMinimizeToTray } from "@/lib/desktop";
 import { getRuntimeKey } from "@/lib/runtime-switch";
 
 import type { DesktopAppBridge } from "../../ui/desktop-app-settings";
@@ -88,6 +89,7 @@ const electronPlatform = (): string | null =>
 
 const launchAtLogin = async (): Promise<ToggleStatus | null> => {
   if (!desktopAvailable) return null;
+  if (isDesktopShell()) return getDesktopLaunchAtLogin();
   try {
     return { supported: true, enabled: await Application.launchAtLogin() };
   } catch {
@@ -97,12 +99,14 @@ const launchAtLogin = async (): Promise<ToggleStatus | null> => {
 
 const setLaunchAtLogin = async (enabled: boolean): Promise<ToggleStatus | null> => {
   if (!desktopAvailable) return null;
+  if (isDesktopShell()) return setDesktopLaunchAtLogin(enabled);
   await Application.setLaunchAtLogin(enabled);
   return launchAtLogin();
 };
 
 export const restartDesktopApp = async (): Promise<boolean> => {
   if (!desktopAvailable) return false;
+  if (isDesktopShell()) return restartDesktopShell();
   Application.restart();
   return true;
 };
@@ -116,10 +120,10 @@ export function desktopAppBridge(): DesktopAppBridge {
     platform: electronPlatform(),
     getLaunchAtLogin: launchAtLogin,
     setLaunchAtLogin,
-    getMinimizeToTray: async () => null,
-    setMinimizeToTray: async () => null,
-    getKeepAwake: async () => null,
-    setKeepAwake: async () => null,
+    getMinimizeToTray: getDesktopMinimizeToTray,
+    setMinimizeToTray: setDesktopMinimizeToTray,
+    getKeepAwake: getDesktopKeepAwake,
+    setKeepAwake: setDesktopKeepAwake,
     getMiniChatGlobalShortcut: getDesktopMiniChatGlobalShortcut,
     setMiniChatGlobalShortcut: setDesktopMiniChatGlobalShortcut,
     restart: restartDesktopApp,

@@ -1,5 +1,6 @@
 import { computed, effect, platform, untracked, type Accessor } from "nsh";
 import type { MenuItem } from "nsh/desktop";
+import { shellInfo } from "nsh/updater";
 import { useContext } from "react";
 import { z } from "zod";
 
@@ -23,6 +24,7 @@ import { linkRuntimeKey } from "../desktop/links";
 import { watchCloseTabTargets } from "../host/close-tab-place";
 import { invokeShortcutAction } from "../host/shortcut-bridge";
 import { locale, t } from "../lib/i18n";
+import { runZoomCommand } from "../lib/zoom";
 import { select } from "../state/bind";
 import { useHook } from "../state/hooks/use-hook";
 import { sessions as listed, status } from "../sources/desktop-data";
@@ -46,6 +48,7 @@ const SHORTCUT_FOR_MENU_ACTION = {
 const shortcutForMenuAction = new Map<string, ShortcutActionId>(Object.entries(SHORTCUT_FOR_MENU_ACTION));
 
 const menuActionSchema = z.string().catch("");
+const zoomSchema = z.enum(["zoom-in", "zoom-out", "zoom-reset"]);
 
 const THEME_FOR_MENU_ACTION = { "theme-light": "light", "theme-dark": "dark", "theme-system": "system" } as const satisfies Record<string, ThemeMode>;
 const themeForMenuAction = new Map<string, ThemeMode>(Object.entries(THEME_FOR_MENU_ACTION));
@@ -68,6 +71,8 @@ const STORE_MENU_ACTIONS = {
   "previous-session": () => navigateMenuSession(-1),
   "next-session": () => navigateMenuSession(1),
   "add-selection-to-chat": invokeActiveSelectionAddToChat,
+  about: () => useUIStore.getState().setAboutDialogOpen(true),
+  "help-dialog": () => useUIStore.getState().toggleHelpDialog(),
   "command-palette": () => useUIStore.getState().toggleCommandPalette(),
   "change-workspace": () => sessionEvents.requestDirectoryDialog(),
   "toggle-right-sidebar": () => {
@@ -98,7 +103,9 @@ const storeMenuActions = new Map<string, () => void>(Object.entries(STORE_MENU_A
 function offeredMenuActions(): ReadonlySet<string> {
   const registered = new Set<ShortcutActionId>([...GLOBAL_SHORTCUT_IDS, ...registeredMenuShortcutIds()]);
   const byShortcut = Object.entries(SHORTCUT_FOR_MENU_ACTION).filter(([, id]) => registered.has(id)).map(([action]) => action);
-  return new Set([...byShortcut, ...Object.keys(STORE_MENU_ACTIONS), "check-for-updates", ...Object.keys(THEME_FOR_MENU_ACTION)]);
+  return new Set([...byShortcut, ...Object.keys(STORE_MENU_ACTIONS), ...(platform.os !== "macos" || shellInfo().version != null ? ["check-for-updates"] : []),
+    ...zoomSchema.options, ...(desktopBridgeFor("main")?.commands.has("desktop_open_draft_mini_chat_window") ? ["new-mini-chat"] : []),
+    ...Object.keys(THEME_FOR_MENU_ACTION)]);
 }
 
 function serverLabel(server: string): string {
@@ -179,13 +186,19 @@ export function useTestBuildDesktopShell(props: TestBuildDesktopShell): void {
       }
       storeMenuActions.get(action)?.();
     };
+    const onZoom = (event: Event) => {
+      const command = zoomSchema.safeParse(event instanceof CustomEvent ? event.detail : null);
+      if (command.success) runZoomCommand(command.data);
+    };
     const onNewSession = () => invokeShortcutAction("new_chat");
     const onCheckForUpdates = () => void checkForUpdatesFromMenu();
     window.addEventListener("openchamber:menu-action", onMenuAction);
+    window.addEventListener("openchamber:zoom", onZoom);
     window.addEventListener("openchamber:check-for-updates", onCheckForUpdates);
     window.addEventListener("openchamber:open-draft-session", onNewSession);
     return () => {
       window.removeEventListener("openchamber:menu-action", onMenuAction);
+      window.removeEventListener("openchamber:zoom", onZoom);
       window.removeEventListener("openchamber:check-for-updates", onCheckForUpdates);
       window.removeEventListener("openchamber:open-draft-session", onNewSession);
     };

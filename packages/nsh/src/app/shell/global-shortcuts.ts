@@ -53,7 +53,7 @@ export type HeldGlobalShortcut = { readonly id: ShortcutActionId; readonly reaso
 
 /** React's global shortcuts NSH leaves unregistered: no real behavior to run here yet. */
 export const HELD_GLOBAL_SHORTCUTS: readonly HeldGlobalShortcut[] = [
-  { id: "new_mini_chat", reason: "React opens a mini chat window over Electron IPC (desktop_open_draft_mini_chat_window); the NSH test build has no mini chat windows (testbuild/wired.ts: not in this build)." },
+  { id: "new_mini_chat", reason: "File > New Mini Chat carries this chord on the desktop (desktop/menu.ts), so registering it here would open the window twice; a browser has no mini chat windows." },
 ];
 
 /** React's global shortcuts another NSH unit already registers; registering them again here would add a second handler. */

@@ -2,6 +2,7 @@ import { cleanup, signal, untracked, View } from "nsh";
 import type { JSX, ViewRef } from "nsh";
 import { Editor } from "nsh/base";
 import type { EditorProps, EditorRef } from "nsh/base";
+import { zoomEditorWhile } from "../../lib/zoom";
 import { createEditorFind } from "./editor-find";
 import { createFileKeyboardReveal } from "./file-keyboard-reveal";
 import { FindBar } from "./find-bar";
@@ -74,6 +75,7 @@ type Props = {
 export function CodeMirrorEditor(props: Props) {
   let editor: EditorRef | undefined;
   const focusWithin = signal(false);
+  zoomEditorWhile(focusWithin);
   const editorFocused = signal(false);
   const focusedComment = signal<ViewRef | null>(null);
   const lineHeight = () => props.lineHeight ?? DEFAULT_EDITOR_LINE_HEIGHT;

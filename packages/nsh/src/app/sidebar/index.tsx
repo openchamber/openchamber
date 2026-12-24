@@ -1,5 +1,6 @@
 import { cleanup, Clipboard, effect, openUrl, signal, untracked } from "nsh";
 
+import { isDesktopShell } from "@/lib/desktop";
 import { shortcutRegistry } from "@/lib/shortcuts/registry";
 import { closeNewFolderRequest, useNewFolderRequest } from "@/components/session/sidebar/folders/newFolderRequest";
 import { effectiveSearchScope, useSearchScopes } from "@/components/search/searchScopes";
@@ -130,7 +131,7 @@ export function SidebarScreen(props: SidebarScreenProps) {
   const sidebarView = {
     get activeProjectId() { return activeProjectId(); },
     get homeDirectory() { return filesystemHome()?.home ?? null; },
-    isDesktopShellRuntime: false,
+    isDesktopShellRuntime: isDesktopShell(),
     get projectSortOrder() { return sidebar.projectSortOrder(); },
     get isSessionsLoading() { return isSessionsLoading(); },
     isWorktreeTopologyLoading: false,

@@ -21,6 +21,7 @@ export const WIRED: readonly WiredItem[] = [
   { area: "Terminal", state: "partial", note: "Tabs open and close against the server, but live output does not flow yet." },
   { area: "Files", state: "partial", note: "The file tree of the panel folder, upload and drop. Not yet: folders expanding, the editor (it shows its hint), search, create, rename, delete." },
   { area: "Command palette", state: "partial", note: "Sessions, projects, settings pages and the commands whose actions work. Not yet: theme cycling, pin, copy id, extension commands." },
-  { area: "Desktop shell (tray, notifications, deep links, updater)", state: "not yet", note: "Comes after the screens settle; this build registers no URL scheme on purpose." },
-  { area: "Mini chat, browser panel, SSH machines, mobile layout", state: "not yet", note: "Not in this build." },
+  { area: "Desktop shell", state: "partial", note: "Menu, tray, notifications, zoom, keep awake and launch at login. Not yet: a second main window, updates." },
+  { area: "Mini chat", state: "partial", note: "Opens the chat of the main window and follows it. Not yet: a new chat of its own." },
+  { area: "Browser panel, SSH machines, mobile layout", state: "not yet", note: "Not in this build." },
 ];

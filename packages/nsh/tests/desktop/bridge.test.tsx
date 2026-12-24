@@ -461,3 +461,18 @@ describe("desktop bridge: the updater", () => {
     expect(calls).toEqual(["download", "installOnQuit", "installAndRestart"]);
   });
 });
+
+describe("desktop bridge: keep awake", () => {
+  test("a saved mode is read back, an unknown one is refused and the old switch counts as always", async () => {
+    const app = await open();
+    await app.waitFor("id:desktop-main");
+    expect(await invoke(app, "desktop_get_keep_awake")).toMatchObject({ ok: true, value: { mode: "off" } });
+    expect(await invoke(app, "desktop_set_keep_awake", { mode: "working" })).toMatchObject({ ok: true, value: { mode: "working", active: false } });
+    expect(await invoke(app, "desktop_get_keep_awake")).toMatchObject({ ok: true, value: { mode: "working" } });
+    expect(await invoke(app, "desktop_set_keep_awake", { mode: "sometimes" })).toMatchObject({ ok: false });
+
+    const older = await open({ storage: { "openchamber.desktop.keepAwake": "true" } });
+    await older.waitFor("id:desktop-main");
+    expect(await invoke(older, "desktop_get_keep_awake")).toMatchObject({ ok: true, value: { mode: "always" } });
+  });
+});

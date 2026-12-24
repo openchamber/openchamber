@@ -12,6 +12,7 @@ export type MiniChatProps = {
   sessionId: string;
   directory: string | null;
   renderComposer?: (input: ChatComposerInput) => JSX.Element;
+  macosMajor?: number;
   testID?: string;
 };
 
@@ -47,6 +48,7 @@ export function MiniChat(props: MiniChatProps) {
       directory={props.directory}
       renderComposer={props.renderComposer ?? defaultComposer}
       windowActions={actions}
+      macosMajor={props.macosMajor}
       testID={props.testID}
     />
   );

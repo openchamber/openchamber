@@ -11,6 +11,7 @@ import { saveFileDownload } from "./save-download";
 import { relayTunnelBridge, tunnelCommands, type RelayMessage, type RelayTunnelEvent } from "./tunnels";
 import { externalUrl } from "./external-url";
 import { QUAKE_UNASSIGNED, quakeHeight } from "./hotkeys";
+import { keepAwakeArgs } from "./keep-awake";
 import { menuShortcutsSchema } from "./menu";
 import { traySnapshotSchema } from "./tray";
 import { notificationInputSchema, type DesktopEvent, type DesktopPlatform, type DesktopShell, type DesktopValue } from "./shell";
@@ -36,7 +37,7 @@ export type DesktopBridge = {
 };
 
 export type DesktopIdentity = {
-  electron: { runtime: "nsh"; arch: string; trayEnabled: boolean; nativeFrame: boolean; transparentWindow: boolean };
+  electron: { runtime: "electron"; arch: string; trayEnabled: boolean; nativeFrame: boolean; transparentWindow: boolean };
   platform: "darwin" | "win32" | "linux";
 };
 
@@ -44,7 +45,7 @@ const ELECTRON_PLATFORM = { macos: "darwin", windows: "win32", linux: "linux" } 
 
 export function desktopIdentity(shellPlatform: DesktopPlatform, trayEnabled: boolean): DesktopIdentity {
   return {
-    electron: { runtime: "nsh", arch: DesktopNative.arch(), trayEnabled, nativeFrame: true, transparentWindow: false },
+    electron: { runtime: "electron", arch: DesktopNative.arch(), trayEnabled, nativeFrame: true, transparentWindow: false },
     platform: ELECTRON_PLATFORM[shellPlatform],
   };
 }
@@ -210,8 +211,8 @@ export function createDesktopBridge(shell: DesktopShell, window: WindowRef): Des
       return null;
     })],
 
-    ["desktop_get_keep_awake", command(none, () => shell.keepAwake())],
-    ["desktop_set_keep_awake", command(z.object({ enabled: flag }), ({ enabled }) => shell.setKeepAwake(enabled))],
+    ["desktop_get_keep_awake", command(none, () => shell.keepAwake.status())],
+    ["desktop_set_keep_awake", command(keepAwakeArgs, ({ mode }) => shell.keepAwake.set(mode))],
     ["desktop_get_minimize_to_tray", command(none, () => shell.minimizeToTrayStatus())],
     ["desktop_set_minimize_to_tray", command(z.object({ enabled: flag }), ({ enabled }) => shell.setMinimizeToTray(enabled))],
 

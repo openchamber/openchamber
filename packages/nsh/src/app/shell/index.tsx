@@ -7,6 +7,7 @@ import { watchZoneFit, type SidebarFoldReason } from "@/components/layout/zoneFi
 import { failureOfError, spaceFailureText } from "@/components/session/spaces/spaceFailureText";
 import { getRegisteredRuntimeAPIs } from "@/contexts/runtimeAPIRegistry";
 import { useGuestSurfaces, useGuestTabsInScope } from "@/hooks/useGuestSurfaces";
+import { canUseElectronDesktopIPC, invokeDesktop } from "@/lib/desktop";
 import { useDeviceInfo } from "@/lib/device";
 import { useGuestBadgeStore } from "@/lib/guests/badge-store";
 import { useI18n } from "@/lib/i18n/useI18n";
@@ -394,6 +395,10 @@ export function AppShell(props: AppShellProps) {
   const settingsOpen = select(useUIStore, (state) => state.isSettingsDialogOpen);
   const chatActive = () => !covered() && !settingsOpen();
   const closeSurfaces = () => snapshot(useUIStore).closeMainSurfaces();
+  const openMiniChat = () => {
+    const sessionId = currentSessionId();
+    if (sessionId) void invokeDesktop("desktop_open_session_mini_chat_window", { sessionId, directory: directory() ?? "" });
+  };
   effect(() => {
     const active = covered();
     untracked(() => setChatCovered(active));
@@ -542,6 +547,7 @@ export function AppShell(props: AppShellProps) {
             contextReading={workStatusContextUsage()?.reading ?? undefined}
             contextDirectory={hooked().effectiveDirectory ?? null}
             contextTotalCost={workStatusContextUsage()?.totalCost ?? null}
+            openMiniChat={currentSessionId() && !isDraftOpen() && canUseElectronDesktopIPC() ? openMiniChat : undefined}
             projectActionsContext={projectActionContext()}
             projectActionsRunner={actionRunner()}
             projectActionPreviewUrl={actionPreviewUrl()}

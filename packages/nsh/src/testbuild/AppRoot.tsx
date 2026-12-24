@@ -370,11 +370,12 @@ export function AppRoot(props: { onShowWired: () => void }) {
       {() => {
         const hosts = dialogs();
         if (!hosts) return null;
-        const { ProjectPicker, CommandPalette, HelpDialogHost, SnippetQuickCreateDialog, SpaceAccessDialogHost, SpaceDialogHosts, AppQuestions } = hosts;
+        const { ProjectPicker, CommandPalette, HelpDialogHost, AboutDialogHost, SnippetQuickCreateDialog, SpaceAccessDialogHost, SpaceDialogHosts, AppQuestions } = hosts;
         return <>
           <ProjectPicker testID="add-project" open={directoryDialog()} onOpenChange={directoryDialog.set} />
           <CommandPalette />
           <HelpDialogHost />
+          <AboutDialogHost />
           <SnippetQuickCreateDialog />
           <SpaceAccessDialogHost />
           <SpaceDialogHosts />

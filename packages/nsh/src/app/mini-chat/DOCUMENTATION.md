@@ -16,10 +16,14 @@
 
 The chat it shows is marked viewed while the window is open (`followViewedChat` in `app/viewed-chats.ts`), focused or not, as React's mini window does.
 
+## The window
+
+`openMiniChatWindow(sessionId?, select?)` (`mini-chat-window.tsx`) opens the one mini chat window at Electron's size, or focuses it. The native data layer keeps one open chat per app (`Data.openSession`), so the window follows the main window's chat: opening a mini chat for another session opens it in the main window first, and picking one in the switcher changes both. Electron keeps a window per chat. It closes with the main window.
+
 ## Not filled yet
 
 - `contextUsage`: `buildSessionContextUsage` needs the session's messages with their token counts (`useSessionMessages`, sync context) and `useContextWindowLimits`; neither is admitted, and the native `MessageShell` carries no tokens.
-- `macosMajor`, `windowControlsLayout`: no native source for the macOS release or the frame mode yet.
+- `windowControlsLayout`: no native source for the frame mode yet.
 - `followZonePlacement`: `components/layout/zoneSync` is not admitted.
 - "New session" in the switcher still opens the draft through the shared session UI store, so it shows in the main window; React opens it in the mini window. The mini chat has no draft mode yet.
 - Mini-chat surface rules inside the chat (React's `ChatSurfaceProvider mode="mini-chat"`: no plan or multi-run actions, no message selection or reply command, links that stay out of the workspace): the native transcript takes no surface mode.
