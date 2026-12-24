@@ -62,7 +62,9 @@ const tagPanel = () => {
       } else tag(chips[0], `${id}-in-projects`);
     });
     tag(panel.querySelector('[data-slot="dropdown-menu-trigger"]'), `${ID}-new`);
-    tag(panel.querySelector('[role="spinbutton"], input[inputmode="numeric"]'), `${ID}-batch-size`);
+    const batchSize = panel.querySelector('input[inputmode="numeric"]');
+    tag(batchSize?.parentElement, `${ID}-batch-size`);
+    tag(batchSize, `${ID}-batch-size-field`);
     const pinRows = lists[1] ? [...lists[1].querySelectorAll(":scope > div")] : [];
     state.display.pinLists.forEach((list, index) => tag(pinRows[index], `${ID}-pin-list-${list.id}`));
   }
