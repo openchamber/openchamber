@@ -795,19 +795,19 @@ if "sh" in sys.argv:
             subprocess.run([land, "copy", name], env=self.env, check=True, stdout=subprocess.DEVNULL)
         if text:
             (copy / "packages/nsh/src/a.ts").write_text(text + "\n")
-        for scenario in ("a", "lost", "differs"):
+        for scenario in ("a", "lost", "differs", "slow"):
             (self.top / f"{scenario}.mjs").touch()
         options = [str(self.top / option) if option.endswith(".mjs") else option for option in options]
         steps.unlink(missing_ok=True)
         goal = [] if "--no-submit" in options else ["-m", f"fix: {name}"]
         done = subprocess.run([land, "finish", *goal, *options], cwd=copy, env=self.env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=90)
-        return done.returncode, done.stdout, steps.read_text().replace(f"{self.top}/", "").splitlines() if steps.exists() else []
+        return done.returncode, done.stdout, sorted(steps.read_text().replace(f"{self.top}/", "").splitlines()) if steps.exists() else []
 
     def test_finish_takes_the_last_steps_and_lands(self):
         self.pairs()
         code, said, steps = self.finish_with("whole", "new", "--pair", "a.mjs", "--only", "recall", "--test", "a.test.ts")
         # `submit` asks for the checks again; the real client knows then that this tree passed them.
-        self.assertEqual((code, steps), (0, ["test a.test.ts", "gate", "pair a.mjs --only recall", "gate"]), said)
+        self.assertEqual((code, steps), (0, ["gate", "gate", "pair a.mjs --only recall", "test a.test.ts"]), said)
         self.assertIn("Landed", said)
         self.assertEqual(len(self.landed()), 2)
 
@@ -815,11 +815,11 @@ if "sh" in sys.argv:
         self.pairs()
         steps = ["--test", "a.test.ts", "--pair", "a.mjs"]
         code, said, taken = self.finish_with("whole", "new", "--no-submit", *steps)
-        self.assertEqual((code, taken, len(self.landed())), (0, ["test a.test.ts", "gate", "pair a.mjs"], 1), said)
+        self.assertEqual((code, taken, len(self.landed())), (0, ["gate", "pair a.mjs", "test a.test.ts"], 1), said)
         self.assertIn("Nothing was submitted", said)
         # Another test, other options and another scenario of the same name are not what passed.
         self.assertEqual(self.finish_with("whole", None, "--no-submit", "--test", "packages/nsh/a.test.ts", "b.test.ts", "--pair", "a.mjs", "--only", "x")[2],
-                         ["test packages/nsh/a.test.ts b.test.ts", "gate", "pair a.mjs --only x"])
+                         ["gate", "pair a.mjs --only x", "test packages/nsh/a.test.ts b.test.ts"])
         self.finish_with("whole", None, "--no-submit", *steps)
         (self.top / "a.mjs").write_text("other steps")
         self.assertEqual(self.finish_with("whole", None, "--no-submit", *steps)[2], ["gate", "pair a.mjs"])
@@ -831,7 +831,7 @@ if "sh" in sys.argv:
         both = ["--no-submit", "--pair", "a.mjs", "--test"]
         self.finish_with("whole", "new", *both, "a.test.ts")
         self.assertEqual(self.finish_with("whole", None, *both, "a.test.ts", "flaky.test.ts")[0], 1)
-        self.assertEqual(self.finish_with("whole", None, *both, "a.test.ts")[2], ["test a.test.ts", "gate"])
+        self.assertEqual(self.finish_with("whole", None, *both, "a.test.ts")[2], ["gate", "test a.test.ts"])
         for _ in range(2):
             self.assertIn("test shelled.test.ts", self.finish_with("whole", None, *both, "shelled.test.ts")[2])
 
@@ -840,8 +840,8 @@ if "sh" in sys.argv:
         (self.home / "no-record").touch()
         pair = ["--no-submit", "--pair", "a.mjs"]
         code, said, steps = self.finish_with("whole", "new", *pair)
-        self.assertEqual((code, steps), (0, ["test", "gate", "pair a.mjs"]), said)
-        self.assertEqual(self.finish_with("whole", None, *pair)[2], ["test", "gate"])
+        self.assertEqual((code, steps), (0, ["gate", "pair a.mjs", "test"]), said)
+        self.assertEqual(self.finish_with("whole", None, *pair)[2], ["gate", "test"])
 
     def test_a_pair_with_all_sides_counts_for_any_machine(self):
         self.pairs()
@@ -854,17 +854,17 @@ if "sh" in sys.argv:
         self.pairs()
         steps = ["--test", "a.test.ts", "--pair", "a.mjs"]
         self.finish_with("whole", "new", "--no-submit", *steps)
-        self.assertEqual(self.finish_with("whole", "newer", "--no-submit", *steps)[2], ["test a.test.ts", "gate", "pair a.mjs"])
+        self.assertEqual(self.finish_with("whole", "newer", "--no-submit", *steps)[2], ["gate", "pair a.mjs", "test a.test.ts"])
 
-    def test_finish_stops_at_the_first_step_that_fails(self):
+    def test_finish_submits_nothing_after_a_step_that_fails(self):
         self.pairs()
         for word, text, options, expected in (
-                ("Stopped at: test", "new", ["--test", "red.test.ts", "--pair", "a.mjs"], ["test red.test.ts"]),
-                ("fails now and then", "new", ["--test", "flaky.test.ts", "--pair", "a.mjs"], ["test flaky.test.ts"]),
-                ("says nothing about your change", "new", ["--test", "killed.test.ts", "--pair", "a.mjs"], ["test killed.test.ts"]),
+                ("Stopped at: test", "new", ["--test", "red.test.ts", "--pair", "a.mjs"], ["gate", "pair a.mjs", "test red.test.ts"]),
+                ("fails now and then", "new", ["--test", "flaky.test.ts", "--pair", "a.mjs"], ["gate", "pair a.mjs", "test flaky.test.ts"]),
+                ("says nothing about your change", "new", ["--test", "killed.test.ts", "--pair", "a.mjs"], ["gate", "pair a.mjs", "test killed.test.ts"]),
                 ("Stopped at: comments", "COMMENT", ["--test", "red.test.ts", "--pair", "a.mjs"], []),
-                ("Stopped at: types, lint", "LINT", ["--pair", "a.mjs"], ["test", "gate"]),
-                ("did not come to its end", "new", ["--pair", "lost.mjs"], ["test", "gate", "pair lost.mjs"]),
+                ("Stopped at: types, lint", "LINT", ["--pair", "a.mjs"], ["gate", "pair a.mjs", "test"]),
+                ("did not come to its end", "new", ["--pair", "lost.mjs"], ["gate", "pair lost.mjs", "test"]),
                 ("reported differences", "new", ["--pair", "differs.mjs"], ["gate", "pair differs.mjs"]),
                 ("Your last pair reported differences", None, [], []),
                 ("There is no scenario", "new", ["--pair", "none.mjs"], []),
@@ -875,15 +875,26 @@ if "sh" in sys.argv:
                     shutil.rmtree(self.home / "pairs")
                     (self.home / "pairs").mkdir()
                 code, said, steps = self.finish_with("whole", text, *options)
-                self.assertEqual((code, steps), (1, expected), said)
+                self.assertEqual(code, 1, said)
+                # The pair may be broken off before it writes down that it began.
+                self.assertIn(steps, (expected, [step for step in expected if not step.startswith("pair")]), said)
                 self.assertIn(word, said)
         self.assertEqual(len(self.landed()), 1)
+
+    def test_finish_names_what_every_step_found_and_breaks_off_the_pair(self):
+        self.pairs()
+        began = time.time()
+        code, said, _ = self.finish_with("whole", "LINT", "--test", "red.test.ts", "--pair", "slow.mjs")
+        self.assertEqual(code, 1, said)
+        self.assertLess(time.time() - began, 40)
+        for word in ("Stopped at: test", "Stopped at: types, lint", "The pair is broken off"):
+            self.assertIn(word, said)
 
     def test_finish_never_submits_files_that_a_step_did_not_see(self):
         self.pairs()
         code, said, steps = self.finish_with("whole", "new", "--test", "edits.test.ts", "--pair", "a.mjs")
-        self.assertEqual((code, steps), (1, ["test edits.test.ts"]), said)
-        self.assertIn("The files changed during: test", said)
+        self.assertEqual(code, 1, said)
+        self.assertIn("The files changed during: ", said)
 
     def test_a_killed_finish_takes_its_step_along(self):
         self.pairs()

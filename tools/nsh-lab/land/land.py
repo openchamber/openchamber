@@ -1578,6 +1578,11 @@ def submit(args, seen=None):
         refresh(copy, change, result["commit"])
 
 
+STOPPED = "Stopped at: {}. Nothing was submitted. Fix what is named above and run the same command again. If it names the server and no finding, only run it again."
+CHANGED = "The files changed during: {}. Nothing was submitted. Run the same command again, and edit the next change in another copy."
+CHECKS = "types, lint, comments, file sizes"
+
+
 def finish(args):
     """What stands between a finished edit and the queue, in one command, the cheapest reason for a refusal first. Every step
     is about the same files, and nothing is submitted that a step did not see. What passed once for these files is not run
@@ -1623,11 +1628,57 @@ def finish(args):
                 signal.signal(number, handler)
         took.append(f"{name} {time.time() - started:.0f}s")
         if code in stops:
-            raise Refused(f"Stopped at: {name}. Nothing was submitted. Fix what is named above and run the same command again. "
-                          "If it names the server and no finding, only run it again.")
+            raise Refused(STOPPED.format(name))
         if snapshot(copy) != tree:
-            raise Refused(f"The files changed during: {name}. Nothing was submitted. Run the same command again, and edit the next change in another copy.")
+            raise Refused(CHANGED.format(name))
         return code
+
+    def together(steps):
+        """All at once: one after the other they took 8 minutes at the median, each mostly waiting. The first works in the copy's place
+        on the server, the others get one of their own. What they print comes when each is done. After a refusal the pair is broken off,
+        because it takes the longest, and the test and the checks still say all they find."""
+        print(f"== at the same time: {', '.join(name for name, *_ in steps)}. Each prints when it is done", flush=True)
+        started, running, reasons = time.time(), {}, []
+        before = {number: signal.signal(number, stop) for number in (signal.SIGTERM, signal.SIGHUP)}
+        try:
+            for name, command, judge in steps:
+                output = tempfile.TemporaryFile()
+                own = {"NSH_LAND_FINISH": "1"} if name == "test" else {"NSH_LOOP_ASIDE": "1"} if running else {}
+                running[name] = subprocess.Popen(command, cwd=here, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT, start_new_session=True, env={**os.environ, **own}), output, judge
+            while running:
+                time.sleep(0.2)
+                for name, (process, output, judge) in list(running.items()):
+                    if name not in running or (code := process.poll()) is None:
+                        continue
+                    del running[name]
+                    took.append(f"{name} {time.time() - started:.0f}s")
+                    output.seek(0)
+                    print(f"== {name}, after {time.time() - started:.0f}s\n{output.read().decode(errors='replace').rstrip()}", flush=True)
+                    if snapshot(copy) != tree:
+                        raise Refused("\n".join([*reasons, CHANGED.format(name)]))
+                    try:
+                        judge(code)
+                    except Refused as refusal:
+                        reasons.append(str(refusal))
+                        if "pair" in running and running["pair"][0].poll() is None:  # Else it is judged next.
+                            print("The pair is broken off", flush=True)
+                            end([running.pop("pair")[0]])
+        finally:
+            end([process for process, *_ in running.values()])
+            for number, handler in before.items():
+                signal.signal(number, handler)
+        if reasons:
+            raise Refused("\n".join(reasons))
+
+    def end(processes):
+        """A pair whose author is gone would keep its room on the server. It closes its place there first."""
+        for process in processes:
+            process.terminate()
+        for process in processes:
+            try:
+                process.wait(60)
+            except subprocess.TimeoutExpired:
+                process.kill()
 
     def loop(*arguments):
         return [sys.executable, "-c", client, *arguments]
@@ -1657,6 +1708,7 @@ def finish(args):
     tests = {(str((here / file).resolve().relative_to(copy)) if (here / file).exists() else file).removeprefix("packages/nsh/") for file in args.test or []}
     if not tests and any(path.startswith("packages/") or path in ("bun.lock", "package.json") for path in changed):
         tests = {CHOSEN}
+    steps = []
     if tests and tests <= known:
         print("== test: passed for these files already", flush=True)
     elif tests:
@@ -1664,31 +1716,48 @@ def finish(args):
             # Should they fail now, the earlier pass counts no more.
             known -= tests
             write_json(passed, sorted(known))
-        code = step("test", loop("test", *args.test or []), {1, 2, 4} if args.test else {1, 2})
-        if code == 5:
-            raise Refused("A test fails now and then, or failed in every run here while the clean commit passes sometimes. Nothing was submitted. Run its file several times "
-                          "and compare how often it fails. If your edit is not the cause, go on with this command and name the other files with --test. If there is no other, use `land submit`.")
-        if code == 4:
-            print("Nothing says yet which tests this change reaches, so none ran. The record after the landing runs them.", flush=True)
-        elif code:
-            raise Refused("The test did not finish, which says nothing about your change. Nothing was submitted. Run the same command again.")
-        else:
-            remember(tests)
-    compile_early(base, change, copy)
-    code = step("types, lint, comments, file sizes", loop("gate", tree), {10})
-    if code and args.no_submit:
-        raise Refused("The checks did not finish, which says nothing about your change. Run the same command again.")
+        def tested(code):
+            if code in ({1, 2, 4} if args.test else {1, 2}):
+                raise Refused(STOPPED.format("test"))
+            if code == 5:
+                raise Refused("A test fails now and then, or failed in every run here while the clean commit passes sometimes. Nothing was submitted. Run its file several times "
+                              "and compare how often it fails. If your edit is not the cause, go on with this command and name the other files with --test. If there is no other, use `land submit`.")
+            if code == 4:
+                print("Nothing says yet which tests this change reaches, so none ran. The record after the landing runs them.", flush=True)
+            elif code:
+                raise Refused("The test did not finish, which says nothing about your change. Nothing was submitted. Run the same command again.")
+            else:
+                remember(tests)
+        steps.append(("test", loop("test", *args.test or []), tested))
+
+    def checked(code):
+        if code == 10:
+            raise Refused(STOPPED.format(CHECKS))
+        if code and args.no_submit:
+            raise Refused("The checks did not finish, which says nothing about your change. Run the same command again.")
+    if (ROOT / "gates" / tree).exists():
+        print(f"== {CHECKS}: passed for these files already", flush=True)
+    else:
+        steps.append((CHECKS, loop("gate", tree), checked))
     receipt = ROOT / "pairs" / f"{tree}.json"
     if args.pair and played(read_json(receipt), here / args.pair, args):
         print("== pair: the same for these files already", flush=True)
     elif args.pair:
-        code = step("pair", loop("pair", args.pair, *options), ())
-        proof = read_json(receipt)
-        if proof and proof.get("differs"):
-            raise Refused("The pair reported differences. Nothing was submitted. Fix them and run the same command again. If one is expected, this pair counts: "
-                          "`land submit -m '...' --accept-diff 'reason'`.")
-        if code or not proof:
-            raise Refused(f"The pair did not come to its end (code {code}). Nothing was submitted. The lines above say why: a step that did not find its part, or the server.")
+        def compared(code):
+            proof = read_json(receipt)
+            if proof and proof.get("differs"):
+                raise Refused("The pair reported differences. Nothing was submitted. Fix them and run the same command again. If one is expected, this pair counts: "
+                              "`land submit -m '...' --accept-diff 'reason'`.")
+            if code or not proof:
+                raise Refused(f"The pair did not come to its end (code {code}). Nothing was submitted. The lines above say why: a step that did not find its part, or the server.")
+        steps.append(("pair", loop("pair", args.pair, *options), compared))
+    compile_early(base, change, copy)
+    # New Rust is compiled in the copy's own place. In a place of its own each step would compile it again.
+    if rust(change) != rust(base):
+        for name, command, judge in steps:
+            judge(step(name, command, ()))
+    elif steps:
+        together(steps)
     print(f"Before the queue: {', '.join(took) or 'nothing left to do'}", flush=True)
     if args.no_submit:
         print("Ready to land. Nothing was submitted. `land finish` without --no-submit on the same files goes on from here."

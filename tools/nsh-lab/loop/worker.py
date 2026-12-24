@@ -2488,6 +2488,21 @@ def command(place, verb, rest):
             "probe": lambda: probe(place, rest), "probed": lambda: probed(place, rest)}[verb]()
 
 
+def end_left(place):
+    """A pair that its client broke off still waits or plays here, because the connection's end tells it nothing, and it holds the
+    place. Only for the places of one command: nobody else works there."""
+    with build.locked(WORK / f".{place.name}.lock", fcntl.LOCK_EX | fcntl.LOCK_NB) as free:
+        if free:
+            return
+    for process in Path("/proc").glob("[0-9]*"):
+        with contextlib.suppress(OSError):
+            words = (process / "cmdline").read_bytes().decode(errors="replace").split("\0")
+            if len(words) > 3 and words[-1] == "" and place.name in words and "close" not in words and any(word.endswith("/worker.py") for word in words):
+                os.kill(int(process.name), signal.SIGTERM)
+    if place.folder.exists():
+        place.stop()
+
+
 def main():
     arguments = sys.argv[1:]
     if arguments[0] == "--hold":
@@ -2565,6 +2580,8 @@ def main():
             sys.exit(NO_ROOM)
     if verb == "probed" and (not own or rest[0] in ("save", "pictures")):  # These two only read what the session wrote.
         return probed(Place(WORK / name, name), rest)
+    if verb == "close" and re.fullmatch(r"pair_[a-f0-9]{32}", name):
+        end_left(Place(WORK / name, name))
     with build.locked(WORK / f".{name}.lock"), contextlib.ExitStack() as archive_lock:
         place = Place(WORK / name, name)
         saved = ROOT / "saved" / name

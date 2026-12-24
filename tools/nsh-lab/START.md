@@ -50,7 +50,7 @@ For lab edits [refresh the inventory](DOCUMENTATION.md#update-the-inventory) bef
 ~/.openchamber-nsh/land/land finish -m "fix(nsh): describe the visible change" --test tests/ui/button.test.tsx --pair tools/nsh-lab/loop/scenarios/composer.mjs --only recall
 ```
 
-It looks for a conflict with what has landed, runs `loop lint`, the test (without `--test` those that `loop test` chooses), the checks of `loop gate` and the pair on the same files, and submits. It stops at the first failure and submits nothing then. Leave `--pair` out if the last pair of this copy still counts. For a merge of `main` use `submit`.
+It looks for a conflict with what has landed, runs `loop lint`, the test (without `--test` those that `loop test` chooses), the checks of `loop gate` and the pair on the same files, the last three at the same time, and submits. After a failure it submits nothing: it breaks off the pair and names what the test and the checks found. Leave `--pair` out if the last pair of this copy still counts. For a merge of `main` use `submit`.
 
 If somebody else lands your change, give `--no-submit` instead of `-m`: the command takes the same steps and stops before the queue. `land finish -m` on the same files then does not run again what passed.
 
