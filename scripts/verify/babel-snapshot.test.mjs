@@ -40,7 +40,7 @@ if (process.platform === "darwin") local("only registered worktrees inherit matc
     mkdirSync(join(path, "scripts/verify"), { recursive: true })
     writeFileSync(join(path, module), source)
     for (const name of ["bun.lock", "packages/web/vite.config.ts", "packages/web/vite-react-babel-cache.ts", ...standInputs]) writeFileSync(join(path, name), "same")
-    for (const name of ["@vitejs/plugin-react", "babel-plugin-react-compiler", "vite"]) {
+    for (const name of ["@vitejs/plugin-react", "@rolldown/plugin-babel", "@babel/core", "babel-plugin-react-compiler", "vite"]) {
       const folder = join(path, "node_modules", name)
       mkdirSync(folder, { recursive: true })
       writeFileSync(join(folder, "package.json"), JSON.stringify({ name, version: "1" }))
@@ -78,10 +78,13 @@ if (process.platform === "darwin") local("only registered worktrees inherit matc
   writeFileSync(join(linked, module), "changed")
   assert.equal(fromLinked(), null)
   writeFileSync(join(linked, module), source)
-  const compiler = join(linked, "node_modules/babel-plugin-react-compiler/index.js")
-  writeFileSync(compiler, "patched")
-  assert.equal(fromLinked(), null)
-  rmSync(compiler)
+  for (const name of ["@rolldown/plugin-babel", "@babel/core", "babel-plugin-react-compiler"]) {
+    const patched = join(linked, "node_modules", name, "index.js")
+    writeFileSync(patched, "patched")
+    assert.equal(fromLinked(), null, name)
+    rmSync(patched)
+    assert.equal(fromLinked(), portable, name)
+  }
   stage(portable.replace(module, "node_modules/external/index.js")).finish(true)
   assert.equal(fromLinked(), null)
   stage(portable).finish(true)

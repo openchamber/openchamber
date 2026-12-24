@@ -10,6 +10,7 @@ type Options = {
   uiSource: string;
   aliases: { find: string | RegExp; replacement: string }[];
   react: () => PluginOption;
+  target: string[];
 };
 
 const stripExtension = (file: string) => file.replace(/\.(tsx?|jsx?)$/, '');
@@ -44,7 +45,7 @@ function shimPlugin(uiSource: string): Plugin {
   };
 }
 
-async function buildShareDocument({ uiSource, aliases, react }: Options): Promise<string> {
+async function buildShareDocument({ uiSource, aliases, react, target }: Options): Promise<string> {
   const mode = process.env.NODE_ENV === 'production' ? 'production' : 'development';
   const config: InlineConfig = {
     configFile: false,
@@ -63,6 +64,7 @@ async function buildShareDocument({ uiSource, aliases, react }: Options): Promis
       emptyOutDir: false,
       minify: mode === 'production',
       sourcemap: false,
+      target,
       reportCompressedSize: false,
       lib: {
         entry: path.join(uiSource, SHARE_DOCUMENT_ENTRY),

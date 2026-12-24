@@ -53,6 +53,8 @@ This package owns the browser build, Vite plugins, development launchers and web
 - Theme hot updates publish through the runtime listener and return no Vite modules, which prevents a full-page reload. Invalid or incomplete JSON preserves the last valid theme until a valid save.
 - Each development server uses its own dependency cache. Module matching uses the checkout's real path because Vite module ids resolve symlinks.
 - The React transform cache key covers module identity, source, Babel setup, relevant resolved Vite settings and compiler dependency versions. Unreadable dependency versions disable caching because an upgrade must invalidate its output.
+- Cached source maps name the module by its full path. Babel's own map holds only the file name, and a linked worktree needs the path to check a stored entry against its source.
+- The web, share-document and VS Code builds set the same explicit browser targets. Vite raises its default with each major version, which would drop Safari 16.0 from the bundle the mobile app ships.
 - Shared cache entries replace only generated checkout-root paths. Modules whose own source names the checkout root bypass caching, and root replacement includes a trailing separator to preserve sibling paths.
 - Chunk-module comparisons normalize path separators because Rollup ids use forward slashes on Windows too.
 - ASCII rewriting preserves regular-expression semantics, including surrogate pairs and already escaped characters. Tagged-template raw text stays unchanged because a tag can observe the escape itself. Source-map builds bypass rewriting because their maps would also need replacement.

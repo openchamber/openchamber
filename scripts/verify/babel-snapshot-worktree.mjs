@@ -94,6 +94,8 @@ export function toolchain(checkout) {
     }
   }
   visit(web, "@vitejs/plugin-react")
+  visit(web, "@rolldown/plugin-babel")
+  visit(web, "@babel/core")
   visit(web, "babel-plugin-react-compiler")
   visit(web, "vite")
   return hash.digest("hex")
@@ -113,7 +115,7 @@ export function portable(data, main, checkout) {
     if (realpathSync(file) !== file || !lstatSync(file).isFile()) return false
     const source = map.sourcesContent[0]
     if (source.includes(prefix) || readFileSync(file, "utf8") !== source) return false
-    // Generated Refresh strings must all refer to exactly this module.
+    // Any path in the compiled code must refer to exactly this module.
     return code.split(prefix).slice(1).every(part => part.startsWith(`${path}"`))
   } catch {
     return false
