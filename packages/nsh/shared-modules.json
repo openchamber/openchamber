@@ -588,6 +588,12 @@
       ],
       "cases": 2
     },
+    "components/chat/markdown/frontmatter.ts": {
+      "tests": [
+        "components/chat/markdown/frontmatter.test.ts"
+      ],
+      "cases": 5
+    },
     "components/chat/markdown/highlightResultCache.ts": {
       "tests": [
         "components/chat/markdown/highlightResultCache.test.ts"

@@ -10,7 +10,7 @@ import { probe } from "../probe";
 function Frame({ state }: { state: TranscriptFormsState }) {
   const recovered = signal(state.recovered);
   return (
-    <View testID={state.id} style={{ width: state.width, direction: state.direction }}>
+    <View testID={state.id} class="px-4" style={{ width: state.width, direction: state.direction }}>
       <TranscriptForms
         testID={state.id}
         sessionId={state.sessionId}

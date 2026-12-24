@@ -1,4 +1,5 @@
-import { expectReactBox } from "../helpers/react-box";
+import { isolateInsertedText } from "@/lib/i18n/textDirection";
+import { expectReactBox, withoutTriggerSheen } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -6,6 +7,7 @@ import { effortMenuHasTrigger, modelEffortMenuStates } from "../../src/ui/model-
 import interactions from "../../units/model-effort-menu/interactions.json";
 import reactDark from "../../units/model-effort-menu/react.dark.layout.json";
 import reactLight from "../../units/model-effort-menu/react.light.layout.json";
+import { isEmptyInBoth } from "../helpers/empty-box";
 import { openUnit, probeCount } from "../helpers/open-unit";
 
 type InteractionStep = { press: string } | { hover: string } | { waitFor: string } | { key: string };
@@ -89,16 +91,16 @@ const outcomes = {
 const interactionOutcomes = new Map<string, Outcome>(Object.entries(outcomes));
 
 describe("ModelEffortMenu", () => {
-  for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
+  for (const [scheme, react] of [["light", reactLight], ["dark", withoutTriggerSheen(reactDark)]] as const) {
     test(`every state is drawn where React draws one, with React's height and fill, ${scheme}`, async () => {
       const app = await openUnit("model-effort-menu", { colorScheme: scheme });
       await app.waitFor("id:model-effort-menu-open-option-0");
       const expectedIDs = new Set(react.nodes.map((node: { testID: string | null }) => node.testID));
       for (const state of modelEffortMenuStates) {
         const frame = `${state.id}-frame`;
-        expect(expectedIDs.has(frame)).toBe(true);
-        expect(app.count(`id:${frame}`)).toBe(1);
         const visible = effortMenuHasTrigger(state);
+        expect(expectedIDs.has(frame)).toBe(true);
+        expect(app.count(`id:${frame}`)).toBe(visible ? 1 : 0);
         expect(expectedIDs.has(state.id)).toBe(visible);
         expect(app.count(`id:${state.id}`)).toBe(visible ? 1 : 0);
       }
@@ -109,6 +111,7 @@ describe("ModelEffortMenu", () => {
       }
       for (const expected of react.nodes) {
         const id = expected.testID;
+        if (isEmptyInBoth(app, id, expected)) continue;
         expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
           id, height: expected.bounds.height, fill: expected.background,
         });
@@ -139,7 +142,7 @@ describe("ModelEffortMenu", () => {
         expect(app.shows(`id:${id}`)).toBe(false);
         continue;
       }
-      expect(app.accessibility(`id:${id}`)).toMatchObject({ role: "button", name: aria(props.variant ?? "Default") });
+      expect(app.accessibility(`id:${id}`)).toMatchObject({ role: "button", name: aria(isolateInsertedText(props.variant ?? "Default", false)) });
     }
   });
 

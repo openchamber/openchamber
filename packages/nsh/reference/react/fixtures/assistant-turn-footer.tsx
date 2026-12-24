@@ -4,7 +4,13 @@ import { Icon } from "@/components/icon/Icon";
 import { AssistantTurnFooter } from "@/components/chat/message/body/AssistantTurnFooter";
 import { Button } from "@/components/ui/button";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { ThemeSystemProvider } from "@/contexts/ThemeSystemContext";
 import { I18nProvider } from "@/lib/i18n";
+import { opencodeClient } from "@/lib/opencode/client";
+import { getRuntimeKey } from "@/lib/runtime-switch";
+import { ChildStoreManager } from "@/sync/child-store";
+import { SessionMessageLoader } from "@/sync/session-message-loader";
+import { SyncContext, SyncRuntimeContext } from "@/sync/sync-runtime-context";
 
 import { assistantTurnFooterStates, type AssistantTurnFooterState } from "../../../src/ui/assistant-turn-footer.states";
 import { PortalsInFixture } from "./portals";
@@ -93,6 +99,19 @@ function tagFooterParts(root: HTMLElement) {
 }
 
 export function AssistantTurnFooterFixture() {
+  const [sync] = useState(() => {
+    const childStores = new ChildStoreManager();
+    const runtimeKey = getRuntimeKey();
+    return {
+      childStores,
+      runtimeKey,
+      directory: "",
+      sdk: opencodeClient.getSdkClient(),
+      currentDirectory: { get: () => "", subscribe: () => () => undefined },
+      messageLoader: new SessionMessageLoader(childStores, { sdk: opencodeClient, runtimeKey }),
+    };
+  });
+  useLayoutEffect(() => () => sync.messageLoader.dispose(), [sync]);
   useLayoutEffect(() => {
     const root = document.getElementById("fixture");
     if (!root) return;
@@ -106,7 +125,7 @@ export function AssistantTurnFooterFixture() {
     return () => observer.disconnect();
   }, []);
   return (
-    <I18nProvider>
+    <ThemeSystemProvider><I18nProvider><SyncRuntimeContext.Provider value={sync}><SyncContext.Provider value={sync}>
       <TooltipProvider>
         <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 12, padding: 16 }}>
           {assistantTurnFooterStates.map((state) => (
@@ -119,6 +138,6 @@ export function AssistantTurnFooterFixture() {
         </div>
         <PortalsInFixture />
       </TooltipProvider>
-    </I18nProvider>
+    </SyncContext.Provider></SyncRuntimeContext.Provider></I18nProvider></ThemeSystemProvider>
   );
 }

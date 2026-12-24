@@ -1,5 +1,3 @@
-import type { Frontmatter } from "@/components/chat/markdown/frontmatter";
-
 export type MarkdownRendererImplState = {
   id: string;
   width: number;
@@ -9,7 +7,6 @@ export type MarkdownRendererImplState = {
   isStreaming?: boolean;
   allowRawHtml?: boolean;
   frontmatter?: "hide" | "properties";
-  parsedFrontmatter?: ParsedFrontmatter;
   content: string;
 };
 
@@ -39,20 +36,6 @@ const FRONTMATTER_BODY = "# Release checklist\n\nRun the gate, then tag the comm
 
 const FRONTMATTER = `---\ntitle: Release checklist\nstatus: draft\ntags:\n  - release\n  - desktop\n---\n${FRONTMATTER_BODY}`;
 
-export type ParsedFrontmatter = { frontmatter: Frontmatter | null; body: string };
-
-const FRONTMATTER_SPLIT: ParsedFrontmatter = {
-  frontmatter: {
-    kind: "properties",
-    properties: [
-      { key: "title", value: { kind: "text", text: "Release checklist" } },
-      { key: "status", value: { kind: "text", text: "draft" } },
-      { key: "tags", value: { kind: "list", items: ["release", "desktop"] } },
-    ],
-  },
-  body: FRONTMATTER_BODY,
-};
-
 export const markdownRendererImplStates: readonly MarkdownRendererImplState[] = [
   { id: "markdown-prose", width: 560, direction: "ltr", render: "content", content: PROSE },
   { id: "markdown-headings", width: 560, direction: "ltr", render: "content", content: HEADINGS },
@@ -73,8 +56,8 @@ export const markdownRendererImplStates: readonly MarkdownRendererImplState[] = 
   { id: "markdown-renderer-tool", width: 560, direction: "ltr", render: "renderer", variant: "tool", content: PROSE },
   { id: "markdown-renderer-reasoning", width: 560, direction: "ltr", render: "renderer", variant: "reasoning", content: PROSE },
   { id: "markdown-renderer-streaming", width: 560, direction: "ltr", render: "renderer", isStreaming: true, content: "The lock is taken **first and the read" },
-  { id: "markdown-simple-frontmatter-hide", width: 560, direction: "ltr", render: "simple", frontmatter: "hide", parsedFrontmatter: FRONTMATTER_SPLIT, content: FRONTMATTER },
-  { id: "markdown-simple-frontmatter-properties", width: 560, direction: "ltr", render: "simple", frontmatter: "properties", parsedFrontmatter: FRONTMATTER_SPLIT, content: FRONTMATTER },
+  { id: "markdown-simple-frontmatter-hide", width: 560, direction: "ltr", render: "simple", frontmatter: "hide", content: FRONTMATTER },
+  { id: "markdown-simple-frontmatter-properties", width: 560, direction: "ltr", render: "simple", frontmatter: "properties", content: FRONTMATTER },
   { id: "markdown-simple-html", width: 560, direction: "ltr", render: "simple", allowRawHtml: true, content: HTML },
   { id: "markdown-narrow", width: 200, direction: "ltr", render: "content", content: LONG },
   { id: "markdown-rtl", width: 560, direction: "rtl", render: "content", content: ARABIC },

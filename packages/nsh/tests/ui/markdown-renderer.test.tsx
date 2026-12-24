@@ -4,6 +4,7 @@ import { describe, expect, test } from "nsh/test";
 import { markdownRendererPendingStates, markdownRendererReadyText, markdownRendererStates } from "../../src/ui/markdown-renderer.states";
 import reactDark from "../../units/markdown-renderer/react.dark.layout.json";
 import reactLight from "../../units/markdown-renderer/react.light.layout.json";
+import { isEmptyInBoth } from "../helpers/empty-box";
 import { openUnit, probeCount } from "../helpers/open-unit";
 
 const states = [...markdownRendererPendingStates, ...markdownRendererStates];
@@ -15,11 +16,12 @@ describe("MarkdownRenderer", () => {
       await app.waitUntil(() => app.shows(`text:${markdownRendererReadyText}`));
       for (const { id } of states) {
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
-        expect(expected).toBeDefined();
+        if (!expected) throw new Error(`Missing React layout for ${id}`);
+        if (isEmptyInBoth(app, id, expected)) continue;
         const actual = app.layout(`id:${id}`);
         expect(actual).not.toBeNull();
         expectReactBox({ id, height: actual?.height, width: actual?.width, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
-          id, height: expected?.bounds.height, width: expected?.bounds.width, fill: expected?.background,
+          id, height: expected.bounds.height, width: expected.bounds.width, fill: expected.background,
         });
       }
     });

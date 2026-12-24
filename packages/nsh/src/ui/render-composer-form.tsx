@@ -14,7 +14,7 @@ import { Button } from "./button";
 import { ComposerAutocompletePopups } from "./composer-autocomplete-popups";
 import { ComposerDictation } from "./composer-dictation";
 import { ComposerDraftTargets } from "./composer-draft-targets";
-import { renderDraftTitle } from "./composer-draft-title";
+import { draftTitleLabel, renderDraftTitle } from "./composer-draft-title";
 import { ComposerEditor } from "./composer-editor";
 import { ComposerFooter } from "./composer-footer";
 import { traceComposerFormRenders } from "./composer-form-trace";
@@ -218,7 +218,7 @@ function ComposerForm(props: ComposerFormProps) {
           <View testID={id("draft-title")} class={`mx-auto mb-7 w-full ${props.draftTargets?.presentationClassName ?? ""}`} style={column()}>
             {/* A View, not a Text: the title is a row of texts and the project's button, and texts inherit
                 the heading's style from a view around them, not across an inline view inside a text. */}
-            <View role="header" class="w-full items-center text-center text-2xl font-normal tracking-tight text-foreground md:text-3xl">
+            <View role="header" accessibilityLabel={draftTitleLabel(draft().heading, draft().projectLabel ?? null)} class="w-full items-center text-center text-2xl font-normal tracking-tight text-foreground md:text-3xl">
               {renderDraftTitle(draft().heading, draft().projectLabel ?? null)}
             </View>
           </View>

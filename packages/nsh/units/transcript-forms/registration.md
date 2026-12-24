@@ -41,3 +41,7 @@ import { TranscriptFormsFixture } from "./transcript-forms";
 
 - `form-card` owns field rendering, draft restoration, keyboard handling and submission. The transcript's tests assert the in-chat submission guard and scope, waiting block identity, and recovered dismissal. Tests specific to the dock or suggestions sheet exercise those units.
 
+
+## Measured in React
+
+The React fixture gives the measured part `display: flow-root`. NSH margins do not collapse, so with it both sides count the inner margin in the same box. Nothing moves on screen.

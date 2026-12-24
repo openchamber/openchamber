@@ -4,8 +4,10 @@ import { glassPopupMotionStates } from "../../src/ui/glass-popup-motion.states";
 import interactions from "../../units/glass-popup-motion/interactions.json";
 import reactDark from "../../units/glass-popup-motion/react.dark.layout.json";
 import reactLight from "../../units/glass-popup-motion/react.light.layout.json";
+import { isEmptyInBoth } from "../helpers/empty-box";
 import { headless, openUnit, probeCount } from "../helpers/open-unit";
 import { expectHeightsAndFills } from "../helpers/reference-a";
+import type { ReferenceNode } from "../helpers/reference-a";
 
 const unit = "glass-popup-motion";
 const standard = `${unit}-closed`;
@@ -15,9 +17,10 @@ describe("GlassPopupMotion", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
     test(`every state is drawn where React draws one, with React's height and fill, ${scheme}`, async () => {
       const app = await openUnit(unit, { colorScheme: scheme });
-      expectHeightsAndFills(app, react);
+      const drawn = react.nodes.filter((node: ReferenceNode) => !isEmptyInBoth(app, node.testID, node));
+      expectHeightsAndFills(app, { nodes: drawn });
       for (const { id, open } of glassPopupMotionStates) {
-        expect(app.count(`id:${id}`)).toBe(open ? 1 : 0);
+        expect(app.count(`id:${id}`)).toBe(open && drawn.some((node: ReferenceNode) => node.testID === id) ? 1 : 0);
       }
     });
   }

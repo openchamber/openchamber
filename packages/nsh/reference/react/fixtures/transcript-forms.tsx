@@ -26,7 +26,8 @@ function tag(root: HTMLElement) {
     for (const block of frame?.querySelectorAll<HTMLElement>("[data-waiting-page]") ?? []) {
       const id = `${state.id}-${block.dataset.waitingPage}`;
       block.setAttribute("data-testid", id);
-      block.firstElementChild?.setAttribute("data-testid", `${id}-card`);
+      block.style.display = "flow-root";
+      block.querySelector(".chat-column")?.firstElementChild?.setAttribute("data-testid", `${id}-card`);
       const actions = [...block.querySelectorAll("button")];
       actions.at(-1)?.setAttribute("data-testid", `${id}-card-cancel`);
     }

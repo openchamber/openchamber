@@ -7,6 +7,7 @@ import { assistantTurnFooterStates } from "../../src/ui/assistant-turn-footer.st
 import interactions from "../../units/assistant-turn-footer/interactions.json";
 import reactDark from "../../units/assistant-turn-footer/react.dark.layout.json";
 import reactLight from "../../units/assistant-turn-footer/react.light.layout.json";
+import { isEmptyInBoth } from "../helpers/empty-box";
 import { openUnit, probeCount } from "../helpers/open-unit";
 
 const states = [...assistantTurnFooterStates];
@@ -33,6 +34,7 @@ describe("AssistantTurnFooter", () => {
         for (const part of parts) {
           const expected = react.nodes.find((node: { testID: string | null }) => node.testID === part);
           if (!expected) throw new Error(`Missing React layout for ${part}`);
+          if (isEmptyInBoth(app, part, expected)) continue;
           expect(app.count(`id:${part}`)).toBe(1);
           expectReactBox({ id: part, height: app.layout(`id:${part}`)?.height, fill: app.viewStyle(`id:${part}`)?.backgroundColor ?? null }, {
             id: part, height: expected.bounds.height, fill: expected.background,

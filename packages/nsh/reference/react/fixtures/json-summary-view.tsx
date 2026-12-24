@@ -55,6 +55,7 @@ function SummaryCase({ id, width, direction, props }: (typeof jsonSummaryViewSta
     if (!element) return;
     const update = () => {
       const root = element.firstElementChild;
+      if (root instanceof HTMLElement) root.style.display = "flow-root";
       tag(root, id, true);
       tagValue(root?.firstElementChild, props.data, id, true, true);
     };

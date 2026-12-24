@@ -10,21 +10,35 @@ const WORD_JOINER = "\u2060";
 
 export const keepTrailingSpace = (text: string): string => text.replace(/ $/, `${NO_BREAK_SPACE}${WORD_JOINER}`);
 
+function splitDraftTitle(template: string, projectLabel: string | null) {
+  const projectIndex = template.indexOf(PROJECT_PLACEHOLDER);
+  if (!projectLabel || projectIndex === -1) return { prefix: template, project: "", suffix: "" };
+  return {
+    prefix: template.slice(0, projectIndex),
+    project: isolateInsertedText(projectLabel, hasRightToLeftText(template)),
+    suffix: template.slice(projectIndex + PROJECT_PLACEHOLDER.length),
+  };
+}
+
+/** The whole heading for its accessible name: a view inside a text is not part of the text's own. */
+export function draftTitleLabel(template: string, projectLabel: string | null): string {
+  const { prefix, project, suffix } = splitDraftTitle(template, projectLabel);
+  return `${prefix}${project}${suffix}`;
+}
+
 export function renderDraftTitle(
   template: string,
   projectLabel: string | null,
   options?: { testID?: string },
 ): JSX.Element {
-  const projectIndex = template.indexOf(PROJECT_PLACEHOLDER);
-  if (!projectLabel || projectIndex === -1) return template ? <Text>{template}</Text> : null;
+  const { prefix, project, suffix } = splitDraftTitle(template, projectLabel);
+  if (!project) return template ? <Text>{template}</Text> : null;
 
-  const prefix = template.slice(0, projectIndex);
-  const suffix = template.slice(projectIndex + PROJECT_PLACEHOLDER.length);
   const id = (part: string) => options?.testID ? `${options.testID}-${part}` : undefined;
-  const label = isolateInsertedText(projectLabel, hasRightToLeftText(template));
-  // One text, as React's span: separate Text nodes are block elements in NSH, so their innerText
-  // puts line breaks where React has the spaces around the project name.
+  // The name is a view of its own inside the text, as React's inline block: it never breaks and is cut at the column's edge.
   return (
-    <Text testID={id("prefix")} class="max-w-full text-center">{`${prefix}${label}${suffix}`}</Text>
+    <Text testID={id("prefix")} class="max-w-full text-center">
+      {prefix}<View testID={id("project")} class="max-w-full overflow-hidden" copyText={project}><Text class="whitespace-nowrap font-medium">{project}</Text></View>{suffix}
+    </Text>
   );
 }

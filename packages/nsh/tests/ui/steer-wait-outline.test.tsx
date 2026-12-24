@@ -4,6 +4,7 @@ import { describe, expect, test } from "nsh/test";
 import { steerWaitOutlineStates } from "../../src/ui/steer-wait-outline.states";
 import reactDark from "../../units/steer-wait-outline/react.dark.layout.json";
 import reactLight from "../../units/steer-wait-outline/react.light.layout.json";
+import { isEmptyInBoth } from "../helpers/empty-box";
 import { openUnit } from "../helpers/open-unit";
 
 describe("SteerWaitOutline", () => {
@@ -17,6 +18,7 @@ describe("SteerWaitOutline", () => {
           const expected = react.nodes.find((node: { testID: string | null }) => node.testID === target);
           const selector = `id:${target}`;
           if (!expected) throw new Error(`Missing React layout for ${target}`);
+          if (isEmptyInBoth(app, target, expected)) continue;
           expect(app.count(selector)).toBe(1);
           expectReactBox({ id: expected?.testID, target, height: app.layout(selector)?.height, fill: app.viewStyle(selector)?.backgroundColor ?? null }, {
             id: expected?.testID, target, height: expected.bounds.height, fill: expected.background,

@@ -38,7 +38,6 @@ import { MarkdownRendererImplFixture } from "./markdown-renderer-impl";
 | Prop | Of | Stands for | Absent |
 |---|---|---|---|
 | `directory?: string` | `MarkdownRenderer` | `useEffectiveDirectory()` (`hooks/useEffectiveDirectory`) | `""` |
-| `parsedFrontmatter?: { frontmatter, body }` | `SimpleMarkdownRenderer` | The result of `splitFrontmatter(content)` (`components/chat/markdown/frontmatter.ts`, not in shared-modules.json), read only when `frontmatter` is set, as React does | The whole content is the body and no properties show, as React draws content that has no front matter |
 | `onLinkPress?: (url: string) => void` | all three | What `MarkdownLink` does on a press (`markdownLinkActions`: open in the browser, a file, a session link) | `TextView` opens the link outside the app (`links="open"`) |
 
 ## Image labels

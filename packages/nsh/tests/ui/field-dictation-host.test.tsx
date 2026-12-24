@@ -5,24 +5,38 @@ import { fieldDictationHostStates, heldTranscript } from "../../src/ui/field-dic
 import interactions from "../../units/field-dictation-host/interactions.json";
 import reactDark from "../../units/field-dictation-host/react.dark.layout.json";
 import reactLight from "../../units/field-dictation-host/react.light.layout.json";
+import { isEmptyInBoth } from "../helpers/empty-box";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactHeightAroundLines } from "../helpers/wrapped-text";
+
+const TITLE_LINE = 20;
+const ERROR_LINE = 18;
 
 describe("FieldDictationHost", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
     test(`every state is drawn where React draws one, with React's height and fill, ${scheme}`, async () => {
       const app = await openUnit("field-dictation-host", { colorScheme: scheme });
+      // The parts around a wrapped text, whose heights are checked line by line.
+      const wrapped = new Set<string>();
       for (const { id, props } of fieldDictationHostStates) {
-        expect(react.nodes.some((node: { testID: string | null }) => node.testID === id)).toBe(true);
-        expect(app.layout(`id:${id}`)).not.toBeNull();
+        const state = react.nodes.find((node: { testID: string | null }) => node.testID === id);
+        if (!state) throw new Error(`Missing React layout for ${id}`);
+        if (!isEmptyInBoth(app, id, state)) expect(app.layout(`id:${id}`)).not.toBeNull();
         if (props.error && props.showFailureToast !== false) {
           expect(react.nodes.some((node: { testID: string | null }) => node.testID === `${id}-1-retry`)).toBe(true);
           expect(app.layout(`id:${id}-1-retry`)).not.toBeNull();
+          const title = expectReactHeightAroundLines(app, react.nodes, `${id}-1-title`, { lines: [TITLE_LINE] });
+          const description = expectReactHeightAroundLines(app, react.nodes, `${id}-1-description`, { lines: [ERROR_LINE] });
+          for (const around of [id, `${id}-1`]) expectReactHeightAroundLines(app, react.nodes, around, { inside: [title, description] });
+          for (const part of [id, `${id}-1`, `${id}-1-title`, `${id}-1-description`]) wrapped.add(part);
         }
       }
       for (const node of react.nodes) {
         const id = node.testID;
         if (!id?.startsWith("field-dictation-host-")) continue;
-        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id, height: node.bounds.height, fill: node.background });
+        if (isEmptyInBoth(app, id, node)) continue;
+        if (!wrapped.has(id)) expectReactBox({ id, height: app.layout(`id:${id}`)?.height }, { id, height: node.bounds.height });
+        expectReactBox({ id, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id, fill: node.background });
       }
     });
   }

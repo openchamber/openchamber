@@ -130,6 +130,9 @@ function Stand({ states }: { states: readonly RevertedMessagesStripState[] }) {
       if (state.restore === "fail") throw new Error("Fixture restore failed");
     };
     opencodeClient.getSession = async (id, dir) => {
+      const restore = states.find((state) => state.id === id)?.restore;
+      if (restore === "pending") return new Promise<Session>(() => undefined);
+      if (restore === "fail") throw new Error("Fixture restore failed");
       const entry = data.session.find((candidate) => candidate.id === id);
       return entry ? { ...entry, revert: undefined } : originalRead.call(opencodeClient, id, dir);
     };

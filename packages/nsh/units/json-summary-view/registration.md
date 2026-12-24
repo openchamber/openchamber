@@ -45,3 +45,7 @@ The header is an enabled button named by the displayed summary. Tab focuses it; 
 Closing a section unmounts its body. The unit remembers changed disclosure states by JSON path so reopening the parent restores the child's state. Links receive focus by Tab, open by Enter or a press, and dim on hover. The React fixtures stop at the browser-open boundary to keep the reference page in place.
 
 The labels, counts, and previews are JSON data and syntax. React has no translation keys for them and writes counts as plain decimal digits in every locale.
+
+## Measured in React
+
+The React fixture gives the measured part `display: flow-root`. NSH margins do not collapse, so with it both sides count the inner margin in the same box. Nothing moves on screen.

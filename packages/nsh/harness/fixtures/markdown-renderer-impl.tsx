@@ -28,7 +28,6 @@ function Markdown(props: { state: MarkdownRendererImplState }) {
         content={state.content}
         allowRawHtml={state.allowRawHtml}
         frontmatter={state.frontmatter}
-        parsedFrontmatter={state.parsedFrontmatter}
         onLinkPress={onLinkPress}
       />
     );

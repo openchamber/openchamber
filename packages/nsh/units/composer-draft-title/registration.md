@@ -28,7 +28,7 @@ import { ComposerDraftTitleFixture } from "./composer-draft-title";
 ## `packages/nsh/DOCUMENTATION.md`
 
 ```md
-| Composer draft title | `packages/ui/src/components/chat/composer/input/ComposerDraftTitle.tsx` | `src/ui/composer-draft-title.tsx`: replaces the first project placeholder and draws the project name as plain text through `DraftProjectName` | Browser inline line balancing does not carry over: native text and the project name are laid out as wrapping flex items. |
+| Composer draft title | `packages/ui/src/components/chat/composer/input/ComposerDraftTitle.tsx` | `src/ui/composer-draft-title.tsx`: replaces the first project placeholder and draws the project name as plain text in one inline view, so it never breaks and is cut at the column's edge; `draftTitleLabel` gives the heading its accessible name | Browser inline line balancing does not carry over: native text wraps greedily. |
 ```
 
 ## Lifted props

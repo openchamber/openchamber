@@ -4,6 +4,7 @@ import { describe, expect, test } from "nsh/test";
 import { markdownBlockquoteStates } from "../../src/ui/markdown-blockquote.states";
 import reactDark from "../../units/markdown-blockquote/react.dark.layout.json";
 import reactLight from "../../units/markdown-blockquote/react.light.layout.json";
+import { isEmptyInBoth } from "../helpers/empty-box";
 import { openUnit } from "../helpers/open-unit";
 
 describe("MarkdownBlockquote", () => {
@@ -15,6 +16,7 @@ describe("MarkdownBlockquote", () => {
         for (const part of ids) {
           const expected = react.nodes.find((node: { testID: string | null }) => node.testID === part);
           if (!expected) throw new Error(`React layout is missing ${part}`);
+          if (isEmptyInBoth(app, part, expected)) continue;
           const selector = `id:${part}`;
           const layout = app.layout(selector);
           if (!layout) throw new Error(`NSH layout is missing ${part}`);

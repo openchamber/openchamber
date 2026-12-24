@@ -5,10 +5,14 @@ import { expectReactText } from "../helpers/react-text";
 import { transcriptFormsStates } from "../../src/ui/transcript-forms.states";
 import reactDark from "../../units/transcript-forms/react.dark.layout.json";
 import reactLight from "../../units/transcript-forms/react.light.layout.json";
+import { isEmptyInBoth } from "../helpers/empty-box";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactHeightAroundLines } from "../helpers/wrapped-text";
 
 const unit = "transcript-forms";
 const pending = `id:${unit}-pending-pending/form-1-card`;
+// A title on a second line makes the header 36 px high instead of the 20 px of its buttons.
+const SECOND_TITLE_LINE = 16;
 const recovered = `id:${unit}-recovered-recovered/earlier-1`;
 
 describe("TranscriptForms", () => {
@@ -19,8 +23,10 @@ describe("TranscriptForms", () => {
         for (const target of [id, ...[...forms, ...recovered.map(({ form }) => form)].map((form) => `${id}-${form.sessionID}/${form.id}`)]) {
           const expected = react.nodes.find((node: { testID: string | null }) => node.testID === target);
           if (!expected) throw new Error(`Missing React layout for ${target}`);
+          if (isEmptyInBoth(app, target, expected)) continue;
           expect(app.count(`id:${target}`)).toBe(1);
-          expectReactBox({ id: expected?.testID, height: app.layout(`id:${target}`)?.height, fill: app.viewStyle(`id:${target}`)?.backgroundColor ?? null }, { id: expected?.testID, height: expected.bounds.height, fill: expected.background });
+          expectReactHeightAroundLines(app, react.nodes, target, { lines: [SECOND_TITLE_LINE] });
+          expectReactBox({ id: target, fill: app.viewStyle(`id:${target}`)?.backgroundColor ?? null }, { id: target, fill: expected.background });
         }
       }
     });

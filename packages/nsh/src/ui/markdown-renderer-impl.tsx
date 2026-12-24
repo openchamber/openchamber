@@ -3,7 +3,7 @@ import type { JSX, Modifiers, Signal } from "nsh";
 import { TextView } from "nsh/base";
 import type { TextViewBlock, TextViewCodeBlockLinks, TextViewCodePressEvent, TextViewCustomNode, TextViewDocument, TextViewImage, TextViewImageContext, TextViewImageNearEvent, TextViewInline, TextViewLinkPressEvent, TextViewRef } from "nsh/base";
 
-import type { Frontmatter } from "@/components/chat/markdown/frontmatter";
+import { splitFrontmatter } from "@/components/chat/markdown/frontmatter";
 import type { MarkdownDocumentAssets } from "@/components/chat/markdown/MarkdownMediaContext";
 import { isBareVideoUrl, isVideoSource, markdownMediaCopySource, markdownMediaFilename } from "@/components/chat/markdown/markdownVideo";
 import type { MermaidControls } from "@/components/chat/markdown/MarkdownPresentationContext";
@@ -118,7 +118,6 @@ export type SimpleMarkdownRendererProps = Omit<
   frontmatter?: "hide" | "properties";
   directory?: string | null;
   hostsDiagramPreview?: boolean;
-  parsedFrontmatter?: { frontmatter: Frontmatter | null; body: string };
 };
 
 // React's limit of path tokens confirmed per code block outside VS Code (`confirmCodePaths`).
@@ -748,10 +747,7 @@ export function MarkdownRenderer(props: MarkdownRendererProps) {
 }
 
 export function SimpleMarkdownRenderer(props: SimpleMarkdownRendererProps) {
-  const parsed = () =>
-    props.frontmatter && props.parsedFrontmatter
-      ? props.parsedFrontmatter
-      : { frontmatter: null, body: props.content };
+  const parsed = computed(() => props.frontmatter ? splitFrontmatter(props.content) : { frontmatter: null, body: props.content });
   return (
     <>
       {() => {

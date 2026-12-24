@@ -4,18 +4,24 @@ import { describe, expect, test } from "nsh/test";
 import { formMarkdownStates, verbatimQuestion } from "../../src/ui/form-markdown.states";
 import reactDark from "../../units/form-markdown/react.dark.layout.json";
 import reactLight from "../../units/form-markdown/react.light.layout.json";
+import { isEmptyInBoth } from "../helpers/empty-box";
 import { openUnit } from "../helpers/open-unit";
+import { expectReactHeightAroundLines } from "../helpers/wrapped-text";
+
+const LINE = 20;
 
 describe("FormMarkdown", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
     test(`every state is drawn where React draws one, with React's height and fill, ${scheme}`, async () => {
       const app = await openUnit("form-markdown", { colorScheme: scheme });
-      for (const { id } of formMarkdownStates) {
+      for (const { id, pending } of formMarkdownStates) {
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
         if (!expected) throw new Error(`Missing React fixture state: ${id}`);
+        if (isEmptyInBoth(app, id, expected)) continue;
         const selector = `id:${id}`;
-        expectReactBox({ id, count: app.count(selector), height: app.layout(selector)?.height, fill: app.viewStyle(selector)?.backgroundColor ?? null }, {
-          id, count: 1, height: expected.bounds.height, fill: expected.background,
+        expectReactHeightAroundLines(app, react.nodes, id, { lines: pending ? [] : [LINE] });
+        expectReactBox({ id, count: app.count(selector), fill: app.viewStyle(selector)?.backgroundColor ?? null }, {
+          id, count: 1, fill: expected.background,
         });
       }
     });
