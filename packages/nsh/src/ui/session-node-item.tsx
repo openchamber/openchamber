@@ -20,7 +20,8 @@ import { operatorChildRemoteOwner } from "@/lib/sessionOperatorChild";
 import type { RowGuestMark } from "@/lib/guests/marks";
 
 import { t } from "../lib/i18n";
-import { select as readStore } from "../state/bind";
+import { memo, select as readStore } from "../state/bind";
+import { sameJson } from "../state/same-json";
 import { ContextMenu } from "./context-menu";
 import { dialogOpen } from "./dialog/open-dialogs";
 import { DirectoryActionIndicator } from "./directory-action-indicator";
@@ -97,11 +98,11 @@ export function SessionNodeItem(props: SessionNodeItemProps) {
   const hidePinned = () => props.hidePinnedMarker ?? isPinnedZoneRowKey(rowKey());
   const directory = () => props.place ? props.place.sessionDirectory : session().directory || props.groupDirectory || null;
   const context = () => props.renderContext ?? "project";
-  const twoLines = () => context() === "timeline-mixed" || (context() === "project" && props.detailed === true);
+  const twoLines = computed(() => context() === "timeline-mixed" || (context() === "project" && props.detailed === true));
   const compactTimeline = () => context() === "tree-chat" || context() === "mixed-compact";
   const timeline = () => twoLines() || compactTimeline();
   const expansionKey = () => props.expansionKey ?? `${context()}:${props.archivedBucket ? "archived" : "active"}:${session().id}`;
-  const hasChildren = () => props.hasListedChildren ?? node().children.length > 0;
+  const hasChildren = computed(() => props.hasListedChildren ?? node().children.length > 0);
   const expanded = () => props.expandedParents.has(expansionKey());
   const meta = () => props.rowContext;
   const live = () => props.liveState;
@@ -169,18 +170,19 @@ export function SessionNodeItem(props: SessionNodeItemProps) {
   const machineName = () => meta()?.machineName ?? props.secondaryMeta?.machineName ?? null;
   const projectLabel = () => meta()?.tooltipProjectLabel ?? props.secondaryMeta?.projectLabel ?? null;
   const branchLabel = () => meta()?.tooltipBranchLabel ?? props.secondaryMeta?.branchLabel ?? null;
-  const placeMark = () => rowPlaceMark(props.underMachine && branchPlace() === "machine" ? null : branchPlace(), {
+  const placeMark = memo(() => rowPlaceMark(props.underMachine && branchPlace() === "machine" ? null : branchPlace(), {
     space: t("sessions.sidebar.group.space"),
     machine: machineName() ? t("sessions.sidebar.group.machineNamed", { machine: machineName() ?? "" }) : t("sessions.sidebar.group.machine"),
-  });
+  }), sameJson);
+  const goalValue = memo(() => getSessionGoal(session()), (one, other) => one?.status === other?.status);
   const goal = () => {
-    const value = getSessionGoal(session());
+    const value = goalValue();
     return value ? <SessionGoalMark goal={value} /> : null;
   };
   const toggle = () => props.toggleParent(expansionKey());
   const chevron = () => hasChildren() && !twoLines()
     ? <SessionTreeChevron testID={`${testID()}-expand`} expanded={expanded()} onToggle={toggle} /> : null;
-  const lead = () => getLeadAvatar(session());
+  const lead = memo(() => getLeadAvatar(session()), sameJson);
   const leadSlot = (withChevron: boolean) => {
     const avatar = lead();
     return avatar ? <SessionLeadSlot sessionId={session().id} avatar={avatar} chevron={withChevron ? chevron() : null} alwaysShowActions={props.alwaysShowActions} /> : null;
@@ -189,7 +191,7 @@ export function SessionNodeItem(props: SessionNodeItemProps) {
     const mark = placeMark();
     return mark ? <RowPlaceSlot mark={mark} /> : null;
   };
-  const hasBadges = () => !!(live()?.hasPendingPermission || live()?.hasPendingForm);
+  const hasBadges = computed(() => !!(live()?.hasPendingPermission || live()?.hasPendingForm));
   const badgesAtEnd = () => hasBadges() && !twoLines() && !props.selectionModeEnabled;
   const badges = () => hasBadges() ? <PendingRequestBadges
     hasPermission={live()?.hasPendingPermission ?? false}
@@ -202,8 +204,11 @@ export function SessionNodeItem(props: SessionNodeItemProps) {
     if (mark.panel || mark.url) props.onOpenGuestMark?.(mark, directory());
   };
   const warning = () => live()?.isZombie ? <Icon name="error-warning" class="h-4 w-4 text-status-warning" /> : null;
-  const status = () => live()?.isSessionActionPending ? <SessionActionSpinner aiRenaming={live()?.isAiRenaming ?? false} />
-    : live()?.showStatusMarker && !live()?.waitingOnUser
+  const showsDoneHint = computed(() => props.work?.showDoneHint === true);
+  const showsPin = computed(() => pinned() && !hidePinned() && !live()?.isSessionActionPending);
+  const statusKind = computed(() => live()?.isSessionActionPending ? "action" : live()?.showStatusMarker && !live()?.waitingOnUser ? "activity" : null);
+  const status = () => statusKind() === "action" ? <SessionActionSpinner aiRenaming={live()?.isAiRenaming ?? false} />
+    : statusKind() === "activity"
       ? <SessionActivityIndicator state={live()?.turnActivity ?? (live()?.isFailed ? "failed" : "unread")} tooltip /> : null;
   const refs = () => meta()?.refLines ?? [];
   const trackerDirectory = () => props.place?.trackerDirectory ?? null;
@@ -211,7 +216,7 @@ export function SessionNodeItem(props: SessionNodeItemProps) {
     const primaryRef = meta()?.primaryRef;
     return timeline() && primaryRef ? <SessionRowPrBadge primaryRef={primaryRef} refLines={refs()} moreRefCount={meta()?.moreRefCount ?? 0} isOneLineTimelineRow={compactTimeline()} trackerDirectory={trackerDirectory()} openTrackerItem={props.openTrackerItem} /> : null;
   };
-  const owner = () => operatorChildRemoteOwner(session().metadata)?.hubLabel;
+  const owner = computed(() => operatorChildRemoteOwner(session().metadata)?.hubLabel);
   const activityTime = () => getSessionActivityTime(session()) || Date.now();
   const select = (event: PressEvent) => {
     selectFromRow(event);
@@ -264,7 +269,7 @@ export function SessionNodeItem(props: SessionNodeItemProps) {
                   titleClassName={selected() ? "text-interactive-selection-foreground" : active() ? "text-foreground" : live()?.showUnreadStatus || hasBadges() ? "font-semibold text-foreground" : live()?.isStreaming ? "text-foreground" : "text-oc-title-rest"}
                   branchLabel={branchLabel()} placeMark={placeMark()} statusDot={status()}
                   pinnedMarker={<>
-                    {pinned() && !hidePinned() && !live()?.isSessionActionPending ? <PinnedMark /> : null}
+                    {showsPin() ? <PinnedMark /> : null}
                     {owner() ? <HubOwnedMark hub={owner() ?? ""} /> : null}
                     {!props.archivedBucket ? <FolderGoneMark directory={session().directory} /> : null}
                   </>}
@@ -273,7 +278,7 @@ export function SessionNodeItem(props: SessionNodeItemProps) {
                   prBadge={pr()} zombieIndicator={timeline() ? warning() : null} goal={goal()}
                   marks={<>{!twoLines() && (lead() || hasChildren()) ? placeSlot() : null}{guestMarks().length ? <GuestRowMarks marks={guestMarks()} onOpen={openGuestMark} /> : null}</>}
                   badges={badgesAtEnd() ? null : badges()} endBadges={badgesAtEnd() ? badges() : null}
-                  doneHint={props.work?.showDoneHint ? <DoneHintMark /> : null}
+                  doneHint={showsDoneHint() ? <DoneHintMark /> : null}
                   metaActionsRoomClass={layout().endBadgeActionsRoomClass} metaPaddingClass={timeline() && props.alwaysShowActions ? (layout().showQuickArchiveAction ? "pe-13" : "pe-7") : undefined}
                   hideMetaOnHoverClass={props.alwaysShowActions && !props.isVSCode ? "" : sessionRowClasses(layout().coveredMetaFadeClass)}
                   actionsReserveClass={layout().actionsReserveClass} actionsMaskClass={layout().actionsMaskClass}

@@ -5,6 +5,8 @@ import { useMobileSidebarRowsStore } from "@/apps/mobileSidebar/mobileSidebarSta
 import type { SessionSidebarRow } from "@/components/session/sidebar/sessionSidebarRowModel";
 import type { SessionNode } from "@/components/session/sidebar/types";
 import { applyNodeMarks, parseNodeMarks } from "@/lib/locations/nodes-store";
+import { getRuntimeKey } from "@/lib/runtime-switch";
+import { getPinnedSessionKey } from "@/lib/sessionPins";
 import { useSessionFoldersStore } from "@/stores/useSessionFoldersStore";
 import { useUIStore } from "@/stores/useUIStore";
 
@@ -17,7 +19,7 @@ import { scrollerFixtureInput, scrollerState } from "../../src/ui/session-projec
 
 const directory = "/work/app";
 const node = (changed: number): SessionNode => ({
-  session: { id: "ses_notes", projectID: "app", directory, title: "Meeting notes", cost: 0, tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } }, time: { created: 1, updated: changed } },
+  session: { id: "ses_notes", projectID: "app", directory, title: "Meeting notes", metadata: { openchamber: { goal: { id: "goal", objective: "Write them up", status: "active", tokensUsed: changed } } }, cost: 0, tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } }, time: { created: 1, updated: changed } },
   children: [], worktree: null,
 });
 
@@ -59,6 +61,7 @@ function App() {
   effect(() => keymap.bind({ f8: () => phone.set(!phone()), f9: () => machine("online"), f7: () => change.set(change() + 1), f2: rename("run"), f3: rename("session"), f4: rename("worktree") }, { when: "always", forFocus: true, overFocused: true }));
   const input = scrollerFixtureInput(scrollerState("session-project-scroller-base"), 0, () => undefined);
   const list = makeListProps(rowsAt(1), () => undefined);
+  const pinned = new Set([getPinnedSessionKey(getRuntimeKey(), directory, "ses_notes") ?? ""]);
   const model = computed(() => rowModel(rowsAt(change(), !track(useSessionFoldersStore).collapsedFolderIds.has("ideas"))));
   return (
     <View class="h-[400px] w-[320px] bg-sidebar text-foreground">
@@ -69,7 +72,7 @@ function App() {
         <MobileSessionList {...list} model={{ ...list.model, rowModel: model(), emptyState: null, searchEmptyState: null }} workGroupKeys={new Set(["feature"])} closeSidebar={() => closed.set(closed() + 1)} />
       </If>
       <If when={!phone()}>
-        <SessionProjectScroller testID="list" model={{ ...input.model, emptyState: null, searchEmptyState: null, rowModel: model() }} view={{ ...input.view, alwaysShowActions: true }} actions={input.actions} />
+        <SessionProjectScroller testID="list" model={{ ...input.model, emptyState: null, searchEmptyState: null, groupProps: { ...input.model.groupProps, pinnedSessionIds: pinned }, rowModel: model() }} view={{ ...input.view, alwaysShowActions: true }} actions={input.actions} />
       </If>
     </View>
   );

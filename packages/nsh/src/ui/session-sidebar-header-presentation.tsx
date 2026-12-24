@@ -1,4 +1,4 @@
-import { cleanup, effect, inputModality, keymap, platform, signal, Text, View } from "nsh";
+import { cleanup, computed, effect, inputModality, keymap, platform, signal, Text, View } from "nsh";
 import type { GestureResponderEvent, JSX } from "nsh";
 
 import { ACTIVITY_TITLE_KEY, isBuiltinActivityKey } from "@/components/session/sidebar/sessionSidebarActivityLabels";
@@ -130,6 +130,7 @@ function HeaderToggle(props: HeaderProps & {
   const focused = signal(false);
   const hovered = signal(false);
   const tooltip = tooltipTrigger(true);
+  const loading = computed(() => props.loading === true);
   const openOnFocus = () => {
     focused.set(true);
     props.onFocused?.(true);
@@ -187,7 +188,7 @@ function HeaderToggle(props: HeaderProps & {
         <Icon name={props.collapsed ? "arrow-right-s" : "arrow-down-s"} class="size-3.5" />
       </View>
       {props.statusIndicator ? <View class="ms-0.5 shrink-0 flex-row items-center">{props.statusIndicator}</View> : null}
-      {props.loading ? (
+      {loading() ? (
         <Spinner
           testID={part(props.testID, "loading")}
           class="size-3 text-muted-foreground"

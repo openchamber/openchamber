@@ -64,3 +64,14 @@ test("a folder in a phone's list closes and opens again", async () => {
   await app.press(reopen);
   await app.waitFor(close);
 });
+
+for (const [mark, label] of [["pin", t("sessions.sidebar.session.status.pinned")], ["goal", t("chat.goal.mark.active")]] as const) {
+  test(`the hint of a row's ${mark} stays open while the list updates`, async () => {
+    const app = await open("./work-row-hosts-app.tsx", { platform: "web" });
+    await app.hover(`label:${label}`);
+    await app.waitFor(`text:${label}`);
+    await app.keyboard.press("f7");
+    await app.waitFor("text:change:2");
+    expect(app.shows(`text:${label}`)).toBe(true);
+  });
+}
