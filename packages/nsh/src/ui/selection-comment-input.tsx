@@ -86,7 +86,7 @@ export function SelectionCommentInput(props: SelectionCommentInputProps) {
         props.opening ? "translate-y-[4px] opacity-0" : "translate-y-0 opacity-100",
       )}
     >
-      <Tooltip content={<Text>{t("inlineComment.actions.cancel")}</Text>}>
+      <Tooltip triggerClass="z-10" content={<Text>{t("inlineComment.actions.cancel")}</Text>}>
         <Button
           testID={part("cancel")}
           role="button"
@@ -116,6 +116,7 @@ export function SelectionCommentInput(props: SelectionCommentInputProps) {
           }}
         >
           <CommentTextEditor
+            testID={part("text")}
             value={props.value}
             onChange={props.onChange}
             onSubmit={attach}

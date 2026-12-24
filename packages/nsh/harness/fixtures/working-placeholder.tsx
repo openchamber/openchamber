@@ -1,5 +1,7 @@
 import { cleanup, host, platform, signal, View } from "nsh";
 
+import { useUIStore } from "@/stores/useUIStore";
+
 import { locale, showLocale } from "../../src/lib/i18n";
 import { WorkingPlaceholder } from "../../src/ui/working-placeholder";
 import type { WorkingPlaceholderProps } from "../../src/ui/working-placeholder";
@@ -48,6 +50,7 @@ export function WorkingPlaceholderFixture() {
       </View>
     );
   }
+  useUIStore.setState((state) => ({ customProviderIcons: { ...state.customProviderIcons, [customProvider]: customIcon } }));
   void showLocale(fixtureLocale);
   return (
     <If when={locale() === fixtureLocale}>
@@ -56,7 +59,6 @@ export function WorkingPlaceholderFixture() {
           <View testID={`${id}-frame`} style={{ width, height, direction }}>
             <WorkingPlaceholder
               testID={id}
-              customIcon={props.providerId === customProvider ? customIcon : undefined}
               thinkingPhrases={thinkingPhrases}
               {...props}
             />

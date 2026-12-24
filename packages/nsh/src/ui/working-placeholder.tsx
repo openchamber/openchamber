@@ -6,8 +6,7 @@ import type { AgentStatus } from "@/lib/agentStatus";
 import { applyPlural, locale, t, template, translate } from "../lib/i18n";
 import { dateToLocaleDateString, dateToLocaleTimeString } from "../lib/i18n/intl";
 import { formatRetryCountdown, toRetryTargetTimestamp } from "../lib/retryCountdown";
-import { ProviderLogo } from "./provider-logo";
-import type { ProviderLogoProps } from "./provider-logo";
+import { SettingsProviderLogo } from "./settings-provider-logo";
 
 export type WorkingPlaceholderProps = {
   isWorking: boolean;
@@ -19,9 +18,6 @@ export type WorkingPlaceholderProps = {
   modelName?: string | null;
   providerId?: string | null;
   thinkingPhrases?: ReadonlyMap<string, string | null>;
-  customIcon?: ProviderLogoProps["customIcon"];
-  uploadedLogo?: ProviderLogoProps["uploadedLogo"];
-  guestLogo?: ProviderLogoProps["guestLogo"];
   testID?: string;
 };
 
@@ -154,14 +150,11 @@ export function WorkingPlaceholder(props: WorkingPlaceholderProps) {
         {() => {
           const providerId = props.providerId;
           return providerId ? (
-            <ProviderLogo
+            <SettingsProviderLogo
               providerId={providerId}
               alt=""
               fallback={null}
-              class={props.customIcon ? "size-[13.4px] shrink-0 ms-[1.3px] me-[7.3px]" : "h-4 w-4 shrink-0 p-[1.3px] me-1.5"}
-              customIcon={props.customIcon}
-              uploadedLogo={props.uploadedLogo}
-              guestLogo={props.guestLogo}
+              class="h-4 w-4 shrink-0 p-[1.3px] me-1.5"
               testID={props.testID ? `${props.testID}-logo` : undefined}
             />
           ) : null;

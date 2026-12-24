@@ -27,7 +27,7 @@ describe("SelectionCommentInput", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("selection-comment-input");
-    const texts = app.texts();
+    const texts = [...app.texts(), ...states.map(({ id }) => app.value(`id:${id}-text-field-input`))];
     for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
   });
 

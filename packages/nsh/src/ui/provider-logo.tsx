@@ -66,7 +66,13 @@ export function ProviderLogo(props: ProviderLogoProps) {
     const wantsUpload = props.uploadedLogo !== undefined && !props.ignoreCustomIcon;
     if (wantsUpload && standsIn(props.uploadedLogo)) return props.uploadedLogo?.url ? drawn(props.uploadedLogo.url) : slot();
     const chosen = props.ignoreCustomIcon ? undefined : props.customIcon;
-    if (chosen) return <Icon testID={props.testID} name={chosen} class={`text-muted-foreground ${props.class ?? ""}`} />;
+    if (chosen) {
+      return (
+        <View testID={props.testID} class={`text-muted-foreground ${props.class ?? ""}`}>
+          <Icon name={chosen} class="size-full" />
+        </View>
+      );
+    }
     const wantsGuest = props.guestLogo !== undefined;
     if (wantsGuest && standsIn(props.guestLogo)) {
       if (props.guestLogo?.url) return drawn(props.guestLogo.url);
