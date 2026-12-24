@@ -7,8 +7,10 @@ import { MobileWorkspaceDrawer } from "../../src/ui/mobile-workspace-drawer";
 import { mobileWorkspaceStates, workspaceDirectory, workspaceDrawer, workspaceInitialCommit, workspaceInitialDiff, workspaceSingleTab, workspaceTab } from "../../src/ui/mobile-workspace-drawer.states";
 import type { MobileWorkspaceState } from "../../src/ui/mobile-workspace-drawer.states";
 import { probe } from "../probe";
+import { bridgeUnitContexts } from "../unit-bridges";
 
 export function MobileWorkspaceDrawerFixture() {
+  bridgeUnitContexts(workspaceDirectory);
   const state = signal<MobileWorkspaceState>("panel");
   const tab = signal<MobileWorkspaceTab>("status");
   const order = signal<MobileWorkspaceTab[]>([]);

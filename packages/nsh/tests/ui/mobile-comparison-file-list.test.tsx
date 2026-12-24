@@ -79,11 +79,12 @@ describe("MobileComparisonFileList", () => {
 
   test("Return and Space on a focused row select it", async () => {
     const app = await openUnit(UNIT);
-    await app.press(`id:${UNIT}-row-docs/copied.md`);
+    // app.press leaves the focus where it was, so Tab goes to the fifth row.
+    for (let row = 0; row < 5; row += 1) await app.keyboard.press("tab");
     await app.keyboard.press("return");
-    expect(probeCount(app, `${UNIT}:onSelect:docs/copied.md`)).toBe(2);
+    expect(probeCount(app, `${UNIT}:onSelect:docs/copied.md`)).toBe(1);
     await app.keyboard.press("space");
-    expect(probeCount(app, `${UNIT}:onSelect:docs/copied.md`)).toBe(3);
+    expect(probeCount(app, `${UNIT}:onSelect:docs/copied.md`)).toBe(2);
   });
 
   test("an empty comparison draws its scroll area without rows, over a list of no height as in React", async () => {

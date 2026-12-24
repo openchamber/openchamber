@@ -64,11 +64,16 @@ describe("MobileHeader", () => {
 
   test("the compact title is followed by a spacer and does not take the free width", async () => {
     const app = await openUnit("mobile-header");
-    expect(app.count("id:mobile-header-compact-spacer")).toBe(1);
-    expect(app.count(`id:${named}-spacer`)).toBe(0);
-    const title = app.layout("id:mobile-header-compact-title")?.width ?? 0;
-    const spacer = app.layout("id:mobile-header-compact-spacer")?.width ?? 0;
-    expect(spacer).toBeGreaterThan(title);
+    // The spacer has no height, and the test host lists no view without one: the free width shows it.
+    const free = (id: string) => {
+      const title = app.layout(`id:${id}-title`);
+      const next = app.layout(`id:${id}-metadata-trigger`);
+      if (!title || !next) throw new Error(`${id} has no title or metadata button`);
+      return { title: title.width, after: next.x - title.x - title.width };
+    };
+    const compact = free("mobile-header-compact");
+    expect(compact.after).toBeGreaterThan(compact.title);
+    expect(free(named).after).toBeLessThan(8);
   });
 
   test("controls are named buttons", async () => {
@@ -135,10 +140,11 @@ describe("MobileHeader", () => {
 
   test("the round buttons take React's hover fill", async () => {
     const app = await openUnit("mobile-header");
-    const sessions = reactLight.nodes.find((node: { testID: string | null }) => node.testID === `${named}-sessions`);
+    // The React reading names its round buttons header-back and header-more.
+    const button = reactLight.nodes.find((node: { testID: string | null }) => node.testID === "header-back");
     await app.hover(`id:${named}-sessions`);
     expectReactBox({ id: `${named}-sessions`, hover: app.viewStyle(`id:${named}-sessions`)?.backgroundColor ?? null }, {
-      id: `${named}-sessions`, hover: sessions?.states?.hover?.background,
+      id: `${named}-sessions`, hover: button?.states?.hover?.background,
     });
   });
 });

@@ -81,3 +81,17 @@ test("the drawer closes with Escape, pages announces waiting answers, and errors
   expect(probeCount(app, "close")).toBe(1);
   await app.waitUntil(() => app.count(id("dialog")) === 0);
 });
+
+test("Escape in Choose sections closes only that window, and the next Escape closes the drawer", async () => {
+  const app = await openUnit("mobile-workspace-drawer");
+  await app.press(state("drawer"));
+  await app.waitFor(id("dialog"));
+  await app.press(id("sections"));
+  await app.waitFor("text:Panel sections");
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => app.count("text:Panel sections") === 0);
+  expect(probeCount(app, "close")).toBe(0);
+  expect(app.count(id("dialog"))).toBe(1);
+  await app.keyboard.press("escape");
+  expect(probeCount(app, "close")).toBe(1);
+});

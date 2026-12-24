@@ -20,6 +20,7 @@ function ChangesFrame({ state }: { state: ChangesState }) {
     visible: !props.closing,
   })) : null;
   const unreviewed = signal(false);
+  const refreshes = signal(0);
   const model: MobileChangesModel = {
     isGitRepo, loadingStatus: state.scenario === "checking", status: isGitRepo ? status : null,
     get navigation() {
@@ -32,10 +33,14 @@ function ChangesFrame({ state }: { state: ChangesState }) {
         setUnreviewedOnly: unreviewed.set,
       };
     },
-    onModeChange: (mode) => record("mode", mode),
     onRetryDiscovery: () => record("discover", props.rootDirectory),
     onActivate: (target) => record("activate", target),
-    commitBase: { commits: [], selectedHash: null, loading: false, error: null, onSelect: (commit) => record("commit", commit), onRefresh: () => record("commit-refresh", directory) },
+    get commentUnavailablePath() { refreshes(); return undefined; },
+    commitBase: {
+      commits: [], selectedHash: null, loading: false, error: null,
+      onSelect: (commit) => record("commit", commit),
+      onRefresh: () => { record("commit-refresh", directory); refreshes.update((count) => count + 1); },
+    },
     turn: { files: [], data: new Map(), settled: true, reviewed: new Set(), toggleReview: () => {}, retry: () => {} },
     working: {
       get groups(): NonNullable<MobileChangesModel["working"]>["groups"] {

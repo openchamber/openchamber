@@ -1,4 +1,4 @@
-import { cleanup, createMotion, effect, keyboardFrame, keymap, platform, safeAreaInsets, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
+import { cleanup, computed, createMotion, effect, keyboardFrame, keymap, platform, safeAreaInsets, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
 import type { GestureResponderEvent, JSX } from "nsh";
 import { Dialog } from "nsh/base";
 
@@ -12,6 +12,7 @@ import { isPluginContextPanelMode, pluginIdFromMode } from "@/lib/surfaces/modes
 import type { PluginContextPanelMode } from "@/lib/surfaces/modes";
 
 import { direction, t } from "../lib/i18n";
+import { dialogOpen } from "./dialog/open-dialogs";
 import { ErrorBoundary } from "./error-boundary/error-boundary";
 import { GuestModePane } from "./guest-mode-pane";
 import { GuestIcon } from "./guest-rail-icon";
@@ -90,7 +91,7 @@ const EASING: [number, number, number, number] = [0.22, 1, 0.36, 1];
 const icon = (name: IconName) => <Icon name={name} class="h-3.5 w-3.5" />;
 
 export function MobileWorkspaceDrawer(props: MobileWorkspaceDrawerProps) {
-  const panel = () => props.variant === "panel";
+  const panel = computed(() => props.variant === "panel");
   const rtl = () => (props.direction ?? direction()) === "rtl";
   const visible = signal(props.open);
   const statusSections = signal(false);
@@ -123,7 +124,7 @@ export function MobileWorkspaceDrawer(props: MobileWorkspaceDrawerProps) {
   cleanup(() => props.reportKnowledgePanelOpen?.(false));
   effect(() => {
     if (!props.open || props.tab === "terminal") return;
-    return keymap.bind("escape", () => { if (!props.escapeOwnedByEditor?.()) props.onClose(); }, { when: "always", passThrough: true });
+    return keymap.bind("escape", () => { if (!dialogOpen() && !props.escapeOwnedByEditor?.()) props.onClose(); }, { when: "always", passThrough: true });
   });
   effect(() => {
     if (panel()) return;
@@ -274,7 +275,7 @@ export function MobileWorkspaceDrawer(props: MobileWorkspaceDrawerProps) {
     </View>
   </>;
 
-  return panel() ? <View testID={id("panel")} class="h-full min-h-0 flex-col bg-background text-foreground">{body()}</View> :
+  return () => panel() ? <View testID={id("panel")} class="h-full min-h-0 flex-col bg-background text-foreground">{body()}</View> :
     <Dialog open={visible()} animation="none" testID={id("dialog")} accessibilityLabel={t("mobile.header.openWorkspaceAria")}
       closeOnEscape={false} closeOnBackdropPress={false} class="absolute inset-0">
       <View class={`h-full flex-col bg-background text-foreground ${props.open ? "" : "pointer-events-none"}`}

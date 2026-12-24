@@ -495,7 +495,17 @@ export function MobileChangesPane(props: PaneProps) {
     </View>
   );
 
-  const render = () => {
+  const showsList = computed(() => {
+    const data = model();
+    const repo = props.repository;
+    const current = route();
+    if (!directory() || repo.unreadable) return false;
+    if (repo.rootIsGitRepo === false && data?.isGitRepo !== true && !working()?.hasRepositoryRows) return false;
+    if (data?.loadingStatus && data.isGitRepo == null || data?.commentUnavailablePath) return false;
+    if (current.type === "walkthrough") return !data?.walkthroughTarget;
+    return current.type !== "diff" && current.type !== "turn" && !(current.type === "comparison" && comparison()?.key === current.sourceKey);
+  });
+  const otherScreen = () => {
     const data = model();
     const repo = props.repository;
     const current = route();
@@ -556,6 +566,10 @@ export function MobileChangesPane(props: PaneProps) {
         pendingContextExpansion={isTurn ? null : detail?.expansion} contextLoading={!isTurn && !!detail?.expansion && !detail.full}
       />;
     }
+    return null;
+  };
+  const list = () => {
+    const data = model();
     return (
       <View testID={props.testID} class="h-full flex-col overflow-hidden bg-background text-foreground">
         {networkDialogs()}
@@ -577,5 +591,5 @@ export function MobileChangesPane(props: PaneProps) {
       </View>
     );
   };
-  return <>{render()}</>;
+  return <>{showsList() ? list() : otherScreen()}</>;
 }

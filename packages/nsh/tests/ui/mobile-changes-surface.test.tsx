@@ -74,11 +74,23 @@ test("the mode selector exposes a button, dismisses with Escape, and selects the
   await app.press(trigger);
   expect(app.count(turn)).toBe(1);
   await app.keyboard.press("escape");
-  expect(app.count(turn)).toBe(0);
+  await app.waitUntil(() => app.count(turn) === 0);
   await app.press(trigger);
   await app.press(turn);
-  expect(probeCount(app, `${id}:mode:["turn"]`)).toBe(1);
+  await app.waitUntil(() => app.count(turn) === 0);
+  expect(app.texts()).toContain(t("diffView.scope.lastTurn"));
   expect(app.texts()).toContain(t("diffView.state.noLastTurnChanges"));
+});
+
+test("the commit list stays open while opening it refreshes the data", async () => {
+  const app = await openUnit("mobile-changes-surface", { width: 390, height: 844 }, { only: "clean" });
+  const id = prefix("clean");
+  await app.press(`id:${id}-mode`);
+  await app.press(`id:${id}-mode-commit`);
+  await app.press(`label:${t("commitComparison.select")}`);
+  await app.waitFor("id:panel-title");
+  await app.wait(300);
+  expect(app.count("id:panel-title")).toBe(1);
 });
 
 test("close exposes its label and calls the provided action once", async () => {

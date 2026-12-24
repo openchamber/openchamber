@@ -61,12 +61,14 @@ describe("MobileStatusPane", () => {
     await app.keyboard.press("enter");
     expect(probeCount(app, "sections:true")).toBe(1);
     expect(probeCount(app, read)).toBe(1);
-    expect(app.accessibility("label:Tasks")?.pressed).toBe(false);
-    await app.press("label:Tasks");
-    expect(app.accessibility("label:Tasks")?.pressed).toBe(true);
+    const tasks = `${part("dialog")} >> label:Tasks`;
+    await app.waitFor(tasks);
+    expect(app.accessibility(tasks)).toMatchObject({ role: "checkbox", checked: "false" });
+    await app.press(tasks);
+    expect(app.accessibility(tasks)).toMatchObject({ role: "checkbox", checked: "true" });
     await app.keyboard.press("escape");
     expect(probeCount(app, "sections:false")).toBe(1);
     expect(app.texts()).toContain(TASK);
-    expect(app.count(part("dialog"))).toBe(0);
+    await app.waitUntil(() => app.count(part("dialog")) === 0);
   });
 });
