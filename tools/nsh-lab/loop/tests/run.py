@@ -1,6 +1,8 @@
 """NSH headless tests. Paths are relative to packages/nsh or the repository root."""
 
 import argparse
+import contextlib
+import functools
 import gzip
 import hashlib
 import asyncio
@@ -15,7 +17,7 @@ import subprocess
 from collections import Counter, defaultdict
 
 from baseline import RUNNER, affected, borrow, category, cause, check_coverage, classify, clean_rate, closest, disagree, fixed, incomplete, judge, lost, observe, outcome, pack, publish, racy, read, recall, recorded_ways, save, unpack, unsettled, write
-from engine import NSH, ROOT, TOOLS, run
+from engine import COMPILER, HOST, NSH, ROOT, TOOLS, run
 from pool import LANDING, RECORD, Pool
 
 
@@ -86,6 +88,37 @@ async def turn(pool):
         await asyncio.sleep(0.5)
 
 
+@functools.cache
+def content(path, inode, size, changed):
+    digest = hashlib.sha256()
+    with open(path, "rb") as file:
+        while part := file.read(1 << 20):  # The test host has 700 MB, so not as one piece in memory.
+            digest.update(part)
+    return digest.hexdigest()
+
+
+def note_inputs(copy, file, row):
+    """Keeps what this result was made of, to see how often a file runs again with nothing changed. Nothing reads it yet.
+    Recorded fixtures are missing: a test opens them by path while it runs. So is the time limit."""
+    made = []
+    # The engine script writes a part of each bundle itself.
+    for path in [HOST, COMPILER, NSH / ".nsh/rust/description.json", Path(__file__).with_name("engine.py"), *row["deps"]]:
+        if isinstance(path, str) and "/.nsh/tmp" in path:
+            continue  # The scratch folder of the run, which is gone.
+        try:
+            stat = os.stat(ROOT / path)
+            digest = content(str(ROOT / path), stat.st_ino, stat.st_size, stat.st_mtime_ns)
+        except OSError:
+            digest = None  # An optional file. That it is missing is an input too.
+        made.append([path.name if isinstance(path, Path) else path, digest])
+    result = [[test["name"], test["status"], (test.get("failure") or {}).get("message")] for test in row["results"]]
+    key, said = (hashlib.sha256(json.dumps(part).encode()).hexdigest()[:20] for part in (made, result))
+    line = dict(t=round(time.time()), copy=copy, file=file, inputs=key, result=said, passed=all(test["status"] == "Passed" for test in row["results"]),
+                seconds=row["seconds"])
+    with contextlib.suppress(OSError), (TOOLS.parent / "test-inputs.jsonl").open("a") as log:  # A trial kit may not write there.
+        log.write(json.dumps(line) + "\n")
+
+
 async def suite(files, jobs, timeout, journal=None):
     report = {}
     left = list(files)
@@ -110,6 +143,8 @@ async def suite(files, jobs, timeout, journal=None):
         start = time.monotonic()
         results, deps = await run(ROOT / file, timeout)
         report[file] = dict(results=results, deps=deps, seconds=round(time.monotonic() - start, 2))
+        if "LOOP_WORK" in os.environ and deps:
+            await asyncio.to_thread(note_inputs, copy, file, report[file])
         if journal is not None:
             journal.write(json.dumps([file, report[file]], ensure_ascii=False) + "\n")
             journal.flush()

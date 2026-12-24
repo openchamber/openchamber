@@ -1466,7 +1466,7 @@
     },
     "loop/tests/run.py": {
       "executable": false,
-      "sha256": "601ba7a2d6a53ed1b0067e61a09819bbcdf08776ec5df1ed767295fd262e0537"
+      "sha256": "8689c4ca5d384f8b966b2f0bf78ba947faae6cdcd350571091c6388327a17e98"
     },
     "loop/tests/test_base.py": {
       "executable": false,
@@ -1518,7 +1518,7 @@
     },
     "loop/tests/test_pool.py": {
       "executable": false,
-      "sha256": "043045be551607d09f3f81748ca31eb68ea990c459cae671a568514d6e316e17"
+      "sha256": "faf35c749c0374ed6c63d93f2a176f2dbd483d4e4df483a4e92a8a2598f478cb"
     },
     "loop/tests/test_probe.py": {
       "executable": false,

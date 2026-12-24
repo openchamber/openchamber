@@ -127,6 +127,27 @@ class UnreadTests(unittest.TestCase):
         self.assertEqual(len(started), 2)
         self.assertEqual(list(Path(folder).glob("*.json")), [])
 
+    def test_a_run_notes_what_each_result_was_made_of(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            for name in ("host", "bundler", ".nsh/rust/description.json", "a.ts", "b.ts"):
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).write_text(name)
+
+            async def once(file, _):
+                return [dict(name="works", status="Passed", failure=None, elapsed=time.time())], [file.name, f"packages/nsh/.nsh/tmp{time.time()}/a.run.js", *(["optional.md"] if file.name == "b.ts" else [])]
+
+            with patch.dict(os.environ, NSH_TEST_POOL=str(root / "pool"), LOOP_WORK=str(root / "work/copy")), \
+                    patch.multiple(run, run=once, ROOT=root, NSH=root, HOST=root / "host", COMPILER=root / "bundler", TOOLS=root / "tools"):
+                for text, optional in (("one", False), ("one", False), ("two", False), ("two", True)):
+                    (root / "a.ts").write_text(text)
+                    if optional:
+                        (root / "optional.md").write_text("now here")
+                    self.assertEqual(set(run.asyncio.run(run.suite(["a.ts", "b.ts"], 1, 1))), {"a.ts", "b.ts"})
+            rows = [json.loads(line) for line in (root / "test-inputs.jsonl").read_text().splitlines()]
+        self.assertEqual([(row["file"], row["copy"], row["passed"]) for row in rows], [("a.ts", "copy", True), ("b.ts", "copy", True)] * 4)
+        self.assertEqual([[len({row[key] for row in rows if row["file"] == file}) for key in ("inputs", "result")] for file in ("a.ts", "b.ts")], [[2, 1], [2, 1]])
+
     def test_a_long_run_says_how_far_it_is(self):
         async def once(*_):
             await run.asyncio.sleep(0.05)
