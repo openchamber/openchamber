@@ -17,6 +17,7 @@ import { icons } from "./icons";
 import { plainToast as toast } from "./toast";
 import { TooltipContent } from "./tooltip";
 import { WorkStatusCollapsibleSection, WorkStatusRow, WorkStatusValue } from "./work-status-primitives";
+import { WorkStatusTouch } from "./work-status-touch";
 
 export type WorkStatusLinkedLook = { color: string; reference: string; status: string | null };
 
@@ -52,6 +53,7 @@ const iconSources = new Map(Object.entries(icons));
 const coarsePointer = platform.idiom === "phone" || platform.idiom === "pad";
 const SEPARATOR = " · ";
 const GLYPH = "size-[0.8125rem] shrink-0 tint-current";
+const TOUCH_GLYPH = "size-4 shrink-0 tint-current";
 
 const isRepositoryEntry = (entry: LinkedIssue): entry is Extract<LinkedIssue, { kind: "issue" | "pull" }> => (
   entry.kind === "issue" || entry.kind === "pull"
@@ -64,6 +66,7 @@ function IconButton(props: {
   disabled?: boolean;
   class: string;
   iconClass: string;
+  glyph?: string;
   onPress: () => void;
 }) {
   return (
@@ -78,12 +81,13 @@ function IconButton(props: {
       tooltip={<TooltipContent side="top" sideOffset={4}><Text>{props.label}</Text></TooltipContent>}
       class={props.class}
     >
-      <Image src={iconSources.get(props.icon)} accessibilityElementsHidden class={cx(GLYPH, props.iconClass)} />
+      <Image src={iconSources.get(props.icon)} accessibilityElementsHidden class={cx(props.glyph ?? GLYPH, props.iconClass)} />
     </View>
   );
 }
 
 export function WorkStatusContextSection(props: WorkStatusContextSectionProps) {
+  const leadingGlyph = WorkStatusTouch() ? TOUCH_GLYPH : GLYPH;
   const part = (name: string) => (props.testID ? `${props.testID}-${name}` : undefined);
   const knowledge = () => props.knowledge ?? EMPTY_KNOWLEDGE;
   const linked = () => props.linked ?? [];
@@ -191,7 +195,7 @@ export function WorkStatusContextSection(props: WorkStatusContextSectionProps) {
       <Image
         src={iconSources.get(name)}
         accessibilityElementsHidden
-        class={cx(GLYPH, color ? tokenTextClass(color) : "text-muted-foreground")}
+        class={cx(leadingGlyph, color ? tokenTextClass(color) : "text-muted-foreground")}
         style={{ tintColor: customColor(color) }}
       />
     );
@@ -216,6 +220,7 @@ export function WorkStatusContextSection(props: WorkStatusContextSectionProps) {
       disabled={!props.isDraft && (!props.sessionId || !props.directory)}
       class="-m-0.5 shrink-0 rounded p-0.5 opacity-70 transition-opacity hover:opacity-100 disabled:opacity-40"
       iconClass="text-primary"
+      glyph={leadingGlyph}
       onPress={unpin}
     />
   );
@@ -240,7 +245,7 @@ export function WorkStatusContextSection(props: WorkStatusContextSectionProps) {
             muted
             leading={pinnedPlanIds.has(plan.id)
               ? unpinButton(part(`plan-${index}-unpin`), () => props.onUnpinPlan?.(plan.id))
-              : <Image src={icons["file-text"]} accessibilityElementsHidden class={cx(GLYPH, "text-muted-foreground")} />}
+              : <Image src={icons["file-text"]} accessibilityElementsHidden class={cx(leadingGlyph, "text-muted-foreground")} />}
             label={plan.title}
             tooltip={plan.title}
             onClick={canOpenPlans ? () => props.onOpenPlan?.(plan) : undefined}

@@ -1,6 +1,8 @@
 import { Text, View } from "nsh";
 import type { JSX } from "nsh";
 
+import { WorkStatusTouch } from "./work-status-touch";
+
 const valueColors = {
   default: "",
   muted: "text-muted-foreground",
@@ -35,12 +37,13 @@ export function WorkStatusMeter(props: {
   touch?: boolean;
   testID?: string;
 }) {
+  const inTouch = WorkStatusTouch();
   const token = () => props.colorToken ?? tokenOf(props.color);
   return (
     <View
       testID={props.testID}
       class={`h-1 shrink-0 flex-row overflow-hidden rounded-full bg-work-status-meter-track ${
-        props.touch ? "mx-2.5 mb-2" : "mx-1 mt-[3px] mb-[5px]"
+        (props.touch ?? inTouch) ? "mx-2.5 mb-2" : "mx-1 mt-[3px] mb-[5px]"
       }`}
     >
       <View

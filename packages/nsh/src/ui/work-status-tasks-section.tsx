@@ -8,6 +8,7 @@ import { NumberFormat } from "../lib/i18n/intl";
 import { Icon } from "./icon";
 import { ScrollableOverlay } from "./scrollable-overlay";
 import { WorkStatusCollapsibleSection, WorkStatusRow } from "./work-status-primitives";
+import { WorkStatusTouch } from "./work-status-touch";
 
 export type WorkStatusTasksSectionProps = {
   sessionId: string | null;
@@ -51,6 +52,8 @@ function TaskRow(props: { todo: VisibleTodo; touch?: boolean; testID?: string })
 }
 
 export function WorkStatusTasksSection(props: WorkStatusTasksSectionProps) {
+  const inTouch = WorkStatusTouch();
+  const touch = () => props.touch ?? inTouch;
   const visibleTodos = computed(() => {
     const todos = props.sessionId ? props.todos ?? [] : [];
     return todos
@@ -72,10 +75,10 @@ export function WorkStatusTasksSection(props: WorkStatusTasksSectionProps) {
   });
 
   const partID = (part: string) => props.testID ? `${props.testID}-${part}` : undefined;
-  const viewportHeight = () => Math.min(288, visibleTodos().length * (props.touch ? 44 : 26));
+  const viewportHeight = () => Math.min(288, visibleTodos().length * (touch() ? 44 : 26));
   const preview = () => {
     const todo = activeTodo();
-    return todo ? <TaskRow todo={todo} touch={props.touch} testID={partID("preview")} /> : null;
+    return todo ? <TaskRow todo={todo} touch={touch()} testID={partID("preview")} /> : null;
   };
 
   return (
@@ -87,7 +90,7 @@ export function WorkStatusTasksSection(props: WorkStatusTasksSectionProps) {
         icon="list-check-2"
         summary={summary()}
         defaultExpanded
-        touch={props.touch}
+        touch={touch()}
         collapsedContent={preview()}
       >
         <ScrollableOverlay
@@ -97,7 +100,7 @@ export function WorkStatusTasksSection(props: WorkStatusTasksSectionProps) {
           disableHorizontal
         >
           <Each of={visibleTodos()} key={(todo, index) => `${index}-${todo.content}`}>
-            {(todo, index) => <TaskRow todo={todo()} touch={props.touch} testID={partID(`row-${index()}`)} />}
+            {(todo, index) => <TaskRow todo={todo()} touch={touch()} testID={partID(`row-${index()}`)} />}
           </Each>
         </ScrollableOverlay>
       </WorkStatusCollapsibleSection>

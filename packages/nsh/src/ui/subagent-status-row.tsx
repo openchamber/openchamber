@@ -12,6 +12,7 @@ import { SessionActivityDuration } from "./session-activity-duration";
 import { SubagentActivityText, SubagentContextValue } from "./subagent-live";
 import type { SubagentActivityTextProps, SubagentContextValueProps } from "./subagent-live";
 import { WorkStatusRow, WorkStatusValue } from "./work-status-primitives";
+import { WorkStatusTouch } from "./work-status-touch";
 
 export type SubagentRowLook = ReturnType<typeof reactSubagentRowLook>;
 
@@ -48,12 +49,13 @@ const lookColor = (color: string | undefined): string | undefined => {
 };
 
 function LookIcon(props: { look: SubagentRowLook; testID?: string }) {
+  const touch = WorkStatusTouch();
   return () => {
     const name = props.look.icon;
     return isIconName(name) ? (
       <Icon
         name={name}
-        class={`size-3 ${lookColor(props.look.color) ?? ""}`}
+        class={`${touch ? "size-4" : "size-3"} ${lookColor(props.look.color) ?? ""}`}
         testID={sub(props.testID, `icon-${name}`)}
       />
     ) : null;
@@ -105,6 +107,7 @@ function RowDetail(props: Pick<SubagentStatusRowProps, "row" | "directory" | "sh
 }
 
 export function SubagentStatusRow(props: SubagentStatusRowProps) {
+  const touch = WorkStatusTouch();
   const row = () => props.row;
   const label = () => row().child.title?.trim() || t("chat.workStatus.subagent.untitled");
   const look = () => props.subagentRowLook ?? RESTING_LOOK;
@@ -122,7 +125,7 @@ export function SubagentStatusRow(props: SubagentStatusRowProps) {
       expanded={props.expanded}
       class={row().detached ? "opacity-50" : undefined}
       leading={(
-        <View class="size-[0.8125rem] shrink-0 items-center justify-center">
+        <View class={`${touch ? "size-5" : "size-[0.8125rem]"} shrink-0 items-center justify-center`}>
           <LookIcon look={look()} testID={props.testID} />
         </View>
       )}

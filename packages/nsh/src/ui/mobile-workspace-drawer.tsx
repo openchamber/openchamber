@@ -75,6 +75,7 @@ export type MobileWorkspaceDrawerProps = {
   escapeOwnedByEditor?: () => boolean;
   edgeSwipeOwner?: (touch: GestureResponderEvent, fromLeft: boolean) => "content" | "content-end" | "drawer";
   statusProps?: Omit<Parameters<typeof MobileStatusPane>[0], "visible" | "onLeave" | "sectionsDialogOpen" | "onSectionsDialogOpenChange">;
+  renderStatus?: (pane: Parameters<typeof MobileStatusPane>[0]) => JSX.Element;
   changesProps?: Omit<Parameters<typeof MobileChangesSurface>[0], "visible" | "closing" | "initialDiff" | "initialCommit" | "onNavigatedToChat">;
   renderChanges?: (props: Parameters<typeof MobileChangesSurface>[0]) => JSX.Element;
   filesProps?: Omit<Parameters<typeof MobileFilesSurface>[0], "visible">;
@@ -231,7 +232,12 @@ export function MobileWorkspaceDrawer(props: MobileWorkspaceDrawerProps) {
     </View>
     <View class="min-h-0 flex-1 overflow-hidden">
       {visited().has("status") ? <View class={`h-full${hide("status")}`}><ErrorBoundary>
-        <MobileStatusPane {...props.statusProps} visible={shown("status")} onLeave={props.onClose} sectionsDialogOpen={statusSections()} onSectionsDialogOpenChange={statusSections.set} />
+        {props.renderStatus ? props.renderStatus({
+          get visible() { return shown("status"); },
+          onLeave: () => props.onClose(),
+          get sectionsDialogOpen() { return statusSections(); },
+          onSectionsDialogOpenChange: statusSections.set,
+        }) : <MobileStatusPane {...props.statusProps} visible={shown("status")} onLeave={props.onClose} sectionsDialogOpen={statusSections()} onSectionsDialogOpenChange={statusSections.set} />}
       </ErrorBoundary></View> : null}
       {visited().has("changes") ? <Each of={[changeKey()]} key={(value) => value}>{() => <View class={`h-full${hide("changes")}`}><ErrorBoundary>
         {props.renderChanges ? props.renderChanges({

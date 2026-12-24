@@ -11,6 +11,7 @@ import { Button } from "./button";
 import { ScrollableOverlay } from "./scrollable-overlay";
 import { WorkStatusSectionList } from "./work-status-section-list";
 import { WorkStatusSectionsDialog } from "./work-status-sections-dialog";
+import { WorkStatusTouch } from "./work-status-touch";
 
 type ListProps = Parameters<typeof WorkStatusSectionList>[0];
 const NO_EXTENSIONS: WorkStatusSectionLayout["extensionSections"] = { ids: [], byId: new Map() };
@@ -52,26 +53,38 @@ export function MobileStatusPane(props: MobileStatusPaneProps) {
     if (todosShown() && sessionId && directory) return untracked(() => onTodoDemand?.(sessionId, directory));
   });
 
+  const leave = () => props.onLeave();
+  const sections: NonNullable<ListProps["sections"]> = {
+    get primary() { return { ...props.sections?.primary, leaveWorkStatus: leave }; },
+    get goal() { return props.sections?.goal; },
+    get usage() { return props.sections?.usage; },
+    get telemetry() { return props.sections?.telemetry; },
+    get subagents() {
+      const subagents = props.sections?.subagents;
+      const open = subagents?.openChildSession;
+      return { ...subagents, openChildSession: open && ((...child: Parameters<typeof open>) => { open(...child); leave(); }) };
+    },
+    get tasks() { return props.sections?.tasks; },
+    get workflows() { return props.sections?.workflows; },
+    get mcp() { return props.sections?.mcp; },
+    get pinned() { return { ...props.sections?.pinned, leaveWorkStatus: leave }; },
+    get context() { return props.sections?.context; },
+    get extension() { return props.sections?.extension; },
+  };
+
   return (
     <View testID={props.testID} class="relative h-full min-h-0 flex-col" style={{ backgroundColor: props.workStatusBackground }}>
       {showSections() ? (
         <ScrollableOverlay useScrollShadow scrollShadowSize={24} outerClass="min-h-0 flex-1" contentClass="px-3 pb-4 pt-2" disableHorizontal testID={part("scroll")}>
-          <WorkStatusSectionList
+          <WorkStatusTouch.Provider value><WorkStatusSectionList
             sessionId={props.sessionId ?? null}
             directory={props.directory ?? null}
             repositoryEnabled={props.repositoryEnabled !== false}
             layout={layout()}
-            sections={{
-              ...props.sections,
-              primary: { ...props.sections?.primary, leaveWorkStatus: () => props.onLeave() },
-              tasks: { ...props.sections?.tasks, touch: true },
-              mcp: { ...props.sections?.mcp, touch: true },
-              extension: (...scope) => ({ ...props.sections?.extension?.(...scope), touch: true }),
-              pinned: { ...props.sections?.pinned, leaveWorkStatus: () => props.onLeave() },
-            }}
+            sections={sections}
             observeSessionRecord={props.observeSessionRecord}
             testID={part("sections")}
-          />
+          /></WorkStatusTouch.Provider>
         </ScrollableOverlay>
       ) : null}
       {layout().allSectionsHidden || props.renderedSections === 0 ? (

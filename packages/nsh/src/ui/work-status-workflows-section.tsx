@@ -18,6 +18,7 @@ import { icons } from "./icons";
 import { ScrollableOverlay } from "./scrollable-overlay";
 import { StateIcon } from "./state-icon";
 import { WorkStatusCollapsibleSection, WorkStatusRow, WorkStatusRowAction, WorkStatusValue } from "./work-status-primitives";
+import { WorkStatusTouch } from "./work-status-touch";
 
 export type WorkflowStateLook = { icon: keyof typeof icons; color?: string; labelKey: I18nKey };
 export type WorkflowAgentWait = "permission" | "question" | null;
@@ -43,10 +44,11 @@ const SECTION_ID = "workflows";
 const part = (testID: string | undefined, name: string) => (testID ? `${testID}-${name}` : undefined);
 
 function StateGlyph(props: { look: WorkflowStateLook | undefined }) {
+  const touch = WorkStatusTouch();
   return (
-    <View class="size-[0.8125rem] shrink-0 items-center justify-center">
+    <View class={`${touch ? "size-5" : "size-[0.8125rem]"} shrink-0 items-center justify-center`}>
       {props.look ? (
-        <StateIcon name={props.look.icon} color={props.look.color} class="size-3" />
+        <StateIcon name={props.look.icon} color={props.look.color} class={touch ? "size-4" : "size-3"} />
       ) : null}
     </View>
   );

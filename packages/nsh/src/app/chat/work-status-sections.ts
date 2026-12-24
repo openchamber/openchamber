@@ -72,6 +72,7 @@ export type WorkStatusSectionScope = {
   sessionId: Accessor<string | null>;
   directory: Accessor<string | null>;
   visible: Accessor<boolean>;
+  usageVisible?: Accessor<boolean>;
   working: Accessor<boolean>;
 };
 
@@ -204,13 +205,14 @@ export function createWorkStatusSections(scope: WorkStatusSectionScope, sources:
     useLoadSessionTodos(scope.sessionId(), scope.directory(), scope.visible());
     return useSessionTodos(scope.sessionId());
   });
+  const usageVisible = scope.usageVisible ?? scope.visible;
   const usage = useHook((): WorkStatusUsage => {
     const machine: QuotaMachine = nodeIdOfLocation(scope.directory());
     const groups = useUsageProviderGroups(machine);
     const loadedRuntimeKey = useQuotaScope(machine, (state) => state.loadedRuntimeKey);
     const usageExpanded = useUIStore((state) => state.workStatusExpandedSections.usage);
-    const limitResets = useLimitResets(machine, groups.map((group) => group.providerId), scope.visible() && usageExpanded === true);
-    useQuotaAutoRefresh(scope.visible() && (groups.length > 0 || loadedRuntimeKey === null), false, machine);
+    const limitResets = useLimitResets(machine, groups.map((group) => group.providerId), usageVisible() && usageExpanded === true);
+    useQuotaAutoRefresh(usageVisible() && (groups.length > 0 || loadedRuntimeKey === null), false, machine);
     return {
       machine,
       groups,

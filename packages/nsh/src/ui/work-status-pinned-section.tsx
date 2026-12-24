@@ -13,6 +13,7 @@ import { plainToast as toast } from "./toast";
 import { Tooltip } from "./tooltip";
 import { TooltipPressable } from "./tooltip-hold";
 import { WorkStatusRow, WorkStatusSection } from "./work-status-primitives";
+import { WorkStatusTouch } from "./work-status-touch";
 
 export type WorkStatusPinnedSectionProps = {
   sessionId: string | null;
@@ -52,6 +53,7 @@ const sameTexts = (a: readonly (string | null)[], b: readonly (string | null)[])
   a.length === b.length && a.every((value, index) => value === b[index]);
 
 export function WorkStatusPinnedSection(props: WorkStatusPinnedSectionProps) {
+  const touch = WorkStatusTouch();
   const globalSession = select(useGlobalSessionsStore, (state) => (props.sessionId ? state.entityById.get(props.sessionId) : undefined));
   const session = computed(() => props.directorySession ?? globalSession());
   const entries = computed(() => getContextObligatoryMessages(session()));
@@ -150,7 +152,7 @@ export function WorkStatusPinnedSection(props: WorkStatusPinnedSectionProps) {
                   onPress={() => void handleUnpin(entry.id)}
                   class={`-m-0.5 shrink-0 rounded p-0.5 transition-opacity ${busyId() === entry.id ? "opacity-40" : "opacity-70 hover:opacity-100"}`}
                 >
-                  <Icon name="pushpin-2-fill" class="size-[0.8125rem] text-primary" />
+                  <Icon name="pushpin-2-fill" class={`${touch ? "size-4" : "size-[0.8125rem]"} text-primary`} />
                 </TooltipPressable>
               </Tooltip>
             )}

@@ -16,6 +16,7 @@ import { McpOAuthSignIn } from "./mcp-o-auth-sign-in";
 import { Switch } from "./switch";
 import { plainToast as toast } from "./toast";
 import { WorkStatusCollapsibleSection, WorkStatusRow, WorkStatusRowAction } from "./work-status-primitives";
+import { WorkStatusTouch } from "./work-status-touch";
 
 const FRESHNESS_MS = 60_000;
 
@@ -114,7 +115,8 @@ export function WorkStatusMcpSection(props: WorkStatusMcpSectionProps) {
     const ready = servers().filter(([, entry]) => entry.status.status === "connected").length;
     return `${formatNumberToLocaleString(ready)}/${formatNumberToLocaleString(servers().length)}`;
   };
-  const touch = computed(() => props.touch === true);
+  const inTouch = WorkStatusTouch();
+  const touch = computed(() => props.touch ?? inTouch);
   const requests = computed(() => {
     const request = liveSignIn();
     return request ? [request] : [];
@@ -138,7 +140,7 @@ export function WorkStatusMcpSection(props: WorkStatusMcpSectionProps) {
   };
 
   const signInRow = (name: string, request: Request) => (
-    <View testID={part(`${name}-auth`)} class={touch() ? "mb-2 ms-[42px] me-2.5" : "mx-1 mb-1"}>
+    <View testID={part(`${name}-auth`)} class={touch() ? "mb-2 ms-[2.625rem] me-2.5" : "mx-1 mb-1"}>
       <McpOAuthSignIn
         testID={part(`${name}-oauth`)}
         serverName={name}

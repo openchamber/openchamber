@@ -15,6 +15,7 @@ import { PluginPane } from "./plugin-pane";
 import { StatusHeaderControls } from "./status-header-controls";
 import { GuestStatusViewBody } from "./work-status-guest-view";
 import { WorkStatusCollapsibleSection } from "./work-status-primitives";
+import { WorkStatusTouch } from "./work-status-touch";
 import { t } from "../lib/i18n";
 
 export type ExtensionGuestViewData = {
@@ -137,6 +138,7 @@ function ExtensionSectionContent(props: WorkStatusExtensionSectionProps & { sect
 }
 
 export function WorkStatusExtensionSection(props: WorkStatusExtensionSectionProps) {
+  const inTouch = WorkStatusTouch();
   const sectionId = () => extensionSectionId(props.guest.id);
   const visible = () => !props.guest.statusRequiresProject || Boolean(props.directory);
   effect(() => {
@@ -161,7 +163,7 @@ export function WorkStatusExtensionSection(props: WorkStatusExtensionSectionProp
           sessionId={props.sessionId}
           guestIconSrc={props.guestIconSrc}
           guestView={props.guestView}
-          touch={props.touch}
+          touch={props.touch ?? inTouch}
           testID={props.testID}
           sectionId={sectionId()}
         />

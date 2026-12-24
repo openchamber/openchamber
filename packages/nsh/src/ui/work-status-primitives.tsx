@@ -8,16 +8,17 @@ import { Icon } from "./icon";
 import type { IconName } from "./icon";
 import { Tooltip, useKeyboardHint } from "./tooltip";
 import { TooltipPressable } from "./tooltip-hold";
+import { TOUCH_LABEL_TEXT, TOUCH_META_TEXT, TOUCH_MICRO_TEXT, WorkStatusTouch } from "./work-status-touch";
 
 export { WorkStatusMeter, WorkStatusValue } from "./work-status-value-meter";
 
 const HEADING_CLASS = "text-[13px] leading-[19.5px] font-medium text-foreground";
-const TOUCH_HEADING_CLASS = "text-[12.5px] leading-[18px] font-semibold text-muted-foreground";
+const TOUCH_HEADING_CLASS = `${TOUCH_META_TEXT} font-semibold text-muted-foreground`;
 const SUMMARY_CLASS = "min-w-0 max-w-[60%] truncate text-end tabular-nums";
 const SUMMARY_DESKTOP_CLASS = "text-[13px] leading-[19.5px] text-foreground";
-const SUMMARY_TOUCH_CLASS = "text-[12.5px] leading-[18px] text-muted-foreground";
+const SUMMARY_TOUCH_CLASS = `${TOUCH_META_TEXT} text-muted-foreground`;
 const PILL_CLASS = "px-1.5 py-px text-[11px] leading-4";
-const PILL_TOUCH_CLASS = "px-2 py-0.5 text-[12px] leading-[17px]";
+const PILL_TOUCH_CLASS = `px-2 py-0.5 ${TOUCH_MICRO_TEXT}`;
 const TOOLTIP_CLASS = "max-w-[320px] text-start";
 const AUTO: TextStyle = { writingDirection: "auto" };
 
@@ -85,10 +86,12 @@ export type WorkStatusSectionProps = {
 };
 
 export function WorkStatusSection(props: WorkStatusSectionProps) {
+  const inTouch = WorkStatusTouch();
+  const isTouch = () => props.touch ?? inTouch;
   const trailing = computed(() => props.summary ?? props.subject);
   const hasTrailing = memo(() => trailing() !== undefined && trailing() !== null);
   return () => {
-    const touch = props.touch === true;
+    const touch = isTouch();
     return (
       <View testID={props.testID} class="flex-col">
         <View testID={part(props.testID, "heading")} class={cx("flex-row items-center gap-2", touch ? "mb-1.5 min-h-6 px-2.5" : "mb-0.5 h-6 px-1")}>
@@ -124,6 +127,8 @@ export type WorkStatusCollapsibleSectionProps = {
 };
 
 export function WorkStatusCollapsibleSection(props: WorkStatusCollapsibleSectionProps) {
+  const inTouch = WorkStatusTouch();
+  const isTouch = () => props.touch ?? inTouch;
   const expanded = computed(() => useUIStore((state) => state.workStatusExpandedSections[props.id]) ?? props.defaultExpanded ?? false);
   const actionLayout = () => props.actionLayout ?? "inline";
   const hasSummary = memo(() => props.summary !== undefined && props.summary !== null);
@@ -131,7 +136,7 @@ export function WorkStatusCollapsibleSection(props: WorkStatusCollapsibleSection
   const chevron = () => expanded() ? "arrow-down-s" : "arrow-right-s";
   const toggle = () => useUIStore.getState().setWorkStatusSectionExpanded(props.id, !untracked(expanded));
   return () => {
-    const touch = props.touch === true;
+    const touch = isTouch();
     const hasIcon = Boolean(props.iconNode || props.icon);
     const leadingIcon = (size: string) =>
       props.iconNode ?? (props.icon ? <StatusIcon name={props.icon} color={props.iconColor} class={size} testID={part(props.testID, "icon")} /> : null);
@@ -225,6 +230,8 @@ export type WorkStatusRowProps = {
 };
 
 export function WorkStatusRow(props: WorkStatusRowProps) {
+  const inTouch = WorkStatusTouch();
+  const isTouch = () => props.touch ?? inTouch;
   const hint = useKeyboardHint();
   const label = computed(() => props.label);
   const value = computed(() => props.value);
@@ -232,9 +239,9 @@ export function WorkStatusRow(props: WorkStatusRowProps) {
   const textValue = memo(() => isText(value()));
   const pressable = memo(() => Boolean(props.onClick));
   return () => {
-    const touch = props.touch === true;
+    const touch = isTouch();
     const twoLines = props.detail !== undefined && props.detail !== null;
-    const leadingNode = props.leading ?? (props.icon ? <StatusIcon name={props.icon} color={props.iconColor} class="size-[0.8125rem]" /> : null);
+    const leadingNode = props.leading ?? (props.icon ? <StatusIcon name={props.icon} color={props.iconColor} class={touch ? "size-4" : "size-[0.8125rem]"} /> : null);
     const leadingSlot =
       touch && leadingNode ? (
         <View testID={part(props.testID, "leading")} class="size-5 shrink-0 items-center justify-center">
@@ -255,14 +262,14 @@ export function WorkStatusRow(props: WorkStatusRowProps) {
           class={cx(
             "min-w-0 flex-1 truncate",
             props.labelDir && "text-start",
-            touch ? "text-[13.5px] leading-[20px]" : "text-[13px] leading-[19.5px]",
+            touch ? TOUCH_LABEL_TEXT : "text-[13px] leading-[19.5px]",
             props.muted && "text-muted-foreground",
           )}
         />
         {hasValue() ? (
           <View
             testID={part(props.testID, "value")}
-            class={cx("shrink-0 flex-row items-center gap-1.5 tabular-nums text-foreground", touch ? "text-[13.5px] leading-[20px] font-medium" : "text-[13px] leading-[19.5px]")}
+            class={cx("shrink-0 flex-row items-center gap-1.5 tabular-nums text-foreground", touch ? `${TOUCH_LABEL_TEXT} font-medium` : "text-[13px] leading-[19.5px]")}
           >
             {textValue() ? <Text>{String(value())}</Text> : value()}
           </View>
@@ -277,7 +284,7 @@ export function WorkStatusRow(props: WorkStatusRowProps) {
           <Slot
             node={props.detail}
             testID={part(props.testID, "detail")}
-            class={cx("min-w-0 truncate text-muted-foreground", touch ? "text-[12.5px] leading-[18px]" : "text-[11px] leading-4")}
+            class={cx("min-w-0 truncate text-muted-foreground", touch ? TOUCH_META_TEXT : "text-[11px] leading-4")}
           />
         </View>
       </>
@@ -337,6 +344,8 @@ export type WorkStatusRowActionProps = {
 };
 
 export function WorkStatusRowAction(props: WorkStatusRowActionProps) {
+  const inTouch = WorkStatusTouch();
+  const touch = () => props.touch ?? inTouch;
   return () => {
     const tone = props.tone ?? "default";
     const token = tone === "default" ? null : TONE_TOKEN[tone];
@@ -350,7 +359,7 @@ export function WorkStatusRowAction(props: WorkStatusRowActionProps) {
         onPress={() => props.onClick()}
         class={cx(
           "shrink-0 rounded-full font-medium transition-opacity hover:opacity-80 disabled:opacity-50",
-          props.touch ? PILL_TOUCH_CLASS : PILL_CLASS,
+          touch() ? `${PILL_TOUCH_CLASS} max-[1025px]:pointer-coarse:min-h-9 items-center justify-center` : PILL_CLASS,
           token ? `bg-${token}/18 text-${token}` : "bg-interactive-hover text-muted-foreground",
         )}
       >
@@ -375,6 +384,8 @@ export type WorkStatusPillProps = {
 };
 
 export function WorkStatusPill(props: WorkStatusPillProps) {
+  const inTouch = WorkStatusTouch();
+  const touch = () => props.touch ?? inTouch;
   return () => {
     const colorToken = tokenOf(props.color);
     const backgroundClass = props.color ? (tokenOf(props.background) ? `bg-${tokenOf(props.background)}` : mixOf(props.background) ? `bg-${mixOf(props.background)}` : undefined) : undefined;
@@ -382,7 +393,7 @@ export function WorkStatusPill(props: WorkStatusPillProps) {
     return (
       <View
         testID={props.testID}
-        class={cx("self-center rounded-full font-medium", props.touch ? PILL_TOUCH_CLASS : PILL_CLASS, !props.color && "bg-interactive-hover text-muted-foreground", colorToken && `text-${colorToken}`, backgroundClass)}
+        class={cx("self-center rounded-full font-medium", touch() ? PILL_TOUCH_CLASS : PILL_CLASS, !props.color && "bg-interactive-hover text-muted-foreground", colorToken && `text-${colorToken}`, backgroundClass)}
         style={backgroundStyle ? { backgroundColor: backgroundStyle } : undefined}
       >
         {isText(props.children) ? (
@@ -402,15 +413,17 @@ export type WorkStatusCalloutProps = {
 };
 
 export function WorkStatusCallout(props: WorkStatusCalloutProps) {
+  const inTouch = WorkStatusTouch();
+  const touch = () => props.touch ?? inTouch;
   return () => (
     <View
       testID={props.testID}
       class={cx(
         "flex-row items-center gap-2 bg-status-warning-background font-medium text-status-warning",
-        props.touch ? "mx-1.5 my-1 rounded-lg px-2.5 py-2 text-[13.5px] leading-[20px]" : "mx-1 mb-1 rounded-md px-2 py-1.5 text-[13px] leading-[19.5px]",
+        touch() ? `mx-1.5 my-1 rounded-lg px-2.5 py-2 ${TOUCH_LABEL_TEXT}` : "mx-1 mb-1 rounded-md px-2 py-1.5 text-[13px] leading-[19.5px]",
       )}
     >
-      <Icon name="alert" class={cx("shrink-0", props.touch ? "size-4" : "size-[0.8125rem]")} />
+      <Icon name="alert" class={cx("shrink-0", touch() ? "size-4" : "size-[0.8125rem]")} />
       <Slot node={props.children} testID={part(props.testID, "text")} class="min-w-0 shrink truncate" />
     </View>
   );
@@ -425,6 +438,8 @@ export type WorkStatusNoteProps = {
 };
 
 export function WorkStatusNote(props: WorkStatusNoteProps) {
+  const inTouch = WorkStatusTouch();
+  const touch = () => props.touch ?? inTouch;
   return () => {
     const note = (
       <Slot
@@ -432,7 +447,7 @@ export function WorkStatusNote(props: WorkStatusNoteProps) {
         testID={props.testID}
         class={cx(
           "text-muted-foreground tabular-nums",
-          props.touch ? "mb-2 ms-[42px] me-2.5 text-[12.5px] leading-[18px]" : "mx-1 mb-1 text-[11px] leading-4",
+          touch() ? `mb-2 ms-[2.625rem] me-2.5 ${TOUCH_META_TEXT}` : "mx-1 mb-1 text-[11px] leading-4",
           (props.truncate || props.tooltip) && "truncate",
         )}
       />

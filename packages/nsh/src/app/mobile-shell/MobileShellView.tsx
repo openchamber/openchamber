@@ -60,6 +60,7 @@ import { MobileDeleteWorktreeHost } from "./delete-worktree";
 import { MobileShellHeader } from "./header";
 import { RUN_MODULES } from "./run-modules";
 import { mobileSessionsData } from "./sessions-sheet";
+import { MobileWorkspaceStatus } from "./workspace-status";
 
 type Surface = "archive" | "board" | "overview" | "scheduled" | "settings" | "update" | "usage";
 type Received = { receivedId: string; title: string };
@@ -272,7 +273,8 @@ export function MobileShellView(props: MobileShellViewProps) {
       workflowsProps={{ renderPanel: ({ directory, onLeave }) => <WorkflowsSurface directory={directory()} onLeave={onLeave} /> }}
       guestTabs={guestTabs()} clearGuestBadge={(guestId) => snapshot(useGuestBadgeStore).clearBadge(guestId)}
       notesProps={knowledge()}
-      statusProps={{ sessionId: props.sessionId, directory: props.directory }} /></ErrorBoundary>;
+      renderStatus={(pane) => <MobileWorkspaceStatus testID={id("status")} sessionId={props.sessionId} directory={props.directory}
+        visible={pane.visible} onLeave={pane.onLeave} sectionsDialogOpen={pane.sectionsDialogOpen} onSectionsDialogOpenChange={pane.onSectionsDialogOpenChange} />} /></ErrorBoundary>;
   };
 
   return <MobileAppScope actions={actions}>

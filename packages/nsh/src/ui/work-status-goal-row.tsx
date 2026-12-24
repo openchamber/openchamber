@@ -6,6 +6,7 @@ import { Icon } from "./icon";
 import { SessionGoalDialog, type SessionGoalDialogProps } from "./session-goal-dialog";
 import { plainToast as toast } from "./toast";
 import { WorkStatusRow, WorkStatusRowAction } from "./work-status-primitives";
+import { WorkStatusTouch } from "./work-status-touch";
 import { t } from "../lib/i18n";
 
 const STATUS_COLOR_CLASS = {
@@ -27,6 +28,7 @@ export type WorkStatusGoalRowProps = Pick<SessionGoalDialogProps, "objectiveCont
 };
 
 export function WorkStatusGoalRow(props: WorkStatusGoalRowProps) {
+  const touch = WorkStatusTouch();
   const dialogOpen = signal(false);
   const busy = signal(false);
   const partID = (part: string) => (props.testID ? `${props.testID}-${part}` : undefined);
@@ -62,7 +64,7 @@ export function WorkStatusGoalRow(props: WorkStatusGoalRowProps) {
             <Icon
               testID={partID("icon")}
               name={goal?.status ? "target-fill" : "target"}
-              class={`size-[0.8125rem] shrink-0 ${goal?.status ? STATUS_COLOR_CLASS[goal.status] : ""}`}
+              class={`${touch ? "size-4" : "size-[0.8125rem]"} shrink-0 ${goal?.status ? STATUS_COLOR_CLASS[goal.status] : ""}`}
             />
           }
           label={objective || t("chat.goal.dialog.titleManage")}

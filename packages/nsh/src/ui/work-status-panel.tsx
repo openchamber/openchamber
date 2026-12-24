@@ -1,12 +1,9 @@
 import { effect, Overlay, reduceMotion, signal, Text, untracked, View } from "nsh";
 import type { Point, ScrollEvent, ViewRef } from "nsh";
 import { areAllWorkStatusSectionsHidden, getWorkStatusPanelPresentation, isWorkStatusSectionVisible, resolveWorkStatusSectionOrder } from "@/components/chat/work-status/sections";
-import type { WorkStatusSectionId } from "@/components/chat/work-status/sections";
 import type { WorkStatusSectionLayout } from "@/components/chat/work-status/useWorkStatusSectionLayout";
 import { panelSpringDuration } from "@/lib/motion/panelSpring";
 import { springCss } from "@/lib/motion/springs";
-import { selectWorkflowsShown } from "@/lib/workflows/availability";
-import { selectSessionTodosOn, useSessionTodosStore } from "@/stores/useSessionTodosStore";
 import { useUIStore } from "@/stores/useUIStore";
 
 import { Button } from "./button";
@@ -18,20 +15,19 @@ import { ScrollShadow } from "./scroll-shadow";
 import { Tooltip } from "./tooltip";
 import { bindEscapeWithHint } from "./tooltip-escape";
 import { TooltipPressable } from "./tooltip-hold";
+import { unavailableWorkStatusSections } from "./unavailable-work-status-sections";
 import { WorkStatusSectionList } from "./work-status-section-list";
 import type { WorkStatusSectionListProps } from "./work-status-section-list";
 import { WorkStatusSectionsDialog } from "./work-status-sections-dialog";
 import { pressedWorkStatusPopup, pressedWorkStatusToggle } from "./work-status-toggles";
 import { t } from "../lib/i18n";
 import { WORK_STATUS_COLUMN_WIDTH } from "../ported/components/chat/work-status/useWorkStatusVisibility";
-import { memo } from "../state/bind";
 import { activeThemeBackdrop } from "../state/theme-backdrop";
 
 const NO_EXTENSIONS: WorkStatusSectionLayout["extensionSections"] = { ids: [], byId: new Map() };
 const COLUMN_TIMING = panelSpringTiming(WORK_STATUS_COLUMN_WIDTH);
 const COLUMN_LAYOUT = panelSpringLayout(WORK_STATUS_COLUMN_WIDTH);
 const COLUMN_MS = springCss({ duration: panelSpringDuration(WORK_STATUS_COLUMN_WIDTH), bounce: 0 }).durationMs;
-const sameIds = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((id, index) => id === b[index]);
 
 export type WorkStatusPanelProps = {
   sessionId: string | null;
@@ -57,11 +53,7 @@ export function WorkStatusPanel(props: WorkStatusPanelProps) {
   const mounted = signal(props.visible);
   const setScrollTop = useUIStore.getState().setWorkStatusScrollTop;
   const ms = () => useUIStore((state) => state.layoutAnimations) ? (overlay() ? 180 : COLUMN_MS) : 0;
-  const unavailable = memo((): WorkStatusSectionId[] => [
-    ...(useUIStore((state) => state.isMobile) ? ["usage" as const] : []),
-    ...(useUIStore(selectWorkflowsShown) ? [] : ["workflows" as const]),
-    ...(useSessionTodosStore(selectSessionTodosOn(props.sessionId)) ? [] : ["tasks" as const]),
-  ], sameIds);
+  const unavailable = unavailableWorkStatusSections(() => props.sessionId);
   const layout = () => {
     if (props.sectionLayout) return props.sectionLayout;
     const mobile = useUIStore((state) => state.isMobile);
