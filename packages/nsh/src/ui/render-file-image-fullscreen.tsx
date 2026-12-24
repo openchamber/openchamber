@@ -3,6 +3,7 @@ import type { JSX, ViewRef } from "nsh";
 import { Dialog } from "nsh/base";
 import type { FileNode } from "@/components/views/files/view/fileViewTypes";
 
+import { registerCloseTab } from "../host/close-tab-place";
 import { t } from "../lib/i18n";
 import { ArtifactMetaBar } from "./artifact-meta-bar";
 import { ContentLoadingState } from "./content-state";
@@ -47,7 +48,12 @@ function FileImageFullscreen({ args }: { args: FileImageFullscreenArgs }) {
   const open = computed(() => args.imageFullscreen.open);
   effect(() => {
     if (!open()) return;
-    return keymap.bind(args.closeTabShortcut ?? "mod+w", close, { when: "always" });
+    const unbind = keymap.bind(args.closeTabShortcut ?? "mod+w", close, { when: "always" });
+    const release = registerCloseTab(close, 1);
+    return () => {
+      unbind();
+      release();
+    };
   });
 
   return (

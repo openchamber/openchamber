@@ -20,6 +20,7 @@ import { GLOBAL_SHORTCUT_IDS } from "../app/shell/global-shortcuts";
 import { invokeActiveSelectionAddToChat } from "../app/chat/selection-toolbar";
 import { configureDesktopMenu, desktopBridgeFor, localServerSupported } from "../desktop";
 import { linkRuntimeKey } from "../desktop/links";
+import { watchCloseTabTargets } from "../host/close-tab-place";
 import { invokeShortcutAction } from "../host/shortcut-bridge";
 import { locale, t } from "../lib/i18n";
 import { select } from "../state/bind";
@@ -161,7 +162,7 @@ export function useTestBuildDesktopShell(props: TestBuildDesktopShell): void {
     void bridge.invoke("desktop_set_locale", { locale: language });
     void bridge.invoke("desktop_set_tray_locale", { locale: language });
   });
-  void bridge.invoke("desktop_set_close_tab_target", { active: true });
+  effect(() => watchCloseTabTargets((active) => void bridge.invoke("desktop_set_close_tab_target", { active })));
 
   effect(() => {
     const onMenuAction = (event: Event) => {

@@ -18,6 +18,7 @@ import { isShellTool, isSubagentTool, isWriteTool } from "@/lib/opencode/tools";
 import { getLanguageFromExtension } from "@/lib/toolHelpers";
 import { useUIStore } from "@/stores/useUIStore";
 
+import { registerCloseTab } from "../host/close-tab-place";
 import { holdDialogOpen } from "./dialog/open-dialogs";
 import { ToolbarTooltipButton } from "./action-toolbar/action-toolbar";
 import { cx } from "./class-names";
@@ -208,6 +209,9 @@ function ImagePreviewDialog(props: PreviewProps & { downloadImage?: ToolOutputDi
   );
 
   const open = computed(() => props.popup.open);
+  effect(() => {
+    if (open()) return registerCloseTab(() => props.onOpenChange(false), 2);
+  });
 
   return (
     <BaseDialog

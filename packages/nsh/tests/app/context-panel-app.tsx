@@ -17,6 +17,7 @@ import { ContextPanelScreen } from "../../src/app/context-panel";
 import type { ContextPanelScreenProps } from "../../src/app/context-panel";
 import { AppShell } from "../../src/app/shell";
 import { WorkStatusColumn } from "../../src/app/shell/work-status-column";
+import { RegisterCloseTabContext } from "../../src/host/close-tab-place";
 import { RegisterFileTabClose } from "../../src/app/files/tab-close";
 import { useFileCloseState, useFileClosing } from "../../src/ported/components/views/files/view/useFileClosing";
 import { setWorkStatusColumn, useRightSlotStore } from "../../src/ported/components/layout/rightSlot";
@@ -66,6 +67,16 @@ if (surface === "file" || surface === "file-draft" || surface === "file-canvas")
       if (pendingClose) call(`confirm-close:${pendingClose.paths.join(",")}`);
     });
   }
+} else if (surface === "two-panels") {
+  useUIStore.setState({ contextSurfaceZones: { terminal: "bottom" } });
+  ui.openContextSurface(key, "terminal");
+  ui.openContextFile(key, FILE_A);
+  host.on("close-tab", () => window.dispatchEvent(new Event("openchamber:close-tab")));
+} else if (surface === "file-tree") {
+  ui.openContextFile(key, FILE_A);
+  ui.openContextFile(key, FILE_B);
+  useUIStore.setState({ contextEditorVisible: false });
+  host.on("close-tab", () => window.dispatchEvent(new Event("openchamber:close-tab")));
 } else if (surface === "file-preview") {
   ui.openContextFile(key, FILE_A, { preview: true });
 } else if (surface === "sizing") {
@@ -138,7 +149,7 @@ function CanvasCloseFixture() {
       layout: { setShowMobilePageContent() {} },
       scope: { root: DIRECTORY },
       tabs: { selectedFile, openFiles: [selectedFile], removeOpenPath() {}, setSelectedPath() {} },
-      isMobile: false, visible: true, onCloseFile: undefined,
+      isMobile: false, visible: true, onCloseFile: undefined, registerCloseTab: () => () => {},
     });
     return { closeState, fileClosing };
   });
@@ -149,6 +160,21 @@ function CanvasCloseFixture() {
     get fileClosing() { return view().fileClosing; },
     testID: "canvas-close",
   });
+}
+
+function ClosableBody(props: { name: string }) {
+  cleanup(RegisterCloseTabContext()(() => call(`shortcut:${props.name}`)));
+  return <View testID={`closable-${props.name}`} role="button" onPress={() => {}} class="h-20 w-40"><Text>{props.name}</Text></View>;
+}
+
+function TwoPanels() {
+  const panel = (zone: "bottom" | "right") => (
+    <ContextPanelScreen zone={zone} testID={`panel-${zone}`} files={<ClosableBody name="file" />} terminal={() => <ClosableBody name="terminal" />} />
+  );
+  return <>
+    <View class="h-full w-[500px]">{panel("bottom")}</View>
+    {panel("right")}
+  </>;
 }
 
 function TypingFixture() {
@@ -224,6 +250,6 @@ mount(() => surface === "pop-out" ? (
   <View class="h-[800px] w-[1280px] flex-row bg-background">
     <View class="flex-1" />
     {surface === "work-status" ? <WorkStatusColumn /> : null}
-    <Panel />
+    {surface === "two-panels" ? <TwoPanels /> : <Panel />}
   </View>
 ));

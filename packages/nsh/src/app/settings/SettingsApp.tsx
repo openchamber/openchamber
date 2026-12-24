@@ -7,6 +7,7 @@ import { getEffectiveShortcutCombo } from "@/lib/shortcuts/effectiveCombo";
 import { useUIStore } from "@/stores/useUIStore";
 
 import { useSettingsOverlayContainer } from "../../ported/components/views/settingsOverlayContainer";
+import { registerCloseTab } from "../../host/close-tab-place";
 import { select, snapshot } from "../../state/bind";
 import { SettingsWindow } from "../../ui/settings-window";
 import { SettingsView } from "../../ui/settings-view";
@@ -102,6 +103,7 @@ export function SettingsApp(props: SettingsAppProps) {
       onOverlayClosed={() => useSettingsOverlayContainer.setState({ container: null })}
       focusSettingsSearch={touchDevice() ? undefined : focusSettingsSearch}
       testID={props.testID}
+      registerCloseTarget={({ close, priority }) => registerCloseTab(close, priority)}
       settings={settings()}
     />
   );

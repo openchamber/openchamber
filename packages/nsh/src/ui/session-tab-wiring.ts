@@ -2,7 +2,6 @@ import { useMachineHubProject } from "@/components/layout/useMachineHubProject";
 import { toggleSessionRead } from "@/components/session/sessionReadActions";
 import { openSessionInSidePanel } from "@/components/session/sessionSidePanel";
 import { isChatDirectoryForHome } from "@/lib/chatDirectories";
-import { registerCloseTabTarget } from "@/lib/closeTabTarget";
 import { nodeIdOfLocation } from "@/lib/locations/location";
 import { useMultiRunMemberIds } from "@/lib/multirun/useMultiRuns";
 import type { Session } from "@/lib/opencode/model";
@@ -25,13 +24,13 @@ import { useSessionUIStore } from "@/sync/session-ui-store";
 import { useIsSessionAiRenamePending } from "@/sync/use-session-ai-rename";
 import { platform, token } from "nsh";
 
+import { registerCloseTab } from "../host/close-tab-place";
 import { translateUi } from "../lib/i18n/ui-translate";
 import { memo, select, snapshot } from "../state/bind";
 import { useHook } from "../state/hooks/use-hook";
 import type { SessionProjectMark } from "./session-project-icon";
 
 const SHORTCUT_PLATFORM: ShortcutDisplayPlatform = platform.os === "macos" ? "macos" : platform.os === "windows" ? "windows" : "other";
-const NO_AREA = { current: null };
 const BEHIND_OTHER_TABS = -1;
 
 type BlockingState = ReturnType<typeof useGlobalBlockingRequestsStore.getState>;
@@ -101,4 +100,4 @@ export const closeSessionTab = closeSessionTabAndActivateNeighbour;
 export const activateSessionTab = (index: number): void => { activateSessionTabByIndex(index); };
 export const toggleTabRead = (sessionId: string, unread: boolean): void => toggleSessionRead(sessionId, unread, translateUi);
 export const openTabInSidePanel = openSessionInSidePanel;
-export const registerTabCloseTarget = (close: () => void): (() => void) => registerCloseTabTarget(close, NO_AREA, BEHIND_OTHER_TABS);
+export const registerTabCloseTarget = (close: () => void): (() => void) => registerCloseTab(close, BEHIND_OTHER_TABS);

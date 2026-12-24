@@ -46,6 +46,7 @@ import { useSessionUIStore } from "@/sync/session-ui-store";
 import { useSessionWorktreeStore } from "@/sync/session-worktree-store";
 import { useIsSessionAiRenamePending } from "@/sync/use-session-ai-rename";
 
+import { registerCloseTab } from "../../host/close-tab-place";
 import { contextPanelWindow, contextPanelWindowAvailable, createContextPanelWindow } from "../../host/context-panel-window";
 import { createWebContextWindow } from "../../host/web-context-window";
 import { chatPinEpoch, noteChatWidth } from "../../ui/motion/chat-pin";
@@ -393,6 +394,9 @@ export function AppShell(props: AppShellProps) {
     untracked(() => setChatCovered(active));
   });
   cleanup(() => setChatCovered(false));
+  effect(() => {
+    if (covered()) return registerCloseTab(closeSurfaces, 1);
+  });
   effect(() => useSessionUIStore.subscribe((state, prev) => {
     const sessionSelected = Boolean(state.currentSessionId) && state.currentSessionId !== prev.currentSessionId;
     const draftOpened = Boolean(state.newSessionDraft?.open) && state.newSessionDraft !== prev.newSessionDraft;

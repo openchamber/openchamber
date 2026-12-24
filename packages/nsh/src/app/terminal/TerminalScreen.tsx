@@ -21,7 +21,6 @@ export function TerminalScreen(props: TerminalScreenProps) {
       onLastTabClosed={props.onLastTabClosed}
       testID={props.testID}
       terminalPreview={props.terminalPreview}
-      registerCloseTabTarget={props.registerCloseTabTarget}
       attachTerminalSelection={props.attachTerminalSelection}
       terminal={() => getRegisteredRuntimeAPIs()?.terminal ?? null}
       serverSessions={serverSessions}

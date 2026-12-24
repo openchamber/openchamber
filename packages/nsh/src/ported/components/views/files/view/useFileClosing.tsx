@@ -9,14 +9,9 @@ import type { useFileDocument } from "@/components/views/files/view/useFileDocum
 import type { useFileLayout } from "@/components/views/files/view/useFileLayout";
 import type { useFileScope } from "@/components/views/files/view/useFileScope";
 import type { useFileTabs } from "@/components/views/files/view/useFileTabs";
-import { registerCloseTabTarget } from "@/lib/closeTabTarget";
 import { closeFilesKeepingDrafts, discardFileDrafts, readFileDraft, settlePendingDraftClose, useFileDraftsStore } from "@/lib/fileDrafts";
 
-// registerCloseTabTarget ranks targets of one priority by the last pointer or
-// focus inside their DOM area (`closest`, `contains`). NSH delivers neither
-// event to `window` and its views are no DOM elements, so the area is empty
-// and the newest registration wins among equals.
-const NO_DOM_AREA: { current: null } = { current: null };
+import type { RegisterCloseTab } from "../../../../../host/close-tab-place";
 
 export function useFileCloseState() {
   const [confirmDiscardOpen, setConfirmDiscardOpen] = React.useState(false);
@@ -27,7 +22,8 @@ export function useFileCloseState() {
   return { confirmDiscardOpen, setConfirmDiscardOpen, pendingSelectFileRef, pendingCloseRef, skipDirtyOnceRef };
 }
 
-export function useFileClosing({ canvasState, closeState, draft, fileDocument, fileOpening, fileSaving, layout, scope, tabs, isMobile, onCloseFile, visible }: {
+export function useFileClosing({ canvasState, closeState, draft, fileDocument, fileOpening, fileSaving, layout, scope, tabs, isMobile, onCloseFile, visible, registerCloseTab }: {
+  registerCloseTab: RegisterCloseTab;
   canvasState: Pick<ReturnType<typeof useFileCanvasState>, "canvasDirtyRef" | "setCanvasDirty" | "setCanvasRemountNonce">;
   closeState: Pick<ReturnType<typeof useFileCloseState>, "pendingCloseRef" | "pendingSelectFileRef" | "setConfirmDiscardOpen" | "skipDirtyOnceRef">;
   draft: Pick<ReturnType<typeof useFileDraft>, "setDraftContent">;
@@ -157,8 +153,8 @@ export function useFileClosing({ canvasState, closeState, draft, fileDocument, f
   const rootRef = React.useRef<ViewRef | null>(null);
   React.useEffect(() => {
     if (!visible || !closeTargetPath) return;
-    return registerCloseTabTarget(() => handleCloseFileRef.current(closeTargetPath), NO_DOM_AREA);
-  }, [closeTargetPath, visible]);
+    return registerCloseTab(() => handleCloseFileRef.current(closeTargetPath));
+  }, [closeTargetPath, registerCloseTab, visible]);
   return {
     closeFiles, cancelCanvasAction, discardAndContinue, saveAndContinue, rootRef, askedDraftClose, savingDrafts, discardDraftsAndClose, saveDraftsAndClose,
   };

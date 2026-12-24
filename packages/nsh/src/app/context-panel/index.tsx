@@ -1,4 +1,4 @@
-import { cleanup, Clipboard, effect, signal, untracked, View } from "nsh";
+import { cleanup, Clipboard, effect, platform, signal, untracked, View } from "nsh";
 import type { JSX, Point, ViewRef } from "nsh";
 import { shallow } from "zustand/shallow";
 
@@ -10,6 +10,7 @@ import { CONTEXT_SURFACES } from "@/lib/surfaces/registry";
 import type { ContextSurfaceDescriptor } from "@/lib/surfaces/registry";
 import { CLOSED_ZONE_VIEW, getZoneView, isZoneShown, resolveZoneActiveTab, zoneOfMode } from "@/lib/workspace/zones";
 import type { ContextZone } from "@/lib/workspace/zones";
+import { isTrackerBranchTab } from "@/stores/ui/contextTabs";
 import type { ContextPanelTab } from "@/stores/ui/types";
 import { normalizeContextPanelDirectoryKey, resolveContextZoneReturnTarget, useUIStore } from "@/stores/useUIStore";
 import { getSessionIDFromDedupeKey, useSessionTitleMap } from "@/components/layout/contextPanelSessionTitles";
@@ -22,6 +23,8 @@ import { subscribeRuntimeEndpointWillChange } from "@/lib/runtime-switch";
 import { useBrowserFaviconStore } from "@/stores/useBrowserFaviconStore";
 import { useGitStatus } from "@/stores/useGitStore";
 
+import { createCloseTabPlace, RegisterCloseTabContext } from "../../host/close-tab-place";
+import type { RegisterCloseTab } from "../../host/close-tab-place";
 import { t } from "../../lib/i18n";
 import { WORK_STATUS_COLUMN_WIDTH } from "../../ported/components/chat/work-status/useWorkStatusVisibility";
 import { useRightSlotStore } from "../../ported/components/layout/rightSlot";
@@ -58,7 +61,7 @@ export type ContextPanelScreenProps = {
   onDetach?: () => void;
   availableSize?: number;
   git?: JSX.Element;
-  terminal?: (pane: { visible: () => boolean }) => JSX.Element;
+  terminal?: (pane: { visible: () => boolean; onLastTabClosed: () => void }) => JSX.Element;
   files?: JSX.Element;
   diff?: (input: { tab: () => ContextPanelTab; visible: () => boolean }) => JSX.Element;
   walkthrough?: (input: { directory: () => string; visible: () => boolean }) => JSX.Element;
@@ -172,6 +175,30 @@ export function ContextPanelScreen(props: ContextPanelScreenProps) {
   });
   const closeTabs = (ids: string[]) => drafts().closeTabsKeepingDrafts(ids);
 
+  const closeTabPlace = createCloseTabPlace();
+  const sharesMainRuntime = Boolean(props.variant) && platform.os !== "web";
+  const registerCloseTab: RegisterCloseTab = sharesMainRuntime ? () => () => undefined : closeTabPlace.register;
+  const editorFile = signal<{ close: () => void } | null>(null);
+  const registerEditorFile: RegisterCloseTab = (close) => {
+    const file = { close };
+    editorFile.set(file);
+    return () => { if (untracked(editorFile) === file) editorFile.set(null); };
+  };
+  const filesShown = memo(() => isOpen() && activeTab()?.mode === "file");
+  effect(() => {
+    const file = editorFile();
+    if (file && filesShown()) return registerCloseTab(file.close);
+  });
+  const shortcutTabId = memo(() => {
+    const tab = activeTab();
+    if (!tab || !isOpen() || !MULTI_INSTANCE_MODES.has(tab.mode) || isTrackerBranchTab(tab)) return null;
+    return tab.mode === "file" && tab.targetPath && showsEditor() ? null : tab.id;
+  });
+  effect(() => {
+    const id = shortcutTabId();
+    if (id) return registerCloseTab(() => untracked(() => closeTabs([id])));
+  });
+
   const panelTabs = memo(() => {
     const active = activeTab();
     const own = modeTabs(tabs(), active);
@@ -209,9 +236,11 @@ export function ContextPanelScreen(props: ContextPanelScreenProps) {
     return tab && !MULTI_INSTANCE_MODES.has(tab.mode) ? surfaceIcon(tab, { favicons: favicons(), guestSurfaces: guestSurfaces(), active: true, visible: true }) : undefined;
   };
   const arrowKeys = arrowKeyRegion(() => isOpen() && activeTab()?.mode === "file");
-  const filesContent = <RegisterFileTabClose.Provider value={registerFileTabClose}>
-    <ArrowKeyRegion.Provider value={arrowKeys}>{props.files}</ArrowKeyRegion.Provider>
-  </RegisterFileTabClose.Provider>;
+  const filesContent = <RegisterCloseTabContext.Provider value={registerEditorFile}>
+    <RegisterFileTabClose.Provider value={registerFileTabClose}>
+      <ArrowKeyRegion.Provider value={arrowKeys}>{props.files}</ArrowKeyRegion.Provider>
+    </RegisterFileTabClose.Provider>
+  </RegisterCloseTabContext.Provider>;
   const diffContent = (id: string, first: ContextPanelTab) => {
     const render = props.diff;
     if (!render) return undefined;
@@ -226,7 +255,14 @@ export function ContextPanelScreen(props: ContextPanelScreenProps) {
   };
   const terminalContent = () => {
     const render = props.terminal;
-    return render ? untracked(() => render({ visible: () => isOpen() && activeTab()?.mode === "terminal" })) : undefined;
+    return render ? untracked(() => render({
+      visible: () => isOpen() && activeTab()?.mode === "terminal",
+      onLastTabClosed: () => {
+        const tab = untracked(tabs).find((entry) => entry.mode === "terminal");
+        const key = untracked(directoryKey);
+        if (tab && key) snapshot(useUIStore).closeContextPanelTab(key, tab.id);
+      },
+    })) : undefined;
   };
   const walkthroughContent = () => {
     const render = props.walkthrough;
@@ -254,7 +290,7 @@ export function ContextPanelScreen(props: ContextPanelScreenProps) {
       case "diff": return diffContent(tab.id, tab);
       case "walkthrough": return walkthroughContent();
       case "git": return props.git;
-      case "terminal": return <TabDragOutContext.Provider value={(isOutside) => startDrag("terminal", isOutside)}>{terminalContent()}</TabDragOutContext.Provider>;
+      case "terminal": return <TabDragOutContext.Provider value={(isOutside) => startDrag("terminal", isOutside)}><RegisterCloseTabContext.Provider value={registerCloseTab}>{terminalContent()}</RegisterCloseTabContext.Provider></TabDragOutContext.Provider>;
       case "file": return filesContent;
       case "browser": return <BrowserPanel directory={directory()} tabId={tab.id} inContextWindow={Boolean(props.variant)} />;
       case "context": return <ContextSurface visible={isOpen()} />;
@@ -326,7 +362,11 @@ export function ContextPanelScreen(props: ContextPanelScreenProps) {
       zone={zone()}
       variant={props.variant}
       onDetach={props.onDetach}
-      onPressInside={() => pressArrowKeyRegion(arrowKeys)}
+      onPressInside={() => {
+        pressArrowKeyRegion(arrowKeys);
+        closeTabPlace.markUsed();
+      }}
+      onFocusInside={closeTabPlace.markUsed}
       activeTab={activeTab()}
       tabs={panelTabs()}
       open={isOpen()}

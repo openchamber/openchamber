@@ -53,3 +53,11 @@ The container keeps the last shown tab while a zone closes, as `useClosingZoneTa
 - `components/session/useSessionPlace`, `lib/sessionOperatorChild` (chat tab)
 - `components/layout/useMachineHubProject`, `hooks/useProjectContextOwner`, `lib/viewedNodePlan`, `lib/chatDirectories`, `lib/locations/location`, `stores/useDirectoryStore` (notes body)
 - `components/layout/rawMessagePreview` (`formatMessagePreviewTime`), `sync/sync-context` (`useSessions`), `lib/timeFormat` (context body)
+
+## Close shortcut
+
+The desktop menu's Close sends `openchamber:close-tab`, and packages/ui's `lib/closeTabTarget` gives it to the target used last. React learns the use from pointer and focus events inside DOM areas; NSH views are no DOM elements, so each panel holds a place of its own (`host/close-tab-place.ts`). A press or the focus coming into the panel marks everything the place holds as used. The panel registers its active tab as React's does (never a Git surface, the pull request of the open branch, or a file whose editor is shown: the Files view registers that one), and Files and the terminal register in their panel through `RegisterCloseTabContext`. Every panel holds a Files view, also while it shows something else, so its file counts only while the panel shows Files.
+
+A page over the chat, Settings and a fullscreen image go before the tabs, an image preview before those, session tabs last. With no target left the menu closes the window: `watchCloseTabTargets` keeps `desktop_set_close_tab_target` current.
+
+On the desktop a panel in its own window registers nothing, because one JS runtime serves both windows and the main window's Cmd+W would close its tabs. React's detached window closes a tab first.

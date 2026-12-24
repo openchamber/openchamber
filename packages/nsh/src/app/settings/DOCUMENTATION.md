@@ -31,7 +31,6 @@ The machine target takes the page as a function and builds it inside its provide
 
 ## Not wired
 
-- Cmd+W close-tab target. packages/ui's `lib/closeTabTarget` ranks DOM areas and listens for `openchamber:close-tab`, which nothing in NSH dispatches; registering there would take away the window's own Mod+W binding, so `SettingsWindow` keeps that binding.
 - The checkout selector inside the machine target's "checkout unavailable" state (`SettingsProjectSelector` needs its project choices).
 
 - Exporting an imported theme. The theme list shows its download button only when `exportTheme` is passed, and nothing passes it: React downloads the `.octheme` through `saveFile`'s link, and NSH's JS has no save dialog (`Picker` opens files only; nsh-core's `pick_save_path` is not exposed to JS). Import, the catalog, drop and delete are wired: `state/theme-bridge.ts` posts to the server, resolves an imported theme's tokens at run time (`state/theme-tokens.ts`) and reloads the custom list when the native host reports `themes-changed` or a ready event stream (`Workspace.themeRevision`).

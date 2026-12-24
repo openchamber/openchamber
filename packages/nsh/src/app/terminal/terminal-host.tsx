@@ -17,6 +17,7 @@ import type { TerminalChunk } from "@/stores/useTerminalStore";
 import { useUIStore } from "@/stores/useUIStore";
 import { useSessionUIStore } from "@/sync/session-ui-store";
 
+import { RegisterCloseTabContext } from "../../host/close-tab-place";
 import { t } from "../../lib/i18n";
 import { select } from "../../state/bind";
 import { useHook } from "../../state/hooks/use-hook";
@@ -71,7 +72,6 @@ type TerminalContextDraft = {
 
 export type TerminalScreenWiring = {
   terminalPreview?: TerminalPreviewDetection;
-  registerCloseTabTarget?: (close: () => void) => () => void;
   attachTerminalSelection?: (directory: string | null, draft: TerminalContextDraft) => boolean;
 };
 
@@ -107,6 +107,7 @@ const nativeTouch = platform.os === "ios" || platform.os === "android";
 const messageOr = (error: Error | null, fallback: string) => error?.message ?? fallback;
 
 export function TerminalScreenHost(props: TerminalScreenHostProps) {
+  const registerCloseTab = RegisterCloseTabContext();
   const visible = () => props.visible ?? true;
   const device = (): TerminalViewDevice => {
     const touch = props.mobile === true || nativeTouch;
@@ -286,9 +287,8 @@ export function TerminalScreenHost(props: TerminalScreenHostProps) {
   effect(() => {
     const tabId = activeTabId();
     const directory = terminalDirectory();
-    const register = props.registerCloseTabTarget;
-    if (!enableTabs || !visible() || !tabId || !directory || !register) return;
-    return register(() => closeTerminalTab(directory, tabId));
+    if (!enableTabs || !visible() || !tabId || !directory) return;
+    return registerCloseTab(() => closeTerminalTab(directory, tabId));
   });
 
   const closesOnExit = () => {

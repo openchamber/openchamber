@@ -121,6 +121,27 @@ describe("ContextPanelScreen", () => {
     expect(app.value("id:body-field")).toBe("abc");
   });
 
+  test("the close shortcut closes in the panel pressed last", async () => {
+    const app = await openPanel("two-panels");
+    const shortcuts = () => calls(app).filter((entry) => entry.startsWith("shortcut:"));
+    await app.waitFor("id:closable-terminal");
+    await app.waitFor("id:closable-file");
+    for (const [index, name] of ["terminal", "file", "terminal"].entries()) {
+      await app.press(`id:closable-${name}`);
+      await app.host.send("close-tab");
+      await app.waitUntil(() => shortcuts().length === index + 1);
+    }
+    expect(shortcuts()).toEqual(["shortcut:terminal", "shortcut:file", "shortcut:terminal"]);
+  });
+
+  test("with the editor hidden, the close shortcut closes the active file tab of the panel", async () => {
+    const app = await openPanel("file-tree");
+    const [first, second] = tabIds(app);
+    await app.host.send("close-tab");
+    await app.waitUntil(() => calls(app).includes(`close-tabs:${DIRECTORY}:${second}`));
+    expect(calls(app)).not.toContain(`close-tabs:${DIRECTORY}:${first}`);
+  });
+
   test("selecting and closing a file tab call the UI store's tab actions", async () => {
     const app = await openPanel("file");
     const [first, second] = tabIds(app);

@@ -1,13 +1,10 @@
 import { focusChatInput } from "@/components/chat/composer/editor/dom";
 import { readComposerDraftTarget } from "@/hooks/useComposerAddress";
 import { reachesDevServersThroughTunnel } from "@/lib/browser/devTunnel";
-import { registerCloseTabTarget } from "@/lib/closeTabTarget";
 import { extractProxiedPorts, extractTerminalPreviewUrl, isTerminalPreviewUrlAvailable } from "@/lib/terminalPreview";
 import { useInlineCommentDraftStore } from "@/stores/useInlineCommentDraftStore";
 
 import type { TerminalScreenWiring } from "../app/terminal/terminal-host";
-
-const NO_DOM_AREA = { current: null };
 
 export const terminalScreenWiring: TerminalScreenWiring = {
   terminalPreview: {
@@ -16,7 +13,6 @@ export const terminalScreenWiring: TerminalScreenWiring = {
       extractTerminalPreviewUrl(text, { proxiedPorts, namedAddressesReachable: !reachesDevServersThroughTunnel() }),
     isPreviewUrlAvailable: (url) => isTerminalPreviewUrlAvailable(url),
   },
-  registerCloseTabTarget: (close) => registerCloseTabTarget(close, NO_DOM_AREA),
   attachTerminalSelection: (directory, draft) => {
     const target = readComposerDraftTarget(directory);
     if (!target) return true;

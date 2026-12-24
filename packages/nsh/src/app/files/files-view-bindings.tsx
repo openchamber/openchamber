@@ -70,6 +70,8 @@ import { useFileSearch } from "../../ported/components/views/files/view/useFileS
 import { useFileTabs } from "../../ported/components/views/files/view/useFileTabs";
 import { useFileThemes } from "../../ported/components/views/files/view/useFileThemes";
 import { useFileUploads } from "../../ported/components/views/files/view/useFileUploads";
+import { RegisterCloseTabContext } from "../../host/close-tab-place";
+import type { RegisterCloseTab } from "../../host/close-tab-place";
 import { useHook } from "../../state/hooks/use-hook";
 import { createFileEditorSupport } from "../../ui/code-mirror-editor/file-editor-support";
 import type { FilesViewBindings } from "../../ui/files-view";
@@ -140,6 +142,7 @@ function useFilesViewHooks(
   visible: boolean,
   canvasFocusRef: { current: FocusContainer | null },
   remount: ReturnType<typeof createDeferredCanvasRemount>,
+  registerCloseTab: RegisterCloseTab,
 ) {
   const { onCloseFile } = options;
   remount.useCommittedRemounts();
@@ -184,7 +187,7 @@ function useFilesViewHooks(
   });
   const fileFreshness = useFileFreshness({ diagram, draft, fileDocument, fileSaving, scope, tabs, t, visible, modules: freshnessModules });
   const fileClosing = useFileClosing({
-    canvasState, closeState, draft, fileDocument, fileOpening, fileSaving, layout, scope, tabs, isMobile, onCloseFile, visible,
+    canvasState, closeState, draft, fileDocument, fileOpening, fileSaving, layout, scope, tabs, isMobile, onCloseFile, visible, registerCloseTab,
   });
   const fileKinds = useFileKinds({ canvasState, draft, fileDocument, scope, tabs, viewModes, files, modules: kindsModules });
   const clipboard = useFileClipboard({ fileDocument, fileKinds, t });
@@ -245,7 +248,8 @@ export function createFilesViewBindings(options: FilesViewBindingsOptions) {
   const canvasFocusRef = { current: { containsFocus: () => canvasFocused() } };
   const canvasFocusProps = { onFocusIn: () => canvasFocused.set(true), onFocusOut: () => canvasFocused.set(false) };
   const remount = createDeferredCanvasRemount(options.canvasState);
-  const hooks = useHook(() => useFilesViewHooks(options, options.visible(), canvasFocusRef, remount));
+  const registerCloseTab = RegisterCloseTabContext();
+  const hooks = useHook(() => useFilesViewHooks(options, options.visible(), canvasFocusRef, remount, registerCloseTab));
   const gutterTheme = computed(() => hooks().themes.currentTheme);
   const editorSupport = createFileEditorSupport({
     path: computed(() => hooks().sourcePath),
