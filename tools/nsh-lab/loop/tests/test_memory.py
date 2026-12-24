@@ -232,7 +232,7 @@ class MemoryTests(unittest.TestCase):
 
     def test_a_profiled_pair_is_not_remembered(self):
         for profiled, remembered in ((True, 0), (False, 1)):
-            place = SimpleNamespace(name="chat", unit="nsh-loop-chat", profiled=profiled)
+            place = SimpleNamespace(name="chat", unit="nsh-loop-chat", no_example=profiled)
             with mock.patch.object(self.worker, "unit_memory", lambda _: 5):
                 self.worker.wait_for_memory("pair", place)
                 place.reserved[2].update(peak=5, seconds=9, total=9, curve=[5])

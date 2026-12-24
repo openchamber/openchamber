@@ -1,0 +1,111 @@
+// `loop pair SCENARIO --timing`: how long each app takes, on the engine that the landing queue built.
+import { createHash } from "node:crypto"
+import { cpus, loadavg } from "node:os"
+import { setTimeout as wait } from "node:timers/promises"
+
+/** Seconds of processor time that the page's main thread has used. Chrome counts anew in every document, so this looks ten times a
+ * second and adds the documents up. What a page did in the last tenth before it was left can be missing. */
+export const meter = async (client, pause = () => wait(100)) => {
+  let before = 0, last = 0, over = false
+  const read = async () => {
+    const { metrics } = await client.send("Performance.getMetrics")
+    const now = metrics.find(({ name }) => name === "TaskDuration").value
+    if (now < last) before += last
+    last = now
+    return before + now
+  }
+  await client.send("Performance.enable", { timeDomain: "threadTicks" })
+  await read()
+  const looking = (async () => { while (!over) { await read().catch(() => undefined); await pause() } })()
+  return { read, stop: async () => { over = true; await looking } }
+}
+
+const ENGINE = /^\/(nsh\.[0-9a-f]+\.wasm)$/
+/** Names the engine files that the page loads. `read` fetches each from the page's own address and says what it is. */
+export const engines = (client) => {
+  const seen = new Map()
+  client.on("Network.responseReceived", ({ response }) => {
+    const [, file] = ENGINE.exec(new URL(response.url).pathname) ?? []
+    if (file && response.status === 200) seen.set(file, response.url)
+  })
+  return async () => Promise.all([...seen].map(async ([file, url]) => {
+    const bytes = Buffer.from(await (await fetch(url)).arrayBuffer())
+    return { file, sha256: createHash("sha256").update(bytes).digest("hex") }
+  }))
+}
+
+export const middle = (values) => {
+  const sorted = [...values].sort((a, b) => a - b), half = sorted.length >> 1
+  return sorted.length % 2 ? sorted[half] : (sorted[half - 1] + sorted[half]) / 2
+}
+
+/** Rows of [what, { app: [values] }, digits], from what each play measured. A step or movement that a play has twice counts twice. */
+export const rows = (taken) => {
+  const found = new Map()
+  const add = (what, digits, kind, value) => {
+    if (!found.has(what)) found.set(what, [what, {}, digits])
+    ;(found.get(what)[1][kind] ??= []).push(value)
+  }
+  for (const [kind, plays] of Object.entries(taken)) for (const { seconds, busy, gaps, steps } of plays) {
+    add("whole scenario, s", 2, kind, seconds)
+    add("main thread busy, s", 2, kind, busy)
+    for (const [label, gap] of gaps) add(`longest gap between frames in "${label}", ms`, 0, kind, gap)
+    for (const [label, ms, used] of steps) {
+      add(`step "${label}", ms`, 0, kind, ms)
+      add(`step "${label}", main thread ms`, 0, kind, used)
+    }
+  }
+  return [...found.values()]
+}
+
+export const table = (taken) => {
+  const kinds = Object.keys(taken)
+  const cell = (values, digits, plays) => values
+    ? `${middle(values).toFixed(digits)} (${Math.min(...values).toFixed(digits)} to ${Math.max(...values).toFixed(digits)})${values.length === plays ? "" : `, ${values.length} times`}`
+    : "none"
+  const lines = [["median (lowest to highest)", ...kinds], ...rows(taken).map(([what, by, digits]) => [what, ...kinds.map((kind) => cell(by[kind], digits, taken[kind].length))])]
+  const widths = lines[0].map((_, column) => Math.max(...lines.map((line) => line[column].length)))
+  return lines.map((line) => `  ${line.map((text, column) => text.padEnd(widths[column])).join("   ").trimEnd()}`)
+}
+
+const TRIES = 3
+/** Plays every scenario `plays` times in each app, one app at a time and in turns. Returns whether every play counts.
+ * `play(kind, scenario, more)` plays once, `lost(kind, result)` says that only React's known race at the start went wrong. */
+export const takeTimes = async ({ scenarios, sides, plays, play, lost, engine, load = () => loadavg()[0], say = console.log }) => {
+  let whole = true
+  for (const [number, scenario] of scenarios.entries()) {
+    say(`\n# ${scenario.name}, ${plays} ${plays === 1 ? "play" : "plays"} of each app, one app at a time`)
+    const taken = Object.fromEntries(sides.map((kind) => [kind, []])), notes = {}, loads = []
+    for (let round = 1; round <= plays; round += 1) for (const kind of sides) {
+      const more = number + 1 < scenarios.length || round < plays
+      let result = await play(kind, scenario, more)
+      for (let again = 1; again < TRIES && lost(kind, result); again += 1) {
+        say("  React left a new chat's folder while it was reading it, so this play starts over")
+        result = await play(kind, scenario, more)
+      }
+      for (const line of result.said) say(line)
+      const { timing } = result, ran = timing?.engines ?? []
+      const wrong = result.error ?? (result.messages.length ? `page errors: ${result.messages.join("; ").slice(0, 500)}` : undefined)
+        ?? (kind === "nsh" && !(ran.length === 1 && ran[0].file === engine.file && ran[0].sha256 === engine.sha256)
+          ? `the page ran ${ran.map(({ file, sha256 }) => `${file} (sha256 ${sha256})`).join(" and ") || "no engine file"} and not the queue's ${engine.file}` : undefined)
+      loads.push(load())
+      if (wrong !== undefined) {
+        whole = false
+        say(`  play ${round}  ${kind.padEnd(5)}  does not count: ${wrong}${result.stopped ? `, at ${result.stopped.at}` : ""}`)
+        continue
+      }
+      taken[kind].push(timing)
+      notes[kind] ??= new Map(result.notes)
+      say(`  play ${round}  ${kind.padEnd(5)}  ${timing.seconds.toFixed(2)} s, main thread busy ${timing.busy.toFixed(2)} s, server load ${loads.at(-1).toFixed(0)}`)
+    }
+    say("")
+    if (sides.every((kind) => taken[kind].length)) for (const line of table(taken)) say(line)
+    else say("  No table: an app has no play that counts")
+    say(`  Server load ${Math.min(...loads).toFixed(0)} to ${Math.max(...loads).toFixed(0)} on ${cpus().length} cores`)
+    if (taken.nsh?.length) say(`  Every NSH play that counts ran ${engine.file}, sha256 ${engine.sha256}`)
+    const [first, ...others] = sides.filter((kind) => notes[kind])
+    const differ = [...new Set(sides.flatMap((kind) => [...notes[kind]?.keys() ?? []]))].filter((key) => others.some((kind) => notes[kind].get(key) !== notes[first].get(key)))
+    if (differ.length) say(`  The apps did not do the same, so compare these times with care. Different: ${differ.join(", ")}. An ordinary loop pair shows how`)
+  }
+  return whole
+}

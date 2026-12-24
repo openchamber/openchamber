@@ -132,7 +132,7 @@ def send_tip(other, commit, there):
     # Files equal to those of a tip that is there become links to it, as they are here.
     links = [f"--link-dest={TIPS / tip}" for tip in there["tips"][-3:]]
     other.copy(f"{TIPS / commit}/", f"{INCOMING}/tips/{commit}/", *links, "--delete", *COMPILED,
-               *(f"--exclude=/{name}" for name in ("work", "holder", "used")))
+               *(f"--exclude=/{name}" for name in ("work", "holder", "used", worker.TIMED)))
     other.ask("adopt", commit)
     there["tips"].append(commit)
     there["layers"] += layers

@@ -95,6 +95,8 @@ SHELL_MINUTES, STOPPED_LATE = 5, 124
 # The sweep ends itself after 80 minutes and gives way to others. No named command runs a test in an archive, or one of Rust.
 SHELL_LONGER = {"nsh-lab/loop/sweep.py": 90, "nsh-lab/loop/tests/run.py": 30, "cargo test": 30}
 OWN_KIT_VERBS = ("start", "show", "bundle", "test", "types", "lint", "gate", "pair", "probe", "probed", "ports", "sh", "recapture", "inspect", "close", "pictures", "recaptured")
+# In a sealed tip the queue's package, whose engine is optimized. In a place that package with the author's code, for `pair --timing`.
+TIMED = "timed"
 FOUND = 10  # `gate` found something in the change. Every other failure ends with another code, most with 1, and blames nobody.
 ARCHIVE = "packages/nsh/tools/test-layouts/react.jsonl.xz"
 # The web runtime as Cargo linked it, before NSH cuts it into the files of the site. It has the names of all functions.
@@ -1107,9 +1109,9 @@ def free_ports(*names):
     sys.exit("No free port for the pages")
 
 
-def pages_command(place, ports, out):
+def pages_command(place, ports, out, page="site"):
     return "node", str(KIT / "pages.mjs"), json.dumps({"ports": ports, "sites": {
-        "nsh": str(place.folder / "site"), "tip": str(TIPS / place.read()["tip"] / "site"), "before": str(WORK / (place.read().get("reference") or "_unused") / "site")
+        "nsh": str(place.folder / page), "tip": str(TIPS / place.read()["tip"] / "site"), "before": str(WORK / (place.read().get("reference") or "_unused") / "site")
     }, "out": str(out)})
 
 
@@ -1582,7 +1584,7 @@ def recapture(place, arguments):
     return code
 
 
-def start_stands(place, sides):
+def start_stands(place, sides, page="site"):
     """A fresh server for each app of a pair. They need only the place's checkout, so they start while its page is bundled."""
     if place.read().get("shell") or any(path.startswith(("scripts/", "packages/web/")) for path in json.loads((place.folder / "changes.json").read_text())):
         # The seed may no longer fit, and two servers cannot both make a new one.
@@ -1604,7 +1606,7 @@ def start_stands(place, sides):
         ports, log = {app: free[side, app] for app in SIDES}, stand / "pages.log"
         build.write(stand / "ports.json", json.dumps(ports))
         unit(f"{place.unit}-stand-{side}", *timed(place), *leave_result(stand / "ended"), "-p", f"StandardOutput=file:{log}", "-p", f"StandardError=file:{log}",
-             *place.inside(*pages_command(place, ports, stand / "stand.json"), through=("unshare", "-m", "--propagation", "private", "bash", "-c", MOUNT_STAND, "_", str(stand))))
+             *place.inside(*pages_command(place, ports, stand / "stand.json", page), through=("unshare", "-m", "--propagation", "private", "bash", "-c", MOUNT_STAND, "_", str(stand))))
 
 
 def lost_stand(place, sides):
@@ -1642,13 +1644,140 @@ def stands_ready(place, sides):
     return None
 
 
+# The package's own page, beside the one with the author's code.
+PACKED = "package.html"
+
+
+def copy_package(commit, target):
+    """The queue's package of a landing as the loop serves it, without compressed files. False if the queue has it no more: it keeps
+    the newest five. Raises when files go away or differ on the way."""
+    package = LAND / "builds" / commit
+    if not (package / "web-files.sha256").is_file():
+        return False
+    part = target.with_name(f".{target.name}")
+    shutil.rmtree(part, ignore_errors=True)
+    for listed in (package / "web-files.sha256").read_text().splitlines():
+        digest, name = listed.split("  ", 1)
+        if name.endswith((".br", ".gz")):
+            continue
+        content = (package / APP / name).read_bytes()
+        if hashlib.sha256(content).hexdigest() != digest:
+            raise ValueError(f"{name} is not what the queue verified")
+        (part / name).parent.mkdir(parents=True, exist_ok=True)
+        (part / name).write_bytes(content)
+    shutil.rmtree(target, ignore_errors=True)
+    part.rename(target)
+    return True
+
+
+def keep_package(commit, stage):
+    """For `pair --timing` on this tip. Everybody waits for the seal, so without a package it goes on."""
+    try:
+        if not copy_package(commit, stage / TIMED):
+            print("The queue has no package of this commit, so pair --timing cannot start on this tip", flush=True)
+    except (OSError, ValueError) as error:
+        print(f"The queue's package was not kept for pair --timing: {error!r}", flush=True)
+        for left in (TIMED, f".{TIMED}"):
+            shutil.rmtree(stage / left, ignore_errors=True)
+
+
+def timing_page(place):
+    """The queue's package in this place, or None if nobody has it any more."""
+    site, tip = place.folder / TIMED, place.read()["tip"]
+    if (site / "index.html").exists():
+        return site
+    if (kept := TIPS / tip / TIMED).is_dir():
+        # As for `site`: links to the files of root, and for an unlanded kit a copy.
+        part = site.with_name(f".{TIMED}")
+        for left in (part, site):  # Of a run that was cut short.
+            shutil.rmtree(left, ignore_errors=True)
+        subprocess.run([*(("cp", "-a", "--reflink=auto") if OWN else ("sudo", "-n", "cp", "-al")), str(kept), str(part)], check=True)
+        part.rename(site)
+        return site
+    try:
+        return site if copy_package(tip, site) else None
+    except FileNotFoundError:  # The queue deleted it just now.
+        return None
+
+
+def engine_of(place, site):
+    """What the page has to run, for the player to check and the author to read."""
+    file, tip = page_app(site)["wasm"], place.read()["tip"]
+    content = (site / file).read_bytes()
+    level = re.search(r"CARGO_PROFILE_WEB_OPT_LEVEL=(\w+)", landed("show", f"{tip}:packages/nsh/scripts/nsh"))
+    return dict(file=file, sha256=hashlib.sha256(content).hexdigest(), megabytes=round(len(content) / 1e6, 1), level=level[1] if level else None)
+
+
+def timing(place, arguments):
+    """Both apps several times in one reservation, NSH on the engine that the queue built for this tip."""
+    if rust_of(place) != tip_rust(place):
+        print("--timing cannot measure this copy: it changes our Rust or the engine, and only the landing queue builds an optimized engine. An ordinary loop pair "
+              "works here, and --timing works for the same TypeScript in a copy without the Rust edit, or once the Rust has landed.", flush=True)
+        return 2
+    tip = place.read()["tip"]
+    if not (site := timing_page(place)):
+        print(f"--timing cannot start: the queue's package of this copy's base {tip[:9]} is gone. Run loop update, then this command again.", flush=True)
+        return 2
+    sides = ["react", "nsh"]
+    stop_unit(f"{place.unit}-pages", *place.stands())
+    place.size, place.no_example = {"pair": len(sides)}, True
+    try:
+        fit_description(place)
+        wait_for_memory("pair", place)
+        start_stands(place, sides, TIMED)
+        if place.read().get("timed") != place.read()["tree"]:
+            generation = f"r{time.time_ns() // 10**6:x}"
+            try:
+                place.quiet("bundle", f"{TOOLS}/live_bundle {NSH}/bundle.tsx {NSH}/.nsh/rust-describe/description.json {site}/{generation}", NSH)
+            except SystemExit as error:
+                if error.code != 1:
+                    raise
+                return UNBUILT
+            if not (site / PACKED).exists():  # publish() writes over what the package says it has.
+                build.write(site / PACKED, (site / "index.html").read_text())
+            lacks = new_parts(site, generation, PACKED)
+            publish(site, (site / "index.html").read_text(), generation)
+            place.save(timed=place.read()["tree"], lacks=lacks)
+        own, landed = place.folder / "files/repo/packages/nsh", TIPS / tip / "files/repo/packages/nsh"
+
+        def edited(asset):
+            """A file that was edited back is here too, the same as the tip's."""
+            if not os.path.lexists(own / asset):
+                return False
+            return not ((own / asset).is_file() and (landed / asset).is_file() and filecmp.cmp(own / asset, landed / asset, shallow=False))
+
+        lacks = [*place.read().get("lacks", []), *filter(edited, page_app(site, PACKED)["assets"])]
+        engine = engine_of(place, site)
+        build.write(place.folder / "timing.json", json.dumps(engine))
+        level = f"opt-level {engine['level']}, set in packages/nsh/scripts/nsh for the queue" if engine["level"] else "opt-level unknown: packages/nsh/scripts/nsh does not name it"
+        print(f"On the build server. NSH is the landing queue's package of {tip[:9]} with the code of this copy.\n"
+              f"Engine {engine['file']}, {engine['megabytes']} MB, {level}\nsha256 {engine['sha256']}", flush=True)
+        if lacks:
+            print(f"NOT IN THESE TIMES: your code uses parts that the package lacks or has in an older version: {', '.join(lacks[:8])}"
+                  f"{f' and {len(lacks) - 8} more' if len(lacks) > 8 else ''}. Steps that need them may show wrong times.", flush=True)
+        if lost := stands_ready(place, sides):
+            return lost
+        code = place.run(f"node {KIT}/play.mjs {place.folder}/scenario/{shlex.join(arguments)}", limits=timed(place))
+        if code != KILLED and line.no_result(place):
+            # A pause is in the times and nothing in them shows it.
+            print("THESE TIMES DO NOT COUNT: the machine ran out of memory and this command stood still for a while. Run the same command again.", flush=True)
+            return KILLED
+        if code not in (0, KILLED) and (lost := lost_stand(place, sides)):
+            return lost
+        return code
+    finally:
+        stop_unit(*place.stands())
+
+
 def pair(place, arguments):
+    if "--timing" in arguments:
+        return timing(place, arguments)
     sides = arguments[arguments.index("--sides") + 1].split(",") if "--sides" in arguments[:-1] else ["react", "nsh"]
     if not set(sides) <= set(SIDES) or len(set(sides)) < len(sides):
         sys.exit(f"Sides are {', '.join(SIDES)}, each once at most")
     stop_unit(f"{place.unit}-pages", *place.stands())
     place.size = {"pair": len(sides)}
-    place.profiled = "--profile" in arguments
+    place.profiled = place.no_example = "--profile" in arguments
     try:
         stale = place.read().get("shown") != place.read()["tree"] or place.read().get("fast")
         # Cargo needs more memory than the servers leave, so it goes first and alone.
@@ -1943,7 +2072,8 @@ def reuse(git, commit, stage):
 def lock_shared(stage):
     """Places and their archives hold hard links to these files, outside the read-only tips. Root owns the files, so that
     nobody writes through such a link; the folders stay ours, so a place can still replace a file of its site."""
-    subprocess.run(["sudo", "-n", "find", str(stage / "site"), str(stage / "template"), "-type", "f", "-exec", "chown", "root:root", "{}", "+"], check=True)
+    folders = [str(stage / name) for name in ("site", "template", TIMED) if name != TIMED or (stage / name).exists()]
+    subprocess.run(["sudo", "-n", "find", *folders, "-type", "f", "-exec", "chown", "root:root", "{}", "+"], check=True)
 
 
 def unguarded():
@@ -2067,13 +2197,13 @@ NAMED = re.compile(r"""["'`.](shader|shadereffect|shadertransition|screeneffect|
                    r"""\b(transitionShader|scrollbar|onFileDrop|WebSocket|crypto|Crypto|CryptoKey|SubtleCrypto)\b""")
 
 
-def page_app(site):
-    return json.loads(re.search(r'<script[^>]*id="nsh-app"[^>]*>([\s\S]*?)</script>', (site / "index.html").read_text())[1])
+def page_app(site, page="index.html"):
+    return json.loads(re.search(r'<script[^>]*id="nsh-app"[^>]*>([\s\S]*?)</script>', (site / page).read_text())[1])
 
 
-def new_parts(site, generation):
+def new_parts(site, generation, page="index.html"):
     """What the new bundle needs and the package it goes into may lack."""
-    app, bundle = page_app(site), json.loads((site / generation / "bundle.json").read_text())
+    app, bundle = page_app(site, page), json.loads((site / generation / "bundle.json").read_text())
 
     def parts(exports, scripts):
         words = {word for script in scripts for match in NAMED.finditer((site / script).read_text()) for word in match.groups() if word}
@@ -2225,6 +2355,7 @@ def seal(commit):
             (stage / "lock").touch()
             # An interrupted seal goes on in its stage and writes there. Without this mark it starts from nothing.
             (stage / "built").unlink(missing_ok=True)
+            keep_package(commit, stage)
             lock_shared(stage)
             if not (TIPS / "current").exists():
                 print("There is no last tip to share files with", flush=True)
@@ -2552,7 +2683,7 @@ def command(place, verb, rest):
         show(place, False, proof=verb == "reference")
         return 0
     if verb == "sh":
-        place.save(shown=None, shell=True)
+        place.save(shown=None, timed=None, shell=True)
         return shell(place, rest[0])
     return {"test": lambda: test(place, rest), "types": lambda: types(place), "pair": lambda: pair(place, rest),
             "recapture": lambda: recapture(place, rest), "gate": lambda: gate(place, "--typed" in rest), "lint": lambda: lint(place),
@@ -2686,7 +2817,7 @@ def main():
             place.mount()
             try:
                 if len(rest) == 1:
-                    place.save(shown=None, shell=True)
+                    place.save(shown=None, timed=None, shell=True)
                 return shell(place, rest[-1])
             finally:
                 if len(rest) == 2:

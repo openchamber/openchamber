@@ -14,6 +14,7 @@
   loop pair SCENARIO [...]      play a scenario in React and NSH, print what is the same and what differs
   loop pair SCENARIO --held     the same on a held clock, for movements a busy server spoils; no landing receipt
   loop pair SCENARIO --profile  a CPU profile of each app with the names of the engine's functions; no landing receipt
+  loop pair SCENARIO --timing [--plays N]  how long React and NSH take, on the engine of the landing queue; no landing receipt
   loop probe start|'STEP'...|again|look|steps|drop [N]|save FILE|stop  take single steps in both apps and save them as a scenario
   loop recapture [--check] UNIT... [--all-fonts] [--allow-page-errors] [--replace-fonts]  read these units' React fixtures again and store what they measure now
   loop view                     open your pages on this Mac until Ctrl+C
@@ -634,6 +635,19 @@ def replay(tree, tip, name, machine, proof):
     sys.exit(code)
 
 
+def timing_on(verb, arguments, where):
+    """The machine for `pair --timing`, or the end if something beside it does not fit."""
+    if beside := [option for option in ("--sides", "--before", "--held", "--profile") if option in arguments]:
+        sys.exit(f"--timing plays React and your copy on a running clock and nothing beside them, so it does not go with {beside[0]}")
+    if verb == "bisect":
+        sys.exit("bisect looks for a difference, and --timing finds none")
+    if "--plays" in arguments and not re.fullmatch(r"[1-9]|1[0-9]|20", "".join(arguments[arguments.index("--plays") + 1:][:1])):
+        sys.exit("Use --plays with a number from 1 to 20")
+    if where == "second":
+        sys.exit("--timing runs only on the build server for now: the second machine does not have the queue's packages")
+    return "server"
+
+
 def main():
     if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help"):
         sys.exit(__doc__)
@@ -667,6 +681,9 @@ def main():
         if where == "second":
             sys.exit("An unlanded kit runs only on the build server")
         where = "server"
+    timing = verb in ("pair", "bisect") and "--timing" in arguments
+    if timing:
+        where = timing_on(verb, arguments, where)
     if verb in ("show", "bundle", "test", "types", "view", "sh", "recapture", "pair", "bisect", "lint", "gate", "probe"):
         working(root)
     if not own and not ASIDE and (verb in ("show", "bundle", "test", "types", "view", "sh", "recapture") or verb in ("pair", "bisect") and arguments or verb in ("lint", "gate") and not arguments or verb == "probe" and arguments[:1] == ["start"]):
@@ -683,7 +700,7 @@ def main():
     if verb == "pair":
         os.chdir(root)
         tree = tree_now()
-    if verb == "pair" and not own and not profile:
+    if verb == "pair" and not own and not profile and not timing:
         pairs = Path.home() / ".openchamber-nsh/land/pairs"
         pairs.mkdir(exist_ok=True)
         receipt = pairs / (f"{tree}.held.json" if held else f"{tree}.json")
@@ -1009,6 +1026,12 @@ def compare(name, root, arguments, extra, tree, receipt, reference=None):
 
 
 def evidence(worker, arguments, code, name, tree, receipt, to=None):
+    if "--timing" in arguments:
+        if code == 11:
+            print("Not every play counts, so read the reasons above before you use a number.")
+        if code in (0, 11):
+            print("Times only: no landing receipt, and one you already have stays.")
+        return 1 if code == 11 else code
     if code in (0, 10, 11):
         parent = Path(tempfile.gettempdir()) / "nsh-loop" / name
         parent.mkdir(parents=True, exist_ok=True)

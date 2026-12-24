@@ -12,6 +12,7 @@ Run `~/.openchamber-nsh/loop` in a [landing copy](../START.md). It sends the cha
 | `loop gate` | the landing queue would take this change by itself: types, lint, new comments, file sizes | 23 s at load 13 |
 | `loop pair SCENARIO` | React and NSH do the same, and move the same | 16 s for a look, 60 s for six recorded movements |
 | `loop pair SCENARIO --profile` | [which functions take the time](#where-the-time-goes), with the names of the engine's | |
+| `loop pair SCENARIO --timing` | [how long React and NSH take](#how-long-it-takes), on the engine that people get | |
 | `loop probe` | what one step does in React and NSH, for [finding the steps of a scenario](#take-single-steps) | 30 to 45 s to open, 4 to 8 s a step |
 | `loop recapture UNIT...` | what React measures for these units now, stored for the tests | 45 s for one unit in light and dark, about 10 s for each further one |
 | `loop view` | forwards the worker ports until Ctrl+C; open the printed local URLs yourself after `show` | |
@@ -232,6 +233,33 @@ The functions of the engine have their Rust names there. The page plays the same
 - Scripts keep the short names of their bundle. Workers are not recorded.
 - A profile costs time, so it gives no landing receipt, and one you already have stays. It runs only on the build server and not with `--held`. Without `--profile` nothing changes.
 - A scenario with a time limit of its own, as in `switch.mjs`, can fail here only because of the profile. The profile is still complete up to there.
+
+## How long it takes
+
+```sh
+loop pair SCENARIO --only NAME --timing            # three plays of each app; --plays 5 for more
+```
+
+An ordinary pair runs NSH on an engine that compiles fast and runs slowly, so its times say nothing about the app. `--timing` runs your code on the engine that the landing queue built for the base of your copy, the same files as in the preview. React and NSH take turns and never play at the same time. The table has the middle value of all plays, and the lowest and highest in brackets:
+
+- `whole scenario`: seconds from opening the page to the last step. The waits that the scenario itself makes count too, so a step says more.
+- `main thread busy`: seconds of processor time that the page's main thread used. It suffers less from a busy server than the clock does.
+- `longest gap between frames`: for each `motion` of the scenario. Pictures and the look at every line are off here, because they cost time themselves.
+- `step`: what the scenario marks itself. In an ordinary pair the mark changes nothing:
+
+```js
+await side.timed("open the chat", async () => { await side.click({ text: "Issues and PRs" }); await side.waitText("first line") })
+```
+
+`waitText` and `wait` look every 100 ms, so a step that ends with one is up to 100 ms too long.
+
+Compare the ranges, not only the middle values. If those of two versions overlap, play more or wait for a lower server load, which stands beside each play. A play that failed, or in which the page ran another engine file, does not count, and the command then ends with 1. If the server ran out of memory and paused the command, none of its times count: it says so and ends with 3.
+
+- An edit of our Rust or the engine cannot be timed: only the queue builds the fast engine. The command says so at once and ends with 2. Land the Rust first, or time the TypeScript in a copy without it.
+- Each seal keeps the queue's package in `tips/COMMIT/timed`. For an older base the command asks for `loop update` once the queue has deleted that package.
+- Your code is bundled as for `loop show`, not linked as in a full package, so the start of the page can differ a little from the preview's.
+- It runs only on the build server, gives no landing receipt and leaves one you have alone. It does not go with `--held`, `--sides`, `--before` or `--profile`.
+- If your code uses a part of the engine that the package lacks, or you changed a picture or a language file, it says `NOT IN THESE TIMES` and names them.
 
 ## How it works
 

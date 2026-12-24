@@ -1,8 +1,9 @@
 // Plays scenarios in both apps, each on a server of its own, and prints what each did: `same` or `DIFF` per fact.
-//   node play.mjs <file>.mjs [--only a,b] [--sides react,nsh] [--theme dark] [--held] [--profile]
+//   node play.mjs <file>.mjs [--only a,b] [--sides react,nsh] [--theme dark] [--held] [--profile] [--timing [--plays 3]]
 // Sides: react, nsh (your checkout), tip (the branch tip without your edits), before (a fixed version).
 // --held: the page's time stands still from the first recorded movement on and passes a frame at a time (README, "A held clock").
 // --profile: each app plays by itself and leaves a CPU profile, which profile.mjs then reads. No verdict for a receipt.
+// --timing: only how long each app takes, played several times (timing.mjs). No verdict.
 // A file exports `scenarios`: [{ name, width?, height?, touch?, reducedMotion?, query?, run(side, ctx) }].
 // side.mjs plays one app. The apps play at the same time, and one after the other where movement is recorded.
 import { spawn } from "node:child_process"
@@ -14,11 +15,12 @@ import process from "node:process"
 import { createInterface } from "node:readline"
 import { fixedNow, launch, MARK, oneLine, openSide, wait, WORK } from "./driver.mjs"
 import { compareMotion, frozen } from "./motion.mjs"
+import { takeTimes } from "./timing.mjs"
 
 const argv = process.argv.slice(2)
 const option = (name, usual) => { const index = argv.indexOf(`--${name}`); return index < 0 ? usual : argv[index + 1] }
 const file = argv[0], sides = option("sides", "react,nsh").split(","), theme = option("theme", "dark")
-const held = argv.includes("--held"), profile = argv.includes("--profile")
+const held = argv.includes("--held"), profile = argv.includes("--profile"), timing = argv.includes("--timing")
 const only = option("only", "").split(",").filter(Boolean)
 const out = join(WORK, "out", basename(file, ".mjs"))
 rmSync(out, { recursive: true, force: true })
@@ -67,7 +69,7 @@ const alone = profile || moves(resolve(file))
 /** One app's player, inside the mount where the app's own server has its chats and project at the usual path. */
 const player = (kind) => {
   const stand = join(WORK, "stands", kind), { pid } = JSON.parse(readFileSync(join(stand, "stand.json"), "utf8"))
-  const given = JSON.stringify({ theme, touch: picked.every((scenario) => scenario.touch), out, now: fixedNow(), held, profile })
+  const given = JSON.stringify({ theme, touch: picked.every((scenario) => scenario.touch), out, now: fixedNow(), held, profile, timing })
   const own = spawn("sudo", ["-n", "nsenter", `--mount=/proc/${pid}/ns/mnt`, "setpriv", "--reuid", String(process.getuid()), "--regid", String(process.getgid()), "--init-groups",
     "env", "-i", ...Object.entries({ ...process.env, LOOP_STAND: stand }).map(([key, value]) => `${key}=${value}`), "node", join(import.meta.dirname, "side.mjs"), resolve(file), kind, given], { stdio: ["pipe", "pipe", "inherit"] })
   let answer, said = []
@@ -93,6 +95,15 @@ const TRIES = 3
 const LEFT = /^\[bootstrap\] environment initialization failed for (\S+\/oc-data\/chats\/[\d-]+\/session-[\da-f-]+) OpencodeApiError: \S+ failed: Location not found: \1\s/
 const lostRace = ({ react, ...others }) => react?.messages.length > 0 && react.error === undefined && react.messages.every((message) => LEFT.test(message))
   && Object.values(others).every(({ error, messages }) => error === undefined && !messages.length)
+if (timing) {
+  const engine = JSON.parse(readFileSync(join(WORK, "timing.json"), "utf8"))
+  const play = (kind, scenario, more) => players[kind].play({ name: scenario.name, attempt: 1, done: [], alone: true, more })
+  let whole = false
+  try {
+    whole = await takeTimes({ scenarios: picked, sides, plays: Number(option("plays", 3)), play, lost: (kind, result) => lostRace({ [kind]: result }), engine })
+  } finally { await Promise.all(Object.values(players).map(({ end }) => end())) }
+  process.exit(whole ? 0 : 11)
+}
 try {
   for (const [number, scenario] of picked.entries()) {
     const notes = {}, motions = {}, films = {}, stops = {}, before = errors

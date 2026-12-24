@@ -58,6 +58,7 @@ export class Side {
     this.exceptions = []
     this.late = []
     this.frames = 0
+    this.steps = []
     page.client.on("Runtime.exceptionThrown", ({ exceptionDetails }) => {
       this.exceptions.push((exceptionDetails?.exception?.description ?? exceptionDetails?.text ?? "uncaught browser exception").slice(0, 400))
     })
@@ -144,6 +145,15 @@ export class Side {
     await this.onFrame?.(at)
   }
 
+  /** Does `action` and gives back what it returns. `loop pair --timing` prints how long it took; elsewhere this changes nothing. */
+  async timed(label, action) {
+    const used = await this.busy?.(), began = performance.now()
+    const answer = await action()
+    const ms = performance.now() - began
+    if (this.busy) this.steps.push([label, ms, (await this.busy() - used) * 1000])
+    return answer
+  }
+
   /** Waits as `wait` does. On a held clock that much time passes for the page, however long it takes. */
   async pause(ms) {
     if (!this.going) return wait(ms)
@@ -161,7 +171,8 @@ export class Side {
   async record(root, ms, contents, action) {
     const recorded = this.evaluate(`window.__kit.record(${JSON.stringify(root)}, ${ms}, ${contents})`)
     recorded.catch(() => undefined) // An action that throws closes the page; the action's own error is the one to show.
-    if (this.going) await this.evaluate("1") // The recorder listens before the first input is sent.
+    // The recorder listens before the first input is sent. A busy page can take a key before an earlier evaluate, which Chrome sends another way.
+    await this.evaluate("1")
     await action()
     if (this.going) {
       let done = false
