@@ -74,6 +74,7 @@ import { isZoneExposed, messageBoxKeepsFocus } from './zoneInteractiveContext';
 import { ContextZoneWindowButtons } from './ContextZoneWindowButtons';
 import { REPOSITORY_KIND_ICONS } from '@/components/references/referencePickerItems';
 import { ContextPanelRevealMenuItem } from './ContextPanelRevealMenuItem';
+import { useFileReveal } from '@/hooks/useFileReveal';
 
 const CONTEXT_PANEL_MIN_WIDTH = 320;
 const CONTEXT_CHAT_MIN_WIDTH = 320;
@@ -724,11 +725,10 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
     return registerCloseTabTarget(() => closeTabsKeepingDrafts([shortcutClosableTabId]), panelRef);
   }, [closeTabsKeepingDrafts, shortcutClosableTabId]);
 
+  const { canReveal, revealLabelKey, handleRevealPath } = useFileReveal(effectiveDirectory);
   const renderTabContextMenu = React.useCallback(
     (args: { id: string; index: number; allIds: string[]; close: () => void }): React.ReactNode => {
-      if (!directoryKey) {
-        return null;
-      }
+      if (!directoryKey) return null;
       const { id, index, allIds, close } = args;
       const targetTab = tabs.find((tab) => tab.id === id);
       const filePath = targetTab?.mode === 'file' ? targetTab.targetPath : undefined;
@@ -761,7 +761,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
               <ContextMenuItem onClick={() => copyPath(getRelativePathLabel(filePath, effectiveDirectory), true)}>
                 <Icon name="file-copy-2" className="me-2 size-4" /> {t('filesView.tree.menu.copyRelativePath')}
               </ContextMenuItem>
-              <ContextPanelRevealMenuItem filePath={filePath} directory={effectiveDirectory} />
+              {canReveal && <ContextPanelRevealMenuItem filePath={filePath} labelKey={revealLabelKey} onReveal={handleRevealPath} />}
               <ContextMenuSeparator />
             </>
           )}
@@ -796,7 +796,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
         </>
       );
     },
-    [activeTab, closeTabsKeepingDrafts, directoryKey, effectiveDirectory, isRtl, t, tabs, variant],
+    [activeTab, canReveal, closeTabsKeepingDrafts, directoryKey, effectiveDirectory, handleRevealPath, isRtl, revealLabelKey, t, tabs, variant],
   );
 
   const handleTabDragOut = React.useCallback((tabId: string, isOutside: (point: { x: number; y: number }) => boolean) => {

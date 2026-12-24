@@ -21,7 +21,7 @@ import { useGuestActions } from '@/hooks/useGuestSurfaces';
 import { useI18n } from '@/lib/i18n';
 
 export function useFileTreeRendering({ externalActions, fileDirectory, fileOpening, operations, scope, tabs, uploads, alwaysShowActions, files, guestActions, isBrowserClient, isMobile, t }: {
-  externalActions: Pick<ReturnType<typeof useFileExternalActions>, 'canReveal' | 'handleRevealPath'>;
+  externalActions: Pick<ReturnType<typeof useFileExternalActions>, 'canReveal' | 'revealLabelKey' | 'handleRevealPath'>;
   fileDirectory: Pick<ReturnType<typeof useFileDirectory>, 'childrenByDir' | 'loadDirectory' | 'loadErrorsByDir' | 'loadedDirsRef' | 'refreshDirectory'>;
   fileOpening: Pick<ReturnType<typeof useFileOpening>, 'handleSelectFile'>;
   operations: Pick<ReturnType<typeof useFileOperations>, 'canCreateFile' | 'canCreateFolder' | 'canDelete' | 'canRename' | 'handleOpenDialog'>;
@@ -35,7 +35,7 @@ export function useFileTreeRendering({ externalActions, fileDirectory, fileOpeni
   isMobile: boolean;
   t: ReturnType<typeof useI18n>['t'];
 }) {
-  const { canReveal, handleRevealPath } = externalActions;
+  const { canReveal, revealLabelKey, handleRevealPath } = externalActions;
   const { childrenByDir, loadDirectory, loadErrorsByDir, loadedDirsRef, refreshDirectory } = fileDirectory;
   const { handleSelectFile } = fileOpening;
   const { canCreateFile, canCreateFolder, canDelete, canRename, handleOpenDialog } = operations;
@@ -108,6 +108,7 @@ export function useFileTreeRendering({ externalActions, fileDirectory, fileOpeni
             setRightClickMenuPath={setRightClickMenuPath}
             onSelect={handleSelectFile}
             onToggle={toggleDirectory}
+            revealLabelKey={revealLabelKey}
             onRevealPath={handleRevealPath}
             onOpenDialog={handleOpenDialog}
             canUpload={canUpload && !isUploading}

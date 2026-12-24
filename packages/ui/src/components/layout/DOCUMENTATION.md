@@ -16,8 +16,11 @@ Project knowledge in a machine session uses the same Git identity match as the s
 The menu of a file tab in `ContextPanel.tsx` acts on the right-clicked tab,
 including when it is inactive. Copy relative path uses the current project
 directory (`contextPanelPaths.ts`, which also labels same-named tabs); reveal
-shows only where the file tree offers it (`files.revealPath` outside a browser
-client). VS Code does not mount `ContextPanel`, so it has no such menu.
+shows where the file tree offers it (`hooks/useFileReveal.ts`: the server offers
+it, its files are on this computer and it reports a file manager). The panel
+asks the server while it is mounted, not when the menu opens: an item arriving
+late would shift Close under the pointer. VS Code does not mount `ContextPanel`,
+so it has no such menu.
 
 ## Context panel file tabs
 
