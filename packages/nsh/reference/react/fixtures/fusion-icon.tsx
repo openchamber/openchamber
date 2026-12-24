@@ -11,7 +11,7 @@ export function FusionIconFixture() {
         {fusionIconStates.map(({ id, width, direction, props }) => (
           <div key={id} dir={direction} data-testid={`${id}-frame`} style={{ width }}>
             <Tag id={id}>
-              <FusionIcon {...props} />
+              <FusionIcon className="size-4" {...props} />
             </Tag>
           </div>
         ))}

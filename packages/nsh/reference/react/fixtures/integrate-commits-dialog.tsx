@@ -58,7 +58,7 @@ function Opened() {
       popup.querySelector('[data-slot="dialog-header"]')?.setAttribute("data-testid", "integrate-header");
       popup.querySelector('[data-slot="dialog-title"]')?.setAttribute("data-testid", "integrate-title");
       popup.querySelector('[data-slot="dialog-description"]')?.setAttribute("data-testid", "integrate-description");
-      if (!inputs.source && inputs.conflicts.length === 0) popup.querySelector(".typography-meta")?.setAttribute("data-testid", "integrate-empty");
+      if (!inputs.source && inputs.conflicts.length === 0) popup.querySelector(".typography-meta:not([data-slot])")?.setAttribute("data-testid", "integrate-empty");
       popup.querySelector("section")?.setAttribute("data-testid", "integrate-section");
       const cards = popup.querySelector(".flex.flex-col.gap-3")?.children ?? [];
       Array.from(cards).forEach((card, index) => {

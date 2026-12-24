@@ -27,7 +27,7 @@ export function AccountConsentPromptFixture() {
 
   return (
     <View testID="fixture" class="flex-1 w-full bg-background text-foreground" style={{ direction: state.direction }}>
-      <View testID={`${state.id}-frame`} class="flex-1 w-full">
+      <View testID={`${state.id}-frame`} class="bg-background flex-1 w-full">
         {locale() === state.locale ? (
           <AccountConsentPrompt testID={state.id} current={current()} answering={answering()} failed={failed()} answer={answer} bottomSheet={state.bottomSheet ?? false} />
         ) : null}

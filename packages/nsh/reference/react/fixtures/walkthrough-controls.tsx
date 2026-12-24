@@ -10,7 +10,8 @@ import {
   WalkthroughStepMenu,
 } from "@/components/views/walkthrough/WalkthroughControls";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { I18nProvider, LOCALES } from "@/lib/i18n";
+import { I18nProvider } from "@/lib/i18n";
+import { LOCALES } from "@/lib/i18n/runtime";
 
 import { walkthroughControlsStates, walkthroughResultOf } from "../../../src/ui/walkthrough-controls.states";
 import type { WalkthroughControlsState } from "../../../src/ui/walkthrough-controls.states";

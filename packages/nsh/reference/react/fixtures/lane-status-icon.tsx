@@ -1,10 +1,10 @@
 import { LaneStatusIcon } from "@/components/multirun/LaneStatusIcon";
 import { PauseClock } from "@/components/ui/pause-clock";
-import { formatMessage, I18nProvider, LOCALES } from "@/lib/i18n";
+import { formatMessage, I18nProvider } from "@/lib/i18n";
 import { dict } from "@/lib/i18n/messages/ar";
 import { I18nContext } from "@/lib/i18n/react-context";
 import type { I18nContextValue } from "@/lib/i18n/react-context";
-import { LOCALE_LABEL_KEYS } from "@/lib/i18n/runtime";
+import { LOCALES, LOCALE_LABEL_KEYS } from "@/lib/i18n/runtime";
 
 import { laneStatusIconStates } from "../../../src/ui/lane-status-icon.states";
 import { Tagger } from "./tag";

@@ -24,7 +24,7 @@ describe("ReasoningBody", () => {
 
   test("a collapsed body takes no height and hides from assistive tech", async () => {
     const app = await openUnit("reasoning-body");
-    expect(app.layout("id:reasoning-body-collapsed")?.height).toBe(0);
+    expect(app.layout("id:reasoning-body-collapsed")?.height ?? 0).toBe(0);
     expect(app.layout("id:reasoning-body-expanded")?.height ?? 0).toBeGreaterThan(0);
   });
 

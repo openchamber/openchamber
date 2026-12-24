@@ -8,7 +8,7 @@ import { openUnit } from "../helpers/open-unit";
 
 type LayoutNode = {
   testID: string | null;
-  bounds: { height: number };
+  bounds: { width: number; height: number };
   background: string | null;
   text?: string | null;
 };
@@ -22,6 +22,11 @@ describe("UsageProgressBar", () => {
         for (const part of [id, `${id}-fill`]) {
           const expected = nodes.find((node) => node.testID === part);
           if (!expected) throw new Error(`Missing React reference node: ${part}`);
+          // A React box without area paints nothing, and the test engine keeps no layout for one.
+          if (expected.bounds.width === 0) {
+            expect({ part, drawn: app.layout(`id:${part}`) }).toEqual({ part, drawn: null });
+            continue;
+          }
           expectReactBox({
             id: part,
             height: app.layout(`id:${part}`)?.height,
@@ -38,6 +43,10 @@ describe("UsageProgressBar", () => {
       const track = app.layout(`id:${id}`);
       const selector = `id:${id}-fill`;
       const fill = app.layout(selector);
+      if (track && value === 0) {
+        expect({ id, fill }).toEqual({ id, fill: null });
+        continue;
+      }
       if (!track || !fill) throw new Error(`Missing progressbar layout: ${id}`);
       expect(track.height).toBe(props.className === "h-1.5" ? 6 : 10);
       expect(Math.abs(fill.width - track.width * value / 100)).toBeLessThanOrEqual(1);

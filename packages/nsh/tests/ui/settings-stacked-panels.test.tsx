@@ -30,6 +30,11 @@ describe("SettingsStackedPanels", () => {
       for (const { id } of settingsStackedPanelsStates) {
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
         if (!expected) throw new Error(`Missing React layout: ${id}`);
+        // A React box without area paints nothing, and the test engine keeps no layout for one.
+        if (expected.bounds.width === 0 || expected.bounds.height === 0) {
+          expect({ id, drawn: app.layout(`id:${id}`) }).toEqual({ id, drawn: null });
+          continue;
+        }
         expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
           id, height: expected.bounds.height, fill: expected.background,
         });
@@ -53,7 +58,7 @@ describe("SettingsStackedPanels", () => {
     expect(app.shows(`id:${unit}-missing >> label:Pairing link`)).toBe(false);
     expect(app.shows(`id:${unit}-missing >> label:UI password, if it has one`)).toBe(false);
     expect(app.layout(`id:${unit}-missing`)?.height).toBe(app.layout(`id:${unit}-base`)?.height);
-    expect(app.layout(`id:${unit}-empty`)?.height).toBe(0);
+    expect(app.layout(`id:${unit}-empty`)?.height ?? 0).toBe(0);
     expect(probeCount(app, `${unit}-base-pairing-focus`)).toBe(0);
 
     const height = app.layout(`id:${focus}`)?.height;

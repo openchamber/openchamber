@@ -7,7 +7,7 @@ type FolderGonePaneState = {
   props: Omit<FolderGonePaneProps, "testID">;
 };
 
-export const folderGonePaneFrameHeight = 168;
+export const folderGonePaneFrameHeight = 260;
 
 export const folderGonePaneRows: readonly (readonly FolderGonePaneState[])[] = [
   [

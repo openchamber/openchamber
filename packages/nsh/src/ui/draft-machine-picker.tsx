@@ -313,7 +313,7 @@ function MachineSelect(props: DraftMachinePickerProps) {
                 onPress={() => pick(option, "pointer")}
                 onMouseEnter={() => active.set(option.id)}
                 onMouseLeave={() => { if (active() === option.id) active.set(null); }}
-                class={`relative max-w-[20rem] flex-row items-center gap-1.5 rounded-[9px] py-1.5 pe-8 ps-2 ${LABEL} hover:bg-interactive-hover ${active() === option.id ? "bg-interactive-hover" : ""}`}
+                class={`relative min-h-[34px] max-w-[20rem] flex-row items-center gap-1.5 rounded-[9px] py-1.5 pe-8 ps-2 ${LABEL} hover:bg-interactive-hover ${active() === option.id ? "bg-interactive-hover" : ""}`}
               >
                 <Icon name="server" class="size-3.5 text-muted-foreground" />
                 <Text class="min-w-0 shrink truncate" style={{ writingDirection: "auto" }}>{option.label}</Text>

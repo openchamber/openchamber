@@ -26,7 +26,7 @@ function state(
 }
 
 export const nestedRepoResolutionLocale = "de";
-export const nestedRepoResolutionFrameHeight = 160;
+export const nestedRepoResolutionFrameHeight = 184;
 
 export const nestedRepoResolutionRows = [
   [

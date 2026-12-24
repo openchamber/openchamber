@@ -18,7 +18,7 @@ export function GuestApprovalDialogFixture() {
 
   return (
     <View testID="fixture" class="flex-1 w-full bg-background text-foreground" style={{ direction: state.direction }}>
-      <View testID={`${state.id}-frame`} class="flex-1 items-start p-4">
+      <View testID={`${state.id}-frame`} class="bg-background flex-1 items-start p-4">
         {locale() === state.locale && guest() === null ? (
           <Button testID={`${state.id}-trigger`} label={t("settings.extensions.review")} size="sm" variant="outline"
             onPress={() => {

@@ -51,8 +51,8 @@ export function EmojiAutocomplete(props: EmojiAutocompleteProps) {
     const top = LIST_PADDING + selectedIndex() * ROW_HEIGHT;
     const bottom = top + ROW_HEIGHT;
     if (!scroller || viewport === 0) return;
-    if (top < scrollY) scroller.scrollTo({ y: top - LIST_PADDING, animated: false });
-    else if (bottom > scrollY + viewport) scroller.scrollTo({ y: bottom + LIST_PADDING - viewport, animated: false });
+    if (top < scrollY) scroller.scrollTo({ y: top, animated: false });
+    else if (bottom > scrollY + viewport) scroller.scrollTo({ y: bottom - viewport, animated: false });
   });
 
   props.ref?.({
@@ -86,7 +86,7 @@ export function EmojiAutocomplete(props: EmojiAutocompleteProps) {
         )}
         style={maxHeight === undefined ? props.style : { ...props.style, maxHeight }}
       >
-        <View class="min-h-0 flex-1" onLayout={(event) => { viewport = event.bounds.size.height; }}>
+        <View class="min-h-0 shrink" onLayout={(event) => { viewport = event.bounds.size.height; }}>
         <ScrollableOverlay
           ref={(ref) => {
             scroller = ref;
@@ -95,8 +95,7 @@ export function EmojiAutocomplete(props: EmojiAutocompleteProps) {
             scrollY = event.offset.y;
             viewport = event.size.height;
           }}
-          outerClass="min-h-0 flex-1"
-          fillContainer={false}
+          outerClass="shrink"
           contentClass="p-1"
         >
           {results().map((entry, index) => (
@@ -108,7 +107,7 @@ export function EmojiAutocomplete(props: EmojiAutocompleteProps) {
               onMouseEnter={() => selectedIndex.set(index)}
               class={cx("flex-row items-center gap-2 rounded-lg px-2 py-1.5", index === selectedIndex() ? "bg-interactive-selection" : null)}
             >
-              <Text class="w-5 shrink-0 text-center text-[16px] leading-[16px]">{entry.emoji}</Text>
+              <Text class="w-5 shrink-0 whitespace-nowrap text-center text-[16px] leading-[16px]">{entry.emoji}</Text>
               <Text class="min-w-0 truncate text-[13.5px] leading-[20px] text-foreground">{`:${entry.names[0]}:`}</Text>
             </View>
           ))}

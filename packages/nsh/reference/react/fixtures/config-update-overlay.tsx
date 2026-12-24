@@ -2,10 +2,10 @@ import { useEffect, useState } from "react";
 
 import { ConfigUpdateOverlay } from "@/components/ui/ConfigUpdateOverlay";
 import { finishConfigUpdate, startConfigUpdate } from "@/lib/configUpdate";
-import { formatMessage, LOCALES } from "@/lib/i18n";
+import { formatMessage } from "@/lib/i18n";
 import { dict } from "@/lib/i18n/messages/ar";
 import { I18nContext, type I18nContextValue } from "@/lib/i18n/react-context";
-import { LOCALE_LABEL_KEYS } from "@/lib/i18n/runtime";
+import { LOCALES, LOCALE_LABEL_KEYS } from "@/lib/i18n/runtime";
 
 import { configUpdateOverlayStates, longUpdateMessage } from "../../../src/ui/config-update-overlay.states";
 import { LogoProviders } from "./openchamber-logo";

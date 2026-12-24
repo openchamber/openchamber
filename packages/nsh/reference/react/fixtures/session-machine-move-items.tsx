@@ -3,11 +3,11 @@ import { useLayoutEffect, useState } from "react";
 import { closeMachineWorkDialog, useMachineWorkDialogs } from "@/components/machine-work/machineWorkDialogState";
 import { SessionMachineMoveItems } from "@/components/session/sidebar/sessions/SessionMachineMoveItems";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { formatMessage, LOCALES } from "@/lib/i18n";
+import { formatMessage } from "@/lib/i18n";
 import { dict as ar } from "@/lib/i18n/messages/ar";
 import { dict as en } from "@/lib/i18n/messages/en";
 import { I18nContext } from "@/lib/i18n/react-context";
-import { LOCALE_LABEL_KEYS } from "@/lib/i18n/runtime";
+import { LOCALES, LOCALE_LABEL_KEYS } from "@/lib/i18n/runtime";
 import { useNodesStore } from "@/lib/locations/nodes-store";
 import type { NodeMark } from "@/lib/locations/nodes-store";
 

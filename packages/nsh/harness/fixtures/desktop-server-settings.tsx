@@ -23,7 +23,7 @@ function Frame({ state }: { state: DesktopServerSettingsState }) {
             if (actions === "refresh-fails") throw new Error("offline");
           },
         }}
-        launchAtLogin={<Text testID={`${state.id}-launch-at-login`}>Launch at login</Text>}
+        launchAtLogin={<Text testID={`${state.id}-launch-at-login`} class="self-start">Launch at login</Text>}
         onSetKeepServerRunning={actions ? async (enabled) => {
           probe(`${state.id}:keep:${enabled}`)();
           const current = status();

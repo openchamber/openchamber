@@ -102,7 +102,9 @@ describe("DraftMachinePicker", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
     test(`draws React's heights and fills in ${scheme}`, async () => {
       const app = await openUnit(unit, { colorScheme: scheme });
-      expectReferenceBoxes(app, react);
+      expect(app.layout(id("draft-machine-picker-empty-frame"))?.height ?? 0).toBe(0);
+      // Without machines both apps draw nothing, and a box of no height has no style to read.
+      expectReferenceBoxes(app, react, ["draft-machine-picker-empty-frame"]);
     });
   }
 

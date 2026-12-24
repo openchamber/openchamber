@@ -66,8 +66,11 @@ describe("useCodeSelectionComment", () => {
           const expected = react.nodes.find((node: { testID: string }) => node.testID === testID);
           if (!expected) throw new Error(`React did not render ${testID}`);
           const query = target(testID);
-          expectReactBox({ testID, height: app.layout(query)?.height, fill: app.viewStyle(query)?.backgroundColor ?? null }, {
-            testID, height: expected.bounds.height, fill: expected.background,
+          // The popup is a frame around its glass surface. React has one node for both, or two that share an id.
+          const surface = testID === id ? `id:${id}-${state.open ? "field-field" : "pill"}` : query;
+          const glass = react.nodes.find((node) => node.testID === testID && node.background) ?? expected;
+          expectReactBox({ testID, height: app.layout(query)?.height, fill: app.viewStyle(surface)?.backgroundColor ?? null }, {
+            testID, height: expected.bounds.height, fill: glass.background,
           });
           if (expected.text) expect(app.texts()).toContain(expected.text);
         }

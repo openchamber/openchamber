@@ -1,4 +1,5 @@
 import { expectReactBox } from "../helpers/react-box";
+import { expectReactText } from "../helpers/react-text";
 import { describe, expect, test } from "nsh/test";
 
 import { emojiAutocompleteStates } from "../../src/ui/emoji-autocomplete.states";
@@ -32,7 +33,7 @@ describe("EmojiAutocomplete", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("emoji-autocomplete");
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("rows read ':name:' with the first row selected", async () => {

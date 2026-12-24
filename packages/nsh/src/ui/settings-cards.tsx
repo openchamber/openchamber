@@ -115,7 +115,7 @@ export function SettingsCard(props: SettingsCardProps) {
             {props.icon}
           </View>
           {present(props.badges) ? (
-            <View testID={part("badges")} class="min-w-0 flex-row flex-wrap justify-end gap-1">{props.badges}</View>
+            <View testID={part("badges")} class="min-w-0 shrink flex-row flex-wrap justify-end gap-1">{props.badges}</View>
           ) : null}
         </View>
         <View class={cx("mt-3 min-w-0", props.muted && "opacity-60")}>

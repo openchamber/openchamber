@@ -109,6 +109,7 @@ export function CodeSelectionCommentMenu(props: CodeSelectionCommentMenuProps) {
           commentMode={commentMode()}
           commentInput={(
             <InlineCommentInput
+              testID={props.testID ? `${props.testID}-field` : undefined}
               fileLabel={current().filePath}
               lineRange={{ start: current().quote.startLine, end: current().quote.endLine }}
               onTextChange={(text: string) => props.comments.setHasCommentText(text.trim().length > 0)}

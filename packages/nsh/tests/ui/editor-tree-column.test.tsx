@@ -22,6 +22,11 @@ describe("EditorTreeColumn", () => {
           expect({ id, shown: app.count(`id:${id}`) }).toEqual({ id, shown: 0 });
           continue;
         }
+        // A React box without area paints nothing, and the test engine keeps no layout for one.
+        if (expected.bounds.width === 0 || expected.bounds.height === 0) {
+          expect({ id, drawn: app.layout(`id:${id}`) }).toEqual({ id, drawn: null });
+          continue;
+        }
         expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
           id, height: expected.bounds.height, fill: expected.background,
         });

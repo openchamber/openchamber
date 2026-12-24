@@ -1,11 +1,11 @@
 import { useState } from "react";
 
 import { ToolRowBody } from "@/components/chat/message/parts/toolRow/ToolRowBody";
-import { formatMessage, LOCALES } from "@/lib/i18n";
+import { formatMessage } from "@/lib/i18n";
 import { dict } from "@/lib/i18n/messages/ar";
 import { I18nContext } from "@/lib/i18n/react-context";
 import type { I18nContextValue } from "@/lib/i18n/react-context";
-import { LOCALE_LABEL_KEYS } from "@/lib/i18n/runtime";
+import { LOCALES, LOCALE_LABEL_KEYS } from "@/lib/i18n/runtime";
 
 import { initialToolRowCompletion, toolRowBodyLocale, toolRowBodyProgress, toolRowBodyStates } from "../../../src/ui/tool-row-body.states";
 import type { ToolRowBodyState } from "../../../src/ui/tool-row-body.states";

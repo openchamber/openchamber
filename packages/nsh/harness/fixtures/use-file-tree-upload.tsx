@@ -51,7 +51,7 @@ export function FileTreeUploadFixture() {
 
   return (
     <View testID="fixture" class="w-full flex-1 bg-background text-foreground" style={{ direction: state.direction }}>
-      <View testID={`${id}-frame`} class="w-full flex-1 items-start p-4">
+      <View testID={`${id}-frame`} class="bg-background w-full flex-1 items-start p-4">
         <View class="items-start" accessibilityElementsHidden={upload.hasUploadConflicts}>
           {upload.canUpload ? (
             <Button testID={`${id}-choose`} variant="outline" disabled={upload.uploadingDirectory !== null}

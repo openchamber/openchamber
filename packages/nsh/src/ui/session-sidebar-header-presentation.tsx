@@ -165,9 +165,11 @@ function HeaderToggle(props: HeaderProps & {
         </TooltipContent>
       ) : undefined}
     >
-      <Text class="min-w-0 shrink truncate text-start text-[13.5px] leading-[20px] font-medium text-muted-foreground">
-        {props.label}
-      </Text>
+      {props.label ? (
+        <Text class="min-w-0 shrink truncate text-start text-[13.5px] leading-[20px] font-medium text-muted-foreground">
+          {props.label}
+        </Text>
+      ) : <View />}
       {props.preview ? (
         <Text testID={part(props.testID, "preview")} class="ms-1 shrink-0 rounded-full bg-interactive-selection px-1.5 text-[12px] leading-[17px] text-interactive-selection-foreground">
           {t("sessions.sidebar.sections.previewMark")}

@@ -51,6 +51,7 @@ export function ProjectsSidebar(props: ProjectsSidebarProps) {
 
   return (
     <SettingsSidebarLayout
+      testID={props.testID}
       variant="background"
       header={
         <View testID={part("header")} class="border-b border-border px-3 pt-4 pb-3">

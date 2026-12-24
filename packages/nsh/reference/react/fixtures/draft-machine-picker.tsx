@@ -1,6 +1,6 @@
 import { DirectionProvider } from "@base-ui/react/direction-provider";
 import { Popover } from "@base-ui/react/popover";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useState } from "react";
 
 import { DraftMachinePicker, MobileDraftMachineSheet, MobileDraftRemoteBranchSections } from "@/components/chat/composer/ui/DraftMachinePicker";
 import { Button } from "@/components/ui/button";
@@ -76,11 +76,11 @@ function DesktopFrame({ state, open, onOpenChange }: {
   onOpenChange: (open: boolean) => void;
 }) {
   const { id, direction, width, props, auto, labelClassName } = state;
-  const frame = useRef<HTMLDivElement>(null);
+  const [frame, setFrame] = useState<HTMLDivElement | null>(null);
   const [value, setValue] = useState(props.selectedValue);
   const selected = props.options.find((option) => option.id === value);
   return (
-    <div ref={frame} data-testid={`${id}-frame`} dir={direction} style={{ display: "flex", alignItems: "center", width }}>
+    <div ref={setFrame} data-testid={`${id}-frame`} dir={direction} style={{ display: "flex", alignItems: "center", width }}>
       <DirectionProvider direction={direction}>
         <Popover.Root>
           <Popover.Portal keepMounted container={frame} className="contents">
