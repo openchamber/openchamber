@@ -188,6 +188,21 @@ so a tooltip per button would keep a root per file. `DelegatedTooltip`
 carrying `data-row-tooltip`. The sidebar tree keeps a tooltip per row because it
 mounts only the rows in view.
 
+### Why both file trees build their row menu from one component
+
+The tree in the Files tab (`layout/sidebarFilesTree`) and the tree on mobile
+(`view/FileRow.tsx`) mount rows differently, but a row's menu is the same list
+of actions in the same order. Each tree used to build its own list, and they
+drifted: mobile listed Copy relative path and the Files tab did not. Both now
+render `FileTreeRowMenuItems`, which takes the item, separator and submenu
+elements of the menu library the tree opened (a dropdown for the row's button,
+a context menu for right-click), and the tree's own callbacks for rename,
+delete and upload. The actions that need a desktop app decide inside it.
+
+Each tree calls `useInitializeOpenInApps` when it mounts. It can be the only
+thing in its window that lists installed apps, and a scan started by opening
+the submenu would add items under the pointer.
+
 ### Why the end lane paints the row's colour under a mask
 
 The fade has to cover the name with exactly the colour of the row behind it,
