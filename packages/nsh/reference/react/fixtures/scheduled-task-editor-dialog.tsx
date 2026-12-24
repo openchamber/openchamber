@@ -14,20 +14,24 @@ const state = scheduledTaskEditorStateOf(new URLSearchParams(window.location.sea
 useProjectsStore.setState({ projects: [SCHEDULED_TASK_PROJECT] });
 useUIStore.setState({ isMobile: state.mobile });
 
+function tag(element: Element | null | undefined, id: string) {
+  if (element && element.getAttribute("data-testid") !== id) element.setAttribute("data-testid", id);
+}
+
 function tagDialog() {
   const dialog = document.querySelector('[role="dialog"]');
   if (!dialog) return;
-  dialog.setAttribute("data-testid", state.id);
-  dialog.querySelector('[data-slot="dialog-title"]')?.setAttribute("data-testid", `${state.id}-title`);
+  tag(dialog, state.id);
+  tag(dialog.querySelector('[data-slot="dialog-title"]'), `${state.id}-title`);
   const buttons = Array.from(dialog.querySelectorAll("button"));
   const save = buttons.at(-1);
   const cancel = buttons.at(-2);
-  save?.setAttribute("data-testid", `${state.id}-save`);
-  cancel?.setAttribute("data-testid", `${state.id}-cancel`);
-  cancel?.parentElement?.parentElement?.setAttribute("data-testid", `${state.id}-footer`);
-  dialog.querySelector('[aria-label][aria-pressed]')?.setAttribute("data-testid", `${state.id}-auto-accept`);
-  dialog.querySelector("textarea")?.setAttribute("data-testid", `${state.id}-prompt`);
-  dialog.querySelector("#sched-name")?.setAttribute("data-testid", `${state.id}-name`);
+  tag(save, `${state.id}-save`);
+  tag(cancel, `${state.id}-cancel`);
+  tag(cancel?.parentElement?.parentElement, `${state.id}-footer`);
+  tag(dialog.querySelector('[aria-label][aria-pressed]'), `${state.id}-auto-accept`);
+  tag(dialog.querySelector("textarea"), `${state.id}-prompt`);
+  tag(dialog.querySelector("#sched-name"), `${state.id}-name`);
 }
 
 function DialogTags() {
@@ -48,8 +52,6 @@ export function ScheduledTaskEditorDialogFixture() {
   return (
     <I18nProvider>
       <TooltipProvider>
-        <PortalsInFixture />
-        <DialogTags />
         <div dir={state.direction} style={SCHEDULED_TASK_EDITOR_FRAME}>
           <ScheduledTaskEditorDialog
             open={open}
@@ -60,6 +62,8 @@ export function ScheduledTaskEditorDialogFixture() {
             onSave={async () => undefined}
           />
         </div>
+        <DialogTags />
+        <PortalsInFixture />
       </TooltipProvider>
     </I18nProvider>
   );

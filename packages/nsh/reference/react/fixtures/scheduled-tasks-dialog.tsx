@@ -1,3 +1,5 @@
+import "./evening-clock";
+
 import { useLayoutEffect, useState } from "react";
 
 import { ScheduledTasksView } from "@/components/session/ScheduledTasksDialog";
@@ -30,7 +32,7 @@ function installScheduler() {
   window.fetch = async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : input, location.href);
     const match = /^\/api\/projects\/([^/]+)\/scheduled-tasks(?:\/([^/]+))?(?:\/([^/]+))?$/.exec(url.pathname);
-    if (!match) return url.pathname.startsWith("/api/") ? Response.json({}) : originalFetch(input, init);
+    if (!match) return url.pathname.startsWith("/api/") ? new Promise(() => {}) : originalFetch(input, init);
     const project = decodeURIComponent(match[1]);
     const taskId = match[2] ? decodeURIComponent(match[2]) : undefined;
     const method = init?.method ?? "GET";

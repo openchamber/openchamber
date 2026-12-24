@@ -70,7 +70,7 @@ const read = async (unit, theme) => {
       return { dir, meta }
     } catch (error) {
       // Vite reloads the page when it meets a dependency it has not prepared yet, and whatever was asked of it is lost.
-      if (attempt === 4 || !/changed during the read|Execution context|find context|navigated|no reply/.test(error.message)) throw error
+      if (attempt === 4 || !/changed during the read|0 nodes match|Execution context|find context|navigated|no reply/.test(error.message)) throw error
       console.log(`  again: ${error.message.slice(0, 120)}`)
     }
   }

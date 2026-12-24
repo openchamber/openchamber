@@ -16,6 +16,7 @@ Object.assign(comments, {
     ...state.shown,
     highlightRects: state.shown.highlightRects?.map((rect) => new DOMRect(rect.left, rect.top, rect.width, rect.height)) ?? null,
   },
+  setMenu: (menu: HTMLElement | null) => menu?.querySelector("button")?.setAttribute("data-testid", `${state.id}-comment`),
 });
 
 export function CodeSelectionCommentMenuFixture() {
@@ -25,10 +26,10 @@ export function CodeSelectionCommentMenuFixture() {
   return (
     <I18nProvider>
       <TooltipProvider>
-        <PortalsInFixture />
         <div dir={state.direction} style={CODE_SELECTION_FRAME}>
           <CodeSelectionCommentMenu comments={comments} filePath={state.shown.filePath} />
         </div>
+        <PortalsInFixture />
       </TooltipProvider>
     </I18nProvider>
   );

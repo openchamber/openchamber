@@ -1230,7 +1230,7 @@
     },
     "loop/README.md": {
       "executable": false,
-      "sha256": "1908e3ecbc9be78c6c482024df0e693ca4ba926959d94f32aa521944aabe9094"
+      "sha256": "2bd6f2ca12d2863df982917db848128b70fc9bcae7b88e51db37e116a3ef3311"
     },
     "loop/admission.py": {
       "executable": false,
@@ -1294,7 +1294,7 @@
     },
     "loop/recapture.mjs": {
       "executable": false,
-      "sha256": "59b24415f5d08f2f2ba580c365667bce1628ebcdb8efe65403c2c3ff23014fbd"
+      "sha256": "e5543a3360a297c82f84d49babe0706380181caeb7a088c71f7064f8353dd814"
     },
     "loop/registrations.mjs": {
       "executable": false,
