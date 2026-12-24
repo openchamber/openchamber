@@ -92,8 +92,10 @@ describe("PullStackRows", () => {
           await app.hover(`id:${hover}`);
           const row: ReactNode | undefined = reactLight.nodes.find((node: ReactNode) => node.testID === hover);
           const number: ReactNode | undefined = reactLight.nodes.find((node: ReactNode) => node.testID === `${hover}-number`);
-          expect(app.spanStyle(`id:${hover}-title`).color).toBe(row?.states?.hover?.color);
-          expect(app.spanStyle(`id:${hover}-number`).color).toBe(number?.color);
+          const title: ReactNode | undefined = reactLight.nodes.find((node: ReactNode) => node.testID === `${hover}-title`);
+          if (!row?.states?.hover || !title?.text || !number?.text) throw new Error(`React did not capture ${hover}`);
+          expect(app.spanStyle(`id:${hover}-title >> text:${title.text}`).color).toBe(row.states.hover.color);
+          expect(app.spanStyle(`id:${hover}-number >> text:${number.text}`).color).toBe(number.color);
         }
         if ("key" in step && step.key) await app.keyboard.press(step.key.toLowerCase());
         if ("waitFor" in step && step.waitFor) {

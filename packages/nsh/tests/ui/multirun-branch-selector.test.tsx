@@ -1,4 +1,4 @@
-import { expectReactBox } from "../helpers/react-box";
+import { expectReactBox, withoutTriggerSheen } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { LONG_BRANCH, multirunBranchSelectorStates } from "../../src/ui/multirun-branch-selector.states";
@@ -13,7 +13,7 @@ const disabled = new Set(["loading", "loading-status", "not-git", "no-directory"
 const prompt = "Select source branch...";
 
 describe("BranchSelector (multirun)", () => {
-  for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
+  for (const [scheme, react] of [["light", reactLight], ["dark", withoutTriggerSheen(reactDark)]] as const) {
     test(`every state is drawn where React draws one, with React's height and fill, ${scheme}`, async () => {
       const app = await openUnit("multirun-branch-selector", { colorScheme: scheme });
       for (const { id: stateID } of multirunBranchSelectorStates) {
@@ -25,7 +25,8 @@ describe("BranchSelector (multirun)", () => {
         expectReactBox({ id: stateID, height: app.layout(trigger)?.height, fill: style?.backgroundColor ?? null, opacity: style?.effectiveOpacity }, {
           id: stateID, height: expected.bounds.height, fill: expected.background, opacity: expected.effectiveOpacity,
         });
-        expect(app.spanStyle(trigger).color).toBe(expected.color);
+        expect(expected.text).toBeTruthy();
+        expect(app.spanStyle(`${trigger} >> text:${expected.text}`).color).toBe(expected.color);
       }
     });
   }
