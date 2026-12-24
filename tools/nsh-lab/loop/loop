@@ -130,7 +130,7 @@ def base_with_rust(root, tip):
     WAITED.setdefault("since", began)
     # One wait for the whole command, and none for a seal that takes suspiciously long.
     while time.time() - WAITED["since"] < 1200:
-        asked = call(root.name, ["tips"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
+        asked = call(root.name, ["tips"], stdout=subprocess.PIPE)
         if asked.returncode:
             break
         known = json.loads(asked.stdout)
@@ -160,7 +160,7 @@ def send(name, root, arguments, extra=None, version=None, reference=None, to=Non
     for _ in range(3):
         tip = known.get("tip")
         if tip and name == root.name and (better := base_with_rust(root, tip)) != tip:
-            if not call(root.name, ["advance", better, "--keep-own-kit"], stdin=subprocess.DEVNULL).returncode:
+            if not call(root.name, ["advance", better, "--keep-own-kit"]).returncode:
                 print(f"Your files have Rust that landed after {tip[:9]}. Moved your place to {better[:9]}, where it is compiled.", flush=True)
                 known, tip = {}, None
         before = known.get("tree") or ""

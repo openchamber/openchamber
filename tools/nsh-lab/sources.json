@@ -1266,7 +1266,7 @@
     },
     "loop/loop": {
       "executable": true,
-      "sha256": "7ac2771ab7abc8ea097b1926a354e9776c390807e33419651542a0c463d1e1ac"
+      "sha256": "a33adab72594fd384ad6af97c36573c8c3b6c6ec0acb6d2226755c04e3d91cfd"
     },
     "loop/motion.mjs": {
       "executable": false,
@@ -1378,7 +1378,7 @@
     },
     "loop/tests/test_base.py": {
       "executable": false,
-      "sha256": "9fa76061c12ca628a5900dd6e41dd3ec0f8cb1438e033458a6d1376187e3e1f3"
+      "sha256": "9dc702bb5aaa8ab6ccb38a84645dd7b0845770bd8d61545dc1808378dd6a368a"
     },
     "loop/tests/test_baseline.py": {
       "executable": false,

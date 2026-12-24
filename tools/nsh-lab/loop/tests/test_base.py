@@ -180,11 +180,15 @@ class LandedRustTests(unittest.TestCase):
         self.git("checkout", "-q", under)
         answers = iter(answers)
 
-        def call(name, arguments, **_):
-            self.asked.append(arguments)
+        def worker(command, input, **how):
+            # What `call` really passes on, because subprocess refuses some of it together.
+            self.assertNotIn("stdin", how)
+            self.asked.append(command[-1])
             sealed, coming = next(answers)
             return SimpleNamespace(returncode=0, stdout=json.dumps(dict(sealed=sealed, coming=coming, age=age)))
-        with mock.patch.object(loop, "call", call), mock.patch.object(loop.time, "sleep"), mock.patch.dict(loop.WAITED, clear=True), contextlib.redirect_stdout(io.StringIO()):
+        real = subprocess.run
+        run = lambda command, **how: worker(command, **how) if command[0] == "worker" else real(command, **how)
+        with mock.patch.object(loop, "WORKER", ["worker"]), mock.patch.object(loop.subprocess, "run", run), mock.patch.object(loop.time, "sleep"), mock.patch.dict(loop.WAITED, clear=True), contextlib.redirect_stdout(io.StringIO()):
             return loop.base_with_rust(Path("chat"), tip)
 
     def test_a_place_with_the_same_rust_stays_and_asks_nobody(self):
