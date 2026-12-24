@@ -2,9 +2,11 @@ import "../../src/host/install";
 
 import { mount, Text, View } from "nsh";
 
+import { toDirectoryKey } from "@/stores/config/directories";
 import { createEmptyDirectoryScopedConfig } from "@/stores/config/directorySnapshots";
 import { resolveBtwSelection, type BtwSelection } from "@/stores/useBtwStore";
 import { useConfigStore } from "@/stores/useConfigStore";
+import { useDirectoryStore } from "@/stores/useDirectoryStore";
 import { useUIStore } from "@/stores/useUIStore";
 import { useSelectionStore } from "@/sync/selection-store";
 
@@ -16,14 +18,14 @@ import { modelControlsSeed } from "../../src/ui/model-controls.states";
 import { fixtureCatalog } from "../../harness/model-catalog";
 
 bridgeI18n();
-useConfigStore.setState(JSON.parse(JSON.stringify({ ...modelControlsSeed, providers: fixtureCatalog(modelControlsSeed.providers) })));
-const active = useConfigStore.getState();
-useConfigStore.setState({
-  directoryScoped: {
-    ...active.directoryScoped,
-    [active.activeDirectoryKey]: { ...createEmptyDirectoryScopedConfig(active.providers, active.agents), providersLoaded: true, agentsLoaded: true },
-  },
-});
+const PROJECT = "/work/app";
+const catalog = { ...modelControlsSeed, providers: fixtureCatalog(modelControlsSeed.providers) };
+useConfigStore.setState(JSON.parse(JSON.stringify({
+  ...catalog,
+  activeDirectoryKey: toDirectoryKey(PROJECT),
+  directoryScoped: { [toDirectoryKey(PROJECT)]: { ...createEmptyDirectoryScopedConfig(), ...catalog } },
+})));
+useDirectoryStore.setState({ currentDirectory: PROJECT, hasPersistedDirectory: true });
 useUIStore.setState({ favoriteAgents: ["plan"], isMobile: false, isModelSelectorOpen: false });
 
 const FORK = "ses_fork";

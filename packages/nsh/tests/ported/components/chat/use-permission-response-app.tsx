@@ -1,4 +1,4 @@
-import { signal, Storage, Text, View } from "nsh";
+import { mount, signal, Storage, Text, View } from "nsh";
 
 import type { PermissionRequest } from "@/types/permission";
 import {
@@ -9,7 +9,7 @@ import {
 import type { PermissionColumn, PermissionResponseHost } from "../../../../src/ported/components/chat/usePermissionResponse";
 import { provide, useHook } from "../../../../src/state/hooks/use-hook";
 
-export default function PermissionResponseApp() {
+function PermissionResponseApp() {
   const unavailable = signal(false);
   const handlers = new Set<Parameters<PermissionResponseHost["subscribeShortcut"]>[0]>();
   const host: PermissionResponseHost = {
@@ -54,3 +54,5 @@ export default function PermissionResponseApp() {
     </View>
   );
 }
+
+mount(PermissionResponseApp);

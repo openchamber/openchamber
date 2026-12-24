@@ -82,7 +82,7 @@ describe("desktop bridge: windows", () => {
 
 describe("desktop bridge: deep links", () => {
   test("a session link waits until the main window asks for it", async () => {
-    const app = await open({ urlScheme: "openchamber://session/ses_abc?message=msg_1&host=box" });
+    const app = await open({ urlScheme: "openchamber-testbuild://session/ses_abc?message=msg_1&host=box" });
     await app.waitFor("id:desktop-main");
     expect(dispatched(app, "openchamber:open-session")).toEqual([]);
     expect(await invoke(app, "desktop_take_pending_session_links")).toMatchObject({ ok: true, value: [
@@ -90,14 +90,14 @@ describe("desktop bridge: deep links", () => {
     ] });
     expect(await invoke(app, "desktop_take_pending_session_links")).toMatchObject({ ok: true, value: [] });
 
-    await app.openWithUrl("openchamber://session/ses_next");
+    await app.openWithUrl("openchamber-testbuild://session/ses_next");
     expect(dispatched(app, "openchamber:open-session").map((entry) => [entry.windowId, entry.detail])).toEqual([
       ["main", { sessionId: "ses_next" }],
     ]);
   });
 
   test("pending session links reach the main window on their own when it never asks", async () => {
-    const app = await open({ urlScheme: "openchamber://session/ses_late", clock: {} }, { fallbackMs: "500" });
+    const app = await open({ urlScheme: "openchamber-testbuild://session/ses_late", clock: {} }, { fallbackMs: "500" });
     await app.waitFor("id:desktop-main");
     expect(dispatched(app, "openchamber:open-session")).toEqual([]);
     await app.clock!.runFor(600);
@@ -108,9 +108,10 @@ describe("desktop bridge: deep links", () => {
     const app = await open();
     await app.waitFor("id:desktop-main");
     await invoke(app, "desktop_take_pending_session_links");
-    await app.openWithUrl("openchamber://session/a/b?source=jump-list");
-    await app.openWithUrl("openchamber://session/not-a-session?source=jump-list");
-    await app.openWithUrl("openchamber://nothing/here");
+    await app.openWithUrl("openchamber-testbuild://session/a/b?source=jump-list");
+    await app.openWithUrl("openchamber-testbuild://session/not-a-session?source=jump-list");
+    await app.openWithUrl("openchamber-testbuild://nothing/here");
+    await app.openWithUrl("openchamber://session/ses_abc");
     expect(dispatched(app, "openchamber:open-session")).toEqual([]);
   });
 
@@ -118,7 +119,7 @@ describe("desktop bridge: deep links", () => {
     const app = await open();
     await app.waitFor("id:desktop-main");
     await invoke(app, "desktop_take_pending_session_links");
-    await app.openWithUrl("openchamber://notification/n1?session=ses_abc&host=box&message=msg_1");
+    await app.openWithUrl("openchamber-testbuild://notification/n1?session=ses_abc&host=box&message=msg_1");
     expect(dispatched(app, "openchamber:open-session").map((entry) => entry.detail)).toEqual([
       { sessionId: "ses_abc", messageId: "msg_1", runtimeKey: "host:box" },
     ]);
@@ -154,8 +155,8 @@ describe("desktop bridge: deep links", () => {
   test("an install link keeps only an https address", async () => {
     const app = await open();
     await app.waitFor("id:desktop-main");
-    await app.openWithUrl("openchamber://extensions/install?url=https%3A%2F%2Fexample.com%2Fext.json");
-    await app.openWithUrl("openchamber://themes/install?url=http%3A%2F%2Fexample.com%2Ftheme.json");
+    await app.openWithUrl("openchamber-testbuild://extensions/install?url=https%3A%2F%2Fexample.com%2Fext.json");
+    await app.openWithUrl("openchamber-testbuild://themes/install?url=http%3A%2F%2Fexample.com%2Ftheme.json");
     expect(await invoke(app, "desktop_take_pending_extension_installs")).toMatchObject({ ok: true, value: ["https://example.com/ext.json"] });
     expect(await invoke(app, "desktop_take_pending_theme_installs")).toMatchObject({ ok: true, value: [] });
   });
@@ -371,15 +372,9 @@ describe("desktop bridge: selection and theme files", () => {
   });
 
   test("the theme picker hands over the file's name, size and text, and nothing on cancel", async () => {
-    let picked: unknown[] = [{
-      name: "theme.jsonc",
-      size: 8,
-      file: {
-        text: async () => "// theme",
-        arrayBuffer: async () => new ArrayBuffer(0),
-      },
-    }];
-    const app = await open({ modules: { nsh: { "Picker.pickFiles": async () => picked } } });
+    let picked = [{ name: "theme.jsonc", data: new TextEncoder().encode("// theme") }];
+    const app = await open();
+    app.onPick(() => picked);
     await app.waitFor("id:desktop-main");
     expect(await invoke(app, "desktop_pick_theme_file")).toMatchObject({ ok: true, value: { name: "theme.jsonc", size: 8, text: "// theme" } });
     picked = [];

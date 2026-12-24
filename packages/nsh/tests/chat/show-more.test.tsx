@@ -5,7 +5,7 @@ const toggle = `id:${long}-toggle`;
 
 test("turning collapsible prompts off and on again with the transcript mounted brings Show more back", async () => {
   const app = await open("./show-more-app.tsx", {
-    platform: "macos", width: 1280, height: 800, host: { params: { fixtures: "tests/fixtures/transcript-small" } },
+    platform: "macos", width: 1280, height: 2400, host: { params: { fixtures: "tests/fixtures/transcript-small" } },
   });
   await app.waitFor(toggle);
   expect(app.layout(`id:${long}-text`)?.height).toBe(48);

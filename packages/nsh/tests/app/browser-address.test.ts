@@ -1,3 +1,5 @@
+import "../../src/host/install";
+
 import { describe, expect, test } from "nsh/test";
 
 import { DevTunnelUnavailableError } from "@/lib/browser/devTunnel";
@@ -5,6 +7,7 @@ import { DevTunnelUnavailableError } from "@/lib/browser/devTunnel";
 import { resolveBrowserAddress } from "../../src/app/browser/browser-data";
 
 const LOCAL = "http://localhost:5173/";
+const SPACE = "/spaces/0123456789ab";
 const resolver = (resolved: string, remote: boolean) => ({
   resolve: async () => resolved,
   reachesOnlyRemotely: () => remote,
@@ -24,10 +27,10 @@ describe("the browser panel's address resolution for a remote runtime or a space
   });
 
   test("with the shared modules, a space's local address is refused without a tunnel", async () => {
-    await expect(resolveBrowserAddress(LOCAL, "/spaces/test-space")).rejects.toThrow(DevTunnelUnavailableError);
+    await expect(resolveBrowserAddress(LOCAL, SPACE)).rejects.toThrow(DevTunnelUnavailableError);
   });
 
   test("with the shared modules, a public address loads as typed", async () => {
-    await expect(resolveBrowserAddress("https://example.invalid/docs", "/spaces/test-space")).resolves.toBe("https://example.invalid/docs");
+    await expect(resolveBrowserAddress("https://example.invalid/docs", SPACE)).resolves.toBe("https://example.invalid/docs");
   });
 });

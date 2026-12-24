@@ -3,6 +3,7 @@ import "../../src/host/install";
 import { Storage, Text, View, mount, signal } from "nsh";
 import { useEffect, useState } from "react";
 import { App as CapacitorApp } from "@capacitor/app";
+import { SecureStore } from "openchamber-native";
 
 import { nativeSecure } from "@/apps/mobileSecureStorage";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
@@ -14,7 +15,10 @@ import { onSurfaceAttentionChange } from "@/lib/surfaceAttention";
 import { type FocusedField, clearFocusedIfHeldBy, setFocused } from "../../src/host/focus";
 import { CapacitorException } from "../../src/host/capacitor/core";
 import { useHook } from "../../src/state/hooks/use-hook";
+import { restoreNativeErrors } from "../support/native-error";
 import { RUNS_KEY } from "./seam-keys";
+
+restoreNativeErrors(SecureStore);
 
 const runs: Record<string, number> = {};
 const log: string[] = [];

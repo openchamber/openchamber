@@ -2,7 +2,7 @@ import { describe, expect, open, test } from "nsh/test";
 import type { App } from "nsh/test";
 
 const stateOf = (app: App) => app.accessibility("id:state")?.name;
-const start = (params: Record<string, string> = {}) => open("./use-diff-view-tree-layout-app.tsx", { platform: "macos", host: { params } });
+const start = (params: Record<string, string> = {}) => open("./use-diff-view-tree-layout-app.tsx", { platform: "macos", width: 1280, height: 800, host: { params } });
 
 describe("useDiffViewTreeLayout", () => {
   test("a stored width below the minimum shows the minimum", async () => {

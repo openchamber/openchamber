@@ -1,9 +1,9 @@
 import { expect, open, test } from "nsh/test";
 
+import { nativeError } from "../support/native-error";
+
 // openchamber-native's SecureStore is stubbed with a map, so no test touches the machine's
-// keychain. A stub throws what the native module rejects with: an Error with its code.
-const nativeError = (code: string, fields: Record<string, unknown> = {}) =>
-  Object.assign(new Error(`stub ${code}`), { code, ...fields });
+// keychain. The fixture gives a stub's error the code the native module rejects with.
 
 test("SecureStorage keeps values in the native store under the key prefix and keeps each failure's kind", async () => {
   const store = new Map<string, string>([["openchamber.mobile.token.y", "foreign"]]);

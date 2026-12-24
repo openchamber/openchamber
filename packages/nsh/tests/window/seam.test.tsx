@@ -1,6 +1,7 @@
 import { describe, expect, open, test } from "nsh/test";
 import type { App } from "nsh/test";
 
+import { nativeError } from "../support/native-error";
 import { RUNS_KEY } from "./seam-keys";
 
 type Record = { runs: { [name: string]: number }; log: string[] };
@@ -11,7 +12,7 @@ const HOSTS = ["attention", "debounce", "device", "returns", "tablet"];
 // machine's keychain.
 const noKeychain = {
   "SecureStore.get": () => {
-    throw Object.assign(new Error("stub: no secret store"), { code: "ERR_FEATURE_UNAVAILABLE_ON_PLATFORM" });
+    throw nativeError("ERR_FEATURE_UNAVAILABLE_ON_PLATFORM");
   },
 };
 
@@ -117,9 +118,9 @@ describe("packages/ui code on NSH's window seam", () => {
     const app = await openApp("ios");
     await app.setLifecycle("background");
     await app.setLifecycle("active");
-    await app.openWithUrl("openchamber://session/7");
+    await app.openWithUrl("openchamber-testbuild://session/7");
     await app.clock?.runFor(100);
     const { log } = read(app);
-    for (const entry of ["state:false", "state:true", "url:openchamber://session/7"]) expect(log).toContain(entry);
+    for (const entry of ["state:false", "state:true", "url:openchamber-testbuild://session/7"]) expect(log).toContain(entry);
   });
 });

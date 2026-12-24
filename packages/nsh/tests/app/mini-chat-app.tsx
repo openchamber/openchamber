@@ -6,6 +6,7 @@ import type { GitByDirectory, MessageShell, PartShell, SessionShell, TranscriptC
 import type { Session } from "@/lib/opencode/model";
 import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 import { useProjectsStore } from "@/stores/useProjectsStore";
+import { useUIStore } from "@/stores/useUIStore";
 import { useSessionUIStore } from "@/sync/session-ui-store";
 
 import { probe } from "../../harness/probe";
@@ -22,6 +23,7 @@ const DIRECTORY = "/work/app";
 installComposerSync(DIRECTORY);
 bridgeI18n();
 const scenario = String(host.params.case ?? "session");
+useUIStore.setState({ allowPromptingSubagentSessions: scenario !== "read-only" });
 
 const sessions: ListedSession[] = [
   { id: "parent", title: "Parent session", updated: 1_700_000_000_000, busy: false, parentId: null, directory: DIRECTORY, projectId: "p1", created: 1_700_000_000_000, cost: 0 },

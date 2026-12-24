@@ -1,4 +1,4 @@
-import { signal, Storage, Text, View } from "nsh";
+import { mount, signal, Storage, Text, View } from "nsh";
 
 import type { GeneratedCommitMessage, GitCommitResult } from "@/lib/api/types";
 
@@ -7,7 +7,7 @@ import { useHook } from "../../../../../src/state/hooks/use-hook";
 
 const result: GitCommitResult = { success: true, commit: "hash", branch: "main", summary: { changes: 1, insertions: 1, deletions: 0 } };
 
-export default function CommitBoxApp() {
+function CommitBoxApp() {
   const directory = signal("/api");
   let resolveCommit: (result: GitCommitResult) => void = () => undefined;
   let rejectCommit: (error: Error) => void = () => undefined;
@@ -71,3 +71,5 @@ export default function CommitBoxApp() {
     </View>
   );
 }
+
+mount(CommitBoxApp);

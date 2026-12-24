@@ -3,8 +3,13 @@ import { Storage, Text, View, mount } from "nsh";
 import "../../src/host/install";
 
 import { SecureStorage } from "@aparajita/capacitor-secure-storage";
+import { SecureStore } from "openchamber-native";
 
 import { nativeSecure } from "@/apps/mobileSecureStorage";
+
+import { restoreNativeErrors } from "../support/native-error";
+
+restoreNativeErrors(SecureStore);
 
 type Rejection = { code?: string; data?: { reason?: string; status?: number } };
 

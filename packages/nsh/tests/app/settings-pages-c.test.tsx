@@ -1,6 +1,6 @@
 import { describe, expect, open, test } from "nsh/test";
 
-const openApp = (scenario: string) => open("./settings-pages-c-app.tsx", { platform: "macos", width: 1280, height: 900, params: { scenario } });
+const openApp = (scenario: string) => open("./settings-pages-c-app.tsx", { platform: "macos", width: 1280, height: 900, host: { params: { scenario } } });
 
 describe("settings pages on real stores: plugins, settings target, snippet replacement", () => {
   test("opening Plugins with no catalog loaded settles: the app goes quiet and takes a press instead of the draft hydration looping", async () => {

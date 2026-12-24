@@ -40,7 +40,7 @@ describe("useAutosave", () => {
 
   test("leaving a text field commits", async () => {
     const app = await start("saved");
-    await app.press("id:text");
+    await app.type("id:text", "a");
     await app.keyboard.press("tab");
     await app.waitUntil(() => logOf(app).length === 1);
   });
@@ -51,7 +51,7 @@ describe("useAutosave", () => {
     await app.waitUntil(() => logOf(app).length === 1);
     await app.press("id:request");
     await settle(app);
-    await app.press("id:resolve-stale");
+    await app.press("id:resolve-outdated");
     await app.waitUntil(() => logOf(app).length === 2);
     await app.press("id:resolve-ok");
     await settle(app);
@@ -81,7 +81,7 @@ describe("useAutosave", () => {
     await app.press("id:request");
     await settle(app);
     await app.press("id:unmount");
-    await app.press("id:resolve-stale");
+    await app.press("id:resolve-outdated");
     await settle(app);
     expect(logOf(app)).toEqual(["call:1"]);
     expect(failureTexts(app, "stale")).toEqual([]);

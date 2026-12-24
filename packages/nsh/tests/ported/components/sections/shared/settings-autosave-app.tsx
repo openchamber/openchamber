@@ -57,7 +57,7 @@ mount(() => (
   <View class="gap-2">
     {mounted() ? <Page /> : null}
     <Button id="resolve-ok" onPress={() => pending.shift()?.(AUTOSAVE_SAVED)} />
-    <Button id="resolve-stale" onPress={() => pending.shift()?.(autosaveFailed("stale"))} />
+    <Button id="resolve-outdated" onPress={() => pending.shift()?.(autosaveFailed("stale"))} />
     <Button id="resolve-refused" onPress={() => pending.shift()?.(autosaveFailed("second write refused"))} />
     <Button id="unmount" onPress={() => mounted.set(false)} />
     <Toaster />

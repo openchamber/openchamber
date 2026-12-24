@@ -1,4 +1,4 @@
-import { View, effect, signal, untracked } from "nsh";
+import { View, computed, effect, signal, untracked } from "nsh";
 import type { JSX, ViewRef } from "nsh";
 
 import type { FileCanvasHandle } from "@/components/views/files/fileCanvas";
@@ -113,10 +113,11 @@ export function useFileCanvas(input: UseFileCanvasInput): FileCanvas {
     toast.error(message);
   };
 
+  const openedKey = computed(() => (input.filePreviewRendering.showCanvas ? guestCanvasDocument(input)?.key ?? null : null));
   const canvasElement: JSX.Element = () => {
-    const opened = input.filePreviewRendering.showCanvas ? guestCanvasDocument(input) : null;
-    return opened ? (
-      <Each of={[opened.key]}>
+    const key = openedKey();
+    return key !== null ? (
+      <Each of={[key]}>
         {() => {
           const mounted = untracked(() => guestCanvasDocument(input));
           if (!mounted) return null;

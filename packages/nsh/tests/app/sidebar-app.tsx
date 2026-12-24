@@ -181,7 +181,7 @@ function App() {
       <Button id="draft" onPress={() => actions.openNewSessionDraft?.({ selectedProjectId: "p2" })} />
       <Button id="switch" onPress={() => actions.setActiveProjectIdOnly?.("p2")} />
       <Button id="save" onPress={() => actions.saveProject?.("p1", { label: "Renamed", icon: null, color: null, iconBackground: null, defaultAgent: null, defaultModel: null, defaultVariant: null })} />
-      <Button id="worktree" onPress={() => actions.openWorktreeDraft?.("/work/alpha-wt", true)} />
+      <Button id="worktree" onPress={() => actions.openWorktreeDraft?.("/work/alpha-wt", "p1")} />
       <Button id="worktrees-page" onPress={() => actions.openWorktreesPage?.("p1")} />
       <Button id="remove" onPress={() => actions.removeProject?.("p2")} />
       <Button id="persist" onPress={() => {

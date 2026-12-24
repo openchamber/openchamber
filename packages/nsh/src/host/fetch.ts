@@ -89,6 +89,7 @@ async function bridged(route: ServerRoute, input: FetchInput, init: RequestInit 
   } else if (method !== "GET" && method !== "HEAD") {
     bytes = new Uint8Array(await request.arrayBuffer());
   }
+  if (signal?.aborted) throw aborted(signal);
   const fileDownload = pathname === "/api/fs/raw" && target.searchParams.get("download") === "true";
   // The generated SDK subscribes without an Accept header. Buffering this never-ending response blocks the event reader.
   const eventStream = pathname === "/api/event";

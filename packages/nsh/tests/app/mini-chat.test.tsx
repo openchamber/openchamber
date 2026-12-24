@@ -8,7 +8,8 @@ const openMiniChat = (scenario: string) =>
 describe("the mini chat screen", () => {
   test("the header shows the session, its project and branch over the session's transcript", async () => {
     const app = await openMiniChat("session");
-    await app.waitUntil(() => app.texts().some((text) => text.startsWith("Worked")), { timeout: 5000 });
+    await app.waitUntil(() => app.texts().includes("Fake Model"), { timeout: 5000 });
+    expect(app.texts()).toContain("2.1s");
     expect(probeCount(app, "data.openSession:child")).toBe(1);
     expect(app.count("id:transcript")).toBe(1);
     expect(app.texts()).toContain("Child session");
@@ -23,6 +24,12 @@ describe("the mini chat screen", () => {
     expect(app.texts()).toContain("Send to child");
     await app.press("id:fake-composer");
     await app.waitUntil(() => probeCount(app, "source.send:child:hello") === 1);
+  });
+
+  test("a subagent session has no composer while prompting subagents is off", async () => {
+    const app = await openMiniChat("read-only");
+    await app.waitUntil(() => app.texts().includes("Subagent sessions cannot be prompted."));
+    expect(app.count("id:fake-composer")).toBe(0);
   });
 
   test("returning to the parent opens it in the mini chat itself", async () => {

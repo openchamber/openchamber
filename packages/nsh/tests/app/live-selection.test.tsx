@@ -3,7 +3,11 @@ import { describe, expect, open, test } from "nsh/test";
 import { probeCount } from "../helpers/open-unit";
 import { t } from "../../src/lib/i18n";
 
-const openApp = () => open("./live-selection-app.tsx", { platform: "macos", width: 1280, height: 800 });
+const openApp = async () => {
+  const app = await open("./live-selection-app.tsx", { platform: "macos", width: 1280, height: 800 });
+  await app.waitFor("id:select");
+  return app;
+};
 const FENCED = "```md\nthe quoted words\n```";
 
 describe("the text selection menu on a live answer", () => {
@@ -78,6 +82,6 @@ describe("the text selection menu on a live answer", () => {
     const app = await openApp();
     await app.press("id:select");
     await app.press("id:menu-ask");
-    await app.waitUntil(() => app.texts().includes(`btw ${FENCED}`));
+    await app.waitUntil(() => app.texts().includes(`btw ${FENCED}\n\n`));
   });
 });

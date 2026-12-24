@@ -52,6 +52,7 @@ function Body() {
 }
 
 const shell = startDesktopShell({
+  deepLinkScheme: "openchamber-testbuild",
   sessionLinkFallbackMs: Number(host.params.fallbackMs ?? 10_000),
   dispatch: (windowId, event, detail) => record({ kind: "dispatch", windowId, event, detail: detail ?? null }),
   openAppWindow: () => {

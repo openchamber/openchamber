@@ -2,8 +2,14 @@ import { expect, open, test } from "nsh/test";
 
 const line = (texts: string[], prefix: string) => texts.find((text) => text.startsWith(prefix)) ?? "";
 
+const openSidebar = async (options?: Parameters<typeof open>[1]) => {
+  const app = await open("./sidebar-app.tsx", options);
+  await app.waitFor("id:seed");
+  return app;
+};
+
 test("the sidebar reads the projects store: no projects asks to add one, projects replace that with their headers", async () => {
-  const app = await open("./sidebar-app.tsx");
+  const app = await openSidebar();
   await app.waitFor("id:sb-empty-projects");
   await app.press("id:sb-add-project");
   expect(line(app.texts(), "log:")).toContain("host:add-project");
@@ -13,7 +19,7 @@ test("the sidebar reads the projects store: no projects asks to add one, project
 });
 
 test("each project loads its sessions, Git, archived sessions once, and the OpenCode project list loads once", async () => {
-  const app = await open("./sidebar-app.tsx");
+  const app = await openSidebar();
   await app.press("id:seed");
   await app.waitFor("text:Alpha");
   const log = line(app.texts(), "log:");
@@ -25,7 +31,7 @@ test("each project loads its sessions, Git, archived sessions once, and the Open
 });
 
 test("seeded native lists show each project's root sessions; btw sessions stay out, a folder outside every project is checked", async () => {
-  const app = await open("./sidebar-app.tsx");
+  const app = await openSidebar();
   await app.press("id:seed");
   await app.press("id:seed-sessions");
   await app.waitFor("text:Alpha root");
@@ -37,7 +43,7 @@ test("seeded native lists show each project's root sessions; btw sessions stay o
 });
 
 test("a parent's subagent and review sessions nest under it and load as children when it expands", async () => {
-  const app = await open("./sidebar-app.tsx");
+  const app = await openSidebar();
   await app.press("id:seed");
   await app.press("id:seed-sessions");
   await app.waitFor("text:Alpha root");
@@ -48,7 +54,7 @@ test("a parent's subagent and review sessions nest under it and load as children
 });
 
 test("a root the server marks as a parent shows its chevron before its children load, and expanding loads them", async () => {
-  const app = await open("./sidebar-app.tsx");
+  const app = await openSidebar();
   await app.press("id:seed");
   await app.press("id:seed-lazy");
   await app.waitFor("text:Beta first");
@@ -58,19 +64,22 @@ test("a root the server marks as a parent shows its chevron before its children 
   expect(line(app.texts(), "log:")).toContain("load:children:b1");
 });
 
-test("a worktree group starts folded, as React's work groups do, and opens on its header", async () => {
-  const app = await open("./sidebar-app.tsx");
+test("a worktree group starts folded, as React's work groups do, and opens on its chevron", async () => {
+  const app = await openSidebar();
   await app.press("id:seed");
   await app.press("id:seed-git");
   await app.press("id:seed-sessions");
   await app.waitFor("text:Alpha root");
-  expect(app.texts()).not.toContain("Worktree task");
-  await app.press("text:feature");
-  await app.waitFor("text:Worktree task");
+  const named = () => app.texts().filter((text) => text === "Worktree task").length;
+  expect(named()).toBe(1);
+  await app.press("label:Expand feature");
+  await app.waitUntil(() => named() === 2);
+  await app.press("label:Collapse feature");
+  await app.waitUntil(() => named() === 1);
 });
 
 test("a discovered sibling checkout loads its own sessions and puts its tracked task in In work", async () => {
-  const app = await open("./sidebar-app.tsx", { host: { params: { worktreeInWork: true } } });
+  const app = await openSidebar({ host: { params: { worktreeInWork: true } } });
   await app.press("id:seed");
   expect(line(app.texts(), "log:")).not.toContain("load:sessions:/work/alpha-wt");
   await app.press("id:seed-git");
@@ -90,7 +99,7 @@ test("a discovered sibling checkout loads its own sessions and puts its tracked 
 });
 
 test("Customize sections opens a full panel beside the sidebar header with a reachable New section button", async () => {
-  const app = await open("./sidebar-app.tsx", { platform: "macos", width: 1000, height: 850, host: { params: { tallSections: true } } });
+  const app = await openSidebar({ platform: "macos", width: 1000, height: 850, host: { params: { tallSections: true } } });
   await app.press("id:seed");
   await app.press("id:sb-header-customize");
   const dialog = "role:dialog[Sidebar sections]";
@@ -112,7 +121,7 @@ test("Customize sections opens a full panel beside the sidebar header with a rea
 });
 
 test("pressing a session row selects it in the session store and tells the host", async () => {
-  const app = await open("./sidebar-app.tsx");
+  const app = await openSidebar();
   await app.press("id:seed");
   await app.press("id:seed-sessions");
   await app.waitFor("text:Beta first");
@@ -121,7 +130,7 @@ test("pressing a session row selects it in the session store and tells the host"
 });
 
 test("a project's new session opens a draft for that project and its folder, as React's header does", async () => {
-  const app = await open("./sidebar-app.tsx");
+  const app = await openSidebar();
   await app.press("id:seed");
   await app.waitFor("text:Alpha");
   await app.press("label:New session >> nth=0");
@@ -129,14 +138,14 @@ test("a project's new session opens a draft for that project and its folder, as 
 });
 
 test("Settings in the footer opens the settings dialog through the UI store", async () => {
-  const app = await open("./sidebar-app.tsx");
+  const app = await openSidebar({ height: 1400 });
   expect(app.texts()).toContain("settings:closed");
   await app.press("id:sb-footer-settings");
   await app.waitFor("text:settings:open");
 });
 
 test("the actions call the stores React's sidebar calls, then tell the host", async () => {
-  const app = await open("./sidebar-app.tsx");
+  const app = await openSidebar();
   await app.press("id:seed");
   await app.press("id:draft");
   expect(line(app.texts(), "log:")).toContain("store:close-surfaces|store:draft:p2:false|host:new:p2:-");
@@ -145,7 +154,7 @@ test("the actions call the stores React's sidebar calls, then tell the host", as
   await app.press("id:save");
   expect(line(app.texts(), "log:")).toContain("store:meta:p1:Renamed:null");
   await app.press("id:worktree");
-  expect(line(app.texts(), "log:")).toContain("store:draft:/work/alpha-wt:true|host:new:-:/work/alpha-wt");
+  expect(line(app.texts(), "log:")).toContain("store:draft:p1:true|host:new:p1:/work/alpha-wt");
   await app.press("id:worktrees-page");
   expect(line(app.texts(), "log:")).toContain("store:worktrees:p1");
   await app.press("id:remove");
@@ -153,14 +162,14 @@ test("the actions call the stores React's sidebar calls, then tell the host", as
 });
 
 test("the last session per project is read and written under React's storage key", async () => {
-  const app = await open("./sidebar-app.tsx");
+  const app = await openSidebar();
   expect(app.texts()).toContain("restored:p1=s1");
   await app.press("id:persist");
   await app.waitFor('text:stored:{"p2":"s9"}');
 });
 
 test("a live project whose sessions load only once the server is open still lists its row and sessions", async () => {
-  const app = await open("./sidebar-app.tsx");
+  const app = await openSidebar();
   await app.press("id:disconnect");
   await app.press("id:seed-relay");
   await app.waitFor("text:relay-desk");
@@ -172,7 +181,7 @@ test("a live project whose sessions load only once the server is open still list
 });
 
 test("a project lists as many sessions as the Settings batch size asks before Show more, as React's does", async () => {
-  const app = await open("./sidebar-app.tsx");
+  const app = await openSidebar();
   await app.press("id:seed");
   await app.press("id:seed-many");
   await app.waitFor("text:Beta fourth");
@@ -184,7 +193,7 @@ test("a project lists as many sessions as the Settings batch size asks before Sh
 });
 
 test("a found update adds the footer button, which opens the dialog and starts the download", async () => {
-  const app = await open("./sidebar-app.tsx", { height: 1400 });
+  const app = await openSidebar({ height: 1400 });
   expect(app.count("id:sb-footer-update")).toBe(0);
   await app.press("id:offer-update");
   await app.waitFor("id:sb-footer-update");
