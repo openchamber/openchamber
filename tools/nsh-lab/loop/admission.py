@@ -23,6 +23,9 @@ USUAL = dict(pair=(2.8, 2, 60), recapture=(2.5, 2, 120), rust=(5, 2, 300), bundl
 KNOWN, ENOUGH = 60, 5
 # Seconds in which a smaller command may pass one that does not fit.
 PATIENCE = 60
+# How much of what the running commands may still take counts. They peak one after another, hardly ever together.
+# All of it counted left half of the memory empty while a dozen commands waited.
+TOGETHER = 0.5
 # The processors of a command that has just started are not in the measured load yet.
 FRESH = 15
 # Seconds after which a record no longer lets everybody pass. Later records wait for it.
@@ -90,12 +93,14 @@ class Line:
         return {}
 
     def still_to_come(self, rows):
-        """GiB. Once a command is past the time in which its kind peaks, its own peak counts and not the usual one."""
-        more = 0
+        """GiB, at least enough for the one that may take most. Once a command is past the time in which its kind peaks, its own
+        peak counts and not the usual one."""
+        more = [0]
         for row in rows:
             settled = time.time() - row.get("since", time.time()) > row.get("settles", 0)
-            more += max(0, (min(row["need"], row.get("peak", row["need"])) if settled else row["need"]) - sum(map(self.held, row["units"])))
-        return more
+            more.append(max(0, (min(row["need"], row.get("peak", row["need"])) if settled else row["need"]) - sum(map(self.held, row["units"]))))
+        # A dozen copies start in one moment when a new base is ready. The spare part may cover their peaks, and nothing beyond it.
+        return max(*more, TOGETHER * sum(more), sum(more) - self.spare())
 
     def busy(self):
         """Processors in use over the last seconds, whoever uses them."""

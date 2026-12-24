@@ -143,13 +143,23 @@ class MemoryTests(unittest.TestCase):
         with mock.patch.object(self.worker, "unit_memory", lambda name: held.get(name, 0)):
             self.assertEqual(self.line.still_to_come([row]), 4)
             held.update(a=1, b=0.5)
-            self.assertEqual(self.line.still_to_come([row, row]), 5)
+            self.assertEqual([self.line.still_to_come([row] * several) for several in (1, 2, 4)], [2.5, 2.5, 5], "half of it all, and never less than one takes")
             row["since"] -= 61
             self.assertEqual(self.line.still_to_come([row]), 0.5)
             held["a"] = 9
             self.assertEqual(self.line.still_to_come([row]), 0)
             # A kit from before this file tells only these two.
             self.assertEqual(self.line.still_to_come([dict(need=2, units=["b"])]), 1.5)
+
+    def test_commands_that_start_together_fit_with_all_their_peaks(self):
+        with mock.patch.object(self.worker, "unit_memory", lambda name: 0):
+            for left, need in ((29, 2.8), (34, 5), (34, 6), (20, 1.5)):
+                line = self.worker.admission.Line(self.worker.build, lambda: left, lambda: 6.8, lambda name: 0, lambda name: 0)
+                rows = []
+                while len(rows) < 100 and left - line.still_to_come(rows) - line.spare() >= need:
+                    rows.append({**self.row(need), "units": ["a"], "settles": 60})
+                self.assertGreater(len(rows), 1)
+                self.assertLessEqual(len(rows) * need, left)
 
     def test_what_was_let_in_counts_until_its_process_ends(self):
         other = self.holder("types_ui")
