@@ -1,10 +1,12 @@
 import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
+import { PROBE_KEY } from "../../harness/probe";
 import { snippetAutocompleteStates } from "../../src/ui/snippet-autocomplete.states";
 import reactDark from "../../units/snippet-autocomplete/react.dark.layout.json";
 import reactLight from "../../units/snippet-autocomplete/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactText } from "../helpers/react-text";
 
 const states = [...snippetAutocompleteStates];
 type App = Awaited<ReturnType<typeof openUnit>>;
@@ -29,8 +31,9 @@ describe("SnippetAutocomplete", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("snippet-autocomplete");
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    // The source label is in capitals by style only.
+    const texts = app.texts().map((text) => (text === "USER" || text === "PROJECT" ? text.toLowerCase() : text));
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("a new name in a draft offers to save the draft first, and Enter on the row an arrow chose opens the dialog", async () => {
@@ -66,9 +69,9 @@ describe("SnippetAutocomplete", () => {
 
   test("Enter closes a list without a match instead of creating a snippet", async () => {
     const app = await openUnit("snippet-autocomplete");
-    await app.press("id:snippet-autocomplete-create-key-Enter");
-    expect(probeCount(app, "close:snippet-autocomplete-create")).toBe(1);
-    expect(app.texts().some((text) => text.startsWith("quick-create:snippet-autocomplete-create"))).toBe(false);
+    await app.press("id:snippet-autocomplete-save-draft-key-Enter");
+    expect(probeCount(app, "close:snippet-autocomplete-save-draft")).toBe(1);
+    expect(app.storage()[PROBE_KEY] ?? "").not.toContain("quick-create:snippet-autocomplete-save-draft");
   });
 
   test("an invalid name offers only 'Add new snippet'", async () => {

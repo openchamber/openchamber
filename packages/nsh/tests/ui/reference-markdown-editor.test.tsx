@@ -29,7 +29,9 @@ describe("ReferenceMarkdownEditor", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("reference-markdown-editor");
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    // React reads the editor's lines joined; NSH keeps them in the field's value.
+    const shown = (id: string | null) => (id && app.count(`id:${id}`) === 1 ? app.value(`id:${id}`)?.replaceAll("\n", "") : undefined);
+    for (const node of reactLight.nodes) if (node.text && shown(node.testID) !== node.text) expect(texts).toContain(node.text);
   });
 
   test("shows the Markdown source it was given", async () => {

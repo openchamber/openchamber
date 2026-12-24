@@ -153,6 +153,7 @@ export function ComposerEditor(props: ComposerEditorProps) {
   let pasting = false;
   const caret = signal<{ top: number; bottom: number; left: number } | null>(null);
   const focused = signal(false);
+  const composing = signal(false);
   const contentHeight = signal(props.initialLineHeight ?? DEFAULT_LINE_HEIGHT);
   const lineHeight = signal(props.initialLineHeight ?? DEFAULT_LINE_HEIGHT);
   const decorations = signal<InputDecoration[]>([]);
@@ -196,6 +197,7 @@ export function ComposerEditor(props: ComposerEditorProps) {
   cleanup(release);
   const bind = () => {
     release();
+    if (composing()) return;
     const keys = props.interceptKeys ?? DEFAULT_KEYS;
     const table: Record<string, () => void> = {};
     const options = { when: "always", forFocus: true, overFocused: true, repeat: true } as const;
@@ -208,6 +210,7 @@ export function ComposerEditor(props: ComposerEditorProps) {
   effect(() => {
     void props.interceptKeys;
     void props.passTab;
+    composing();
     if (untracked(focused)) untracked(bind);
   });
 
@@ -279,10 +282,12 @@ export function ComposerEditor(props: ComposerEditorProps) {
         }}
         onBlur={() => {
           focused.set(false);
+          composing.set(false);
           release();
           props.onBlur?.();
         }}
-        onSubmit={() => runKey("enter")}
+        onCompositionChange={(event) => composing.set(event.composing)}
+        onSubmit={() => { if (!untracked(composing)) runKey("enter"); }}
         onChange={({ value }) => {
           const inserted = insertedBetween(current, value);
           const caretAt = inserted.start + inserted.text.length;

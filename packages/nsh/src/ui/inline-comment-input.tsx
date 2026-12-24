@@ -165,6 +165,8 @@ export function InlineCommentInput(props: InlineCommentInputProps) {
   };
 
   let bindings: (() => void)[] = [];
+  const composing = signal(false);
+  let holdsFocus = false;
   const release = () => {
     for (const off of bindings) off();
     bindings = [];
@@ -172,6 +174,7 @@ export function InlineCommentInput(props: InlineCommentInputProps) {
   cleanup(release);
   const bindKeys = () => {
     release();
+    if (untracked(composing)) return;
     const options = { forFocus: true, when: "always", overFocused: true } as const;
     const picking = (key: string, otherwise?: () => void) => () => {
       const ctrlKey = key === "n" || key === "p";
@@ -190,15 +193,19 @@ export function InlineCommentInput(props: InlineCommentInputProps) {
   effect(() => {
     fieldPicker.isOpen();
     fieldPicker.passesTab();
-    if (bindings.length > 0) untracked(bindKeys);
+    composing();
+    if (holdsFocus) untracked(bindKeys);
   });
 
   let container: ViewRef | undefined;
   const focusIn = () => {
+    holdsFocus = true;
     bindKeys();
     if (container) props.onCommentFocus?.(container);
   };
   const focusOut = () => {
+    holdsFocus = false;
+    composing.set(false);
     release();
     props.onCommentFocus?.(null);
   };
@@ -272,6 +279,7 @@ export function InlineCommentInput(props: InlineCommentInputProps) {
           autoFocus
           value={text()}
           onChange={typeText}
+          onComposingChange={(active) => composing.set(active)}
           fieldRef={(ref) => { field = ref; }}
           onSelectionChange={({ start }) => {
             caret = start;

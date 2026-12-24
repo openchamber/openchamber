@@ -1,3 +1,4 @@
+import { PROBE_KEY } from "../../harness/probe";
 import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
@@ -141,6 +142,43 @@ describe("ReferencePreview", () => {
     const call = "reference-preview-edit:save:Renamed:Complete description from the host.";
     await app.waitUntil(() => probeCount(app, call) === 1);
     expect(app.count(title)).toBe(0);
+  });
+
+  test("Enter and Escape belong to the input method while the title composes", async () => {
+    const app = await openUnit("reference-preview", { platform: "linux" });
+    const title = target("edit", "title-input");
+    await app.press(target("edit", "edit"));
+    await app.clear(title);
+    await app.type(title, "Name");
+    await app.compose(title, "に");
+    await app.keyboard.press("enter");
+    await app.keyboard.press("escape");
+    expect(app.count(title)).toBe(1);
+    expect(app.storage()[PROBE_KEY] ?? "").not.toContain("reference-preview-edit:save");
+    await app.compose(title, "");
+    await app.keyboard.press("escape");
+    expect(app.count(title)).toBe(0);
+  });
+
+  test("the description takes Escape and Ctrl+Enter, but not while a word is composed", async () => {
+    const app = await openUnit("reference-preview", { platform: "linux" });
+    const body = target("edit", "body-editor");
+    const saves = () => app.storage()[PROBE_KEY] ?? "";
+    await app.press(target("edit", "edit"));
+    await app.type(body, " more");
+    await app.compose(body, "に");
+    await app.keyboard.press("escape");
+    await app.keyboard.press("ctrl+enter");
+    expect(app.count(body)).toBe(1);
+    expect(saves()).not.toContain("reference-preview-edit:save");
+    await app.compose(body, "");
+    await app.keyboard.press("escape");
+    expect(app.count(body)).toBe(0);
+    await app.press(target("edit", "edit"));
+    await app.type(body, " more");
+    await app.keyboard.press("ctrl+enter");
+    await app.waitUntil(() => saves().includes("reference-preview-edit:save:Preview layout:"));
+    expect(app.count(body)).toBe(0);
   });
 
   test("keeps the attempted title on rejection and blocks repeat saves while pending", async () => {

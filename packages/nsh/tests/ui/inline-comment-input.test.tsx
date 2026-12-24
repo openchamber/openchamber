@@ -1,3 +1,4 @@
+import { PROBE_KEY } from "../../harness/probe";
 import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import { expectReactText } from "../helpers/react-text";
@@ -74,6 +75,20 @@ describe("InlineCommentInput", () => {
     await app.waitFor("text:No snippets found");
     await app.keyboard.press("enter");
     expect(probeCount(app, `${id("line")}:onSave:see #123:42-42`)).toBe(1);
+  });
+
+  test("Enter and Escape belong to the input method while it composes", async () => {
+    const app = await openUnit(UNIT, { platform: "linux" });
+    const field = `id:${id("line")}-text-field`;
+    await app.type(field, "Name");
+    await app.compose(field, "に");
+    await app.keyboard.press("enter");
+    await app.keyboard.press("escape");
+    expect(probeCount(app, `${id("line")}:onCancel`)).toBe(0);
+    expect(app.storage()[PROBE_KEY] ?? "").not.toContain(`${id("line")}:onSave`);
+    await app.compose(field, "");
+    await app.keyboard.press("escape");
+    expect(probeCount(app, `${id("line")}:onCancel`)).toBe(1);
   });
 
   test("a save the owner refuses attaches no images", async () => {

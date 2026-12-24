@@ -1,4 +1,4 @@
-import { Clipboard, computed, effect, Image, keymap, openUrl, signal, Text, View } from "nsh";
+import { Clipboard, computed, effect, Image, openUrl, signal, Text, View } from "nsh";
 import type { JSX, ViewRef } from "nsh";
 
 import type { ReferenceCommentActions, ReferenceThreadActions } from "@/components/references/ReferenceComments";
@@ -48,6 +48,7 @@ import { DiffCount } from "./diff-count/diff-count";
 import { DropdownMenu, DropdownMenuRadioGroup, DropdownMenuRadioItem } from "./dropdown-menu/dropdown-menu";
 import { Icon } from "./icon";
 import { Input } from "./input/input";
+import { referenceTitleKeys } from "./reference-title-keys";
 import { PreviewDisplayMenu } from "./preview-display-menu";
 import { PreviewRefreshButton } from "./preview-refresh-button";
 import { PullStackRows } from "./pull-stack-rows";
@@ -548,20 +549,7 @@ function RepositoryPreview(props: RepositoryPreviewProps) {
     openEditor.set({ key, ...(props.textDraft ?? { title: props.reference.title, body: storedBody() }) });
   };
 
-  let unbindEditorKeys: (() => void) | undefined;
-  const bindEditorKeys = (singleLine: boolean) => {
-    unbindEditorKeys?.();
-    const save = () => void saveText();
-    unbindEditorKeys = keymap.bind(
-      singleLine ? { escape: cancelEditing, "mod+enter": save, enter: save } : { escape: cancelEditing, "mod+enter": save },
-      { when: "always", forFocus: true, overFocused: true },
-    );
-  };
-  const unbindKeys = () => {
-    unbindEditorKeys?.();
-    unbindEditorKeys = undefined;
-  };
-  effect(() => () => unbindKeys());
+  const titleKeys = referenceTitleKeys({ cancel: cancelEditing, save: () => void saveText() });
 
   effect(() => {
     const allowed = canReplyToReference(props.reference, props.detail);
@@ -719,8 +707,7 @@ function RepositoryPreview(props: RepositoryPreviewProps) {
               const current = editing();
               if (current) editDraft({ title: value, body: current.body });
             }}
-            onFocus={() => bindEditorKeys(true)}
-            onBlur={unbindKeys}
+            {...titleKeys}
             label={t("sourceBoard.edit.title")}
             placeholder={t("sourceBoard.edit.title")}
             disabled={saving()}
@@ -866,20 +853,19 @@ function RepositoryPreview(props: RepositoryPreviewProps) {
         <View testID={part(props.testID, "body")} class="min-w-0 flex-1">
           {editing() ? (
             <>
-              <View onFocusIn={() => bindEditorKeys(false)} onFocusOut={unbindKeys}>
-                <ReferenceMarkdownEditor
-                  value={editing()?.body ?? ""}
-                  onChange={(text: string) => {
-                    const current = editing();
-                    if (current) editDraft({ title: current.title, body: text });
-                  }}
-                  onSubmit={() => void saveText()}
-                  onCancel={cancelEditing}
-                  placeholder={t("sourceBoard.edit.body")}
-                  disabled={saving()}
-                  aria-label={t("sourceBoard.edit.body")}
-                />
-              </View>
+              <ReferenceMarkdownEditor
+                testID={part(props.testID, "body-editor")}
+                value={editing()?.body ?? ""}
+                onChange={(text: string) => {
+                  const current = editing();
+                  if (current) editDraft({ title: current.title, body: text });
+                }}
+                onSubmit={() => void saveText()}
+                onCancel={cancelEditing}
+                placeholder={t("sourceBoard.edit.body")}
+                disabled={saving()}
+                aria-label={t("sourceBoard.edit.body")}
+              />
             </>
           ) : body() ? (
             <CollapsedBody collapsed={display().collapseDescription}>

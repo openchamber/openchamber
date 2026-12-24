@@ -26,6 +26,7 @@ export type TextareaProps = {
   autoFocus?: boolean;
   fieldRef?: (field: InputRef) => void;
   onSelectionChange?: (selection: { start: number; end: number }) => void;
+  onComposingChange?: (composing: boolean) => void;
   onCaretMove?: (caret: Bounds) => void;
   rows?: number;
   maxLength?: number;
@@ -93,6 +94,7 @@ export function Textarea(props: TextareaProps) {
           onChange={({ value: next }) => change(next)}
           ref={fieldRef}
           onSelectionChange={({ start, end }) => props.onSelectionChange?.({ start, end })}
+          onCompositionChange={({ composing }) => props.onComposingChange?.(composing)}
           onCaretMove={({ pageBounds }) => props.onCaretMove?.(pageBounds)}
           onFocus={report.onFocus}
           onBlur={report.onBlur}

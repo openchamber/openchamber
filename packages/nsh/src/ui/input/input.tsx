@@ -26,6 +26,7 @@ export type InputProps = {
   onSubmit?: (value: string) => void;
   onFocus?: () => void;
   onBlur?: () => void;
+  onComposingChange?: (composing: boolean) => void;
   onEscape?: () => void;
   testID?: string;
   class?: string;
@@ -148,6 +149,7 @@ export function Input(props: InputProps) {
           report.onBlur();
           props.onBlur?.();
         }}
+        onCompositionChange={({ composing }) => props.onComposingChange?.(composing)}
         onEscape={props.onEscape}
         class={`h-[21px] flex-1 bg-transparent text-[14px] text-foreground placeholder:text-muted-foreground selection:bg-interactive-selection ${props.inputClass ?? ""}`}
       />
