@@ -91,7 +91,7 @@ export function DiffViewToolbar(props: DiffViewToolbarProps) {
       >
         <DiffToolbarFitContext.Provider value={fit}>{props.children}</DiffToolbarFitContext.Provider>
         {props.hasFiles ? (
-          <Tooltip class="whitespace-nowrap" triggerClass="shrink-0" side="bottom" sideOffset={6}
+          <Tooltip class="whitespace-nowrap" triggerClass="h-[25px] shrink-0" side="bottom" sideOffset={6}
             testID={id("tooltip")} content={<Text>{optionsLabel()}</Text>}
           >
             <DropdownMenu

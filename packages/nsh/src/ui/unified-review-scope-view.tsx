@@ -508,8 +508,8 @@ export function UnifiedReviewScopeView(props: UnifiedReviewScopeViewProps) {
     <ChangeReviewContext.Provider value={() => props.comparisons?.changeRequestReview ?? null}>
       {commitActions.dialogs}
       <ContextPanelHeaderToolbar>
-        <View testID={id("header")} class="min-w-0 flex-1 flex-row overflow-hidden" onLayout={({ bounds }) => fit.onAvailable(bounds.size.width)}>
-        <View class={cx("grow flex-row items-center gap-1.5 py-1 pe-1", fit.isLast() ? "min-w-0 shrink" : "shrink-0")} onLayout={({ bounds }) => fit.onContent(bounds.size.width)}>
+        <View testID={id("header")} class="min-w-0 flex-1 flex-row py-1 overflow-hidden" onLayout={({ bounds }) => fit.onAvailable(bounds.size.width)}>
+        <View class={cx("grow flex-row items-center gap-1.5 pe-1", fit.isLast() ? "min-w-0 shrink" : "shrink-0")} onLayout={({ bounds }) => fit.onContent(bounds.size.width)}>
           {picksRepository() ? (
             <NestedRepoPicker repositories={repositories()} selectedRepository={props.effectiveDirectory ?? null} onSelectRepository={(path: string) => props.onSelectRepository?.(path)} repositoryRoot={props.rootDirectory} />
           ) : props.repositoryName ? (
