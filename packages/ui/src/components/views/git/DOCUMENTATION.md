@@ -511,6 +511,15 @@ old folder reaches the new server.
 
 Git operations and inline diffs share the same working-tree loop: staging files or hunks, reviewing edits, and committing. Merging them into the retained `git` surface removes the tab-switch ping-pong, adapts automatically between narrow inline accordions and wide master-detail without a manual tree toggle, and keeps `DiffViewOptionsMenu` (`equalizer-2`) separate from repository operations in `···`.
 
+### Why the diff layout comes from one shared hook
+
+`useDiffLayout` (`../diffView/diffLayout.ts`) applies the Diff layout setting for
+this panel and for `DiffView`. Each used to read the setting itself, and here
+Dynamic fell through to inline. Dynamic shows new files inline and modified files
+side by side in a window at least 1100 px wide. The options menu shows what a
+modified file gets. Chat previews and the walkthrough keep Dynamic inline on
+purpose; see their own documents.
+
 ### Why the graph shares the commit list
 
 Each commit owns its section of the graph so wrapped refs and changes in row

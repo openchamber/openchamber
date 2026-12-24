@@ -118,8 +118,6 @@ export const DiffView: React.FC<DiffViewProps> = ({
     const setPendingDiffFile = useUIStore((state) => state.setPendingDiffFile);
     const pendingTurnDiffFile = useUIStore((state) => state.pendingTurnDiffFile);
     const setPendingTurnDiffFile = useUIStore((state) => state.setPendingTurnDiffFile);
-    const diffLayoutPreference = useUIStore((state) => state.diffLayoutPreference);
-    const diffFileLayout = useUIStore((state) => state.diffFileLayout);
     const setDiffLayoutForAllFiles = useUIStore((state) => state.setDiffLayoutForAllFiles);
     const diffWrapLinesStore = useUIStore((state) => state.diffWrapLines);
     const setDiffWrapLines = useUIStore((state) => state.setDiffWrapLines);
@@ -265,7 +263,7 @@ export const DiffView: React.FC<DiffViewProps> = ({
         currentLayoutForAllFiles } = useDiffViewStackedViewport({ changedFilePathsKey, effectiveDirectory,
         activeDiffScope, stackedDefaultCollapsedAll, setExpandedFiles, setMountedStackedFiles,
         visible, diffScrollRef, fileSectionRefs, expandedFiles, lastScrollAnchorRef, changedFiles,
-        diffFileLayout, diffLayoutPreference, screenWidth, cancelPendingScrollAlignment, reviewedPaths,
+        cancelPendingScrollAlignment, reviewedPaths,
     });
     handleReviewedChangeRef.current = (path, reviewed) => {
         handleStackedEntryExpandedChange(path, !reviewed);

@@ -433,3 +433,11 @@ export function useDeviceInfo(): DeviceInfo {
     () => DEFAULT_DEVICE_INFO,
   );
 }
+
+export function useScreenWidthAtLeast(minWidth: number): boolean {
+  return React.useSyncExternalStore(
+    subscribeDeviceInfo,
+    () => readDeviceInfoSnapshot().screenWidth >= minWidth,
+    () => DEFAULT_DEVICE_INFO.screenWidth >= minWidth,
+  );
+}

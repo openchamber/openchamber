@@ -24,6 +24,7 @@ import { ReviewScopeAccordion, type StackedEntryHandles } from './ReviewScopeAcc
 import { ReviewScopeDrillPane } from './ReviewScopeDrillPane';
 import { useStackedLiveRows } from '@/hooks/useStackedLiveRows';
 import { useDiffViewComparisons } from '../diffView/useDiffViewComparisons';
+import { useDiffLayout } from '../diffView/diffLayout';
 import { useDiffViewEditor } from '../diffView/useDiffViewEditor';
 import { useReviewScopeDiffNavigation } from './useReviewScopeDiffNavigation';
 import { useAnswerCommentJump, useCommentJumpComparison } from '@/hooks/useReviewScopeCommentJump';
@@ -119,8 +120,6 @@ export const UnifiedReviewScopeView: React.FC<UnifiedReviewScopeViewProps> = ({
   const openContextFileAtLine = useUIStore((state) => state.openContextFileAtLine);
   const pendingTurnDiffFile = useUIStore((state) => state.pendingTurnDiffFile);
   const setPendingTurnDiffFile = useUIStore((state) => state.setPendingTurnDiffFile);
-  const diffLayoutPreference = useUIStore((state) => state.diffLayoutPreference);
-  const diffFileLayout = useUIStore((state) => state.diffFileLayout);
   const setDiffLayoutForAllFiles = useUIStore((state) => state.setDiffLayoutForAllFiles);
   const diffWrapLines = useUIStore((state) => state.diffWrapLines);
   const setDiffWrapLines = useUIStore((state) => state.setDiffWrapLines);
@@ -257,10 +256,7 @@ export const UnifiedReviewScopeView: React.FC<UnifiedReviewScopeViewProps> = ({
     scrollTo(path);
   }, [expandTurnFile, scrollTo]);
 
-  const effectiveLayout: 'inline' | 'side-by-side' = diffLayoutPreference === 'side-by-side' ? 'side-by-side' : 'inline';
-  const getLayoutForFile = React.useCallback((path: string): 'inline' | 'side-by-side' => {
-    return diffFileLayout[path] ?? effectiveLayout;
-  }, [diffFileLayout, effectiveLayout]);
+  const { getLayoutForFile, modifiedFileLayout } = useDiffLayout();
 
   const handleToggleFileExpanded = React.useCallback((path: string, expanded: boolean) => {
     if (expanded) setSelectedFilePath(path);
@@ -414,7 +410,7 @@ export const UnifiedReviewScopeView: React.FC<UnifiedReviewScopeViewProps> = ({
         visible={visible}
         directory={effectiveDirectory}
         file={file}
-        layout={getLayoutForFile(file.path)}
+        layout={getLayoutForFile(file)}
         wrapLines={diffWrapLines}
         hideWhitespace={diffHideWhitespace}
         isSelected={false}
@@ -773,7 +769,7 @@ export const UnifiedReviewScopeView: React.FC<UnifiedReviewScopeViewProps> = ({
             onToggleWrapLines={() => setDiffWrapLines(!diffWrapLines)}
             diffHideWhitespace={diffHideWhitespace}
             onToggleHideWhitespace={() => setDiffHideWhitespace(!diffHideWhitespace)}
-            currentLayoutForAllFiles={effectiveLayout}
+            currentLayoutForAllFiles={modifiedFileLayout}
             onLayoutChange={handleHeaderLayoutChange}
             showExpandCollapseAll={showExpandCollapseInToolbar && !isWide}
             anyExpanded={expandedFiles.size > 0}

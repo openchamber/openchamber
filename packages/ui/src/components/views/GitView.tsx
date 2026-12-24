@@ -51,6 +51,7 @@ import { ReviewFlowDialog } from '@/components/session/ReviewFlowDialog';
 import { useReviewFlowStart } from '@/components/session/useReviewFlowStart';
 import { useLastTurnDiff } from './useLastTurnDiff';
 import { useChangeRequestTerm } from '@/lib/source-control/providers/registry';
+import { useDiffLayout } from './diffView/diffLayout';
 import { useDiffViewEditor } from './diffView/useDiffViewEditor';
 import { useGitHeaderActions, useWorkingHeaderControls } from './git/useWorkingHeaderControls';
 import { UnifiedWorkingChangesBody } from './git/UnifiedWorkingChangesBody';
@@ -318,7 +319,6 @@ const GitViewBody: React.FC<GitViewProps> = ({
   const openContextDiff = useUIStore((state) => state.openContextDiff);
   const openContextPanelTab = useUIStore((state) => state.openContextPanelTab);
   const openContextFileAtLine = useUIStore((state) => state.openContextFileAtLine);
-  const diffLayoutPreference = useUIStore((state) => state.diffLayoutPreference);
   const setDiffLayoutForAllFiles = useUIStore((state) => state.setDiffLayoutForAllFiles);
   const diffWrapLines = useUIStore((state) => state.diffWrapLines);
   const setDiffWrapLines = useUIStore((state) => state.setDiffWrapLines);
@@ -346,10 +346,7 @@ const GitViewBody: React.FC<GitViewProps> = ({
     onDiffScopeChange,
     targetFilePath,
   });
-  const diffFileLayout = useUIStore((state) => state.diffFileLayout);
-  const getWorkingLayoutForFile = React.useCallback((path: string): 'inline' | 'side-by-side' => (
-    diffFileLayout[path] ?? (diffLayoutPreference === 'side-by-side' ? 'side-by-side' : 'inline')
-  ), [diffFileLayout, diffLayoutPreference]);
+  const { getLayoutForFile, modifiedFileLayout } = useDiffLayout();
 
   const [reviewDialogOpen, setReviewDialogOpen] = React.useState(false);
   const [unreviewedOnly, setUnreviewedOnly] = React.useState(false);
@@ -1631,7 +1628,6 @@ const GitViewBody: React.FC<GitViewProps> = ({
     void openEditorAtWorking(filePath, diffData, staged, repository);
   }, [activateRepository, openEditorAtWorking]);
 
-  const effectiveDiffLayout: 'inline' | 'side-by-side' = diffLayoutPreference === 'side-by-side' ? 'side-by-side' : 'inline';
   const totalWorkingFileCount = changeEntries.length;
   const hasWorkingChanges = totalWorkingFileCount > 0;
   const showWorkingReviewAction = hasWorkingChanges && Boolean(currentSessionId) && !isMobile && !isVSCodeRuntime();
@@ -1644,7 +1640,7 @@ const GitViewBody: React.FC<GitViewProps> = ({
     showAllRepositories, onChangeShowAllRepositories: setShowAllRepositories,
     diffWrapLines, onToggleWrapLines: () => setDiffWrapLines(!diffWrapLines),
     diffHideWhitespace, onToggleHideWhitespace: () => setDiffHideWhitespace(!diffHideWhitespace),
-    layoutForAllFiles: effectiveDiffLayout, onLayoutChange: handleHeaderLayoutChange,
+    layoutForAllFiles: modifiedFileLayout, onLayoutChange: handleHeaderLayoutChange,
     showExpandCollapseAll: changeGroups.length > 0 && !isWide, anyExpanded: expandedWorkingKeys.size > 0,
     onToggleExpandCollapseAll: handleToggleExpandAllWorking,
   });
@@ -1851,7 +1847,7 @@ const GitViewBody: React.FC<GitViewProps> = ({
               hasPendingIndexMutation={hasPendingIndexMutation}
               onRevertAll={handleRevertAll}
               onRevertDirectory={handleRevertDirectory}
-              getLayoutForFile={getWorkingLayoutForFile}
+              getLayoutForFile={getLayoutForFile}
               diffWrapLines={diffWrapLines}
               diffHideWhitespace={diffHideWhitespace}
               contentRevisionOf={contentRevisionOf}

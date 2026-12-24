@@ -14,6 +14,7 @@ import { useWorkingFocus } from './useWorkingFocus';
 import { useWorkingDiffNavigation } from './useWorkingDiffNavigation';
 import { useWorkingReviewedFiles } from './useWorkingReviewedFiles';
 import { useLinesOwed } from './useLinesOwed';
+import type { DiffFileLayout, DiffLayoutFile } from '../diffView/diffLayout';
 import { toWorkingFileEntry } from '../diffView/diffData';
 import { changesTreeFileOrder } from './changesTree';
 import type { WorkingFocusRequest } from './useUnifiedGitPanel';
@@ -67,7 +68,7 @@ interface UnifiedWorkingChangesBodyProps {
   hasPendingIndexMutation: boolean;
   onRevertAll: (repository: string, paths: string[]) => Promise<void> | void;
   onRevertDirectory: (repository: string, paths: string[]) => Promise<void> | void;
-  getLayoutForFile: (path: string) => 'inline' | 'side-by-side';
+  getLayoutForFile: (file: DiffLayoutFile) => DiffFileLayout;
   diffWrapLines: boolean;
   diffHideWhitespace: boolean;
   contentRevisionOf: (repository: string, path: string) => number;
@@ -476,7 +477,7 @@ export const UnifiedWorkingChangesBody: React.FC<UnifiedWorkingChangesBodyProps>
         visible={visible}
         directory={group.repository}
         file={fileEntryOf(group, file)}
-        layout={getLayoutForFile(file.path)}
+        layout={getLayoutForFile(fileEntryOf(group, file))}
         wrapLines={diffWrapLines}
         hideWhitespace={diffHideWhitespace}
         isSelected={false}
@@ -677,7 +678,7 @@ export const UnifiedWorkingChangesBody: React.FC<UnifiedWorkingChangesBodyProps>
                               directory={group.repository}
                               commentLabel={commentLabelOf(group, file.path)}
                               visible={isExpanded && visible}
-                              layout={getLayoutForFile(file.path)}
+                              layout={getLayoutForFile(fileEntryOf(group, file))}
                               wrapLines={diffWrapLines}
                               hideWhitespace={diffHideWhitespace}
                               isExpanded={isExpanded}

@@ -1,8 +1,8 @@
 import React from 'react';
 import { findDiffScrollAnchor, type DiffScrollAnchor } from '../diffScrollAnchor';
+import { useDiffLayout } from './diffLayout';
 import type { FileEntry, DiffScope } from './types';
 
-const SIDE_BY_SIDE_MIN_WIDTH = 1100;
 const STACKED_DIFF_MOUNT_MARGIN = 300;
 const getStackedViewDefaultExpandedCount = (fileCount: number): number => {
     if (fileCount <= 6) return fileCount;
@@ -20,9 +20,6 @@ interface DiffViewStackedViewportOptions {
     fileSectionRefs: React.RefObject<Map<string, HTMLDivElement | null>>;
     expandedFiles: Set<string>;
     lastScrollAnchorRef: React.RefObject<DiffScrollAnchor | null>;
-    diffFileLayout: Record<string, 'inline' | 'side-by-side'>;
-    diffLayoutPreference: 'dynamic' | 'inline' | 'side-by-side';
-    screenWidth: number;
     changedFilePathsKey: string;
     changedFiles: FileEntry[];
     stackedDefaultCollapsedAll: boolean;
@@ -34,7 +31,7 @@ interface DiffViewStackedViewportOptions {
 export function useDiffViewStackedViewport({
     changedFilePathsKey, effectiveDirectory, activeDiffScope, stackedDefaultCollapsedAll,
     setExpandedFiles, setMountedStackedFiles, visible, diffScrollRef, fileSectionRefs,
-    expandedFiles, lastScrollAnchorRef, changedFiles, diffFileLayout, diffLayoutPreference, screenWidth,
+    expandedFiles, lastScrollAnchorRef, changedFiles,
     cancelPendingScrollAlignment, reviewedPaths,
 }: DiffViewStackedViewportOptions) {
     const visibleSyncFrameRef = React.useRef<number | null>(null);
@@ -151,25 +148,7 @@ export function useDiffViewStackedViewport({
         };
     }, [changedFiles, expandedFiles, queueVisibleStackedFilesSync, visible]);
 
-    const getLayoutForFile = React.useCallback((file: FileEntry): 'inline' | 'side-by-side' => {
-        const override = diffFileLayout[file.path];
-        if (override) return override;
-
-        if (diffLayoutPreference === 'inline') {
-            return 'inline';
-        }
-
-        if (diffLayoutPreference === 'side-by-side') {
-            return 'side-by-side';
-        }
-
-        const isNarrow = screenWidth < SIDE_BY_SIDE_MIN_WIDTH;
-        if (file.isNew || isNarrow) {
-            return 'inline';
-        }
-
-        return 'side-by-side';
-    }, [diffFileLayout, diffLayoutPreference, screenWidth]);
+    const { getLayoutForFile } = useDiffLayout();
 
     const currentLayoutForAllFiles = React.useMemo<'inline' | 'side-by-side' | null>(() => {
         if (changedFiles.length === 0) return null;
