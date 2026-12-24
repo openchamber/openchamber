@@ -39,6 +39,18 @@ describe("CommentTextEditor", () => {
     expect(probeCount(app, `${FILLED}:change`)).toBe(2);
   });
 
+  test("the field keeps its focus after the first character and when it grows", async () => {
+    const app = await openUnit("comment-text-editor");
+    const field = "id:comment-text-editor-empty-field-input";
+    await app.type(field, "o");
+    await app.keyboard.press("n");
+    await app.keyboard.press("shift+return");
+    await app.keyboard.press("x");
+    await app.keyboard.press("shift+return");
+    await app.keyboard.press("y");
+    expect(app.value(field)).toBe("on\nx\ny");
+  });
+
   test("Enter saves once when Enter submits, Shift+Enter does not", async () => {
     const app = await openUnit("comment-text-editor");
     await app.type(`id:${FILLED}-field`, "!");

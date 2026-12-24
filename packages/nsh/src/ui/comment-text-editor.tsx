@@ -51,6 +51,7 @@ export type CommentTextEditorProps = {
   imagePaste: CommentImagePaste;
   placeholder: string;
   onBlur?: () => void;
+  holdsFocus?: () => boolean;
   maxLines?: number;
   className?: string;
   "aria-label"?: string;
@@ -155,7 +156,10 @@ export function CommentTextEditor(props: CommentTextEditorProps) {
         onSelectionChange={(selection: { start: number }) => fieldPicker?.sync(editor?.getValue() ?? props.value, selection.start, false)}
         onKeyDown={handleKeyDown}
         onPaste={handlePaste}
-        onBlur={props.onBlur}
+        onBlur={() => {
+          if (props.holdsFocus?.()) setTimeout(() => editor?.focus({ preventScroll: true }), 0);
+          else props.onBlur?.();
+        }}
         returnKeySends={commentKeys().returnKeySends}
         placeholder={props.placeholder}
         spellCheck

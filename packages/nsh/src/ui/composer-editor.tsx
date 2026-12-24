@@ -1,4 +1,4 @@
-import { cleanup, colorScheme, effect, keymap, signal, Text, untracked, View } from "nsh";
+import { cleanup, colorScheme, computed, effect, keymap, signal, Text, untracked, View } from "nsh";
 import type { InputRef, PasteEvent } from "nsh";
 import { Input } from "nsh/base";
 import type { InputDecoration } from "nsh/base";
@@ -224,85 +224,84 @@ export function ComposerEditor(props: ComposerEditorProps) {
   };
   props.ref?.(handle);
 
-  return () => {
-    const maxLines = props.maxLines ?? 8;
-    const height = Math.min(Math.max(contentHeight(), lineHeight()), lineHeight() * maxLines);
-    return (
-      <View testID={props.testID} class={cx("relative w-full", props.fillContainer && "min-h-0 flex-1 flex-col")}>
-        {props.placeholder && (props.value ?? "") === "" ? (
-          // React draws the placeholder as a pseudo-element of the empty line (editor/theme.ts); the
-          // native field only carries the attribute, so the empty draft paints it over the text start.
-          <View class="pointer-events-none absolute inset-0 justify-center ps-px pe-3">
-            <Text class={cx("text-surface-muted-foreground", props.class)}>{props.placeholder}</Text>
-          </View>
-        ) : null}
-        <Input
-          ref={(ref) => {
-            input = ref;
-          }}
-          testID={props.testID ? `${props.testID}-input` : undefined}
-          multiline
-          value={props.value}
-          decorations={decorations()}
-          accessibilityLabel={props["aria-label"] ?? props.placeholder}
-          readonly={props.editable === false}
-          autoCorrect={props.autoCorrect === "on"}
-          autoCapitalize={props.autoCapitalize === "sentences" ? "sentences" : "none"}
-          returnKeyType={props.returnKeySends ? "send" : undefined}
-          submitBehavior={props.returnKeySends ? "submit" : "newline"}
-          pasteBehavior="report"
-          scrollbar={contentHeight() > height}
-          class={cx(
-            "w-full pe-3 ps-px text-surface-elevated-foreground placeholder:text-surface-muted-foreground selection:bg-interactive-selection/45",
-            props.class,
-            props.contentClassName,
-          )}
-          style={props.fillContainer ? { flexGrow: 1 } : { height }}
-          onFocus={() => {
-            focused.set(true);
-            bind();
-            props.onFocus?.();
-          }}
-          onBlur={() => {
-            focused.set(false);
-            release();
-            props.onBlur?.();
-          }}
-          onSubmit={() => runKey("enter")}
-          onChange={({ value }) => {
-            const inserted = insertedBetween(current, value);
-            const caretAt = inserted.start + inserted.text.length;
-            selection = { start: caretAt, end: caretAt };
-            current = value;
-            decorate(value);
-            const fromPaste = pasting;
-            pasting = false;
-            props.onChange({ value, selection: { ...selection }, fromPaste, insertedText: inserted.text, fromValueProp: false });
-          }}
-          onSelectionChange={(range) => {
-            selection = { start: range.start, end: range.end };
-            props.onSelectionChange?.({ ...selection });
-          }}
-          onCaretMove={({ pageBounds }) => {
-            caret = { top: pageBounds.origin.y, bottom: pageBounds.origin.y + pageBounds.size.height, left: pageBounds.origin.x };
-            if (pageBounds.size.height > 0) lineHeight.set(pageBounds.size.height);
-          }}
-          onContentSizeChange={({ size }) => contentHeight.set(size.height)}
-          onPaste={(event) => {
-            const paste: ComposerPasteEvent = {
-              ...event,
-              defaultPrevented: false,
-              preventDefault: () => {
-                paste.defaultPrevented = true;
-              },
-            };
-            props.onPaste?.(paste);
-            if (paste.defaultPrevented || !event.text) return;
-            pasting = true;
-            insert(event.text);
-          }}
-        />
-      </View>
-    );
-  };
+  const height = computed(() => Math.min(Math.max(contentHeight(), lineHeight()), lineHeight() * (props.maxLines ?? 8)));
+
+  // One tree for the editor's whole life: drawing it again would replace the field and drop its focus.
+  return (
+    <View testID={props.testID} class={cx("relative w-full", props.fillContainer && "min-h-0 flex-1 flex-col")}>
+      {/* React draws the placeholder as a pseudo-element of the empty line (editor/theme.ts); the
+      native field only carries the attribute, so the empty draft paints it over the text start. */}
+      <If when={props.placeholder && (props.value ?? "") === ""}>
+        <View class="pointer-events-none absolute inset-0 justify-center ps-px pe-3">
+          <Text class={cx("text-surface-muted-foreground", props.class)}>{props.placeholder}</Text>
+        </View>
+      </If>
+      <Input
+        ref={(ref) => {
+          input = ref;
+        }}
+        testID={props.testID ? `${props.testID}-input` : undefined}
+        multiline
+        value={props.value}
+        decorations={decorations()}
+        accessibilityLabel={props["aria-label"] ?? props.placeholder}
+        readonly={props.editable === false}
+        autoCorrect={props.autoCorrect === "on"}
+        autoCapitalize={props.autoCapitalize === "sentences" ? "sentences" : "none"}
+        returnKeyType={props.returnKeySends ? "send" : undefined}
+        submitBehavior={props.returnKeySends ? "submit" : "newline"}
+        pasteBehavior="report"
+        scrollbar={contentHeight() > height()}
+        class={cx(
+          "w-full pe-3 ps-px text-surface-elevated-foreground placeholder:text-surface-muted-foreground selection:bg-interactive-selection/45",
+          props.class,
+          props.contentClassName,
+        )}
+        style={props.fillContainer ? { flexGrow: 1 } : { height: height() }}
+        onFocus={() => {
+          focused.set(true);
+          bind();
+          props.onFocus?.();
+        }}
+        onBlur={() => {
+          focused.set(false);
+          release();
+          props.onBlur?.();
+        }}
+        onSubmit={() => runKey("enter")}
+        onChange={({ value }) => {
+          const inserted = insertedBetween(current, value);
+          const caretAt = inserted.start + inserted.text.length;
+          selection = { start: caretAt, end: caretAt };
+          current = value;
+          decorate(value);
+          const fromPaste = pasting;
+          pasting = false;
+          props.onChange({ value, selection: { ...selection }, fromPaste, insertedText: inserted.text, fromValueProp: false });
+        }}
+        onSelectionChange={(range) => {
+          selection = { start: range.start, end: range.end };
+          props.onSelectionChange?.({ ...selection });
+        }}
+        onCaretMove={({ pageBounds }) => {
+          caret = { top: pageBounds.origin.y, bottom: pageBounds.origin.y + pageBounds.size.height, left: pageBounds.origin.x };
+          if (pageBounds.size.height > 0) lineHeight.set(pageBounds.size.height);
+        }}
+        onContentSizeChange={({ size }) => contentHeight.set(size.height)}
+        onPaste={(event) => {
+          const paste: ComposerPasteEvent = {
+            ...event,
+            defaultPrevented: false,
+            preventDefault: () => {
+              paste.defaultPrevented = true;
+            },
+          };
+          props.onPaste?.(paste);
+          if (paste.defaultPrevented || !event.text) return;
+          pasting = true;
+          insert(event.text);
+        }}
+      />
+    </View>
+  );
 }

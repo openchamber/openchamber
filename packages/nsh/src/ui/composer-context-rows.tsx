@@ -1,5 +1,5 @@
-import { computed, effect, signal, Text, untracked, View, windowSize } from "nsh";
-import type { JSX } from "nsh";
+import { computed, effect, Overlay, signal, Text, untracked, View, windowSize } from "nsh";
+import type { JSX, ViewRef } from "nsh";
 
 import type { ChatQuoteHighlightApi, ChatQuoteMark } from "@/components/chat/hooks/chatQuoteHighlightStore";
 import type { MobileCommentDraftController } from "@/components/chat/composer/comment/mobileCommentDraft";
@@ -149,6 +149,7 @@ function DraftRow(props: DraftRowProps) {
 
   let settled = false;
   let composeRejected = false;
+  let pressHoldsFocus = false;
 
   effect(() => {
     if (!editing()) return;
@@ -204,6 +205,13 @@ function DraftRow(props: DraftRowProps) {
   const hasComment = () => props.view.comment.trim().length > 0;
   const commentParts = computed<Array<string | JSX.Element>>(() => withAttachmentChips(firstLine(props.view.comment), props.attachmentFilenames, `row-${props.draft.id}`));
   const focusQuote = (focused: boolean) => props.onFocusQuote?.(focused);
+
+  const holdFocus = () => {
+    pressHoldsFocus = editing();
+  };
+  const releaseFocus = () => {
+    pressHoldsFocus = false;
+  };
 
   const actions = () => (
     <View
@@ -312,7 +320,7 @@ function DraftRow(props: DraftRowProps) {
           testID={props.testID}
           class="rounded-lg bg-oc-tile px-1.5 py-1.5"
           onFocusOut={() => {
-            if (editing()) finish();
+            if (editing() && !pressHoldsFocus) finish();
           }}
           onMouseEnter={() => focusQuote(true)}
           onMouseLeave={() => focusQuote(false)}
@@ -324,6 +332,9 @@ function DraftRow(props: DraftRowProps) {
             accessibilityLabel={props.view.title}
             accessibilityState={{ expanded: true }}
             onPress={() => (editing() ? finish() : props.onToggle())}
+            onTouchStartCapture={holdFocus}
+            onTouchEndCapture={releaseFocus}
+            onTouchCancelCapture={releaseFocus}
           >
             <Icon name={props.view.icon} class={cx("ms-1.5 h-3.5 w-3.5 shrink-0", props.view.iconClass)} />
             <If when={props.onOpenSource}>
@@ -353,6 +364,9 @@ function DraftRow(props: DraftRowProps) {
                 props.onRevealQuote && "cursor-pointer hover:text-foreground",
               )}
               onPress={props.onRevealQuote ? () => props.onRevealQuote?.() : undefined}
+              onTouchStartCapture={holdFocus}
+              onTouchEndCapture={releaseFocus}
+              onTouchCancelCapture={releaseFocus}
             >
               <Text class={cx("whitespace-pre-wrap break-words", props.view.mono ? "font-mono text-xs leading-5" : "text-sm")}>
                 {props.view.quoteContent ?? props.view.quote}
@@ -368,6 +382,9 @@ function DraftRow(props: DraftRowProps) {
                   class={SCREENSHOT_CHIP_CLASS}
                   accessibilityLabel={String(screenshot())}
                   onPress={() => props.onOpenScreenshot?.()}
+                  onTouchStartCapture={holdFocus}
+                  onTouchEndCapture={releaseFocus}
+                  onTouchCancelCapture={releaseFocus}
                 >
                   <FileTypeIcon filePath={String(screenshot())} class="h-[13.475px] w-[13.475px] shrink-0" />
                   <Text class="min-w-0 truncate leading-normal">{String(screenshot())}</Text>
@@ -379,6 +396,9 @@ function DraftRow(props: DraftRowProps) {
                   tooltip={rowTooltip(t("chat.chatInput.contextPreview.removeScreenshot"))}
                   accessibilityLabel={t("chat.chatInput.contextPreview.removeScreenshot")}
                   onPress={() => props.onRemoveScreenshot()}
+                  onTouchStartCapture={holdFocus}
+                  onTouchEndCapture={releaseFocus}
+                  onTouchCancelCapture={releaseFocus}
                 >
                   <Icon name="close" class="h-3.5 w-3.5" />
                 </View>
@@ -392,6 +412,7 @@ function DraftRow(props: DraftRowProps) {
                 onChange={(value: string) => (writeThrough() ? composeText(value) : typedText.set(value))}
                 onSubmit={finish}
                 onCancel={cancel}
+                holdsFocus={() => pressHoldsFocus}
                 enterSubmits
                 imagePaste={props.imagePaste}
                 placeholder={t("chat.textSelection.comment.placeholder")}
@@ -413,6 +434,7 @@ function DraftRow(props: DraftRowProps) {
 
 export function ComposerContextRows(props: ComposerContextRowsProps) {
   const openId = signal<string | null>(null);
+  const list = signal<ViewRef | null>(null);
   const showAll = signal(false);
   const quotePublisher = `composer-context-rows-${(publisherCount += 1)}`;
   const id = (part: string) => (props.testID ? `${props.testID}-${part}` : undefined);
@@ -570,6 +592,11 @@ export function ComposerContextRows(props: ComposerContextRowsProps) {
 
   const editsInPlace = () => !props.isMobile || !props.mobileComment;
 
+  const watchesOutside = computed(() => {
+    const open = drafts().find((draft) => draft.id === openId());
+    return open !== undefined && !(editsInPlace() && viewOf(open).editable);
+  });
+
   const toggle = (target: InlineCommentDraftTarget, draft: InlineCommentDraft, view: RowView) => {
     if (openDraftId() === draft.id) {
       openId.set(null);
@@ -651,13 +678,7 @@ export function ComposerContextRows(props: ComposerContextRowsProps) {
   return (
     <If when={props.draftTarget && drafts().length > 0 ? props.draftTarget : null}>
       {(target) => (
-        <View
-          testID={props.testID}
-          class="pt-1.5"
-          onFocusOut={() => {
-            if (openDraftId() && !composingDraftId()) openId.set(null);
-          }}
-        >
+        <View ref={(node) => list.set(node)} testID={props.testID} class="pt-1.5">
           <ScrollableOverlay
             outerClass={`max-h-[${Math.round(windowSize().height * 0.4)}px]`}
             class="flex flex-col gap-0.5"
@@ -678,6 +699,9 @@ export function ComposerContextRows(props: ComposerContextRowsProps) {
             >
               <Text>{showAll() ? t("chat.chatInput.context.showLess") : t("chat.chatInput.context.more", { count: folded().hiddenCount })}</Text>
             </View>
+          </If>
+          <If when={watchesOutside() ? list() : null}>
+            {(anchor) => <Overlay anchor={anchor()} onPressOutside={() => openId.set(null)} class="pointer-events-none size-0" />}
           </If>
         </View>
       )}
