@@ -362,8 +362,8 @@ export const prepareCheckout = async (input: z.infer<typeof prepareSchema>, save
   }
   const project = path.resolve(input.directory);
   if (!await isGitRoot(project)) throw new IntakeError('not_a_repository', `${project} is not a repository root there`, 400);
-  const fetched = await git(project, ['fetch', '--quiet', 'origin']);
-  const branchFetched = input.branch && fetched.success ? await git(project, ['fetch', '--quiet', 'origin', input.branch]) : null;
+  const fetched = await runGitCommand(project, ['fetch', '--quiet', 'origin'], { network: true });
+  const branchFetched = input.branch && fetched.success ? await runGitCommand(project, ['fetch', '--quiet', 'origin', input.branch], { network: true }) : null;
   const failedFetch = !fetched.success ? fetched : branchFetched && !branchFetched.success && !/couldn't find remote ref/i.test(branchFetched.stderr) ? branchFetched : null;
   if (!(await git(project, ['cat-file', '-e', `${input.commit}^{commit}`])).success) {
     if (failedFetch) throw new IntakeError('fetch_failed', await fetchFailureText(project, failedFetch.stderr));
