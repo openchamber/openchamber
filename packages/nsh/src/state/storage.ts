@@ -101,15 +101,13 @@ const runHydration = async (): Promise<void> => {
   if (generation !== clearVersion || queue.some((op) => op.kind === "clear")) return;
   const snapshot = new Map<string, number>();
   for (const key of keys) snapshot.set(key, keyVersions.get(key) ?? -1);
-  for (const key of keys) {
-    if (pendingKeys.has(key)) continue;
-    if (snapshot.get(key) !== (keyVersions.get(key) ?? -1)) continue;
+  await Promise.all(keys.filter((key) => !pendingKeys.has(key)).map(async (key) => {
     const value = await NativeStorage.getItem(key);
     if (generation !== clearVersion) return;
-    if (snapshot.get(key) !== (keyVersions.get(key) ?? -1)) continue;
+    if (snapshot.get(key) !== (keyVersions.get(key) ?? -1)) return;
     if (value === null) entries.delete(key);
     else if (entries.get(key) !== value) entries.set(key, value);
-  }
+  }));
 };
 
 let hydration: Promise<void> | undefined;
