@@ -50,12 +50,15 @@ PLAYERS = {"second": 2, "server": 2}
 # A pair of one landed change plays this often before anybody is blamed: a busy machine or a late row makes one differ too.
 TRIES = 3
 DIFFERS = 10  # `_replay` ends with this only for a difference. A fault of the machine has other codes, most often 1.
+LANDED = "nsh-landed"  # In the Git folder of a copy: when its last landed change was submitted.
 MOVED = "something landed in the same files and is not prepared yet, which may be the repair"
 NO_ROOM = 14  # The second machine takes no pair now.
 UNBUILT = 13  # The page of these files does not build.
 SILENCE = float(os.environ.get("NSH_LAND_SILENCE", 600))  # A connection that died. A pair speaks at every scenario and every 30 s of waiting.
 # More commits than this taken back in an hour come from the lab or from React, not from that many changes.
 REVERTS = 3
+# Only tests read these, and React's stored layouts and pictures. The app is compiled with some of the fixtures.
+UNDRAWN = re.compile(r"\.md$|\.test\.tsx?$|^packages/nsh/tests/(?!fixtures/)|^packages/nsh/tools/test-layouts/|^packages/nsh/units/[^/]+/react\.")
 REVERTED = re.compile(r"^This takes back [0-9a-f]{40}\.", re.M)
 SUBJECT = re.compile(r"(feat|fix|perf|refactor|docs|test|build|ci|chore|style|revert)(\([a-z0-9,/ -]+\))?!?: \S.*")
 
@@ -433,7 +436,9 @@ def owe_replay(ticket, commit, head):
         part.mkdir(parents=True)
         shutil.copytree(Path(ticket.proof["pictures"]) / "scenario", part / "scenario")
         # What the author compared. Without the reference Git may delete it.
-        git("update-ref", f"refs/land/replays/{commit}", ticket.change)
+        kept = [ticket.change, *(ticket.proof[name] for name in ("paired", "compared") if name in ticket.proof)]
+        git("update-ref", f"refs/land/replays/{commit}",
+            git("commit-tree", f"{ticket.change}^{{tree}}", *(part for name in kept for part in ("-p", name)), data=b"kept"))
         write_json(part / "job.json", {"commit": commit, "head": head, "message": message, "at": time.time(), "change": ticket.change,
                                        "session": session, "proof": {**ticket.proof, "pictures": str(REPLAYS / commit)}})
         part.rename(REPLAYS / commit)
@@ -574,13 +579,19 @@ class Replays:
                 whole, played = played is job, job
                 if whole or same(version(tip)):
                     return {"result": "flaky"}
-            if not same(version(job["change"])):
-                return {"result": "stale"}
             commits = git("rev-list", "--first-parent", "--reverse", f"{job['commit']}^..{tip}").splitlines()
-            if commits[0] == tip or not same(version(commits[0])):
+            own = False
+            if not same(version(job["change"])):
+                proof = job["proof"]
+                if "paired" not in proof or not same(version(proof["paired"])):
+                    if "compared" in proof and same(version(proof["compared"])):
+                        raise Unclear("left on the branch: something that landed after the pair, and before its copy was updated, clashes with the change")
+                    return {"result": "stale"}
+                own = True  # The edits after the pair did change what is drawn.
+            elif commits[0] == tip or not same(version(commits[0])):
                 # Alone it was right, so it clashes with something that landed before it. Either of the two can be the wrong one.
                 raise Unclear("left on the branch: the change clashes with one that landed between its author's base and itself")
-            good, bad = 0, len(commits) - 1
+            good, bad = 0, 0 if own else len(commits) - 1
             while bad - good > 1:
                 middle = (good + bad) // 2
                 good, bad = (middle, bad) if same(version(commits[middle])) else (good, middle)
@@ -603,7 +614,8 @@ class Replays:
                     self.close(name, "server")  # A place stays on the tip it was opened on.
                 if newest != tip and same(git("rev-parse", f"{newest}^{{tree}}"), newest):
                     return {"culprit": culprit, "reverted": "repaired by a later landing"}
-                if not same(rebase(culprit, change, newest), newest):
+                # Taking back edits that were wrongly declared leaves the old look, which the pair may never have matched.
+                if not own and not same(rebase(culprit, change, newest), newest):
                     return {"culprit": culprit, "reverted": "left on the branch: without it the pair differs too"}
                 # Otherwise a disturbance that is over by now would look like the work of the newest commit.
                 if same(git("rev-parse", f"{newest}^{{tree}}"), newest):
@@ -613,7 +625,7 @@ class Replays:
                     raise Later(MOVED)
             except Refused as error:
                 return {"culprit": culprit, "reverted": f"left on the branch: {error}"}
-            return {"culprit": culprit, "reverted": self.take_back(job, culprit, before, newest)}
+            return {"culprit": culprit, "reverted": self.take_back(job, culprit, before, newest, own)}
         except Unclear as reason:
             return {"reverted": str(reason)}
 
@@ -702,7 +714,7 @@ class Replays:
         else:
             write_json(REPLAYS / job["commit"] / "job.json", {**job, "failed": failed, "after": time.time() + REST * 3 * failed})
 
-    def take_back(self, job, culprit, before, newest):
+    def take_back(self, job, culprit, before, newest, own):
         """The commit that took the culprit off the branch, or why it is still there."""
         if (ROOT / "closed").exists():
             return "left on the branch: landings are closed"
@@ -710,7 +722,8 @@ class Replays:
         if len(hour) >= REVERTS:
             return f"left on the branch: {REVERTS} changes were taken back within an hour, so something else may be wrong"
         message = (f"revert: {git('log', '-1', '--format=%s', culprit)}\n\nThis takes back {culprit}. With it the pair of {job['commit'][:10]} "
-                   f"({job['message']}) differs from what its author saw in {TRIES} of {TRIES} plays of {job['proof']['arguments'][0]}, without it not.")
+                   f"({job['message']}) differs from what its author saw in {TRIES} of {TRIES} plays of {job['proof']['arguments'][0]}, "
+                   + ("and without its author's edits after the pair not." if own else "without it not."))
         gave_up = []
         try:
             ticket = Ticket.create(culprit, commit_tree(before, culprit, message), None, argparse.Namespace(check=False, message=message, proof=None))
@@ -954,6 +967,98 @@ def take_turns(ticket, gave_up):
             time.sleep(5)
 
 
+def code_lines(text, rust):
+    """The lines of a file without those that are only a comment or blank. Within a string over several lines all of them stay.
+    What this cannot tell apart for sure stays too."""
+    code, block, string = [], None, False
+    for line in text.split("\n"):
+        bare = line.strip()
+        if block:
+            opened, dropped = block
+            if "*/" not in bare:
+                if not dropped:
+                    code.append(line)
+                continue
+            block = None
+            if not dropped or bare.split("*/", 1)[1].strip() != ("}" if opened == "{" else ""):
+                code.append(line)
+            continue
+        if not string:
+            if not bare or bare.startswith("//"):
+                continue
+            if comment := re.match(r"(\{?)\s*/\*", bare):
+                rest = bare[comment.end():].split("*/", 1)
+                if len(rest) == 1:
+                    block = comment[1], True
+                    continue
+                if rest[1].strip() == ("}" if comment[1] else ""):
+                    continue
+        code.append(line)
+        plain = line.replace("\\\\", "").replace("\\\"", "").replace("\\`", "").replace("'\"'", "")
+        if rust:
+            string ^= plain.count('"') % 2 == 1
+        else:
+            plain = re.sub(r"\"[^\"]*\"|'[^']*'", "", plain)
+            string ^= plain.count("`") % 2 == 1
+        if not string and "/*" in plain and "*/" not in plain[plain.rindex("/*"):]:
+            block = "", False
+    return code
+
+
+def undrawn(path, before, after):
+    """Whether what changed in this file cannot show on the screen: tests, docs, and whole comment lines in code."""
+    if path == INVENTORY or UNDRAWN.search(path):
+        return True
+    if not re.search(r"\.(tsx?|mjs|js|rs)$", path):
+        return False
+    try:
+        texts = [content(commit, path).decode() for commit in (before, after)]
+    except (subprocess.CalledProcessError, UnicodeDecodeError):
+        return False
+    rust = path.endswith(".rs")
+    if rust and any(re.search(r'\br#*"', text) for text in texts):
+        return False
+    return texts[0] != texts[1] and code_lines(texts[0], rust) == code_lines(texts[1], rust)
+
+
+def earlier_pair(copy, base, change, reason):
+    """The last pair of this copy, when the edits after it do not change what is drawn. The pair plays again after the landing,
+    and `paired` tells then whether these edits are at fault."""
+    landed = Path(git("rev-parse", "--absolute-git-dir", cwd=copy)) / LANDED
+    # A receipt from before the copy, or of a change that landed from it, says nothing about these edits.
+    made, receipts = max(path.stat().st_mtime for path in (copy / ".git", landed) if path.exists()), []
+    for path in (ROOT / "pairs").glob("*.json"):
+        with contextlib.suppress(FileNotFoundError):
+            if not path.name.endswith(".held.json") and path.stat().st_mtime > made:
+                receipts.append((path.stat().st_mtime, path))
+    proof = None
+    for _, path in sorted(receipts, reverse=True):
+        with contextlib.suppress(ValueError):  # Being written for another copy.
+            proof = read_json(path)
+        if proof and (proof.get("copy") or Path(proof.get("pictures", "")).parent.name) == copy.name:
+            break
+        proof = None
+    if not proof or not (Path(proof["pictures"]) / "scenario").is_dir():
+        raise Refused("Run ~/.openchamber-nsh/loop pair SCENARIO in this copy. It has no completed React + NSH comparison.")
+    again = "Run ~/.openchamber-nsh/loop pair SCENARIO in this copy again."
+    old = proof.get("base") or proof["tip"]
+    if any(git("cat-file", "-e", name, check=False).returncode for name in (old, proof["tree"])):
+        raise Refused(f"The files of the last pair are gone. {again}")
+    try:
+        compared = commit_tree(proof["tree"], old, "compared")
+        moved_on = commit_tree(rebase(old, compared, base), base, "paired")
+    except Refused:
+        raise Refused(f"What landed since the last pair changed the same places as you. {again}") from None
+    later = [path for path in git("diff", "--name-only", "--no-renames", moved_on, change).splitlines() if not undrawn(path, moved_on, change)]
+    if later and not git("diff", "--name-only", base, moved_on):
+        raise Refused(f"The last pair compared none of your edits. {again}")
+    if later and not reason:
+        raise Refused("These files changed after the last pair, and not only in comments:\n  " + "\n  ".join(later[:20]) +
+                      f"\nIf that changes what is drawn: {again} If not, say why: --same-drawing 'reason'.")
+    print(f"Your last pair counts, of tree {proof['tree'][:10]}: the edits after it do not change what is drawn")
+    return {**proof, "compared": compared, "paired": moved_on, "later": later}
+
+
 def submit(args):
     closed = ROOT / "closed"
     if closed.exists() and closed.read_text().strip() != os.environ.get("OPENCODE_SESSION_ID"):
@@ -962,25 +1067,29 @@ def submit(args):
         raise Refused("Give -m a conventional subject, for example: fix(nsh): keep the form header on one line")
     fetch()
     base, change = read_change(args)
-    args.proof = None
+    args.proof, merged = None, merged_main(args, base)
     if not args.check and git("cat-file", "-e", f"{TIP}:tools/nsh-lab/loop/loop", check=False).returncode == 0:
         tree = git("rev-parse", f"{change}^{{tree}}")
         proof = read_json(ROOT / "pairs" / f"{tree}.json")
-        if not proof or proof.get("tree") != tree or not proof.get("scenarios") or not {"react", "nsh"} <= set(proof.get("sides", [])):
+        if not proof and not args.delta and not merged:
+            proof = earlier_pair(Path(git("rev-parse", "--show-toplevel", cwd=Path(args.copy or ".").resolve())), base, change, (args.same_drawing or "").strip())
+        if not proof or "paired" not in proof and proof.get("tree") != tree or not proof.get("scenarios") or not {"react", "nsh"} <= set(proof.get("sides", [])):
             raise Refused("Run ~/.openchamber-nsh/loop pair SCENARIO in this copy after your last edit. No completed React + NSH comparison for this tree.")
         if proof.get("differs") and not (args.accept_diff or "").strip():
             raise Refused("The pair reported differences. Fix them or explain the expected difference with --accept-diff 'reason'.")
         if not proof.get("arguments") or not proof.get("tip"):
             raise Refused("Run pair again with the current loop client.")
         args.proof = {**proof, "accepted": args.accept_diff}
+        if proof.get("later"):
+            shown = ", ".join(proof["later"][:5]) + (f" and {len(proof['later']) - 5} more" if len(proof["later"]) > 5 else "")
+            args.message += f"\n\nEdited after the pair without changing what is drawn: {shown}. Why: {args.same_drawing.strip()}"
         with (ROOT / "paired.tsv").open("a") as log:
             log.write(f"{time.time()}\t{tree}\t{json.dumps(proof)}\t{json.dumps(args.accept_diff)}\n")
-    merged = merged_main(args, base)
     rebase(base, change, git("rev-parse", TIP))
     if args.proof and not merged:
         copy = Path(args.copy or ".").resolve()
         alone(git("rev-parse", "--show-toplevel", cwd=copy), git("rev-parse", f"{change}^{{tree}}"))
-    ticket = Ticket.create(base, change, merged, args)
+    ticket, ticket_at = Ticket.create(base, change, merged, args), time.time()
     try:
         gave_up, said = [], None
         print(f"In the queue with {len(waiting()) - 1} other changes")
@@ -1002,7 +1111,11 @@ def submit(args):
     if result.get("build"):
         screenshot(result["build"], Path(tempfile.gettempdir()) / f"nsh-land-{result['build'][:10]}.png")
     if not args.check and not args.delta:
-        refresh(Path(args.copy or ".").resolve(), change, result["commit"])
+        copy = Path(args.copy or ".").resolve()
+        marker = Path(git("rev-parse", "--absolute-git-dir", cwd=copy)) / LANDED
+        marker.touch()
+        os.utime(marker, (ticket_at, ticket_at))  # A pair of the next change may have run since.
+        refresh(copy, change, result["commit"])
 
 
 def alone(copy, tree):
@@ -1011,7 +1124,7 @@ def alone(copy, tree):
     print("Checking your change by itself: types, lint, comments, file sizes")
     code = subprocess.run([sys.executable, "-c", client, "gate", tree], cwd=copy, stdin=subprocess.DEVNULL).returncode
     if code == 10:
-        raise Refused("Your change does not pass its own checks, so it did not enter the queue. Fix what is named above and run `pair` again.")
+        raise Refused("Your change does not pass its own checks, so it did not enter the queue. Fix what is named above and submit again.")
     if code:
         print("These checks did not finish, which says nothing about your change. The round makes them.")
 
@@ -1174,6 +1287,7 @@ def main():
         source.add_argument("--delta", help="the accepted delta of `./lab work`")
         command.add_argument("-m", "--message", help="commit message")
         command.add_argument("--accept-diff", help="why the difference from React is expected")
+        command.add_argument("--same-drawing", help="why the edits after the last pair do not change what is drawn; goes into the commit message")
         command.set_defaults(run=submit, check=check)
     commands.add_parser("publish", help="build the branch tip and show it").set_defaults(run=publish_tip)
     commands.add_parser("lead", help="internal: one round of the queue, started by a waiting submit").set_defaults(run=lead)

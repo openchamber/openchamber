@@ -606,7 +606,7 @@ def recapture(root, arguments, own, where):
         failed("The checkout changed during the reading. Nothing was stored. Run it again.")
     else:
         store(root, out / "files", fresh)
-        print("Run loop test for the tests that read these units, then loop pair again before land submit.")
+        print("Run loop test for the tests that read these units. For these files alone your last pair still counts.")
 
 
 def reading(root, asked, tree, own=None, to=None):
@@ -712,7 +712,11 @@ def evidence(worker, arguments, code, name, tree, receipt, to=None):
             if "--sides" in replay_args:
                 i = replay_args.index("--sides")
                 del replay_args[i:i + 2]
-            receipt.write_text(json.dumps({**proof, "pictures": str(out), "arguments": replay_args, "machine": "second" if to else "server"}))
+            # A later tree of this copy may land on it: `earlier_pair` in land.py.
+            of = {"copy": name, "base": git("merge-base", "HEAD", "origin/port/nsh", check=False)}
+            part = receipt.with_suffix(f".{os.getpid()}")
+            part.write_text(json.dumps({**proof, **of, "pictures": str(out), "arguments": replay_args, "machine": "second" if to else "server"}))
+            part.replace(receipt)
             if receipt.name.endswith(".held.json"):
                 print(f"Held-clock result recorded for {tree[:10]}, for the review. It is no landing receipt: run loop pair without --held for one.")
             else:

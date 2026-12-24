@@ -28,6 +28,10 @@ A warm round takes about a minute and a half whatever the batch touches (TypeScr
 
 The smoke and the preview run the landed page on the fixture's own OpenChamber server, a fixed older build. A change under `packages/web` is type-checked, linted and committed, but nothing here runs it: prove it in a development instance first.
 
+## An earlier pair
+
+`submit` takes the receipt of the exact tree, or the last one of the same copy. For the last one it moves what was compared onto the copy's base and looks at what differs from there: tests, docs, React's stored layouts, the inventory and whole comment lines in TypeScript, JavaScript and Rust pass, but not `packages/nsh/tests/fixtures`, which the app compiles in part, nor Rust files with raw strings. Any other file needs `--same-drawing "reason"`, which goes into the commit message with the files. Types, lint and the file checks run on the final tree. A merge of `main` needs its exact pair.
+
 ## Replays after the landing
 
 A round plays no pairs: a change lands on its author's comparison. `replays/<commit>` keeps the scenario and the receipt of each landed change, and the landing starts `land replays`, unless one runs. It plays each pair again on the last tip that the loop has prepared, two at a time on the second machine and two on the build server, there only between rounds.
@@ -37,7 +41,7 @@ The same once is enough. A pair that differs, or whose scenario breaks off, play
 A pair that differs three times is looked into on the build server, one at a time and also during a round, with only the scenarios that differed:
 
 1. **The tip again.** If it is the same there, it counts as flaky.
-2. **The author's own files.** If they differ now too, React or the scenario moved: the pair is listed as outdated and nobody is blamed.
+2. **The author's own files.** If they differ now too, React or the scenario moved: the pair is listed as outdated and nobody is blamed. Unless the change landed on [an earlier pair](#an-earlier-pair) and the files of that pair are the same: then the edits after it are at fault. This change is the suspect, and it goes also when the pair differs without it.
 3. **The change as it landed.** If it already differs, it clashes with something that landed after its author's base. Either of the two can be the wrong one, so both stay and it is listed.
 4. **The first later landing that differs** is the suspect. It is taken back only if the pair is the same on the newest prepared tip without it. If the pair is the same there anyway, somebody has repaired it.
 

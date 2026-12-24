@@ -1,6 +1,7 @@
 """The landing queue against a local stand-in for GitHub and the worker: `python3 -B queue_test.py`."""
 
 import hashlib
+import importlib.util
 import json
 import lzma
 import os
@@ -51,7 +52,8 @@ if sys.argv[1] == "_replay":
     if rule.startswith("silent") and first:
         time.sleep(300)
     clash = subprocess.run(["git", "grep", "-q", "BREAKS A", tree, "--", "packages"]).returncode == 0
-    if rule.startswith("whole") and "--only" not in proof["arguments"] or rule.startswith("always") or rule.startswith("once") and first or rule.startswith("clash") and clash:
+    later = subprocess.run(["git", "grep", "-q", "LATER", tree, "--", "packages"]).returncode == 0
+    if rule.startswith("later") and later or rule.startswith("whole") and "--only" not in proof["arguments"] or rule.startswith("always") or rule.startswith("once") and first or rule.startswith("clash") and clash:
         print("# light")
         print("  DIFF  row")
         sys.exit(10)
@@ -283,6 +285,23 @@ class Queue(unittest.TestCase):
             return real(name, text, file)
         self.submit = submit
 
+    def edited_after_its_pair(self, name, then, *options, rule="same"):
+        """The author compares, edits these files and submits: {path: text}."""
+        land, copy = str(self.home / "land"), self.home / "copies" / name
+        if not copy.exists():
+            subprocess.run([land, "copy", name], env=self.env, check=True, stdout=subprocess.DEVNULL)
+        source = copy / f"packages/nsh/src/{name}.ts"
+        source.write_text("new\n")
+        self.git("add", "-A", cwd=copy)
+        tree = self.git("write-tree", cwd=copy).strip()
+        (self.home / "pairs" / f"{tree}.json").write_text(json.dumps(dict(
+            tree=tree, tip="0" * 40, base=self.git("rev-parse", "HEAD", cwd=copy).strip(), copy=name, scenarios=["a"], sides=["react", "nsh"],
+            arguments=["a.mjs"], pictures=str(self.top / "pictures"), rule=f"{rule} {name}")))
+        for path, text in then.items():
+            (copy / path).parent.mkdir(parents=True, exist_ok=True)
+            (copy / path).write_text(text)
+        return subprocess.run([land, "submit", "-m", f"fix: {name}", *options], cwd=copy, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+
     def owed(self):
         return sorted((json.loads(path.read_text()) for path in (self.home / "replays").glob("*/job.json")), key=lambda job: job["message"])
 
@@ -353,6 +372,68 @@ class Queue(unittest.TestCase):
         self.assertEqual([code for _, code in self.queue({"a": "new"}).values()], [0])
         self.prepare_the_tip()
         self.assertEqual(self.results(1)["a"]["result"], "stale")
+
+    def test_tests_docs_and_comments_keep_the_pair(self):
+        self.pairs()
+        done = self.edited_after_its_pair("a", {
+            "packages/nsh/tests/a.test.ts": "test\n", "packages/nsh/A.md": "docs\n",
+            "packages/nsh/src/a.ts": "// Why.\n/** What.\n * More. */\nnew\n"})
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertIn("Your last pair counts", done.stdout)
+        self.prepare_the_tip()
+        self.assertEqual(self.results(1)["a"]["result"], "same")
+
+    def test_an_edit_that_may_draw_needs_a_pair_or_a_reason(self):
+        self.pairs()
+        for text in ("newer\n", "/*\nnew\n*/\n", "new // Why.\n", "new\n* 2\n", "new\n`\n// text\n`\n"):
+            done = self.edited_after_its_pair("a", {"packages/nsh/src/a.ts": text})
+            self.assertEqual(done.returncode, 1, done.stdout)
+            self.assertIn("  packages/nsh/src/a.ts\n", done.stdout)
+        done = self.edited_after_its_pair("a", {"packages/nsh/src/a.ts": "newer\n"}, "--same-drawing", "only renames")
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertIn("packages/nsh/src/a.ts. Why: only renames", self.git("log", "-1", "--format=%B", "port/nsh", cwd=self.hub))
+
+    def test_a_receipt_ends_with_its_landing(self):
+        self.pairs()
+        self.assertEqual(self.edited_after_its_pair("a", {}).returncode, 0)
+        copy = self.home / "copies/a"
+        (copy / "packages/nsh/A.md").write_text("docs\n")
+        done = subprocess.run([str(self.home / "land"), "submit", "-m", "docs: a"], cwd=copy, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        self.assertIn("It has no completed", done.stdout)
+
+    def test_only_comments_and_blank_lines_leave_the_code(self):
+        spec = importlib.util.spec_from_file_location("land", HERE / "land.py")
+        land = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(land)
+        for one, two, equal in (
+                ("a\n/**\n * x\n */\nb", "a\nb", True), ("a\n/**\n * x\n */\nb", "a\n/**\n * y\n */\nb", True), ("<p>\n{/* x\ny */}\n</p>", "<p>\n</p>", True),
+                ("a\n// x\n\nb", "a\nb", True), ("a\n  * 2", "a\n  * 3", False), ("`\n// x\n`", "`\n`", False), ("`\n\n`", "`\n`", False),
+                ("a /* x\n// */\nb", "a /* x\nb", False), ("/* x */ a", "/* y */ b", False), ("a\n/* x\n*/ b", "a", False)):
+            self.assertEqual(land.code_lines(one, False) == land.code_lines(two, False), equal, (one, two))
+        self.assertNotEqual(land.code_lines('"\n// x\n"', True), land.code_lines('"\n"', True))
+
+    def test_the_pair_moves_with_the_copy_to_a_newer_tip(self):
+        self.pairs()
+        self.assertEqual([code for _, code in self.queue({"b": "new"}).values()], [0])
+        first = self.edited_after_its_pair("a", {"packages/nsh/src/a.ts": "newer\n"})
+        self.assertEqual(first.returncode, 1, first.stdout)
+        copy = self.home / "copies/a"
+        self.assertEqual([code for _, code in self.queue({"c": "new"}).values()], [0])
+        self.git("reset", "-q", "--mixed", "origin/port/nsh", cwd=copy)
+        (copy / "packages/nsh/src/c.ts").write_text("new\n")
+        (copy / "packages/nsh/src/a.ts").write_text("// Why.\nnew\n")
+        done = subprocess.run([str(self.home / "land"), "submit", "-m", "fix: a"], cwd=copy, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertEqual(self.landed()[:3], ["fix: a", "fix: c", "fix: b"])
+
+    def test_edits_wrongly_said_to_draw_the_same_are_taken_back(self):
+        self.pairs()
+        done = self.edited_after_its_pair("a", {"packages/nsh/src/a.ts": "LATER\n"}, "--same-drawing", "only renames", rule="later")
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.prepare_the_tip()
+        note = self.results(1)["a"]
+        self.assertEqual(self.landed()[0], "revert: fix: a", note)
+        self.assertEqual(note["result"], "differs")
 
     def test_a_pair_that_falls_silent_plays_again(self):
         self.env["NSH_LAND_SILENCE"] = "2"
