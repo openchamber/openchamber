@@ -160,3 +160,7 @@ Wired as React wires them; `check-imports` reports them until the admission swee
 
 - The read-only cases that need folder state: a session whose folder is outside the projects or gone, a space archive, a moved session (`useColumnPromptReadOnly`'s `isSessionDirectoryAdmitted`, `useSelectedNestedSessionFolder`, `useWatchedFolderGone`, `useSpaceArchiveOf`, `movedToOf`).
 - Selection image export, the connection notice's content (React portals it into the host; nothing in NSH fills it), the prompt navigator rail, the load-older button and the chat font size scale.
+
+## Messages the agent has not received
+
+A steered prompt still in the server's inbox offers Edit, Send after the current reply and Delete, and nothing that needs it in the history (rewind, pin, fork), as in React. Mini Chat leaves the three out. `pending-steer.ts` reads the message and the context sent with it from the server's inbox, since the native rows hold only a preview, and `inbox-withdrawal.ts` withdraws it: OpenCode answers a cancel with success even when the agent already took the message, so it reads the history afterwards. Edit hands the text and files to `composer/returned-prompts.ts`, which puts them into the message field of the session they came from, whichever chat is open by then. Copy and the other text actions read a waiting message from `chat/pending-prompts.ts`: the history does not have it yet.

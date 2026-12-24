@@ -10,6 +10,7 @@ import { useUIStore } from "@/stores/useUIStore";
 
 import { probe } from "../../harness/probe";
 import { ChatColumn } from "../../src/app/chat/ChatColumn";
+import { syncInboxPrompts } from "../../src/chat/pending-prompts";
 import { createWorkStatusHost, registerWorkStatusHost } from "../../src/ported/components/layout/rightSlot";
 import type { ChatData, ListedSession, OpenedSession } from "../../src/app/chat/chat-data";
 import type { SessionRecord, WorkStatusSources } from "../../src/app/chat/work-status-sections";
@@ -210,6 +211,7 @@ if (lateData) setTimeout(presetWorkStatusStores, LATE_DATA_MS);
 if (scenario === "timeline" || scenario === "timeline-long" || scenario === "timeline-streaming") useUIStore.getState().setTimelineDialogOpen(true);
 // The wider chat setting: React's message column widens with it; this column's rows stay 768.
 if (scenario === "prompts-wider") useUIStore.setState({ chatWidth: "wider" });
+if (host.params.waiting) syncInboxPrompts("child", [{ id: "w1", text: "Also check the tests", created: 1_700_000_003_000, steer: true, delivered: false, files: [] }]);
 if (scenario === "message-actions") useConfigStore.setState({
   currentProviderId: "fake",
   currentModelId: "fake-model",

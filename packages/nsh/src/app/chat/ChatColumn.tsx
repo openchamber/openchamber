@@ -78,6 +78,8 @@ import { createActionText, type ActionRow } from "./action-text";
 import { createAnswerImage } from "./answer-image";
 import { createMessageImage } from "./message-image";
 import { createMessageSelection } from "./message-selection";
+import { createPinAt } from "./message-pin";
+import { pendingSteerOf } from "./pending-steer";
 import { createSelectionImage } from "./selection-image";
 import { answerForkProject, resolveParentSession, resolvePromptSession } from "./chat-data";
 import type { ChatData } from "./chat-data";
@@ -595,30 +597,22 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
     allowed: () => Boolean(data.messageActions) && !promptReadOnly() && !isReviewSession(promptSession()),
     canRevert: Boolean(data.messageActions?.revert), revertTo, forkAt,
   });
+  const pinAt = createPinAt(actionScope);
   const renderActions = (chat: RowScope) => (row: Accessor<ActionRow>, visible: Accessor<boolean>) => () => {
     const message = row();
     if (!chat.directory() || !chat.sessionId() || (message.kind === "user" && !hasActionText(message) && !message.files.length)) return null;
     const prompt = message.kind === "user";
+    const waiting = prompt && message.steering;
+    const locked = () => waiting || chat.promptReadOnly();
     const review = () => isReviewSession(chat.promptSession());
     const showBranchExtras = () => !prompt && canUseProjectPlanActions && !review();
     const planProject = () => !prompt && canUseProjectPlanActions && !review()
       ? answerForkProject(chat.sessionId() ?? "", chat.directory() ?? "")
       : null;
     const pinned = () => chat.pins().has(row().messageId);
-    const onPin = async () => {
-      const scope = actionScope();
-      if (!scope) return;
-      const { messageId, created, kind } = row();
-      try {
-        await scope.actions.setPin(scope.sessionId, scope.directory,
-          { id: messageId, createdAt: created, role: kind === "user" ? "user" : "assistant" }, !pinned());
-      } catch {
-        if (scope.isCurrent()) plainToast.error(t("chat.messageBody.actions.contextPinFailed"));
-      }
-    };
     return <TranscriptRowActions
       prompt={prompt}
-      timestamp={prompt && message.created > 0 ? formatMessageTimestamp(message.created, timeFormat()) : undefined}
+      timestamp={prompt && !waiting && message.created > 0 ? formatMessageTimestamp(message.created, timeFormat()) : undefined}
       answerTimestamp={!prompt && message.timestamp > 0 ? () => formatMessageTimestamp(message.timestamp, timeFormat()) : undefined}
       visible={visible()}
       selected={chat.selecting() ? false : null}
@@ -662,10 +656,11 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
       onSnippet={prompt && hasActionText(message) ? () => void withText(row(), (content) => { useSnippetsStore.getState().openQuickCreate({ content }); },
         () => t("settings.snippets.page.toast.saveFailed")) : undefined}
       pinned={pinned()} readAloud={message.kind === "footer" ? readAloud(message) : undefined}
-      onPin={row().created > 0 && !chat.promptReadOnly() && (prompt || hasActionText(message)) ? onPin : undefined}
-      onRevert={prompt && !chat.promptReadOnly() && !review() && data.messageActions?.revert
+      onPin={row().created > 0 && !locked() && (prompt || hasActionText(message)) ? () => pinAt(row(), !pinned()) : undefined}
+      steer={waiting && !props.standalone ? pendingSteerOf(chat.sessionId(), chat.directory(), message.messageId) : undefined}
+      onRevert={prompt && !locked() && !review() && data.messageActions?.revert
         ? (files) => void revertTo(row().messageId, files) : undefined}
-      onFork={!chat.promptReadOnly() && !review() ? () => forkAt(row().messageId, !prompt) : undefined}
+      onFork={!locked() && !review() ? () => forkAt(row().messageId, !prompt) : undefined}
       onStartFromAnswer={!prompt && !chat.promptReadOnly() && !review() && data.messageActions?.startFromAnswer
         ? () => {
           const scope = actionScope();

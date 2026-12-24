@@ -32,6 +32,11 @@ export const sendingSessions = working;
 
 export const pendingPromptText = (partId: string): string | null => (pending().length > 0 ? texts.get(partId) ?? null : null);
 
+export const waitingPromptText = (messageId: string): string | null => {
+  const prompt = find(messageId);
+  return prompt ? prompt.message.parts.flatMap((part) => texts.get(part.id) ?? []).join("\n").trim() : null;
+};
+
 const preview = (text: string) => text.trim().replace(/\s+/g, " ").slice(0, 160);
 
 const waitingOf = (item: InboxPrompt) => (item.delivered ? undefined : item.steer ? "steer" : "queue");

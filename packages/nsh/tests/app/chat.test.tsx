@@ -338,4 +338,13 @@ describe("the chat screen", () => {
     expect(row?.clipped).toBe(false);
     expect((row?.y ?? 0) + (row?.height ?? 0)).toBeLessThanOrEqual((card?.y ?? 0) + (card?.height ?? 0));
   });
+
+  test("a message the agent has not received offers Edit, Send after the current reply and Delete, and no rewind or fork", async () => {
+    const app = await open("./chat-app.tsx", { platform: "macos", width: 1280, height: 800, host: { params: { case: "message-actions", waiting: "yes" } } });
+    await app.hover("id:transcript-row-u:w1");
+    expect(app.count("id:transcript-row-u:w1 >> label:Revert to this message")).toBe(0);
+    await app.press("id:transcript-row-u:w1 >> label:More actions");
+    for (const label of ["Edit", "Send after the current reply", "Delete", "Select messages"]) await app.waitFor(`label:${label}`);
+    expect(app.count("label:Fork from here")).toBe(0);
+  });
 });

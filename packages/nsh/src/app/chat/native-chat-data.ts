@@ -20,6 +20,7 @@ import { readForkMessages } from "@/sync/session-metadata-helpers";
 import { forkAtTranscriptCut, transcriptCutAfterMessage, transcriptCutForMessage } from "@/sync/transcript-cut";
 
 import { loadContextRecords } from "../../chat/message-contexts";
+import { waitingPromptText } from "../../chat/pending-prompts";
 import { sessions as listed, status, transcript as live } from "../../sources/desktop-data";
 import { liveSource } from "../../sources/live-source";
 import { contextCarriersForMessage, patchSessionMetadata, reconcileExternallyDeletedSession, restoreContextPartsToInput, setContextObligatoryMessage } from "../../state/native-session-actions";
@@ -82,6 +83,8 @@ export function createNativeChatData(): ChatData {
     messageActions: {
       readSession: (sessionId, directory) => opencodeClient.getSession(sessionId, directory),
       readText: async (sessionId, messageId, directory) => {
+        const waiting = waitingPromptText(messageId);
+        if (waiting !== null) return waiting;
         const { info, parts } = await opencodeClient.getSessionMessage(sessionId, messageId, directory);
         if (info.role === "assistant") return flattenAssistantTextParts(parts).trim();
         return parts.flatMap((part) => part.type === "text" ? [part.text] : []).join("\n").trim();

@@ -133,7 +133,7 @@ import { createMessageQueue } from "./message-queue";
 import { createFirstSend } from "./first-send";
 import { createFollowUpSend } from "./follow-up-send";
 import { stopSession } from "./stop-take-back";
-import { restoredFiles } from "./queued-files";
+import { returnPrompt, useReturnedPrompts } from "./returned-prompts";
 import { QueuedMessagesHost } from "./queued-messages-host";
 import { stagedReverts } from "../../chat/staged-reverts";
 import { useHeldQueuedSendRestore } from "@/hooks/useHeldQueuedSendRestore";
@@ -476,6 +476,7 @@ export function ComposerHost(props: ComposerHostProps) {
     const runtimeKey = getRuntimeKey();
     untracked(() => recoverInterruptedSends(runtimeKey, { shown: () => untracked(draftIdentity), restore: drafts.recover }));
   });
+  useReturnedPrompts({ shown: draftIdentity, recover: drafts.recover, focus: focusEditor });
 
   const guestRouteFor = (text: string) => IS_MOBILE || btwActive()
     ? null : routeGuestSlashCommand(text, composerMode(), guestCommands());
@@ -1096,11 +1097,7 @@ export function ComposerHost(props: ComposerHostProps) {
     void stopSession({
       sessionId, directory: main ? props.directory : btwDirectory(),
       isIdle: () => props.sessionId !== sessionId || !busy(),
-      restore: (identity, text, files) => {
-        const attachments = restoredFiles(files);
-        drafts.recover(identity, withMissingCitations(text, attachments), [], attachments);
-        setTimeout(focusEditor, 0);
-      },
+      restore: returnPrompt,
       canTakeBack: () => main && props.sessionId === sessionId && !row()?.parentId && !stagedReverts().has(sessionId) && queue.messages().length === 0
         && !hasMessage(drafts.draft(key())) && !hasContext(),
     })
@@ -1493,7 +1490,7 @@ export function ComposerHost(props: ComposerHostProps) {
     },
     get pill() {
       return {
-        message: api()?.text() ?? "",
+        get message() { return api()?.controls.length() ? api()?.text() ?? "" : ""; },
         footerIconButtonClass: classes.footerIconButtonClass,
         iconSizeClass: classes.iconSizeClass,
         sendIconSizeClass: classes.sendIconSizeClass,

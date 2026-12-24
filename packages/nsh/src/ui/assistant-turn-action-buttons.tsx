@@ -3,6 +3,7 @@ import type { JSX } from "nsh";
 
 import { REWIND_MODES } from "@/components/chat/message/rewindModes";
 import type { Session } from "@/lib/opencode/model";
+import type { PendingSteerAction } from "@/sync/pending-steer-actions";
 import type { ImageExportTarget } from "@/stores/useUIStore";
 
 import { t } from "../lib/i18n";
@@ -53,7 +54,13 @@ const ICON_BUTTON = "h-6 w-6 bg-transparent hover:bg-transparent active:bg-trans
 const FOOTER_SIZE = "size-[26px]";
 const FOOTER_ICON = "size-[13px]";
 const ITEM_TEXT = "text-[12.5px] leading-[18px]";
-const ANSWER_MENU_ITEM = `h-[26px] ${ITEM_TEXT}`;
+const MENU_ITEM = `h-[26px] ${ITEM_TEXT}`;
+
+const STEER_ACTIONS = [
+  { action: "edit", label: "chat.pendingSteer.action.edit", icon: "edit" },
+  { action: "queue", label: "chat.pendingSteer.action.sendAfterReply", icon: "time" },
+  { action: "delete", label: "chat.pendingSteer.action.delete", icon: "delete-bin" },
+] as const satisfies ReadonlyArray<{ action: PendingSteerAction; label: string; icon: IconName }>;
 
 const part = (testID: string | undefined, name: string) => (testID ? `${testID}-${name}` : undefined);
 
@@ -66,18 +73,18 @@ function AnswerBranchItems(props: {
 }) {
   return (
     <>
-      {props.onFork ? <DropdownMenuItem testID={part(props.testID, "fork")} class={ANSWER_MENU_ITEM}
+      {props.onFork ? <DropdownMenuItem testID={part(props.testID, "fork")} class={MENU_ITEM}
         icon="git-branch" label={t("chat.messageBody.actions.fork")} onSelect={props.onFork} /> : null}
-      {props.onStart ? <DropdownMenuItem testID={part(props.testID, "new-session")} class={ANSWER_MENU_ITEM}
+      {props.onStart ? <DropdownMenuItem testID={part(props.testID, "new-session")} class={MENU_ITEM}
         icon="chat-new" label={t("chat.messageBody.actions.startNewSession")} onSelect={props.onStart} /> : null}
       {props.onAsk ? (
-        <DropdownMenuItem testID={part(props.testID, "ask-others")} class={ANSWER_MENU_ITEM} onSelect={props.onAsk}>
+        <DropdownMenuItem testID={part(props.testID, "ask-others")} class={MENU_ITEM} onSelect={props.onAsk}>
           <ArrowsMerge class="size-3.5 text-muted-foreground" />
           <Text class={ITEM_TEXT}>{t("chat.messageBody.actions.askOtherModels")}</Text>
         </DropdownMenuItem>
       ) : null}
       {props.onMultiRun ? (
-        <DropdownMenuItem testID={part(props.testID, "multi-run")} class={ANSWER_MENU_ITEM} onSelect={props.onMultiRun}>
+        <DropdownMenuItem testID={part(props.testID, "multi-run")} class={MENU_ITEM} onSelect={props.onMultiRun}>
           <ArrowsMerge class="size-3.5 text-muted-foreground" />
           <Text class={ITEM_TEXT}>{t("chat.messageBody.actions.startNewMultiRun")}</Text>
         </DropdownMenuItem>
@@ -90,7 +97,7 @@ function AnswerMoreItems(props: { actions: FooterSheetAction[]; testID?: string 
   return () => props.actions.map((action) => (
     <DropdownMenuItem
       testID={part(props.testID, `action-${action.id}`)}
-      class={ANSWER_MENU_ITEM}
+      class={MENU_ITEM}
       accessibilityLabel={action.label}
       disabled={action.disabled}
       onSelect={action.onSelect}
@@ -231,6 +238,7 @@ export function TranscriptRowActions(props: {
   onSnippet?: () => void;
   pinned: boolean;
   onPin?: () => Promise<void>;
+  steer?: { readonly pending: boolean; run: (action: PendingSteerAction) => Promise<void> };
   onFork?: () => Promise<void>;
   onStartFromAnswer?: () => void;
   onRevert?: (files: boolean) => void;
@@ -312,6 +320,7 @@ export function TranscriptRowActions(props: {
             </View>
           )}
         </If>
+        {props.steer ? STEER_ACTIONS.map(({ action, label, icon }) => sheetRow(icon, t(label), () => void props.steer?.run(action), props.steer?.pending)) : null}
         {props.onCopy ? sheetRow("file-copy", t(props.prompt ? "chat.messageBody.actions.copyMessage" : "chat.messageBody.actions.copyAnswer"), () => void props.onCopy?.(false)) : null}
         {props.prompt ? (
           <>
@@ -395,12 +404,15 @@ export function TranscriptRowActions(props: {
             contentClass={props.prompt ? undefined : "min-w-[136px]"}>
             {props.prompt ? (
               <>
-                {props.onSnippet ? <DropdownMenuItem icon="hashtag" label={t("snippets.quickCreate.action")} onSelect={props.onSnippet} /> : null}
-                <DropdownMenuItem icon="checkbox-multiple" label={t("chat.messageSelection.action")} onSelect={props.onSelect} />
-                {props.onPin ? <DropdownMenuItem icon={pinIcon()} label={pinLabel()} disabled={pinPending()} onSelect={() => void pin()} /> : null}
-                {props.onFork ? <DropdownMenuItem icon="git-branch" label={t("chat.messageBody.actions.fork")} onSelect={() => void props.onFork?.()} /> : null}
+                {props.steer ? STEER_ACTIONS.map(({ action, label, icon }) => (
+                  <DropdownMenuItem class={MENU_ITEM} icon={icon} label={t(label)} disabled={props.steer?.pending} onSelect={() => void props.steer?.run(action)} />
+                )) : null}
+                {props.onSnippet ? <DropdownMenuItem class={MENU_ITEM} icon="hashtag" label={t("snippets.quickCreate.action")} onSelect={props.onSnippet} /> : null}
+                <DropdownMenuItem class={MENU_ITEM} icon="checkbox-multiple" label={t("chat.messageSelection.action")} onSelect={props.onSelect} />
+                {props.onPin ? <DropdownMenuItem class={MENU_ITEM} icon={pinIcon()} label={pinLabel()} disabled={pinPending()} onSelect={() => void pin()} /> : null}
+                {props.onFork ? <DropdownMenuItem class={MENU_ITEM} icon="git-branch" label={t("chat.messageBody.actions.fork")} onSelect={() => void props.onFork?.()} /> : null}
                 {props.onRevert && touch ? REWIND_MODES.map(({ label, files }) => (
-                  <DropdownMenuItem icon="arrow-go-back" label={t(label)} onSelect={() => props.onRevert?.(files)} />
+                  <DropdownMenuItem class={MENU_ITEM} icon="arrow-go-back" label={t(label)} onSelect={() => props.onRevert?.(files)} />
                 )) : null}
               </>
             ) : <AnswerMoreItems actions={answerMoreItems()} />}
