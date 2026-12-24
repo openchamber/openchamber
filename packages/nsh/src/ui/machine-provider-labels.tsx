@@ -4,6 +4,7 @@ import { runtimeFetch } from "@/lib/runtime-fetch";
 
 import { t } from "../lib/i18n";
 import { Button } from "./button";
+import { cx } from "./class-names";
 import { Input } from "./input/input";
 import { MachineModelFields } from "./machine-model-fields";
 import { MachineProviderEndpoint } from "./machine-provider-endpoint";
@@ -217,7 +218,7 @@ export function MachineProviderLabels(props: MachineProviderLabelsProps) {
                   />
                 </If>
                 <If when={draft()?.metadata?.[id]}>
-                  <View class={locked() ? "pointer-events-none opacity-50" : ""}>
+                  <View class={cx("min-w-auto shrink", locked() && "pointer-events-none opacity-50")}>
                     <MachineModelFields testID={part(`model-${id}-fields`)} value={draft()?.metadata?.[id] ?? NO_FIELDS} onChange={(value: Fields) => setMetadata(id, value)} />
                   </View>
                 </If>

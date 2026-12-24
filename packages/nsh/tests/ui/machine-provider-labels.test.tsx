@@ -29,6 +29,21 @@ describe("MachineProviderLabels", () => {
     expect(app.value(`id:${ID}-model-qwen3-coder-context`)).toBe("131072");
   });
 
+  test("a model's abilities narrow to their longest word and leave the name field in the row", async () => {
+    const app = await openUnit("machine-provider-labels", {}, { abilities: "true" });
+    const model = `${ID}-model-qwen3-coder`;
+    await app.waitFor(`id:${model}-fields`);
+    const row = app.layout(`id:${ID}-name`);
+    const name = app.layout(`id:${model}`);
+    const fields = app.layout(`id:${model}-fields`);
+    const price = app.layout(`id:${model}-fields-inputPrice`);
+    if (!row || !name || !fields || !price) throw new Error("the model row has no boxes");
+    expect(name.width).toBeGreaterThan(20);
+    expect(fields.width).toBeLessThan(120);
+    expect(price.width).toBe(fields.width);
+    expect(Math.abs(fields.x + fields.width - (row.x + row.width))).toBeLessThanOrEqual(1);
+  });
+
   test("a renamed model is saved alone, and the save reports once", async () => {
     const app = await openUnit("machine-provider-labels");
     await app.waitFor(`id:${ID}-name`);

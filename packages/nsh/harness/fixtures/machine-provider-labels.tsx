@@ -1,4 +1,4 @@
-import { View } from "nsh";
+import { host, View } from "nsh";
 
 import { MachineProviderLabels } from "../../src/ui/machine-provider-labels";
 import { machineProviderLabelsStates } from "../../src/ui/machine-provider-labels.states";
@@ -21,7 +21,8 @@ export function MachineProviderLabelsFixture() {
                 return new Response("{}", { status: 200 });
               }
               if (!state.response) return new Response("{}", { status: 500 });
-              return new Response(JSON.stringify(state.response), { status: 200, headers: { "Content-Type": "application/json" } });
+              const metadata = host.params.abilities ? Object.fromEntries(state.response.models.map(({ id }) => [id, {}])) : undefined;
+              return new Response(JSON.stringify({ ...state.response, metadata }), { status: 200, headers: { "Content-Type": "application/json" } });
             }}
           />
         </View>

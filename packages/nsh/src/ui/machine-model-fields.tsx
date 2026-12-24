@@ -81,7 +81,7 @@ function ModelInput(props: ModelInputProps) {
   const onStep = props.onStep;
   let input: InputRef | undefined;
   return (
-    <View class="group relative w-full min-w-0">
+    <View class="group relative w-0 min-w-full">
       <Input
         ref={(view) => { input = view; }}
         testID={props.testID}
