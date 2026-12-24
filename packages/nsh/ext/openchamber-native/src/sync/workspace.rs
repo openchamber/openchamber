@@ -1297,15 +1297,40 @@ pub(super) fn loaded_directories() -> (BTreeSet<String>, Vec<String>) {
 mod tests {
     use super::*;
 
+    /// Runs `check` where signals work, as they do on the app's engine thread.
+    fn in_the_runtime(check: fn()) {
+        let mut core = nsh_core::Core::new(nsh_core::ApproxTextEngine, nsh_core::Size::default());
+        let mut registry = nsh_core::element::Registry::new();
+        registry.setup(check);
+        core.set_components(registry);
+    }
+
     #[test]
     fn requests_to_the_user_reach_the_shared_stores() {
-        let mut events = SessionEvents::default();
-        for kind in ["permission.asked", "permission.replied", "form.created", "form.replied", "form.cancelled", "form.updated", "message.updated"] {
-            events.take(kind, &serde_json::json!({ "sessionID": "ses_a" }));
-        }
-        let kinds: Vec<_> = events.notices.iter().map(|notice| notice.kind.as_str()).collect();
-        assert_eq!(kinds, ["permission.asked", "permission.replied", "form.created", "form.replied", "form.cancelled"]);
-        assert!(events.changes.is_empty());
+        in_the_runtime(|| {
+            let mut events = SessionEvents::default();
+            for kind in ["permission.asked", "permission.replied", "form.created", "form.replied", "form.cancelled", "form.updated", "message.updated"] {
+                events.take(kind, &serde_json::json!({ "sessionID": "ses_a" }));
+            }
+            let kinds: Vec<_> = events.notices.iter().map(|notice| notice.kind.as_str()).collect();
+            assert_eq!(kinds, ["permission.asked", "permission.replied", "form.created", "form.replied", "form.cancelled"]);
+            assert!(events.changes.is_empty());
+        });
+    }
+
+    #[test]
+    fn a_request_names_the_parent_of_its_session() {
+        in_the_runtime(|| {
+            let child = SessionRow { id: "ses_listed".into(), parent_id: Some("ses_root".into()), ..SessionRow::default() };
+            publish(SessionsByDirectory { entries: vec![DirectorySessions { directory: "/project".into(), items: vec![child], cursor: None }] });
+            publish(CachedChildLinks { server: String::new(), links: HashMap::from([("ses_indexed".to_owned(), "ses_other".to_owned())]) });
+            let mut events = SessionEvents::default();
+            events.take("permission.asked", &serde_json::json!({ "sessionID": "ses_listed" }));
+            events.take("form.created", &serde_json::json!({ "form": { "sessionID": "ses_indexed" } }));
+            events.take("permission.asked", &serde_json::json!({ "sessionID": "ses_root" }));
+            let parents: Vec<_> = events.notices.iter().map(|notice| notice.parent_id.as_deref()).collect();
+            assert_eq!(parents, [Some("ses_root"), Some("ses_other"), None]);
+        });
     }
 
     #[test]
