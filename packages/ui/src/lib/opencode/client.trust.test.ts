@@ -284,4 +284,47 @@ describe("OpenCode folder trust in the client", () => {
       fetch.mockRestore()
     }
   })
+
+  test("reviewing a paused folder asks again while a background read is already checking it", async () => {
+    const directory = "/repo/paused-busy"
+    let holdCheck: Promise<void> | null = null
+    let checkStarted = () => {}
+    const fetch = spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = new URL(input instanceof Request ? input.url : input.toString())
+      if (url.pathname !== "/api/opencode/trust") return refusal(directory)
+      checkStarted()
+      await holdCheck
+      return assessment(directory, false)
+    })
+    const prompts: string[] = []
+    const unsubscribe = subscribeOpenCodeTrust(() => {
+      const prompt = getOpenCodeTrustSnapshot()
+      if (prompt) prompts.push(prompt.directory)
+    })
+    try {
+      const client = createRuntimeOpencodeClient({ baseUrl: "https://trust.test/api", directory })
+      const first = client.agent.list().catch(() => "refused")
+      await nextPrompt()
+      await settleOpenCodeTrust("skip")
+      expect(await first).toBe("refused")
+
+      let releaseCheck = () => {}
+      holdCheck = new Promise((resolve) => { releaseCheck = resolve })
+      const started = new Promise<void>((resolve) => { checkStarted = resolve })
+      const read = client.agent.list().catch(() => "refused")
+      await started
+      const review = requestOpenCodeTrust(directory, { deliberate: true })
+      releaseCheck()
+
+      // Without a prompt the review resolves on its own, so the race cannot hang.
+      await Promise.race([nextPrompt(), review])
+      expect(prompts).toEqual([directory, directory])
+      await settleOpenCodeTrust("skip")
+      expect(await review).toBe(false)
+      expect(await read).toBe("refused")
+    } finally {
+      unsubscribe()
+      fetch.mockRestore()
+    }
+  })
 })

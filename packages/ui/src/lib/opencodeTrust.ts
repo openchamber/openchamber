@@ -206,7 +206,6 @@ export const requestOpenCodeTrust = (directory: string, {
   };
   const currentIntent = () => {
     if (generation !== runtimeGeneration) return null;
-    if (owners.size === 1 && owners.has(alwaysCurrent)) return deliberate ? 'deliberate' : 'background';
     let hasBackgroundOwner = false;
     for (const [current, wantsPrompt] of owners) {
       if (!current()) continue;
