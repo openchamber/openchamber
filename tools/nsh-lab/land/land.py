@@ -249,16 +249,18 @@ def content(commit, path):
     return subprocess.run(["git", "cat-file", "blob", f"{commit}:{path}"], cwd=REPO, stdout=subprocess.PIPE, check=True).stdout
 
 
+def layouts(commit):
+    """React's layouts: {(unit, scheme): its line}."""
+    found = {}
+    for line in lzma.decompress(content(commit, LAYOUTS)).decode().split("\n")[:-1]:
+        sample = json.loads(line)
+        found[sample["unit"], sample["scheme"]] = line + "\n"
+    return found
+
+
 def merged_layouts(base, change, tip):
     """The archive of React's layouts with the lines of both sides, or None if both changed the same one. Git sees one binary file."""
-    def read(commit):
-        found = {}
-        for line in lzma.decompress(content(commit, LAYOUTS)).decode().split("\n")[:-1]:
-            sample = json.loads(line)
-            found[sample["unit"], sample["scheme"]] = line + "\n"
-        return found
-
-    before, mine, theirs = read(base), read(change), read(tip)
+    before, mine, theirs = layouts(base), layouts(change), layouts(tip)
     for key in before.keys() | mine.keys():
         if mine.get(key) == before.get(key):
             continue
@@ -1527,6 +1529,7 @@ def earlier_pair(copy, base, change, reason):
 # What decides how every check and test comes out, and what draws or plays every pair.
 FOR_ALL = re.compile(r"^bun\.lock$|(^|/)(package|tsconfig[^/]*)\.json$|^packages/nsh/nsh\.json$")
 FOR_ALL_PAIRS = re.compile(r"^packages/nsh/theme/|^tools/nsh-lab/loop/((driver|side|play|motion|pages|proxy|registrations)\.mjs|[^/]+\.(js|conf))$")
+TEST = re.compile(r"\.test\.[jt]sx?$")
 SCRIPT = re.compile(r"(/index)?\.[mc]?[jt]sx?$")
 
 
@@ -1607,13 +1610,65 @@ def touched(change, base, old):
     return found
 
 
+def touched_tests(change, base, old, passed):
+    """What landed from `old` to `base` that the tests in `passed` never ran with, beside what `touched` finds: {path: why}. A test opens
+    a unit by its name and compares it with a line of React's layouts, so no import shows either. For the pair a test is nothing."""
+    landed = [path for path in git("diff", "--name-only", "--no-renames", old, base).splitlines() if path.startswith("packages/") and not path.endswith(".md")]
+    own = [path for path in git("diff", "--name-only", "--no-renames", base, change).splitlines() if path.startswith("packages/") and path != LAYOUTS]
+    ran = [name if name.startswith("packages/") else f"packages/nsh/{name}" for name in passed if SCRIPT.search(name)]
+    tests = [path for path in landed if TEST.search(path)]
+    text = texts([(change, path) for path in {*ran, *own} if SCRIPT.search(path)] + [(base, path) for path in tests])
+    known, sources = aliases(base), {SCRIPT.sub("", path) for path in own}
+    used = set().union(*(imports(text[change, path], path, known) for path in {*ran, *own} if SCRIPT.search(path)))
+
+    def unit(path):
+        """units/NAME/..., and NAME.tsx, NAME.states.ts, NAME.test.tsx anywhere."""
+        return path.split("/")[3] if path.startswith("packages/nsh/units/") else os.path.basename(path).split(".")[0]
+
+    def names(commit, test, name):
+        return unit(test) == name or any(before + name + after in text[commit, test] for before, after in ('""', "''", "``", ("units/", "/")))
+    edited = {unit(path) for path in own}
+    asked = {name[len("unit:"):] for name in passed if name.startswith("unit:")}
+
+    def opened(name):
+        return name in asked or any(names(change, test, name) for test in ran)
+    found = {}
+    for path in landed:
+        if path == LAYOUTS:
+            before, now = ({} if git("cat-file", "-e", f"{commit}:{LAYOUTS}", check=False).returncode else layouts(commit) for commit in (old, base))
+            changed = sorted({name for name, scheme in before.keys() | now.keys() if before.get((name, scheme)) != now.get((name, scheme))})
+            read = [name for name in changed if name in edited or opened(name)]
+            if read:
+                found[path] = f"your tests compare with React's {', '.join(read[:3])} in it"
+        elif path in ran:
+            found[path] = "it is one of these tests"
+        elif path in tests:
+            if sources & imports(text[base, path], path, known) or any(names(base, path, name) for name in edited):
+                found[path] = "it tests what you edit"
+        else:
+            if SCRIPT.sub("", path) in used:
+                why = "your edit or one of its tests imports it"
+            elif path.startswith("packages/nsh/tests/helpers/") and CHOSEN in passed:
+                why = "the tests may use it"  # Which files those were is not known.
+            elif path.startswith("packages/nsh/") and opened(unit(path)):
+                why = "your tests open it"
+            else:
+                continue
+            # Only comments. That takes several calls of Git, so last.
+            if UNDRAWN.search(path) or not undrawn(path, old, base):
+                found[path] = why
+    return found
+
+
 def carried(copy, base, change):
     """The earlier states of this copy whose edit is the edit of now, newest first: the tree, the base it was on, whether the edit is
     the same to the letter or only draws the same, and which steps failed there."""
     now, seen = git("rev-parse", f"{change}^{{tree}}"), set()
+    # The pair stays where it was played, however many bases ago. Checks and tests move along, so that state gives only the pair.
+    pair = next(since_last_landing(copy, "pairs"), {}).get("tree")
     for receipt in sorted([*since_last_landing(copy, "trees"), *since_last_landing(copy, "pairs")], key=lambda one: -one["at"]):
         tree, old = receipt["tree"], receipt.get("base")
-        if tree == now or tree in seen or not old or len(seen) == 8 \
+        if tree == now or tree in seen or not old or len(seen) >= 8 and tree != pair \
                 or not receipt.get("failed") and not any(path.exists() for path in (ROOT / "gates" / tree, ROOT / "tested" / f"{tree}.json", ROOT / "pairs" / f"{tree}.json")) \
                 or any(git("cat-file", "-e", name, check=False).returncode for name in (old, tree)):
             continue
@@ -1624,7 +1679,7 @@ def carried(copy, base, change):
             continue  # The same places changed on the branch, so the edit of now is another one.
         edited = [path for path in git("diff", "--name-only", "--no-renames", moved, now).splitlines() if path != INVENTORY]
         if all(undrawn(path, moved, now) for path in edited):
-            yield {"tree": tree, "base": old, "same": not edited, "failed": receipt.get("failed", [])}
+            yield {"tree": tree, "base": old, "same": not edited and len(seen) <= 8, "failed": receipt.get("failed", [])}
 
 
 def named(landed, base, old):
@@ -1664,6 +1719,8 @@ def keep(copy, base, change, words):
             if one["base"] not in met:
                 met[one["base"]] = touched(change, base, one["base"])
             meets = {path: why for path, why in met[one["base"]].items() if name == "pair" or why != ALL_PAIRS}
+            if name == "tests" and not meets:
+                meets = touched_tests(change, base, one["base"], there["tests"])
             if meets:
                 dropped.setdefault(name, (one, meets))
                 continue

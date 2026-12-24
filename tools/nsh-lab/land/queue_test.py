@@ -867,7 +867,7 @@ if "sh" in sys.argv:
         self.git("pull", "-q", str(self.hub), "port/nsh", cwd=seed)
         for path, text in landing.items():
             (seed / path).parent.mkdir(parents=True, exist_ok=True)
-            (seed / path).write_text(text)
+            (seed / path).write_bytes(text if isinstance(text, bytes) else text.encode())
         self.git("add", "-A", cwd=seed)
         self.git("commit", "-qm", "fix: elsewhere", cwd=seed)
         self.git("push", "-q", str(self.hub), "port/nsh", cwd=seed)
@@ -885,7 +885,7 @@ if "sh" in sys.argv:
         everything = ["gate", "pair a.mjs", "test a.test.ts"]
         source = "packages/nsh/src/{}.ts".format
         self.assertEqual(self.finish_with("whole", 'import { c } from "./c"\nimport { d } from "./d.ts"', *steps)[2], everything)
-        self.move("whole", {source("b"): "far away\n", "packages/nsh/src/a.test.ts": "test\n", source("c"): "// Only a word.\nc\n"})
+        self.move("whole", {source("b"): "far away\n", "packages/nsh/src/z.test.ts": "test\n", source("c"): "// Only a word.\nc\n"})
         code, said, taken = self.finish_with("whole", None, *steps)
         self.assertEqual((code, taken), (0, []), said)
         for path, text, why in ((source("c"), "other\n", "your edit imports it"), (source("d"), "other\n", "your edit imports it"),
@@ -905,6 +905,47 @@ if "sh" in sys.argv:
         code, said, taken = self.finish_with("whole", None, "-m", "fix: whole", *steps[1:])
         self.assertEqual((code, taken, self.landed()[0]), (0, [], "fix: whole"), said)
         self.assertEqual(self.finish_with("whole", "the next edit", *steps)[2], everything)
+
+    def test_a_test_that_opens_the_edit_by_name_and_reacts_layout_of_it_end_the_tests(self):
+        self.pairs()
+        (self.home / "gates").mkdir()
+        layouts, test = "packages/nsh/tools/test-layouts/react.jsonl.xz", "packages/nsh/tests/ui/{}.test.tsx".format
+
+        def archive(**units):
+            return lzma.compress("".join(json.dumps({"unit": unit, "scheme": "dark", "height": height}) + "\n" for unit, height in sorted(units.items())).encode(), preset=6)
+        steps = ["--no-submit", "--pair", "a.mjs", "--test"]
+        subprocess.run([str(self.home / "land"), "copy", "whole"], env=self.env, check=True, stdout=subprocess.DEVNULL)
+        self.move("whole", {layouts: archive(a=1, panel=1, z=1), test("wide"): 'import { open } from "../helpers/open"\nopen("panel")\n', test("z"): 'open("z")\n'}, edited=False)
+        self.finish_with("whole", "new", *steps, "tests/ui/wide.test.tsx")
+        wide = 'import { s } from "@/s"\nimport { open } from "../helpers/open"\nimport "../../units/far/react.dark.json"\nopen("panel")\n'
+        for number, (landing, counts) in enumerate((
+                ({test("z"): 'open("z") // more\n'}, True), ({layouts: archive(a=1, panel=1, z=2)}, True),
+                ({test("a"): "named after it\n"}, False), ({test("other"): "const unit = 'a'\n"}, False), ({test("third"): 'import { a } from "../../src/a"\n'}, False),
+                ({test("wide"): 'import { open } from "../helpers/open"\nopen("panel") // more\n'}, False), ({"packages/nsh/tests/helpers/open.ts": "helper\n"}, False),
+                ({layouts: archive(a=2, panel=1, z=2)}, False), ({layouts: archive(a=2, panel=2, z=2)}, False), ({layouts: archive(a=2, panel=2)}, True),
+                ({"packages/nsh/src/ui/panel.tsx": "panel\n"}, False), ({"packages/nsh/src/ui/panel.tsx": "// A word.\npanel\n"}, True), ({"packages/nsh/harness/fixtures/panel.tsx": "fixture\n"}, False),
+                ({test("wide"): wide}, False), ({"packages/nsh/units/far/react.dark.json": "{}\n"}, False), ({layouts: archive(a=2, far=1, panel=2)}, False),
+                ({"packages/ui/src/s.ts": "store\n"}, False), ({"packages/ui/src/t.ts": "store\n"}, True))):
+            self.move("whole", landing)
+            code, said, taken = self.finish_with("whole", None, *steps, "tests/ui/wide.test.tsx")
+            # Types and the pair stay: a test is no part of either.
+            self.assertEqual((code, taken), (0, [] if counts else ["test tests/ui/wide.test.tsx"]), (number, said))
+        self.finish_with("whole", None, *steps, "unit:far")
+        self.move("whole", {layouts: archive(a=2, far=2, panel=2)})
+        self.assertEqual(self.finish_with("whole", None, *steps, "unit:far")[2], ["test unit:far"])
+
+    def test_an_old_pass_does_not_get_past_a_newer_failure_however_far_back(self):
+        self.pairs()
+        (self.home / "gates").mkdir()
+        steps = ["--no-submit", "--pair", "a.mjs", "--test", "a.test.ts"]
+        self.finish_with("whole", "new", *steps)
+        self.move("whole", {"packages/nsh/src/b.ts": "0\n"})
+        self.finish_with("whole", None, *steps, "flaky.test.ts")
+        for number in range(1, 11):
+            self.move("whole", {"packages/nsh/src/b.ts": f"{number}\n"})
+            said = subprocess.run([str(self.home / "land"), "kept"], cwd=self.home / "copies/whole", env=self.env, text=True, stdout=subprocess.PIPE).stdout
+            self.assertIn("pair of a.mjs", said, number)
+            self.assertNotIn("tests", said, number)
 
     def test_the_newest_pair_decides_what_is_handed_on(self):
         self.pairs()
@@ -977,7 +1018,7 @@ if "sh" in sys.argv:
     def test_checks_that_failed_on_a_newer_base_are_made_again(self):
         self.pairs()
         (self.home / "gates").mkdir()
-        checks = ["--no-submit", "--test", "a.test.ts", "--pair", "a.mjs"]
+        checks = ["--no-submit", "--test", "z.test.ts", "--pair", "a.mjs"]
         self.finish_with("whole", "new", *checks)
         self.move("whole", {"packages/nsh/src/a.txt": "LINT\n", "packages/nsh/src/b.ts": "one\n"})
         tree = lambda: max((self.home / "trees").glob("*.json"), key=lambda path: path.stat().st_mtime)
