@@ -21,6 +21,8 @@ import type { RunRewind } from "./RunActions";
 import { PageRow } from "./PageRow";
 import type { Row } from "./rows";
 import type { PromptContext } from "./message-contexts";
+import { createPromptLinkChips } from "./prompt-link-chips";
+import { pendingPromptText } from "./pending-prompts";
 import { FoldRow, FooterRow, GroupRow, ReasoningRow, TextRow, ToolRow, UserRow } from "./TranscriptRows";
 import type { TranscriptTableExpansion } from "./part-text";
 import { createRowMotions } from "./row-motion";
@@ -505,14 +507,19 @@ export function Transcript(props: {
 
   const gutterClass = () => (props.gutterPx ? "" : props.gutter ?? "px-6");
   const gutterStyle = () => (props.gutterPx ? { paddingHorizontal: props.gutterPx() } : undefined);
+  const linkDirectory = () => props.filePanelDirectory?.() || store.session()?.directory || "";
+  const linkChipsOf = props.contextsOf ? createPromptLinkChips(linkDirectory) : null;
+  const promptText = ({ messageId, partIds }: { messageId: string; partIds: readonly string[] }) =>
+    partIds.flatMap((partId) => pendingPromptText(partId) ?? []).join("\n") || (store.promptTexts().get(messageId) ?? "");
   const drawRow = (row: () => Row) => (
     <>
       <If when={asUser(row())}>
         {(r) => (
           <UserRow
             row={r}
-            directory={() => props.filePanelDirectory?.() || store.session()?.directory || ""}
+            directory={linkDirectory}
             contexts={() => props.contextsOf?.(r().messageId) ?? NO_CONTEXTS}
+            linkChips={() => linkChipsOf?.(props.contextsOf?.(r().messageId) ?? NO_CONTEXTS, () => promptText(r())) ?? null}
             search={store.search}
             onExpand={follow.expand}
             selected={() => props.isPromptSelected?.(r().messageId) ?? false}

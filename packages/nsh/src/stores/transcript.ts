@@ -91,7 +91,7 @@ export function createTranscriptStore(source: TranscriptSource) {
   const prompts = signal<readonly string[]>([]);
   const promptPreviews = signal<readonly PromptPreview[]>([]);
   // The whole texts, read over the bridge once per prompt set (promptPreviews only changes with it).
-  let textsFor: { prompts: readonly PromptPreview[]; texts: ReadonlyMap<string, string> } | null = null;
+  let textsFor: { prompts: readonly PromptPreview[]; pending: ReturnType<typeof pendingPrompts>; texts: ReadonlyMap<string, string> } | null = null;
   const sentPrompt = signal<string | null>(null);
   const selection = signal("");
   const scrollRequest = signal<{ index: number; viewOffset?: number } | { end: true } | null>(null);
@@ -577,7 +577,8 @@ export function createTranscriptStore(source: TranscriptSource) {
     /** The shown prompts' whole texts, read from the source when the prompts change and asked for. */
     promptTexts: (): ReadonlyMap<string, string> => {
       const current = promptPreviews();
-      if (textsFor?.prompts !== current) textsFor = { prompts: current, texts: new Map((source.promptTexts?.() ?? []).map((prompt) => [prompt.id, prompt.text])) };
+      const pending = pendingPrompts();
+      if (textsFor?.prompts !== current || textsFor.pending !== pending) textsFor = { prompts: current, pending, texts: new Map((source.promptTexts?.() ?? []).map((prompt) => [prompt.id, prompt.text])) };
       return textsFor.texts;
     },
     sentPrompt,

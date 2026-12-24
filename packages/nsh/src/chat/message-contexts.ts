@@ -12,6 +12,12 @@ export type ContextRecord = { id: string; text: string; metadata?: Metadata };
 
 export type PromptContext = { part: TextPart; payload: ContextPartPayload };
 
+const LINK_KINDS: ReadonlySet<ContextPartPayload["kind"]> = new Set([
+  "session", "session-message", "repository-issue", "repository-discussion", "change-request", "tracker-item",
+]);
+const hasCard = (payload: ContextPartPayload) => draftFromContextPayload(payload) !== null;
+export const withCards = (contexts: readonly PromptContext[]) => contexts.filter(({ payload }) => hasCard(payload));
+
 export type LoadContexts = (sessionId: string, directory: string | null) => Promise<readonly ContextRecord[]>;
 
 const CONTEXT_LIMIT = 200;
@@ -45,7 +51,7 @@ export function contextsByPrompt(
       metadata: record.metadata,
     };
     const payload = readContextPart(part);
-    if (!payload || !draftFromContextPayload(payload)) continue;
+    if (!payload || !(hasCard(payload) || LINK_KINDS.has(payload.kind))) continue;
     const owner = prompts.find((id) => id > record.id);
     if (owner === undefined) continue;
     const owned = byPrompt.get(owner);

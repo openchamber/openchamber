@@ -2,10 +2,10 @@ import "../../src/host/install";
 
 import { describe, expect, test } from "nsh/test";
 
-import { contextPayloadFromDraft, createContextPart } from "@/lib/messages/contextParts";
+import { contextPayloadFromDraft, createContextPart, type ContextPartPayload } from "@/lib/messages/contextParts";
 import { toJsonRecord } from "@/lib/opencode/json";
 
-import { contextsByPrompt, type ContextRecord } from "../../src/chat/message-contexts";
+import { contextsByPrompt, withCards, type ContextRecord } from "../../src/chat/message-contexts";
 
 const comment = (id: string, text: string): ContextRecord => {
   const part = createContextPart(contextPayloadFromDraft({
@@ -27,11 +27,22 @@ describe("which prompt a comment belongs to", () => {
     expect(shown([comment("msg_09", "waiting")], ["msg_02"])).toEqual([]);
   });
 
-  test("other synthetic messages and references that are no comment are left out", () => {
+  test("a session or an issue a link names stays with its prompt and has no card", () => {
+    const named = (id: string, payload: ContextPartPayload): ContextRecord => ({ id, text: "context", metadata: toJsonRecord({ openchamberContext: payload }) });
+    const records = [
+      named("msg_01", { kind: "session", sessionId: "ses_9", title: "Other" }),
+      named("msg_02", { kind: "tracker-item", provider: "linear", identifier: "OPE-282", title: "Some title", url: "https://linear.app/o/issue/OPE-282" }),
+      comment("msg_03", "typed"),
+    ];
+    const contexts = contextsByPrompt("ses_1", records, ["msg_05"]).get("msg_05") ?? [];
+    expect(contexts.map(({ payload }) => payload.kind)).toEqual(["session", "tracker-item", "code-comment"]);
+    expect(withCards(contexts).map(({ payload }) => payload.kind)).toEqual(["code-comment"]);
+  });
+
+  test("other synthetic messages are left out", () => {
     const records: ContextRecord[] = [
       { id: "msg_01", text: "Continuing after restart", metadata: { notice: "restart" } },
       { id: "msg_02", text: "no metadata" },
-      { id: "msg_03", text: "", metadata: { openchamberContext: { kind: "session", sessionId: "ses_9", title: "Other" } } },
     ];
     expect(shown(records, ["msg_05"])).toEqual([]);
   });

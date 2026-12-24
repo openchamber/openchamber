@@ -1,5 +1,5 @@
 import { computed } from "nsh";
-import type { ViewRef } from "nsh";
+import type { JSX, ViewRef } from "nsh";
 import { PartText } from "openchamber-native";
 
 import { phoneSurface } from "../host/phone-surface";
@@ -28,6 +28,7 @@ export function ChatPartText(props: {
   clip?: () => ViewRef | undefined;
   onSelect?: (text: string, rect: TextSelectionRect) => void;
   uiBlocks?: { blocks: LiveUiBlocks; settled: () => boolean };
+  linkChips?: { sessionLinks: string[]; referenceLinks: string[]; chip: (href: string) => JSX.Element } | null;
 }) {
   let view: ViewRef | undefined;
   const uiBlocks = props.uiBlocks;
@@ -82,6 +83,9 @@ export function ChatPartText(props: {
           <LiveUiBlock code={block.code} complete={block.complete} partId={props.partId} settled={uiBlocks.settled()} blocks={uiBlocks.blocks} />
         )
         : undefined}
+      sessionLinks={props.linkChips?.sessionLinks ?? NO_TERMS}
+      referenceLinks={props.linkChips?.referenceLinks ?? NO_TERMS}
+      renderLinkChip={props.variant === "user" ? (link: { href: string }) => <>{props.linkChips?.chip(link.href)}</> : undefined}
       renderDiff={(block: { code: string; complete: boolean }) => (
         <MarkdownProposal code={block.code} language="diff" isIncomplete={!block.complete} />
       )}

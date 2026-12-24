@@ -11,6 +11,7 @@ use nsh_base::{
 use nsh_core::element::ImageSrc;
 use nsh_core::prelude::*;
 
+use super::link_chips::{self, LinkChips, PartLinkChip, link_sessions};
 use super::store::{PartSignals, part, part_signals};
 use super::stream_commit::committed_len;
 use super::tool_diff::ToolBodyProps;
@@ -49,7 +50,7 @@ fn file_url(part_id: &str) -> String {
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use nsh_base::text_view::{CustomNode, Inline, Parser, Table as MarkdownTable};
+use nsh_base::text_view::{CustomNode, Inline, MarkdownPlugins, Parser, Table as MarkdownTable};
 use nsh_base::{MenuPresentation, menu, menu_item};
 use nsh_core::Checked;
 use nsh_core::file_dialog::{FileFilter, SaveDialog};
@@ -113,6 +114,15 @@ pub struct PartTextProps {
     /// pressed (`onCodePress`).
     #[prop(default)]
     pub pressable_codes: Prop<Vec<SharedString>>,
+    /// The session links of a prompt that show as chips, as the text has
+    /// them.
+    #[prop(default)]
+    pub session_links: Prop<Vec<SharedString>>,
+    /// The issue and tracker links of a prompt that show as chips.
+    #[prop(default)]
+    pub reference_links: Prop<Vec<SharedString>>,
+    /// Draws a chip in place of its link.
+    pub render_link_chip: Prop<Option<Renderer<PartLinkChip>>>,
 }
 
 /// The chat's Markdown typography, as `packages/ui`'s `.markdown-content`
@@ -289,6 +299,14 @@ pub fn PartText(props: PartTextProps, cx: Scope<PartTextEvent>) -> impl IntoElem
     let kind = props.variant.get_untracked();
     let prose = prose_metrics(&kind, phone);
     provide_context(chat_parts(prose, inline_code_size(phone), kind.as_ref() == "reasoning"));
+    let has_link = |links: Prop<Vec<SharedString>>| move |href: &str| links.with(|links| links.iter().any(|link| link.as_ref() == href));
+    let is_session = has_link(props.session_links);
+    let is_reference = has_link(props.reference_links);
+    // Text read with a plugin is read from its start on each change, so only
+    // prompts, which do not stream, have one.
+    if kind.as_ref() == "user" {
+        provide_context(MarkdownPlugins::new().with(LinkChips(move |href: &str| is_session(href) || is_reference(href))));
+    }
     let signals = computed(move || part_signals(&props.part_id.get()));
     let variant = move || props.variant.get();
     let foreground = token("foreground");
@@ -367,6 +385,10 @@ pub fn PartText(props: PartTextProps, cx: Scope<PartTextEvent>) -> impl IntoElem
         } else {
             signals.text.get()
         };
+        let text = match link_sessions(&text, is_session) {
+            std::borrow::Cow::Borrowed(_) => text,
+            std::borrow::Cow::Owned(linked) => SharedString::from(linked),
+        };
         Some(match fence_blocks(&text, live, drawn()) {
             std::borrow::Cow::Borrowed(_) => text,
             std::borrow::Cow::Owned(fenced) => SharedString::from(fenced),
@@ -377,7 +399,10 @@ pub fn PartText(props: PartTextProps, cx: Scope<PartTextEvent>) -> impl IntoElem
         .classes(move || chat_classes())
         .markdown(move || shown.get())
         .extensions(move || drawn().extensions())
-        .render_custom(move |node: &CustomNode| ui_blocks::render_fence(node, props.render_ui_block.get(), props.render_diff.get(), BLOCK_GAP))
+        .render_custom(move |node: &CustomNode| {
+            link_chips::render_chip(node, props.render_link_chip.get())
+                .unwrap_or_else(|| ui_blocks::render_fence(node, props.render_ui_block.get(), props.render_diff.get(), BLOCK_GAP))
+        })
         .code_block_header(true)
         .code_block_line_numbers(true)
         .code_block_wrap(wrap)

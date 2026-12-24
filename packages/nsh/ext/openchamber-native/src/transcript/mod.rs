@@ -2,6 +2,7 @@
 //! source it reads (recorded fixtures now, the live data layer later), and
 //! the views of part bodies that bind to it.
 
+pub mod link_chips;
 pub mod model;
 pub mod source;
 pub mod store;
@@ -15,6 +16,7 @@ use std::path::PathBuf;
 
 use nsh_core::prelude::*;
 
+pub use link_chips::PartLinkChip;
 pub use store::{MessageShell, PartShell, PromptText, SessionShell, TranscriptChange};
 pub use tool_diff::{PatchDiff, ToolDiff};
 pub use ui_blocks::PartUiBlock;

@@ -51,7 +51,8 @@ import type { RoundedBox } from "@/hooks/useRoundedBox";
 import type { LiveUiBlocks } from "./live-ui-block";
 import { BUBBLE_CORNERS, useShownSteerWait } from "./steer-wait";
 import { ChatPartText, type TranscriptTableExpansion } from "./part-text";
-import type { PromptContext } from "./message-contexts";
+import { withCards, type PromptContext } from "./message-contexts";
+import type { PromptLinkChips } from "./prompt-link-chips";
 import { pendingPromptText } from "./pending-prompts";
 import { activityLabels, foldTitle, readToolState } from "./activity-summary";
 import { SEARCH_TOOLS, FETCH_TOOLS, shortDescription, ToolDetail, inputText, useBusyTitle, type ToolRowDetail } from "./tool-row-detail";
@@ -183,6 +184,7 @@ export function UserRow(props: {
   row: () => Of<"user">;
   directory?: () => string;
   contexts: () => readonly PromptContext[];
+  linkChips?: () => PromptLinkChips | null;
   search?: PartSearchStore;
   actions?: JSX.Element;
   selected?: () => boolean;
@@ -207,7 +209,9 @@ export function UserRow(props: {
     measuredHeights();
     return naturalHeights.get(props.row().messageId) ?? 0;
   };
-  const showsText = () => !props.row().blank || (props.contexts().length === 0 && !props.row().origin);
+  const cards = computed(() => withCards(props.contexts()));
+  const linkChips = computed(() => props.linkChips?.() ?? null);
+  const showsText = () => !props.row().blank || (cards().length === 0 && !props.row().origin);
   const truncated = () => showsText() && collapsible() && naturalHeight() > userLineHeight() * 2 + 0.5;
   const collapsed = () => collapsible() && !expanded();
   let textBox: ViewRef | undefined;
@@ -250,9 +254,9 @@ export function UserRow(props: {
     if (collapsed() && truncated()) setExpanded(true);
   };
   const textLines = () => (!showsText() ? 0 : naturalHeight() > userLineHeight() * 1.5 ? 2 : 1);
-  const pastCollapse = computed(() => (collapsed() ? contextPartsPastCollapse(props.contexts().map(({ part }) => part), textLines()) : null));
+  const pastCollapse = computed(() => (collapsed() ? contextPartsPastCollapse(cards().map(({ part }) => part), textLines()) : null));
   const hiddenContexts = () => pastCollapse()?.size ?? 0;
-  const shownContexts = () => props.contexts().filter(({ part }) => !pastCollapse()?.has(part));
+  const shownContexts = () => cards().filter(({ part }) => !pastCollapse()?.has(part));
   const clipsContext = () => shownContexts().some(({ part }) => contextPartClipsWhenCollapsed(part));
   const showToggle = () => collapsible() && (expanded() || truncated() || hiddenContexts() > 0 || clipsContext());
   const filenames = () => props.row().files.flatMap((file) => (file.target ? [file.target] : []));
@@ -302,8 +306,8 @@ export function UserRow(props: {
             <View class="shrink-0" onLayout={({ bounds }) => measure(bounds.size.height)}>
               <Each of={props.row().partIds} key={(partId) => partId}>
                 {(partId) => (
-                  <If when={pendingPromptText(partId())} else={<ChatPartText partId={partId()} variant="user" search={props.search} clip={() => (collapsed() ? textBox : undefined)} />}>
-                    {(text) => <Text testID={id("pending")} class={`text-foreground ${phoneSurface() ? "text-[16px] leading-[26px]" : "text-[14px] leading-[24px]"}`}>{text()}</Text>}
+                  <If when={pendingPromptText(partId())} else={<ChatPartText partId={partId()} variant="user" linkChips={linkChips()} search={props.search} clip={() => (collapsed() ? textBox : undefined)} />}>
+                    {(text) => <Text testID={id("pending")} class={`text-foreground ${phoneSurface() ? "text-[16px] leading-[26px]" : "text-[14px] leading-[24px]"}`}>{linkChips()?.nodes(text()) ?? text()}</Text>}
                   </If>
                 )}
               </Each>
