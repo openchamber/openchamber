@@ -69,3 +69,7 @@ The caller provides the five menu slots, as on the React side. `DropdownMenuSub`
 The main fixture covers the parent and submenu open states, selection, disabled trigger, narrow frame and right-to-left layout. The empty store, each limit and the Arabic locale have their own fixture URLs because the React component reads these values from page-wide stores. The reference fixture sets the stores and renders the original `PinToMenu` in each variant.
 
 There are no colocated React tests for `PinToMenu`. Keyboard and hover belong to the injected menu slots. On the desktop, Base UI opens its submenu on mouse hover or keyboard entry and ignores a mouse press on the trigger in hover mode. The native `Submenu` can also open on a mouse press. Both take a touch press on the trigger.
+
+## Test host
+
+The interaction tests run on the Linux host with the clock held. Right is pressed while the submenu is still closing, because the test host can lose the highlight when it reopens a menu that is already gone. The live app highlights the row either way.

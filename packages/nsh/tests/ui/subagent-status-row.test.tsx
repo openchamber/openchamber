@@ -13,7 +13,7 @@ const part = (state: string, name: string) => `${row(state)}-${name}`;
 const text = (state: string, value: string) => `${row(state)} >> text:${value}`;
 
 async function openRowFixture(locale: "en" | "uk" = "en", scheme: "light" | "dark" = "light", liveClock = false) {
-  const app = await openUnit(UNIT, { colorScheme: scheme, clock: { time: SUBAGENT_FIXTURE_NOW } }, { locale, liveClock: String(liveClock) });
+  const app = await openUnit(UNIT, { platform: "linux", colorScheme: scheme, clock: { time: SUBAGENT_FIXTURE_NOW } }, { locale, liveClock: String(liveClock) });
   await app.waitFor(row("done"));
   return app;
 }

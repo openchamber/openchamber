@@ -46,3 +46,7 @@ The generic native dialog provides focus containment and restoration, backdrop p
 ## React tests
 
 `SettingsWindow.test.tsx` maps to assertions for the covering priority, nonempty registration area, the exact `false` close value, registration cleanup and absence before the first open, and clearing the overlay before the next open.
+
+## Test host
+
+The `question` parameter lets Cmd+J open a dialog that is not a child of Settings, as the app does for shared project commands. Escape must close that dialog first.

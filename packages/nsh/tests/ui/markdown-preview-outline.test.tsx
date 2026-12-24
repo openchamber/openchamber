@@ -53,11 +53,11 @@ function expectSelection(app: App, index: number) {
   expectClosedAndRefocused(app);
 }
 
-function expectClosedAndRefocused(app: App) {
+function expectClosedAndRefocused(app: App, focusedBefore = 0) {
   expect(app.count(`id:${OPEN}`)).toBe(0);
   expect(probeCount(app, `${OPEN}:onOpenChange:false`)).toBe(1);
   expect(probeCount(app, `${OPEN}:focusContainer`)).toBe(1);
-  expect(probeCount(app, `${OPEN}:previewFocused`)).toBe(1);
+  expect(probeCount(app, `${OPEN}:previewFocused`)).toBe(focusedBefore + 1);
 }
 
 describe("MarkdownPreviewOutline", () => {
@@ -220,7 +220,9 @@ describe("MarkdownPreviewOutline", () => {
   });
 
   test("Tab leaves the outline, and pressing the toggle uses only the host's toggle", async () => {
-    const app = await openFixture();
+    const app = await openUnit(UNIT, { platform: "linux" }, { state: OPEN });
+    await app.keyboard.press("tab");
+    expect(probeCount(app, `${OPEN}:previewFocused`)).toBe(1);
     await app.keyboard.press("tab");
     expect(probeCount(app, `${OPEN}:toggleFocused`)).toBe(1);
     await app.keyboard.press("escape");
@@ -231,7 +233,7 @@ describe("MarkdownPreviewOutline", () => {
     expect(probeCount(app, `${OPEN}:focusContainer`)).toBe(0);
     await app.press(`id:${OPEN}-toggle`);
     await app.keyboard.press("escape");
-    expectClosedAndRefocused(app);
+    expectClosedAndRefocused(app, 1);
   });
 
   test("outside pointer-down dismisses without refocusing the preview or swallowing the press", async () => {

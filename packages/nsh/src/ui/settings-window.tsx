@@ -7,7 +7,7 @@ import { t } from "../lib/i18n";
 import { DialogCollisionBoundary } from "./dialog/collision-boundary";
 import { DIALOG_BACKDROP, dialogRoot, DialogRootContext, NestedDialogShade } from "./dialog/dialog";
 import { dialogGrowth } from "./dialog/growth";
-import { holdDialogOpen } from "./dialog/open-dialogs";
+import { dialogOpenAbove, holdDialogOpen } from "./dialog/open-dialogs";
 import { Edge } from "./edge";
 import { bindEscapeWithHint } from "./tooltip-escape";
 import { WINDOW_CORNERS, WINDOW_RADIUS } from "./window-corners";
@@ -33,12 +33,14 @@ export function SettingsWindow(props: SettingsWindowProps) {
   const root = dialogRoot(() => props.open, (open) => props.onOpenChange(open));
   const area = signal<ViewRef | null>(null);
   const { growthClass, onLayout } = dialogGrowth(() => props.open);
+  const owner = Symbol();
+  const covered = () => root.nestedOpen() || dialogOpenAbove(owner);
   const close = () => {
-    if (props.open && !props.floatingMenuOpen && !root.nestedOpen()) props.onOpenChange(false);
+    if (props.open && !props.floatingMenuOpen && !covered()) props.onOpenChange(false);
   };
-  const canCloseFromKeys = () => !props.floatingMenuOpen && !root.nestedOpen() && !shortcutCaptureFocused();
+  const canCloseFromKeys = () => !props.floatingMenuOpen && !covered() && !shortcutCaptureFocused();
   effect(() => {
-    if (props.open) return holdDialogOpen();
+    if (props.open) return holdDialogOpen(owner);
   });
   effect(() => {
     if (!props.open || !canCloseFromKeys()) return;

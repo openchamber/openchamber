@@ -44,3 +44,7 @@ The admitted `stores/useUIStore.ts` supplies the main column's shortcut state an
 - The landed `ScrollableOverlay` does not accept a focusable role, accessibility label or active descendant, or keyboard bindings. Its enclosing listbox owns focus, relationships and keys.
 
 `arrow-up-s`, `loader-4`, `search` and the rail's theme tokens are already registered.
+
+## Test host
+
+The pointer test uses the `base` state. `five-ticks` is 46 px high, so its open list has no height and the test host does not report it.

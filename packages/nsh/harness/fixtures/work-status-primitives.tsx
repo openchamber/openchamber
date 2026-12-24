@@ -1,4 +1,4 @@
-import { host, platform, Text, View } from "nsh";
+import { effect, host, keymap, platform, Text, View } from "nsh";
 import type { JSX } from "nsh";
 import { useUIStore } from "@/stores/useUIStore";
 
@@ -34,6 +34,7 @@ function Frame(props: { id: string; width: number; direction: "ltr" | "rtl"; chi
 
 export function WorkStatusPrimitivesFixture() {
   if (host.params.reportPlatform) probe(`platform:${platform.os}`)();
+  if (host.params.escape === "true") effect(() => keymap.bind("escape", probe("app:escape"), { when: "always", overFocused: true }));
   useUIStore.setState({ workStatusExpandedSections: { ...WORK_STATUS_STORED_SECTIONS } });
   return (
     <View testID="fixture" class="self-start items-start gap-3 bg-background p-4 text-foreground antialiased">

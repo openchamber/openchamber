@@ -117,6 +117,13 @@ export function ThemeAppearancePicker(props: ThemeAppearancePickerProps) {
   const dropReads = new Map<number, () => boolean>();
   const part = (suffix: string) => (props.testID ? `${props.testID}-${suffix}` : undefined);
   const modeRefs = new Map<ThemeMode, ViewRef>();
+  const focusWanted = signal<ThemeMode | null>(null);
+  effect(() => {
+    const mode = focusWanted();
+    if (!mode || system()?.themeMode !== mode) return;
+    focusWanted.set(null);
+    requestAnimationFrame(() => modeRefs.get(mode)?.focus());
+  });
   const lightAnchor = settingsAnchor(() => "appearance.light-theme");
   const darkAnchor = settingsAnchor(() => "appearance.dark-theme");
 
@@ -170,7 +177,7 @@ export function ThemeAppearancePicker(props: ThemeAppearancePickerProps) {
       const next = MODE_OPTIONS[(index + step + MODE_OPTIONS.length) % MODE_OPTIONS.length];
       if (!next) return;
       selectMode(next.value);
-      requestAnimationFrame(() => modeRefs.get(next.value)?.focus());
+      focusWanted.set(next.value);
     };
 
     return (
@@ -193,7 +200,10 @@ export function ThemeAppearancePicker(props: ThemeAppearancePickerProps) {
                   accessibilityState={{ checked: selected() }}
                   focusable={selected()}
                   captureKeys={["space", "enter", "left", "right", "up", "down"]}
-                  onPress={() => selectMode(option.value)}
+                  onPress={() => {
+                    selectMode(option.value);
+                    focusWanted.set(option.value);
+                  }}
                   onKeyDown={(event) => modeKey(event, index, option.value)}
                   class={cx(
                     "min-w-0 flex-1 flex-col items-center gap-0.5 rounded-xl px-1.5 pt-1.5 pb-0.5",
@@ -483,7 +493,11 @@ function ThemeList(props: ThemeListProps) {
                 accessibilityState={{ selected: selected() }}
                 focusable={id === tabStopId()}
                 captureKeys={["up", "down", "home", "end", "enter", "space", "delete", "backspace", "ctrl+n", "ctrl+p"]}
-                onPress={() => props.onSelect(theme)}
+                onPress={() => {
+                  focusedId.set(id);
+                  props.onSelect(theme);
+                  requestAnimationFrame(() => rows.get(id)?.focus());
+                }}
                 onKeyDown={(event) => keyDown(event, theme, index)}
                 onLayout={({ bounds }) => boxes.set(id, { top: LIST_FADE + bounds.origin.y, height: bounds.size.height })}
                 onFocus={() => focusedId.set(id)}

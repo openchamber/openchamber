@@ -128,6 +128,23 @@ describe("WorkStatusRow", () => {
     expect(app.texts()).toContain("Input and output tokens of this session");
   });
 
+  test("Escape hides the hint under the pointer once, every time it shows, then goes to the app again", async () => {
+    const app = await openUnit(unit, { platform: "linux" }, { escape: "true" });
+    const hint = "id:wsp-row-tooltip-tooltip";
+    for (const round of [0, 1]) {
+      await app.hover("id:wsp-row-tooltip");
+      await app.waitFor(hint);
+      await app.keyboard.press("escape");
+      await app.waitFor(hint, { state: "gone" });
+      expect(probeCount(app, "app:escape")).toBe(round * 2);
+      await app.keyboard.press("escape");
+      expect(probeCount(app, "app:escape")).toBe(round * 2 + 1);
+      await app.hover("id:wsp-row-button");
+      await app.keyboard.press("escape");
+      expect(probeCount(app, "app:escape")).toBe(round * 2 + 2);
+    }
+  });
+
   test("two lines put the detail under the label; touch rows are 44 points tall", async () => {
     const app = await openUnit(unit);
     expect(app.layout("id:wsp-row-detail-detail")!.y).toBeGreaterThan(app.layout("id:wsp-row-detail-label")!.y);

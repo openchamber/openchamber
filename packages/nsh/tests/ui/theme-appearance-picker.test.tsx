@@ -45,7 +45,7 @@ describe("ThemeAppearancePicker", () => {
   });
 
   test("ArrowDown moves to Light and Enter activates the focused radio", async () => {
-    const app = await openUnit(unit);
+    const app = await openUnit(unit, { platform: "linux" });
     await app.keyboard.press("tab");
     await app.keyboard.press("down");
     await app.waitUntil(() => probeCount(app, `${unit}-system:mode:light`) === 1);

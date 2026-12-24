@@ -79,3 +79,7 @@ import icon_alert from "./alert.svg";
 
 - `work-status-section-list` (and other callers that stack sections): put `gap-5` between sections, standing for `[&:not(:first-child)]:mt-5`, and pass `touch`.
 - `icon`: a `style` (or a color prop) so an icon can take a color that is not a theme token.
+
+## Test host
+
+The `escape` parameter binds Escape for the whole app before any row does. A hint opened by the pointer takes one Escape to hide; the next one must reach the app, also after the pointer left.

@@ -54,3 +54,7 @@ None. The caller already supplies the action ID, label, icon and callback. `Mess
 ## Fixture behavior
 
 There are no React module tests or disabled, loading or error branches. Missing and empty lists both render nothing. The open RTL menu has Arabic action labels supplied by the caller. Pressing the trigger or an enabled action must leave the parent message's press handler untouched.
+
+## Test host
+
+The Escape and Space test holds the clock on the Linux host, so Space arrives while the menu is still closing. With a running clock the test host can reopen the menu without highlighting a row; the live app highlights it.

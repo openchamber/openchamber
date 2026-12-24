@@ -65,3 +65,7 @@ import { MarkdownPreviewOutlineFixture } from "./markdown-preview-outline";
 | An outside pointer press closes; a toggle press does not dismiss | The outside action still runs and focus is left alone. The toggle changes only the host's open state. |
 | Takes the block hold once the document is windowed | The React fixture attaches a real `MarkdownWindow` after opening and waits for a distant heading made available by the hold. The NSH fixture supplies the resulting headings later; the test checks that they replace the empty message in the open outline. |
 | Says so when the document has no headings | The empty result shows React's no-headings text and no options. |
+
+## Test host
+
+In the live app Tab goes from the search field to the next control after the outline. The test host visits the raised outline last, so its Tab goes through the preview before it reaches the toggle.

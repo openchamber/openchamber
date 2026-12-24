@@ -2,6 +2,7 @@ import { effect, host, keymap, platform, signal, Text, View } from "nsh";
 
 import { setLocale } from "../../src/lib/i18n";
 import { Button } from "../../src/ui/button";
+import { Dialog, DialogContent, DialogTitle } from "../../src/ui/dialog/dialog";
 import { SettingsWindow } from "../../src/ui/settings-window";
 import type { SettingsWindowProps } from "../../src/ui/settings-window";
 import { settingsWindowStates } from "../../src/ui/settings-window.states";
@@ -15,6 +16,8 @@ function fixture(state: State) {
   const mobile = "narrow" in state;
   if (rtl) void setLocale("ar");
   const open = signal(state.open);
+  const question = signal(false);
+  if (host.params.question === "true") effect(() => keymap.bind("mod+j", () => question.set(true), { when: "always", overFocused: true }));
   const page = signal<"general" | "appearance">("general");
   const withAppearance = host.params.appearance === "true";
   let focusSearch: (() => void) | null = null;
@@ -68,6 +71,9 @@ function fixture(state: State) {
           overlay.set(false);
         }}
       />
+      <Dialog open={question()} onOpenChange={question.set}>
+        <DialogContent testID="app-question"><DialogTitle>Question</DialogTitle></DialogContent>
+      </Dialog>
     </View>
   );
 }

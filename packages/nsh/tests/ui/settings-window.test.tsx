@@ -64,6 +64,19 @@ test("Escape closes Settings after changing pages", async () => {
   expect(probeCount(app, "open:false")).toBe(1);
 });
 
+test("Escape closes a question the app asked over Settings before Settings itself", async () => {
+  const app = await openUnit(unit, {}, { question: "true" });
+  await app.keyboard.press("mod+j");
+  await app.waitFor("id:app-question");
+  await app.keyboard.press("escape");
+  await app.waitFor("id:app-question", { state: "gone" });
+  expect(app.shows(dialog)).toBe(true);
+  expect(probeCount(app, "open:false")).toBe(0);
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => !app.shows(dialog));
+  expect(probeCount(app, "open:false")).toBe(1);
+});
+
 test("page navigation keeps focus on the clicked row when its selected state changes", async () => {
   const app = await openUnit(unit, {}, { appearance: "true" });
   await app.press("id:settings-nav-appearance >> text:Appearance");

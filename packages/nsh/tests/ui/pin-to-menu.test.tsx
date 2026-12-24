@@ -20,7 +20,7 @@ const referenceNodes = (scheme: "light" | "dark"): readonly ReferenceNode[] => (
 const selector = (id: string) => `id:${id}`;
 const fill = (app: App, id: string) => app.viewStyle(selector(id))?.backgroundColor ?? null;
 const hidden = (app: App, id: string) => app.waitUntil(() => app.count(selector(id)) === 0, { timeout: 2000 });
-const openState = (state: string, extra: Record<string, string> = {}) => openUnit("pin-to-menu", {}, { state, ...extra });
+const openState = (state: string, extra: Record<string, string> = {}) => openUnit("pin-to-menu", { platform: "linux", clock: {} }, { state, ...extra });
 const keys = new Map([
   ["Tab", "tab"], ["ArrowDown", "down"], ["ArrowUp", "up"], ["ArrowLeft", "left"], ["ArrowRight", "right"],
   ["Enter", "enter"], ["Escape", "escape"], ["Space", "space"], ["Control+n", "ctrl+n"], ["Control+p", "ctrl+p"],
@@ -113,6 +113,7 @@ describe("PinToMenu", () => {
         if (id === "pin-to-menu-keyboard-select" && index >= 4 && index <= 9) {
           await expectHighlighted(index % 2 === 0 ? defaultRow : workRow);
         }
+        if (id === "pin-to-menu-keyboard-return" && step.waitFor === defaultRow) await expectHighlighted(defaultRow);
         if (id === "pin-to-menu-keyboard-dismiss" && "key" in step && step.key === "Escape" && index === 5) {
           await hidden(app, defaultRow);
           await expectHighlighted(from);
@@ -133,11 +134,14 @@ describe("PinToMenu", () => {
         }
       }
       if (id === "pin-to-menu-keyboard-return") {
-        await hidden(app, defaultRow);
+        expect(app.accessibility(selector(from))?.expanded).toBe(false);
         await expectHighlighted(from);
         await app.keyboard.press("right");
         await app.waitFor(selector(defaultRow));
         await expectHighlighted(defaultRow);
+        await app.keyboard.press("left");
+        await hidden(app, defaultRow);
+        await expectHighlighted(from);
       }
       const list = id === "pin-to-menu-choose-default" ? "null"
         : id === "pin-to-menu-move-to-custom" || id === "pin-to-menu-keyboard-select" ? "work" : null;

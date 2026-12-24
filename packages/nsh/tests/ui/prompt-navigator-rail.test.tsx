@@ -151,15 +151,16 @@ describe("PromptNavigatorRail", () => {
   });
 
   test("pointer open keeps focus outside, and leaving dismisses only after the hide delay", async () => {
-    const app = await openRail("five-ticks");
-    const indicator = `id:${prefix}five-ticks-indicator`;
-    const list = `id:${prefix}five-ticks-list`;
+    const app = await openRail("base");
+    const indicator = `id:${prefix}base-indicator`;
+    const list = `id:${prefix}base-list`;
     await app.hover(indicator);
     await app.wait(100);
     expect(app.count(list)).toBe(0);
     await app.waitFor(list);
+    const before = ["t0", "t1", "t2"].filter((turn) => selected(app, "base", turn));
     await app.keyboard.press("up");
-    expect(selected(app, "five-ticks", "t19")).toBe(false);
+    expect(["t0", "t1", "t2"].filter((turn) => selected(app, "base", turn))).toEqual(before);
     await app.hover("id:rail-shortcut");
     await app.wait(100);
     expect(app.shows(list)).toBe(true);

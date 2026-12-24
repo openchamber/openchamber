@@ -1,6 +1,6 @@
 import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
-import type { App } from "nsh/test";
+import type { App, OpenOptions } from "nsh/test";
 
 import { thinkingPillStates } from "../../src/ui/thinking-pill.states";
 import interactions from "../../units/thinking-pill/interactions.json";
@@ -42,8 +42,8 @@ const keys = new Map([
 
 const menuSelectors = thinkingPillStates.map(({ id }) => selector(`${id}-default`));
 
-async function fixture(scheme: "light" | "dark" = "light") {
-  const app = await openUnit("thinking-pill", { colorScheme: scheme });
+async function fixture(scheme: "light" | "dark" = "light", options: Omit<OpenOptions, "host"> = {}) {
+  const app = await openUnit("thinking-pill", { colorScheme: scheme, ...options });
   await app.waitFor(selector(`${openId}-option-1`));
   return app;
 }
@@ -51,12 +51,12 @@ async function fixture(scheme: "light" | "dark" = "light") {
 async function replay(app: App, name: string) {
   const scenario = interactions.find((entry) => entry.id === `thinking-pill-${name}`);
   if (!scenario) throw new Error(`Missing interaction: ${name}`);
-  for (const step of scenario.steps) {
+  for (const [index, step] of scenario.steps.entries()) {
     if (step.key) {
       const key = keys.get(step.key);
       if (!key) throw new Error(`Unsupported key: ${step.key}`);
       await app.keyboard.press(key);
-      if (key === "escape") await app.waitUntil(() => menuSelectors.every((item) => !app.shows(item)));
+      if (key === "escape" && !scenario.steps[index + 1]?.key?.startsWith("Arrow")) await app.waitUntil(() => menuSelectors.every((item) => !app.shows(item)));
     } else if ("press" in step && step.press) {
       if (step.press === disabledId) await expect(app.press(selector(step.press))).rejects.toThrow();
       else await app.press(selector(step.press));
@@ -133,7 +133,7 @@ describe("ThinkingPill", () => {
     ["keyboard-up", defaultId, "high", "high"],
   ] as const) {
     test(`${action} reports the exact value once, updates the trigger, and closes`, async () => {
-      const app = await fixture();
+      const app = await fixture("light", action.startsWith("keyboard") ? { platform: "linux", clock: {} } : {});
       await replay(app, action);
       await expectClosed(app, id);
       expect(probeCount(app, `${id}:onChange`)).toBe(1);
@@ -143,7 +143,7 @@ describe("ThinkingPill", () => {
   }
 
   test("Escape closes without choosing and Tab reaches the next trigger", async () => {
-    const app = await fixture();
+    const app = await fixture("light", { platform: "linux" });
     await replay(app, "escape");
     await expectClosed(app, openId);
     expect(probeCount(app, `${openId}:onChange`)).toBe(0);

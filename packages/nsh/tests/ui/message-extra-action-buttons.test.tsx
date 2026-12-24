@@ -88,7 +88,7 @@ describe("MessageExtraActionButtons", () => {
   for (const interaction of interactions) {
     const name = interaction.id.slice(unit.length + 1);
     test(name, async () => {
-      const app = await openUnit(unit);
+      const app = await openUnit(unit, name === "keyboard-escape" ? { platform: "linux", clock: {} } : {});
       await play(app, interaction);
 
       const menuOpen = ["pointer-open", "keyboard-navigate", "keyboard-escape", "narrow-open"].includes(name);
