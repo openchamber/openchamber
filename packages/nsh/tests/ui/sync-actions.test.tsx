@@ -185,6 +185,17 @@ describe("SyncActions", () => {
     await app.waitUntil(() => !app.shows(selector("dirty-behind-primary-tooltip")));
   });
 
+  test("Tab shows the hint of an enabled primary and of the arrow, and Escape hides each", async () => {
+    const app = await openEnglish("tracked");
+    for (const [part, text] of [["tracked-primary-tooltip", "Sync Changes"], ["tracked-more-tooltip", "More sync actions"]]) {
+      await app.keyboard.press("tab");
+      await app.waitFor(selector(part));
+      expect(app.texts().some((shown) => shown.startsWith(text))).toBe(true);
+      await app.keyboard.press("escape");
+      await app.waitFor(selector(part), { state: "gone" });
+    }
+  });
+
   for (const [interaction, part, message] of [
     ["blocked-hint", "dirty-behind-primary-tooltip", "Commit or stash your changes before syncing"],
     ["detached-hint", "detached-primary-tooltip", "Check out a branch before pushing."],

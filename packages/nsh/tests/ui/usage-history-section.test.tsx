@@ -71,6 +71,24 @@ describe("UsageHistorySection", () => {
     await app.waitFor("id:history-all-chart-tooltip", { state: "gone" });
   });
 
+  test("Tab shows the last day, the arrows move through the days and leaving hides the tooltip", async () => {
+    const app = await openUnit("usage-history-section");
+    const day = (date: string) => app.texts().some((text) => text.startsWith(`${date}: `));
+    await app.press("id:history-all-dimension-chip-provider");
+    for (let step = 0; step < 6 && app.count("id:history-all-chart-tooltip") === 0; step += 1) await app.keyboard.press("tab");
+    expect(day("Nov 14, 2026")).toBe(true);
+    await app.keyboard.press("left");
+    expect(day("Nov 13, 2026")).toBe(true);
+    await app.keyboard.press("home");
+    expect(day("Nov 1, 2026")).toBe(true);
+    await app.keyboard.press("right");
+    expect(day("Nov 2, 2026")).toBe(true);
+    await app.keyboard.press("end");
+    expect(day("Nov 14, 2026")).toBe(true);
+    await app.keyboard.press("tab");
+    await app.waitFor("id:history-all-chart-tooltip", { state: "gone" });
+  });
+
   test("the chart is a group named by the section title", async () => {
     const app = await openUnit("usage-history-section");
     expect(app.accessibility("id:history-all-chart-bars")).toMatchObject({ role: "group", label: t("usageStats.history.title") });

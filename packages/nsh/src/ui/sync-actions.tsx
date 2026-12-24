@@ -1,4 +1,4 @@
-import { effect, inputModality, keymap, platform, signal, Text, untracked, View, windowSize } from "nsh";
+import { platform, Text, untracked, View, windowSize } from "nsh";
 
 import type { GitRemote } from "@/lib/api/types";
 
@@ -9,7 +9,7 @@ import { DropdownMenu, DropdownMenuItem, DropdownMenuSeparator } from "./dropdow
 import { Icon } from "./icon";
 import { longPressTooltip } from "./row-tooltip";
 import { Spinner } from "./spinner";
-import { Tooltip, TooltipContent } from "./tooltip";
+import { Tooltip, TooltipContent, useKeyboardHint } from "./tooltip";
 import { TooltipPressable } from "./tooltip-hold";
 
 type SyncAction = "fetch" | "pull" | "sync" | "publish" | null;
@@ -62,7 +62,6 @@ export function SyncActions(props: SyncActionsProps) {
   const reasonFocusable = () => blockedRebase() || detached();
   const publishLabel = () => t(props.choosesPushDestination ? "gitView.publish.pushTo" : "gitView.publish.title");
   const primaryLabel = () => props.hasTracking ? t("gitView.sync.syncChanges") : publishLabel();
-  const moreKeyboardFocused = signal(false);
   const moreLabel = () => t("gitView.sync.moreActionsAria");
 
   const counts = () => {
@@ -105,22 +104,20 @@ export function SyncActions(props: SyncActionsProps) {
 
   const primaryTouchHint = longPressTooltip();
   const moreTouchHint = longPressTooltip();
-  const reasonFocused = signal(false);
-  effect(() => {
-    if (reasonFocused()) return keymap.bind({ escape: () => reasonFocused.set(false) }, { forFocus: true });
-  });
+  const primaryHint = useKeyboardHint();
+  const moreHint = useKeyboardHint();
 
   return (
     <View testID={props.testID} class="self-start flex-row items-center overflow-hidden rounded-[7px] border border-oc-edge bg-surface-elevated antialiased">
       <View
+        testID={id("primary-tooltip-trigger")}
         focusable={reasonFocusable()}
         accessibilityDescription={reasonFocusable() ? hint() : undefined}
-        onFocus={() => reasonFocused.set(reasonFocusable())}
-        onBlur={() => reasonFocused.set(false)}
+        {...primaryHint.events}
         onLongPress={TOUCH ? primaryTouchHint.onLongPress : undefined}
         delayLongPress={600}
         tooltip={
-          <TooltipContent testID={id("primary-tooltip")} sideOffset={8} open={reasonFocused() ? true : primaryTouchHint.open()}>
+          <TooltipContent testID={id("primary-tooltip")} sideOffset={8} open={primaryTouchHint.open() ?? primaryHint.open()}>
             <Text>{hint()}</Text>
           </TooltipContent>
         }
@@ -150,12 +147,11 @@ export function SyncActions(props: SyncActionsProps) {
             role="button"
             disabled={moreDisabled()}
             accessibilityLabel={moreLabel()}
-            onFocus={() => moreKeyboardFocused.set(inputModality() === "keyboard")}
-            onBlur={() => moreKeyboardFocused.set(false)}
+            {...moreHint.events}
             onLongPress={TOUCH ? moreTouchHint.onLongPress : undefined}
             delayLongPress={600}
             tooltip={
-              <TooltipContent delay={100} testID={id("more-tooltip")} side="bottom" sideOffset={6} open={TOUCH ? moreTouchHint.open() : moreKeyboardFocused() || undefined}>
+              <TooltipContent delay={100} testID={id("more-tooltip")} side="bottom" sideOffset={6} open={moreTouchHint.open() ?? moreHint.open()}>
                 <Text>{moreLabel()}</Text>
               </TooltipContent>
             }

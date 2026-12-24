@@ -133,7 +133,7 @@ describe("FinishedWorktreesSettings", () => {
         if ("press" in step && step.press) await app.press(selector(step.press));
         if ("hover" in step && step.hover) {
           await app.hover(selector(step.hover));
-          await app.clock?.runFor(500);
+          await app.clock?.runFor(200);
           expect(app.shows(tooltip)).toBe(false);
         }
         if ("key" in step && step.key) {

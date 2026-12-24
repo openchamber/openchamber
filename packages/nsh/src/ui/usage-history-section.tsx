@@ -1,4 +1,5 @@
-import { computed, keymap, signal, Text, View } from "nsh";
+import { computed, keymap, platform, signal, Text, View } from "nsh";
+import type { ViewRef } from "nsh";
 import type { HistoryBar, HistoryDimension, HistoryGroup, HistoryMetric, HistoryTotals } from "@/components/views/usage/usageHistoryModel";
 import {
   OTHER_GROUP,
@@ -131,6 +132,8 @@ function HistoryTotalsRow(props: { totals: HistoryTotals; formats: HistoryFormat
   };
 }
 
+const FOCUS_ON_FINISHED_TAP = platform.idiom === "phone" || platform.idiom === "pad";
+
 function HistoryChart(props: {
   bars: HistoryBar[];
   metric: HistoryMetric;
@@ -142,6 +145,7 @@ function HistoryChart(props: {
 }) {
   const active = signal<number | null>(null);
   let release: (() => void) | undefined;
+  let group: ViewRef | undefined;
   const id = (part: string) => (props.testID ? `${props.testID}-${part}` : undefined);
   const move = (key: "left" | "right" | "home" | "end") => {
     const count = props.bars.length;
@@ -154,8 +158,14 @@ function HistoryChart(props: {
     const max = Math.max(0, ...bars.map((bar) => bar.total));
     const scale = activityAxisScale(max, false);
     const count = bars.length;
-    const current = active();
-    const activeBar = current !== null && current < count ? bars[current] : null;
+    const activeIndex = () => {
+      const current = active();
+      return current !== null && current < count ? current : null;
+    };
+    const dimmed = (index: number) => {
+      const current = activeIndex();
+      return current !== null && index !== current;
+    };
     const format = (value: number) => (metric === "spend" ? formats.cost.format(value) : formats.compact.format(value));
     const tick = (value: number) => (metric === "spend" ? formats.costCompact.format(value) : formats.compact.format(value));
     const axisFraction = (value: number) => (scale.top > 0 ? value / scale.top : 0);
@@ -194,6 +204,7 @@ function HistoryChart(props: {
             </View>
             <View
               testID={id("bars")}
+              ref={(node: ViewRef) => { group = node; }}
               role="group"
               focusable
               accessibilityLabel={props.title}
@@ -210,17 +221,18 @@ function HistoryChart(props: {
                 active.set(null);
               }}
               onMouseLeave={() => active.set(null)}
+              onPressDown={FOCUS_ON_FINISHED_TAP ? undefined : () => group?.focus()}
+              onPress={FOCUS_ON_FINISHED_TAP ? () => group?.focus() : undefined}
               class="relative h-full flex-row items-end gap-px rounded-sm focus-visible:ring-2 focus-visible:ring-interactive-focus-ring"
             >
               {bars.map((bar, index) => {
-                const dimmed = activeBar !== null && index !== current;
                 const height = bar.total > 0 && scale.top > 0 ? Math.max(4, (bar.total / scale.top) * 100) : 0;
                 return (
                   <View testID={id(`bar-${index}`)} class="h-full min-w-0 flex-1 flex-row items-end" onMouseEnter={() => active.set(index)}>
                     {height > 0 ? (
                       <View
                         testID={id(`bar-${index}-fill`)}
-                        class={cx("w-full flex-col-reverse overflow-hidden rounded-t-[2px] transition-opacity duration-100", dimmed && "opacity-40")}
+                        class={cx("w-full flex-col-reverse overflow-hidden rounded-t-[2px] transition-opacity duration-100", dimmed(index) && "opacity-40")}
                         style={{ height: `${height}%` }}
                       >
                         {bar.segments
@@ -238,28 +250,33 @@ function HistoryChart(props: {
                   </View>
                 );
               })}
-              {activeBar && current !== null ? (
-                <View
-                  testID={id("tooltip")}
-                  accessibilityLiveRegion="polite"
-                  class={cx(
-                    "pointer-events-none absolute top-full z-10 mt-1.5 w-max max-w-64 flex-col gap-0.5 rounded-xl border border-edge bg-oc-glass-tooltip px-3 py-1.5 text-[12.5px] leading-[18px] text-surface-elevated-foreground",
-                    current < count / 3 ? "-translate-x-[15%]" : current > (count * 2) / 3 ? "-translate-x-[85%]" : "-translate-x-1/2",
-                  )}
-                  style={{ left: `${((current + 0.5) / count) * 100}%` }}
-                >
-                  <Text>{t("usageStats.history.barLabel", { date: dateOf(activeBar), value: format(activeBar.total) })}</Text>
-                  {activeBar.segments
-                    .filter((segment) => segment.value > 0)
-                    .map((segment) => (
-                      <View class={`min-w-0 flex-row items-center gap-1.5 text-muted-foreground ${historyType("text-[12px] leading-[17px]")}`}>
-                        <View class={cx("size-2 shrink-0 rounded-full", segmentClass(chartKeys, segment.key))} accessibilityElementsHidden />
-                        <Text class="min-w-0 truncate">{props.labelOf(segment.key)}</Text>
-                        <Text class="ms-auto shrink-0 ps-2 tabular-nums text-foreground">{format(segment.value)}</Text>
-                      </View>
-                    ))}
-                </View>
-              ) : null}
+              {() => {
+                const current = activeIndex();
+                if (current === null) return null;
+                const activeBar = bars[current];
+                return (
+                  <View
+                    testID={id("tooltip")}
+                    accessibilityLiveRegion="polite"
+                    class={cx(
+                      "pointer-events-none absolute top-full z-10 mt-1.5 w-max max-w-64 flex-col gap-0.5 rounded-xl border border-edge bg-oc-glass-tooltip px-3 py-1.5 text-[12.5px] leading-[18px] text-surface-elevated-foreground",
+                      current < count / 3 ? "-translate-x-[15%]" : current > (count * 2) / 3 ? "-translate-x-[85%]" : "-translate-x-1/2",
+                    )}
+                    style={{ left: `${((current + 0.5) / count) * 100}%` }}
+                  >
+                    <Text>{t("usageStats.history.barLabel", { date: dateOf(activeBar), value: format(activeBar.total) })}</Text>
+                    {activeBar.segments
+                      .filter((segment) => segment.value > 0)
+                      .map((segment) => (
+                        <View class={`min-w-0 flex-row items-center gap-1.5 text-muted-foreground ${historyType("text-[12px] leading-[17px]")}`}>
+                          <View class={cx("size-2 shrink-0 rounded-full", segmentClass(chartKeys, segment.key))} accessibilityElementsHidden />
+                          <Text class="min-w-0 truncate">{props.labelOf(segment.key)}</Text>
+                          <Text class="ms-auto shrink-0 ps-2 tabular-nums text-foreground">{format(segment.value)}</Text>
+                        </View>
+                      ))}
+                  </View>
+                );
+              }}
             </View>
           </View>
         </View>
