@@ -76,7 +76,6 @@ function FileSearchField(props: Pick<RenderFileTreePanelProps, "search" | "t"> &
           props.search.searchInputRef?.(node);
         }}
         testID={props.testID("search")}
-        role="textbox"
         accessibilityLabel={placeholder}
         value={props.search.searchQuery}
         placeholder={placeholder}

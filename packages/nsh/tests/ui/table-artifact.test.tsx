@@ -144,7 +144,9 @@ describe("TableArtifact", () => {
     expect(app.accessibility(toggle)).toMatchObject({ role: "button", name: "Search in table", pressed: "false", disabled: false });
     await app.press(toggle);
     expect(app.accessibility(toggle)?.pressed).toBe("true");
-    expect(app.accessibility("role:textbox[Search in table]")?.name).toBe("Search in table");
+    const named = `${input} >> label:Search in table`;
+    expect(app.value(named)).toBe("");
+    expect(app.accessibility(named)?.role).toBeUndefined();
     await app.type(input, "coffee");
     expect(app.count(cell(editable, 0, 0))).toBe(0);
     expect(app.count(cell(editable, 1, 0))).toBe(1);

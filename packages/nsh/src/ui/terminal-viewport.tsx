@@ -428,11 +428,6 @@ export function TerminalViewport(props: TerminalViewportProps) {
     cleanup(() => clearTimeout(timer));
   });
 
-  effect(() => {
-    if (!menuOpen()) return;
-    return keymap.bind("escape", closeAndFocus, { when: "always", overFocused: true });
-  });
-
   const attachChord = select(useUIStore, (state) => getEffectiveShortcutCombo("add_selection_to_chat", state.shortcutOverrides).trim());
   const inComposer = select(useInputStore, (state) => state.composerAddress?.inline != null);
   const inChat = select(useSessionUIStore, (state) => Boolean(state.currentSessionId || state.newSessionDraft?.open));
@@ -500,10 +495,10 @@ export function TerminalViewport(props: TerminalViewportProps) {
         disabled={!canOpenMenu()}
         triggerTestID={props.testID}
         triggerClass={`relative h-full w-full overflow-hidden ${props.className ?? ""}`}
-        onOpenChange={(open) => {
+        onOpenChange={(open, reason) => {
           if (open) {
             if (!mouseReporting()) openMenu();
-          } else if (restoreAfterSelection) {
+          } else if (restoreAfterSelection || reason === "cancel") {
             restoreAfterSelection = false;
             closeAndFocus();
           } else {
@@ -513,6 +508,7 @@ export function TerminalViewport(props: TerminalViewportProps) {
         trigger={
           <Terminal
             ref={(node) => { native.set(node); }}
+            testID={props.testID && `${props.testID}-screen`}
             class="h-full w-full p-1"
             style={{
               direction: "ltr",
@@ -534,7 +530,6 @@ export function TerminalViewport(props: TerminalViewportProps) {
             onMiddleClick={() => { if (!props.createSurface && props.clipboard?.selection) pasteSelection(); }}
             onLinkActivate={({ url }) => { if (!props.createSurface && isExternalHttpUrl(url)) void (props.openExternalUrl ?? openUrl)(url); }}
             accessibilityLabel={labels().input}
-            role="textbox"
             accessibilityElementsHidden={!visible() || !hasRenderer()}
             fontFamily={props.fontFamily}
             fontSize={props.fontSize}

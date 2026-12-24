@@ -143,7 +143,6 @@ export function FileTreeSearchField(props: FileTreeSearchFieldProps) {
         <Input
           testID={id("input")}
           ref={(node) => input.set(node)}
-          role="textbox"
           value={props.searchQuery}
           placeholder={placeholder()}
           accessibilityLabel={placeholder()}

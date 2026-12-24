@@ -155,7 +155,8 @@ function SqliteView(props: { path: string; document: SqliteDocument; sizeBytes: 
       />
     ));
   });
-  return () => !result() && !error() ? (
+  const firstRead = computed(() => !result() && !error());
+  return () => firstRead() ? (
     <ContentLoadingState testID={id("loading")} label={t("filesView.artifact.state.loading")} />
   ) : (
     <View class="h-full min-h-0 flex-1">

@@ -453,6 +453,7 @@ export function TerminalView(props: TerminalViewProps) {
       <View testID={partID(`viewport-${tabId}`)} class={`h-full w-full ${active() ? "" : "hidden"}`}>
         {setup ? <TerminalViewport
           {...setup}
+          testID={active() ? partID("active") : undefined}
           ref={(next: TerminalController | null) => {
             if (next) controllers.set(tabId, next);
             else controllers.delete(tabId);

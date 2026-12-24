@@ -122,7 +122,7 @@ test("text selected in the terminal is copied and added to the chat by the butto
   await app.press("id:terminal-attach");
   expect(calls(app).some((entry) => entry.startsWith("attach:"))).toBe(false);
 
-  await app.drag("role:textbox", { x: -120, y: 40 });
+  await app.drag("id:terminal-active-screen", { x: -120, y: 40 });
   await app.press("id:terminal-copy");
   await app.waitUntil(() => app.clipboard()?.includes("word") === true);
   await app.press("id:terminal-attach");

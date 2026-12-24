@@ -72,8 +72,13 @@ describe("FileTreeSearchField", () => {
 
   test("names every available control and leaves unavailable actions out of the focus order", async () => {
     const app = await openField();
-    expect(app.accessibility(selector("names", "input"))).toMatchObject({ role: "textbox", name: "Пошук файлів..." });
-    expect(app.accessibility(selector("contents", "input"))).toMatchObject({ role: "textbox", name: "Пошук у файлах..." });
+    expect(app.accessibility(selector("names", "input"))).toMatchObject({ name: "Пошук файлів...", disabled: false });
+    expect(app.accessibility(selector("contents", "input"))).toMatchObject({ name: "Пошук у файлах...", disabled: false });
+    // The browser gives a field its textbox role. Naming the role here as well wraps it in a second, unnamed textbox.
+    for (const field of ["names", "contents"]) {
+      expect(app.value(selector(field, "input"))).not.toBeNull();
+      expect(app.accessibility(selector(field, "input"))?.role).toBeUndefined();
+    }
     expect(app.accessibility(selector("names", "mode"))).toMatchObject({ role: "button", name: "Режим пошуку" });
     expect(app.accessibility(selector("contents-query", "regex"))).toMatchObject({
       role: "button", name: "Використовувати регулярний вираз", pressed: "false",

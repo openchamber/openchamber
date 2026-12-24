@@ -7,7 +7,7 @@ import { t } from "../../src/lib/i18n";
 import { dataFileArtifactCases, dataFileErrorQuery, dataFileSampleQuery } from "../../src/ui/data-file-artifact.states";
 import reactDark from "../../units/data-file-artifact/react.dark.layout.json";
 import reactLight from "../../units/data-file-artifact/react.light.layout.json";
-import { openUnit, probeCount } from "../helpers/open-unit";
+import { headless, openUnit, probeCount } from "../helpers/open-unit";
 
 const unit = "data-file-artifact";
 const target = (part: string) => `id:${unit}-${part}`;
@@ -76,7 +76,8 @@ describe("data file artifact", () => {
     const run = target("query-open-run");
     await app.waitFor(query);
     expect(app.accessibility(query)?.name).toBe(t("filesView.artifact.data.query"));
-    expect(app.accessibility(query)?.role).toBe("textbox");
+    expect(app.value(query)).toBe("");
+    if (!headless(app)) expect(app.accessibility(query)?.role).toBe("textbox");
     expect(app.accessibility(run)?.name).toBe(t("filesView.artifact.data.run"));
     expect(app.accessibility(run)?.disabled).toBe(true);
     expect(app.accessibility(target("query-open-query-toggle"))?.pressed).toBe("true");

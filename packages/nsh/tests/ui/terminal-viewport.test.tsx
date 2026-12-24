@@ -97,7 +97,10 @@ describe("TerminalViewport", () => {
 
   test("right-click opens the desktop menu and the navigation keys move between items", async () => {
     const app = await contract("output");
-    expect(app.accessibility("role:textbox[Terminal input]")?.name).toBe("Terminal input");
+    // The browser gives the terminal's field its textbox role. Naming the role here as well wraps it in a second, unnamed textbox.
+    const input = `${id("output")} >> label:Terminal input`;
+    expect(app.count(input)).toBe(1);
+    expect(app.accessibility(input)?.role).toBeUndefined();
     await app.rightClick(id("output"));
     await opened(app, "output");
     await app.keyboard.press("escape");

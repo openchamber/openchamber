@@ -749,7 +749,6 @@ export function TableGrid(props: TableGridProps) {
                   <FieldEdges radius={7} />
                   <FieldInput
                     autoFocus
-                    role="textbox"
                     value={query()}
                     placeholder={t("filesView.artifact.table.search")}
                     accessibilityLabel={t("filesView.artifact.table.search")}

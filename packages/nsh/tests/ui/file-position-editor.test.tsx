@@ -9,7 +9,7 @@ import {
 import interactions from "../../units/file-position-editor/interactions.json";
 import reactDark from "../../units/file-position-editor/react.dark.layout.json";
 import reactLight from "../../units/file-position-editor/react.light.layout.json";
-import { openUnit, probeCount } from "../helpers/open-unit";
+import { headless, openUnit, probeCount } from "../helpers/open-unit";
 
 type ReferenceNode = {
   testID: string;
@@ -113,7 +113,9 @@ describe("FilePositionEditor", () => {
     const app = await openUnit(unit);
     for (const id of [baseEditorId, `${unit}-readonly`]) {
       const node = app.accessibility(selector(id));
-      expect(node?.role).toBe("textbox");
+      expect(node).not.toBeNull();
+      expect(app.value(selector(id))).toBe(filePositionEditorStates.find(state => state.id === id)?.value);
+      if (!headless(app)) expect(node?.role).toBe("textbox");
       expect(node?.label ?? "").toBe("");
     }
   });

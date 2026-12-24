@@ -11,15 +11,16 @@ import {
   DropdownMenuSeparator,
   DropdownMenuSub,
 } from "./dropdown-menu/dropdown-menu";
+import type { DropdownOpenChangeReason } from "./dropdown-menu/dropdown-menu";
 import { MenuTooltipScope, useMenuWindowDismiss } from "./dropdown-menu/menu-window-dismiss";
 
-export type ContextMenuOpenChangeReason = "pointer" | "keyboard" | "select" | "dismiss" | "windowBlur";
+export type ContextMenuOpenChangeReason = DropdownOpenChangeReason;
 
 export type ContextMenuProps = {
   trigger: JSX.Element;
   children?: JSX.Element;
   open?: boolean;
-  onOpenChange?: (open: boolean) => void;
+  onOpenChange?: (open: boolean, reason: ContextMenuOpenChangeReason) => void;
   disabled?: boolean;
   popupClass?: string;
   alignOffset?: number;
@@ -56,11 +57,11 @@ function MenuFocusOnKeyboardOpen(props: { fromKeyboard: () => boolean; children?
 export function ContextMenu(props: ContextMenuProps) {
   const own = signal(false);
   const open = () => props.open ?? own();
-  const setOpen = (next: boolean) => {
+  const setOpen = (next: boolean, reason: ContextMenuOpenChangeReason) => {
     if (props.open === undefined) own.set(next);
-    props.onOpenChange?.(next);
+    props.onOpenChange?.(next, reason);
   };
-  const tooltipScope = useMenuWindowDismiss(open, () => setOpen(false));
+  const tooltipScope = useMenuWindowDismiss(open, () => setOpen(false, "windowBlur"));
   let byPointer = false;
   let unbind: (() => void) | undefined;
   const focusStaysInside = () => props.triggerFocusable === false;
@@ -71,7 +72,7 @@ export function ContextMenu(props: ContextMenuProps) {
   const bindMenuKey = () => {
     releaseMenuKey();
     unbind = keymap.bind("shift+f10", () => {
-      if (!props.disabled) setOpen(true);
+      if (!props.disabled) setOpen(true, "contextMenu");
     }, { forFocus: true });
   };
   cleanup(releaseMenuKey);
@@ -85,9 +86,9 @@ export function ContextMenu(props: ContextMenuProps) {
       alignOffset={props.alignOffset ?? 2}
       margin={5}
       collisionSide="shift"
-      onOpenChange={({ open: next }) => {
+      onOpenChange={({ open: next, reason }) => {
         byPointer = next && inputModality() !== "keyboard";
-        setOpen(next);
+        setOpen(next, reason);
       }}
       onClose={() => { byPointer = false; }}
       popupClass={`${DROPDOWN_MENU_POPUP_CLASS} origin-top-left rtl:origin-top-right ${props.popupClass ?? ""}`}

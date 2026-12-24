@@ -43,7 +43,9 @@ describe("file tree panel", () => {
   test("create and upload buttons send the right directory to their own action", async () => {
     const app = await openCase("tree");
     expect(app.accessibility(target("tree-search"))?.name).toBe(t("filesView.tree.search.placeholder"));
-    expect(app.accessibility(target("tree-search"))?.role).toBe("textbox");
+    // The browser gives a field its textbox role. Naming the role here as well wraps it in a second, unnamed textbox.
+    expect(app.value(target("tree-search"))).toBe("");
+    expect(app.accessibility(target("tree-search"))?.role).toBeUndefined();
     for (const [id, label] of [
       ["new-file", "filesView.tree.actions.newFileTitle"],
       ["new-folder", "filesView.tree.actions.newFolderTitle"],
