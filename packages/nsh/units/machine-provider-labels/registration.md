@@ -45,3 +45,10 @@ import { MachineProviderLabelsFixture } from "./machine-provider-labels";
 ## Fix pass
 
 The fixtures show four forms, each for its own provider id, and both answer the labels read per provider (React through a `fetch` stub keyed by the id in the path, NSH through `runtimeFetch`): the base provider, a read-only one (`writable: false`, no header support, no removable model, no config path), one whose read fails (the load-failure alert, Save disabled) and a right-to-left one without limits. React's inputs and buttons are tagged in order from the same response, so both sides name them alike.
+
+## Row widths
+
+- React's model row lets every field shrink and a limit's label wrap. The limit column starts from 222 px, the width that gives React's shrunk widths (66 px beside Remove, 96 px without it).
+- `min-w-auto` keeps a limit column as wide as its label's longest word, as in React: German "Kontextfenster" broke mid-word without it. The field stands in `w-0 min-w-full`, so that only the label sets that minimum.
+- React's Add model button, and Remove of an added model, stand in a 16 px text line that adds 1.5 px above them. `mt-0.5` stands for it, because layout rounds to whole points.
+- The headless test font is narrower than the real one: "Max output tokens" takes two lines in a test and three in both live apps, so the form's height in the test is one line per model short. Compare it in a loop pair.

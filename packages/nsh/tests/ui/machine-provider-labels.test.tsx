@@ -66,7 +66,7 @@ describe("MachineProviderLabels", () => {
     const app = await openUnit("machine-provider-labels");
     const id = "machine-provider-labels-read-only";
     await app.waitFor(`id:${id}-name`);
-    expect(app.enabled(`id:${id}-model-mistral-small-context`)).toBe(false);
+    expect(app.enabled(`id:${id}-model-mistral-small-context >> label:mistral-small: ${t("settings.providers.page.custom.models.contextWindow")}`)).toBe(false);
     expect(app.count(`id:${id}-header-name`)).toBe(0);
     expect(app.count(`id:${id}-model-mistral-small-remove`)).toBe(0);
     expect(app.enabled(`id:${id}-save`)).toBe(false);

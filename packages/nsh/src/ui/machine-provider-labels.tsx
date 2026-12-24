@@ -9,7 +9,7 @@ import { MachineModelFields } from "./machine-model-fields";
 import { MachineProviderEndpoint } from "./machine-provider-endpoint";
 import { changedModelFields, machineProviderLabelsSchema } from "./machine-provider-labels.fields";
 import type { Fields, MachineProviderLabelsDraft } from "./machine-provider-labels.fields";
-import { SettingsSection, SettingsStackedField } from "./settings-section";
+import { SETTINGS_FIELD_LABEL_CLASS, SettingsSection, SettingsStackedField } from "./settings-section";
 
 export type RuntimeFetchInit = {
   directory: string;
@@ -147,15 +147,15 @@ export function MachineProviderLabels(props: MachineProviderLabelsProps) {
   };
 
   return (
-    <SettingsSection title={t("settings.providers.page.custom.editTitle")}>
+    <SettingsSection testID={props.testID} title={t("settings.providers.page.custom.editTitle")}>
       <If when={draft()?.supportsEndpoint}>
         <MachineProviderEndpoint testID={part("endpoint")} directory={props.directory} providerId={props.providerId} version={draft()?.version ?? ""} onSaved={props.onSaved} />
       </If>
-      <View testID={props.testID} class="gap-3">
+      <View class="gap-3">
         <If when={draft()}>
           <>
             <If when={draft()?.path}>
-              <Text class="text-[12.5px] leading-[18px] text-muted-foreground">{t("settings.providers.page.configuredIn", { sources: draft()?.path ?? "" })}</Text>
+              <Text class="break-all text-[12.5px] leading-[18px] text-muted-foreground">{t("settings.providers.page.configuredIn", { sources: draft()?.path ?? "" })}</Text>
             </If>
             <SettingsStackedField label={t("settings.providers.page.custom.field.name.label")}>
               <Input
@@ -185,21 +185,24 @@ export function MachineProviderLabels(props: MachineProviderLabelsProps) {
               const locked = () => busy() || removed().has(id) || draft()?.writable === false;
               return (
               <SettingsStackedField label={id}>
-                <Input testID={part(`model-${id}`)} disabled={busy() || removed().has(id)} label={id} value={model().name} onChange={(value) => setModelName(id, value)} />
+                <Input testID={part(`model-${id}`)} class="shrink" disabled={busy() || removed().has(id)} label={id} value={model().name} onChange={(value) => setModelName(id, value)} />
                 <If when={draft()?.limits}>
                   {(["context", "output"] as const).map((field) => {
                     const text = () => t(field === "context" ? "settings.providers.page.custom.models.contextWindow" : "settings.providers.page.custom.models.maxOutputTokens");
                     const saved = () => draft()?.limits?.[id]?.[field];
                     return (
-                      <SettingsStackedField label={text()}>
-                        <Input
-                          testID={part(`model-${id}-${field}`)}
-                          label={`${id}: ${text()}`}
-                          disabled={locked()}
-                          value={String(saved() ?? "")}
-                          onChange={(value) => setLimit(id, field, value)}
-                        />
-                      </SettingsStackedField>
+                      <View class="w-[222px] min-w-auto shrink gap-2">
+                        <Text class={SETTINGS_FIELD_LABEL_CLASS}>{text()}</Text>
+                        <View class="w-0 min-w-full">
+                          <Input
+                            testID={part(`model-${id}-${field}`)}
+                            label={`${id}: ${text()}`}
+                            disabled={locked()}
+                            value={String(saved() ?? "")}
+                            onChange={(value) => setLimit(id, field, value)}
+                          />
+                        </View>
+                      </View>
                     );
                   })}
                 </If>
@@ -242,6 +245,7 @@ export function MachineProviderLabels(props: MachineProviderLabelsProps) {
                 <Button
                   size="xs"
                   variant="ghost"
+                  class="mt-0.5 self-start"
                   disabled={busy()}
                   onPress={() => added.set(added().filter((entry) => entry.row !== row))}
                   label={t("settings.providers.page.custom.models.remove")}
@@ -251,6 +255,7 @@ export function MachineProviderLabels(props: MachineProviderLabelsProps) {
             }}</Each>
             <Button
               testID={part("add-model")}
+              class="mt-0.5 self-start"
               size="xs"
               variant="outline"
               disabled={busy()}
