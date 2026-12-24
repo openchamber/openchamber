@@ -31,7 +31,13 @@ describe("WebSearchConsent", () => {
   test("shows React's texts", async () => {
     const app = await openUnit(UNIT);
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
+    // React's reading lists the buttons on their own and leaves their labels out of the card's text.
+    const buttons = reactLight.nodes.filter(({ testID }) => /-(option-\w+|not-now)$/.test(testID));
+    const card = texts.filter((text) => !buttons.some((button) => button.text === text));
+    for (const node of reactLight.nodes) {
+      if (buttons.includes(node)) expect({ id: node.testID, name: app.accessibility(`id:${node.testID}`)?.name }).toEqual({ id: node.testID, name: node.text });
+      else if (node.text) expectReactText(card, node.text);
+    }
   });
 
   test("the choice step names its three answers and the provider step its providers", async () => {

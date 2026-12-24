@@ -1,6 +1,8 @@
 import type { RunningShell } from "@/lib/opencode/background-shell";
 import type { ToolPart } from "@/lib/opencode/model";
 
+const threeHoursTenMinutesAgo = Date.now() - 190 * 60_000;
+
 export const shellFixtureDirectory = "/workspace";
 export const shellFixtureOutput = "Checked 2 of 15 documents";
 export const shellFixtureFinal = "Checked 15 of 15 documents";
@@ -39,7 +41,7 @@ export function shellFixturePart({ id, phase, direction }: ShellToolFixtureState
     const output = phase === "interrupted" ? `${shellFixtureOutput}\n\n${notice}` : notice;
     return { ...base, state: { status: "error", input, time, error: notice, output, metadata: { interrupted: true, notice } } };
   }
-  return { ...base, state: { status: "running", input, time: { start: 1 }, metadata: { shellID: `sh_${id}` } } };
+  return { ...base, state: { status: "running", input, time: { start: threeHoursTenMinutesAgo }, metadata: { shellID: `sh_${id}` } } };
 }
 
 export function shellFixtureTracked(state: ShellToolFixtureState): (RunningShell & { directory: string; background: boolean }) | undefined {
