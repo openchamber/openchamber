@@ -19,6 +19,7 @@ HERE = Path(__file__).resolve().parent
 WORKER = r'''set -eu
 echo "$1 ${2:-}" >> "$NSH_LAND_ROOT/calls"
 [ -z "${4:-}" ] || echo "$4" > "$NSH_LAND_ROOT/gate"
+[ "$1" != status ] || { echo '{}'; echo '{"freeGiB": 90}'; }
 [ "$1" = verify ] || exit 0
 if [ -s "$NSH_LAND_ROOT/hung" ]; then sed -i.bak 1d "$NSH_LAND_ROOT/hung"; echo "The stand hangs"; exit 75; fi
 sleep "$(cat "$NSH_LAND_ROOT/delay" 2>/dev/null || echo 1)"
@@ -426,6 +427,24 @@ class Queue(unittest.TestCase):
         self.assertIn("a.test.ts, 1 cases\n  draws: expected 1\n  by ", said)
         self.assertIn("fix: a (session ", said)
         self.assertEqual(news(), "")
+
+    def test_the_status_shows_findings_and_the_queue(self):
+        self.pairs(a="always")
+        self.assertEqual([code for _, code in self.queue({"a": "new"}).values()], [0])
+        self.prepare_the_tip()
+        self.assertEqual(self.results(1)["a"]["result"], "stale")
+        holder = self.hold(120)
+        holder.stdout.readline()
+        waits = self.submit("b", "new")
+        while not list((self.home / "queue").glob("*.ticket")):
+            time.sleep(0.1)
+        said = subprocess.run([str(self.home / "land"), "status"], env=self.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        holder.kill()
+        holder.communicate()
+        self.finish({"b": waits})
+        self.assertEqual(said.returncode, 0, said.stdout)
+        self.assertIn("fix: a (", said.stdout)
+        self.assertRegex(said.stdout, "Queue: .*fix: b")
 
     def test_a_receipt_ends_with_its_landing(self):
         self.pairs()

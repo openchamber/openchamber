@@ -1306,8 +1306,8 @@ def status(_):
     waits, hour, day = owed(), replayed(time.time() - 3600), replayed(time.time() - 24 * 3600)
     print(f"Replays: {len(waits)} wait" + (f", the oldest for {int(time.time() - waits[0]['at']) // 60} min" if waits else "")
           + f"; in the last hour {sum(note['result'] in ('same', 'flaky') for note in hour)} of {len(hour)} were the same")
-    for line in findings(day):
-        print(line)
+    for finding in findings(day):
+        print(finding)
     for record in broken_tests()[-1:]:
         print(*blamed_tests(record), sep="\n", end="\n" if record["failures"] else "")
     unsteady = {}
