@@ -177,7 +177,7 @@ export function AssistantTurnFooter(props: AssistantTurnFooterProps) {
       accessibilityLabel={t("chat.messageBody.actions.moreActions")}
       onPress={() => props.setActionSheetOpen(true)}
     >
-      <Icon name="more" class="h-3.5 w-3.5" />
+      <Icon name="more" class="size-4" />
     </Button>
   );
 

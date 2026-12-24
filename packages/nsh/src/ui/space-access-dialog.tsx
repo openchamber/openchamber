@@ -214,7 +214,7 @@ function ModelRow(row: { ctx: Ctx; entry: SpaceEntry; provider: SpaceModelProvid
                 disabled={giving() || noSource() || !(helpers()?.isAccessChoiceComplete(row.provider, choice()) ?? false)}
               >
                 <If when={giving()}>
-                  <Icon name="loader-4" class="h-3 w-3 animate-spin" />
+                  <Icon name="loader-4" class="size-4 animate-spin" />
                 </If>
                 <Text>{choice().source === "login" || row.provider.custom ? t("spaces.access.model.submitLogin") : t("spaces.access.model.submit")}</Text>
               </Button>
@@ -399,7 +399,7 @@ function BlockedSection(section: { ctx: Ctx; entry: SpaceEntry }) {
                               onPress={() => void domains().open(attempt().host)}
                             >
                               <If when={domains().opening === attempt().host}>
-                                <Icon name="loader-4" class="h-3 w-3 animate-spin" />
+                                <Icon name="loader-4" class="size-4 animate-spin" />
                               </If>
                               <Text>{t("spaces.access.openDomain")}</Text>
                             </Button>
@@ -493,7 +493,7 @@ function SpaceAccessBody(body: { ctx: Ctx; entry: SpaceEntry; focusProviderId: s
             onPress={() => journal().refresh()}
             disabled={journal().state.kind === "loading"}
           >
-            <Icon name="refresh" class="h-3 w-3" />
+            <Icon name="refresh" class="size-4" />
             <Text>{t("spaces.access.blocked.refresh")}</Text>
           </Button>
         ) : null}

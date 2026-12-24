@@ -157,7 +157,7 @@ function ValueEditor(props: { pairs: Pair[]; change: (pairs: Pair[]) => void; co
       <View class="min-w-0 flex-1 flex-row flex-wrap items-center justify-between gap-x-2">
         <Text class={`${MICRO} text-muted-foreground`}>{t("settings.mcp.page.env.value")}</Text>
         <Tooltip content={t(props.header ? "settings.mcp.page.advanced.pasteHeadersTitle" : "settings.mcp.page.env.pasteEnvTitle")}>
-          <Button size="xs" variant="ghost" class="gap-1 font-normal text-muted-foreground" onPress={() => void paste()}><Icon name="clipboard" class="size-3" /><Text>{t(props.header ? "settings.mcp.page.advanced.pasteHeaders" : "settings.mcp.page.env.pasteEnv")}</Text></Button>
+          <Button size="xs" variant="ghost" class="gap-1 font-normal text-muted-foreground" onPress={() => void paste()}><Icon name="clipboard" class="size-4" /><Text>{t(props.header ? "settings.mcp.page.advanced.pasteHeaders" : "settings.mcp.page.env.pasteEnv")}</Text></Button>
         </Tooltip>
       </View>
     </View>
@@ -178,11 +178,11 @@ function ValueEditor(props: { pairs: Pair[]; change: (pairs: Pair[]) => void; co
           const i = index();
           revealed.set(new Set([...untracked(revealed)].filter((at) => at !== i).map((at) => at > i ? at - 1 : at)));
           props.change(props.pairs.filter((_, at) => at !== i)); props.commit();
-        }}><Icon name="delete-bin" class="size-3.5" /></Button>
+        }}><Icon name="delete-bin" class="size-4" /></Button>
       </View>;
     }}</Each>
     </View>
-    <Button variant="outline" size="xs" class="self-start gap-1.5 font-normal" onPress={() => props.change([...props.pairs, { key: "", value: "" }])}><Icon name="add" class="size-3.5" /><Text>{t("settings.mcp.page.env.addVariable")}</Text></Button>
+    <Button variant="outline" size="xs" class="self-start gap-1.5 font-normal" onPress={() => props.change([...props.pairs, { key: "", value: "" }])}><Icon name="add" class="size-4" /><Text>{t("settings.mcp.page.env.addVariable")}</Text></Button>
     {props.pairs.some(({ value }) => value) ? <Text class={`${MICRO} text-muted-foreground`}>{t("settings.mcp.page.env.plainTextWarning")}</Text> : null}
   </View>;
 }
@@ -358,7 +358,7 @@ export function McpPage(props: McpPageProps) {
             autoStart={oauthRun() > 0} showStartButton={oauthRun() === 0 || methods() > 1} connectLabel={oauthRun() === 0 ? t("settings.mcp.page.actions.signIn") : undefined} />}</Each> : null}
         </View></SettingsSection> : null}
         <SettingsSection title={t("settings.mcp.page.server.title")} settingsItem="mcp.server" titleAccessory={fresh() ? <Tooltip content={t("settings.mcp.page.server.importJsonTitle")}>
-          <Button testID={part("import")} size="xs" variant="ghost" class="gap-1.5 font-normal text-muted-foreground" onPress={() => setImport(true)}><Icon name="file-code" class="size-3.5" /><Text>{t("settings.mcp.page.server.importJson")}</Text></Button>
+          <Button testID={part("import")} size="xs" variant="ghost" class="gap-1.5 font-normal text-muted-foreground" onPress={() => setImport(true)}><Icon name="file-code" class="size-4" /><Text>{t("settings.mcp.page.server.importJson")}</Text></Button>
         </Tooltip> : null}>
           {fresh() ? <SettingsFieldRow label={t("settings.mcp.page.server.name")} controlClass="flex-wrap @xl:w-auto @xl:flex-1">
             <Input testID={part("name")} value={form().name} onChange={(value) => patch({ name: normalizeMcpServerName(value) })} label={t("settings.mcp.page.server.name")} placeholder={t("settings.mcp.page.server.namePlaceholder")} class="w-48 min-w-0" inputClass="font-mono" size="compact" autoFocus />
@@ -417,7 +417,7 @@ export function McpPage(props: McpPageProps) {
         {!remote() ? <SettingsSection title={t("settings.mcp.page.env.title")} description={t("settings.mcp.page.env.description")} settingsItem="mcp.environment"
           titleAccessory={hasEnvironment() ? <Text class={`${MICRO} text-muted-foreground`}>{`(${form().environment.length})`}</Text> : null}>
           {hasEnvironment() ? <ValueEditor header={false} pairs={form().environment} change={(environment) => patch({ environment })} commit={commit} clipboard={clipboard} />
-            : <Button testID={part("add-env")} size="xs" variant="outline" class="self-start" onPress={() => patch({ environment: [{ key: "", value: "" }] })}><Icon name="add" class="size-3.5" /><Text>{t("settings.mcp.page.env.addEnvironmentVariable")}</Text></Button>}
+            : <Button testID={part("add-env")} size="xs" variant="outline" class="self-start" onPress={() => patch({ environment: [{ key: "", value: "" }] })}><Icon name="add" class="size-4" /><Text>{t("settings.mcp.page.env.addEnvironmentVariable")}</Text></Button>}
         </SettingsSection> : null}
         <View class="flex-row items-center gap-2 border-t border-border/40 pb-8 pt-5">
           {fresh() ? <><Button testID={part("create")} size="xs" disabled={activity() === "create" || !form().name.trim()} onPress={() => void mutate("create")} label={t(activity() === "create" ? "settings.common.actions.saving" : "settings.common.actions.create")} />
@@ -432,7 +432,7 @@ export function McpPage(props: McpPageProps) {
           <Textarea testID={part("import-json")} value={importText()} onChange={(text) => { importText.set(text); importError.set(null); }} accessibilityLabel={t("settings.mcp.page.importDialog.title")}
             placeholder={'{\n  "mcpServers": {\n    "example": { "command": "tool" }\n  }\n}'} class="h-40 font-mono" />
           {importError() ? <Text class={`${MICRO} text-status-error`}>{importError()}</Text> : null}
-          <Button size="xs" variant="outline" class="self-start" onPress={() => void paste()}><Icon name="clipboard" class="size-3.5" /><Text>{t("settings.mcp.page.importDialog.pasteFromClipboard")}</Text></Button></View>
+          <Button size="xs" variant="outline" class="self-start" onPress={() => void paste()}><Icon name="clipboard" class="size-4" /><Text>{t("settings.mcp.page.importDialog.pasteFromClipboard")}</Text></Button></View>
           <DialogFooter><Button variant="outline" onPress={() => setImport(false)} label={t("settings.common.actions.cancel")} />
             <Button testID={part("import-confirm")} disabled={!importText().trim()} onPress={importConfig} size="sm" label={t("settings.common.actions.import")} /></DialogFooter>
         </DialogContent>

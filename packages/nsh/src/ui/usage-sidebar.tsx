@@ -99,7 +99,7 @@ export function UsageSidebar(props: UsageSidebarProps) {
               accessibilityLabel={t("settings.usage.sidebar.actions.refreshAria")}
               disabled={isLoading() || !online()}
             >
-              <Icon name="refresh" class={cx("h-3.5 w-3.5", isLoading() && "animate-spin")} />
+              <Icon name="refresh" class={cx("size-4", isLoading() && "animate-spin")} />
             </Button>
           </View>
         </View>

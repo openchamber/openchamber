@@ -247,7 +247,7 @@ export function DesktopHostSwitcherDialog(props: DesktopHostSwitcherDialogProps)
                 disabled={switching}
                 onPress={() => props.onConnectSsh?.(host.id)}
               >
-                {switching ? <Icon name="loader-4" class="size-3.5 animate-spin" /> : <Icon name="plug-2" class="size-3.5" />}
+                {switching ? <Icon name="loader-4" class="size-4 animate-spin" /> : <Icon name="plug-2" class="size-4" />}
                 <Text>{t("desktopHostSwitcher.actions.connect")}</Text>
               </Button>
             ) : (

@@ -158,7 +158,7 @@ function AddressFields(props: { input: RemoteHostInput; change: (value: RemoteHo
         <View class="self-start"><Button testID={part("header-add")} size="xs" variant="ghost" class="font-normal" disabled={props.busy} onPress={() => {
           nextId += 1;
           props.change({ ...props.input, headers: [...props.input.headers, { id: `new-${nextId}`, name: "", value: "" }] });
-        }}><Icon name="add" class="size-3.5" /><Text>{t("settings.remoteInstances.direct.headers.actions.add")}</Text></Button></View>
+        }}><Icon name="add" class="size-4" /><Text>{t("settings.remoteInstances.direct.headers.actions.add")}</Text></Button></View>
       </View>
     </>}
   </View>;
@@ -221,10 +221,10 @@ function SshEditor(props: { model: SshEditorData; close: () => void; testID?: st
             </View>
             <SettingsSection title={t("settings.remoteInstances.page.section.actions")} info={t("settings.remoteInstances.page.section.actionsDescription")} contentClass="gap-3">
               <View class="flex-row flex-wrap items-center gap-2">
-                <Button testID={part("connect")} size="xs" variant={props.model.canDisconnect ? "outline" : "default"} class="font-normal" disabled={props.model.primaryDisabled} onPress={props.model.onPrimary}><Icon name={props.model.canDisconnect ? "stop" : "plug-2"} class="size-3.5" /><Text>{props.model.primaryLabel}</Text></Button>
-                <Button testID={part("retry")} size="xs" variant="ghost" class="font-normal text-foreground/80 hover:bg-transparent hover:text-foreground" disabled={props.model.retryDisabled} onPress={props.model.onRetry}><Icon name="refresh" class="size-3.5" /><Text>{props.model.retryLabel}</Text></Button>
-                {props.model.logs ? <Button testID={part("logs")} size="xs" variant="ghost" class="font-normal text-foreground/80 hover:bg-transparent hover:text-foreground" onPress={() => props.model.logs?.onOpen(true)}><Icon name="terminal-window" class="size-3.5" /><Text>{t("settings.remoteInstances.page.actions.logs")}</Text></Button> : null}
-                <Button testID={part("remove")} size="xs" variant="ghost" class="font-normal text-status-error/80 hover:bg-transparent hover:text-status-error" onPress={props.model.onRemove}><Icon name="delete-bin" class="size-3.5" /><Text>{t("settings.remoteInstances.sidebar.actions.remove")}</Text></Button>
+                <Button testID={part("connect")} size="xs" variant={props.model.canDisconnect ? "outline" : "default"} class="font-normal" disabled={props.model.primaryDisabled} onPress={props.model.onPrimary}><Icon name={props.model.canDisconnect ? "stop" : "plug-2"} class="size-4" /><Text>{props.model.primaryLabel}</Text></Button>
+                <Button testID={part("retry")} size="xs" variant="ghost" class="font-normal text-foreground/80 hover:bg-transparent hover:text-foreground" disabled={props.model.retryDisabled} onPress={props.model.onRetry}><Icon name="refresh" class="size-4" /><Text>{props.model.retryLabel}</Text></Button>
+                {props.model.logs ? <Button testID={part("logs")} size="xs" variant="ghost" class="font-normal text-foreground/80 hover:bg-transparent hover:text-foreground" onPress={() => props.model.logs?.onOpen(true)}><Icon name="terminal-window" class="size-4" /><Text>{t("settings.remoteInstances.page.actions.logs")}</Text></Button> : null}
+                <Button testID={part("remove")} size="xs" variant="ghost" class="font-normal text-status-error/80 hover:bg-transparent hover:text-status-error" onPress={props.model.onRemove}><Icon name="delete-bin" class="size-4" /><Text>{t("settings.remoteInstances.sidebar.actions.remove")}</Text></Button>
               </View>
               {props.model.error ? <View class="gap-2 rounded-md bg-status-error-background p-3">
                 <Text class={`${META} text-status-error`}>{props.model.error.detail}</Text>

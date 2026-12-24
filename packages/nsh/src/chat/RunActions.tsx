@@ -20,11 +20,11 @@ export function RunActions(props: { messageId: string; rewind: RunRewind; mobile
   };
   return (
     <View testID={props.testID} class={`flex-row items-center justify-end gap-1.5 ${place()}`}>
-      <If when={props.rewind.revert}><RewindMenu testID={`${props.testID}-revert`} triggerClass={ACTION} iconClass="size-3" onOpenChange={menuOpen.set}
+      <If when={props.rewind.revert}><RewindMenu testID={`${props.testID}-revert`} triggerClass={ACTION} iconClass="size-4" onOpenChange={menuOpen.set}
         onRevert={(files) => props.rewind.revert?.(props.messageId, files)} /></If>
       <Tooltip sideOffset={6} content={<Text>{t("chat.messageBody.actions.fork")}</Text>}>
         <Button testID={`${props.testID}-fork`} variant="ghost" size="icon" class={ACTION} accessibilityLabel={t("chat.messageBody.actions.forkAria")}
-          onPress={() => props.rewind.fork(props.messageId)}><Icon name="git-branch" class="size-3" /></Button>
+          onPress={() => props.rewind.fork(props.messageId)}><Icon name="git-branch" class="size-4" /></Button>
       </Tooltip>
     </View>
   );

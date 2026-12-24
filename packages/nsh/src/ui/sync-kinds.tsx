@@ -60,7 +60,7 @@ function KindMenu(props: { label: string; disabled: boolean; onRemove: () => voi
           disabled={props.disabled}
           accessibilityLabel={t("settings.account.storage.kind.more", { kind: props.label })}
         >
-          <Icon name="more" class="size-3.5" />
+          <Icon name="more" class="size-4" />
         </Button>
       )}
     >

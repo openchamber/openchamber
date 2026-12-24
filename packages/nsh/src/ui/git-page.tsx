@@ -239,7 +239,7 @@ export function GitPage(props: GitPageProps) {
           title={t("settings.gitIdentities.page.section.title")}
           headerAction={
             <Button testID={part(props.testID, "new")} size="sm" variant="outline" onPress={() => openEditor("new")}>
-              <Icon name="add" class="me-1 h-3.5 w-3.5" />
+              <Icon name="add" class="me-1 size-4" />
               <Text>{t("settings.common.badge.new")}</Text>
             </Button>
           }

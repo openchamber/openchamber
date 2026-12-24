@@ -103,7 +103,7 @@ function SkillListItem(props: {
       {!builtIn(props.skill) && !props.hasFinePointer ? (
         <DropdownMenu open={props.menuOpen} onOpenChange={(open) => { if (open) contextMenuOpen.set(false); props.onMenuOpenChange(open); }} align="end" contentClass="min-w-20" trigger={
           <Button testID={part(props.testID, "menu")} size="sm" variant="ghost" accessibilityLabel={t("chat.messageBody.actions.moreActions")} class="-me-1 h-6 w-6 shrink-0 px-0 opacity-100 transition-opacity md:opacity-0 md:group-hover:opacity-100 pointer-fine:hidden">
-            <Icon name="more" class="size-3.5" />
+            <Icon name="more" class="size-4" />
           </Button>
         }>
           {menu(DropdownMenuItem)}
@@ -259,7 +259,7 @@ export function SkillsSidebar(props: SkillsSidebarProps) {
         <View class="flex-row items-center justify-between gap-2">
           <Text class="text-[12.5px] leading-[18px] text-muted-foreground">{t("settings.skills.sidebar.total", { count: skills().length })}</Text>
           <Button testID={part(props.testID, "create")} variant="ghost" size="sm" accessibilityLabel={t("settings.skills.page.actions.createSkill")} onPress={create} class="-my-1 size-7 px-0 text-muted-foreground">
-            <Icon name="add" class="size-3.5" />
+            <Icon name="add" class="size-4" />
           </Button>
         </View>
         {skills().length > 0 ? <SettingsSidebarSearch testID={part(props.testID, "search")} value={query()} onChange={query.set} /> : null}

@@ -349,7 +349,7 @@ export function TerminalView(props: TerminalViewProps) {
                   accessibilityLabel={t("terminalView.preview.openTitle")}
                   onPress={() => props.actions?.openPreview(previewUrl)}
                 >
-                  <Icon name="global" class="h-3.5 w-3.5 shrink-0" />
+                  <Icon name="global" class="size-4 shrink-0" />
                   <Text class="whitespace-nowrap">{t("terminalView.preview.open")}</Text>
                 </Button>
               </Tooltip>

@@ -123,7 +123,7 @@ export function EnvironmentVariablesEditor(props: EnvironmentVariablesEditorProp
                         replacementValue.set("");
                       }}
                     >
-                      <Icon name="pencil" class="size-3.5" />
+                      <Icon name="pencil" class="size-4" />
                     </Button>
                     <Button
                       testID={sub(rowID, "remove")}
@@ -134,7 +134,7 @@ export function EnvironmentVariablesEditor(props: EnvironmentVariablesEditorProp
                       accessibilityLabel={t("settings.environment.editor.removeAria", { name })}
                       onPress={() => void run(() => props.onRemove(name))}
                     >
-                      <Icon name="delete-bin" class="size-3.5" />
+                      <Icon name="delete-bin" class="size-4" />
                     </Button>
                   </View>
                 </If>
@@ -179,7 +179,7 @@ export function EnvironmentVariablesEditor(props: EnvironmentVariablesEditorProp
             accessibilityLabel={t("settings.environment.editor.add")}
             onPress={() => void handleAdd()}
           >
-            <Icon name="add" class="size-3.5" />
+            <Icon name="add" class="size-4" />
             <Text>{t("settings.environment.editor.add")}</Text>
           </Button>
         </View>

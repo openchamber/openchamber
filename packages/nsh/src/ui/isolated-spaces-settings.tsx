@@ -108,7 +108,7 @@ function SpaceIdleStopSettings(props: IdleProps) {
               <Tooltip content={<Text>{t("settings.common.actions.reset")}</Text>}>
                 <Button testID={part(props.testID, "reset")} size="sm" variant="ghost" onPress={() => changeHours(defaultIdleHours)}
                   disabled={current.hours === defaultIdleHours} class={SETTINGS_ICON_BUTTON_CLASS} accessibilityLabel={t("settings.openchamber.spaces.idleStop.resetAria")}>
-                  <Icon name="restart" class="size-3.5" />
+                  <Icon name="restart" class="size-4" />
                 </Button>
               </Tooltip>
             </SettingsFieldRow>

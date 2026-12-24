@@ -415,7 +415,7 @@ export function MemoryDebugPanel(props: MemoryDebugPanelProps) {
 
   const iconButton = (icon: IconName, label: string, onPress: () => void) => (
     <Button size="xs" variant="ghost" accessibilityLabel={label} onPress={onPress}>
-      <Icon name={icon} class="size-3.5" />
+      <Icon name={icon} class="size-4" />
     </Button>
   );
 

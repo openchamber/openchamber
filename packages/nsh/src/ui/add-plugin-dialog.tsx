@@ -284,7 +284,7 @@ export function AddPluginDialog(props: AddPluginDialogProps) {
             accessibilityLabel={submitLabel()}
             class={submitting() ? "px-2" : undefined}
           >
-            {submitting() ? <Icon name="loader-4" testID={id("loading")} class="size-3.5 animate-spin" /> : null}
+            {submitting() ? <Icon name="loader-4" testID={id("loading")} class="size-4 animate-spin" /> : null}
             <Text>{submitLabel()}</Text>
           </Button>
         </DialogFooter>

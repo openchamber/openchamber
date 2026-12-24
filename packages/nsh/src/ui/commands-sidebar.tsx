@@ -182,7 +182,7 @@ export function CommandsSidebar(props: CommandsSidebarProps) {
         <View class="flex-row items-center justify-between gap-2">
           <Text class={`${META} text-muted-foreground`}>{t("settings.commands.sidebar.total", { count: unique().length })}</Text>
           <Button testID={name("create")} size="sm" variant="ghost" class="-my-1 h-7 w-7 px-0 text-muted-foreground" accessibilityLabel={t("settings.commands.page.title.new")} onPress={create}>
-            <Icon name="add" class="size-3.5" />
+            <Icon name="add" class="size-4" />
           </Button>
         </View>
         <If when={unique().length > 0}><SettingsSidebarSearch testID={name("search")} value={query()} onChange={(next: string) => query.set(next)} /></If>
@@ -267,7 +267,7 @@ function CommandRow(props: {
         {props.mobile ? (
           <DropdownMenu testID={part("dropdown")} align="end" contentClass="min-w-20" open={props.menuOpen} onOpenChange={(open) => { if (open) contextOpen.set(false); props.onMenuOpenChange(open); }} trigger={(
             <Button testID={part("more")} size="sm" variant="ghost" accessibilityLabel={t("rightSidebar.contextNotesTodo.actions.more")} class="-me-1 h-6 w-6 shrink-0 px-0 opacity-100 transition-opacity md:opacity-0 md:group-hover:opacity-100 pointer-fine:hidden">
-              <Icon name="more" class="size-3.5" />
+              <Icon name="more" class="size-4" />
             </Button>
           )}>{items(DropdownMenuItem)}</DropdownMenu>
         ) : null}

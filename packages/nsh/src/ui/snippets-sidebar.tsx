@@ -68,7 +68,7 @@ function SnippetRow(props: RowProps) {
       {props.finePointer ? null : <DropdownMenu open={props.moreOpen} onOpenChange={props.onMoreOpen} align="end" contentClass="w-fit min-w-20"
         trigger={<Button testID={part("more")} size="sm" variant="ghost" accessibilityLabel={t("settings.snippets.sidebar.actions.more", { name: props.snippet.name })}
           class={cx("h-6 w-6 shrink-0 -me-1 px-0 transition-opacity", hideMoreAtRest() && !props.moreOpen && "opacity-0 group-hover:opacity-100 focus-visible:opacity-100")}>
-          <Icon name="more" class="size-3.5" />
+          <Icon name="more" class="size-4" />
         </Button>}>
         <DropdownMenuItem testID={part("more-delete")} label={t("settings.common.actions.delete")} icon="delete-bin" variant="destructive" onSelect={chooseDelete} />
       </DropdownMenu>}
@@ -148,7 +148,7 @@ export function SnippetsSidebar(props: SnippetsSidebarProps) {
       <View class="flex-row items-center justify-between gap-2">
         <Text class={META}>{t("settings.snippets.sidebar.total", { count: snippets().length })}</Text>
         <Button testID={part("create")} size="sm" variant="ghost" class="h-7 w-7 px-0 -my-1 text-muted-foreground" accessibilityLabel={t("settings.snippets.sidebar.actions.create")} onPress={create}>
-          <Icon name="add" class="size-3.5" />
+          <Icon name="add" class="size-4" />
         </Button>
       </View>
     </View>

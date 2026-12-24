@@ -200,7 +200,7 @@ function SetupCommands(props: SetupCommandsProps) {
           </View>
         ) : (
           <Button testID={part("add")} variant="ghost" size="xs" class={cx("w-fit self-start font-normal", props.kind === "teardown" && "mb-0.5")} onPress={() => adding.set(true)}>
-            <Icon name="add" class="h-3.5 w-3.5" />
+            <Icon name="add" class="size-4" />
             <Text>{t("settings.openchamber.worktrees.setup.addCommand")}</Text>
           </Button>
         )}

@@ -39,7 +39,7 @@ export function SpacesView(props: SpacesViewProps) {
           <View class="mx-auto w-full max-w-[56rem] gap-4">
             <SettingsSection title={t("spaces.page.listTitle")} headerAction={(
               <Button testID={props.testID ? `${props.testID}-new` : undefined} size="sm" onPress={() => creating.set(true)}>
-                <Icon name="instance" class="me-1 size-3.5" />
+                <Icon name="instance" class="me-1 size-4" />
                 <Text>{t("spaces.page.new")}</Text>
               </Button>
             )}>

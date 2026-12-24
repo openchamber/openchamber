@@ -423,7 +423,7 @@ export function AgentsPage(props: AgentsPageProps) {
       class={SETTINGS_ICON_BUTTON_CLASS}
       accessibilityLabel={label}
     >
-      <Icon name="close" class="h-3.5 w-3.5" />
+      <Icon name="close" class="size-4" />
     </Button>
   );
 

@@ -54,7 +54,7 @@ export function ApplyPatchFileButtons(props: ApplyPatchFileButtonsProps) {
           );
           const content = (
             <>
-              {showFileIcons ? <FileTypeIcon filePath={entry.path} class="h-3.5 w-3.5" /> : null}
+              {showFileIcons ? <FileTypeIcon filePath={entry.path} class={canOpen ? "size-4" : "size-3.5"} /> : null}
               {canOpen ? name : (
                 <View class="min-w-0 shrink" tooltip={<TooltipContent><NshText>{entry.path}</NshText></TooltipContent>}>{name}</View>
               )}

@@ -1303,7 +1303,7 @@ export function TunnelSettings(props: TunnelSettingsProps) {
                     onPress={() => setIsAddingPreset((prev) => !prev)}
                   disabled={state === 'starting' || state === 'stopping' || isSavingMode}
                 >
-                  <Icon name="add" class="h-3.5 w-3.5" />
+                  <Icon name="add" class="size-4" />
                   <Text>{t('settings.common.actions.create')}</Text>
                 </Button>
               </View>
@@ -1357,7 +1357,7 @@ export function TunnelSettings(props: TunnelSettingsProps) {
                               }}
                               disabled={state === 'starting' || state === 'stopping' || isSavingMode}
                             >
-                              <Icon name="delete-bin" class="h-3.5 w-3.5" />
+                              <Icon name="delete-bin" class="size-4" />
                             </Button>
                           </View>
 

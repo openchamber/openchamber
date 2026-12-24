@@ -268,7 +268,7 @@ export function ProjectNotesTodoPanel(props: ProjectNotesTodoPanelProps) {
           accessibilityLabel={searchLabel()} pressed={searchOpen()} onPress={() => {
             if (untracked(searchOpen)) closeSearch();
             else { searchOpen.set(true); searchFocus.set(untracked(searchFocus) + 1); }
-          }}><Icon name="search" class="size-3.5" /></Button>
+          }}><Icon name="search" class="size-4" /></Button>
       </Tooltip>
     </View>
   );

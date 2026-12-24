@@ -106,7 +106,7 @@ export function FileTreeFallbackList(props: FileTreeFallbackListProps) {
           <Text class={`${META} text-muted-foreground`}>{props.rootLoadError}</Text>
           <Tooltip content={<Text>{t("contextTooltips.files.retryFileList")}</Text>} sideOffset={6} triggerClass="self-start">
             <Button testID={id("refresh")} variant="outline" size="xs" class="w-fit gap-1.5" onPress={() => void props.onRefreshRoot()}>
-              <Icon name="refresh" class="h-3.5 w-3.5" />
+              <Icon name="refresh" class="size-4" />
               <Text>{t("sidebarFilesTree.actions.refreshTitle")}</Text>
             </Button>
           </Tooltip>

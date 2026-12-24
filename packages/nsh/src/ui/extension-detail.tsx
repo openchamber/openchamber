@@ -145,7 +145,7 @@ function SocketOverrideRow(props: { guest: InstalledGuest; binding: PublicSocket
               : t("settings.extensions.service.socket.unresolved")}
           </Text>
           <Button testID={id("edit")} variant="ghost" size="icon" class={SETTINGS_ICON_BUTTON_CLASS} disabled={off()} accessibilityLabel={t("settings.extensions.service.socket.edit.aria", { id: props.binding.id })} onPress={() => editing.set(true)}>
-            <Icon name="pencil" class="h-3.5 w-3.5" />
+            <Icon name="pencil" class="size-4" />
           </Button>
         </View>
       </If>

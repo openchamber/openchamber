@@ -118,7 +118,7 @@ export function SessionGoalMaxTurnsField(props: SessionGoalMaxTurnsFieldProps) {
             class={SETTINGS_ICON_BUTTON_CLASS}
             accessibilityLabel={t("settings.openchamber.visual.goal.maxTurnsResetAria")}
           >
-            <Icon name="restart" class="size-3.5" />
+            <Icon name="restart" class="size-4" />
           </Button>
         </Tooltip>
       </View>

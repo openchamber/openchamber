@@ -566,7 +566,7 @@ export function NewSpaceDialog(props: NewSpaceDialogProps) {
           disabled={!canCreate()}
           class={cx("gap-1.5", isMobile() && "flex-1")}
         >
-          {submitting() ? <Icon name="loader-4" class="h-3.5 w-3.5 animate-spin" /> : null}
+          {submitting() ? <Icon name="loader-4" class="size-4 animate-spin" /> : null}
           <Text>{t("spaces.create.submit")}</Text>
         </Button>
       </View>

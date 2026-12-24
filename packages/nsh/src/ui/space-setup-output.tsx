@@ -67,7 +67,7 @@ function SetupBlockedDomains(props: {
                   accessibilityLabel={t("spaces.access.openDomain")}
                   onPress={() => { if (!disabled()) void props.access?.open(domain); }}
                 >
-                  {opening() ? <Icon name="loader-4" testID={id && `${id}-spinner`} class="size-3 animate-spin" /> : null}
+                  {opening() ? <Icon name="loader-4" testID={id && `${id}-spinner`} class="size-4 animate-spin" /> : null}
                   <Text>{t("spaces.access.openDomain")}</Text>
                 </Button>
               )}

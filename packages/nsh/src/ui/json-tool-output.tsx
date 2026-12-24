@@ -83,7 +83,7 @@ export function JsonToolOutput(props: JsonToolOutputProps) {
               )}
               onPress={() => snapshot(useUIStore).setToolJsonViewMode(button.mode)}
             >
-              <Icon name={button.icon} class="size-3.5" />
+              <Icon name={button.icon} class="size-4" />
             </Button>
           </Tooltip>
         ))}

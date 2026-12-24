@@ -456,7 +456,7 @@ export function NewWorktreeDialog(props: NewWorktreeDialogProps) {
         <Button testID={part("cancel")} variant="outline" size="sm" disabled={creating()} class={mobile() ? "flex-1" : ""} label={t("session.newWorktree.actions.cancel")} onPress={() => props.onOpenChange(false)} />
         <Button testID={part("create")} size="sm" disabled={!canCreate()} class={`gap-1.5 ${mobile() ? "flex-1" : ""}`} onPress={create}
           accessibilityLabel={t(creating() ? "session.newWorktree.actions.creating" : "session.newWorktree.actions.createWorktree")}>
-          {creating() ? <Icon name="loader-4" class="size-3.5 animate-spin" /> : null}
+          {creating() ? <Icon name="loader-4" class="size-4 animate-spin" /> : null}
           <Text>{t(creating() ? "session.newWorktree.actions.creating" : "session.newWorktree.actions.createWorktree")}</Text>
         </Button>
       </View>

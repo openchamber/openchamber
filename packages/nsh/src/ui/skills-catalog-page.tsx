@@ -111,7 +111,7 @@ function ConfirmDialog(props: { open: boolean; setOpen: (open: boolean) => void;
 
 function IconAction(props: { testID?: string; label: string; icon: IconName; onPress: () => void; disabled?: boolean; color?: string }) {
   return (
-    <Tooltip content={props.label}><Button testID={props.testID} variant="ghost" size="xs" class={`${BUTTON} ${props.color ?? ""}`} onPress={props.onPress} disabled={props.disabled} accessibilityLabel={props.label}><Icon name={props.icon} class="size-3.5" /></Button></Tooltip>
+    <Tooltip content={props.label}><Button testID={props.testID} variant="ghost" size="xs" class={`${BUTTON} ${props.color ?? ""}`} onPress={props.onPress} disabled={props.disabled} accessibilityLabel={props.label}><Icon name={props.icon} class="size-4" /></Button></Tooltip>
   );
 }
 

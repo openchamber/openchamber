@@ -371,13 +371,13 @@ export function AgentPermissionsEditor(props: AgentPermissionsEditorProps) {
                     onPress={() => removePattern(row.actionKey(), index())}
                     accessibilityLabel={t('settings.agents.page.permissionsEditor.actions.removeRuleAria')}
                   >
-                    <Icon name="close" class="h-3.5 w-3.5" />
+                    <Icon name="close" class="size-4" />
                   </Button>
                 </View>
               )}
             </Each>
             <Button testID={rowID("add-rule")} variant="outline" size="xs" class="self-start font-normal" onPress={() => addPattern(row.actionKey())}>
-              <Icon name="add" class="me-1 h-3.5 w-3.5" />
+              <Icon name="add" class="me-1 size-4" />
               <Text>{t('settings.agents.page.permissionsEditor.actions.addRule')}</Text>
             </Button>
           </View>
@@ -484,7 +484,7 @@ export function AgentPermissionsEditor(props: AgentPermissionsEditorProps) {
             onPress={addCustomKey}
             disabled={!customKeyDraft().trim()}
           >
-            <Icon name="add" class="me-1 h-3.5 w-3.5" />
+            <Icon name="add" class="me-1 size-4" />
             <Text>{t('settings.agents.page.permissionsEditor.actions.addKey')}</Text>
           </Button>
         </View>

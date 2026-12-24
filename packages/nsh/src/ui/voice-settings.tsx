@@ -438,7 +438,7 @@ function ProviderInfo(props: { rows: Array<{ title: string; detail: string }> })
 function PreviewButton(props: { playing: boolean; disabled?: boolean; onPress: () => void; testID?: string }) {
   return (
     <Button testID={props.testID} size="sm" variant="ghost" class={SETTINGS_ICON_BUTTON_CLASS} accessibilityLabel={t("settings.voice.page.actions.preview")} disabled={props.disabled} onPress={props.onPress}>
-      <Icon name={props.playing ? "stop" : "play"} class="size-3.5" />
+      <Icon name={props.playing ? "stop" : "play"} class="size-4" />
     </Button>
   );
 }
@@ -563,7 +563,7 @@ export function VoiceSettings(props: VoiceSettingsProps) {
       { value: "openai", label: openAiLabel() },
       { value: "openai-compatible", label: compatibleLabel() },
     ];
-    if (sayAvailable()) options.push({ value: "say", label: <View class="flex-row items-center gap-0.5"><Icon name="apple" class="size-3.5" /><Text>{sayLabel()}</Text></View> });
+    if (sayAvailable()) options.push({ value: "say", label: <View class="flex-row items-center gap-0.5"><Icon name="apple" class="size-4" /><Text>{sayLabel()}</Text></View> });
     return options;
   });
   const sttLocal = computed(() => config().sttProvider === "local");

@@ -102,7 +102,7 @@ function Reset(props: { name: string; disabled?: boolean; onPress: () => void; t
       testID={props.testID} size="sm" variant="ghost" disabled={props.disabled}
       class={SETTINGS_ICON_BUTTON_CLASS} accessibilityLabel={props.name} onPress={props.onPress}
     >
-      <Icon name="restart" class="size-3.5" />
+      <Icon name="restart" class="size-4" />
     </Button>
   );
 }

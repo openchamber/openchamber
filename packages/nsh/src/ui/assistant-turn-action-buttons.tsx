@@ -299,8 +299,8 @@ export function TranscriptRowActions(props: {
   if (phoneSurface() || (!props.prompt && touch)) return (
     <View class={props.prompt ? "h-8 flex-row items-center justify-end pt-2" : "min-h-7 min-w-0 shrink-0 flex-row items-center"}>
       {selecting() ? null : (
-        <Button variant="ghost" size="icon" class="h-7 w-7 shrink-0 text-muted-foreground" accessibilityLabel={t("chat.messageBody.actions.moreActions")} onPress={() => sheet.set(true)}>
-          <Icon name="more" class="h-3.5 w-3.5" />
+        <Button variant="ghost" size="icon" class={`${props.prompt ? "h-[26px] w-[26px]" : "h-7 w-7"} shrink-0 text-muted-foreground`} accessibilityLabel={t("chat.messageBody.actions.moreActions")} onPress={() => sheet.set(true)}>
+          <Icon name="more" class={props.prompt ? "size-[13px]" : "size-4"} />
         </Button>
       )}
       <MobileOverlayPanel open={sheet()} onClose={() => sheet.set(false)} title={t("chat.messageBody.actions.moreActions")}>

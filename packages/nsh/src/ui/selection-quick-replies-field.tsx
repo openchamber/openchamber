@@ -104,7 +104,7 @@ export function SelectionQuickRepliesField(props: { testID?: string }) {
               accessibilityLabel={t("settings.openchamber.visual.field.selectionQuickReplyRemoveAria", { index: index + 1 })}
               onPress={() => setReplies(replies().filter((_, current) => current !== index))}
             >
-              <Icon name="delete-bin" class="size-3.5" />
+              <Icon name="delete-bin" class="size-4" />
             </Button>
           </View>
         </View>
@@ -117,7 +117,7 @@ export function SelectionQuickRepliesField(props: { testID?: string }) {
         disabled={replies().length >= SELECTION_QUICK_REPLIES_MAX}
         onPress={addReply}
       >
-        <Icon name="add" class="size-3.5" />
+        <Icon name="add" class="size-4" />
         <Text>{t("settings.openchamber.visual.field.selectionQuickReplyAdd")}</Text>
       </Button>
     </SettingsStackedField>

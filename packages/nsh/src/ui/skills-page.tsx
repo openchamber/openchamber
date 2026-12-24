@@ -470,7 +470,7 @@ function SkillsInstalledPage(props: SkillsPageProps) {
           </SettingsSection>
           <SettingsSection testID={part(props.testID, "files")} title={t("settings.skills.page.section.supportingFiles")} settingsItem="skills.supporting-files"
             headerAction={<Button testID={part(props.testID, "add-file")} disabled={isReadOnly()} size="xs" variant="outline" class="gap-1 font-normal" onPress={() => fileEditor.set(fileDocument(null, ""))}>
-              <Icon name="add" class="size-3.5" /><Text>{t("settings.skills.page.actions.addFile")}</Text>
+              <Icon name="add" class="size-4" /><Text>{t("settings.skills.page.actions.addFile")}</Text>
             </Button>}>
             {files().length === 0 ? <Text class={`py-1.5 ${metaClass}`}>{t("settings.skills.page.supportingFiles.empty")}</Text> : (
               <View class="flex-col">
@@ -480,7 +480,7 @@ function SkillsInstalledPage(props: SkillsPageProps) {
                     <Text class="min-w-0 shrink truncate text-[13.5px] leading-[20px] text-foreground">{file.path}</Text>
                     {isNew() ? <Text class="shrink-0 rounded bg-status-warning/10 px-1.5 py-0.5 text-[12px] leading-[17px] text-status-warning">{t("settings.skills.page.badge.pending")}</Text> : null}
                     {!isReadOnly() ? <Button testID={part(props.testID, `delete-file-${index}`)} variant="ghost" size="sm" class="size-5 px-0 text-muted-foreground opacity-0 transition-opacity hover:text-status-error group-hover:opacity-100 focus-visible:opacity-100" accessibilityLabel={t("settings.common.actions.delete")} onPress={() => queueDelete(file.path)}>
-                      <Icon name="delete-bin" class="size-3" />
+                      <Icon name="delete-bin" class="size-4" />
                     </Button> : null}
                   </View>
                 ))}
