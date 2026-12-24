@@ -34,7 +34,7 @@ function MachineLabel(props: { machine: string | null; name: string }) {
   return (
     <>
       <Icon name={props.machine ? "server" : "computer"} class="size-3 shrink-0" />
-      <Text class="truncate">{props.name}</Text>
+      <Text class="min-w-0 shrink truncate">{props.name}</Text>
     </>
   );
 }
@@ -84,7 +84,7 @@ export function SettingsMachinePicker(props: SettingsMachinePickerProps) {
   );
   return () =>
     shown() ? (
-      <Tooltip side="top" sideOffset={6} content={hint()} testID={props.testID ? `${props.testID}-tooltip` : undefined}>
+      <Tooltip side="top" sideOffset={6} triggerClass="min-w-0 shrink" content={hint()} testID={props.testID ? `${props.testID}-tooltip` : undefined}>
         <DropdownMenu
           align="end"
           contentClass="w-max min-w-44 max-w-80"
