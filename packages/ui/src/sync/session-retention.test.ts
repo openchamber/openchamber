@@ -494,3 +494,82 @@ describe('time away from the app', () => {
     expect(storedClock().absences).toEqual([[now - 2 * day, now - day]]);
   });
 });
+
+describe('sessions of other machines', () => {
+  const machine = '/nodes/0123456789ab/work/project';
+  const away = (id: string, patch: Partial<Session> = {}) => session(id, { directory: machine, ...patch });
+  const awayArchived = (id: string, patch: Partial<Session> = {}) => archived(id, { directory: machine, ...patch });
+  const archivedAt = (age: number) => ({ created: now - 90 * day, updated: now - 80 * day, archived: now - age * day });
+  const requested = (conditionalRoute: 'deleted' | 'unsupported' = 'deleted') => {
+    const sent: string[] = [];
+    spyOn(sessionRoutes, 'requestArchivedSessionDelete').mockImplementation(async (id) => {
+      sent.push(`delete-if-archived ${id}`);
+      return conditionalRoute;
+    });
+    spyOn(opencodeClient, 'deleteSession').mockImplementation(async (id) => {
+      sent.push(`delete ${id}`);
+      return true;
+    });
+    spyOn(sessionRoutes, 'requestSessionArchiveBatch').mockImplementation(async (_directory, ids) => {
+      sent.push(...ids.map((id) => `archive ${id}`));
+      return { outcome: 'archived', archived: ids.map((id) => ({ id, archivedAt: now })), failedIds: [] };
+    });
+    return sent;
+  };
+
+  const cases = [
+    { name: 'delete archived sessions', onlyArchived: true, action: 'delete', route: 'deleted', sends: ['delete-if-archived own'] },
+    { name: 'delete archived sessions on a server without the conditional route', onlyArchived: true, action: 'delete', route: 'unsupported', sends: ['delete-if-archived own', 'delete own'] },
+    { name: 'archive unarchived sessions', onlyArchived: false, action: 'archive', route: 'deleted', sends: ['archive own'] },
+    { name: 'delete unarchived sessions', onlyArchived: false, action: 'delete', route: 'deleted', sends: ['delete own'] },
+  ] as const;
+  for (const force of [false, true]) {
+    for (const { name, onlyArchived, action, route, sends } of cases) {
+      test(`${force ? 'a forced' : 'an automatic'} run leaves them when it would ${name}`, async () => {
+        const [own, other] = onlyArchived ? [archived, awayArchived] : [session, away];
+        seed([...(onlyArchived ? recentArchived : []), own('own'), other('other')]);
+        useUIStore.setState({ sessionRetentionOnlyArchived: onlyArchived, sessionRetentionAction: action, autoDeleteLastRunAt: now - 2 * day });
+        const sent = requested(route);
+        const result = await runSessionRetentionCleanup({ force });
+        expect(sent).toEqual([...sends]);
+        expect(result.completedIds).toEqual(['own']);
+      });
+    }
+  }
+
+  test('their newer sessions take none of the five places that protect this host', async () => {
+    seed([
+      ...Array.from({ length: 5 }, (_, index) => archived(`own-${index}`, { time: archivedAt(40) })),
+      archived('own-oldest', { time: archivedAt(50) }),
+      ...Array.from({ length: 5 }, (_, index) => awayArchived(`other-${index}`, { time: archivedAt(35) })),
+    ]);
+    useUIStore.setState({ sessionRetentionOnlyArchived: true });
+    const sent = requested();
+    await runSessionRetentionCleanup({ force: true });
+    expect(sent).toEqual(['delete-if-archived own-oldest']);
+  });
+
+  test('a session that moves to a machine during the run is kept', async () => {
+    seed([session('first'), session('second')]);
+    const remove = spyOn(opencodeClient, 'deleteSession').mockImplementation(async () => {
+      useGlobalSessionsStore.getState().upsertSessions([away('second')]);
+      return true;
+    });
+    const result = await runSessionRetentionCleanup({ force: true });
+    expect(result.completedIds).toEqual(['first']);
+    expect(result.failedIds).toEqual([]);
+    expect(remove.mock.calls).toHaveLength(1);
+  });
+
+  test('a child or parent on a machine still protects its relative on this host', () => {
+    expect(candidates([session('parent'), away('child', { parentID: 'parent' })])).toEqual([]);
+    expect(candidates([away('parent'), session('child', { parentID: 'parent' }), session('unrelated')])).toEqual(['unrelated']);
+  });
+
+  test('a session whose directory is unknown is kept', async () => {
+    seed([session('lost', { directory: '' })]);
+    const sent = requested();
+    await runSessionRetentionCleanup({ force: true });
+    expect(sent).toEqual([]);
+  });
+});
