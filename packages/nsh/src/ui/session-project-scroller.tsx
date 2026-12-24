@@ -31,7 +31,7 @@ import { sessionDraftRowActions } from "./session-draft-row-actions";
 import { DroppableFolderWrapper, SessionFolderDndScope, SessionFolderOwnersProvider } from "./session-folder-dnd";
 import { SessionGroupSection } from "./session-group-section";
 import { SessionSidebarFolderItem } from "./session-sidebar-folder-item";
-import { SessionSidebarActivityHeader, SessionSidebarCaption, SessionSidebarDateHeading } from "./session-sidebar-header-presentation";
+import { SessionSidebarActivityHeader, SessionSidebarCaption, SessionSidebarComputerHeading, SessionSidebarDateHeading } from "./session-sidebar-header-presentation";
 import { SessionSidebarRows } from "./session-sidebar-rows";
 import { SessionTreeItem } from "./session-tree-item";
 import { SidebarConversationRow, SidebarSearchArchivedCaption, SidebarSearchMore, SidebarSearchShowMore } from "./sidebar-conversation-row";
@@ -131,7 +131,7 @@ export function SessionProjectScroller(props: SessionProjectListProps) {
     const groups = new Map<string, string>();
     let caption = PROJECTS;
     for (const row of rowModel().rows) {
-      if (row.kind === "caption") caption = row.caption;
+      if (row.kind === "caption" && !row.computer) caption = row.caption;
       if (row.kind === "project-header") groups.set(row.section.project.id, caption);
     }
     return groups;
@@ -423,7 +423,7 @@ export function SessionProjectScroller(props: SessionProjectListProps) {
     const close = () => props.actions.removeProject(projectId());
     return <SortableProjectItem id={projectId()} sortGroup={sortGroup()} sortable={drag}
       disabled={!sortable() || row().underMachine || (sortGroup() === PROJECTS && (!registered() || props.view.projectSortOrder !== "manual"))}
-      projectLabel={label()} projectDescription={descriptionOf(path())} projectDirectory={path()}
+      projectLabel={label()} projectDescription={descriptionOf(path())} projectDirectory={path()} underMachine={row().underMachine}
       projectIcon={project().icon} projectColor={project().color} projectIconImage={project().iconImage} projectIconBackground={project().iconBackground}
       isCollapsed={collapsed()} isRepo={isRepo()} hideDirectoryControls={props.view.hideDirectoryControls}
       mobileVariant={props.view.mobileVariant} alwaysShowActions={props.view.alwaysShowActions}
@@ -529,13 +529,18 @@ export function SessionProjectScroller(props: SessionProjectListProps) {
       />,
     ), preview);
   };
-  const captionRow = (row: () => Row<"caption">, preview = false): JSX.Element =>
-    sortableSection(row, () => row().label ?? t("sessions.sidebar.activity.projectsTitle"), () => (
+  const captionRow = (row: () => Row<"caption">, preview = false): JSX.Element => {
+    const { key, computer } = untracked(row);
+    if (computer) return <SessionSidebarComputerHeading testID={id(key)} nodeId={computer.nodeId} label={row().label}
+      collapsed={row().collapsed} alwaysShowActions={props.view.alwaysShowActions} statusIndicator={row().collapsed ? indicator(row().collapsedNodes) : null}
+      onToggle={() => props.actions.toggleCaption?.(row())} />;
+    return sortableSection(row, () => row().label ?? t("sessions.sidebar.activity.projectsTitle"), () => (
       <SessionSidebarCaption label={row().label} preview={row().preview === true}
         collapsed={row().collapsed} alwaysShowActions={props.view.alwaysShowActions} addsProjects={row().caption === "projects"}
         statusIndicator={row().collapsed ? indicator(row().collapsedNodes) : null} onToggle={() => props.actions.toggleCaption?.(row())}
         requestDirectoryDialog={props.actions.openProjectPicker} />
     ), preview);
+  };
   const searchResult = (row: () => Row<"search-result">): JSX.Element => {
     const extras = computed(() => props.model.searchRow?.(row().result));
     return <SidebarConversationRow openSession={extras()?.openSession} messageMatches={extras()?.messageMatches} formatAge={extras()?.formatAge}

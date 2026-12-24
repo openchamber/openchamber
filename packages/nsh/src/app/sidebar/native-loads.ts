@@ -1,5 +1,6 @@
 import { computed, effect, signal, untracked, type Accessor, type Signal } from "nsh";
 
+import { nodeIdOfLocation } from "@/lib/locations/location";
 import { normalizePath } from "@/lib/pathNormalization";
 import { getRuntimeKey } from "@/lib/runtime-switch";
 import { partitionWorktreesByRegisteredProject } from "@/lib/worktrees/worktreeManager";
@@ -184,7 +185,8 @@ export function followNativeLoads(input: SidebarCollectionInput, goneDirectories
     if (!current) return;
     const { native, requests } = current;
     const { checked } = requests;
-    const candidates = unknownSessionDirectories([...nativeSidebarLists().sessions, ...storedArchive()], baseKnown()).filter((directory) => !checked.has(directory));
+    const candidates = unknownSessionDirectories([...nativeSidebarLists().sessions, ...storedArchive()], baseKnown())
+      .filter((directory) => !checked.has(directory) && nodeIdOfLocation(directory) === null);
     if (candidates.length === 0) return;
     candidates.forEach((directory) => checked.add(directory));
     void native.checkFolders(candidates).then((gone) => {

@@ -288,7 +288,7 @@ export function MobileShellView(props: MobileShellViewProps) {
       <MobileSessionsSheet testID={id("sessions")} open={sessionsOpen()} onOpenChange={sessionsOpen.set} footer={footer()}
         projects={sessions.projects()} reorderProjects={sessions.reorderProjects} sessionWorkEnabled={sessions.sessionWorkEnabled()}
         settingsShortcut={sessions.settingsShortcut()} openNewSessionDraft={sessions.openNewSessionDraft}
-        manualProjects={sessions.manualProjects()} hasChats={sessions.hasChats()} attentionFocus={sessions.attentionFocus()}
+        manualProjects={sessions.manualProjects()} hasChats={sessions.hasChats()} hasMachineProjects={sessions.hasMachineProjects()} rowDisplayProps={sessions.rowDisplayProps()} attentionFocus={sessions.attentionFocus()}
         clearAttentionFocus={sessions.clearAttentionFocus} settings={sessions.settings()} setSettings={sessions.setSettings}
         customSections={sessions.customSections()} setSectionHidden={sessions.setSectionHidden}
         canMarkAllRead={sessions.canMarkAllRead()} markAllRead={sessions.markAllRead} onSearchQueryChange={sessions.onSearchQueryChange}

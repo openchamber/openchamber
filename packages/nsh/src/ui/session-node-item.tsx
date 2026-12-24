@@ -230,7 +230,7 @@ export function SessionNodeItem(props: SessionNodeItemProps) {
     <SessionRowRename testID={testID()} sessionRowKey={rowKey()} depth={props.depth ?? 0}
       isTwoLineRow={twoLines()} isOneLineTimelineRow={compactTimeline()} isActive={active()} repeat={props.repeat ?? false}
       timelineProject={meta()?.timelineProject ?? null} tooltipProjectLabel={projectLabel()} tooltipBranchLabel={branchLabel()}
-      branchPlace={branchPlace()} machineName={machineName()} primaryRef={meta()?.primaryRef ?? null} moreRefCount={meta()?.moreRefCount ?? 0}
+      branchPlace={props.underMachine && branchPlace() === "machine" ? null : branchPlace()} machineName={machineName()} primaryRef={meta()?.primaryRef ?? null} moreRefCount={meta()?.moreRefCount ?? 0}
       goal={goal()} draft={props.editTitle} setDraft={props.setEditTitle} onSave={props.handleSaveEdit} onCancel={props.handleCancelEdit} />
   ) : (
     <>

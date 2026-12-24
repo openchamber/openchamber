@@ -1,7 +1,10 @@
 import { signal } from "nsh";
 import { z } from "zod";
 
-import { PROJECTS_CAPTION_COLLAPSE_KEY, SIDEBAR_ACTIVITY_KEYS } from "@/components/session/sidebar/sessionSidebarRowModel";
+import { machineSidebarsOf } from "@/components/session/sidebar/list/machineProjects";
+import { PROJECTS_CAPTION_COLLAPSE_KEY, SIDEBAR_ACTIVITY_KEYS, sidebarSectionActivityKey } from "@/components/session/sidebar/sessionSidebarRowModel";
+import { useNodesStore } from "@/lib/locations/nodes-store";
+import { isSplitByComputer, useSessionDisplayStore } from "@/stores/useSessionDisplayStore";
 import { getDeferredSafeStorage } from "@/stores/utils/safeStorage";
 
 import { memo } from "../../state/bind";
@@ -47,6 +50,18 @@ const toggled = (current: ReadonlySet<string>, key: string): Set<string> => {
   return next;
 };
 
+const sectionZoneKeys = (): string[] => {
+  const display = useSessionDisplayStore.getState();
+  const own = display.sections.flatMap((entry) => (
+    entry.kind === "custom" && entry.grouping === "time" ? [sidebarSectionActivityKey(entry.id)] : []
+  ));
+  const machines = !isSplitByComputer(display) ? [] : machineSidebarsOf(useNodesStore.getState().nodes).flatMap(({ nodeId, sections }) => (
+    sections.flatMap((entry) => ((entry.kind === "custom" ? entry.grouping === "time" : entry.id === "pinned" || entry.id === "work")
+      ? [sidebarSectionActivityKey(`${nodeId}/${entry.id}`)] : []))
+  ));
+  return [...own, ...machines];
+};
+
 export function sidebarProjectView(projectIds: () => readonly string[]) {
   const collapsedProjects = signal<Set<string>>(readSet(PROJECT_COLLAPSE_STORAGE_KEY));
   const collapsedGroups = signal<Set<string>>(readSet(GROUP_COLLAPSE_STORAGE_KEY));
@@ -87,14 +102,14 @@ export function sidebarProjectView(projectIds: () => readonly string[]) {
     collapseAll: () => {
       setGroups(new Set());
       setWork({ expandedByDefault: false, toggled: new Set() });
-      setActivities((current) => new Set([...current, ...SIDEBAR_ACTIVITY_KEYS]));
+      setActivities((current) => new Set([...current, ...SIDEBAR_ACTIVITY_KEYS, ...sectionZoneKeys()]));
       setProjects(new Set(projectIds()));
     },
     expandAll: () => {
       setGroups(new Set());
       setWork({ expandedByDefault: true, toggled: new Set() });
       setActivities((current) => new Set([...current].filter((key) => !SIDEBAR_ACTIVITY_KEYS.some((activity) => activity === key)
-        && !key.startsWith("section:") && key !== PROJECTS_CAPTION_COLLAPSE_KEY)));
+        && !key.startsWith("section:") && !key.startsWith("computer:") && key !== PROJECTS_CAPTION_COLLAPSE_KEY)));
       setProjects(new Set());
     },
   };

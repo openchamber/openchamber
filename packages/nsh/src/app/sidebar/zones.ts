@@ -10,9 +10,12 @@ import type { DirectoryOwner } from "@/components/session/sidebar/sessions/sessi
 import type { useSidebarRemoteWorks } from "@/components/session/sidebar/list/useSidebarRemoteWorks";
 import { deriveTimelineActivityItems } from "@/components/session/sidebar/recent/activitySections";
 import { resolveSidebarSessionLocations } from "@/components/session/sidebar/recent/sessionLocation";
-import { resolveSidebarSectionMembership, resolveVisibleSidebarSections } from "@/components/session/sidebar/sections/sectionMembership";
+import { ACTIVITY_TITLE_KEY } from "@/components/session/sidebar/sessionSidebarActivityLabels";
+import { sidebarSectionActivityKey } from "@/components/session/sidebar/sessionSidebarRowModel";
+import { resolveVisibleSidebarSections } from "@/components/session/sidebar/sections/sectionMembership";
+import { buildSidebarBlocks, resolveComputersMembership, resolveSidebarComputer } from "@/components/session/sidebar/sections/sidebarComputers";
 import { useSidebarSectionsUiStore } from "@/components/session/sidebar/sections/sectionActions";
-import { readSidebarClock, useSidebarLiveFacts, useSidebarPlanSessions } from "@/components/session/sidebar/sections/useSidebarLiveFacts";
+import { readSidebarClock, useSidebarLiveFacts, useSidebarSectionPlans } from "@/components/session/sidebar/sections/useSidebarLiveFacts";
 import { buildSidebarWorkFacts } from "@/components/session/sidebar/sections/workFacts";
 import {
   buildFolderMembershipIndex, buildSessionRootIndex, buildSidebarWorkIndex, isFiledInFolder, isGroupWork, buildWorktreeArchiveAnchors, orderInWorkWorks, orderSidebarWorks, type SidebarWorkRef,
@@ -22,14 +25,16 @@ import { buildTimelineEntries } from "@/components/session/sidebar/list/timeline
 import { isPathWithinProject } from "@/components/session/sidebar/utils";
 import { getChatsRootFromDirectory } from "@/lib/chatDirectoryRoots";
 import { getRuntimeKey } from "@/lib/runtime-switch";
+import { nodeIdOfLocation } from "@/lib/locations/location";
 import { spaceOfCreationRequest } from "@/lib/spaces/space-creation-requests";
 import { useRemovingWorktreePaths } from "@/lib/worktrees/worktreeRemovalState";
+import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 import { useSessionDraftsStore, type SessionDraft } from "@/stores/useSessionDraftsStore";
 import { useSessionUIStore } from "@/sync/session-ui-store";
 import { normalizePath } from "@/lib/pathNormalization";
 import { getSessionPinList, isSessionPinned } from "@/lib/sessionPins";
 import {
-  attentionFocusSection, DEFAULT_PIN_LIST, sidebarSectionReadsLiveState, sidebarSectionReadsPlans, type SidebarWorkFacts,
+  attentionFocusSection, DEFAULT_PIN_LIST, sidebarSectionReadsActivity, sidebarSectionReadsLiveState, sidebarSectionReadsPlans, type SidebarWorkFacts,
 } from "@/lib/sidebarSections";
 import { useSessionDisplayStore } from "@/stores/useSessionDisplayStore";
 import { useUIStore } from "@/stores/useUIStore";
@@ -65,13 +70,14 @@ export type SidebarZonesInput = {
   foldersMap: Accessor<Parameters<typeof buildFolderMembershipIndex>[1]>;
   runKeyBySessionId: Accessor<ReadonlyMap<string, string>>;
   remote: Accessor<ReturnType<typeof useSidebarRemoteWorks>>;
+  isVisible: Accessor<boolean>;
+  showOtherMachines: Accessor<boolean>;
   timeGrouping: Accessor<boolean>;
 };
 
 const NO_ENTRIES: readonly SessionSidebarWorkEntry[] = [];
 const NO_IDS: ReadonlySet<string> = new Set();
 const NO_DRAFTS: readonly SessionDraft[] = [];
-const NO_PLAN_PROJECTS: readonly { id: string; path: string }[] = [];
 
 export function sidebarZones(input: SidebarZonesInput) {
   const display = select(useSessionDisplayStore, (state) => ({
@@ -91,6 +97,9 @@ export function sidebarZones(input: SidebarZonesInput) {
     const { draft, draftIsNew, focus } = sectionsUi();
     return { draft, draftIsNew, focus: focus ? attentionFocusSection(t("sessions.sidebar.sections.template.waiting")) : null };
   });
+  const focusPending = select(useGlobalSessionsStore, (state): "loading" | "failed" | undefined => (
+    state.hasLoaded ? undefined : state.status === "error" ? "failed" : "loading"
+  ));
   const pages = input.pages.visible;
 
   const visibleSections = memo(() => resolveVisibleSidebarSections({
@@ -105,6 +114,11 @@ export function sidebarZones(input: SidebarZonesInput) {
     customSections: true,
     pages: !input.mobileVariant(),
   }));
+
+  const computers = memo(() => sectionsView().focus ? [] : input.remote().machineSidebars.map((machine) => resolveSidebarComputer(machine, {
+    work: work().enabled, keepWorkInPlace: display().keepWorkInPlace, keepPinnedInPlace: display().keepPinnedInPlace,
+  })));
+  const listedSections = memo(() => [...visibleSections(), ...computers().flatMap((computer) => computer.sections)]);
 
   const chatGroup = memo((): SessionGroup | null => {
     const { chatSessions, childrenMap, nestedSessionIds } = input.collection();
@@ -164,7 +178,7 @@ export function sidebarZones(input: SidebarZonesInput) {
     const sections = input.projectSections();
     for (const draft of [...storedDrafts()].sort((left, right) => right.updatedAt - left.updatedAt)) {
       const directory = normalizePath(draft.directory);
-      if (!directory) continue;
+      if (!directory || (!input.showOtherMachines() && nodeIdOfLocation(directory))) continue;
       const section = sections.find((entry) => entry.project.id === draft.projectId)
         ?? sections
           .filter((entry) => isPathWithinProject(directory, entry.project.normalizedPath))
@@ -183,7 +197,7 @@ export function sidebarZones(input: SidebarZonesInput) {
   let lastWorkKeys: readonly string[] = [];
   const candidates = memo(() => {
     const collection = input.collection();
-    const sections = visibleSections();
+    const sections = listedSections();
     const showPinned = sections.some((section) => section.kind === "pinned");
     const showWork = sections.some((section) => section.kind === "work");
     const customTime = sections.some((section) => section.kind === "custom" && section.section.grouping === "time");
@@ -251,22 +265,14 @@ export function sidebarZones(input: SidebarZonesInput) {
     return { pinned, work: listed, all: [...unstarted.filter(leads), ...all, ...unstarted.filter((ref) => !leads(ref))] };
   });
 
-  const customTimeSections = () => visibleSections().flatMap((section) => (
+  const customTimeSections = () => listedSections().flatMap((section) => (
     section.kind === "custom" && section.section.grouping === "time" ? [section.section] : []
   ));
   const liveFacts = useHook(() => useSidebarLiveFacts(customTimeSections().some((section) => sidebarSectionReadsLiveState(section.filter))));
-  const planProjects = memo(() => {
-    const ids = new Set<string>();
-    for (const section of customTimeSections()) {
-      if (!sidebarSectionReadsPlans(section.filter)) continue;
-      if (section.filter.projectIds.length === 0) return input.projects().map((project) => ({ id: project.id, path: project.normalizedPath }));
-      section.filter.projectIds.forEach((id) => ids.add(id));
-    }
-    return ids.size === 0 ? NO_PLAN_PROJECTS : input.projects().flatMap((project) => ids.has(project.id) ? [{ id: project.id, path: project.normalizedPath }] : []);
-  });
-  const planSessionIds = useHook(() => useSidebarPlanSessions(planProjects()));
+  const planProjects = memo(() => input.projects().map((project) => ({ id: project.id, path: project.normalizedPath })));
+  const plans = useHook(() => useSidebarSectionPlans(input.isVisible(), listedSections(), planProjects()));
   const clock = signal(readSidebarClock(null));
-  const activityFilters = () => customTimeSections().some((section) => section.filter.activity !== "any");
+  const activityFilters = () => customTimeSections().some((section) => sidebarSectionReadsActivity(section.filter));
   effect(() => {
     if (!input.timeGrouping() && !activityFilters()) return;
     clock.update((current) => readSidebarClock(current));
@@ -278,15 +284,17 @@ export function sidebarZones(input: SidebarZonesInput) {
     const collection = input.collection();
     const context = {
       sessionById: collection.sessionById, childrenMap: collection.childrenMap, runKeyBySessionId: input.runKeyBySessionId(),
-      live: liveFacts(), planSessionIds: planSessionIds(), folderByMember: folderByMember(), doneHintEnabled: work().doneHint,
+      live: liveFacts(), ...plans(), folderByMember: folderByMember(), doneHintEnabled: work().doneHint,
     };
     const factsByKey = new Map<string, SidebarWorkFacts>();
-    return resolveSidebarSectionMembership({
+    const directoryByProject = new Map(input.projects().map((project) => [project.id, project.normalizedPath]));
+    return resolveComputersMembership({
       sections: visibleSections(),
-      pinned: candidates().pinned,
-      work: candidates().work,
+      computers: computers(),
+      candidates: candidates(),
       isPinned: isPinnedWork,
-      all: candidates().all,
+      computerOf: (ref) => nodeIdOfLocation(ref.projectId ? directoryByProject.get(ref.projectId)
+        : ref.kind === "session" ? collection.sessionById.get(ref.rootSessionId)?.directory : null),
       projectIds: new Set(input.projectSections().map((section) => section.project.id)),
       factsOf: (ref) => {
         const cached = factsByKey.get(ref.key);
@@ -372,21 +380,20 @@ export function sidebarZones(input: SidebarZonesInput) {
     return { sessionIds: sessionIds.size > 0 ? sessionIds : NO_IDS, groupKeys: groupKeys.size > 0 ? groupKeys : NO_IDS };
   });
 
-  const blocks = memo((): readonly SessionSidebarBlock[] => visibleSections().map((section): SessionSidebarBlock => {
-    switch (section.kind) {
-      case "pages": return { kind: "pages", pages: pages().map((page) => ({ id: page.id, open: page.open })) };
-      case "chats":
-      case "pinned":
-      case "work":
-        return { kind: section.kind };
-      case "projects": return { kind: "projects", excludedProjectIds: membership().claimedProjectIds };
-      case "custom": {
-        const { section: definition, preview } = section;
-        return definition.grouping === "project"
-          ? { kind: "project-group", id: definition.id, name: definition.name, projectIds: membership().projectGroups.get(definition.id) ?? [], hideWhenEmpty: definition.hideWhenEmpty, preview }
-          : { kind: "custom", id: definition.id, name: definition.name, entries: customEntries().get(definition.id) ?? NO_ENTRIES, hideWhenEmpty: definition.hideWhenEmpty, preview };
-      }
-    }
+  const blocks = memo((): readonly SessionSidebarBlock[] => buildSidebarBlocks({
+    sections: visibleSections(),
+    computers: computers(),
+    membership: membership(),
+    entriesById: customEntries(),
+    pages: pages().map((page) => ({ id: page.id, open: page.open })),
+    focusPending: focusPending(),
+    names: {
+      hub: input.remote().machineSidebars[0]?.hubName || t("chat.chatInput.machines.thisComputer"),
+      machine: t("sessions.sidebar.grouping.machineUnnamed"),
+      pinned: t(ACTIVITY_TITLE_KEY.pinned),
+      work: t(ACTIVITY_TITLE_KEY.work),
+      projects: t(ACTIVITY_TITLE_KEY.timeline),
+    },
   }));
 
   const pageById = memo((): ReadonlyMap<string, SidebarPage> => new Map(pages().map((page) => [page.id, page])));
@@ -406,6 +413,9 @@ export function sidebarZones(input: SidebarZonesInput) {
     blocks, pageById, pinnedItems, pinnedWorktrees, workEntries, moved,
     chatGroup: () => showChats() ? chatGroup() : null,
     detailedZoneRows: () => display().detailedZoneRows,
+    liveSectionKeys: memo((): ReadonlySet<string> => new Set(customTimeSections().flatMap((section) => (
+      sidebarSectionReadsLiveState(section.filter) || sidebarSectionReadsPlans(section.filter) ? [sidebarSectionActivityKey(section.id)] : []
+    )))),
     savedSectionIds: memo((): ReadonlySet<string> => new Set(display().sections.map((entry) => entry.id))),
   };
 }

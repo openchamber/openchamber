@@ -82,6 +82,14 @@ there, unless the focus has moved since (`search-request.ts`).
   `useSidebarRemoteWorks`, as in React: they own sessions, group them in their
   project, name them on In work and Pinned rows, and the folder store's remote
   sessions list under their folders.
+- `projects.ts` adds the projects other computers report to the server's own, as React's
+  `useMachineProjects`. Their sessions and checkouts come from the shared list: `ownProjects` in
+  `collection.ts` keeps every native disk read (Git, session pages, folder checks) to this server's
+  folders, and `native-loads.ts` never asks this disk about a `/nodes/` folder, since the answer
+  "not found" would archive a live session. Split by computer, `zones.ts` gives each computer its
+  heading and its own sections; rows below carry `underMachine`: the heading already
+  names the computer, so their own mark is left out. Hiding other computers
+  (`showOtherMachines`) takes their projects, sessions and archived sessions out of every list.
 - Saved drafts sit in their project or worktree group, a worktree with a draft
   or an open draft counts as begun work in In work, and a worktree being removed
   keeps its In work place until it goes, as in React. Grouping by time lists
@@ -259,6 +267,7 @@ there, unless the focus has moved since (`search-request.ts`).
 - `components/session/sidebar/list/useSidebarRemoteWorks.ts`
 - `components/session/sidebar/sections/useSidebarLiveFacts.ts`
 - `lib/multirun/runs.ts`
+- `components/session/sidebar/list/useMachineProjects.ts`, `hooks/useMachines.ts`, `hooks/useReportedMachineSession.ts` (other computers)
 - `components/session/sidebar/folders/sessionFolderDrop.ts`
 - `components/session/sidebar/sessions/sessionFolderIdentity.ts`
 - `stores/useSessionFoldersStore.ts`

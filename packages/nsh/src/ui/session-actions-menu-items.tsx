@@ -4,7 +4,6 @@ import type { JSX } from "nsh";
 import type { IconName as PackagesIconName } from "@/components/icon/icons";
 import { openSessionInSidePanel } from "@/components/session/sessionSidePanel";
 import { requestNewFolder } from "@/components/session/sidebar/folders/newFolderRequest";
-import { machineCheckoutScopesOf } from "@/components/session/sidebar/list/machineProjects";
 import { canAddSidebarSection, requestNewPinList } from "@/components/session/sidebar/sections/sectionActions";
 import { getWorkFolderScope } from "@/components/session/sidebar/sessions/sessionFolderIdentity";
 import { canShowSessionWorktreeMenu, getSessionWorktreeMenuDisabled } from "@/components/session/sidebar/sessions/sessionNodeItemUtils";
@@ -22,7 +21,7 @@ import {
   requestSessionTreeMove,
   useIsSessionWorktreeMovePending,
 } from "@/lib/worktrees/sessionWorktreeMove";
-import { getChatsRootFromDirectory } from "@/lib/chatDirectories";
+import { nodeIdOfLocation } from "@/lib/locations/location";
 import { useNodesStore } from "@/lib/locations/nodes-store";
 import { traitsOf } from "@/lib/locations/traits";
 import { getMultiRunIdentity } from "@/lib/multirun/identity";
@@ -38,7 +37,7 @@ import { DEFAULT_PIN_LIST, SIDEBAR_PIN_LISTS_MAX } from "@/lib/sidebarSections";
 import { formatDirectoryName } from "@/lib/utils";
 import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 import { useProjectsStore } from "@/stores/useProjectsStore";
-import { useSessionDisplayStore } from "@/stores/useSessionDisplayStore";
+import { isSplitByComputer, useSessionDisplayStore } from "@/stores/useSessionDisplayStore";
 import { useSessionFoldersStore } from "@/stores/useSessionFoldersStore";
 import { useSessionWarmingStore } from "@/stores/useSessionWarmingStore";
 import { useUIStore } from "@/stores/useUIStore";
@@ -49,6 +48,7 @@ import { canSessionBeUnread, isSessionUnread } from "@/sync/session-unread";
 import { useSessionUIStore } from "@/sync/session-ui-store";
 import type { WorktreeMetadata } from "@/types/worktree";
 
+import { sessionFolderScopes } from "./session-folder-scopes";
 import { copySessionLink, toggleSessionMenuRead } from "./session-menu-actions";
 import { useSessionMenuWiring } from "./session-menu-wiring";
 import { t } from "../lib/i18n";
@@ -206,6 +206,8 @@ export function SessionActionsMenuItems(props: SessionActionsMenuItemsProps) {
   const canCreatePinList = select(useSessionDisplayStore, (state) => state.pinLists.length < SIDEBAR_PIN_LISTS_MAX && canAddSidebarSection(state.sections));
   const foldersMap = select(useSessionFoldersStore, (state) => state.foldersMap);
   const storedProjects = select(useProjectsStore, (state) => state.projects);
+  const showOtherMachines = select(useSessionDisplayStore, (state) => state.showOtherMachines);
+  const splitByComputer = select(useSessionDisplayStore, isSplitByComputer);
   const machineNodes = select(useNodesStore, (state) => state.nodes);
   const availableWorktrees = select(useSessionUIStore, (state) => state.availableWorktreesByProject);
 
@@ -513,32 +515,19 @@ export function SessionActionsMenuItems(props: SessionActionsMenuItemsProps) {
     const folders = snapshot(useSessionFoldersStore);
     const sessionId = props.session.id;
     const workScope = getWorkFolderScope(placement.ownerKey);
-    const scopes: string[] = [];
-    const pushScope = (candidate: string | null | undefined) => {
-      const normalized = normalizePath(candidate ?? null);
-      if (normalized && !scopes.includes(normalized)) scopes.push(normalized);
-    };
+    const showMachines = showOtherMachines();
     const project = placement.projectId ? storedProjects().find((entry) => entry.id === placement.projectId) : undefined;
-    const projectRoot = normalizePath(project?.path ?? null);
-    if (workScope) pushScope(workScope);
-    else if (projectRoot) {
-      pushScope(projectRoot);
-      machineCheckoutScopesOf(machineNodes(), storedProjects().map((entry) => entry.path), projectRoot).forEach(pushScope);
-    } else {
-      pushScope(getChatsRootFromDirectory(sessionDirectory));
-      pushScope(sessionDirectory);
-    }
-    const offeredScopes = [...scopes];
-    pushScope(projectRoot);
-    pushScope(sessionDirectory);
-    if (projectRoot) {
+    const { scopes, offered: offeredScopes } = sessionFolderScopes({
+      workScope, sessionDirectory, nodes: machineNodes(), showMachines, splitByComputer: splitByComputer(),
+      projectPath: project?.path,
+      projectPaths: storedProjects().map((entry) => entry.path),
       // React reads the store's worktrees; NSH's sidebar lists them from the native Git list.
-      (availableWorktrees().get(projectRoot) ?? []).forEach((worktree) => pushScope(worktree.path));
-      (nativeSidebarLists().worktreesByProject.get(projectRoot) ?? []).forEach((worktree) => pushScope(worktree.path));
-    }
+      worktreesOf: (root) => [...availableWorktrees().get(root) ?? [], ...nativeSidebarLists().worktreesByProject.get(root) ?? []],
+    });
     const allEntries = scopes.flatMap((scope) => (filed[scope] ?? []).map((folder) => ({ scope, folder })));
     const currentEntry = allEntries.find(({ scope, folder }) => folders.getSessionFolderId(scope, sessionId) === folder.id) ?? null;
-    const folderEntries = allEntries.filter((entry) => offeredScopes.includes(entry.scope) || entry === currentEntry);
+    const folderEntries = allEntries.filter((entry) => offeredScopes.includes(entry.scope)
+      || (entry === currentEntry && (showMachines || nodeIdOfLocation(entry.scope) === null)));
     if (workScope && folderEntries.length === 0) return null;
     const defaultScope = offeredScopes[0] ?? sessionDirectory;
     const store = () => snapshot(useSessionFoldersStore);

@@ -3,8 +3,6 @@ import { cleanup, Clipboard, effect, openUrl, signal, untracked } from "nsh";
 import { closeNewFolderRequest, useNewFolderRequest } from "@/components/session/sidebar/folders/newFolderRequest";
 import { effectiveSearchScope, useSearchScopes } from "@/components/search/searchScopes";
 import { closePinListRequest, createPinListWithSection, useSidebarSectionsUiStore } from "@/components/session/sidebar/sections/sectionActions";
-import type { ProjectEntry } from "@/lib/api/types";
-import { normalizePath } from "@/lib/pathNormalization";
 import type { SearchScope } from "@/lib/search/omniQuery";
 import { useEnterpriseMode } from "@/stores/useEnterprisePolicyStore";
 import { useProjectsStore } from "@/stores/useProjectsStore";
@@ -17,13 +15,11 @@ import { currentIntlLocale, translate } from "../../lib/i18n";
 import { dict } from "@/lib/i18n/messages/en";
 import type { I18nKey } from "../../lib/i18n";
 import { closeLeadAppearance, useLeadAppearanceRequest } from "../../ported/components/session/leadAppearanceRequest";
-import { useProjectsInSidebarOrder } from "../../ported/components/session/sidebar/list/useProjectsInSidebarOrder";
 import { useSessionSearchEffects } from "../../ported/components/session/sidebar/shell/useSessionSearchEffects";
 import { filesystemHome } from "../../sources/filesystem-home";
 import { trace, tracing } from "../../testbuild/trace";
 import { memo, select } from "../../state/bind";
 import { useHook } from "../../state/hooks/use-hook";
-import { shallow } from "../../state/zustand-shallow";
 import { LeadAppearanceHost, type LeadAppearanceRequest } from "../../ui/lead-appearance";
 import type { UpdateMessage } from "../../ui/update-dialog";
 import { SessionSidebar, type SessionSidebarProps } from "../../ui/session-sidebar";
@@ -32,11 +28,12 @@ import { WorktreeCreator } from "../projects/lazy-dialogs";
 import { projectSettingsSupport } from "../projects/project-settings-support";
 import { sidebarActions } from "./actions";
 import type { DraftOptions } from "./actions";
-import { sidebarCollection, type SidebarProject } from "./collection";
+import { sidebarCollection } from "./collection";
 import { sidebarHeader } from "./header";
 import { workspaceNative, type SidebarNative } from "./native-source";
 import { sidebarPages } from "./pages";
 import { sidebarProjectView } from "./project-view";
+import { sidebarProjects } from "./projects";
 import { subscribeSidebarSessionSearch } from "./search-request";
 
 export type { SidebarNative } from "./native-source";
@@ -56,20 +53,6 @@ export type SidebarScreenProps = {
 const isMessage = (key: string): key is I18nKey => Object.hasOwn(dict, key);
 const updateText: UpdateMessage = (key, values) => isMessage(key) ? translate(key, values) : key;
 
-const sidebarProject = (project: ProjectEntry): SidebarProject | null => {
-  const normalizedPath = normalizePath(project.path);
-  if (!normalizedPath) return null;
-  return {
-    id: project.id,
-    path: project.path,
-    label: project.label,
-    normalizedPath,
-    icon: project.icon ?? undefined,
-    color: project.color ?? undefined,
-    iconImage: project.iconImage ?? undefined,
-    iconBackground: project.iconBackground ?? undefined,
-  };
-};
 const NO_DIRECTORIES = new Set<string>();
 
 export function SidebarScreen(props: SidebarScreenProps) {
@@ -88,9 +71,7 @@ export function SidebarScreen(props: SidebarScreenProps) {
     void workspaceNative().then((value) => { if (active) native.set(value); }).catch(() => undefined);
   }
 
-  const items = memo(() => storedProjects().flatMap((project) => sidebarProject(project) ?? []), shallow);
-  const ordered = useHook(() => useProjectsInSidebarOrder(items(), true));
-  const projects = memo(() => [...ordered()], shallow);
+  const { registered, all: projects } = sidebarProjects();
   const query = signal("");
   const scope = signal<SearchScope>("everything");
   const scopes = useHook(() => useSearchScopes());
@@ -114,7 +95,7 @@ export function SidebarScreen(props: SidebarScreenProps) {
   });
 
   if (tracing("sidebar")) {
-    effect(() => trace("sidebar", "store-projects", { stored: storedProjects().map((project) => project.path), items: items().length, ordered: ordered().length, active: activeProjectId() }));
+    effect(() => trace("sidebar", "store-projects", { stored: storedProjects().map((project) => project.path), registered: registered().length, listed: projects().length, active: activeProjectId() }));
     effect(() => trace("sidebar", "native-source", { ready: native() !== null }));
   }
 
@@ -136,7 +117,7 @@ export function SidebarScreen(props: SidebarScreenProps) {
     openNewSessionDraft: openDraft,
   });
   const app = appUpdate();
-  const header = sidebarHeader({ pages, projects, showPages, draftMatchCount: sidebar.draftMatchCount });
+  const header = sidebarHeader({ pages, projects, registeredProjects: registered, showPages, draftMatchCount: sidebar.draftMatchCount });
   const sidebarView = {
     get activeProjectId() { return activeProjectId(); },
     get homeDirectory() { return filesystemHome()?.home ?? null; },

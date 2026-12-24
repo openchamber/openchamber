@@ -12,6 +12,7 @@ import { DropdownMenu, DropdownMenuItem } from "./dropdown-menu/dropdown-menu";
 import { Icon } from "./icon";
 import { icons } from "./icons";
 import type { IconName } from "./icon";
+import { ProjectMachineMark } from "./machine-status";
 import { projectGlyph, ProjectPicture } from "./project-picture";
 import { SortableSidebarBlock } from "./sortable-sidebar-section";
 import type { SidebarBlockSortable } from "./sortable-sidebar-section";
@@ -44,6 +45,7 @@ export type SortableProjectItemProps = ProjectIdentityProps &
     sortGroup?: string;
     projectDescription: string;
     projectDirectory?: string;
+    underMachine?: boolean;
     isCollapsed: boolean;
     isRepo: boolean;
     hideDirectoryControls: boolean;
@@ -126,6 +128,9 @@ function ProjectHeaderIdentity(
       alwaysShowActions?: boolean;
       keepIconWithCollapse?: boolean;
       revealed?: boolean;
+      projectDirectory?: string;
+      underMachine?: boolean;
+      machineClass?: string;
       labelClass?: string;
       labelTestID?: string;
     },
@@ -153,6 +158,7 @@ function ProjectHeaderIdentity(
         <Text testID={props.labelTestID} class={`min-w-0 shrink truncate font-medium text-foreground ${LABEL} ${props.labelClass ?? ""}`}>
           {props.projectLabel}
         </Text>
+        <ProjectMachineMark directory={props.projectDirectory} underMachine={props.underMachine} class={props.machineClass} />
         {hasCollapseControl && props.keepIconWithCollapse ? (
           <Icon name={chevron} class="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
         ) : null}
@@ -288,6 +294,9 @@ export function SortableProjectItem(props: SortableProjectItemProps) {
       resolveProjectColor={props.resolveProjectColor}
       projectIconImageSrc={props.projectIconImageSrc}
       revealed={revealed()}
+      projectDirectory={props.projectDirectory}
+      underMachine={props.underMachine}
+      machineClass={coveredFade()}
       labelTestID={part(id, "label")}
       {...extra}
     />

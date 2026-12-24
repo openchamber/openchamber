@@ -16,18 +16,26 @@ export type MobileRowDisplayItemsProps = {
   setDetailedZoneRows?: (detailed: boolean) => void;
   worktreeNameByBranch?: boolean;
   setWorktreeNameByBranch?: (byBranch: boolean) => void;
+  hasMachines?: boolean;
+  groupedByProject?: boolean;
+  splitByComputer?: boolean;
+  setSplitByComputer?: (split: boolean) => void;
+  showOtherMachines?: boolean;
+  toggleOtherMachines?: () => void;
   showSubagentSessions?: boolean;
   setShowSubagentSessions?: (show: boolean) => void;
   saveDisplayPreferences?: (patch: DisplayPreferences) => void | Promise<void>;
 };
 
-type DisplayPreferences = Partial<Pick<SettingsPayload, "sidebarDetailedZoneRows" | "sidebarWorktreeNameByBranch" | "sidebarShowSubagentSessions">>;
+type DisplayPreferences = Partial<Pick<SettingsPayload, "sidebarDetailedZoneRows" | "sidebarWorktreeNameByBranch" | "sidebarShowSubagentSessions" | "sidebarSplitByComputer">>;
 
 type RowLabel =
   | "sessions.sidebar.header.displayMode.pinnedInWork"
   | "sessions.sidebar.header.displayMode.detailedZoneRows"
   | "sessions.sidebar.header.displayMode.worktreeNameByBranch"
-  | "sessions.sidebar.header.displayMode.showSubagents";
+  | "sessions.sidebar.header.displayMode.showSubagents"
+  | "sessions.sidebar.header.displayMode.splitByComputer"
+  | "sessions.sidebar.header.displayMode.showOtherMachines";
 
 function DisplayItem(props: {
   testID?: string;
@@ -67,6 +75,18 @@ export function MobileRowDisplayItems(props: MobileRowDisplayItemsProps) {
 
   return (
     <>
+      {props.hasMachines && props.groupedByProject ? (
+        <DisplayItem
+          testID={id("split-by-computer")}
+          labelKey="sessions.sidebar.header.displayMode.splitByComputer"
+          checked={props.splitByComputer === true}
+          onSelect={() => {
+            const next = props.splitByComputer !== true;
+            props.setSplitByComputer?.(next);
+            save({ sidebarSplitByComputer: next });
+          }}
+        />
+      ) : null}
       {useUIStore((state) => state.sessionWorkEnabled) ? (
         <DisplayItem
           testID={id("pinned-in-work")}
@@ -105,6 +125,14 @@ export function MobileRowDisplayItems(props: MobileRowDisplayItemsProps) {
           save({ sidebarShowSubagentSessions: next });
         }}
       />
+      {props.hasMachines ? (
+        <DisplayItem
+          testID={id("machines")}
+          labelKey="sessions.sidebar.header.displayMode.showOtherMachines"
+          checked={props.showOtherMachines !== false}
+          onSelect={() => props.toggleOtherMachines?.()}
+        />
+      ) : null}
     </>
   );
 }

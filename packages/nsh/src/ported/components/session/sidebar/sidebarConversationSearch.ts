@@ -3,6 +3,7 @@
 // lineage loaders; NSH's sidebar reads parents from the native session rows instead
 // (nativeSidebarLists), so it takes the two pure functions here, unchanged.
 import type { Session } from "@/lib/opencode/model";
+import { nodeIdOfLocation } from "@/lib/locations/location";
 import type { ConversationMetadata } from "@/lib/search/conversationSearch";
 import { normalizePath } from "@/lib/pathNormalization";
 import type { WorktreeMetadata } from "@/types/worktree";
@@ -17,9 +18,10 @@ type ScopeInput = {
   isVSCode: boolean;
   nestedSessionOwners?: ReadonlyMap<string, ReadOnlySessionAssociation>;
   machineCheckouts?: readonly SidebarNodeWork[];
+  showOtherMachines?: boolean;
 };
 
-export function resolveSidebarSearchScope({ projects, worktrees, knownDirectories, isVSCode, nestedSessionOwners, machineCheckouts = [] }: ScopeInput) {
+export function resolveSidebarSearchScope({ projects, worktrees, knownDirectories, isVSCode, nestedSessionOwners, machineCheckouts = [], showOtherMachines = true }: ScopeInput) {
   const knownDirectoryKeys = new Set([...knownDirectories].map((directory) => normalizePath(directory)));
   const roots = new Set<string>();
   for (const project of projects) {
@@ -45,11 +47,11 @@ export function resolveSidebarSearchScope({ projects, worktrees, knownDirectorie
     }
     return false;
   };
-  const isSessionAdmitted = (directory: string | null, sessionId?: string): boolean => (
-    isAdmitted(directory)
-    || Boolean(!isVSCode && sessionId && nestedSessionOwners?.has(sessionId)
-      && nestedSessionOwners.get(sessionId)?.directory === normalizePath(directory))
-  );
+  const isSessionAdmitted = (directory: string | null, sessionId?: string): boolean => {
+    if (!showOtherMachines && nodeIdOfLocation(directory)) return false;
+    return isAdmitted(directory) || Boolean(!isVSCode && sessionId && nestedSessionOwners?.has(sessionId)
+      && nestedSessionOwners.get(sessionId)?.directory === normalizePath(directory));
+  };
   const directories = isVSCode ? [...knownDirectories].sort() : undefined;
   return { directories, available: directories === undefined || directories.length > 0, isAdmitted, isSessionAdmitted };
 }

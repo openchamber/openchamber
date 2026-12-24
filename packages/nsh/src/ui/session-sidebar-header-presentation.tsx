@@ -10,6 +10,7 @@ import { dateToLocaleDateString } from "../lib/i18n/intl";
 import { TooltipLabelWithShortcut } from "./action-toolbar/action-toolbar";
 import { cx } from "./class-names";
 import { Icon } from "./icon";
+import { MachineStatusMark } from "./machine-status";
 import { Spinner } from "./spinner";
 import { TooltipContent } from "./tooltip";
 
@@ -298,6 +299,44 @@ export function SessionSidebarCaption(props: SessionSidebarCaptionProps) {
           addProjectShortcut={props.addProjectShortcut}
         />
       </If>
+    </View>
+  );
+}
+
+export function SessionSidebarComputerHeading(props: {
+  nodeId: string | null;
+  label: string | undefined;
+  collapsed: boolean;
+  alwaysShowActions: boolean;
+  statusIndicator?: JSX.Element;
+  onToggle: () => void;
+  testID?: string;
+}) {
+  const focused = signal(false);
+  return (
+    <View
+      testID={props.testID}
+      role="button"
+      accessibilityState={{ expanded: !props.collapsed }}
+      class="group -ms-2.5 -me-2 flex-row items-center gap-1.5 py-1 ps-4 pe-3.5 focus-visible:ring-2 focus-visible:ring-ring"
+      onPress={() => props.onToggle()}
+      onFocus={() => focused.set(true)}
+      onBlur={() => focused.set(false)}
+    >
+      <Icon name={props.nodeId ? "server" : "computer"} class="size-4 shrink-0 text-muted-foreground" />
+      <Text class="min-w-0 shrink truncate text-start text-[13.5px] leading-[20px] font-semibold text-foreground">{props.label}</Text>
+      {props.nodeId ? <MachineStatusMark nodeId={props.nodeId} /> : null}
+      <View
+        testID={part(props.testID, "chevron")}
+        accessibilityElementsHidden
+        class={cx(
+          "size-3.5 shrink-0 text-muted-foreground",
+          !(props.collapsed || props.alwaysShowActions || focused() && keyboardFocus()) && "opacity-0 group-hover:opacity-100",
+        )}
+      >
+        <Icon name={props.collapsed ? "arrow-right-s" : "arrow-down-s"} class="size-3.5" />
+      </View>
+      {props.statusIndicator ? <View class="shrink-0 flex-row items-center">{props.statusIndicator}</View> : null}
     </View>
   );
 }

@@ -1,4 +1,4 @@
-import { computed, signal, Text, View } from "nsh";
+import { computed, signal, Text, untracked, View } from "nsh";
 import type { JSX } from "nsh";
 
 import type { MobileTreeGeometry } from "@/apps/mobileSidebar/mobileSidebarGeometry";
@@ -15,6 +15,7 @@ import { CollapsedSessionActivityIndicator } from "./collapsed-activity-indicato
 import { ContextMenuItem } from "./context-menu";
 import { FileTreeChevron } from "./file-tree-row-parts";
 import { Icon } from "./icon";
+import { MachineStatusMark, ProjectMachineMark } from "./machine-status";
 import { MobileProjectIcon } from "./mobile-project-icon";
 import { MobileRowMenu } from "./mobile-row-menu";
 import { MobileSwipeAction } from "./mobile-row-parts";
@@ -117,7 +118,49 @@ export function MobileZoneHeader(props: { row: Row<"activity-header">; onToggle:
   );
 }
 
+function MobileComputerHeading(props: {
+  nodeId: string | null;
+  label: string;
+  collapsed: boolean;
+  children?: JSX.Element;
+  onToggle: () => void;
+  rows: MobileSidebarRows;
+  testID?: string;
+}) {
+  return (
+    <View
+      testID={props.testID}
+      role="button"
+      accessibilityLabel={props.collapsed ? t("sessions.sidebar.group.expandAria", { label: props.label }) : t("sessions.sidebar.group.collapseAria", { label: props.label })}
+      accessibilityState={{ expanded: !props.collapsed }}
+      onPress={() => {
+        if (!putAwayRevealed(props.rows)) props.onToggle();
+      }}
+      class={`${SECTION_HEADER_CLASS} w-full`}
+    >
+      <Icon name={props.nodeId ? "server" : "computer"} class="size-4 shrink-0 text-muted-foreground" />
+      <Text class={`min-w-0 shrink truncate font-semibold text-foreground ${LABEL}`}>{props.label}</Text>
+      {props.nodeId ? <MachineStatusMark nodeId={props.nodeId} /> : null}
+      <Icon name={props.collapsed ? "arrow-right-s" : "arrow-down-s"} class="size-4 shrink-0 text-muted-foreground" />
+      {props.children}
+    </View>
+  );
+}
+
 export function MobileProjectsCaption(props: { row: Row<"caption">; onToggle: () => void; rows?: MobileSidebarRows; collapsedActivity?: CollapsedActivityState; testID?: string }) {
+  const { computer } = untracked(() => props.row);
+  if (computer) return (
+    <MobileComputerHeading
+      testID={props.testID}
+      nodeId={computer.nodeId}
+      label={props.row.label ?? ""}
+      collapsed={props.row.collapsed}
+      onToggle={props.onToggle}
+      rows={props.rows ?? OWN_ROWS}
+    >
+      <CollapsedRowActivity row={props.row} activity={props.collapsedActivity} />
+    </MobileComputerHeading>
+  );
   return (
     <MobileCaption
       testID={props.testID}
@@ -219,7 +262,10 @@ export function MobileProjectHeader(props: {
           class={SECTION_HEADER_CLASS}
         >
           <MobileProjectIcon project={project()} size="xs" />
-          <Text class={`min-w-0 flex-1 truncate ps-1 font-medium text-foreground ${LABEL}`}>{props.label}</Text>
+          <View class="min-w-0 flex-1 flex-row items-center gap-1.5 ps-1">
+            <Text class={`min-w-0 shrink truncate font-medium text-foreground ${LABEL}`}>{props.label}</Text>
+            <ProjectMachineMark directory={project().normalizedPath} underMachine={props.row.underMachine} />
+          </View>
           <CollapsedRowActivity row={props.row} activity={props.collapsedActivity} />
         </View>
         <If when={props.isRepo}>

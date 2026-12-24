@@ -38,6 +38,8 @@ type MenuKey =
   | "sessions.sidebar.header.projectDisplay.single"
   | "sessions.sidebar.header.displayMode.detailedZoneRows"
   | "sessions.sidebar.header.displayMode.showSubagents"
+  | "sessions.sidebar.header.displayMode.showOtherMachines"
+  | "sessions.sidebar.header.displayMode.splitByComputer"
   | "sessions.sidebar.header.displayMode.worktreeNameByBranch";
 
 export type SidebarSearchInputRef = { current: InputRef | null };
@@ -50,12 +52,17 @@ export type SessionDisplay = {
   projectSortOrder: ProjectSortOrder;
   sidebarGrouping: ListSessionGrouping;
   projectDisplayMode: ProjectDisplayMode;
+  hasMachines?: boolean;
+  splitByComputer?: boolean;
+  showOtherMachines?: boolean;
   setDetailedZoneRows: (detailed: boolean) => void;
   setShowSubagentSessions: (show: boolean) => void;
   setWorktreeNameByBranch: (byBranch: boolean) => void;
   setProjectSortOrder: (order: ProjectSortOrder) => void;
   setSidebarGrouping: (grouping: ListSessionGrouping) => void;
   setProjectDisplayMode: (mode: ProjectDisplayMode) => void;
+  setSplitByComputer?: (split: boolean) => void;
+  toggleOtherMachines?: () => void;
 };
 
 export type SidebarListControlsSlot = {
@@ -320,6 +327,18 @@ export function SidebarHeader(props: SidebarHeaderProps) {
             }}
           />
         ) : null,
+        props.showProjectDisplayControls && display().hasMachines && !singleProjectMode() ? (
+          <ToggleItem
+            testID={id("split-by-computer")}
+            choice={{ labelKey: "sessions.sidebar.header.displayMode.splitByComputer", icon: "computer" }}
+            checked={display().splitByComputer === true}
+            onToggle={() => {
+              const next = display().splitByComputer !== true;
+              display().setSplitByComputer?.(next);
+              void updateDesktopSettings({ sidebarSplitByComputer: next });
+            }}
+          />
+        ) : null,
       ]));
     sections.push(menuSection(showsSectionControls, () => [
         <ToggleItem
@@ -342,6 +361,14 @@ export function SidebarHeader(props: SidebarHeaderProps) {
             void updateDesktopSettings({ sidebarShowSubagentSessions: next });
           }}
         />,
+        display().hasMachines ? (
+          <ToggleItem
+            testID={id("show-other-machines")}
+            choice={{ labelKey: "sessions.sidebar.header.displayMode.showOtherMachines", icon: "server" }}
+            checked={display().showOtherMachines !== false}
+            onToggle={() => display().toggleOtherMachines?.()}
+          />
+        ) : null,
         <ToggleItem
           testID={id("worktree-by-branch")}
           choice={{ labelKey: "sessions.sidebar.header.displayMode.worktreeNameByBranch", icon: "git-branch" }}

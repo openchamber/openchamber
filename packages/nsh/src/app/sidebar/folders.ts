@@ -5,7 +5,7 @@ import type { ProjectSection } from "@/components/session/sidebar/projects/sessi
 import { removeFolderFromSections } from "@/components/session/sidebar/sections/sectionActions";
 import type { SessionSidebarOwnerAuthority } from "@/components/session/sidebar/sessionSidebarRowModel";
 import { getGroupFolderOwnerKey, getSessionFolderOwnerKey, getSessionFolderScopes } from "@/components/session/sidebar/sessions/sessionFolderIdentity";
-import type { SessionGroup } from "@/components/session/sidebar/types";
+import type { SessionGroup, SessionGroupFolderScope } from "@/components/session/sidebar/types";
 import { normalizePath } from "@/lib/pathNormalization";
 import { useSessionFoldersStore } from "@/stores/useSessionFoldersStore";
 import { useUIStore } from "@/stores/useUIStore";
@@ -18,6 +18,8 @@ import type { SessionProjectScrollerActions } from "../../ui/session-project-scr
 export type SidebarFoldersInput = {
   sections: Accessor<readonly ProjectSection[]>;
   chatGroup: Accessor<SessionGroup | null>;
+  hiddenFolderScopes: Accessor<ReadonlyMap<string, readonly SessionGroupFolderScope[]>>;
+  showOtherMachines: Accessor<boolean>;
   complete: Accessor<boolean>;
   loadedDirectories: Accessor<ReadonlySet<string>>;
 };
@@ -28,7 +30,7 @@ type FolderActions = Pick<SessionProjectScrollerActions,
 export function sidebarFolders(input: SidebarFoldersInput) {
   const foldersMap = select(useSessionFoldersStore, (state) => state.foldersMap);
   const collapsedFolderIds = select(useSessionFoldersStore, (state) => state.collapsedFolderIds);
-  const remoteSessions = select(useSessionFoldersStore, (state) => state.remoteSessions);
+  const remoteSessions = select(useSessionFoldersStore, (state) => (input.showOtherMachines() ? state.remoteSessions : undefined));
   const confirmDeletion = select(useUIStore, (state) => state.showDeletionDialog);
   const childStores = useHook(() => useSyncRuntime().childStores);
   const bootstrapVersion = signal(0);
@@ -48,7 +50,8 @@ export function sidebarFolders(input: SidebarFoldersInput) {
       for (const group of section.groups) {
         const ownerKey = getGroupFolderOwnerKey(section.project.id, group);
         if (!ownerKey) continue;
-        const scopes = getSessionFolderScopes(group);
+        const hidden = group.isMain ? input.hiddenFolderScopes().get(section.project.normalizedPath) : undefined;
+        const scopes = [...getSessionFolderScopes(group), ...(hidden ?? [])];
         const current = authority.get(ownerKey);
         const scopeKeys = [...new Set([...(current?.scopeKeys ?? []), ...scopes.map((scope) => scope.scopeKey)])];
         const incompleteScopeKeys = [...new Set([...(current?.incompleteScopeKeys ?? []), ...scopes.flatMap((scope) => {

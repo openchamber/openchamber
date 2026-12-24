@@ -63,6 +63,7 @@ export type MobileSessionsSheetProps = {
   manualProjects?: readonly Project[];
   reorderProjects?: (from: number, to: number) => void;
   hasChats?: boolean;
+  hasMachineProjects?: boolean;
   attentionFocus?: string | null;
   clearAttentionFocus?: () => void;
   settings?: Settings;
@@ -138,7 +139,7 @@ export function MobileSessionsSheet(props: MobileSessionsSheetProps) {
   const motion = createMotion({ initial: { translateX: offscreen() } });
   const close = () => props.onOpenChange(false);
   const id = (part: string) => `${props.testID ?? "mobile-sessions"}-${part}`;
-  const isEmpty = () => projects().length === 0 && !props.hasChats && !props.attentionFocus;
+  const isEmpty = () => projects().length === 0 && !props.hasMachineProjects && !props.hasChats && !props.attentionFocus;
   const changeQuery = (value: string) => {
     query.set(value);
     if (!value) scope.set("everything");
@@ -409,7 +410,7 @@ export function MobileSessionsSheet(props: MobileSessionsSheetProps) {
       <View class="ms-auto shrink-0 flex-row items-center gap-2">
         {sort() ? chip("done", t("mobile.sessions.doneEditing"), "check", () => { dragging.set(null); sort.set(false); }) : <>
           {chip("add-project", t("sessions.sidebar.header.actions.addProject"), "folder-add", () => dir.set(true))}
-          {projects().length ? display() : null}
+          {projects().length || props.rowDisplayProps?.hasMachines ? display() : null}
           {props.footer ? more(props.footer) : null}
           <Button testID={id("new-chat")} variant="default" size="sm" accessibilityLabel={t("mobile.sessions.newChat")} onPress={() => { props.openNewSessionDraft?.(); close(); }}>
             <Icon name="add" class="size-4" /><Text>{t("mobile.sessions.newChat")}</Text>

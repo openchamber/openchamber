@@ -3,7 +3,6 @@ import type { Accessor } from "nsh";
 
 import { getProjectLabel } from "@/apps/mobilePaths";
 import type { ProjectEntry } from "@/lib/api/types";
-import { normalizePath } from "@/lib/pathNormalization";
 import { searchScopeQuery, type SearchScope } from "@/lib/search/omniQuery";
 import { formatShortcutOnPlatform } from "@/lib/shortcuts/combo";
 import { getEffectiveShortcutCombo } from "@/lib/shortcuts/effectiveCombo";
@@ -18,6 +17,9 @@ import { useLeadAvatarPicks } from "@/sync/lead-avatar-picks";
 import { pickLeadAvatar } from "@/sync/session-lead";
 import { GLOBAL_SESSIONS_FULL_REFRESH_INTERVAL_MS } from "@/hooks/useGlobalSessionsPolling";
 import { useHasNativeSessionBanners } from "@/hooks/useHasNativeSessionBanners";
+import { toggleSidebarMachines } from "@/components/session/sidebar/list/useMachineProjects";
+import { useHasPairedMachines } from "@/hooks/useMachines";
+import { setPinnedInWork } from "@/lib/pinnedInWork";
 import { updateDesktopSettings } from "@/lib/persistence";
 import { sessionEvents } from "@/lib/sessionEvents";
 import { refreshGlobalSessionsWhenShown, useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
@@ -31,7 +33,6 @@ import { useHasUnreadSession } from "@/sync/session-unread";
 import { useSessionUIStore } from "@/sync/session-ui-store";
 
 import { closeLeadAppearance, useLeadAppearanceRequest } from "../../ported/components/session/leadAppearanceRequest";
-import { useProjectsInSidebarOrder } from "../../ported/components/session/sidebar/list/useProjectsInSidebarOrder";
 import { filesystemHome } from "../../sources/filesystem-home";
 import { memo, select } from "../../state/bind";
 import { useHook } from "../../state/hooks/use-hook";
@@ -41,14 +42,15 @@ import { sidebarActions } from "../sidebar/actions";
 import type { DraftOptions } from "../sidebar/actions";
 import { sidebarPages } from "../sidebar/pages";
 import { sidebarCollection } from "../sidebar/collection";
-import type { SidebarProject } from "../sidebar/collection";
 import { workspaceNative } from "../sidebar/native-source";
 import type { SidebarNative } from "../sidebar/native-source";
 import { sidebarProjectView } from "../sidebar/project-view";
+import { sidebarProjects } from "../sidebar/projects";
 import { sidebarSearchRow } from "../sidebar/search-rows";
 
 type SheetProjects = NonNullable<MobileSessionsSheetProps["projects"]>;
 type SidebarProps = NonNullable<MobileSessionsSheetProps["sidebarProps"]>;
+type RowDisplay = NonNullable<MobileSessionsSheetProps["rowDisplayProps"]>;
 type ListProps = NonNullable<MobileSessionsSheetProps["listProps"]>;
 type SheetSettings = NonNullable<MobileSessionsSheetProps["settings"]>;
 
@@ -70,6 +72,8 @@ export type MobileSessionsData = {
   openNewSessionDraft: NonNullable<MobileSessionsSheetProps["openNewSessionDraft"]>;
   manualProjects: Accessor<SheetProjects>;
   hasChats: Accessor<boolean>;
+  hasMachineProjects: Accessor<boolean>;
+  rowDisplayProps: Accessor<RowDisplay>;
   attentionFocus: Accessor<string | null>;
   clearAttentionFocus: () => void;
   settings: Accessor<SheetSettings>;
@@ -88,21 +92,6 @@ export type MobileSessionsData = {
 };
 
 const NO_DIRECTORIES = new Set<string>();
-
-const sidebarProject = (project: ProjectEntry): SidebarProject | null => {
-  const normalizedPath = normalizePath(project.path);
-  if (!normalizedPath) return null;
-  return {
-    id: project.id,
-    path: project.path,
-    label: project.label,
-    normalizedPath,
-    icon: project.icon ?? undefined,
-    color: project.color ?? undefined,
-    iconImage: project.iconImage ?? undefined,
-    iconBackground: project.iconBackground ?? undefined,
-  };
-};
 
 const sheetProject = (project: ProjectEntry): SheetProjects[number] => ({
   id: project.id,
@@ -135,9 +124,7 @@ export function mobileSessionsData(input: MobileSessionsInput): MobileSessionsDa
     void workspaceNative().then((value) => { if (active) native.set(value); }).catch(() => undefined);
   }
 
-  const items = memo(() => storedProjects().flatMap((project) => sidebarProject(project) ?? []), shallow);
-  const ordered = useHook(() => useProjectsInSidebarOrder(items(), true));
-  const projects = memo(() => [...ordered()], shallow);
+  const { registered, all: projects } = sidebarProjects();
   const view = sidebarProjectView(() => projects().map(({ id }) => id));
   const actions = sidebarActions(input);
   const openDraft = (options: DraftOptions) => actions.openNewSessionDraft?.(options);
@@ -186,6 +173,27 @@ export function mobileSessionsData(input: MobileSessionsInput): MobileSessionsDa
   const hiddenSections = select(useSessionDisplayStore, (state) => state.hiddenSections);
   const customSections = memo(() => sections().flatMap((entry) => entry.kind === "custom"
     ? [{ id: entry.id, name: entry.name, hidden: hiddenSections().includes(entry.id) }] : []));
+  const hasMachines = useHook(() => useHasPairedMachines());
+  const rowDisplay = select(useSessionDisplayStore, (state) => ({
+    pinnedInWork: state.pinnedInWork,
+    detailedZoneRows: state.detailedZoneRows,
+    worktreeNameByBranch: state.worktreeNameByBranch,
+    showSubagentSessions: state.showSubagentSessions,
+    splitByComputer: state.splitByComputer,
+    showOtherMachines: state.showOtherMachines,
+    groupedByProject: resolveSidebarGrouping(state) === "project",
+  }), shallow);
+  const rowDisplayProps = memo((): RowDisplay => ({
+    ...rowDisplay(),
+    hasMachines: hasMachines(),
+    setPinnedInWork: (next) => { void setPinnedInWork(next); },
+    setDetailedZoneRows: (next) => useSessionDisplayStore.getState().setDetailedZoneRows(next),
+    setWorktreeNameByBranch: (next) => useSessionDisplayStore.getState().setWorktreeNameByBranch(next),
+    setShowSubagentSessions: (next) => useSessionDisplayStore.getState().setShowSubagentSessions(next),
+    setSplitByComputer: (next) => useSessionDisplayStore.getState().setSplitByComputer(next),
+    toggleOtherMachines: () => { void toggleSidebarMachines(); },
+    saveDisplayPreferences: (patch) => { void updateDesktopSettings(patch); },
+  }));
   const hasChats = select(useGlobalSessionsStore, selectHasChats);
   const focused = select(useSidebarSectionsUiStore, (state) => state.focus !== null);
   const hasUnread = useHook(() => useHasUnreadSession());
@@ -281,6 +289,8 @@ export function mobileSessionsData(input: MobileSessionsInput): MobileSessionsDa
     openNewSessionDraft: (options) => openDraft(options),
     manualProjects,
     hasChats,
+    hasMachineProjects: () => projects().length > registered().length,
+    rowDisplayProps,
     attentionFocus: () => (focused() ? "attention" : null),
     clearAttentionFocus: clearSidebarFocus,
     settings: display,

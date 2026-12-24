@@ -5,7 +5,8 @@ import type { ProjectSortOrder } from "@/stores/useSessionDisplayStore";
 import type { ReadOnlySessionAssociation } from "@/lib/worktrees/readOnlySessionAssociation";
 import type { SessionNode } from "@/components/session/sidebar/types";
 import { isBtwSession } from "@/lib/sessionBtwMetadata";
-import { upstreamKeyOf } from "@/lib/locations/directoryKey";
+import { useClearHiddenMachineSelections } from "@/hooks/useMachines";
+import { nodeIdOfLocation, upstreamKeyOf } from "@/lib/locations/directoryKey";
 import { normalizePath } from "@/lib/pathNormalization";
 import { resolveGlobalSessionDirectory } from "@/stores/globalSessionStructure";
 import { orderSessionsByLifecycleScopes, useSessionOrderingStore } from "@/sync/session-ordering";
@@ -47,17 +48,26 @@ export const partitionSidebarSessions = (
   return { projectSessions, chatSessions };
 };
 
-const isKnownActiveSessionDirectory = (
-  session: Session,
-  knownDirectories: Set<string>,
+const knownActiveSessionDirectory = (
+  knownDirectories: ReadonlySet<string>,
   isVSCode: boolean,
-): boolean => {
-  const normalized = normalizePath(resolveGlobalSessionDirectory(session));
-  const directory = isVSCode ? normalized?.toLowerCase() : normalized;
-  if (!directory) return false;
-  if (!isVSCode && upstreamKeyOf(directory) !== "host") return true;
-  if (knownDirectories.size === 0) return false;
-  return knownDirectories.has(directory) || (!isVSCode && [...knownDirectories].some((root) => directory.startsWith(root.endsWith("/") ? root : `${root}/`)));
+): ((session: Session) => boolean) => {
+  const rootPrefixes = isVSCode ? [] : [...knownDirectories].map((root) => (root.endsWith("/") ? root : `${root}/`));
+  const verdicts = new Map<string, boolean>();
+  return (session) => {
+    const raw = resolveGlobalSessionDirectory(session);
+    if (!raw) return false;
+    const cached = verdicts.get(raw);
+    if (cached !== undefined) return cached;
+    const normalized = normalizePath(raw);
+    const directory = isVSCode ? normalized?.toLowerCase() : normalized;
+    const known = !directory ? false
+      : !isVSCode && upstreamKeyOf(directory) !== "host" ? true
+        : knownDirectories.size === 0 ? false
+          : knownDirectories.has(directory) || rootPrefixes.some((prefix) => directory.startsWith(prefix));
+    verdicts.set(raw, known);
+    return known;
+  };
 };
 
 const hasExactActiveAssociation = (
@@ -112,10 +122,10 @@ const keepKnownProjectSessions = (
   isVSCode: boolean,
   nestedSessionOwners: ReadonlyMap<string, ReadOnlySessionAssociation> | undefined,
 ): Session[] => {
-  const knownDirectoryKeys = knownDirectoryKeysOf(knownDirectories, isVSCode);
+  const isKnownDirectory = knownActiveSessionDirectory(knownDirectoryKeysOf(knownDirectories, isVSCode), isVSCode);
   return keepKnownSessionsWithDescendants(
     partition.projectSessions,
-    (session) => isKnownActiveSessionDirectory(session, knownDirectoryKeys, isVSCode)
+    (session) => isKnownDirectory(session)
       || (!isVSCode && hasExactActiveAssociation(session, nestedSessionOwners)),
     partition.chatSessions,
   );
@@ -271,6 +281,7 @@ export const buildSidebarSessionProjection = ({
 type UseSessionProjectCollectionArgs = {
   knownDirectories: Set<string>;
   isVSCode: boolean;
+  showOtherMachines?: boolean;
   isVisible: boolean;
   searchActive: boolean;
   projectSortOrder: ProjectSortOrder;
@@ -285,9 +296,14 @@ const NO_PINNED_IDS = new Set<string>();
 const NO_RANKS: ReadonlyMap<string, number> = new Map();
 const NO_NESTED_OWNERS: ReadonlyMap<string, ReadOnlySessionAssociation> = new Map();
 
+export const withoutHiddenMachines = (sessions: readonly Session[], showOtherMachines: boolean): readonly Session[] => (
+  showOtherMachines ? sessions : sessions.filter((session) => nodeIdOfLocation(resolveGlobalSessionDirectory(session)) === null)
+);
+
 export const useSessionProjectCollection = ({
   knownDirectories,
   isVSCode,
+  showOtherMachines = true,
   isVisible,
   pinnedSessionIds = NO_PINNED_IDS,
   nestedSessionOwners = NO_NESTED_OWNERS,
@@ -298,13 +314,14 @@ export const useSessionProjectCollection = ({
     (state: { rankById: ReadonlyMap<string, number> }) => (isVisible ? state.rankById : NO_RANKS),
     [isVisible],
   ));
+  const visibleSessions = useMemo(() => [...withoutHiddenMachines(lists.sessions, showOtherMachines)], [lists.sessions, showOtherMachines]);
   const structure = useMemo(() => buildSidebarSessionStructure({
-    globalActiveSessions: [...lists.sessions],
+    globalActiveSessions: visibleSessions,
     liveSessions: NO_SESSIONS,
     knownDirectories,
     isVSCode,
     nestedSessionOwners,
-  }), [isVSCode, knownDirectories, lists.sessions, nestedSessionOwners]);
+  }), [isVSCode, knownDirectories, nestedSessionOwners, visibleSessions]);
   const ordering = useMemo(
     () => orderSidebarSessionStructure(structure, sessionOrderRanks, pinnedSessionIds),
     [pinnedSessionIds, sessionOrderRanks, structure],
@@ -319,6 +336,7 @@ export const useSessionProjectCollection = ({
     };
   }, [orderedSessions, pinnedSessionIds, sessionOrderRanks, structure]);
   const sessionById = structure.sessionById;
+  useClearHiddenMachineSelections(!isVSCode && !showOtherMachines, sessionById);
   const nestedSessionIds = useMemo(() => {
     const nested = new Set<string>();
     for (const [parentId, children] of childrenMap) {

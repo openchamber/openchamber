@@ -38,6 +38,7 @@ export type SidebarSearchInput = {
   projectRootBranches: Accessor<Map<string, string | null>>;
   homeDirectory: Accessor<string | null>;
   remote: Accessor<ReturnType<typeof useSidebarRemoteWorks>>;
+  showOtherMachines: Accessor<boolean>;
   /** The sidebar's ownership, React's `ownership.bySessionId`. */
   owners: Accessor<OwnershipIndex["bySessionId"]>;
   /** React's `searchOwnership`: the ownership index of the given sessions with no archived list. */
@@ -76,6 +77,7 @@ export function sidebarSearch(input: SidebarSearchInput) {
     isVSCode: false,
     nestedSessionOwners: input.collection().nestedSessionOwners,
     machineCheckouts: input.remote().machineWorks.ownership,
+    showOtherMachines: input.showOtherMachines(),
   }));
   const metadata = memo(() => input.active() ? sidebarSearchMetadata({
     sessions: allSearchSessions(),
