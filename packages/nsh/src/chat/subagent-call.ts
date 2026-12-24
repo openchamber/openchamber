@@ -26,7 +26,8 @@ export function createSubagentCall(call: {
   const recordsRead = signal(0);
   const session = computed(() => {
     if (!isSubagentTool(row().tool)) return null;
-    const linked = linkedChildSession(part());
+    const { partId, status } = row();
+    const linked = linkedChildSession(part(), () => status === "completed" ? NativeTranscript.copyableToolOutput(partId) ?? undefined : undefined);
     if (linked || part().state.status !== "running") return linked ?? null;
     recordsRead();
     return runningChildSession(part(), call.siblingCalls?.() ?? [], childSessionsOf(call.sessionID?.() ?? "")) ?? null;

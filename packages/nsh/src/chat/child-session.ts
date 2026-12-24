@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { readTaskTagSessionIdFromOutput } from "@/components/chat/message/parts/taskSessionIdParser";
 import type { Session, ToolPart } from "@/lib/opencode/model";
 import { isSubagentTool, normalizeToolName } from "@/lib/opencode/tools";
 
@@ -12,8 +13,23 @@ const linkOf = (record: ToolPart["state"]["input"] | undefined) => {
 };
 const reportedLink = ({ state }: ToolPart) => state.status === "pending" ? undefined : linkOf(state.metadata);
 
-export const linkedChildSession = (part: ToolPart): string | undefined =>
-  reportedLink(part) ?? linkOf({ sessionID: part.state.input.sessionID });
+const metadataLink = (output: string) => {
+  const block = /<task_metadata>\s*([\s\S]*?)\s*<\/task_metadata>/i.exec(output)?.[1];
+  if (!block) return undefined;
+  try {
+    const link = linkSchema.parse(JSON.parse(block));
+    return link.sessionID ?? link.sessionId;
+  } catch {
+    return undefined;
+  }
+};
+const outputLink = (output: string) => metadataLink(output)
+  ?? /task_id\s*:\s*([\w-]+)/i.exec(output)?.[1]
+  ?? /session[_\s-]?id\s*:\s*([\w-]+)/i.exec(output)?.[1]
+  ?? (readTaskTagSessionIdFromOutput(output)?.trim() || undefined);
+
+export const linkedChildSession = (part: ToolPart, output?: () => string | undefined): string | undefined =>
+  reportedLink(part) ?? outputLink(output?.() ?? "") ?? linkOf({ sessionID: part.state.input.sessionID });
 
 export function runningChildSession(part: ToolPart, siblings: readonly ToolPart[], children: readonly Session[]): string | undefined {
   const { state } = part;
