@@ -175,7 +175,7 @@ const waitOnCall = () => useGlobalBlockingRequestsStore.setState({
   bySession: new Map([[part.sessionID, { directory, permissions: [], forms: [], pages: [{ id: part.callID, sessionID: part.sessionID, title: 'deploy' }] }]]),
 });
 
-test('on a connection that may not carry a typed value, the fields stay in place but take nothing, the note says why, the card keeps waiting and still declines', async () => {
+test('on a connection that may not carry a typed value, the fields stay in place but take nothing, the status line says what to do, the card keeps waiting and still declines', async () => {
   directory = '/project';
   answers.length = 0;
   connection = refused;
@@ -183,7 +183,7 @@ test('on a connection that may not carry a typed value, the fields stay in place
   try {
     await renderCard(async (container) => {
       expect(takesValue(container.querySelector<HTMLInputElement>('input[aria-label="chat.secretRequest.inputLabel"]')!)).toBe(false);
-      expect(container.textContent).toContain('chat.secretRequest.insecureNote');
+      expect(container.textContent).toContain('chat.secretRequest.insecureShort');
       expect(container.querySelectorAll('[data-secret-request-status="waiting"]').length).toBe(1);
       await act(async () => button(container, 'chat.secretRequest.decline')!.click());
       expect(answers).toEqual([{ sessionId: 'ses-1', callId: 'call-1', declined: true }]);
@@ -193,7 +193,7 @@ test('on a connection that may not carry a typed value, the fields stay in place
     cardRead = freshKey;
     await renderCard(async (container) => {
       expect(takesValue(container.querySelector<HTMLInputElement>('input[aria-label="API key"]')!)).toBe(false);
-      expect(container.textContent).toContain('chat.secretRequest.insecureNote');
+      expect(container.textContent).toContain('chat.secretRequest.insecureShort');
       expect(button(container, 'chat.secretRun.submit')!.disabled).toBe(true);
       await act(async () => button(container, 'chat.secretRequest.decline')!.click());
       expect(answers).toEqual([{ sessionId: 'ses-1', callId: 'call-1', declined: true }]);
@@ -202,7 +202,7 @@ test('on a connection that may not carry a typed value, the fields stay in place
     answers.length = 0;
     cardRead = savedKey;
     await renderCard(async (container) => {
-      expect(container.textContent).not.toContain('chat.secretRequest.insecureNote');
+      expect(container.textContent).not.toContain('chat.secretRequest.insecureShort');
       await act(async () => button(container, 'chat.secretRun.submit')!.click());
       expect(answers).toEqual([{ sessionId: 'ses-1', callId: 'call-1', values: {}, remember: [], save: [], saveGlobally: [], saved: ['API_KEY'] }]);
     }, <SecretRunCard part={part} run={deployRun} />);
@@ -286,7 +286,7 @@ test('a new route takes the permission away at once, and a send that fails while
   }
 });
 
-test('the fields keep their place whether the connection is unknown, allowed or refused, and the refusal note comes in under the actions, so Decline never moves', async () => {
+test('a card keeps one status line under its actions in every connection state, so a refusal grows nothing; on a refusal the line says what to do, and its info hint holds the full note, opens on a tap and describes its button to screen readers', async () => {
   directory = '/project';
   waitOnCall();
   cardRead = freshKey;
@@ -294,32 +294,54 @@ test('the fields keep their place whether the connection is unknown, allowed or 
   const judging = () => new Promise<SecretConnection | null>((resolve) => {
     judge = resolve;
   });
-  const aboveDecline = (container: HTMLDivElement) => {
-    const decline = button(container, 'chat.secretRequest.decline');
-    if (!decline) throw new Error('the card shows no Decline');
-    return [...container.querySelectorAll('*')]
-      .filter((element) => !element.contains(decline) && element.compareDocumentPosition(decline) & Node.DOCUMENT_POSITION_FOLLOWING)
-      .map((element) => `${element.tagName}:${element.getAttribute('aria-label') ?? ''}`);
+  const statusLine = (container: HTMLDivElement) => {
+    const line = container.querySelector<HTMLElement>('[data-secret-connection-status]');
+    if (!line) throw new Error('the card has no status line');
+    return line;
   };
-  const noteUnderActions = (container: HTMLDivElement) => container.textContent!.indexOf('chat.secretRequest.insecureNote') > container.textContent!.indexOf('chat.secretRequest.decline');
+  const card = (container: HTMLDivElement) => {
+    const line = statusLine(container);
+    return {
+      line,
+      lineClass: line.className,
+      decline: !!button(container, 'chat.secretRequest.decline'),
+      rest: [...container.querySelectorAll('*')].filter((element) => !line.contains(element)).map((element) => `${element.tagName}:${element.getAttribute('aria-label') ?? ''}`),
+    };
+  };
+  const expectRefusal = async (container: HTMLDivElement) => {
+    const line = statusLine(container);
+    expect(line.textContent).toContain('chat.secretRequest.insecureShort');
+    const hint = line.querySelector<HTMLButtonElement>('button[aria-label="settings.common.infoAria"]');
+    if (!hint) throw new Error('the refusal has no info hint');
+    expect(document.getElementById(hint.getAttribute('aria-describedby') ?? '')?.textContent).toBe('chat.secretRequest.insecureNote');
+    expect(hint.getAttribute('aria-expanded')).toBe('false');
+    await act(async () => hint.click());
+    expect(hint.getAttribute('aria-expanded')).toBe('true');
+    expect(document.querySelector('[data-slot="tooltip-content"]')?.textContent).toContain('chat.secretRequest.insecureNote');
+    await act(async () => hint.click());
+  };
   const cards = [
-    { card: <SecretRequestCard part={part} request={request} />, field: 'chat.secretRequest.inputLabel', send: submitForm },
-    { card: <SecretRunCard part={part} run={deployRun} />, field: 'API key', send: (container: HTMLDivElement) => act(async () => button(container, 'chat.secretRun.submit')!.click()) },
+    { element: <SecretRequestCard part={part} request={request} />, field: 'chat.secretRequest.inputLabel', send: submitForm },
+    { element: <SecretRunCard part={part} run={deployRun} />, field: 'API key', send: (container: HTMLDivElement) => act(async () => button(container, 'chat.secretRun.submit')!.click()) },
   ];
   try {
-    for (const { card, field, send } of cards) {
+    for (const { element, field, send } of cards) {
       readConnection = judging;
       await renderCard(async (container) => {
-        const unknown = aboveDecline(container);
+        const unknown = card(container);
+        expect(unknown.decline).toBe(true);
+        expect(unknown.line.textContent).toBe('');
+
         await act(async () => judge(refused));
-        expect(aboveDecline(container)).toEqual(unknown);
-        expect(noteUnderActions(container)).toBe(true);
+        expect(card(container)).toEqual(unknown);
+        await expectRefusal(container);
 
         await endpointChanged();
-        expect(aboveDecline(container)).toEqual(unknown);
-        expect(container.textContent).not.toContain('chat.secretRequest.insecureNote');
+        expect(card(container)).toEqual(unknown);
+        expect(statusLine(container).textContent).toBe('');
         await act(async () => judge(allowed));
-        expect(aboveDecline(container)).toEqual(unknown);
+        expect(card(container)).toEqual(unknown);
+        expect(statusLine(container).textContent).toBe('');
 
         await typeInto(container.querySelector<HTMLInputElement>(`input[aria-label="${field}"]`)!, 'fixture-not-a-secret');
         answer = async () => {
@@ -327,9 +349,9 @@ test('the fields keep their place whether the connection is unknown, allowed or 
         };
         await send(container);
         await act(async () => judge(refused));
-        expect(aboveDecline(container)).toEqual(unknown);
-        expect(noteUnderActions(container)).toBe(true);
-      }, card);
+        expect(card(container)).toEqual(unknown);
+        await expectRefusal(container);
+      }, element);
       answer = async () => undefined;
     }
   } finally {
