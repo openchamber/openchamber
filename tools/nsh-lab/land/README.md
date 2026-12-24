@@ -12,6 +12,8 @@
 4. Pushes the commits without force. If GitHub refuses because the branch moved, the changes stay in the queue and the next round stacks them on the new tip.
 5. Publishes the last commit: checks the receipt and every file against the manifest, then swaps the preview's `site` link in one rename.
 
+`land finish` puts the steps before it into one command, for one state of the files: a look for conflicts with the branch tip, the named test, the checks of `loop gate`, the pair, then `submit`. A change to the code of the loop also runs `loop/tests/test_*.py`, which the queue does not. It takes no `--accept-diff`: a difference has to be read before anybody accepts it, and the pair then counts for a plain `submit`.
+
 A failed gate stops the build at once, and a page has to fail the smoke twice, each time on a fresh stand whose OpenCode still answers. A stand that hangs is replaced and never counts against the change; when none can finish, the same changes go again in the next round. After the second time they go in halves, because one of them may be what breaks the worker. Checks (`land check`) go alone and let waiting submits pass for up to 30 minutes.
 
 A merge of main is made in a copy with `git merge` and lands alone, as a commit with both parents; only commits of GitHub's main may come in that way. Its lint findings are compared with the same merge made by git alone, where main wins every conflict: compared with the branch, everything in main would count as the author's. `type-check` and `lint` then run over the whole repository.

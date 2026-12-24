@@ -76,6 +76,7 @@ REVERTS = 3
 # Only tests read these, and React's stored layouts and pictures. The app is compiled with some of the fixtures.
 UNDRAWN = re.compile(r"\.md$|\.test\.tsx?$|^packages/nsh/tests/(?!fixtures/)|^packages/nsh/tools/test-layouts/|^packages/nsh/units/[^/]+/react\.")
 REVERTED = re.compile(r"^This takes back [0-9a-f]{40}\.", re.M)
+PAIR_OPTIONS = "only", "sides", "theme", "before", "on"  # Not --held: such a pair is no proof.
 SUBJECT = re.compile(r"(feat|fix|perf|refactor|docs|test|build|ci|chore|style|revert)(\([a-z0-9,/ -]+\))?!?: \S.*")
 
 
@@ -1382,7 +1383,8 @@ def earlier_pair(copy, base, change, reason):
     return {**proof, "compared": compared, "paired": moved_on, "later": later}
 
 
-def submit(args):
+def submit(args, seen=None):
+    """`seen` is the tree that `finish` checked: nothing else may go in after it."""
     args.began = time.time()
     closed = ROOT / "closed"
     if closed.exists() and closed.read_text().strip() != os.environ.get("OPENCODE_SESSION_ID"):
@@ -1391,6 +1393,8 @@ def submit(args):
         raise Refused("Give -m a conventional subject, for example: fix(nsh): keep the form header on one line")
     fetch()
     base, change = read_change(args)
+    if seen and git("rev-parse", f"{change}^{{tree}}") != seen:
+        raise Refused("The files changed after the last step. Nothing was submitted. Run the same command again, and edit the next change in another copy.")
     args.proof, merged = None, merged_main(args, base)
     if not args.check and git("cat-file", "-e", f"{TIP}:tools/nsh-lab/loop/loop", check=False).returncode == 0:
         tree = git("rev-parse", f"{change}^{{tree}}")
@@ -1444,6 +1448,88 @@ def submit(args):
         marker.touch()
         os.utime(marker, (ticket_at, ticket_at))  # A pair of the next change may have run since.
         refresh(copy, change, result["commit"])
+
+
+def finish(args):
+    """What stands between a finished edit and the queue, in one command, the cheapest reason for a refusal first. Every step
+    is about the same files, and nothing is submitted that a step did not see."""
+    if not SUBJECT.fullmatch((args.message or "").split("\n")[0]):
+        raise Refused("Give -m a conventional subject, for example: fix(nsh): keep the form header on one line")
+    closed = ROOT / "closed"
+    if closed.exists() and closed.read_text().strip() != os.environ.get("OPENCODE_SESSION_ID"):
+        raise Refused("Landings are paused. Your edits and loop commands still work.")
+    here = Path.cwd()
+    copy = Path(git("rev-parse", "--show-toplevel", cwd=here))
+    if args.pair and not (here / args.pair).is_file():
+        raise Refused(f"There is no scenario {args.pair} here")
+    options = [part for name in PAIR_OPTIONS if (value := getattr(args, name)) for part in (f"--{name}", value)]
+    if options and not args.pair:
+        raise Refused(f"{options[0]} belongs to a pair: name its scenario with --pair")
+    fetch()
+    base, change = read_change(args)
+    tree, took = git("rev-parse", f"{change}^{{tree}}"), []
+    changed = git("diff", "--name-only", "--no-renames", base, change).splitlines()
+    if not changed:
+        raise Refused("This copy has no edits")
+    if merged_main(args, base):
+        raise Refused("This copy merges main. Its checks would count what main brings as yours: play its pair and use `land submit`.")
+    rebase(base, change, git("rev-parse", TIP))  # Refuses what the queue could not merge.
+    client = git("show", f"{SOURCE}:tools/nsh-lab/loop/loop")
+
+    def stop(number, _):
+        raise SystemExit(128 + number)
+
+    def step(name, command, stops, cwd=here):
+        print(f"== {name}", flush=True)
+        started = time.time()
+        running = subprocess.Popen(command, cwd=cwd, stdin=subprocess.DEVNULL)
+        before = {number: signal.signal(number, stop) for number in (signal.SIGTERM, signal.SIGHUP)}
+        try:
+            code = running.wait()
+        finally:
+            # A pair whose author is gone would keep its room on the server.
+            if running.poll() is None:
+                running.terminate()
+            for number, handler in before.items():
+                signal.signal(number, handler)
+        took.append(f"{name} {time.time() - started:.0f}s")
+        if code in stops:
+            raise Refused(f"Stopped at: {name}. Nothing was submitted. Fix what is named above and run the same command again. "
+                          "If it names the server and no finding, only run it again.")
+        if snapshot(copy) != tree:
+            raise Refused(f"The files changed during: {name}. Nothing was submitted. Run the same command again, and edit the next change in another copy.")
+        return code
+
+    def loop(*arguments):
+        return [sys.executable, "-c", client, *arguments]
+    if not args.pair:
+        # Before minutes go into the other steps. `submit` looks at it again.
+        proof = read_json(ROOT / "pairs" / f"{tree}.json") or earlier_pair(copy, base, change, (args.same_drawing or "").strip())
+        if proof.get("differs"):
+            raise Refused("Your last pair reported differences. Fix them and name the scenario with --pair, or explain an expected one with `land submit --accept-diff 'reason'`.")
+    if any(path.startswith("tools/nsh-lab/loop/") and not path.endswith((".md", ".mjs")) for path in changed):
+        # The queue does not run them.
+        files = sorted((copy / "tools/nsh-lab/loop/tests").glob("test_*.py"))
+        step("tests of the loop", ["sh", "-c", 'for file; do "$0" -B "$file" || { echo "FAILED $file"; exit 1; }; done', sys.executable, *map(str, files)], {1}, copy)
+    if args.test:
+        code = step("test", loop("test", *args.test), {1, 2, 4})
+        if code == 5:
+            raise Refused("A test fails now and then, or failed in every run here while the clean commit passes sometimes. Nothing was submitted. Run its file several times "
+                          "and compare how often it fails. If your edit is not the cause, go on with this command without that file.")
+        if code:
+            raise Refused("The test did not finish, which says nothing about your change. Nothing was submitted. Run the same command again.")
+    step("types, lint, comments, file sizes", loop("gate", tree), {10})
+    if args.pair:
+        receipt = ROOT / "pairs" / f"{tree}.json"
+        code = step("pair", loop("pair", args.pair, *options), ())
+        proof = read_json(receipt)
+        if proof and proof.get("differs"):
+            raise Refused("The pair reported differences. Nothing was submitted. Fix them and run the same command again. If one is expected, this pair counts: "
+                          "`land submit -m '...' --accept-diff 'reason'`.")
+        if code or not proof:
+            raise Refused(f"The pair did not come to its end (code {code}). Nothing was submitted. The lines above say why: a step that did not find its part, or the server.")
+    print(f"Before the queue: {', '.join(took)}", flush=True)
+    submit(args, tree)
 
 
 def alone(copy, tree):
@@ -1695,6 +1781,14 @@ def main():
         command.add_argument("--accept-diff", help="why the difference from React is expected")
         command.add_argument("--same-drawing", help="why the edits after the last pair do not change what is drawn; goes into the commit message")
         command.set_defaults(run=submit, check=check)
+    whole = commands.add_parser("finish", allow_abbrev=False, help="the last steps of a change in one command: test, checks, pair, submit. Run it in the background")
+    whole.add_argument("-m", "--message", required=True, help="commit message")
+    whole.add_argument("--same-drawing", help="as for submit")
+    whole.add_argument("--test", nargs="+", metavar="FILE", help="the test files of this change")
+    whole.add_argument("--pair", metavar="SCENARIO", help="the scenario of `loop pair`. Without it the last pair of this copy has to count")
+    for name in PAIR_OPTIONS:
+        whole.add_argument(f"--{name}", help="as for `loop pair`")
+    whole.set_defaults(run=finish, check=False, copy=None, delta=None, accept_diff=None)
     commands.add_parser("publish", help="build the branch tip and show it").set_defaults(run=publish_tip)
     commands.add_parser("lead", help="internal: one round of the queue, started by a waiting submit").set_defaults(run=lead)
     commands.add_parser("warm", help="internal: compile the changes with new Rust that wait, started by a round").set_defaults(run=warm)

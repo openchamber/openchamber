@@ -44,6 +44,14 @@ For lab edits [refresh the inventory](DOCUMENTATION.md#update-the-inventory) bef
 ~/.openchamber-nsh/land/land submit -m "fix(nsh): describe the visible change"
 ```
 
+**Or take all last steps at once.** When the table of `loop compare` is empty, run this in the background and start the next task in another copy:
+
+```sh
+~/.openchamber-nsh/land/land finish -m "fix(nsh): describe the visible change" --test tests/ui/button.test.tsx --pair tools/nsh-lab/loop/scenarios/composer.mjs --only recall
+```
+
+It looks for a conflict with what has landed, runs the test, the checks of `loop gate` and the pair on the same files, and submits. It stops at the first failure and submits nothing then. Leave `--pair` out if the last pair of this copy still counts. For a merge of `main` use `submit`.
+
 `submit` first makes the checks of `loop gate`, unless this tree passed them already, and refuses a change with a finding. The queue then checks your change together with the others, builds, opens the app in Chrome and pushes. A failed check leaves your edits in place. After any edit, repeat the affected checks.
 
 **Do not wait for the landing.** Run `submit` in the background and start the next task at once, in another copy. It prints how long the last changes took from this command to the branch, usually minutes, and `land status` shows the same. A change with new Rust takes longer, because it [compiles first](land/README.md#new-rust). The command ends with the landed commit or with what to fix.

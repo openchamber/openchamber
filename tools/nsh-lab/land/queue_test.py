@@ -38,7 +38,34 @@ echo "verified $2"
 '''
 
 CLIENT = '''import os, subprocess, sys
+if sys.argv[1] in ("test", "pair"):
+    import json
+    from pathlib import Path
+    git = lambda *args: subprocess.run(["git", *args], check=True, stdout=subprocess.PIPE, text=True).stdout.strip()
+    home, words = Path(os.environ["NSH_LAND_HOME"]), " ".join(sys.argv[1:])
+    with open(home / "steps", "a") as log:
+        log.write(words + "\\n")
+    if "slow" in words:
+        import time
+        (home / "child").write_text(str(os.getpid()))
+        time.sleep(60)
+    if "edits" in words:
+        Path("packages/nsh/src/a.ts").write_text("edited meanwhile")
+    if sys.argv[1] == "test":
+        sys.exit(1 if "red" in words else 5 if "flaky" in words else 3 if "killed" in words else 0)
+    if "lost" in words:
+        sys.exit(1)
+    git("add", "-A")
+    tree = git("write-tree")
+    git("reset", "-q")
+    pictures = home / "pictures-of-a-pair"
+    (pictures / "scenario").mkdir(parents=True, exist_ok=True)
+    (home / "pairs" / f"{tree}.json").write_text(json.dumps(dict(tree=tree, tip="0" * 40, base=git("rev-parse", "HEAD"), copy=Path.cwd().name, scenarios=["a"], sides=["react", "nsh"],
+        arguments=sys.argv[2:], pictures=str(pictures), differs="differs" in words, rule="same " + Path.cwd().name)))
+    sys.exit(1 if "differs" in words else 0)
 if sys.argv[1] == "gate":
+    with open(os.environ["NSH_LAND_HOME"] + "/steps", "a") as log:
+        log.write("gate\\n")
     def names(word):
         return subprocess.run(["git", "grep", "-l", word, sys.argv[2], "--", "packages"], stdout=subprocess.PIPE, text=True).stdout
     print(names("LINT"))
@@ -689,6 +716,95 @@ if "sh" in sys.argv:
         self.assertEqual((code, tried), (1, ["test_ ", "test_ "]), said)
         self.assertIn("says nothing about your change", said)
         self.assertNotIn("test_", self.git("worktree", "list", cwd=self.home / "repo"))
+
+    def finish_with(self, name, text, *options):
+        """The answer of `land finish` in this copy, and the steps it took."""
+        land, copy, steps = str(self.home / "land"), self.home / "copies" / name, self.home / "steps"
+        if not copy.exists():
+            subprocess.run([land, "copy", name], env=self.env, check=True, stdout=subprocess.DEVNULL)
+        if text:
+            (copy / "packages/nsh/src/a.ts").write_text(text + "\n")
+        for scenario in ("a", "lost", "differs"):
+            (self.top / f"{scenario}.mjs").touch()
+        options = [str(self.top / option) if option.endswith(".mjs") else option for option in options]
+        steps.unlink(missing_ok=True)
+        done = subprocess.run([land, "finish", "-m", f"fix: {name}", *options], cwd=copy, env=self.env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=90)
+        return done.returncode, done.stdout, steps.read_text().replace(f"{self.top}/", "").splitlines() if steps.exists() else []
+
+    def test_finish_takes_the_last_steps_and_lands(self):
+        self.pairs()
+        code, said, steps = self.finish_with("whole", "new", "--pair", "a.mjs", "--only", "recall", "--test", "a.test.ts")
+        # `submit` asks for the checks again; the real client knows then that this tree passed them.
+        self.assertEqual((code, steps), (0, ["test a.test.ts", "gate", "pair a.mjs --only recall", "gate"]), said)
+        self.assertIn("Landed", said)
+        self.assertEqual(len(self.landed()), 2)
+
+    def test_finish_stops_at_the_first_step_that_fails(self):
+        self.pairs()
+        for word, text, options, expected in (
+                ("Stopped at: test", "new", ["--test", "red.test.ts", "--pair", "a.mjs"], ["test red.test.ts"]),
+                ("fails now and then", "new", ["--test", "flaky.test.ts", "--pair", "a.mjs"], ["test flaky.test.ts"]),
+                ("says nothing about your change", "new", ["--test", "killed.test.ts", "--pair", "a.mjs"], ["test killed.test.ts"]),
+                ("Stopped at: types, lint", "LINT", ["--pair", "a.mjs"], ["gate"]),
+                ("did not come to its end", "new", ["--pair", "lost.mjs"], ["gate", "pair lost.mjs"]),
+                ("reported differences", "new", ["--pair", "differs.mjs"], ["gate", "pair differs.mjs"]),
+                ("Your last pair reported differences", None, [], []),
+                ("There is no scenario", "new", ["--pair", "none.mjs"], []),
+                ("belongs to a pair", "new", ["--only", "recall"], []),
+                ("no completed React + NSH comparison", "other", [], [])):
+            with self.subTest(word):
+                if word.startswith("no completed"):
+                    shutil.rmtree(self.home / "pairs")
+                    (self.home / "pairs").mkdir()
+                code, said, steps = self.finish_with("whole", text, *options)
+                self.assertEqual((code, steps), (1, expected), said)
+                self.assertIn(word, said)
+        self.assertEqual(len(self.landed()), 1)
+
+    def test_finish_never_submits_files_that_a_step_did_not_see(self):
+        self.pairs()
+        code, said, steps = self.finish_with("whole", "new", "--test", "edits.test.ts", "--pair", "a.mjs")
+        self.assertEqual((code, steps), (1, ["test edits.test.ts"]), said)
+        self.assertIn("The files changed during: test", said)
+
+    def test_a_killed_finish_takes_its_step_along(self):
+        self.pairs()
+        land, copy, child = str(self.home / "land"), self.home / "copies/whole", self.home / "child"
+        subprocess.run([land, "copy", "whole"], env=self.env, check=True, stdout=subprocess.DEVNULL)
+        (copy / "packages/nsh/src/a.ts").write_text("new\n")
+        running = subprocess.Popen([land, "finish", "-m", "fix: whole", "--test", "slow.test.ts"] + ["--pair", str(self.top / "a/pictures/scenario/a.mjs")], cwd=copy, env=self.env,
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        def wait(done):
+            for _ in range(200):
+                if done():
+                    return True
+                time.sleep(0.1)
+        self.assertTrue(wait(lambda: child.exists() and child.read_text()))
+        running.terminate()
+        self.assertEqual(running.wait(20), 143)
+        self.assertTrue(wait(lambda: subprocess.run(["kill", "-0", child.read_text()], stderr=subprocess.DEVNULL).returncode))
+
+    def test_submit_after_finish_refuses_an_edit_that_came_between(self):
+        """A comment, which a plain submit lets through after its pair."""
+        self.pairs()
+        land = self.top / "seed/tools/nsh-lab/land/land.py"
+        land.write_text(land.read_text().replace("    submit(args, tree)\n", "    (copy / 'packages/nsh/src/a.ts').write_text('new\\n// late\\n')\n    submit(args, tree)\n"))
+        self.git("commit", "-qam", "late", cwd=self.top / "seed")
+        self.git("push", "-q", str(self.hub), "port/nsh", cwd=self.top / "seed")
+        code, said, _ = self.finish_with("whole", "new", "--pair", "a.mjs")
+        self.assertEqual(code, 1, said)
+        self.assertIn("The files changed after the last step", said)
+
+    def test_finish_names_a_conflict_before_it_takes_any_step(self):
+        self.pairs()
+        subprocess.run([str(self.home / "land"), "copy", "whole"], env=self.env, check=True, stdout=subprocess.DEVNULL)
+        seed = self.top / "seed"
+        (seed / "packages/nsh/src/a.ts").write_text("theirs\n")
+        self.git("commit", "-qam", "theirs", cwd=seed)
+        self.git("push", "-q", str(self.hub), "port/nsh", cwd=seed)
+        code, said, steps = self.finish_with("whole", "mine", "--test", "a.test.ts", "--pair", "a.mjs")
+        self.assertEqual((code, steps), (1, []), said)
+        self.assertIn("These files changed on the branch in the same places", said)
 
     def merge_by_hand(self, seed, edits):
         """Commits `seed` files, then one copy per edit, and gives the answers of the queue."""
