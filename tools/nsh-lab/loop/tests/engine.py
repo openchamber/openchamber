@@ -140,9 +140,11 @@ async def build(event, file, work, dependencies):
     return answer["reply"]
 
 
-async def execute(file, work, results, dependencies, logs):
+async def execute(file, work, results, dependencies, logs, opened):
     request = dict(protocol=5, bytecode_version="quickjs-ng-0.16.2+0fdea21/bc28/le", files=[str(file)],
                    work_dir=str(work), filter=None, trace=False, verbose=False, page_host=None)
+    # Others may open their page only in a later test, also through a helper.
+    pageless = file.suffix == ".ts" and not re.search(r"\bopen\(", file.read_text())
     host = await spawn(HOST, json.dumps(request))
     try:
         async for line in host.stderr:
@@ -157,6 +159,8 @@ async def execute(file, work, results, dependencies, logs):
             kind = event["nsh_test"]
             if kind == "build":
                 reply = await build(event, file, work, dependencies)
+                if event["kind"] == "app":
+                    opened()
                 try:
                     host.stdin.write(json.dumps(reply).encode() + b"\n")
                     await host.stdin.drain()
@@ -167,6 +171,8 @@ async def execute(file, work, results, dependencies, logs):
                         raise RuntimeError(f"native runner exited {host.returncode}") from None
                     raise Lost("the test host gave up waiting for its bundle, most likely because the worker was overloaded") from None
             elif kind == "result":
+                if pageless:
+                    opened()
                 result = event["result"]
                 if result["failure"] and logs:
                     result["logs"] = logs.copy()
@@ -186,12 +192,13 @@ async def execute(file, work, results, dependencies, logs):
         await stop(host)
 
 
-async def run(file, timeout):
+async def run(file, timeout, opened=lambda: None):
+    """`opened` is called once the page of this file is bundled, which takes most of the memory, or if it has none."""
     results, dependencies, logs = [], {file}, []
     with tempfile.TemporaryDirectory(dir=NSH / ".nsh") as scratch:
         try:
             async with asyncio.timeout(timeout):
-                await execute(file, Path(scratch), results, dependencies, logs)
+                await execute(file, Path(scratch), results, dependencies, logs, opened)
         except Exception as error:
             lost = isinstance(error, Lost)
             message = f"INFRASTRUCTURE: {error}" if lost else f"file exceeded {timeout}s" if isinstance(error, TimeoutError) else str(error) or repr(error)

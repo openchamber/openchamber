@@ -241,6 +241,18 @@ class MemoryTests(unittest.TestCase):
                 self.line.leave(place)
             self.assertEqual((len(self.line.past("pair")), self.line.running()), (remembered, []))
 
+    def test_a_paused_command_is_remembered_only_if_it_took_more_than_promised(self):
+        for peak, kept in ((2, []), (13, [(13, 3, [])])):
+            place = SimpleNamespace(name="chat", unit="nsh-loop-chat")
+            self.worker.wait_for_memory("types", place)
+            place.reserved[2].update(peak=peak, need=5, seconds=100, still=90, total=30, curve=[peak], stood=True)
+            with mock.patch.object(self.worker, "freeze", lambda *_: None):
+                self.line.leave(place)
+            self.assertEqual([(row["peak"], row["cores"], row["curve"]) for row in self.line.past("types")], kept)
+        others = [dict(place=f"other{number}", peak=3, cores=2, at=9, size=None) for number in range(9)]
+        self.line.history.joinpath("types.json").write_text(json.dumps([*others, *self.line.past("types"), *self.line.past("types")]))
+        self.assertEqual([self.line.usual("types", name)[0] for name in ("chat", "other1")], [self.worker.admission.MOST, 3], "only its own copy reserves more")
+
     def test_what_is_still_to_come(self):
         """All that is left of the reservation in the first seconds, a part of it later, and always the most that one may take."""
         held = {}
@@ -331,6 +343,9 @@ class MemoryTests(unittest.TestCase):
                 pause[0] = True
                 self.worker.wait_for_memory("types", place)
                 until(True)
+                row = place.reserved[2]
+                threading.Event().wait(1.5)
+                self.assertGreaterEqual(row["still"], 1)
                 ends()
                 until(False)
             self.assertIn("stands still until others end", self.said.getvalue())

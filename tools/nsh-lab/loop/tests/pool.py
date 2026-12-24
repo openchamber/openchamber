@@ -1,6 +1,6 @@
 """One pool of test processes for every copy on the worker.
 
-A test file takes about 0.3 GiB and up to 1.2 while it is bundled, and everything on the worker shares 34. More places
+A test file takes about 0.3 GiB and up to 1.4 while it is bundled, and everything on the worker shares 34. More places
 would only slow everybody down, because the processors are busy too. Each run keeps a locked ticket
 that says how many files it runs now. The lock goes with the process, so a run that dies gives its share back."""
 

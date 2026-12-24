@@ -15,6 +15,7 @@ from unittest.mock import patch
 
 import run
 from baseline import affected, classify, gate_failures, publish, racy, read, save, unsettled
+import engine
 from engine import Lost, check_killed
 from pool import LANDING, RECORD, Pool, shares
 
@@ -135,7 +136,7 @@ class UnreadTests(unittest.TestCase):
                 (root / name).parent.mkdir(parents=True, exist_ok=True)
                 (root / name).write_text(name)
 
-            async def once(file, _):
+            async def once(file, *_):
                 return [dict(name="works", status="Passed", failure=None, elapsed=time.time())], [file.name, f"packages/nsh/.nsh/tmp{time.time()}/a.run.js", *(["optional.md"] if file.name == "b.ts" else [])]
 
             with patch.dict(os.environ, NSH_TEST_POOL=str(root / "pool"), LOOP_WORK=str(root / "work/copy")), \
@@ -149,6 +150,32 @@ class UnreadTests(unittest.TestCase):
         self.assertEqual([(row["file"], row["copy"], row["passed"]) for row in rows], [("a.ts", "copy", True), ("b.ts", "copy", True)] * 4)
         self.assertEqual([[len({row[key] for row in rows if row["file"] == file}) for key in ("inputs", "result")] for file in ("a.ts", "b.ts")], [[2, 1], [2, 1]])
 
+    def test_only_a_few_files_bundle_at_once_and_then_all_run_together(self):
+        for copy, most in (("chat", run.BUNDLING), (None, 8)):
+            state = dict(bundling=0, running=0, bundled=0, ran=0)
+
+            async def once(file, _, opened):
+                def more(key, number, top):
+                    state[key] += number
+                    state[top] = max(state[top], state[key])
+                more("bundling", 1, "bundled")
+                more("running", 1, "ran")
+                await run.asyncio.sleep(0.02)
+                more("bundling", -1, "bundled")
+                if file.name != "never":  # A file that fails before it has a page must not keep the place.
+                    opened()
+                    opened()
+                    await run.asyncio.sleep(0.3)
+                more("running", -1, "ran")
+                return [], []
+
+            with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, NSH_TEST_POOL=folder), patch.multiple(run, run=once):
+                os.environ.pop("LOOP_WORK", None)
+                if copy:
+                    os.environ["LOOP_WORK"] = f"{folder}/{copy}"
+                report = run.asyncio.run(run.suite(["never", *map(str, range(11))], 8, 1))
+            self.assertEqual((len(report), state["bundled"], state["ran"]), (12, most, 8), copy or "a landing")
+
     def test_a_long_run_says_how_far_it_is(self):
         async def once(*_):
             await run.asyncio.sleep(0.05)
@@ -160,6 +187,51 @@ class UnreadTests(unittest.TestCase):
         self.assertEqual(len(report), 3)
         self.assertIn("0 of 3 files done", said.getvalue())
         self.assertIn("2 of 3 files done", said.getvalue())
+
+
+class OpeningTests(unittest.TestCase):
+    def test_the_place_is_free_once_the_page_is_bundled(self):
+        """The real `execute` with a made-up test host."""
+        result = dict(nsh_test="result", result=dict(name="works", status="Passed", failure=None))
+        test_file, app = (dict(nsh_test="build", kind=kind, entry="x") for kind in ("test_file", "app"))
+        for name, text, events, expected in (
+                ("a.test.tsx", "", [test_file, app, result], ["test_file", "app", "opened"]),
+                ("a.test.tsx", "", [test_file, result, app, result], ["test_file", "app", "opened"]),  # Its first test needs no page.
+                ("a.test.ts", 'await open("x")', [test_file, result, app], ["test_file", "app", "opened"]),
+                ("a.test.ts", "", [test_file, result], ["test_file", "opened"]), ("a.test.tsx", "", [test_file, result], ["test_file"])):
+            did = []
+
+            class Host:
+                returncode, stdin = 0, SimpleNamespace(write=lambda _: None)
+
+                async def wait(self):
+                    return 0
+
+                async def communicate(self):
+                    return None, None
+
+                @property
+                async def stderr(self):
+                    for event in events:
+                        yield json.dumps(event).encode()
+
+            async def drain():
+                return None
+
+            async def spawn(*_, **__):
+                host = Host()
+                host.stdin.drain = drain
+                return host
+
+            async def build(event, *_):
+                did.append(event["kind"])
+                return {}
+
+            with tempfile.TemporaryDirectory() as folder, patch.multiple(engine, spawn=spawn, build=build):
+                file = Path(folder) / name
+                file.write_text(text)
+                run.asyncio.run(engine.execute(file, Path(folder), [], set(), [], lambda: did.append("opened")))
+            self.assertEqual(did, expected, name)
 
 
 class LostTests(unittest.TestCase):
@@ -631,7 +703,7 @@ class RaceTests(unittest.TestCase):
         """A whole record of 200 files after a landing that changed the runner."""
         files = {f"packages/nsh/f{number:03}.test.ts" for number in range(200)}
         baseline, played = {file: self.row() for file in files}, []
-        async def once(path, _):
+        async def once(path, *_):
             played.append(path.name)
             return self.row(ending)["results"], ["dep", f"packages/nsh/.nsh/tmp{len(played)}/{path.name}.run.js"]
         (self.folder / "changes.json").write_text(json.dumps([self.RUNNER]))

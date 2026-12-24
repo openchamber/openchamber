@@ -93,11 +93,12 @@ class Line:
         """GiB, processors and seconds to the peak that this command will probably take. An earlier run in the same copy counts
         most, but never for less than half of the others took: the next one may do more. One of the same `size` tells more: a pair
         with as many sides, a test run with as few files."""
-        rows = self.past(kind)
+        past = self.past(kind)
         def sized(row):  # A kit of before 24 December wrote the sides of a pair, or nothing.
             return row.get("size", row.get("sides")) or 0
         # Its own runs count whatever their size, unless they were larger.
-        own = [row["peak"] for row in rows if row["place"] == name and not (size and sized(row) > size)][-3:]
+        own = [row["peak"] for row in past if row["place"] == name and not (size and sized(row) > size)][-3:]
+        rows = [row for row in past if not row.get("stood")]
         alike = [row for row in rows if size and sized(row) == size]
         rows = alike if len(alike) >= ENOUGH else rows
         peaks = sorted(row["peak"] for row in rows)
@@ -383,6 +384,7 @@ class Line:
                     print("The machine has almost no memory left, so this command stands still until others end" if still else "This command goes on", file=sys.stderr, flush=True)
             held = still
             row["stood"] = row.get("stood", False) or still
+            row["still"] = row.get("still", 0) + still
 
     def past_peak(self, place):
         """The command says that its large steps are behind it. From now on little is held back for it."""
@@ -399,14 +401,15 @@ class Line:
         thread.join(5)
         if row.get("stood"):
             self.go_on(row["units"])
-        # A pause is no part of a curve, and a profile or a timing is no example for the pairs that would reserve by it.
-        if row["peak"] and row.get("seconds", 0) >= 2 and not row.get("stood") and not (row["kind"] == "pair" and getattr(place, "no_example", False)):
+        # A pause is no part of a curve. But a command that took more than it was promised can have caused the pause, and the next one in
+        # the same copy needs more: on 24 December test runs of 12 and 13 GiB had 5. Others don't pay for it: usual() leaves it out for them. A profile or a timing is no example for pairs that would reserve by it.
+        if row["peak"] and row.get("seconds", 0) >= 2 and (not row.get("stood") or row["peak"] > row["need"]) and not (row["kind"] == "pair" and getattr(place, "no_example", False)):
             self.history.mkdir(parents=True, exist_ok=True)
             with self.locked():
                 rows = self.past(row["kind"])[1 - KNOWN:]
                 self.build.write(self.history / f"{row['kind']}.json", json.dumps([*rows, dict(
-                    place=row["place"], peak=round(row["peak"], 2), at=round(row.get("at", 0)), cores=round(row["total"] / row["seconds"], 2), size=row["size"],
-                    need=round(row["need"], 2), seconds=round(row["seconds"]), curve=[round(most, 2) for most in row["curve"]],  # The most in each of PARTS.
+                    place=row["place"], peak=round(row["peak"], 2), at=round(row.get("at", 0)), cores=round(row["total"] / max(1, row["seconds"] - row.get("still", 0)), 2), size=row["size"], **({"stood": True} if row.get("stood") else {}),
+                    need=round(row["need"], 2), seconds=round(row["seconds"]), curve=[] if row.get("stood") else [round(most, 2) for most in row["curve"]],  # The most in each of PARTS.
                     **({"sides": row["size"]} if row["kind"] == "pair" else {}))]))  # Kits of 24 December read this name.
         path.unlink(missing_ok=True)
         (self.live / path.name).unlink(missing_ok=True)

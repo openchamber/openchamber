@@ -31,6 +31,9 @@ REPEATED = 40
 ARCHIVE = "packages/nsh/tools/test-layouts/react.jsonl.xz"
 # The part of the processors that must be free before a record repeats what can wait, and how many files it repeats between two looks.
 SPARE, BATCH = 0.6, 32
+# Files that bundle their page at the same time. One takes up to 1.4 GiB for 8 to 17 seconds. On 24 December ten that started together
+# took 13 GiB of the 34 that everybody shares, and the lab had to pause nine commands of others. After that a file needs 0.3 GiB.
+BUNDLING = 4
 # This run ends with that when the clean base has to say something first. The worker asks it and starts the run again with `--answered`.
 ASKS = 6
 # Set for an author at work, who wants to know after one run what failed.
@@ -132,16 +135,27 @@ async def suite(files, jobs, timeout, journal=None):
             async with gate:
                 if not left:
                     return
-                await turn(pool)
+                await bundling.acquire()  # Before the turn: whoever waits here holds no place in the pool.
+                try:
+                    await turn(pool)
+                except BaseException:
+                    bundling.release()
+                    raise
                 file = left.pop(0)
+            waits = [bundling]
+
+            def opened():
+                while waits:
+                    waits.pop().release()
             try:
-                await one(file)
+                await one(file, opened)
             finally:
+                opened()
                 pool.give(min(jobs, pool.state["held"] - 1 + len(left)))
 
-    async def one(file):
+    async def one(file, opened):
         start = time.monotonic()
-        results, deps = await run(ROOT / file, timeout)
+        results, deps = await run(ROOT / file, timeout, opened)
         report[file] = dict(results=results, deps=deps, seconds=round(time.monotonic() - start, 2))
         if "LOOP_WORK" in os.environ and deps:
             await asyncio.to_thread(note_inputs, copy, file, report[file])
@@ -157,6 +171,8 @@ async def suite(files, jobs, timeout, journal=None):
             print(f"{len(report)} of {len(files)} files done", flush=True)
 
     with Pool(os.environ.get("NSH_TEST_POOL", TOOLS.parent / "test-pool"), copy, min(jobs, len(left))) as pool:
+        # A landing has memory of its own, and everybody waits for it.
+        bundling = asyncio.Semaphore(jobs if copy == LANDING else min(jobs, BUNDLING))
         gate, telling = asyncio.Lock(), asyncio.ensure_future(progress())
         try:
             await asyncio.gather(*(worker(pool, gate) for _ in range(min(jobs, len(left)))))
