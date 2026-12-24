@@ -80,6 +80,29 @@ test('the server says whether this window may send a typed value, and a server o
   }
 });
 
+test('a connection read the server failed is read again rather than judged by the window\'s address, and one OpenCode answered in its place is an older server', async () => {
+  const realFetch = globalThis.fetch;
+  let answer = () => json(200, '{}');
+  globalThis.fetch = Object.assign(async () => answer(), realFetch);
+  try {
+    configureRuntimeUrlResolver({ apiBaseUrl: 'https://hub.example.com' });
+    const read: Array<[number, boolean | null]> = [];
+    for (const [status, body] of [[401, '{"error":"sign in"}'], [403, '{"error":"forbidden"}'], [500, 'Internal Server Error'], [502, 'Bad Gateway'], [503, '{"error":"proxy"}']] as const) {
+      answer = () => json(status, body);
+      read.push([status, (await readSecretConnection())?.canSendValues ?? null]);
+    }
+    expect(read).toEqual([[401, null], [403, null], [500, null], [502, null], [503, null]]);
+
+    answer = () => new Response('<!doctype html><title>OpenCode</title>', { status: 200, headers: { 'content-type': 'text/html' } });
+    expect((await readSecretConnection())?.canSendValues).toBe(true);
+    configureRuntimeUrlResolver({ apiBaseUrl: 'http://192.168.1.36:3631' });
+    expect((await readSecretConnection())?.canSendValues).toBe(false);
+  } finally {
+    globalThis.fetch = realFetch;
+    configureRuntimeUrlResolver({});
+  }
+});
+
 test('a typed value leaves only on the connection the server allowed it on, and a decline, a confirmation or a Forget leaves on any', async () => {
   const sent: string[] = [];
   const realFetch = globalThis.fetch;
