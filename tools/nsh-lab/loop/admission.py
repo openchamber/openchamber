@@ -77,11 +77,15 @@ class Line:
         own = [row["peak"] for row in rows if row["place"] == name and not (size and sized(row) > size)][-3:]
         alike = [row for row in rows if size and sized(row) == size]
         rows = alike if len(alike) >= ENOUGH else rows
+        peaks = sorted(row["peak"] for row in rows)
+        if rows is alike and len(rows) <= 10:
+            # Nine tenths of so few is all of them. One test run took 9 GiB, and all large ones then waited for as much.
+            peaks.pop()
         if len(rows) < ENOUGH:
             return USUAL[kind]
         # One that once took all the memory must still start again. The spare part covers what is above this.
         most = 1.25 * self.spare()
-        peak = max(*own, share([row["peak"] for row in rows], 0.5)) if own else share([row["peak"] for row in rows], 0.9)
+        peak = max(*own, share(peaks, 0.5)) if own else share(peaks, 0.9)
         # Never more than half of the processors, or a kind that once had the machine for itself waits until it is empty.
         return min(peak, most), min(share([row["cores"] for row in rows], 0.5), os.cpu_count() / 2), share([row["at"] for row in rows], 0.9)
 
@@ -246,7 +250,7 @@ class Line:
             if self.log.stat().st_size > 5e6:
                 self.log.replace(self.log.with_name("waits-old.jsonl"))
         with self.log.open("a") as log:
-            log.write(json.dumps(dict(t=round(time.time(), 1), kind=mine["kind"], place=mine["place"], waited=round(waited, 1), memory=round(memory / max(1, len(looks)), 2), line=waiting, idle=round(idle, 2), **({"moved": True} if moved else {}))) + "\n")
+            log.write(json.dumps(dict(t=round(time.time(), 1), kind=mine["kind"], place=mine["place"], waited=round(waited, 1), memory=round(memory / max(1, len(looks)), 2), line=waiting, idle=round(idle, 2), size=mine["size"], need=round(mine["need"], 2), **({"moved": True} if moved else {}))) + "\n")
 
     def reserve(self, place, mine, units):
         self.reserved.mkdir(parents=True, exist_ok=True)

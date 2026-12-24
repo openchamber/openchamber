@@ -122,6 +122,11 @@ class MemoryTests(unittest.TestCase):
         self.line.history.mkdir(parents=True, exist_ok=True)
         (self.line.history / "test.json").write_text(json.dumps(rows))
         self.assertEqual([self.line.row("test", "new", size=size)["need"] for size in (1, 2, 3, None)], [0.9, 1.1, 3.5, 3.5])
+        one = dict(place="big", peak=8, cores=1, at=1, size=3)
+        for more, need in (([one], 3.5), ([one, one], 8), ([one] + rows[-5:], 3.5)):
+            (self.line.history / "test.json").write_text(json.dumps(rows + more))
+            self.assertEqual(self.line.row("test", "new", size=3)["need"], need, len(more))
+        self.assertEqual(self.line.row("test", "big", size=3)["need"], 8, "what it took itself counts")
 
     def test_a_compile_for_declarations_reserves_less_than_others(self):
         place, seen = SimpleNamespace(folder=self.root, size={"pair": 3}, read=lambda: {"rust": "tip"}), []
