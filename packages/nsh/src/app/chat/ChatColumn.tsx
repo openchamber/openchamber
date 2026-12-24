@@ -298,7 +298,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
     directory: () => props.directory,
     pins: () => pins(),
     selecting: selection.active,
-    view: () => view,
+    view: () => view, findingPlace: entry.findingPlace, showsPlaceholder: () => showsPlaceholder(),
     showView: (next) => { view = next; },
     showAtEnd: atEnd.set,
     showScrolled: scrolledOffTop.set,
@@ -743,7 +743,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
             {showsPlaceholder() && !expandedInput() ? placeholder() : null}
             <View
               testID={part("timeline")}
-              class={showsPlaceholder() || expandedInput() ? "hidden" : `relative min-h-0 flex-1 ${entry.findingPlace() ? "opacity-0" : ""}`}
+              class={showsPlaceholder() || expandedInput() ? "hidden" : "relative min-h-0 flex-1"}
               onLayout={({ bounds }) => timelineHasLayout.set(bounds.size.height > 0)}
             >
               <Each of={chats.owners()} key={(owner) => owner}>{chats.mount}</Each>

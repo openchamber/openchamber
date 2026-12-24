@@ -91,7 +91,7 @@ export const scenarios = [{
       drawn.push(`${row.title}: ${shown}`)
       console.log(`${kind.padEnd(5)} first ${row.title}: shows ${came?.first} ms, whole ${came?.last} ms, longest frame ${seen.gap}${skeleton ? ", skeleton" : ""}${empty ? `, empty for ${empty} ms from ${seen.frames[blank][0]}` : ""}, late ${came?.late.slice(0, 5).map(([name, at]) => `${name}@${at}`).join(" | ") || "nothing"}`)
       if (!shown || !came) wrong.push(`${row.title} never came`)
-      if (skeleton) wrong.push(`${row.title} was a skeleton first`)
+      if (skeleton || empty) wrong.push(`${row.title} was ${skeleton ? "a skeleton" : `empty for ${empty} ms`} first`)
     }
     note("chats", drawn)
     await shot("first")

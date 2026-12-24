@@ -9,6 +9,7 @@ import { keptTranscript, whileShown, type ShownTranscript } from "../../stores/k
 import { KEPT_CHATS } from "../../stores/row-snapshot";
 import type { TranscriptStore } from "../../stores/transcript";
 import type { resolvePromptSession } from "./chat-data";
+import { chatLeftOnScreen } from "./chat-left-on-screen";
 
 type ContextsOf = ReturnType<typeof createMessageContexts>;
 type Place = { view: TranscriptView | null; atEnd: boolean; scrolled: boolean; topTurn: string | null };
@@ -40,6 +41,8 @@ export function createKeptChats(input: RowScope & {
   transcript: TranscriptStore;
   contextsOf: ContextsOf;
   view: () => TranscriptView | null;
+  findingPlace: Accessor<boolean>;
+  showsPlaceholder: () => boolean;
   showView: (view: TranscriptView | null) => void;
   showAtEnd: (atEnd: boolean) => void;
   showScrolled: (scrolled: boolean) => void;
@@ -58,11 +61,20 @@ export function createKeptChats(input: RowScope & {
     return [...recent].sort();
   }, (one, other) => one.join() === other.join());
 
+  const covering = chatLeftOnScreen({
+    session: () => transcript.session()?.id ?? null,
+    findingPlace: input.findingPlace,
+    showsPlaceholder: input.showsPlaceholder,
+    hasRows: () => transcript.rows().length > 0,
+  });
+
   const mount = (owner: Accessor<string>) => {
     const id = untracked(owner);
     const kept = id !== NATIVE;
     const shown = memo(() => !kept || transcript.session()?.id === id);
     const current = memo(() => shown() && (!kept || input.sessionId() === id));
+    const placing = memo(() => shown() && input.findingPlace());
+    const covers = memo(() => !shown() && covering() === id);
     const place: Place = { view: null, atEnd: true, scrolled: false, topTurn: null };
     places.set(id, place);
     cleanup(() => {
@@ -103,7 +115,7 @@ export function createKeptChats(input: RowScope & {
       onTopTurn: (turnId) => { place.topTurn = turnId; whenShown(() => input.showTopTurn(turnId)); },
     });
     return (
-      <View class={!kept ? "min-h-0 flex-1" : shown() ? "absolute inset-0" : "invisible pointer-events-none absolute inset-0"} accessibilityElementsHidden={!shown()}>
+      <View class={`${!kept ? "min-h-0 flex-1" : shown() ? "absolute inset-0" : covers() ? "pointer-events-none absolute inset-0" : "invisible pointer-events-none absolute inset-0"} ${placing() ? "pointer-events-none opacity-0" : ""}`} accessibilityElementsHidden={!shown()}>
         {chat}
       </View>
     );
