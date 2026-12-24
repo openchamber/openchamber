@@ -17,7 +17,7 @@ index 8d2fab5..c5f16b1 100644
  .nsh-screen { isolation: isolate; }
  /* Modals: transparent layers over the root; what shows is the app's. */
 -.nsh-modal { transition: transform .35s cubic-bezier(.2,.8,.2,1), opacity .25s ease; z-index: 100; }
-+.nsh-modal { transition: transform .35s cubic-bezier(.2,.8,.2,1), opacity .15s ease-out; z-index: 100; }
++.nsh-modal { --nsh-fade: opacity; transition: opacity .15s cubic-bezier(0,0,.2,1), transform .35s cubic-bezier(.2,.8,.2,1); z-index: 100; }
  /* Overlays above the modals (layer="top", a toast over a dialog): over their layers and backdrops, under the
     alerts' (.nsh-dialog-backdrop). */
  .nsh-root > .nsh-top-layer { z-index: 200; }
