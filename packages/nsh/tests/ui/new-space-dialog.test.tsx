@@ -153,7 +153,9 @@ describe("NewSpaceDialog", () => {
     await app.waitFor("id:new-space-place-1");
     await app.type(DOMAIN, "registry.npmjs.org,");
     await app.press("id:new-space-place-1");
-    expect(app.accessibility("id:new-space-place-1")).toMatchObject({ role: "radio", name: "Workshop" });
+    expect(app.accessibility("id:new-space-place-1")).toMatchObject({ role: "button", name: "Workshop", pressed: "true" });
+    expect(app.accessibility("id:new-space-place-1-radio")).toMatchObject({ role: "radio", name: "Workshop", checked: "true" });
+    expect(app.accessibility("id:new-space-place-0-radio")).toMatchObject({ role: "radio", checked: "false" });
     expect(app.enabled("id:new-space-network-allowlist")).toBe(false);
     expect(app.texts().some((text) => text.includes("Keys and logins are stored on Workshop"))).toBe(true);
     await app.press("id:new-space-submit");

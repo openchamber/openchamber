@@ -56,7 +56,8 @@ describe("ProjectSettingsPanel", () => {
   test("editing the project name passes the new label to the owner", async () => {
     const app = await openUnit(PANEL);
     const name = `id:${PANEL}-header-name`;
-    expect(app.accessibility(name)?.label).toBe("Project name");
+    expect(app.accessibility(`${name} >> label:Project name`)?.label).toBe("Project name");
+    await app.clear(name);
     await app.type(name, "Revised name");
     expect(app.value(name)).toBe("Revised name");
     expect(probeCount(app, "save:Revised name")).toBe(1);

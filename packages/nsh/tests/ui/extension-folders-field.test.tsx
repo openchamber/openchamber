@@ -42,7 +42,7 @@ describe("ExtensionFoldersField", () => {
     expect(app.accessibility("id:extension-folders-field-folders-field-folder-0-path")?.name).toBe("~/projects/work");
     const remove = app.accessibility("id:extension-folders-field-folders-field-folder-0-remove");
     expect({ role: remove?.role, name: remove?.name }).toEqual({ role: "button", name: "Remove ~/projects/work" });
-    expect(app.accessibility("id:extension-folders-field-folders-field-input")?.name).toBe("Folder to limit the extension to");
+    expect(app.accessibility("id:extension-folders-field-folders-field-input >> label:Folder to limit the extension to")?.name).toBe("Folder to limit the extension to");
   });
 
   test("a long folder is cut short so its remove button stays inside the column", async () => {

@@ -61,7 +61,7 @@ describe("McpAdvancedSharingFields", () => {
     expect(app.accessibility(`id:${id}-codemode`)?.name).toBe("Code mode");
     expect(app.accessibility(`id:${id}-pool`)?.role).toBe("combobox");
     expect(app.accessibility(`id:${id}-pool`)?.name).toBe("Share across directories");
-    expect(app.accessibility(`id:${id}-cwd`)?.name).toBe("Working directory");
+    expect(app.accessibility(`id:${id}-cwd >> label:Working directory`)?.name).toBe("Working directory");
     expect(app.accessibility(`id:${id}-codemode`)?.disabled).toBe(false);
   });
 

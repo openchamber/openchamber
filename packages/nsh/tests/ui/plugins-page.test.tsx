@@ -1,6 +1,7 @@
 import { expectReactBox } from "../helpers/react-box";
 import { expect, test } from "nsh/test";
 
+import { PROBE_KEY } from "../../harness/probe";
 import { fixtureContent, fixturePluginEntry, fixturePluginFile, fixtureProjectEntry } from "../../src/ui/plugins-page.states";
 import reactDark from "../../units/plugins-page/react.dark.layout.json";
 import reactLight from "../../units/plugins-page/react.light.layout.json";
@@ -28,13 +29,14 @@ for (const [theme, reference] of [["light", reactLight], ["dark", reactDark]] as
 test("the current draft is carried on blur, invalid JSON is visible, and selection replaces the draft", async () => {
   const app = await openUnit("plugins-page");
   const options = id("options-field");
-  expect(app.accessibility(options)?.role).toBe("textbox");
+  expect(app.accessibility(options)?.name).toBe("Options (JSON)");
+  await app.drag(options, { x: 0, y: 0 }, { hold: 0 });
   await app.type(options, "oops");
   expect(app.value(options)).toContain("oops");
   expect(app.count(id("invalid"))).toBe(1);
   const draft = app.value(options);
   await app.press(id("delete"));
-  expect(probeCount(app, `entry:${fixturePluginEntry.id}:${fixturePluginEntry.spec}:${draft}`)).toBe(1);
+  expect((app.storage()[PROBE_KEY] ?? "").split(`entry:${fixturePluginEntry.id}:${fixturePluginEntry.spec}:${draft}`)).toHaveLength(2);
   await app.keyboard.press("escape");
   await app.press(state("project-entry"));
   expect(app.value(options)).toBe(JSON.stringify(fixtureProjectEntry.options, null, 2));
@@ -60,7 +62,8 @@ test("load, stale and failure states cannot submit a file from the previous scop
 test("delete confirmation is dismissible until the original target is submitted", async () => {
   const app = await openUnit("plugins-page");
   await app.press(id("delete"));
-  expect(app.accessibility(id("confirm"))?.role).toBe("dialog");
+  expect(app.accessibility("role:dialog")).toMatchObject({ role: "dialog", name: "Delete plugin" });
+  expect(app.count(`role:dialog >> ${id("confirm")}`)).toBe(1);
   await app.press(id("cancel"));
   expect(app.count(id("confirm"))).toBe(0);
   await app.press(id("delete"));

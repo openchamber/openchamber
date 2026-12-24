@@ -61,7 +61,7 @@ describe("MCP settings grid", () => {
   test("search includes local commands and remote URLs, hides Add, and reports no matches", async () => {
     const local = await openCase("search-local-command");
     const search = target("search-local-command-toolbar-search");
-    expect(local.accessibility(search)?.name).toBe(t("settings.mcp.grid.searchPlaceholder"));
+    expect(local.accessibility(`${search} >> label:${t("settings.mcp.grid.searchPlaceholder")}`)?.name).toBe(t("settings.mcp.grid.searchPlaceholder"));
     expect(local.count(target("search-local-command-row-workspace"))).toBe(1);
     expect(local.count(target("search-local-command-row-docs"))).toBe(0);
     expect(local.count(target("search-local-command-add"))).toBe(0);
