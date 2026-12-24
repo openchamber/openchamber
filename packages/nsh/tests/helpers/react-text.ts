@@ -103,6 +103,13 @@ export function inCapitals(nodes: readonly ReactNode[], headings: readonly strin
   }));
 }
 
+/** React's textContent also keeps an effort as written, "High", while CSS draws it in small letters. `states` are the ids of the states that can show one. */
+export function effortsInSmallLetters(nodes: readonly ReactNode[], states: readonly { id: string }[]): ReactNode[] {
+  const efforts = nodes.filter((node) => node.text && states.some(({ id }) => node.testID === `${id}-variant-label`));
+  expect(efforts.length).toBeGreaterThan(0);
+  return nodes.map((node) => efforts.includes(node) ? { ...node, text: node.text?.toLowerCase() } : node);
+}
+
 /** Requires every text of a React layout on screen. React joins the texts a test id holds and
  * leaves out those under a nested test id; NSH lists each on its own and keeps an input's text in
  * its value. `hidden` lists the words React draws for screen readers alone, such as a cross's

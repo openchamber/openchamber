@@ -1,6 +1,6 @@
 import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
-import { expectReactText } from "../helpers/react-text";
+import { expectReactTexts } from "../helpers/react-text";
 import type { App } from "nsh/test";
 
 import { assistantTurnFooterStates } from "../../src/ui/assistant-turn-footer.states";
@@ -46,8 +46,18 @@ describe("AssistantTurnFooter", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("assistant-turn-footer");
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
+    expectReactTexts(app, reactLight.nodes);
+  });
+
+  test("a narrow footer keeps the model's name and drops the effort and the agent, as React does", async () => {
+    const app = await openUnit("assistant-turn-footer");
+    const narrow = id("narrow");
+    const shown = () => ["effort", "agent", "duration"].filter((part) => app.count(`id:${narrow}-${part}`) === 1);
+    const drawn = ["effort", "agent", "duration"].filter((part) => reactLight.nodes.some((node: { testID: string | null }) => node.testID === `${narrow}-${part}`
+      && node.bounds.width > 0));
+    expect(drawn).toEqual(["duration"]);
+    expect(shown()).toEqual(drawn);
+    expect(app.texts()).toContain("A model with a remarkably long display name from a custom provider");
   });
 
   test("the facts show the model, its effort, the agent and the duration", async () => {

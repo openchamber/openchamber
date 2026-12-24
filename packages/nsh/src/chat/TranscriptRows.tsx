@@ -27,7 +27,7 @@ import { select } from "../state/bind";
 import type { PartSearchStore } from "../stores/transcript-search";
 import { GeneratedJsonResultCard } from "../ui/generated-json-result-card";
 import { ErrorContent } from "../ui/assistant-message-body";
-import { AssistantTurnFooterFacts } from "../ui/assistant-turn-footer";
+import { AssistantTurnFooterFactsRow } from "../ui/assistant-turn-footer";
 import { Checkbox } from "../ui/checkbox";
 import { DiffCount } from "../ui/diff-count/diff-count";
 import { OpenSubtaskButton } from "../ui/open-subtask-button";
@@ -764,19 +764,18 @@ export function FooterRow(props: { row: () => Of<"footer">; directory?: () => st
       {props.errorOnly ? (props.turn?.().turnId ? <View class="h-2" /> : null) : <View class="mt-2 mb-1 select-none pb-2">
         {/* React's footer keeps its changed-files row mounted under the facts row, so its column
             always spends the 1.5 gap on it; with no row here the footer would stand 6px shorter. */}
-        <View class="mb-1.5 min-w-0 flex-row items-center gap-3">
-          <View class={`min-w-0 shrink flex-row items-center whitespace-nowrap text-muted-foreground ${phoneSurface() ? "text-[16px] leading-[23px]" : META}`}>
-            <AssistantTurnFooterFacts
-              modelName={model().name}
-              providerID={props.row().providerId}
-              agentName={props.row().agent || undefined}
-              effortLabel={model().variant ? shownEffortLabel(model().variant) : null}
-              durationText={duration()}
-              timestamp={null}
-            />
-          </View>
+        <AssistantTurnFooterFactsRow
+          class="mb-1.5"
+          factsClass={phoneSurface() ? "text-[16px] leading-[23px]" : META}
+          modelName={model().name}
+          providerID={props.row().providerId}
+          agentName={props.row().agent || undefined}
+          effortLabel={model().variant ? shownEffortLabel(model().variant) : null}
+          durationText={duration()}
+          timestamp={null}
+        >
           {props.actions}
-        </View>
+        </AssistantTurnFooterFactsRow>
         <FooterChangedFiles files={() => props.row().changedFiles} directory={props.directory} turn={props.turn} />
       </View>}
     </>

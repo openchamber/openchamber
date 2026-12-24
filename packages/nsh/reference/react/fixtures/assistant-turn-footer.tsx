@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 
 import { Icon } from "@/components/icon/Icon";
 import { AssistantTurnFooter } from "@/components/chat/message/body/AssistantTurnFooter";
+import { useFactsFit } from "@/components/chat/message/useFactsFit";
 import { Button } from "@/components/ui/button";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { ThemeSystemProvider } from "@/contexts/ThemeSystemContext";
@@ -21,6 +22,7 @@ const noop = () => {};
 function Footer({ state }: { state: AssistantTurnFooterState }) {
   const [open, setOpen] = useState(false);
   const factsRef = useRef<HTMLDivElement | null>(null);
+  useFactsFit(factsRef);
   return (
     <AssistantTurnFooter
       footerFactsRef={factsRef}

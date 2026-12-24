@@ -1,8 +1,10 @@
 import { expectReactBox } from "../helpers/react-box";
+import { expectReactTexts } from "../helpers/react-text";
 import { describe, expect, test } from "nsh/test";
 
 import reactDark from "../../units/theme-catalog-dialog/react.dark.layout.json";
 import reactLight from "../../units/theme-catalog-dialog/react.light.layout.json";
+import { t } from "../../src/lib/i18n";
 import { openUnit, probeCount } from "../helpers/open-unit";
 
 const ID = "theme-catalog-dialog";
@@ -34,9 +36,8 @@ describe("ThemeCatalogDialog", () => {
   test("shows React's texts", async () => {
     const app = await openUnit(ID);
     await app.waitUntil(() => app.count(`id:${ID}-result-${RESULT}`) === 1);
-    const texts = app.texts();
-    expect(reactLight.nodes.some((node: { text?: string | null }) => Boolean(node.text))).toBe(true);
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    // The search step says its title and hint to screen readers alone.
+    expectReactTexts(app, reactLight.nodes, ["Close", "Browse themes", t("settings.themeImport.catalogHint")]);
   });
 
   test("the catalog loads at once with an empty query and lists each extension with its publisher", async () => {

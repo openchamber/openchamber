@@ -1,4 +1,5 @@
 import { expectReactBox } from "../helpers/react-box";
+import { expectReactTexts } from "../helpers/react-text";
 import { describe, expect, test } from "nsh/test";
 
 import { t } from "../../src/lib/i18n";
@@ -29,10 +30,10 @@ describe("DirectoryExplorerDialog", () => {
   }
 
   test("shows React's texts", async () => {
-    const app = await openUnit("directory-explorer-dialog", frame);
+    // React read its layout on Linux, where the shortcut is Ctrl. The description is for screen readers alone.
+    const app = await openUnit("directory-explorer-dialog", { ...frame, platform: "linux" });
     await app.waitFor(`id:${ID}-row-0`);
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    expectReactTexts(app, reactLight.nodes, ["Close", t("directoryExplorerDialog.description")]);
   });
 
   test("it opens on the latest project's parent folder and marks the added project", async () => {

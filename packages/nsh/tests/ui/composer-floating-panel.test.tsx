@@ -1,4 +1,5 @@
 import { expectReactBox } from "../helpers/react-box";
+import { expectReactTexts } from "../helpers/react-text";
 import { describe, expect, test } from "nsh/test";
 
 import { composerFloatingPanelStates } from "../../src/ui/composer-floating-panel.states";
@@ -27,8 +28,18 @@ describe("ComposerFloatingPanel", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("composer-floating-panel");
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    const box = (id: string) => {
+      const node = reactLight.nodes.find((candidate: { testID: string | null }) => candidate.testID === id);
+      if (!node) throw new Error(`Missing React layout for ${id}`);
+      return node.bounds;
+    };
+    const capped = "composer-floating-panel-capped";
+    const surface = box(`${capped}-surface`);
+    const cutOff = (id: string | null) => id?.startsWith(`${capped}-row-`) === true && box(id).y >= surface.y + surface.height;
+    const below = reactLight.nodes.filter((node: { testID: string | null }) => cutOff(node.testID));
+    expect(below.length).toBe(3);
+    for (const node of below) expect(app.count(`id:${node.testID}`)).toBe(0);
+    expectReactTexts(app, reactLight.nodes.filter((node: { testID: string | null }) => !cutOff(node.testID)));
   });
 
   test("the panel sits above its anchor, 12 points clear of it", async () => {

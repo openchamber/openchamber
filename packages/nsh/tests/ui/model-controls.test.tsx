@@ -1,4 +1,5 @@
 import { expectReactBox } from "../helpers/react-box";
+import { effortsInSmallLetters, expectReactTexts } from "../helpers/react-text";
 import { describe, expect, test } from "nsh/test";
 
 import { MODEL_CONTROLS_FRAME, modelControlsStates } from "../../src/ui/model-controls.states";
@@ -30,8 +31,7 @@ describe("ModelControls", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("model-controls", frame);
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    expectReactTexts(app, effortsInSmallLetters(reactLight.nodes, modelControlsStates));
   });
 
   test("the store state shows its model, effort and agent", async () => {

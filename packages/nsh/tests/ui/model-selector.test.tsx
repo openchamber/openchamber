@@ -1,4 +1,5 @@
 import { expectReactBox } from "../helpers/react-box";
+import { effortsInSmallLetters, expectReactTexts } from "../helpers/react-text";
 import { describe, expect, test } from "nsh/test";
 
 import { modelSelectorStates } from "../../src/ui/model-selector.states";
@@ -28,8 +29,7 @@ describe("ModelSelector", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("model-selector");
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    expectReactTexts(app, effortsInSmallLetters(reactLight.nodes, states));
   });
 
   test("the trigger names the selected model from the catalog, or its ID when the catalog lacks it", async () => {

@@ -1,4 +1,4 @@
-import { Text, View } from "nsh";
+import { computed, signal, Text, View } from "nsh";
 import type { JSX, ViewRef } from "nsh";
 
 import { builtinAgentLabel } from "@/lib/agentLabel";
@@ -55,62 +55,113 @@ export type AssistantTurnFooterProps = {
   testID?: string;
 };
 
-export type AssistantTurnFooterFactsProps = {
+export type AssistantTurnFooterFactsRowProps = {
   modelName: string | undefined;
   providerID: string | null | undefined;
   agentName: string | undefined;
   effortLabel: string | null;
   durationText: string | undefined;
   timestamp: string | null;
+  factsRef?: (ref: ViewRef) => void;
+  class?: string;
+  factsClass: string;
+  children?: JSX.Element;
   testID?: string;
 };
 
-export function AssistantTurnFooterFacts(props: AssistantTurnFooterFactsProps) {
+export function AssistantTurnFooterFactsRow(props: AssistantTurnFooterFactsRowProps) {
   const part = (suffix: string) => (props.testID ? `${props.testID}-${suffix}` : undefined);
+  const rowWidth = signal<number | null>(null);
+  const actionsWidth = signal(0);
+  const keptWidth = signal(0);
+  const effortWidth = signal(0);
+  const agentWidth = signal(0);
   const agentLabel = () => {
     const name = props.agentName ?? "";
     return (locale() !== "en" && builtinAgentLabel(name, t)) || name;
   };
-  return (
-    <>
-      {props.modelName ? (
-        <View testID={part("model")} class="min-w-0 shrink flex-row items-center gap-1.5">
-          {props.providerID ? (
-            <ProviderLogo
-              providerId={props.providerID}
-              alt=""
-              fallback={<AgentModelIcon agentName={props.agentName} />}
-              tint
-              class="size-[0.8125rem] shrink-0 text-muted-foreground"
-            />
-          ) : (
-            <AgentModelIcon agentName={props.agentName} />
-          )}
-          <Text class="shrink truncate whitespace-nowrap">{props.modelName}</Text>
-          {props.effortLabel ? (
-            <Text testID={part("effort")} class="-ms-0.5 shrink-0 whitespace-nowrap opacity-60">{`/ ${props.effortLabel}`}</Text>
-          ) : null}
+  const fits = (width: number) => {
+    const row = rowWidth();
+    return !props.modelName || row === null || width <= row - actionsWidth() + 1;
+  };
+  const showsEffort = computed(() => fits(keptWidth() + (props.agentName ? agentWidth() : 0) + effortWidth()));
+  const showsAgent = computed(() => showsEffort() || fits(keptWidth() + agentWidth()));
+
+  const logo = () => props.providerID ? (
+    <ProviderLogo
+      providerId={props.providerID}
+      alt=""
+      fallback={<AgentModelIcon agentName={props.agentName} />}
+      tint
+      class="size-[0.8125rem] shrink-0 text-muted-foreground"
+    />
+  ) : (
+    <AgentModelIcon agentName={props.agentName} />
+  );
+  const effort = () => <Text testID={part("effort")} class="-ms-0.5 shrink-0 whitespace-nowrap opacity-60">{`/ ${props.effortLabel}`}</Text>;
+  const separator = () => <Text class="opacity-60" accessibilityElementsHidden>{SEPARATOR}</Text>;
+
+  const widths = () => (
+    <View accessibilityElementsHidden class="invisible pointer-events-none absolute start-0 top-0 flex-row items-center">
+      <View class="shrink-0 flex-row items-center" onLayout={({ bounds }) => keptWidth.set(bounds.size.width)}>
+        <Text class="shrink-0 whitespace-nowrap ps-[19px]">{props.modelName}</Text>
+        {props.durationText ? (
+          <View class="shrink-0 flex-row items-center gap-1.5 ps-1.5">
+            <Text>{SEPARATOR}</Text>
+            <Text class="whitespace-nowrap tabular-nums">{props.durationText}</Text>
+          </View>
+        ) : null}
+      </View>
+      {props.effortLabel ? (
+        <View class="shrink-0 ps-1" onLayout={({ bounds }) => effortWidth.set(bounds.size.width)}>
+          <Text class="whitespace-nowrap">{`/ ${props.effortLabel}`}</Text>
         </View>
       ) : null}
       {props.agentName ? (
-        <View testID={part("agent")} class="shrink-0 flex-row items-center gap-1.5 ps-1.5">
-          <Text class="opacity-60" accessibilityElementsHidden>{SEPARATOR}</Text>
+        <View class="shrink-0 flex-row items-center gap-1.5 ps-1.5" onLayout={({ bounds }) => agentWidth.set(bounds.size.width)}>
+          <Text>{SEPARATOR}</Text>
           <Text class="whitespace-nowrap">{agentLabel()}</Text>
         </View>
       ) : null}
-      {props.durationText ? (
-        <View
-          testID={part("duration")}
-          class="shrink-0 flex-row items-center gap-1.5 ps-1.5"
-          tooltip={props.timestamp ? rowTooltip(props.timestamp, { testID: part("timestamp-tooltip") }) : undefined}
-        >
-          {props.modelName || props.agentName ? (
-            <Text class="opacity-60" accessibilityElementsHidden>{SEPARATOR}</Text>
-          ) : null}
-          <Text class="whitespace-nowrap tabular-nums">{props.durationText}</Text>
-        </View>
-      ) : null}
-    </>
+    </View>
+  );
+
+  return (
+    <View class={cx("min-w-0 flex-row items-center", props.class)} onLayout={({ bounds }) => rowWidth.set(bounds.size.width)}>
+      <View
+        testID={part("facts")}
+        ref={(ref: ViewRef) => props.factsRef?.(ref)}
+        class={cx("relative min-w-0 shrink flex-row items-center overflow-hidden whitespace-nowrap text-muted-foreground", props.factsClass)}
+      >
+        {props.modelName && (props.effortLabel || props.agentName) ? widths() : null}
+        {props.modelName ? (
+          <View testID={part("model")} class="min-w-0 shrink flex-row items-center gap-1.5">
+            {logo()}
+            <Text class="shrink truncate whitespace-nowrap">{props.modelName}</Text>
+            {props.effortLabel && showsEffort() ? effort() : null}
+          </View>
+        ) : null}
+        {props.agentName && showsAgent() ? (
+          <View testID={part("agent")} class="shrink-0 flex-row items-center gap-1.5 ps-1.5">
+            {separator()}
+            <Text class="whitespace-nowrap">{agentLabel()}</Text>
+          </View>
+        ) : null}
+        {props.durationText ? (
+          <View
+            testID={part("duration")}
+            class="shrink-0 flex-row items-center gap-1.5 ps-1.5"
+            tooltip={props.timestamp ? rowTooltip(props.timestamp, { testID: part("timestamp-tooltip") }) : undefined}
+          >
+            {props.modelName || props.agentName ? separator() : null}
+            <Text class="whitespace-nowrap tabular-nums">{props.durationText}</Text>
+          </View>
+        ) : null}
+      </View>
+      <View class="shrink-0 flex-row items-center ps-3" onLayout={({ bounds }) => actionsWidth.set(bounds.size.width)}>
+        {props.children}
+      </View>
+    </View>
   );
 }
 
@@ -161,24 +212,19 @@ export function AssistantTurnFooter(props: AssistantTurnFooterProps) {
 
   return (
     <View testID={props.testID} class="mt-2 mb-1 flex-col gap-y-1.5">
-      <View class="flex-row items-center gap-3">
-        <View
-          testID={part("facts")}
-          ref={(ref: ViewRef) => props.footerFactsRef?.(ref)}
-          class={`min-w-0 shrink flex-row items-center overflow-hidden whitespace-nowrap text-muted-foreground ${META}`}
-        >
-          <AssistantTurnFooterFacts
-            modelName={props.footerModelName}
-            providerID={props.footerProviderID}
-            agentName={props.footerAgentName}
-            effortLabel={props.footerEffortLabel}
-            durationText={props.turnDurationText}
-            timestamp={props.footerTimestamp}
-            testID={props.testID}
-          />
-        </View>
+      <AssistantTurnFooterFactsRow
+        testID={props.testID}
+        factsRef={props.footerFactsRef}
+        factsClass={META}
+        modelName={props.footerModelName}
+        providerID={props.footerProviderID}
+        agentName={props.footerAgentName}
+        effortLabel={props.footerEffortLabel}
+        durationText={props.turnDurationText}
+        timestamp={props.footerTimestamp}
+      >
         {touchActions() ? moreButton() : <View testID={part("actions")} class={cx(ACTION_GROUP_CLASS, props.actionMenuOpen && "pointer-events-auto opacity-100")}>{props.actionButtons}</View>}
-      </View>
+      </AssistantTurnFooterFactsRow>
       {!props.isMiniChatSurface && props.isLastAssistantInTurn && props.hasStopFinish ? (
         <View testID={part("changes")} class="flex-row flex-wrap items-center gap-x-2.5 gap-y-1">
           <TurnChangedFilePills

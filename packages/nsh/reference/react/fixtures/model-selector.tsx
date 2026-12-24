@@ -2,6 +2,7 @@ import * as React from "react";
 
 import { ModelSelector } from "@/components/sections/agents/ModelSelector";
 import { I18nProvider } from "@/lib/i18n";
+import { createEmptyDirectoryScopedConfig } from "@/stores/config/directorySnapshots";
 import type { ProviderWithModelList } from "@/stores/config/types";
 import { useConfigStore } from "@/stores/useConfigStore";
 import { useRoutingStore } from "@/stores/useRoutingStore";
@@ -16,6 +17,9 @@ function seedStores(kind: ModelSelectorFixtureKind) {
   const catalog: ProviderWithModelList[] = JSON.parse(JSON.stringify(modelSelectorProviders.map((provider) => ({ ...provider, env: [], options: {}, source: "config" }))));
   const providers: ProviderWithModelList[] = loaded ? catalog : [];
   useConfigStore.setState({ providers, providersLoaded: loaded, lastDisconnectReason: kind === "unavailable" ? "init_error" : null });
+  const { activeDirectoryKey, agents, directoryScoped } = useConfigStore.getState();
+  const scoped = { ...createEmptyDirectoryScopedConfig(providers, agents), providersLoaded: loaded };
+  useConfigStore.setState({ directoryScoped: { ...directoryScoped, [activeDirectoryKey]: scoped, "/": scoped } });
   useUIStore.setState({ isMobile: kind === "mobile" });
   useRoutingStore.setState({ available: true, autoReady: true });
 }
