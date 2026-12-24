@@ -24,6 +24,7 @@ import { listCanonicalProviders, listConnectableProviders } from './connectableP
 import { fetchProviderSource, type ProviderSources } from './providerSource';
 import { ProviderPageActions } from './ProviderPageActions';
 import { ProviderConnectPicker } from './ProviderConnectPicker';
+import { ProviderConnectAuth } from './ProviderConnectAuth';
 import {
   providerHasCredentials,
   providerHoldsStoredLogin,
@@ -466,39 +467,20 @@ export const ProvidersPage: React.FC = () => {
               onSubmit={handleSaveCustomProvider}
             />
           ) : (
-            <SettingsSection
-              title={t('settings.providers.page.auth.title')}
-              settingsItem="providers.auth"
-              contentClassName="space-y-4"
-            >
-              {authLoading ? (
-                <p className="typography-meta text-muted-foreground">{t('settings.providers.page.auth.loadingMethods')}</p>
-              ) : (
-                <>
-                  {(() => {
-                    const candidateIntegration = findIntegrationForProvider(integrations ?? [], candidateProviderId);
-                    return (
-                      <ProviderAuthMethodCards
-                        key={candidateProviderId}
-                        integrationId={candidateProviderId}
-                        showApiKey={shouldShowApiKeyAuth(candidateIntegration)}
-                        keyMethod={getKeyMethod(candidateIntegration)}
-                        signInIntegrationId={getSignInIntegrationId(candidateProviderId)}
-                        signInMethods={getSignInMethods(
-                          findIntegrationForProvider(integrations ?? [], getSignInIntegrationId(candidateProviderId)),
-                        )}
-                        credentials={[]}
-                        canAdd
-                        directory={settingsDirectory}
-                        connectKey={connectIntegrationKey}
-                        onKeySaved={() => markAuthWriteSucceeded(candidateProviderId)}
-                        onSignedIn={() => handleOAuthConnected(candidateProviderId)}
-                      />
-                    );
-                  })()}
-                </>
-              )}
-            </SettingsSection>
+            <ProviderConnectAuth
+              providerId={candidateProviderId}
+              directory={settingsDirectory}
+              integrations={integrations ?? []}
+              connectedProviderIds={connectedProviderIds}
+              loading={authLoading}
+              connectKey={connectIntegrationKey}
+              onKeySaved={() => markAuthWriteSucceeded(candidateProviderId)}
+              onSignedIn={() => handleOAuthConnected(candidateProviderId)}
+              onOpenProvider={(providerId) => {
+                setCandidateProviderId('');
+                setSelectedProvider(providerId);
+              }}
+            />
           )}
       </SettingsPageLayout>
     );
