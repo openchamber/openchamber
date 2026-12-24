@@ -35,6 +35,11 @@ The prompt lives in the shared UI (`packages/ui/src/lib/opencodeTrust.ts`,
 refusal to it, shows what would run, saves a "trust" answer here and sends the
 refused request again.
 
+Declining pauses the refused folder, and with it the client's own spelling of
+that folder. A request that acts on a session can be refused for the session's
+folder while the client works in another one, such as right after a move, so it
+pauses the client's folder only when the refusal names it.
+
 An assessment is the contract the prompt renders: `items` holds one entry per
 plugin, package, MCP server, language server, formatter, shell, unreadable
 configuration, `{env:…}`/`{file:…}` value and counted allow. `source` is that
