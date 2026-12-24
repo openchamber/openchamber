@@ -77,7 +77,7 @@ describe("mobile draft target triggers", () => {
     expect(one.accessibility(target("one-draft-drafts"))?.name).toBe(t("chat.draftTarget.drafts.triggerSingle", { count: 1 }));
     await one.press(target("one-draft-drafts"));
     expect(one.texts()).toContain(t("chat.draftTarget.drafts.heading"));
-    await one.press("label:Release notes");
+    await one.press(target("one-draft-drafts-row-draft-release"));
     expect(probeCount(one, `${unit}-one-draft-draft:draft-release`)).toBe(1);
     const two = await openCase("two-drafts-lead");
     expect(two.accessibility(target("two-drafts-lead-drafts"))?.name).toBe(t("chat.draftTarget.drafts.triggerPlural", { count: 2 }));
@@ -85,5 +85,26 @@ describe("mobile draft target triggers", () => {
     await two.press(target("two-drafts-lead-kind-session"));
     expect(two.accessibility(target("two-drafts-lead-kind-session"))?.pressed).toBe("true");
     expect(probeCount(two, `${unit}-two-drafts-lead-lead:false`)).toBe(1);
+  });
+
+  test("labels fold machine first, then branch, then project, and keep their names", async () => {
+    const shown = (app: Awaited<ReturnType<typeof openCase>>, name: string) =>
+      ["machine", "branch", "project"].filter((part) => app.count(target(`${name}-${part}-label`)) > 0);
+    const roomy = await openCase("main");
+    expect(shown(roomy, "main")).toEqual(["branch", "project"]);
+    const tight = await openCase("remote");
+    await tight.waitUntil(() => tight.count(target("remote-machine-label")) === 0);
+    expect(shown(tight, "remote")).toEqual(["branch", "project"]);
+    const narrow = await openCase("narrow");
+    await narrow.waitUntil(() => narrow.count(target("narrow-project-label")) === 0);
+    expect(shown(narrow, "narrow")).toEqual([]);
+    expect(narrow.accessibility(target("narrow-project"))?.name).toBe("Архів матеріалів для наступного випуску");
+  });
+
+  test("a long name is cut at 32% of the row", async () => {
+    const app = await openCase("path-long");
+    await app.waitUntil(() => (app.layout(target("path-long-branch-label"))?.width ?? 0) > 0);
+    expect(Math.abs((app.layout(target("path-long-branch-label"))?.width ?? 0) - (600 - 4) * 0.32)).toBeLessThan(1);
+    expect(app.accessibility(target("path-long-branch"))?.name).toBe("feature/keep-every-label-readable-on-a-phone-and-a-foldable");
   });
 });

@@ -46,8 +46,8 @@ import icon_instance from "./instance.svg";
 
 ## Lifted props
 
-- `selectedIsSpace`: the result of `spaceIdOfLocation` from `lib/locations/location.ts`. Missing means the ordinary branch/worktree case. A space wins when the same directory is also in a worktree list.
-- `projectDisplayLabel`: the display label from `getProjectDisplayLabel` in `useDraftTarget.ts`. The ordinary fallback uses the configured project label or a normalized directory basename.
+- `selectedIsSpace`: the result of `spaceIdOfLocation` from `lib/locations/location.ts`. Missing means the unit asks `spaceIdOfLocation` itself. A space wins when the same directory is also in a worktree list.
+- `projectDisplayLabel`: the function `getProjectDisplayLabel` from `useDraftTarget.ts`. The ordinary fallback uses the configured project label or a normalized directory basename.
 - `folderTarget`, `draftsHere` and `draftKind` pass the values and setters consumed by their own units. The composer owns the corresponding `session-ui-store`, `useSessionFoldersStore`, and `useSessionDraftsStore` selections.
 - `theme` is forwarded when supplied. The native `ProjectIcon` needs to use the active NSH theme when this explicit theme is absent.
 

@@ -59,6 +59,7 @@ export const mobileDraftTargetTriggersStates = [
   state("path-label", { selectedProject: { id: "writer", path: `${root}/` } }),
   state("narrow", { machineOptions: machines, selectedProject: { ...project, label: "Архів матеріалів для наступного випуску" } }, { width: 170 }),
   state("rtl", { selectedProject: { ...project, label: "مشروع الإصدار" }, machineOptions: machines, hasUncommittedChanges: true }, { direction: "rtl" }),
+  state("path-long", { selectedBranchLabel: "feature/keep-every-label-readable-on-a-phone-and-a-foldable" }, { width: 600 }),
   state("folder", {}, { folderName: "Release notes" }),
   state("one-draft", {}, { drafts: [oneDraft] }),
   state("two-drafts-lead", {}, { drafts: [anotherDraft, oneDraft], lead: true }),

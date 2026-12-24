@@ -11,7 +11,17 @@ const setLead = (lead: boolean) => useSessionUIStore.setState(({ newSessionDraft
 
 export function MobileDraftTargetTriggersFixture() {
   const selected = mobileDraftTargetTriggersStates.find(({ id }) => id === host.params.case);
-  setLead(selected?.lead ?? false);
+  useSessionUIStore.setState((state) => ({
+    currentSessionId: null,
+    newSessionDraft: {
+      ...state.newSessionDraft,
+      open: true,
+      target: "project",
+      directoryOverride: selected?.props.selectedDirectory ?? null,
+      workDraftId: undefined,
+      lead: selected?.lead ?? false,
+    },
+  }));
   if (host.params.reportPlatform === "true") probe(`platform:${platform.os}`)();
   return (
     <View testID="fixture" class="self-start items-start gap-3 bg-background p-4 text-foreground">
@@ -31,6 +41,7 @@ export function MobileDraftTargetTriggersFixture() {
             }}
             draftsHere={{
               storedDrafts: drafts ? { runtimeKey: getRuntimeKey(), drafts } : undefined,
+              draftLabel: (draft) => draft.text,
               onOpenDraft: (draft) => probe(`${id}-draft:${draft.id}`)(),
             }}
           />
