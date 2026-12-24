@@ -65,6 +65,39 @@ With a WebView 140 or newer and `viewport-fit=cover` (`mobile.html`), `SystemBar
 
 `keepKeyboardFromPaddingTheWebView` replaces a private `SystemBars` listener, so an upgrade that moves it still compiles and the gap silently returns. After bumping `@capacitor/android`, check where `SystemBars.java` installs its insets listener, then run the app on Android 10 with a WebView 140 or newer: with the keyboard open the WebView stays flush with the keyboard, and dismissing the keyboard restores the full height.
 
+## Android launch and window background
+
+### Ownership
+
+`WindowBackground` (`WindowBackground.java`) owns the color the app paints behind its page: the window, the WebView's blank canvas and the Android 12 splash screen. The page reports its theme mode and the backgrounds of its light and dark themes through `WindowLayout.setBackground`, sent by `nativeWindowBackground.ts` and described in `packages/ui/src/apps/DOCUMENTATION.md`. `WindowLayoutPlugin` saves them in the `window_background` preferences and paints the one in use, and `MainActivity.load` paints from the saved ones at the next launch, before the page runs. Below, the saved color is the one the mode picks: the mode's own in `light` and `dark`, and in `system` the one for the system's night mode at that moment.
+
+### Invariants
+
+- In `system` mode the color is chosen when it is painted, from the current `uiMode` at launch and from the new configuration on a change. The system can switch between day and night while the app is closed, so a color resolved at save time would be stale.
+- A saved color is an opaque `#rrggbb`. The plugin rejects any other text. The page leaves out a background that is not one, such as a translucent theme's. When the mode picks a missing color, the splash theme is reset, the window and the bar icons go back to the system's colors and the WebView to its default white, so nothing of the theme before it stays.
+- The page sends nothing during a QR scan. The scanner makes `body` transparent because the camera preview sits behind the WebView, and an opaque WebView would hide it. The scanner puts a white canvas back when it stops and the page's color returns when the overlay unmounts, so the page sends the color again then.
+- A configuration change repaints the window and leaves the WebView alone, for the same reason.
+- Every window paint asks for the insets again. `Window.setBackgroundDrawable` resets the decor view's padding, where `SystemBars` keeps the bar and keyboard insets, and nothing else would restore it until the next inset change: the page would slide under the bars or the keyboard.
+- Android 12 and newer take the splash screen's background from `AppTheme.SplashDark` or `AppTheme.SplashLight`, chosen by the brightness of the saved color and used from the next cold start. In `system` mode the choice is reset with `Resources.ID_NULL`, and the manifest's theme follows the system's night mode again. The first launch after an install has no saved color and shows the system's night mode colors. Android 11 and older keep drawing `drawable/splash`.
+- Android 15 and newer draw edge to edge. With a WebView older than 140 the decor view pads the WebView by the bar heights and the window's background shows in the strips behind the status and navigation bars, so the saved color covers them. A WebView 140 or newer draws the page under the bars and the page's own background shows there. Measured on Android 17 with WebView 145, the strips are the page's background with or without the saved color.
+- The icons of both bars take their tint from the brightness of the saved color, so they stay readable when the app's theme differs from the system's. `SystemBars` resets the tint to the system's night mode at launch and on every configuration change, and the paint queued after it sets the tint again. Gesture navigation's handle follows the pixels under it. Three-button navigation drawn by the system follows the tint, and so does the Pixel launcher on Android 16 and 17. The Pixel and AOSP launchers of the Android 15 builds measured here draw the buttons themselves and color them from the system's night mode whatever the tint says. The last entry has the numbers.
+
+### Why the saved in-app color and not a values-night style
+
+Android picks the splash screen, the window and the WebView's blank canvas from the system's night mode. A `values-night` style would follow that mode, and an app set to dark on a light system, or the reverse, would still flash the other color. Only the page knows the in-app theme, so the page reports it and the app saves it. Only the `system` mode follows the night mode.
+
+### Why the paint is queued and not run in onCreate
+
+Capacitor's `SystemBars` posts a `setStyle` while the bridge loads and calls it again on every configuration change. Each call sets the decor view's background, which is the window's background, back to the system theme's color. `MainActivity.load` and `WindowLayoutPlugin.handleOnConfigurationChanged` queue the paint with `executeOnMainThread`, which runs after that call. A paint made earlier is overwritten.
+
+### Why two splash themes and not one per color
+
+Android keeps the theme chosen with `setSplashScreenTheme` by its resource name, and a theme cannot take a color at run time. Two fixed themes, picked by the brightness of the saved color, are the nearest a custom theme can get.
+
+### Why the strips keep the app's color in three-button navigation and not the system's
+
+The strips take the saved color in every navigation mode. The one place this lowers contrast is three-button navigation on the Pixel and AOSP launchers of the Android 15 builds AE3A.240806.043 and AE3A.240806.046.B2 with a WebView older than 140. Those launchers draw the three buttons and tint them from the system's night mode whatever tint the app sets: their taskbar dump keeps `mOnTaskbarBackgroundNavButtonColorOverride` at 1.0 while `mTaskbarNavButtonDarkIntensity` follows the app. With the app's theme different from the system's and a WebView 124, the buttons measured 1.66 and about 2 against the app-colored strips, where the system-colored strips of the old window gave 7.77 and 9.00. With a WebView 145 the strips are the page's background before and after this change, and the buttons measured the same 1.66 and 2.04 on both. The launcher source of Android 15 QPR2 and Android 16 skips that override in phone mode. The Android 16 image follows the tint, and so does the Android 17 image, where the old window left the buttons at 1.03 and 3.32 against the page-colored strips and the saved color gives 5.60 and 19.08. Painting the strips in the system's color would keep the WebView 124 buttons readable and bring the mismatched bands back on every device whose system draws the buttons. `Window.setNavigationBarColor` does not help: Capacitor's decor inset listener replaces `DecorView.onApplyWindowInsets`, the platform's navigation color view is never sized, and the call paints nothing.
+
 ## Dev-server preview
 
 The workspace drawer's Browser tab (id `preview`) shows a dev server running on

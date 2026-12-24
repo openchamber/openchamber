@@ -19,4 +19,12 @@
     <style name="AppTheme.NoActionBarLaunch" parent="Theme.SplashScreen">
         <item name="android:background">@drawable/splash</item>
     </style>
+
+    <style name="AppTheme.SplashDark" parent="AppTheme.NoActionBarLaunch">
+        <item name="windowSplashScreenBackground">#120f0e</item>
+    </style>
+
+    <style name="AppTheme.SplashLight" parent="AppTheme.NoActionBarLaunch">
+        <item name="windowSplashScreenBackground">#fdfcfa</item>
+    </style>
 </resources>

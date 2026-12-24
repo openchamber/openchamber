@@ -9,6 +9,7 @@ export interface ThemeContextValue {
   availableThemes: Theme[];
   customThemeIds: string[];
   setTheme: (themeId: string) => void;
+  customThemesConfirmed?: boolean;
   customThemesLoading: boolean;
   reloadCustomThemes: () => Promise<void>;
   importTheme: (source: ThemeDefinition | ThemePackageSource, options?: { activate?: boolean }) => Promise<Theme>;
