@@ -2141,6 +2141,7 @@ def seal(commit):
                 subprocess.run(["cp", "-r", "--update=none", f"{ROOT}/layouts/.", str(units)], check=True)
             if not fitted:
                 print(f"React {place.quiet('react', '[ -f packages/web/dist/index.html ] && [ -f packages/web/build/opencode-server/serve.mjs ] || bun run --cwd packages/web build'):.0f}s", flush=True)
+                line.past_peak(place)  # Rust and React are built, and those take the most.
                 print(f"Sessions {place.quiet('sessions', f'node {KIT}/pages.mjs seed || node {KIT}/pages.mjs seed'):.0f}s", flush=True)
                 print(f"Types {place.quiet('types', TYPES):.0f}s", flush=True)
             tree = subprocess.run([*git, "rev-parse", f"{commit}^{{tree}}"], stdout=subprocess.PIPE, check=True).stdout.decode().strip()

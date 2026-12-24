@@ -29,7 +29,7 @@ PATIENCE = 300
 PARTS = 2, 5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240, 300, 420, 600, 900, 1200
 # What a running command may still take counts in full for its first seconds and then by a part. On 24 December pairs, tests and type
 # checks took next to nothing more after 20 s. Compilers do, but seldom several together. A new base that compiles and the queue's compile grow for
-# five minutes and can't pause, and every record rose again late, so those count in full to their end. By this all commands together
+# five minutes and can't pause, and every record rose again late, so those count in full to their end, or until they say that their peak is past. By this all commands together
 # never took more than was counted, in 250 looks.
 YOUNG, LATER = 20, collections.defaultdict(lambda: 0.25, rust=0.5, seal=1, record=1)
 # GiB that a command reserves at most. One that once took all the memory must still start again.
@@ -173,7 +173,7 @@ class Line:
     def tell(self, name, row):
         with contextlib.suppress(OSError):  # A full disk must not end the measuring.
             self.build.write(self.live / name, json.dumps({"peak": round(row["peak"], 2), "using": round(row["using"], 2),
-                                                           **{key: row[key] for key in ("pauses", "paused", "resumed") if key in row}}))
+                                                           **{key: row[key] for key in ("pauses", "paused", "resumed", "past") if key in row}}))
 
     def measured(self, name):
         with contextlib.suppress(FileNotFoundError):
@@ -185,6 +185,8 @@ class Line:
         more, now = [0], [0]
         for row in rows:
             more.append(max(0, row["need"] - sum(map(self.held, row["units"]))))
+            if "past" in row:
+                more[-1] *= LATER[None]
             # One that stood still has all of its growth before it.
             young = "paused" in row or time.time() - max(row.get("since", time.time()), row.get("resumed", 0)) < YOUNG
             now.append(more[-1] * (1 if young else LATER[row.get("kind")]))
@@ -381,6 +383,11 @@ class Line:
                     print("The machine has almost no memory left, so this command stands still until others end" if still else "This command goes on", file=sys.stderr, flush=True)
             held = still
             row["stood"] = row.get("stood", False) or still
+
+    def past_peak(self, place):
+        """The command says that its large steps are behind it. From now on little is held back for it."""
+        if reserved := getattr(place, "reserved", None):
+            reserved[2]["past"] = True
 
     def leave(self, place):
         if not (reserved := getattr(place, "reserved", None)):

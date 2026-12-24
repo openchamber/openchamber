@@ -207,8 +207,22 @@ class MemoryTests(unittest.TestCase):
             self.assertEqual(self.line.still_to_come([row, *[old] * 4]), 4)
             self.assertEqual([self.line.still_to_come([{**old, "kind": kind}] * 8) for kind in ("rust", "seal", "record", "pair")], [8, 16, 16, 4])
             self.assertEqual([self.line.still_to_come([{**old, **more}] * 8) for more in ({"paused": 1}, {"resumed": time.time() - 5}, {"resumed": time.time() - 25})], [16, 16, 4])
+            self.assertEqual([self.line.still_to_come([{**old, "kind": "seal", "past": True}] * several) for several in (1, 8)], [0.5, 4])
             held["a"] = 9
             self.assertEqual(self.line.still_to_come([row]), 0)
+
+    def test_a_new_base_tells_the_others_when_its_large_steps_are_over(self):
+        place = SimpleNamespace(name="seal", unit="seal", rank=None)
+        self.worker.line.past_peak(place)  # Without a reservation there is nothing to tell.
+        with mock.patch.object(self.worker, "unit_memory", lambda name: 1):
+            self.line.enter("seal", place, ["seal"])
+            self.addCleanup(self.line.leave, place)
+            before = self.line.still_to_come(self.line.running())
+            self.line.past_peak(place)
+            end = time.time() + 5
+            while time.time() < end and not any("past" in row for row in self.line.running()):
+                time.sleep(0.1)
+            self.assertAlmostEqual(self.line.still_to_come(self.line.running()), before / 4)
 
     def test_commands_that_start_together_fit_with_all_their_peaks(self):
         with mock.patch.object(self.worker, "unit_memory", lambda name: 0):
