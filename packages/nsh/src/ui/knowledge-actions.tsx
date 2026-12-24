@@ -12,7 +12,7 @@ import { Icon } from "./icon";
 import { INSTANT_TOOLTIP, rowTooltip } from "./row-tooltip";
 
 const KNOWLEDGE_ICON_BUTTON_CLASS =
-  "inline-flex flex-shrink-0 items-center justify-center rounded-md text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-40";
+  "inline-flex flex-shrink-0 items-center justify-center rounded-md text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-40";
 
 /** React's touch floor (`mobile.css`) lifts every button to 36px on a phone surface. */
 const iconButtonSize = (phone: boolean | undefined) => (phone ? "h-9 w-9" : "h-6 w-6");

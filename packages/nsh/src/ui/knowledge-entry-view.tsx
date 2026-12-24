@@ -1,4 +1,4 @@
-import { cleanup, effect, Image, inputModality, keymap, signal, Text, View } from "nsh";
+import { cleanup, computed, effect, Image, inputModality, keymap, signal, Text, View } from "nsh";
 import type { GestureResponderEvent, JSX } from "nsh";
 
 import { icons } from "./icons";
@@ -7,6 +7,7 @@ import { TooltipContent } from "./tooltip";
 export type KnowledgeBackButtonProps = {
   label: string;
   onClick: () => void;
+  onHintFocus?: (owns: boolean) => void;
   testID?: string;
 };
 
@@ -57,9 +58,11 @@ export function KnowledgeBackButton(props: KnowledgeBackButtonProps) {
     clearTimeout(closeTimer);
   });
 
+  const ownsEscape = computed(() => focused() && open());
   effect(() => {
-    if (focused() && open()) {
-      return keymap.bind("escape", closeTip, { forFocus: true });
+    props.onHintFocus?.(ownsEscape());
+    if (ownsEscape()) {
+      return keymap.bind("escape", closeTip, { when: "always", forFocus: true, overFocused: true });
     }
   });
 
@@ -68,7 +71,7 @@ export function KnowledgeBackButton(props: KnowledgeBackButtonProps) {
       testID={props.testID}
       role="button"
       accessibilityLabel={props.label}
-      class="-ms-1 size-6 shrink-0 items-center justify-center rounded-[7px] text-muted-foreground hover:text-foreground focus-visible:bg-interactive-hover"
+      class="-ms-1 size-6 shrink-0 items-center justify-center rounded-[7px] text-muted-foreground hover:text-foreground focus-visible:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring"
       onPress={(event) => {
         if (suppressPress && event.clickCount !== 0) {
           suppressPress = false;
@@ -126,8 +129,10 @@ export function KnowledgeBackButton(props: KnowledgeBackButtonProps) {
 
 export function KnowledgeEntryView(props: KnowledgeEntryViewProps) {
   const focused = signal(false);
+  const hintFocused = signal(false);
   effect(() => {
-    if (focused()) return keymap.bind("escape", () => props.onClose(), { repeat: true, when: "always", overFocused: true });
+    const hintOwnsEscape = props.showBack !== false && hintFocused();
+    if (focused() && !hintOwnsEscape) return keymap.bind("escape", () => props.onClose(), { repeat: true, when: "always", overFocused: true });
   });
 
   return (
@@ -142,6 +147,7 @@ export function KnowledgeEntryView(props: KnowledgeEntryViewProps) {
           <KnowledgeBackButton
             label={props.backLabel}
             onClick={() => props.onClose()}
+            onHintFocus={(owns) => hintFocused.set(owns)}
             testID={props.testID ? `${props.testID}-back` : undefined}
           />
         ) : null}

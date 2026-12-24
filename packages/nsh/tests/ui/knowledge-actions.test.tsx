@@ -1,6 +1,7 @@
 import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
+import theme from "../../theme/themes/openchamber.theme.json";
 import { knowledgeActionsStates } from "../../src/ui/knowledge-actions.states";
 import reactDark from "../../units/knowledge-actions/react.dark.layout.json";
 import reactLight from "../../units/knowledge-actions/react.light.layout.json";
@@ -37,6 +38,18 @@ describe("KnowledgeActions", () => {
     expect({ role: unpinned?.role, name: unpinned?.name }).toEqual({ role: "button", name: "Add to this session's context" });
     const pinned = app.accessibility("id:knowledge-actions-pin-pinned");
     expect({ role: pinned?.role, name: pinned?.name }).toEqual({ role: "button", name: "Remove from this session's context" });
+  });
+
+  test("keyboard focus fills the pin toggle and the more button", async () => {
+    const app = await openUnit("knowledge-actions");
+    for (const id of ["knowledge-actions-pin", "knowledge-actions-menu"]) {
+      const fill = () => app.viewStyle(`id:${id}`)?.backgroundColor ?? null;
+      expect(fill()).toBe(null);
+      for (let step = 0; step < 6 && fill() === null; step += 1) await app.keyboard.press("tab");
+      expectReactBox({ id, fill: fill() }, { id, fill: theme.cssVars.light["interactive-hover"] });
+      await app.keyboard.press("tab");
+      expect(fill()).toBe(null);
+    }
   });
 
   test("a press on the pin toggle calls onToggle once", async () => {
