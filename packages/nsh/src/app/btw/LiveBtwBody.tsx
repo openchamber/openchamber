@@ -11,6 +11,7 @@ import { FormCard } from "../../ui/form-card";
 import { Icon } from "../../ui/icon";
 import { PauseClock } from "../../ui/pause-clock";
 import { PermissionCard } from "../../ui/permission-card";
+import { rem } from "../../ui/root-size";
 import { SessionErrorNotice } from "../../ui/session-error-notice";
 import { fadeMask, scrollEdges, type ScrollEdges, type ScrollGeometry } from "../../ui/scroll-shadow";
 import { Spinner } from "../../ui/spinner";
@@ -85,8 +86,8 @@ export function BtwMessages(props: {
   };
   const width = signal(0);
   const columnPadding = () => windowSize().width >= 1024
-    ? Math.min(24, Math.max(16, width() * 0.03))
-    : Math.min(16, Math.max(12, windowSize().width * 0.025));
+    ? Math.min(rem(1.5), Math.max(rem(1), width() * 0.03))
+    : Math.min(rem(1), Math.max(rem(0.75), windowSize().width * 0.025));
   const maxHeight = () => Math.min(BODY_MAX, Math.round(windowSize().height * BODY_SHARE_OF_WINDOW));
   const height = () => {
     const content = contentHeight();

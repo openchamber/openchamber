@@ -4,6 +4,7 @@ import type { JSX } from "nsh";
 import { BackgroundWorkButton } from "./background-work-button";
 import { cx } from "./class-names";
 import { Icon } from "./icon";
+import { rem } from "./root-size";
 import { Tooltip } from "./tooltip";
 import { TooltipPressable } from "./tooltip-hold";
 import { t } from "../lib/i18n";
@@ -71,8 +72,8 @@ export default function ScrollToBottomButton(props: ScrollToBottomButtonProps) {
   const columnPadding = () => {
     const viewport = windowSize().width;
     return viewport >= 1024
-      ? Math.max(16, Math.min(24, parentWidth() * 0.03))
-      : Math.max(12, Math.min(16, viewport * 0.025));
+      ? Math.max(rem(1), Math.min(rem(1.5), parentWidth() * 0.03))
+      : Math.max(rem(0.75), Math.min(rem(1), viewport * 0.025));
   };
   return (
     <View
@@ -84,7 +85,7 @@ export default function ScrollToBottomButton(props: ScrollToBottomButtonProps) {
       )}
       style={{ transform: [{ translateY: -(props.floatingPanelClearance ?? 0) }] }}
     >
-      <View class="w-full max-w-[768px] self-center" style={{ paddingHorizontal: columnPadding() }}>
+      <View class="w-full max-w-3xl self-center" style={{ paddingHorizontal: columnPadding() }}>
         <View class="max-w-full flex-row self-start rounded-full shadow-[0_2px_6px_-2px_rgb(0_0_0_/_0.10)] dark:shadow-[0_2px_6px_-2px_rgb(0_0_0_/_0.35)]">
           <View
             testID={part(props.testID, "pill")}

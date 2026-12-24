@@ -1,0 +1,496 @@
+diff --git a/crates/nsh-core/src/core/classes.rs b/crates/nsh-core/src/core/classes.rs
+index 810849e..a0033b7 100644
+--- a/crates/nsh-core/src/core/classes.rs
++++ b/crates/nsh-core/src/core/classes.rs
+@@ -1497,35 +1497,41 @@ impl<M: TextEngine> Core<M> {
+             })
+     }
+ 
+-    /// Replaces the theme: every class is resolved again.
++    /// Replaces the app's theme (`nsh.json`): every class is resolved
++    /// again. What the app set while it runs stays over it.
+     pub(super) fn set_tailwind_theme(&mut self, json: &str) {
+-        // A newer NSH's theme: what this one cannot read is left out, the
+-        // rest applies.
+-        let theme = match Theme::from_json_lenient(json) {
+-            Ok((theme, ignored)) => {
+-                for what in ignored {
+-                    log::warn!("tailwind theme: {what}, ignored");
+-                }
+-                theme
+-            }
++        match serde_json::from_str(json) {
++            Ok(config) => self.tailwind_config = config,
+             Err(e) => {
+                 log::warn!("tailwind theme: {e}");
+                 return;
+             }
+-        };
+-        self.tailwind.set_theme(theme);
+-        self.resolved_styles.clear();
+-        self.components.merges.clear();
+-        let keys: Vec<Key> = self
+-            .nodes
+-            .iter()
+-            .filter(|(_, n)| n.class_names.is_some())
+-            .map(|(k, _)| k as Key)
++        }
++        self.tailwind_layers_changed();
++    }
++
++    /// Lays `config` over the app's theme, in place of what was laid before
++    /// (`None`: nothing).
++    pub(super) fn set_tailwind_override(&mut self, config: Option<crate::JsonValue>) {
++        if self.tailwind_override == config {
++            return;
++        }
++        self.tailwind_override = config;
++        self.tailwind_layers_changed();
++    }
++
++    fn tailwind_layers_changed(&mut self) {
++        // A newer NSH's theme: what this one cannot read is left out, the
++        // rest applies.
++        let layers: Vec<&crate::JsonValue> = std::iter::once(&self.tailwind_config)
++            .chain(self.tailwind_override.as_ref())
+             .collect();
+-        for key in keys {
+-            self.set_classes(key, None, None);
++        let (theme, ignored) = Theme::layered(&layers);
++        for what in ignored {
++            log::warn!("tailwind theme: {what}, ignored");
+         }
+-        self.part_classes_again(|_| true);
++        self.tailwind.set_theme(theme);
++        self.resolve_classes_again(u16::MAX);
+     }
+ 
+     /// The design tokens changed: classes naming them
+@@ -1533,9 +1539,14 @@ impl<M: TextEngine> Core<M> {
+     /// page's header, a list's content) and on Rust components.
+     pub(super) fn class_tokens_changed(&mut self) {
+         let tokens = self.components.tokens.clone();
+-        let Some(changed) = self.tailwind.set_tokens(&tokens) else {
+-            return;
+-        };
++        if let Some(changed) = self.tailwind.set_tokens(&tokens) {
++            self.resolve_classes_again(changed);
++        }
++    }
++
++    /// Resolves the classes that read `changed` again (`u16::MAX`: every
++    /// class), on nodes, on their parts and on components.
++    fn resolve_classes_again(&mut self, changed: u16) {
+         if changed == u16::MAX {
+             self.resolved_styles.clear();
+             self.components.merges.clear();
+diff --git a/crates/nsh-core/src/core/components.rs b/crates/nsh-core/src/core/components.rs
+index 7b1092b..b523604 100644
+--- a/crates/nsh-core/src/core/components.rs
++++ b/crates/nsh-core/src/core/components.rs
+@@ -8279,6 +8279,7 @@ impl<M: TextEngine> Core<M> {
+             Action::Frame(answer) => self.wait_frame(answer),
+             Action::Appearance(appearance) => self.set_appearance(appearance),
+             Action::Tokens(tokens) => self.set_tokens(tokens),
++            Action::TailwindTheme(config) => self.set_tailwind_override(config),
+             Action::Translations(translations) => self.set_translations(translations),
+             Action::AddTranslations(map) => self.add_translations(map),
+             Action::TranslationsChanged(before) => self.translations_changed(&before),
+diff --git a/crates/nsh-core/src/core/mod.rs b/crates/nsh-core/src/core/mod.rs
+index 76b7f78..c05c518 100644
+--- a/crates/nsh-core/src/core/mod.rs
++++ b/crates/nsh-core/src/core/mod.rs
+@@ -2324,6 +2324,10 @@ pub struct Core<M: TextEngine> {
+     needs_layout: bool,
+     /// Parsed classes and the theme.
+     tailwind: Tailwind,
++    /// The app's Tailwind theme (`nsh.json`) and what the app laid over it
++    /// while it runs, as configurations.
++    tailwind_config: crate::JsonValue,
++    tailwind_override: Option<crate::JsonValue>,
+     /// Resolved class styles shared by the nodes whose classes resolve alike
+     /// (the same `ClassList` under the same inputs it reads,
+     /// `classes::ResolvedKey`).
+@@ -2626,6 +2630,8 @@ impl<M: TextEngine> Core<M> {
+             context_menu_fallbacks: Default::default(),
+             needs_layout: true,
+             tailwind: Tailwind::new(),
++            tailwind_config: crate::JsonValue::Object(Default::default()),
++            tailwind_override: None,
+             resolved_styles: rustc_hash::FxHashMap::default(),
+             #[cfg(test)]
+             resolve_uncached: false,
+diff --git a/crates/nsh-core/src/core/tests.rs b/crates/nsh-core/src/core/tests.rs
+index 3e0de88..0593864 100644
+--- a/crates/nsh-core/src/core/tests.rs
++++ b/crates/nsh-core/src/core/tests.rs
+@@ -69000,6 +69000,40 @@ mod resolved_style_cache {
+         assert_cores_match(&mut cached, &mut uncached, &ids);
+     }
+ 
++    #[test]
++    fn a_tailwind_theme_laid_over_the_apps_restyles_what_is_on_screen() {
++        let mut c = setup_core();
++        c.set_tailwind_theme(r#"{ "radius": { "lg": 9 } }"#);
++        let class = "w-10 h-[2rem] rounded-lg text-sm font-normal";
++        apply(
++            &mut c,
++            vec![
++                Op::Create {
++                    id: 10,
++                    tag: Tag::View,
++                },
++                class_op(10, class),
++                Op::Insert {
++                    parent: ROOT_ID,
++                    child: 10,
++                    before: None,
++                },
++            ],
++        );
++        let drawn = |c: &mut Core<FakeEngine>| {
++            frame_of(&c.commit()?, 10).map(|f| (f.size.width.0, f.size.height.0))
++        };
++        assert_eq!(drawn(&mut c), Some((40.0, 32.0)));
++        c.set_tailwind_override(Some(serde_json::json!({ "rem": 20 })));
++        assert_eq!(drawn(&mut c), Some((50.0, 40.0)));
++        // The app's theme read again (a reload) keeps what lies over it.
++        c.set_tailwind_theme(r#"{ "radius": { "lg": 10 } }"#);
++        c.set_tailwind_override(Some(serde_json::json!({ "rem": 24 })));
++        assert_eq!(drawn(&mut c), Some((60.0, 48.0)));
++        c.set_tailwind_override(None);
++        assert_eq!(drawn(&mut c), Some((40.0, 32.0)));
++    }
++
+     #[test]
+     fn repeated_classes_share_resolved_styles_and_layout_records() {
+         let mut c = setup_core();
+diff --git a/crates/nsh-core/src/element/ambient.rs b/crates/nsh-core/src/element/ambient.rs
+index 735786f..e12eef8 100644
+--- a/crates/nsh-core/src/element/ambient.rs
++++ b/crates/nsh-core/src/element/ambient.rs
+@@ -1469,6 +1469,14 @@ pub fn set_color_scheme(appearance: Appearance) {
+     act(Action::Appearance(appearance));
+ }
+ 
++/// Lays `config`, an object as `nsh.json`'s `"tailwind"`, over the app's
++/// Tailwind theme, in place of what was laid before (`None`: nothing). Every
++/// class on screen is resolved again; views keep their state (TS:
++/// through a module of the app, `ModuleCx::set_tailwind_theme`).
++pub fn set_tailwind_theme(config: Option<crate::JsonValue>) {
++    act(Action::TailwindTheme(config));
++}
++
+ /// Draws the bar of every scroll view and list whose `scrollbar` is `true`
+ /// with the built-in bar `source` makes of `theme` (the UI set's, which
+ /// `source` gets back: [`BuiltInScrollbar::app_theme`](super::BuiltInScrollbar::app_theme)),
+diff --git a/crates/nsh-core/src/element/module.rs b/crates/nsh-core/src/element/module.rs
+index 1cab8eb..5792114 100644
+--- a/crates/nsh-core/src/element/module.rs
++++ b/crates/nsh-core/src/element/module.rs
+@@ -340,6 +340,12 @@ impl ModuleCx {
+         answer
+     }
+ 
++    /// Lays `config` over the app's Tailwind theme, as
++    /// [`set_tailwind_theme`](super::set_tailwind_theme) does.
++    pub fn set_tailwind_theme(&mut self, config: Option<crate::JsonValue>) {
++        self.actions.push(Action::TailwindTheme(config));
++    }
++
+     /// Draws the views' bars with the built-in bar `source` makes of
+     /// `theme`, or with the platform's indicator
+     /// ([`set_builtin_scrollbars`](super::set_builtin_scrollbars)).
+diff --git a/crates/nsh-core/src/element/task.rs b/crates/nsh-core/src/element/task.rs
+index 7efe93b..e788dc0 100644
+--- a/crates/nsh-core/src/element/task.rs
++++ b/crates/nsh-core/src/element/task.rs
+@@ -253,6 +253,8 @@ pub(crate) enum Action {
+     Appearance(crate::platform::Appearance),
+     /// Sets the app's design tokens.
+     Tokens(super::Tokens),
++    /// Lays a Tailwind theme over the app's ([`super::set_tailwind_theme`]).
++    TailwindTheme(Option<crate::JsonValue>),
+     /// Sets the app's translations ([`crate::i18n`]).
+     Translations(crate::i18n::Translations),
+     /// Merges translations into the app's dictionary ([`crate::i18n`]).
+diff --git a/crates/nsh-core/src/tailwind/tests.rs b/crates/nsh-core/src/tailwind/tests.rs
+index d209c5e..2465c99 100644
+--- a/crates/nsh-core/src/tailwind/tests.rs
++++ b/crates/nsh-core/src/tailwind/tests.rs
+@@ -2044,6 +2044,42 @@ fn arbitrary_current_colors_are_the_text_color() {
+     );
+ }
+ 
++#[test]
++fn a_theme_scales_text_written_in_px_and_nothing_else_in_px() {
++    let mut theme = themed();
++    theme.rem = 20.0;
++    theme.px_text = 2.0;
++    theme.px_leading.insert("17".into(), 35.0);
++    let applied = |classes: &str| {
++        let list = parse(&theme, classes);
++        let group = |_: &str| 0;
++        let cx = Context {
++            env: ClassEnvironment::default(),
++            window: crate::geometry::size_pt(390.0, 844.0),
++            rtl: false,
++            states: 0,
++            position: 0,
++            group: &group,
++        };
++        let mut s = Style::default();
++        list.apply(&cx, &theme, &mut s, &mut ClassProps::default(), |_| {});
++        (s.text.font_size, s.text.line_height, s.layout.size.width)
++    };
++    let width = taffy::Dimension::length(10.0);
++    assert_eq!(
++        applied("text-[13px] leading-[18px] w-[10px]"),
++        (Some(px(26.0)), Some(px(36.0)), width)
++    );
++    assert_eq!(
++        applied("text-[length:13px]/[17px] w-[10px]"),
++        (Some(px(26.0)), Some(px(35.0)), width)
++    );
++    assert_eq!(
++        applied("text-[1rem] leading-[1.5rem] w-[10px]"),
++        (Some(px(20.0)), Some(px(30.0)), width)
++    );
++}
++
+ #[test]
+ fn arbitrary_lengths_require_css_units_and_use_the_configured_rem() {
+     let mut theme = themed();
+diff --git a/crates/nsh-core/src/tailwind/theme.rs b/crates/nsh-core/src/tailwind/theme.rs
+index 333afc8..eda1dfc 100644
+--- a/crates/nsh-core/src/tailwind/theme.rs
++++ b/crates/nsh-core/src/tailwind/theme.rs
+@@ -24,6 +24,11 @@ pub struct Theme {
+     pub(crate) spacing: f32,
+     /// Points per `rem` (arbitrary values in `rem`).
+     pub(crate) rem: f32,
++    /// What a text size or line height written in `px` is multiplied by
++    /// (`text-[13px]`, `leading-[18px]`).
++    pub(crate) px_text: f32,
++    /// Line heights written in `px` that take a height of their own instead.
++    pub(crate) px_leading: FxHashMap<Box<str>, f32>,
+     /// Flat color names: `red-500`, `black`, `brand`.
+     pub(crate) colors: FxHashMap<Box<str>, Color>,
+     /// Breakpoints (`sm:`), ascending.
+@@ -259,7 +264,15 @@ fn shadows(s: &str) -> Vec<BoxShadow> {
+ 
+ impl Default for Theme {
+     fn default() -> Self {
+-        let rem = css::REM;
++        Self::with_rem(css::REM)
++    }
++}
++
++impl Theme {
++    /// The default theme with `rem` points per `rem`: spacing, text sizes,
++    /// radii and containers are Tailwind's in `rem`. Breakpoints keep the
++    /// initial one, as media queries do in CSS.
++    fn with_rem(rem: f32) -> Self {
+         let mut colors: FxHashMap<Box<str>, Color> = FxHashMap::default();
+         for (name, shades) in super::palette::PALETTE.iter() {
+             for (shade, rgba) in super::palette::SHADES.iter().zip(shades) {
+@@ -283,13 +296,15 @@ impl Default for Theme {
+         Theme {
+             spacing: 0.25 * rem,
+             rem,
++            px_text: 1.0,
++            px_leading: FxHashMap::default(),
+             colors,
+             breakpoints: vec![
+-                ("sm".into(), 40.0 * rem, true),
+-                ("md".into(), 48.0 * rem, true),
+-                ("lg".into(), 64.0 * rem, true),
+-                ("xl".into(), 80.0 * rem, true),
+-                ("2xl".into(), 96.0 * rem, true),
++                ("sm".into(), 40.0 * css::REM, true),
++                ("md".into(), 48.0 * css::REM, true),
++                ("lg".into(), 64.0 * css::REM, true),
++                ("xl".into(), 80.0 * css::REM, true),
++                ("2xl".into(), 96.0 * css::REM, true),
+             ],
+             containers: map(&[
+                 ("3xs", 16.0 * rem),
+@@ -477,6 +492,8 @@ impl Theme {
+     /// ```json
+     /// {
+     ///   "colors": { "brand": { "500": "#7c3aed" }, "accent": "#f59e0b" },
++    ///   "rem": 16,
++    ///   "pxText": 1, "pxLeading": { "18": 18 },
+     ///   "spacing": 4,
+     ///   "breakpoints": { "tablet": 600 },
+     ///   "fontFamily": { "display": "Inter" },
+@@ -507,10 +524,22 @@ impl Theme {
+     pub fn from_json_lenient(config: &str) -> Result<(Theme, Vec<String>), ThemeError> {
+         let value: serde_json::Value =
+             serde_json::from_str(config).map_err(|e| ThemeError(e.to_string()))?;
+-        let mut theme = Theme::default();
++        Ok(Self::layered(&[&value]))
++    }
++
++    /// The default theme extended by each of `configs` in turn, a later one
++    /// over an earlier one, with what it left out. The last readable `rem`
++    /// scales the default theme before any of them extends it.
++    pub(crate) fn layered(configs: &[&serde_json::Value]) -> (Theme, Vec<String>) {
++        let rem = (configs.iter().rev())
++            .find_map(|c| c.get("rem")?.as_f64())
++            .map_or(css::REM, |rem| rem as f32);
++        let mut theme = Theme::with_rem(rem);
+         let mut ignored = Vec::new();
+-        theme.extend(&value, &mut ignored);
+-        Ok((theme, ignored))
++        for config in configs {
++            theme.extend(config, &mut ignored);
++        }
++        (theme, ignored)
+     }
+ 
+     fn extend(&mut self, value: &serde_json::Value, ignored: &mut Vec<String>) {
+@@ -549,8 +578,9 @@ impl Theme {
+         }
+         for (key, v) in root {
+             match key.as_str() {
+-                "spacing" | "rem" => match num(v, &format!("`{key}`")) {
++                "spacing" | "rem" | "pxText" => match num(v, &format!("`{key}`")) {
+                     Ok(n) if key == "spacing" => self.spacing = n,
++                    Ok(n) if key == "pxText" => self.px_text = n,
+                     Ok(n) => self.rem = n,
+                     Err(e) => ignored.push(e.0),
+                 },
+@@ -590,6 +620,11 @@ impl Theme {
+                     });
+                     self.breakpoints.sort_by(|a, b| a.1.total_cmp(&b.1));
+                 }
++                "pxLeading" => each(v, "pxLeading", ignored, &mut |name, h| {
++                    let h = num(h, &format!("line height `{name}`"))?;
++                    self.px_leading.insert(name.into(), h);
++                    Ok(())
++                }),
+                 "container" => each(v, "container", ignored, &mut |name, w| {
+                     let w = num(w, &format!("container `{name}`"))?;
+                     self.containers.insert(name.into(), w);
+@@ -794,4 +829,33 @@ mod tests {
+         let (_, ignored) = Theme::from_json_lenient("[]").unwrap();
+         assert_eq!(ignored, ["`tailwind` is not an object"]);
+     }
++
++    #[test]
++    fn a_rem_scales_what_tailwind_gives_in_rem() {
++        let t = Theme::from_json(r#"{ "rem": 20, "radius": { "lg": 9 } }"#).unwrap();
++        assert_eq!((t.rem, t.spacing), (20.0, 5.0));
++        assert_eq!(t.text["sm"].0, 17.5);
++        assert_eq!(t.containers["md"], 560.0);
++        assert_eq!((t.radius["md"], t.radius["lg"]), (7.5, 9.0));
++        assert_eq!(t.breakpoints, Theme::default().breakpoints);
++        assert_eq!(t.blur["sm"], 8.0);
++    }
++
++    #[test]
++    fn text_sizes_in_px_grow_by_a_scale_of_their_own() {
++        let t = Theme::from_json(r#"{ "pxText": 1.3, "pxLeading": { "17": 23 } }"#).unwrap();
++        assert_eq!((t.px_text, t.px_leading["17"]), (1.3, 23.0));
++        assert_eq!((t.rem, t.spacing), (16.0, 4.0));
++    }
++
++    #[test]
++    fn a_later_layer_lies_over_an_earlier_one() {
++        let app = serde_json::json!({ "rem": 10, "spacing": 8, "radius": { "lg": 9 } });
++        let over = serde_json::json!({ "rem": 20, "fontWeight": { "normal": 450 } });
++        let (t, ignored) = Theme::layered(&[&app, &over]);
++        assert!(ignored.is_empty());
++        assert_eq!((t.rem, t.spacing), (20.0, 8.0));
++        assert_eq!((t.radius["lg"], t.weights["normal"]), (9.0, 450));
++        assert_eq!(t.text["base"].0, 20.0);
++    }
+ }
+diff --git a/crates/nsh-core/src/tailwind/utilities.rs b/crates/nsh-core/src/tailwind/utilities.rs
+index 8cd5f47..c4e4013 100644
+--- a/crates/nsh-core/src/tailwind/utilities.rs
++++ b/crates/nsh-core/src/tailwind/utilities.rs
+@@ -993,6 +993,20 @@ fn class_length_literal(theme: &Theme, value: &str) -> Option<f32> {
+     css::length(value)
+ }
+ 
++/// The number of a length written in `px`.
++fn px_number(value: &str) -> Option<&str> {
++    let n = value.trim().strip_suffix("px")?;
++    css::number(n).map(|_| n)
++}
++
++/// A text size: one in `px` takes the theme's `pxText`.
++fn text_length(theme: &Theme, value: &str) -> Option<f32> {
++    match px_number(value) {
++        Some(n) => css::number(n).map(|n| n * theme.px_text),
++        None => class_length(theme, value),
++    }
++}
++
+ /// A typed operand in a length `calc()` expression.
+ #[derive(Clone, Copy)]
+ enum CalcValue {
+@@ -1466,6 +1480,13 @@ fn scale_factor(v: &str) -> Option<f32> {
+ 
+ // --- Utilities --------------------------------------------------------------
+ 
++/// Whether `utility` is a text size or line height: these read `rem`
++/// themselves, since what they are given in `px` has a scale of its own.
++fn reads_rem(utility: &str) -> bool {
++    utility.starts_with("leading-")
++        || utility.starts_with("text-") && !utility.starts_with("text-shadow-")
++}
++
+ /// Parses one utility.
+ pub(crate) fn parse(theme: &Theme, utility: &str) -> Option<Vec<Decl>> {
+     if let Some(value) = utility.strip_prefix("[font-feature-settings:") {
+@@ -1473,7 +1494,7 @@ pub(crate) fn parse(theme: &Theme, utility: &str) -> Option<Vec<Decl>> {
+         let decoded = arbitrary(&format!("[{value}]"))?.into_owned();
+         return one(arb(K::FontFeatureSettings, &decoded)?);
+     }
+-    if theme.rem != REM_SIZE.0 && utility.contains('[') && utility.contains("rem") {
++    if theme.rem != REM_SIZE.0 && !reads_rem(utility) && utility.contains('[') && utility.contains("rem") {
+         let normalized = rem_lengths(utility, theme.rem);
+         if normalized != utility {
+             return parse(theme, &normalized);
+@@ -3328,7 +3349,7 @@ fn text(theme: &Theme, v: &str, _neg: bool) -> Option<Vec<Decl>> {
+     // A color with an opacity (`[#ff0000]/50`, `[color:rgb(0_0_255)]/25`)
+     // is no size: it is read as a color below, modifier and all.
+     if let Some(a) = arbitrary(base) {
+-        if let Some(l) = arbitrary_hinted(&a, "length").and_then(|s| class_length(theme, s)) {
++        if let Some(l) = arbitrary_hinted(&a, "length").and_then(|s| text_length(theme, s)) {
+             let mut out = vec![setn(K::FontSize, l)];
+             if line.is_some() {
+                 out.push(line_height()?);
+@@ -3340,7 +3361,7 @@ fn text(theme: &Theme, v: &str, _neg: bool) -> Option<Vec<Decl>> {
+         {
+             return one(setc(K::Color, c));
+         }
+-        if let Some(l) = class_length(theme, &a) {
++        if let Some(l) = text_length(theme, &a) {
+             let mut out = vec![setn(K::FontSize, l)];
+             if line.is_some() {
+                 out.push(line_height()?);
+@@ -3374,6 +3395,11 @@ fn line_height(theme: &Theme, v: &str) -> Option<Decl> {
+                 PropertyValue::LineHeight(LineHeight::Multiple(m)),
+             ));
+         }
++        if let Some(n) = px_number(a).filter(|n| !n.starts_with('-')) {
++            let own = theme.px_leading.get(n).copied();
++            let height = own.or_else(|| css::number(n).map(|n| n * theme.px_text))?;
++            return Some(set(K::LineHeight, px(height).into()));
++        }
+     }
+     match length_value(theme, v, false, false)? {
+         l @ Length::Definite(DefiniteLength::Absolute(_)) => Some(set(K::LineHeight, l)),
+@@ -3425,7 +3451,7 @@ mod tests {
+ 
+     /// The linear prefix scan the bucketed dispatch replaces.
+     fn reference(theme: &Theme, utility: &str) -> Option<Vec<Decl>> {
+-        if theme.rem != REM_SIZE.0 && utility.contains('[') && utility.contains("rem") {
++        if theme.rem != REM_SIZE.0 && !reads_rem(utility) && utility.contains('[') && utility.contains("rem") {
+             let normalized = rem_lengths(utility, theme.rem);
+             if normalized != utility {
+                 return reference(theme, &normalized);

@@ -430,6 +430,14 @@ The desktop and phone shells show theme backdrop images, dim and patterns behind
 
 NSH 0.9.0's picker opens files; it exposes neither a save dialog nor a write to the destination selected in one, so Appearance omits export.
 
+### Interface size and weight
+
+`src/app/interface-scale.ts` lays a Tailwind theme over `nsh.json`'s while the app runs, through `InterfaceTheme.set` of `openchamber-native`, which calls what [our patch](patches/nsh/tailwind-theme-at-runtime.md) adds to the engine. Interface font size sets `rem` as React sets the root font size, with the radii that `nsh.json` gives in points. Interface font weight sets what `font-normal` means, as React's `--font-weight-normal` does. The app's root is `text-[1rem] font-normal`, so text that names no size or weight follows them too. At the default size and weight nothing is laid over.
+
+Sizes in `rem`, Tailwind's steps (`p-4`, `text-sm`) and text in pixels (`text-[13.5px]`, `leading-[20px]`) grow. React writes text sizes in `rem`; the pixels here are what its styles computed to. Its lines are rounded to whole pixels, so `SNAPPED_LINES` names the heights that are rounded from the text size instead of multiplied. A 20 px line follows the 13.5 px label; React's few `leading-5` lines come out 1 px lower at 130%.
+
+Other sizes in pixels (`h-[26px]`) and numbers in `style` stay as they are, so write `rem` where React has it. A width threshold that React gives in `rem` grows too: use the same `@3xl:` class, or `rem(24)` from `src/ui/root-size.ts` where the code compares widths. Media queries (`md:`) do not grow. Rust sizes the reply text itself: use `rem()` in `transcript/view.rs`.
+
 ### Why the codegen runs from packages/ui
 
 Tailwind 4 scans the files under the working directory for class names and emits the theme variables those classes use (`--color-blue-500`), so the same codegen run from the repository root wrote tokens a run from `packages/nsh` did not. It changes into `packages/ui` before starting Vite: the output is the same from any directory, and the variables are the ones the app's own classes make.

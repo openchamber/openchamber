@@ -18,6 +18,7 @@ import type { MessageSelectionBarProps } from "./message-selection-bar";
 import { PermissionDock } from "./permission-dock";
 import type { PermissionDockProps } from "./permission-dock";
 import { ReadOnlyPromptBanner } from "./read-only-prompt-banner";
+import { rem } from "./root-size";
 import ScrollToBottomButton from "./scroll-to-bottom-button";
 import { FolderGoneMoveButton } from "./session-folder-missing-row";
 import { StatusRowContainer } from "./status-row-container";
@@ -61,8 +62,8 @@ export type ComposerSlotProps = Omit<ComponentProps<typeof ReactComposerSlot>,
 const inputColumnPadding = (slotWidth: number) => {
   const viewport = windowSize().width;
   return viewport >= 1024
-    ? Math.max(16, Math.min(24, slotWidth * 0.03))
-    : Math.max(12, Math.min(16, viewport * 0.025));
+    ? Math.max(rem(1), Math.min(rem(1.5), slotWidth * 0.03))
+    : Math.max(rem(0.75), Math.min(rem(1), viewport * 0.025));
 };
 
 function ComposerRiders(props: ComposerSlotProps) {
@@ -102,7 +103,7 @@ function ComposerRiders(props: ComposerSlotProps) {
         style={{ bottom: shadowOffset(), opacity: props.userOwnsScroll ? 0 : 1, pointerEvents: props.userOwnsScroll ? "none" : "box-none" }}
         accessibilityElementsHidden={props.userOwnsScroll}
       >
-        <View class="mx-auto w-full max-w-[768px]" style={props.inputColumnStyle ?? { paddingHorizontal: columnPadding() }}>
+        <View class="mx-auto w-full max-w-3xl" style={props.inputColumnStyle ?? { paddingHorizontal: columnPadding() }}>
           <View ref={(node) => props.onStatusOverlayNode?.(node)} onLayout={props.onStatusOverlayLayout}>
             <StatusRowContainer
               activeModel={pageModel() ?? (props.waitingPageStatus ? null : props.streamingModel ?? null)}
@@ -189,7 +190,7 @@ export function ComposerSlot(props: ComposerSlotProps) {
       {props.showRiders ? <ComposerRiders {...props} /> : null}
       {connectionHost() ? props.connectionNotice ?? null : null}
       {selectionVisible() && props.currentSessionId ? (
-        <View class="mx-auto w-full max-w-[768px] pb-4" style={props.inputColumnStyle ?? { paddingHorizontal: inputColumnPadding(slotWidth()) }}>
+        <View class="mx-auto w-full max-w-3xl pb-4" style={props.inputColumnStyle ?? { paddingHorizontal: inputColumnPadding(slotWidth()) }}>
           <MessageSelectionBar
             selectedCount={props.selectionBar?.selectedCount}
             copyOnly={props.selectionBar?.copyOnly}

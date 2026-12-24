@@ -20,6 +20,7 @@ import { ContextMenu } from "./context-menu";
 import { DropdownMenuItem } from "./dropdown-menu/dropdown-menu";
 import { Icon } from "./icon";
 import type { MatchSegment } from "./match-highlight/match-highlight.states";
+import { rem } from "./root-size";
 import { ScrollableOverlay } from "./scrollable-overlay";
 import { SearchInMenu } from "./search-in-menu";
 import { SearchStatusMark } from "./search-status-mark";
@@ -88,7 +89,7 @@ export type ArchiveSessionsViewProps = {
 };
 
 const PAGE_SIZE = 100;
-const WIDE_SIDEBAR_MIN_WIDTH = 672;
+const WIDE_SIDEBAR_REM = 42;
 const NO_SESSIONS: readonly Session[] = [];
 const NO_BUCKETS: readonly ArchiveBucket[] = [];
 const NO_TITLES: ReadonlyMap<string, string> = new Map();
@@ -570,7 +571,7 @@ export function ArchiveSessionsView(props: ArchiveSessionsViewProps) {
         class="absolute inset-0 z-10 bg-background"
       >
         <View class="min-h-0 flex-1 flex-row">
-          {width() >= WIDE_SIDEBAR_MIN_WIDTH ? (
+          {width() >= rem(WIDE_SIDEBAR_REM) ? (
             <View testID={part("buckets")} class="w-64 shrink-0 border-e border-edge">
               <ScrollableOverlay outerClass="flex-1 min-h-0" contentClass="gap-0.5 p-2" disableHorizontal>
                 {renderDirectoryItem("__all__", t("sessions.archivePage.all"), hasSearchQuery() ? search().totalCount : archiveCount(), selectedKey() === null, () =>
@@ -594,7 +595,7 @@ export function ArchiveSessionsView(props: ArchiveSessionsViewProps) {
             <View testID={part("toolbar")} class="px-6 pt-3">
               <View class="w-full max-w-3xl flex-row items-center gap-3 self-center">
                 <View class="min-w-0 flex-1">{searchInput()}</View>
-                {countLabel() && width() >= WIDE_SIDEBAR_MIN_WIDTH ? (
+                {countLabel() && width() >= rem(WIDE_SIDEBAR_REM) ? (
                   <View testID={part("count")} class="h-8 shrink-0 flex-row items-center">
                     <Text accessibilityLiveRegion="polite" class={cx("text-muted-foreground", typography("micro"))}>
                       {countLabel() ?? ""}

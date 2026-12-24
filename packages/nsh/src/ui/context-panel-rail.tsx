@@ -167,7 +167,7 @@ function ContextPanelRailItem(props: RailItemProps) {
               </TooltipContent>
             )}
           >
-            <GuestIcon icon={props.surface.icon} iconSrc={props.surface.iconSrc} class="size-[17px]" />
+            <GuestIcon icon={props.surface.icon} iconSrc={props.surface.iconSrc} class="size-[1.0625rem]" />
             <If when={marker() === "number"}>
               <View
                 testID={part("number")}
@@ -422,7 +422,7 @@ export function ContextPanelRail(props: ContextPanelRailProps) {
             class={cx(ICON_BUTTON, QUIET_ICON)}
             tooltip={<TooltipContent side={tooltipSide()} sideOffset={8} delay={RAIL_TOOLTIP_DELAY_MS}><Text>{windowLabel()}</Text></TooltipContent>}
           >
-            <Icon name={props.inContextWindow ? "picture-in-picture-2" : "external-link"} class="size-[17px]" />
+            <Icon name={props.inContextWindow ? "picture-in-picture-2" : "external-link"} class="size-[1.0625rem]" />
           </View>
         </If>
         <View
@@ -433,7 +433,7 @@ export function ContextPanelRail(props: ContextPanelRailProps) {
           class={cx(ICON_BUTTON, QUIET_ICON)}
           tooltip={<TooltipContent side={tooltipSide()} sideOffset={8} delay={RAIL_TOOLTIP_DELAY_MS}><Text>{t("contextRail.configure.open")}</Text></TooltipContent>}
         >
-          <Icon name="list-settings" class="size-[17px]" />
+          <Icon name="list-settings" class="size-[1.0625rem]" />
         </View>
         <ContextRailSurfacesDialog open={isSurfacesDialogOpen()} onOpenChange={(open: boolean) => isSurfacesDialogOpen.set(open)} />
       </View>

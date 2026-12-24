@@ -72,7 +72,7 @@ pub fn render_fence(node: &CustomNode, ui_block: Option<Renderer<PartUiBlock>>, 
     if is_diff {
         return drawn.into_element();
     }
-    let edge = |at_edge: bool| px(if at_edge { -MARGIN } else { -gap });
+    let edge = |at_edge: bool| super::view::rem(if at_edge { -MARGIN } else { -gap });
     drawn.mt(edge(meta.first)).mb(edge(meta.last)).into_element()
 }
 

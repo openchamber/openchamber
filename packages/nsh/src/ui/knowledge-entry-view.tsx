@@ -138,7 +138,7 @@ export function KnowledgeEntryView(props: KnowledgeEntryViewProps) {
   return (
     <View
       testID={props.testID}
-      class="h-full min-h-0 w-full max-w-[768px] flex-col"
+      class="h-full min-h-0 w-full max-w-3xl flex-col"
       onFocusIn={() => focused.set(true)}
       onFocusOut={() => focused.set(false)}
     >

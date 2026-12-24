@@ -857,7 +857,7 @@ export function Composer(props: ComposerProps) {
   return (
     <FileDropZone
       testID={props.testID ?? "composer"}
-      class={props.bare ? `w-full ${expanded() ? "flex min-h-0 flex-1 flex-col" : ""}` : `w-full max-w-[720px] self-center ${expanded() ? "flex-1" : ""}`}
+      class={props.bare ? `w-full ${expanded() ? "flex min-h-0 flex-1 flex-col" : ""}` : `w-full max-w-[45rem] self-center ${expanded() ? "flex-1" : ""}`}
       onFiles={({ files: dropped }) => {
         dragging.set(false);
         if (props.textOnly) return;

@@ -11,6 +11,7 @@ import { emitToPackagesUi } from "./src/host/window";
 import { direction, initializeLocale } from "./src/lib/i18n";
 import { MobileChat } from "./src/mobile/MobileChat";
 import { ConnectedApp } from "./src/app/connection/connected-app";
+import { followInterfaceScale } from "./src/app/interface-scale";
 import { loadSurface } from "./src/app/load-surface";
 import { currentTitleBar, titleBarChrome, windowControlsSide, windowDragEnabled } from "./src/host/title-bar";
 import { SELECTION_KEY } from "./src/perf/selection-probe";
@@ -48,6 +49,7 @@ export function startAppConnection(): Promise<void> {
 const page = signal<"app" | "wired">("app");
 const mobileConnection = phone && !replay ? createNativeMobileConnection(() => page.set("app")) : undefined;
 void initializeLocale();
+followInterfaceScale();
 const deepLinkScheme = "openchamber-testbuild";
 setDeepLinkScheme(deepLinkScheme);
 export const desktopShell = phone ? null : startDesktopShell({
@@ -73,7 +75,7 @@ export function Shell() {
   const view = computed(() => (discovering() ? "discovering" : needsConnection() || connectionFailed() ? "connect" : !everConnected() ? "discovering" : page() === "wired" ? "wired" : "app"));
   const startupFailed = () => !everConnected() && (Boolean(discoveryError()) || status().state === "down");
   const liveScreen = () => (
-    <View style={{ direction: direction() }} class="flex-1 bg-background text-[16px] leading-[1.5] text-foreground antialiased">
+    <View style={{ direction: direction() }} class="flex-1 bg-background text-[1rem] leading-[1.5] font-normal text-foreground antialiased">
       {view() === "discovering" ? (
         <DiscoveringScreen />
       ) : view() === "connect" && phone ? (
@@ -110,7 +112,7 @@ export function Shell() {
     if (!replay) return liveScreen();
     if (phoneSurface()) return <MobileChat replaySource={fixtureSource({ dir: fixtures })} />;
     return (
-      <View style={{ direction: direction() }} class="flex-1 text-[16px] leading-[1.5] antialiased">
+      <View style={{ direction: direction() }} class="flex-1 text-[1rem] leading-[1.5] font-normal antialiased">
         <ChatScreen source={fixtureSource({ dir: fixtures })} onSelection={onSelection} />
       </View>
     );
@@ -118,7 +120,7 @@ export function Shell() {
   if (titleBarChrome() !== "frameless") return screen();
   const integratedTitleBar = () => !replay && !diagnostics && !phoneSurface() && view() === "app";
   return (
-    <View class="relative flex-1 bg-background text-[16px] leading-[1.5] text-foreground antialiased">
+    <View class="relative flex-1 bg-background text-[1rem] leading-[1.5] font-normal text-foreground antialiased">
       {!integratedTitleBar() ? (
         <View
           desktop={{ windowDrag: windowDragEnabled() }}

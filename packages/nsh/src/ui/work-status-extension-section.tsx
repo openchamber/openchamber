@@ -81,7 +81,7 @@ function ExtensionSectionContent(props: WorkStatusExtensionSectionProps & { sect
         <GuestIcon
           icon={resolveGuestIconName(props.guest.icon)}
           iconSrc={props.guestIconSrc}
-          class="size-[13px] shrink-0 text-muted-foreground"
+          class="size-[0.8125rem] shrink-0 text-muted-foreground"
         />
       }
       defaultExpanded={defaultExpanded()}

@@ -32,6 +32,7 @@ import { ModelControls } from "./model-controls";
 import { ParallelComposerStrip } from "./parallel-composer-strip";
 import { PermissionDock } from "./permission-dock";
 import { PromptHistorySearchPanel } from "./prompt-history-search-panel";
+import { rem } from "./root-size";
 
 type Footer = Parameters<typeof ComposerFooter>[0];
 type Pill = Parameters<typeof MobilePillComposer>[0];
@@ -183,7 +184,7 @@ function ComposerForm(props: ComposerFormProps) {
   const goalProps = computed(() => footer().goalProps);
   const column = () => {
     const padding = composerColumnPadding(windowSize().width, parentWidth());
-    return { maxWidth: props.columnMaxWidth ?? 768, paddingHorizontal: props.columnPadding ?? padding };
+    return { maxWidth: props.columnMaxWidth ?? rem(48), paddingHorizontal: props.columnPadding ?? padding };
   };
   const mobilePill = () => props.isMobile && !(props.mobileComposerExpanded ?? shell()?.expanded() ?? false) && !props.isBtwActive;
   const editorEnabled = () => Boolean(props.sessionId || props.newSessionDraftOpen);

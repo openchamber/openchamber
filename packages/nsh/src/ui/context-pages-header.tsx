@@ -8,6 +8,7 @@ import { direction, getInlineStartSide, t } from "../lib/i18n";
 import { Button } from "./button";
 import { icons } from "./icons";
 import { Icon } from "./icon";
+import { rem } from "./root-size";
 import { TooltipContent } from "./tooltip";
 
 export type ContextPagesHeaderProps = {
@@ -17,11 +18,11 @@ export type ContextPagesHeaderProps = {
   testID?: string;
 };
 
-const WIDE_HEADER_WIDTH = 384;
+const WIDE_HEADER_REM = 24;
 
 export function ContextPagesHeader(props: ContextPagesHeaderProps) {
-  const width = signal(WIDE_HEADER_WIDTH);
-  const compact = () => width() < WIDE_HEADER_WIDTH;
+  const width = signal(Infinity);
+  const compact = () => width() < rem(WIDE_HEADER_REM);
   const listLabel = () => t("contextPanel.mode.pages");
   const pageTitle = () => props.tab?.targetPath
     ? props.tab.label?.trim() || t("chat.sharedPage.untitled")

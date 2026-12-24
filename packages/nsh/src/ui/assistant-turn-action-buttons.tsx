@@ -52,7 +52,7 @@ export type AssistantTurnActionButtonsProps = {
 const ROW_ACTION = "size-[26px] text-muted-foreground bg-transparent hover:bg-transparent hover:text-foreground active:bg-transparent focus-visible:bg-transparent focus-visible:ring-2 focus-visible:ring-ring";
 const ICON_BUTTON = "h-6 w-6 bg-transparent hover:bg-transparent active:bg-transparent focus-visible:bg-transparent focus-visible:ring-2 focus-visible:ring-ring";
 const FOOTER_SIZE = "size-[26px]";
-const FOOTER_ICON = "size-[13px]";
+const FOOTER_ICON = "size-[0.8125rem]";
 const ITEM_TEXT = "text-[12.5px] leading-[18px]";
 const MENU_ITEM = `h-[26px] ${ITEM_TEXT}`;
 
@@ -272,7 +272,7 @@ export function TranscriptRowActions(props: {
   };
   const trigger = (icon: IconName, label: string) => (
     <Button variant="ghost" size="icon" class={ROW_ACTION} accessibilityLabel={label}>
-      <Icon name={icon} class="size-[13px]" />
+      <Icon name={icon} class="size-[0.8125rem]" />
     </Button>
   );
   const answerMoreItems = () => useFooterSheetActions({
@@ -359,11 +359,11 @@ export function TranscriptRowActions(props: {
           {props.timestamp ? props.prompt ? (
             <View class="me-1 flex-row items-center gap-1 text-muted-foreground"
               accessibilityLabel={t("contextTooltips.chat.messageTime", { time: props.timestamp })}>
-              <View accessibilityElementsHidden><Icon name="time" class="size-[13px]" /></View>
+              <View accessibilityElementsHidden><Icon name="time" class="size-[0.8125rem]" /></View>
               <Text class={`${ITEM_TEXT} tabular-nums`}>{props.timestamp}</Text>
             </View>
           ) : <Text class={ITEM_TEXT}>{props.timestamp}</Text> : null}
-          {props.onRevert && !touch ? <RewindMenu triggerClass={ROW_ACTION} iconClass="size-[13px]" onOpenChange={rewind.set} onRevert={props.onRevert} /> : null}
+          {props.onRevert && !touch ? <RewindMenu triggerClass={ROW_ACTION} iconClass="size-[0.8125rem]" onOpenChange={rewind.set} onRevert={props.onRevert} /> : null}
           {props.onCopy ? (
             <Each of={copyRows()} key={(identity: string) => identity}>
               {() => (
@@ -371,7 +371,7 @@ export function TranscriptRowActions(props: {
                   hasCopyableText
                   isTouchContext={false}
                   buttonClass={ROW_ACTION}
-                  iconClass="size-[13px]"
+                  iconClass="size-[0.8125rem]"
                   tooltipLabel={t(props.prompt ? "chat.messageBody.actions.copyMessage" : "chat.messageBody.actions.copyAnswer")}
                   onCopyMessage={() => props.onCopy?.(true) ?? false}
                 />
@@ -382,7 +382,7 @@ export function TranscriptRowActions(props: {
             <Tooltip sideOffset={6} content={<Text>{t("chat.messageBody.tts.stopSpeaking")}</Text>}>
               <Button variant="ghost" size="icon" class={ROW_ACTION}
                 accessibilityLabel={t("chat.messageBody.tts.stopSpeaking")} onPress={() => props.readAloud?.toggle()}>
-                <Icon name="volume-up" class="size-[13px] text-primary-text" />
+                <Icon name="volume-up" class="size-[0.8125rem] text-primary-text" />
               </Button>
             </Tooltip>
           ) : null}
@@ -396,7 +396,7 @@ export function TranscriptRowActions(props: {
             <Tooltip sideOffset={6} content={<Text>{pinLabel()}</Text>}>
               <Button variant="ghost" size="icon" class={ROW_ACTION} pressed={props.pinned}
                 disabled={pinPending()} accessibilityLabel={pinLabel()} onPress={() => void pin()}>
-                <Icon name={pinIcon()} class="size-[13px]" />
+                <Icon name={pinIcon()} class="size-[0.8125rem]" />
               </Button>
             </Tooltip>
           ) : null}

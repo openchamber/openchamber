@@ -92,7 +92,7 @@ export function WorkStatusSection(props: WorkStatusSectionProps) {
     return (
       <View testID={props.testID} class="flex-col">
         <View testID={part(props.testID, "heading")} class={cx("flex-row items-center gap-2", touch ? "mb-1.5 min-h-6 px-2.5" : "mb-0.5 h-6 px-1")}>
-          {touch ? null : <Icon testID={part(props.testID, "icon")} name={props.icon} class="size-[13px] shrink-0 text-muted-foreground" />}
+          {touch ? null : <Icon testID={part(props.testID, "icon")} name={props.icon} class="size-[0.8125rem] shrink-0 text-muted-foreground" />}
           <Text testID={part(props.testID, "title")} role="header" accessibilityLevel={3} class={cx(touch ? TOUCH_HEADING_CLASS : HEADING_CLASS, "min-w-0 flex-1 truncate")}>
             {props.title}
           </Text>
@@ -156,9 +156,9 @@ export function WorkStatusCollapsibleSection(props: WorkStatusCollapsibleSection
             {touch ? (
               leadingIcon("size-3.5")
             ) : (
-              <View class="relative size-[13px] shrink-0 items-center justify-center">
+              <View class="relative size-[0.8125rem] shrink-0 items-center justify-center">
                 {hasIcon ? (
-                  <View class={cx("flex-row transition-opacity", expanded() ? "opacity-0" : "group-hover:opacity-0 group-focus-visible:opacity-0")}>{leadingIcon("size-[13px]")}</View>
+                  <View class={cx("flex-row transition-opacity", expanded() ? "opacity-0" : "group-hover:opacity-0 group-focus-visible:opacity-0")}>{leadingIcon("size-[0.8125rem]")}</View>
                 ) : null}
                 <View
                   testID={part(props.testID, "chevron")}
@@ -167,7 +167,7 @@ export function WorkStatusCollapsibleSection(props: WorkStatusCollapsibleSection
                     !hasIcon || expanded() ? "opacity-100" : "opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100",
                   )}
                 >
-                  <Icon name={chevron()} class="size-[13px] text-muted-foreground" />
+                  <Icon name={chevron()} class="size-[0.8125rem] text-muted-foreground" />
                 </View>
               </View>
             )}
@@ -234,7 +234,7 @@ export function WorkStatusRow(props: WorkStatusRowProps) {
   return () => {
     const touch = props.touch === true;
     const twoLines = props.detail !== undefined && props.detail !== null;
-    const leadingNode = props.leading ?? (props.icon ? <StatusIcon name={props.icon} color={props.iconColor} class="size-[13px]" /> : null);
+    const leadingNode = props.leading ?? (props.icon ? <StatusIcon name={props.icon} color={props.iconColor} class="size-[0.8125rem]" /> : null);
     const leadingSlot =
       touch && leadingNode ? (
         <View testID={part(props.testID, "leading")} class="size-5 shrink-0 items-center justify-center">
@@ -290,7 +290,7 @@ export function WorkStatusRow(props: WorkStatusRowProps) {
     const shared = cx(
       "w-full flex-row text-start text-muted-foreground",
       twoLines ? "items-start" : "items-center",
-      touch ? cx("min-h-11 gap-3 rounded-xl px-2.5", twoLines && "py-1.5") : cx("gap-2 rounded-md px-1", twoLines ? "py-[3px]" : "h-[26px]"),
+      touch ? cx("min-h-11 gap-3 rounded-xl px-2.5", twoLines && "py-1.5") : cx("gap-2 rounded-md px-1", twoLines ? "py-[3px]" : "h-[1.625rem]"),
       props.class,
     );
     const name = () => {
@@ -410,7 +410,7 @@ export function WorkStatusCallout(props: WorkStatusCalloutProps) {
         props.touch ? "mx-1.5 my-1 rounded-lg px-2.5 py-2 text-[13.5px] leading-[20px]" : "mx-1 mb-1 rounded-md px-2 py-1.5 text-[13px] leading-[19.5px]",
       )}
     >
-      <Icon name="alert" class={cx("shrink-0", props.touch ? "size-4" : "size-[13px]")} />
+      <Icon name="alert" class={cx("shrink-0", props.touch ? "size-4" : "size-[0.8125rem]")} />
       <Slot node={props.children} testID={part(props.testID, "text")} class="min-w-0 shrink truncate" />
     </View>
   );

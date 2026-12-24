@@ -29,6 +29,7 @@ import { Icon } from "./icon";
 import type { IconName } from "./icon";
 import { FieldEdges, FIELD_SURFACE, Input } from "./input/input";
 import { ReviewPushFields } from "./review-push-fields";
+import { rem } from "./root-size";
 import { ScrollableOverlay } from "./scrollable-overlay";
 import { Select } from "./select";
 import { SourceControlAccountControl } from "./source-control-account-control";
@@ -420,7 +421,7 @@ function ScopedPullRequest({ input, directory, branch, scope }: ScopeProps) {
         </View>
         {!mobile() && !input.isVSCode && windowSize().width >= 768 && readContext() && input.descriptorRegistered?.(readContext()?.provider ?? "") ? <Hint label={text("contextTooltips.git.walkthrough")}>
           <Button variant="outline" size="sm" testID={part("walkthrough")} class="gap-1.5 px-2" accessibilityLabel={text("walkthrough.action.open")} onPress={openWalkthrough}>
-            <Icon name="route" />{actionWidth() > 480 ? <Text>{text("walkthrough.action.open")}</Text> : null}
+            <Icon name="route" />{actionWidth() > rem(30) ? <Text>{text("walkthrough.action.open")}</Text> : null}
           </Button>
         </Hint> : null}
       </View>

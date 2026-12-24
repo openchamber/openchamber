@@ -12,6 +12,7 @@ import { subscribeRuntimeEndpointChanged } from "../state/runtime-switch";
 import type { ShownTranscript } from "../stores/kept-transcript";
 import type { PartMatch } from "../stores/transcript-search";
 import { ChatHistoryHeader } from "../ui/chat-history-header";
+import { rem } from "../ui/root-size";
 import type { ScrollGeometry } from "../ui/scroll-shadow";
 import { createHoverPause } from "./hover-pause";
 import { holdMatchInMiddle } from "./match-hold";
@@ -45,9 +46,9 @@ const asFooter = (row: Row) => (row.kind === "footer" ? row : null);
 const ANSWER_TOP = 4;
 const FOLLOW_ANY_DISTANCE = 1_000_000;
 export const TAIL_RESERVE = 208;
-/** The rows' width (`max-w-[720px]` below): the message column, whatever the chat width setting says. */
-export const MESSAGE_COLUMN_WIDTH = 720;
-const SELECTION_COLUMN_WIDTH = 768;
+/** The rows' width (`max-w-[45rem]` below): the message column, whatever the chat width setting says. */
+export const messageColumnWidth = () => rem(45);
+const selectionColumnWidth = () => rem(48);
 const SELECTION_GUTTER = 40;
 const HISTORY_REACH_VIEWPORTS = 2;
 const ALIGNED_WITHIN = 1;
@@ -81,7 +82,7 @@ export function Transcript(props: {
   topInset?: number;
   tailReserve?: number;
   gutter?: string;
-  gutterPx?: () => number;
+  gutterPx?: (viewportWidth: number) => number;
   /** The view floating over the list's end, the composer. */
   floor?: () => ViewRef | null;
   /** Read once, when the list is made; off when the owner restores a remembered position. */
@@ -120,7 +121,7 @@ export function Transcript(props: {
   const viewportWidth = signal(0);
   const expandedTables = signal(new Map<string, string[]>());
   const tableExpansion: TranscriptTableExpansion = {
-    width: () => Math.max(0, viewportWidth() - (props.gutterPx?.() ?? 24) * 2 - 2),
+    width: () => Math.max(0, viewportWidth() - (props.gutterPx?.(viewportWidth()) ?? 24) * 2 - 2),
     keys: (partId) => expandedTables().get(partId) ?? NO_EXPANDED_TABLES,
     set: (partId, key, expanded) => expandedTables.update((previous) => {
       const keys = previous.get(partId) ?? NO_EXPANDED_TABLES;
@@ -520,11 +521,11 @@ export function Transcript(props: {
   const gutterClass = () => (props.gutterPx ? "" : props.gutter ?? "px-6");
   const gutterStyle = () => {
     if (!props.gutterPx) return undefined;
-    const usual = props.gutterPx();
     const width = viewportWidth();
+    const usual = props.gutterPx(width || Infinity);
     if (!props.selecting?.() || width === 0) return { paddingHorizontal: usual };
-    const outside = Math.max(0, (width - SELECTION_COLUMN_WIDTH) / 2);
-    const start = Math.max(usual, Math.min(SELECTION_GUTTER, SELECTION_GUTTER + SELECTION_COLUMN_WIDTH / 2 - width / 2));
+    const outside = Math.max(0, (width - selectionColumnWidth()) / 2);
+    const start = Math.max(usual, Math.min(SELECTION_GUTTER, SELECTION_GUTTER + selectionColumnWidth() / 2 - width / 2));
     return { paddingStart: outside + start, paddingEnd: outside + usual };
   };
   const leftOut = (row: Row) => props.selecting?.() === true && !(row.kind === "user" ? !row.blank : row.kind === "text" && row.depth === 0 && !row.turnId.startsWith("head:"));
@@ -694,7 +695,7 @@ export function Transcript(props: {
                     motions.measured(untracked(row).key, height);
                   }
                 }}
-                class={`w-full max-w-[720px] shrink-0 ${gapBelow(row())}`}
+                class={`w-full max-w-[45rem] shrink-0 ${gapBelow(row())}`}
                 onMouseEnter={props.renderActions ? () => {
                   const current = row();
                   if (current.kind === "user" || current.kind === "footer" || current.kind === "page" || (current.kind === "text" && current.depth === 0)) {
@@ -712,7 +713,7 @@ export function Transcript(props: {
               {(box) => (
                 <View class={`w-full items-center ${gutterClass()}`} style={[gutterStyle(), { pointerEvents: "none" }, box().style()]} accessibilityElementsHidden>
                   <Each of={box().rows} key={(left) => left.key}>
-                    {(left) => <View class={`w-full max-w-[720px] shrink-0 ${gapBelow(left())}`}>{drawRow(left)}</View>}
+                    {(left) => <View class={`w-full max-w-[45rem] shrink-0 ${gapBelow(left())}`}>{drawRow(left)}</View>}
                   </Each>
                 </View>
               )}

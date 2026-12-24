@@ -6,7 +6,7 @@ import { getProviderModelDisplayName } from "@/lib/modelDisplay";
 import { useConfigStore } from "@/stores/useConfigStore";
 import { useUIStore } from "@/stores/useUIStore";
 
-import { MESSAGE_COLUMN_WIDTH } from "../../chat/Transcript";
+import { messageColumnWidth } from "../../chat/Transcript";
 import { snapshot } from "../../state/bind";
 import { MarkdownContent } from "../../ui/markdown-renderer";
 import type { createMessageImage } from "./message-image";
@@ -40,6 +40,6 @@ export function createSelectionImage(image: ReturnType<typeof createMessageImage
   return {
     target: image.target,
     share: (units: readonly SelectableUnit[]) =>
-      image.deliver(`messages-${units[0].messageId}.png`, columnWidth() ?? MESSAGE_COLUMN_WIDTH, async () => () => <SelectionPicture units={units} />),
+      image.deliver(`messages-${units[0].messageId}.png`, columnWidth() ?? messageColumnWidth(), async () => () => <SelectionPicture units={units} />),
   };
 }

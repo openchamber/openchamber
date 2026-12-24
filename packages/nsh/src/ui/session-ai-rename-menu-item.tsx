@@ -50,7 +50,7 @@ export function SessionAiRenameMenuItem(props: SessionAiRenameMenuItemProps) {
         <View class="me-1 size-3.5 shrink-0 items-center justify-center">
           <Icon
             name={pending() ? "loader-4" : "ai-generate-2"}
-            class={pending() ? "size-3.5 animate-spin text-muted-foreground" : "size-[13px] text-muted-foreground"}
+            class={pending() ? "size-3.5 animate-spin text-muted-foreground" : "size-[0.8125rem] text-muted-foreground"}
           />
         </View>
         <Text class="min-w-0 shrink">{label()}</Text>

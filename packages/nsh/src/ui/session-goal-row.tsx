@@ -8,6 +8,7 @@ import { sessionGoalStatusColor, sessionGoalStatusLabelKey } from "@/lib/session
 import { t } from "../lib/i18n";
 import { Button } from "./button";
 import { Icon } from "./icon";
+import { rem } from "./root-size";
 import { Spinner } from "./spinner";
 import { toast } from "./toast";
 import { Tooltip, TooltipContent } from "./tooltip";
@@ -54,7 +55,7 @@ function actionFor(status: SessionGoalStatus | undefined) {
 
 export function SessionGoalRow(props: SessionGoalRowProps) {
   const pending = signal(false);
-  const wide = signal(false);
+  const width = signal(0);
   const busy = () => pending() || props.busy === true;
   const goal = computed(() => props.sessionId && props.enabled !== false ? props.goal : null);
   const status = computed(() => goal()?.status);
@@ -99,7 +100,7 @@ export function SessionGoalRow(props: SessionGoalRowProps) {
       role="group"
       accessibilityLabel={t("chat.goal.row.aria")}
       class={`w-full flex-row min-w-0 items-center gap-2 border-b border-oc-edge ps-3 pe-1.5 h-8 max-[1025px]:pointer-coarse:h-10`}
-      onLayout={({ bounds }) => wide.set(bounds.size.width >= 466)}
+      onLayout={({ bounds }) => width.set(bounds.size.width)}
     >
       <View class="shrink-0" accessibilityElementsHidden>
         <Icon name="target" class={`size-3.5 ${statusClass.get(sessionGoalStatusColor[status() ?? "active"]) ?? ""}`} />
@@ -123,7 +124,7 @@ export function SessionGoalRow(props: SessionGoalRowProps) {
           {paused() ? t("chat.goal.row.pausedHint") : t(sessionGoalStatusLabelKey[status() ?? "active"])}
         </Text>
       )}
-      {usage() && (!paused() || wide()) ? (
+      {usage() && (!paused() || width() >= rem(29.125)) ? (
         <Text
           testID={id("usage")}
           class={`${paused() ? "min-w-0 shrink truncate" : "shrink-0"} tabular-nums ${META}`}

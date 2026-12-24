@@ -1,5 +1,7 @@
 import { signal } from "nsh";
 
+import { rem } from "./root-size";
+
 export type ModelControlsSize = "mobile" | "vscode" | "default";
 
 export type ModelControlsFit = {
@@ -11,7 +13,6 @@ export type ModelControlsFit = {
   collapsedRow: boolean;
 };
 
-const REM = 16;
 const VARIANT_TRIGGER_MIN_WIDTH = 110.9;
 
 const WIDE: ModelControlsFit = {
@@ -26,13 +27,13 @@ const WIDE: ModelControlsFit = {
 export function modelControlsFit(width: number | null, size: ModelControlsSize): ModelControlsFit {
   if (width === null || size === "mobile") return WIDE;
   if (size === "vscode") {
-    const narrowVariant = width <= 9 * REM;
-    return { ...WIDE, modelLabel: width > 10 * REM, agentLabel: width > 11 * REM, variantLabel: !narrowVariant, variantIcon: narrowVariant };
+    const narrowVariant = width <= rem(9);
+    return { ...WIDE, modelLabel: width > rem(10), agentLabel: width > rem(11), variantLabel: !narrowVariant, variantIcon: narrowVariant };
   }
-  const collapsed = width <= 12 * REM;
+  const collapsed = width <= rem(12);
   return {
     ...WIDE,
-    modelLabel: width > 14 * REM,
+    modelLabel: width > rem(14),
     agentLabel: !collapsed,
     variantTrigger: width > VARIANT_TRIGGER_MIN_WIDTH,
     collapsedRow: collapsed,

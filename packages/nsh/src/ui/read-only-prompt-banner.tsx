@@ -4,6 +4,7 @@ import type { JSX } from "nsh";
 import { t } from "../lib/i18n";
 import { Button } from "./button";
 import { FOCUS_FILL } from "./focus";
+import { rem } from "./root-size";
 import { StopIcon } from "./stop-icon";
 import { Tooltip } from "./tooltip";
 
@@ -84,15 +85,15 @@ export function ReadOnlyPromptBanner(props: ReadOnlyPromptBannerProps) {
   const columnPadding = () => {
     const viewport = windowSize().width;
     const inset = viewport >= 1024
-      ? Math.min(24, Math.max(16, width() * 0.03))
-      : Math.min(16, Math.max(12, viewport * 0.025));
+      ? Math.min(rem(1.5), Math.max(rem(1), width() * 0.03))
+      : Math.min(rem(1), Math.max(rem(0.75), viewport * 0.025));
     return spacing(inset);
   };
   const partID = (part: string) => props.testID ? `${props.testID}-${part}` : undefined;
 
   return (
     <View class="w-full items-center" style={{ paddingVertical: spacing(12) }} onLayout={({ bounds }) => width.set(bounds.size.width)}>
-      <View class={`w-full ${props.chatWidth === "wider" ? "max-w-[1024px]" : "max-w-[768px]"}`} style={{ paddingHorizontal: columnPadding() }}>
+      <View class={`w-full ${props.chatWidth === "wider" ? "max-w-5xl" : "max-w-3xl"}`} style={{ paddingHorizontal: columnPadding() }}>
         <View
           testID={props.testID}
           class="flex-row items-center rounded-2xl border border-oc-edge bg-surface-background text-[13.5px] leading-[20px] text-muted-foreground antialiased"

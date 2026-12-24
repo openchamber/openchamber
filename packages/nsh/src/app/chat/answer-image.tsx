@@ -2,7 +2,7 @@ import { untracked, View } from "nsh";
 
 import { fenceUiBlocks } from "@/components/chat/uiBlocks/taggedBlocks";
 
-import { MESSAGE_COLUMN_WIDTH } from "../../chat/Transcript";
+import { messageColumnWidth } from "../../chat/Transcript";
 import { drawnWidth } from "../../host/view-image";
 import { translate } from "../../lib/i18n";
 import { MarkdownContent } from "../../ui/markdown-renderer";
@@ -18,7 +18,7 @@ export function createAnswerImage(
   const share = async (row: ActionRow) => {
     const source = scope();
     if (!source) return;
-    const width = drawnWidth(`transcript-row-${row.key}`) ?? MESSAGE_COLUMN_WIDTH;
+    const width = drawnWidth(`transcript-row-${row.key}`) ?? messageColumnWidth();
     const outcome = await image.deliver(`message-${row.messageId}.png`, width, async () => {
       const segments = await readTexts(source, row, true);
       if (segments.length === 0) throw new Error("The answer has no text");

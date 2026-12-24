@@ -72,7 +72,7 @@ export function WorkStatusSubagentsSection(props: WorkStatusSubagentsSectionProp
                 onPress={() => props.openSubagentsPanel?.(directory)}
                 accessibilityLabel={t("chat.workStatus.subagent.openPanel")}
               >
-                <Icon name="external-link" class="size-[13px]" />
+                <Icon name="external-link" class="size-[0.8125rem]" />
               </Button>
             </Tooltip>
           ) : undefined

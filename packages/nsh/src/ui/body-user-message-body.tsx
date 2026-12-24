@@ -73,7 +73,7 @@ export type UserMessageBodyProps = {
 
 const NO_PARTS: ReadonlySet<Part> = new Set();
 const ICON_BUTTON = "size-[26px] text-muted-foreground bg-transparent hover:text-foreground hover:bg-transparent active:bg-transparent focus-visible:bg-transparent focus-visible:ring-2 focus-visible:ring-ring";
-const ACTION_ICON = "size-[13px]";
+const ACTION_ICON = "size-[0.8125rem]";
 // React reveals on `[@media(hover:none)]`, `has-[:focus-visible]` and `has-[[data-popup-open]]`; NSH has no such
 // variants, so a coarse pointer and focus inside the group reveal it here, and an open menu through `menuOpen`.
 const ACTIONS_REVEAL = "pointer-events-none opacity-0 transition-opacity duration-150 group-hover/message:pointer-events-auto group-hover/message:opacity-100 group-hover/user-actions:pointer-events-auto group-hover/user-actions:opacity-100 group-hover/user-shell:pointer-events-auto group-hover/user-shell:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100";

@@ -20,6 +20,7 @@ mod files;
 pub mod highlight;
 pub mod idb_files;
 mod hosts;
+mod interface_theme;
 mod keep_awake;
 mod server_service;
 mod open_in;
@@ -41,6 +42,7 @@ pub use file_icons::FileIcons;
 pub use idb_files::{IdbFiles, IdbPosition};
 pub use files::{DroppedFile, DroppedFiles, FileDropEvent, FileDropZone, PastedFiles};
 pub use hosts::DesktopHosts;
+pub use interface_theme::InterfaceTheme;
 pub use ssh::DesktopSsh;
 pub use server_service::DesktopServer;
 pub use browser_native::BrowserNative;
@@ -88,6 +90,7 @@ fn native(registry: &mut Registry) {
         .register::<FileDropZone>()
         .module::<PastedFiles>()
         .module::<Perf>()
+        .module::<InterfaceTheme>()
         .module::<Transcript>()
         .register::<MessageText>()
         .register::<PartImage>()

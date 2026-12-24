@@ -13,6 +13,7 @@ export type TitleBarInput = {
   lightsShown: boolean;
   direction: LayoutDirection;
   controlsSide: DesktopWindowControlsSide;
+  scale?: number;
 };
 
 export type TitleBarLayout = {
@@ -28,21 +29,22 @@ export function macosMajorOf(version: string): number {
   return (major === 10 ? minor : major) ?? 0;
 }
 
-const headerHeight = (chrome: TitleBarChrome, macosMajor: number) => {
-  if (chrome === "none") return 40;
-  if (chrome !== "mac") return 48;
-  return macosMajor <= 15 ? 56 : 44;
+const headerHeight = (chrome: TitleBarChrome, macosMajor: number, scale = 1) => {
+  if (chrome === "none") return 40 * scale;
+  if (chrome !== "mac") return 48 * scale;
+  return Math.max(40 * scale, macosMajor <= 15 ? 56 : 44);
 };
 
 export function titleBarLayout(input: TitleBarInput): TitleBarLayout {
   const rtl = input.direction === "rtl";
   const macLights = input.chrome === "mac" && input.lightsShown;
-  const left = macLights ? 88 : 12;
-  const right = 10;
+  const scale = input.scale ?? 1;
+  const left = macLights ? 88 : 12 * scale;
+  const right = 10 * scale;
   const controlsAtEnd = input.chrome === "frameless" && input.controlsSide !== getInlineStartSide(input.direction) ? input.controlsSide : null;
   const followsInset = macLights || input.chrome === "frameless" || input.chrome === "none";
   return {
-    height: headerHeight(input.chrome, input.macosMajor),
+    height: headerHeight(input.chrome, input.macosMajor, scale),
     startInset: rtl ? right : left,
     endInset: rtl ? left : right,
     headerEnd: controlsAtEnd ? 0 : rtl && followsInset ? left : right,

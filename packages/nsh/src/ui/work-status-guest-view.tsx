@@ -530,7 +530,7 @@ function Line(props: { row: LineRow; testID?: string }) {
         {row.dot ? (
           <View testID={part(props.testID, "dot")} accessibilityElementsHidden class={`size-1.5 shrink-0 rounded-full ${strokeFill(row.dot)}`} />
         ) : null}
-        {icon ? <Icon testID={part(props.testID, "icon")} name={icon} class="size-[13px] shrink-0 text-muted-foreground" /> : null}
+        {icon ? <Icon testID={part(props.testID, "icon")} name={icon} class="size-[0.8125rem] shrink-0 text-muted-foreground" /> : null}
         {label}
         {row.content ? (
           <Content

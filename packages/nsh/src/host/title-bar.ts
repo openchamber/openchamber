@@ -10,6 +10,7 @@ import { direction } from "../lib/i18n";
 import { track } from "../state/bind";
 import { dialogOpen } from "../ui/dialog/open-dialogs";
 import { menuOpen } from "../ui/dropdown-menu/menu-window-dismiss";
+import { rem } from "../ui/root-size";
 import { macWindowTitleBar, macosMajorOf, titleBarLayout } from "./title-bar-layout";
 import type { TitleBarChrome, TitleBarLayout } from "./title-bar-layout";
 import { desktopWindowsAvailable as desktopAvailable } from "./desktop-windows";
@@ -39,6 +40,7 @@ export function currentTitleBar(): TitleBarLayout {
     lightsShown: !fullScreen || titleBar().left > 0,
     direction: direction(),
     controlsSide: windowControlsSide(),
+    scale: rem(1) / 16,
   });
 }
 

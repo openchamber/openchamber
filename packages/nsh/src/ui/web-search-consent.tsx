@@ -160,7 +160,7 @@ export function WebSearchConsentCard(props: WebSearchConsentProps) {
   const width = signal(0);
   return (
     <View testID={props.testID} class="-mt-1 w-full pb-2" onLayout={({ bounds }) => width.set(bounds.size.width)}>
-      <View class="w-full max-w-[768px] self-center" style={{ paddingHorizontal: composerColumnPadding(windowSize().width, width()) }}>
+      <View class="w-full max-w-3xl self-center" style={{ paddingHorizontal: composerColumnPadding(windowSize().width, width()) }}>
         <View class="rounded-[12px] border border-oc-edge-muted bg-muted/10">
           <View class="flex-row items-center gap-2 border-b border-oc-edge-muted px-3 py-1.5">
             <Icon name="global" class="size-3.5 text-primary" />

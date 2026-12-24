@@ -162,7 +162,7 @@ export function WorkStatusMcpSection(props: WorkStatusMcpSectionProps) {
 
   return (
     <If when={hasServers()}>
-      <WorkStatusCollapsibleSection testID={props.testID} id="mcp" title={t("chat.workStatus.section.mcp")} iconNode={<McpIcon class="size-[13px] shrink-0 text-muted-foreground" />} summary={summary()}>
+      <WorkStatusCollapsibleSection testID={props.testID} id="mcp" title={t("chat.workStatus.section.mcp")} iconNode={<McpIcon class="size-[0.8125rem] shrink-0 text-muted-foreground" />} summary={summary()}>
         <Each of={servers()} key={([name]) => name}>
           {(server) => {
             const [name] = untracked(server);

@@ -16,6 +16,7 @@ import type { PinPromptProps } from "./pin-prompt";
 import { ReceivedPageFrame } from "./received-page-frame";
 import type { ReceivedPageFrameProps, ReceivedPageShell } from "./received-page-frame";
 import { ReceivedPageSender } from "./received-page-sender";
+import { rem } from "./root-size";
 import { TooltipContent } from "./tooltip";
 
 export type ReceivedPageState = {
@@ -43,7 +44,7 @@ export type ReceivedPagePanelProps = {
   testID?: string;
 };
 
-const WIDE_PX = 416;
+const WIDE_REM = 26;
 
 const toneOf = (color: string | undefined) => {
   if (color === "var(--status-success)") return "text-status-success";
@@ -170,7 +171,7 @@ export function ReceivedPagePanel(props: ReceivedPagePanelProps) {
             <Text testID={id("status")} class="min-w-0 shrink truncate" tooltip={<TooltipContent><Text>{status}</Text></TooltipContent>}>{status}</Text>
           </View>
           {() => (props.canAddToChat !== false ? (
-            width() >= WIDE_PX ? (
+            width() >= rem(WIDE_REM) ? (
               <Button testID={id("add")} size="xs" variant="ghost" class="shrink-0 pointer-coarse:h-9 text-muted-foreground" accessibilityLabel={t("chat.sharedPage.panel.addToChat")} onPress={addToChat}>
                 <Icon name="attachment-2" class="size-3.5" />
                 <Text>{t("chat.sharedPage.panel.addToChat")}</Text>

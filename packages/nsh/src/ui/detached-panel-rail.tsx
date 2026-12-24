@@ -107,7 +107,7 @@ function RailButton(props: RailButtonProps) {
         </TooltipContent>
       }
     >
-      <Icon name={props.icon} class="size-[17px]" testID={part("icon")} />
+      <Icon name={props.icon} class="size-[1.0625rem]" testID={part("icon")} />
     </View>
   );
 }

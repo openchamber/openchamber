@@ -17,6 +17,7 @@ use super::stream_commit::committed_len;
 use super::tool_diff::ToolBodyProps;
 use super::ui_blocks::{self, Drawn, PartUiBlock, fence_blocks};
 use crate::highlight;
+use crate::interface_theme::interface_scale;
 
 const BASE64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 const MAX_PREVIEW_BYTES: usize = 4 * 1024 * 1024;
@@ -152,11 +153,11 @@ pub struct PartTextProps {
 /// the theme. The margins that depend on a block's place are classes
 /// ([`chat_classes`]).
 /// Reasoning uses `--text-meta` and the same rounded 1.625em line height.
-fn prose_metrics(variant: &str, phone: bool) -> (f32, f32) {
+fn prose_size(variant: &str, phone: bool) -> f32 {
     match (variant, phone) {
-        ("reasoning", false) => (12.5, 20.0),
-        ("assistant" | "user", true) => (16.0, 26.0),
-        _ => (14.0, 23.0),
+        ("reasoning", false) => 12.5,
+        ("assistant" | "user", true) => 16.0,
+        _ => 14.0,
     }
 }
 
@@ -166,14 +167,28 @@ fn code_size(phone: bool) -> f32 {
     if phone { 14.0 } else { 12.0 }
 }
 
-/// Lines of code blocks. On the phone they inherit the prose's
-/// line, as in React.
-fn block_line(prose_line: f32, phone: bool) -> f32 {
-    if phone { prose_line } else { 23.0 }
+/// The size whose line the lines of code blocks take: on the phone they
+/// inherit the prose's, as in React.
+fn block_line_size(prose_size: f32, phone: bool) -> f32 {
+    if phone { prose_size } else { 14.0 }
 }
 
-fn chat_parts((prose_size, prose_line): (f32, f32), code_size: f32, phone: bool, reasoning: bool) -> TextViewParts {
-    let block_line = block_line(prose_line, phone);
+/// React's `round(1.625em, 1px)` of a text of `size` at an interface `scale`.
+fn snapped_line(size: f32, scale: f32) -> f32 {
+    (size * scale * 1.625).round()
+}
+
+/// `size` points at the default interface size, as React's `rem`.
+pub(super) fn rem(size: f32) -> impl Fn() -> Points + Copy + 'static {
+    move || px(size * interface_scale())
+}
+
+fn line_of(size: f32) -> impl Fn() -> Points + Copy + 'static {
+    move || px(snapped_line(size, interface_scale()))
+}
+
+fn chat_parts(prose_size: f32, code_size: f32, phone: bool, reasoning: bool) -> TextViewParts {
+    let (prose_line, block_line) = (line_of(prose_size), line_of(block_line_size(prose_size, phone)));
     let ink = |normal| token(if reasoning { "surface-muted-foreground" } else { normal });
     let heading = ink("foreground");
     let bold = ink("markdown-bold");
@@ -190,61 +205,61 @@ fn chat_parts((prose_size, prose_line): (f32, f32), code_size: f32, phone: bool,
     let line_number = token("markdown-code-line-number");
     // Reasoning removes the bottom margin, but the next block still has its top margin.
     let parts = TextViewParts::new()
-        .part(TextViewPart::Root, move |s| s.gap(px(BLOCK_GAP)).text_size(px(prose_size)).line_height(px(prose_line)).font_family(sans_font))
-        .part(TextViewPart::Paragraph, move |s| s.text_size(px(prose_size)).line_height(px(prose_line)))
+        .part(TextViewPart::Root, move |s| s.gap(rem(BLOCK_GAP)).text_size(rem(prose_size)).line_height(prose_line).font_family(sans_font))
+        .part(TextViewPart::Paragraph, move |s| s.text_size(rem(prose_size)).line_height(prose_line))
         // React's headings keep the font's own spacing; the text view
         // tightens them by 0.012 em.
         .part(TextViewPart::Heading, |s| s.letter_spacing(px(0.0)))
-        .part(TextViewPart::Heading1, move |s| s.text_size(px(20.0)).line_height(px(26.0)).font_weight(FontWeight::SEMIBOLD).text_color(heading))
-        .part(TextViewPart::Heading2, move |s| s.text_size(px(18.0)).line_height(px(23.4)).font_weight(FontWeight::SEMIBOLD).text_color(heading))
-        .part(TextViewPart::Heading3, move |s| s.text_size(px(16.0)).line_height(px(20.8)).font_weight(FontWeight::SEMIBOLD).text_color(heading))
-        .part(TextViewPart::Heading4, move |s| s.text_size(px(14.0)).line_height(px(18.2)).font_weight(FontWeight::SEMIBOLD).text_color(heading))
-        .part(TextViewPart::Heading5, move |s| s.text_size(px(14.0)).line_height(px(18.2)).font_weight(FontWeight::SEMIBOLD).text_color(heading))
-        .part(TextViewPart::Heading6, move |s| s.text_size(px(14.0)).line_height(px(18.2)).font_weight(FontWeight::SEMIBOLD).text_color(heading))
+        .part(TextViewPart::Heading1, move |s| s.text_size(rem(20.0)).line_height(rem(26.0)).font_weight(FontWeight::SEMIBOLD).text_color(heading))
+        .part(TextViewPart::Heading2, move |s| s.text_size(rem(18.0)).line_height(rem(23.4)).font_weight(FontWeight::SEMIBOLD).text_color(heading))
+        .part(TextViewPart::Heading3, move |s| s.text_size(rem(16.0)).line_height(rem(20.8)).font_weight(FontWeight::SEMIBOLD).text_color(heading))
+        .part(TextViewPart::Heading4, move |s| s.text_size(rem(14.0)).line_height(rem(18.2)).font_weight(FontWeight::SEMIBOLD).text_color(heading))
+        .part(TextViewPart::Heading5, move |s| s.text_size(rem(14.0)).line_height(rem(18.2)).font_weight(FontWeight::SEMIBOLD).text_color(heading))
+        .part(TextViewPart::Heading6, move |s| s.text_size(rem(14.0)).line_height(rem(18.2)).font_weight(FontWeight::SEMIBOLD).text_color(heading))
         .part(TextViewPart::Strong, move |s| s.font_weight(if reasoning { FontWeight::NORMAL } else { FontWeight::BOLD }).text_color(bold))
         .part(TextViewPart::BlockquoteStrong, move |s| s.text_color(quote))
         // `bolder` inside React's semibold text; reasoning's inherits it.
         .part(TextViewPart::HeadingStrong, move |s| s.font_weight(nested_strong))
         .part(TextViewPart::TableHeaderStrong, move |s| s.font_weight(nested_strong))
-        .part(TextViewPart::List, |s| s.gap(px(4.0)))
-        .part(TextViewPart::ListItem, |s| s.ps(px(28.0)))
-        .part(TextViewPart::UnorderedListItem, |s| s.ps(px(20.0)))
-        .part(TextViewPart::ListMarker, |s| s.w(px(28.0)))
-        .part(TextViewPart::CodeBlock, move |s| s.rounded(px(16.0)).border_1().border_color(border).bg(code_bg))
-        .part(TextViewPart::CodeBlockHeader, |s| s.h(px(32.0)).pl(px(12.0)).pr(px(6.0)))
+        .part(TextViewPart::List, |s| s.gap(rem(4.0)))
+        .part(TextViewPart::ListItem, |s| s.ps(rem(28.0)))
+        .part(TextViewPart::UnorderedListItem, |s| s.ps(rem(20.0)))
+        .part(TextViewPart::ListMarker, |s| s.w(rem(28.0)))
+        .part(TextViewPart::CodeBlock, move |s| s.rounded(rem(16.0)).border_1().border_color(border).bg(code_bg))
+        .part(TextViewPart::CodeBlockHeader, |s| s.h(rem(32.0)).pl(rem(12.0)).pr(rem(6.0)))
         .part(TextViewPart::CodeBlockAction, move |s| {
             let size = if phone { 36.0 } else { 24.0 };
-            s.min_w(px(size)).h(px(size)).rounded(px(5.0))
+            s.min_w(rem(size)).h(rem(size)).rounded(rem(5.0))
         })
         .part(TextViewPart::CodeBlockLanguage, move |s| {
             // 1 pt above the header's middle, where React's label line sits.
-            s.font_family(mono_font).text_size(px(13.0)).line_height(px(13.0 * 4.0 / 3.0)).mb(px(2.0)).text_color(heading)
+            s.font_family(mono_font).text_size(rem(13.0)).line_height(rem(13.0 * 4.0 / 3.0)).mb(rem(2.0)).text_color(heading)
         })
         .part(TextViewPart::CodeBlockCode, move |s| {
             let end = if phone { 12.0 } else { 22.0 };
-            s.text_size(px(code_size)).line_height(px(block_line)).pl(px(12.0)).pr(px(end)).py(px(10.0))
+            s.text_size(rem(code_size)).line_height(block_line).pl(rem(12.0)).pr(rem(end)).py(rem(10.0))
         })
-        .part(TextViewPart::CodeBlockLineNumbers, |s| s.w(px(44.0)))
+        .part(TextViewPart::CodeBlockLineNumbers, |s| s.w(rem(44.0)))
         .part(TextViewPart::CodeBlockLineNumber, move |s| {
-            s.text_size(px(code_size)).line_height(px(block_line)).pr(px(13.0)).mt(px(10.0)).text_color(line_number)
+            s.text_size(rem(code_size)).line_height(block_line).pr(rem(13.0)).mt(rem(10.0)).text_color(line_number)
         })
         .part(TextViewPart::Code, move |s| {
-            s.text_color(inline).bg(chip).rounded(px(6.0)).text_size(px(code_size)).px(px(5.6)).py(px(1.6))
+            s.text_color(inline).bg(chip).rounded(rem(6.0)).text_size(rem(code_size)).px(rem(5.6)).py(rem(1.6))
         })
         .part(TextViewPart::CodeLink, move |s| {
-            s.font_family(mono_font).text_size(px(code_size)).text_color(inline).text_decoration_color(inline).underline_offset(px(2.0))
+            s.font_family(mono_font).text_size(rem(code_size)).text_color(inline).text_decoration_color(inline).underline_offset(rem(2.0))
         })
         .part(TextViewPart::Link, move |s| s.text_color(link))
-        .part(TextViewPart::Blockquote, move |s| s.text_color(quote).border_color(quote_border).ps(px(12.8)))
+        .part(TextViewPart::Blockquote, move |s| s.text_color(quote).border_color(quote_border).ps(rem(12.8)))
         // The grid clips its header row and cells to its 8 pt corners, as
         // React's table frame does (`overflow: hidden` on a rounded box).
-        .part(TextViewPart::TableGrid, move |s| s.rounded(px(8.0)).overflow_hidden().border_color(table_frame).bg(code_bg))
+        .part(TextViewPart::TableGrid, move |s| s.rounded(rem(8.0)).overflow_hidden().border_color(table_frame).bg(code_bg))
         .part(TextViewPart::TableHead, |s| s.bg(|| AdaptiveColor::TRANSPARENT))
         .part(TextViewPart::TableHeaderCell, move |s| {
-            s.text_size(px(14.0)).line_height(px(prose_line)).font_weight(FontWeight::SEMIBOLD).text_color(heading).px(px(16.0)).py(px(10.0))
+            s.text_size(rem(14.0)).line_height(prose_line).font_weight(FontWeight::SEMIBOLD).text_color(heading).px(rem(16.0)).py(rem(10.0))
         })
         .part(TextViewPart::TableCell, move |s| {
-            s.text_size(px(14.0)).line_height(px(prose_line)).text_color(cell).border_color(table_line).px(px(16.0)).py(px(10.0))
+            s.text_size(rem(14.0)).line_height(prose_line).text_color(cell).border_color(table_line).px(rem(16.0)).py(rem(10.0))
         });
     if !reasoning {
         return parts;
@@ -275,8 +290,8 @@ fn mono_font() -> SharedString {
 /// at the table's end, up to the column's width, past which it scrolls.
 fn chat_classes(phone: bool) -> TextViewClasses {
     TextViewClasses {
-        heading: Some("mt-[9.6px] first:mt-0".into()),
-        code_block: Some("first:mt-[10.4px]".into()),
+        heading: Some("mt-[0.6rem] first:mt-0".into()),
+        code_block: Some("first:mt-[0.65rem]".into()),
         code_block_header: Some("border-b border-border/70".into()),
         table: Some(if phone { "mt-[0.5px] w-fit max-w-full".into() } else { "w-fit max-w-full".into() }),
         ..TextViewClasses::default()
@@ -290,7 +305,7 @@ const TEXT_WRAP: &str = r#"<path d="M15 18H16.5C17.8807 18 19 16.8807 19 15.5C19
 /// button's muted color.
 fn icon(paths: &str) -> impl IntoElement {
     let markup = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">{paths}</svg>"#);
-    svg(ImageSrc::svg_markup(&markup)).w(px(14.0)).h(px(14.0)).text_color(token("muted-foreground"))
+    svg(ImageSrc::svg_markup(&markup)).w(rem(14.0)).h(rem(14.0)).text_color(token("muted-foreground"))
 }
 
 /// The events of a [`PartText`].
@@ -326,7 +341,7 @@ pub enum PartTextEvent {
 pub fn PartText(props: PartTextProps, cx: Scope<PartTextEvent>) -> impl IntoElement {
     let phone = props.phone.get_untracked();
     let kind = props.variant.get_untracked();
-    let prose = prose_metrics(&kind, phone);
+    let prose = prose_size(&kind, phone);
     provide_context(chat_parts(prose, code_size(phone), phone, kind.as_ref() == "reasoning"));
     let has_link = |links: Prop<Vec<SharedString>>| move |href: &str| links.with(|links| links.iter().any(|link| link.as_ref() == href));
     let is_session = has_link(props.session_links);
@@ -475,7 +490,7 @@ pub fn PartText(props: PartTextProps, cx: Scope<PartTextEvent>) -> impl IntoElem
         .table_expand_label(move || props.table_expand_label.get())
         .table_fit_label(move || props.table_fit_label.get())
         .table_word_floor(true)
-        .table_heading_scale(prose.0 / 14.0)
+        .table_heading_scale(prose / 14.0)
         .unbroken_code(32u32)
         .defer_table_actions_while_streaming(true)
         .render_table_expand(move |expanded: &bool| table_expand(phone, *expanded))
@@ -508,7 +523,7 @@ pub fn PartText(props: PartTextProps, cx: Scope<PartTextEvent>) -> impl IntoElem
             "reasoning" => muted(),
             _ => token("markdown-prose")(),
         })
-        .line_height(move || px(if !phone && variant().as_ref() == "user" { 24.0 } else { prose.1 }))
+        .line_height(move || if !phone && variant().as_ref() == "user" { rem(24.0)() } else { line_of(prose)() })
 }
 
 /// How many matches of `terms` the assistant's or user's text part
@@ -675,8 +690,8 @@ fn table_actions(table: MarkdownTable, phone: bool, wrap: impl Fn() -> bool + Co
         .flex_row()
         .items_center()
         .justify_end()
-        .gap(px(4.0))
-        .mb(px(8.0))
+        .gap(rem(4.0))
+        .mb(rem(8.0))
         .child(wrap_button)
         .child(copy)
         .child(download)
@@ -705,9 +720,9 @@ fn table_button_face(phone: bool, bg: impl Fn() -> AdaptiveColor + Copy + 'stati
     let (width, height) = if phone { (36.0, 36.0) } else { (26.0, 24.0) };
     view()
         .flex_none()
-        .w(px(width))
-        .h(px(height))
-        .rounded(px(5.0))
+        .w(rem(width))
+        .h(rem(height))
+        .rounded(rem(5.0))
         .items_center()
         .justify_center()
         .bg(bg)
@@ -717,7 +732,7 @@ fn table_button_face(phone: bool, bg: impl Fn() -> AdaptiveColor + Copy + 'stati
 /// A 14 pt icon of the app's set in `color`: `paths` on a 24 unit grid.
 fn table_icon(paths: &str, color: impl Fn() -> AdaptiveColor + 'static) -> AnyElement {
     let markup = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">{paths}</svg>"#);
-    svg(ImageSrc::svg_markup(&markup)).w(px(14.0)).h(px(14.0)).text_color(color).into_element()
+    svg(ImageSrc::svg_markup(&markup)).w(rem(14.0)).h(rem(14.0)).text_color(color).into_element()
 }
 
 /// The app's dropdown menu of `formats` opened by `trigger`, each item
@@ -903,9 +918,9 @@ fn tsv_cell(cell: &str) -> String {
 pub fn PartImage(props: ToolBodyProps) -> impl IntoElement {
     let source = computed(move || file_url(&props.part_id.get()));
     image(move || source.get())
-        .w(px(128.0))
-        .h(px(96.0))
-        .rounded(px(8.0))
+        .w(rem(128.0))
+        .h(rem(96.0))
+        .rounded(rem(8.0))
 }
 
 /// The props of [`ToolOutput`].
@@ -961,16 +976,16 @@ pub fn ToolOutput(props: ToolOutputProps) -> impl IntoElement {
                     }
                 })])
                 .font_family(move || theme().font_mono.clone().unwrap_or_else(|| "Menlo".into()))
-                .text_size(px(12.0))
-                .line_height(px(if plain { 22.0 } else { 16.0 }))
+                .text_size(rem(12.0))
+                .line_height(rem(if plain { 22.0 } else { 16.0 }))
                 .text_color(move || if tokens.with(Option::is_some) { code() } else { muted() })
-                .p(px(if plain { 0.0 } else { 8.0 }))
+                .p(rem(if plain { 0.0 } else { 8.0 }))
                 .select_text(),
         );
         if plain {
             body.into_element()
         } else {
-            body.rounded(px(6.0))
+            body.rounded(rem(6.0))
                 .bg(token("surface-muted"))
                 .border_1()
                 .border_color(token("tools-border"))
@@ -987,20 +1002,27 @@ impl PartialEq for PartSignals {
 
 #[cfg(test)]
 mod tests {
-    use super::{block_line, code_size, prose_metrics};
+    use super::{block_line_size, code_size, prose_size, snapped_line};
 
     #[test]
     fn transcript_prose_matches_desktop_and_mobile() {
-        assert_eq!(prose_metrics("assistant", true), (16.0, 26.0));
-        assert_eq!(prose_metrics("assistant", false), (14.0, 23.0));
-        assert_eq!(prose_metrics("reasoning", true), (14.0, 23.0));
-        assert_eq!(prose_metrics("reasoning", false), (12.5, 20.0));
-        assert_eq!(prose_metrics("user", true), (16.0, 26.0));
-        assert_eq!(prose_metrics("user", false), (14.0, 23.0));
+        let prose = |variant, phone| (prose_size(variant, phone), snapped_line(prose_size(variant, phone), 1.0));
+        assert_eq!(prose("assistant", true), (16.0, 26.0));
+        assert_eq!(prose("assistant", false), (14.0, 23.0));
+        assert_eq!(prose("reasoning", true), (14.0, 23.0));
+        assert_eq!(prose("reasoning", false), (12.5, 20.0));
+        assert_eq!(prose("user", true), (16.0, 26.0));
+        assert_eq!(prose("user", false), (14.0, 23.0));
         assert_eq!(code_size(true), 14.0);
         assert_eq!(code_size(false), 12.0);
-        assert_eq!(block_line(prose_metrics("assistant", true).1, true), 26.0);
-        assert_eq!(block_line(prose_metrics("reasoning", true).1, true), 23.0);
-        assert_eq!(block_line(prose_metrics("assistant", false).1, false), 23.0);
+        assert_eq!(block_line_size(prose_size("assistant", true), true), 16.0);
+        assert_eq!(block_line_size(prose_size("reasoning", false), false), 14.0);
+    }
+
+    #[test]
+    fn lines_grow_with_the_interface_and_stay_whole_pixels() {
+        assert_eq!(snapped_line(14.0, 1.3), 30.0);
+        assert_eq!(snapped_line(12.5, 1.3), 26.0);
+        assert_eq!(snapped_line(16.0, 1.3), 34.0);
     }
 }

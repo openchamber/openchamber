@@ -62,7 +62,7 @@ export function WorkStatusGoalRow(props: WorkStatusGoalRowProps) {
             <Icon
               testID={partID("icon")}
               name={goal?.status ? "target-fill" : "target"}
-              class={`size-[13px] shrink-0 ${goal?.status ? STATUS_COLOR_CLASS[goal.status] : ""}`}
+              class={`size-[0.8125rem] shrink-0 ${goal?.status ? STATUS_COLOR_CLASS[goal.status] : ""}`}
             />
           }
           label={objective || t("chat.goal.dialog.titleManage")}

@@ -150,7 +150,7 @@ export function WorkStatusPinnedSection(props: WorkStatusPinnedSectionProps) {
                   onPress={() => void handleUnpin(entry.id)}
                   class={`-m-0.5 shrink-0 rounded p-0.5 transition-opacity ${busyId() === entry.id ? "opacity-40" : "opacity-70 hover:opacity-100"}`}
                 >
-                  <Icon name="pushpin-2-fill" class="size-[13px] text-primary" />
+                  <Icon name="pushpin-2-fill" class="size-[0.8125rem] text-primary" />
                 </TooltipPressable>
               </Tooltip>
             )}
@@ -158,7 +158,7 @@ export function WorkStatusPinnedSection(props: WorkStatusPinnedSectionProps) {
             label={entry.text ?? t("chat.workStatus.pinned.unavailable")}
             labelDir={entry.text ? "auto" : undefined}
             value={props.messageFocusInFlightId === entry.id
-              ? <Icon testID={props.testID ? `${props.testID}-loader-${index}` : undefined} name="loader-4" class="size-[13px] animate-spin text-muted-foreground" />
+              ? <Icon testID={props.testID ? `${props.testID}-loader-${index}` : undefined} name="loader-4" class="size-[0.8125rem] animate-spin text-muted-foreground" />
               : undefined}
             onClick={() => handleReveal(entry.id)}
             ariaLabel={t("chat.workStatus.pinned.reveal")}

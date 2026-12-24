@@ -3,6 +3,7 @@ import type { JSX } from "nsh";
 
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./collapsible";
 import { icons } from "./icons";
+import { rem } from "./root-size";
 
 export type IntegrationCatalogStatusTone = "success" | "warning" | "neutral";
 
@@ -23,7 +24,7 @@ export type IntegrationCatalogCardProps = {
   testID?: string;
 };
 
-const DESCRIPTION_BREAKPOINT = 448;
+const DESCRIPTION_REM = 28;
 
 const STATUS_TONE_CLASS = {
   success: "bg-status-success/15 text-status-success",
@@ -32,9 +33,9 @@ const STATUS_TONE_CLASS = {
 } satisfies Record<IntegrationCatalogStatusTone, string>;
 
 export function IntegrationCatalogCard(props: IntegrationCatalogCardProps) {
-  const wide = signal(false);
+  const width = signal(0);
   const showDescription = () => props.keepDescriptionWhenNarrow
-    || (props.containerWidth === undefined ? wide() : props.containerWidth >= DESCRIPTION_BREAKPOINT);
+    || (props.containerWidth ?? width()) >= rem(DESCRIPTION_REM);
   const part = (suffix: string) => props.testID ? `${props.testID}-${suffix}` : undefined;
 
   return (
@@ -43,7 +44,7 @@ export function IntegrationCatalogCard(props: IntegrationCatalogCardProps) {
         testID={props.testID}
         nativeID={props.settingsItem}
         class="min-w-0 overflow-hidden rounded-xl bg-oc-tile"
-        onLayout={({ bounds }) => wide.set(bounds.size.width >= DESCRIPTION_BREAKPOINT)}
+        onLayout={({ bounds }) => width.set(bounds.size.width)}
       >
         <CollapsibleTrigger
           testID={part("trigger")}

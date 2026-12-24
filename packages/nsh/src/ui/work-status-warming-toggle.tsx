@@ -87,7 +87,7 @@ function WarmingButton(props: WorkStatusWarmingToggleProps) {
         </TooltipContent>
       }
     >
-      <Icon name={warmed() ? "fire-fill" : "fire"} class="size-[13px]" />
+      <Icon name={warmed() ? "fire-fill" : "fire"} class="size-[0.8125rem]" />
     </View>
   );
 }

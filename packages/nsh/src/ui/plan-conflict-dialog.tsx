@@ -9,6 +9,7 @@ import { Button } from "./button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "./dialog/dialog";
 import { FOCUS_FILL } from "./focus";
 import { Icon } from "./icon";
+import { rem } from "./root-size";
 import { toast } from "./toast";
 
 type ConflictChunk = Extract<PlanConflict["chunks"][number], { type: "conflict" }>;
@@ -102,7 +103,7 @@ export function PlanConflictDialog(props: PlanConflictDialogProps) {
   });
   const partID = (part: string) => props.testID ? `${props.testID}-${part}` : undefined;
   const sheet = () => props.sheet ?? platform.idiom === "phone";
-  const sideBySide = () => (props.containerWidth ?? 0) >= 448;
+  const sideBySide = () => (props.containerWidth ?? 0) >= rem(28);
   const maxWidth = () => Math.min(672, (props.containerWidth ?? 704) - (sheet() ? 0 : 32));
   const title = () => t("settings.account.storage.conflict.title", { title: props.target?.title ?? "" });
   const description = () => t("settings.account.storage.conflict.description");

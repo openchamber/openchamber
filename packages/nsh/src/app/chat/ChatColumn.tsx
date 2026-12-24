@@ -65,7 +65,7 @@ import { AskOtherModelsDialog } from "../../ui/ask-other-models-dialog";
 import { ComposerSlot } from "../connection/connected-composer-slot";
 import { drawnWidth } from "../../host/view-image";
 import { copyMessageLink } from "../../ui/copy-message-link-button";
-import type { FloatingPanelClearance } from "../../ui/composer-floating-panel";
+import { composerColumnPadding, type FloatingPanelClearance } from "../../ui/composer-floating-panel";
 import { ReturnToParentButton } from "../../ui/return-to-parent-button";
 import { resolveSessionPlaceholder } from "../../ui/session-placeholder";
 import { SaveProjectPlanDialog } from "../../ui/save-project-plan-dialog";
@@ -316,7 +316,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
         expandTables={!phoneSurface()}
         filePanelDirectory={() => scope.directory() ?? ""}
         openSession={props.openSession}
-        gutterPx={() => phoneSurface() || windowSize().width < 1024 ? Math.max(12, Math.min(16, windowSize().width * 0.025)) : 24}
+        gutterPx={(width) => composerColumnPadding(Math.min(windowSize().width, phoneSurface() ? 1023 : Infinity), width)}
         initialScrollAtEnd={!untracked(entry.hasRememberedPosition)}
         floor={() => composer}
         tailReserve={composerTail.tailInset() + (panelClearance()?.tailReserve ?? 0)}

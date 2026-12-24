@@ -531,7 +531,7 @@ export function PermissionCard(props: PermissionCardProps) {
     const tool = getPermissionToolPresentation(props.permission);
     return (
       <View testID={props.testID} class="-mt-1 w-full pb-2 pt-0">
-        <View class="w-full max-w-[768px] self-center">
+        <View class="w-full max-w-3xl self-center">
           <View class="rounded-xl border border-edge-muted bg-muted/10">
             <View testID={part(props.testID, "header")} class="flex-row items-center justify-between border-b border-edge-muted bg-muted/5 px-2 py-1.5">
               <View class="flex-row items-center gap-2">

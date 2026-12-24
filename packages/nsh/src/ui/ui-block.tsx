@@ -36,6 +36,7 @@ import type { ExtensionBlockFrameProps } from "./extension-block-frame";
 import { Icon } from "./icon";
 import { MarkdownContent } from "./markdown-renderer";
 import { NoteField, NoteOnlyButton, NoteToggle } from "./note-field";
+import { rem } from "./root-size";
 import { SortableTabsStrip } from "./sortable-tabs-strip";
 import { BarChart } from "./ui-block-bars";
 import { BlockChoice, DateInput, Input, Slider } from "./ui-block-fields";
@@ -329,12 +330,10 @@ function CardNoteSlot(props: { decision: string; card: BlockValue; children: JSX
   return <SlotContext.Provider value={slot}>{props.children}</SlotContext.Provider>;
 }
 
-const ANSWERED_ROW_WIDE = 512;
-
 function AnsweredCard(props: { title: string; decision: string }) {
   const form = FormContext();
   const width = signal(0);
-  const wide = memo(() => width() >= ANSWERED_ROW_WIDE);
+  const wide = memo(() => width() >= rem(32));
   const button = memo(() => form().chosen.get(props.decision) ?? null);
   const note = memo(() => form().notes.get(props.decision)?.trim() ?? "");
   const changes = memo(() => !form().disabled);

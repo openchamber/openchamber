@@ -51,7 +51,7 @@ const NO_MATCHES: RepositoryUrlMatcher = { match: () => null, descriptorOf: unkn
 const iconSources = new Map(Object.entries(icons));
 const coarsePointer = platform.idiom === "phone" || platform.idiom === "pad";
 const SEPARATOR = " · ";
-const GLYPH = "size-[13px] shrink-0 tint-current";
+const GLYPH = "size-[0.8125rem] shrink-0 tint-current";
 
 const isRepositoryEntry = (entry: LinkedIssue): entry is Extract<LinkedIssue, { kind: "issue" | "pull" }> => (
   entry.kind === "issue" || entry.kind === "pull"

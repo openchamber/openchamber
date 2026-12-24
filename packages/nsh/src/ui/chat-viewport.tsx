@@ -144,7 +144,7 @@ function TranscriptEntry(props: { owner: ChatViewportProps; cacheKey: string; on
               class={`absolute inset-x-0 top-0 items-center transition-opacity duration-300 ${composerInsets?.recapOccluded ? "opacity-0" : snapshot().messageSelecting ? "opacity-40" : ""}`}
               style={{ pointerEvents: "none" }}
             >
-              <View class="w-full max-w-[768px] px-3">
+              <View class="w-full max-w-3xl px-3">
                 <SessionRecapNote {...snapshot().recap} sessionId={sessionId} directory={directory} isMobile={isMobile} />
               </View>
             </View>

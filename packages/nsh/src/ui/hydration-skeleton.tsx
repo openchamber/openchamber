@@ -1,6 +1,7 @@
 import { effect, reduceMotion, signal, View, windowSize } from "nsh";
 
 import { waitingBlink } from "./clock";
+import { rem } from "./root-size";
 import { Skeleton } from "./skeleton";
 
 const groups = [
@@ -14,8 +15,8 @@ export function HydrationSkeleton(props: { waiting: boolean; freezeAt?: "bright"
   const columnPadding = () => {
     const viewport = windowSize().width;
     return viewport >= 1024
-      ? Math.min(24, Math.max(16, width() * 0.03))
-      : Math.min(16, Math.max(12, viewport * 0.025));
+      ? Math.min(rem(1.5), Math.max(rem(1), width() * 0.03))
+      : Math.min(rem(1), Math.max(rem(0.75), viewport * 0.025));
   };
 
   const capturedDim = signal<boolean | undefined>(undefined);
@@ -44,7 +45,7 @@ export function HydrationSkeleton(props: { waiting: boolean; freezeAt?: "bright"
           <View testID={group} class="w-full items-center">
             <View
               testID={`${group}-column`}
-              class="w-full max-w-[768px]"
+              class="w-full max-w-3xl"
               style={{ paddingHorizontal: columnPadding() }}
             >
               <View class="gap-2.5 px-4 py-3">

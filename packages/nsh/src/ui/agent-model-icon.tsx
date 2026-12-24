@@ -14,7 +14,7 @@ export function AgentModelIcon(props: AgentModelIconProps) {
       testID={props.testID}
       src={icons["brain-ai-3"]}
       accessibilityElementsHidden
-      class="size-[13px] shrink-0"
+      class="size-[0.8125rem] shrink-0"
       style={{ tintColor: props.agentColor ?? token("status-success") }}
     />
   );

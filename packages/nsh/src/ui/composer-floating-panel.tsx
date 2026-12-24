@@ -4,13 +4,14 @@ import type { JSX } from "nsh";
 import { cx } from "./class-names";
 import { FLOATING_SHADOW } from "./elevation";
 import { GlassPopupMotion } from "./glass-popup-motion";
+import { rem } from "./root-size";
 
 const PANEL_GAP = 12;
 
 export function composerColumnPadding(viewportWidth: number, parentWidth: number): number {
   return viewportWidth >= 1024
-    ? Math.max(16, Math.min(24, parentWidth * 0.03))
-    : Math.max(12, Math.min(16, viewportWidth * 0.025));
+    ? Math.max(rem(1), Math.min(rem(1.5), parentWidth * 0.03))
+    : Math.max(rem(0.75), Math.min(rem(1), viewportWidth * 0.025));
 }
 
 export type FloatingPanelClearance = { clearance: number; tailReserve: number };

@@ -30,7 +30,6 @@ export type SettingsPageLayoutProps = {
 };
 
 const SAVE_SPINNER_DELAY_MS = 500;
-const CONTAINER_3XL = 768;
 const TRACK_INSET = 8;
 
 const PAGE_TITLE_CLASS = "text-[17px] leading-[21.25px] font-semibold text-muted-foreground";
@@ -135,7 +134,6 @@ function ScreenReaderHeading(props: { title: PageText; testID?: string }) {
 }
 
 export function SettingsPageLayout(props: SettingsPageLayoutProps) {
-  const wide = signal(false);
   const clearance = SettingsScrollbarTopClearance();
   const liveSaveState = signal<SettingsSaveState>("idle");
   effect(() => {
@@ -224,10 +222,8 @@ export function SettingsPageLayout(props: SettingsPageLayoutProps) {
     >
       <View
         testID={part(props.testID, "content")}
-        onLayout={(event) => wide.set(event.bounds.size.width >= CONTAINER_3XL)}
         class={cx(
-          "w-full max-w-[840px] self-center",
-          wide() ? "px-12 py-8" : "px-6 py-6",
+          "w-full max-w-[840px] self-center px-6 py-6 @3xl:px-12 @3xl:py-8",
           props.fillHeight && "flex-1 flex-col",
           props.class,
         )}

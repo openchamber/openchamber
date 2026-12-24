@@ -8,6 +8,7 @@ import { t, translate } from "../lib/i18n";
 import { Button } from "./button";
 import { DropdownMenu, DropdownMenuItem } from "./dropdown-menu/dropdown-menu";
 import { Icon } from "./icon";
+import { rem } from "./root-size";
 import { SettingsInfoHint } from "./settings-info-hint";
 import { SettingsCheckboxRow, SettingsGroupTitle } from "./settings-section";
 import { SyncItemLists } from "./sync-item-lists";
@@ -28,7 +29,7 @@ export type SyncKindsProps = {
 
 const META = "text-[12.5px] leading-[18px]";
 const BUTTON_LINE = "flex-row pt-[1.5px] max-[1025px]:pointer-coarse:pt-0";
-const TWO_COLUMNS_MIN_WIDTH = 576;
+const TWO_COLUMNS_REM = 36;
 
 const part = (testID: string | undefined, name: string) => (testID ? `${testID}-${name}` : undefined);
 
@@ -73,7 +74,7 @@ function KindMenu(props: { label: string; disabled: boolean; onRemove: () => voi
 
 export function SyncKinds(props: SyncKindsProps) {
   const width = signal(0);
-  const wide = () => width() >= TWO_COLUMNS_MIN_WIDTH;
+  const wide = () => width() >= rem(TWO_COLUMNS_REM);
   const groups = () => {
     const present = new Set(Object.keys(props.sync.kinds));
     return SYNC_KIND_GROUPS
