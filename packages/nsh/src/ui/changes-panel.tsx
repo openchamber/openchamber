@@ -439,6 +439,8 @@ export function ChangesPanel(props: ChangesPanelProps) {
     return previous.groupIndex === row.groupIndex;
   };
 
+  const isSpacedHeader = (row: PanelRow) => row.type === "header" && !row.first && !nested();
+
   const revertAllCount = () => allChangePaths().length;
 
   return [
@@ -450,16 +452,16 @@ export function ChangesPanel(props: ChangesPanelProps) {
         useScrollShadow={Boolean(props.scrollSurface)}
         scrollShadowSurfaceClass={props.scrollSurface}
         disableHorizontal={!alwaysTree()}
-        reserveScrollbar={!props.isMobile}
+        reserveScrollbar={false}
       >
         <View role="list" accessibilityLabel={t("gitView.changes.changedFilesAria")} class={alwaysTree() ? "min-w-full" : undefined}>
           {() => {
             const list = rows();
             return list.map((row, index) => (
-              <View testID={id(`item-${index}`)} class="relative">
+              <View testID={id(`item-${index}`)} class={cx("relative", isSpacedHeader(row) && "mt-1")}>
                 {showDivider(list, index) ? <View class="pointer-events-none absolute start-0 end-2 top-0 h-px bg-edge" /> : null}
                 {indentGuides(row)}
-                {renderRow(row)}
+                {isSpacedHeader(row) ? <View class="-mt-1">{renderRow(row)}</View> : renderRow(row)}
               </View>
             ));
           }}
