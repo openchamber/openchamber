@@ -180,8 +180,8 @@ describe("SourceBoardChoicePicker", () => {
     expect(app.accessibility("id:panel-close")).toMatchObject({ role: "button", label: "Close" });
     expect(app.accessibility("label:Search labels")?.label).toBe("Search labels");
     expect(app.value(byID(`${id}-search`))).toBe("");
-    for (const [choice, label] of [["archived", "Archived"], ["build", "Build"], ["design", "Design"], ["release", "Release"]]) {
-      expect(app.accessibility(row(id, choice))).toMatchObject({ role: "button", label });
+    for (const [choice, name] of [["archived", "Archived"], ["build", "Build"], ["design", "Design"], ["release", "Release"]]) {
+      expect(app.accessibility(row(id, choice))).toMatchObject({ role: "button", name });
     }
   });
 

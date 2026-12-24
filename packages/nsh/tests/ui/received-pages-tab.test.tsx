@@ -38,10 +38,11 @@ describe("ReceivedPagesTab", () => {
 
   test("an outgoing page opens its own session, and a received page opens separately", async () => {
     const app = await open("waiting");
-    expect(app.accessibility(id("chat"))?.role).toBe("button");
-    await app.press(id("chat"));
+    const chat = id("waiting-page-call_feedback-open");
+    expect(app.accessibility(chat)).toMatchObject({ role: "button", name: "Open chat" });
+    await app.press(chat);
     expect(probeCount(app, "session:ses_pending_feedback")).toBe(1);
-    await app.press(id("release"));
+    await app.press(id("received-release"));
     expect(probeCount(app, "received:release:Release choices")).toBe(1);
   });
 

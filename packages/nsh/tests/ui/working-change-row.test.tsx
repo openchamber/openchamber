@@ -78,6 +78,7 @@ describe("WorkingChangeRow", () => {
       ["working-staged-stage", "Unstage src/staged.ts", "stage:staged:src/staged.ts"],
       ["working-near-revert", "Revert changes in src/working.ts", "revert:working:src/working.ts"],
     ]) {
+      if (id === "working-near-revert") await app.hover("id:git-file-header-unstaged-src/working.ts");
       expect(app.accessibility(`id:${id}`)?.role).toBe("button");
       expect(app.accessibility(`id:${id}`)?.name).toBe(name);
       await app.press(`id:${id}`);
@@ -85,7 +86,9 @@ describe("WorkingChangeRow", () => {
     }
     expect(app.accessibility("id:git-file-header-unstaged-src/working.ts")?.expanded).toBe(false);
     expect(app.accessibility("id:git-file-header-staged-src/staged.ts")?.expanded).toBe(false);
+    await app.hover("id:git-file-header-staged-src/staged.ts");
     expect(app.shows("id:working-staged-revert")).toBe(false);
+    await app.hover("id:git-file-header-unstaged-src/busy.ts");
     const busy = "id:working-busy-revert";
     expect(app.accessibility(busy)?.disabled).toBe(true);
     await expect(app.press(busy)).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });

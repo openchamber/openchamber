@@ -9,7 +9,7 @@
 
 ## Needs from other units
 
-`work-status-primitives` supplies the React `WorkStatusCollapsibleSection` and `WorkStatusRow` contracts, including the touch layout. The Tasks section passes `touch` to both and passes `expanded` and `onExpandedChange` to the disclosure. For a section `testID`, the disclosure uses that ID on the section and appends `-trigger`, `-title`, and `-summary` on those parts. For a row `testID`, the row uses that ID on its focusable tooltip trigger and appends `-tooltip` on its popup.
+`work-status-primitives` supplies the React `WorkStatusCollapsibleSection` and `WorkStatusRow` contracts, including the touch layout. The Tasks section passes `touch` to both and passes `expanded` and `onExpandedChange` to the disclosure. For a section `testID`, the disclosure uses that ID on the section and appends `-toggle`, `-title`, and `-summary` on those parts. For a row `testID`, the row uses that ID on its focusable tooltip trigger and appends `-tooltip` on its popup.
 
 The disclosure exposes its title as the button name and its summary as the description. Click, Space and Enter toggle it. Keyboard focus stays on the button after toggling. On a collapsed desktop header, hover or keyboard-visible focus swaps the section icon for the directional chevron. React has no disabled Tasks control.
 

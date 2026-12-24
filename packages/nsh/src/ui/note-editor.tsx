@@ -61,7 +61,6 @@ export function NoteEditor(props: NoteEditorProps) {
           editor = ref;
         }}
         defaultValue={initial}
-        role="textbox"
         accessibilityLabel={ariaLabel}
         language="markdown"
         highlighting={false}

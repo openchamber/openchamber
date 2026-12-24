@@ -302,7 +302,7 @@ export function WorkStatusRow(props: WorkStatusRowProps) {
     );
     if (!props.tooltip) return row;
     return (
-      <Tooltip content={props.tooltip} side="top" sideOffset={4} delay={300} class={TOOLTIP_CLASS}>
+      <Tooltip testID={part(props.testID, "tooltip")} content={props.tooltip} side="top" sideOffset={4} delay={300} class={TOOLTIP_CLASS}>
         {row}
       </Tooltip>
     );

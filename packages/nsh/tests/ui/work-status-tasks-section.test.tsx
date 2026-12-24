@@ -155,7 +155,8 @@ describe("WorkStatusTasksSection", () => {
       if (rowTooltip) {
         const dismiss = steps.some((step) => "key" in step && step.key === "Escape");
         if (dismiss) await app.waitUntil(() => !app.shows(selector(rowTooltip)));
-        else expect(app.accessibility(selector(rowTooltip))?.role).toBe("tooltip");
+        // React's popup is plain text without a tooltip role.
+        else expect(app.shows(`${selector(rowTooltip)} >> text:${from === BASE ? ORDER[0] : workStatusTasksSectionStates.find((state) => state.id === from)?.props.todos?.[0]?.content}`)).toBe(true);
         expect(app.shows(selector(rowTooltip))).toBe(!dismiss);
         expect(app.accessibility(trigger(from))?.expanded).toBe(initial);
         expect(probeCount(app, `expand:${from}:false`)).toBe(0);

@@ -32,7 +32,7 @@ for (const [colorScheme, reference] of [["light", reactLight], ["dark", reactDar
 test("the prompt favors the file and falls back to legacy settings only when absent", async () => {
   const base = await open("base");
   await base.waitUntil(() => base.value(prompt("base")) === PROMPT);
-  expect(base.accessibility(prompt("base"))).toMatchObject({ role: "textbox", name: t("settings.behavior.page.section.systemPrompt") });
+  expect(base.accessibility(prompt("base"))).toMatchObject({ disabled: false, name: t("settings.behavior.page.section.systemPrompt") });
   expect(base.value(style("base"))).toBe(behaviorPageConciseInstructions);
   await base.type(style("base"), "ignored").catch(() => undefined);
   expect(base.value(style("base"))).toBe(behaviorPageConciseInstructions);
@@ -65,10 +65,13 @@ test("enabling the setting and choosing custom saves the actual style values", a
   await app.waitUntil(() => app.value(prompt("disabled")) === PROMPT);
   const enabled = "id:behavior-page-disabled-enabled";
   const preset = "id:behavior-page-disabled-preset";
-  expect(app.accessibility(enabled)).toMatchObject({ role: "checkbox", checked: "false" });
+  const checkbox = `${enabled}-checkbox`;
+  expect(app.accessibility(enabled)).toMatchObject({ role: "button", pressed: "false" });
+  expect(app.accessibility(checkbox)).toMatchObject({ role: "checkbox", name: t("settings.behavior.page.responseStyle.enableAria"), checked: "false" });
   expect(app.accessibility(preset)?.disabled).toBe(true);
   await app.press(enabled);
-  expect(app.accessibility(enabled)?.checked).toBe("true");
+  expect(app.accessibility(enabled)?.pressed).toBe("true");
+  expect(app.accessibility(checkbox)?.checked).toBe("true");
   await app.press(preset);
   await app.press("id:behavior-page-disabled-preset-item-custom");
   await app.type(style("disabled"), "Custom instructions");

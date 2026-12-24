@@ -25,7 +25,7 @@ export function ReceivedPagesTabFixture() {
             pages={pages()}
             openReceivedPage={(id, title) => probe(`received:${id}:${title}`)()}
             openSession={(session) => probe(`session:${session}`)()}
-            listProps={{ receivedPages: pages(), waitingPages: state.waiting ?? [], receivedPagesError: error(), receivedPagesTurnedOff: state.turnedOff, reloadReceivedPages: retry, testID: `${RECEIVED_UNIT}-list` }}
+            listProps={{ receivedPages: pages(), waitingShown: Boolean(state.waiting?.length), waitingPages: state.waiting ?? [], receivedPagesError: error(), receivedPagesTurnedOff: state.turnedOff, reloadReceivedPages: retry, testID: `${RECEIVED_UNIT}-list` }}
           />
         ) : null}
       </View>

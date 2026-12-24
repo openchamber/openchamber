@@ -126,13 +126,18 @@ describe("WorkflowRunDialog", () => {
       ["pulls", "textbox", "pulls optional"],
     ];
     for (const [arg, role, name] of args) {
-      expect(app.accessibility(`label:${name}`)).toMatchObject({ role, name, disabled: false });
+      // A field reports no role in a headless run; the browser gives it the textbox role. Only a field has a value.
+      if (role === "textbox") expect(app.value(`label:${name}`)).not.toBeNull();
+      else expect(app.accessibility(`label:${name}`)?.role).toBe(role);
+      expect(app.accessibility(`label:${name}`)).toMatchObject({ name, disabled: false });
       expect(app.count(`id:${control(arg)}`)).toBe(1);
     }
     for (const [part, name] of [["close", "Close"], ["cancel", "Cancel"], ["confirm", "Run"]]) {
       expect(app.accessibility(`id:${ID}-${part}`)).toMatchObject({ role: "button", name, disabled: false });
     }
-    expect(app.accessibility("label:Resize textarea")).toMatchObject({ name: "Resize textarea", disabled: false });
+    for (const arg of ["summary", "paths"]) {
+      expect(app.accessibility(`id:${control(arg)}-resize`)).toMatchObject({ name: "Resize textarea", disabled: false });
+    }
     expect(app.texts().filter((text) => text === "optional")).toHaveLength(6);
   });
 

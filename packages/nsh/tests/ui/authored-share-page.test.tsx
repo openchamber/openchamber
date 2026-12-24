@@ -89,8 +89,8 @@ describe("AuthoredSharePage", () => {
     for (const step of ["s1", "s2", "db"]) expect(app.accessibility(`id:share-plan-step-${step}-add`)?.name).toBe(t("shareDocument.plan.addComment"));
     await app.press("id:share-plan-step-s2-add");
     await app.waitFor("id:share-plan-step-s2-comment");
-    expect(app.accessibility("id:share-plan-step-s2-comment")?.label).toBe(t("shareDocument.plan.commentLabel", { number: 2 }));
-    await app.type("id:share-plan-step-s2-comment", "   ");
+    expect(app.accessibility("id:share-plan-step-s2-comment-field")?.label).toBe(t("shareDocument.plan.commentLabel", { number: 2 }));
+    await app.type("id:share-plan-step-s2-comment-field", "   ");
     expect(app.accessibility("id:share-plan-send")?.name).toBe(t("shareDocument.plan.looksGood"));
   });
 

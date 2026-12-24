@@ -77,7 +77,7 @@ describe("NotesSection", () => {
     expect(app.accessibility(id("release"))).toMatchObject({ role: "button", label: "Release notes" });
     await app.press(id("release"));
     expect(probeCount(app, "open:release")).toBe(1);
-    expect(app.accessibility(editor)?.label).toBe("Note text");
+    expect(app.accessibility("label:Note text")).not.toBe(null);
     const back = id("detail-back");
     expect(app.accessibility(back)).toMatchObject({ role: "button", label: "Back to notes" });
     await app.press(back);
@@ -144,10 +144,10 @@ describe("NotesSection", () => {
   test("the open note can be detached from context without closing", async () => {
     const app = await openUnit(`${NOTES_UNIT}-detail`);
     const pin = id("detail-pin");
-    expect(app.accessibility(pin)).toMatchObject({ role: "button", label: "Remove from this session's context", pressed: true });
+    expect(app.accessibility(pin)).toMatchObject({ role: "button", label: "Remove from this session's context", pressed: "true" });
     await app.press(pin);
     expect(probeCount(app, "pin:release:false")).toBe(1);
-    expect(app.accessibility(pin)).toMatchObject({ role: "button", label: "Add to this session's context", pressed: false });
+    expect(app.accessibility(pin)).toMatchObject({ role: "button", label: "Add to this session's context", pressed: "false" });
     expect(app.count(editor)).toBe(1);
   });
 

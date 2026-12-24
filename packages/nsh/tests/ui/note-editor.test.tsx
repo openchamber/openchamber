@@ -195,8 +195,14 @@ describe("NoteEditor", () => {
     const app = await openUnit("note-editor");
     const contract = interactions.find(({ id }) => id === "note-editor-live-focused")?.control;
     expect(contract).toEqual({ role: "textbox", name: "Note text", disabled: false });
+    // A field reports no role in a headless run. The browser gives it the textbox role, and naming the role here as well
+    // wraps it in a second textbox without a name.
     for (const { id } of noteEditorStates) {
-      expect(app.accessibility(editor(id))).toMatchObject(contract);
+      expect(app.value(editor(id))).not.toBeNull();
+      const named = `id:${id} >> label:${contract?.name}`;
+      expect(app.count(named)).toBe(1);
+      expect(app.accessibility(named)?.disabled).toBe(contract?.disabled);
+      expect(app.accessibility(editor(id))?.role).toBeUndefined();
     }
   });
 });

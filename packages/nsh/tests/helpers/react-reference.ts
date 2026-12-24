@@ -20,6 +20,8 @@ export function expectReferenceBoxes(app: App, reference: ReferenceDump, skip: r
     expectReactBox({ id: node.testID, height: layout?.height }, { id: node.testID, height: node.bounds.height });
     const style = app.viewStyle(`id:${node.testID}`);
     expectReactBox({ id: node.testID, fill: style?.backgroundColor ?? null }, { id: node.testID, fill: node.background });
+    // An empty view has no frame here, while React reports an opaque box 0 px high. Neither app paints anything.
+    if (!style && !layout?.height && node.bounds.height === 0) continue;
     expect({ id: node.testID, opacity: style?.effectiveOpacity }).toEqual({
       id: node.testID, opacity: Math.fround(node.effectiveOpacity),
     });
