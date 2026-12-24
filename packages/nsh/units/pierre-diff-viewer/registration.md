@@ -37,6 +37,9 @@ import { PierreDiffViewerFixture } from "./pierre-diff-viewer";
 
 - Syntax colours, the same tokenizer as the chat's tool diffs; plain text above 500 000 characters, as React stops highlighting.
 - Unified (one number column, `0006`) and split, wrap, horizontal scroll, the `diff-*` colour tokens of the native tool diff.
+- Changed words as Pierre's `word-line` (`wordLine`, patch `0021`): one run from a line's first change to its last. The pinned CLI's `DiffInline` type does not list the mode, so the viewer asserts it. The run has square corners, React's have a 3 px radius.
+- Pierre's 2 px gap after the numbers and between the sides, and the striped empty halves (`gutterFiller`, `filler` and `sideOld`, patch `0023`). A new or deleted file stays in one column side by side.
+- Tokens in `theme/derived.json`: `diff-buffer` (stripes), `diff-buffer-gutter` and `diff-context` (the row with "Show lines below").
 - Gaps of a full diff: up and down by 20 lines, "N unmodified lines" for both, "Expand all"; a gap of 20 lines or fewer opens whole. Pierre's "up" grows from the hunk above, `DiffView`'s from the hunk below, so the two are swapped.
 - Gaps of a partial diff: `onExpandContextRequest` with the hunk's `additionStart`, a spinner while `contextLoading`, "Show lines below" as an annotation under the last line. `pendingContextExpansion` opens the same gap once the full diff arrives. The entry associates the request with its file and revision because an edit can give the same line number to a different hunk.
 - Hunk actions: on the change that holds the anchor's line, revealed while the pointer is over the hunk's lines (`onMouseMove` against `hunkBounds`). React centres them on the last changed line, `DiffView` puts them at the top of the change.
@@ -51,7 +54,6 @@ import { PierreDiffViewerFixture } from "./pierre-diff-viewer";
 
 | What | Why |
 | --- | --- |
-| `word-line` | `DiffView` has it as `wordLine` (patch `0021-diff-word-line`); this viewer still uses `wordAlt`. React marks one run from a line's first change to its last |
 | `onFindWordRequest` | `onLineNumberPress` reports a line, not the character pressed |
 | Comments: what the port lacks | A drag over the code selects text, React's selects lines (drag the line numbers instead). With an unsaved comment a press on another line number does nothing; React drops the text. Phone Return always adds a line. Review threads need `ChangeRequestReviewContext` provided to the hooks, which nothing does yet |
 | One `DiffView` for the whole stacked list | Does not fit. Several files are possible only as a `patch`, where a gap never expands in place and any file's new text parses the whole patch again and drops the selection. A file header is exactly one line tall and never sticks; a file with no changed lines (loading, error, Render anyway, image, submodule) has no place for its content; `layout` is one for the view while React keeps it per file; an annotation's and a selection's line counts over all the files, with no file named |

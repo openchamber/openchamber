@@ -281,6 +281,9 @@ export const estimatedHeight = (diff: FileDiffMetadata | undefined, split: boole
 export const isUnchanged = (source: DiffViewSource): boolean =>
   source.kind === "texts" ? source.oldValue === source.newValue : source.diff.hunks.length === 0;
 
+export const isOneSided = (source: DiffViewSource): boolean =>
+  source.kind === "texts" ? (source.oldValue === "") !== (source.newValue === "") : source.diff.type === "new" || source.diff.type === "deleted";
+
 export const gutterDigits = (source: DiffViewSource) => {
   const last = source.kind === "texts"
     ? Math.max(splitLines(source.oldValue).length, splitLines(source.newValue).length)
@@ -426,12 +429,12 @@ export const appliedExpansion = (request: ContextExpansion, changes: readonly Vi
 
 export const unmodifiedLines = (count: number): string => `${count} unmodified line${count === 1 ? "" : "s"}`;
 
-export const trailingExpandLine = (diff: FileDiffMetadata): number | null => {
+export const trailingExpandLine = (diff: FileDiffMetadata): { old: number; new: number } | null => {
   if (diff.type === "new" || diff.type === "deleted") return null;
   const hunk = diff.hunks[diff.hunks.length - 1];
   const last = hunk?.hunkContent[hunk.hunkContent.length - 1];
   if (!hunk || last?.type !== "context" || last.lines < DIFF_CONTEXT_LINES) return null;
   if (hunk.noEOFCRAdditions || hunk.noEOFCRDeletions) return null;
-  const total = diff.hunks.reduce((sum, entry) => sum + entry.deletionCount, 0);
-  return total > 0 ? total - 1 : null;
+  const total = (count: "deletionCount" | "additionCount") => diff.hunks.reduce((sum, entry) => sum + entry[count], 0);
+  return { old: total("deletionCount") - 1, new: total("additionCount") - 1 };
 };

@@ -1,7 +1,7 @@
 import { cleanup, effect, platform, signal, Text, token, untracked, View } from "nsh";
 import type { JSX } from "nsh";
 import { DiffView } from "nsh/base";
-import type { DiffAnnotation, DiffHunk, DiffHunkBounds, DiffLine, DiffLineRange, DiffMark, DiffSeparator, DiffViewRef } from "nsh/base";
+import type { DiffAnnotation, DiffHunk, DiffHunkBounds, DiffInline, DiffLine, DiffLineRange, DiffMark, DiffSeparator, DiffViewRef } from "nsh/base";
 
 import { buildPierreLineAnnotations, buildPierreSelectionAnnotation, toPierreAnnotationId } from "@/components/comments/PierreDiffCommentUtils";
 import type {
@@ -38,6 +38,7 @@ import {
   isUnchanged,
   hunkActionChanges,
   isLargeContent,
+  isOneSided,
   lineAnnotations,
   lineMap,
   sameSource,
@@ -84,6 +85,7 @@ type FindMatch = Parameters<PierreDiffViewerHandle["setFindHighlights"]>[0][numb
 type ViewChanges = { source: DiffViewSource; list: readonly DiffHunk[] };
 
 const TRAILING_ANNOTATION = "trailing-expand";
+const TRAILING_BAND_ANNOTATION = "trailing-expand-band";
 const TOUCH = platform.idiom === "phone" || platform.idiom === "pad";
 // The collapsed-lines labels are UI text, not code: Pierre's line-info separator sets them in the UI font.
 // Named as a style: the diff view hands its code font (fontFamily) down to everything it draws, classes included.
@@ -93,10 +95,15 @@ const SEPARATOR_CLASS = TOUCH ? "h-6 w-full flex-row items-center gap-2 px-3 poi
 const LABEL_HOVER_CLASS = `${LABEL_CLASS} hover:text-foreground`;
 const GLYPH_INSET = 29;
 
+const GAP_CLASS = "border-r-2 border-diff-bg";
+
 const DIFF_CLASSES = {
   gutter: "bg-diff-bg",
-  gutterAdded: "bg-diff-gutter-added-bg",
-  gutterDeleted: "bg-diff-gutter-deleted-bg",
+  gutterAdded: `bg-diff-gutter-added-bg ${GAP_CLASS}`,
+  gutterDeleted: `bg-diff-gutter-deleted-bg ${GAP_CLASS}`,
+  gutterFiller: `bg-diff-buffer-gutter ${GAP_CLASS}`,
+  filler: "bg-diff-bg bg-[repeating-linear-gradient(-45deg,transparent_0px,transparent_4.24px,var(--diff-buffer)_4.24px,var(--diff-buffer)_5.66px)]",
+  sideOld: GAP_CLASS,
   lineNumber: "text-diff-fg-number",
   lineNumberAdded: "text-diff-addition",
   lineNumberDeleted: "text-diff-deletion",
@@ -149,6 +156,7 @@ export function PierreDiffViewer(props: PierreDiffViewerProps) {
     });
   });
   const large = memo(() => isLargeContent(props.original, props.modified, props.fileDiff));
+  const split = memo(() => props.renderSideBySide && !isOneSided(source()));
   const inline = () => (props.layout ?? "fill") === "inline";
   // Use the file diff's monospace gutter in each visible column.
   const inlineGutter = () => inline();
@@ -390,19 +398,35 @@ export function PierreDiffViewer(props: PierreDiffViewerProps) {
     </View>
   );
 
+  const trailingLabel = () => (
+    <View class="h-6 min-w-0 flex-1 flex-row items-center bg-diff-context" style={{ paddingLeft: ch(), gap: 7.2, opacity: expandLoading() ? 0.6 : 1 }}>
+      {() => expandLoading()
+        ? <Icon name="loader-4" class="size-[9px] animate-spin text-diff-fg-number" />
+        : <Text class="text-[12px] leading-none text-diff-fg-number group-hover/trailing:text-syntax-foreground" style={LABEL_STYLE}>{"\u2193"}</Text>}
+      {() => <Text class="text-[12px] leading-none text-diff-fg-number group-hover/trailing:text-syntax-foreground" style={LABEL_STYLE}>{t("diffView.actions.showLinesBelow")}</Text>}
+    </View>
+  );
+  const trailingGutter = () => <View class={`h-6 shrink-0 bg-diff-buffer-gutter ${GAP_CLASS}`} style={{ width: (3 + gutter().column) * ch() + 2 }} />;
+
   const renderTrailing = (): JSX.Element => (
     <View
       testID={part("trailing")}
       role="button"
       accessibilityLabel={t("diffView.actions.showLinesBelow")}
-      class="h-6 w-full flex-row items-center gap-1.5 hover:bg-interactive-hover"
-      style={{ paddingLeft: TOUCH ? 12 + 6 * ch() : 18 + 7 * ch() }}
+      class={`group/trailing h-6 w-full flex-row ${split() ? GAP_CLASS : ""}`}
       onPress={() => {
         if (!expandLoading()) props.onExpandContextRequest?.({ gap: "after-last-hunk" });
       }}
     >
-      {() => expandLoading() ? null : <Text class="text-[12px] leading-none text-muted-foreground" style={LABEL_STYLE}>{"\u2193"}</Text>}
-      {() => <Text class="text-[12px] leading-none text-muted-foreground" style={LABEL_STYLE}>{expandLoading() ? t("diffView.state.loadingDiff") : t("diffView.actions.showLinesBelow")}</Text>}
+      {trailingGutter()}
+      {trailingLabel()}
+    </View>
+  );
+
+  const renderTrailingBand = (): JSX.Element => (
+    <View class="h-6 w-full flex-row">
+      {trailingGutter()}
+      <View class="h-6 flex-1 bg-diff-context" />
     </View>
   );
 
@@ -416,7 +440,8 @@ export function PierreDiffViewer(props: PierreDiffViewerProps) {
     ] : [];
     return [
       ...lineAnnotations(placed.map(({ side, lineNumber, metadata }) => ({ id: toPierreAnnotationId(metadata), side, lineNumber })), map()),
-      ...(line === null ? [] : [{ id: TRAILING_ANNOTATION, side: "old" as const, line }]),
+      ...(line === null ? [] : [{ id: TRAILING_ANNOTATION, side: "old" as const, line: line.old }]),
+      ...(line === null || !split() ? [] : [{ id: TRAILING_BAND_ANNOTATION, side: "new" as const, line: line.new }]),
     ];
   });
 
@@ -518,7 +543,9 @@ export function PierreDiffViewer(props: PierreDiffViewerProps) {
   };
 
   const renderAnnotation = (annotation: DiffAnnotation): JSX.Element => (
-    annotation.id === TRAILING_ANNOTATION ? renderTrailing() : renderComment(annotation.id)
+    annotation.id === TRAILING_ANNOTATION ? renderTrailing()
+      : annotation.id === TRAILING_BAND_ANNOTATION ? renderTrailingBand()
+        : renderComment(annotation.id)
   );
 
   const texts = () => {
@@ -536,6 +563,9 @@ export function PierreDiffViewer(props: PierreDiffViewerProps) {
     hovered.set(anchors.length === 0 ? null : hoveredAnchor(anchors, changeList(), bounds(), map(), y + scrollTop, lineHeight()));
   };
 
+  // SAFETY: engine patch 0021 adds "wordLine"; the pinned CLI's DiffInline does not list it.
+  const inlineMode = () => (large() ? "none" : "wordLine") as DiffInline;
+
   const diff = (fills: boolean) => (
     <DiffView
       testID={part("lines")}
@@ -551,21 +581,21 @@ export function PierreDiffViewer(props: PierreDiffViewerProps) {
         view.setSelectedLines(untracked(commentLines));
       }}
       class={fills ? "min-h-0 w-full flex-1 bg-diff-bg" : "w-full bg-diff-bg"}
-      style={fills ? undefined : { height: isUnchanged(source()) ? 0 : contentHeight() ?? estimatedHeight(visibleDiff(), props.renderSideBySide, lineHeight()) }}
+      style={fills ? undefined : { height: isUnchanged(source()) ? 0 : contentHeight() ?? estimatedHeight(visibleDiff(), split(), lineHeight()) }}
       oldValue={texts()?.oldValue ?? null}
       newValue={texts()?.newValue ?? null}
       patch={patch()}
       language={large() ? "text" : props.language || props.fileName || "text"}
       ignoreWhitespace={texts()?.ignoreWhitespace ?? false}
-      layout={props.renderSideBySide ? "split" : "unified"}
-      inline={large() ? "none" : "wordAlt"}
+      layout={split() ? "split" : "unified"}
+      inline={inlineMode()}
       indicators="none"
       contextLines={props.fileDiff ? DIFF_CONTEXT_LINES : FILE_DIFF_CONTEXT_LINES}
       expandAll={texts()?.expandAll ?? false}
       unifiedNumbers="one"
       numberPaddingStart={inlineGutter() ? (2 + gutter().column - gutter().digits) * ch() : undefined}
-      numberPaddingEnd={inlineGutter() ? ch() + (props.renderSideBySide ? 0 : 2) : undefined}
-      textPadding={inlineGutter() ? ch() + (props.renderSideBySide ? 2 : 0) : undefined}
+      numberPaddingEnd={inlineGutter() ? ch() + 2 : undefined}
+      textPadding={inlineGutter() ? ch() : undefined}
       topSeparator={false}
       separatorHeight={SEPARATOR_HEIGHT}
       fontSize={fontSize()}

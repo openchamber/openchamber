@@ -10,6 +10,7 @@ import {
   gutterDigits,
   hoveredAnchor,
   hunkActionChanges,
+  isOneSided,
   lineAnnotations,
   lineMap,
   sameSource,
@@ -18,6 +19,7 @@ import {
 } from "../../src/ui/pierre-diff-viewer.model";
 import type { FileDiffMetadata, ViewBounds, ViewChange } from "../../src/ui/pierre-diff-viewer.model";
 import { pierreDiffViewerStates } from "../../src/ui/pierre-diff-viewer.states";
+import theme from "../../theme/themes/openchamber.theme.json";
 import reactDark from "../../units/pierre-diff-viewer/react.dark.layout.json";
 import reactLight from "../../units/pierre-diff-viewer/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
@@ -182,7 +184,7 @@ describe("PierreDiffViewer", () => {
   });
 
   test("a partial diff's last line carries Show lines below", () => {
-    expect(trailingExpandLine(partial())).toBe(13);
+    expect(trailingExpandLine(partial())).toEqual({ old: 13, new: 13 });
     expect(trailingExpandLine({ ...partial(), type: "new" })).toBe(null);
   });
 
@@ -236,6 +238,28 @@ describe("PierreDiffViewer", () => {
     expect(fill("was")).not.toBe(fill("rewritten"));
     expect(fill("was")).not.toBe(fill("by the change"));
     expect(fill("rewritten")).not.toBe(fill("by the change"));
+  });
+
+  for (const scheme of ["light", "dark"] as const) {
+    test(`a changed line has one mark from its first change to its last, in React's strength, ${scheme}`, async () => {
+      const tokens = theme.cssVars[scheme];
+      const app = await openUnit("pierre-diff-viewer", { colorScheme: scheme });
+      const word = (text: string) => app.spanStyle(`id:pierre-diff-viewer-nowrap >> text:/${text}/ >> nth=0`).backgroundColor ?? null;
+      expect({ unchangedBetweenChanges: word("lineHeight"), before: word("settings") })
+        .toEqual({ unchangedBetweenChanges: tokens["diff-word-deleted-bg"], before: null });
+      for (const state of ["pierre-diff-viewer-unified", "pierre-diff-viewer-split"]) {
+        for (const [line, fill] of [["old:1", "diff-gutter-deleted-bg"], ["new:1", "diff-gutter-added-bg"]] as const) {
+          expect({ state, line, fill: app.viewStyle(`id:${state} >> id:diff-line:${line}`)?.backgroundColor }).toEqual({ state, line, fill: tokens[fill] });
+        }
+      }
+    });
+  }
+
+  test("a new or deleted file keeps one column side by side", () => {
+    const texts = (before: string, after: string) => isOneSided(diffViewSource(before, after, undefined));
+    expect([texts("", "a\n"), texts("a\n", ""), texts("a\n", "b\n"), texts("", "")]).toEqual([true, true, false, false]);
+    const typed = (type: FileDiffMetadata["type"]) => isOneSided(diffViewSource("", "", { ...partial(), type }));
+    expect([typed("new"), typed("deleted"), typed("change")]).toEqual([true, true, false]);
   });
 
   test("the same content read again keeps the view's source, changed content does not", () => {

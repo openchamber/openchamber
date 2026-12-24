@@ -378,6 +378,18 @@
       "light": "rgb(from var(--diffs-deletion-base) r g b / 0.1)",
       "dark": "rgb(from var(--diffs-deletion-base) r g b / 0.14)"
     },
+    "diff-buffer": {
+      "light": "color-mix(in lab, var(--diffs-bg) 92%, black)",
+      "dark": "color-mix(in lab, var(--diffs-bg) 92%, white)"
+    },
+    "diff-context": {
+      "light": "color-mix(in lab, var(--diffs-bg) 98.5%, black)",
+      "dark": "color-mix(in lab, var(--diffs-bg) 92.5%, white)"
+    },
+    "diff-buffer-gutter": {
+      "light": "color-mix(in lab, color-mix(in lab, var(--diffs-bg) 98.5%, black) 90%, var(--diffs-bg))",
+      "dark": "color-mix(in lab, color-mix(in lab, var(--diffs-bg) 92.5%, white) 45%, var(--diffs-bg))"
+    },
     "review-flow-info": "color-mix(in srgb, var(--status-info) 10%, var(--surface-background))",
     "review-flow-info-border": "color-mix(in srgb, var(--status-info) 35%, var(--interactive-border))",
     "oc-title-rest-selected": "color-mix(in oklab, var(--interactive-selection-foreground) 50%, var(--muted-foreground))",
