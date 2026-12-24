@@ -69,8 +69,10 @@ PLAYERS = {"second": 2, "server": 2}
 # Seconds for one pair: to play it, and in all once it differed and the cause is looked for. Waiting in the line counts, because
 # its place holds disk meanwhile. One search once went on for five hours, and nothing else played.
 PLAYING, SEARCHING = float(os.environ.get("NSH_LAND_PLAYING", 1800)), 2 * float(os.environ.get("NSH_LAND_PLAYING", 1800))
-# A pair that has waited longer is given up and listed. Agents must not wait for replays, so these take no more of the server.
+# A pair that has waited longer is listed and leaves the line. Agents must not wait for replays. It plays when hardly anything else
+# waits: one such pair at a time, the newest landing first, on the machine that builds nothing.
 LATE = 3600
+LATE_ON, LATE_KEPT = os.environ.get("NSH_LAND_LATE_ON", "second"), 3 * 86400
 # A pair of one landed change plays this often before anybody is blamed: a busy machine or a late row makes one differ too.
 TRIES = 3
 DIFFERS = 10  # `_replay` ends with this only for a difference. A fault of the machine has other codes, most often 1.
@@ -750,6 +752,7 @@ class Replays:
 
     def __init__(self):
         self.guard, self.reverting, self.taken, self.looked, self.tip = threading.Lock(), threading.Lock(), {}, 0, ""
+        self.drawn, self.refused, self.slow, self.searches = {}, set(), threading.Lock(), []
         self.client, self.replaced = git("show", f"{SOURCE}:tools/nsh-lab/loop/loop"), False
         self.started = git("rev-parse", SOURCE)  # SOURCE is a name that moves with the branch.
 
@@ -784,7 +787,8 @@ class Replays:
         if self.replaced:
             raise Replaced
         differed = differences(job)
-        if spent(job) > (SEARCHING if differed else PLAYING):
+        # A search for the cause of a late one also waits for the rounds.
+        if spent(job) > (SEARCHING * (3 if "late" in job else 1) if differed else PLAYING):
             raise Stopped(f"stopped after {spent(job) / 60:.0f} min" + (f" of looking for the cause. It differed: {'; '.join(differed)}" if differed else ""))
 
     def play(self, job, tree, tip, name, machine):
@@ -853,9 +857,32 @@ class Replays:
         found = self.holds(job, git("rev-parse", f"{tip}^{{tree}}"), tip, name, machine)
         if not isinstance(found, dict) or found["result"] != "differs":
             return found
+        if "late" in job:
+            # Apart from the players: it plays on the server and waits for the rounds, and they have newer pairs to play.
+            job["searched"], job["seen"] = True, found["keys"]
+            write_json(REPLAYS / job["commit"] / "job.json", job)
+            search = threading.Thread(target=self.search, args=(job, tip, found))
+            self.searches.append(search)
+            search.start()
+            return "search"
+        return self.look(job, tip, found)
+
+    def search(self, job, tip, found):
+        """The search for the cause of a late difference, one after another."""
+        try:
+            with self.slow:
+                job.update(spent=0, began=time.time())
+                self.conclude(job, tip, "server", lambda: self.look(job, tip, found))
+        finally:
+            with self.guard:
+                self.taken.pop(job["commit"], None)
+
+    def look(self, job, tip, found):
+        """What `blame` says, added to the difference that was found."""
         # One at a time, and on the server also during a round: this is rare, and everybody works on a wrong branch meanwhile.
-        with self.reverting:
-            apart = f"bisect_{uuid.uuid4().hex}"  # A place called `replay_*` waits behind everybody on the server.
+        with contextlib.nullcontext() if "late" in job else self.reverting:
+            # A place called `replay_*` waits behind everybody on the server.
+            apart = f"{'replay' if 'late' in job else 'bisect'}_{uuid.uuid4().hex}"
             # What differed must not get lost if this never comes to its end.
             job["seen"] = found["keys"]
             write_json(REPLAYS / job["commit"] / "job.json", job)
@@ -916,6 +943,8 @@ class Replays:
             culprit = commits[bad]
             if done := taken_back(culprit):
                 return {"culprit": culprit, "reverted": done}
+            if "late" in job:
+                return {"culprit": culprit, "reverted": "left on the branch: this was found long after the landing, and others may have built on it"}
             if len(git("rev-parse", f"{culprit}^@").splitlines()) != 1:
                 return {"culprit": culprit, "reverted": "left on the branch: it is a merge"}
             if REVERTED.search(git("log", "-1", "--format=%B", culprit)):
@@ -951,6 +980,9 @@ class Replays:
         """Whether the pair is the same on these files in one of its tries."""
         seen, tried, code = [], 0, 0
         for _ in range(TRIES + 1):
+            while patient and "late" in job and in_round():
+                self.go_on(job)
+                time.sleep(REST / 4)
             if machine == "server" and in_round() and not patient:
                 code = NO_ROOM
             else:
@@ -975,22 +1007,35 @@ class Replays:
             tip = self.prepared()
             if self.replaced:
                 return None, tip
-            for job in owed():
-                if tip and job["commit"] not in self.taken and job.get("after", 0) <= time.time() \
+            jobs = [job for job in owed() if job["commit"] not in self.taken]
+            # One that a machine has refused looks for room again and again. A late pair must not get it instead.
+            if machine == LATE_ON and len(jobs) < 2 and not self.refused & {job["commit"] for job in owed()} \
+                    and not any("late" in job and "searched" not in job for job in self.taken.values()):
+                jobs += [job for job in late() if job["commit"] not in self.taken]
+            for job in jobs:
+                if tip and job.get("after", 0) <= time.time() \
                         and git("merge-base", "--is-ancestor", job["commit"], tip, check=False).returncode == 0 and not self.gone(job) \
-                        and not self.undrawn(job) and not any(same_pair(job, other) for other in self.taken.values()):
+                        and not self.undrawn(job) and not self.overtaken(job) and not any("searched" not in other and same_pair(job, other) for other in self.taken.values()):
                     scenario_files(job)
+                    job.pop("searched", None)  # From a process that ended.
                     job["began"] = time.time()
                     self.taken[job["commit"]] = job
                     return job, tip
         return None, tip
 
     def give_up(self):
-        """Drops the pairs that have waited too long. One that is played now, or differed and waits for its search, goes on: it has
-        its own limit."""
+        """Lists the pairs that have waited too long and moves them behind all others. One that is played now, or differed and waits for
+        its search, goes on: it has its own limit."""
         for job in owed():
             if time.time() - job["at"] > LATE and job["commit"] not in self.taken and not differences(job) and not self.gone(job) and not self.undrawn(job):
-                self.settle(job, {"result": "dropped", "keys": ["given up: the replays did not keep up with the landings"]})
+                note(job, {"result": "dropped", "keys": ["it waited for over an hour. It plays when there is room"]})
+                write_json(REPLAYS / job["commit"] / "job.json", {**job, "late": time.time()})
+        for job in late():
+            if time.time() - job["at"] > LATE_KEPT and job["commit"] not in self.taken:
+                if keys := differences(job):
+                    self.settle(job, {"result": "differs", "keys": keys, "reverted": "left on the branch: the cause was not found within three days"})
+                else:
+                    clear_replay(job)
 
     def gone(self, job):
         """Its commit was taken back, so its pair says nothing any more. Or it took one back itself, and this process ended before
@@ -1010,17 +1055,63 @@ class Replays:
         self.settle(job, {"result": "undrawn", "keys": []})
         return True
 
+    def overtaken(self, job):
+        """A late pair whose files or scenario a later landing changed or played again, and that landing was the same when it was
+        replayed. A difference would only show the later edit."""
+        if "late" not in job or differences(job):
+            return False
+
+        def drawn(commit):
+            return {path for path in git("diff", "--name-only", f"{commit}^", commit).splitlines()
+                    if not path.startswith("tools/nsh-lab/") and not UNDRAWN.search(path) and path not in (SERIES, "packages/nsh/nsh.json", "bun.lock")}
+        since, own = set(git("rev-list", f"{job['commit']}..{TIP}").splitlines()), drawn(job["commit"])
+        for other in replayed(job["at"]):
+            if other["result"] in ("same", "flaky") and other["commit"] in since:
+                if (other["session"], other["scenario"]) != (job["session"], job["proof"]["arguments"][0]):
+                    if other["commit"] not in self.drawn:
+                        self.drawn[other["commit"]] = drawn(other["commit"])
+                    if not own & self.drawn[other["commit"]]:
+                        continue
+                self.settle(job, {"result": "covered", "keys": [], "by": other["commit"]})
+                return True
+        return False
+
     def covers(self, job, tip):
         """The same scenario with the same outcome for the author has just been the same on this tip for these too."""
         with self.guard:
-            for other in owed():
+            for other in owed() + late():
                 if other["commit"] not in self.taken and same_pair(job, other) and git("merge-base", "--is-ancestor", other["commit"], tip, check=False).returncode == 0:
                     self.settle(other, {"result": "covered", "keys": [], "by": job["commit"]})
+
+    def conclude(self, job, tip, machine, judge):
+        """Writes down what came out, or keeps the pair for later."""
+        try:
+            found = judge()
+            if found == "search":
+                return found
+            if found == "busy":
+                self.refused.add(job["commit"])
+                time.sleep(REST / 4)
+                note_time(job)
+            elif found:
+                self.settle(job, found)
+                if found["result"] == "same":
+                    self.covers(job, tip)
+            else:
+                self.postpone(job)
+        except Replaced:
+            pass  # The players look at this by themselves.
+        except Stopped as reason:
+            self.settle(job, {"result": "not played", "keys": [str(reason)], **known_culprit(job)})
+            return "stopped"
+        except (Refused, OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+            print(f"{time.strftime('%H:%M:%S')} {job['commit'][:10]} on {machine}: {error!r}", flush=True)
+            self.postpone(job)
 
     def work(self, machine):
         name = base = None
         try:
-            while owed() and not self.replaced:
+            while (owed() or late()) and not self.replaced:
                 try:
                     job, tip = self.next(machine)
                 except (Refused, OSError, ValueError, subprocess.SubprocessError) as error:
@@ -1031,34 +1122,21 @@ class Replays:
                 if not job:
                     time.sleep(REST / 4)
                     continue
+                ended = None
                 try:
                     if tip != base:
                         if name:
                             self.close(name, machine)
                         name, base = f"replay_{uuid.uuid4().hex}", tip
-                    found = self.judge(job, tip, name, machine)
-                    if found == "busy":
-                        time.sleep(REST / 4)
-                        note_time(job)
-                    elif found:
-                        self.settle(job, found)
-                        if found["result"] == "same":
-                            self.covers(job, tip)
-                    else:
-                        self.postpone(job)
-                except Replaced:
-                    return
-                except Stopped as reason:
-                    self.settle(job, {"result": "not played", "keys": [str(reason)], **known_culprit(job)})
-                    # What was killed there may still run, and the place keeps its disk.
-                    self.close(name, machine)
-                    name = base = None
-                except (Refused, OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
-                    print(f"{time.strftime('%H:%M:%S')} {job['commit'][:10]} on {machine}: {error!r}", flush=True)
-                    self.postpone(job)
+                    ended = self.conclude(job, tip, machine, lambda: self.judge(job, tip, name, machine))
+                    if ended == "stopped":
+                        # What was killed there may still run, and the place keeps its disk.
+                        self.close(name, machine)
+                        name = base = None
                 finally:
-                    with self.guard:
-                        self.taken.pop(job["commit"], None)
+                    if ended != "search":
+                        with self.guard:
+                            self.taken.pop(job["commit"], None)
         finally:
             if name:
                 self.close(name, machine)
@@ -1099,13 +1177,21 @@ class Replays:
         return taken_back(culprit) or f"left on the branch: {result['text'].strip()[-300:]}"
 
     def settle(self, job, found):
-        remember({"commit": job["commit"], "message": job["message"], "session": job["session"], "scenario": job["proof"]["arguments"][0], **found})
+        note(job, found)
         folder = REPLAYS / job["commit"]
         if (folder / "log").exists() and found["result"] != "same":
             (REPLAYS / "logs").mkdir(exist_ok=True)
             shutil.copyfile(folder / "log", REPLAYS / "logs" / f"{job['commit']}.log")
-        shutil.rmtree(folder)
-        git("update-ref", "-d", f"refs/land/replays/{job['commit']}", check=False)
+        clear_replay(job)
+
+
+def note(job, found):
+    remember({"commit": job["commit"], "message": job["message"], "session": job["session"], "scenario": job["proof"]["arguments"][0], **found})
+
+
+def clear_replay(job):
+    shutil.rmtree(REPLAYS / job["commit"])
+    git("update-ref", "-d", f"refs/land/replays/{job['commit']}", check=False)
 
 
 def differences(job):
@@ -1182,8 +1268,13 @@ def in_round():
 
 
 def owed():
-    """The pairs that have not been played again, the oldest landing first."""
-    return sorted(filter(None, (read_json(path) for path in REPLAYS.glob("*/job.json"))), key=lambda job: job["at"])
+    """The pairs that have not been played again, the oldest landing first. Without the late ones."""
+    return sorted((job for path in REPLAYS.glob("*/job.json") if (job := read_json(path)) and "late" not in job), key=lambda job: job["at"])
+
+
+def late():
+    """The pairs that waited too long, the newest landing first."""
+    return sorted((job for path in REPLAYS.glob("*/job.json") if (job := read_json(path)) and "late" in job), key=lambda job: -job["at"])
 
 
 def replayed(since):
@@ -1195,7 +1286,7 @@ def replayed(since):
 def replays(_):
     """Runs apart from everybody until nothing is owed. A second one leaves at once."""
     REPLAYS.mkdir(exist_ok=True)
-    while owed():  # Again after the lock is free: a landing meanwhile found it taken.
+    while owed() or late():  # Again after the lock is free: a landing meanwhile found it taken.
         with (REPLAYS / "lock").open("a") as lock:
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -1209,6 +1300,8 @@ def replays(_):
                 player.start()
             for player in players:
                 player.join()
+            for search in branch.searches:
+                search.join()
             over.set()
         if branch.replaced:
             print(f"{time.strftime('%H:%M:%S')} A newer version is on the branch and takes over", flush=True)
@@ -1216,7 +1309,7 @@ def replays(_):
 
 
 def start_replays():
-    if owed():
+    if owed() or late():
         with (ROOT / "replays.log").open("ab") as log:
             subprocess.Popen([str(ROOT / "land"), "replays"], stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True, cwd=ROOT)
 
@@ -1258,7 +1351,7 @@ def broken_tests():
 
 def blamed_tests(record):
     """One line per test file, and the landings that can have broken it."""
-    authors = {note["commit"]: note["session"] for note in [*replayed(0), *owed()]}
+    authors = {note["commit"]: note["session"] for note in [*replayed(0), *owed(), *late()]}
     files = {}
     for failure in record["failures"]:
         files.setdefault((failure["file"], tuple(failure["commits"])), []).append(failure)
@@ -2231,8 +2324,10 @@ def status(_):
           + f"; in the last hour {sum(note['result'] in ('same', 'flaky') for note in hour)} of {sum(note['result'] not in ('undrawn', 'covered', 'dropped') for note in hour)} were the same")
     if line_of_alarm := alarm():
         print(line_of_alarm)
-    if given_up := sum(note["result"] == "dropped" for note in day):
-        print(f"NOT REPLAYED: {given_up} changes in the last 24 hours, given up after waiting too long. `land news` names each once")
+    ended = {note["commit"]: note["result"] for note in replayed(0)}  # The last word on each.
+    if given_up := {note["commit"] for note in day if ended[note["commit"]] == "dropped"}:
+        to_come = len(given_up & {job["commit"] for job in late()})
+        print(f"NOT REPLAYED: {len(given_up)} changes, listed in the last 24 hours after an hour of waiting. {to_come} of them play when there is room. `land news` names each once")
     for finding in findings([note for note in day if note["result"] != "dropped"]):
         print(finding)
     for record in broken_tests()[-1:]:

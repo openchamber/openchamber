@@ -11,8 +11,11 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+from types import SimpleNamespace
 import unittest
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 # Fails on a file that holds BAD and names it; a file that holds SILENT fails without a name. One that
@@ -714,19 +717,108 @@ class Queue(unittest.TestCase):
             said = subprocess.run([str(self.home / "land"), verb], env=self.env, stdout=subprocess.PIPE, text=True).stdout
             self.assertEqual(said.count("ALARM: 1 landed changes wait for their replay, the oldest for 91 min"), times, f"{verb}: {said}")
 
+    def test_late_pairs_play_when_there_is_room_and_take_nothing_back(self):
+        self.pairs(b="clash")
+        self.env["NSH_LAND_LATE_ON"] = "server"
+        answers = {**self.queue({name: "new" for name in "ab"}), **self.queue({"e": ("newer", "a"), "c": "BREAKS A"})}
+        self.assertEqual([code for _, code in answers.values()], [0] * 4, answers)
+        jobs = {}
+        for path in (self.home / "replays").glob("*/job.json"):
+            job = json.loads(path.read_text())
+            name = job["message"][-1]  # Its author too: the same one with the same scenario would count as played again.
+            jobs[name] = path, {**job, "session": name}
+            path.write_text(json.dumps({**job, "session": name, "after": time.time() + 3600 * (name in "ab")}))
+        history = self.home / "replays/history.jsonl"
+
+        def notes(count):
+            for _ in range(600):
+                found = [json.loads(line) for line in history.read_text().splitlines()] if history.exists() else []
+                if len(found) >= count:
+                    return found
+                time.sleep(0.1)
+            self.fail(f"{found} {(self.home / 'replays.log').read_text()}")
+        self.prepare_the_tip()
+        self.assertEqual(sorted((note["message"][5:], note["result"]) for note in notes(2)), [("c", "same"), ("e", "same")])
+        for name in "ab":
+            path, job = jobs[name]
+            path.write_text(json.dumps({**job, "at": job["at"] - 4000}))
+        notes = notes(6)
+        found = [(note["message"][5:], note["result"]) for note in notes[2:]]
+        self.assertEqual(found[:2], [("a", "dropped"), ("b", "dropped")])
+        # A later landing changed the file of a and was the same.
+        self.assertEqual(sorted(found[2:]), [("a", "covered"), ("b", "differs")])
+        last = next(note for note in notes if note["result"] == "differs")
+        self.assertEqual(self.git("log", "-1", "--format=%s", last["culprit"], cwd=self.hub).strip(), "fix: c")
+        self.assertIn("found long after the landing", last["reverted"])
+        self.assertEqual(self.landed()[0][:4], "fix:")
+        said = subprocess.run([str(self.home / "land"), "status"], env=self.env, stdout=subprocess.PIPE, text=True).stdout
+        self.assertNotIn("NOT REPLAYED", said)
+        self.assertIn("DIFFERS after landing because of", said)
+
+    def test_a_late_pair_leaves_room_to_the_others_and_keeps_its_difference(self):
+        self.pairs()
+        code = (Path(__file__).parent / "land.py").read_text().split('if __name__ == "__main__":')[0]
+        with mock.patch.dict(os.environ, self.env), mock.patch.object(sys, "argv", ["land"]):
+            space = {"__name__": "land"}
+            exec(compile(code, "land.py", "exec"), space)
+            branch = space["Replays"].__new__(space["Replays"])
+            branch.guard, branch.taken, branch.refused, branch.drawn, branch.replaced = threading.Lock(), {}, set(), {}, False
+            for name in ("prepared", "gone", "undrawn", "overtaken"):
+                setattr(branch, name, {"prepared": lambda: "HEAD"}.get(name, lambda job: False))
+            space["git"] = lambda *_, **__: SimpleNamespace(returncode=0)
+
+            def job(name, **more):
+                path = self.home / "replays" / name / "job.json"
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(json.dumps({"commit": name, "at": time.time(), "message": name, "session": name, "proof": {"arguments": [name]}, **more}))
+
+            def taken(machine="second"):
+                found = branch.next(machine)[0]
+                return found and found["commit"]
+            job("old", late=1, at=time.time() - 9000)
+            job("older", late=1, at=time.time() - 9999)
+            self.assertIsNone(taken("server"))
+            job("new")
+            self.assertEqual([taken(), taken(), taken()], ["new", "old", None])
+            # The cause of the first is looked for apart, so the next one plays.
+            branch.taken["old"]["searched"] = True
+            self.assertEqual(taken(), "older")
+            # A new one with the same scenario does not wait for the end of that search.
+            space["same_pair"] = lambda one, other: {one["commit"], other["commit"]} == {"twin", "old"}
+            job("twin")
+            self.assertEqual(taken("server"), "twin")
+            (self.home / "replays/twin/job.json").unlink()
+            branch.taken = {"new": {"commit": "new", "proof": {}}}
+            branch.refused.add("new")
+            self.assertIsNone(taken())
+            job("old", late=1, at=time.time() - 9000, seen=["a: b"])
+            self.assertFalse(space["Replays"].overtaken(branch, json.loads((self.home / "replays/old/job.json").read_text())))
+            job("old", late=1, at=time.time() - 4 * 86400, seen=["a: b"])
+            job("older", late=1, at=time.time() - 4 * 86400)
+            self.assertIsNone(taken())
+            self.assertEqual([(note["commit"], note["result"], note["keys"]) for note in space["replayed"](0)], [("old", "differs", ["a: b"])])
+            self.assertFalse((self.home / "replays/older").exists())
+
     def test_a_pair_that_waited_too_long_is_given_up(self):
         self.pairs()
         self.assertEqual([code for _, code in self.queue({"a": "new", "b": "new"}).values()], [0, 0])
         for path in (self.home / "replays").glob("*/job.json"):
             job = json.loads(path.read_text())
             if job["message"].endswith("a"):
-                path.write_text(json.dumps({**job, "at": time.time() - 4000}))
+                path.write_text(json.dumps({**job, "session": "another", "at": time.time() - 4000}))
         self.prepare_the_tip()
-        found = self.results(2)
+        path = self.home / "replays/history.jsonl"
+        for _ in range(600):
+            found = {note["message"][5:]: note for note in map(json.loads, path.read_text().splitlines())} if path.exists() else {}
+            if len(found) == 2:
+                break
+            time.sleep(0.1)
         self.assertEqual((found["a"]["result"], found["b"]["result"]), ("dropped", "same"))
+        # It stays for the second machine, which has no room here.
+        self.assertEqual([job["message"] for job in self.owed()], ["fix: a"])
         said = {verb: subprocess.run([str(self.home / "land"), verb], env=self.env, stdout=subprocess.PIPE, text=True).stdout for verb in ("news", "status")}
-        self.assertIn("NOT REPLAYED, given up", said["news"])
-        self.assertIn("NOT REPLAYED: 1 changes", said["status"])
+        self.assertIn("NOT REPLAYED, it waited for over an hour", said["news"])
+        self.assertIn("NOT REPLAYED: 1 changes, listed in the last 24 hours after an hour of waiting. 1 of them play", said["status"])
         self.assertNotIn("ALARM", said["status"])
 
     def test_a_scenario_that_cannot_be_kept_costs_nobody_the_answer(self):
