@@ -1,4 +1,4 @@
-import { expectReactBox } from "../helpers/react-box";
+import { expectReactBox, reactPaintedFill } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { guestToolTableStates, longGuestToolValue } from "../../src/ui/guest-tool-table.states";
@@ -9,7 +9,7 @@ import { openUnit } from "../helpers/open-unit";
 
 type ReferenceNode = {
   testID: string | null;
-  bounds: { y: number; height: number };
+  bounds: { y: number; width: number; height: number };
   background: string | null;
   text: string | null;
 };
@@ -26,10 +26,10 @@ describe("GuestToolTable", () => {
       for (const { id } of guestToolTableStates) {
         for (const part of [id, `${id}-tile`]) {
           const expected = react.nodes.find((node: ReferenceNode) => node.testID === part);
-          expect(expected).toBeDefined();
-          expectReactBox({ id: part, height: app.layout(`id:${part}`)?.height }, { id: part, height: expected?.bounds.height });
+          if (!expected) throw new Error(`React did not render ${part}`);
+          expectReactBox({ id: part, height: app.layout(`id:${part}`)?.height }, { id: part, height: expected.bounds.height });
           expectReactBox({ id: part, fill: app.viewStyle(`id:${part}`)?.backgroundColor ?? null }, {
-            id: part, fill: expected?.background,
+            id: part, fill: reactPaintedFill(expected),
           });
         }
       }

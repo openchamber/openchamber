@@ -528,8 +528,8 @@ export function MagicPromptsPage(props: MagicPromptsPageProps) {
                 value={scope()}
                 onChange={(value: Scope) => scope.set(value)}
                 options={[
-                  { value: "global", label: t("settings.common.scope.global") },
-                  { value: "project", label: t("settings.common.scope.project"), disabled: !props.project && scope() !== "project" },
+                  { value: "global", testID: id("scope-global"), label: t("settings.common.scope.global") },
+                  { value: "project", testID: id("scope-project"), label: t("settings.common.scope.project"), disabled: !props.project && scope() !== "project" },
                 ]}
               />
             </SettingsStackedField>

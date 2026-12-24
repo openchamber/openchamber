@@ -1,4 +1,4 @@
-import { expectReactBox } from "../helpers/react-box";
+import { expectReactBox, reactPaintedFill } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { panelFixtures } from "../../src/ui/work-status-panel.states";
@@ -15,7 +15,7 @@ describe("WorkStatusPanel", () => {
       for (const { id } of panelFixtures) {
         const expected = reference.nodes.find((node: { testID: string | null }) => node.testID === id);
         if (!expected) throw new Error(`Missing React Work status fixture ${id}`);
-        expectReactBox({ id: expected?.testID, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id: expected?.testID, height: expected.bounds.height, fill: expected.background });
+        expectReactBox({ id: expected?.testID, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id: expected?.testID, height: expected.bounds.height, fill: reactPaintedFill(expected) });
       }
     });
   }

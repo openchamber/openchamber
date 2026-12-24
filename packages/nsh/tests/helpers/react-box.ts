@@ -33,6 +33,11 @@ export function matchesReactColor(actual: Color, expected: Color) {
   return reactColorSteps(actual, expected) === 0;
 }
 
+/** The fill React puts on screen. The capture reads a color even off a box with no area, where neither app paints anything. */
+export function reactPaintedFill(node: { bounds: { width: number; height: number }; background: string | null }) {
+  return node.bounds.width * node.bounds.height === 0 ? null : node.background;
+}
+
 /** Equal objects, where a height within a pixel and a color the canvas stores alike count as React's. */
 export function expectReactBox<A extends Box, E extends Box>(actual: A, expected: E) {
   const same: Box = {};

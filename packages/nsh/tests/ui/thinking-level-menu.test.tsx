@@ -26,7 +26,8 @@ describe("ThinkingLevelMenu", () => {
       await app.waitFor(`id:${defaultOption}`);
       for (const node of react.nodes) {
         if (!node.testID?.startsWith(UNIT)) continue;
-        const selector = `id:${node.testID}`;
+        // The engine's menu popup takes no id of its own, only its role.
+        const selector = node.testID.endsWith("-popup") ? "role:menu" : `id:${node.testID}`;
         expectReactBox({ id: node.testID, height: app.layout(selector)?.height, fill: fill(app, selector) }, {
           id: node.testID, height: node.bounds.height, fill: node.background,
         });

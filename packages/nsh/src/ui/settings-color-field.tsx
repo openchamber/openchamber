@@ -15,7 +15,7 @@ type SettingsColorFieldLabels = {
   hex: string;
 };
 
-type SettingsColorPreset = { value: string; paint: string; title: string; label: string };
+type SettingsColorPreset = { id?: string; value: string; paint: string; title: string; label: string };
 
 export type SettingsColorFieldProps = {
   value: string;
@@ -24,6 +24,7 @@ export type SettingsColorFieldProps = {
   legacyCss?: string | null;
   presets?: readonly SettingsColorPreset[];
   hexAlways?: boolean;
+  autoFocus?: boolean;
   testID?: string;
 };
 
@@ -38,6 +39,7 @@ function Swatch(props: {
   title?: string;
   selected: boolean;
   pressable?: boolean;
+  autoFocus?: boolean;
   onPress?: () => void;
   class?: string;
   children?: JSX.Element;
@@ -46,13 +48,14 @@ function Swatch(props: {
   const token = () => /^var\(--([\w-]+)\)$/.exec(paint() ?? "")?.[1];
   return (
     <View
+      ref={(node: ViewRef) => { if (props.autoFocus) node.focus(); }}
       testID={props.testID}
       role={props.pressable ? "button" : undefined}
       accessibilityElementsHidden={!props.pressable}
       accessibilityLabel={props.label}
       accessibilityState={props.pressable ? { pressed: props.selected } : undefined}
       tooltip={props.title || undefined}
-      class={cx(SWATCH, token() && `bg-${token()}`, props.class)}
+      class={cx(SWATCH, token() && `bg-${token()}`, props.pressable && !paint() && "focus-visible:bg-interactive-hover", props.class)}
       style={{ backgroundColor: token() ? undefined : paint() }}
       onPress={props.onPress}
       focusable={props.pressable}
@@ -62,7 +65,7 @@ function Swatch(props: {
           <View class="absolute inset-0 rounded-full border-2 border-background" />
         </View>
       ) : null}
-      {props.pressable ? (
+      {props.pressable && paint() ? (
         <View class="pointer-events-none absolute inset-0 hidden rounded-full bg-interactive-hover group-focus-visible:flex" />
       ) : null}
       {props.children}
@@ -72,7 +75,7 @@ function Swatch(props: {
 
 export function SettingsColorField(props: SettingsColorFieldProps) {
   const selected = computed(() => props.value.toLowerCase());
-  const swatches = computed(() => props.presets ?? COLOR_PRESETS.map((color) => ({
+  const swatches = computed<readonly SettingsColorPreset[]>(() => props.presets ?? COLOR_PRESETS.map((color) => ({
     value: color, paint: color, title: color, label: props.labels.swatch(color),
   })));
   const isPreset = computed(() => swatches().some((preset) => preset.value === selected()));
@@ -99,6 +102,7 @@ export function SettingsColorField(props: SettingsColorFieldProps) {
       <Swatch
         testID={id("empty")}
         pressable
+        autoFocus={props.autoFocus}
         label={props.labels.empty}
         title={props.labels.empty}
         selected={selected() === ""}
@@ -110,7 +114,7 @@ export function SettingsColorField(props: SettingsColorFieldProps) {
       {isLegacy() ? <Swatch testID={id("legacy")} paint={props.legacyCss ?? undefined} selected /> : null}
       {swatches().map((preset, index) => (
         <Swatch
-          testID={id(`preset-${index}`)}
+          testID={id(`preset-${preset.id ?? index}`)}
           pressable
           label={preset.label}
           title={preset.title}

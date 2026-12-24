@@ -9,7 +9,11 @@ import reactLight from "../../units/git-header/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
 
 const PARTS = ["", "-frame", "-pickers", "-actions", "-repository", "-identity", "-upstream"];
-const ids = gitHeaderStates.flatMap((state) => PARTS.map((part) => `${state.id}${part}`));
+// React's fixture gives `-upstream` to the first bordered box, which is the sync button when the state has no upstream comparison.
+const boxID = (id: string) => gitHeaderStates.some((state) => id === `${state.id}-upstream` && !state.status?.upstreamComparison)
+  ? id.replace(/-upstream$/, "-sync") : id;
+// React's fixture looks for these inside the undocked rows, so it leaves the docked header's own identity button and upstream pill without ids.
+const ids = gitHeaderStates.flatMap((state) => PARTS.filter((part) => !(state.panel && (part === "-identity" || part === "-upstream"))).map((part) => `${state.id}${part}`));
 
 describe("GitHeader", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
@@ -21,7 +25,7 @@ describe("GitHeader", () => {
           expect({ id, shown: app.count(`id:${id}`) }).toEqual({ id, shown: 0 });
           continue;
         }
-        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
+        expectReactBox({ id, height: app.layout(`id:${boxID(id)}`)?.height, fill: app.viewStyle(`id:${boxID(id)}`)?.backgroundColor ?? null }, {
           id, height: expected.bounds.height, fill: expected.background,
         });
       }
@@ -157,8 +161,8 @@ describe("GitHeader", () => {
 
   test("the repository name shows only without the repository picker", async () => {
     const app = await openUnit("git-header");
-    expect(app.count("id:git-header-menus-repository")).toBe(1);
-    expect(app.count("id:git-header-repositories-repository")).toBe(0);
+    expect(app.accessibility("id:git-header-menus-repository")?.role).not.toBe("combobox");
+    expect(app.accessibility("id:git-header-repositories-repository")?.role).toBe("combobox");
   });
 
   test("an isolated checkout drops the sync actions but keeps the repository views", async () => {

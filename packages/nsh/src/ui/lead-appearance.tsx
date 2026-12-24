@@ -100,6 +100,7 @@ function LeadAppearancePicker(props: {
   directory: string;
   at: number;
   avatar: LeadAvatar;
+  autoFocus?: boolean;
   pickAvatar?: (sessionId: string, pick: LeadAvatarPick, onFailure: () => void) => void;
   testID?: string;
 }) {
@@ -110,6 +111,7 @@ function LeadAppearancePicker(props: {
     props.pickAvatar?.(props.sessionId, { at: props.at, avatar: next, directory: props.directory }, () => toast.error(t("sessions.leadAppearance.failed")));
   };
   const presets = () => LEAD_COLOR_KEYS.map((key) => ({
+    id: key,
     value: key,
     paint: leadColorValue(key),
     title: colorLabel(key),
@@ -125,6 +127,7 @@ function LeadAppearancePicker(props: {
           value={avatar().color ?? ""}
           onChange={(color: string) => save({ icon: avatar().icon, color: color || null })}
           presets={presets()}
+          autoFocus={props.autoFocus}
           hexAlways
           labels={{
             empty: t("sessions.leadAppearance.colorNone"),
@@ -177,7 +180,7 @@ export function LeadAppearanceHost(props: LeadAppearanceHostProps) {
     return avatar && at !== null && at === pending.markAt ? { sessionId: session.id, directory: session.directory, avatar, at } : null;
   });
   const open = computed(() => lead() !== null);
-  const picker = () => {
+  const picker = (autoFocus: boolean) => {
     const current = untracked(lead);
     return current ? <LeadAppearancePicker
       testID={part(props.testID, "picker")}
@@ -186,6 +189,7 @@ export function LeadAppearanceHost(props: LeadAppearanceHostProps) {
       at={lead()?.at ?? current.at}
       avatar={props.shownAvatar ?? lead()?.avatar ?? current.avatar}
       pickAvatar={props.pickAvatar}
+      autoFocus={autoFocus}
     /> : null;
   };
 
@@ -201,13 +205,16 @@ export function LeadAppearanceHost(props: LeadAppearanceHostProps) {
     returnFocus?.focus();
   };
   const interact = () => { handoffFor().interacted = true; };
+  let pressedInside = false;
+  const pressInside = () => { interact(); pressedInside = true; };
+  const typeInside = () => { interact(); pressedInside = false; };
 
   return () => {
     const anchor = request()?.anchor ?? null;
     if (props.isMobile || !anchor) {
       return (
         <MobileOverlayPanel testID={part(props.testID, "sheet")} open={open()} title={t("sessions.leadAppearance.title")} closeLabel={t("dialog.common.actions.close")} onClose={close}>
-          <View class="p-4">{open() ? picker() : null}</View>
+          <View class="p-4">{open() ? picker(false) : null}</View>
         </MobileOverlayPanel>
       );
     }
@@ -230,12 +237,12 @@ export function LeadAppearanceHost(props: LeadAppearanceHostProps) {
           accessibilityLabel={t("sessions.leadAppearance.title")}
           class={POPUP_CLASS}
           style={{ width: Math.min(360, windowSize().width - 32), direction: direction() }}
-          onPressDown={interact}
-          onTouchStartCapture={interact}
-          onKeyDown={interact}
-          onFocusOut={() => onOpenChange({ open: false, reason: "focus" })}
+          onPressDown={pressInside}
+          onTouchStartCapture={pressInside}
+          onKeyDown={typeInside}
+          onFocusOut={() => { if (!pressedInside) onOpenChange({ open: false, reason: "focus" }); }}
         >
-          {open() ? picker() : null}
+          {open() ? picker(true) : null}
         </View>
       </Popover>
     );

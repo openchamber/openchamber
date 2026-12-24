@@ -1,4 +1,4 @@
-import { View } from "nsh";
+import { computed, View } from "nsh";
 import type { Bounds, JSX, ViewStyle } from "nsh";
 
 import type { ContextZone } from "@/lib/workspace/zones";
@@ -10,6 +10,7 @@ export type MovablePaneProps = {
 };
 
 export function MovablePane(props: MovablePaneProps) {
+  const inZone = computed(() => props.zoneHosts === undefined);
   const host = () => props.zoneHosts?.[props.zone];
   const style = (): ViewStyle => {
     const bounds = host();
@@ -24,7 +25,7 @@ export function MovablePane(props: MovablePaneProps) {
       : { display: "none" };
   };
 
-  return (
+  return () => inZone() ? props.children : (
     <View
       class="min-h-0 min-w-0 overflow-hidden"
       style={style()}

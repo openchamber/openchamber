@@ -60,10 +60,13 @@ function FileImageFullscreen({ args }: { args: FileImageFullscreenArgs }) {
       accessibilityLabel={file()?.name ?? args.t("filesView.editor.fullscreen")}
       animation="fade"
       backdropClass="rounded-none bg-settings-backdrop"
-      class="h-full w-full bg-background text-foreground"
-      style={{ paddingLeft: insets().left, paddingRight: insets().right }}
+      class="h-full w-full"
     >
-      <View class="h-full min-h-0">
+      <View
+        testID={args.testID ? `${args.testID}-surface` : undefined}
+        class="h-full min-h-0 bg-background text-foreground"
+        style={{ paddingLeft: insets().left, paddingRight: insets().right }}
+      >
         {() => {
           const selected = file();
           const part = (name: string) => args.testID ? `${args.testID}-${name}` : undefined;

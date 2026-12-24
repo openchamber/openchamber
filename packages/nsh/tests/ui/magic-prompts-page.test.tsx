@@ -1,5 +1,6 @@
 import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 
 import { definitions } from "../../harness/fixtures/magic-prompts-page.definitions";
 import { GLOBAL_INSTRUCTIONS, GLOBAL_VISIBLE, INSTRUCTIONS, MAGIC_UNIT, PROJECT, PROJECT_VISIBLE, VISIBLE, WORKTREE } from "../../src/ui/magic-prompts-page.states";
@@ -21,6 +22,11 @@ async function open(suffix?: string) {
   return openUnit(suffix ? `${MAGIC_UNIT}-${suffix}` : MAGIC_UNIT, { platform: "linux" });
 }
 
+async function replaceText(app: App, selector: string, text: string) {
+  await app.clear(selector);
+  await app.type(selector, text);
+}
+
 describe("MagicPromptsPage", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
     test(`the scope and visible editor match React's height and fill, ${scheme}`, async () => {
@@ -33,14 +39,18 @@ describe("MagicPromptsPage", () => {
       }
       const texts = react.nodes.filter((node: { text: string | null }) => node.text);
       expect(texts.length).toBeGreaterThan(0);
-      for (const node of texts) expect(app.texts()).toContain(node.text);
+      for (const node of texts) {
+        if (node.testID === MAGIC_UNIT) continue;
+        if (node.testID?.endsWith("-field")) expect(app.value(`id:${node.testID}`)).toBe(node.text);
+        else expectReactText(app.texts(), node.text);
+      }
     });
   }
 
   test("opens in Global and reads the Settings project, including its separately registered worktree", async () => {
     const app = await open("stale-read");
     await readVisible(app, GLOBAL_VISIBLE);
-    expect(app.accessibility(scope("global"))).toMatchObject({ role: "button", label: "Global", pressed: true });
+    expect(app.accessibility(scope("global"))).toMatchObject({ role: "button", label: "Global", pressed: "true" });
     await app.press(scope("project"));
     await app.waitUntil(() => app.texts().includes("Inherited from global override"));
     expect(probeCount(app, `read:project:${PROJECT.id}`)).toBe(1);
@@ -58,7 +68,7 @@ describe("MagicPromptsPage", () => {
     await app.press(reset(VISIBLE));
     await readVisible(app, GLOBAL_VISIBLE);
     expect(probeCount(app, `write:project:${PROJECT.id}:${VISIBLE}:reset`)).toBe(1);
-    await app.type(field(INSTRUCTIONS), "Scoped instruction");
+    await replaceText(app, field(INSTRUCTIONS), "Scoped instruction");
     await app.press(save(INSTRUCTIONS));
     expect(probeCount(app, `write:project:${PROJECT.id}:${INSTRUCTIONS}:Scoped instruction`)).toBe(1);
     await app.waitUntil(() => app.accessibility(id("reset-all"))?.disabled === false);
@@ -77,13 +87,13 @@ describe("MagicPromptsPage", () => {
     await readVisible(app, GLOBAL_VISIBLE);
     await app.press(scope("project"));
     await app.waitUntil(() => app.texts().includes("Inherited from global override"));
-    await app.type(field(VISIBLE), builtin);
+    await replaceText(app, field(VISIBLE), builtin);
     await app.press(save(VISIBLE));
     await app.waitUntil(() => app.texts().includes("Using project override"));
     expect(probeCount(app, `write:project:${PROJECT.id}:${VISIBLE}:${builtin}`)).toBe(1);
     await app.press(scope("global"));
     await readVisible(app, GLOBAL_VISIBLE);
-    await app.type(field(VISIBLE), builtin);
+    await replaceText(app, field(VISIBLE), builtin);
     await app.press(save(VISIBLE));
     expect(probeCount(app, `write:global:${VISIBLE}:reset`)).toBe(1);
     await app.waitUntil(() => app.texts().includes("Using built-in default"));
@@ -95,7 +105,7 @@ describe("MagicPromptsPage", () => {
     await app.press(scope("project"));
     await app.waitUntil(() => app.count(id("error")) === 1);
     expect(app.accessibility(id("error"))?.role).toBe("alert");
-    expect(app.texts()).toContain("The project file cannot be read: Unexpected token");
+    expect(app.texts()).toContain("The project file cannot be read: Unexpected token. Fix the file, then retry.");
     expect(app.count(field(VISIBLE))).toBe(0);
     await app.press(id("retry"));
     await readVisible(app, builtin);
@@ -112,7 +122,7 @@ describe("MagicPromptsPage", () => {
     await app.waitUntil(() => app.texts().includes("Inherited from global override"));
     await app.press(scope("global"));
     await app.waitUntil(() => app.accessibility("id:magic-release-read")?.disabled === false);
-    await app.type(field(VISIBLE), "A newer save");
+    await replaceText(app, field(VISIBLE), "A newer save");
     await app.press(save(VISIBLE));
     await app.waitUntil(() => app.accessibility(save(VISIBLE))?.disabled === true && !app.texts().includes("Unsaved changes"));
     await app.press("id:magic-release-read");
@@ -123,12 +133,12 @@ describe("MagicPromptsPage", () => {
   test("an in-flight write disables other writes in its scope and keeps text typed after it started", async () => {
     const app = await open("saving");
     await readVisible(app, builtin);
-    await app.type(field(VISIBLE), "First draft");
+    await replaceText(app, field(VISIBLE), "First draft");
     await app.press(save(VISIBLE));
     await app.waitUntil(() => app.accessibility("id:magic-release-write")?.disabled === false);
-    await app.type(field(INSTRUCTIONS), "An unsaved instruction");
+    await replaceText(app, field(INSTRUCTIONS), "An unsaved instruction");
     expect(app.accessibility(save(INSTRUCTIONS))?.disabled).toBe(true);
-    await app.type(field(VISIBLE), "First draft with more text");
+    await replaceText(app, field(VISIBLE), "First draft with more text");
     await app.press("id:magic-release-write");
     await app.waitUntil(() => app.accessibility(save(VISIBLE))?.disabled === false);
     expect(probeCount(app, `write:global:${VISIBLE}:First draft`)).toBe(1);
@@ -140,7 +150,7 @@ describe("MagicPromptsPage", () => {
     const app = await open("no-project");
     await readVisible(app, builtin);
     expect(app.accessibility(scope("project"))).toMatchObject({ role: "button", label: "Project", disabled: true });
-    await app.type(field(VISIBLE), " ");
+    await replaceText(app, field(VISIBLE), " ");
     expect(app.accessibility(save(VISIBLE))).toMatchObject({ role: "button", label: "Save", disabled: true });
     expect(app.texts()).toContain("Visible prompt cannot be empty.");
   });
@@ -157,7 +167,7 @@ describe("MagicPromptsPage", () => {
   test("a failed save reports the reason and preserves the draft", async () => {
     const app = await open("write-error");
     await readVisible(app, builtin);
-    await app.type(field(VISIBLE), "Keep this draft");
+    await replaceText(app, field(VISIBLE), "Keep this draft");
     await app.press(save(VISIBLE));
     await app.waitUntil(() => app.texts().includes("Write denied by fixture"));
     expect(app.value(field(VISIBLE))).toBe("Keep this draft");

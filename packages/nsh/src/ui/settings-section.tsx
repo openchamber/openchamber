@@ -570,7 +570,7 @@ const settingsChipClassName = (selected: boolean, selectedClass?: string): strin
     "rounded-md font-normal",
     selected
       ? (selectedClass ??
-          `${SETTINGS_RAISED_CLASS} bg-surface-background text-foreground hover:bg-surface-background dark:bg-surface-elevated dark:hover:bg-surface-elevated`)
+          `${SETTINGS_RAISED_CLASS} bg-surface-background text-foreground hover:bg-surface-background dark:bg-btn-outline-bg dark:hover:bg-btn-outline-bg`)
       : "text-muted-foreground hover:bg-transparent hover:text-foreground",
   );
 

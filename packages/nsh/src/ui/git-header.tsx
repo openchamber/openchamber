@@ -538,6 +538,7 @@ export function GitHeader(props: GitHeaderProps) {
     <View testID={part("pickers")} class="min-w-0 flex-1 flex-row items-center gap-1">
       <If when={showRepositoryPicker()}>
         <NestedRepoPicker
+          testID={part("repository")}
           repositories={props.repositoryOptions ?? []}
           selectedRepository={props.directory}
           onSelectRepository={(directory: string) => props.onSelectRepository?.(directory)}
@@ -599,7 +600,7 @@ export function GitHeader(props: GitHeaderProps) {
           </ContextPanelHeaderToolbar>
           <View testID={props.testID} class="h-10 min-w-0 flex-row items-center gap-1 px-3">
             <View class="shrink-0">{identityControl()}</View>
-            <View class="min-w-0 flex-1 flex-row items-center">{branchControls(status)}</View>
+            <View testID={part("actions")} class="min-w-0 flex-1 flex-row items-center">{branchControls(status)}</View>
             {pullRequestChip()}
             {upstreamPill(status)}
           </View>

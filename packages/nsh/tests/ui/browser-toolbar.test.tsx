@@ -41,7 +41,7 @@ describe("BrowserToolbar", () => {
     await app.press("id:browser-toolbar-base-back");
     expect(probeCount(app, "browser-toolbar-base:back")).toBe(1);
     expect(app.accessibility("id:browser-toolbar-base-forward")?.disabled).toBe(true);
-    await app.press("id:browser-toolbar-base-forward");
+    await expect(app.press("id:browser-toolbar-base-forward")).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
     expect(probeCount(app, "browser-toolbar-base:forward")).toBe(0);
     await app.press("id:browser-toolbar-base-reload");
     expect(probeCount(app, "browser-toolbar-base:reload")).toBe(1);
@@ -66,10 +66,9 @@ describe("BrowserToolbar", () => {
 
   test("the address shows its host apart from the rest until focused", async () => {
     const app = await openUnit(UNIT);
-    expect(app.texts()).toContain("localhost:5173");
-    expect(app.texts()).toContain("/dashboard?tab=activity");
+    expect(app.texts()).toContain("localhost:5173/dashboard?tab=activity");
     expect(app.accessibility("id:browser-toolbar-base-address")?.label).toBe("Browser address");
-    await app.press("id:browser-toolbar-base-address");
+    await app.type("id:browser-toolbar-base-address", "x");
     await app.waitFor("id:browser-toolbar-base-shown", { state: "gone" });
   });
 

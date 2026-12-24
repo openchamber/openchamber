@@ -156,6 +156,19 @@ describe("LeadAppearanceHost", () => {
     expect(calls(blur.storage())).toEqual([pick({ icon: "wizard", color: "#654321" })]);
   });
 
+  test("after a color is pressed, Escape and a press outside still close the picker once", async () => {
+    for (const leave of ["escape", "outside"]) {
+      const app = await openUnit("lead-appearance");
+      await app.waitFor(picker());
+      await app.press(color("preset-string"));
+      expect(app.count(picker())).toBe(1);
+      if (leave === "escape") await app.keyboard.press("escape");
+      else await app.press(`id:${ID}-anchor`);
+      await app.waitFor(picker(), { state: "gone" });
+      expect(probeCount(app, `${ID}:close`)).toBe(1);
+    }
+  });
+
   test("Escape closes once and returns keyboard focus; a press outside also dismisses", async () => {
     const app = await openUnit("lead-appearance");
     await app.waitFor(picker());

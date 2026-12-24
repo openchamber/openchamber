@@ -159,8 +159,7 @@ export function BrowserToolbar(props: BrowserToolbarProps) {
         />
       </View>
       <View class="relative min-w-0 flex-1">
-        <View class="group relative h-7 w-full flex-row items-center rounded-full bg-field-bg shadow-[inset_0_1px_2px_rgba(0,0,0,0.04)] dark:shadow-[0_1px_2px_rgba(0,0,0,0.4)]">
-          <FieldEdges radius={14} />
+        <View class="group relative h-7 w-full flex-row items-center">
           <BaseInput
             testID={part(props.testID, "address")}
             value={props.address}
@@ -177,12 +176,13 @@ export function BrowserToolbar(props: BrowserToolbarProps) {
             onBlur={() => focused.set(false)}
             onSubmit={() => submitAddress(props.address)}
             class={cx(
-              "h-7 flex-1 bg-transparent px-3.5 text-[12.5px] text-foreground",
+              "h-7 flex-1 rounded-full bg-field-bg shadow-[inset_0_1px_2px_rgba(0,0,0,0.04)] dark:shadow-[0_1px_2px_rgba(0,0,0,0.4)] px-3.5 text-[12.5px] text-foreground",
               props.addressMark && "ps-8",
               zoomed() && "pe-14",
               shownAddress() && "text-transparent",
             )}
           />
+          <FieldEdges radius={14} />
         </View>
         {props.addressMark ? (
           <View
@@ -190,7 +190,7 @@ export function BrowserToolbar(props: BrowserToolbarProps) {
             role="image"
             accessibilityLabel={props.addressMark.label}
             tooltip={<Text>{props.addressMark.label}</Text>}
-            class="pointer-events-none absolute start-2.5 top-0 h-7 justify-center text-muted-foreground"
+            class="pointer-events-none absolute start-2.5 top-[7px] text-muted-foreground"
           >
             <Icon name={props.addressMark.icon} class="size-3.5" />
           </View>
