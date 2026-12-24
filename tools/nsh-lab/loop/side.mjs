@@ -4,7 +4,7 @@
 // Whatever else comes out is the scenario's own.
 import { readFileSync, writeFileSync } from "node:fs"
 import { loadavg } from "node:os"
-import { join, resolve } from "node:path"
+import { basename, dirname, join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import process from "node:process"
 import { createInterface } from "node:readline"
@@ -69,13 +69,21 @@ const stills = async (side, action) => {
   try { return [await action(), pictures] } finally { side.onFrame = undefined }
 }
 
+/** The line of the scenario, or of a file beside it, where a step failed. */
+const place = (failure) => {
+  const folder = `${pathToFileURL(dirname(resolve(file))).href}/`
+  const line = String(failure.stack).split("\n").find((text) => text.includes(folder))
+  const found = line && /([^/]+\.mjs)[^:]*:(\d+):\d+/.exec(line)
+  return found ? `${found[1]}:${found[2]}` : basename(file)
+}
+
 const { scenarios } = await import(pathToFileURL(resolve(file)).href)
 const chrome = await launch({ touch })
 for (const name of ["SIGTERM", "SIGINT", "SIGHUP"]) process.on(name, () => { void chrome.stop().then(() => process.exit(130)) })
 
 const play = async (scenario, { attempt, done, alone }, fresh) => {
   const notes = new Map(), motions = {}, films = {}, messages = []
-  let error
+  let error, stopped
   const { side, close } = await openSide(chrome.port, kind)
   const note = (key, value) => { notes.set(key, value); return value }
   const shot = async (label) => attempt > 1 && label !== "error" ? undefined : side.shot(join(out, `${scenario.name}.${label}.${kind}.png`))
@@ -112,6 +120,7 @@ const play = async (scenario, { attempt, done, alone }, fresh) => {
     await scenario.run(side, { sessions: state.sessions, state, kind, note, shot, motion, net, wait: (ms) => side.pause(ms), react: kind === "react" })
   } catch (failure) {
     error = String(failure.message).slice(0, 500)
+    stopped = { at: place(failure), here: await side.here(failure.wanted).catch(() => undefined) }
     await shot("error").catch(() => undefined)
   } finally {
     await net.clear().catch(() => undefined)
@@ -120,7 +129,7 @@ const play = async (scenario, { attempt, done, alone }, fresh) => {
     if (side.late.length) console.error(`  held clock, ${kind}: did not wait over 3 s for ${[...new Set(side.late)].slice(0, 4).map((url) => url.replace(/^https?:\/\/[^/]+/, "").slice(0, 100)).join(", ")}`)
     await close()
   }
-  return { notes: [...notes].map(([key, value]) => [key, JSON.stringify(value) ?? null]), motions, films, error, messages }
+  return { notes: [...notes].map(([key, value]) => [key, JSON.stringify(value) ?? null]), motions, films, error, stopped, messages }
 }
 
 // Each play starts from the same chats and files, so a used server is put back. That begins at once when another play

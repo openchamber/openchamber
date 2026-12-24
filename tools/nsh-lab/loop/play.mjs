@@ -41,6 +41,18 @@ const strip = async (films, box, file) => {
   await close()
 }
 
+/** What an author needs to correct a step without playing the scenario again only to look around. */
+const report = (kind, { at, here }) => {
+  const list = (names, most) => `${names.slice(0, most).map((name) => JSON.stringify(name)).join(" ")}${names.length > most ? ` and ${names.length - most} more` : ""}`
+  console.log(`  ${kind} stopped at ${at}. On its screen then:`)
+  if (!here) return console.log("        nothing to read: the app was not open yet, or its page did not answer")
+  if (here.near.length) console.log(`        near what was looked for: ${here.near.join("; ")}`)
+  for (const [name, part] of [["open menu or dialog", here.open], ["page", here.page]]) {
+    if (part?.controls.length) console.log(`        ${name}, controls: ${list(part.controls, 60)}`)
+    if (part?.texts.length) console.log(`        ${name}, other text: ${list(part.texts, 40)}`)
+  }
+}
+
 let chrome
 /** Whether the scenario file, or a file beside it that it imports, records movement. */
 const moves = (path, seen = new Set()) => {
@@ -82,7 +94,7 @@ const lostRace = ({ react, ...others }) => react?.messages.length > 0 && react.e
   && Object.values(others).every(({ error, messages }) => error === undefined && !messages.length)
 try {
   for (const [number, scenario] of picked.entries()) {
-    const notes = {}, motions = {}, films = {}, before = errors
+    const notes = {}, motions = {}, films = {}, stops = {}, before = errors
     // Only movement is measured again. The first try (without starts lost to React's race) alone decides everything else, or a second one could hide a difference.
     let pending = [], broken = ""
     const again = () => {
@@ -113,6 +125,7 @@ try {
           errors++
           differs = 1
           notes[kind].set("ERROR", JSON.stringify(result.error))
+          if (result.stopped) stops[kind] = result.stopped
         }
       }
       if (result.messages.length) {
@@ -152,6 +165,7 @@ try {
       console.log(`  DIFF  ${key}`)
       sides.forEach((kind, index) => console.log(`        ${kind.padEnd(5)} ${shown[index]?.slice(0, 600)}`))
     }
+    for (const [kind, stopped] of Object.entries(stops)) report(kind, stopped)
     for (const [label, recorded] of Object.entries(motions)) {
       const lost = pending.includes(label) ? broken : ""
       if (!lost && sides.some((kind) => !recorded[kind])) {

@@ -260,6 +260,46 @@
     },
     // Every visible control on the page with how it is drawn.
     controls: () => deep().filter((element) => element.matches(CONTROL) && shown(element) && onScreen(element)).map(describe),
+    // For a step that found nothing: what comes near `spec`, and everything there is to press or read, open menus and dialogs first.
+    here: (spec) => {
+      const all = deep(), wanted = String(spec.text ?? spec.contains ?? spec.label ?? spec.labelPrefix ?? "").replace(/\s+/g, " ").trim().toLowerCase()
+      const flat = (value) => String(value ?? "").replace(/\s+/g, " ").trim()
+      const cut = (value, from = 0) => {
+        const start = from > 40 ? from - 20 : 0
+        return `${start ? "…" : ""}${value.slice(start, start + 60)}${value.length > start + 60 ? "…" : ""}`
+      }
+      const around = (value) => JSON.stringify(cut(value, value.toLowerCase().indexOf(wanted)))
+      const where = (element) => (!shown(element) ? ", not visible" : !onScreen(element) ? ", outside the window" : "")
+      const kind = (element) => element.getAttribute("role") ?? element.tagName.toLowerCase()
+      const near = new Set()
+      if (wanted.length > 1) for (const element of all) {
+        if (near.size >= 8) break
+        if (["SCRIPT", "STYLE", "NOSCRIPT"].includes(element.tagName)) continue
+        for (const [how, value] of [["label", labelOf(element)], ["placeholder", element.getAttribute("placeholder")], ["value", element.value]]) {
+          if (flat(value).toLowerCase().includes(wanted)) near.add(`${kind(element)} with ${how} ${around(flat(value))}${where(element)}`)
+        }
+        const whole = flat(element.textContent)
+        if (!whole.toLowerCase().includes(wanted) || [...element.children].some((child) => flat(child.textContent).toLowerCase().includes(wanted))) continue
+        const has = (value) => flat(value).toLowerCase().includes(wanted)
+        const split = !has(ownText(element)) ? ", in several elements, so no single one has it"
+          : [...element.childNodes].some((node) => node.nodeType === Node.TEXT_NODE && has(node.nodeValue)) ? "" : ", in several pieces: { contains } finds it, waitText does not"
+        near.add(`${kind(element)} with text ${around(whole)}${split}${where(element)}`)
+      }
+      const open = all.filter((element) => element.matches('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]') && shown(element))
+      const inside = (element) => { for (let node = element; node; node = parentOf(node)) if (open.includes(node)) return true; return false }
+      const visible = all.filter((element) => shown(element) && onScreen(element) && !["SCRIPT", "STYLE", "NOSCRIPT"].includes(element.tagName))
+      const controls = visible.filter((element) => element.matches(CONTROL))
+      const nameOf = (element) => cut(flat(labelOf(element) || element.getAttribute("placeholder") || element.textContent))
+      const names = (list) => [...new Set(list.map(nameOf).filter(Boolean))]
+      const named = new Set(names(controls))
+      const words = (list) => [...new Set(list.map((element) => cut(flat(ownText(element)))).filter((text) => text && !named.has(text)))]
+      const parts = (list, pressed) => ({ controls: names(pressed), texts: words(list) })
+      return {
+        near: [...near],
+        open: open.length ? parts(visible.filter(inside), controls.filter(inside)) : undefined,
+        page: parts(visible.filter((element) => !inside(element)), controls.filter((element) => !inside(element))),
+      }
+    },
     // One line per element under the elements `spec` finds, shadow roots included, for looking at a tree by eye.
     outline: (spec, maxDepth = 14) => {
       const lines = []

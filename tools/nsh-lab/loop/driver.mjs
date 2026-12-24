@@ -12,6 +12,8 @@ export { wait }
 
 /** JSON on one line. `readline` also ends a line at these two characters, and a note can contain them. */
 export const oneLine = (value) => JSON.stringify(value).replaceAll("\u2028", "\\u2028").replaceAll("\u2029", "\\u2029")
+/** An error of a step that did not find something. `wanted` is what it looked for, so the report can name what comes near. */
+const missing = (message, spec) => Object.assign(new Error(message), { wanted: spec })
 /** Begins the line with which side.mjs answers play.mjs. */
 export const MARK = "\u001eloop "
 
@@ -179,7 +181,7 @@ export class Side {
       const has = (await this.text()).includes(text)
       if (gone ? !has : has) return
     }
-    throw new Error(`${this.kind}: timed out waiting for the text "${text}"${gone ? " to go away" : ""}`)
+    throw missing(`${this.kind}: timed out waiting for the text "${text}"${gone ? " to go away" : ""}`, { contains: text })
   }
 
   async find(spec) { return this.evaluate(`window.__kit.find(${JSON.stringify(spec)}).map(window.__kit.center)`) }
@@ -191,14 +193,14 @@ export class Side {
       const found = await this.count(spec)
       if (gone ? found === 0 : found > 0) return found
     }
-    throw new Error(`${this.kind}: timed out waiting for ${JSON.stringify(spec)}${gone ? " to go away" : ""}`)
+    throw missing(`${this.kind}: timed out waiting for ${JSON.stringify(spec)}${gone ? " to go away" : ""}`, spec)
   }
 
   // The center of the element, waiting for it to appear as a user would.
   async point(spec, { index = 0, timeoutMs = 20_000 } = {}) {
     await this.wait(spec, { timeoutMs })
     const found = await this.find(spec)
-    if (!found[index]) throw new Error(`${this.kind}: no visible element for ${JSON.stringify(spec)}`)
+    if (!found[index]) throw missing(`${this.kind}: no visible element for ${JSON.stringify(spec)}`, spec)
     return found[index]
   }
 
@@ -278,7 +280,7 @@ export class Side {
   async clickLine(spec, { fromRight = 24 } = {}) {
     await this.wait(spec, { timeoutMs: 20_000 })
     const found = (await this.find(spec))[0]
-    if (!found) throw new Error(`${this.kind}: no visible element for ${JSON.stringify(spec)}`)
+    if (!found) throw missing(`${this.kind}: no visible element for ${JSON.stringify(spec)}`, spec)
     const point = { x: found.x + found.w - fromRight, y: found.y + found.h / 2 }
     await this.page.mouse("mouseMoved", point)
     await this.page.mouse("mousePressed", point, { button: "left", buttons: 1, clickCount: 1 })
@@ -320,6 +322,7 @@ export class Side {
 
   async shot(file) { await this.page.screenshot(file) }
 
+  here(spec) { return inTime(this.evaluate(`window.__kit.here(${JSON.stringify(spec ?? {})})`), "reading the screen", 5000) }
   texts() { return this.evaluate("window.__kit.texts()") }
   controls() { return this.evaluate("window.__kit.controls()") }
 }
