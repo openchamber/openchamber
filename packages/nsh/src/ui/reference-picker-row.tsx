@@ -76,11 +76,11 @@ export function ReferenceLabelChips(props: { labels: ChipLabel[]; max?: number; 
     const shown = props.max === undefined ? props.labels : props.labels.slice(0, props.max);
     const hidden = props.labels.length - shown.length;
     return (
-      <View testID={props.testID} class="min-w-0 flex-row flex-wrap items-center gap-1">
+      <View testID={props.testID} class="min-w-0 shrink flex-row flex-wrap items-center gap-1">
         {shown.map((label, index) => (
           <View testID={part(props.testID, `label-${index}`)} class="max-w-[144px] min-w-0 flex-row items-center">
             <View class="me-1 size-1.5 rounded-full" style={{ backgroundColor: label.color ?? token("surface-muted-foreground") }} />
-            <Text class={cx(rowMeta(props.mobile), "truncate")}>{label.name}</Text>
+            <Text class={cx(rowMeta(props.mobile), "min-w-0 shrink truncate")}>{label.name}</Text>
           </View>
         ))}
         {hidden > 0 ? <Text testID={part(props.testID, "more")} class={rowMeta(props.mobile)}>{`+${hidden}`}</Text> : null}

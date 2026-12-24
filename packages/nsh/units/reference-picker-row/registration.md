@@ -71,3 +71,7 @@ The import and map lines `node tools/icons.mjs` writes for the eleven names abov
 ## Type note
 
 `repositoryStateLook` and `trackerStateGlyph` return React's `IconName`, a wider union than NSH's registered names, so assigning `look.icon` to NSH's `IconName` is the one error writer-check reports as an icon registration. Every name those two helpers return is registered (`record-circle`, `checkbox-circle`, `close-circle`, `file-copy`, `git-merge`, `git-close-pull-request`, `git-pr-draft`, `git-pull-request`, `chat-check`, `discuss`, `chat-off`, `checkbox-blank-circle`); the error goes away once NSH's icon set covers React's.
+
+## Label chips
+
+React's chips are CSS flex items, which shrink by default, so a long list wraps inside its row and a long name is cut at 9rem with an ellipsis. NSH items keep their full width unless told otherwise. `ReferenceLabelChips` therefore puts `shrink` on the group, or the chips run past the window edge on one line, and `min-w-0 shrink` on the name, or a long name draws over the next chips.

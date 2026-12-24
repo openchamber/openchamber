@@ -33,7 +33,8 @@ describe("SourceBoardMetaEditors", () => {
   test("labels read None without any, and every labels row offers its picker", async () => {
     const app = await openUnit("source-board-meta-editors");
     expect(app.accessibility(`${id("labels-none")}-none`)?.name).toBe("None");
-    expect(app.count(`${id("labels")}-none`)).toBe(0);
+    expect(app.texts().filter((text) => text === "None")).toHaveLength(1);
+    expect(app.shows(`${id("labels")}-chips`)).toBe(true);
     expect(app.count("label:Edit labels")).toBe(5);
   });
 
