@@ -1561,6 +1561,65 @@ describe('clearing a pushed notification once its cause is handled', () => {
     expect(fetchRecord).toHaveBeenCalledTimes(5);
   });
 
+  it('drops the tag of a session OpenCode says is gone, and keeps one whose lookup failed', async () => {
+    const entry = (id, nid) => [`ready-${id}`, { sessionId: id, cause: null, native: true, nid }];
+    const write = vi.fn(async () => {});
+    const openPushTagsStore = {
+      read: async () => ({ open: [entry('ses_gone', '11'), entry('ses_unavailable', '12'), entry('ses_other', '13')] }),
+      write,
+    };
+    const { runtime, clearApnsNotifications } = makeClearRuntime({ openPushTagsStore });
+    const records = { ses_other: { id: 'ses_other' } };
+    const fetchRecord = vi.fn(async (url) => {
+      const id = new URL(url).pathname.split('/').at(-1);
+      if (id === 'ses_gone') return new Response(null, { status: 404 });
+      if (id === 'ses_unavailable') return new Response(null, { status: 503 });
+      return records[id] ? Response.json({ data: records[id] }) : new Response(null, { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetchRecord);
+    await runtime.clearSessionPushNotifications('ses_parent', { viewed: true });
+    expect(clearApnsNotifications.mock.calls[0][0].tags).toEqual([entryOf('ready-ses_gone')]);
+    const remaining = () => write.mock.lastCall[0].open.map(([tag]) => tag).sort();
+    expect(remaining()).toEqual(['ready-ses_other', 'ready-ses_unavailable']);
+
+    // The gone tag is out of the store, so the next view does not ask for it again.
+    fetchRecord.mockClear();
+    await runtime.clearSessionPushNotifications('ses_parent', { viewed: true });
+    expect(fetchRecord.mock.calls.map(([url]) => new URL(url).pathname.split('/').at(-1))).not.toContain('ses_gone');
+  });
+
+  it('clears only a deleted session\'s own notifications, and a subagent\'s on its own deletion', async () => {
+    const entry = (id, nid) => [`question-${id}`, { sessionId: id, cause: id, native: true, nid }];
+    const write = vi.fn(async () => {});
+    const openPushTagsStore = {
+      read: async () => ({ open: [entry('ses_1', '11'), entry('ses_subagent', '12'), entry('ses_operator', '13')] }),
+      write,
+    };
+    const { runtime, clearApnsNotifications } = makeClearRuntime({ openPushTagsStore });
+    const records = {
+      ses_subagent: { id: 'ses_subagent', parentID: 'ses_1' },
+      ses_operator: { id: 'ses_operator', metadata: { openchamber: { kind: 'operator-child', parentID: 'ses_1' } } },
+    };
+    const fetchRecord = vi.fn(async (url) => {
+      const id = new URL(url).pathname.split('/').at(-1);
+      return records[id] ? Response.json({ data: records[id] }) : new Response(null, { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetchRecord);
+    const deleteSession = async (sessionID) => {
+      for (const event of translated('session.deleted', { sessionID })) await runtime.maybeSendPushForTrigger(event);
+    };
+    const openTags = () => write.mock.lastCall[0].open.map(([tag]) => tag);
+
+    await deleteSession('ses_1');
+    expect(clearApnsNotifications.mock.lastCall[0].tags).toEqual(['question-ses_1@11']);
+    expect(openTags()).toEqual(['question-ses_subagent', 'question-ses_operator']);
+
+    await deleteSession('ses_subagent');
+    expect(clearApnsNotifications.mock.lastCall[0].tags).toEqual(['question-ses_subagent@12']);
+    expect(openTags()).toEqual(['question-ses_operator']);
+    expect(fetchRecord).not.toHaveBeenCalled();
+  });
+
   it('uses the space session records to clear a subagent push', async () => {
     vi.useFakeTimers();
     const host = vi.fn();

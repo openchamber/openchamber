@@ -1,7 +1,6 @@
 import { z } from 'zod';
 import { unwrapOpenCodeResponse } from '../opencode/response-envelope.js';
 import { createSessionActivityProbe } from '../opencode/session-activity.js';
-import { sessionParentId } from '../session-lineage.js';
 import { isEnterpriseMode } from '../enterprise-mode.js';
 import { genericNotificationTitle, truncateNotificationText } from './message.js';
 import { createGoalNotifier } from './goal-notice.js';
@@ -10,8 +9,9 @@ import { createWorkDoneQueue, readyNoticeDefaults } from './ready-notice.js';
 import { hasErrorMessage, isJsonObject, isString } from './inputs.js';
 import { buildQuestionDeepLinkUrl, buildSessionDeepLinkUrl, createTargetMetadataReader, createTurnReplies, resolveReplyTarget, workflowRunOfQuestion } from './session-target.js';
 import type { JsonValue, NotificationPayload, StoredSessionMetadata } from './contracts.js';
-import { createPushTags, isPluginTag, keepNewest, OPEN_PUSH_TAGS_LIMIT, type PushClaim, type PushTagsStore } from './push-tags.js';
+import { createPushTags, isPluginTag, keepNewest, OPEN_PUSH_TAGS_LIMIT, type PushTagsStore } from './push-tags.js';
 import { createSessionParents } from './session-parents.js';
+import { createDescendantTagClearing } from './descendant-tags.js';
 import { createPluginPush } from './plugin-push.js';
 import { createTurnDecisions, isPushOnly, pushesHere, type TurnPushDependencies } from './turn-push.js';
 import { createTriggerSource, type TriggerSourceDependencies } from './trigger-source.js';
@@ -330,7 +330,7 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
     return merged;
   };
 
-  const fetchSessionRecord = async (sessionId: string, directory: string | undefined, spaceId: string | null, signal = AbortSignal.timeout(2000)) => {
+  const fetchSessionRecord = async (sessionId: string, directory: string | undefined, spaceId: string | null, signal = AbortSignal.timeout(2000), onNotFound?: () => void) => {
     try {
       const source = sourceFor(spaceId);
       const base = source.buildOpenCodeUrl(`/api/session/${encodeURIComponent(sessionId)}`, '');
@@ -343,6 +343,7 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
         },
         signal,
       });
+      if (response.status === 404) onNotFound?.();
       if (!response.ok) return null;
       const session: JsonField = unwrapOpenCodeResponse(await response.json().catch(() => null));
       return isJsonObject(session) ? session : null;
@@ -351,46 +352,7 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
     }
   };
 
-  const clearDescendantPushNotifications = async (sessionId: string) => {
-    const spaceIndex = getSpacesHost()?.index;
-    const spaceId = spaceIndex?.claimedBy(sessionId) ?? null;
-    const claims = new Map<JsonValue, PushClaim>();
-    for (const [tag, claim] of pushTags.open) {
-      if (claim.sessionId !== sessionId && (claim.nid || claim.nativeNid)
-        && (claim.spaceId ?? spaceIndex?.claimedBy(claim.sessionId) ?? null) === spaceId) {
-        claims.set(tag, { ...claim });
-      }
-    }
-    if (claims.size === 0) return;
-
-    const signal = AbortSignal.timeout(2000);
-    const parents = new Map<string, Promise<string | null>>();
-    const isDescendant = async (id: string) => {
-      const seen = new Set<string>();
-      let current: string | null = id;
-      while (current && !seen.has(current) && !signal.aborted) {
-        if (current === sessionId) return true;
-        seen.add(current);
-        let pendingParent = parents.get(current);
-        if (!pendingParent) {
-          const childId: string = current;
-          pendingParent = fetchSessionRecord(childId, undefined, spaceId, signal)
-            .then((child) => child && child.id === childId ? sessionParentId(child) : null);
-          parents.set(current, pendingParent);
-        }
-        current = await pendingParent;
-      }
-      return false;
-    };
-    const candidates = [...new Set([...claims.values()].map(({ sessionId: id }) => id))];
-    const descendants = new Set<string>();
-    for (let offset = 0; offset < candidates.length && !signal.aborted; offset += 8) {
-      await Promise.all(candidates.slice(offset, offset + 8).map(async (id) => {
-        if (await isDescendant(id)) descendants.add(id);
-      }));
-    }
-    pushTags.clear([...claims].filter(([, claim]) => descendants.has(claim.sessionId)).map(([tag]) => tag), claims);
-  };
+  const clearDescendantPushNotifications = createDescendantTagClearing({ pushTags, getSpacesHost, readRecord: fetchSessionRecord });
 
   const { observe: observeSessionParent, parentIdFromEvent, parentIdOf: fetchSessionParentId, isSquadWorker } = createSessionParents(fetchSessionRecord);
 
@@ -464,6 +426,11 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
     const sessionId = extractSessionIdFromPayload(payload);
     const notificationDirectory = extractDirectoryFromPayload(payload);
     if (sessionId) observeSessionParent(payload, sessionId, notificationDirectory, spaceId);
+
+    if (payload.type === 'session.deleted' && sessionId) {
+      await clearSessionPushNotifications(sessionId);
+      return;
+    }
 
     if (payload.type === 'session.status' && sessionId
       && payload.properties?.status?.type === 'busy' && Number.isFinite(payload.properties?.turnStartedAt)) {
