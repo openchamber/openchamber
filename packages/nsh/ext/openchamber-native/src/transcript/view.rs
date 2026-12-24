@@ -199,6 +199,7 @@ fn chat_parts((prose_size, prose_line): (f32, f32), code_size: f32, reasoning: b
         // The grid clips its header row and cells to its 8 pt corners, as
         // React's table frame does (`overflow: hidden` on a rounded box).
         .part(TextViewPart::TableGrid, move |s| s.rounded(px(8.0)).overflow_hidden().border_color(border).bg(code_bg))
+        .part(TextViewPart::TableHead, |s| s.bg(|| AdaptiveColor::TRANSPARENT))
         .part(TextViewPart::TableHeaderCell, move |s| {
             s.text_size(px(14.0)).line_height(px(23.0)).font_weight(FontWeight::SEMIBOLD).text_color(heading).px(px(16.0)).py(px(10.0))
         })
@@ -519,7 +520,7 @@ const CHECK: &str = r#"<path d="M9.9997 15.1709L19.1921 5.97852L20.6063 7.39273L
 /// The popup and item classes of the app's dropdown menus
 /// (`src/ui/dropdown-menu`), opened below the trigger and lined up with its
 /// end, as the React table's `DropdownMenuContent align="end"`.
-const MENU_POPUP_CLASS: &str = "min-w-[8rem] rounded-xl p-[3.5px] border-[0.5px] border-oc-elevation-ring bg-dropdown-popup-bg text-surface-elevated-foreground antialiased backdrop-blur-[22px] dark:backdrop-blur-[26px] shadow-[0_1px_2px_-0.5px_rgba(0,0,0,0.08),0_4px_10px_-2px_rgba(0,0,0,0.11),0_14px_28px_-6px_rgba(0,0,0,0.12)] dark:shadow-[0_0_0_0.5px_rgba(0,0,0,0.55),0_8px_16px_0_rgba(0,0,0,0.25),0_4px_8px_0_rgba(0,0,0,0.25)] transition duration-[251ms] ease-[cubic-bezier(0.26,0.2,0.13,1)] motion-reduce:transition-opacity origin-top-right rtl:origin-top-left";
+const MENU_POPUP_CLASS: &str = "min-w-[8rem] rounded-xl p-1 bg-dropdown-popup-bg text-surface-elevated-foreground antialiased backdrop-blur-[22px] dark:backdrop-blur-[26px] shadow-[inset_0_1px_0_0_rgba(255,255,255,0.7),0_0_0_0.5px_rgba(0,0,0,0.14),0_1px_2px_-0.5px_rgba(0,0,0,0.08),0_4px_10px_-2px_rgba(0,0,0,0.11),0_14px_28px_-6px_rgba(0,0,0,0.12)] dark:shadow-[inset_0_1px_0_0_rgba(255,255,255,0.04),inset_0_0_0_0.5px_rgba(255,255,255,0.08),0_0_0_0.5px_rgba(0,0,0,0.55),0_8px_16px_0_rgba(0,0,0,0.25),0_4px_8px_0_rgba(0,0,0,0.25)] transition duration-[251ms] ease-[cubic-bezier(0.26,0.2,0.13,1)] motion-reduce:transition-opacity origin-top-right rtl:origin-top-left";
 const MENU_POPUP_STARTING_CLASS: &str = "opacity-0 scale-95";
 const MENU_POPUP_ENDING_CLASS: &str = "opacity-0 scale-95 duration-[110ms] ease-in";
 const MENU_ITEM_CLASS: &str = "group relative flex-row gap-2 rounded-[9px] text-[13.5px] leading-[20px] hover:bg-interactive-hover focus:bg-interactive-hover items-center px-2 py-1 disabled:bg-transparent disabled:opacity-50";
