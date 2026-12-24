@@ -30,6 +30,12 @@ const actions = {
     void trackRead("/api/config", never);
     wait("limit", mark, 40);
   },
+  dropped: () => {
+    const mark = readMark();
+    void trackRead("/api/config", never);
+    state.set("waiting again");
+    whenReadsSettle(mark, 40, () => state.set("whole dropped"))();
+  },
 };
 
 mount(() => (

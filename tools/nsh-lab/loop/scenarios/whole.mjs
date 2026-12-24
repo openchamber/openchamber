@@ -13,12 +13,22 @@ export const watcher = `(() => {
       visible.set(node, own)
       return own
     }
-    const add = (name, rect) => {
+    const add = (e, name, rect) => {
       if (rect.width < 1 || rect.height < 1 || rect.left < left || rect.right > innerWidth + 1 || rect.top < 0 || rect.top > innerHeight) return
       let key = name
       for (let n = 2; items.has(key); n++) key = name + " (" + n + ")"
-      items.set(key, Math.round(rect.left) + "," + Math.round(rect.top))
+      items.set(key, place(e, rect).map(Math.round).join(","))
     }
+    // The settings dialog grows as it opens. Places in it are taken from its search field, at full size.
+    const dialog = document.querySelector("[role=dialog]"), field = dialog?.querySelector("input[placeholder='Search settings']")
+    const origin = field?.getBoundingClientRect()
+    let scale = 1
+    for (let e = field; e; e = e.parentElement ?? e.getRootNode().host) {
+      const style = getComputedStyle(e)
+      if (style.transform !== "none") scale *= new DOMMatrix(style.transform).a
+      if (style.scale !== "none") scale *= parseFloat(style.scale)
+    }
+    const place = (e, { left: x, top: y }) => origin && scale && dialog.contains(e) ? [(x - origin.left) / scale, (y - origin.top) / scale] : [x, y]
     let skeleton = false
     const walk = (root) => {
       for (const e of root.children) {
@@ -26,8 +36,8 @@ export const watcher = `(() => {
         const rect = e.getBoundingClientRect()
         if (rect.width > 0 && rect.height > 20 && rect.right <= left) continue
         if (e.matches("[data-chat-hydration-skeleton], [data-testid=hydration-skeleton], #hydration-skeleton") && shown(e)) skeleton = true
-        for (const n of e.childNodes) if (n.nodeType === 3 && n.data.trim() && shown(e)) { range.selectNodeContents(n); add(n.data.trim().slice(0, 40), range.getBoundingClientRect()) }
-        if (e.matches("input, textarea, [role=switch], [role=checkbox], [role=combobox]") && shown(e)) add("<" + (e.getAttribute("role") ?? e.localName) + ">", rect)
+        for (const n of e.childNodes) if (n.nodeType === 3 && n.data.trim() && shown(e)) { range.selectNodeContents(n); add(e, n.data.trim().slice(0, 40), range.getBoundingClientRect()) }
+        if (e.matches("input, textarea, [role=switch], [role=checkbox], [role=combobox]") && shown(e)) add(e, "<" + (e.getAttribute("role") ?? e.localName) + ">", rect)
         if (e.shadowRoot) walk(e.shadowRoot)
         walk(e)
       }
@@ -75,10 +85,12 @@ export const watch = async (side, left, ms, action) => {
   return seen
 }
 
+const samePlace = (a, b) => a === b || (!!a && !!b && a.split(",").every((n, i) => Math.abs(n - b.split(",")[i]) <= 1))
+
 /** When the page came, and what of it came or moved later. */
 export const arrival = ({ frames }) => {
   const before = frames[0][1].items, last = frames.at(-1)[1].items
-  const settled = (name) => frames[frames.findLastIndex(([, { items }]) => items[name] !== last[name]) + 1][0]
+  const settled = (name) => frames[frames.findLastIndex(([, { items }]) => !samePlace(items[name], last[name])) + 1][0]
   const parts = Object.keys(last).filter((name) => before[name] !== last[name]).map((name) => [name, settled(name)])
   if (!parts.length) return null
   // A spinner or a line about loading counts too, though it is gone at the end.
@@ -106,7 +118,7 @@ export const scenarios = [{
     console.log(`${kind.padEnd(5)} opening: ${told(opening)}`)
     // The list is taller than the dialog: read what shows, then turn the wheel and read on.
     const listed = async () => (await side.texts()).filter(({ text, box, fontSize }) => box.x > field.x && box.x < right - 40 && box.y > field.y + 30 && fontSize === "13.5px" && !/^(beta|new)$/i.test(text))
-    // About asks the internet for its release notes and versions, so those may come later.
+    // About asks the internet for its release notes and versions, so those may come later, even while the next page is awaited.
     const done = new Set(), torn = opening.late.length ? [`opening (${told(opening)})`] : []
     for (let turn = 0; turn < 6; turn++) {
       const dialog = await side.evaluate(`(() => { let e = document.elementFromPoint(${right + 60}, ${field.y + 60}), box; for (; e; e = e.parentElement ?? e.getRootNode().host) { const r = e.getBoundingClientRect(); if (r.left > 20 && r.left <= ${field.x} && r.width > 500) box = r.bottom } return box ?? innerHeight })()`)
@@ -114,6 +126,7 @@ export const scenarios = [{
       for (const { text, box } of rows) {
         done.add(text)
         const seen = await watch(side, right, 1300, () => side.click({ x: box.x + 10, y: box.y + box.h / 2 }))
+        if (text === "About") await wait(3000)
         const came = arrival(seen)
         if (done.size > 1 && text !== "About" && (!came || came.late.length)) torn.push(`${text} (${came ? told(came) : "never came"})`)
         console.log(`${kind.padEnd(5)} first ${text}: ${came ? told(came) : "nothing changed"}; longest frame ${seen.gap}; requests ${seen.loads.length}: ${seen.loads.slice(0, 5).map((load) => load.join("-")).join(" ")}`)

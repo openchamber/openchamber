@@ -19,3 +19,11 @@ test("a page does not wait for earlier reads or for the internet, nor past its l
   await app.press("id:limit");
   await app.waitFor("text:whole limit");
 });
+
+test("a wait that was dropped never ends", async () => {
+  const app = await openApp();
+  await app.press("id:dropped");
+  await app.waitFor("text:waiting again");
+  await app.wait(200);
+  expect(app.texts()).toContain("waiting again");
+});
