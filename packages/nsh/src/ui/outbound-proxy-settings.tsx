@@ -101,7 +101,6 @@ export function OutboundProxySettings(props: OutboundProxySettingsProps) {
               submitBehavior="submit"
               disabled={inputDisabled()}
               readonly={inputDisabled()}
-              role="textbox"
               accessibilityLabel={label()}
               accessibilityDescription={invalid() || saveFailed() ? status() : undefined}
               accessibilityState={{ disabled: inputDisabled(), invalid: invalid() }}

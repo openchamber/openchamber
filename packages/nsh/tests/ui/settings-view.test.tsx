@@ -37,7 +37,7 @@ for (const runtime of ["web", "desktop"]) {
     ] as const) {
       await app.press(`id:settings-voice-${state}`);
       expect([app.count(tts), app.count(stt)]).toEqual(counts);
-      expect(app.accessibility(input)?.value).toBe("endpoint path");
+      expect(app.value(input)).toBe("endpoint path");
     }
   });
 }
@@ -52,7 +52,7 @@ test("search keyboard navigation opens the highlighted target and Escape clears 
   expect(probeCount(app, "settings-view:page:voice")).toBe(1);
   await app.keyboard.press("escape");
   expect(app.count(result("voice.stt-endpoint-path"))).toBe(0);
-  expect(app.accessibility(input)?.value ?? "").toBe("");
+  expect(app.value(input)).toBe("");
 });
 
 test("adding an MCP server from search requests automatic protocol negotiation", async () => {
@@ -86,4 +86,10 @@ test("Close settings is an accessible button and calls its action once", async (
   expect(app.accessibility(close)).toMatchObject({ role: "button", name: t("settings.view.actions.closeSettings") });
   await app.press(close);
   expect(probeCount(app, "settings-view:close")).toBe(1);
+});
+
+test("a page with a badge is announced with it", async () => {
+  const app = await open("tunnel");
+  expect(app.accessibility("id:settings-view-nav-tunnel")).toMatchObject({ role: "button", name: "External tunnel beta" });
+  expect(app.accessibility("id:settings-view-nav-about")?.name).toBe("About");
 });

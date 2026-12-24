@@ -34,6 +34,7 @@ export const settingsPages = [
   { slug: "projects", group: "projects", kind: "split", icon: "folders" },
   { slug: "voice", group: "general", kind: "single", icon: "mic" },
   { slug: "mcp", group: "opencode", kind: "single" },
+  { slug: "tunnel", group: "projects", kind: "single", icon: "home-smile" },
 ] as const;
 
 export const voiceCases = [

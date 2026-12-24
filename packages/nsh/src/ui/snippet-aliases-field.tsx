@@ -90,7 +90,6 @@ export function SnippetAliasesField(props: SnippetAliasesFieldProps) {
       <Input
         ref={(node) => { input = node; }}
         testID={id("input")}
-        role="textbox"
         accessibilityLabel={t("settings.snippets.page.field.aliases")}
         class="h-6 min-w-[64px] flex-1 bg-transparent px-1 text-[13.5px] leading-[20px] text-surface-elevated-foreground placeholder:text-muted-foreground"
         value={draft()}

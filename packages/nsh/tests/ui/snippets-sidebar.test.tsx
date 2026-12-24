@@ -43,7 +43,7 @@ test("selecting an already selected snippet leaves its edits alone", async () =>
 test("Escape keeps the dirty snippet and confirmation selects the new snippet", async () => {
   const app = await openState("unsaved");
   await app.press(part("project-release"));
-  expect(app.accessibility(part("discard-dialog"))?.role).toBe("dialog");
+  expect(app.accessibility("role:dialog")).toMatchObject({ role: "dialog", name: "Discard unsaved changes?" });
   expect(app.texts().join(" ")).toContain("cleanup");
   await app.keyboard.press("escape");
   expect(app.count(part("discard-dialog"))).toBe(0);
@@ -69,7 +69,7 @@ test("right-click Delete asks for confirmation, cancellation keeps the item, con
   const row = part("project-cleanup");
   await app.rightClick(row);
   await app.press(part("project-cleanup-context-delete"));
-  expect(app.accessibility(part("delete-dialog"))?.label).toBe("Delete snippet?");
+  expect(app.accessibility("role:dialog")).toMatchObject({ role: "dialog", name: "Delete snippet?" });
   expect(app.texts().join(" ")).toContain("permanently delete #cleanup");
   await app.press(part("delete-cancel"));
   expect(app.count(row)).toBe(1);

@@ -30,13 +30,24 @@ for (const [colorScheme, reference] of [["light", reactLight], ["dark", reactDar
 test("search filters cards and hides connect, then explains when nothing matches", async () => {
   const app = await open(CATALOG);
   const search = `id:${CATALOG}-search`;
-  expect(app.accessibility(search)?.name).toBe(t("settings.providers.grid.searchPlaceholder"));
+  expect(app.count(`${search} >> label:${t("settings.providers.grid.searchPlaceholder")}`)).toBe(1);
   await app.type(search, "OpenAI");
   expect(app.count(`id:${CATALOG}-provider-openai`)).toBe(1);
-  expect(app.count(`id:${CATALOG}-provider-opencode`)).toBe(0);
+  expect(app.count(`id:${CATALOG}-provider-opencode`)).toBe(1);
+  expect(app.count(`id:${CATALOG}-provider-anthropic`)).toBe(0);
   expect(app.count(`id:${CATALOG}-connect`)).toBe(0);
   await app.type(search, " nonexistent");
   expect(app.texts()).toContain(t("settings.providers.grid.noMatches", { query: "OpenAI nonexistent" }));
+});
+
+test("the search field keeps the focus while the cards are filtered", async () => {
+  const app = await open(CATALOG);
+  const search = `id:${CATALOG}-search >> label:${t("settings.providers.grid.searchPlaceholder")}`;
+  await app.type(search, "g");
+  for (const key of ["o", "o"]) await app.keyboard.press(key);
+  expect(app.value(search)).toBe("goo");
+  expect(app.count(`id:${CATALOG}-provider-google`)).toBe(1);
+  expect(app.count(`id:${CATALOG}-provider-anthropic`)).toBe(0);
 });
 
 test("pills report account count, expired login, project scope and models", async () => {

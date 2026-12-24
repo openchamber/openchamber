@@ -133,7 +133,7 @@ function SettingsPageNavItem(props: {
   let row: ViewRef | null = null;
   return (
     <View ref={(view) => { row = view; }} testID={props.testID} role="button" focusable
-      accessibilityLabel={pageTitle(props.page.slug)} accessibilityState={{ selected: props.selected }}
+      accessibilityLabel={pageName(props.page.slug, props.isNew)} accessibilityState={{ selected: props.selected }}
       onPress={() => {
         if (!props.mobile) row?.focus();
         props.onSelect();
@@ -152,6 +152,9 @@ function SettingsPageNavItem(props: {
   );
 }
 const pageTitle = (page: SettingsPageSlug) => template(settingsPageTitleKey(page));
+const pageName = (page: SettingsPageSlug, isNew: boolean) => [
+  pageTitle(page), page === "tunnel" ? t("settings.view.badge.beta") : "", isNew ? t("settings.view.badge.new") : "",
+].filter(Boolean).join(" ");
 
 function PageSidebar(props: { slug: SettingsPageSlug; onItemSelect?: () => void }) {
   const select = () => props.onItemSelect?.();

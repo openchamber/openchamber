@@ -1,6 +1,7 @@
 import { platform, signal, Text, View } from "nsh";
 import type { JSX } from "nsh";
 
+import { memo } from "../state/bind";
 import { Button } from "./button";
 import { cx } from "./class-names";
 import { ContextMenu, ContextMenuItem } from "./context-menu";
@@ -308,14 +309,15 @@ export type SettingsCardToolbarProps = {
 };
 
 export function SettingsCardToolbar(props: SettingsCardToolbarProps) {
-  return () => (
+  const searchable = memo(() => Boolean(props.search));
+  return (
     <View testID={props.testID} class="mb-4 flex-row flex-wrap items-center gap-2">
-      {props.search ? (
+      {searchable() ? (
         <SettingsCardSearch
-          testID={props.search.testID ?? (props.testID ? `${props.testID}-search` : undefined)}
-          value={props.search.value}
-          onChange={props.search.onChange}
-          placeholder={props.search.placeholder}
+          testID={props.search?.testID ?? (props.testID ? `${props.testID}-search` : undefined)}
+          value={props.search?.value ?? ""}
+          onChange={(value) => props.search?.onChange(value)}
+          placeholder={props.search?.placeholder ?? ""}
           compact
           class="mb-0 min-w-0 flex-1 basis-56"
         />

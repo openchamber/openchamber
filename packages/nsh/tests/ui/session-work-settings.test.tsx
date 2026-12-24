@@ -148,14 +148,14 @@ describe("SessionWorkSettings", () => {
 
   test("Jev setup is a separate action, and enterprise mode only shows the explanation", async () => {
     const app = await openState("saved-jev-missing");
-    const setup = selector("saved-jev-missing", "access-action");
+    const setup = selector("saved-jev-missing", "access-link");
     expect(app.accessibility(setup)).toMatchObject({ role: "button", name: "Set up access", disabled: false });
     await app.press(setup);
     expect(count(app, "saved-jev-missing", "classification-providers")).toBe(1);
     expect(count(app, "saved-jev-missing", "hint:false")).toBe(0);
     const enterprise = await openState("enterprise");
     expect(enterprise.texts()).toContain("Needs Jev, which enterprise mode keeps off on this server.");
-    expect(enterprise.count(selector("enterprise", "access-action"))).toBe(0);
+    expect(enterprise.count(selector("enterprise", "access-link"))).toBe(0);
   });
 
   test("Tab reaches Jev setup after the done hint, and Enter only opens classification providers", async () => {

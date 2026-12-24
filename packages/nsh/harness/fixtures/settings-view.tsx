@@ -8,6 +8,8 @@ import { settingsFrameHeight, settingsPages, settingsViewStates, voiceCases } fr
 import type { SettingsViewState } from "../../src/ui/settings-view.states";
 import { probe } from "../probe";
 
+const TUNNEL: SettingsViewState = { id: "tunnel", slug: "about", width: 820, props: { forceMobile: false, visiblePageSlugs: ["about", "tunnel"] } };
+
 function SettingsFrame({ state }: { state: SettingsViewState }) {
   const voice = signal<typeof voiceCases[number]>(voiceCases[0]);
   const page = signal(state.slug);
@@ -52,7 +54,7 @@ function SettingsFrame({ state }: { state: SettingsViewState }) {
 }
 
 export function SettingsViewFixture() {
-  const state = signal(settingsViewStates.find((item) => item.id === host.params.only) ?? settingsViewStates[0]);
+  const state = signal([...settingsViewStates, TUNNEL].find((item) => item.id === host.params.only) ?? settingsViewStates[0]);
   return (
     <View testID="fixture" class="self-start items-start gap-3 bg-background p-4 text-foreground">
       {host.params.only ? null : (
@@ -60,7 +62,7 @@ export function SettingsViewFixture() {
           {settingsViewStates.map((item) => <Button testID={`settings-case-${item.id}`} variant="outline" size="sm" label={item.id} onPress={() => state.set(item)} />)}
         </View>
       )}
-      {settingsViewStates.map((item) => state() === item ? <SettingsFrame state={item} /> : null)}
+      {[...settingsViewStates, TUNNEL].map((item) => state() === item ? <SettingsFrame state={item} /> : null)}
     </View>
   );
 }

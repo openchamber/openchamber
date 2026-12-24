@@ -42,7 +42,7 @@ async function play(id: string, focus?: (app: App, target: string) => Promise<vo
   return { app, id: interaction.from };
 }
 
-const textBox = (name: string) => `role:textbox[${name}]`;
+const field = (part: string, name: string) => `${selector(EDIT, part)} >> label:${name}`;
 
 describe("SnippetsPage", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
@@ -91,21 +91,21 @@ describe("SnippetsPage", () => {
 
   test("the unchanged editor exposes each control and skips the disabled save button", async () => {
     const { app } = await play("name-focused");
-    expect(app.accessibility(textBox(t("snippets.field.name")))?.name).toBe(t("snippets.field.name"));
+    expect(app.count(field("name", t("snippets.field.name")))).toBe(1);
     await app.keyboard.press("x");
     expect(app.value(selector(EDIT, "name"))).toBe("reviewx");
     const unchanged = await openState();
     expect(unchanged.accessibility(selector(EDIT, "scope"))).toMatchObject({ role: "combobox", name: t("snippets.field.scopeAria"), disabled: false });
-    expect(unchanged.accessibility(textBox(t("settings.snippets.page.field.aliases")))?.role).toBe("textbox");
+    expect(unchanged.count(field("aliases", t("settings.snippets.page.field.aliases")))).toBe(1);
     expect(unchanged.accessibility(selector(EDIT, "aliases-remove-rv"))).toMatchObject({
       role: "button", name: t("settings.snippets.page.field.aliasRemove", { alias: "rv" }),
     });
     expect(unchanged.accessibility(selector(EDIT, "save"))).toMatchObject({
       role: "button", name: t("settings.common.actions.saveChanges"), disabled: true,
     });
-    expect(unchanged.accessibility(textBox(t("settings.snippets.page.field.descriptionPlaceholder")))?.role).toBe("textbox");
+    expect(unchanged.count(field("description", t("settings.snippets.page.field.descriptionPlaceholder")))).toBe(1);
     expect(unchanged.accessibility(selector(EDIT, "content-field"))).toMatchObject({
-      role: "textbox", name: t("settings.snippets.page.field.contentPlaceholder"), disabled: false,
+      name: t("settings.snippets.page.field.contentPlaceholder"), disabled: false,
     });
     expect(unchanged.value(selector(EDIT, "description"))).toBe(REVIEW.description);
     const step: Step | undefined = interactions.find((entry) => entry.id === "disabled-save")?.steps[0];

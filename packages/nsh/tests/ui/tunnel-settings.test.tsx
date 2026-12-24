@@ -92,8 +92,7 @@ test("a tunnel can start, copy its connect link and stop", async () => {
   const app = await openState("quick");
   const start = control("quick", "start");
   await app.waitFor(start);
-  expect(app.accessibility(start)?.role).toBe("button");
-  expect(app.accessibility(start)?.label).toBe("Start tunnel");
+  expect(app.accessibility(start)).toMatchObject({ role: "button", name: "Start tunnel" });
   await app.press(start);
   await app.waitFor("text:Tunnel ready");
   await app.waitFor(control("quick", "qr"));

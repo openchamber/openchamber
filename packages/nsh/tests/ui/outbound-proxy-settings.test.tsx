@@ -51,7 +51,10 @@ describe("OutboundProxySettings", () => {
 
   test("labels the input, Save button and help button; Escape dismisses the help", async () => {
     const app = await openFrame("dirty");
-    expect(app.accessibility("label:Proxy URL")).toMatchObject({ role: "textbox", name: "Proxy URL", disabled: false });
+    const field = app.accessibility("label:Proxy URL");
+    expect(field).toMatchObject({ name: "Proxy URL", disabled: false });
+    expect(field?.role).toBeUndefined();
+    expect(app.value("label:Proxy URL")).not.toBeNull();
     expect(app.accessibility(`id:${unit}-dirty-save`)).toMatchObject({ role: "button", name: "Save", disabled: false });
     const info = "role:button[More information]";
     expect(app.accessibility(info)).toMatchObject({ role: "button", name: "More information", disabled: false });

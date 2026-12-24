@@ -118,7 +118,7 @@ describe("SkillAutocomplete", () => {
       const app = await openUnit(UNIT);
       const loadingHeight = app.layout(`id:${LOADING}`)?.height;
       if (interaction.from === LOADING) {
-        expect(app.accessibility(`id:${LOADING} >> label:Loading`)).toMatchObject({ role: "image", name: "Loading" });
+        expect(app.accessibility(`id:${LOADING} >> label:Loading...`)).toMatchObject({ role: "image", name: "Loading..." });
         expect(app.shows(`id:${LOADING} >> text:No skills found`)).toBe(false);
       }
       await play(app, interaction);
@@ -153,13 +153,13 @@ describe("SkillAutocomplete", () => {
           expect(app.count(row(BASE, 1))).toBe(0);
           break;
         case `${UNIT}-loaded-empty`:
-          expect(app.shows(`id:${LOADING} >> label:Loading`)).toBe(false);
+          expect(app.shows(`id:${LOADING} >> label:Loading...`)).toBe(false);
           expect(app.shows(`id:${LOADING} >> text:No skills found`)).toBe(true);
           expect(app.layout(`id:${LOADING}`)?.height).toBe(loadingHeight);
           break;
         case `${UNIT}-loaded-results`:
           expect(app.accessibility(row(`${UNIT}-loading-results`, 0))).toMatchObject({ name: "oc-scroll", selected: true });
-          expect(app.shows(`id:${UNIT}-loading-results >> label:Loading`)).toBe(false);
+          expect(app.shows(`id:${UNIT}-loading-results >> label:Loading...`)).toBe(false);
           break;
       }
     });

@@ -55,7 +55,10 @@ describe("SnippetAliasesField", () => {
   test("names the editor and every remove button in the active language", async () => {
     const app = await openUnit(unit);
     for (const { id, props } of snippetAliasesFieldStates) {
-      expect(app.accessibility(`id:${id}-input`)).toMatchObject({ role: "textbox", name: "Aliasse", disabled: false });
+      const field = app.accessibility(`id:${id}-input`);
+      expect(field).toMatchObject({ name: "Aliasse", disabled: false });
+      expect(field?.role).toBeUndefined();
+      expect(app.value(`id:${id}-input`)).not.toBeNull();
       for (const alias of props.aliases) {
         expect(app.accessibility(`id:${id}-remove-${alias}`)).toMatchObject({
           role: "button", name: `Alias ${alias} entfernen`, disabled: false,
