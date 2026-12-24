@@ -152,14 +152,14 @@ function Row(props: RowProps) {
           {number() == null ? null : <Text class="select-none text-end text-syntax-line-number">{number()}</Text>}
         </View>
       ) : null}
-      <View class="flex-1 min-w-0">
+      <View class="flex-1 min-w-0 flex-row">
         {props.line.isInfo ? (
-          props.line.text ? <Text class="whitespace-pre-wrap break-words text-muted-foreground italic">{props.line.text}</Text> : null
+          props.line.text ? <Text class="flex-1 min-w-0 whitespace-pre-wrap break-words text-muted-foreground italic">{props.line.text}</Text> : null
         ) : parts() ? (
           parts()?.length ? (
             <Text
-              class={`self-start whitespace-pre ${syntaxClass(first()?.color)}`}
-              style={{ ...runStyle(first(), props.syntaxVars), width: "max-content" }}
+              class={`shrink-0 whitespace-pre ${syntaxClass(first()?.color)}`}
+              style={runStyle(first(), props.syntaxVars)}
               onLayout={measure}
             >
               {parts()?.map((run) => (
@@ -169,8 +169,8 @@ function Row(props: RowProps) {
           ) : null
         ) : props.line.text ? (
           <Text
-            class="self-start whitespace-pre text-syntax-foreground"
-            style={{ color: props.lineStyle?.color, width: "max-content" }}
+            class="shrink-0 whitespace-pre text-syntax-foreground"
+            style={{ color: props.lineStyle?.color }}
             onLayout={measure}
           >
             {props.line.text}

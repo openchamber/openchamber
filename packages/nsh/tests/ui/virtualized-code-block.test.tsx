@@ -8,10 +8,14 @@ import reactLight from "../../units/virtualized-code-block/react.light.layout.js
 import { openUnit } from "../helpers/open-unit";
 import { matchesReactHeight } from "../helpers/react-box";
 import { expectReferenceBoxes } from "../helpers/react-reference";
+import { expectReactHeightAroundLines } from "../helpers/wrapped-text";
 
 const UNIT = "virtualized-code-block";
 const VIRTUAL = `id:${UNIT}-virtual`;
 const TAIL = `id:${virtualizedCodeBlockEnd}`;
+const WRAPPED = `${UNIT}-narrow`;
+const WRAPPED_ROW = `${WRAPPED}-row-0`;
+const AROUND_WRAPPED = [`${WRAPPED_ROW}-number`, `${WRAPPED}-viewport`, WRAPPED, `${WRAPPED}-frame`];
 
 async function play(app: App, index: number) {
   for (const step of interactions[index].steps) {
@@ -32,7 +36,20 @@ describe("VirtualizedCodeBlock", () => {
           expect(react.nodes.some((node: { testID: string }) => node.testID === `${id}-row-0`)).toBe(true);
         }
       }
-      expectReferenceBoxes(app, react);
+      const wrapped = [WRAPPED_ROW, ...AROUND_WRAPPED];
+      const undrawn = react.nodes.flatMap((node: (typeof react.nodes)[number]) => node.bounds.height === 0 ? [node.testID] : []);
+      expect(undrawn).toEqual([`${UNIT}-empty-frame`, `${UNIT}-empty`, `${UNIT}-empty-viewport`]);
+      for (const id of undrawn) expect(app.layout(`id:${id}`)?.height ?? 0).toBe(0);
+      expectReferenceBoxes(app, react, [...wrapped, ...undrawn]);
+      const difference = expectReactHeightAroundLines(app, react.nodes, WRAPPED_ROW, { lines: [18] });
+      for (const id of AROUND_WRAPPED) expectReactHeightAroundLines(app, react.nodes, id, { inside: [difference] });
+      const parts = react.nodes.filter((node: { testID: string }) => wrapped.includes(node.testID));
+      expect(parts.length).toBe(wrapped.length);
+      expectReferenceBoxes(app, {
+        nodes: parts.map((node: (typeof parts)[number]) => ({
+          ...node, bounds: { ...node.bounds, height: node.bounds.height + difference },
+        })),
+      });
       const texts = app.texts();
       const expected = react.nodes.flatMap((node: { testID: string; text: string | null }) =>
         node.text && app.layout(`id:${node.testID}`)?.clipped === false ? [node.text] : []);

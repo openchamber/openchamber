@@ -33,7 +33,7 @@ export function OpenCodeTrustDialogFixture() {
   };
 
   return (
-    <View testID="fixture" class="flex-1 bg-background text-foreground" style={{ direction: state.direction }}>
+    <View testID="fixture" class="flex-1 w-full bg-background text-foreground" style={{ direction: state.direction }}>
       {ready() ? (
         <>
           <OpenCodeTrustDialog testID={state.id} request={request()} settleOpenCodeTrust={settleOpenCodeTrust} />
