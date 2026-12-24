@@ -19,6 +19,7 @@ export type SessionProjectCollectionScroller = {
   view: ReactListProps["view"];
   actions: Omit<ReactListProps["actions"], "renderProjectStatusIndicator"> & {
     onVisibleSessionRow?: () => void;
+    onBlockDragChange?: (kind: "project" | "section" | null) => void;
     renderProjectStatusIndicator?: (...args: Parameters<NonNullable<ReactListProps["actions"]["renderProjectStatusIndicator"]>>) => JSX.Element;
   };
 };
@@ -36,7 +37,7 @@ export type SessionProjectCollectionProps = {
   actions: Actions;
   model: SessionProjectCollectionModel;
   scrollerActions: Pick<SessionProjectCollectionScroller["actions"], "group" | "setSingleProjectId">
-    & Partial<Pick<SessionProjectScrollerActions, "onVisibleSessionRow" | "toggleActivity" | "toggleCaption" | "changeVisibleCount" | "openProjectPicker" | "defaultChatProjectId"
+    & Partial<Pick<SessionProjectScrollerActions, "onVisibleSessionRow" | "onBlockDragChange" | "toggleActivity" | "toggleCaption" | "changeVisibleCount" | "openProjectPicker" | "defaultChatProjectId"
       | "toggleFolder" | "createFolder" | "renameFolder" | "deleteFolder" | "removeFolderFromSections" | "dropSessionIntoFolder" | "confirmFolderDeletion"
       | "moveSection" | "moveSectionProject" | "retryStatus">>;
   searchStatus?: ContentSearchStatus;

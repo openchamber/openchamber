@@ -81,6 +81,7 @@ export function SessionSidebarRows<Row extends SessionSidebarRowLike = SessionSi
       estimatedItemSize={ESTIMATED_ROW_SIZE}
       keyExtractor={(row) => row.key}
       stickyHeaderIndices={props.stickyHeaderIndices}
+      keptIndices={[...props.pinnedRowIndexes]}
       maintainVisibleContentPosition={{}}
       onViewableItemsChange={({ viewableItems }) => {
         const first = viewableItems.reduce((lowest, token) => Math.min(lowest, token.index), Number.POSITIVE_INFINITY);

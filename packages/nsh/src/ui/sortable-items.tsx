@@ -196,10 +196,11 @@ export function SortableProjectItem(props: SortableProjectItemProps) {
   const contextMenuOpen = signal(false);
   const hovered = signal(false);
   const focusWithin = signal(false);
+  const handleFocused = signal(false);
   const id = props.testID;
   const menuInstanceKey = () => `project:${props.id}`;
   const isMenuOpen = () => props.openSidebarMenuKey === menuInstanceKey();
-  const revealed = () => hovered() || focusWithin() || isMenuOpen();
+  const revealed = () => hovered() || focusWithin() || handleFocused() || isMenuOpen();
 
   const handleMenuOpenChange = (open: boolean) => {
     if (open) contextMenuOpen.set(false);
@@ -386,7 +387,7 @@ export function SortableProjectItem(props: SortableProjectItemProps) {
         onFocusIn={() => focusWithin.set(true)}
         onFocusOut={() => focusWithin.set(false)}
       >
-        <View class="relative flex-row items-center gap-1 py-1 ps-4 pe-3.5">
+        <View testID={part(id, "header-row")} class={`relative flex-row items-center gap-1 py-1 ps-4 pe-3.5 ${handleFocused() ? "bg-interactive-hover" : ""}`}>
           {toggleButton}
           <View class={`absolute inset-y-0 z-10 flex-row items-center gap-1 ${create() ? "end-7" : "end-0.5"}`}>
             {create() && props.isRepo && controls() && props.onNewWorktreeSession ? (
@@ -470,6 +471,8 @@ export function SortableProjectItem(props: SortableProjectItemProps) {
         <SortableSidebarBlock
           testID={id}
           class="relative"
+          keyboard
+          onKeyboardFocusChange={handleFocused.set}
           disabled={props.disabled === true}
           sortable={sortable}
           source={(element) => ({ id: props.id, type: "project", sortGroup: props.sortGroup ?? "projects", rowKey: `project:${props.id}:header`, element })}

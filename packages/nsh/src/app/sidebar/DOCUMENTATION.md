@@ -103,6 +103,11 @@ there, unless the focus has moved since (`search-request.ts`).
   Custom sections and the sections manager read the same folders. Archived
   sessions are filed into their project's archived folders as React does
   (`useArchivedAutoFolders`), once the session lists are authoritative.
+- `block-drag.ts` folds the projects, and for a section drag the sections too,
+  while a project or section is dragged, from React's `useSidebarBlockDragStore`.
+  The saved fold state does not change, so the end of the drag restores it.
+- A failed save of a section or project order is not rolled back, as in React:
+  the order stays on screen and the settings queue reports the failure.
 - `session-actions.ts` gives session rows React's archive and delete
   (`useSessionActions`): the row's subtree from its children and the session
   lineage, then `runSessionSubtreeAction` with its toasts and Undo.
@@ -119,6 +124,15 @@ there, unless the focus has moved since (`search-request.ts`).
   row through an accessor (`liveRow`) and are never built again while their key stays.
   The list changes on every session update; a rebuilt row takes its open menu, its
   rename field and the pointer state with it.
+- Dragging a project or section lives in `ui/sidebar-block-drags.ts`: it holds the dragged
+  row where it is while the list folds, then picks the sibling whose centre is closest. Rows
+  are measured again after the list changes or scrolls, not on every pointer move, which
+  would freeze the page at the start of a drag. The distance counts from the press, not from
+  where the responder took over. `ui/row-drag-scroll.ts` is the one loop that scrolls the
+  list at its edges, for chats, projects and sections alike; it starts only once the pointer
+  has moved towards that edge, as dnd-kit does in React.
+- React's held project or section header paints its own background over the preview's tint,
+  so `RowDragPreview` gets `tinted={false}` for them; held chats keep the tint.
 - `worktree-work.tsx` draws worktree, Space and machine works as React's
   `WorktreeWorkRow`, with `useWorktreeWork`, the tracker opener and the
   project's folders; `index.tsx` mounts the New folder dialog its menu asks

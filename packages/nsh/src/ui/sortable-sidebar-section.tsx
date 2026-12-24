@@ -1,4 +1,4 @@
-import { cleanup, effect, keymap, PanResponder, signal, View } from "nsh";
+import { cleanup, effect, inputModality, keymap, PanResponder, signal, View } from "nsh";
 import type { GestureResponderEvent, JSX, Point, ViewRef, ViewStyle } from "nsh";
 
 import { SECTION_SORT_GROUP, sectionDragId } from "@/components/session/sidebar/projects/sectionDrag";
@@ -70,6 +70,8 @@ export type SortableSidebarBlockProps<Source extends SidebarBlockDragSource> = {
   source: (element: () => ViewRef | undefined) => Source;
   disabled: boolean;
   label?: string;
+  keyboard?: boolean;
+  onKeyboardFocusChange?: (focused: boolean) => void;
   children: JSX.Element;
   sortable?: SidebarBlockSortable<Source>;
   class?: string;
@@ -87,8 +89,10 @@ export function SortableSidebarBlock<Source extends SidebarBlockDragSource>(prop
   const focused = signal(false);
   const view = signal<ViewRef | undefined>(undefined);
   const enabled = () => !props.disabled && !!props.sortable;
+  const byKeyboard = () => props.label !== undefined || (enabled() && props.keyboard === true);
   const dragging = () => props.sortable?.isDragging ?? drag() !== null;
   let pending: { id: number; touch: boolean; startedAt: number } | undefined;
+  let pressedY = 0;
   let hold: ReturnType<typeof setTimeout> | undefined;
 
   const source = (): Source => props.source(view);
@@ -139,13 +143,14 @@ export function SortableSidebarBlock<Source extends SidebarBlockDragSource>(prop
     if (!enabled() || drag()) return;
     clearPending();
     const touch = event.pointerType === "touch";
+    pressedY = event.pageY;
     pending = { id: event.identifier, touch, startedAt: event.timestamp };
     if (touch) hold = setTimeout(() => start("pointer"), 200);
   }
 
-  function move(offsetY: number) {
+  function move(event: GestureResponderEvent) {
     const current = drag();
-    if (current?.input === "pointer") props.sortable?.move(current.source, offsetY);
+    if (current?.input === "pointer") props.sortable?.move(current.source, event.pageY - pressedY);
   }
 
   const pan = PanResponder.create({
@@ -158,11 +163,11 @@ export function SortableSidebarBlock<Source extends SidebarBlockDragSource>(prop
       if (distance > 6) clearPending();
       return false;
     },
-    onPanResponderGrant: (_event, gesture) => {
+    onPanResponderGrant: (event) => {
       start("pointer");
-      move(gesture.dy);
+      move(event);
     },
-    onPanResponderMove: (_event, gesture) => move(gesture.dy),
+    onPanResponderMove: move,
     onPanResponderRelease: () => finishPointer(true),
     onPanResponderTerminate: () => finishPointer(false),
   });
@@ -172,7 +177,7 @@ export function SortableSidebarBlock<Source extends SidebarBlockDragSource>(prop
   });
 
   effect(() => {
-    if (view()) return props.sortable?.register?.(source());
+    if (view() && enabled()) return props.sortable?.register?.(source());
   });
 
   effect(() => {
@@ -215,13 +220,19 @@ export function SortableSidebarBlock<Source extends SidebarBlockDragSource>(prop
       {...pan.panHandlers}
       ref={(node) => { view.set(node); }}
       testID={props.testID}
-      role={props.label === undefined ? undefined : "button"}
-      focusable={props.label !== undefined}
+      role={byKeyboard() ? "button" : undefined}
+      focusable={byKeyboard()}
       accessibilityLabel={props.label}
       accessibilityDescription={props.sortable?.instructions}
       accessibilityState={{ disabled: props.disabled, pressed: dragging() ? true : undefined }}
-      onFocus={() => focused.set(true)}
-      onBlur={() => focused.set(false)}
+      onFocus={() => {
+        focused.set(true);
+        props.onKeyboardFocusChange?.(inputModality() === "keyboard");
+      }}
+      onBlur={() => {
+        focused.set(false);
+        props.onKeyboardFocusChange?.(false);
+      }}
       onTouchStart={pointerDown}
       onTouchEnd={(event) => endTouch(event, true)}
       onTouchCancel={(event) => endTouch(event, false)}

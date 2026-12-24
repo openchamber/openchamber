@@ -3,6 +3,7 @@ import type { JSX } from "nsh";
 
 export type RowDragPreviewProps = {
   copy: JSX.Element;
+  tinted?: boolean;
   testID?: string;
 };
 
@@ -15,10 +16,12 @@ export function RowDragPreview(props: RowDragPreviewProps) {
       class="pointer-events-none relative h-full cursor-grabbing overflow-hidden rounded-[7px] bg-oc-shell"
     >
       <View>{props.copy}</View>
-      <View
-        testID={props.testID === undefined ? undefined : `${props.testID}-tint`}
-        class="pointer-events-none absolute inset-0 rounded-[7px] bg-oc-tile"
-      />
+      {props.tinted === false ? null : (
+        <View
+          testID={props.testID === undefined ? undefined : `${props.testID}-tint`}
+          class="pointer-events-none absolute inset-0 rounded-[7px] bg-oc-tile"
+        />
+      )}
     </View>
   );
 }

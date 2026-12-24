@@ -2,7 +2,7 @@ import { cleanup, computed, effect, Overlay, signal, Text, untracked, View } fro
 import type { JSX, ScrollRef, ViewRef } from "nsh";
 import { trace, tracing } from "../testbuild/trace";
 
-import { sectionIdOfRow } from "@/components/session/sidebar/projects/sectionDrag";
+import { SECTION_SORT_GROUP, sectionIdOfRow } from "@/components/session/sidebar/projects/sectionDrag";
 import type { SessionProjectListProps as ReactProps } from "@/components/session/sidebar/projects/SessionProjectScroller";
 import { ACTIVITY_TITLE_KEY, isBuiltinActivityKey } from "@/components/session/sidebar/sessionSidebarActivityLabels";
 import type { SessionSidebarRow, SessionSidebarRowModel } from "@/components/session/sidebar/sessionSidebarRowModel";
@@ -24,6 +24,7 @@ import { liveRow } from "./live-row";
 import type { RowOf } from "./live-row";
 import { RemoteSessionRowHost } from "./remote-session-row-host";
 import { RowDragPreview } from "./row-drag-preview";
+import { rowDragScroll } from "./row-drag-scroll";
 import { RunSidebarRowHost } from "./work-row-hosts";
 import { ScrollableOverlay } from "./scrollable-overlay";
 import { scrollToMachineCheckout, type SidebarScrollRequest } from "./machine-checkout-scroll";
@@ -35,12 +36,13 @@ import { SessionSidebarFolderItem } from "./session-sidebar-folder-item";
 import { SessionSidebarActivityHeader, SessionSidebarCaption, SessionSidebarComputerHeading, SessionSidebarDateHeading } from "./session-sidebar-header-presentation";
 import { SessionSidebarRows } from "./session-sidebar-rows";
 import { SessionTreeItem } from "./session-tree-item";
+import { sidebarBlockDrags } from "./sidebar-block-drags";
 import { SidebarConversationRow, SidebarSearchArchivedCaption, SidebarSearchMore, SidebarSearchShowMore } from "./sidebar-conversation-row";
 import type { SidebarConversationRowProps } from "./sidebar-conversation-row";
 import { SidebarPageRow } from "./sidebar-page-row";
 import { SortableProjectItem, type ProjectPickerOption } from "./sortable-items";
 import { SortableSidebarSection } from "./sortable-sidebar-section";
-import type { SidebarBlockDragSource, SidebarBlockSortable } from "./sortable-sidebar-section";
+import type { SidebarBlockDragSource } from "./sortable-sidebar-section";
 import { Spinner } from "./spinner";
 import { toast } from "./toast";
 import { WorktreeWorkRow, type WorktreeWorkRowProps } from "./worktree-work-row";
@@ -51,8 +53,6 @@ type Group = Row<"group-header">["group"];
 type DeleteFolder = { scopeKey: string; folderId: string; folderName: string; subFolderCount: number; sessionCount: number };
 type ArchiveTarget = { id: string; descendantIds: readonly string[] };
 type DragItem = { key: string; id: string; kind: "project" | "section" | "session"; sortGroup?: string };
-type Rect = { x: number; y: number; width: number; height: number };
-type BlockDrag = { source: SidebarBlockDragSource; start: Rect | null; offset: number; overKey: string };
 type Search = Omit<NonNullable<ReactProps["model"]["search"]>, "renderResult">;
 export type SessionProjectScrollerModel = Omit<ReactProps["model"], "emptyState" | "searchEmptyState" | "search"> & {
   search?: Search;
@@ -139,11 +139,39 @@ export function SessionProjectScroller(props: SessionProjectListProps) {
     }
     return groups;
   });
+  const folderOwners = computed(() => rowModel().folderDropTargets.filter(({ enabled }) => enabled).map(({ ownerKey }) => ownerKey));
+  const sortable = () => !props.view.hasSessionSearchQuery && props.model.state.editingId === null && !props.model.singleProjectMode;
+  const heldRowRef: NonNullable<Parameters<typeof SessionSidebarRows>[0]["heldRowRef"]> = { current: null };
+  const dragScroll = rowDragScroll(scrollRef);
+  const sortableKeys = (sortGroup: string) => rowModel().rows.flatMap((row) => {
+    if (sortGroup === SECTION_SORT_GROUP) {
+      const sectionId = sectionIdOfRow(row);
+      return sectionId !== null && props.model.savedSectionIds?.has(sectionId) ? [row.key] : [];
+    }
+    if (row.kind !== "project-header" || row.underMachine || (sortGroups().get(row.section.project.id) ?? PROJECTS) !== sortGroup) return [];
+    return sortGroup === PROJECTS && traitsOf(row.section.project.normalizedPath).foreignDisk ? [] : [row.key];
+  });
+  const blockDrags = sidebarBlockDrags({
+    rowIndex: (key) => rowModel().rowIndexByKey.get(key) ?? -1,
+    sortableKeys,
+    rowsChanged: rowModel,
+    scrollRequest,
+    scroller: scrollRef,
+    dragScroll,
+    heldRowRef,
+    onFold: (kind) => props.actions.onBlockDragChange?.(kind),
+    onDrop: (source, overKey) => dropBlock(source, overKey),
+  });
+  const draggedKey = computed(() => blockDrags.drag()?.source.rowKey ?? null);
+  const draggedRow = computed(() => {
+    const key = draggedKey();
+    return key === null ? undefined : untracked(() => rowModel().rows[rowModel().rowIndexByKey.get(key) ?? -1]);
+  });
   const pinnedRows = computed(() => {
     const result = new Set<number>();
     const model = rowModel();
     const menu = props.model.state.openSidebarMenuKey;
-    const keys = [focus(), props.model.groupProps.editingRowKey, menu?.replace(/^session-(menu|context):/, "")];
+    const keys = [focus(), draggedKey(), props.model.groupProps.editingRowKey, menu?.replace(/^session-(menu|context):/, "")];
     for (const key of keys) {
       const index = key ? model.rowIndexByKey.get(key) : undefined;
       if (index !== undefined) result.add(index);
@@ -156,104 +184,11 @@ export function SessionProjectScroller(props: SessionProjectListProps) {
     }
     return result;
   });
-  const folderOwners = computed(() => rowModel().folderDropTargets.filter(({ enabled }) => enabled).map(({ ownerKey }) => ownerKey));
-  const sortable = () => !props.view.hasSessionSearchQuery && props.model.state.editingId === null && !props.model.singleProjectMode;
-  const heldRowRef: NonNullable<Parameters<typeof SessionSidebarRows>[0]["heldRowRef"]> = { current: null };
-  const blockDrag = signal<BlockDrag | null>(null);
   const headers = computed(() => {
     const model = rowModel();
     return model.stickyHeaders.map(({ rowIndex }) => ({ key: model.rows[rowIndex].key, index: rowIndex }));
   });
-  const zoneHeaders = useCrossfadeZoneHeaders(headers, firstVisible, () => blockDrag() !== null);
-  const blocks = new Map<string, SidebarBlockDragSource>();
-  const rects = new Map<string, Rect>();
-  let measureVersion = 0;
-  const measure = async (node: ViewRef | null | undefined): Promise<Rect | null> => {
-    const measured = await node?.measure();
-    return measured ? { ...measured.pagePosition, ...measured.bounds.size } : null;
-  };
-  const measureBlocks = async (sortGroup: string) => {
-    const version = ++measureVersion;
-    const measured = await Promise.all([...blocks.values()].filter((block) => block.sortGroup === sortGroup)
-      .map(async (block) => [block.rowKey, await measure(block.element())] as const));
-    if (version !== measureVersion) return;
-    rects.clear();
-    for (const [key, rect] of measured) if (rect) rects.set(key, rect);
-  };
-  const holdRow = async (rowKey: string, top: number | undefined) => {
-    const scroller = await measure(scrollRef());
-    const rowTop = top ?? (await measure(blocks.get(rowKey)?.element()))?.y;
-    heldRowRef.current = scroller && rowTop !== undefined ? { key: rowKey, offset: rowTop - scroller.y } : null;
-  };
-  const rowIndex = (key: string) => rowModel().rowIndexByKey.get(key) ?? -1;
-  const siblings = (sortGroup: string) => [...blocks.values()]
-    .filter((block) => block.sortGroup === sortGroup && rects.has(block.rowKey))
-    .sort((left, right) => rowIndex(left.rowKey) - rowIndex(right.rowKey));
-  effect(() => {
-    rowModel();
-    const drag = untracked(blockDrag);
-    if (drag) void measureBlocks(drag.source.sortGroup);
-  });
-  const sortableBlock = (rowKey: string): SidebarBlockSortable => ({
-    get isDragging() { return blockDrag()?.source.rowKey === rowKey; },
-    get isSorting() { return blockDrag() !== null; },
-    get translate() {
-      const drag = blockDrag();
-      if (!drag) return undefined;
-      if (drag.source.rowKey === rowKey) return { x: 0, y: drag.offset };
-      const at = rowIndex(rowKey);
-      const from = rowIndex(drag.source.rowKey);
-      const over = rowIndex(drag.overKey);
-      const height = drag.start?.height ?? 0;
-      return { x: 0, y: at > from && at <= over ? -height : at < from && at >= over ? height : 0 };
-    },
-    register: (source) => {
-      blocks.set(source.rowKey, source);
-      return () => { if (blocks.get(source.rowKey) === source) blocks.delete(source.rowKey); };
-    },
-    start: (source) => {
-      if (blockDrag()) return false;
-      blockDrag.set({ source, start: null, offset: 0, overKey: source.rowKey });
-      void Promise.all([measure(source.element()), holdRow(source.rowKey, undefined)]).then(([rect]) => {
-        const current = blockDrag();
-        if (current?.source !== source) return;
-        blockDrag.set({ ...current, start: rect });
-        props.actions.onBlockDragChange?.(source.type);
-        void measureBlocks(source.sortGroup);
-      });
-      return true;
-    },
-    move: (source, offsetY) => {
-      const current = blockDrag();
-      if (current?.source !== source) return;
-      const center = current.start ? current.start.y + offsetY + current.start.height / 2 : null;
-      const over = center === null ? undefined : siblings(source.sortGroup).find(({ rowKey }) => {
-        const rect = rects.get(rowKey);
-        return rect !== undefined && center >= rect.y && center < rect.y + rect.height;
-      });
-      blockDrag.set({ ...current, offset: offsetY, overKey: over?.rowKey ?? current.overKey });
-    },
-    step: (source, direction) => {
-      const current = blockDrag();
-      if (current?.source !== source) return;
-      const ordered = siblings(source.sortGroup);
-      const index = ordered.findIndex(({ rowKey }) => rowKey === current.overKey);
-      const next = ordered[Math.max(0, Math.min(ordered.length - 1, index + direction))];
-      if (!next) return;
-      const target = rects.get(next.rowKey);
-      blockDrag.set({ ...current, overKey: next.rowKey, offset: target && current.start ? target.y - current.start.y : current.offset });
-    },
-    finish: (source, commit) => {
-      const current = blockDrag();
-      if (current?.source !== source) return;
-      blockDrag.set(null);
-      measureVersion += 1;
-      const moved = commit && current.overKey !== source.rowKey;
-      void holdRow(source.rowKey, current.start ? current.start.y + (moved ? current.offset : 0) : undefined)
-        .then(() => props.actions.onBlockDragChange?.(null));
-      if (moved) dropBlock(source, current.overKey);
-    },
-  });
+  const zoneHeaders = useCrossfadeZoneHeaders(headers, firstVisible, () => blockDrags.drag() !== null);
   const dropBlock = (source: SidebarBlockDragSource, overKey: string) => {
     if (!sortable()) return;
     const model = rowModel();
@@ -395,7 +330,7 @@ export function SessionProjectScroller(props: SessionProjectListProps) {
         projectColor: item.color, projectIconImage: item.iconImage, projectIconBackground: item.iconBackground,
       }))
       : undefined, samePickerOptions);
-    const drag = preview ? undefined : sortableBlock(key);
+    const drag = preview ? undefined : blockDrags.sortable(key);
     const newSession = (lead: boolean) => {
       selectProject(projectId());
       const target: NonNullable<Parameters<typeof props.actions.openNewSessionDraft>[0]> = {
@@ -512,7 +447,7 @@ export function SessionProjectScroller(props: SessionProjectListProps) {
       const sectionId = savedId();
       if (sectionId === null) return header();
       return <SortableSidebarSection sectionId={sectionId} rowKey={key} disabled={!sortable() || props.model.editingSection === true}
-        label={t("sessions.sidebar.sections.handle", { name: label() })} sortable={preview ? undefined : sortableBlock(key)}
+        label={t("sessions.sidebar.sections.handle", { name: label() })} sortable={preview ? undefined : blockDrags.sortable(key)}
       >{header()}</SortableSidebarSection>;
     };
   };
@@ -654,13 +589,12 @@ export function SessionProjectScroller(props: SessionProjectListProps) {
     });
   }
   const dragPreview = () => {
-    const drag = blockDrag();
+    const drag = blockDrags.drag();
     if (!drag?.start) return null;
-    const model = rowModel();
-    const row = model.rows[model.rowIndexByKey.get(drag.source.rowKey) ?? -1];
+    const row = draggedRow();
     return row ? (
-      <Overlay style={{ top: drag.start.y + drag.offset, left: drag.start.x, width: drag.start.width, height: drag.start.height, pointerEvents: "none" }}>
-        <RowDragPreview copy={renderRow(row, true)} />
+      <Overlay style={{ top: drag.start.y + blockDrags.offset(drag), left: drag.start.x, width: drag.start.width, height: drag.start.height, pointerEvents: "none" }}>
+        <RowDragPreview tinted={false} copy={renderRow(row, true)} />
       </Overlay>
     ) : null;
   };
@@ -675,11 +609,14 @@ export function SessionProjectScroller(props: SessionProjectListProps) {
     <View testID={props.testID} class="relative min-h-0 flex-1" accessibilityState={{ busy: props.model.pendingRemoval === true }}
       onLayout={tracing("sidebar") ? ({ bounds }) => trace("sidebar", "scroller-layout", bounds) : undefined}>
       <ScrollableOverlay testID={id("scroll")} ref={scrollRef.set} useScrollShadow hideTopScrollShadow scrollShadowSize={40}
-        onScroll={tracing("sidebar") ? (event) => trace("sidebar", "scroll", event) : undefined}
+        onScroll={(event) => {
+          dragScroll.reported(event);
+          trace("sidebar", "scroll", event);
+        }}
         scrollShadowSurfaceClass={props.view.mobileVariant ? "from-background" : "from-oc-shell"} outerClass="min-h-0 flex-1" class="pb-1 ps-2.5 pe-2"
       >
         <SessionFolderOwnersProvider ownerKeys={folderOwners()}>
-          <SessionFolderDndScope scopeKey={PROJECTS} hasFolders={rowModel().folderDropTargets.length > 0} onSessionDroppedOnFolder={dropSession}
+          <SessionFolderDndScope scopeKey={PROJECTS} dragScroll={dragScroll} hasFolders={rowModel().folderDropTargets.length > 0} onSessionDroppedOnFolder={dropSession}
             renderDragPreview={({ sessionId, ownerKey }) => {
               const row = sessionRowOf(sessionId, ownerKey);
               return row ? <RowDragPreview copy={renderRow(row, true)} /> : null;

@@ -12,7 +12,7 @@ import {
 import { publishSessionWorktreeMenuLoader } from "@/components/session/sidebar/sessionWorktreeMenuLoader";
 import { recordWorktreesSeen } from "@/components/session/sidebar/projects/worktreeFirstSeen";
 import { isPinnedZoneRowKey, PROJECTS_CAPTION_COLLAPSE_KEY, type SessionSidebarRow } from "@/components/session/sidebar/sessionSidebarRowModel";
-import { saveSidebarSections } from "@/components/session/sidebar/sections/sectionActions";
+import { saveSidebarSections, useSidebarSectionsUiStore } from "@/components/session/sidebar/sections/sectionActions";
 import { CHAT_DRAFT_PROJECT_ID } from "@/lib/chatDirectoryRoots";
 import { getPinnedSessionKey, isSessionPinnedInMetadata } from "@/lib/sessionPins";
 import { getRuntimeKey } from "@/lib/runtime-switch";
@@ -28,6 +28,7 @@ import { useSessionFoldersStore } from "@/stores/useSessionFoldersStore";
 import { useSessionPinnedStore } from "@/stores/useSessionPinnedStore";
 import { useGitStore } from "@/stores/useGitStore";
 import { getRegisteredRuntimeAPIs } from "@/contexts/runtimeAPIRegistry";
+import { setSidebarBlockDrag } from "@/components/session/sidebar/list/blockDrag";
 import { goneFolderArchivedIds } from "@/components/session/sidebar/list/goneFolderArchive";
 import { rankByLatestActivity } from "@/components/session/sidebar/list/projectSort";
 import { createSessionOwnershipIndex } from "@/components/session/sidebar/sessions/sessionOwnership";
@@ -62,6 +63,7 @@ import type { DraftOptions } from "./actions";
 import { coalesceSidebarEntries, listedInSidebar, parentsWithChildren, sidebarArchivedSessions, type SidebarNative } from "./native-source";
 import { isWorkExpanded, type sidebarProjectView } from "./project-view";
 import { liveTurns, turnActivity } from "../session-switcher/switcher-status";
+import { sidebarBlockDrag } from "./block-drag";
 import { sidebarRowBindings, sessionTreeItemFolders } from "./row-bindings";
 import { isSubagentSession, isWorkflowAgentSession } from "./session-lineage";
 import { sidebarFolders } from "./folders";
@@ -142,7 +144,7 @@ const arrayMove = <T,>(list: readonly T[], from: number, to: number): T[] => {
   return next;
 };
 
-type ScrollerExtras = Pick<SessionProjectScrollerModel, "orderedPickerProjects" | "pages" | "savedSectionIds" | "isWorktreeWork" | "isPinnedZoneRow" | "worktreeWorkRow" | "searchRow" | "projectLabel" | "projectDescription">;
+type ScrollerExtras = Pick<SessionProjectScrollerModel, "orderedPickerProjects" | "pages" | "savedSectionIds" | "editingSection" | "isWorktreeWork" | "isPinnedZoneRow" | "worktreeWorkRow" | "searchRow" | "projectLabel" | "projectDescription">;
 const withScrollerExtras = (model: SessionProjectCollectionModel, extras: ScrollerExtras): SessionProjectCollectionModel => {
   const extended: SessionProjectCollectionModel & ScrollerExtras = { ...model, ...extras };
   return extended;
@@ -412,6 +414,11 @@ export function sidebarCollection(input: SidebarCollectionInput) {
 
   const visibleSessionCountByGroup = signal(new Map<string, number>());
   const visibleActivityCountByKey = signal(new Map<string, number>());
+  const blockDrag = sidebarBlockDrag({
+    projectIds: () => sectionsForRender().map((section) => section.project.id),
+    blocks: zones.blocks,
+    saved: input.view.state,
+  });
   const editingId = signal<string | null>(null);
   const editingRowKey = signal<string | null>(null);
   const editTitle = signal("");
@@ -434,10 +441,10 @@ export function sidebarCollection(input: SidebarCollectionInput) {
     foldersMap: folders.foldersMap(),
     remoteSessions: folders.remoteSessions(),
     homeDirectory: input.homeDirectory(),
-    collapsedProjects: input.view.state().collapsedProjects,
+    collapsedProjects: blockDrag.collapsedProjects(),
     collapsedGroups: collapsedGroups(),
     collapsedFolders: folders.collapsedFolderIds(),
-    collapsedActivities: input.view.state().collapsedActivities,
+    collapsedActivities: blockDrag.collapsedActivities(),
     expandedParents: input.view.expandedParents(),
     visibleCountByContainer: new Map([...visibleSessionCountByGroup(), ...visibleActivityCountByKey()]),
     pinnedSessionIds: pinnedSessionIds(),
@@ -451,6 +458,7 @@ export function sidebarCollection(input: SidebarCollectionInput) {
     showOnlyMainWorkspace: false,
     hideDirectoryControls: false,
     projectsCaption: true,
+    projectsCaptionAtTop: blockDrag.movesSections(),
     sessionBatchSize: sessionBatchSize() ?? undefined,
     runIndex: runIndex(),
     machineNodes: remote().machineNodes,
@@ -460,7 +468,7 @@ export function sidebarCollection(input: SidebarCollectionInput) {
     draftsByGroupKey: zones.draftsByGroupKey(),
     worktreeArchiveAnchors: zones.worktreeArchiveAnchors(),
     blocks: zones.blocks(),
-  }), { showSubagentSessions: showSubagentSessions(), liveSectionKeys: zones.liveSectionKeys() }));
+  }), { temporary: blockDrag.active(), showSubagentSessions: showSubagentSessions(), liveSectionKeys: zones.liveSectionKeys() }));
 
   effect(() => {
     const rows = rowModel().rows;
@@ -501,6 +509,7 @@ export function sidebarCollection(input: SidebarCollectionInput) {
   };
   effect(() => publishSessionWorktreeMenuLoader(handleSessionWorktreeMenuLoad));
 
+  const editingSection = select(useSidebarSectionsUiStore, (state) => state.draft !== null);
   const model = memo((): SessionProjectCollectionModel => withScrollerExtras({
     rowModel: rowModel(),
     search: search.presentation(),
@@ -545,6 +554,7 @@ export function sidebarCollection(input: SidebarCollectionInput) {
     orderedPickerProjects: pickerProjects(),
     pages: zones.pageById(),
     savedSectionIds: zones.savedSectionIds(),
+    editingSection: editingSection(),
     isWorktreeWork: isGroupWork,
     isPinnedZoneRow: isPinnedZoneRowKey,
     worktreeWorkRow: SidebarWorktreeWorkRow,
@@ -600,6 +610,7 @@ export function sidebarCollection(input: SidebarCollectionInput) {
   };
   const scrollerActions: ScrollerActions = {
     onVisibleSessionRow: loads.onVisibleSessionRow,
+    onBlockDragChange: setSidebarBlockDrag,
     retryStatus: () => {
       loads.retry();
       void refreshGlobalSessions().catch(ignore);

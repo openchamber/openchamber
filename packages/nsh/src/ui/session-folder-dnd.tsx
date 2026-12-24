@@ -1,11 +1,11 @@
-import { cleanup, computed, context, keymap, Overlay, signal, View } from "nsh";
+import { cleanup, computed, context, keymap, Overlay, signal, untracked, View } from "nsh";
 import type { GestureResponderEvent, JSX, TouchPoint, ViewRef } from "nsh";
 
 import { FOCUS_FILL } from "./focus";
+import { singleFlight, type ListBounds, type RowDragScroll } from "./row-drag-scroll";
 
 type Point = { x: number; y: number };
 type Rect = Point & { width: number; height: number };
-type ListBounds = { top: number; bottom: number };
 
 type SessionFolderDropTarget = {
   folderId: string;
@@ -188,6 +188,7 @@ export type SessionFolderDndScopeProps = {
   hasFolders: boolean;
   renderDragPreview?: (source: DragSession) => JSX.Element;
   dragListBounds?: ListBounds;
+  dragScroll?: RowDragScroll;
   onSessionDroppedOnFolder: (sessionId: string, target: SessionFolderDropTarget, sourceOwnerKey: string) => void;
   children: JSX.Element;
 };
@@ -240,7 +241,13 @@ export function SessionFolderDndScope(props: SessionFolderDndScopeProps) {
     }));
   };
 
+  const rescan = singleFlight(async () => {
+    await measureTargets(dragVersion);
+    if (mounted && active() && pointer) over.set(hitTest(pointer));
+  });
+
   const clear = () => {
+    if (active()) props.dragScroll?.end();
     pointer = null;
     unbindEscape?.();
     unbindEscape = undefined;
@@ -258,6 +265,7 @@ export function SessionFolderDndScope(props: SessionFolderDndScopeProps) {
     over,
     register: (target) => {
       targets.add(target);
+      if (untracked(active)) rescan();
       return () => {
         targets.delete(target);
         if (over() === target) over.set(null);
@@ -265,15 +273,14 @@ export function SessionFolderDndScope(props: SessionFolderDndScopeProps) {
     },
     start: (source, point) => {
       if (!props.scopeKey || active()) return false;
-      const version = ++dragVersion;
+      dragVersion += 1;
       pointer = point;
       pointerY.set(point.y);
       active.set(source);
+      props.dragScroll?.begin(point.y, rescan);
       unbindEscape = keymap.bind("escape", () => scope.end(source, null), { when: "always", overFocused: true });
       for (const target of targets) target.rect = null;
-      void measureTargets(version).then(() => {
-        if (mounted && active() === source && pointer) over.set(hitTest(pointer));
-      });
+      rescan();
       if (props.renderDragPreview) {
         const session = source.session();
         void measure(source.node).then((rect) => {
@@ -286,7 +293,9 @@ export function SessionFolderDndScope(props: SessionFolderDndScopeProps) {
       if (active() !== source) return;
       pointer = point;
       pointerY.set(point.y);
+      props.dragScroll?.move(point.y);
       over.set(hitTest(point));
+      rescan();
     },
     end: (source, point) => {
       if (active() !== source) return;
@@ -305,7 +314,7 @@ export function SessionFolderDndScope(props: SessionFolderDndScopeProps) {
 
   const previewTop = (rect: Rect, startY: number) => {
     const y = rect.y + pointerY() - startY;
-    const bounds = props.dragListBounds;
+    const bounds = props.dragScroll?.bounds() ?? props.dragListBounds;
     return bounds ? Math.min(Math.max(y, bounds.top), bounds.bottom - rect.height) : y;
   };
 
