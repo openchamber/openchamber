@@ -5,6 +5,7 @@ import reactDark from "../../units/web-search-page/react.dark.layout.json";
 import reactLight from "../../units/web-search-page/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
 import { expectHeightsAndFills } from "../helpers/reference-a";
+import type { ReferenceNode } from "../helpers/reference-a";
 
 const ID = WEB_SEARCH_ID;
 const part = (name: string) => `id:${ID}-${name}`;
@@ -16,7 +17,11 @@ for (const [scheme, reference] of [["light", reactLight], ["dark", reactDark]] a
     const ids = [ID, `${ID}-provider-basic`, `${ID}-provider-key`, `${ID}-provider-form`];
     for (const id of ids) expect(reference.nodes.some((node: { testID: string | null }) => node.testID === id)).toBe(true);
     await app.waitFor(part("provider-basic"));
-    expectHeightsAndFills(app, reference, ids);
+    const wrapped = `${ID}-provider-basic`;
+    const tile = `${wrapped}-card`;
+    expect(app.count(`id:${tile}`)).toBe(1);
+    const nodes = reference.nodes.map((node: ReferenceNode) => (node.testID === wrapped ? { ...node, testID: tile } : node));
+    expectHeightsAndFills(app, { nodes }, ids.map((id) => (id === wrapped ? tile : id)));
   });
 }
 

@@ -1,11 +1,11 @@
-import { signal, Text, View } from "nsh";
+import { signal, Text, View, windowSize } from "nsh";
 
 import type { FormRequest } from "@/lib/opencode/model";
 import type { WebSearchConsent, WebSearchConsentOption } from "@/lib/opencode/websearch";
 
 import { t } from "../lib/i18n";
 import { Button } from "./button";
-import { ComposerFloatingPanel } from "./composer-floating-panel";
+import { ComposerFloatingPanel, composerColumnPadding } from "./composer-floating-panel";
 import type { FloatingPanelClearance } from "./composer-floating-panel";
 import { Icon } from "./icon";
 import { toast } from "./toast";
@@ -46,9 +46,9 @@ const CHOICE_VARIANTS = {
   disable: "ghost",
 } as const;
 
-const META = "text-[12.5px] leading-[18px]";
+const META = "text-[12.5px] leading-[18px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px]";
 
-const MICRO = "text-[12px] leading-[17px]";
+const MICRO = "text-[12px] leading-[17px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px]";
 
 export const consentFailure = (
   failure: { kind: "missing" } | { kind: "toast"; title: string; description?: string } | null | undefined,
@@ -134,7 +134,7 @@ export function WebSearchConsentDock(props: WebSearchConsentDockProps) {
       header={(
         <>
           <Icon name="global" class="size-3.5 shrink-0 text-primary" />
-          <Text class="min-w-0 flex-1 truncate text-[13.5px] leading-[20px] text-foreground">{consentTitle(props.consent)}</Text>
+          <Text class="min-w-0 flex-1 truncate text-[13.5px] leading-[20px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] text-foreground">{consentTitle(props.consent)}</Text>
           {props.isFromSubagent ? (
             <View class="shrink-0 rounded-[3px] bg-foreground/5 px-1.5 py-0.5">
               <Text class={`text-muted-foreground ${MICRO}`}>{t("chat.formCard.fromSubagent")}</Text>
@@ -157,10 +157,11 @@ export function WebSearchConsentDock(props: WebSearchConsentDockProps) {
 
 export function WebSearchConsentCard(props: WebSearchConsentProps) {
   const { pending, answer, dismiss } = useConsentReply(props);
+  const width = signal(0);
   return (
-    <View testID={props.testID} class="w-full pb-2">
-      <View class="w-full max-w-[768px] self-center px-4">
-        <View class="-mt-1 rounded-[12px] border border-oc-edge-muted bg-muted/10">
+    <View testID={props.testID} class="-mt-1 w-full pb-2" onLayout={({ bounds }) => width.set(bounds.size.width)}>
+      <View class="w-full max-w-[768px] self-center" style={{ paddingHorizontal: composerColumnPadding(windowSize().width, width()) }}>
+        <View class="rounded-[12px] border border-oc-edge-muted bg-muted/10">
           <View class="flex-row items-center gap-2 border-b border-oc-edge-muted px-3 py-1.5">
             <Icon name="global" class="size-3.5 text-primary" />
             <Text class={`font-medium text-foreground ${META}`}>{consentTitle(props.consent)}</Text>
