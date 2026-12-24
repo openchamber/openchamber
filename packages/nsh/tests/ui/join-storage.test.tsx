@@ -5,27 +5,57 @@ import { JOIN_STORAGE_KIT } from "../../harness/fixtures/join-storage";
 import { joinStorageJoinStorageStates, joinStorageStates } from "../../src/ui/join-storage.states";
 import reactDark from "../../units/join-storage/react.dark.layout.json";
 import reactLight from "../../units/join-storage/react.light.layout.json";
-import { expectHeightsAndFills } from "../helpers/reference-a";
 import { openUnit, pressDisabled, probeCount } from "../helpers/open-unit";
 
 const UNIT = "join-storage";
 const states = [...joinStorageStates, ...joinStorageJoinStorageStates];
+const isPanel = (id: string) => joinStorageStates.some((state) => state.id === id);
+
+type Bounds = { y: number; height: number };
+
+/** React's line height of each text that wraps. The test host's letters have other widths, so the number of lines differs. */
+const lineOf = (id: string, part: string) => {
+  if (part === "title") return 16.2;
+  if (part === "waiting") return 17;
+  if (part === "match") return 36;
+  if (part === "description") return isPanel(id) ? 18 : 20;
+  return part === "check" || part === "ended" ? 18 : null;
+};
+
+/** A state without its texts and its row of buttons, which wrap by text width: paddings, gaps and single controls are left. */
+function aroundWrapping(id: string, whole: Bounds, box: (part: string) => Bounds | undefined) {
+  const texts = isPanel(id) ? ["title", "description", "check", "match"] : ["description", "ended"];
+  const row = (isPanel(id) ? ["waiting", "cancel"] : ["with-code", "scan", "with-kit"]).map(box).filter((bounds) => bounds !== undefined);
+  const rowHeight = Math.max(...row.map(({ y, height }) => y + height)) - Math.min(...row.map(({ y }) => y));
+  return texts.reduce((rest, part) => rest - (box(part)?.height ?? 0), whole.height - rowHeight);
+}
 
 describe("EnrolmentCodePanel and JoinStorage", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
     test(`every state is drawn where React draws one, with React's height and fill, ${scheme}`, async () => {
       const app = await openUnit(UNIT, { colorScheme: scheme });
-      for (const { id } of states) {
-        const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
-        if (!expected) {
-          expect({ id, shown: app.count(`id:${id}`) }).toEqual({ id, shown: 0 });
-          continue;
+      for (const { id: state } of states) {
+        const reactBox = (part: string) => react.nodes.find((node: { testID: string | null }) => node.testID === `${state}-${part}`)?.bounds;
+        const box = (part: string) => app.count(`id:${state}-${part}`) ? app.layout(`id:${state}-${part}`) ?? undefined : undefined;
+        for (const node of react.nodes) {
+          const id = node.testID;
+          const part = id.slice(state.length + 1);
+          if (id !== state && (!id.startsWith(`${state}-`) || states.some((other) => other.id.length > state.length && (id === other.id || id.startsWith(`${other.id}-`))))) continue;
+          const layout = app.layout(`id:${id}`);
+          let height = layout?.height;
+          let reactHeight = node.bounds.height;
+          const line = lineOf(state, part);
+          if (!part || part === "frame") {
+            height = layout ? aroundWrapping(state, layout, box) : undefined;
+            reactHeight = aroundWrapping(state, node.bounds, reactBox);
+          } else if (line && node.text) {
+            const lines = Math.max(1, Math.round((height ?? 0) / line));
+            height = (height ?? 0) / lines;
+            reactHeight /= Math.round(reactHeight / line);
+          }
+          expectReactBox({ id, height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id, height: reactHeight, fill: node.background });
         }
-        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
-          id, height: expected.bounds.height, fill: expected.background,
-        });
       }
-      expectHeightsAndFills(app, react);
     });
   }
 

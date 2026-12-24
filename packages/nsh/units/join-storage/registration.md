@@ -39,15 +39,14 @@ No icons.
 ## packages/nsh/DOCUMENTATION.md
 
 ```md
-| Join storage | `sections/account/storage/JoinStorage.tsx` | `src/ui/join-storage.tsx`: `EnrolmentCodePanel` (match code with its confirm button, the code to type behind its button, QR, check code, waiting line with busy dots and the expiry time) and `JoinStorage` (start with a code, scan, the recovery kit field toggled by a pressed button, restore from 20 characters on, cleared after a restore that worked, the ended reason) | The QR image (`hooks/useQrDataUrl`, the `qrcode` package) and the waiting line (`storageStatusText.ts`) are not shared modules: the lifted props `qr` and `waitingText`; without `waitingText` the panel says React's text for a request without a match. The form is a field whose Return restores as the form's submit does, and does nothing while Restore is disabled, as a browser's implicit submission; `select-all` on the typed code and the input's `autoComplete`/`spellCheck` have no counterpart; `w-[min(26rem,100%)]` is `w-[416px] max-w-full` |
+| Join storage | `sections/account/storage/JoinStorage.tsx` | `src/ui/join-storage.tsx`: `EnrolmentCodePanel` (match code with its confirm button, the code to type behind its button, QR, check code, waiting line with busy dots and the expiry time) and `JoinStorage` (start with a code, scan, the recovery kit field toggled by a pressed button, restore from 20 characters on, cleared after a restore that worked, the ended reason) | The panel draws the QR of `enrolment.link` with the shared `hooks/useQrDataUrl`; the optional `qr` prop replaces it in fixtures. The waiting line follows the match as `storageStatusText.ts` does. The form is a field whose Return restores as the form's submit does, and does nothing while Restore is disabled, as a browser's implicit submission; `select-all` on the typed code and the input's `autoComplete`/`spellCheck` have no counterpart; `w-[min(26rem,100%)]` is `w-[416px] max-w-full` |
 ```
 
 ## Lifted props
 
 | Prop | Stands for |
 |---|---|
-| `EnrolmentCodePanel.qr?: string \| null` | `useQrDataUrl(enrolment.link ?? null)` of `@/hooks/useQrDataUrl` (the `qrcode` package): the QR as an image URL; absent shows no QR |
-| `EnrolmentCodePanel.waitingText?: string` | `enrolmentWaitingText(t, enrolment)` of `components/sections/account/storage/storageStatusText.ts`; absent is `settings.account.storage.code.waiting`, React's text while there is no match |
+| `EnrolmentCodePanel.qr?: string \| null` | An image URL drawn instead of the QR of `enrolment.link`, for fixtures; absent uses `useQrDataUrl(enrolment.link ?? null)` of `@/hooks/useQrDataUrl` |
 
 ## Needs from other units
 

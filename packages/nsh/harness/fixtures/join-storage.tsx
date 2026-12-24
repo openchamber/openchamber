@@ -1,6 +1,5 @@
 import { View } from "nsh";
 
-import { t } from "../../src/lib/i18n";
 import { EnrolmentCodePanel, JoinStorage } from "../../src/ui/join-storage";
 import { joinStorageJoinStorageStates, joinStorageStates } from "../../src/ui/join-storage.states";
 import { probe } from "../probe";
@@ -21,13 +20,6 @@ export function EnrolmentCodePanelFixture() {
             testID={id}
             {...props}
             qr={qr}
-            waitingText={
-              props.enrolment.match
-                ? props.enrolment.matchConfirmed
-                  ? t("settings.account.storage.code.matchConfirmedWaiting")
-                  : t("settings.account.storage.code.matchWaitingHere")
-                : undefined
-            }
             onCancel={probe(`${id}:onCancel`)}
             onMatchSeen={probe(`${id}:onMatchSeen`)}
           />

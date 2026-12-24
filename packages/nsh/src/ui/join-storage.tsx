@@ -1,4 +1,5 @@
 import { Image, signal, Text, View } from "nsh";
+import { useQrDataUrl } from "@/hooks/useQrDataUrl";
 import type { AccountKeys } from "@/lib/account/storage";
 
 import { BusyDots } from "./busy-dots";
@@ -7,6 +8,7 @@ import { Input } from "./input/input";
 import { SETTINGS_HELPER_CLASS, SettingsGroupTitle } from "./settings-section";
 import { locale, t } from "../lib/i18n";
 import { dateToLocaleTimeString } from "../lib/i18n/intl";
+import { useHook } from "../state/hooks/use-hook";
 
 type Enrolment = NonNullable<AccountKeys["enrolment"]>;
 
@@ -16,7 +18,6 @@ export type EnrolmentCodePanelProps = {
   onCancel: () => void;
   onMatchSeen: () => void;
   qr?: string | null;
-  waitingText?: string;
   testID?: string;
 };
 
@@ -89,12 +90,14 @@ function CodeBlock(props: { enrolment: Enrolment; qr: string | null; testID?: st
         </Text>
       </View>
       {props.qr ? (
-        <Image
+        <View
           testID={part(props.testID, "qr")}
-          src={props.qr}
+          role="image"
           accessibilityLabel={t("settings.account.storage.code.qrAlt")}
           class="size-44 rounded-md bg-white p-1"
-        />
+        >
+          <Image src={props.qr} accessibilityElementsHidden class="size-full" />
+        </View>
       ) : null}
       {props.enrolment.check ? (
         <Text testID={part(props.testID, "check")} class={META}>
@@ -110,7 +113,7 @@ function CodeBlock(props: { enrolment: Enrolment; qr: string | null; testID?: st
           testID={part(props.testID, "show-typed")}
           size="xs"
           variant="ghost"
-          class="px-0"
+          class="mt-[1.5px] px-0 max-[1025px]:pointer-coarse:mt-0"
           onPress={() => typed.set(true)}
           label={t("settings.account.storage.code.showTyped")}
         />
@@ -121,7 +124,11 @@ function CodeBlock(props: { enrolment: Enrolment; qr: string | null; testID?: st
 
 export function EnrolmentCodePanel(props: EnrolmentCodePanelProps) {
   const time = () => dateToLocaleTimeString(props.enrolment.expiresAt, locale(), { hour: "2-digit", minute: "2-digit" });
-  const waiting = () => props.waitingText ?? t("settings.account.storage.code.waiting");
+  const waiting = () => {
+    if (!props.enrolment.match) return t("settings.account.storage.code.waiting");
+    return props.enrolment.matchConfirmed ? t("settings.account.storage.code.matchConfirmedWaiting") : t("settings.account.storage.code.matchWaitingHere");
+  };
+  const qr = useHook(() => useQrDataUrl(props.enrolment.link ?? null));
   return (
     <View testID={props.testID} class="gap-3 rounded-md bg-tile-inset p-3">
       {props.enrolment.match ? (
@@ -133,10 +140,10 @@ export function EnrolmentCodePanel(props: EnrolmentCodePanelProps) {
           onMatchSeen={props.onMatchSeen}
         />
       ) : (
-        <CodeBlock testID={props.testID} enrolment={props.enrolment} qr={props.qr ?? null} />
+        <CodeBlock testID={props.testID} enrolment={props.enrolment} qr={props.qr ?? qr()} />
       )}
       <View class="flex-row flex-wrap items-center justify-between gap-2">
-        <Text testID={part(props.testID, "waiting")} class="text-[12px] leading-[17px] text-muted-foreground">
+        <Text testID={part(props.testID, "waiting")} class="max-w-full text-[12px] leading-[17px] text-muted-foreground">
           {waiting()}
           <BusyDots />
           {` ${t("settings.account.storage.code.expires", { time: time() })}`}
@@ -200,8 +207,8 @@ export function JoinStorage(props: JoinStorageProps) {
         />
       </View>
       {withKit() ? (
-        <View class="gap-1">
-          <Text testID={part(props.testID, "kit-label")} class={META}>
+        <View>
+          <Text testID={part(props.testID, "kit-label")} class={`pt-[4.5px] pb-[1.5px] ${META}`}>
             {t("settings.account.storage.join.kitLabel")}
           </Text>
           <View class="flex-row flex-wrap items-center gap-2">
@@ -225,9 +232,13 @@ export function JoinStorage(props: JoinStorageProps) {
           </View>
         </View>
       ) : null}
-      <Text testID={part(props.testID, "ended")} class={`min-h-4 ${SETTINGS_HELPER_CLASS}`}>
-        {endedMessage(props.keys.enrolmentEnded) ?? ""}
-      </Text>
+      {endedMessage(props.keys.enrolmentEnded) ? (
+        <Text testID={part(props.testID, "ended")} class={SETTINGS_HELPER_CLASS}>
+          {endedMessage(props.keys.enrolmentEnded)}
+        </Text>
+      ) : (
+        <View testID={part(props.testID, "ended")} class="h-4" />
+      )}
     </View>
   );
 }
