@@ -30,7 +30,11 @@ describe("ComposerContextRows", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("composer-context-rows");
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) {
+      if (!node.text) continue;
+      if (node.testID?.endsWith("-editor")) expect(app.value(`id:${node.testID}`)).toBe(node.text);
+      else expect(texts).toContain(node.text);
+    }
   });
 
   test("without a target or drafts nothing is drawn", async () => {
@@ -76,10 +80,14 @@ describe("ComposerContextRows", () => {
 
   test("Return on the focused row opens it, and Return on its header closes it", async () => {
     const app = await openUnit("composer-context-rows");
+    const sources = "composer-context-rows-sources";
     await app.keyboard.press("tab");
     await app.keyboard.press("return");
-    expect(app.accessibility(row(base, "diff", "header"))?.expanded).toBe(true);
-    expect(app.accessibility(row(base, "quote"))?.expanded).toBe(false);
+    expect(app.accessibility(row(sources, "whole-file", "header"))?.expanded).toBe(true);
+    expect(app.accessibility(row(sources, "plan"))?.expanded).toBe(false);
+    for (let step = 0; step < 3; step += 1) await app.keyboard.press("shift+tab");
+    await app.keyboard.press("return");
+    expect(app.count(row(sources, "whole-file", "header"))).toBe(0);
   });
 
   test("more than four rows fold behind a count that shows them all and back", async () => {

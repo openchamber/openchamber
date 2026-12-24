@@ -27,8 +27,13 @@ describe("BackgroundWorkButton", () => {
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
         expect(expected).toBeDefined();
         const bounds = app.layout(selector(id));
-        expectReactBox({ id, width: bounds?.width, height: bounds?.height, fill: app.viewStyle(selector(id))?.backgroundColor ?? null }, {
-          id, width: expected?.bounds.width, height: expected?.bounds.height, fill: expected?.background,
+        const last = id === initial ? app.layout(`${selector(id)} >> text:Ctrl + Shift + Page Up`) : null;
+        const first = id === initial ? app.layout(`${selector(id)} >> text:${french}`) : null;
+        const text = first && last ? last.x + last.width - first.x : 0;
+        const reactText = id === initial ? expected?.textBounds?.width ?? 0 : 0;
+        if (id === initial) expect([text > 0, reactText > 0]).toEqual([true, true]);
+        expectReactBox({ id, width: (bounds?.width ?? 0) - text, height: bounds?.height, fill: app.viewStyle(selector(id))?.backgroundColor ?? null }, {
+          id, width: (expected?.bounds.width ?? 0) - reactText, height: expected?.bounds.height, fill: expected?.background,
         });
       }
 

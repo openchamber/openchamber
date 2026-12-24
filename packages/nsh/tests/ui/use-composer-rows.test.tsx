@@ -28,8 +28,8 @@ describe("useComposerRows", () => {
 
   test("shows the missing-folder reason before trust and keeps the mobile controls out of the desktop", async () => {
     const app = await openUnit("use-composer-rows");
-    expect(app.count(`${target("missing-with-paused")} >> role:button[Resume]`)).toBe(0);
-    expect(app.count(`${target("paused")} >> role:button[Resume]`)).toBe(1);
+    expect(app.count(`${target("missing-with-paused")} >> role:button[Review and trust]`)).toBe(0);
+    expect(app.count(`${target("paused")} >> role:button[Review and trust]`)).toBe(1);
     expect(app.count(target("existing", "mobile"))).toBe(0);
     expect(app.count(target("mobile", "mobile"))).toBe(1);
     expect(app.count(target("mobile-btw", "mobile"))).toBe(1);
