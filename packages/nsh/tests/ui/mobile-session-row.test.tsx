@@ -134,13 +134,15 @@ describe("MobileSessionRow", () => {
   test("a revealed row closes its actions first and deletion requires confirmation", async () => {
     const app = await openUnit(unit);
     const deleteButton = "id:revealed-action-delete";
+    const confirmButton = "id:revealed-action-confirm-delete";
     const firstLabel = app.accessibility(deleteButton)?.name;
     expect(firstLabel).toBe("Delete Fix login");
     await app.press(deleteButton);
-    expect(app.accessibility(deleteButton)?.name).toBe("Confirm deleting Fix login");
+    expect(app.accessibility(confirmButton)?.name).toBe("Confirm deleting Fix login");
+    expect(app.count(deleteButton)).toBe(0);
     expect(probeCount(app, "arm:revealed")).toBe(1);
     expect(probeCount(app, "delete:revealed-parent")).toBe(0);
-    await app.press(deleteButton);
+    await app.press(confirmButton);
     expect(probeCount(app, "delete:revealed-parent")).toBe(1);
     expect(probeCount(app, "swipe:revealed:false")).toBe(1);
 
