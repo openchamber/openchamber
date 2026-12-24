@@ -60,7 +60,10 @@ try {
   for (const [installer, command] of Object.entries(installers)) {
     const project = path.join(root, installer);
     fs.mkdirSync(project);
-    fs.writeFileSync(path.join(project, 'package.json'), JSON.stringify({ private: true }));
+    // Bun looks up bundled packages in the registry too, and a release checks
+    // this archive before its SDK version is published there.
+    const overrides = { '@openchamber/sdk': `file:${sdkTarball}` };
+    fs.writeFileSync(path.join(project, 'package.json'), JSON.stringify({ private: true, overrides }));
     run(...command(webTarball), project);
     const prefix = installer === 'npm' && process.platform !== 'win32' ? path.join(project, 'lib') : project;
     const installed = path.join(prefix, 'node_modules', '@openchamber', 'web');
