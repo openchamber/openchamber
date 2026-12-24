@@ -157,10 +157,9 @@ describe("InlineDictationButton", () => {
       const app = await openUnit(scenarioUnit(scenario));
       await app.waitFor(byID("fixture"));
       for (const { id, draws } of inlineDictationButtonStates.filter((state) => state.scenario === scenario)) {
-        expect(app.count(byID(`${id}-frame`))).toBe(1);
+        expect(app.count(byID(`${id}-frame`))).toBe(Number(draws !== "nothing"));
         expect(app.count(byID(id))).toBe(Number(draws === "start"));
         expect(app.count(byID(`${id}-status`))).toBe(Number(draws === "status"));
-        if (draws === "nothing") expect(app.layout(byID(`${id}-frame`))?.height).toBe(0);
       }
       if (scenario === "rtl") {
         expectButton(app, byID(`${unit}-rtl-start`), "بدء الإملاء");

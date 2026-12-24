@@ -56,11 +56,14 @@ describe("MachineProviderLogoControl", () => {
 
         for (const part of ["upload", "remove"]) {
           const target = idFor(interaction.from, part);
-          if (interaction.id.endsWith(`-${part}-hover`) || interaction.id.endsWith(`-${part}-keyboard-focus`)) {
+          const background = app.viewStyle(`id:${target}`)?.backgroundColor ?? null;
+          const focused = interaction.id.endsWith(`-${part}-keyboard-focus`);
+          if (interaction.id.endsWith(`-${part}-hover`) || (focused && part === "upload")) {
             const hovered = referenceState(react, target, "hover");
             expect(hovered).not.toBeNull();
-            expectReactBox({ id: target, hover: app.viewStyle(`id:${target}`)?.backgroundColor ?? null }, { id: target, hover: hovered });
+            expectReactBox({ id: target, hover: background }, { id: target, hover: hovered });
           }
+          if (focused && part === "remove") expect(background).toBeNull();
         }
       });
     }

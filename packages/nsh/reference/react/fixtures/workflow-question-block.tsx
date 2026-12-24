@@ -16,9 +16,9 @@ function tag(root: HTMLElement) {
       if (!card) continue;
       const key = `${id}-${question.key}`;
       card.setAttribute("data-testid", key);
-      const group = card.querySelector('[role="radiogroup"]');
+      const group = card.querySelector('[role="group"]');
       group?.setAttribute("data-testid", `${key}-choices`);
-      group?.querySelectorAll(':scope > [role="radio"]').forEach((row, index) => {
+      group?.querySelectorAll(':scope > button').forEach((row, index) => {
         row.setAttribute("data-testid", `${key}-choice-${index}`);
         row.querySelector('[role="radio"]')?.setAttribute("data-testid", `${key}-radio-${index}`);
       });

@@ -2,6 +2,7 @@ import * as React from "react";
 
 import { InlineDictationButton } from "@/components/dictation/InlineDictationButton";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { ThemeSystemProvider } from "@/contexts/ThemeSystemContext";
 import {
   attachFieldRecording,
   deliverFieldText,
@@ -126,11 +127,13 @@ function Scenario({ scenario }: { scenario: InlineDictationScenario }) {
 
   return ready ? (
     <I18nProvider>
-      <TooltipProvider delayDuration={300} skipDelayDuration={150}>
-        <div className="flex flex-col items-start gap-3 p-12" dir="ltr">
-          {states.map((state) => <Field key={state.id} state={state} scenario={scenario} />)}
-        </div>
-      </TooltipProvider>
+      <ThemeSystemProvider>
+        <TooltipProvider delayDuration={300} skipDelayDuration={150}>
+          <div className="flex flex-col items-start gap-3 p-12" dir="ltr">
+            {states.map((state) => <Field key={state.id} state={state} scenario={scenario} />)}
+          </div>
+        </TooltipProvider>
+      </ThemeSystemProvider>
     </I18nProvider>
   ) : null;
 }
