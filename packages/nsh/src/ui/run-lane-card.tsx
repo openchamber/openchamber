@@ -145,7 +145,7 @@ export function RunLaneCard(props: RunLaneCardProps) {
         onPress={fuseSource ? props.onToggleFuseSource : undefined}
         class={cx(
           "relative flex-col gap-2 rounded-xl border bg-surface-elevated border-border p-3 hover:border-interactive-border-hover focus-visible:ring-2 focus-visible:ring-ring",
-          props.isFusion ? "w-full" : "min-h-[184px]",
+          props.isFusion ? "w-full" : "min-h-[184px] grow",
           props.isFusion && "border-primary-base/35",
           fuseSource && "cursor-pointer",
           fuseSource?.checked && "border-primary-base",
@@ -185,9 +185,7 @@ export function RunLaneCard(props: RunLaneCardProps) {
             )}
           </View>
         </View>
-        <View class={props.isFusion ? undefined : "flex-1"}>
-          <Text testID={part("body")} class={cx(META, "text-foreground", props.isFusion ? "line-clamp-4" : "line-clamp-5")}>{body}</Text>
-        </View>
+        <Text testID={part("body")} class={cx(META, "text-foreground", props.isFusion ? "line-clamp-4" : "line-clamp-5 flex-1")}>{body}</Text>
         <View testID={part("meta")} class={cx("flex-row flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground", MICRO)}>
           {changes}
           <LaneDuration testID={part("duration")} session={session} busy={busy} />
