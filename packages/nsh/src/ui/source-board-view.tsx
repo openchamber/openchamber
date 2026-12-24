@@ -537,9 +537,9 @@ function BoardBody(props: { board: SourceBoardProps; active: ActiveBoard; mobile
   >
     <TopLight radius={7} class="hidden dark:flex h-[0.5px] bg-foreground/8" />
     <Edge radius={7} class="border-foreground/16 dark:border-foreground/14" />
-    <Icon name={toggleIcon()} class="size-3.5" />
-    <Text class="tabular-nums">{label()}</Text>
-    <Icon name="arrow-down-s" class="size-4 opacity-70" />
+    <Icon name={toggleIcon()} class="size-3.5 text-muted-foreground" />
+    <Text class="text-[13.5px] leading-5 tabular-nums">{label()}</Text>
+    <Icon name="arrow-down-s" class="size-4 text-muted-foreground opacity-70" />
   </View>;
   return () => {
     if (props.mobile) return <>

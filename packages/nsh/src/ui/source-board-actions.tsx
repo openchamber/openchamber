@@ -348,7 +348,7 @@ export function SourceBoardActions(props: SourceBoardActionsProps) {
     const unmetText = unmet.map((requirement) => requirement.name).join(", ");
 
     return (
-      <View testID={props.testID} class="min-h-8 flex-row flex-wrap items-center gap-2">
+      <View testID={props.testID} class="min-h-8 flex-row flex-wrap content-center items-center gap-2">
         <View class="me-auto min-w-0 flex-row items-center gap-2">
           {props.startIn ?? null}
           {waitingMerge ? (
