@@ -1,4 +1,4 @@
-import { Canvas, context, effect, signal, Text, token, untracked, View } from "nsh";
+import { context, effect, signal, Text, untracked, View } from "nsh";
 import type { JSX } from "nsh";
 import type { z } from "zod";
 import { z as zod } from "zod";
@@ -27,11 +27,10 @@ import {
   pageAnswerNamesButton,
 } from "@/components/chat/uiBlocks/answer";
 import type { UiBlockAnswer, UiBlockAnswerData, UiBlockFieldValue, UiBlockReplyAnswerData } from "@/components/chat/uiBlocks/answer";
-import { axisTicks } from "@/components/chat/uiBlocks/axisTicks";
 import { localizedProblem } from "@/components/chat/uiBlocks/strayQuote";
 import type { ReplyDraftStorage } from "@/hooks/useReplyDraftPersistence";
 
-import { t, translate } from "../lib/i18n";
+import { direction, t, translate } from "../lib/i18n";
 import { Button as UiButton } from "./button";
 import { Choice } from "./choice-field";
 import { cx } from "./class-names";
@@ -43,7 +42,13 @@ import { Input as FieldInput } from "./input/input";
 import { MarkdownContent } from "./markdown-renderer";
 import { NoteField, NoteOnlyButton, NoteToggle, ShortTextarea } from "./note-field";
 import { SortableTabsStrip } from "./sortable-tabs-strip";
-import { sparkline } from "./ui-block-sparkline";
+import { BarChart } from "./ui-block-bars";
+import { Box } from "./ui-block-frame";
+import { formatNumber, formatWithUnit, InCardContext, parseProps, plotColor } from "./ui-block-kit";
+import type { NodeProps } from "./ui-block-kit";
+import { LineChart } from "./ui-block-line";
+import { Gantt, Heatmap, Waterfall } from "./ui-block-ranges";
+import { Sparkline } from "./ui-block-sparkline";
 import { BADGE, badgeSize, badgeTone, blockSurface, inlineBadgeTone, META, MICRO, SurfaceContext, surroundingText, toneFill, toneText } from "./ui-block-tones";
 
 export type UiBlockHost =
@@ -100,24 +105,10 @@ const notesFrom = (host: UiBlockHost): Notes =>
 
 const fieldNotesFrom = (host: UiBlockHost): Notes => new Map(Object.entries(host.answered?.notes ?? {}));
 
-const formatNumber = (value: number) => {
-  const fixed = Number.isInteger(value) ? String(value) : String(Number(value.toPrecision(15)));
-  const [whole = "", fraction] = fixed.replace("-", "").split(".");
-  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, " ");
-  return `${value < 0 ? "-" : ""}${grouped}${fraction ? `.${fraction}` : ""}`;
-};
-const unitSuffix = (unit?: string) => (!unit ? "" : /^[%°]/.test(unit) ? unit : ` ${unit}`);
-const unitLeads = (unit?: string) => unit === "$" || unit === "£";
-const formatWithUnit = (value: number, unit?: string) => (unitLeads(unit) ? `${unit}${formatNumber(value)}` : `${formatNumber(value)}${unitSuffix(unit)}`);
 const numberSchema = zod.number();
 const display = (value: string | number) => {
   const parsed = numberSchema.safeParse(value);
   return parsed.success ? formatNumber(parsed.data) : String(value);
-};
-
-const parseProps = <S extends z.ZodType>(schema: S, props: BlockValue): z.infer<S> | null => {
-  const parsed = schema.safeParse(props);
-  return parsed.success ? parsed.data : null;
 };
 
 const DirectoryContext = context<string>("");
@@ -137,8 +128,6 @@ type Slot = { parent: BlockPath; index: number; element: JSX.Element | null; tra
 const SlotContext = context<Slot | null>(null);
 const RowTrailingContext = context<JSX.Element | null>(null);
 const StatsRowContext = context<boolean>(false);
-const BoxDepth = context<number>(0);
-const InCardContext = context<boolean>(false);
 const CardTitleContext = context<string>("");
 const WaitingFormContext = context<{ endPath: BlockPath | null; end: JSX.Element | null } | null>(null);
 
@@ -155,15 +144,6 @@ const ExtensionBlocksContext = context<() => ExtensionContextValue>(() => ({
   answered: () => null,
   answer: () => Promise.reject(new Error("This block cannot take an answer.")),
 }));
-
-function Box(props: { class?: string; testID?: string; children?: JSX.Element }) {
-  const depth = BoxDepth();
-  return (
-    <View testID={props.testID} class={cx("rounded-xl px-3 py-2.5", depth > 0 ? "bg-tile-inset" : "bg-oc-tile", props.class)}>
-      <BoxDepth.Provider value={depth + 1}>{props.children}</BoxDepth.Provider>
-    </View>
-  );
-}
 
 function Children(props: { nodes: BlockValue[]; skip?: number }) {
   const path = PathContext();
@@ -186,34 +166,35 @@ function Children(props: { nodes: BlockValue[]; skip?: number }) {
   );
   return (
     <>
-      {groups().map((group) => {
-        const first = group[0];
-        if (!first) return null;
-        const here = slot && slot.parent === path && slot.index === first.index ? slot : null;
-        const trailing = here?.trailing ?? null;
-        const drawn =
-          group.length > 1 || (trailing && isButtonNode(first.node)) ? (
-            <View class="flex-row flex-wrap items-center gap-2">
-              {group.map(child)}
-              {trailing}
-            </View>
-          ) : trailing ? (
-            <RowTrailingContext.Provider value={trailing}>{child(first)}</RowTrailingContext.Provider>
-          ) : (
-            child(first)
+      <Each of={groups()}>
+        {(entry) => {
+          const group = entry();
+          const first = group[0];
+          if (!first) return null;
+          const here = slot && slot.parent === path && slot.index === first.index ? slot : null;
+          const trailing = here?.trailing ?? null;
+          const drawn =
+            group.length > 1 || (trailing && isButtonNode(first.node)) ? (
+              <View class="flex-row flex-wrap items-center gap-2">
+                {group.map(child)}
+                {trailing}
+              </View>
+            ) : trailing ? (
+              <RowTrailingContext.Provider value={trailing}>{child(first)}</RowTrailingContext.Provider>
+            ) : (
+              child(first)
+            );
+          return (
+            <>
+              {here?.element ?? null}
+              {drawn}
+            </>
           );
-        return (
-          <>
-            {here?.element ?? null}
-            {drawn}
-          </>
-        );
-      })}
+        }}
+      </Each>
     </>
   );
 }
-
-type NodeProps = { props: BlockValue };
 
 function Stack(props: NodeProps) {
   return () => {
@@ -487,23 +468,60 @@ function KeyValue(props: NodeProps) {
   };
 }
 
-const tableCell = (cell: string | number | (number | null)[] | undefined) =>
+const tableCell = (cell: string | number | undefined) =>
   cell === undefined ? ""
-    : Array.isArray(cell) ? sparkline(cell) : numberSchema.safeParse(cell).success
+    : numberSchema.safeParse(cell).success
       ? display(cell)
       : String(cell)
           .replace(/(\\*)\|/g, (match, slashes: string) => (slashes.length % 2 ? match : `${slashes}\\|`))
           .replace(/\r?\n/g, " ");
+
+type TableCell = z.infer<typeof blockProps.Table>["rows"][number][number];
+const BLOCK_MARKER = /^(?:[-+>#=~<$|[]|[*_]+(?:\s|$)|```|\d+[.)])/;
+const inlineCell = (cell: string | number | undefined) => {
+  const text = cell === undefined ? "" : String(cell).replace(/\r?\n/g, " ").trim();
+  return BLOCK_MARKER.test(text) ? `\u200B${text}` : text;
+};
+const textCell = (cell: TableCell | undefined) => (Array.isArray(cell) ? "" : tableCell(cell));
+
+function HistoryTable(props: { columns: string[]; rows: TableCell[][]; numeric: boolean[] }) {
+  const inCard = InCardContext();
+  const last = props.columns.length - 1;
+  const cell = (index: number, edge: string) =>
+    cx("min-w-0 justify-center px-4 py-2.5", edge, inCard ? cx(index === 0 && "ps-0", index === last && "pe-0") : index < last && "border-e border-border/60");
+  return (
+    <View class={cx("max-w-full overflow-x-auto", inCard ? "w-full" : "self-start rounded-lg border border-border/80 bg-surface-elevated")}>
+      <View class="grid" style={{ gridTemplateColumns: `repeat(${props.columns.length}, auto)` }}>
+        {props.columns.map((column, index) => (
+          <View role="columnheader" class={cell(index, "")}>
+            <Markdown source={inlineCell(column)} class={cx("font-semibold", props.numeric[index] && "text-end")} />
+          </View>
+        ))}
+        {props.rows.map((row) => props.columns.map((_, index) => {
+          const value = row[index];
+          return (
+            <View role="cell" class={cell(index, "border-t border-border/60")}>
+              {Array.isArray(value) ? <Sparkline values={value} />
+                : props.numeric[index] ? <Text class="text-end tabular-nums">{textCell(value)}</Text>
+                  : <Markdown source={inlineCell(value)} />}
+            </View>
+          );
+        }))}
+      </View>
+    </View>
+  );
+}
 
 function Table(props: NodeProps) {
   return () => {
     const value = parseProps(blockProps.Table, props.props);
     if (!value || value.columns.length === 0) return null;
     const numeric = value.columns.map((_, index) => value.rows.length > 0 && value.rows.every((row) => numberSchema.safeParse(row[index]).success));
+    if (value.rows.some((row) => row.some((cell) => Array.isArray(cell)))) return <HistoryTable columns={value.columns} rows={value.rows} numeric={numeric} />;
     const lines = [
       `| ${value.columns.map((column) => tableCell(column)).join(" | ")} |`,
       `| ${numeric.map((isNumeric) => (isNumeric ? "---:" : "---")).join(" | ")} |`,
-      ...value.rows.map((row) => `| ${value.columns.map((_, index) => tableCell(row[index])).join(" | ")} |`),
+      ...value.rows.map((row) => `| ${value.columns.map((_, index) => textCell(row[index])).join(" | ")} |`),
     ];
     return <Markdown source={lines.join("\n")} />;
   };
@@ -514,39 +532,47 @@ const deltaDirection = (delta: string) => (/^\+/.test(delta) ? "up" : /^[-−]/.
 function Stat(props: NodeProps) {
   const statsRow = StatsRowContext();
   const surface = SurfaceContext();
+  const pointed = signal<number | null>(null);
   return () => {
     const value = parseProps(blockProps.Stat, props.props);
     if (!value) return null;
+    const history = value.history;
+    const shown = () => {
+      const index = pointed();
+      const current = history && index !== null && index < history.length ? history[index] : value.value;
+      return current == null ? "–" : display(current);
+    };
     const direction = value.delta ? deltaDirection(value.delta) : null;
     return (
-      <Box class={cx("min-w-40 gap-1", statsRow ? "w-full" : "w-fit")}>
-        <Text class={cx("text-muted-foreground", META)}>{value.label}</Text>
-        <Text class="text-[26px] leading-[32px] font-semibold tracking-[-0.01em] tabular-nums">{display(value.value)}</Text>
-        {value.delta ? (
-          <View class={cx(BADGE, badgeSize[surface], "gap-0.5 tabular-nums", badgeTone[value.tone ?? "neutral"])}>
-            {direction ? <Icon name={direction === "up" ? "arrow-up" : "arrow-down"} class="size-3" /> : null}
-            <Text>{direction ? value.delta.slice(1) : value.delta}</Text>
-          </View>
-        ) : null}
+      <Box class={cx("max-w-full flex-row items-center justify-between gap-3", statsRow ? "w-full" : history ? "w-80" : "w-fit min-w-40")}>
+        <View class="min-w-0 shrink gap-1">
+          <Text class={cx("text-muted-foreground", META)}>{value.label}</Text>
+          <Text class="text-[26px] leading-[32px] font-semibold tracking-[-0.01em] tabular-nums [overflow-wrap:anywhere]">{shown}</Text>
+          {value.delta ? (
+            <View class={cx(BADGE, badgeSize[surface], "gap-0.5 tabular-nums", badgeTone[value.tone ?? "neutral"])}>
+              {direction ? <Icon name={direction === "up" ? "arrow-up" : "arrow-down"} class="size-3" /> : null}
+              <Text>{direction ? value.delta.slice(1) : value.delta}</Text>
+            </View>
+          ) : null}
+        </View>
+        {history ? <Sparkline values={history} onPoint={(index) => pointed.set(index)} /> : null}
       </Box>
     );
   };
 }
 
-export type SeriesColors = (index: number) => string;
-
-const SERIES_TOKENS = ["chart-1", "chart-2", "chart-3", "chart-4", "chart-5"] as const;
-const defaultSeriesColor: SeriesColors = (index) => token(SERIES_TOKENS[index % SERIES_TOKENS.length] ?? "chart-1");
-const SeriesColorContext = context<SeriesColors>(defaultSeriesColor);
-
 function Progress(props: NodeProps) {
-  const seriesColor = SeriesColorContext();
+  const surface = SurfaceContext();
+  const width = signal(0);
   return () => {
     const value = parseProps(blockProps.Progress, props.props);
     if (!value) return null;
     const max = value.max ?? 100;
     const share = Math.max(0, Math.min(1, value.value / max));
     const done = share >= 1;
+    const segmented = Number.isInteger(max) && max >= 2 && max <= 40 && Number.isInteger(value.value);
+    const segment = width() / max;
+    const solid = surface === "document" ? "#000000" : "#000000e6";
     const percent = done ? 100 : Math.max(0, Math.min(99, Math.floor((value.value * 100) / max)));
     return (
       <View class="gap-1.5">
@@ -563,12 +589,14 @@ function Progress(props: NodeProps) {
           </View>
         </View>
         <View
-          class="h-2 overflow-hidden rounded-full bg-foreground/6"
+          class={cx("overflow-hidden bg-foreground/6", segmented ? "h-3.5 rounded-sm" : "h-2 rounded-full")}
+          style={segmented && segment > 2 ? { maskImage: `repeating-linear-gradient(to ${direction() === "rtl" ? "left" : "right"}, ${solid} 0px, ${solid} ${segment - 2}px, transparent ${segment - 2}px, transparent ${segment}px)` } : undefined}
+          onLayout={(event) => width.set(event.bounds.size.width)}
           role="progressbar"
           accessibilityLabel={value.label}
           accessibilityValue={{ now: value.value, min: 0, max }}
         >
-          <View class={cx("h-full rounded-full", done && "bg-status-success")} style={{ width: `${share * 100}%`, backgroundColor: done ? undefined : seriesColor(0) }} />
+          <View class={cx("h-full", segmented ? "rounded-sm" : "rounded-full", done && "bg-status-success")} style={{ width: `${share * 100}%`, backgroundColor: done ? undefined : plotColor(0) }} />
         </View>
       </View>
     );
@@ -582,7 +610,7 @@ function StepMark(props: { status: StepStatus; index: number }) {
   const base = "size-[18px] shrink-0 items-center justify-center rounded-full";
   if (props.status === "done") {
     return (
-      <View class={cx(base, "bg-status-success text-background")}>
+      <View class={cx(base, "bg-status-success-background text-status-success-text")}>
         <Icon name="check" class="size-3" />
       </View>
     );
@@ -596,8 +624,8 @@ function StepMark(props: { status: StepStatus; index: number }) {
   }
   if (props.status === "current") {
     return (
-      <View class={cx(base, "bg-primary ring-[3px] ring-primary/22")}>
-        <View class="size-1.5 rounded-full bg-background" />
+      <View class={cx(base, "bg-status-info-background")}>
+        <View class="size-2 rounded-full bg-status-info" />
       </View>
     );
   }
@@ -610,19 +638,20 @@ function StepMark(props: { status: StepStatus; index: number }) {
 
 const stepTitleTone = {
   done: "",
-  current: "text-primary-text",
+  current: "text-status-info-text",
   blocked: "text-status-error-text",
   todo: "text-muted-foreground",
 } satisfies Record<NonNullable<StepStatus>, string>;
-
-const stepLine = (status: StepStatus) => (status === "done" ? "bg-status-success" : "bg-foreground/12");
 
 const STEP_MIN_WIDTH = 112;
 
 function StepText(props: { item: StepItems[number] }) {
   return (
     <>
-      <Text class={cx("font-medium", props.item.status ? stepTitleTone[props.item.status] : "")}>{props.item.title}</Text>
+      <View class="flex-row flex-wrap items-baseline justify-between gap-x-2">
+        <Text class={cx("min-w-0 font-medium", props.item.status ? stepTitleTone[props.item.status] : "")}>{props.item.title}</Text>
+        {props.item.duration ? <Text class={cx("tabular-nums text-muted-foreground", META)}>{props.item.duration}</Text> : null}
+      </View>
       <Markdown source={props.item.markdown} class={cx("text-muted-foreground", META)} />
     </>
   );
@@ -643,7 +672,7 @@ function Steps(props: NodeProps) {
               <View class="min-w-0 flex-1 gap-1.5">
                 <View class="flex-row items-center">
                   <StepMark status={item.status} index={index} />
-                  {index < items.length - 1 ? <View class={cx("mx-1.5 h-0.5 flex-1 rounded-full", stepLine(item.status))} /> : null}
+                  {index < items.length - 1 ? <View class="mx-1.5 h-px flex-1 bg-edge" /> : null}
                 </View>
                 <View class="min-w-0 pe-3">
                   <StepText item={item} />
@@ -655,9 +684,9 @@ function Steps(props: NodeProps) {
           <View role="list">
             {items.map((item, index) => (
               <View class="flex-row gap-2.5">
-                <View class="items-center pt-[3px]">
+                <View class={cx("items-center pt-[3px]", index < items.length - 1 && "min-h-[41px]")}>
                   <StepMark status={item.status} index={index} />
-                  {index < items.length - 1 ? <View class={cx("my-1 min-h-3 w-0.5 flex-1 rounded-full", stepLine(item.status))} /> : null}
+                  {index < items.length - 1 ? <View class="my-1 min-h-3 w-px flex-1 bg-edge" /> : null}
                 </View>
                 <View class={cx("min-w-0 flex-1", index < items.length - 1 && "pb-3")}>
                   <StepText item={item} />
@@ -667,452 +696,6 @@ function Steps(props: NodeProps) {
           </View>
         )}
       </View>
-    );
-  };
-}
-
-type Series = z.infer<typeof blockProps.Series>;
-
-const seriesOf = (nodes: BlockValue[]): Series[] =>
-  nodes.flatMap((node) => {
-    const series = blockProps.Series.safeParse(blockNode.safeParse(node).data?.props);
-    return series.success ? [series.data] : [];
-  });
-
-const pointsOf = (series: Series[]) => series.flatMap((item) => item.values.filter((point): point is number => point !== null));
-
-function ChartFrame(props: { class?: string; children?: JSX.Element }) {
-  const inCard = InCardContext();
-  return inCard ? <View class={props.class}>{props.children}</View> : <Box class={props.class}>{props.children}</Box>;
-}
-
-function ChartHeader(props: { series: Series[]; focused?: () => number | null; onToggle?: (index: number) => void; onHover?: (index: number | null) => void; picked?: () => number | null }) {
-  const seriesColor = SeriesColorContext();
-  return () =>
-    props.series.length < 2 ? null : (
-      <View class={cx("flex-row flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground", META)}>
-        {props.series.map((item, index) => {
-          const dimmed = props.focused ? props.focused() !== null && props.focused() !== index : false;
-          const content = (
-            <>
-              <View class="size-2 shrink-0 rounded-full" style={{ backgroundColor: seriesColor(index) }} />
-              <Text>{item.name}</Text>
-            </>
-          );
-          if (!props.onToggle) return <View class="flex-row items-center gap-1.5">{content}</View>;
-          return (
-            <View
-              role="button"
-              accessibilityState={{ selected: props.picked?.() === index }}
-              onMouseEnter={() => props.onHover?.(index)}
-              onMouseMove={() => props.onHover?.(index)}
-              onMouseLeave={() => props.onHover?.(null)}
-              onPress={() => props.onToggle?.(index)}
-              class={cx("flex-row items-center gap-1.5 hover:text-foreground", props.focused?.() === index && "text-foreground", dimmed && "opacity-40")}
-            >
-              {content}
-            </View>
-          );
-        })}
-      </View>
-    );
-}
-
-function HeadlineUnit(props: { unit?: string; leading?: boolean }) {
-  if (!props.unit || unitLeads(props.unit) !== (props.leading ?? false)) return null;
-  if (props.leading) return <Text>{props.unit}</Text>;
-  return <Text class={cx("font-normal text-muted-foreground", META)}>{unitSuffix(props.unit)}</Text>;
-}
-
-const formatShare = (share: number) => (share > 0 && share < 0.005 ? "<1%" : `${Math.round(share * 100)}%`);
-
-function BarSummary(props: { points: number[]; unit?: string; total: number | null }) {
-  const average = () => props.points.reduce((sum, point) => sum + point, 0) / props.points.length;
-  const figure = (label: string, value: number) => (
-    <View>
-      <Text class={cx("text-muted-foreground", META)}>{label}</Text>
-      <View class="flex-row items-baseline">
-        <HeadlineUnit unit={props.unit} leading />
-        <Text class="text-[20px] leading-[28px] font-semibold tabular-nums">{formatNumber(value)}</Text>
-        <HeadlineUnit unit={props.unit} />
-      </View>
-    </View>
-  );
-  return () =>
-    props.total !== null ? (
-      <View class="flex-row items-start gap-5">
-        {figure(t("chat.uiBlock.chart.total"), props.total)}
-        {figure(t("chat.uiBlock.chart.largest"), Math.max(...props.points))}
-      </View>
-    ) : (
-      <View class="flex-row items-start gap-5">
-        {figure(t("chat.uiBlock.chart.largest"), Math.max(...props.points))}
-        {figure(t("chat.uiBlock.chart.average"), Math.abs(average()) >= 1000 ? Math.round(average()) : Number(average().toPrecision(4)))}
-      </View>
-    );
-}
-
-function BarChart(props: NodeProps) {
-  const seriesColor = SeriesColorContext();
-  return () => {
-    const value = parseProps(blockProps.BarChart, props.props);
-    if (!value) return null;
-    const series = seriesOf(value.series);
-    const points = pointsOf(series);
-    if (points.length === 0) return null;
-    const ticks = axisTicks(0, Math.max(0, ...points));
-    const scale = ticks[ticks.length - 1] || 1;
-    const single = series.length === 1;
-    const largest = Math.max(...points);
-    const smallest = Math.min(...points);
-    const width = (point: number): `${number}%` => `${Math.max(0, Math.min(1, point / scale)) * 100}%`;
-    const strength = (point: number) => (largest === smallest ? 1 : Math.round(30 + (70 * (point - smallest)) / (largest - smallest)) / 100);
-    const sum = points.reduce((total, point) => total + point, 0);
-    const total = value.whole && single && smallest >= 0 && sum > 0 ? sum : null;
-    const barWidth = (point: number): `${number}%` => (total === null ? width(point) : `${(point / total) * 100}%`);
-    return (
-      <ChartFrame class="gap-3">
-        {single ? <BarSummary points={points} unit={value.unit} total={total} /> : <ChartHeader series={series} />}
-        <View class="gap-3">
-          {value.labels.map((label, labelIndex) => {
-            const values = series.map((item) => item.values[labelIndex] ?? null);
-            const top = single && values[0] === largest;
-            return (
-              <View class="group gap-1.5">
-                <View class={cx("flex-row items-baseline justify-between gap-3", META)}>
-                  <Text class={cx("min-w-0 shrink truncate", top ? "font-semibold text-foreground" : "text-muted-foreground group-hover:text-foreground")}>{label}</Text>
-                  <View class="shrink-0 flex-row items-baseline gap-2.5 tabular-nums">
-                    {values.map((point, seriesIndex) => (
-                      <Text class={cx(top && "font-semibold")} style={single ? undefined : { color: seriesColor(seriesIndex) }}>
-                        {point === null ? "–" : formatWithUnit(point, value.unit)}
-                      </Text>
-                    ))}
-                    {total !== null && values[0] !== null && values[0] !== undefined ? (
-                      <Text class="min-w-[2.5em] text-end font-normal text-muted-foreground">{formatShare(values[0] / total)}</Text>
-                    ) : null}
-                  </View>
-                </View>
-                {values.map((point, seriesIndex) => (
-                  <View class="h-1.5 rounded-full bg-foreground/6">
-                    {point !== null ? (
-                      <View
-                        class="h-full rounded-full group-hover:brightness-125"
-                        style={{
-                          width: barWidth(point),
-                          backgroundColor: seriesColor(single ? 0 : seriesIndex),
-                          opacity: single ? strength(point) : 1,
-                        }}
-                      />
-                    ) : null}
-                  </View>
-                ))}
-              </View>
-            );
-          })}
-        </View>
-      </ChartFrame>
-    );
-  };
-}
-
-const segmentsOf = (values: Array<number | null>): Array<Array<{ index: number; point: number }>> => {
-  const segments: Array<Array<{ index: number; point: number }>> = [];
-  let current: Array<{ index: number; point: number }> = [];
-  values.forEach((point, index) => {
-    if (point === null) {
-      if (current.length) segments.push(current);
-      current = [];
-    } else {
-      current.push({ index, point });
-    }
-  });
-  if (current.length) segments.push(current);
-  return segments;
-};
-
-const MAX_DOTTED_POINTS = 12;
-const CHART_HEIGHT = 140;
-
-const lastPoint = (values: Array<number | null>) => {
-  for (let index = values.length - 1; index >= 0; index--) {
-    const point = values[index];
-    if (point !== null && point !== undefined) return { index, point };
-  }
-  return null;
-};
-
-function TrendHeader(props: { series: Series; labels: string[]; unit?: string }) {
-  return () => {
-    const values = props.series.values.slice(0, props.labels.length);
-    const first = values.findIndex((point) => point !== null);
-    const last = lastPoint(values);
-    if (first < 0 || !last) return null;
-    const start = values[first] ?? 0;
-    const change = start === 0 || last.index === first ? null : ((last.point - start) / Math.abs(start)) * 100;
-    return (
-      <View class="flex-row flex-wrap items-baseline gap-x-2">
-        <View class="flex-row items-baseline">
-          <HeadlineUnit unit={props.unit} leading />
-          <Text class="text-[24px] leading-[32px] font-semibold tabular-nums">{formatNumber(last.point)}</Text>
-          <HeadlineUnit unit={props.unit} />
-        </View>
-        {change !== null ? (
-          <Text class={cx("tabular-nums text-muted-foreground", META)}>
-            {t("chat.uiBlock.chart.changeSince", { change: `${change > 0 ? "+" : ""}${formatNumber(Math.round(change))}%`, label: props.labels[first] ?? "" })}
-          </Text>
-        ) : null}
-      </View>
-    );
-  };
-}
-
-function LineChart(props: NodeProps) {
-  const seriesColor = SeriesColorContext();
-  const pointed = signal<number | null>(null);
-  const picked = signal<number | null>(null);
-  const hoveredSeries = signal<number | null>(null);
-  const plotWidth = signal(0);
-  return () => {
-    const value = parseProps(blockProps.LineChart, props.props);
-    if (!value) return null;
-    const labels = value.labels;
-    const series = seriesOf(value.series);
-    const area = series.length === 1;
-    const points = pointsOf(series);
-    if (points.length === 0) return null;
-    const ticks = area ? axisTicks(Math.min(...points), Math.max(...points)) : axisTicks(Math.min(...points, 0), Math.max(...points, 0));
-    const end = area ? lastPoint(series[0]?.values.slice(0, labels.length) ?? []) : null;
-    const low = ticks[0] ?? 0;
-    const span = (ticks[ticks.length - 1] ?? 0) - low || 1;
-    const xShare = (index: number) => (labels.length < 2 ? 0.5 : index / (labels.length - 1));
-    const yShare = (point: number) => 1 - (point - low) / span;
-    const step = Math.max(1, Math.ceil((labels.length - 1) / 5));
-    const axisLabels = labels.map((label, index) => ({ label, index })).filter(({ index }) => index % step === 0 || index === labels.length - 1);
-    const dotted = labels.length <= MAX_DOTTED_POINTS;
-    const focused = () => {
-      const inRange = (index: number | null) => (index !== null && index < series.length ? index : null);
-      return inRange(hoveredSeries()) ?? inRange(picked());
-    };
-    const hovered = () => {
-      const index = pointed();
-      return index !== null && index < labels.length ? index : null;
-    };
-    const dimmedSeries = (index: number) => !area && focused() !== null && focused() !== index;
-    const tickLabel = (tick: number) => (!area && tick === ticks[ticks.length - 1] ? formatWithUnit(tick, value.unit) : formatNumber(tick));
-    const pointAt = (x: number) => {
-      const widthNow = untracked(plotWidth);
-      if (widthNow <= 0 || labels.length === 0) return;
-      const share = Math.min(1, Math.max(0, x / widthNow));
-      pointed.set(labels.length < 2 ? 0 : Math.round(share * (labels.length - 1)));
-    };
-    const focusAt = (x: number, y: number) => {
-      if (area) return;
-      const widthNow = untracked(plotWidth);
-      if (widthNow <= 0 || labels.length === 0) return;
-      const share = Math.min(1, Math.max(0, x / widthNow));
-      const at = labels.length < 2 ? 0 : share * (labels.length - 1);
-      const first = Math.floor(at);
-      const index = Math.min(labels.length - 2, Math.max(0, first));
-      const fraction = labels.length < 2 ? 0 : Math.min(0.5, Math.max(0, at - first));
-      let best: number | null = null;
-      let bestDistance = 14;
-      series.forEach((item, seriesIndex) => {
-        const a = item.values[index];
-        const b = item.values[index + 1] ?? a;
-        if (a === null || a === undefined || b === null || b === undefined) return;
-        const point = a + (b - a) * fraction;
-        const distance = Math.abs(y - yShare(point) * CHART_HEIGHT);
-        if (distance < bestDistance) {
-          bestDistance = distance;
-          best = seriesIndex;
-        }
-      });
-      hoveredSeries.set(best);
-    };
-    return (
-      <ChartFrame class="gap-2">
-        {area && series[0] ? (
-          <TrendHeader series={series[0]} labels={labels} unit={value.unit} />
-        ) : (
-          <ChartHeader
-            series={series}
-            focused={focused}
-            picked={() => picked()}
-            onHover={(index) => hoveredSeries.set(index)}
-            onToggle={(index) => picked.set(untracked(picked) === index ? null : index)}
-          />
-        )}
-        <View class="flex-row gap-x-2 pt-2" style={{ direction: "ltr" }}>
-          <View class={cx("relative h-[140px] tabular-nums text-muted-foreground", META)}>
-            {ticks.map((tick) => (
-              <Text class="whitespace-nowrap text-end opacity-0">{tickLabel(tick)}</Text>
-            ))}
-            {ticks.map((tick) => (
-              <Text class="absolute end-0 -translate-y-1/2 whitespace-nowrap leading-none" style={{ top: `${yShare(tick) * 100}%` }}>
-                {tickLabel(tick)}
-              </Text>
-            ))}
-          </View>
-          <View
-            class="relative h-[140px] min-w-0 flex-1"
-            onLayout={(event) => plotWidth.set(event.bounds.size.width)}
-            onMouseMove={(event) => {
-              pointAt(event.position.x);
-              focusAt(event.position.x, event.position.y);
-            }}
-            onMouseLeave={() => {
-              pointed.set(null);
-              hoveredSeries.set(null);
-            }}
-            onPress={(event) => pointAt(event.position.x)}
-          >
-            <Canvas
-              class="absolute inset-0"
-              accessibilityElementsHidden
-              draw={(cx2, size) => {
-                const width = size.width;
-                const height = size.height;
-                cx2.lineWidth = 1;
-                for (const tick of ticks) {
-                  cx2.strokeStyle = token("interactive-border");
-                  cx2.globalAlpha = tick === 0 && !area ? 1 : 0.5;
-                  cx2.beginPath();
-                  cx2.moveTo(0, yShare(tick) * height);
-                  cx2.lineTo(width, yShare(tick) * height);
-                  cx2.stroke();
-                }
-                cx2.globalAlpha = 1;
-                const only = series[0];
-                if (area && only) {
-                  const gradient = cx2.createLinearGradient(0, 0, 0, height);
-                  gradient.addColorStop(0, seriesColor(0));
-                  gradient.addColorStop(1, "transparent");
-                  for (const segment of segmentsOf(only.values.slice(0, labels.length))) {
-                    const firstPoint = segment[0];
-                    const lastOfSegment = segment[segment.length - 1];
-                    if (!firstPoint || !lastOfSegment) continue;
-                    cx2.globalAlpha = 0.28;
-                    cx2.fillStyle = gradient;
-                    cx2.beginPath();
-                    cx2.moveTo(xShare(firstPoint.index) * width, height);
-                    for (const { index, point } of segment) cx2.lineTo(xShare(index) * width, yShare(point) * height);
-                    cx2.lineTo(xShare(lastOfSegment.index) * width, height);
-                    cx2.closePath();
-                    cx2.fill();
-                  }
-                  cx2.globalAlpha = 1;
-                }
-                const hoverIndex = hovered();
-                if (hoverIndex !== null) {
-                  cx2.strokeStyle = token("muted-foreground");
-                  cx2.globalAlpha = 0.6;
-                  cx2.beginPath();
-                  cx2.moveTo(xShare(hoverIndex) * width, 0);
-                  cx2.lineTo(xShare(hoverIndex) * width, height);
-                  cx2.stroke();
-                  cx2.globalAlpha = 1;
-                }
-                series.forEach((item, seriesIndex) => {
-                  cx2.globalAlpha = dimmedSeries(seriesIndex) ? 0.15 : 1;
-                  cx2.strokeStyle = seriesColor(seriesIndex);
-                  cx2.lineWidth = area ? 2.5 : 2;
-                  cx2.lineJoin = "round";
-                  cx2.lineCap = "round";
-                  for (const segment of segmentsOf(item.values.slice(0, labels.length))) {
-                    cx2.beginPath();
-                    segment.forEach(({ index, point }, at) => {
-                      const x = xShare(index) * width;
-                      const y = yShare(point) * height;
-                      if (at === 0) cx2.moveTo(x, y);
-                      else cx2.lineTo(x, y);
-                    });
-                    cx2.stroke();
-                  }
-                  item.values.slice(0, labels.length).forEach((point, index) => {
-                    if (point === null) return;
-                    const alone = (item.values[index - 1] ?? null) === null && (item.values[index + 1] ?? null) === null;
-                    const isEnd = end?.index === index;
-                    if (!dotted && !alone && !isEnd && hoverIndex !== index) return;
-                    const hollow = area && !isEnd && hoverIndex !== index;
-                    const ring = hoverIndex === index || isEnd;
-                    const radius = ring ? 5 : hollow ? 4 : 3;
-                    const px = xShare(index) * width;
-                    const py = yShare(point) * height;
-                    if (ring) {
-                      cx2.beginPath();
-                      cx2.arc(px, py, radius + 2, 0, Math.PI * 2);
-                      cx2.fillStyle = token("surface-elevated");
-                      cx2.fill();
-                    }
-                    cx2.beginPath();
-                    cx2.arc(px, py, radius, 0, Math.PI * 2);
-                    cx2.fillStyle = hollow ? token("surface-elevated") : seriesColor(seriesIndex);
-                    cx2.fill();
-                    if (hollow) {
-                      cx2.lineWidth = 1.5;
-                      cx2.strokeStyle = seriesColor(seriesIndex);
-                      cx2.stroke();
-                    }
-                  });
-                });
-                cx2.globalAlpha = 1;
-              }}
-            />
-            {end && hovered() === null ? (
-              <Text
-                class={cx(
-                  "pointer-events-none absolute whitespace-nowrap font-semibold tabular-nums",
-                  yShare(end.point) < 0.2 ? "pt-2" : "-translate-y-full pb-2",
-                  xShare(end.index) > 0.9 ? "-translate-x-full" : "-translate-x-1/2",
-                  META,
-                )}
-                style={{ left: `${xShare(end.index) * 100}%`, top: `${yShare(end.point) * 100}%` }}
-              >
-                {formatWithUnit(end.point, value.unit)}
-              </Text>
-            ) : null}
-            {hovered() !== null ? (
-              <View
-                class={cx(
-                  "pointer-events-none absolute top-0 z-10 gap-0.5 rounded-lg border border-interactive-border bg-surface-elevated px-2 py-1.5 shadow-md",
-                  (hovered() ?? 0) / Math.max(1, labels.length - 1) > 0.5 ? "-translate-x-full -ms-2" : "ms-2",
-                  META,
-                )}
-                style={{
-                  left: `${xShare(hovered() ?? 0) * 100}%`,
-                  width: "max-content",
-                  maxWidth: Math.max(0, plotWidth() * Math.max((hovered() ?? 0) / Math.max(1, labels.length - 1), 1 - (hovered() ?? 0) / Math.max(1, labels.length - 1)) - 8),
-                }}
-              >
-                <Text class="font-medium">{labels[hovered() ?? 0] ?? ""}</Text>
-                {series.map((item, seriesIndex) => {
-                  const point = item.values[hovered() ?? 0];
-                  return (
-                    <View class={cx("flex-row items-center gap-1.5", dimmedSeries(seriesIndex) && "opacity-40")}>
-                      <View class="size-2 shrink-0 rounded-full" style={{ backgroundColor: seriesColor(seriesIndex) }} />
-                      {series.length > 1 ? <Text class="min-w-0 truncate text-muted-foreground">{item.name}</Text> : null}
-                      <Text class="ms-auto ps-2 tabular-nums">{point === null || point === undefined ? "–" : formatWithUnit(point, value.unit)}</Text>
-                    </View>
-                  );
-                })}
-              </View>
-            ) : null}
-          </View>
-        </View>
-        <View class={cx("relative h-4 text-muted-foreground", META)} style={{ direction: "ltr" }}>
-          {axisLabels.map(({ label, index }) => (
-            <Text
-              class={cx(
-                "absolute top-0 whitespace-nowrap",
-                index === 0 ? "translate-x-0" : index === labels.length - 1 ? "-translate-x-full" : "-translate-x-1/2",
-              )}
-              style={{ left: `${xShare(index) * 100}%` }}
-            >
-              {label}
-            </Text>
-          ))}
-        </View>
-      </ChartFrame>
     );
   };
 }
@@ -1369,6 +952,9 @@ const renderers = {
   Steps,
   BarChart,
   LineChart,
+  Heatmap,
+  Waterfall,
+  Gantt,
   Choice: BlockChoice,
   Input,
   DateInput,
@@ -1378,7 +964,7 @@ const renderers = {
 
 const drawn = blockName.extract([
   "Stack", "Row", "Card", "Tabs", "Details", "Text", "Badge", "Callout", "KeyValue", "Table", "Stat", "Progress", "Steps", "BarChart",
-  "LineChart", "Choice", "Input", "DateInput", "Slider", "Button",
+  "LineChart", "Heatmap", "Waterfall", "Gantt", "Choice", "Input", "DateInput", "Slider", "Button",
 ]);
 
 const stringEntry = zod.string();
@@ -1454,7 +1040,6 @@ export type UiBlockProps = {
   offline?: boolean;
   extensionBlocks?: ExtensionBlocks;
   directory?: string;
-  seriesColors?: SeriesColors;
   marginClass?: string;
   textClass?: string;
   testID?: string;
@@ -1753,80 +1338,78 @@ export function UiBlock(props: UiBlockProps) {
         <SurfaceContext.Provider value={surface}>
         <TestIDContext.Provider value={props.testID}>
         <DirectoryContext.Provider value={props.directory ?? ""}>
-          <SeriesColorContext.Provider value={props.seriesColors ?? defaultSeriesColor}>
-            <OfflineContext.Provider value={offline}>
-              <FormContext.Provider value={form}>
-                <SlotContext.Provider value={slot}>
-                  <ExtensionBlocksContext.Provider value={extensionContext}>
-                    <WaitingFormContext.Provider value={waitingForm}>
-                      <Node value={parsedNow.root} />
-                    </WaitingFormContext.Provider>
-                  </ExtensionBlocksContext.Provider>
-                </SlotContext.Provider>
-              </FormContext.Provider>
-              {showNote && !slot && noteElement && !sendInTabs ? (
-                <View class="mt-2 gap-2">
-                  {noteElement}
-                  {noteOnly ? <View>{noteOnly}</View> : null}
-                </View>
-              ) : null}
-              {sendBelow || props.actions ? (
-                <View class="mt-2 flex-row flex-wrap items-center gap-2">
-                  {sendBelow ? (
-                    <FormContext.Provider value={form}>
-                      <BlockButton props={sendBelow} />
-                    </FormContext.Provider>
-                  ) : null}
-                  {props.actions ? <View class={cx("flex-row items-center", (disabled() || offline()) && "opacity-50")}>{props.actions}</View> : null}
-                </View>
-              ) : null}
-              {replyForm && !sent() ? (
-                <View class="mt-2">
+          <OfflineContext.Provider value={offline}>
+            <FormContext.Provider value={form}>
+              <SlotContext.Provider value={slot}>
+                <ExtensionBlocksContext.Provider value={extensionContext}>
+                  <WaitingFormContext.Provider value={waitingForm}>
+                    <Node value={parsedNow.root} />
+                  </WaitingFormContext.Provider>
+                </ExtensionBlocksContext.Provider>
+              </SlotContext.Provider>
+            </FormContext.Provider>
+            {showNote && !slot && noteElement && !sendInTabs ? (
+              <View class="mt-2 gap-2">
+                {noteElement}
+                {noteOnly ? <View>{noteOnly}</View> : null}
+              </View>
+            ) : null}
+            {sendBelow || props.actions ? (
+              <View class="mt-2 flex-row flex-wrap items-center gap-2">
+                {sendBelow ? (
+                  <FormContext.Provider value={form}>
+                    <BlockButton props={sendBelow} />
+                  </FormContext.Provider>
+                ) : null}
+                {props.actions ? <View class={cx("flex-row items-center", (disabled() || offline()) && "opacity-50")}>{props.actions}</View> : null}
+              </View>
+            ) : null}
+            {replyForm && !sent() ? (
+              <View class="mt-2">
+                <UiButton
+                  testID={part("send")}
+                  class="w-fit"
+                  label={t("chat.uiBlock.send")}
+                  disabled={disabled() || offline() || (!hasValue && !(frame && trimmedNote()))}
+                  onPress={() => sendReply(untracked(chosen))}
+                />
+              </View>
+            ) : null}
+            {currentHost.kind === "reply" && frame && trimmedNote() && !sent() && !replyForm ? (
+              <View class="mt-2">
+                <UiButton class="w-fit" label={t("chat.uiBlock.send")} disabled={disabled() || offline()} onPress={() => sendReply(untracked(chosen))} />
+              </View>
+            ) : null}
+            {replyForm || ((decisionCount > 0 || frame) && currentHost.kind === "reply" && (currentHost.submit || sent())) ? (
+              <View testID={part("status")} accessibilityLiveRegion="polite" class={cx("mt-1 min-h-6 flex-row items-center gap-2 text-muted-foreground", META)}>
+                {failed() && (!replyForm || hasValue || frame) ? (
+                  <Text class="text-status-error">{t("chat.uiBlock.sendFailed")}</Text>
+                ) : sent() ? (
+                  <Text>{t("chat.uiBlock.sent")}</Text>
+                ) : chosen().size > 0 && decisionCount > 1 ? (
+                  <Text>{t("chat.uiBlock.chosenCount", { count: chosen().size, total: decisionCount })}</Text>
+                ) : null}
+                {canSendChosen ? (
                   <UiButton
-                    testID={part("send")}
-                    class="w-fit"
-                    label={t("chat.uiBlock.send")}
-                    disabled={disabled() || offline() || (!hasValue && !(frame && trimmedNote()))}
+                    variant="ghost"
+                    size="xs"
+                    class="text-foreground/80 hover:bg-transparent hover:text-foreground"
+                    label={t("chat.uiBlock.sendChosen")}
+                    disabled={disabled() || offline()}
                     onPress={() => sendReply(untracked(chosen))}
                   />
-                </View>
-              ) : null}
-              {currentHost.kind === "reply" && frame && trimmedNote() && !sent() && !replyForm ? (
-                <View class="mt-2">
-                  <UiButton class="w-fit" label={t("chat.uiBlock.send")} disabled={disabled() || offline()} onPress={() => sendReply(untracked(chosen))} />
-                </View>
-              ) : null}
-              {replyForm || ((decisionCount > 0 || frame) && currentHost.kind === "reply" && (currentHost.submit || sent())) ? (
-                <View testID={part("status")} accessibilityLiveRegion="polite" class={cx("mt-1 min-h-6 flex-row items-center gap-2 text-muted-foreground", META)}>
-                  {failed() && (!replyForm || hasValue || frame) ? (
-                    <Text class="text-status-error">{t("chat.uiBlock.sendFailed")}</Text>
-                  ) : sent() ? (
-                    <Text>{t("chat.uiBlock.sent")}</Text>
-                  ) : chosen().size > 0 && decisionCount > 1 ? (
-                    <Text>{t("chat.uiBlock.chosenCount", { count: chosen().size, total: decisionCount })}</Text>
-                  ) : null}
-                  {canSendChosen ? (
-                    <UiButton
-                      variant="ghost"
-                      size="xs"
-                      class="text-foreground/80 hover:bg-transparent hover:text-foreground"
-                      label={t("chat.uiBlock.sendChosen")}
-                      disabled={disabled() || offline()}
-                      onPress={() => sendReply(untracked(chosen))}
-                    />
-                  ) : null}
-                </View>
-              ) : null}
-              {parsedNow.dropped.length > 0 ? (
-                <View class="mt-2">
-                  <NotDrawn source={props.source} errors={parsedNow.dropped} partial />
-                </View>
-              ) : null}
-              {parsedNow.unused.length > 0 ? (
-                <Text class={cx("mt-2 text-muted-foreground", META)}>{t("chat.uiBlock.unusedNames", { names: parsedNow.unused.join(", ") })}</Text>
-              ) : null}
-            </OfflineContext.Provider>
-          </SeriesColorContext.Provider>
+                ) : null}
+              </View>
+            ) : null}
+            {parsedNow.dropped.length > 0 ? (
+              <View class="mt-2">
+                <NotDrawn source={props.source} errors={parsedNow.dropped} partial />
+              </View>
+            ) : null}
+            {parsedNow.unused.length > 0 ? (
+              <Text class={cx("mt-2 text-muted-foreground", META)}>{t("chat.uiBlock.unusedNames", { names: parsedNow.unused.join(", ") })}</Text>
+            ) : null}
+          </OfflineContext.Provider>
         </DirectoryContext.Provider>
         </TestIDContext.Provider>
         </SurfaceContext.Provider>
