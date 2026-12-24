@@ -649,7 +649,7 @@ export function ReferenceFilterPanel(props: ReferenceFilterPanelProps) {
         class={cx(dropdownTriggerVariants({ size: props.mobile ? "mobile" : "default" }), "min-w-0 shrink-0", props.mobile ? "max-w-[45%]" : "max-w-[288px]")}
       >
         <DropdownTriggerEdges />
-        <View class="min-w-0 flex-row items-center gap-1.5">
+        <View class="min-w-0 shrink flex-row items-center gap-1.5">
           <Icon name="filter-3" class="size-4 shrink-0 text-muted-foreground" />
           {props.summary ? <Text testID={id("summary")} class="min-w-0 shrink truncate">{props.summary}</Text> : <View />}
         </View>

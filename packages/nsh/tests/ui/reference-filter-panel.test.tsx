@@ -50,6 +50,21 @@ describe("ReferenceFilterPanel", () => {
     });
   }
 
+  test("a long summary stays inside its trigger, leaving React's room for the arrow", async () => {
+    const app = await openFixture();
+    const bounds = (part: string) => {
+      const node = reactDark.nodes.find((entry: { testID: string | null }) => entry.testID === part);
+      if (!node) throw new Error(`React did not render ${part}`);
+      return node.bounds;
+    };
+    const trigger = app.layout("id:filter-long");
+    const summary = app.layout("id:filter-long-summary");
+    if (!trigger || !summary) throw new Error("the long filter was not laid out");
+    expect(trigger.width).toBe(bounds("filter-long").width);
+    expect(summary.width).toBe(bounds("filter-long-summary").width);
+    expect(summary.x - trigger.x).toBe(bounds("filter-long-summary").x - bounds("filter-long").x);
+  });
+
   test("styles and names the triggers as buttons and reports the active icon filter as pressed", async () => {
     const app = await openFixture();
     expect(app.accessibility("id:filter-full")).toMatchObject({ role: "button", label: "Filters", disabled: false, expanded: false });
