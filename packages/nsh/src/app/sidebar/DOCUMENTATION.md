@@ -129,6 +129,9 @@ there, unless the focus has moved since (`search-request.ts`).
 - `pages.ts` lists the Pages section's built-in pages from the UI store and the
   active guests' pages (`useGuestPages`), in the stored order and without
   hidden pages.
+- A machine checkout revealed from Settings (`useOnMachineCheckoutReveal`) resets the search in `index.tsx`,
+  `collection.ts` expands its section and project (`useRevealMachineCheckoutInTree`), and the list scrolls to it
+  (`ui/machine-checkout-scroll.ts`), on desktop and phone.
 - `search.ts` runs React's sidebar search: `useSidebarConversationSearch`
   over the native, chat and archived sessions (title and content matches,
   active and archived pages, the search-in scope through `searchScopeQuery`),

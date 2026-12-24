@@ -3,6 +3,7 @@ import { cleanup, Clipboard, effect, openUrl, signal, untracked } from "nsh";
 import { closeNewFolderRequest, useNewFolderRequest } from "@/components/session/sidebar/folders/newFolderRequest";
 import { effectiveSearchScope, useSearchScopes } from "@/components/search/searchScopes";
 import { closePinListRequest, createPinListWithSection, useSidebarSectionsUiStore } from "@/components/session/sidebar/sections/sectionActions";
+import { useOnMachineCheckoutReveal } from "@/hooks/useMachineCheckoutNavigation";
 import type { SearchScope } from "@/lib/search/omniQuery";
 import { useEnterpriseMode } from "@/stores/useEnterprisePolicyStore";
 import { useProjectsStore } from "@/stores/useProjectsStore";
@@ -76,6 +77,11 @@ export function SidebarScreen(props: SidebarScreenProps) {
   const scope = signal<SearchScope>("everything");
   const scopes = useHook(() => useSearchScopes());
   const effectiveScope = (value: SearchScope) => effectiveSearchScope(value, scopes());
+  const resetSearch = () => {
+    query.set("");
+    scope.set("everything");
+  };
+  useHook(() => useOnMachineCheckoutReveal(resetSearch));
   const searchValue = () => untracked(query);
   const view = sidebarProjectView(() => projects().map(({ id }) => id));
   const actions = sidebarActions(props);
@@ -166,10 +172,7 @@ export function SidebarScreen(props: SidebarScreenProps) {
             if (!text) scope.set("everything");
           },
           setScope: scope.set,
-          reset: () => {
-            query.set("");
-            scope.set("everything");
-          },
+          reset: resetSearch,
           effectiveScope,
           scopes: scopes(),
         }}

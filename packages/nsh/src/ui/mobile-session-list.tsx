@@ -43,6 +43,7 @@ import { select, track } from "../state/bind";
 import { useHook } from "../state/hooks/use-hook";
 import { liveRow } from "./live-row";
 import type { RowOf } from "./live-row";
+import { scrollToMachineCheckout, type SidebarScrollRequest } from "./machine-checkout-scroll";
 import { MobileShowControl } from "./mobile-row-parts";
 import { MobileFolderRow, MobileGroupHeader, MobileProjectHeader, MobileProjectsCaption, MobileStatusRow, MobileZoneHeader } from "./mobile-section-rows";
 import type { MobileSidebarProjectActions, MobileSidebarRows } from "./mobile-section-rows";
@@ -186,7 +187,7 @@ const textInset = (row: RowOf<"status"> | RowOf<"show-control">) => row.flat ? F
 
 export function MobileSessionList(props: MobileSessionListProps) {
   const scrollElement = signal<ScrollRef | null>(null);
-  const scrollRequest = signal<{ index: number; id: number } | null>(null);
+  const scrollRequest = signal<SidebarScrollRequest | null>(null);
   const focus = select(useSidebarSectionsUiStore, (state) => state.focus);
   const close = () => props.closeSidebar?.();
   const pinnedRowIndexes = () => {
@@ -211,6 +212,7 @@ export function MobileSessionList(props: MobileSessionListProps) {
       if (index >= 0) scrollRequest.set({ index, id: openId });
     });
   });
+  scrollToMachineCheckout(() => props.model.rowModel, scrollElement, scrollRequest.set);
 
   const controlID = (row: SessionSidebarRow, index = 0) => props.testID ? `${props.testID}-${row.key}-control-${index}` : undefined;
   const render = (item: () => SessionSidebarRow): JSX.Element => {

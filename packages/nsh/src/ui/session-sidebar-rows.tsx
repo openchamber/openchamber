@@ -6,6 +6,7 @@ import type { SessionTreeGuide } from "@/components/session/sidebar/sessions/ses
 
 import { trace } from "../testbuild/trace";
 import { ListedSessionRow } from "./listed-session-row";
+import type { SidebarScrollRequest } from "./machine-checkout-scroll";
 import { SessionTreeGuides } from "./session-tree-guides";
 
 export type SessionSidebarHeldRow = { key: string; offset: number };
@@ -26,7 +27,7 @@ type Props<Row extends SessionSidebarRowLike> = {
   onFirstVisibleIndexChange: (index: number) => void;
   onVisibleSessionRow?: () => void;
   guideSlotStartPx?: number;
-  scrollRequest?: { index: number; id: number } | null;
+  scrollRequest?: SidebarScrollRequest | null;
   projectDivider?: boolean;
   getStickyHeaderHeight?: (scrollElement: ScrollRef) => number;
   heldRowRef?: { current: SessionSidebarHeldRow | null };
@@ -45,7 +46,7 @@ export function SessionSidebarRows<Row extends SessionSidebarRowLike = SessionSi
     if (!request || !props.scrollElement) return;
     // The look tells an app scroll of the list from the test agent's by these lines.
     trace("sidebar", "scroll-request", { index: request.index, id: request.id });
-    untracked(() => list?.scrollToIndex({ index: request.index, viewPosition: 0.5 }));
+    untracked(() => list?.scrollToIndex({ index: request.index, viewPosition: request.viewPosition ?? 0.5 }));
   });
 
   effect(() => {

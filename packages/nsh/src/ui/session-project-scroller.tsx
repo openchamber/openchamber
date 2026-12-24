@@ -26,6 +26,7 @@ import { RemoteSessionRowHost } from "./remote-session-row-host";
 import { RowDragPreview } from "./row-drag-preview";
 import { RunSidebarRowHost } from "./work-row-hosts";
 import { ScrollableOverlay } from "./scrollable-overlay";
+import { scrollToMachineCheckout, type SidebarScrollRequest } from "./machine-checkout-scroll";
 import { SessionDraftRow } from "./session-draft-row";
 import { sessionDraftRowActions } from "./session-draft-row-actions";
 import { DroppableFolderWrapper, SessionFolderDndScope, SessionFolderOwnersProvider } from "./session-folder-dnd";
@@ -125,6 +126,8 @@ export function SessionProjectScroller(props: SessionProjectListProps) {
   const firstVisible = signal(0);
   const focus = signal<string | null>(null);
   const scrollRef = signal<ScrollRef | null>(null);
+  const scrollRequest = signal<SidebarScrollRequest | null>(null);
+  scrollToMachineCheckout(() => props.model.rowModel, scrollRef, scrollRequest.set);
   const confirm = useConfirmDialog({ cancel: t("settings.common.actions.cancel") }, props.testID ? `${props.testID}-archive` : undefined);
   const rowModel = () => props.model.rowModel;
   const sortGroups = computed(() => {
@@ -684,7 +687,7 @@ export function SessionProjectScroller(props: SessionProjectListProps) {
           >
             <SessionSidebarRows testID={tracing("sidebar") ? "sidebar-rows" : undefined} model={rowModel()} scrollElement={scrollRef()} pinnedRowIndexes={pinnedRows()} renderRow={renderListRow}
               stickyHeaderIndices={zoneHeaders.stickyHeaderIndices()} renderHeaderFade={renderOutgoingHeader}
-              onFirstVisibleIndexChange={firstVisible.set} onVisibleSessionRow={props.actions.onVisibleSessionRow} heldRowRef={heldRowRef} sectionSpacingAfter={sectionSpacingAfter} projectDivider={!props.view.isVSCode} />
+              onFirstVisibleIndexChange={firstVisible.set} onVisibleSessionRow={props.actions.onVisibleSessionRow} heldRowRef={heldRowRef} scrollRequest={scrollRequest()} sectionSpacingAfter={sectionSpacingAfter} projectDivider={!props.view.isVSCode} />
           </SessionFolderDndScope>
         </SessionFolderOwnersProvider>
       </ScrollableOverlay>

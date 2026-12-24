@@ -406,6 +406,7 @@ export function sidebarZones(input: SidebarZonesInput) {
       const groups = draft.grouping === "project" ? membership().projectGroups : membership().custom;
       return groups.get(draft.id)?.length ?? 0;
     },
+    projectGroups: () => membership().projectGroups,
     timeEntries,
     draftsByGroupKey: () => draftPlacement().byGroupKey,
     worktreeArchiveAnchors: () => worktreeArchive().anchors,

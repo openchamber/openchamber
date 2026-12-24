@@ -2,12 +2,14 @@ import { cleanup, computed, createMotion, effect, keyboardFrame, keymap, PanResp
 import type { GestureResponderEvent, JSX } from "nsh";
 import { Dialog } from "nsh/base";
 import type { ContentSearchStatus } from "@/hooks/useConversationSearch";
+import { useOnMachineCheckoutReveal } from "@/hooks/useMachineCheckoutNavigation";
 import { normalizePath } from "@/lib/pathNormalization";
 import type { SearchScope } from "@/lib/search/omniQuery";
 import type { ProjectSortOrder } from "@/stores/useSessionDisplayStore";
 import type { WorktreeMetadata } from "@/types/worktree";
 
 import { direction, t } from "../lib/i18n";
+import { useHook } from "../state/hooks/use-hook";
 import { TooltipLabelWithShortcut } from "./action-toolbar/action-toolbar";
 import { Button } from "./button";
 import { DirectoryExplorerDialog } from "./directory-explorer-dialog";
@@ -145,6 +147,7 @@ export function MobileSessionsSheet(props: MobileSessionsSheetProps) {
     if (!value) scope.set("everything");
     else props.clearAttentionFocus?.();
   };
+  useHook(() => useOnMachineCheckoutReveal(() => changeQuery("")));
   const toggleSearch = () => {
     if (searchOpen()) changeQuery("");
     searchOpen.set(!searchOpen());

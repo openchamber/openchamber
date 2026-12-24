@@ -1,6 +1,7 @@
 import type { DirectorySessions } from "openchamber-native";
 import { effect, signal, untracked, type Accessor } from "nsh";
 
+import { useRevealMachineCheckoutInTree } from "@/hooks/useMachineCheckoutNavigation";
 import type { Session } from "@/lib/opencode/model";
 import type { SessionGroup, SessionNode } from "@/components/session/sidebar/types";
 import {
@@ -340,6 +341,7 @@ export function sidebarCollection(input: SidebarCollectionInput) {
     timeGrouping: () => sidebarGrouping() === "time",
   });
   zonesReady.set(zones);
+  useHook(() => useRevealMachineCheckoutInTree(projectSections(), zones.projectGroups(), input.view.state(), input.view.actions));
   const groupStatusByKey = sidebarGroupStatus({
     sections: projectSections,
     chatGroup: () => zones.chatGroup(),
