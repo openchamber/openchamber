@@ -1,3 +1,4 @@
+import "../../src/host/install";
 import { host, signal, View } from "nsh";
 
 import type { InputHistoryScope } from "@/lib/inputHistoryScope";

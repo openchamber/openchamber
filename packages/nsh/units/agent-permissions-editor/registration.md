@@ -48,6 +48,10 @@ import { AgentPermissionsEditorFixture } from "./agent-permissions-editor";
 | `mcpServers` | `selectMcpServersForDirectory(useMcpConfigStore state, directory)` (`stores/useMcpConfigStore.ts`); absent, no MCP rows |
 | `mcpStatus` | `useMcpStore.getStatusForDirectory(directory)` (`stores/useMcpStore.ts`); absent, no status pills |
 
+## Row text
+
+A browser never shrinks a row's text below its longest word, while NSH would break the word. `RowText` draws a hidden copy with one word a line and uses its width as the text's minimum width. Headless runs use approximate glyph widths, so rows that wrap can take fewer lines there than live.
+
 ## Needs from other units
 
 - `settings-section`: `SettingsSection` with `title`, `settingsItem`, `info`, `contentClass` (React's `contentClassName`), `testID` and children; `SettingsChipGroup` with `value`, `options` (`{ value, label }`), `onChange`, `accessibilityLabel` (React's `aria-label`) and `testID`; `SETTINGS_FIELD_LABEL_CLASS` and `SETTINGS_HELPER_CLASS` as NSH classes.

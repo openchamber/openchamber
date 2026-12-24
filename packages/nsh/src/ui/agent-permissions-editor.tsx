@@ -119,6 +119,27 @@ const effectOfChip = (value: ChipValue): PermissionEffect | null => (value === '
 const patternEffectOfChip = (value: ChipValue, fallback: PermissionEffect): PermissionEffect =>
   value === 'inherit' ? fallback : value;
 
+function RowText(props: { text: string; class: string; testID?: string }) {
+  const floor = signal<number | undefined>(undefined);
+  const words = () => props.text.split(/\s+|(?<=-)/).filter(Boolean);
+  return (
+    <>
+      <Text testID={props.testID} class={cx(words().length > 1 ? "shrink" : "shrink-0", props.class)} style={{ minWidth: floor() }}>
+        {props.text}
+      </Text>
+      <If when={words().length > 1}>
+        <Text
+          class={cx("pointer-events-none absolute start-0 top-0 h-0 whitespace-pre opacity-0", props.class)}
+          accessibilityElementsHidden
+          onLayout={({ bounds }) => floor.set(Math.ceil(bounds.size.width))}
+        >
+          {words().join("\n")}
+        </Text>
+      </If>
+    </>
+  );
+}
+
 export function AgentPermissionsEditor(props: AgentPermissionsEditorProps) {
   const globalRules = signal<PermissionRule[]>([]);
   const baseline = signal<PermissionModel>(emptyModel());
@@ -287,33 +308,38 @@ export function AgentPermissionsEditor(props: AgentPermissionsEditorProps) {
             testID={rowID("toggle")}
             role="button"
             onPress={supportsPatterns() ? () => setExpanded(row.actionKey(), !isExpanded()) : undefined}
-            class={cx("flex min-w-0 items-center gap-1.5 text-start", !supportsPatterns() && "cursor-default")}
+            class={cx("flex min-w-0 shrink items-center gap-1.5 text-start", !supportsPatterns() && "cursor-default")}
             accessibilityState={{ expanded: supportsPatterns() ? isExpanded() : undefined }}
           >
             <Icon
               name={shownExpanded() ? 'arrow-down-s' : 'arrow-right-s'}
               class={cx("h-3.5 w-3.5 shrink-0 text-muted-foreground", !supportsPatterns() && "opacity-0")}
             />
-            <Text testID={rowID("label")} class={SETTINGS_FIELD_LABEL_CLASS}>{row.label()}</Text>
-            <Text testID={rowID("key")} class={`${MICRO_CLASS} font-mono text-muted-foreground`}>{row.actionKey()}</Text>
+            <RowText testID={rowID("label")} text={row.label()} class={SETTINGS_FIELD_LABEL_CLASS} />
+            <RowText testID={rowID("key")} text={row.actionKey()} class={`${MICRO_CLASS} font-mono text-muted-foreground`} />
             <If when={row.statusLabel()}>
               {(label) => (
-                <Text testID={rowID("status")} class={`${MICRO_CLASS} rounded bg-muted px-1 text-muted-foreground`}>{label()}</Text>
+                <RowText testID={rowID("status")} text={label()} class={`${MICRO_CLASS} rounded bg-muted px-1 text-muted-foreground`} />
               )}
             </If>
             <If when={state().effect === null}>
-              <Text testID={rowID("hint")} class={`${MICRO_CLASS} text-muted-foreground`}>
-                {t('settings.agents.page.permissionsEditor.effectiveHint', { action: effectLabel(effectiveFor(row.actionKey())) })}
-              </Text>
+              <RowText
+                testID={rowID("hint")}
+                text={t('settings.agents.page.permissionsEditor.effectiveHint', { action: effectLabel(effectiveFor(row.actionKey())) })}
+                class={`${MICRO_CLASS} text-muted-foreground`}
+              />
             </If>
             <If when={state().patterns.length > 0}>
-              <Text testID={rowID("count")} class={`${MICRO_CLASS} rounded bg-muted px-1 text-muted-foreground`}>
-                {t('settings.agents.page.permissionsEditor.ruleCount', { count: String(state().patterns.length) })}
-              </Text>
+              <RowText
+                testID={rowID("count")}
+                text={t('settings.agents.page.permissionsEditor.ruleCount', { count: String(state().patterns.length) })}
+                class={`${MICRO_CLASS} rounded bg-muted px-1 text-muted-foreground`}
+              />
             </If>
           </View>
           <SettingsChipGroup
             testID={rowID("chips")}
+            class="shrink"
             value={state().effect ?? 'inherit'}
             options={chipOptions(t('settings.agents.page.permissionsEditor.action.inherit'))}
             onChange={(next: ChipValue) => setKeyEffect(row.actionKey(), effectOfChip(next))}

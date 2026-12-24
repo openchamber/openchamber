@@ -66,7 +66,6 @@ export function SelectionQuickRepliesField(props: { testID?: string }) {
   return (
     <SettingsStackedField
       testID={props.testID}
-      class="pt-3"
       label={t("settings.openchamber.visual.field.selectionQuickReplies")}
       info={t("settings.openchamber.visual.field.selectionQuickRepliesInfo")}
       settingsItem="chat.selection-quick-replies"

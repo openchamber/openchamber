@@ -1,5 +1,6 @@
 import { signal, Text, View } from "nsh";
 
+import { canCopyImageToClipboard } from "@/components/chat/message/imageExportTarget";
 import type { ChatSettingsTab } from "@/components/sections/openchamber/chatSettingsTabs";
 import { MAX_INPUT_HISTORY_LIMIT, MIN_INPUT_HISTORY_LIMIT, isInputHistoryLimit } from "@/lib/inputHistoryScope";
 import type { InputHistoryScope } from "@/lib/inputHistoryScope";
@@ -7,12 +8,11 @@ import { deleteMessageSearchIndex, readMessageSearchStatus } from "@/lib/message
 import { updateDesktopSettings } from "@/lib/persistence";
 import type { FollowUpBehavior } from "@/stores/messageQueueStore";
 import { useUIStore } from "@/stores/useUIStore";
-import type { ChatWidth, DocumentAttachBehavior, LargeTextPasteBehavior } from "@/stores/useUIStore";
+import type { ChatWidth, DocumentAttachBehavior, ImageExportTarget, LargeTextPasteBehavior } from "@/stores/useUIStore";
 
 import { t, translate } from "../lib/i18n";
 import type { I18nKey } from "../lib/i18n";
 import { select } from "../state/bind";
-import { Input } from "./input/input";
 import { JevAccessNote } from "./jev-access-note";
 import { MessageSearchSettings } from "./message-search-settings";
 import { NumberInput } from "./number-input/number-input";
@@ -31,7 +31,6 @@ import {
   SettingsRadioGroup,
   SettingsRadioOption,
   SettingsSection,
-  SettingsStackedField,
 } from "./settings-section";
 import { SortableTabsStrip } from "./sortable-tabs-strip";
 
@@ -106,6 +105,12 @@ const DOCUMENT_ATTACH_BEHAVIOR_OPTIONS: ChipOption<DocumentAttachBehavior>[] = [
   { id: "convert", labelKey: "settings.openchamber.visual.option.documentAttach.convert.label" },
 ];
 
+const IMAGE_EXPORT_TARGET_OPTIONS: ChipOption<ImageExportTarget>[] = [
+  { id: "file", labelKey: "settings.openchamber.visual.option.imageExportTarget.file.label" },
+  { id: "clipboard", labelKey: "settings.openchamber.visual.option.imageExportTarget.clipboard.label" },
+  { id: "both", labelKey: "settings.openchamber.visual.option.imageExportTarget.both.label" },
+];
+
 const TABS = ["messages", "composer", "assistance"] as const;
 
 const TAB_LABEL = {
@@ -121,6 +126,27 @@ const chipOptions = <T extends string>(options: ChipOption<T>[]) => options.map(
 const ui = <T,>(selector: (state: ReturnType<typeof useUIStore.getState>) => T) => select(useUIStore, selector);
 
 const store = () => useUIStore.getState();
+
+function ImagesSection() {
+  const imageExportTarget = ui((state) => state.imageExportTarget);
+  if (!canCopyImageToClipboard()) return null;
+  return (
+    <SettingsSection title={t("settings.layout.chat.section.images")} contentClass="gap-3">
+      <SettingsFieldRow
+        label={t("settings.openchamber.visual.field.imageExportTarget")}
+        info={t("settings.openchamber.visual.field.imageExportTargetInfo")}
+        settingsItem="chat.image-export"
+      >
+        <SettingsChipGroup
+          value={imageExportTarget()}
+          options={chipOptions(IMAGE_EXPORT_TARGET_OPTIONS)}
+          onChange={(target: ImageExportTarget) => store().setImageExportTarget(target)}
+          accessibilityLabel={t("settings.openchamber.visual.field.imageExportTargetAria")}
+        />
+      </SettingsFieldRow>
+    </SettingsSection>
+  );
+}
 
 function MessagesTab() {
   const messageSearchEnabled = ui((state) => state.messageSearchEnabled);
@@ -285,7 +311,6 @@ function MessagesTab() {
             info={t("settings.openchamber.visual.field.showSplitAssistantMessageActionsTooltip")}
             settingsItem="chat.inline-assistant-actions"
           />
-          <SelectionQuickRepliesField testID="chat-settings-selection-quick-replies" />
         </View>
       </SettingsSection>
 
@@ -349,6 +374,8 @@ function MessagesTab() {
         </View>
       </SettingsSection>
 
+      <ImagesSection />
+
       <MessageSearchSettings
         messageSearchEnabled={messageSearchEnabled()}
         setMessageSearchEnabled={(enabled) => store().setMessageSearchEnabled(enabled)}
@@ -397,6 +424,7 @@ function ComposerTab(outer: { settings: ChatSettingsProps }) {
   return (
     <>
       <SettingsSection title={t("settings.layout.chat.section.sending")} settingsItem="chat.composer" contentClass="gap-5">
+        <SelectionQuickRepliesField testID="chat-settings-selection-quick-replies" />
         <View>
           {isMobile() ? (
             <SettingsCheckboxRow
