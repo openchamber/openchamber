@@ -34,6 +34,10 @@ export function EnrolmentRequest(props: EnrolmentRequestProps) {
   const error = signal<string | null>(null);
   const name = () => props.request.deviceName ?? t("settings.account.storage.requests.unnamed");
   const match = () => props.request.match ?? null;
+  const choices = () => {
+    const current = match();
+    return current?.state === "choose" ? current.choices : null;
+  };
   const codeLabel = () => t("settings.account.storage.requests.codeLabel", { device: name() });
   const waiting = () => t("settings.account.storage.requests.matchWaiting", { device: name() });
   const approveDisabled = () => props.busy || code().replace(/[\s-]/g, "").length !== 12;
@@ -58,118 +62,114 @@ export function EnrolmentRequest(props: EnrolmentRequestProps) {
       <Text testID={id("title")} class="text-[13.5px] leading-[20px] text-surface-elevated-foreground">
         {t("settings.account.storage.requests.ask", { device: name() })}
       </Text>
-      {(() => {
-        const current = match();
-        if (current?.state === "choose") {
-          return (
-            <View class="gap-1.5">
-              <Text testID={id("status")} class={META}>
-                {t("settings.account.storage.requests.matchPick", { device: name() })}
-              </Text>
-              <View class="flex-row flex-wrap gap-2">
-                {current.choices.map((choice, index) => (
-                  <Button
-                    testID={id(`choice-${index}`)}
-                    size="sm"
-                    variant="outline"
-                    class={`font-mono tracking-widest ${FOCUS_FILL}`}
-                    disabled={props.busy}
-                    onPress={() => props.actions.onConfirmMatch(props.request, choice)}
-                    label={grouped(choice)}
-                  />
-                ))}
+      <If when={choices() !== null}>
+        <View class="gap-1.5">
+          <Text testID={id("status")} class={META}>
+            {t("settings.account.storage.requests.matchPick", { device: name() })}
+          </Text>
+          <View class="flex-row flex-wrap gap-2">
+            <Each of={choices() ?? []} key={(choice: string) => choice}>
+              {(choice, index) => (
                 <Button
-                  testID={id("none")}
+                  testID={id(`choice-${index()}`)}
                   size="sm"
-                  variant="ghost"
-                  class={FOCUS_FILL}
+                  variant="outline"
+                  class={`font-mono tracking-widest ${FOCUS_FILL}`}
                   disabled={props.busy}
-                  onPress={() => props.actions.onDeny(props.request)}
-                  label={t("settings.account.storage.requests.matchNone")}
+                  onPress={() => props.actions.onConfirmMatch(props.request, choice())}
+                  label={grouped(choice())}
                 />
-              </View>
-            </View>
-          );
-        }
-        return (
-          <>
-            {current?.state === "waiting" ? (
-              <Text testID={id("status")} class={META} accessibilityLabel={waiting()}>
-                {waiting()}<BusyDots />
-              </Text>
-            ) : current ? (
-              <Text testID={id("status")} class={META}>
-                {t(current.state === "lost"
-                  ? "settings.account.storage.requests.matchLost"
-                  : "settings.account.storage.requests.matchElsewhere")}
+              )}
+            </Each>
+            <Button
+              testID={id("none")}
+              size="sm"
+              variant="ghost"
+              class={FOCUS_FILL}
+              disabled={props.busy}
+              onPress={() => props.actions.onDeny(props.request)}
+              label={t("settings.account.storage.requests.matchNone")}
+            />
+          </View>
+        </View>
+      </If>
+      <If when={choices() === null}>
+        <If when={match()?.state === "waiting"}>
+          <Text testID={id("status")} class={META} accessibilityLabel={waiting()}>
+            {waiting()}<BusyDots />
+          </Text>
+        </If>
+        <If when={match() !== null && match()?.state !== "waiting"}>
+          <Text testID={id("status")} class={META}>
+            {t(match()?.state === "lost"
+              ? "settings.account.storage.requests.matchLost"
+              : "settings.account.storage.requests.matchElsewhere")}
+          </Text>
+        </If>
+        <View>
+          <View class="min-h-6 justify-center">
+            <Text class={META}>{codeLabel()}</Text>
+          </View>
+          <View class="flex-row flex-wrap items-center gap-2">
+            <Input
+              testID={id("code")}
+              label={codeLabel()}
+              value={code()}
+              onChange={changeCode}
+              onSubmit={approve}
+              placeholder="XXXX-XXXX-XXXX"
+              class="w-44"
+              inputClass="font-mono uppercase tracking-wider"
+            />
+            <Button
+              testID={id("approve")}
+              size="sm"
+              class={FOCUS_FILL}
+              disabled={approveDisabled()}
+              onPress={approve}
+              label={t("settings.account.storage.requests.approve")}
+            />
+            <If when={props.actions.onScan !== null}>
+              <Button
+                testID={id("scan")}
+                size="sm"
+                variant="outline"
+                class={FOCUS_FILL}
+                disabled={props.busy}
+                onPress={() => props.actions.onScan?.(props.request)}
+                label={t("settings.account.storage.requests.scan")}
+              />
+            </If>
+            <If when={match() === null}>
+              <Button
+                testID={id("match")}
+                size="sm"
+                variant="ghost"
+                class={FOCUS_FILL}
+                disabled={props.busy}
+                onPress={() => props.actions.onStartMatch(props.request)}
+                label={t("settings.account.storage.requests.match")}
+              />
+            </If>
+            <Button
+              testID={id("deny")}
+              size="sm"
+              variant="ghost"
+              class={FOCUS_FILL}
+              disabled={props.busy}
+              onPress={() => props.actions.onDeny(props.request)}
+              label={t("settings.account.storage.requests.deny")}
+            />
+          </View>
+          <View class="mt-1 min-h-4">
+            {error() ? (
+              <Text testID={id("error")} class="text-[12.5px] leading-[18px] text-status-error">
+                {error()}
               </Text>
             ) : null}
-            <View>
-              <View class="min-h-6 justify-center">
-                <Text class={META}>{codeLabel()}</Text>
-              </View>
-              <View class="flex-row flex-wrap items-center gap-2">
-                <Input
-                  testID={id("code")}
-                  label={codeLabel()}
-                  value={code()}
-                  onChange={changeCode}
-                  onSubmit={approve}
-                  placeholder="XXXX-XXXX-XXXX"
-                  class="w-44"
-                  inputClass="font-mono uppercase tracking-wider text-[13.5px]"
-                />
-                <Button
-                  testID={id("approve")}
-                  size="sm"
-                  class={FOCUS_FILL}
-                  disabled={approveDisabled()}
-                  onPress={approve}
-                  label={t("settings.account.storage.requests.approve")}
-                />
-                {props.actions.onScan ? (
-                  <Button
-                    testID={id("scan")}
-                    size="sm"
-                    variant="outline"
-                    class={FOCUS_FILL}
-                    disabled={props.busy}
-                    onPress={() => props.actions.onScan?.(props.request)}
-                    label={t("settings.account.storage.requests.scan")}
-                  />
-                ) : null}
-                {current ? null : (
-                  <Button
-                    testID={id("match")}
-                    size="sm"
-                    variant="ghost"
-                    class={FOCUS_FILL}
-                    disabled={props.busy}
-                    onPress={() => props.actions.onStartMatch(props.request)}
-                    label={t("settings.account.storage.requests.match")}
-                  />
-                )}
-                <Button
-                  testID={id("deny")}
-                  size="sm"
-                  variant="ghost"
-                  class={FOCUS_FILL}
-                  disabled={props.busy}
-                  onPress={() => props.actions.onDeny(props.request)}
-                  label={t("settings.account.storage.requests.deny")}
-                />
-              </View>
-              <View class="mt-1 min-h-4">
-                {error() ? (
-                  <Text testID={id("error")} class="text-[12.5px] leading-[18px] text-status-error">
-                    {error()}
-                  </Text>
-                ) : null}
-              </View>
-            </View>
-          </>
-        );
-      })()}
+          </View>
+        </View>
+      </If>
     </View>
   );
 }

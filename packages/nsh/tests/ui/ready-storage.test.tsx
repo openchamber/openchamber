@@ -71,4 +71,18 @@ describe("ReadyStorage", () => {
     const app = await open("sync-error");
     expect(app.texts()).toContain(t("settings.account.storage.status.error", { message: "The account server did not answer." }));
   });
+
+  test("a storage refresh keeps the typed approval code, and a wrong code says why", async () => {
+    const app = await open("requests");
+    const request = "id:ready-storage-requests";
+    const field = `${request} >> label:${t("settings.account.storage.requests.codeLabel", { device: "Робочий компʼютер" })}`;
+    await app.type(field, "K7Q2-M9XD");
+    await app.press(part("requests", "sync-now"));
+    expect(probeCount(app, "sync-now")).toBe(1);
+    expect(app.value(field)).toBe("K7Q2-M9XD");
+    await app.type(field, "-WRTA");
+    await app.submit(field);
+    await app.waitUntil(() => app.texts().includes("The code does not match."));
+    expect(app.value(field)).toBe("K7Q2-M9XD-WRTA");
+  });
 });

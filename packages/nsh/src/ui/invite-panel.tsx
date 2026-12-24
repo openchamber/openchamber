@@ -23,7 +23,7 @@ export function InvitePanel(props: InvitePanelProps) {
     const invitation = props.invitation;
     if (!invitation) {
       return (
-        <Button testID={props.testID} size="sm" variant="outline" disabled={props.busy} onPress={props.onOpen} label={t("settings.account.storage.invite.title")} />
+        <Button testID={props.testID} size="sm" variant="outline" class="self-start" disabled={props.busy} onPress={props.onOpen} label={t("settings.account.storage.invite.title")} />
       );
     }
     const time = dateToLocaleTimeString(new Date(invitation.expiresAt), locale(), { hour: "2-digit", minute: "2-digit" });
