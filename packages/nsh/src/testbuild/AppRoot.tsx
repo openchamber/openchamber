@@ -19,6 +19,8 @@ import { syncSessionList } from "../app/session-list-sync";
 import { followActiveProject } from "../app/projects/follow-active-project";
 import { useWorktreeTopology } from "../app/worktrees/worktree-topology";
 import { SidebarScreen } from "../app/sidebar";
+import { followNativeLists } from "../app/sidebar/native-loads";
+import { workspaceNative, type SidebarNative } from "../app/sidebar/native-source";
 import { AppShell } from "../app/shell";
 import { claimSessionReadAhead, hasWebSessionRoute, sessionReadAhead, watchWebSessionRoute } from "../app/web-session-route";
 import { watchWebSettingsRoute } from "../app/web-settings-route";
@@ -117,6 +119,15 @@ export function AppRoot(props: { onShowWired: () => void }) {
       ?? heldDirectories().get(id)?.directory
       ?? routeDirectory()
       ?? status().project;
+  });
+  const sidebarReady = signal(untracked(chromeReady));
+  const sidebarNative = signal<SidebarNative | undefined | null>(untracked(chromeReady) ? undefined : null);
+  if (untracked(sidebarNative) === null) {
+    void workspaceNative().then((native) => sidebarNative.set(native), () => sidebarNative.set(undefined));
+    followNativeLists(() => sidebarNative() ?? null);
+  }
+  effect(() => {
+    if (chromeReady() || (sessionId() && (draft() || live().failed || live().missing))) sidebarReady.set(true);
   });
   const draftDir = () => draftState().directoryOverride || sessionDirectory() || status().project;
   const directory = computed(() => (draft() ? draftDir() : sessionDirectory()));
@@ -329,14 +340,15 @@ export function AppRoot(props: { onShowWired: () => void }) {
         testID="shell"
         chromeReady={chromeReady}
         onOpenAppMenu={(point) => void desktopBridgeFor("main")?.invoke("desktop_show_app_menu", { ...point, locale: locale() })}
-        renderSidebar={(slot) => (
+        renderSidebar={(slot) => sidebarReady() && sidebarNative() !== null ? (
           <SidebarScreen
             testID="sidebar"
+            native={untracked(sidebarNative) ?? undefined}
             listControlsSlot={slot.listControlsSlot}
             onSelectSession={openSession}
             onAddProject={() => sessionEvents.requestDirectoryDialog()}
           />
-        )}
+        ) : null}
         center={<>{center()}{() => {
           const MultirunScreen = multirun()?.MultirunScreen;
           return MultirunScreen ? <MultirunScreen testID="multirun" /> : null;

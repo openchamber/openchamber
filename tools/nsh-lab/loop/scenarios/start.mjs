@@ -13,9 +13,52 @@ const api = async (state, method, path, body, directory = state.project) => {
   if (!response.ok) throw Error(`${method} ${path}: ${response.status} ${text.slice(0, 200)}`)
   return text ? JSON.parse(text).data : undefined
 }
+const watchPlaces = `(() => {
+  if (window !== window.top) return
+  const seen = window.__places = { chat: [], field: [], rows: {}, moved: [] }
+  const all = (root, out) => { for (const e of root.querySelectorAll("*")) { out.push(e); if (e.shadowRoot) all(e.shadowRoot, out) } return out }
+  const shown = (e) => { for (let n = e; n; n = n.parentElement ?? n.getRootNode().host ?? null) { const s = getComputedStyle(n); if (s.opacity === "0" || s.visibility === "hidden" || s.display === "none") return false } return true }
+  const text = (e) => [...e.childNodes].filter((n) => n.nodeType === 3).map((n) => n.data.trim()).join("")
+  const add = (list, box) => { const next = box.map(Math.round).join(); if (list.at(-1) !== next) list.push(next) }
+  const look = () => {
+    if (document.body) for (const e of all(document.body, [])) {
+      const b = e.getBoundingClientRect()
+      if (!b.width || !b.height) continue
+      const own = text(e)
+      if (own.includes(${JSON.stringify(ANSWER)}) && shown(e)) add(seen.chat, [b.left, b.width])
+      else if (e.matches("textarea, [contenteditable=true], [role=textbox]") && b.left > 330 && seen.chat.length && shown(e)) add(seen.field, [b.left, b.width])
+      else if (own.length > 6 && b.left > 4 && b.right < 330 && b.top > 60 && shown(e)) {
+        const top = Math.round(b.top)
+        if (seen.chat.length && seen.rows[own] !== undefined && Math.abs(seen.rows[own] - top) > 1) seen.moved.push([own, seen.rows[own], top])
+        seen.rows[own] = top
+      }
+    }
+    requestAnimationFrame(look)
+  }
+  requestAnimationFrame(look)
+})()`
+
 const selected = (side) => side.evaluate(`new URLSearchParams(location.search).get("session")`)
 
 export const scenarios = [{
+  name: "start without jumps",
+  run: async (side, { kind, note, shot, wait }) => {
+    await side.waitText(ANSWER)
+    const { client } = side.page
+    await client.send("Page.addScriptToEvaluateOnNewDocument", { source: watchPlaces })
+    await client.send("Page.reload")
+    const places = () => side.evaluate("window.__places ?? null").catch(() => null)
+    for (const deadline = Date.now() + 30_000; Date.now() < deadline && !(await places())?.chat.length;) await wait(50)
+    await shot("chat first")
+    await wait(6000)
+    const { chat, field, rows, moved } = await places()
+    if (chat.length === 0) throw Error("the chat never showed")
+    if (kind !== "react" && (chat.length > 1 || field.length > 1 || moved.length > 0)) throw Error(`the page jumped: ${JSON.stringify({ chat, field, moved: moved.slice(0, 5) })}`)
+    note("the chat shows", chat.length > 0)
+    note("the sidebar fills", Object.keys(rows).length > 3)
+    await shot("filled")
+  },
+}, {
   name: "start at a linked message",
   height: 560,
   setup: async ({ state }) => {

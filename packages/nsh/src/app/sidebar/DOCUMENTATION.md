@@ -11,6 +11,16 @@ admission; the sidebar shares an in-flight preview. Initial Git and grouped
 roots wait until the preview has a visible row and a display frame, or until
 the bounded fallback releases the load for an empty or hidden sidebar.
 
+On a web page whose address names a chat, `AppRoot` mounts `SidebarScreen` after
+that chat's first frame (`sidebarReady`), because building the rows would delay
+it. `AppRoot` has the native lists (`workspaceNative`) by then and passes them in,
+so the first frame has the preview's rows, if they have arrived, and nothing moves when they arrive
+(`start without jumps` in the lab's `start.mjs`). A failed, missing or
+empty chat, or a draft over it, mounts the sidebar at once, and 5 seconds is the
+limit. Until then `AppRoot` binds the lists itself (`followNativeLists`) for the
+header's title, and a session search asked for early opens once the sidebar is
+there, unless the focus has moved since (`search-request.ts`).
+
 - `collection.ts` builds the project tree: ownership, grouping, the row model,
   and the visibility actions (section and Projects headers fold, Show more and
   Show fewer) that React's scroller runs itself.

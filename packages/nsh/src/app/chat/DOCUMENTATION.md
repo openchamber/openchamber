@@ -59,7 +59,7 @@ The Rust engine owns the read (`ext/openchamber-native/src/sync`), with React's 
 
 A page whose address names a session reads its history as soon as the server is connected (`readRoutedSessionAhead`, `app/web-session-route.ts`), while the shell still mounts. `AppRoot` doesn't show that session until the route or the reader selects it (`claimSessionReadAhead`), because only then is its directory known: scroll memory, permissions and prompt contexts are kept per directory. Claiming opens the session again if the early read failed, as it does behind the sign-in, or if the chat lives outside the connected project. The phone layout doesn't read ahead.
 
-The panels, dialogs and session switcher wait for `onFirstTranscriptFrame`. It fires two frames after the rows can be seen, so not while `findingPlace` hides them.
+The panels, dialogs and session switcher wait for `onFirstTranscriptFrame`. It fires two frames after the rows can be seen, so not while `findingPlace` hides them. A loaded chat without messages has nothing to wait for.
 
 ## Where a session opens
 

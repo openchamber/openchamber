@@ -30,9 +30,9 @@ type NativeRequests = {
   tries: Signal<number>;
 };
 
-export function followNativeLoads(input: SidebarCollectionInput, goneDirectories: Signal<Set<string>>, baseKnown: Accessor<ReadonlySet<string>>) {
+export function followNativeLists(source: Accessor<SidebarNative | null>): void {
   effect(() => {
-    const native = input.native();
+    const native = source();
     if (!native) return;
     const entries = coalesceSidebarEntries(() => native, () => native.sessions().entries);
     const sessions = computed(() => ({ entries: sidebarSessionEntries(entries()) }));
@@ -53,6 +53,10 @@ export function followNativeLoads(input: SidebarCollectionInput, goneDirectories
       partitionWorktrees: partitionWorktreesByRegisteredProject,
     });
   });
+}
+
+export function followNativeLoads(input: SidebarCollectionInput, goneDirectories: Signal<Set<string>>, baseKnown: Accessor<ReadonlySet<string>>) {
+  followNativeLists(input.native);
   const storedArchive = select(useGlobalSessionsStore, (state) => state.archivedSessions);
   const requested = new WeakMap<SidebarNative, { connection: string; requests: NativeRequests }>();
   const requestsOf = (native: SidebarNative, connection: string): NativeRequests => {
