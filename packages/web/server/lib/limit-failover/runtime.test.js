@@ -996,6 +996,80 @@ describe('limit failover plugin', () => {
     expect(broadcastUiEvent).toHaveBeenCalledTimes(1);
   });
 
+  // A real runtime behind the plugin, with three accounts of one provider and the active one tracked.
+  const withThreeAccounts = async (run) => {
+    const plugin = await loadPlugin();
+    const { ctx, hooks } = createContext();
+    const accounts = [ACCOUNT_A, ACCOUNT_B, ACCOUNT_C];
+    let active = ACCOUNT_A.id;
+    ctx.integration.get.mockResolvedValue({ data: { id: 'anthropic', connections: accounts.map((account) => ({ type: 'credential', ...account })) } });
+    ctx.integration.connection.active.mockImplementation(async () => ({ type: 'credential', id: active }));
+    ctx.credential.activate.mockImplementation(async ({ credentialID }) => { active = credentialID; });
+    await plugin.setup(ctx);
+    const { runtime } = createRuntime();
+    const blamed = [];
+    await withCallbackEnv(async () => {
+      vi.stubGlobal('fetch', vi.fn(async (url, init) => {
+        const body = JSON.parse(init.body);
+        if (url.endsWith('/settle')) return new Response(JSON.stringify(runtime.settle(body.ticket, body.applied, body.borrowed)));
+        blamed.push(body.activeCredentialID);
+        return new Response(JSON.stringify(await runtime.decide(body)));
+      }));
+      const refuse = async (overrides) => {
+        const event = { ...retryEvent('provider.rate-limit'), attempt: 2, decision: { retry: true, delay: 90_000 }, ...overrides };
+        await hooks.retry(event);
+        return event.decision;
+      };
+      await run({ refuse, blamed, runtime, active: () => active });
+    });
+  };
+
+  it('blames only the account a summary was built with, however often OpenCode sends it again', async () => {
+    await withThreeAccounts(async ({ refuse, blamed, active }) => {
+      for (let attempt = 2; attempt <= 11; attempt += 1) {
+        expect(await refuse({ kind: 'compaction', attempt })).toEqual({ retry: true, delay: 90_000 });
+      }
+      expect(blamed).toEqual([ACCOUNT_A.id]);
+      expect(active()).toBe(ACCOUNT_B.id);
+
+      // The next turn runs on account two. When that one is refused, account three is still there.
+      expect(await refuse({ kind: 'primary', sessionID: 'ses_2' })).toEqual({ retry: true, delay: 0 });
+      expect(await refuse({ kind: 'primary', sessionID: 'ses_2', attempt: 3 })).toEqual({ retry: true, delay: 0 });
+      expect(active()).toBe(ACCOUNT_C.id);
+    });
+  });
+
+  it('counts the refusal of a new summary against the account it was built with', async () => {
+    await withThreeAccounts(async ({ refuse, blamed, active }) => {
+      await refuse({ kind: 'compaction', attempt: 2 });
+      await refuse({ kind: 'compaction', attempt: 3 });
+      await refuse({ kind: 'compaction', attempt: 2 });
+      expect(blamed).toEqual([ACCOUNT_A.id, ACCOUNT_B.id]);
+      expect(active()).toBe(ACCOUNT_C.id);
+    });
+  });
+
+  it('does not resend a summary that OpenCode gives up on, and judges the next one anew', async () => {
+    await withThreeAccounts(async ({ refuse, active }) => {
+      const limit = { kind: 'compaction', error: { type: 'provider.quota', message: 'usage limit' }, decision: { retry: false } };
+      expect(await refuse(limit)).toEqual({ retry: false });
+      expect(active()).toBe(ACCOUNT_B.id);
+      expect(await refuse({ ...limit, attempt: 3 })).toEqual({ retry: false });
+      expect(active()).toBe(ACCOUNT_C.id);
+    });
+  });
+
+  it('leaves the account another session moved to alone when an older summary is refused', async () => {
+    await withThreeAccounts(async ({ refuse, active }) => {
+      await refuse({ kind: 'primary', sessionID: 'ses_2' });
+      expect(active()).toBe(ACCOUNT_B.id);
+      for (let attempt = 2; attempt <= 4; attempt += 1) {
+        expect(await refuse({ kind: 'compaction', attempt })).toEqual({ retry: true, delay: 90_000 });
+      }
+      expect(active()).toBe(ACCOUNT_B.id);
+    });
+  });
+
   it("keeps OpenCode's decision for other errors, a 'none' answer, or a failed call", async () => {
     const plugin = await loadPlugin();
     const { ctx, hooks } = createContext();
