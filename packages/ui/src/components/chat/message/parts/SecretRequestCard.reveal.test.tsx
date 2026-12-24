@@ -371,7 +371,7 @@ test('a card keeps one status line under its actions in every connection state, 
   }
 });
 
-test('a value shown with the eye disappears as soon as its field locks, without the field turning into a password field while it is read-only, and comes back hidden once the route answers, with the draft kept', async () => {
+test('a value shown with the eye is hidden as soon as its field locks, the field turning into a password field while it is not read-only and keeping its draft, and stays hidden once the route answers', async () => {
   directory = '/project';
   const input = (container: HTMLDivElement) => container.querySelector<HTMLInputElement>('input[aria-label="chat.secretRequest.inputLabel"]')!;
   const eye = (container: HTMLDivElement) => container.querySelector<HTMLButtonElement>('button[aria-pressed]')!;
@@ -385,8 +385,12 @@ test('a value shown with the eye disappears as soon as its field locks, without 
 
         readConnection = locking;
         await endpointChanged();
-        expect(input(container).value).toBe('');
-        expect(input(container).type).toBe('text');
+        expect(input(container).type).toBe('password');
+        expect(input(container).readOnly).toBe(false);
+        expect(input(container).getAttribute('aria-disabled')).toBe('true');
+        expect(input(container).value).toBe('fixture-not-a-secret');
+        await typeInto(input(container), 'fixture-filled-in');
+        expect(input(container).value).toBe('fixture-not-a-secret');
 
         readConnection = async () => allowed;
         await endpointChanged();
