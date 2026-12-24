@@ -1,4 +1,4 @@
-import { cleanup, Clipboard, signal, Text, View, windowSize } from "nsh";
+import { cleanup, Clipboard, inputModality, signal, Text, View, windowSize } from "nsh";
 
 import type { GeneratedResult } from "@/components/chat/message/parts/generatedJsonResult";
 import { changeRequestCopy } from "@/lib/source-control/changeRequestCopy";
@@ -7,8 +7,7 @@ import type { ChangeRequestTerm } from "@/lib/source-control/providers/descripto
 import { t } from "../lib/i18n";
 import { Button } from "./button";
 import { Icon } from "./icon";
-import { rowTooltip } from "./row-tooltip";
-import { TOOLTIP_DELAY } from "./tooltip";
+import { Tooltip, useKeyboardHint } from "./tooltip";
 
 export type GeneratedJsonResultCardProps = {
   result: GeneratedResult;
@@ -32,21 +31,14 @@ async function copyToNativeClipboard(text: string): Promise<{ ok: boolean }> {
 
 export function GeneratedJsonResultCard(props: GeneratedJsonResultCardProps) {
   const copied = signal(false);
-  const tooltipOpen = signal(false);
+  const hint = useKeyboardHint();
   const id = (part: string) => props.testID ? `${props.testID}-${part}` : undefined;
   let resetTimer: ReturnType<typeof setTimeout> | undefined;
-  let hoverTimer: ReturnType<typeof setTimeout> | undefined;
   let mounted = true;
-  let pointerDown = false;
 
-  const closeTooltip = () => {
-    clearTimeout(hoverTimer);
-    tooltipOpen.set(false);
-  };
   cleanup(() => {
     mounted = false;
     clearTimeout(resetTimer);
-    clearTimeout(hoverTimer);
   });
 
   const copyLabel = () => t(copied() ? "chat.generatedResult.actions.copied" : "chat.generatedResult.actions.copy");
@@ -120,43 +112,23 @@ export function GeneratedJsonResultCard(props: GeneratedJsonResultCardProps) {
         <View
           class="shrink-0"
           focusable={false}
-          tooltip={rowTooltip(<Text>{copyLabel()}</Text>, { open: tooltipOpen(), testID: id("tooltip") })}
-          onMouseEnter={(event) => {
-            if (event.pointerType !== "mouse" || tooltipOpen()) return;
-            clearTimeout(hoverTimer);
-            hoverTimer = setTimeout(() => tooltipOpen.set(true), TOOLTIP_DELAY);
-          }}
-          onMouseLeave={() => {
-            pointerDown = false;
-            closeTooltip();
-          }}
-          onFocusIn={() => {
-            if (pointerDown) return;
-            clearTimeout(hoverTimer);
-            tooltipOpen.set(true);
-          }}
-          onFocusOut={closeTooltip}
-          onPressDown={(event) => {
-            if (event.clickCount === 0) return;
-            pointerDown = true;
-            closeTooltip();
-          }}
-          onPressUp={() => { pointerDown = false; }}
-          onKeyDown={(event) => {
-            pointerDown = false;
-            if (event.key === "Escape") closeTooltip();
-          }}
+          {...hint.events}
         >
-          <Button
-            testID={id("copy")}
-            variant="ghost"
-            size="xs"
-            onPress={() => { void handleCopy(); }}
-            accessibilityLabel={copyLabel()}
-            class={`w-[26px] px-1.5 text-muted-foreground hover:text-foreground transition duration-150 ease-out ${windowSize().width >= 768 ? "opacity-0 group-hover:opacity-100" : ""}`}
-          >
-            <Icon name={copied() ? "check" : "file-copy"} testID={id(copied() ? "copied" : "copy-icon")} accessibilityElementsHidden class="pointer-events-none size-3.5" />
-          </Button>
+          <Tooltip testID={id("tooltip")} open={hint.open()} hold={false} side="top" sideOffset={6} content={<Text>{copyLabel()}</Text>}>
+            <Button
+              testID={id("copy")}
+              variant="ghost"
+              size="xs"
+              onPress={() => {
+                if (inputModality() !== "keyboard") hint.dismiss();
+                void handleCopy();
+              }}
+              accessibilityLabel={copyLabel()}
+              class={`w-[26px] px-1.5 text-muted-foreground hover:text-foreground transition duration-150 ease-out ${windowSize().width >= 768 ? "opacity-0 group-hover:opacity-100" : ""}`}
+            >
+              <Icon name={copied() ? "check" : "file-copy"} testID={id(copied() ? "copied" : "copy-icon")} accessibilityElementsHidden class="pointer-events-none size-3.5" />
+            </Button>
+          </Tooltip>
         </View>
       </View>
       <View class="gap-3 px-3 py-3">{body()}</View>

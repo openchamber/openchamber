@@ -63,6 +63,16 @@ describe("MessageSelectionBar", () => {
     expect(app.texts()).toContain("Nothing selected");
   });
 
+  test("Escape ends the selection while the pointer shows the Cancel hint", async () => {
+    const app = await openUnit("message-selection-bar", {}, { case: SELECTED });
+    const shown = app.texts().filter((text) => text === "Cancel").length;
+    await app.hover(`id:${SELECTED}-cancel`);
+    await app.waitUntil(() => app.texts().filter((text) => text === "Cancel").length === shown + 1);
+    await app.keyboard.press("escape");
+    expect(probeCount(app, `end:${SELECTED}`)).toBe(1);
+    await app.waitUntil(() => app.texts().filter((text) => text === "Cancel").length === shown);
+  });
+
   test("Tab and Enter activate Cancel once", async () => {
     const app = await openUnit("message-selection-bar", {}, { case: SELECTED });
     await app.keyboard.press("tab");

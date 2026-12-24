@@ -7,7 +7,7 @@ import { Icon } from "./icon";
 import { longPressTooltip } from "./row-tooltip";
 import { ScrollableOverlay } from "./scrollable-overlay";
 import { toast } from "./toast";
-import { Tooltip, TooltipContent } from "./tooltip";
+import { Tooltip, TooltipContent, useKeyboardHint } from "./tooltip";
 
 type RevertedMessage = { id: string; text?: string };
 
@@ -44,11 +44,11 @@ export function RevertedMessagesStrip(props: RevertedMessagesStripProps) {
   const disclosureLabel = () => t("chat.revertPopover.staged", { count: items().length });
   const preview = (item: RevertedMessage | undefined) => item?.text || t("chat.revertPopover.noTextContent");
   const touchHint = longPressTooltip();
-  const disclosureTip = signal(false);
-  const restoreTip = signal(false);
+  const disclosureHint = useKeyboardHint();
+  const restoreHint = useKeyboardHint();
   const closeTips = () => {
-    disclosureTip.set(false);
-    restoreTip.set(false);
+    disclosureHint.dismiss();
+    restoreHint.dismiss();
   };
 
   const toggle = () => {
@@ -81,13 +81,7 @@ export function RevertedMessagesStrip(props: RevertedMessagesStripProps) {
         accessibilityLabel={t("chat.revertPopover.title")}
         class={`w-full border-b border-oc-edge ${single() ? ROW : ""}`}
       >
-        <View
-          class={single() ? "flex-row min-w-0 flex-1 items-center gap-2" : ROW}
-          captureKeys={disclosureTip() || restoreTip() ? ["escape"] : "none"}
-          onKeyDown={(event) => {
-            if (event.key === "Escape") closeTips();
-          }}
-        >
+        <View class={single() ? "flex-row min-w-0 flex-1 items-center gap-2" : ROW}>
           <If
             when={single()}
             else={
@@ -98,8 +92,7 @@ export function RevertedMessagesStrip(props: RevertedMessagesStripProps) {
                 accessibilityState={{ expanded: expanded() }}
                 accessibilityControls={expanded() ? list() : null}
                 onPress={toggle}
-                onFocus={touch ? undefined : () => disclosureTip.set(true)}
-                onBlur={() => disclosureTip.set(false)}
+                {...(touch ? {} : disclosureHint.events)}
                 delayLongPress={600}
                 onLongPress={touch ? touchHint.onLongPress : undefined}
                 tooltip={
@@ -107,8 +100,7 @@ export function RevertedMessagesStrip(props: RevertedMessagesStripProps) {
                     testID={id("toggle-tip")}
                     side="top"
                     sideOffset={6}
-                    open={touch ? touchHint.open() : disclosureTip()}
-                    onOpenChange={disclosureTip.set}
+                    open={touch ? touchHint.open() : disclosureHint.open()}
                   >
                     <Text>{t(expanded() ? "contextTooltips.chat.revertedHide" : "contextTooltips.chat.revertedShow")}</Text>
                   </TooltipContent>
@@ -124,17 +116,12 @@ export function RevertedMessagesStrip(props: RevertedMessagesStripProps) {
             <Icon name={"arrow-go-back"} class="size-3.5 shrink-0 text-muted-foreground" />
             <Text class={PREVIEW}>{preview(items()[0])}</Text>
           </If>
-          <View
-            class="shrink-0"
-            onFocusIn={touch ? undefined : () => restoreTip.set(true)}
-            onFocusOut={() => restoreTip.set(false)}
-          >
+          <View class="shrink-0" {...(touch ? {} : restoreHint.events)}>
             <Tooltip
               testID={id("restore-tip")}
               side="top"
               sideOffset={6}
-              open={touch ? undefined : restoreTip()}
-              onOpenChange={restoreTip.set}
+              open={touch ? undefined : restoreHint.open()}
               content={<Text>{t(single() ? "contextTooltips.chat.restoreOne" : "contextTooltips.chat.restoreAll")}</Text>}
             >
               <Button

@@ -4,6 +4,8 @@ import { Tooltip as BaseTooltip } from "nsh/base";
 
 import { menuOpen, MenuTooltipScope, tooltipBlockedByMenu } from "./dropdown-menu/menu-window-dismiss";
 import { FLOATING_SHADOW } from "./elevation";
+import { InputEscapeAction } from "./input/input";
+import { closeHintOnEscape } from "./tooltip-escape";
 import { liftTooltipHold } from "./tooltip-hold";
 import type { TooltipSide } from "./tooltip.states";
 
@@ -53,6 +55,32 @@ export function TooltipContent(props: TooltipContentProps & { readOpen?: () => b
   const scope = MenuTooltipScope();
   const blocked = () => tooltipBlockedByMenu(scope);
   const surface = () => props.surface ?? "label";
+  const dismissed = signal(false);
+  const controlled = () => props.readOpen?.() ?? props.open;
+  const closeDialog = InputEscapeAction();
+  let releaseEscape: (() => void) | undefined;
+  const release = () => {
+    releaseEscape?.();
+    releaseEscape = undefined;
+  };
+  cleanup(release);
+  const change = (open: boolean) => {
+    release();
+    if (open) {
+      dismissed.set(false);
+      releaseEscape = closeHintOnEscape(() => {
+        dismissed.set(true);
+        change(false);
+      }, closeDialog);
+    }
+    props.onOpenChange?.(open);
+    if (controlled() === false) release();
+  };
+  effect(() => {
+    const asked = controlled();
+    if (asked === false) dismissed.set(false);
+    if (asked === false || blocked() || props.disabled) release();
+  });
   const content = () => {
     const child = props.children;
     return Object(child) instanceof String ? <Text>{child}</Text> : child;
@@ -63,13 +91,13 @@ export function TooltipContent(props: TooltipContentProps & { readOpen?: () => b
   return () => (
     <BaseTooltip
       testID={props.testID}
-      open={blocked() ? false : (props.readOpen?.() ?? props.open)}
+      open={blocked() || dismissed() ? false : controlled()}
       disabled={blocked() || props.disabled}
       placement={props.side ?? "top"}
       align={props.align ?? "center"}
       offset={props.sideOffset ?? 0}
       delay={props.delay ?? TOOLTIP_DELAY}
-      onOpenChange={({ open }) => props.onOpenChange?.(open)}
+      onOpenChange={({ open }) => change(open)}
       class={`relative rounded-xl px-3 py-1.5 text-[12.5px] leading-[18px] text-balance text-surface-elevated-foreground antialiased backdrop-blur-[22px] backdrop-saturate-[124%] dark:backdrop-blur-[26px] dark:backdrop-saturate-[116%] transition duration-[251ms] ease-[cubic-bezier(0.26,0.2,0.13,1)] motion-reduce:transition-opacity ${SURFACE[surface()]} ${props.showArrow ? "overflow-visible" : "overflow-hidden"} ${props.class ?? ""}`}
       startingClass="opacity-0 scale-95"
       endingClass="opacity-0 scale-95 duration-[110ms] ease-in"

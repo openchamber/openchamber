@@ -1,4 +1,4 @@
-import { effect, keymap, signal, Text, untracked, View } from "nsh";
+import { effect, signal, Text, untracked, View } from "nsh";
 import { selectionImageExportLabelKey } from "@/components/chat/message/imageExportTarget";
 import type { DictationStatusActions, FieldRecordingView } from "@/lib/dictation/fieldDictation";
 import type { I18nKey } from "@/lib/i18n";
@@ -13,6 +13,7 @@ import { menuOpen } from "./dropdown-menu/menu-window-dismiss";
 import { Icon } from "./icon";
 import { plainToast as toast } from "./toast";
 import { Tooltip } from "./tooltip";
+import { bindEscapeWithHint } from "./tooltip-escape";
 
 export type MessageSelectionExportKind = "image" | "markdown";
 
@@ -55,7 +56,7 @@ export function MessageSelectionBar(props: MessageSelectionBarProps) {
 
   effect(() => {
     if (!props.onEnd || dialogOpen() || menuOpen()) return;
-    return keymap.bind("escape", end);
+    return bindEscapeWithHint(end);
   });
 
   const runExport = async (kind: MessageSelectionExportKind) => {

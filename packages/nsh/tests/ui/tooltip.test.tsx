@@ -40,6 +40,33 @@ describe("Tooltip", () => {
     expect(app.shows("id:tooltip-closed-content")).toBe(false);
   });
 
+  test("Escape hides a tooltip the pointer opened until the pointer comes back", async () => {
+    const app = await openUnit("tooltip", { clock: {} });
+    const tooltip = "id:tooltip-closed-content";
+    await app.hover("id:tooltip-closed-trigger");
+    await app.waitFor(tooltip);
+    await app.keyboard.press("escape");
+    await app.waitFor(tooltip, { state: "gone", timeout: 200 });
+    await app.clock?.runFor(1000);
+    expect(app.shows(tooltip)).toBe(false);
+    expect(probeCount(app, "open:tooltip-closed:false")).toBe(1);
+    await app.hover("id:tooltip-top-trigger");
+    await app.clock?.runFor(500);
+    await app.hover("id:tooltip-closed-trigger");
+    await app.waitFor(tooltip);
+  });
+
+  test("a tooltip its owner hid leaves the next Escape to the page", async () => {
+    const app = await openUnit("tooltip", {}, { case: "owned" });
+    const tooltip = "id:tooltip-owned-content";
+    await app.hover("id:tooltip-owned-trigger");
+    await app.waitFor(tooltip);
+    await app.keyboard.press("x");
+    await app.waitFor(tooltip, { state: "gone" });
+    await app.keyboard.press("escape");
+    expect(probeCount(app, "page:escape")).toBe(1);
+  });
+
   test("on a touch screen a long press shows it, and it hides 1.6 s after", async () => {
     const app = await open("../../harness/Harness.tsx", {
       platform: "ios",

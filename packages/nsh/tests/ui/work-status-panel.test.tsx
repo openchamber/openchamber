@@ -79,6 +79,17 @@ describe("WorkStatusPanel", () => {
     });
   }
 
+  test("Escape closes the floating panel while the pointer shows a button's hint", async () => {
+    const app = await open();
+    const hints = () => app.texts().filter((text) => text === "Choose sections").length;
+    const before = hints();
+    await app.hover("id:work-panel-overlay-choose");
+    await app.waitUntil(() => hints() === before + 1);
+    await app.keyboard.press("escape");
+    expect(probeCount(app, "overlay:dismiss")).toBe(1);
+    await app.waitUntil(() => hints() === before);
+  });
+
   test("a press in a menu the floating card opened leaves the card open, as React's popup mark does", async () => {
     const app = await openUnit("work-status-panel", {}, { popup: "true" });
     const mode = "role:button[Mode: Short]";

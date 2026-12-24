@@ -44,6 +44,17 @@ test("the sidebar toggles its search and the drawer starts with search visible",
   expect(probeCount(app, "open:false")).toBe(1);
 });
 
+test("Escape closes the drawer while the pointer shows a button's hint", async () => {
+  const app = await openUnit("mobile-sessions-sheet");
+  await app.press(state("drawer"));
+  await app.waitFor(id("drawer"));
+  const before = app.texts().length;
+  await app.hover(id("settings"));
+  await app.waitUntil(() => app.texts().length > before);
+  await app.keyboard.press("escape");
+  expect(probeCount(app, "open:false")).toBe(1);
+});
+
 test("manual reordering is keyboard-operated and submits the source project indexes", async () => {
   const app = await openUnit("mobile-sessions-sheet", { platform: "linux" });
   await app.press(id("display"));

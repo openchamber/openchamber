@@ -57,6 +57,15 @@ describe("ToolOutputDialog", () => {
     await app.waitUntil(() => probeCount(app, "tool-output-image:open:false") === 1);
   });
 
+  test("Escape closes a gallery while the pointer shows a button's hint", async () => {
+    const app = await openUnit("tool-output-dialog-image", frame);
+    const before = app.texts().length;
+    await app.hover("id:tool-output-image-download");
+    await app.waitUntil(() => app.texts().length > before);
+    await app.keyboard.press("escape");
+    await app.waitUntil(() => probeCount(app, "tool-output-image:open:false") === 1);
+  });
+
   test("a diagram with its source renders it at once, and closes", async () => {
     const app = await openUnit("tool-output-dialog-mermaid", frame);
     expect(app.count("id:tool-output-mermaid-loading")).toBe(0);

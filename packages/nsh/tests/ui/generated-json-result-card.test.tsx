@@ -183,7 +183,7 @@ describe("GeneratedJsonResultCard", () => {
     await app.waitFor(`id:${commit}-tooltip`, { timeout: 200 });
     await app.keyboard.press("tab");
     await app.waitFor(`id:${unit}-copy-failure-tooltip`, { timeout: 200 });
-    expect(app.shows(`id:${commit}-tooltip`)).toBe(false);
+    await app.waitFor(`id:${commit}-tooltip`, { state: "gone", timeout: 200 });
   });
 
   test("the copy button is visible and works by touch without showing a tooltip", async () => {

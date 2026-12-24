@@ -1,4 +1,4 @@
-import { cleanup, computed, createMotion, effect, keyboardFrame, keymap, PanResponder, platform, safeAreaInsets, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
+import { cleanup, computed, createMotion, effect, keyboardFrame, PanResponder, platform, safeAreaInsets, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
 import type { GestureResponderEvent, JSX } from "nsh";
 import { Dialog } from "nsh/base";
 import type { ContentSearchStatus } from "@/hooks/useConversationSearch";
@@ -32,6 +32,7 @@ import { SearchStatusMark } from "./search-status-mark";
 import { SessionSearchInput } from "./session-search-input";
 import { SessionSidebar } from "./session-sidebar";
 import { Tooltip } from "./tooltip";
+import { bindEscapeWithHint } from "./tooltip-escape";
 import { typography } from "./typography";
 
 type Project = { id: string; path: string; label: string; icon?: string | null; color?: string | null; iconImage?: { mime: string; updatedAt: number; source: "custom" | "auto" } | null; iconBackground?: string | null };
@@ -204,7 +205,7 @@ export function MobileSessionsSheet(props: MobileSessionsSheetProps) {
   });
   effect(() => {
     if (!drawer() || !props.open) return;
-    return keymap.bind("escape", () => { if (!moreOpen() && !props.isComposing?.()) close(); }, { when: "always", passThrough: true });
+    return bindEscapeWithHint(() => { if (!moreOpen() && !props.isComposing?.()) close(); }, { when: "always", passThrough: true });
   });
 
   let edgeStart: { id: number; x: number; y: number; strict: boolean } | null = null;

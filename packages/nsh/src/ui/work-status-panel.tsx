@@ -1,4 +1,4 @@
-import { effect, keymap, Overlay, reduceMotion, signal, Text, untracked, View } from "nsh";
+import { effect, Overlay, reduceMotion, signal, Text, untracked, View } from "nsh";
 import type { Point, ScrollEvent, ViewRef } from "nsh";
 import { areAllWorkStatusSectionsHidden, getWorkStatusPanelPresentation, isWorkStatusSectionVisible, resolveWorkStatusSectionOrder } from "@/components/chat/work-status/sections";
 import type { WorkStatusSectionId } from "@/components/chat/work-status/sections";
@@ -16,6 +16,7 @@ import { Icon } from "./icon";
 import { panelSpringLayout, panelSpringTiming } from "./motion/panel-spring";
 import { ScrollShadow } from "./scroll-shadow";
 import { Tooltip } from "./tooltip";
+import { bindEscapeWithHint } from "./tooltip-escape";
 import { TooltipPressable } from "./tooltip-hold";
 import { WorkStatusSectionList } from "./work-status-section-list";
 import type { WorkStatusSectionListProps } from "./work-status-section-list";
@@ -168,7 +169,7 @@ export function WorkStatusPanel(props: WorkStatusPanelProps) {
 
   effect(() => {
     if (!overlay() || !props.visible || sectionsDialogOpen() || dialogOpen()) return;
-    return keymap.bind("escape", dismiss, { when: "always", overFocused: true });
+    return bindEscapeWithHint(dismiss, { when: "always", overFocused: true });
   });
 
   const recordScroll = (event: ScrollEvent) => {

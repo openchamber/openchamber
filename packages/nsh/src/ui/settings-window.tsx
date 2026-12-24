@@ -8,6 +8,7 @@ import { DIALOG_BACKDROP, dialogRoot, DialogRootContext, NestedDialogShade } fro
 import { dialogGrowth } from "./dialog/growth";
 import { holdDialogOpen } from "./dialog/open-dialogs";
 import { Edge } from "./edge";
+import { bindEscapeWithHint } from "./tooltip-escape";
 import { WINDOW_CORNERS, WINDOW_RADIUS } from "./window-corners";
 import { SettingsView, type SettingsViewProps } from "./settings-view";
 
@@ -40,7 +41,7 @@ export function SettingsWindow(props: SettingsWindowProps) {
   });
   effect(() => {
     if (!props.open || !canCloseFromKeys()) return;
-    return keymap.bind("escape", close, { when: "always" });
+    return bindEscapeWithHint(close, { when: "always" });
   });
   effect(() => {
     if (!props.open || props.registerCloseTarget || !canCloseFromKeys()) return;

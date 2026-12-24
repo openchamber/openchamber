@@ -1,4 +1,4 @@
-import { cleanup, computed, createMotion, effect, keyboardFrame, keymap, platform, safeAreaInsets, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
+import { cleanup, computed, createMotion, effect, keyboardFrame, platform, safeAreaInsets, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
 import type { GestureResponderEvent, JSX } from "nsh";
 import { Dialog } from "nsh/base";
 
@@ -33,6 +33,7 @@ import { SortableTabsStrip } from "./sortable-tabs-strip";
 import type { SortableTabsStripItem } from "./sortable-tabs-strip";
 import { TerminalView } from "./terminal-view";
 import { WaitingReceivedPagesBadge } from "./waiting-received-pages-badge";
+import { bindEscapeWithHint } from "./tooltip-escape";
 import { typography } from "./typography";
 
 export type MobileGuestTab = {
@@ -124,7 +125,7 @@ export function MobileWorkspaceDrawer(props: MobileWorkspaceDrawerProps) {
   cleanup(() => props.reportKnowledgePanelOpen?.(false));
   effect(() => {
     if (!props.open || props.tab === "terminal") return;
-    return keymap.bind("escape", () => { if (!dialogOpen() && !props.escapeOwnedByEditor?.()) props.onClose(); }, { when: "always", passThrough: true });
+    return bindEscapeWithHint(() => { if (!dialogOpen() && !props.escapeOwnedByEditor?.()) props.onClose(); }, { when: "always", passThrough: true });
   });
   effect(() => {
     if (panel()) return;
