@@ -25,6 +25,7 @@ import { t } from "../../lib/i18n";
 import { useProjectsInSidebarOrder } from "../../ported/components/session/sidebar/list/useProjectsInSidebarOrder";
 import { provide, useHook } from "../../state/hooks/use-hook";
 import { SkillsCatalogPage } from "../../ui/skills-catalog-page";
+import type { SkillsCatalogPageProps } from "../../ui/skills-catalog-page";
 import { SkillsPage } from "../../ui/skills-page";
 import { SkillsSidebar } from "../../ui/skills-sidebar";
 import { hasSettingsCheckout } from "./settings-directory";
@@ -99,6 +100,34 @@ export function SkillsCatalogPageHost(props: { testID?: string }) {
     return saved.ok;
   };
 
+  const addCatalogProps: NonNullable<SkillsCatalogPageProps["addCatalogProps"]> = {
+    readCatalogs: async () => {
+      const settings = await readCatalogSettings(directory());
+      return settings ? settings.skillCatalogs ?? [] : null;
+    },
+    writeCatalogs: (catalogs) => writeCatalogSettings(catalogs, directory()),
+    get identities() { return remote() ? [] : profiles().filter(signsInOnItsOwn); },
+    get knownIdentities() { return remote() ? [] : profiles(); },
+    get remote() { return Boolean(remote()); },
+    isVSCodeRuntime: host.vscode,
+    descriptorOf: readSourceControlProvider,
+    scanRepo: (request) => catalogStore().getState().scanRepo(request),
+    get isScanning() { return catalog().isScanning; },
+    onSaved: async (catalogId) => {
+      const store = catalogStore().getState();
+      if (await store.loadCatalog({ refresh: true })) await store.loadSource(catalogId, { refresh: true });
+      store.setSelectedSource(catalogId);
+    },
+  };
+  const installProps: NonNullable<SkillsCatalogPageProps["installProps"]> = {
+    installSkills: (request, options) => catalogStore().getState().installSkills(request, options),
+    loadSource: (sourceId, options) => catalogStore().getState().loadSource(sourceId, options),
+    get isInstalling() { return catalog().isInstalling; },
+    get settingsDirectory() { return { checkout: host.target().directory }; },
+    get projects() { return ordered(); },
+    get activeProjectId() { return activeProjectId(); },
+  };
+
   return <>
     <SkillsCatalogPage
       testID={props.testID}
@@ -111,33 +140,8 @@ export function SkillsCatalogPageHost(props: { testID?: string }) {
       projectSelector={host.projectSelector()}
       deleteSkill={useSkillsStore.getState().deleteSkill}
       saveRemovedCatalog={saveRemovedCatalog}
-      addCatalogProps={{
-        readCatalogs: async () => {
-          const settings = await readCatalogSettings(directory());
-          return settings ? settings.skillCatalogs ?? [] : null;
-        },
-        writeCatalogs: (catalogs) => writeCatalogSettings(catalogs, directory()),
-        identities: remote() ? [] : profiles().filter(signsInOnItsOwn),
-        knownIdentities: remote() ? [] : profiles(),
-        remote: Boolean(remote()),
-        isVSCodeRuntime: host.vscode,
-        descriptorOf: readSourceControlProvider,
-        scanRepo: (request) => catalogStore().getState().scanRepo(request),
-        isScanning: catalog().isScanning,
-        onSaved: async (catalogId) => {
-          const store = catalogStore().getState();
-          if (await store.loadCatalog({ refresh: true })) await store.loadSource(catalogId, { refresh: true });
-          store.setSelectedSource(catalogId);
-        },
-      }}
-      installProps={{
-        installSkills: (request, options) => catalogStore().getState().installSkills(request, options),
-        loadSource: (sourceId, options) => catalogStore().getState().loadSource(sourceId, options),
-        isInstalling: catalog().isInstalling,
-        settingsDirectory: { checkout: host.target().directory },
-        projects: ordered(),
-        activeProjectId: activeProjectId(),
-      }}
+      addCatalogProps={addCatalogProps}
+      installProps={installProps}
     />
     {host.dialog}
   </>;
