@@ -32,7 +32,7 @@ class Client(unittest.TestCase):
         self.way.write_text("#!/bin/sh\n")
         self.way.chmod(0o755)
         self.asked = []
-        for patch in (mock.patch.object(loop, "SECOND", [str(self.way)]), mock.patch.object(loop, "base_of", return_value=TIP),
+        for patch in (mock.patch.object(loop, "SECOND", [str(self.way)]), mock.patch.object(loop, "base_of", return_value=TIP), mock.patch.object(loop, "place_there"),
                       mock.patch.object(loop.subprocess, "run", self.offer)):
             patch.start()
             self.addCleanup(patch.stop)

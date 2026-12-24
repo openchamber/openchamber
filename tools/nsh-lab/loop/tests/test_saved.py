@@ -133,6 +133,19 @@ class SavedTests(unittest.TestCase):
         self.assertEqual([self.left(folder) for folder in (used, busy)], [before] * 2)
         self.assertEqual(list(self.w.WORK.glob("*/.cargo-aside-*")), [])
 
+    def test_after_twelve_hours_a_place_goes_and_only_a_shells_work_stays_for_a_day(self):
+        kept, busy, gone, shell = self.filled("kept", 11.9), self.filled("busy", 30), self.filled("gone", 12.1), self.filled("shell", 13, shell=True)
+        cut = self.filled("cut", 13)
+        (cut / "state.json").write_text(json.dumps({"tip": "0" * 40, "copying": True}))
+        with (self.w.WORK / ".busy.lock").open("a") as lock, contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.w.sweep()
+        self.assertEqual([folder.exists() for folder in (kept, busy, gone, shell, cut)], [True, True, False, False, False])
+        self.assertEqual({path.parent.name for path in (self.root / "saved").glob("*/*")}, {"shell", "cut"})
+        self.assertEqual(out.getvalue(), "")
+        self.w.sweep()  # Its day starts when the place goes and not with the last command there.
+        self.assertEqual(len(list((self.root / "saved/shell").iterdir())), 1)
+
     def test_a_deletion_that_failed_stops_nothing_and_is_done_by_the_next_sweep(self):
         idle, saved, run = self.filled("idle", 3), self.make("a", 1), self.w.subprocess.run
         (saved / ".cargo-aside-1").mkdir()

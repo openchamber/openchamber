@@ -274,7 +274,10 @@ def on_second(kind, root, where, work, places=(), promised=False):
         return None
     print("On the second machine, which has room now", flush=True)
     try:
-        return work(SECOND)
+        found = work(SECOND)
+        with contextlib.suppress(SystemExit):
+            place_there(root, QUIET)  # Work over there leaves no trace in the copy's place, which would be closed under its author.
+        return found
     except (SystemExit, OSError, ValueError, KeyError, subprocess.SubprocessError, tarfile.TarError) as error:
         reason = f"code {error.code}" if isinstance(error, SystemExit) and isinstance(error.code, int) else error
         print(f"The second machine did not finish this ({reason}), so nothing it printed above counts.", flush=True)
@@ -317,7 +320,9 @@ def shelled(name):
     """A command in the place on the server may change files that Git here never sees."""
     state = Path(git("rev-parse", "--absolute-git-dir")) / f"nsh-loop-{name}.json"
     if state.exists():
+        used = state.stat()
         state.write_text(json.dumps({**json.loads(state.read_text()), "shell": True}))
+        os.utime(state, ns=(used.st_atime_ns, used.st_mtime_ns))  # `come_back` goes by it.
 
 
 def alone(name, root, verb, arguments, to, tree):
@@ -344,6 +349,52 @@ def alone(name, root, verb, arguments, to, tree):
         return code
     finally:
         forget(isolated, to)
+
+
+# The worker closes a place after 12 idle hours (AWAY there), so the client asks whether it is still there when it has not used it for so long.
+AWAY, QUIET = 11.5 * 3600, 3600
+
+
+def place_there(root, quiet):
+    """Asks about a place this client has not used for `quiet` seconds, and keeps it for another 12 hours if it is there.
+    What the worker said, or None if there was nothing to ask."""
+    state = Path(git("rev-parse", "--absolute-git-dir")) / f"nsh-loop-{root.name}.json"
+    if not state.exists() or time.time() - state.stat().st_mtime < quiet:
+        return None
+    for last in (False, False, False, True):
+        asked = call(root.name, ["tips", "here"], stdout=subprocess.PIPE)
+        if asked.returncode != 255 or last:
+            break
+        time.sleep(random.uniform(2, 8))  # The server resets connections when many come at once.
+    if asked.returncode:
+        sys.exit("The build server does not answer. Run it again.")
+    known = json.loads(asked.stdout)
+    if known.get("place", True):
+        os.utime(state)
+    return known
+
+
+def come_back(root, moves=True):
+    """After a long rest the place is gone and often its base too. On a newer base all that landed in between would count as
+    this copy's edit, and its Rust would be compiled here again. So the files move first, as with `loop update`. Whether the place was gone."""
+    known = place_there(root, AWAY)
+    if not known or known.get("place", True):
+        return False
+    print("Nobody used this copy for 12 hours, so its place on the server was closed.", flush=True)
+    git("fetch", "-q", "origin", "port/nsh")
+    head, under = git("rev-parse", "HEAD"), git("merge-base", "HEAD", "origin/port/nsh", check=False)
+    if under not in known["sealed"]:
+        landing = root.parent == Path.home() / ".openchamber-nsh/land/copies" and not git("symbolic-ref", "-q", "HEAD", check=False)
+        if not moves:
+            sys.exit("Its base is gone too, so nothing is checked here.")
+        # Moving turns commits into edits, and a merge has to stay as it is. Nobody asked for that.
+        if landing and head == under and not git("ls-files", "-u") and not git("rev-parse", "--verify", "MERGE_HEAD", check=False):
+            update(root, False)
+            print("Read files again that you had open before: they may have changed.", flush=True)
+        else:
+            print("Its base is gone too. This copy has commits or a merge of its own, or is no landing copy, so its files stay and what landed since counts as its edits.", flush=True)
+    (Path(git("rev-parse", "--absolute-git-dir")) / f"nsh-loop-{root.name}.json").unlink()
+    return True
 
 
 def prepared(head, tip):
@@ -494,6 +545,9 @@ def main():
         if where == "second":
             sys.exit("An unlanded kit runs only on the build server")
         where = "server"
+    if not own and (verb in ("show", "bundle", "test", "types", "view", "sh", "recapture") or verb in ("pair", "bisect") and arguments or verb == "gate" and not arguments):
+        if come_back(root) and verb == "view" and (code := send(name, root, ["show"])):
+            sys.exit(code)
     # A held clock hides how long the app took for a frame, so what it finds stands beside the receipt and never for it.
     receipt, held = None, "--held" in arguments
     if verb == "pair":
@@ -600,6 +654,8 @@ def gate(name, root, tree, own):
     if not own and passed.exists():
         print("This tree already passed its own checks")
         return
+    if not own:
+        come_back(root, moves=False)  # `land submit` asks for the tree it holds, so nothing may move here. The round checks it then.
     code = send(name, root, ["gate"], version=tree)
     if code == 94:
         isolated = "pair_" + uuid.uuid4().hex

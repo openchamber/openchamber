@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import tempfile
+import time
 from types import SimpleNamespace
 import unittest
 from unittest import mock
@@ -274,6 +275,72 @@ class UpdateTests(unittest.TestCase):
         self.git("checkout", "-q", "--detach", self.two)
         mine = self.commit("mine.ts")
         self.assertEqual(self.update(mine, sealed=[[self.two]], place=self.two), (mine, [[self.two]], 0, True))
+
+    def come_back(self, hours, on=None, moves=True, codes=(0,), **answer):
+        """The commit under the files, how often the worker was asked, and the age of what the client knows in hours, if it still does."""
+        self.git("checkout", "-q", "--detach", on or self.one)
+        self.state.write_text(json.dumps(dict(tip=self.one)))
+        os.utime(self.state, (time.time() - hours * 3600,) * 2)
+        asked, codes = [], list(codes)
+
+        def call(name, rest, **_):
+            asked.append(rest)
+            return SimpleNamespace(returncode=codes.pop(0) if codes else 0, stdout=json.dumps(answer))
+        with mock.patch.object(loop, "call", call), mock.patch.object(loop.time, "sleep"), contextlib.redirect_stdout(io.StringIO()):
+            loop.come_back(Path.cwd(), moves)
+        return self.git("rev-parse", "HEAD"), asked.count(["tips", "here"]), round((time.time() - self.state.stat().st_mtime) / 3600) if self.state.exists() else None
+
+    def test_a_copy_whose_place_was_closed_moves_to_a_ready_base(self):
+        Path("mine.ts").write_text("mine")
+        gone = dict(place=False, sealed=[self.two])
+        self.assertEqual(self.come_back(2, **gone), (self.one, 0, 2))
+        self.assertEqual(self.come_back(13, place=True, sealed=[self.two]), (self.one, 1, 0))
+        self.assertEqual(self.come_back(13, sealed=[self.two]), (self.one, 1, 0), "a worker that does not say so")
+        self.assertEqual(self.come_back(13, place=False, sealed=[self.two, self.one]), (self.one, 1, None), "its base is still there")
+        for how in (dict(moves=False), dict(codes=[255] * 4), dict(codes=[1])):
+            with self.assertRaises(SystemExit):
+                self.come_back(13, **how, **gone)
+            self.assertEqual((self.git("rev-parse", "HEAD"), self.state.exists()), (self.one, True))
+        self.assertEqual(self.come_back(13, codes=[255, 255], **gone), (self.two, 3, None))
+        self.assertEqual(Path("mine.ts").read_text(), "mine")
+
+    def test_commits_and_merges_of_a_copy_stay(self):
+        self.git("checkout", "-q", "--detach", self.one)
+        mine = self.commit("mine.ts")
+        self.assertEqual(self.come_back(13, on=mine, place=False, sealed=[self.two]), (mine, 1, None))
+        self.git("checkout", "-q", "--detach", self.one)
+        Path(".git/MERGE_HEAD").write_text(self.two + "\n")
+        self.state.write_text(json.dumps(dict(tip=self.one)))
+        os.utime(self.state, (time.time() - 13 * 3600,) * 2)
+        with mock.patch.object(loop, "call", return_value=SimpleNamespace(returncode=0, stdout=json.dumps(dict(place=False, sealed=[self.two])))), contextlib.redirect_stdout(io.StringIO()):
+            self.assertTrue(loop.come_back(Path.cwd()))
+        self.assertEqual((self.git("rev-parse", "HEAD"), Path(".git/MERGE_HEAD").exists(), self.state.exists()), (self.one, True, False))
+
+    def test_an_inspection_does_not_make_a_rested_copy_look_used(self):
+        self.state.write_text(json.dumps(dict(tip=self.one, shell=False)))
+        os.utime(self.state, (time.time() - 13 * 3600,) * 2)
+        loop.shelled("chat")
+        self.assertTrue(json.loads(self.state.read_text())["shell"])
+        self.assertGreater(time.time() - self.state.stat().st_mtime, 12 * 3600)
+
+    def test_work_on_the_second_machine_keeps_the_place(self):
+        self.state.write_text(json.dumps(dict(tip=self.one)))
+        way = Path("second.sh")
+        way.touch(0o755)
+        for hours, code, asked in ((0.5, 0, 0), (2, 0, 1), (2, 255, 4)):
+            os.utime(self.state, (time.time() - hours * 3600,) * 2)
+            call = mock.Mock(return_value=SimpleNamespace(returncode=code, stdout='{"place": true, "sealed": []}'))
+            with mock.patch.object(loop, "SECOND", [str(way)]), mock.patch.object(loop, "call", call), mock.patch.object(loop.time, "sleep"), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(loop.on_second("pair", Path.cwd(), None, lambda _: 7, promised=True), 7)
+            self.assertEqual(call.call_count, asked)
+
+    def test_edits_that_overlap_stop_the_return_until_they_are_merged(self):
+        self.git("checkout", "-q", "--detach", self.one)
+        Path("b.ts").write_text("mine")
+        with self.assertRaises(SystemExit) as stopped:
+            self.come_back(13, place=False, sealed=[self.two])
+        self.assertIn("Overlapping", str(stopped.exception.code))
+        self.assertEqual((Path("b.ts").read_text(), self.state.exists()), ("mine", True))
 
     def test_a_base_that_was_deleted_meanwhile_is_replaced_by_the_next(self):
         self.assertEqual(self.update(self.one, sealed=[[self.two], [self.three]], refuse=[self.two]), (self.three, [[self.two], [self.three]], 0, False))

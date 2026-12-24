@@ -56,6 +56,9 @@ ASIDE = ".cargo-aside-"
 CARGO_FOLDERS = ("build", "incremental", "deps", "examples", ".fingerprint")
 CARGO_LOCKS = (".cargo-lock", ".cargo-build-lock", ".cargo-artifact-lock")
 OWN_KIT_IDLE = 3 * 3600
+# After so long the place of a copy goes, and with it the old tip and the gigabytes of layers that only it still stood on. The
+# client knows this time too and moves the copy to a base that is ready before its next command.
+AWAY = 12 * 3600
 # A place that belongs to one command. Without its client nobody comes back for it.
 ONE_RUN = r"(?:before|bisect|replay|pair|recapture|test|types)_[a-f0-9]{32}"
 ONE_RUN_IDLE = 3600
@@ -616,6 +619,16 @@ def room(place):
         # Others may have been let in meanwhile.
         if wait_for_memory("rust", place, disk=need, enough=enough):
             return
+
+
+def leave(place):
+    """Nobody asked for this, so what only a shell or an interrupted transfer has stays as long as any archive."""
+    if place.read().get("shell") or place.read().get("copying"):
+        with build.locked(ROOT / "publish.lock"):
+            kept = place.archive(ROOT / "saved" / place.name)
+        kept.slim()
+    else:
+        place.close()
 
 
 def drop_rested(enough):
@@ -1538,6 +1551,11 @@ def sweep():
                     # Its client is gone.
                     place.close()
                     continue
+                if idle > AWAY and not re.match(ONE_RUN, place.name):
+                    with contextlib.redirect_stdout(sys.stderr):
+                        leave(place)
+                    say(f"Closed the place of {place.name}, idle for {idle / 3600:.0f} h")
+                    continue
                 try:
                     if idle > IDLE:
                         place.stop()
@@ -1838,7 +1856,10 @@ def main():
     if verb == "tips":
         sealed = sorted((tip for tip in TIPS.glob("*/tip.json") if re.fullmatch(r"[0-9a-f]{40}", tip.parent.name)), key=lambda tip: tip.stat().st_mtime, reverse=True)
         coming = ROOT / "desired"
-        print(json.dumps({"sealed": [tip.parent.name for tip in sealed], "coming": coming.read_text().strip() if coming.exists() else current_tip(),
+        there = (WORK / name / "state.json").exists()
+        if there and rest == ["here"]:
+            (WORK / name / "used").touch()  # Its author works, perhaps only on the second machine.
+        print(json.dumps({"place": there, "sealed": [tip.parent.name for tip in sealed], "coming": coming.read_text().strip() if coming.exists() else current_tip(),
                           "age": time.time() - coming.stat().st_mtime if coming.exists() else 0}))
         return 0
     WORK.mkdir(parents=True, exist_ok=True)
@@ -1897,11 +1918,8 @@ def main():
             return 0
         if verb == "close":
             if rest == ["--landed"]:
-                # Nobody asked for this one, so what only a shell or an interrupted transfer has stays for a day.
-                if place.state.exists() and (place.read().get("shell") or place.read().get("copying")):
-                    with build.locked(ROOT / "publish.lock"):
-                        kept = place.archive(saved)
-                    kept.slim()
+                if place.state.exists():
+                    leave(place)
                 elif place.folder.exists():
                     place.close()
                 return 0
