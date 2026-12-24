@@ -28,6 +28,27 @@ const file = (over: Partial<FilePart> = {}): FilePart => ({
 });
 
 describe('what opening a sent attachment does', () => {
+    test('a held recording uses its File while inline and saved recordings keep distinct video sources', () => {
+        const filename = 'Take (1).mp4';
+        const held = new File(['video'], filename, { type: 'video/mp4' });
+        const inline = 'data:video/mp4;base64,AA==';
+        const path = `/repo/${filename}`;
+        const note = (text: string) => `data:text/plain;base64,${btoa(text)}`;
+        const target = (url: string, mime = 'text/plain', handle?: File) => {
+            const result = resolveAttachmentOpenTarget({ filename, mime, url, file: handle }, []);
+            return result?.kind === 'popup' ? result.popup.video : undefined;
+        };
+        expect(target('', 'video/mp4', held)).toEqual({ file: held });
+        expect(target(inline, 'video/mp4')).toEqual({ url: inline });
+        expect(target('file:///repo/Take%20(1).mp4')).toEqual({ path });
+        expect(target(note(`File saved on disk: [${filename}](<${path}>) (11 s)\nDetails`))).toEqual({ path });
+        expect(target(note(`File on disk: ${path} (15 MB). Its content is not in this message. Read it.`))).toEqual({ path, reference: 'disk' });
+        expect(target(note(`File on disk: ${path} (15 MB) (11 s). Its content is not in this message.`))).toEqual({ path, reference: 'disk' });
+        expect(target(note(`See [${filename}](<${path}>)`))).toBeUndefined();
+        expect(target(note(`File saved on disk: [${filename}](</repo/../private.mp4>)`))).toBeUndefined();
+        expect(target('https://example.com/clip.mp4', 'video/mp4')).toBeUndefined();
+    });
+
     test('a pasted text opens its decoded text in the content dialog', () => {
         const pasted = file();
         const target = resolveAttachmentOpenTarget(pasted, [pasted]);

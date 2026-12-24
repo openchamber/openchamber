@@ -10,11 +10,19 @@ turn projection and scroll-follow policy.
 
 ## Invariants
 
-- A sent non-image attachment keeps its tile unless the same file has a
+- A sent attachment other than an image or video keeps its tile unless the same file has a
   visible prose chip that opens it. Both bodies check the rendered chip
   against the text clamp and the sticky header's scroll cutoff. If a focused
   tile is replaced, its chip takes focus. Later files with the same name keep
   their tiles because the chip opens the first matching file.
+- A message containing only matching attachment citations shows the tiles
+  alone. Any other text keeps the citations in place. Context cards survive
+  either way.
+- The video viewer uses the picture viewer's dialog, back and focus behavior.
+  Phone controls respect the safe areas. The optional footer receives the
+  active player ref so seeking and frame selection share the playback clock.
+  Closing removes the player and releases its media URL. Download uses the
+  platform file saver and Share requires file sharing support.
 - A dispatched session's transcript row shows the status its child reported, which describes where the work stands; if the child made no report, the row shows how the turn ended.
 - A subagent report and its folded line use the title template from the chat
   machine's active `subagent` tool rule. The status comes first, then the title,

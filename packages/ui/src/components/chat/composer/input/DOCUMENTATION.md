@@ -120,6 +120,8 @@ preferences are inputs to these owners.
   to an unchanged draft on the same model stays quiet. The main composer waits
   for the shown session to match the live selection because the model can
   switch before the draft. Pinned chats and BTW have their own selections.
+- A click on a video chip plays the held `File`, which works before the upload
+  has a data URL. The preview drops that file once its close finishes.
 - Mentioned documents and images convert at send or queue time because later
   queue delivery cannot read those sources. Queue capture resolves confirmed
   mentions, snippets and context against what the user saw when typing.

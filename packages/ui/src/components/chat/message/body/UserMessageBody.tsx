@@ -3,6 +3,7 @@ import type { FilePart, Part } from '@/lib/opencode/model';
 import { sessionMentionChipsOf } from '../parts/sessionMentionChips';
 import { useReferenceLinkChips } from '../parts/referenceLinkChips';
 import { readContextPart } from '@/lib/messages/contextParts';
+import { attachmentVideoSource, onlyAttachmentCitations } from '@/lib/messages/attachmentPreview';
 import UserTextPart from '../parts/UserTextPart';
 import { MessageFilesDisplay } from '../../FileAttachment';
 import type { ToolPopupContent, AgentMentionInfo } from '../types';
@@ -107,8 +108,14 @@ export const UserMessageBody = React.memo(({ parts, isPending = false, messageCr
     )), [textParts]);
     const referenceLinkChips = useReferenceLinkChips(userTexts, parts);
     const inlineParts = React.useMemo(() => new Set([...referenceLinkChips.values()].map(({ part }) => part)), [referenceLinkChips]);
-    const userContentParts = React.useMemo(() => inlineParts.size ? textParts.filter((part) => !inlineParts.has(part)) : textParts,
-        [textParts, inlineParts]);
+    const attachmentFiles = React.useMemo(() => parts.filter((part): part is FilePart => (
+        part.type === 'file' && Boolean(part.url)
+    )), [parts]);
+    const userContentParts = React.useMemo(() => {
+        const citationsOnly = onlyAttachmentCitations(userTexts, attachmentFiles.filter(file => !inlineParts.has(file)));
+        if (!citationsOnly && !inlineParts.size) return textParts;
+        return textParts.filter(part => !inlineParts.has(part) && (!citationsOnly || readContextPart(part)));
+    }, [textParts, userTexts, attachmentFiles, inlineParts]);
     const contextPartsToHide = React.useMemo(() => {
         let textLines = 0;
         for (const lines of textLinesByPartIndex.values()) textLines += lines;
@@ -122,14 +129,10 @@ export const UserMessageBody = React.memo(({ parts, isPending = false, messageCr
     const { textContainerRef, covered } = useAttachmentTileVisibility(parts);
     const attachmentRowParts = React.useMemo(() => {
         if (!referenceLinkChips.size && !covered.size) return parts;
-        return parts.filter((part) => !inlineParts.has(part) && (part.type !== 'file' || !covered.has(part)));
+        return parts.filter((part) => !inlineParts.has(part) && (part.type !== 'file' || !covered.has(part) || attachmentVideoSource(part)));
     }, [parts, referenceLinkChips, inlineParts, covered]);
     const attachmentFilenames = React.useMemo(() => parts.flatMap((part) => (
         part.type === 'file' && part.filename ? [attachmentBasename(part.filename)] : []
-    )), [parts]);
-
-    const attachmentFiles = React.useMemo(() => parts.filter((part): part is FilePart => (
-        part.type === 'file' && Boolean(part.url)
     )), [parts]);
 
     const mentionToken = agentMention?.token;

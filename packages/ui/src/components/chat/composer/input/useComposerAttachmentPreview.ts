@@ -18,6 +18,10 @@ export function useComposerAttachmentPreview() {
         }
     }, [attachmentPreview.open]);
     const handleShowAttachmentPreview = setAttachmentPreview;
+    const handleAttachmentPreviewComplete = React.useCallback((open: boolean) => {
+        if (open) return;
+        setAttachmentPreview(prev => prev.open || !prev.video ? prev : { open: false, title: '', content: '' });
+    }, []);
 
     const handleAttachmentPreviewOpenChange = React.useCallback((open: boolean) => {
         setAttachmentPreview((prev) => ({ ...prev, open }));
@@ -25,6 +29,6 @@ export function useComposerAttachmentPreview() {
 
     return {
     attachmentPreview, attachmentPreviewMounted, handleShowAttachmentPreview,
-    handleAttachmentPreviewOpenChange,
+    handleAttachmentPreviewOpenChange, handleAttachmentPreviewComplete,
     };
 }
