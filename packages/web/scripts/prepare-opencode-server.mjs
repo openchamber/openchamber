@@ -659,6 +659,7 @@ export const bundleOpenCodeServer = async ({
     define: {
       __OPENCODE_SERVER_VERSION__: JSON.stringify(serverVersion),
       'process.env.WS_NO_BUFFER_UTIL': JSON.stringify('1'),
+      'process.env.NODE_ENV': 'process.env.NODE_ENV',
     },
     plugins: [
       claudeAgentSdkPlugin(claudeAgentSdkEntry),
@@ -724,6 +725,7 @@ export const bundleOpenCodeServer = async ({
     define: {
       __OPENCODE_SERVER_VERSION__: JSON.stringify(serverVersion),
       'process.env.WS_NO_BUFFER_UTIL': JSON.stringify('1'),
+      'process.env.NODE_ENV': 'process.env.NODE_ENV',
     },
     plugins: [claudeAgentSdkPlugin(claudeAgentSdkEntry), workerUrlPlugin(new Set()), nativeLoaderPlugin],
   });
