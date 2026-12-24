@@ -30,6 +30,22 @@ describe('positionGuestPopover', () => {
     expect(positioned).toEqual({ left: 46, top: 8, width: 160, height: 80, side: 'right' });
   });
 
+  test('lines a start-aligned popover up with the anchor edge the text starts from', () => {
+    const request = {
+      anchor: { x: 300, y: 40, width: 60, height: 20 },
+      frame: { left: 0, top: 0, width: 1000, height: 600, clientWidth: 1000, clientHeight: 600 },
+      viewport: { width: 1000, height: 600 },
+      width: 400,
+      height: 200,
+      side: 'bottom' as const,
+      align: 'start' as const,
+    };
+
+    expect(positionGuestPopover(request)).toEqual({ left: 300, top: 66, width: 400, height: 200, side: 'bottom' });
+    expect(positionGuestPopover({ ...request, anchor: { ...request.anchor, x: 600 }, direction: 'rtl' })).toEqual({ left: 260, top: 66, width: 400, height: 200, side: 'bottom' });
+    expect(positionGuestPopover({ ...request, anchor: { ...request.anchor, x: 900 } })).toEqual({ left: 592, top: 66, width: 400, height: 200, side: 'bottom' });
+  });
+
   test('rejects an anchor wholly outside the visible owner frame', () => {
     expect(positionGuestPopover({
       anchor: { x: 120, y: 10, width: 20, height: 20 },
@@ -109,6 +125,22 @@ describe('guestPopoverOwnerBlocked', () => {
 
     shownModal(doc);
     expect(guestPopoverOwnerBlocked(frame)).toBe(true);
+  }));
+
+  test('a watched popover closes when its owner leaves the page, and not when the owner only moves', () => withDocument(async (doc) => {
+    const message = doc.createElement('div');
+    const owner = doc.createElement('a');
+    message.append(owner, doc.createElement('button'));
+    doc.body.append(message);
+    let blocked = 0;
+    const stop = watchGuestPopoverOwner(owner, () => { blocked += 1; });
+    message.append(owner);
+    await tick();
+    expect(blocked).toBe(0);
+    message.remove();
+    await tick();
+    expect(blocked).toBe(1);
+    stop();
   }));
 
   test('a watched popover closes when a host modal opens after it, and stays open for its own sheet', () => withDocument(async (doc) => {

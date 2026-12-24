@@ -176,6 +176,12 @@ A guest can color a label without replacing another guest's title, icon or resul
 
 Accents are resolved to concrete colors in `useGuestToolAccents.ts`, not to the `--status-*-text` variables: those are corrected for a status banner, while a theme can give the chat its own background. `lib/theme/chatPalette.ts` works out that background. The shared agent resolver skips hidden agents, so an accent reads the named agent's configured color from the full roster first.
 
+### Why a widget's service answer is kept per window and not per message
+
+`inline-widget-content.ts` keys what a service answered, and what is busy, by server, extension (its id names the machine it runs on), installation (`storageId`, version and revision), widget name and args, so the same build in three replies is asked for once and updates everywhere, and an image export draws what the screen shows. The store keeps the last 256 answers; a reload asks again. A failed answer keeps the previous one, and a widget with none draws its template. A widget whose rule declares no `content` never reads the store.
+
+A switch to another server empties the store. An answer is written only while the request that asked for it still owns the entry, so one that arrives after a switch, or after a newer request, is dropped. A rule carries the server it was compiled for, and a claim from another server neither asks nor acts. Each request also names the installation, and the server that runs the extension refuses it once that package was replaced or updated.
+
 ### Why the tool rules are compiled once per catalog array
 
 Every rendered tool part asks for a rule, and tools stream. Compiling on the catalog array's identity means one pass per catalog change, not per part. The hook subscribes to that array only, which changes on load, install, pause, approval and runtime switch but never while a tool streams.
@@ -249,6 +255,10 @@ The mobile shell pads itself with `--oc-safe-area-*`, which carry the platform f
 ### Why an expired frame URL is not retried as it is
 
 A socket refusal before open is most often an expired URL token. The client drops the token and mints a fresh one on the next attempt instead of retrying the same refusal. An `ended` is different: the host closed on purpose, so reconnecting would only get the same answer, and the pane offers a retry instead.
+
+### Why a host popover mounts a block and not a popover surface
+
+A block popover opens from a click on a host element, such as an inline widget, not from inside a guest frame, so there is no owner frame to inherit an opening from. Mounting the extension's declared block reuses an entry, arguments and grants the user already approved, and `placement: 'popover'` tells the block it cannot answer. The opener's chat travels with the request (`chat`: session, directory and column) and pins the pane, because the popover mounts outside the chat columns, where the pane would otherwise read the window's main chat. A switch to another server closes it. The host element is the popover's owner (`guestPopoverOwnerBlocked` and `watchGuestPopoverOwner` take any element), so the one-popover-per-document lease and the close rules are the ones guest popovers have.
 
 ### Why a popover closes under a host dialog
 

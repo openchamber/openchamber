@@ -24,6 +24,7 @@ export type ParseManifestErrorCode =
   | 'invalid-mentions'
   | 'invalid-blocks'
   | 'invalid-links'
+  | 'invalid-inline-widgets'
   | 'invalid-waits'
   | 'invalid-capabilities'
   | 'invalid-integration'

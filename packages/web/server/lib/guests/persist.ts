@@ -80,6 +80,14 @@ const capabilityScopeSchema = z.object({
     identifier: z.string().min(1).nullable(),
     urls: z.array(z.string().min(1)),
   }).optional(),
+  inlineWidgets: z.array(z.object({
+    name: z.string().min(1),
+    args: z.array(z.string().min(1)),
+    origin: z.string().min(1).nullable(),
+    identifier: z.string().min(1).nullable(),
+    urls: z.array(z.string().min(1)),
+    content: z.boolean(),
+  })).optional(),
 });
 
 export type CapabilityScope = z.infer<typeof capabilityScopeSchema>;

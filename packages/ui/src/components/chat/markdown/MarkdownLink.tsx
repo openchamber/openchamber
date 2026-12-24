@@ -32,6 +32,8 @@ import {
   activateMarkdownAuxHref, activateMarkdownGuestIdentifier, activateMarkdownHref, activateTappedInlineCode,
   classifyMarkdownHref, markdownGuestIdentifier, markdownLinkText, SHORT_INLINE_CODE_CHARS, type MarkdownActivationEvent,
 } from './markdownLinkActions';
+import { InlineWidget } from './InlineWidget';
+import { markdownInlineWidgetLink, openInlineWidgetUrl } from './markdownInlineWidget';
 
 export function MarkdownInlineCode({ children, node: _node, ...props }: React.ComponentProps<'code'> & ExtraProps) {
   const raw = _node?.children.map((child) => child.type === 'text' ? child.value : '').join('') ?? '';
@@ -63,7 +65,10 @@ export function MarkdownInlineCode({ children, node: _node, ...props }: React.Co
 }
 
 export function MarkdownLink(props: React.ComponentProps<'a'> & ExtraProps) {
-  const { purpose } = useMarkdownPresentation();
+  const presentation = useMarkdownPresentation();
+  const { purpose } = presentation;
+  const exported = purpose === 'image' && props.href ? markdownInlineWidgetLink(presentation.inlineWidgets, props.href, classifyMarkdownHref(props.href, presentation, null)) : null;
+  if (exported) return <InlineWidget claim={exported} inert openUrl={noop} />;
   if (purpose) {
     const { node: _node, children, ...rest } = props;
     return (
@@ -74,6 +79,8 @@ export function MarkdownLink(props: React.ComponentProps<'a'> & ExtraProps) {
   }
   return <ScreenMarkdownLink {...props} />;
 }
+
+const noop = () => {};
 
 function GuestIdentifierLink({ identifier, className, children }: { identifier: string; className?: string; children: React.ReactNode }) {
   const { guestLinks, directory } = useMarkdownPresentation();
@@ -125,7 +132,8 @@ function ScreenMarkdownHref({ href, children: originalChildren, node, ...props }
   const openLinksInBrowserPanel = useUIStore((state) => state.openLinksInBrowserPanel);
   const text = markdownLinkText(node);
   const revealPath = useRevealMarkdownPath();
-  const { skill, agent, attachment, session, extensionInstall, app, probeHref, external, desktopMailto } = classifyMarkdownHref(href, presentation, revealPath);
+  const route = classifyMarkdownHref(href, presentation, revealPath);
+  const { skill, agent, attachment, session, extensionInstall, app, probeHref, external, desktopMailto } = route;
   const mentionChips = React.useContext(SessionMentionChipsContext);
   const mentionChip = session ? mentionChips.get(sessionLinkKey(session)) : undefined;
   const referenceLink = React.useContext(ReferenceLinkChipsContext).get(href);
@@ -176,6 +184,18 @@ function ScreenMarkdownHref({ href, children: originalChildren, node, ...props }
   if (referenceLink) {
     if ('page' in referenceLink) return <ReceivedPagePill payload={referenceLink.page} />;
     return <ReferenceLinkChipButton chip={referenceLink.chip} url={referenceLink.url} />;
+  }
+  const widget = presentation.settled ? markdownInlineWidgetLink(presentation.inlineWidgets, href, route) : null;
+  if (widget) {
+    return (
+      <InlineWidget
+        claim={widget}
+        sessionId={presentation.settledReply?.sessionId}
+        openUrl={(url) => openInlineWidgetUrl(url, { guestLinks: presentation.guestLinks, openChatLink, t, guestAttachTarget })}
+        onOpenLink={handleClick}
+        onAuxLink={(event) => activateMarkdownAuxHref(event, href, app, desktopMailto)}
+      />
+    );
   }
   if (agent) {
     return (

@@ -17,12 +17,15 @@ const guest = document.querySelector('iframe');
 let loaded = false;
 let connected = false;
 let retired = false;
+const focusGuest = () => { if (document.hasFocus()) guest.contentWindow?.focus(); };
+window.addEventListener('focus', () => setTimeout(focusGuest));
 guest.addEventListener('load', () => {
   if (loaded && !retired) {
     retired = true;
     parent.postMessage('oc:guest-retired', '*');
   }
   loaded = true;
+  focusGuest();
 });
 window.addEventListener('message', event => {
   if (retired) return;

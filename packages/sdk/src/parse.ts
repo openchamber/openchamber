@@ -63,7 +63,8 @@ import {
   GUEST_LINK_KEY,
   GUEST_LINK_KEYS_MAX,
 } from './manifest.ts';
-import { isBuildableLinkTemplate, isHttpsUrl, isWildcardLinkOrigin, linkOriginValidator } from './links.ts';
+import { isBuildableLinkTemplate, isHttpsUrl, isWildcardLinkOrigin } from './links.ts';
+import { checkLinkTemplates, guestInlineWidgetsSchema, inlineWidgetIssue, inlineWidgetsCallService, invalidInlineWidgetsMessage, linkUrlsSchema } from './inline-widget-schemas.ts';
 import { trackerCapabilitiesSchema } from './tracker-capabilities.ts';
 import { isGuestRequestPath, type JsonValue } from './contract.ts';
 import { sourceControlUrlsSchema } from './source-control-urls.ts';
@@ -485,33 +486,19 @@ const fileEditorSchema = z.object({
 const fileEditorsSchema = z.array(fileEditorSchema).min(1).max(GUEST_FILE_EDITORS_MAX)
   .refine((editors) => uniqueBy(editors, (editor) => editor.id), { message: 'file editor ids must be unique' });
 
-const IPV4_HOSTNAME = /^\d+(?:\.\d+){3}$/;
-const isLinkOrigin = linkOriginValidator((value) => isApprovableOrigin(value) && !IPV4_HOSTNAME.test(new URL(value).hostname));
-
 export const guestLinksSchema = z.object({
   action: z.enum(GUEST_LINK_ACTIONS),
   identifier: z.object({
     keys: z.array(z.string().trim().regex(GUEST_LINK_KEY)).min(1).max(GUEST_LINK_KEYS_MAX)
       .refine((keys) => new Set(keys).size === keys.length, { message: 'keys must be unique' }),
   }).strict().optional(),
-  urls: z.object({
-    origin: z.string().trim().refine(isLinkOrigin, { message: 'must be a public https origin with no path, like https://tasks.example.com, or https://*.example.com for its subdomains' }),
-    identifier: z.enum(TRACKER_IDENTIFIER_KINDS),
-    item: z.array(z.string().trim().min(1)).min(1).max(TRACKER_URL_TEMPLATES_MAX)
-      .refine((templates) => new Set(templates).size === templates.length, { message: 'link templates must be unique' }),
-  }).strict().optional(),
+  urls: linkUrlsSchema.optional(),
 }).strict().superRefine((value, ctx) => {
   if (!value.identifier && !value.urls) {
     ctx.addIssue({ code: 'custom', path: [], message: 'declare identifier, urls or both' });
     return;
   }
-  value.urls?.item.forEach((template, index) => {
-    if (isTrackerUrlTemplate(template)) return;
-    ctx.addIssue({
-      code: 'custom', path: ['urls', 'item', index],
-      message: `templates start with "/" and use literal segments and ${TRACKER_URL_TOKENS.join(', ')}, with {id} once, in the path or as "?name={id}".`,
-    });
-  });
+  checkLinkTemplates(value.urls, ctx);
   if (value.action === 'attach' && !value.urls?.item.some(isBuildableLinkTemplate)) {
     ctx.addIssue({
       code: 'custom', path: ['urls'],
@@ -607,6 +594,7 @@ const contributesSchema = z.object({
   mentions: z.object({ label: z.string().trim().min(1).max(GUEST_MENTIONS_LABEL_MAX) }).strict().optional(),
   blocks: blocksSchema.optional(),
   links: guestLinksSchema.optional(),
+  inlineWidgets: guestInlineWidgetsSchema.optional(),
 });
 
 const hasStatusSource = (contributes: z.output<typeof contributesSchema>): boolean => (
@@ -630,7 +618,7 @@ const runtimeContributions = (contributes: z.output<typeof contributesSchema>): 
   if (contributes.service !== undefined && !contributes.service.provides?.length && !contributes.service.surface
     && !contributes.service.keepRunning && !contributes.service.schedule
     && !hasStatusSource(contributes) && contributes.sessionEvents === undefined
-    && contributes.mentions === undefined && contributes.waits === undefined) declared.push('service');
+    && contributes.mentions === undefined && contributes.waits === undefined && !inlineWidgetsCallService(contributes.inlineWidgets)) declared.push('service');
   if (contributes.filesystem !== undefined) declared.push('filesystem');
   if (contributes.origins !== undefined) declared.push('origins');
   if (contributes.urlSchemes !== undefined) declared.push('urlSchemes');
@@ -748,6 +736,11 @@ export const openChamberManifestSchema = z.object({
         code: 'custom', path: ['links', 'action'],
         message: 'contributes.links action "open" opens panel.entry with the link; declare panel.entry, or use action "attach".',
       });
+      return;
+    }
+    const widgetIssue = inlineWidgetIssue(contributes);
+    if (widgetIssue) {
+      ctx.addIssue({ code: 'custom', ...widgetIssue });
       return;
     }
     for (const key of ['sessionControl', 'instructions', 'marks', 'mentions', 'waits', 'providerAccounts'] as const) {
@@ -989,6 +982,10 @@ const failureFromIssue = (issue: ManifestIssue): ParseManifestFailure => {
     return fail('invalid-links', issue.code === 'custom'
       ? `${field}: ${issue.message}`
       : `${field} is invalid: contributes.links is { action: "open" | "attach", identifier?: { keys: 1 to ${GUEST_LINK_KEYS_MAX} upper-case keys like "PROJ" }, urls?: { origin: "https://...", identifier: ${TRACKER_IDENTIFIER_KINDS.map((kind) => `"${kind}"`).join(' | ')}, item: link templates } }.`);
+  }
+  if (path === 'contributes.inlineWidgets' || path.startsWith('contributes.inlineWidgets.')) {
+    const field = fieldPath(issue.path);
+    return fail('invalid-inline-widgets', issue.code === 'custom' ? `${field}: ${issue.message}` : invalidInlineWidgetsMessage(field));
   }
   if (path === 'contributes.waits' || path.startsWith('contributes.waits.')) {
     return fail('invalid-waits', issue.code === 'custom' && path === 'contributes.waits'

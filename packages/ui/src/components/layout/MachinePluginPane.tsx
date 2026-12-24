@@ -27,8 +27,9 @@ type MachinePluginPaneProps = {
   guestId: string;
   panelOpen: boolean;
   invocation?: MachineInvocation;
-  block?: { call: GuestBlockCall; entry: string; answer: (text: string) => Promise<void> };
+  block?: { call: GuestBlockCall; entry: string; answer?: (text: string) => Promise<void> };
   onResize?: (height: number) => void;
+  onPopoverClosed?: (reason: 'closed' | 'escape') => void;
   pinnedDirectory?: string;
   pinnedSessionId?: string;
 };
@@ -36,7 +37,7 @@ type MachinePluginPaneProps = {
 const NO_SETTINGS: HostReadyContext['settings'] = {};
 const NO_FEATURES: HostReadyContext['features'] = {};
 
-export const MachinePluginPane: React.FC<MachinePluginPaneProps> = ({ nodeId, guestId, panelOpen, invocation, block, onResize, pinnedDirectory, pinnedSessionId }) => {
+export const MachinePluginPane: React.FC<MachinePluginPaneProps> = ({ nodeId, guestId, panelOpen, invocation, block, onResize, onPopoverClosed, pinnedDirectory, pinnedSessionId }) => {
   const { t, locale } = useI18n();
   const { currentTheme } = useThemeSystem();
   const mark = useNodeMark(nodeId);
@@ -86,6 +87,7 @@ export const MachinePluginPane: React.FC<MachinePluginPaneProps> = ({ nodeId, gu
   const { iframeRef, pushState, dialog } = useMachineGuestFrame({
     nodeId, guestId, invocation, page: html, isolated, ready, postItem,
     answerBlock: block?.answer, resize: onResize, onKeyboardTaken: closeForKeyboard,
+    popoverBlock: block?.call.placement === 'popover' ? block.call.name : null, closePopoverBlock: onPopoverClosed,
   });
   const loadedRef = React.useRef<Window | null>(null);
   const onLoad = () => {

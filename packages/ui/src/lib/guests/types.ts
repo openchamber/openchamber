@@ -6,6 +6,7 @@ import type {
   GuestCapability,
   GuestCommandContribution,
   GuestIconPack,
+  GuestInlineWidget,
   GuestLinkAction,
   GuestSettingsSection,
   GuestSurfaceDock,
@@ -70,6 +71,7 @@ export type InstalledGuest = {
   iconPacks?: GuestIconPack[];
   mentions?: { label: string };
   links?: PublicGuestLinks;
+  inlineWidgets?: PublicGuestInlineWidget[];
   needsConfiguration?: string;
   blocks?: GuestBlockContribution[];
   actions?: GuestActionContribution[];
@@ -110,8 +112,22 @@ export type PublicGuestLinks = {
   } | null;
 };
 
+export type PublicGuestInlineWidget = {
+  name: string;
+  args: string[];
+  urls: {
+    origin: string;
+    identifierPattern: string;
+    patterns: Array<{ path: string; query?: { name: string } }>;
+  } | null;
+  widget: GuestInlineWidget | null;
+  content: boolean;
+};
+
 export type GuestCatalog = { guests: InstalledGuest[]; unreadable: UnreadableGuest[]; opencodePlugins: OpenCodePlugins | null };
 
 export type GuestGitOrigin = { url: string; ref?: string };
 
 export type GuestUpdate = { version: string };
+
+export type GuestInstallation = Pick<InstalledGuest, 'storageId' | 'version' | 'revision'>;

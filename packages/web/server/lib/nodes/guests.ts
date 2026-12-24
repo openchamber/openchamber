@@ -1,5 +1,5 @@
 import {
-  GUEST_BLOCKS_MAX, GUEST_BLOCK_ARGS_MAX, GUEST_BLOCK_ARG_NAME, GUEST_BLOCK_DESCRIPTION_MAX, GUEST_BLOCK_HEIGHT_MAX, GUEST_BLOCK_NAME,
+  GUEST_BLOCKS_MAX, GUEST_INLINE_WIDGETS_MAX, GUEST_BLOCK_ARGS_MAX, GUEST_BLOCK_ARG_NAME, GUEST_BLOCK_DESCRIPTION_MAX, GUEST_BLOCK_HEIGHT_MAX, GUEST_BLOCK_NAME,
   GUEST_PROVIDER_LOGO_BYTES_MAX, GUEST_REQUEST_RESPONSE_MAX, isOpenChamberLocale,
   GUEST_GENERATE_TIMEOUT_MS, GUEST_GENERATE_PROMPT_MAX, GUEST_GENERATE_SYSTEM_MAX, GUEST_GENERATE_OUTPUT_TOKENS_MAX,
 } from '@openchamber/sdk';
@@ -7,7 +7,7 @@ import { actionsSchema, commandsSchema, guestBlockArgNamesSchema, guestIconPacks
 import { z } from 'zod';
 
 import type { JsonValue } from '../event-stream/contracts.js';
-import { rebuildPublicLinks } from '../guests/links.js';
+import { rebuildPublicInlineWidget, rebuildPublicLinks } from '../guests/links.js';
 import type { Application, ExpressFactory, Request, Response } from '../shared/http-contracts.js';
 import { NodeError } from './errors.js';
 import { startMachineGuestSession } from './guest-session.js';
@@ -43,6 +43,24 @@ const linksSchema = z.object({
   return z.NEVER;
 });
 
+const inlineWidgetSchema = z.object({
+  name: z.string(),
+  description: z.string(),
+  args: z.array(z.string()),
+  urls: z.object({
+    origin: z.string(),
+    identifierPattern: z.string(),
+    patterns: z.array(z.object({ path: z.string(), query: z.object({ name: z.string() }).optional() })),
+  }).nullable(),
+  widget: z.json(),
+  content: z.boolean(),
+}).transform((widget, ctx) => {
+  const rebuilt = rebuildPublicInlineWidget(widget);
+  if (rebuilt) return rebuilt;
+  ctx.addIssue({ code: 'custom', message: 'No extension declares such an inline widget' });
+  return z.NEVER;
+});
+
 const blockSchema = z.object({
   name: z.string().regex(GUEST_BLOCK_NAME),
   description: z.string().min(1).max(GUEST_BLOCK_DESCRIPTION_MAX),
@@ -75,6 +93,7 @@ const guestSchema = z.object({
   providerLogos: guestProviderLogosSchema.optional().catch(undefined),
   iconPacks: guestIconPacksSchema.optional().catch(undefined),
   blocks: z.array(blockSchema).max(GUEST_BLOCKS_MAX).optional().catch(undefined),
+  inlineWidgets: z.array(inlineWidgetSchema).max(GUEST_INLINE_WIDGETS_MAX).optional().catch(undefined),
   capabilities: z.object({ requested: z.array(text).max(64), granted: z.array(text).max(64) }),
 }).transform((guest) => (guest.entry ? guest : { ...guest, links: undefined }));
 
@@ -91,12 +110,16 @@ const callSchema = z.discriminatedUnion('call', [
   z.object({ call: z.literal('service'), payload: z.record(z.string(), z.json()) }),
   z.object({ call: z.literal('storage'), payload: z.record(z.string(), z.json()) }),
   z.object({ call: z.literal('service-status') }),
+  z.object({ call: z.literal('inline-widget-content'), payload: z.record(z.string(), z.json()) }),
+  z.object({ call: z.literal('inline-widget-action'), payload: z.record(z.string(), z.json()) }),
 ]);
 
 const CALLS = {
   service: { method: 'POST', path: 'service/request' },
   storage: { method: 'POST', path: 'storage' },
   'service-status': { method: 'GET', path: 'service/status' },
+  'inline-widget-content': { method: 'POST', path: 'inline-widgets/content' },
+  'inline-widget-action': { method: 'POST', path: 'inline-widgets/action' },
 } as const;
 
 const targetSchema = z.object({ id: z.string().regex(NODE_ID), guestId: z.string().regex(GUEST_ID).optional() });

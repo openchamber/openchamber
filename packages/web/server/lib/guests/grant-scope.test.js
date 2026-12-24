@@ -312,3 +312,45 @@ describe('links scope', () => {
     expect(effectiveGrants(['links'], approved, guestGrantScope(guest))).toEqual([]);
   });
 });
+
+describe('inline widgets scope', () => {
+  const urls = { origin: 'https://github.com', identifier: 'number', item: ['/{segment}/{segment}/pull/{id}'] };
+  const widget = { name: 'PrStatus', description: 'A pull request', args: ['url'], triggers: { urls }, widget: { parts: [{ icon: 'github' }] }, content: { path: '/widgets/pr' } };
+  const widgets = (overrides = {}) => ({ inlineWidgets: [{ ...widget, ...overrides }] });
+
+  test('covers each widget\'s name, args, link templates and whether its service reads it, not how it looks', () => {
+    expect(guestGrantScope(widgets()).inlineWidgets).toEqual([
+      { name: 'PrStatus', args: ['url'], origin: 'https://github.com', identifier: 'number', urls: ['/{segment}/{segment}/pull/{id}'], content: true },
+    ]);
+    expect(guestGrantScope(widgets({ triggers: undefined, content: undefined })).inlineWidgets).toEqual([
+      { name: 'PrStatus', args: ['url'], origin: null, identifier: null, urls: [], content: false },
+    ]);
+    expect(guestGrantScope(guest)).not.toHaveProperty('inlineWidgets');
+    const approved = guestGrantScope(widgets());
+    expect(effectiveGrants(['inlineWidgets'], approved, guestGrantScope(widgets({ widget: { tone: 'info', parts: [{ text: 'PR' }] }, content: { path: '/elsewhere' } })))).toEqual(['inlineWidgets']);
+  });
+
+  test('the order widgets are declared in needs no new approval', () => {
+    const issue = { ...widget, name: 'IssueStatus' };
+    const approved = guestGrantScope({ inlineWidgets: [widget, issue] });
+    expect(effectiveGrants(['inlineWidgets'], approved, guestGrantScope({ inlineWidgets: [issue, widget] }))).toEqual(['inlineWidgets']);
+  });
+
+  test('another name, arg, origin, template or service source, or another widget, needs approval again', () => {
+    const approved = guestGrantScope(widgets());
+    expect(effectiveGrants(['inlineWidgets'], approved, approved)).toEqual(['inlineWidgets']);
+    for (const changed of [
+      widgets({ name: 'IssueStatus' }),
+      widgets({ args: ['url', 'id'] }),
+      widgets({ triggers: { urls: { ...urls, origin: 'https://*.github.com' } } }),
+      widgets({ triggers: { urls: { ...urls, item: [...urls.item, '/{segment}/{segment}/issues/{id}'] } } }),
+      widgets({ triggers: undefined }),
+      widgets({ content: undefined }),
+      { inlineWidgets: [widget, { ...widget, name: 'IssueStatus' }] },
+      guest,
+    ]) {
+      expect(effectiveGrants(['inlineWidgets'], approved, guestGrantScope(changed))).toEqual([]);
+    }
+    expect(effectiveGrants(['inlineWidgets'], undefined, approved)).toEqual([]);
+  });
+});

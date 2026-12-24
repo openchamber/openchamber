@@ -22,7 +22,7 @@ import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { loadColumnWidths, saveColumnWidths, type ColumnWidths } from '@/lib/columnWidthMemory';
 import { ChatTranscriptContext } from '../column/ChatTranscriptContext';
 import { useChatTableOverflow } from '@/hooks/useChatTableOverflow';
-import { useTableCellContent } from './TableCellContent';
+import { TableRemeasure, useTableCellContent } from './TableCellContent';
 
 type TableFormat = 'csv' | 'tsv' | 'md';
 const copyFormats = ['csv', 'tsv', 'md'] as const;
@@ -111,16 +111,18 @@ type TableMeasurement = {
 };
 
 type RememberedMeasurement = Omit<TableMeasurement, 'node' | 'chat'> & {
+  drawn: ReadonlyMap<string, string>;
   chat: { available: number; offset: number; viewport: WeakRef<HTMLElement> } | null;
 };
 
 const rememberedMeasurements = new WeakMap<Element, RememberedMeasurement>();
 
-const rememberMeasurement = (measured: TableMeasurement): TableMeasurement => {
+const rememberMeasurement = (measured: TableMeasurement, drawn: ReadonlyMap<string, string>): TableMeasurement => {
   if (!measured.node || globalThis.document?.fonts?.status === 'loading') return measured;
   const { node, chat, ...rest } = measured;
   rememberedMeasurements.set(node, {
     ...rest,
+    drawn: new Map(drawn),
     chat: chat ? { available: chat.available, offset: chat.offset, viewport: new WeakRef(chat.viewport) } : null,
   });
   return measured;
@@ -130,7 +132,7 @@ const recallMeasurement = (node: Element | undefined, wrap: boolean, dir: string
   const remembered = node ? rememberedMeasurements.get(node) : undefined;
   if (!remembered || remembered.wrap !== wrap || remembered.dir !== dir || remembered.surface !== surface) return null;
   const viewport = remembered.chat?.viewport.deref();
-  const { chat, ...rest } = remembered;
+  const { chat, drawn: _drawn, ...rest } = remembered;
   return { ...rest, node, recalled: true, chat: chat && viewport ? { available: chat.available, offset: chat.offset, viewport } : null };
 };
 
@@ -233,6 +235,9 @@ export function MarkdownTable({ node, className, children, ...props }: React.Com
     () => (settled ? recallMeasurement(node, wrap, props.dir, surface) : null),
   );
   const measured = measurement?.node === node ? measurement : null;
+  const remeasure = React.useMemo(() => ({
+    drawn: new Map(node && rememberedMeasurements.get(node)?.drawn), remeasure: () => setMeasurement(null),
+  }), [node]);
   const [expandedTable, setExpandedTable] = React.useState<{ node: typeof node; expanded: boolean } | null>(null);
   const expanded = expandedTable !== null && expandedTable.node === node && expandedTable.expanded;
   const measure = React.useCallback((table: HTMLTableElement, container: HTMLElement, view: Window) => {
@@ -254,7 +259,7 @@ export function MarkdownTable({ node, className, children, ...props }: React.Com
           && measured.chat.available === chat.available
           && Math.abs(measured.chat.offset - chat.offset) < 0.5
           && measured.chat.viewport === chat.viewport);
-      if (measured.available !== available || !sameChat) setMeasurement(rememberMeasurement({ ...measured, available, chat }));
+      if (measured.available !== available || !sameChat) setMeasurement(rememberMeasurement({ ...measured, available, chat }, remeasure.drawn));
       return;
     }
     if (available <= 0) return;
@@ -273,8 +278,8 @@ export function MarkdownTable({ node, className, children, ...props }: React.Com
         natural[index] = Math.max(natural[index] ?? 0, width);
       });
     }
-    setMeasurement(rememberMeasurement({ node, natural, available, font, wrap, dir: props.dir, surface, typography, chat }));
-  }, [node, measured, chatTableExpansion, inMainChat, props.dir, wrap, surface]);
+    setMeasurement(rememberMeasurement({ node, natural, available, font, wrap, dir: props.dir, surface, typography, chat }, remeasure.drawn));
+  }, [node, measured, chatTableExpansion, inMainChat, props.dir, wrap, surface, remeasure]);
   useMarkdownTableMeasurement(ref, wrapper, settled, chatTableExpansion && inMainChat, measure);
   const tableId = tableWidthScope && !purpose ? `${tableWidthScope}#${tableHeadings(node)}` : null;
   const [userWidths, setUserWidths] = React.useState<ColumnWidths>(() => (tableId ? loadColumnWidths(tableId) : {}));
@@ -469,7 +474,9 @@ export function MarkdownTable({ node, className, children, ...props }: React.Com
           className={cn('border-collapse', className)}>
           {columns && <colgroup>{columns}</colgroup>}
           <TableResizing.Provider value={resizing}>
-            <TableColumns.Provider value={cellWrap}>{children}</TableColumns.Provider>
+            <TableColumns.Provider value={cellWrap}>
+              <TableRemeasure.Provider value={remeasure}>{children}</TableRemeasure.Provider>
+            </TableColumns.Provider>
           </TableResizing.Provider>
         </table>
       </ScrollableOverlay>

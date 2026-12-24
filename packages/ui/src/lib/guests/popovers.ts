@@ -20,6 +20,8 @@ export type GuestPopoverPosition = {
 type PopoverPositionRequest = Pick<GuestPopoverRequest, 'anchor' | 'width' | 'height' | 'side'> & {
   frame: GuestPopoverFrameBounds;
   viewport: { width: number; height: number };
+  align?: 'center' | 'start';
+  direction?: 'ltr' | 'rtl';
 };
 
 const GUTTER = 8;
@@ -28,7 +30,7 @@ const GUEST_POPOVER_MODAL_SELECTOR = '[role="dialog"][aria-modal="true"], [role=
 const GUEST_POPOVER_OVERLAY_SELECTOR = '[data-guest-popover-overlay]';
 const HIDDEN_SELECTOR = '[inert],[aria-hidden="true"],[data-base-ui-inert]';
 
-export const guestPopoverOwnerBlocked = (frame: HTMLIFrameElement): boolean => (
+export const guestPopoverOwnerBlocked = (frame: HTMLElement): boolean => (
   !frame.isConnected || frame.closest(HIDDEN_SELECTOR) !== null
   || frame.ownerDocument.documentElement.classList.contains('oc-dialog-open')
   || Array.from(frame.ownerDocument.querySelectorAll(GUEST_POPOVER_MODAL_SELECTOR)).some((element) => (
@@ -37,7 +39,7 @@ export const guestPopoverOwnerBlocked = (frame: HTMLIFrameElement): boolean => (
   ))
 );
 
-export const watchGuestPopoverOwner = (ownerFrame: HTMLIFrameElement, onBlocked: () => void): (() => void) => {
+export const watchGuestPopoverOwner = (ownerFrame: HTMLElement, onBlocked: () => void): (() => void) => {
   const view = ownerFrame.ownerDocument.defaultView;
   if (!view) return () => {};
   const observer = new view.MutationObserver((records) => {
@@ -47,7 +49,7 @@ export const watchGuestPopoverOwner = (ownerFrame: HTMLIFrameElement, onBlocked:
       return candidates.some((node) => node instanceof view.Element
         && (node.matches(GUEST_POPOVER_MODAL_SELECTOR) || node.querySelector(GUEST_POPOVER_MODAL_SELECTOR)));
     });
-    if (modalChanged && guestPopoverOwnerBlocked(ownerFrame)) onBlocked();
+    if ((modalChanged || !ownerFrame.isConnected) && guestPopoverOwnerBlocked(ownerFrame)) onBlocked();
   });
   observer.observe(ownerFrame.ownerDocument.body, { childList: true, subtree: true, attributes: true,
     attributeFilter: ['aria-modal', 'aria-hidden', 'inert', 'data-base-ui-inert'] });
@@ -134,7 +136,9 @@ export const positionGuestPopover = (request: PopoverPositionRequest): GuestPopo
     if (enough(opposite[side])) side = opposite[side];
   }
 
-  let left = centerX - width / 2;
+  const vertical = side === 'top' || side === 'bottom';
+  const startEdge = request.direction === 'rtl' ? visibleRight - width : visibleLeft;
+  let left = vertical && request.align === 'start' ? startEdge : centerX - width / 2;
   let top = centerY - height / 2;
   if (side === 'left') left = visibleLeft - GAP - width;
   if (side === 'right') left = visibleRight + GAP;

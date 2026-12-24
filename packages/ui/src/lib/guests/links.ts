@@ -71,46 +71,66 @@ export const claimGuestIdentifier = (rules: readonly GuestLinkRule[], identifier
   return rule.action === 'attach' ? null : { guestId: rule.guestId, action: rule.action, identifier };
 };
 
-const compiled = new WeakMap<GuestLinkRule, Array<{ path: RegExp; query: string | null; identifier: RegExp }>>();
+export type GuestLinkUrls = {
+  origin: string;
+  identifierPattern: string;
+  patterns: Array<{ path: string; query?: { name: string } }>;
+};
 
-const compileRule = (rule: GuestLinkRule) => {
-  const cached = compiled.get(rule);
+const compiled = new WeakMap<GuestLinkUrls, Array<{ path: RegExp; query: string | null; identifier: RegExp }>>();
+
+const compileUrls = (urls: GuestLinkUrls) => {
+  const cached = compiled.get(urls);
   if (cached) return cached;
   let patterns: Array<{ path: RegExp; query: string | null; identifier: RegExp }> = [];
-  if (rule.urls) {
-    try {
-      const identifier = new RegExp(rule.urls.identifierPattern);
-      patterns = rule.urls.patterns.map((pattern) => ({ path: new RegExp(pattern.path), query: pattern.query?.name ?? null, identifier }));
-    } catch {
-      patterns = [];
-    }
+  try {
+    const identifier = new RegExp(urls.identifierPattern);
+    patterns = urls.patterns.map((pattern) => ({ path: new RegExp(pattern.path), query: pattern.query?.name ?? null, identifier }));
+  } catch {
+    patterns = [];
   }
-  compiled.set(rule, patterns);
+  compiled.set(urls, patterns);
   return patterns;
 };
 
-const parseUrl = (value: string): URL | null => {
+export const parseGuestLinkUrl = (value: string): URL | null => {
+  let url: URL;
   try {
-    return new URL(value);
+    url = new URL(value.trim());
   } catch {
     return null;
   }
+  return url.protocol === 'https:' && !url.username && !url.password ? url : null;
 };
 
-const claimUrlByRule = (rule: GuestLinkRule, url: URL): GuestLinkClaim | null => {
-  for (const pattern of compileRule(rule)) {
+export const matchGuestLinkUrls = (urls: GuestLinkUrls, url: URL): { identifier: string; url: string } | null => {
+  for (const pattern of compileUrls(urls)) {
     const match = pattern.path.exec(url.pathname);
     if (!match) continue;
     if (pattern.query === null) {
       const kept = `${url.origin}${url.pathname}`;
-      if (match[1] && kept.length <= GUEST_ATTACH_URL_MAX) return { guestId: rule.guestId, action: rule.action, identifier: match[1], url: kept };
+      if (match[1] && kept.length <= GUEST_ATTACH_URL_MAX) return { identifier: match[1], url: kept };
       continue;
     }
     const candidate = url.searchParams.get(pattern.query);
     if (!candidate || !pattern.identifier.test(candidate)) continue;
     const kept = `${url.origin}${url.pathname}?${new URLSearchParams([[pattern.query, candidate]]).toString()}`;
     if (kept.length > GUEST_ATTACH_URL_MAX) continue;
-    return { guestId: rule.guestId, action: rule.action, identifier: candidate, url: kept };
+    return { identifier: candidate, url: kept };
+  }
+  return null;
+};
+
+export const firstGuestUrlMatch = <Rule extends { urls: GuestLinkUrls | null }, Claim>(
+  rules: readonly Rule[], url: URL, claim: (rule: Rule, urls: GuestLinkUrls) => Claim | null,
+): Claim | null => {
+  for (const wildcardTier of WILDCARD_TIER_LAST) {
+    for (const rule of rules) {
+      if (!rule.urls || isWildcardLinkOrigin(rule.urls.origin) !== wildcardTier) continue;
+      if (!linkOriginMatches(rule.urls.origin, url.origin)) continue;
+      const claimed = claim(rule, rule.urls);
+      if (claimed) return claimed;
+    }
   }
   return null;
 };
@@ -118,17 +138,12 @@ const claimUrlByRule = (rule: GuestLinkRule, url: URL): GuestLinkClaim | null =>
 const WILDCARD_TIER_LAST = [false, true] as const;
 
 export const claimGuestUrl = (rules: readonly GuestLinkRule[], href: string): GuestLinkClaim | null => {
-  const url = rules.some((rule) => rule.urls) ? parseUrl(href.trim()) : null;
-  if (!url || url.protocol !== 'https:' || url.username || url.password) return null;
-  for (const wildcardTier of WILDCARD_TIER_LAST) {
-    for (const rule of rules) {
-      if (!rule.urls || isWildcardLinkOrigin(rule.urls.origin) !== wildcardTier) continue;
-      if (!linkOriginMatches(rule.urls.origin, url.origin)) continue;
-      const claim = claimUrlByRule(rule, url);
-      if (claim) return claim;
-    }
-  }
-  return null;
+  const url = rules.some((rule) => rule.urls) ? parseGuestLinkUrl(href) : null;
+  if (!url) return null;
+  return firstGuestUrlMatch(rules, url, (rule, urls) => {
+    const match = matchGuestLinkUrls(urls, url);
+    return match ? { guestId: rule.guestId, action: rule.action, ...match } : null;
+  });
 };
 
 const currentByMachine = new Map<string | null, { key: string; rules: readonly GuestLinkRule[] }>();

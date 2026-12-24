@@ -108,3 +108,34 @@ test('typing in host UI retires a preview the user is not using', () => withDom(
     container.remove();
   }
 }));
+
+test('a focused preview moves focus into a guest frame that mounts and loads after it opens', () => withDom(async () => {
+  const { createRoot } = await import('react-dom/client');
+  const { GuestPopover } = await import('./GuestPopover');
+  const anchor = document.createElement('a');
+  anchor.href = 'https://example.com/tasks/1';
+  document.body.append(anchor);
+  anchor.focus();
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  function View({ frame }: { frame: boolean }) {
+    return <GuestPopover
+      position={{ left: 20, top: 20, width: 240, height: 120, side: 'bottom' }}
+      focused label="Extension preview" ownerFrame={anchor}
+      onClose={() => {}} onEnter={() => {}} onLeave={() => {}} onOutsideHover={() => {}}
+    >{frame ? <iframe id="test-late-guest-frame" title="Guest" /> : null}</GuestPopover>;
+  }
+  try {
+    await act(async () => { root.render(<View frame={false} />); });
+    await act(async () => { root.render(<View frame />); });
+    const frame = document.getElementById('test-late-guest-frame');
+    expect(document.activeElement).toBe(anchor);
+    await act(async () => { frame?.dispatchEvent(new Event('load')); });
+    expect(document.activeElement).toBe(frame);
+  } finally {
+    await act(async () => root.unmount());
+    anchor.remove();
+    container.remove();
+  }
+}));

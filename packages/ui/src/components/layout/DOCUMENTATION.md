@@ -385,6 +385,29 @@ so it survives the sidebar closing and reopening. A folder change remounts the t
   idle; its docked extension page stays mounted. Page thickness respects its
   minimum and half-panel limit so the picture remains visible. Mobile popovers
   use modal sheets and close through user dismissal or an overlaid host dialog.
+- `GuestBlockPopover`, mounted once by `GuestHosts`, draws the block that
+  `useGuestBlockPopoverStore` asks for: the extension's block in
+  `GuestPopover` (or `GuestPopoverSheet` on the phone) anchored to the host
+  element that opened it, which is the popover's owner, so the shared
+  controller, Escape, outside-click, owner-scroll and modal rules apply. The
+  block call carries `placement: 'popover'`, so `PluginPane` and the machine
+  bridge refuse `answerBlock` and accept `closePopover` for that block's name
+  only. A machine's extension mounts `MachinePluginPane`. Both panes are
+  pinned to the session and directory of the chat that opened the block. When the opener
+  stands for a link, a host row under the frame shows the link and opens it
+  through the route a click on it would have taken. The popover opens below
+  the opener with its edge on the opener's starting edge (`align: 'start'` in
+  `positionGuestPopover`), so it stays over the reply column.
+- A focused `GuestPopover` gives the frame focus when it mounts and again when
+  it loads, unless the user moved focus elsewhere in between. A block
+  popover's frame mounts after the popover, once its chunk and document arrive, and
+  focus given to an iframe before its document exists does not reach that
+  document.
+- The frame shell (`guestFrameShell.ts`) hands focus to the guest's own
+  document through `contentWindow.focus()` when the shell receives focus or
+  the guest loads. Focusing the guest's iframe element from the shell leaves
+  the guest document without focus, so keys such as Escape would stop in the
+  shell.
 - VS Code owns its work-status column without mounting ContextPanel. Its
   bootstrap catches up with connection state posted before listener registration
   and completes only after live provider and agent loads; persisted catalogs

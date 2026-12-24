@@ -6,6 +6,7 @@ import { createPortal } from 'react-dom';
 import { OpenCode } from '@opencode/client';
 import { getDefaultTheme } from '@/lib/theme/themes';
 import type { GuestLinkRule } from '@/lib/guests/links';
+import type { GuestInlineWidgetRule } from '@/lib/guests/inline-widgets';
 import type { SyncSystem } from '@/sync/sync-runtime-context';
 import type { RuntimeAPIs } from '@/lib/api/types';
 import { IslandHub } from '../islandHub';
@@ -49,6 +50,9 @@ beforeAll(async () => {
     const url = new URL(request instanceof Request ? request.url : String(request), browser.location.origin);
     if (url.pathname === '/api/fs/stat') return Response.json({ exists: url.searchParams.get('path') === filePath });
     if (url.pathname === '/api/fs/find-by-name') return Response.json({ paths: url.searchParams.get('name') === 'scripts/intro.md' ? [introPath] : [] });
+    if (url.pathname === '/api/guests/ci/inline-widgets/content') {
+      return Response.json({ widget: { tone: 'success', parts: [{ icon: 'checkbox-circle-line' }, { text: 'Build #1234' }, { badge: 'passed', tone: 'success' }] } });
+    }
     if (url.pathname === '/api/location') return Response.json({ directory, project: { directory } });
     if (url.pathname === '/api/fs/home') return Response.json({ home: '/home/test' });
     if (url.pathname === '/api/session-warming') return Response.json({ revision: 0, enabled: false, minutes: 60, sessions: [] });
@@ -157,12 +161,25 @@ async function fixture(messageId: string, source: string, streaming: boolean) {
       itemTemplate: '/tasks/{id}',
     },
   }] : undefined;
+  const inlineWidgets: GuestInlineWidgetRule[] | undefined = messageId.startsWith('widget-') ? [{
+    runtimeKey: sync.runtimeKey, installation: {}, guestId: 'prs', name: 'PrStatus', args: ['url', 'id'], content: false,
+    urls: { origin: 'https://github.com', identifierPattern: '^\\d{1,16}$', patterns: [{ path: '^/[^/]{1,256}/[^/]{1,256}/pull/(\\d{1,16})(?:/|$)' }] },
+    template: { parts: [{ icon: 'github' }, { text: '#{id}' }], action: { block: { name: 'PrCard', args: { url: '{url}' } } } },
+  }, {
+    runtimeKey: sync.runtimeKey, installation: {}, guestId: 'ci', name: 'CiRun', args: ['id'], content: true,
+    urls: { origin: 'https://ci.example.test', identifierPattern: '^\\d{1,16}$', patterns: [{ path: '^/runs/(\\d{1,16})$' }] },
+    template: { parts: [{ icon: 'play' }, { text: 'Build #{id}', mono: true }] },
+  }] : undefined;
   const { useGuestsStore } = await import('@/lib/guests/store');
   const originalGuests = useGuestsStore.getState().guests;
   if (guestLinks) useGuestsStore.setState({
     guests: [{ id: 'tasks', name: 'Tasks', icon: 'task', capabilities: { requested: ['links'], granted: ['links'] } }],
   });
-  const view = new Native.NativeMarkdownView({ messageId, directory, theme, enableFileReferences, user, guestLinks }, hub);
+  if (inlineWidgets) useGuestsStore.setState({
+    guests: [{ id: 'prs', name: 'PRs', icon: 'github', capabilities: { requested: ['inlineWidgets'], granted: ['inlineWidgets'] },
+      blocks: [{ name: 'PrCard', description: 'A pull request', args: ['url'], entry: 'blocks/pr.html', height: 200 }] }],
+  });
+  const view = new Native.NativeMarkdownView({ messageId, directory, theme, enableFileReferences, user, guestLinks, inlineWidgets }, hub);
   nativeHost.replaceChildren(view.element);
   const draw = async (content: string, live: boolean) => {
     await act(async () => {
@@ -172,7 +189,7 @@ async function fixture(messageId: string, source: string, streaming: boolean) {
         <Renderer.SimpleMarkdownRenderer content={content} literalText singleTilde={false} disableLinkSafety enableFileReferences={false} />
       ) : (
         <Renderer.MarkdownRenderer content={content} messageId={messageId} isAnimated={false}
-          isStreaming={live} enableFileReferences={enableFileReferences} guestLinks={guestLinks} />
+          isStreaming={live} enableFileReferences={enableFileReferences} guestLinks={guestLinks} inlineWidgets={inlineWidgets} />
       )}</Providers>);
       portals.render(<Providers>
         {hub.getSnapshot().map((island) => createPortal(island.element, island.node, island.id))}
@@ -246,6 +263,43 @@ async function fixture(messageId: string, source: string, streaming: boolean) {
       expect(view.element.querySelector('[data-oc-island] > [data-streamdown="table-wrapper"]')).not.toBeNull();
       expect(view.element.querySelector('[data-oc-island] [data-oc-media-label]')).not.toBeNull();
     }
+    if (inlineWidgets) {
+      const { useGuestBlockPopoverStore } = await import('@/lib/guests/block-popover');
+      const widgetsOf = (root: Element | null) => Array.from(root?.querySelectorAll('[data-oc-inline-widget]') ?? [], (widget) => [widget.textContent, widget.querySelector('a')?.getAttribute('href')]);
+      const oracle = reactHost.querySelector('[data-markdown-content]');
+      const { useInlineWidgetContentStore } = await import('@/lib/guests/inline-widget-content');
+      const answered = () => [...useInlineWidgetContentStore.getState().content.values()].some((entry) => entry.state === 'ready');
+      await act(() => new Promise<void>((resolve) => {
+        if (answered()) return resolve();
+        const stop = useInlineWidgetContentStore.subscribe(() => { if (answered()) { stop(); resolve(); } });
+      }));
+      compare();
+      for (const root of [view.element, oracle]) {
+        expect(widgetsOf(root)).toEqual([
+          ['#4', 'https://github.com/o/r/pull/4'],
+          ['#5', 'https://github.com/o/r/pull/5/files?w=1#top'],
+          ['Build #1234passed', 'https://ci.example.test/runs/1234'],
+        ]);
+        expect(root?.querySelector('a[href="https://github.com/o/r/issues/6"]')?.closest('[data-oc-inline-widget]')).toBeNull();
+      }
+      const widget = view.element.querySelectorAll<HTMLElement>('[data-oc-inline-widget] a')[1];
+      const open = spyOn(browser, 'open').mockImplementation(() => null);
+      try {
+        const modified = new MouseEvent('click', { bubbles: true, cancelable: true, metaKey: true });
+        await act(async () => { widget?.dispatchEvent(modified); });
+        expect(useGuestBlockPopoverStore.getState().request).toBeNull();
+        const plain = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 });
+        await act(async () => { widget?.dispatchEvent(plain); });
+        expect(plain.defaultPrevented).toBe(true);
+        expect(useGuestBlockPopoverStore.getState().request).toMatchObject({
+          guestId: 'prs', block: { name: 'PrCard', entry: 'blocks/pr.html' }, args: { url: 'https://github.com/o/r/pull/5/files' },
+          link: { url: 'https://github.com/o/r/pull/5/files?w=1#top' }, anchor: widget,
+        });
+      } finally {
+        open.mockRestore();
+        useGuestBlockPopoverStore.getState().close();
+      }
+    }
     if (guestLinks) {
       const { useInputStore } = await import('@/sync/input-store');
       const identifier = view.element.querySelector('[data-oc-guest-link]');
@@ -257,12 +311,15 @@ async function fixture(messageId: string, source: string, streaming: boolean) {
   } finally {
     await act(() => { portals.render(null); react.render(null); });
     view.dispose();
-    if (guestLinks) useGuestsStore.setState({ guests: originalGuests });
+    if (guestLinks || inlineWidgets) useGuestsStore.setState({ guests: originalGuests });
   }
 }
 
 test('user Markdown keeps HTML and character references literal', () => fixture('user', 'I typed <b>text</b> and &amp; with `a<b`.', false));
 test('guest identifiers have identical presentation and native keyboard activation', () => fixture('guest', 'Open DEMO-42 with `DEMO-43`.', false));
+const widgetSource = 'See https://github.com/o/r/pull/4 and [the fix](https://github.com/o/r/pull/5/files?w=1#top), not https://github.com/o/r/issues/6.\n\nBuild https://ci.example.test/runs/1234 ran.';
+test('inline widgets draw the same in both renderers once settled and a plain click runs the widget action', () => fixture('widget-static', widgetSource, false));
+test('inline widgets stay plain links while streaming and draw when the reply settles', () => fixture('widget-live', widgetSource, true));
 
 for (const [name, source] of Object.entries(corpus)) {
   test(`${name}: static Markdown matches React`, () => fixture(`${name}-static`, source, false));

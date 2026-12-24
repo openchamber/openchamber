@@ -83,6 +83,7 @@ export type GuestBlockCall = {
   name: string;
   args: Record<string, string>;
   answered: string | null;
+  placement?: 'popover';
 };
 
 export const GUEST_BLOCK_ANSWER_MAX = 2_000;

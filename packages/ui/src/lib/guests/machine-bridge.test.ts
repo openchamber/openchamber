@@ -18,7 +18,7 @@ const session = (id: string, directory: string, parentID?: string) => ({
   id, title: id, directory, parentID, projectID: 'p', time: { created: 1, updated: 1 },
 });
 
-type BlockOfChat = Pick<Parameters<typeof answerMachineGuest>[1], 'answerBlock' | 'resize'>;
+type BlockOfChat = Pick<Parameters<typeof answerMachineGuest>[1], 'answerBlock' | 'resize' | 'popoverBlock' | 'closePopoverBlock'>;
 type Asked = { type: string; payload: Record<string, string | number | { kind: string }> };
 
 const shown = (kind: 'success' | 'error') => spyOn(toast, kind).mockImplementation(() => 'shown');
@@ -165,6 +165,18 @@ describe('what a page of another machine may ask', () => {
     expect(await answer('lost')).toMatchObject({ ok: false, error: 'offline' });
     expect(await ask({ type: 'resize', payload: { height: 80 } })).toMatchObject({ ok: true });
     expect([answers, heights]).toEqual([['yes'], [80]]);
+  });
+
+  test('a block in a host popover never answers, and closes only itself', async () => {
+    const answers: string[] = [];
+    const closed: string[] = [];
+    block = { answerBlock: async (text) => { answers.push(text); }, popoverBlock: 'PrCard', closePopoverBlock: (reason) => closed.push(reason) };
+    expect(await ask({ type: 'block-answer', payload: { text: 'yes' } })).toMatchObject({ ok: false, error: 'A block opened in a popover cannot answer the agent.' });
+    expect(await ask({ type: 'popover-close', payload: { id: 'Other' } })).toMatchObject({ ok: false });
+    expect(await ask({ type: 'popover-close', payload: { id: 'PrCard', reason: 'escape' } })).toMatchObject({ ok: true });
+    expect([answers, closed]).toEqual([[], ['escape']]);
+    block = {};
+    expect(await ask({ type: 'popover-close', payload: { id: 'PrCard' } })).toMatchObject({ ok: false, code: 'UNSUPPORTED' });
   });
 
   test('a service request names the language this window shows', async () => {

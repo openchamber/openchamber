@@ -53,6 +53,7 @@ export function createAssistantTextPart(anchor: Comment, onShowPopup: (content: 
     let resultCard: IslandHandle | undefined;
     let markdownDirectory: string | undefined;
     let markdownLinks: NonNullable<NativeContext['assistant']>['guestLinks'] | null | undefined;
+    let markdownWidgets: NonNullable<NativeContext['assistant']>['inlineWidgets'] | null | undefined;
     let growth: HeightMotion | null = null;
     let growthTarget: HTMLElement | null = null;
 
@@ -162,15 +163,17 @@ export function createAssistantTextPart(anchor: Comment, onShowPopup: (content: 
             syncAttribute(element, 'data-reasoning-block-id', reasoning ? part.id || `${messageId}-reasoning` : undefined);
             syncAttribute(element, 'data-streaming-reply', streaming && !reasoning ? '' : undefined);
             const links = reasoning ? null : context.assistant?.guestLinks;
-            if (!markdown || markdownDirectory !== context.directory || markdownLinks !== links) {
+            const widgets = reasoning ? null : context.assistant?.inlineWidgets;
+            if (!markdown || markdownDirectory !== context.directory || markdownLinks !== links || markdownWidgets !== widgets) {
                 markdown?.dispose();
                 markdown?.element.remove();
                 markdownDirectory = context.directory;
                 markdownLinks = links;
+                markdownWidgets = widgets;
                 markdown = new NativeMarkdownView({
                     messageId, directory: context.directory, variant: reasoning ? 'reasoning' : 'assistant',
                     get sessionId() { return finalized ? input?.part.sessionID : undefined; },
-                    unsettledPart: !finalized, enableFileReferences: finalized, onShowPopup, guestLinks: links,
+                    unsettledPart: !finalized, enableFileReferences: finalized, onShowPopup, guestLinks: links, inlineWidgets: widgets,
                     theme: context.assistant?.theme,
                     onAsyncUpdate: () => context.islands.requestCommit?.(),
                 }, context.islands);

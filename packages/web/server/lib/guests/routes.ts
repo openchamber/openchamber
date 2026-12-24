@@ -40,7 +40,8 @@ import {
   toPublicGuest,
 } from './catalog.js';
 import { readInstallFolders, readUploadFolders, registerGuestAvailabilityRoutes } from './availability-routes.js';
-import { guestMarks, mayGuestShowMarks } from './marks.js';
+import { guestMarks } from './marks.js';
+import { registerGuestPushedStateRoutes } from './pushed-state-routes.js';
 import { createGuestPackageWatch } from './package-watch.js';
 import { runGuestFileOperation } from './files.js';
 import { createGuestFrameGrants } from './frame-grants.js';
@@ -57,6 +58,7 @@ import { guestUploadMaxBytes, readGuestUploadBody } from './upload.js';
 import { withGuestUpdate } from './updates.js';
 import { registerGuestUpdateRoutes } from './update-routes.js';
 import { registerGuestServiceTransferRoute, sendServiceRequestFailure, withRequesterLocale } from './service-transfer-routes.js';
+import { registerInlineWidgetRoutes } from './inline-widget-routes.js';
 import type { GuestUpdateErrorResponse } from './update-routes.js';
 import type { GuestGitAccounts } from './clone.js';
 import { extensionsPersistPath, readExtensionStore } from './persist.js';
@@ -368,17 +370,8 @@ export const registerGuestRoutes = (app: Application, {
     }
   });
 
-  app.get(/^\/api\/guests\/marks$/, async (_req, res) => {
-    try {
-      const guests = await listInstalledGuests({ persistPath });
-      res.json({
-        marks: guests.filter(mayGuestShowMarks).flatMap((guest) => marks.list(guest.id).map(({ target, mark }) => ({ guestId: guest.id, target, mark }))),
-      });
-    } catch (error) {
-      console.error('Failed to list extension marks:', error);
-      res.status(500).json({ error: 'Failed to list extension marks' });
-    }
-  });
+  registerGuestPushedStateRoutes(app, { persistPath, marks });
+  registerInlineWidgetRoutes(app, { persistPath, loadGuest, panelIdleStopMs: PANEL_SERVICE_IDLE_MS });
 
   app.post('/api/guests/:id/mentions/resolve', json16, async (req, res) => {
     const body = isRecord(req.body) ? req.body : {};
