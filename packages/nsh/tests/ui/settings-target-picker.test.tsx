@@ -71,6 +71,14 @@ describe("SettingsTargetPicker", () => {
     expect((local?.y ?? 0) < (build?.y ?? 0)).toBe(true);
   });
 
+  test("a machine name wider than the menu wraps clear of the check mark, and a short row keeps its height", async () => {
+    const app = await openUnit("settings-target-picker");
+    await app.press(`id:${REMOTE}`);
+    await opened(app, REMOTE);
+    expect(app.layout(`id:${REMOTE}-item-${BUILD}`)?.height).toBe(48);
+    expect(app.layout(`id:${REMOTE}-item-local`)?.height).toBe(28);
+  });
+
   test("choosing another machine selects it once for the picker's area and closes the menu", async () => {
     const app = await openUnit("settings-target-picker");
     await app.press(`id:${REMOTE}`);

@@ -291,7 +291,7 @@ export function DropdownMenuItem(props: DropdownMenuItemProps) {
 
 function CheckMark() {
   return (
-    <View class="pointer-events-none absolute end-2 top-1 size-3.5 items-center justify-center opacity-0 group-checked:opacity-100">
+    <View class="pointer-events-none absolute end-2 size-3.5 items-center justify-center opacity-0 group-checked:opacity-100">
       <Icon name="check" class="size-3 text-foreground" />
     </View>
   );
@@ -325,8 +325,8 @@ function CheckableItem(props: CheckableProps & { role: "menuitemcheckbox" | "men
         class={[CHECKABLE_ITEM_CLASS, props.class].filter(Boolean).join(" ")}
       >
         {props.icon ? <Icon name={props.icon} class="size-4" /> : null}
-        {props.description === undefined ? <Text>{props.label}</Text> : (
-          <View>
+        {props.description === undefined ? <Text class="min-w-0 shrink">{props.label}</Text> : (
+          <View class="min-w-0 shrink">
             <Text>{props.label}</Text>
             <Text class="max-w-48 text-[12.5px] leading-[18px] text-muted-foreground">{props.description}</Text>
           </View>
