@@ -3,6 +3,7 @@ import type { ReadonlyListSource } from "nsh";
 import { Transcript as NativeTranscript, type MessageShell, type PartShell, type SessionShell, type TranscriptChange } from "openchamber-native";
 
 import { dropPendingPrompt, dropUnreadInboxPrompts, notePendingPromptDrawn, notePendingPromptsHidden, pendingPrompts } from "../chat/pending-prompts";
+import { createNoticeHold } from "../chat/held-notices";
 import { setStagedRevert } from "../chat/staged-reverts";
 import { projectLeadChat, sameProjection, sameTurn, type LeadProjection } from "../chat/lead-conversation";
 import { findUnreadReply, type RowAnchor } from "../chat/open-position";
@@ -148,7 +149,8 @@ export function createTranscriptStore(source: TranscriptSource) {
     if (row.kind === "user") return row.messageId;
     if (row.kind === "footer") return row.key.slice(2);
     if ("partId" in row) return ownerOfPart(row.partId);
-    return turns[turnAt.get(row.turnId) ?? -1]?.assistant[0]?.id;
+    const turn = turns[turnAt.get(row.turnId) ?? -1];
+    return turn?.loose?.id ?? turn?.assistant[0]?.id;
   };
 
   const reindex = () => {
@@ -198,7 +200,7 @@ export function createTranscriptStore(source: TranscriptSource) {
     for (const turn of turns) {
       if (turn.user) turnOf.set(turn.user.id, turn.id);
       for (const message of turn.assistant) turnOf.set(message.id, turn.id);
-      for (const notice of [turn.opening, turn.shell, ...(turn.waiting ?? []), ...(turn.inSteps ?? []).map((step) => step.notice)]) {
+      for (const notice of [turn.opening, turn.shell, turn.loose, ...(turn.waiting ?? []), ...(turn.inSteps ?? []).map((step) => step.notice)]) {
         if (notice) turnOf.set(notice.id, turn.id);
       }
     }
@@ -407,9 +409,10 @@ export function createTranscriptStore(source: TranscriptSource) {
   };
 
   const unechoed = new Map<string, MessageShell>();
+  const heldBack = createNoticeHold(() => session()?.id);
   const placePending = () => {
     const id = session()?.id;
-    const waiting = pendingPrompts().filter((prompt) => prompt.sessionId === id);
+    const waiting = pendingPrompts().filter((prompt) => prompt.sessionId === id && !heldBack(prompt.message));
     const kept = new Set(waiting.map((prompt) => prompt.message.id));
     const changes: TranscriptChange[] = [];
     for (const [messageId, shell] of unechoed) {
@@ -579,7 +582,7 @@ export function createTranscriptStore(source: TranscriptSource) {
   };
 
   effect(() => {
-    pendingPrompts();
+    for (const { message } of pendingPrompts()) heldBack(message);
     if (stop) untracked(() => batch(placePending));
   });
 

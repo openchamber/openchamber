@@ -110,6 +110,8 @@ A working subagent that no call in the chat names, such as one a command started
 
 The Session card hides the cost while a subagent's own cost is unknown. The session's own cost, read apart, stands in only while no store holds the session. Native session rows carry no token counts, so `sync-bridge.ts` takes them from the global store.
 
+A notice that comes after a finished reply is a turn with only `loose` set (`splitTurns`), React's ungrouped entry: one row, never the turn the session works in. The server keeps a notice for an idle or working session in its inbox until the next run, so `InboxPrompt.notice` brings it from there and `pending-prompts.ts` draws it as waiting. While a page waits for an answer such notices stay out of the chat (`held-notices.ts`, React's `holdPendingSynthetic`).
+
 ## Selecting an answer's text
 
 Each answer text row of the live transcript mounts React's `TextSelectionMenu` (`TextRow`'s `selectionMenu`, on in `ChatColumn`). `PartText` reports a settled selection with its box in the window (NSH's `page_bounds`), which `createPartSelection` (`src/chat/live-selection.ts`) hands the menu as its native selection; an empty selection hides it. The menu's actions are React's on the stores React reads (`liveSelectionMenuProps`): Comment attaches a chat quote to the composer on screen (its address in the input store, so the btw composer's while that shows), Ask opens the btw composer with the quote, and while the menu shows the Add to chat shortcut appends the quote as a fenced Markdown block and Escape dismisses it (`app/chat/selection-toolbar.ts`, React's `registerActiveSelectionToolbar`; React's DOM and CodeMirror fallback has nothing to read here, so the shortcut is registered only while a menu shows).

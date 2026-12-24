@@ -4,6 +4,7 @@ import type { MessageShell, SessionShell, TranscriptChange } from "openchamber-n
 
 import { contextPayloadFromDraft, createContextPart } from "@/lib/messages/contextParts";
 import { opencodeClient } from "@/lib/opencode/client";
+import { useGlobalBlockingRequestsStore } from "@/sync/global-blocking-requests";
 
 import { createMessageContexts, type ContextRecord } from "../../src/chat/message-contexts";
 import { addPendingPrompt, admitPendingPrompt, dropPendingPrompt, pendingContexts, pendingPrompts, pendingPromptText, sendingSessions, syncInboxPrompts } from "../../src/chat/pending-prompts";
@@ -144,7 +145,7 @@ test("a comment sent ahead of a prompt shows with it at once and once after the 
   expect(contextsOf("m2")).toHaveLength(1);
 });
 
-const held = (id: string, change: { steer?: boolean; delivered?: boolean } = {}) => ({ id, text: "Look here", created: 7, steer: true, delivered: false, files: [], ...change });
+const held = (id: string, change: { steer?: boolean; delivered?: boolean; text?: string; notice?: string } = {}) => ({ id, text: "Look here", created: 7, steer: true, delivered: false, files: [], ...change });
 const working = (id: string): MessageShell => ({ id, role: "assistant", created: 2, finish: "tool-calls", parts: [] });
 const userRow = (store: ReturnType<typeof open>["store"], id: string) => store.rows().flatMap((row) => (row.kind === "user" && row.messageId === id ? [row] : []))[0];
 
@@ -177,6 +178,36 @@ test("a held prompt that is cancelled leaves, and a queued one does not read as 
   expect(userRow(store, "m3").steering).toBe(true);
   syncInboxPrompts("s", []);
   expect(prompts(store)).toEqual(["m1"]);
+  store.dispose();
+});
+
+test("a notice the server holds for an idle session stands under the finished reply until its message comes", () => {
+  const { store, emit } = open([fromServer("m1"), { ...working("a1"), finish: "stop" }]);
+  const notices = () => store.rows().flatMap((row) => (row.kind === "notice" ? [row.messageId] : []));
+  const note = held("n1", { steer: false, text: "", notice: JSON.stringify({ text: "Restarted", description: "Plugin" }) });
+  syncInboxPrompts("s", [note]);
+  expect(notices()).toEqual(["n1"]);
+  expect(prompts(store)).toEqual(["m1"]);
+  expect(sendingSessions().has("s")).toBe(false);
+  emit([{ kind: "message", message: { id: "n1", role: "notice", created: 9, parts: [], notice: note.notice } }]);
+  expect(notices()).toEqual(["n1"]);
+  expect(pendingPrompts()).toEqual([]);
+  store.dispose();
+});
+
+test("a held notice stays out of the chat while a page waits for an answer", () => {
+  const { store } = open([fromServer("m1"), { ...working("a1"), finish: "stop" }]);
+  const notices = () => store.rows().flatMap((row) => (row.kind === "notice" ? [row.messageId] : []));
+  const waitsOn = (ids: string[]) => useGlobalBlockingRequestsStore.setState({
+    bySession: new Map([["s", { directory: "/p", permissions: [], forms: [], pages: ids.map((id) => ({ id, sessionID: "s", title: "Question" })) }]]),
+  });
+  waitsOn(["page_1"]);
+  syncInboxPrompts("s", [held("n1", { steer: false, text: "", notice: JSON.stringify({ text: "Restarted", description: "Plugin" }) })]);
+  expect(notices()).toEqual([]);
+  waitsOn([]);
+  expect(notices()).toEqual(["n1"]);
+  syncInboxPrompts("s", []);
+  expect(notices()).toEqual([]);
   store.dispose();
 });
 

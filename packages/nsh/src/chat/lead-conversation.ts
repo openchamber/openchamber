@@ -68,6 +68,6 @@ export const sameProjection = (a: LeadProjection | null, b: LeadProjection): boo
 
 const same = <T,>(a: readonly T[] = [], b: readonly T[] = []) => a.length === b.length && a.every((value, at) => value === b[at]);
 
-export const sameTurn = (a: Turn, b: Turn): boolean => a.user === b.user && a.opening === b.opening && a.shell === b.shell
+export const sameTurn = (a: Turn, b: Turn): boolean => a.user === b.user && a.opening === b.opening && a.shell === b.shell && a.loose === b.loose
   && a.hiddenPrompt === b.hiddenPrompt && same(a.assistant, b.assistant) && same(a.waiting, b.waiting)
   && same(a.inSteps?.map((step) => step.notice), b.inSteps?.map((step) => step.notice));

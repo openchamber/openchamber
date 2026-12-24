@@ -1,4 +1,4 @@
-//! The open session's prompts the server holds and has not delivered: its
+//! The open session's prompts and notices the server holds and has not delivered: its
 //! inbox, read when the session opens and kept current by `session.inbox.*`.
 
 use std::cell::Cell;
@@ -29,6 +29,8 @@ pub struct InboxPrompt {
     /// The server gave it to the agent; its message is on its way.
     pub delivered: bool,
     pub files: Vec<InboxFile>,
+    /// A notice rather than a prompt: the server's `text`, `description` and `metadata`, as JSON.
+    pub notice: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, JsObject)]
@@ -42,7 +44,26 @@ thread_local! {
     static CHANGED: Cell<bool> = const { Cell::new(false) };
 }
 
+fn notice(row: &Value, created: f64) -> Option<InboxPrompt> {
+    let (id, item) = if row["item"].is_object() { (&row["inboxID"], &row["item"]) } else { (&row["id"], row) };
+    if item["type"] != "synthetic" {
+        return None;
+    }
+    let payload = &item["payload"];
+    let record = serde_json::json!({ "text": payload["text"], "description": payload["description"], "metadata": payload["metadata"] });
+    Some(InboxPrompt {
+        id: id.as_str()?.to_owned(),
+        created,
+        steer: item["delivery"] == "steer",
+        notice: Some(record.to_string()),
+        ..InboxPrompt::default()
+    })
+}
+
 fn prompt(item: &Value, created: f64) -> Option<InboxPrompt> {
+    if let Some(notice) = notice(item, created) {
+        return Some(notice);
+    }
     let parsed = parse_inbox_item(item)?;
     Some(InboxPrompt {
         id: parsed.id,
@@ -51,6 +72,7 @@ fn prompt(item: &Value, created: f64) -> Option<InboxPrompt> {
         steer: parsed.delivery == Delivery::Steer,
         delivered: false,
         files: parsed.files.into_iter().map(|file| InboxFile { name: file.name, mime: file.mime }).collect(),
+        notice: None,
     })
 }
 
@@ -175,12 +197,16 @@ mod tests {
     }
 
     #[test]
-    fn the_listing_keeps_only_user_prompts() {
+    fn the_listing_keeps_prompts_and_notices() {
         let rows = json!({ "data": [
             { "id": "m1", "type": "user", "delivery": "steer", "payload": { "text": "One" }, "time": { "created": 3 } },
-            { "id": "m2", "type": "synthetic", "delivery": "steer", "payload": { "text": "Two" }, "time": { "created": 4 } },
+            { "id": "m2", "type": "synthetic", "delivery": "steer", "payload": { "text": "Two", "description": "Note" }, "time": { "created": 4 } },
+            { "id": "m3", "type": "compaction", "time": { "created": 5 } },
         ] });
         let items = listed(&rows).unwrap();
-        assert_eq!(items.iter().map(|item| (item.id.as_str(), item.created)).collect::<Vec<_>>(), [("m1", 3.0)]);
+        assert_eq!(items.iter().map(|item| (item.id.as_str(), item.created)).collect::<Vec<_>>(), [("m1", 3.0), ("m2", 4.0)]);
+        assert_eq!(items[0].notice, None);
+        let record: Value = serde_json::from_str(items[1].notice.as_deref().unwrap()).unwrap();
+        assert_eq!((&record["text"], &record["description"]), (&json!("Two"), &json!("Note")));
     }
 }

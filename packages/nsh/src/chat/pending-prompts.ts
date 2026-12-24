@@ -1,6 +1,8 @@
 import { signal, untracked } from "nsh";
 import type { InboxPrompt, MessageShell, PartShell } from "openchamber-native";
+import { z } from "zod";
 
+import { readContextPart } from "@/lib/messages/contextParts";
 import type { Message, Metadata, Part } from "@/lib/opencode/model";
 
 export type PendingPrompt = {
@@ -67,6 +69,7 @@ export function addPendingPrompt(input: { sessionID: string; message: Message; p
 }
 
 const inboxMessage = (item: InboxPrompt): MessageShell => {
+  if (item.notice != null) return { id: item.id, role: "notice", created: item.created || Date.now(), parts: [], notice: item.notice };
   const part = { messageId: item.id, additions: 0, deletions: 0, hasDiff: false, hasUiBlock: false, size: 0, live: false };
   const text = { ...part, id: `${item.id}:text:0`, kind: "text", preview: preview(item.text) };
   texts.set(text.id, item.text);
@@ -77,6 +80,10 @@ const inboxMessage = (item: InboxPrompt): MessageShell => {
     parts: [text, ...item.files.map((file, at) => ({ ...part, id: `${item.id}:file:${at}`, kind: "file", target: file.name, mime: file.mime }))],
   };
 };
+
+const noticeRecord = z.object({ metadata: z.record(z.string(), z.json()).nullish() });
+const isContext = ({ notice }: InboxPrompt): boolean =>
+  notice != null && Boolean(readContextPart({ type: "text", metadata: noticeRecord.parse(JSON.parse(notice)).metadata ?? undefined }));
 
 export function syncInboxPrompts(sessionId: string, items: readonly InboxPrompt[]): void {
   const listed = new Map(items.map((item) => [item.id, item]));
@@ -93,7 +100,7 @@ export function syncInboxPrompts(sessionId: string, items: readonly InboxPrompt[
     return { ...prompt, inbox: prompt.inbox ?? "own", message: { ...prompt.message, waiting } };
   });
   for (const item of items) {
-    if (known.has(item.id) || item.delivered) continue;
+    if (known.has(item.id) || item.delivered || isContext(item)) continue;
     next.push({ sessionId, message: { ...inboxMessage(item), waiting: waitingOf(item) }, admitted: true, overdue: true, inbox: "listed" });
   }
   if (next.length === current.length && next.every((prompt, at) => prompt === current[at])) return;

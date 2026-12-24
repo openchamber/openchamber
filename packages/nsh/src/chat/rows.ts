@@ -277,6 +277,7 @@ export function turnRows(
   const rows: Row[] = [];
   const turnId = turn.id;
   if (turn.shell) return turn.shell.parts.filter((part) => part.kind === "tool").map((part) => ({ ...toolRow(turnId, part, 0, expansion, states, around), shellMessage: true as const }));
+  if (turn.loose) return [{ ...noticeRow(turnId, turn.loose), gapBelow: true }];
   if (turn.opening && !isLeadBoundary(timelineMessage(turn.opening))) rows.push(noticeRow(turnId, turn.opening));
   if (turn.user && !turn.hiddenPrompt) {
     const texts = turn.user.parts.filter((part) => part.kind === "text" && hasText(part));

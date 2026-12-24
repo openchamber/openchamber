@@ -22,7 +22,10 @@ export type Turn = {
   waiting?: MessageShell[];
   inSteps?: StepNotice[];
   shell?: MessageShell;
+  loose?: MessageShell;
 };
+
+const isLone = (turn: Turn): boolean => turn.shell !== undefined || turn.loose !== undefined;
 
 const json = z.record(z.string(), z.json());
 const recordSchema = z.object({
@@ -49,7 +52,7 @@ function noticeMessage(shell: MessageShell): Message {
   if (record?.role === "compaction") {
     return { ...base, role: "compaction", time, reason: record.reason, status: record.status, summary: record.summary, error: record.error };
   }
-  return { ...base, role: "synthetic", time, text: record?.text ?? "", description: record?.description, metadata: record?.metadata };
+  return { ...base, role: "synthetic", pending: shell.waiting ? true : undefined, time, text: record?.text ?? "", description: record?.description, metadata: record?.metadata };
 }
 
 const finishSchema = z.enum(["stop", "length", "tool-calls", "content-filter", "error", "unknown"]);
@@ -103,7 +106,9 @@ export function splitTurns(shells: readonly MessageShell[]): Turn[] {
     current = turn;
   };
   const wait = () => {
-    if (pending.length > 0 && current?.assistant.length === 0) current.waiting = [...(current.waiting ?? []), ...pending];
+    if (current?.assistant.length === 0) {
+      if (pending.length > 0) current.waiting = [...(current.waiting ?? []), ...pending];
+    } else for (const notice of pending) turns.push({ id: notice.id, user: null, assistant: [], loose: notice });
     pending = [];
   };
   const place = (step: MessageShell, at: StepNotice["at"], notice: MessageShell) => {
@@ -159,12 +164,14 @@ export function splitTurns(shells: readonly MessageShell[]): Turn[] {
     }
     if (message.role === "assistant") {
       const opener = noticeIndex >= 0 ? shells[noticeIndex] : undefined;
-      const before = pending.filter((notice) => notice !== opener);
-      pending = [];
+      const before = opener ? [] : pending;
       if (opener) {
+        pending = pending.filter((notice) => notice !== opener);
+        wait();
         for (const turn of turns) turn.inSteps = turn.inSteps?.filter((item) => item.notice !== opener);
         open({ id: opener.id, user: null, opening: opener, assistant: [] });
       }
+      pending = [];
       if (!current) return;
       current.assistant.push(shell);
       for (const notice of before) place(shell, "before", notice);
@@ -206,7 +213,7 @@ const replierOf = (shell: MessageShell | undefined): string | undefined =>
   shell && [shell.agent ?? "", shell.providerId ?? "", shell.modelId ?? "", shell.variant?.trim() ?? ""].join("\u0000");
 
 export function footerMovesOn(turn: Turn, next: Turn | undefined, promptsAreOwn: boolean): boolean {
-  if (!next || next.shell || turn.shell) return false;
+  if (!next || isLone(next) || isLone(turn)) return false;
   if (next.user && (promptsAreOwn || !next.user.promptOriginSessionId)) return false;
   if (next.opening) {
     const opening = timelineMessage(next.opening);
@@ -222,7 +229,7 @@ export function footerMovesOn(turn: Turn, next: Turn | undefined, promptsAreOwn:
 export const lineFollows = (next: Turn | undefined, promptsAreOwn: boolean): boolean =>
   next !== undefined && (!next.user || (!promptsAreOwn && Boolean(next.user.promptOriginSessionId)));
 
-const isWaitingTurn = (turn: Turn): boolean => turn.assistant.length === 0 && Boolean(turn.user?.waiting);
+const isWaitingTurn = (turn: Turn): boolean => turn.assistant.length === 0 && Boolean((turn.user ?? turn.opening)?.waiting);
 
 const hasStepInFlight = (turn: Turn): boolean => {
   const step = turn.assistant.at(-1);
@@ -230,9 +237,9 @@ const hasStepInFlight = (turn: Turn): boolean => {
 };
 
 export function lastTurn(turns: readonly Turn[]): Turn | undefined {
-  const last = turns.findLast((turn) => !turn.shell);
+  const last = turns.findLast((turn) => !isLone(turn));
   if (!last || !isWaitingTurn(last)) return last;
-  const worked = turns.findLast((turn) => !turn.shell && !isWaitingTurn(turn));
+  const worked = turns.findLast((turn) => !isLone(turn) && !isWaitingTurn(turn));
   return worked && hasStepInFlight(worked) ? worked : last;
 }
 export function finalMessage(turn: Turn): MessageShell | undefined {
@@ -242,7 +249,7 @@ export function finalMessage(turn: Turn): MessageShell | undefined {
 
 export function carryingTurn(turns: readonly Turn[], working: boolean): string | undefined {
   if (!working) return undefined;
-  const own = turns.filter((turn) => !turn.shell);
+  const own = turns.filter((turn) => !isLone(turn));
   const last = lastTurn(own);
   const previous = last && own[own.lastIndexOf(last) - 1];
   if (!last?.user || !previous || previous.assistant.at(-1)?.finish !== "tool-calls") return undefined;

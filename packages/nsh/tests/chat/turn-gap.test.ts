@@ -2,7 +2,7 @@ import { expect, test } from "nsh/test";
 import type { MessageShell, PartShell } from "openchamber-native";
 
 import { splitTurns, turnRows } from "../../src/chat/rows";
-import { lineFollows } from "../../src/chat/turns";
+import { lastTurn, lineFollows } from "../../src/chat/turns";
 
 const part = (messageId: string, kind: "text" | "tool", index = 0): PartShell => ({
   id: `${messageId}:${kind}${index}`, messageId, kind, additions: 0, deletions: 0, hasDiff: false, size: 0, live: false,
@@ -34,4 +34,46 @@ test("the footer already draws the space, so an answered turn adds none", () => 
 test("a closed group stands right above a compaction line, a single call keeps the space", () => {
   expect(gaps([prompt("u1"), calls("a1", 2), compaction("c1"), prompt("u2")])).toEqual([[], ["notice"], ["user"]]);
   expect(gaps([prompt("u1"), calls("a1", 1), compaction("c1")])).toEqual([["tool"], ["notice"]]);
+});
+
+const notice = (id: string, created: number): MessageShell => ({
+  id, role: "notice", created, parts: [],
+  notice: JSON.stringify({ role: "synthetic", text: `${id} text`, description: id, time: { created } }),
+});
+const drawn = (messages: MessageShell[]) => splitTurns(messages).map((turn) => turnRows(turn, { open: new Set() }, false).map((row) => row.key));
+
+test("a notice after a finished reply is a row of its own under the footer, before the next prompt", () => {
+  const answered = [prompt("u1"), reply("a1", "stop", [part("a1", "text")])];
+  expect(drawn([...answered, notice("n1", 5_000), notice("n2", 6_000)])).toEqual([["u:u1", "t:a1:text0", "f:a1"], ["n:n1"], ["n:n2"]]);
+  expect(drawn([...answered, notice("n1", 5_000), prompt("u2")])).toEqual([["u:u1", "t:a1:text0", "f:a1"], ["n:n1"], ["u:u2"]]);
+});
+
+test("every late notice keeps React's space under it", () => {
+  expect(gaps([prompt("u1"), reply("a1", "stop", [part("a1", "text")]), notice("n1", 5_000), notice("n2", 6_000)])).toEqual([[], ["notice"], ["notice"]]);
+});
+
+test("a notice still waits under a prompt that has no reply yet", () => {
+  expect(drawn([prompt("u1"), notice("n1", 5_000)])).toEqual([["u:u1", "n:n1"]]);
+});
+
+test("a late notice does not become the turn the session works in", () => {
+  const turns = splitTurns([prompt("u1"), reply("a1", "stop", [part("a1", "text")]), notice("n1", 5_000)]);
+  expect(lastTurn(turns)?.id).toBe("u1");
+});
+
+test("the reply a later notice wakes leaves the earlier notice above it", () => {
+  const turns = splitTurns([prompt("u1"), reply("a1", "stop", [part("a1", "text")]), notice("n1", 5_000), notice("n2", 6_000), reply("a2", "stop", [part("a2", "text")])]);
+  expect(turns.map((turn) => turn.id)).toEqual(["u1", "n1", "n2"]);
+});
+
+test("a report the server still holds is not the turn the session works in", () => {
+  const report = (source: string): MessageShell => ({
+    id: "r1", role: "notice", created: 1_500, waiting: "steer", parts: [],
+    notice: JSON.stringify({ text: "Done", description: "Look", metadata: { source, childID: "ses_2", runId: "run", name: "Fixture", state: "completed" } }),
+  });
+  for (const source of ["subagent", "openchamber-workflow"]) {
+    const turns = splitTurns([prompt("u1"), calls("a1", 1), report(source)]);
+    expect(turns.map((turn) => [turn.id, turn.inSteps?.length ?? 0])).toEqual([["u1", 0], ["r1", 0]]);
+    expect(lastTurn(turns)?.id).toBe("u1");
+  }
 });
