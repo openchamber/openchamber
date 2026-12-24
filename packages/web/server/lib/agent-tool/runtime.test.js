@@ -776,10 +776,10 @@ describe('managed agent tool runtime', () => {
       }
       const spoof = await runtime.execute({ tool: 'openchamber', sessionID: 'ses_worker', contextSessionId: 'ses_owner', input: { action: 'session.create' } });
       expect(spoof.error.message).toContain('Squad worker');
-      for (const action of ['question', 'subagent', 'execute', 'opencode_session_create', 'opencode_session_prompt', 'opencode_session_interrupt', 'opencode_session_move', 'opencode_worktree_create']) {
+      for (const action of ['question', 'subagent', 'opencode_session_create', 'opencode_session_prompt', 'opencode_session_interrupt', 'opencode_session_move', 'opencode_worktree_create']) {
         expect(isActionDenied(opencode.state.permissions, action), action).toBe(true);
       }
-      for (const action of ['shell', 'edit', 'read', 'webfetch', 'websearch', 'skill', 'linear_search', 'openchamber_web', 'openchamber_actions']) {
+      for (const action of ['execute', 'shell', 'edit', 'read', 'webfetch', 'websearch', 'skill', 'linear_search', 'openchamber_web', 'openchamber_actions']) {
         expect(isActionDenied(opencode.state.permissions, action), action).toBe(false);
       }
       for (const action of ['browser.snapshot', 'actions.run', 'knowledge.list', 'terminal.read']) {

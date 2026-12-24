@@ -161,6 +161,25 @@ The scheduler wakes on changes, reconnect and failed delivery, with no idle
 scan. A squad holds at most 200 tasks and 8 concurrent workers. A completed
 squad stays available for owner reads and is outside the active scheduling set.
 
+### Why a worker keeps Code Mode
+
+OpenCode offers every MCP and Code Mode tool directly, with its full schema,
+to a session whose rules deny `execute`. With Linear connected such a denial
+made a worker's first request about 267k tokens, where a session another
+agent runs starts near 29k (measured 2026-12-24). So a worker gets `execute`
+like any other session. What it must not do is refused per action: Code Mode
+drops each denied tool from a script, and the server refuses every owner
+action by session in `../openchamber-control/squad-worker.ts`. A
+new tool that can start work or ask the user needs its own rule in
+`worker-policy.ts`. An `execute` denial the owner's session carries still
+applies. A read-only reply denies everything outside its short list, MCP
+tools included, so it stays small without Code Mode.
+
+A named worker's session outlives an update, so `workerPermissions` removes
+the earlier block with the denial when the worker takes its next claim.
+Appending an allow instead was rejected: it would also lift a denial the
+owner's session set itself.
+
 ### Why a named worker has a binding inside the squad
 
 Matching a reusable name reserves the worker for one claim, including the
