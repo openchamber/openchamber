@@ -6,8 +6,6 @@ export type MarkdownVariant = "assistant" | "tool" | "reasoning";
 
 const HEADING = "font-semibold text-foreground mt-[9.6px] first:mt-0";
 
-const BLOCK_SPACING = "my-[10.4px] first:mt-0 last:mb-0";
-
 export const PROSE = {
   assistant: "text-[14px] leading-[23px]",
   tool: "text-[12.5px] leading-[20px]",
@@ -44,6 +42,15 @@ const CHAT_IMAGE_CLASSES = {
 
 export const purposeClasses = (purpose?: string): TextViewClasses | undefined => (purpose === "image" ? CHAT_IMAGE_CLASSES : undefined);
 
+export const cardTableClasses = (classes: TextViewClasses): TextViewClasses => ({
+  ...classes,
+  table: cx(classes.table, "w-full"),
+  tableGrid: "rounded-[8px] border-0 bg-transparent",
+  tableCell: cx(classes.tableCell, "border-e-0"),
+  tableFirstCell: "ps-0",
+  tableLastCell: "pe-0",
+});
+
 export function markdownClasses(variant: MarkdownVariant, phone = false, linkClassName?: string): TextViewClasses {
   const tight = variant !== "assistant";
   const codeType = phone ? CODE_BLOCK_TYPE.phone : CODE_BLOCK_TYPE.desktop;
@@ -53,6 +60,8 @@ export function markdownClasses(variant: MarkdownVariant, phone = false, linkCla
   const prose = phone ? phoneProse[variant] : PROSE[variant];
   const toolCodeType = phone ? "text-[14px] leading-[17.5px]" : "text-[12.5px] leading-[15.625px]";
   const inlineCodeType = variant === "tool" ? toolCodeType : "text-[12px] leading-[15px]";
+  const tableLine = prose.slice(prose.indexOf("leading-"));
+  const tableColor = variant === "reasoning" ? PROSE_COLOR.reasoning : undefined;
   return {
     root: cx("min-w-0 w-full gap-[10.4px]", prose, PROSE_COLOR[variant]),
     paragraph: tight ? "mb-0" : undefined,
@@ -89,9 +98,11 @@ export function markdownClasses(variant: MarkdownVariant, phone = false, linkCla
     emphasis: cx("italic", color.emphasis),
     strikethrough: cx("line-through", color.strikethrough),
     link: cx("no-underline", linkClassName ?? color.link),
-    table: BLOCK_SPACING,
-    tableCell: cx(PROSE_COLOR[variant], "px-3 py-2"),
-    tableHeaderCell: "px-3 py-2 font-semibold text-foreground",
+    table: cx("w-fit max-w-full", phone && "mt-[0.5px]"),
+    tableGrid: "rounded-[8px] border-border/80 bg-surface-elevated",
+    tableHead: "bg-transparent",
+    tableCell: cx("border-border/60 px-4 py-2.5 text-[14px]", tableLine, tableColor ?? "text-foreground/90"),
+    tableHeaderCell: cx("px-4 py-2.5 text-[14px] font-semibold", tableLine, tableColor ?? "text-foreground"),
     rule: "my-6 first:mt-0 last:mb-0 border-markdown-hr",
     summary: "py-1.5 font-medium",
     details: "my-3 first:mt-0 last:mb-0 min-w-0",

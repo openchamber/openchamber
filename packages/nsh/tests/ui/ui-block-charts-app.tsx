@@ -9,6 +9,7 @@ const blocks = {
   gantt: ["root = Stack([chart])", 'chart = Gantt([{label: "Plan", start: 0, end: 3}, {label: "Build", start: 2, end: 8}], "days")'],
   donut: ["root = Stack([chart])", 'chart = BarChart(["Cache", "Input", "Output"], [s], "k", true)', 's = Series("Share", [600, 300, 100])'],
   grouped: ["root = Stack([chart])", 'chart = BarChart(["Q1", "Q2"], [a, b])', 'a = Series("Plan", [12, -4])', 'b = Series("Fact", [10, 6])'],
+  carded: ["root = Stack([card])", 'card = Card("Trend", [table])', 'table = Table(["Worker", "Load", "Week"], [["Mail", 33, [3, null, 2.5]], ["Login", 9, [null]]])'],
   history: ["root = Stack([stat, table, steps])", 'stat = Stat("Latency", 87, "-12%", "success", [120, 98, null, 104, 87])', 'table = Table(["Service", "Last **week**"], [["API", [1, 4, 2, 8]], ["# Web", [3, null, 2, 2]]])', 'steps = Steps([{title: "Build", status: "done", duration: "2 min"}, {title: "Ship", status: "current"}])'],
 };
 

@@ -69,8 +69,15 @@ describe("UiBlock charts", () => {
 
   test("a table with a history reads its cells as one line of text", async () => {
     const app = await openCharts();
-    expect(app.texts()).toContain("\u200B# Web");
+    expect(app.texts()).toContain("# Web");
     expect(app.texts()).toContain("Last week");
+  });
+
+  test("a table with a history is copied with its values", async () => {
+    const app = await openCharts();
+    await app.press("id:carded >> label:Copy table");
+    await app.press("text:CSV");
+    expect(app.clipboard()).toBe('Worker,Load,Week\nMail,33,"3, –, 2.5"\nLogin,9,–');
   });
 
   test("the pointer is measured against the curve that is drawn", () => {

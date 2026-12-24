@@ -49,6 +49,7 @@ import { ExtensionBlocksContext, ExtensionPage, extensionPage, withoutPageArgs }
 import type { ExtensionContextValue } from "./ui-block-pages";
 import { Gantt, Heatmap, Waterfall } from "./ui-block-ranges";
 import { Sparkline } from "./ui-block-sparkline";
+import type { History } from "./ui-block-sparkline";
 import { BADGE, badgeSize, badgeTone, blockSurface, inlineBadgeTone, META, MICRO, SurfaceContext, surroundingText, toneFill, toneText } from "./ui-block-tones";
 
 export type UiBlockHost =
@@ -76,11 +77,11 @@ const display = (value: string | number) => {
 
 const DirectoryContext = context<string>("");
 
-function Markdown(props: { source?: string; class?: string }) {
+function Markdown(props: { source?: string; class?: string; cardTables?: boolean; tableCell?: typeof historyCell }) {
   const directory = DirectoryContext();
   return () =>
     props.source ? (
-      <MarkdownContent content={props.source} singleTilde={false} mode="static" settled directory={directory} className={cx("oc-ui-block-text", props.class)} />
+      <MarkdownContent content={props.source} singleTilde={false} mode="static" settled directory={directory} className={cx("oc-ui-block-text", props.class)} cardTables={props.cardTables} tableCell={props.tableCell} />
     ) : null;
 }
 
@@ -457,53 +458,30 @@ const tableCell = (cell: string | number | undefined) =>
           .replace(/\r?\n/g, " ");
 
 type TableCell = z.infer<typeof blockProps.Table>["rows"][number][number];
-const BLOCK_MARKER = /^(?:[-+>#=~<$|[]|[*_]+(?:\s|$)|```|\d+[.)])/;
-const inlineCell = (cell: string | number | undefined) => {
-  const text = cell === undefined ? "" : String(cell).replace(/\r?\n/g, " ").trim();
-  return BLOCK_MARKER.test(text) ? `\u200B${text}` : text;
+const HISTORY_VALUE = "(?:null|-?\\d+(?:\\.\\d+)?(?:e[-+]?\\d+)?)";
+const historyCell = {
+  pattern: `\u200B\\[(?:${HISTORY_VALUE}(?:,${HISTORY_VALUE})*)?\\]`,
+  values: (source: string): History => (source.slice(2, -1).match(/[^,]+/g) ?? []).map((value) => (value === "null" ? null : Number(value))),
+  render: (source: string) => <Sparkline values={historyCell.values(source)} />,
+  text: (source: string) => {
+    const values = historyCell.values(source);
+    return values.some((value) => value !== null) ? values.map((value) => (value === null ? "–" : formatNumber(value))).join(", ") : "–";
+  },
 };
-const textCell = (cell: TableCell | undefined) => (Array.isArray(cell) ? "" : tableCell(cell));
-
-function HistoryTable(props: { columns: string[]; rows: TableCell[][]; numeric: boolean[] }) {
-  const inCard = InCardContext();
-  const last = props.columns.length - 1;
-  const cell = (index: number, edge: string) =>
-    cx("min-w-0 justify-center px-4 py-2.5", edge, inCard ? cx(index === 0 && "ps-0", index === last && "pe-0") : index < last && "border-e border-border/60");
-  return (
-    <View class={cx("max-w-full overflow-x-auto", inCard ? "w-full" : "self-start rounded-lg border border-border/80 bg-surface-elevated")}>
-      <View class="grid" style={{ gridTemplateColumns: `repeat(${props.columns.length}, auto)` }}>
-        {props.columns.map((column, index) => (
-          <View role="columnheader" class={cell(index, "")}>
-            <Markdown source={inlineCell(column)} class={cx("font-semibold", props.numeric[index] && "text-end")} />
-          </View>
-        ))}
-        {props.rows.map((row) => props.columns.map((_, index) => {
-          const value = row[index];
-          return (
-            <View role="cell" class={cell(index, "border-t border-border/60")}>
-              {Array.isArray(value) ? <Sparkline values={value} />
-                : props.numeric[index] ? <Text class="text-end tabular-nums">{textCell(value)}</Text>
-                  : <Markdown source={inlineCell(value)} />}
-            </View>
-          );
-        }))}
-      </View>
-    </View>
-  );
-}
+const cellSource = (cell: TableCell | undefined) => (Array.isArray(cell) ? `\u200B${JSON.stringify(cell)}` : tableCell(cell));
 
 function Table(props: NodeProps) {
+  const inCard = InCardContext();
   return () => {
     const value = parseProps(blockProps.Table, props.props);
     if (!value || value.columns.length === 0) return null;
     const numeric = value.columns.map((_, index) => value.rows.length > 0 && value.rows.every((row) => numberSchema.safeParse(row[index]).success));
-    if (value.rows.some((row) => row.some((cell) => Array.isArray(cell)))) return <HistoryTable columns={value.columns} rows={value.rows} numeric={numeric} />;
     const lines = [
       `| ${value.columns.map((column) => tableCell(column)).join(" | ")} |`,
       `| ${numeric.map((isNumeric) => (isNumeric ? "---:" : "---")).join(" | ")} |`,
-      ...value.rows.map((row) => `| ${value.columns.map((_, index) => textCell(row[index])).join(" | ")} |`),
+      ...value.rows.map((row) => `| ${value.columns.map((_, index) => cellSource(row[index])).join(" | ")} |`),
     ];
-    return <Markdown source={lines.join("\n")} />;
+    return <Markdown source={lines.join("\n")} cardTables={inCard} tableCell={historyCell} />;
   };
 }
 

@@ -1,0 +1,219 @@
+diff --git a/crates/nsh-base/src/text_view/view.rs b/crates/nsh-base/src/text_view/view.rs
+--- a/crates/nsh-base/src/text_view/view.rs
++++ b/crates/nsh-base/src/text_view/view.rs
+@@ -132,6 +132,14 @@
+     /// view (default true).
+     #[prop(default = true)]
+     pub table_scrollbar: Prop<bool>,
++    /// Hold a table cell that is one custom node as a block, not on a line of
++    /// text: for a chart the app draws there.
++    #[prop(default)]
++    pub table_block_cells: Prop<bool>,
++    /// Spread the columns of a settled table over the view's whole width, in
++    /// proportion to their content (a table that fills a card).
++    #[prop(default)]
++    pub table_fill: Prop<bool>,
+     /// Enable fitted and expanded presentation for top-level tables.
+     #[prop(default)]
+     pub table_expand: Prop<bool>,
+@@ -1049,6 +1057,8 @@
+     code_line_numbers: bool,
+     code_wrap: bool,
+     table_scrollbar: bool,
++    table_block_cells: bool,
++    table_fill: bool,
+     table_expand: bool,
+     table_expand_width: Prop<f32>,
+     expanded_table_keys: Prop<Vec<SharedString>>,
+@@ -1135,6 +1145,8 @@
+             code_line_numbers: props.code_block_line_numbers.get(),
+             code_wrap: props.code_block_wrap.get(),
+             table_scrollbar: props.table_scrollbar.get(),
++            table_block_cells: props.table_block_cells.get(),
++            table_fill: props.table_fill.get(),
+             table_expand: props.table_expand.get(),
+             table_expand_width: props.table_expand_width.clone(),
+             expanded_table_keys: props.expanded_table_keys.clone(),
+@@ -2960,6 +2972,13 @@
+         end: bool,
+         align: ColumnAlign,
+     ) -> AnyElement {
++        if self.table_block_cells
++            && let ([Inline::Custom(node)], Some(render)) = (content, &self.render_custom)
++        {
++            return render
++                .render(format!("custom:{key}"), node.clone())
++                .into_element();
++        }
+         match only_images(content) {
+             Some(images) => {
+                 let column = self.image_column(&images, key);
+@@ -2988,11 +3007,16 @@
+ 
+     fn grid_cell(&self, r: usize, line: i16, c: usize, span: usize, columns: usize) -> View {
+         let head = r == 0;
+-        let cell_parts: &[Part] = if head {
+-            &[Part::TableCell, Part::TableHeaderCell]
+-        } else {
+-            &[Part::TableCell]
+-        };
++        let mut cell_parts = vec![Part::TableCell];
++        if head {
++            cell_parts.push(Part::TableHeaderCell);
++        }
++        if c == 0 {
++            cell_parts.push(Part::TableFirstCell);
++        }
++        if c + span >= columns {
++            cell_parts.push(Part::TableLastCell);
++        }
+         // On the cell, so its classes can set another weight. Each
+         // cell draws the line above it and the one after it, the grid
+         // the frame around them all: no line is drawn twice, and the
+@@ -3016,7 +3040,7 @@
+                 v.text_size(px(CODE_SIZE))
+                     .text_color(move || theme().muted_foreground)
+             });
+-        self.parts(cell, cell_parts)
++        self.parts(cell, &cell_parts)
+     }
+ 
+     fn grid_frame(
+@@ -3038,7 +3062,7 @@
+             .min_w(minimum)
+             .border_1()
+             .border_color(move || theme().border)
+-            .when(fit, |v| v.__table_fit(self.table_cell_wrap, self.streaming))
++            .when(fit, |v| v.__table_fit(self.table_cell_wrap, self.streaming, self.table_fill))
+             .when(fit && !self.streaming, |v| v.whitespace_normal())
+             .when((!fit || self.streaming) && !self.table_cell_wrap, |v| v.whitespace_nowrap());
+         let grid = self.part(frame, Part::TableGrid).children(grid);
+diff --git a/crates/nsh-base/src/text_view/parts.rs b/crates/nsh-base/src/text_view/parts.rs
+--- a/crates/nsh-base/src/text_view/parts.rs
++++ b/crates/nsh-base/src/text_view/parts.rs
+@@ -213,6 +213,10 @@
+     table_cell => TableCell,
+     /// The header row's cells, after `tableCell`.
+     table_header_cell => TableHeaderCell,
++    /// The first cell of every row, after `tableCell` and `tableHeaderCell`.
++    table_first_cell => TableFirstCell,
++    /// The last cell of every row, after `tableFirstCell`.
++    table_last_cell => TableLastCell,
+     /// Thematic breaks (a line: a top border).
+     rule => Rule,
+     /// Disclosures (`<details>`).
+diff --git a/crates/nsh-core/src/core/layout_tree.rs b/crates/nsh-core/src/core/layout_tree.rs
+--- a/crates/nsh-core/src/core/layout_tree.rs
++++ b/crates/nsh-core/src/core/layout_tree.rs
+@@ -1779,6 +1779,7 @@
+             let col = start - 1;
+             let border = style.border.resolve_or_zero(None, |_, _| 0.0);
+             let edge = border.horizontal_axis_sum();
++            let style_padding = style.padding.resolve_or_zero(None, |_, _| 0.0);
+             rule = rule.max(edge);
+             let max = self
+                 .compute_child_layout(cell, intrinsic(AvailableSpace::MaxContent), None)
+@@ -1793,13 +1794,21 @@
+             let body_width = max - inset + half;
+             if row == 1 {
+                 heading_max[col] = body_width;
+-                if matches!(fit, TableFit::Settled { .. }) {
++                if !matches!(fit, TableFit::Pending) {
+                     let min = self
+                         .compute_child_layout(cell, intrinsic(AvailableSpace::MinContent), None)
+                         .size
+                         .width;
+                     // A standalone header box has no end rule in the last column.
+                     let inset = if start == count { edge } else { 0.0 };
++                    // Nor does it drop the outer padding a filled table's
++                    // first and last columns can go without.
++                    let padding = style_padding;
++                    let inset = if matches!(fit, TableFit::Filled { .. }) && (start == 1 || start == count) {
++                        inset - (padding.left - padding.right).abs()
++                    } else {
++                        inset
++                    };
+                     headings[col] =
+                         (max - inset).min(TABLE_MIN_COLUMN).max(min - inset).ceil() + 1.0;
+                 }
+@@ -1813,7 +1822,7 @@
+         let available = room.map(|room| {
+             let room = match fit {
+                 TableFit::Pending => room,
+-                TableFit::Settled { .. } => (room + TABLE_SLACK).floor(),
++                TableFit::Settled { .. } | TableFit::Filled { .. } => (room + TABLE_SLACK).floor(),
+             };
+             (room - TABLE_FRAME).max(0.0)
+         });
+@@ -1838,7 +1847,13 @@
+                 }
+                 fit_pending_columns(natural, &minimums, available)
+             }
+-            TableFit::Settled { wrap } => {
++            TableFit::Settled { wrap } | TableFit::Filled { wrap } => {
++                // A browser spreads a table as wide as its room before the
++                // columns are read: in proportion to the body's content.
++                if let (TableFit::Filled { .. }, Some(room)) = (fit, room) {
++                    let cells = if has_body { &mut natural } else { &mut heading_max };
++                    spread_columns(cells, room);
++                }
+                 if has_body {
+                     for (width, heading) in natural.iter_mut().zip(headings) {
+                         *width = width.ceil().max(heading);
+@@ -1857,7 +1872,9 @@
+         // last column. The grid is as wide as
+         // the frame its columns leave room for, so a second pass at the
+         // grid's own width fits the same columns and keeps their lines.
+-        if let Some(last) = widths.last_mut() {
++        if let (TableFit::Filled { .. }, Some(room)) = (fit, room) {
++            spread_columns(&mut widths, room - border.horizontal_axis_sum());
++        } else if let Some(last) = widths.last_mut() {
+             *last += (TABLE_FRAME - border.horizontal_axis_sum()).max(0.0);
+         }
+         let padding = original.padding.resolve_or_zero(room, |_, _| 0.0);
+@@ -1954,6 +1971,16 @@
+         .collect()
+ }
+ 
++/// Widens `widths` in proportion until they take `room`.
++fn spread_columns(widths: &mut [f32], room: f32) {
++    let full = widths.iter().sum::<f32>();
++    if full > 0.0 && full < room {
++        for width in widths {
++            *width *= room / full;
++        }
++    }
++}
++
+ fn fit_table_columns(natural: &[f32], available: f32, wrap: bool) -> Vec<f32> {
+     let cap = if available == 0.0 { 320.0 } else { available }.max(TABLE_MIN_COLUMN);
+     let mut widths: Vec<_> = natural.iter().map(|&width| width.min(cap)).collect();
+diff --git a/crates/nsh-core/src/element/builder.rs b/crates/nsh-core/src/element/builder.rs
+--- a/crates/nsh-core/src/element/builder.rs
++++ b/crates/nsh-core/src/element/builder.rs
+@@ -1209,11 +1209,12 @@
+ 
+     /// Applies the TextView column fit to a regular table grid.
+     #[doc(hidden)]
+-    fn __table_fit(mut self, wrap: bool, streaming: bool) -> Self {
++    fn __table_fit(mut self, wrap: bool, streaming: bool, fill: bool) -> Self {
+         use crate::ops::TableFit;
+         let fit = match (streaming, wrap) {
+             (true, true) => Some(TableFit::Pending),
+             (true, false) => None,
++            (false, wrap) if fill => Some(TableFit::Filled { wrap }),
+             (false, wrap) => Some(TableFit::Settled { wrap }),
+         };
+         self.node().bind_attr(fit, |a, fit| {
+diff --git a/crates/nsh-core/src/ops.rs b/crates/nsh-core/src/ops.rs
+--- a/crates/nsh-core/src/ops.rs
++++ b/crates/nsh-core/src/ops.rs
+@@ -3709,6 +3709,8 @@
+ pub enum TableFit {
+     Pending,
+     Settled { wrap: bool },
++    /// Settled, and spread over the whole width there is.
++    Filled { wrap: bool },
+ }
+ 
+ /// A non-style property of a host node.

@@ -124,3 +124,4 @@ web-first-look-without-transition.patch
 web-measure-keeps-text-node.patch
 text-view-table-lines.patch
 web-popup-looks-with-less-motion.patch
+text-view-table-fill.patch

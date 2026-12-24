@@ -158,7 +158,7 @@ fn code_size(phone: bool) -> f32 {
     if phone { 14.0 } else { 12.0 }
 }
 
-/// Lines of code blocks and tables. On the phone they inherit the prose's
+/// Lines of code blocks. On the phone they inherit the prose's
 /// line, as in React.
 fn block_line(prose_line: f32, phone: bool) -> f32 {
     if phone { prose_line } else { 23.0 }
@@ -223,10 +223,10 @@ fn chat_parts((prose_size, prose_line): (f32, f32), code_size: f32, phone: bool,
         .part(TextViewPart::TableGrid, move |s| s.rounded(px(8.0)).overflow_hidden().border_color(table_frame).bg(code_bg))
         .part(TextViewPart::TableHead, |s| s.bg(|| AdaptiveColor::TRANSPARENT))
         .part(TextViewPart::TableHeaderCell, move |s| {
-            s.text_size(px(14.0)).line_height(px(block_line)).font_weight(FontWeight::SEMIBOLD).text_color(heading).px(px(16.0)).py(px(10.0))
+            s.text_size(px(14.0)).line_height(px(prose_line)).font_weight(FontWeight::SEMIBOLD).text_color(heading).px(px(16.0)).py(px(10.0))
         })
         .part(TextViewPart::TableCell, move |s| {
-            s.text_size(px(14.0)).line_height(px(block_line)).text_color(cell).border_color(table_line).px(px(16.0)).py(px(10.0))
+            s.text_size(px(14.0)).line_height(px(prose_line)).text_color(cell).border_color(table_line).px(px(16.0)).py(px(10.0))
         });
     if !reasoning {
         return parts;
@@ -234,8 +234,6 @@ fn chat_parts((prose_size, prose_line): (f32, f32), code_size: f32, phone: bool,
     parts
         .part(TextViewPart::Emphasis, move |s| s.text_color(bold))
         .part(TextViewPart::Strikethrough, move |s| s.text_color(bold))
-        .part(TextViewPart::TableCell, move |s| s.text_size(px(prose_size)).line_height(px(prose_line)))
-        .part(TextViewPart::TableHeaderCell, move |s| s.text_size(px(prose_size)).line_height(px(prose_line)))
 }
 
 /// The theme's sans font list, as React's `.markdown-content` takes
@@ -257,12 +255,12 @@ fn mono_font() -> SharedString {
 /// (the first-block reset does not reach it in the React chat). A table and
 /// its toolbar take its content's width (`w-fit`), the toolbar's buttons
 /// at the table's end, up to the column's width, past which it scrolls.
-fn chat_classes() -> TextViewClasses {
+fn chat_classes(phone: bool) -> TextViewClasses {
     TextViewClasses {
         heading: Some("mt-[9.6px] first:mt-0".into()),
         code_block: Some("first:mt-[10.4px]".into()),
         code_block_header: Some("border-b border-border/70".into()),
-        table: Some("w-fit max-w-full".into()),
+        table: Some(if phone { "mt-[0.5px] w-fit max-w-full".into() } else { "w-fit max-w-full".into() }),
         ..TextViewClasses::default()
     }
 }
@@ -409,7 +407,7 @@ pub fn PartText(props: PartTextProps, cx: Scope<PartTextEvent>) -> impl IntoElem
     });
     let wrap = move || props.code_wrap.get();
     text_view()
-        .classes(move || chat_classes())
+        .classes(move || chat_classes(phone))
         .markdown(move || shown.get())
         .extensions(move || drawn().extensions())
         .render_custom(move |node: &CustomNode| {
@@ -449,10 +447,11 @@ pub fn PartText(props: PartTextProps, cx: Scope<PartTextEvent>) -> impl IntoElem
         .table_word_floor(true)
         .unbroken_code(32u32)
         .defer_table_actions_while_streaming(true)
-        .render_table_expand(|expanded: &bool| table_expand(*expanded))
+        .render_table_expand(move |expanded: &bool| table_expand(phone, *expanded))
         .render_table_actions(move |table: &MarkdownTable| {
             table_actions(
                 table.clone(),
+                phone,
                 move || props.table_cell_wrap.get(),
                 move |wrap| cx.emit(PartTextEvent::TableCellWrapChange(wrap)),
             )
@@ -601,10 +600,11 @@ impl TableFormat {
 /// through `on_wrap`; Copy opens CSV, TSV and Markdown, copies the table
 /// in the one chosen and shows a check for a moment; Download opens CSV
 /// and Markdown and saves `table.<ext>` where the save dialog says.
-fn table_actions(table: MarkdownTable, wrap: impl Fn() -> bool + Copy + 'static, on_wrap: impl Fn(bool) + 'static) -> impl IntoElement {
+fn table_actions(table: MarkdownTable, phone: bool, wrap: impl Fn() -> bool + Copy + 'static, on_wrap: impl Fn(bool) + 'static) -> impl IntoElement {
     let table = Rc::new(table);
     let selection = token("interactive-selection");
     let wrap_button = table_button(
+        phone,
         move || if wrap() { selection() } else { AdaptiveColor::TRANSPARENT },
         move || if wrap() { selection() } else { token("interactive-hover")() },
     )
@@ -620,7 +620,7 @@ fn table_actions(table: MarkdownTable, wrap: impl Fn() -> bool + Copy + 'static,
 
     let copied = signal(false);
     let copies = signal(0u32);
-    let copy_trigger = table_button(|| AdaptiveColor::TRANSPARENT, token("interactive-hover"))
+    let copy_trigger = table_button(phone, || AdaptiveColor::TRANSPARENT, token("interactive-hover"))
         .label(move || SharedString::from(if copied.get() { "Copied" } else { "Copy table" }))
         .child(dynamic(move || table_icon(if copied.get() { CHECK } else { FILE_COPY }, token("foreground"))));
     let copy_source = table.clone();
@@ -630,7 +630,7 @@ fn table_actions(table: MarkdownTable, wrap: impl Fn() -> bool + Copy + 'static,
         Rc::new(move |format| copy_table(table_text(&copy_source, format), copied, copies)),
     );
 
-    let download_trigger = table_button(|| AdaptiveColor::TRANSPARENT, token("interactive-hover"))
+    let download_trigger = table_button(phone, || AdaptiveColor::TRANSPARENT, token("interactive-hover"))
         .label("Download table")
         .child(table_icon(DOWNLOAD, token("foreground")));
     let download = format_menu(
@@ -653,9 +653,10 @@ fn table_actions(table: MarkdownTable, wrap: impl Fn() -> bool + Copy + 'static,
 
 /// What the engine's button that expands a table shows: the wrap button's
 /// look, pressed while the table is `expanded`.
-fn table_expand(expanded: bool) -> AnyElement {
+fn table_expand(phone: bool, expanded: bool) -> AnyElement {
     let selection = token("interactive-selection");
     table_button_face(
+        phone,
         move || if expanded { selection() } else { AdaptiveColor::TRANSPARENT },
         move || if expanded { selection() } else { token("interactive-hover")() },
     )
@@ -663,17 +664,18 @@ fn table_expand(expanded: bool) -> AnyElement {
     .into_element()
 }
 
-/// A ghost xs button of the React chat (26 by 24, a 5 pt radius) on `bg`,
-/// `hover` under the pointer.
-fn table_button(bg: impl Fn() -> AdaptiveColor + Copy + 'static, hover: impl Fn() -> AdaptiveColor + Copy + 'static) -> View {
-    table_button_face(bg, hover).role(AccessibilityRole::Button)
+/// A ghost xs button of the React chat (26 by 24, a 5 pt radius, 36 square on
+/// the phone) on `bg`, `hover` under the pointer.
+fn table_button(phone: bool, bg: impl Fn() -> AdaptiveColor + Copy + 'static, hover: impl Fn() -> AdaptiveColor + Copy + 'static) -> View {
+    table_button_face(phone, bg, hover).role(AccessibilityRole::Button)
 }
 
-fn table_button_face(bg: impl Fn() -> AdaptiveColor + Copy + 'static, hover: impl Fn() -> AdaptiveColor + Copy + 'static) -> View {
+fn table_button_face(phone: bool, bg: impl Fn() -> AdaptiveColor + Copy + 'static, hover: impl Fn() -> AdaptiveColor + Copy + 'static) -> View {
+    let (width, height) = if phone { (36.0, 36.0) } else { (26.0, 24.0) };
     view()
         .flex_none()
-        .w(px(26.0))
-        .h(px(24.0))
+        .w(px(width))
+        .h(px(height))
         .rounded(px(5.0))
         .items_center()
         .justify_center()
