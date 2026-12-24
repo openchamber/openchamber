@@ -2302,6 +2302,11 @@ still rebuilds the derived indexes at a turn's start and end is the ordering
 store: a session going active and settling again publishes new ranks, and
 group order reads those ranks too.
 
+Drafts follow the same split. Typing saves the open draft over and over, and
+each save used to rebuild the sections. `list/draftOrder.ts` hands the structure
+a new list only when a draft's place or order changes, and a draft row reads its
+text from the store by id (`works/useSessionDraftRow.ts`).
+
 ## Machines
 
 The display menu offers "Show other machines" when a machine is paired, even

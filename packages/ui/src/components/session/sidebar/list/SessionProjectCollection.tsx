@@ -77,7 +77,8 @@ import { buildFolderMembershipIndex, buildSessionRootIndex, buildSidebarWorkInde
 import { addSessionFolderMembership, collectTimelineFolderNodes, matchesProjectedSection, projectDefaultPins, projectSessionRowDrafts, retainsSectionWorktree } from './sessionRowProjection';
 import { buildTimelineEntries } from './timelineEntries';
 import { getSessionLifecycleOrderValue } from '@/sync/session-ordering';
-import { useSessionDraftsStore, type SessionDraft } from '@/stores/useSessionDraftsStore';
+import type { SessionDraft } from '@/stores/useSessionDraftsStore';
+import { useDraftsInSidebarOrder } from './draftOrder';
 import { useSidebarGroupStatus } from './useSidebarGroupStatus';
 import { SessionRowOrderProvider } from '../sessions/sessionRowOrder';
 import { canRequestNativeDirectoryAccess } from '@/lib/desktop';
@@ -105,7 +106,6 @@ const NO_MACHINE_CHATS: ReadonlyMap<string, SessionGroup> = new Map();
 const NO_REVEALED_SECTIONS: ReadonlySet<SearchResultSection> = new Set();
 const EMPTY_SEARCH_LOCATIONS = new Map<string, SidebarSessionLocation>();
 const EMPTY_SEARCH_PROJECTS = new Map<string, ConversationResultProject>();
-const NO_DRAFTS: readonly SessionDraft[] = [];
 type ZoneWorks = { pinned: readonly Session[]; pinnedWorktrees: readonly SidebarWorkRef[]; work: readonly SidebarWorkRef[] };
 const EMPTY_ZONE_WORKS: ZoneWorks = { pinned: [], pinnedWorktrees: [], work: [] };
 
@@ -488,14 +488,13 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
     () => buildSessionRootIndex(collection.rootSessions, collection.childrenMap),
     [collection.childrenMap, collection.rootSessions],
   );
-  const storedDrafts = useSessionDraftsStore((state) => (state.runtimeKey === getRuntimeKey() ? state.drafts : NO_DRAFTS));
+  const orderedDrafts = useDraftsInSidebarOrder();
   const { openDraftDirectory, openNestedSessionId, openDraftSpaceId } = useOpenSidebarTargets(collection.nestedSessionIds);
   const draftPlacement = React.useMemo(() => {
     const byGroupKey = new Map<string, SessionDraft[]>();
     const rootDrafts: Array<{ draft: SessionDraft; projectId: string }> = [];
     if (topology.isVSCode) return { byGroupKey, rootDrafts };
-    const drafts = [...storedDrafts].sort((left, right) => right.updatedAt - left.updatedAt);
-    for (const draft of drafts) {
+    for (const draft of orderedDrafts) {
       const directory = normalizePath(draft.directory);
       if (!directory || (!showOtherMachines && nodeIdOfLocation(directory))) continue;
       const section = projectSections.find((entry) => entry.project.id === draft.projectId)
@@ -511,7 +510,7 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
       if (!worktreeGroup) rootDrafts.push({ draft, projectId: section.project.id });
     }
     return { byGroupKey, rootDrafts };
-  }, [projectSections, showOtherMachines, storedDrafts, topology.isVSCode]);
+  }, [orderedDrafts, projectSections, showOtherMachines, topology.isVSCode]);
   const removingWorktreePaths = useRemovingWorktreePaths();
   const lastWorkKeysRef = React.useRef<readonly string[]>([]);
   const isPinnedWork = React.useCallback((ref: SidebarWorkRef): boolean => {
