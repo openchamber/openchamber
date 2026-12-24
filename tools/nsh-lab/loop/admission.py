@@ -166,8 +166,9 @@ class Line:
         with self.locked():
             return self.turn(self.room(), [*(row for _, row in self.tickets()), *(self.row(other) for other in promised if other in USUAL)], self.row(kind, name))
 
-    def enter(self, kind, place, units):
-        """Waits for room and takes it until this process ends or asks for something else."""
+    def enter(self, kind, place, units, disk=0, enough=lambda: True):
+        """Waits for room and takes it until this process ends or asks for something else. Not when the `disk` GiB it was let in
+        for are no longer `enough`: then it gives its turn up and returns False."""
         # Its last step is over. Commands that kept their part while they wait here could all wait for each other.
         self.leave(place)
         # A pair waits for its bundle and then for its apps. It keeps its turn, or it would go through the whole line twice.
@@ -188,10 +189,12 @@ class Line:
                         room, tickets = self.room(), self.tickets()
                         ahead = [row for _, row in tickets[:[other for other, _ in tickets].index(name)]]
                         if self.turn(room, ahead, mine):
-                            self.reserve(place, mine, units)
+                            if not enough():
+                                return False
+                            self.reserve(place, {**mine, "disk": disk}, units)
                             ticket.unlink(missing_ok=True)
                             self.note(mine, waiting.began, len(tickets), looks)
-                            return
+                            return True
                         looks.append((1 - self.busy() / os.cpu_count(), room[0] < mine["need"]))
                     waiting.say("for memory and processors", lambda: f"number {len(ahead) + 1} of {len(tickets)}; this needs {mine['need']:.1f} GiB and {mine['cores']:.1f} "
                                 f"processors, and {max(0, room[0]):.1f} and {max(0, room[1]):.1f} are free. An open page that you no longer need takes memory until loop close")

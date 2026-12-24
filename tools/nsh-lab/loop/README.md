@@ -38,6 +38,8 @@ The oldest command goes first and keeps its turn for all its steps. While it doe
 
 `python3 -B kit/admission.py HOURS` under `nsh-loop` on the worker prints how many commands waited, for how long, and how idle the processors were meanwhile.
 
+The disk is shared too. A place takes up to 0.4 GiB, and 3 to 12 GiB once it compiled Rust. Compiling starts only while 50 GiB stay free after it, and waits for that at most 15 minutes. Under 80 GiB the places that rested longest, at least 25 minutes, give up what Cargo made there; their next command that needs Rust compiles it again. A place on older Rust than your files moves to a tip that has it, so landed Rust is never compiled as your edit. When your change lands, its place closes; the next command opens a new one. What a `loop sh` left there stays under `loop saved` for a day. `land status` shows the free disk and the three places with the most compiled output.
+
 If the memory runs out all the same, the command prints `KILLED FOR MEMORY` and ends with 3. That is no failure and no `DIFF`, and a pair gives no receipt. Run it again.
 
 A pair ends with 13 when its page does not build. It ends with 12 when the server of its pages stopped for another reason. There is no comparison then either, but if it happens again, your edit may be the cause. Read the `pages.log` it names.

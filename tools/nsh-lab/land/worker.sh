@@ -392,7 +392,11 @@ case $verb in
   delta) delta "${2:-}" ;;
   status)
     cat "$VIEW/site/receipt.json" 2>/dev/null || echo '{}'
-    echo "{\"freeGiB\": $(free_gib)}"
+    # Only what Cargo made: it is what makes a place large, and all of the others together take 20 s to measure.
+    largest=$(cd "${L%/*}/nsh-loop/work" 2>/dev/null && timeout 20 sudo -n du -xsm -- */files/build */files/target 2>/dev/null |
+      awk '{split($2, path, "/"); size[path[1]] += $1} END {for (name in size) print size[name], name}' | sort -rn | head -3 |
+      awk '{printf "%s[\"%s\", %.1f]", (NR > 1 ? ", " : ""), $2, $1 / 1024}' || true)
+    echo "{\"freeGiB\": $(free_gib), \"largest\": [$largest]}"
     ;;
   *) echo "Unknown command: $verb" >&2; exit 64 ;;
 esac

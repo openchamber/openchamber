@@ -46,7 +46,7 @@ FREE_MEMORY_GIB = 9
 # A compiler takes its memory only after a while, so the next one starts later and sees what is left.
 COMPILE_FREE_MEMORY_GIB, COMPILE_PAUSE = 14, 30
 MEMORY_LIMITS = ("MemoryHigh=infinity", "MemoryMax=34G", "MemorySwapMax=1G")
-KEEP_KEYS, LOW_DISK_KEYS, LOW_DISK_GIB, KEEP_DECLARATIONS, MOST_LAYERS = 12, 3, 45, 12, 6
+KEEP_KEYS, LOW_DISK_KEYS, LOW_DISK_GIB, KEEP_DECLARATIONS, MOST_LAYERS = 12, 2, 80, 12, 6
 # Part of the key, so that a change here starts new layers.
 PROFILE = {"CARGO_PROFILE_DEV_DEBUG": "0"}
 if os.environ.get("NSH_LOOP_PROFILE"):

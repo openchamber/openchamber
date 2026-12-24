@@ -34,6 +34,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import uuid
 
 WORKER = [os.environ.get("NSH_LOOP_SSH", str(Path.home() / ".openchamber-nsh/bb.sh"))]
@@ -54,6 +55,10 @@ def git(*args, env=None, check=True):
     if check and result.returncode:
         sys.exit(f"git {args[0]} failed: {result.stderr.decode(errors='replace').strip()}")
     return result.stdout.decode().strip() if not result.returncode else None
+
+
+# What the compiled part of the app is made of, as `rust_files` in land/build has it.
+COMPILED = [f"packages/nsh/{path}" for path in ("nsh.json", "scripts/nsh", "scripts/nsh-patches.sh", "nsh-rust.lock", "ext", "patches")]
 
 
 def tree_now():
@@ -104,8 +109,46 @@ def call(name, arguments, data=b"", to=None, **how):
 def base_of(root):
     """The tip this checkout works on: the one its place has, or the landed commit under its edits."""
     state = Path(git("rev-parse", "--absolute-git-dir")) / f"nsh-loop-{root.name}.json"
-    known = json.loads(state.read_text()).get("tip") if state.exists() else None
-    return known or git("merge-base", "HEAD", "origin/port/nsh", check=False)
+    return base_with_rust(root, json.loads(state.read_text()).get("tip") if state.exists() else None)
+
+
+def same_rust(one, other):
+    paths = git("diff", "--name-only", "--no-renames", one, other, "--", *COMPILED, check=False)
+    return paths is not None and all(path.endswith((".md", ".d.ts")) for path in paths.splitlines())
+
+
+WAITED = {}
+
+
+def base_with_rust(root, tip):
+    """`tip`, unless Rust landed between it and the commit under the edits. It would count as the author's: every such place
+    compiled the same Rust again, for minutes and up to 12 GB. Then a sealed tip that has it, if need be after its seal."""
+    under = git("merge-base", "HEAD", "origin/port/nsh", check=False)
+    if not under or tip and same_rust(tip, under):
+        return tip or under
+    began = told = time.time()
+    WAITED.setdefault("since", began)
+    # One wait for the whole command, and none for a seal that takes suspiciously long.
+    while time.time() - WAITED["since"] < 1200:
+        asked = call(root.name, ["tips"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
+        if asked.returncode:
+            break
+        known = json.loads(asked.stdout)
+        if under in known["sealed"]:
+            return under
+        if any(git("cat-file", "-t", one, check=False) is None for one in (known["coming"], *known["sealed"][:1])):
+            git("fetch", "-q", "origin", "port/nsh")
+        # The newest first. An older one than the files stand on comes before a newer one, which would take landed work back.
+        fit = [one for one in known["sealed"] if same_rust(one, under)]
+        if fit:
+            return next((one for one in fit if git("merge-base", one, under, check=False) == one), fit[-1])
+        if known["coming"] in known["sealed"] or known["age"] > 1800 or not same_rust(known["coming"], under):
+            break
+        if told == began or time.time() - told >= 30:
+            told = time.time()
+            print(f"Waiting for {time.time() - began:.0f}s, not hung: Rust that landed with {under[:9]} is being compiled for everybody. It starts by itself.", flush=True)
+        time.sleep(10)
+    return tip or under
 
 
 def send(name, root, arguments, extra=None, version=None, reference=None, to=None, on=None):
@@ -115,8 +158,12 @@ def send(name, root, arguments, extra=None, version=None, reference=None, to=Non
     if "shell" not in known:
         known = {}  # Written by an older client. The worker knows whether a shell ran there.
     for _ in range(3):
-        before = known.get("tree") or ""
         tip = known.get("tip")
+        if tip and name == root.name and (better := base_with_rust(root, tip)) != tip:
+            if not call(root.name, ["advance", better, "--keep-own-kit"], stdin=subprocess.DEVNULL).returncode:
+                print(f"Your files have Rust that landed after {tip[:9]}. Moved your place to {better[:9]}, where it is compiled.", flush=True)
+                known, tip = {}, None
+        before = known.get("tree") or ""
         if not tip or not before or git("cat-file", "-t", before, check=False) is None:
             base = on or base_of(root)
             started = call(name, ["start", *([base] if base else [])], to=to, stdout=subprocess.PIPE)

@@ -809,7 +809,8 @@ def refresh(copy, change, commit):
         print(f"{copy} has newer edits, so it stays on its old base")
         return
     git("reset", "-q", "--hard", commit, cwd=copy)
-    forget(copy.name, ["saved", "--delete", "--all"])
+    # Its place too: that keeps up to 12 GiB and an old tip alive. The next command opens a new one in a second.
+    forget(copy.name, ["saved", "--delete", "--all"], ["close", "--landed"])
 
 
 def make_copy(args):
@@ -835,7 +836,8 @@ def forget(name, *commands):
     if subprocess.run([*settings["ssh"], settings["host"], f"cd {shlex.quote(str(loop))} 2>/dev/null && [ -f kit/worker.py ] || exit 0; failed=0; {calls}; exit $failed"],
                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL).returncode:
         print(f"The worker did not delete all loop folders of {name}, perhaps because a command still runs there. The sweep deletes its archives later."
-              + (f" For its current folder run `land copy {name}`, `loop close` there and `land drop {name}` again." if ["close"] in commands else ""))
+              + (f" For its current folder run `loop close` in the copy." if (ROOT / "copies" / name).exists() else
+                 f" For its current folder run `land copy {name}`, `loop close` there and `land drop {name}` again."))
 
 
 def drop(args):
@@ -863,7 +865,7 @@ def status(_):
     print(f"Branch:  {git('log', '-1', '--format=%h %s', tip)}")
     print(f"Preview: {config()['preview']} shows {published[:10] if published else 'a build made before this tool'}"
           + ("" if published == tip else "; behind the branch, run `land publish`"))
-    print(f"Worker:  {disk['freeGiB']} GiB free")
+    print(f"Worker:  {disk['freeGiB']} GiB free" + (f"; most compiled in {', '.join(f'{name} {size} GiB' for name, size in disk['largest'])}" if disk.get("largest") else ""))
     line = waiting()
     print(f"Rate:    {landed_since(time.time() - 3600)} changes landed in the last hour; {len(line)} wait"
           + (f", the oldest for {int(time.time() - min(ticket.at for ticket in line)) // 60} min" if line else ""))

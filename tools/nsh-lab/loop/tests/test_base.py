@@ -1,5 +1,9 @@
+import contextlib
+import io
 import json
+import os
 import subprocess
+import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest import mock
@@ -147,6 +151,59 @@ class BaseTests(unittest.TestCase):
                     self.assertRaises(SystemExit):
                 loop.send(name, self.root, ["show"], version="t", on=on)
             self.assertEqual(asked, [["start", on or "b" * 40]])
+
+
+class LandedRustTests(unittest.TestCase):
+    """A copy whose files have Rust that landed after the tip of its place."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(temp.name)
+        self.git("init", "-q")
+        self.old, self.text, self.rust, self.later, self.other = [self.commit(path) for path in ("a.ts", "b.ts", "packages/nsh/ext/a.rs", "c.ts", "packages/nsh/ext/b.rs")]
+        self.git("update-ref", "refs/remotes/origin/port/nsh", self.other)
+        self.asked = []
+
+    def git(self, *arguments):
+        return subprocess.check_output(["git", "-c", "user.name=t", "-c", "user.email=t@t", *arguments]).decode().strip()
+
+    def commit(self, path):
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        Path(path).write_text("x")
+        self.git("add", ".")
+        self.git("commit", "-qm", path)
+        return self.git("rev-parse", "HEAD")
+
+    def base(self, under, tip, *answers, age=60):
+        self.git("checkout", "-q", under)
+        answers = iter(answers)
+
+        def call(name, arguments, **_):
+            self.asked.append(arguments)
+            sealed, coming = next(answers)
+            return SimpleNamespace(returncode=0, stdout=json.dumps(dict(sealed=sealed, coming=coming, age=age)))
+        with mock.patch.object(loop, "call", call), mock.patch.object(loop.time, "sleep"), mock.patch.dict(loop.WAITED, clear=True), contextlib.redirect_stdout(io.StringIO()):
+            return loop.base_with_rust(Path("chat"), tip)
+
+    def test_a_place_with_the_same_rust_stays_and_asks_nobody(self):
+        self.assertEqual([self.base(self.text, self.old), self.base(self.later, self.rust), self.asked], [self.old, self.rust, []])
+
+    def test_a_sealed_tip_with_the_rust_is_taken_and_an_older_one_first(self):
+        self.assertEqual(self.base(self.rust, self.old, ([self.rust, self.old], self.rust)), self.rust)
+        self.assertEqual(self.base(self.later, self.old, ([self.other, self.rust, self.old], self.other)), self.rust)
+        self.assertEqual(self.base(self.rust, self.old, ([self.other, self.later, self.old], self.other)), self.later)
+
+    def test_it_waits_for_the_tip_that_is_being_sealed(self):
+        self.assertEqual(self.base(self.rust, self.old, ([self.old], self.rust), ([self.rust, self.old], self.rust)), self.rust)
+
+    def test_a_seal_that_hangs_is_not_waited_for(self):
+        self.assertEqual(self.base(self.rust, self.old, ([self.old], self.rust), age=2000), self.old)
+
+    def test_a_tip_without_that_rust_is_not_waited_for(self):
+        self.assertEqual(self.base(self.rust, self.old, ([self.other, self.old], self.other)), self.old)
+        self.assertEqual(self.base(self.rust, self.old, ([self.old], self.other)), self.old)
 
 
 class BorrowTests(unittest.TestCase):

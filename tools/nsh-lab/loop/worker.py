@@ -31,7 +31,7 @@ KIT = Path(__file__).resolve().parent
 # `loop --own-kit` runs the kit of an author's checkout from inside that author's place, work/COPY_ownkit/kit.
 OWN = KIT.parents[1].name == "work"
 ROOT = KIT.parents[2] if OWN else KIT.parent
-TIPS, WORK, TOOLS = ROOT / "tips", ROOT / "work", ROOT / "tools"
+TIPS, WORK, TOOLS, GONE = ROOT / "tips", ROOT / "work", ROOT / "tools", ROOT / "gone"
 LAND = ROOT.parent / "nsh-land"
 APP = "OpenChamber NSH Test"
 MOVED = 93
@@ -55,6 +55,14 @@ ASIDE = ".cargo-aside-"
 CARGO_FOLDERS = ("build", "incremental", "deps", "examples", ".fingerprint")
 CARGO_LOCKS = (".cargo-lock", ".cargo-build-lock", ".cargo-artifact-lock")
 OWN_KIT_IDLE = 3 * 3600
+# A place that belongs to one command. Without its client nobody comes back for it.
+ONE_RUN = r"(?:before|bisect|replay|pair|recapture|test|types)_[a-f0-9]{32}"
+ONE_RUN_IDLE = 3600
+# GiB of disk. Below FLOOR nobody compiles, so that the rest stays for landings and sealing, and below LEAST no command starts.
+# Under ROOMY the places that rested longest give up what Cargo made there: 3 GiB after `types` or the test host, 8 to 12 after pages.
+LEAST, FLOOR, ROOMY = 40, 50, 80
+COMPILES, COMPILES_AGAIN = 8, 3
+RESTED = 25 * 60
 # Only on the second machine: the tips that the build server keeps there, without what Cargo compiled.
 MIRRORED = ROOT / "mirrored.json"
 # Test files one run has at once there, unless it asks for another number.
@@ -298,7 +306,12 @@ class Place:
 
     def close(self):
         self.stop()
-        subprocess.run(["sudo", "-n", "rm", "-rf", "--one-file-system", str(self.folder)], check=True)
+        folder = self.folder
+        # Out of the way first: whoever comes after an interruption must not take a half deleted place for a whole one.
+        with contextlib.suppress(OSError):
+            GONE.mkdir(exist_ok=True)
+            folder = folder.rename(GONE / f"{time.time_ns()}")
+        subprocess.run(["sudo", "-n", "rm", "-rf", "--one-file-system", str(folder)], check=True)
 
     def set_aside(self):
         """Takes what Cargo made here out of the checkout: gigabytes after an engine patch. The tip's own output shows through
@@ -565,11 +578,57 @@ def room(place):
     if MIRRORED.exists():
         print("This edit needs a compiler for our Rust, which only the build server has.", flush=True)
         sys.exit(ELSEWHERE)
-    if shutil.disk_usage(ROOT).free < 46 * 2**30:
-        print("Too little room to compile Rust. Close loop places you do not need. If you took a Rust edit back in this copy, "
-              "loop close here helps too: the next command then uses the tip's build and compiles nothing.", file=sys.stderr, flush=True)
-        sys.exit(NO_ROOM)
-    wait_for_memory("rust", place)
+    # Most of it is there already when this place compiled before.
+    need = COMPILES_AGAIN if any((place.folder / "files" / name).exists() for name in ("build", "target")) else COMPILES
+    line.leave(place)  # What it was promised for its last step is on the disk by now.
+    def left():
+        return shutil.disk_usage(ROOT).free / 2**30 - FLOOR - sum(row.get("disk", 0) for row in line.running())
+    def enough():
+        return left() >= need
+    while True:
+        waiting = build.Waiting()
+        with contextlib.redirect_stdout(sys.stderr):
+            while not enough():
+                drop_rested(enough)
+                if enough():
+                    break
+                if time.time() - waiting.began > 900:
+                    print("Too little disk to compile Rust. Close loop places you do not need. If you took a Rust edit back in this copy, "
+                          "loop close here helps too: the next command then uses the tip's build and compiles nothing.", flush=True)
+                    sys.exit(NO_ROOM)
+                waiting.say("for disk", lambda: f"compiling takes up to {need} GiB, and {max(0, left()):.0f} are left above the {FLOOR} that landings need")
+                time.sleep(10)
+        # Others may have been let in meanwhile.
+        if wait_for_memory("rust", place, disk=need, enough=enough):
+            return
+
+
+def drop_rested(enough):
+    """What Cargo made in the places that rested longest, until `enough`. Their next command that needs Rust makes it again."""
+    if OWN:
+        return  # The guard of an unlanded kit keeps other places away from it.
+    def rested(place):
+        used = place.folder / "used"
+        return time.time() - used.stat().st_mtime if used.exists() else 0
+    places = [Place(state.parent, state.parent.name) for state in WORK.glob("*/state.json")]
+    for place in sorted(places, key=rested, reverse=True):
+        if enough():
+            return
+        with build.locked(WORK / f".{place.name}.lock", fcntl.LOCK_EX | fcntl.LOCK_NB) as free:
+            if not free or not place.state.exists() or rested(place) < RESTED or not any((place.folder / "files" / name).exists() for name in ("build", "target")):
+                continue
+            try:
+                for_minutes = rested(place) / 60
+                if for_minutes * 60 < IDLE and pages_run(place):
+                    continue  # Somebody may be looking at them.
+                place.stop()
+                try:
+                    if place.set_aside():
+                        print(f"Dropped the Cargo output of {place.name}, idle for {for_minutes:.0f} min", file=sys.stderr, flush=True)
+                finally:
+                    place.discard()
+            except (Exception, SystemExit) as error:
+                print(f"Could not drop the Cargo output of {place.name}: {error!r}", file=sys.stderr, flush=True)
 
 
 def slice_folder():
@@ -627,12 +686,12 @@ def spare():
 line = admission.Line(build, lambda: memory_left(), lambda: spare(), lambda name: unit_memory(name), lambda name: unit_seconds(name))
 
 
-def wait_for_memory(kind, place):
+def wait_for_memory(kind, place, **more):
     """Without this all big commands start at once, and the kernel then kills a hundred processes of everybody. Test files have a
     pool of their own. Says why it waits on stderr, because `ports` prints for the client."""
     units = [f"{place.unit}{part}" for part in {"pair": ("_command", "-pages"), "pages": ("-pages",)}.get(kind, ("_command",))]
     with contextlib.redirect_stdout(sys.stderr):
-        line.enter(kind, place, units)
+        return line.enter(kind, place, units, **more)
 
 
 def fits(kind, place=None, promised=()):
@@ -1155,6 +1214,12 @@ def sweep():
     def say(text):
         print(text, file=sys.stderr, flush=True)
 
+    if GONE.exists():
+        subprocess.run(["sudo", "-n", "rm", "-rf", "--one-file-system", *map(str, GONE.iterdir())], check=False)
+    compared = set()
+    for state in WORK.glob("pair_*/state.json"):
+        with contextlib.suppress(OSError, ValueError):
+            compared.add(json.loads(state.read_text()).get("reference"))
     for state in WORK.glob("*/state.json"):
         place = Place(state.parent, state.parent.name)
         with build.locked(WORK / f".{place.name}.lock", fcntl.LOCK_EX | fcntl.LOCK_NB) as free:
@@ -1164,8 +1229,8 @@ def sweep():
             try:
                 used = place.folder / "used"
                 idle = time.time() - used.stat().st_mtime if used.exists() else 0
-                if place.own_kit and idle > OWN_KIT_IDLE or (MIRRORED.exists() or place.name.startswith("replay_")) and idle > IDLE:
-                    # A place on the second machine belongs to one command and that of a replay to one run, so its client is gone.
+                if place.own_kit and idle > OWN_KIT_IDLE or re.match(ONE_RUN, place.name) and idle > ONE_RUN_IDLE and place.name not in compared or MIRRORED.exists() and idle > IDLE:
+                    # Its client is gone.
                     place.close()
                     continue
                 try:
@@ -1177,6 +1242,7 @@ def sweep():
                     place.discard()  # Also what it had moved before it failed, or that would pile up.
             except (Exception, SystemExit) as error:
                 say(f"Could not clean up the place {place.name}: {error!r}")
+    drop_rested(lambda: shutil.disk_usage(ROOT).free >= ROOMY * 2**30)
     for folder in archives():
         with build.locked(WORK / f".{folder.parent.name}.lock", fcntl.LOCK_EX | fcntl.LOCK_NB) as free:
             try:
@@ -1457,8 +1523,14 @@ def main():
         sys.exit("Name a command")
     if name.endswith(OWN_KIT):
         sys.exit(f"A copy cannot be called *{OWN_KIT}: that is where loop --own-kit works")
-    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,70}|(?:before|bisect|replay|pair|recapture|test|types)_[a-f0-9]{32}", name) or name in ("tip", "seal"):
+    if not re.fullmatch(rf"[a-z0-9][a-z0-9-]{{0,70}}|{ONE_RUN}", name) or name in ("tip", "seal"):
         sys.exit("Use a checkout folder with a short name in small letters, digits and dashes")
+    if verb == "tips":
+        sealed = sorted((tip for tip in TIPS.glob("*/tip.json") if re.fullmatch(r"[0-9a-f]{40}", tip.parent.name)), key=lambda tip: tip.stat().st_mtime, reverse=True)
+        coming = ROOT / "desired"
+        print(json.dumps({"sealed": [tip.parent.name for tip in sealed], "coming": coming.read_text().strip() if coming.exists() else current_tip(),
+                          "age": time.time() - coming.stat().st_mtime if coming.exists() else 0}))
+        return 0
     WORK.mkdir(parents=True, exist_ok=True)
     if own:
         if verb not in OWN_KIT_VERBS:
@@ -1471,10 +1543,10 @@ def main():
             close_own_kit(name)
             return 0
         name += OWN_KIT
-    if verb not in ("close", "pictures", "recaptured", "verdict", "inspect", "saved", "advance") and shutil.disk_usage(ROOT).free < 45 * 2**30:
+    if verb not in ("close", "pictures", "recaptured", "verdict", "inspect", "saved", "advance") and shutil.disk_usage(ROOT).free < LEAST * 2**30:
         sweep()
-        if shutil.disk_usage(ROOT).free < 45 * 2**30:
-            print("Under 45 GiB free after sweeping. Close unused loop copies.", file=sys.stderr, flush=True)
+        if shutil.disk_usage(ROOT).free < LEAST * 2**30:
+            print(f"Under {LEAST} GiB free after sweeping. Close unused loop copies.", file=sys.stderr, flush=True)
             sys.exit(NO_ROOM)
     with build.locked(WORK / f".{name}.lock"):
         place = Place(WORK / name, name)
@@ -1499,13 +1571,14 @@ def main():
         if verb == "advance":
             kept = None
             with build.locked(ROOT / "publish.lock"):
-                if rest not in ([current_tip()], [current_tip(), "--archive"]):
+                if not re.fullmatch(r"[0-9a-f]{40}", rest[0]) or rest[1:] not in ([], ["--archive"], ["--keep-own-kit"]) or not (TIPS / rest[0] / "tip.json").exists():
                     sys.exit("The new base is still being prepared. Your files are intact. Repeat loop update after sealing.")
-                if place.state.exists() and (place.read()["tip"] != current_tip() or place.read().get("copying") or "--archive" in rest):
+                if place.state.exists() and (place.read()["tip"] != rest[0] or place.read().get("copying") or "--archive" in rest):
                     kept = place.archive(saved)
             if kept:
                 kept.slim()
-            close_own_kit(name)
+            if "--keep-own-kit" not in rest:
+                close_own_kit(name)
             return 0
         if verb == "preserve" and name.startswith("pair_") and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,70}", rest[0]):
             with build.locked(ROOT / "publish.lock"):
@@ -1513,6 +1586,15 @@ def main():
             kept.slim()
             return 0
         if verb == "close":
+            if rest == ["--landed"]:
+                # Nobody asked for this one, so what only a shell or an interrupted transfer has stays for a day.
+                if place.state.exists() and (place.read().get("shell") or place.read().get("copying")):
+                    with build.locked(ROOT / "publish.lock"):
+                        kept = place.archive(saved)
+                    kept.slim()
+                elif place.folder.exists():
+                    place.close()
+                return 0
             if place.folder.exists():
                 place.close()
             close_own_kit(name)

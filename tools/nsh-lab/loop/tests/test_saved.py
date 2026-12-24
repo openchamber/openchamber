@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -30,11 +31,15 @@ class SavedTests(unittest.TestCase):
             """Without sudo, and without the one option a Mac's rm lacks."""
             return real([part for part in command if part not in ("sudo", "-n", "--one-file-system")], **how)
 
-        for change in (patch.object(self.w, "stop_unit", lambda *_: None), patch.object(self.w.build, "clean_up", lambda: self.cleaned.append(1)),
+        for change in (patch.object(self.w, "stop_unit", lambda *_: None), patch.object(self.w, "pages_run", lambda _: False), patch.object(self.w.build, "clean_up", lambda: self.cleaned.append(1)),
                        patch.object(self.w.subprocess, "run", run)):
             change.start()
             self.addCleanup(change.stop)
         self.cleaned = []
+        self.free = 500
+        disk = patch.object(self.w.shutil, "disk_usage", lambda _: SimpleNamespace(free=self.free * 2**30))
+        disk.start()
+        self.addCleanup(disk.stop)
 
     def make(self, copy, hours, shell=False, used=None, state=True):
         now = time.time()
@@ -287,7 +292,8 @@ class SavedTests(unittest.TestCase):
 
     def test_the_update_deletes_outside_the_lock_of_all_copies(self):
         self.filled("chat", 0)
-        (self.w.TIPS / "current").write_text("1" * 40)
+        (self.w.TIPS / ("1" * 40)).mkdir()
+        (self.w.TIPS / ("1" * 40) / "tip.json").write_text("{}")
         free = []
 
         def discard(place):
@@ -296,6 +302,103 @@ class SavedTests(unittest.TestCase):
         with patch.object(self.w.Place, "discard", discard), patch.object(sys, "argv", ["worker.py", "chat", "advance", "1" * 40]):
             self.assertEqual(self.w.main(), 0)
         self.assertEqual(free, [True])
+
+
+    def compiled(self, folder):
+        return (folder / "files/build").exists()
+
+    def test_with_little_disk_the_place_that_rested_longest_gives_its_output_up_first(self):
+        places = [self.filled(name, idle) for name, idle in (("b", 1), ("a", 1.9), ("c", 0.5), ("used", 0.3), ("busy", 1.5))]
+        frees = iter((60, 60, 70, 90))
+        with patch.object(self.w.shutil, "disk_usage", lambda _: SimpleNamespace(free=next(frees) * 2**30)), (self.w.WORK / ".busy.lock").open("a") as lock, \
+                contextlib.redirect_stderr(io.StringIO()):
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.w.drop_rested(lambda: self.w.shutil.disk_usage("").free >= 80 * 2**30)
+        self.assertEqual([self.compiled(place) for place in places], [False, False, True, True, True])
+        self.free = 60
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.w.sweep()
+        self.assertEqual([self.compiled(place) for place in places], [False, False, False, True, False])
+
+    def test_compiling_waits_for_disk_and_counts_what_others_were_promised(self):
+        mine, asked, others = self.w.Place(self.make_place("mine"), "mine"), [], [dict(disk=8)]
+        slept = []
+
+        def sleep(_):
+            slept.append(1)
+            others.clear()
+        with patch.object(self.w, "wait_for_memory", lambda kind, place, disk, enough: enough() and not asked.append((kind, disk))), patch.object(self.w.time, "sleep", sleep), \
+                patch.object(self.w.line, "running", lambda: others), contextlib.redirect_stderr(io.StringIO()) as said:
+            self.free = 59
+            self.w.room(mine)
+            (mine.folder / "files/build").mkdir(parents=True)
+            self.free = 53
+            self.w.room(mine)
+        self.assertEqual((asked, len(slept)), ([("rust", 8), ("rust", 3)], 1))
+        self.assertIn("1 are left above the 50", said.getvalue())
+
+    def test_compiling_takes_the_disk_of_a_place_at_rest_and_gives_up_in_the_end(self):
+        rested, mine = self.filled("rested", 1), self.w.Place(self.make_place("mine"), "mine")
+        self.free = 52
+        clock = [time.time()]
+        with patch.object(self.w, "wait_for_memory"), patch.object(self.w.time, "sleep", lambda _: clock.append(clock[-1] + 400)), \
+                patch.object(self.w.line, "running", list), patch.object(self.w.time, "time", lambda: clock[-1]), \
+                contextlib.redirect_stderr(io.StringIO()) as said, self.assertRaises(SystemExit) as stopped:
+            self.w.room(mine)
+        self.assertEqual((stopped.exception.code, self.compiled(rested)), (self.w.NO_ROOM, False))
+        self.assertIn("Too little disk", said.getvalue())
+
+    def test_whoever_waited_for_memory_looks_at_the_disk_again(self):
+        mine, frees = self.w.Place(self.make_place("mine"), "mine"), iter((60, 52, 60, 60))
+        place_in_line = []
+
+        def enter(kind, place, disk, enough):
+            place_in_line.append(enough())
+            return place_in_line[-1]
+        with patch.object(self.w, "wait_for_memory", enter), patch.object(self.w.line, "running", list), \
+                patch.object(self.w.shutil, "disk_usage", lambda _: SimpleNamespace(free=next(frees) * 2**30)):
+            self.w.room(mine)
+        self.assertEqual(place_in_line, [False, True])
+
+    def test_open_pages_keep_their_place(self):
+        shown = self.filled("shown", 1)
+        self.free = 60
+        with patch.object(self.w, "pages_run", return_value=True), contextlib.redirect_stderr(io.StringIO()):
+            self.w.sweep()
+        self.assertTrue(self.compiled(shown))
+
+    def main(self, *arguments):
+        with patch.object(sys, "argv", ["worker.py", *arguments]):
+            self.assertEqual(self.w.main(), 0)
+
+    def test_after_a_landing_only_what_a_shell_left_is_kept(self):
+        plain, shell, own = self.filled("plain", 0), self.filled("shell", 0, shell=True), self.filled("shell_ownkit", 0)
+        for name in ("plain", "shell"):
+            self.main(name, "close", "--landed")
+        self.assertEqual([plain.exists(), shell.exists(), own.exists()], [False, False, True])
+        self.assertEqual([len(list((self.root / "saved" / name).glob("*"))) for name in ("plain", "shell")], [0, 1])
+
+    def test_a_move_to_landed_rust_keeps_the_own_kit(self):
+        own, tip = self.filled("chat_ownkit", 0), "1" * 40
+        self.filled("chat", 0)
+        (self.w.TIPS / tip).mkdir()
+        (self.w.TIPS / tip / "tip.json").write_text("{}")
+        self.main("chat", "advance", tip, "--keep-own-kit")
+        self.assertEqual((own.exists(), (self.w.WORK / "chat").exists()), (True, False))
+
+    def make_place(self, name):
+        folder = self.w.WORK / name
+        folder.mkdir(parents=True)
+        return folder
+
+    def test_a_place_of_one_command_goes_an_hour_after_its_client(self):
+        names = [f"{kind}_{'a' * 32}" for kind in ("pair", "recapture", "before", "bisect", "replay")]
+        gone = [self.filled(name, 1.1) for name in names]
+        kept = [self.filled("pair_" + "b" * 32, 0.9), self.filled("chat", 1.1), self.filled("before_" + "b" * 32, 5)]
+        (kept[0] / "state.json").write_text(json.dumps({"tip": "0" * 40, "reference": kept[2].name}))
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.w.sweep()
+        self.assertEqual([folder.exists() for folder in (*gone, *kept)], [False] * 5 + [True] * 3)
 
 
 class SkippedRecordTests(unittest.TestCase):
