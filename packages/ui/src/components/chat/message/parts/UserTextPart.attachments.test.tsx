@@ -116,7 +116,8 @@ const BY_PATH = filePart('notes.md', 'text/plain', 'file:///repo/docs/notes.md')
 const PDF = filePart('spec.pdf', 'application/pdf', 'data:application/pdf;base64,JVBERg==');
 const ZIP = filePart('build.zip', 'application/zip', 'data:application/zip;base64,UEsDBA==');
 const GUEST_ISSUE = filePart('DEMO-12', 'application/vnd.openchamber.guest-issue-link', 'https://tasks.example.com/tasks/DEMO-12');
-const FILES = [PASTED, IMAGE, BY_PATH, PDF, ZIP, GUEST_ISSUE];
+const VIDEO = filePart('take.mp4', 'text/plain', 'file:///elsewhere/take.mp4');
+const FILES = [VIDEO, PASTED, IMAGE, BY_PATH, PDF, ZIP, GUEST_ISSUE];
 
 const unavailable = (): never => { throw new Error('Attachment citations must not call these runtime APIs'); };
 const vscodeRuntime = (openFile: (path: string) => Promise<void>): RuntimeAPIs => ({
@@ -201,6 +202,20 @@ describe('a file-name citation in a sent message', () => {
         } finally {
             files.restore();
         }
+    });
+
+    test('in VS Code a video outside the workspace opens in the editor, elsewhere in the player', async () => {
+        const editorPaths: string[] = [];
+        const popups = await renderMessage('see [take.mp4]', {
+            runtime: vscodeRuntime(async (path) => { editorPaths.push(path); }),
+        });
+        await act(async () => chip('take.mp4').click());
+        expect(editorPaths).toEqual(['/elsewhere/take.mp4']);
+        expect(popups).toHaveLength(0);
+
+        const played = await renderMessage('see [take.mp4]');
+        await act(async () => chip('take.mp4').click());
+        expect(played.map((popup) => popup.video)).toEqual([{ path: '/elsewhere/take.mp4' }]);
     });
 
     test('in VS Code a file attached by path opens in the editor', async () => {

@@ -223,6 +223,25 @@ test('native user markdown matches ChatMessage', async () => {
     expect(react.querySelector('strong')?.textContent).toBe('Bold');
 });
 
+const video: Part = { ...record, id: 'clip', type: 'file', filename: 'demo.mp4', mime: 'video/mp4', url: 'data:video/mp4;base64,AA==' };
+
+test('both user renderers keep only tiles when every citation names an attachment', async () => {
+    const { native, react } = await compare(input([text(' [demo.mp4]\n[note.txt] '), video, ...attachments]));
+    for (const frame of [native, react]) {
+        expect(frame.querySelectorAll('[data-attachment-open], [data-user-text-part]')).toHaveLength(0);
+        expect(frame.querySelectorAll('[data-attachment-tile-part]')).toHaveLength(3);
+    }
+});
+
+test('both renderers keep the poster, citations and other text in a captioned message', async () => {
+    const { native, react } = await compare(input([text('[demo.mp4]'), text('Check [missing.mp4]', 'caption'), video]));
+    for (const frame of [native, react]) {
+        expect(frame.querySelector('[data-attachment-open="demo.mp4"]')).not.toBeNull();
+        expect(frame.querySelector('[data-attachment-tile-part="clip"]')).not.toBeNull();
+        expect(frame.textContent).toContain('Check [missing.mp4]');
+    }
+});
+
 test('image and file tiles plus inline attachment citations match ChatMessage', async () => {
     const { hub, native, react } = await compare(input([text('See [note.txt], and [demo.png].'), ...attachments]));
     const strip = hub.getSnapshot().find(({ element }) => element.type === MessageFilesDisplay);

@@ -268,6 +268,13 @@ The library owns shared session metadata readers, runtime transport and credenti
 
 ### Files, Git and interaction
 
+- Video poster extraction samples the opening frame and up to four later
+  frames when the opening is dark. It stops after a seek to 90% of a short
+  clip and keeps the last frame if all samples are dark. A timeout or decode
+  failure leaves the file tile. Thumbnails are at most 256 px per side. The cache
+  drops a generation after 32 entries and keys each result by the source
+  object, runtime, directory and path or inline URL.
+
 - A registered runtime's omitted Git operation is unsupported; HTTP fallback would call a server it does not run. Successful mutations announce status invalidation once at the owning dispatch or HTTP boundary after payload acceptance, and stale-runtime completions never invalidate the current instance.
 - Git batches keep field, runtime and space routing context separate. Cheap checks cannot wait behind expensive status reads, worktree routes retain their space boundary, overflow is chunked, and a switch between admission and flush rejects the batch. Forced reads advance the cache version so older responses cannot refill it.
 - Generated Git text samples repository history for its style and prefers the provider's own description template before GitHub-style locations. Free-model setups retain session-based generation when no authenticated small-model provider exists. Per-file diff concurrency accounts for the staged and unstaged request pair.
@@ -319,6 +326,28 @@ The library owns shared session metadata readers, runtime transport and credenti
 - The common send guard reports a folder-trust refusal separately from model failure and lets callers suppress only their intended fallback statuses or duplicate notifications. Restart refuses to manage an externally owned OpenCode process. On a shared-service connection it names the terminal command and sends no reload, because a restart would cut off other clients; the connection comes from `/health`, since the saved shared-service setting stays on while `OPENCODE_HOST` overrides it. A failed `/health` read sends no reload, since the connection may be shared, and an instance switch during the read drops the action. Open settings re-read the connection on every `server.connected` (`sync/server-connect.ts`): moving between managed and shared rebinds the server's event stream without a client stream gap, so `sync/stream-gap.ts` misses it. Updater classification preserves unknown installer text so actionable failures remain visible.
 
 ## Transport decisions
+
+### Why video posters and playback open separate media sources
+
+A poster needs the file only until it captures a frame. Releasing the decoder
+and object URL then keeps the transcript from holding open a player per tile.
+The viewer opens a fresh source and can renew a raw URL after a failed seek.
+VS Code accepts data URLs for media but excludes blob URLs, so the webview
+reads through its file bridge and converts the bytes for the media element.
+
+Temp uploads belong to the session's server. A desktop file picked from
+outside the project belongs to the local desktop, even in a machine chat.
+Playback, Share and Download follow the same rule. A restored disk note
+without a known owner cannot select a file on a different machine. Rewind
+creates an empty placeholder `File`, which carries no desktop ownership.
+In a chat on the connected server, a video outside the project is read with
+`allowOutsideWorkspace`, as file links in a message are.
+The VS Code bridge reads only inside the workspace folder and up to its own
+size limit, so a video it cannot read opens in an editor tab instead.
+
+Where assets must be fetched whole, over the relay for example, the player
+accepts files up to the saved attachment limit. Posters keep the file viewer's
+smaller limit so a visible tile never downloads a large clip.
 
 ### Why provider logos keep a last-known-good copy
 

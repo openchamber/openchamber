@@ -8,6 +8,12 @@ A hook here owns the lifetime of what it subscribes to. Mechanics that another m
 
 ## Invariants
 
+### Video previews
+
+- `useVideoPoster` decodes only visible attachments and cancels sampling when
+  they leave the viewport. `useVideoPreview` owns the desktop close target
+  and discards pending downloads and prepared shares when the viewer closes.
+
 ### Session activity and queued sends
 
 - A pending permission or a form that still holds the turn makes a session idle, so the send button stays a send and the user can supersede the prompt. A form whose tool call has ended holds nothing, and the turn keeps Stop and Queue.

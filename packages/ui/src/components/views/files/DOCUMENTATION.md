@@ -461,7 +461,8 @@ browser cannot attach those headers to a URL it loads, the Android WebView
 blocks an `http:` media address from its `https://localhost` page as mixed
 content, and such a URL never enters the relay tunnel. The same test
 (`runtimeAssetsNeedFetch`) sends chat images and videos through `runtimeFetch`. Reads retain at
-most the existing 10 MiB file-open limit and have a 30-second deadline. A
+most the existing 10 MiB file-open limit and have a 30-second deadline. The
+chat video player passes a larger `maxBytes`, and the deadline grows with it. A
 file, revision or runtime change aborts the old read and revokes its URL;
 unmount does the same. An oversized audio or video file shows the limit
 and a Download action. `tooLarge` belongs to the current request and clears

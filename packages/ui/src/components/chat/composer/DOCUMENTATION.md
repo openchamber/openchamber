@@ -1177,7 +1177,7 @@ caret). There are no thumbnails above the input.
   chip whose file is gone draws dashed with a tooltip saying so, instead of
   turning into bracketed text.
 - A click on a chip opens what it stands for (`onChipOpen` in the language
-  context): an image, a text file or a PDF in its dialog, as in a sent message,
+  context): an image, a video, a text file or a PDF in its dialog, as in a sent message,
   a file by path in the file viewer, an item in the Tracker. Where the Tracker
   cannot show the item (VS Code, a repository no open project reads, a tracker
   nobody signed in to) the chip opens its link in the browser
@@ -1190,8 +1190,8 @@ caret). There are no thumbnails above the input.
   (`MessageFilesDisplay`, compact) of tiles of one height, images as
   thumbnails and files as small pages: the name on up to two lines, then the
   type and the size when the part carries it, scrolled sideways when they
-  do not fit. A visible prose chip that opens a non-image file replaces its
-  tile. Images keep their thumbnails, and a citation clipped by collapse
+  do not fit. Images and videos keep their thumbnails. A visible prose chip
+  that opens another file replaces its tile, and a citation clipped by collapse
   leaves the file reachable from its tile.
 An Android image paste arrives from the input method rather than from a paste event, because
 a WebView declares no content types on its `EditorInfo` and the IME refuses the paste before

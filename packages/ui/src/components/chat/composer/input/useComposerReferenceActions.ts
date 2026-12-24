@@ -182,7 +182,10 @@ export function useComposerReferenceActions({
             openAttachmentTarget({ kind: 'file', path: target.path });
             return;
         }
-        const files = sanitizeAttachmentsForSend(attachedFiles).map((file) => ({ filename: file.filename, mime: file.mimeType, url: file.dataUrl }));
+        const files = sanitizeAttachmentsForSend(attachedFiles).map(file => ({
+            filename: file.filename, mime: file.mimeType, url: file.dataUrl, file: file.file, size: file.size,
+            localPath: file.source === 'local' && file.serverPath === file.agentPath ? file.agentPath : undefined,
+        }));
         const opened = resolveAttachmentOpenTarget(findAttachmentPart(target.filename, files), files);
         if (opened) openAttachmentTarget(opened);
     };

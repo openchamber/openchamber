@@ -4,6 +4,7 @@ import { Window } from 'happy-dom';
 const browser = new Window({ url: 'http://localhost/' });
 Object.assign(globalThis, {
   window: browser, document: browser.document, navigator: browser.navigator, localStorage: browser.localStorage,
+  IS_REACT_ACT_ENVIRONMENT: true,
   Node: browser.Node, Element: browser.Element, HTMLElement: browser.HTMLElement,
   HTMLInputElement: browser.HTMLInputElement, HTMLTextAreaElement: browser.HTMLTextAreaElement,
   Event: browser.Event, FocusEvent: browser.FocusEvent, CustomEvent: browser.CustomEvent, MouseEvent: browser.MouseEvent,
@@ -18,6 +19,7 @@ const { createRoot } = await import('react-dom/client');
 const { I18nProvider } = await import('@/lib/i18n');
 const { TooltipProvider } = await import('@/components/ui/tooltip');
 const { MessageFilesDisplay } = await import('./FileAttachment');
+const { cachedPoster, extractVideoPoster } = await import('@/lib/video/poster');
 const { SyncProvider } = await import('@/sync/sync-context');
 const { useUIStore } = await import('@/stores/useUIStore');
 const { OpenCode } = await import('@opencode/client');
@@ -84,6 +86,98 @@ const clickChip = async (chip: Element) => {
 afterAll(async () => {
   await act(async () => root.unmount());
   browser.close();
+});
+
+test('video posters skip a black first frame, reuse successful samples, and keep a playable fallback on decode failure', async () => {
+  const clip = file({ filename: 'recording.mp4', mime: 'video/mp4', url: 'data:video/mp4;base64,AA==' });
+  const videos: HTMLVideoElement[] = [];
+  const create = document.createElement.bind(document);
+  const image = 'data:image/jpeg;base64,AA==';
+  let black = true;
+  let duration = 11;
+  Object.defineProperty(document, 'createElement', { configurable: true, value: (tag: string, options?: ElementCreationOptions) => {
+    const element = create(tag, options);
+    if (tag === 'video' && element instanceof window.HTMLVideoElement) {
+      Object.defineProperties(element, { videoWidth: { value: 1920 }, videoHeight: { value: 1080 }, duration: { value: duration } });
+      videos.push(element);
+    }
+    if (tag === 'canvas') {
+      Object.defineProperties(element, {
+        getContext: { value: () => ({ drawImage() {}, getImageData: () => ({ data: new Uint8ClampedArray(64).fill(black ? 0 : 255) }) }) },
+        toDataURL: { value: () => image },
+      });
+    }
+    return element;
+  } });
+  try {
+    await renderFiles([clip], true);
+    const decoder = videos.find(video => video.hasAttribute('src'))!;
+    const attempts = videos.length;
+    await act(async () => { decoder.dispatchEvent(new Event('loadeddata')); });
+    expect(decoder.currentTime).toBeGreaterThan(0);
+    black = false;
+    await act(async () => { decoder.dispatchEvent(new Event('seeked')); });
+    expect(decoder.hasAttribute('src')).toBe(false);
+    const tile = container.querySelector('button[aria-label="recording.mp4"]')!;
+    expect(tile.querySelector('img')?.getAttribute('src')).toBe(image);
+    expect(tile.textContent).toContain('0:11');
+    expect(tile.classList.contains('h-16')).toBe(true);
+    expect(tile.classList.contains('aspect-[16/10]')).toBe(true);
+    await clickChip(tile);
+    expect(popups[0].video).toEqual({ url: clip.url });
+    await renderFiles([], true);
+    await renderFiles([clip], true);
+    expect(videos).toHaveLength(attempts);
+    await renderFiles([{ ...clip, filename: 'bad-video-with-a-long-name.mp4', url: 'data:video/mp4;base64,AQ==' }], true);
+    await act(async () => { videos.at(-1)!.dispatchEvent(new Event('error')); });
+    const fallback = container.querySelector('button')!;
+    expect(fallback.textContent).toContain('bad-video-with-a-long-name.mp4');
+    expect(fallback.querySelector('img')).toBeNull();
+    expect(fallback.querySelector('.line-clamp-2')).not.toBeNull();
+    expect(fallback.disabled).toBe(false);
+
+    black = true;
+    const dark = { type: 'file' };
+    const sampling = extractVideoPoster(dark, '', 'runtime', 'blob:dark', new AbortController().signal);
+    const recording = videos.at(-1)!;
+    recording.dispatchEvent(new Event('loadeddata'));
+    for (const time of [0.15, 0.5, 1, 2]) {
+      expect(recording.currentTime).toBe(time);
+      recording.dispatchEvent(new Event('seeked'));
+    }
+    expect(await sampling).toEqual({ thumbnail: image, duration: '0:11' });
+    expect(cachedPoster(dark, '', 'runtime')?.thumbnail).toBe(image);
+    expect(recording.hasAttribute('src')).toBe(false);
+
+    duration = 0.08;
+    const short = extractVideoPoster(clip, 'short', 'runtime', 'blob:short', new AbortController().signal);
+    const brief = videos.at(-1)!;
+    brief.dispatchEvent(new Event('loadeddata'));
+    expect(brief.currentTime).toBeCloseTo(0.072, 3);
+    brief.currentTime = 0.072; // Chromium rounds the clamped seek down.
+    brief.dispatchEvent(new Event('seeked'));
+    expect(brief.hasAttribute('src')).toBe(false);
+    expect(await short).toEqual({ thumbnail: image, duration: '0:00' });
+    duration = 11;
+    black = false;
+
+    const controller = new AbortController();
+    const pending = extractVideoPoster(clip, 'new', 'runtime', clip.url, controller.signal);
+    controller.abort();
+    expect(await pending).toBeNull();
+    expect(videos.at(-1)?.hasAttribute('src')).toBe(false);
+    const owners = Array.from({ length: 33 }, () => ({ type: 'file' }));
+    for (const owner of owners) {
+      const result = extractVideoPoster(owner, 'source', 'runtime', clip.url, new AbortController().signal);
+      videos.at(-1)?.dispatchEvent(new Event('loadeddata'));
+      expect((await result)?.duration).toBe('0:11');
+    }
+    expect(cachedPoster(owners[0], 'source', 'runtime')).toBeUndefined();
+    expect(cachedPoster(owners[32], 'source', 'runtime')?.thumbnail).toBe(image);
+    expect(cachedPoster(owners[32], 'source', 'another runtime')).toBeUndefined();
+  } finally {
+    Reflect.deleteProperty(document, 'createElement');
+  }
 });
 
 describe('MessageFilesDisplay pasted text files', () => {

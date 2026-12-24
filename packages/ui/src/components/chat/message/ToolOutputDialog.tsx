@@ -41,10 +41,13 @@ import { PIERRE_DIFF_TINT_CSS, PIERRE_SEPARATOR_CSS } from '@/lib/shiki/pierreDi
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { usePreviewViewport } from '@/hooks/usePreviewViewport';
 import { ImagePreview } from './ImagePreview';
+import { VideoPreviewCard, type VideoPreviewProps } from './VideoPreviewCard';
+import { VideoPreviewPhone } from './VideoPreviewPhone';
 import { useTabletLayout } from '@/lib/device';
 import { useImagePreviewGallery } from './useImagePreviewGallery';
 
 interface ToolOutputDialogProps extends ToolPreviewLifecycle {
+    videoFooter?: VideoPreviewProps['footer'];
     animateEntry?: boolean;
     popup: ToolPopupContent;
     onOpenChange: (open: boolean) => void;
@@ -683,7 +686,7 @@ const DocumentPreviewDialog: React.FC<ToolPreviewLifecycle & {
     );
 };
 
-const ToolOutputDialog: React.FC<ToolOutputDialogProps> = ({ popup, onOpenChange, isMobile, onOpenChangeComplete, returnFocus, animateEntry = false }) => {
+const ToolOutputDialog: React.FC<ToolOutputDialogProps> = ({ popup, onOpenChange, isMobile, onOpenChangeComplete, returnFocus, animateEntry = false, videoFooter }) => {
     const dialogOpen = useToolDialogEntry(popup.open, animateEntry);
     const { enabled: tabletLayout } = useTabletLayout();
     const phoneLayout = isMobile && !tabletLayout;
@@ -704,18 +707,13 @@ const ToolOutputDialog: React.FC<ToolOutputDialogProps> = ({ popup, onOpenChange
         popup: popup.open === dialogOpen ? popup : { ...popup, open: dialogOpen },
         onOpenChange, isMobile, onOpenChangeComplete, returnFocus,
     };
-    if (popup.image) {
-        if (!imageGallery) return null;
-        return <ImagePreview {...previewProps} phone={phoneLayout} gallery={imageGallery} />;
+    if (popup.video) {
+        const Viewer = phoneLayout ? VideoPreviewPhone : VideoPreviewCard;
+        return <Viewer {...previewProps} open={dialogOpen} video={popup.video} size={popup.videoSize} title={popup.title} footer={videoFooter} />;
     }
-
-    if (popup.mermaid) {
-        return <MermaidPreviewDialog {...previewProps} />;
-    }
-
-    if (popup.document) {
-        return <DocumentPreviewDialog {...previewProps} />;
-    }
+    if (popup.image) return imageGallery && <ImagePreview {...previewProps} phone={phoneLayout} gallery={imageGallery} />;
+    if (popup.mermaid) return <MermaidPreviewDialog {...previewProps} />;
+    if (popup.document) return <DocumentPreviewDialog {...previewProps} />;
 
     return (
         <Dialog open={dialogOpen} onOpenChange={onOpenChange} onOpenChangeComplete={onOpenChangeComplete}>

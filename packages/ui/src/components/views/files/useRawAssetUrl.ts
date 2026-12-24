@@ -8,7 +8,7 @@ import { MAX_OPEN_FILE_BYTES } from '@/lib/fileOpenLimits';
 import { afterDelay } from '@/lib/timing/afterDelay';
 
 
-type RawAssetRequest = { runtime: string; path: string; directory: string; revision: string; outsideWorkspace: boolean };
+type RawAssetRequest = { runtime: string; path: string; directory: string; revision: string; outsideWorkspace: boolean; maxBytes?: number };
 
 type RawAssetUrl = {
   src: string;
@@ -40,6 +40,7 @@ export const useRawAssetUrl = (
   const directory = request?.directory ?? '';
   const revision = request?.revision ?? '';
   const outsideWorkspace = request?.outsideWorkspace ?? false;
+  const maxBytes = request?.maxBytes ?? MAX_OPEN_FILE_BYTES;
   const needsFetch = runtimeAssetsNeedFetch();
   const resolver = React.useSyncExternalStore(subscribeRuntimeEndpointChanged, getRuntimeUrlResolver, getRuntimeUrlResolver);
   const key = path && getRuntimeKey() !== MOBILE_DISCONNECTED_RUNTIME_KEY
@@ -65,7 +66,7 @@ export const useRawAssetUrl = (
     };
     const unsubscribe = subscribeRuntimeEndpointWillChange(release);
     const load = async () => {
-      const cancelDeadline = read && afterDelay(30_000, () => read.abort());
+      const cancelDeadline = read && afterDelay(30_000 * maxBytes / MAX_OPEN_FILE_BYTES, () => read.abort());
       try {
         let url: string;
         if (read) {
@@ -75,7 +76,7 @@ export const useRawAssetUrl = (
             signal,
           });
           if (!response.ok) throw new Error(RAW_ASSET_READ_FAILED);
-          const blob = await readAssetBlob(response, MAX_OPEN_FILE_BYTES, signal);
+          const blob = await readAssetBlob(response, maxBytes, signal);
           if (controller.signal.aborted) return;
           objectUrl = URL.createObjectURL(blob);
           url = objectUrl;
@@ -99,7 +100,7 @@ export const useRawAssetUrl = (
       unsubscribe();
       release();
     };
-  }, [key, mint, reportError, path, directory, outsideWorkspace, needsFetch, resolver]);
+  }, [key, mint, reportError, path, directory, outsideWorkspace, needsFetch, maxBytes, resolver]);
 
   const current = key && held?.key === key && held.resolver === resolver && !held.signal.aborted ? held : null;
   const renew = React.useCallback(async (): Promise<string> => {
