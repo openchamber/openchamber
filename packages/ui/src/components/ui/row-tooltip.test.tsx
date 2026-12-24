@@ -29,6 +29,7 @@ for (const [name, value] of Object.entries({
 
 const { createRoot } = await import('react-dom/client');
 const { DeferredTooltip, DelegatedTooltip, HoverTooltip } = await import('./row-tooltip');
+const { reportHostViewerState } = await import('../../lib/surfaceAttention');
 const { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } = await import('./tooltip');
 
 afterAll(async () => {
@@ -263,6 +264,39 @@ describe('window focus gating for background windows', () => {
     expect(tooltipText()).toBe('Copy code');
 
     await act(async () => { window.dispatchEvent(new window.Event('blur')); });
+    expect(tooltipText()).toBeNull();
+  });
+
+  test('delegated: host surface state overrides document focus for the VS Code webview', async () => {
+    // Focus is in the VS Code editor, so the webview iframe reports no document focus,
+    // but the host reports the chat surface focused and visible.
+    setWindowFocused(false);
+    reportHostViewerState({ windowFocused: true, surfaceVisible: true });
+    const { over } = await mountDelegated();
+    await over('pin');
+    await wait(DELAY_MS);
+    expect(tooltipText()).toBe('Pin it');
+
+    // Losing host attention also fires window blur, which closes the open tooltip.
+    await act(async () => { window.dispatchEvent(new window.Event('blur')); });
+    expect(tooltipText()).toBeNull();
+
+    // Host says the window is backgrounded even though the iframe document reports focus.
+    reportHostViewerState({ windowFocused: false, surfaceVisible: true });
+    setWindowFocused(true);
+    await over('send');
+    await wait(DELAY_MS);
+    expect(tooltipText()).toBeNull();
+
+    // Restore an attended host report so later suites in this file stay on the open path.
+    reportHostViewerState({ windowFocused: true, surfaceVisible: true });
+  });
+
+  test('delegated: window blur cancels an armed touch long-press before it fires', async () => {
+    const { dispatch } = await mountDelegated();
+    await dispatch('pin', pointer('pointerdown', { pointerType: 'touch' }));
+    await act(async () => { window.dispatchEvent(new window.Event('blur')); });
+    await wait(700);
     expect(tooltipText()).toBeNull();
   });
 });

@@ -1,5 +1,6 @@
 import React from 'react';
 import { afterDelay } from '@/lib/timing/afterDelay';
+import { isSurfaceAttended } from '@/lib/surfaceAttention';
 
 const OPEN_DELAY_MS = 300;
 
@@ -67,9 +68,12 @@ export function useDelegatedTooltipAnchor(containerRef: React.RefObject<HTMLElem
         };
 
         const handlePointerOver = (event: PointerEvent) => {
-            if (event.pointerType === 'mouse' && event.buttons === 0 && document.hasFocus()) moveTo(anchorOf(event.target));
+            if (event.pointerType === 'mouse' && event.buttons === 0 && isSurfaceAttended()) moveTo(anchorOf(event.target));
         };
-        const handleWindowBlur = () => close();
+        const handleWindowBlur = () => {
+            endPress();
+            close();
+        };
         const handleLeave = () => moveTo(null);
         const handleFocusIn = (event: FocusEvent) => {
             if (event.target instanceof Element && event.target.matches(':focus-visible')) moveTo(anchorOf(event.target));
@@ -177,7 +181,7 @@ export function useHoverTooltipAnchor() {
         anchor,
         focus: (target: HTMLElement) => setAnchor(target),
         enter: (target: HTMLElement) => {
-            if (!document.hasFocus()) return;
+            if (!isSurfaceAttended()) return;
             clearDelay();
             cancelDelay.current = afterDelay(OPEN_DELAY_MS, () => setAnchor(target));
         },
