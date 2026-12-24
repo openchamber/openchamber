@@ -70,8 +70,8 @@ describe("SessionTrustPausedRow", () => {
     }
     expect(app.accessibility(`id:${narrow.id}-text`)?.name).toContain("a-long-project-directory-with-several-parts until");
     expect(app.accessibility(`id:${root.id}-text`)?.name).toContain("in / until");
-    expect(app.accessibility(`id:${windows.id}-text`)?.name).toContain("in Archive until");
-    expect(app.accessibility(`id:${drive.id}-text`)?.name).toContain("in C:/ until");
+    expect(app.accessibility(`id:${windows.id}-text`)?.name).toContain("in c:\\projects\\Archive\\ until");
+    expect(app.accessibility(`id:${drive.id}-text`)?.name).toContain("in c:\\ until");
     expect(app.accessibility(`id:${empty.id}-text`)?.name).toContain("in / until");
     expect(app.layout(`id:${rtl.id}-icon`)!.x).toBeGreaterThan(app.layout(`id:${rtl.id}-action`)!.x);
   });

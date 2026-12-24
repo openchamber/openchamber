@@ -1,6 +1,6 @@
 import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
-import { expectReactText } from "../helpers/react-text";
+import { expectReactTexts } from "../helpers/react-text";
 
 import { t } from "../../src/lib/i18n";
 import reactDark from "../../units/project-general-tab/react.dark.layout.json";
@@ -25,8 +25,7 @@ describe("ProjectGeneralTab", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit(P);
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
+    expectReactTexts(app, reactLight.nodes);
   });
 
   test("the team file says whether it exists, is invalid, and whether it is trusted", async () => {
@@ -61,8 +60,9 @@ describe("ProjectGeneralTab", () => {
 
   test("an invalid team file disables the plans folder", async () => {
     const app = await openUnit(P);
-    expect(app.accessibility(`id:${P}-invalid-plans-dir`)?.disabled).toBe(true);
-    expect(app.accessibility(`id:${READY}-plans-dir`)?.disabled).toBe(false);
+    const field = `label:${t("settings.projects.shared.plansDirAria")}`;
+    expect(app.enabled(`id:${P}-invalid-plans-dir >> ${field}`)).toBe(false);
+    expect(app.enabled(`id:${READY}-plans-dir >> ${field}`)).toBe(true);
   });
 
   test("while the setup loads there are no notes and no chat defaults without a project", async () => {

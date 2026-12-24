@@ -1,6 +1,6 @@
 import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
-import { expectReactText } from "../helpers/react-text";
+import { expectReactTexts } from "../helpers/react-text";
 import type { App } from "nsh/test";
 
 import { t } from "../../src/lib/i18n";
@@ -60,8 +60,7 @@ describe("SessionTimelineRowBody", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("session-timeline-row-body");
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
+    expectReactTexts(app, reactLight.nodes);
   });
 
   test("an empty detailed line is not drawn, and metadata opens it", async () => {

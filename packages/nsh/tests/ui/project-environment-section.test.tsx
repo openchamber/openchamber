@@ -5,9 +5,14 @@ import { projectEnvironmentSectionStates } from "../../src/ui/project-environmen
 import reactDark from "../../units/project-environment-section/react.dark.layout.json";
 import reactLight from "../../units/project-environment-section/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
+import { heightAroundTexts } from "../helpers/wrapped-text";
 
 const states = [...projectEnvironmentSectionStates];
 const section = (key: string) => `project-environment-section-${key}`;
+const WRAPPED = ["load-failed", "variables-empty", "command-status", "agents-description"];
+/** A long variable name leaves its buttons no room, so they take a line of their own: 24 more. The host's narrower letters keep them on one. */
+const LONG_NAME = `${section("long")}-variables`;
 const COMMAND = (key: string) => `id:${section(key)}-command-input >> label:Environment command`;
 
 const ready = async () => {
@@ -27,8 +32,16 @@ describe("ProjectEnvironmentSection", () => {
           expect({ id, shown: app.count(`id:${id}`) }).toEqual({ id, shown: 0 });
           continue;
         }
-        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
-          id, height: expected.bounds.height, fill: expected.background,
+        const reactHeight = (testID: string) => react.nodes.find((node: { testID: string | null }) => node.testID === testID)?.bounds.height;
+        const texts = WRAPPED.map((part) => `${id}-${part}`).filter((text) => reactHeight(text) !== undefined);
+        const names = (height?: number) => {
+          if (id !== section("long")) return 0;
+          expect([76, 100]).toContain(height);
+          return height ?? Number.NaN;
+        };
+        const around = (height: (testID: string) => number | undefined) => heightAroundTexts(height(id), texts.map((text) => ({ height: height(text), line: 18 }))) - names(height(LONG_NAME));
+        expectReactBox({ id, height: around((testID) => app.layout(`id:${testID}`)?.height), fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
+          id, height: around(reactHeight), fill: expected.background,
         });
       }
     });
@@ -36,8 +49,7 @@ describe("ProjectEnvironmentSection", () => {
 
   test("shows React's texts", async () => {
     const app = await ready();
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    expectReactTexts(app, reactLight.nodes);
   });
 
   test("reads the project's environment once", async () => {

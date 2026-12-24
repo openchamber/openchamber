@@ -8,7 +8,7 @@ import reactLight from "../../units/session-switcher-dropdown/react.light.layout
 import { openUnit, probeCount } from "../helpers/open-unit";
 import { expectReactBox, matchesReactColor } from "../helpers/react-box";
 
-type ReferenceNode = { testID: string; bounds: { height: number; width: number }; background: string | null; states: { hover: { background: string } } };
+type ReferenceNode = { testID: string; bounds: { height: number; width: number }; textBounds?: { width: number }; background: string | null; states: { hover: { background: string } } };
 const reference = { light: reactLight, dark: reactDark };
 const referenceNode = (scheme: keyof typeof reference, id: string) => {
   const nodes: ReferenceNode[] = reference[scheme].nodes;
@@ -16,6 +16,8 @@ const referenceNode = (scheme: keyof typeof reference, id: string) => {
   if (!node) throw new Error(`React fixture is missing ${scheme} ${id}`);
   return node;
 };
+/** The trigger is as wide as its label, and the host gives every letter one width. */
+const aroundLabel = (part: string, width: number, label?: number) => part === "trigger" ? width - (label ?? Number.NaN) : width;
 const title = () => t("sessions.sidebar.header.actions.newSession");
 const expand = () => t("sessions.sidebar.session.subsessions.expand");
 const collapse = () => t("sessions.sidebar.session.subsessions.collapse");
@@ -39,7 +41,8 @@ describe("SessionSwitcherDropdown", () => {
         const expected = referenceNode(scheme, part);
         const actual = app.layout(id(part));
         if (!actual) throw new Error(`NSH fixture is missing ${part}`);
-        expect(Math.abs(actual.width - expected.bounds.width) <= 1).toBe(true);
+        expect({ part, width: Math.abs(aroundLabel(part, actual.width, app.layout(`${id(part)} >> text:${title()}`)?.width) - aroundLabel(part, expected.bounds.width, expected.textBounds?.width)) <= 1 })
+          .toEqual({ part, width: true });
         expectReactBox({ id: part, height: actual.height, fill: fill(app, part) }, {
           id: part, height: expected.bounds.height, fill: expected.background,
         });

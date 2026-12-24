@@ -1,6 +1,6 @@
 import { Image, Text, View } from "nsh";
 
-import { normalizePath } from "@/lib/pathNormalization";
+import { formatDirectoryName } from "@/lib/directoryDisplay";
 
 import { t } from "../lib/i18n";
 import { Button } from "./button";
@@ -17,12 +17,7 @@ export type SessionTrustPausedRowProps = {
 
 export function SessionTrustPausedRow(props: SessionTrustPausedRowProps) {
   const id = (part: string) => props.testID ? `${props.testID}-${part}` : undefined;
-  const name = () => {
-    if (props.directoryName !== undefined) return props.directoryName;
-    const path = normalizePath(props.directory);
-    if (!path) return "/";
-    return path.slice(path.lastIndexOf("/") + 1) || path;
-  };
+  const name = () => props.directoryName ?? formatDirectoryName(props.directory);
 
   return (
     <View

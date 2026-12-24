@@ -31,10 +31,20 @@ describe("Sidebar", () => {
           expect(app.shows(`id:${id}`)).toBe(false);
           continue;
         }
+        if (!expected) throw new Error(`Expected ${id} in the React fixture`);
         const native = app.layout(`id:${id}`);
-        if (!expected || !native) throw new Error(`Expected ${id} in both fixtures`);
-        expectReactBox({ id, height: native.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
-          id, height: expected.bounds.height, fill: expected.background,
+        expect({ id, width: native?.width ?? 0 }).toEqual({ id, width: expected.bounds.width });
+        // A panel of no width draws nothing itself. What is on screen is the pane that peeks out of it, or nothing while closed.
+        const drawn = native ? id : `${id}-pane`;
+        const box = app.layout(`id:${drawn}`);
+        if (!native && !box) {
+          expect(app.shows(`id:${id}-toggle`)).toBe(true);
+          continue;
+        }
+        const reference = react.nodes.find((node: { testID: string | null }) => node.testID === drawn);
+        if (!reference) throw new Error(`Expected ${drawn} in the React fixture`);
+        expectReactBox({ id: drawn, height: box?.height, fill: app.viewStyle(`id:${drawn}`)?.backgroundColor ?? null }, {
+          id: drawn, height: reference.bounds.height, fill: reference.background,
         });
       }
     });

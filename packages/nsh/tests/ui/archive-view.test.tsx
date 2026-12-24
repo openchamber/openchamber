@@ -5,6 +5,7 @@ import { archiveSearchExample, archiveViewSessions, archiveViewStates } from "..
 import reactDark from "../../units/archive-view/react.dark.layout.json";
 import reactLight from "../../units/archive-view/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 const PAGE = "archive-view-page";
 const MOBILE = "archive-view-mobile";
@@ -20,6 +21,11 @@ describe("ArchiveView", () => {
       for (const id of ids) {
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
         if (!expected) continue;
+        if (expected.bounds.width === 0) {
+          // React keeps the narrow page's list of projects in the document but hides it.
+          expect({ id, shown: app.count(`id:${id}`) }).toEqual({ id, shown: 0 });
+          continue;
+        }
         expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
           id, height: expected.bounds.height, fill: expected.background,
         });
@@ -29,8 +35,7 @@ describe("ArchiveView", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("archive-view");
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    expectReactTexts(app, reactLight.nodes);
   });
 
   test("lists the archived sessions newest first with their count", async () => {

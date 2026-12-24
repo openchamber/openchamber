@@ -8,6 +8,7 @@ import { sessionMentionChipsStates } from "../../src/ui/session-mention-chips.st
 import reactDark from "../../units/session-mention-chips/react.dark.layout.json";
 import reactLight from "../../units/session-mention-chips/react.light.layout.json";
 import { headless, openUnit } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 const ids = sessionMentionChipsStates.flatMap((state) => [
   state.id,
@@ -25,7 +26,8 @@ describe("sessionMentionChips", () => {
         const id = `${state.id}-frame`;
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
         expect(expected?.bounds.width).toBe(state.width);
-        expect(app.layout(`id:${id}`)?.width).toBe(state.width);
+        // The host gives no box to a view without a height, as the empty message's.
+        expect(app.layout(`id:${id}`)?.width).toBe(expected?.bounds.height === 0 ? undefined : state.width);
       }
       for (const id of ids) {
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
@@ -33,7 +35,18 @@ describe("sessionMentionChips", () => {
           expect({ id, shown: app.count(`id:${id}`) }).toEqual({ id, shown: 0 });
           continue;
         }
-        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
+        const state = sessionMentionChipsStates.find((entry) => id === entry.id || id === `${entry.id}-frame`);
+        const line = 22;
+        const height = app.layout(`id:${id}`)?.height ?? 0;
+        if (state?.text) {
+          // The host gives every letter one width and an inline chip the width of one letter, so a text can take another number of lines than React's. Each side is whole lines and nothing else.
+          const fill = app.viewStyle(`id:${id}`)?.backgroundColor ?? null;
+          expectReactBox({ id, rest: height % line, lines: height >= line, fill }, {
+            id, rest: expected.bounds.height % line, lines: expected.bounds.height >= line, fill: expected.background,
+          });
+          continue;
+        }
+        expectReactBox({ id, height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
           id, height: expected.bounds.height, fill: expected.background,
         });
       }
@@ -42,8 +55,7 @@ describe("sessionMentionChips", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("session-mention-chips");
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    expectReactTexts(app, reactLight.nodes);
   });
 
   test("a link with a chip becomes the chip, one without keeps its text", async () => {

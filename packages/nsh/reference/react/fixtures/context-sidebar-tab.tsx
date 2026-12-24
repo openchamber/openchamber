@@ -4,6 +4,7 @@ import { OpenCode } from "@opencode/client";
 import { ContextPanelContent } from "@/components/layout/ContextSidebarTab";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { I18nProvider } from "@/lib/i18n";
+import { useProjectsStore } from "@/stores/useProjectsStore";
 import { useSessionUIStore } from "@/sync/session-ui-store";
 import { SyncProvider } from "@/sync/sync-context";
 
@@ -16,6 +17,7 @@ const state = contextSidebarTabStates.find((candidate) => candidate.id === new U
 
 export function ContextPanelContentFixture() {
   useState(() => {
+    useProjectsStore.setState({ projects: [{ id: "repo", path: "/repo" }], activeProjectId: "repo" });
     useSessionUIStore.setState({ currentSessionId: state?.sessionId ?? null, currentSessionDirectory: "/repo" });
     return true;
   });
@@ -27,7 +29,7 @@ export function ContextPanelContentFixture() {
           <div style={{ padding: 16 }}>
             <div dir={state.direction} data-testid={`${state.id}-frame`} style={{ width: state.width, height: state.height }}>
               <Tag id={state.id}>
-                <ContextPanelContent />
+                <ContextPanelContent visible />
               </Tag>
             </div>
           </div>

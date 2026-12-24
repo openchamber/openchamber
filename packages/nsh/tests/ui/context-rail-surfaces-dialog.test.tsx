@@ -15,6 +15,7 @@ import interactions from "../../units/context-rail-surfaces-dialog/interactions.
 import reactDark from "../../units/context-rail-surfaces-dialog/react.dark.layout.json";
 import reactLight from "../../units/context-rail-surfaces-dialog/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 function labelFor(id: string, locale = "en") {
   if (id === "plugin:git-graph") return "Git graph";
@@ -61,14 +62,13 @@ describe("ContextRailSurfacesDialog", () => {
       for (const id of [unit, `${unit}-header`, `${unit}-title`, `${unit}-description`, ...defaultRailOrder.map((id) => `${CONTEXT_RAIL_SETTINGS_PREFIX}${id}`)]) {
         expect(nodes.some((node) => node.testID === id)).toBe(true);
       }
-      const texts = app.texts();
       for (const expected of nodes) {
         const selector = selectorFor(expected.testID);
         expectReactBox({ id: expected.testID, height: app.layout(selector)?.height, fill: app.viewStyle(selector)?.backgroundColor ?? null }, {
           id: expected.testID, height: expected.bounds.height, fill: expected.background,
         });
-        if (expected.text) expect(texts).toContain(expected.text);
       }
+      expectReactTexts(app, nodes);
     });
 
     for (const state of contextRailSurfacesDialogStates) {

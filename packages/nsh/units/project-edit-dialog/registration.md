@@ -44,8 +44,8 @@ action. The dialog's phone layout reads the native platform idiom.
   the dialog mounts. React's shared dialog picks the first enabled text
   field; NSH's shared dialog can only pick the first focusable control.
 - `project-settings-panel`: forward the optional `testID` to the panel and
-  derive `-name`, `-tabs-general`, `-tabs-actions`, `-tabs-worktrees`,
-  `-tabs-environment` and `-manage-worktrees` from it. These are the
+  derive `-header-name`, `-tabs-general`, `-tabs-actions`, `-tabs-worktrees`,
+  `-tabs-environment` and `-worktrees-manage-open` from it. These are the
   controls the dialog's fixture drives. The manage button stays absent
   when `onOpenWorktrees` is unset. Keep React's loading view while project
   setup is pending.

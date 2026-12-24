@@ -5,6 +5,7 @@ import type { App } from "nsh/test";
 import { crossfadeZoneHeadersStates } from "../../src/ui/crossfade-zone-headers.states";
 import reactDark from "../../units/crossfade-zone-headers/react.dark.layout.json";
 import reactLight from "../../units/crossfade-zone-headers/react.light.layout.json";
+import { PROBE_KEY } from "../../harness/probe";
 import { openUnit, probeCount } from "../helpers/open-unit";
 
 const unit = "crossfade-zone-headers";
@@ -16,6 +17,14 @@ function yFrom(app: App, id: string, origin: string) {
   const box = app.layout(`id:${id}`);
   const base = app.layout(`id:${origin}`);
   return box && base ? box.y - base.y : undefined;
+}
+
+/** The test host lays a sticky header out at its own row. The window draws the one the list holds no higher than the list's top. */
+function headerY(app: App, id: string, index: number) {
+  const key = `${id}-header-${index}`;
+  const own = yFrom(app, key, id);
+  const pinned = (app.storage()[PROBE_KEY] ?? "").split("\n").filter((call) => call.startsWith(`${id}-pinned:`)).at(-1);
+  return own !== undefined && pinned === `${id}-pinned:${key}` ? Math.max(own, 0) : own;
 }
 
 describe("CrossfadeZoneHeaders", () => {
@@ -45,9 +54,10 @@ describe("CrossfadeZoneHeaders", () => {
           expectReactBox({ id: expected?.testID, nodeID, height: app.layout(selector)?.height, fill: app.viewStyle(selector)?.backgroundColor ?? null }, {
             id: expected?.testID, nodeID, height: expected.bounds.height, fill: expected.background,
           });
-          expect({ nodeID, aligned: Math.abs((yFrom(app, nodeID, "fixture") ?? Infinity) - expected.bounds.y) <= 1 }).toEqual({
-            nodeID, aligned: true,
-          });
+          const header = zones.findIndex((_, index) => nodeID.startsWith(`${id}-header-${index}`));
+          const held = header < 0 ? 0 : (headerY(app, id, header) ?? Infinity) - (yFrom(app, `${id}-header-${header}`, id) ?? 0);
+          const y = (yFrom(app, nodeID, "fixture") ?? Infinity) + held;
+          expect({ nodeID, aligned: Math.abs(y - expected.bounds.y) <= 1 }).toEqual({ nodeID, aligned: true });
         }
       }
 
@@ -70,20 +80,20 @@ describe("CrossfadeZoneHeaders", () => {
     const app = await openUnit(unit, { reducedMotion: true });
     await app.scroll(`id:${virtual}`, 99);
     await app.waitUntil(() => yFrom(app, `${virtual}-row-0-0`, virtual) === -71);
-    expect(yFrom(app, `${virtual}-header-0`, virtual)).toBe(0);
-    expect(yFrom(app, `${virtual}-header-1`, virtual)).toBe(1);
+    expect(headerY(app, virtual, 0)).toBe(0);
+    expect(headerY(app, virtual, 1)).toBe(1);
     await app.press(`id:${pinnedButton}`);
     expect(probeCount(app, `${virtual}-header-0-activate:Pinned`)).toBe(1);
 
     await app.scroll(`id:${virtual}`, 1);
-    await app.waitUntil(() => yFrom(app, `${virtual}-header-1`, virtual) === 0);
-    expect(yFrom(app, `${virtual}-header-0`, virtual)).toBe(-100);
+    await app.waitUntil(() => headerY(app, virtual, 1) === 0);
+    expect(headerY(app, virtual, 0)).toBe(-100);
     expect(yFrom(app, `${virtual}-row-1-0`, virtual)).toBe(28);
     expect(probeCount(app, `${virtual}-header-0-fade`)).toBe(0);
 
     await app.scroll(`id:${virtual}`, -100);
-    await app.waitUntil(() => yFrom(app, `${virtual}-header-1`, virtual) === 100);
-    expect(yFrom(app, `${virtual}-header-0`, virtual)).toBe(0);
+    await app.waitUntil(() => headerY(app, virtual, 1) === 100);
+    expect(headerY(app, virtual, 0)).toBe(0);
     expect(yFrom(app, `${virtual}-row-0-0`, virtual)).toBe(28);
   });
 
@@ -111,8 +121,8 @@ describe("CrossfadeZoneHeaders", () => {
     expect(probeCount(app, `${virtual}-header-0-activate:Pinned`)).toBe(2);
 
     await app.keyboard.press("arrowdown");
-    await app.waitUntil(() => yFrom(app, `${virtual}-header-0`, virtual) === -100);
-    expect(yFrom(app, `${virtual}-header-1`, virtual)).toBe(0);
+    await app.waitUntil(() => headerY(app, virtual, 0) === -100);
+    expect(headerY(app, virtual, 1)).toBe(0);
     expect(yFrom(app, `${virtual}-row-0-0`, virtual)).toBe(-72);
     expect(probeCount(app, `${virtual}-header-0-fade`)).toBeGreaterThan(0);
     expect(probeCount(app, `${virtual}-header-0-focus`)).toBe(1);

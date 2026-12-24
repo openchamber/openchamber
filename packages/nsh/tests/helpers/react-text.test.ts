@@ -32,3 +32,12 @@ test("a hidden word counts only when a view carries it as its name", () => {
 test("spaces at the ends of a React box are not on screen", () => {
   expect(reactTextPieces(["Reveal"], " Reveal")).toEqual(["Reveal"]);
 });
+
+test("a view inside a text takes its place in the sentence", () => {
+  const runs = ["Checks each turn. \uFFFC · \uFFFC", "Settings", "Set up", "Turn limit"];
+  const text = "Checks each turn. Settings · Set up";
+  expect(reactTextPieces(runs, text)).toEqual(["Checks each turn. ", "Settings", " · ", "Set up"]);
+  expect(reactTextPieces(runs, "Checks each turn. Set up · Settings")).toBe(null);
+  expect(reactTextPieces(runs, "Checks each turn. Settings · ")).toBe(null);
+  expect(reactTextPieces(["Checks each turn. \uFFFC", "Sett"], "Checks each turn. Settings")).toBe(null);
+});

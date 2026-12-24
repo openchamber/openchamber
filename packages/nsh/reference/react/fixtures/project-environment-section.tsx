@@ -34,18 +34,22 @@ const tagParts = (root: HTMLElement) => {
       if (element && element.getAttribute("data-testid") !== `${id}-${part}`) element.setAttribute("data-testid", `${id}-${part}`);
     };
     tag([...unit.querySelectorAll("p")].find((paragraph) => paragraph.textContent?.startsWith("Couldn't read")), "load-failed");
-    const form = unit.querySelector("form");
+    const field = unit.querySelector('input[aria-label="Environment command"]');
+    const form = field?.closest("form");
     const command = form?.parentElement;
     tag(command, "command");
-    tag(form?.querySelector("input"), "command-input");
+    tag(field, "command-input");
     for (const button of form?.querySelectorAll("button") ?? []) {
       tag(button, button.textContent === "Save" ? "command-save" : "command-run");
     }
     tag(command?.querySelector(":scope > p"), "command-status");
     const blocks = command?.parentElement ? [...command.parentElement.children] : [];
     tag(blocks[0], "variables");
-    tag(unit.querySelector('[role="button"][aria-pressed]'), "agents");
-    tag(blocks.at(-1), "secrets");
+    tag(blocks[0]?.querySelector(":scope > p"), "variables-empty");
+    const agents = unit.querySelector('[role="button"][aria-pressed]');
+    tag(agents, "agents");
+    tag(agents?.lastElementChild?.lastElementChild, "agents-description");
+    if (blocks.at(-1) !== agents) tag(blocks.at(-1), "secrets");
   }
 };
 

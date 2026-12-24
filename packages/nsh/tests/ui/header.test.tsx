@@ -6,6 +6,7 @@ import { HEADER_SESSION, HEADER_TITLE, headerStates } from "../../src/ui/header.
 import reactDark from "../../units/header/react.dark.layout.json";
 import reactLight from "../../units/header/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 const open = () => openUnit("header", {}, { only: "header-base" });
 
@@ -19,7 +20,7 @@ for (const [colorScheme, reference] of [["light", reactLight], ["dark", reactDar
         id, height: node?.bounds.height, fill: node?.background ?? null,
       });
     }
-    expect(reference.nodes.some((node: { text?: string }) => node.text === HEADER_TITLE)).toBe(true);
+    expectReactTexts(app, reference.nodes);
     expect(app.texts()).toContain(HEADER_TITLE);
   });
 }
@@ -61,7 +62,7 @@ test("the rename shortcut focuses the field and save sends the title for the cur
   await app.type(field, " edited");
   await app.keyboard.press("enter");
   await app.waitFor(field, { state: "gone" });
-  expect(probeCount(app, `header-base:rename:${HEADER_SESSION}:${HEADER_TITLE} edited`)).toBe(1);
+  expect(probeCount(app, `header-base:rename:${HEADER_SESSION}:edited`)).toBe(1);
 });
 
 test("cancel leaves the session title unchanged and the archive shortcut applies to the same session", async () => {

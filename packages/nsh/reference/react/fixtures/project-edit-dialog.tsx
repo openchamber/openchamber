@@ -61,7 +61,7 @@ function ProjectEditDialogFrame({ state }: { state: ProjectEditDialogState }) {
             }
             dialog?.querySelector('[data-slot="dialog-close"]')?.setAttribute("data-testid", `${id}-close`);
             frame.querySelector('[data-slot="dialog-overlay"]')?.setAttribute("data-testid", `${id}-backdrop`);
-            dialog?.querySelector('input[data-settings-item="projects.name"]')?.setAttribute("data-testid", `${id}-panel-name`);
+            dialog?.querySelector('input[data-settings-item="projects.name"]')?.setAttribute("data-testid", `${id}-panel-header-name`);
             for (const tab of projectEditTabNames) {
               const name = t(`settings.projects.tab.${tab}`);
               const element = [...(dialog?.querySelectorAll('[role="tab"]') ?? [])].find((node) => node.textContent?.trim().startsWith(name));
@@ -69,7 +69,7 @@ function ProjectEditDialogFrame({ state }: { state: ProjectEditDialogState }) {
             }
             const manage = t("sessions.sidebar.project.actions.manageWorktrees");
             [...(dialog?.querySelectorAll("button") ?? [])].find((node) => node.textContent?.trim() === manage)
-              ?.setAttribute("data-testid", `${id}-panel-manage-worktrees`);
+              ?.setAttribute("data-testid", `${id}-panel-worktrees-manage-open`);
           }} />
         </OverlayContainerContext.Provider>
       ) : null}

@@ -169,7 +169,7 @@ function TeamFileSection(props: { projectRef: ProjectRef; setupState: ProjectGen
         contentClass="space-y-5"
       >
         {!current ? (
-          <ProjectSetupUnavailable setupState={props.setupState} />
+          <ProjectSetupUnavailable testID={part(props.testID, "team-description")} setupState={props.setupState} />
         ) : (
           <>
             <Text

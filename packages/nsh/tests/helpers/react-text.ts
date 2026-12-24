@@ -21,6 +21,24 @@ type Named = { name?: string; children?: readonly Named[] };
  * U+FFFC is where NSH keeps the place of a view inside a text; the view's own texts follow as runs. */
 const shown = (text: string) => text.replaceAll("\uFFFC", "").trim();
 
+/** Reads a run with views inside it, such as a sentence with links: each U+FFFC stands for the next run's text. */
+function withInlineViews(runs: readonly string[], at: number, wanted: string, from: number) {
+  const parts = runs[at].split("\uFFFC");
+  const pieces: string[] = [];
+  let length = from;
+  for (const [index, part] of parts.entries()) {
+    const text = index === 0 ? part.trimStart() : part;
+    const inside = index === parts.length - 1 ? "" : runs[at + index + 1];
+    if (inside === undefined) return null;
+    for (const piece of [length + text.length > wanted.length ? text.trimEnd() : text, inside]) {
+      if (!wanted.startsWith(piece, length)) return null;
+      length += piece.length;
+      if (piece) pieces.push(piece);
+    }
+  }
+  return { pieces, length, next: at + parts.length };
+}
+
 /** Splits `text` into complete runs in screen order. A run may be passed over only when `skippable`
  * says React reports it under another test id. A `hidden` name stands for text React keeps for
  * screen readers alone. Returns the pieces, or null when some of the text is missing. */
@@ -43,6 +61,11 @@ export function reactTextPieces(
         const rest = walk(at + 1, length + gap + run.length, names, true);
         if (rest) return [run, ...rest];
       }
+    }
+    const joined = at < runs.length && runs[at].includes("\uFFFC") ? withInlineViews(runs, at, wanted, length) : null;
+    if (joined) {
+      const rest = walk(joined.next, joined.length, names, true);
+      if (rest) return [...joined.pieces, ...rest];
     }
     for (const name of names) {
       if (!wanted.startsWith(name, length)) continue;

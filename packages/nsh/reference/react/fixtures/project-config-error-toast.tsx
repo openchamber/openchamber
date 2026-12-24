@@ -41,6 +41,7 @@ export function ProjectConfigErrorToastFixture() {
     useConfigStore.setState({
       activeDirectoryKey: error ? BROKEN_PROJECT : HEALTHY_PROJECT,
       projectConfigErrors: error ? { [BROKEN_PROJECT]: error } : {},
+      activateDirectory: () => Promise.resolve(),
       loadProviders: () => Promise.resolve(),
       loadAgents: () => new Promise((resolve) => {
         setPending(true);

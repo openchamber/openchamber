@@ -9,6 +9,7 @@ import { trackerProjectMappingStates } from "../../src/ui/tracker-project-mappin
 import reactDark from "../../units/tracker-project-mapping/react.dark.layout.json";
 import reactLight from "../../units/tracker-project-mapping/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 const states = [...trackerProjectMappingStates];
 const MAPPED = "tracker-project-mapping-mapped";
@@ -36,8 +37,7 @@ describe("TrackerProjectMapping", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("tracker-project-mapping");
     await app.waitUntil(() => app.shows(`id:${MAPPED}`));
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    expectReactTexts(app, reactLight.nodes);
   });
 
   test("loads the mapping once per tracker; a failed load says so, a disconnected tracker shows nothing", async () => {

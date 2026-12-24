@@ -62,7 +62,7 @@ describe("ProjectEditDialog", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("project-edit-dialog");
-    await app.waitFor(byId(`${BASE}-panel-name`));
+    await app.waitFor(byId(`${BASE}-panel-header-name`));
     const texts = app.texts();
     expect(texts).toContain("/workspace/atlas");
     for (const node of reactLight.nodes) {
@@ -70,7 +70,7 @@ describe("ProjectEditDialog", () => {
         expect(texts).toContain(node.text);
       }
     }
-    expect(app.value(byId(`${BASE}-panel-name`))).toBe("Atlas");
+    expect(app.value(byId(`${BASE}-panel-header-name`))).toBe("Atlas");
   });
 
   for (const state of projectEditDialogStates) {
@@ -117,7 +117,7 @@ describe("ProjectEditDialog", () => {
           break;
         case "project-edit-dialog-no-worktrees-destination":
           expect(app.accessibility(byId(`${id}-panel-tabs-worktrees`))?.selected).toBe(true);
-          expect(displayed(app, `${id}-panel-manage-worktrees`)).toBe(false);
+          expect(displayed(app, `${id}-panel-worktrees-manage-open`)).toBe(false);
           expect(probeCount(app, `${id}:open:false`)).toBe(0);
           break;
         case "project-edit-dialog-opened":
@@ -125,7 +125,7 @@ describe("ProjectEditDialog", () => {
           expect(app.accessibility(byId(`${id}-panel-tabs-general`))?.selected).toBe(true);
           expect(probeCount(app, `${id}:trigger`)).toBe(scenario.id.endsWith("-reopened") ? 2 : 1);
           await app.keyboard.press("x");
-          expect(app.value(byId(`${id}-panel-name`))).toContain("x");
+          expect(app.value(byId(`${id}-panel-header-name`))).toContain("x");
           break;
         case "project-edit-dialog-actions":
         case "project-edit-dialog-worktrees":
@@ -134,7 +134,7 @@ describe("ProjectEditDialog", () => {
           expect(app.accessibility(byId(`${id}-panel-tabs-${tab}`))).toMatchObject({ role: "tab", selected: true, disabled: false });
           expect(app.accessibility(byId(`${id}-panel-tabs-general`))?.selected).toBe(false);
           if (tab === "worktrees") {
-            expect(app.accessibility(byId(`${id}-panel-manage-worktrees`))).toMatchObject({
+            expect(app.accessibility(byId(`${id}-panel-worktrees-manage-open`))).toMatchObject({
               role: "button", name: "Manage worktrees", disabled: false,
             });
           }
@@ -149,7 +149,7 @@ describe("ProjectEditDialog", () => {
           const saved = `${id}:save:${JSON.stringify(saveData)}`;
           await app.waitUntil(() => probeCount(app, saved) > 0);
           expect(probeCount(app, saved)).toBe(1);
-          expect(app.accessibility(byId(`${id}-panel-name`))?.name).toBe("Project name");
+          expect(app.count(`${byId(`${id}-panel-header-name`)} >> label:Project name`)).toBe(1);
           break;
         }
       }

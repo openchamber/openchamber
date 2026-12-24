@@ -1,4 +1,4 @@
-import { host, List, platform, Scroll, signal, Text, View } from "nsh";
+import { cleanup, effect, host, keymap, List, platform, Scroll, signal, Text, View } from "nsh";
 import type { ScrollRef } from "nsh";
 
 import { t } from "../../src/lib/i18n";
@@ -34,9 +34,16 @@ function ZoneScroller({ state }: { state: CrossfadeZoneHeadersState }) {
     append({ kind: "header", key, zone: index, label: () => zone.headerKey ? t(zone.headerKey) : zone.header });
     zone.rows.forEach((text, row) => append({ kind: "row", key: `${id}-row-${index}-${row}`, zone: index, index: row, text }));
   });
-  append({ kind: "space", key: "tail", height: Math.max(ZONE_TAIL_HEIGHT, height - top) });
+  const tail = Math.max(ZONE_TAIL_HEIGHT, height - top);
   const firstVisible = signal(initialFirst);
   const handoff = useCrossfadeZoneHeaders(() => headers, firstVisible, () => mode !== undefined || state.props.suspended === true);
+  effect(() => {
+    const [pinned] = handoff.stickyHeaderIndices();
+    probe(`${id}-pinned:${pinned === undefined ? "none" : rows[pinned].key}`)();
+  });
+  if (interactive) {
+    cleanup(keymap.bind("arrowdown", () => scroll()?.scrollTo({ y: virtualStarts?.[1], animated: false }), { when: "always", overFocused: true }));
+  }
   const labelClass = "min-w-0 flex-1 truncate text-[13px] font-medium leading-[20px] text-foreground";
   const headerClass = "h-7 flex-row items-center bg-sidebar px-2";
   const outgoing = (key: string) => {
@@ -56,7 +63,7 @@ function ZoneScroller({ state }: { state: CrossfadeZoneHeadersState }) {
   return (
     <Scroll testID={id} ref={scroll.set} contentOffset={{ y: scrollOffset }} bounces={false} scrollbar={false}
       class="w-full bg-sidebar" style={{ height }}>
-      <List each={rows} keyExtractor={(row) => row.key} viewport="parent" estimatedItemSize={ZONE_ROW_HEIGHT}
+      <List each={rows} keyExtractor={(row) => row.key} viewport="parent" estimatedItemSize={virtualStarts ? virtualStarts[1] / headers[1].index : ZONE_ROW_HEIGHT}
         stickyHeaderIndices={handoff.stickyHeaderIndices()}
         onViewableItemsChange={({ viewableItems }) => firstVisible.set(viewableItems[0]?.index ?? 0)}>
         {(item) => () => {
@@ -81,10 +88,6 @@ function ZoneScroller({ state }: { state: CrossfadeZoneHeadersState }) {
                     onPress={() => {
                       probe(`${row.key}-activate:${row.label()}`)();
                       activation.set(row.label());
-                    }}
-                    captureKeys={["arrowdown"]}
-                    onKeyDown={(event) => {
-                      if (event.key === "ArrowDown" && row.zone === 0) scroll()?.scrollTo({ y: virtualStarts?.[1], animated: false });
                     }}>
                     <Text class="text-[13px] font-medium leading-[20px] text-foreground">{row.label()}</Text>
                   </View>
@@ -95,6 +98,7 @@ function ZoneScroller({ state }: { state: CrossfadeZoneHeadersState }) {
           );
         }}
       </List>
+      <View style={{ height: tail }} />
     </Scroll>
   );
 }

@@ -12,6 +12,8 @@ import reactLight from "../../units/project-config-error-toast/react.light.layou
 import { openUnit, probeCount } from "../helpers/open-unit";
 import { expectReferenceBoxes } from "../helpers/react-reference";
 import type { ReferenceDump } from "../helpers/react-reference";
+import { expectReactBox } from "../helpers/react-box";
+import { heightAroundTexts } from "../helpers/wrapped-text";
 
 type ToastReference = { nodes: Array<ReferenceDump["nodes"][number] & { text?: string }> };
 
@@ -41,7 +43,18 @@ describe("ProjectConfigErrorToast", () => {
       const { nodes }: ToastReference = react;
       const toastNodes = nodes.filter(({ testID }) => testID?.startsWith(base.id) ?? false);
       expect(toastNodes.some(({ testID }) => testID === base.id)).toBe(true);
-      expectReferenceBoxes(app, { nodes: toastNodes });
+      const title = `${base.id}-title`;
+      expectReferenceBoxes(app, { nodes: toastNodes }, [base.id, title]);
+      // The title takes one line in React and two in the host, where every letter has one width.
+      const titleHeight = app.layout(`text:${toastNodes.find(({ testID }) => testID === title)?.text}`)?.height;
+      for (const id of [base.id, title]) {
+        const expected = toastNodes.find(({ testID }) => testID === id)!;
+        const style = app.viewStyle(`id:${id}`);
+        expectReactBox({ id, height: heightAroundTexts(app.layout(`id:${id}`)?.height, [{ height: titleHeight, line: 20 }]), fill: style?.backgroundColor ?? null }, {
+          id, height: expected.bounds.height - 20, fill: expected.background,
+        });
+        expect({ id, opacity: style?.effectiveOpacity }).toEqual({ id, opacity: Math.fround(expected.effectiveOpacity) });
+      }
       for (const node of nodes) if (node.text) expect(app.texts()).toContain(node.text);
     });
   }

@@ -4,7 +4,7 @@
     "from": "project-edit-dialog-closed",
     "steps": [
       { "press": "project-edit-dialog-closed-trigger" },
-      { "waitFor": "project-edit-dialog-closed-panel-name" }
+      { "waitFor": "project-edit-dialog-closed-panel-header-name" }
     ]
   },
   {
@@ -37,7 +37,7 @@
     "from": "project-edit-dialog-base",
     "steps": [
       { "press": "project-edit-dialog-base-panel-tabs-worktrees" },
-      { "waitFor": "project-edit-dialog-base-panel-manage-worktrees" }
+      { "waitFor": "project-edit-dialog-base-panel-worktrees-manage-open" }
     ]
   },
   {
@@ -50,8 +50,8 @@
     "from": "project-edit-dialog-base",
     "steps": [
       { "press": "project-edit-dialog-base-panel-tabs-worktrees" },
-      { "waitFor": "project-edit-dialog-base-panel-manage-worktrees" },
-      { "press": "project-edit-dialog-base-panel-manage-worktrees" },
+      { "waitFor": "project-edit-dialog-base-panel-worktrees-manage-open" },
+      { "press": "project-edit-dialog-base-panel-worktrees-manage-open" },
       { "waitFor": "project-edit-dialog-base-destination" }
     ]
   },
@@ -68,12 +68,12 @@
       { "press": "project-edit-dialog-closed-panel-tabs-actions" },
       { "key": "Escape" },
       { "press": "project-edit-dialog-closed-trigger" },
-      { "waitFor": "project-edit-dialog-closed-panel-name" }
+      { "waitFor": "project-edit-dialog-closed-panel-header-name" }
     ]
   },
   {
     "id": "project-edit-dialog-renamed",
     "from": "project-edit-dialog-unnamed",
-    "steps": [{ "type": "project-edit-dialog-unnamed-panel-name", "text": "Atlas Docs" }]
+    "steps": [{ "type": "project-edit-dialog-unnamed-panel-header-name", "text": "Atlas Docs" }]
   }
 ]

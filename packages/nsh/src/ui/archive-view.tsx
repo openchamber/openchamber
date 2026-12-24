@@ -595,8 +595,8 @@ export function ArchiveSessionsView(props: ArchiveSessionsViewProps) {
               <View class="w-full max-w-3xl flex-row items-center gap-3 self-center">
                 <View class="min-w-0 flex-1">{searchInput()}</View>
                 {countLabel() && width() >= WIDE_SIDEBAR_MIN_WIDTH ? (
-                  <View class="h-8 shrink-0 flex-row items-center">
-                    <Text testID={part("count")} accessibilityLiveRegion="polite" class={cx("text-muted-foreground", typography("micro"))}>
+                  <View testID={part("count")} class="h-8 shrink-0 flex-row items-center">
+                    <Text accessibilityLiveRegion="polite" class={cx("text-muted-foreground", typography("micro"))}>
                       {countLabel() ?? ""}
                     </Text>
                   </View>

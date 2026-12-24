@@ -4,6 +4,7 @@ import { describe, expect, test } from "nsh/test";
 import reactDark from "../../units/context-sidebar-tab/react.dark.layout.json";
 import reactLight from "../../units/context-sidebar-tab/react.light.layout.json";
 import { openUnit } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 const SESSION = "context-sidebar-tab-session";
 const PARTS = ["header", "context", "stats", "session-totals", "last-reply", "breakdown"];
@@ -24,8 +25,7 @@ describe("ContextPanelContent", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("context-sidebar-tab", {}, { state: SESSION });
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    expectReactTexts(app, reactLight.nodes);
   });
 
   test("without a session it asks to open one", async () => {

@@ -6,6 +6,7 @@ import { sessionGoalFieldStates } from "../../src/ui/session-goal-checker-field.
 import reactDark from "../../units/session-goal-checker-field/react.dark.layout.json";
 import reactLight from "../../units/session-goal-checker-field/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 const states = sessionGoalFieldStates.filter((state) => !state.behaviorOnly);
 const ids = states.flatMap((state) => [state.id, `${state.id}-note`, `${state.id}-reset`]);
@@ -30,8 +31,7 @@ describe("SessionGoalCheckerField", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("session-goal-checker-field");
-    const texts = app.texts().join("\n");
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    expectReactTexts(app, reactLight.nodes);
   });
 
   test("without Jev the small model checks the goal and the note says Jev is missing, with set-up offered", async () => {
