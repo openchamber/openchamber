@@ -7,7 +7,7 @@ import type { Machine } from "@/lib/locations/nodes-api";
 
 import { t, translate } from "../lib/i18n";
 import { Button } from "./button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogRootContext, DialogTitle } from "./dialog/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "./dialog/dialog";
 import type { DialogContentProps } from "./dialog/dialog";
 import { Icon } from "./icon";
 import { OverlayScroll } from "./overlay-scrollbar/overlay-scrollbar";
@@ -187,7 +187,6 @@ function AccountSteps(props: {
 }
 
 export function MachineAccountDialog(props: MachineAccountDialogProps) {
-  const overDialog = DialogRootContext() !== null;
   const id = (part: string) => props.testID ? `${props.testID}-${part}` : undefined;
   const accountJob = untracked(() => props.accountJob?.(props.machine.id, props.autoStart)) ?? (() => undefined);
   const job = () => accountJob()?.job;
@@ -218,7 +217,6 @@ export function MachineAccountDialog(props: MachineAccountDialogProps) {
         backdropTestID={id("backdrop")}
         class="gap-0 p-0 sm:max-w-md"
         showCloseButton={false}
-        closeOnBackdropPress={!overDialog}
         sheet={sheet()}
         layerStyle={props.presentation?.layerStyle}
       >

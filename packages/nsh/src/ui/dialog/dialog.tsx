@@ -215,6 +215,7 @@ export function DialogContent(props: DialogContentProps) {
     }
     wasOpen = now;
   });
+  const ownBackdrop = () => !root?.nested || props.forceBackdrop === true;
   const escape = () => {
     if (!root?.open()) return;
     props.onCancel?.();
@@ -227,12 +228,12 @@ export function DialogContent(props: DialogContentProps) {
       role={props.role}
       autoFocus={props.autoFocus === true}
       closeOnEscape={props.closeOnEscape}
-      closeOnBackdropPress={props.closeOnBackdropPress}
+      closeOnBackdropPress={ownBackdrop() ? props.closeOnBackdropPress : false}
       accessibilityLabel={props.accessibilityLabel ?? (title() || undefined)}
       accessibilityDescription={props.accessibilityDescription ?? (description() || undefined)}
       onCancel={props.onCancel}
       onOpenChange={({ open }) => root?.setOpen(open)}
-      backdropClass={root?.nested && !props.forceBackdrop ? NESTED_DIALOG_BACKDROP : `${DIALOG_BACKDROP} ${props.backdropClass ?? ""}`}
+      backdropClass={ownBackdrop() ? `${DIALOG_BACKDROP} ${props.backdropClass ?? ""}` : NESTED_DIALOG_BACKDROP}
       backdropTestID={props.backdropTestID}
       class={layerClass()}
       style={props.layerStyle}

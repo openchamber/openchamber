@@ -20,14 +20,15 @@ for (const unit of ["dialog-nested", "dialog-nested-settings"] as const) {
     expect(app.shows("id:parent")).toBe(false);
   });
 
-  test(`${unit}: a confirmation adds no dim, and a press outside closes it alone`, async () => {
+  test(`${unit}: a confirmation adds no dim, and a press outside closes neither dialog`, async () => {
     const app = await openUnit(unit);
     await app.press("id:ask");
     expect(app.viewStyle("id:confirm-backdrop")?.backgroundColor).toBe(undefined);
     await app.press("id:confirm-backdrop", { position: { x: 3, y: 3 } });
-    expect(probeCount(app, "answer:false")).toBe(1);
+    expect(probeCount(app, "answer:false")).toBe(0);
+    expect(app.shows("id:confirm-popup")).toBe(true);
     expect(app.shows("id:parent")).toBe(true);
-    expect(shade(app)).toBe(0);
+    expect(shade(app)).toBe(1);
   });
 }
 
