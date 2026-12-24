@@ -738,7 +738,7 @@ export function TextRow(props: {
   );
 }
 
-export function FooterRow(props: { row: () => Of<"footer">; directory?: () => string; turn?: () => { sessionId: string | null; turnId?: string }; actions?: JSX.Element }) {
+export function FooterRow(props: { row: () => Of<"footer">; directory?: () => string; turn?: () => { sessionId: string | null; turnId?: string }; actions?: JSX.Element; errorOnly?: boolean }) {
   const providers = select(useConfigStore, (state) => state.providers);
   const model = () => {
     const row = props.row();
@@ -757,7 +757,7 @@ export function FooterRow(props: { row: () => Of<"footer">; directory?: () => st
           testID={`transcript-turn-${props.row().messageId}`}
         />
       )}</If>
-      <View class="mt-2 mb-1 select-none pb-2">
+      {props.errorOnly ? null : <View class="mt-2 mb-1 select-none pb-2">
         {/* React's footer keeps its changed-files row mounted under the facts row, so its column
             always spends the 1.5 gap on it; with no row here the footer would stand 6px shorter. */}
         <View class="mb-1.5 min-w-0 flex-row items-center gap-3">
@@ -774,7 +774,7 @@ export function FooterRow(props: { row: () => Of<"footer">; directory?: () => st
           {props.actions}
         </View>
         <FooterChangedFiles files={() => props.row().changedFiles} directory={props.directory} turn={props.turn} />
-      </View>
+      </View>}
     </>
   );
 }

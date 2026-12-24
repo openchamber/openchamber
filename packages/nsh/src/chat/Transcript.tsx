@@ -98,6 +98,7 @@ export function Transcript(props: {
   expandTables?: boolean;
   /** The classes of each row's full-width backdrop: the chat's background unless the host draws its own surface. */
   rowClass?: string;
+  peek?: boolean;
   testID?: string;
   contextsOf?: (messageId: string) => readonly PromptContext[];
   isPromptSelected?: (messageId: string) => boolean;
@@ -494,7 +495,7 @@ export function Transcript(props: {
             selecting={props.promptSelectionMode}
             onToggleSelection={() => props.onTogglePromptSelection?.(r().messageId)}
             selection={props.selectionOf ? () => props.selectionOf?.({ kind: "prompt", messageId: r().messageId }) ?? null : undefined}
-            actions={props.renderActions?.(r, () => hovered()?.key === r().key)}
+            actions={props.peek ? <View class="h-3" /> : props.renderActions?.(r, () => hovered()?.key === r().key)}
           />
         )}
       </If>
@@ -523,7 +524,7 @@ export function Transcript(props: {
           )}
         </Each>
       )}</If>
-      <If when={asFooter(row())}>{(r) => <FooterRow row={r} directory={() => props.filePanelDirectory?.() || store.session()?.directory || ""}
+      <If when={asFooter(row())}>{(r) => <FooterRow row={r} errorOnly={props.peek} directory={() => props.filePanelDirectory?.() || store.session()?.directory || ""}
         turn={() => ({ sessionId: store.session()?.id ?? null, turnId: store.rows().at(-1)?.turnId === r().turnId ? undefined : r().turnId })}
         actions={props.renderActions?.(r, () => hovered()?.kind === "answer" && hovered()?.turn === r().turnId)} />}</If>
     </>

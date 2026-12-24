@@ -18,6 +18,8 @@ import { claimSideSession, createSideTranscript } from "./side-session";
 
 const BODY_MAX = 520;
 const BODY_SHARE_OF_WINDOW = 0.55;
+const BODY_PADDING = 12;
+const FILL_GUTTER = 16;
 
 /**
  * The expanded btw panel's body on the live fork: the data layer follows the fork beside the open
@@ -72,6 +74,10 @@ export function BtwMessages(props: {
   const store = props.store;
   const requests = props.requests;
   const contentHeight = signal<number | null>(null);
+  const width = signal(0);
+  const columnPadding = () => windowSize().width >= 1024
+    ? Math.min(24, Math.max(16, width() * 0.03))
+    : Math.min(16, Math.max(12, windowSize().width * 0.025));
   const maxHeight = () => Math.min(BODY_MAX, Math.round(windowSize().height * BODY_SHARE_OF_WINDOW));
   const height = () => {
     const content = contentHeight();
@@ -96,7 +102,7 @@ export function BtwMessages(props: {
   const footer = () => (
     <View testID={part("footer")}>
       {blocked() ? (
-        <View testID={part("requests")}>
+        <View testID={part("requests")} style={{ paddingHorizontal: props.fill ? FILL_GUTTER : columnPadding() }}>
           <Each of={requests.forms()} key={(entry) => entry.key}>{(entry) => <FormCard {...entry().props} testID={part(`form-${entry().key}`)} />}</Each>
           <Each of={requests.permissions()} key={(entry) => entry.key}>
             {(entry) => <PermissionCard {...entry().props} testID={part(`permission-${entry().key}`)} />}
@@ -131,13 +137,14 @@ export function BtwMessages(props: {
       {props.fill ? null : <Text class="text-sm">{t("chat.btw.loading")}</Text>}
     </View>
   )) : untracked(() => (
-    <View testID={part("body")} class={`relative w-full flex-col overflow-hidden ${props.fill ? "min-h-0 flex-1" : "px-3 py-1"}`} style={{ height: props.fill ? undefined : height() }}>
+    <View testID={part("body")} onLayout={({ bounds }) => width.set(bounds.size.width - BODY_PADDING * 2)} class={`relative w-full flex-col overflow-hidden ${props.fill ? "min-h-0 flex-1" : "px-3 py-1"}`} style={{ height: props.fill ? undefined : height() }}>
       <Transcript
         store={store}
         testID={part("transcript")}
         topInset={props.fill ? 48 : 0}
         tailReserve={0}
-        gutter={props.fill ? "px-4" : "px-0"}
+        gutterPx={props.fill ? () => FILL_GUTTER : columnPadding}
+        peek={!props.fill}
         rowClass=""
         footer={footer}
         pinEnd
