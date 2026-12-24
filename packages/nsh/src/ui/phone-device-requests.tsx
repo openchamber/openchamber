@@ -27,7 +27,7 @@ export function PhoneDeviceRequests(props: PhoneDeviceRequestsProps) {
   return (
     <If when={selected() !== undefined}>
       <View testID={props.testID} class="gap-2">
-        <Text class="text-start text-[13.5px] leading-[20px] text-foreground">
+        <Text class="text-start text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-foreground">
           {t("settings.account.storage.requests.title")}
         </Text>
         <Each of={selected()?.pendingEnrolments} key={(request) => request.id}>

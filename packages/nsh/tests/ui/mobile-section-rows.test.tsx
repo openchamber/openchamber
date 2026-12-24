@@ -6,6 +6,7 @@ import { mobileSectionCases, mobileSectionProject } from "../../src/ui/mobile-se
 import reactDark from "../../units/mobile-section-rows/react.dark.layout.json";
 import reactLight from "../../units/mobile-section-rows/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactText } from "../helpers/react-text";
 
 const unit = "mobile-section-rows";
 const target = (part: string) => `id:${unit}-${part}`;
@@ -24,7 +25,7 @@ describe("mobile sidebar section rows", () => {
         expect(row).toBeDefined();
         expectReactBox({ id: row?.testID, height: actual?.height }, { id: row?.testID, height: row?.bounds.height });
         expectReactBox({ id, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id, fill: row?.background });
-        if (row?.text) expect(app.texts().join(" ")).toContain(row.text.trim());
+        if (row?.text) expectReactText(app.texts(), row.text.trim());
       }
     });
   }
@@ -96,7 +97,11 @@ describe("mobile sidebar section rows", () => {
     const app = await openCase("project-ready-to-swipe");
     const remove = t("mobile.sessions.removeProjectAria", projectLabel);
     expect(app.count(`role:button[${remove}]`)).toBe(0);
-    await app.drag(target("project-ready-to-swipe-toggle"), { x: 100, y: 0 });
+    await app.touch([{ id: 1, actions: [
+      { type: "down", target: target("project-ready-to-swipe-toggle"), position: { x: 100, y: 20 } },
+      { type: "move", position: { x: 200, y: 20 } },
+      { type: "up" },
+    ] }]);
     expect(app.accessibility(target("project-ready-to-swipe-remove"))?.name).toBe(remove);
     await app.press(target("project-ready-to-swipe-toggle"));
     expect(probeCount(app, `${unit}-project-ready-to-swipe-toggle`)).toBe(0);

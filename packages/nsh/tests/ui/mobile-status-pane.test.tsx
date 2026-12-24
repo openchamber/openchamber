@@ -5,6 +5,7 @@ import { DIRECTORY, MOBILE_STATUS, SESSION, TASK } from "../../src/ui/mobile-sta
 import reactDark from "../../units/mobile-status-pane/react.dark.layout.json";
 import reactLight from "../../units/mobile-status-pane/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactText } from "../helpers/react-text";
 
 const part = (name: string) => `id:${MOBILE_STATUS}-${name}`;
 const open = (state: string) => openUnit(`${MOBILE_STATUS}-${state}`);
@@ -20,8 +21,8 @@ describe("MobileStatusPane", () => {
       expectReactBox({ id: expected?.testID, height: frame?.height, width: frame?.width, fill: app.viewStyle(`id:${MOBILE_STATUS}`)?.backgroundColor ?? null }, {
         id: expected?.testID, height: expected?.bounds.height, width: expected?.bounds.width, fill: expected?.background,
       });
-      expect(react.nodes.some((node: { text: string | null }) => node.text === TASK)).toBe(true);
-      expect(app.texts()).toContain(TASK);
+      expect(expected?.text).toContain(TASK);
+      expectReactText(app.texts(), expected?.text ?? "");
     });
   }
 

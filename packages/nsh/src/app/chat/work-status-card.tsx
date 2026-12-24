@@ -35,6 +35,7 @@ export type WorkStatusCard = {
 export type WorkStatusContextUsage = {
   reading: HeaderContextReading | null;
   totalCost: number | null;
+  contextLimit: number;
 };
 
 type ContextZone = { open: boolean; width: number; expanded: boolean };
@@ -144,6 +145,7 @@ export function createWorkStatusCard(input: WorkStatusCardInput): WorkStatusCard
         limit: contextLimit() > 0 ? contextLimit() : DEFAULT_CONTEXT_LIMIT,
       } : null,
       totalCost: totalCost(),
+      contextLimit: contextLimit(),
     };
     untracked(() => {
       usageOwner = owner;

@@ -140,8 +140,7 @@ describe("MobileHeader", () => {
 
   test("the round buttons take React's hover fill", async () => {
     const app = await openUnit("mobile-header");
-    // The React reading names its round buttons header-back and header-more.
-    const button = reactLight.nodes.find((node: { testID: string | null }) => node.testID === "header-back");
+    const button = reactLight.nodes.find((node: { testID: string | null }) => node.testID === `${named}-sessions`);
     await app.hover(`id:${named}-sessions`);
     expectReactBox({ id: `${named}-sessions`, hover: app.viewStyle(`id:${named}-sessions`)?.backgroundColor ?? null }, {
       id: `${named}-sessions`, hover: button?.states?.hover?.background,

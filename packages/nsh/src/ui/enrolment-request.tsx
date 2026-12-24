@@ -24,7 +24,7 @@ export type EnrolmentRequestProps = {
   testID?: string;
 };
 
-const META = "text-[12.5px] leading-[18px] text-muted-foreground";
+const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground";
 const CODE_LIMIT = 16;
 
 const grouped = (code: string) => `${code.slice(0, 3)} ${code.slice(3)}`;
@@ -59,7 +59,7 @@ export function EnrolmentRequest(props: EnrolmentRequestProps) {
 
   return (
     <View testID={props.testID} class="gap-2 rounded-[7px] bg-surface-elevated p-3 antialiased">
-      <Text testID={id("title")} class="text-[13.5px] leading-[20px] text-surface-elevated-foreground">
+      <Text testID={id("title")} class="text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-surface-elevated-foreground">
         {t("settings.account.storage.requests.ask", { device: name() })}
       </Text>
       <If when={choices() !== null}>
@@ -107,9 +107,9 @@ export function EnrolmentRequest(props: EnrolmentRequestProps) {
           </Text>
         </If>
         <View>
-          <View class="min-h-6 justify-center">
+          <Text class="text-[16px] leading-[24px]">
             <Text class={META}>{codeLabel()}</Text>
-          </View>
+          </Text>
           <View class="flex-row flex-wrap items-center gap-2">
             <Input
               testID={id("code")}
@@ -163,7 +163,7 @@ export function EnrolmentRequest(props: EnrolmentRequestProps) {
           </View>
           <View class="mt-1 min-h-4">
             {error() ? (
-              <Text testID={id("error")} class="text-[12.5px] leading-[18px] text-status-error">
+              <Text testID={id("error")} class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-error">
                 {error()}
               </Text>
             ) : null}

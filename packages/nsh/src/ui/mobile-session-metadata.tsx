@@ -2,21 +2,21 @@ import { Canvas, createMotion, effect, Overlay, signal, Text, token, View, windo
 import type { JSX, Point, Size, ViewRef } from "nsh";
 import type { UsageProviderGroup } from "@/components/usage/usageGroups";
 import type { TimeFormatPreference } from "@/stores/useUIStore";
-import type { findLatestContextFill } from "@/stores/utils/tokenUtils";
 
 import { t } from "../lib/i18n";
 import { cx } from "./class-names";
+import type { HeaderContextFill } from "./header-context-usage";
 import { OverlayScroll } from "./overlay-scrollbar/overlay-scrollbar";
 import { Icon } from "./icon";
 import { MOBILE_HEADER_BUTTON_CLASS, MOBILE_HEADER_HEIGHT } from "./mobile-header/mobile-header";
 import { UsageProviderCards } from "./usage-provider-cards";
 
-const LABEL = "text-[13.5px] leading-[20px]";
-const META = "text-[12.5px] leading-[18px]";
+const LABEL = "text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
+const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 const POPOVER_WIDTH = 380;
 const EASING: [number, number, number, number] = [0.32, 0.72, 0, 1];
 
-type Reading = NonNullable<ReturnType<typeof findLatestContextFill>>;
+type Reading = NonNullable<HeaderContextFill>;
 type UsageCardsProps = Parameters<typeof UsageProviderCards>[0];
 
 export type MobileSessionMetadataButtonProps = {
@@ -88,10 +88,12 @@ function ContextRow(props: { id?: string; state: Reading["state"] | "pending"; c
         </View>
         <Text class="shrink-0 text-muted-foreground">{t("mobile.header.metadata.context")}</Text>
         {props.state === "pending" ? null : (
-          <Text class="min-w-0 flex-1 truncate text-end font-medium tabular-nums text-muted-foreground">
-            {percent() === null ? null : <Text class={`font-semibold ${tone()}`}>{`${percent()?.toFixed(1)}% `}</Text>}
-            {tokens()}
-          </Text>
+          <View class="min-w-0 flex-1 flex-row justify-end">
+            <View class="min-w-0 shrink flex-row items-baseline gap-1.5 tabular-nums">
+              {percent() === null ? null : <Text class={`shrink-0 font-semibold ${tone()}`}>{`${percent()?.toFixed(1)}%`}</Text>}
+              <Text class="min-w-0 shrink truncate font-medium text-muted-foreground">{tokens()}</Text>
+            </View>
+          </View>
         )}
       </View>
       {props.state === "measured" ? null : (
@@ -103,7 +105,9 @@ function ContextRow(props: { id?: string; state: Reading["state"] | "pending"; c
   );
 }
 
-function UsageLimits(props: MobileSessionMetadataButtonProps) {
+type UsageLimitsProps = Pick<MobileSessionMetadataButtonProps, "usageGroups" | "usageDisplayMode" | "isUsageLoading" | "isUsageStale" | "timeFormatPreference" | "formatQuotaWindowValueLabel" | "formatQuotaResetLabel" | "formatQuotaResetRelative" | "resetDisplay" | "testID">;
+
+function UsageLimits(props: UsageLimitsProps) {
   return () => {
     const groups = props.usageGroups ?? [];
     const id = props.testID ? `${props.testID}-usage` : undefined;
@@ -242,7 +246,18 @@ export function MobileSessionMetadataButton(props: MobileSessionMetadataButtonPr
           >
             <OverlayScroll fitContent class="min-h-0 shrink" scrollClass="w-full" contentClass="flex-col gap-1 p-2">
               {limit() > 0 ? <ContextRow id={part("context")} state={fill()?.state ?? "pending"} contextLimit={limit()} used={used()} /> : null}
-              <UsageLimits {...props} />
+              <UsageLimits
+                usageGroups={props.usageGroups}
+                usageDisplayMode={props.usageDisplayMode}
+                isUsageLoading={props.isUsageLoading}
+                isUsageStale={props.isUsageStale}
+                timeFormatPreference={props.timeFormatPreference}
+                formatQuotaWindowValueLabel={props.formatQuotaWindowValueLabel}
+                formatQuotaResetLabel={props.formatQuotaResetLabel}
+                formatQuotaResetRelative={props.formatQuotaResetRelative}
+                resetDisplay={props.resetDisplay}
+                testID={props.testID}
+              />
             </OverlayScroll>
           </View>
         </Overlay>

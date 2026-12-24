@@ -88,10 +88,10 @@ export const mobileSectionStates = [
   state("initialization-failed", status("initialization-failed")),
   state("machine-failed", status("load-failed", false, "/nodes/0123456789ab/workspace"), { machineName: "Workshop" }),
   state("machine-initialization-failed", status("initialization-failed", false, "/nodes/0123456789ab/workspace"), { machineName: "Workshop" }),
-  state("permission-denied", status("permission-denied", true)),
+  state("permission-denied", status("permission-denied", true), { width: 440 }),
   state("permission-denied-no-grant", status("permission-denied")),
   state("trust-paused", status("trust-paused")),
-  state("trust-paused-no-path", status("trust-paused", false, null)),
+  state("trust-paused-no-path", status("trust-paused", false, null), { width: 440 }),
   state("narrow", { ...project, key: "narrow", section: { ...project.section, project: { ...project.section.project, label: "Інструменти для підготовки наступного випуску" } } }, { width: 200, repo: true }),
   state("rtl", { ...folder, displayName: "ملاحظات الإصدار", collapsed: true }, { direction: "rtl" }),
 ];

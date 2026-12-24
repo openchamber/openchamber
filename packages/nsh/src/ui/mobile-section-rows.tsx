@@ -60,9 +60,9 @@ const ROW_FOCUS = "focus-visible:ring-2 focus-visible:ring-inset focus-visible:r
 
 const SECTION_HEADER_CLASS = `min-h-10 max-[1025px]:pointer-coarse:min-h-9 min-w-0 flex-1 flex-row items-center gap-1.5 ps-2 pe-3 py-1.5 transition-colors ${ROW_FOCUS}`;
 
-const LABEL = "text-[16px] leading-[23px]";
+const LABEL = "text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 
-const MICRO = "text-[16px] leading-[23px]";
+const MICRO = "text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 
 const putAwayRevealed = (rows: MobileSidebarRows): boolean => {
   const key = rows.revealedKey();
@@ -392,9 +392,9 @@ export function MobileStatusRow(props: {
   };
   const link = "h-auto p-0";
   return (
-    <View testID={props.testID} class={`min-h-9 flex-row flex-wrap items-center gap-2 py-1 pe-3 text-muted-foreground ${MICRO}`} style={{ paddingStart: props.indent }}>
+    <View testID={props.testID} class={`min-h-9 flex-row flex-wrap content-center items-center gap-2 py-1 pe-3 text-muted-foreground ${MICRO}`} style={{ paddingStart: props.indent }}>
       <If when={status().state === "loading"}><Spinner class="size-3" /></If>
-      <Text>{label()}</Text>
+      <Text class="max-w-full">{label()}</Text>
       <If when={status().canGrantAccess}><Button testID={testID("grant")} variant="link" size="xs" class={link} onPress={() => props.onGrantAccess()} label={t("sessions.sidebar.group.empty.grantAccess")} /></If>
       <If when={pausedDirectory()}>{(directory) => (
         <Button testID={testID("review-trust")} variant="link" size="xs" class={link} onPress={() => props.resumeOpenCodeFolder?.(directory())} label={t("sessions.sidebar.group.empty.reviewTrust")} />

@@ -52,10 +52,10 @@ export type MobileConnectionsViewProps = (
 };
 
 const TILE = "bg-oc-tile rounded-xl";
-const META = "text-[12.5px] leading-[18px]";
-const MICRO = "text-[12px] leading-[17px]";
-const LABEL = "text-[13.5px] leading-5";
-const TITLE = "text-[14px] leading-5 font-semibold text-foreground";
+const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
+const MICRO = "text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
+const LABEL = "text-[13.5px] leading-5 max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
+const TITLE = "text-[14px] leading-5 max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-semibold text-foreground";
 const relayOnly = (connection: Pick<MobileSavedConnection, "candidates">) =>
   !connection.candidates.some((candidate) => candidate.kind === "direct");
 
@@ -380,7 +380,7 @@ export function MobileConnectionsView(props: MobileConnectionsViewProps) {
           content={
             <View class="min-w-0 flex-1 flex-col py-1.5">
               <Text class="min-w-0 truncate" style={{ writingDirection: "auto" }}>{connection.label}</Text>
-              <Text class="min-w-0 truncate text-[12px] leading-[17px] font-normal text-muted-foreground">
+              <Text class="min-w-0 truncate text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-normal text-muted-foreground">
                 {connectingId() === connection.id ? t("mobile.connect.connecting") : address(connection)}
               </Text>
             </View>

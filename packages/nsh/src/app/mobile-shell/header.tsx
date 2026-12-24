@@ -19,6 +19,7 @@ import { sessionSwitcherSources, switcherNative } from "../session-switcher";
 import type { SwitcherNative } from "../session-switcher";
 import { compactDateLabel, sessionActivityTime } from "../session-switcher/switcher-items";
 import { mobileRowState } from "../session-switcher/switcher-status";
+import { mobileSessionMetadata } from "./session-metadata";
 
 export type MobileShellHeaderProps = {
   onOpenSessions: () => void;
@@ -31,6 +32,7 @@ export type MobileShellHeaderProps = {
 
 export function MobileShellHeader(props: MobileShellHeaderProps) {
   const switcherOpen = signal(false);
+  const metadataOpen = signal(false);
   const native = switcherNative(props.native);
   const sources = sessionSwitcherSources({ enabled: switcherOpen, native });
   const runOverviewKey = select(useUIStore, (state) => state.runOverviewKey);
@@ -42,6 +44,7 @@ export function MobileShellHeader(props: MobileShellHeaderProps) {
     const id = currentSessionId();
     return (id ? track(useSessionUIStore).getDirectoryForSession(id) : null) || currentDirectory();
   });
+  const metadata = mobileSessionMetadata({ sessionId: currentSessionId, directory: effectiveDirectory, open: metadataOpen });
   const isGitRepo = useHook(() => useIsGitRepo(effectiveDirectory()));
   const hasUncommittedChanges = memo(() => {
     const directory = effectiveDirectory();
@@ -69,6 +72,8 @@ export function MobileShellHeader(props: MobileShellHeaderProps) {
       liveSessionTitle={props.liveSessionTitle}
       hasUncommittedChanges={hasUncommittedChanges()}
       runTitle={runTitle() ?? null}
+      metadataProps={metadata}
+      onMetadataOpenChange={metadataOpen.set}
       onSwitcherOpenChange={switcherOpen.set}
       switcherProps={{
         items: switcherOpen() ? sources().items : [],

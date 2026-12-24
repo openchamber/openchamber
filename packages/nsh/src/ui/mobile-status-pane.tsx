@@ -64,6 +64,9 @@ export function MobileStatusPane(props: MobileStatusPaneProps) {
             sections={{
               ...props.sections,
               primary: { ...props.sections?.primary, leaveWorkStatus: () => props.onLeave() },
+              tasks: { ...props.sections?.tasks, touch: true },
+              mcp: { ...props.sections?.mcp, touch: true },
+              extension: (...scope) => ({ ...props.sections?.extension?.(...scope), touch: true }),
               pinned: { ...props.sections?.pinned, leaveWorkStatus: () => props.onLeave() },
             }}
             observeSessionRecord={props.observeSessionRecord}
@@ -73,7 +76,7 @@ export function MobileStatusPane(props: MobileStatusPaneProps) {
       ) : null}
       {layout().allSectionsHidden || props.renderedSections === 0 ? (
         <View testID={part("empty")} class="absolute inset-x-0 top-16 items-center px-6">
-          <Text class="text-center text-[13.5px] leading-5 text-muted-foreground">
+          <Text class="text-center text-[13.5px] leading-5 max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">
             {t(layout().allSectionsHidden ? "chat.workStatus.sections.allHidden" : "chat.workStatus.mobileEmpty")}
           </Text>
           {layout().allSectionsHidden ? (

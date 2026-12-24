@@ -10,6 +10,7 @@ import { RuntimeAPIContext } from "@/contexts/runtimeAPIContext";
 import { I18nProvider, useI18n } from "@/lib/i18n";
 import { useI18nStore } from "@/lib/i18n/store";
 import { useDirectoryStore } from "@/stores/useDirectoryStore";
+import { useProjectsStore } from "@/stores/useProjectsStore";
 import { useSessionTodosStore } from "@/stores/useSessionTodosStore";
 import { useUIStore } from "@/stores/useUIStore";
 import { SyncProvider } from "@/sync/sync-context";
@@ -69,6 +70,7 @@ export function MobileStatusPaneFixture() {
   React.useLayoutEffect(() => {
     const previousUI = useUIStore.getState();
     const previousSession = useSessionUIStore.getState();
+    const previousProjects = useProjectsStore.getState().projects;
     const previousDirectory = useDirectoryStore.getState().currentDirectory;
     const previousEntries = useSessionTodosStore.getState().entries;
     const fetch = window.fetch;
@@ -79,21 +81,24 @@ export function MobileStatusPaneFixture() {
       return fetch.call(window, input, init);
     };
     useUIStore.setState({ isMobile: true, mobileWorkStatusHiddenSections: state.allHidden ? [...WORK_STATUS_SECTION_IDS] : WORK_STATUS_SECTION_IDS.filter((id) => id !== "tasks"), workStatusExpandedSections: {} });
+    useProjectsStore.setState({ projects: [{ id: "status-fixture", path: DIRECTORY }] });
     useSessionUIStore.setState({ currentSessionId: SESSION, currentSessionDirectory: DIRECTORY });
     useDirectoryStore.setState({ currentDirectory: DIRECTORY });
-    if (!state.allHidden || state.lifecycle) {
-      useSessionTodosStore.setState({ entries: { [SESSION]: { directory: DIRECTORY, state: state.lifecycle ? "off" : "ready", todos: state.lifecycle ? [] : sample, revision, failures: 0 } } });
-    } else useSessionTodosStore.setState({ entries: {} });
     if (state.locale) void useI18nStore.getState().setLocale(state.locale).then(() => setReady(true));
     else setReady(true);
     return () => {
       window.fetch = fetch;
       useUIStore.setState(previousUI, true);
       useSessionUIStore.setState(previousSession, true);
+      useProjectsStore.setState({ projects: previousProjects });
       useDirectoryStore.setState({ currentDirectory: previousDirectory });
       useSessionTodosStore.setState({ entries: previousEntries });
     };
   }, []);
+  React.useEffect(() => {
+    if (!ready || (state.allHidden && !state.lifecycle)) return;
+    useSessionTodosStore.setState({ entries: { [SESSION]: { directory: DIRECTORY, state: state.lifecycle ? "off" : "ready", todos: state.lifecycle ? [] : sample, revision: 1, failures: 0 } } });
+  }, [ready]);
   return ready ? (
     <RuntimeAPIContext.Provider value={apis}><I18nProvider><TooltipProvider><SyncProvider sdk={sdk} directory={DIRECTORY}>
       <Pane />

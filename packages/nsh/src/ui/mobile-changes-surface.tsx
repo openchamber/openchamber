@@ -339,7 +339,7 @@ export function MobileChangesPane(props: PaneProps) {
   const allReviewed = () => <MobileChangesState message={t("diffView.reviewed.allReviewed")} />;
   const loading = () => <MobileChangesState loading message={t("diffView.state.loadingChanges")} />;
   const empty = () => <MobileCleanState />;
-  const repoName = () => working()?.headerName ? <Text style={{ direction: "ltr" }} class="min-w-0 max-w-[40%] shrink truncate text-[13.5px] leading-[20px] text-muted-foreground">{working()?.headerName}</Text> : null;
+  const repoName = () => working()?.headerName ? <Text style={{ direction: "ltr" }} class="min-w-0 max-w-[40%] shrink truncate text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{working()?.headerName}</Text> : null;
   const close = () => props.onClose ? (
     <Button variant="ghost" size="icon" testID={part(props.testID, "close")} class={MOBILE_HEADER_BUTTON_CLASS} accessibilityLabel={t("mobile.surface.closeAria")} onPress={props.onClose}>
       <Icon name="close" class="size-5" accessibilityElementsHidden />
@@ -367,7 +367,7 @@ export function MobileChangesPane(props: PaneProps) {
         {close()}
         <View class="min-w-0 flex-1 px-1">
           <Text role="header" accessibilityLevel={2} class={MOBILE_HEADER_TITLE_CLASS}>{t("mobile.nav.changes")}</Text>
-          <Text class="truncate text-[12px] leading-[17px] text-muted-foreground">{branch() || directory()}</Text>
+          <Text class="truncate text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{branch() || directory()}</Text>
         </View>
         {repoName()}
       </View>
@@ -376,8 +376,8 @@ export function MobileChangesPane(props: PaneProps) {
   );
   const failed = (error: string, onPress: () => void) => (
     <View class="h-full flex-col items-center justify-center gap-3 px-6 text-center">
-      <Text class="text-[13.5px] leading-[20px] font-semibold">{t("diffView.state.failedToLoadDiff")}</Text>
-      <Text class="text-[12.5px] leading-[18px] text-muted-foreground">{error}</Text>
+      <Text class="text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-semibold">{t("diffView.state.failedToLoadDiff")}</Text>
+      <Text class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{error}</Text>
       <Button testID={part(props.testID, "retry")} variant="outline" size="lg" label={t("diffView.actions.retry")} onPress={onPress} />
     </View>
   );
@@ -392,7 +392,7 @@ export function MobileChangesPane(props: PaneProps) {
       return (
         <View class="h-full flex-col items-center justify-center gap-3 px-6 text-center">
           {commitBase?.loading ? <Image src={icons["loader-4"]} class="size-5 animate-spin tint-current text-muted-foreground" accessibilityElementsHidden /> : null}
-          <Text class="text-[13.5px] leading-[20px] text-muted-foreground">{commitBase?.loading ? t("diffView.state.loadingChanges") : commitBase?.error ?? t("commitComparison.noCommits")}</Text>
+          <Text class="text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{commitBase?.loading ? t("diffView.state.loadingChanges") : commitBase?.error ?? t("commitComparison.noCommits")}</Text>
           {commitBase?.error ? <Button variant="outline" size="lg" label={t("diffView.actions.retry")} onPress={commitBase.onRefresh} /> : null}
         </View>
       );

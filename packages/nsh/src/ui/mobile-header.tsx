@@ -25,6 +25,7 @@ export type MobileHeaderProps = {
   hasUncommittedChanges?: boolean;
   runTitle?: string | null;
   metadataProps?: MetadataPassThrough;
+  onMetadataOpenChange?: (open: boolean) => void;
   switcherProps?: SwitcherPassThrough;
   onSwitcherOpenChange?: (open: boolean) => void;
   testID?: string;
@@ -72,6 +73,10 @@ export function MobileHeader(props: MobileHeaderProps): JSX.Element {
   effect(() => {
     const open = switcherOpen();
     untracked(() => props.onSwitcherOpenChange?.(open));
+  });
+  effect(() => {
+    const open = metadataOpen();
+    untracked(() => props.onMetadataOpenChange?.(open));
   });
 
   const handleOpenSessions = () => {
@@ -128,7 +133,7 @@ export function MobileHeader(props: MobileHeaderProps): JSX.Element {
             <View class="min-w-0 flex-1 flex-row items-center gap-1">
               <Text
                 testID={part("label")}
-                class="min-w-0 shrink truncate text-start text-[16px] leading-[23px] font-medium text-foreground"
+                class="min-w-0 shrink truncate text-start text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-medium text-foreground"
                 style={{ writingDirection: "auto", textAlign: "start" }}
               >
                 {primaryLabel()}
@@ -141,7 +146,19 @@ export function MobileHeader(props: MobileHeaderProps): JSX.Element {
 
           {runOverviewKey() ? null : (
             <MobileSessionMetadataButton
-              {...props.metadataProps}
+              contextLimit={props.metadataProps?.contextLimit}
+              contextFill={props.metadataProps?.contextFill}
+              usageGroups={props.metadataProps?.usageGroups}
+              usageDisplayMode={props.metadataProps?.usageDisplayMode}
+              isUsageLoading={props.metadataProps?.isUsageLoading}
+              isUsageStale={props.metadataProps?.isUsageStale}
+              timeFormatPreference={props.metadataProps?.timeFormatPreference}
+              isTabletLayout={props.metadataProps?.isTabletLayout}
+              formatQuotaWindowValueLabel={props.metadataProps?.formatQuotaWindowValueLabel}
+              formatQuotaResetLabel={props.metadataProps?.formatQuotaResetLabel}
+              formatQuotaResetRelative={props.metadataProps?.formatQuotaResetRelative}
+              resetDisplay={props.metadataProps?.resetDisplay}
+              viewport={props.metadataProps?.viewport}
               testID={part("metadata")}
               open={metadataOpen()}
               onOpenChange={handleMetadataOpenChange}

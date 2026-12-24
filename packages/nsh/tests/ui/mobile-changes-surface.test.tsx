@@ -6,6 +6,7 @@ import { changesID, fixturePath, mobileChangesSurfaceStates } from "../../src/ui
 import reactDark from "../../units/mobile-changes-surface/react.dark.layout.json";
 import reactLight from "../../units/mobile-changes-surface/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactText } from "../helpers/react-text";
 
 const open = (only: string) => openUnit("mobile-changes-surface", {}, { only });
 const prefix = (scenario: string) => `mobile-changes-surface-${scenario}`;
@@ -22,9 +23,12 @@ for (const [colorScheme, reference] of [["light", reactLight], ["dark", reactDar
         id: testID, fill: node?.background ?? null,
       });
     }
-    const emptyText = t("gitView.empty.selectSessionOrDirectory");
-    expect(reference.nodes.some((node: { text?: string }) => node.text === emptyText)).toBe(true);
-    expect(app.texts()).toContain(emptyText);
+    const texts = app.texts();
+    for (const scenario of ["no-directory", "unreadable", "discovery-pending", "discovery-failed", "no-repositories", "missing-file"]) {
+      const text = reference.nodes.find((node: { testID: string | null }) => node.testID === prefix(scenario))?.text;
+      if (!text) throw new Error(`React drew no text in ${scenario}`);
+      expectReactText(texts, text);
+    }
   });
 }
 

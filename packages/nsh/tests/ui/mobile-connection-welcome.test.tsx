@@ -47,8 +47,11 @@ describe("MobileConnectionWelcome", () => {
         expect(app.shows(`id:${id} >> text:وكلاؤك، أينما كنت.`)).toBe(true);
         expect(normalize(app.texts().join(""))).toContain(normalize(expected.text));
         if (props.notice) {
-          expect(app.shows(`id:${id} >> text:${props.notice.label}`)).toBe(true);
-          expect(expected.text).toContain(props.notice.label);
+          const { label } = props.notice;
+          const message = app.texts().find((text) => text.includes(label));
+          if (!message) throw new Error(`No notice names ${label}`);
+          expect(app.shows(`id:${id} >> text:${message}`)).toBe(true);
+          expect(expected.text).toContain(message);
         }
         expect(probeCount(app, `${id}:onConnected`)).toBe(0);
       }

@@ -65,7 +65,7 @@ export const phoneDeviceRequestsStates: readonly (readonly PhoneDeviceRequestsSt
       keys: [account("busy", [request("held", "Chromebook")])], busy: true, shown: ["held"],
     },
     {
-      id: "phone-device-requests-rtl", width: 396, direction: "rtl",
+      id: "phone-device-requests-rtl", width: 340, direction: "rtl",
       keys: [account("rtl", [request("choices", "Surface", { state: "choose", choices: phoneDeviceRequestsChoices })])],
       shown: ["choices"],
     },

@@ -49,15 +49,15 @@ export function UsageProviderCards(props: UsageProviderCardsProps) {
         <View testID={part(id, `group-${group.providerId}`)} class="min-w-0 rounded-xl bg-foreground/[0.03] p-2.5">
           <View class="min-w-0 flex-row items-center gap-2">
             <QuotaProviderLogo providerId={group.providerId} className="size-4 shrink-0" />
-            <Text class="min-w-0 flex-1 truncate text-[13.5px] font-medium leading-[20px] text-foreground">{group.providerName}</Text>
-            {group.planLabel ? <Text class="shrink-0 text-[12px] capitalize leading-[17px] text-muted-foreground">{group.planLabel}</Text> : null}
+            <Text class="min-w-0 flex-1 truncate text-[13.5px] font-medium leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-foreground">{group.providerName}</Text>
+            {group.planLabel ? <Text class="shrink-0 text-[12px] capitalize leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{group.planLabel}</Text> : null}
             {group.accountLabel ? (
-              <Text class="min-w-0 truncate text-[12px] leading-[17px] text-muted-foreground" tooltip={<Text>{group.accountLabel}</Text>}>
+              <Text class="min-w-0 truncate text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground" tooltip={<Text>{group.accountLabel}</Text>}>
                 {group.accountLabel}
               </Text>
             ) : null}
             {group.status && group.rows.length === 0 ? (
-              <Text class="shrink-0 truncate text-[12px] leading-[17px] text-muted-foreground">{group.status}</Text>
+              <Text class="shrink-0 truncate text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{group.status}</Text>
             ) : null}
           </View>
           {group.rows.length > 0 ? (
@@ -73,12 +73,12 @@ export function UsageProviderCards(props: UsageProviderCardsProps) {
                 return (
                   <View testID={part(id, `row-${group.providerId}-${row.key}`)} class="min-w-0 flex-row items-baseline justify-between gap-3">
                     <View class="min-w-0 flex-1 flex-row items-baseline gap-1.5">
-                      <Text class="shrink-0 truncate text-[13.5px] leading-[20px] text-muted-foreground">
+                      <Text class="shrink-0 truncate text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">
                         {row.subtitle ? `${row.subtitle} · ${row.label}` : row.label}
                       </Text>
-                      {resetLabel ? <Text class="min-w-0 truncate text-[12px] leading-[17px] text-muted-foreground">{resetLabel}</Text> : null}
+                      {resetLabel ? <Text class="min-w-0 truncate text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{resetLabel}</Text> : null}
                     </View>
-                    <Text class={cx("shrink-0 text-[13.5px] font-semibold leading-[20px] tabular-nums", windowValueClass(row.window))}>
+                    <Text class={cx("shrink-0 text-[13.5px] font-semibold leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] tabular-nums", windowValueClass(row.window))}>
                       {metricLabel === "-" ? "" : metricLabel}
                     </Text>
                   </View>
@@ -86,7 +86,7 @@ export function UsageProviderCards(props: UsageProviderCardsProps) {
               })}
             </View>
           ) : null}
-          {group.status && group.rows.length > 0 ? <Text class="mt-1.5 text-[12px] leading-[17px] text-muted-foreground">{group.status}</Text> : null}
+          {group.status && group.rows.length > 0 ? <Text class="mt-1.5 text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{group.status}</Text> : null}
         </View>
       ))}
     </View>

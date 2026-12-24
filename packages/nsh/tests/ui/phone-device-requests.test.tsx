@@ -45,8 +45,10 @@ describe("PhoneDeviceRequests", () => {
       const app = await openFixture(scheme);
       const nodes: ReferenceNode[] = react.nodes;
       for (const { id, shown } of states) {
-        expect(app.count(`id:${id}-frame`)).toBe(1);
+        // The test host lists no view without height.
+        expect(app.count(`id:${id}-frame`)).toBe(shown.length === 0 ? 0 : 1);
         if (shown.length === 0) {
+          expect(nodes.find((node) => node.testID === `${id}-frame`)?.bounds.height).toBe(0);
           expect(nodes.some((node) => node.testID === id)).toBe(false);
           expect(app.count(`id:${id}`)).toBe(0);
           continue;
@@ -81,7 +83,7 @@ describe("PhoneDeviceRequests", () => {
 
   test("names the code field and every action, and disables actions without submitting", async () => {
     const app = await openFixture();
-    expect(app.accessibility(`id:${base}-code`)?.name).toBe("Код, показаний на ThinkPad");
+    expect(app.count(`id:${base}-code >> label:Код, показаний на ThinkPad`)).toBe(1);
     for (const [id, name, disabled] of [
       [`${base}-approve`, "Підтвердити", true],
       [`${base}-scan`, "Сканувати його QR", false],

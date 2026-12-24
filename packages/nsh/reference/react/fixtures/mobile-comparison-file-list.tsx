@@ -4,6 +4,7 @@ import { MobileComparisonFileList } from "@/apps/MobileComparisonFileList";
 import { I18nProvider } from "@/lib/i18n";
 
 import { mobileComparisonFileListStates } from "../../../src/ui/mobile-comparison-file-list.states";
+import { tagTextsWithoutRoom } from "./tag";
 
 const noop = () => undefined;
 
@@ -17,6 +18,7 @@ function tag(root: HTMLElement) {
       if (file) button.setAttribute("data-testid", `${state.id}-row-${file.path}`);
     });
   }
+  tagTextsWithoutRoom(root);
 }
 
 function Tagger() {
