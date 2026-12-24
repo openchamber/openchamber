@@ -108,7 +108,7 @@ export const walkthroughControlsStates: readonly WalkthroughControlsState[] = [
   { id: "banner-error", width: 360, direction: "ltr", component: "banners", review: { ...base, status: "error", errorMessage: "The model stopped before it finished the walkthrough. Try again, or pick a model with a larger context window and output limit." } },
   { id: "banner-rtl", width: 360, direction: "rtl", component: "banners", review: { ...ready, languageMissing: true, activeLanguage: "ar" } },
   { id: "empty-loading", width: 360, direction: "ltr", component: "empty", review: { ...base, status: "loading" } },
-  { id: "empty-idle", width: 360, direction: "ltr", component: "empty", review: base },
+  { id: "empty-idle", width: 400, direction: "ltr", component: "empty", review: base },
   { id: "empty-mobile", width: 320, direction: "ltr", component: "empty", size: "mobile", review: base },
   { id: "export-offered", width: 240, direction: "ltr", component: "export", review: ready },
   { id: "export-blocked", width: 240, direction: "ltr", component: "export", review: { ...ready, blocked: true } },

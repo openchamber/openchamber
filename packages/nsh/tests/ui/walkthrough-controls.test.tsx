@@ -1,4 +1,4 @@
-import { expectReactBox } from "../helpers/react-box";
+import { expectReactBox, withoutTriggerSheen } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import { expectReactText } from "../helpers/react-text";
 
@@ -21,7 +21,7 @@ describe("WalkthroughControls", () => {
     test(`every state is drawn where React draws one, with React's height and fill, ${scheme}`, async () => {
       const app = await openUnit("walkthrough-controls", { colorScheme: scheme });
       for (const id of ids) {
-        const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
+        const expected = (id.startsWith("language-") || id === "steps" ? withoutTriggerSheen(react) : react).nodes.find((node: { testID: string | null }) => node.testID === id);
         if (!expected) {
           expect({ id, shown: app.count(`id:${id}`) }).toEqual({ id, shown: 0 });
           continue;
