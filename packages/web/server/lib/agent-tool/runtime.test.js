@@ -426,27 +426,74 @@ describe('managed agent tool runtime', () => {
       expect(text).toContain('when the user asks for a file');
     }
     expect(knowledge.description.length).toBeLessThanOrEqual(2048);
+    // Code Mode lists a tool it does not pin by the first sentence of its description.
+    expect(knowledge.description.match(/^.*?[.!?](?=\s|$)/)[0]).toContain('through save with kind plan');
 
+    // OpenCode hands the Plan mode text over three ways: a user message in
+    // wrapper tags (before 2.6), a system message in the history (a session that
+    // switched to Plan mode), and the system prompt (a session that began in it).
+    // OpenCode joins every instruction block that changed in a turn into one
+    // history message, so the Plan text can follow another block, such as the
+    // date on a new day.
     const user = (text) => ({ role: 'user', content: [{ type: 'text', text }] });
-    const reminder = user('<system-update>\nYou are in Plan mode. Write plan files only in:\n/home/u/.opencode/plan\n</system-update>');
+    const system = (text) => ({ role: 'system', content: [{ type: 'text', text }] });
+    const planText = 'You are in Plan mode. Write plan files only in:\n/home/u/.opencode/plan';
+    const wrapped = user(`<system-update>\n${planText}\n</system-update>`);
+    const inHistory = system(planText);
+    const dated = system("Today's date is now: Fri Dec 25 2026");
+    const combined = system(`${dated.content[0].text}\n\n${planText}`);
+    const instructions = { type: 'text', text: `Base prompt.\n\n${planText}` };
+    const base = { type: 'text', text: 'Base prompt.' };
     const prompt = user('Save this plan');
+    const saveNote = expect.stringContaining('knowledge.save with kind plan');
     for (const hook of ['context', 'compaction', 'generate']) {
-      const draft = { agent: 'plan', messages: [reminder, prompt] };
-      await hooks[hook](draft);
-      expect(draft.messages).toEqual([reminder, user(expect.stringContaining('knowledge.save with kind plan')), prompt]);
+      const afterWrapped = { agent: 'plan', system: [base], messages: [wrapped, prompt] };
+      await hooks[hook](afterWrapped);
+      expect(afterWrapped.messages).toEqual([wrapped, user(expect.stringMatching(/^<system-update>\n[^]*knowledge\.save with kind plan[^]*\n<\/system-update>$/)), prompt]);
+      expect(afterWrapped.system).toEqual([base]);
+
+      const afterHistory = { agent: 'plan', system: [base], messages: [inHistory, prompt] };
+      await hooks[hook](afterHistory);
+      expect(afterHistory.messages).toEqual([inHistory, system(saveNote), prompt]);
+      expect(afterHistory.messages[1].content[0].text).not.toContain('<system-update>');
+      expect(afterHistory.system).toEqual([base]);
+
+      const afterCombined = { agent: 'plan', system: [base], messages: [combined, prompt] };
+      await hooks[hook](afterCombined);
+      expect(afterCombined.messages).toEqual([combined, system(saveNote), prompt]);
+
+      const leaving = system(`${dated.content[0].text}\n\nYou are no longer the Plan agent, so you are NO LONGER in Plan mode.`);
+      const afterLeaving = { agent: 'build', system: [base], messages: [dated, leaving, prompt] };
+      await hooks[hook](afterLeaving);
+      expect(afterLeaving.messages).toEqual([dated, leaving, prompt]);
+
+      const afterInstructions = { agent: 'plan', system: [base, instructions], messages: [prompt] };
+      await hooks[hook](afterInstructions);
+      expect(afterInstructions.system).toEqual([base, instructions, { type: 'text', text: saveNote }]);
+      expect(afterInstructions.messages).toEqual([prompt]);
+
+      // OpenCode keeps a session's first system prompt, so a session that began
+      // in Plan mode, left it and came back carries the text in both places and
+      // the system prompt gets its note on every turn, unchanged between turns.
+      const both = { agent: 'plan', system: [base, instructions], messages: [inHistory, prompt] };
+      await hooks[hook](both);
+      expect(both.messages).toEqual([inHistory, system(saveNote), prompt]);
+      expect(both.system).toEqual([base, instructions, { type: 'text', text: saveNote }]);
     }
-    const ordinary = { agent: 'build', messages: [prompt] };
+    const ordinary = { agent: 'build', system: [base], messages: [prompt] };
     await hooks.context(ordinary);
-    expect(ordinary.messages).toEqual([prompt]);
+    expect(ordinary).toEqual({ agent: 'build', system: [base], messages: [prompt] });
 
     await runtime.materializePlugin({ includeKnowledge: false });
     const withoutKnowledge = [];
     const hooksOff = {};
     await loadTools(dataDir, 'knowledge-plan-store-off', hooksOff, [], withoutKnowledge);
     for (const hook of ['context', 'compaction', 'generate']) {
-      const draft = { agent: 'plan', messages: [reminder, prompt] };
-      await hooksOff[hook]?.(draft);
-      expect(draft.messages).toEqual([reminder, prompt]);
+      for (const messages of [[wrapped, prompt], [inHistory, prompt], [prompt]]) {
+        const draft = { agent: 'plan', system: [base, instructions], messages };
+        await hooksOff[hook]?.(draft);
+        expect(draft).toEqual({ agent: 'plan', system: [base, instructions], messages });
+      }
     }
     expect(withoutKnowledge.length).toBeGreaterThan(0);
     expect(withoutKnowledge.some(({ description }) => description.includes('~/.opencode/plan'))).toBe(false);

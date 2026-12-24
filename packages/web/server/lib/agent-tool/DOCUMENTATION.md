@@ -315,7 +315,10 @@ both settings are `false`.
   browser panel fetched it instead and said they had no browser
   (`scripts/tool-use-bench`). The line also carries a use the session guidance
   does not state, where it is always seen, rather than only in the tool
-  description the agent reads after choosing the tool. Names and paths stay as
+  description the agent reads after choosing the tool. OpenCode 2.6.7 lists a
+  tool by the first sentence of its own description and leaves its namespace
+  line out of the prompt, so that sentence carries the use too (see the plan
+  entry below). Names and paths stay as
   they are: agents call `tools.openchamber(...)` straight from the session
   guidance, and both a control tool renamed into a shared namespace and one
   with the other tools nested under it made them stop calling it.
@@ -545,28 +548,70 @@ first thing (2026-10-02). The tool descriptions carried a second copy of each
 trigger, which cost about 2,000 characters per request and pushed two of them
 past the 2048-character cut.
 
-### Why the place to save a plan is in the catalog line, the description and a note after the reminder
+### Why the place to save a plan is in the catalog line, the first sentence of the description and a note beside the Plan mode text
 
-OpenCode's Plan mode reminder names `~/.opencode/plan` as the only place for
-plan files, and the Project knowledge panel does not read it. An agent asked to
-save a plan followed the reminder with its file tools and never opened the
+OpenCode's Plan mode text names `~/.opencode/plan` as the only place for plan
+files, and the Project knowledge panel does not read it. An agent asked to
+save a plan followed that text with its file tools and never opened the
 knowledge tool's description (#7465). So the destination sits in the tool's
 `toolNamespaces` catalog entry, in view before a tool is chosen and shared by
-the managed plugin and the bridge for an external OpenCode. The description
-repeats it for an agent without `execute`, which sees no catalog. The catalog
-alone was not enough: the reminder says "write them only in", and
-`glm-5.3-flash` still wrote a file in two of five saves. So both plugins' session
-`context`, `compaction` and `generate` hooks put a short note after each Plan mode reminder in the request
-(eight of eight saves went to Project knowledge, and eight of eight requests for
-a file to the folder). In the system prompt the same note missed one of eight.
-The note follows reminders in history whichever agent runs now, so leaving Plan
-mode keeps the cached prefix, and OpenCode's compaction and `generate` requests,
-which reuse a turn's cached prefix, carry the same note. All of it leaves Plan mode's folder to a user who
-asks for a file, and goes when the tool is off. The reminder itself stays as
-OpenCode writes it: OpenCode finds it in the history by its exact text and
-appends another when it is gone. The note matches only the reminder's opening
-line, in `<system-update>` or, before OpenCode 2.4, `<system-reminder>`; should
-that change, the catalog line remains.
+the managed plugin and the bridge for an external OpenCode. OpenCode 2.6.7
+does not show that entry for this tool. Its prompt lists the tool by the first
+sentence of the tool's own description, so that sentence carries the
+destination as well, and the rest of the description repeats it for an agent
+without `execute`, which sees no catalog. The sentence says "save or revise".
+Asked to revise a plan in Project knowledge, an agent refused and wrote a
+second file in the Plan mode folder (#9525), and `save` with the plan's id and
+`expected` replaces a plan whole.
+
+The catalog alone was not enough. The reminder says "write them only in", and
+`glm-5.3-flash` still wrote a file in 2 of 5 saves. So both plugins' session
+`context`, `compaction` and `generate` hooks put a short note beside the Plan
+mode text in each request. After a Plan mode reminder in the history, 8 of 8
+saves went to Project knowledge and 8 of 8 requests for a file to the folder.
+In the system prompt the same note missed 1 of 8, so a reminder in the history
+gets its own note after it. OpenCode 2.6.7 sends the Plan mode text in three
+shapes, and the note takes the shape of what it follows:
+
+- A user message that opens with `<system-update>` or, before OpenCode 2.4,
+  `<system-reminder>` gets a user message in `<system-update>` tags.
+- A system message in the history, which is how 2.6.7 sends the text after a
+  switch to Plan mode, gets a plain system message. OpenCode wraps system
+  messages in `<system-update>` itself for a model without native system
+  messages, so tags of the note's own would nest. OpenCode also joins every
+  instruction block that changed in a turn into one such message, separated by
+  blank lines, and the agent block comes last. A switch to Plan mode in the
+  turn the date changed, a tool came on or the environment changed therefore
+  sends that text first and the Plan mode text after it.
+- The system prompt of a session that began in Plan mode gets a new last part.
+  The existing parts stay as they are, because OpenCode keeps each instruction
+  source's text in the metadata of its part.
+
+OpenCode 2.6.7 keeps a session's first system prompt for the whole session, so
+a session that began in Plan mode still carries the Plan mode text after a
+switch to Build and back. The helper appends the note on every request whose
+system prompt carries that text, whichever agent runs now, so the system
+message is the same on every turn and the cached prefix stays valid. After a
+switch back to Plan mode a request holds the note twice, once in the system
+prompt and once after the new reminder, about 300 characters. A guard that
+skipped the system prompt once the history had a note dropped it from the
+system prompt on that turn and changed the cached prefix. Compaction and
+`generate` requests, which reuse a turn's cached prefix, carry the same note.
+The helper reads `draft.system` without a guard: the plugin types of OpenCode
+2.2.4, the minimum, and of 2.5.1 declare it on all three drafts, and 2.6.7
+passed it to each.
+
+The note leaves Plan mode's folder to a user who asks for a file, and goes when
+the tool is off. The Plan mode text says to discuss a plan in the conversation,
+and saving every plan would change what Plan mode does for everyone, so the note
+names only a plan the user asks to save or revise. What a model does with a
+plain request for a plan is its own call. The Plan mode text itself stays as
+OpenCode writes it: OpenCode finds the reminder
+in the history by its exact text and appends another when it is gone. The
+helper matches the opening line, `You are in Plan mode.`, at the start of any
+line of a system message or system prompt part, and at the start of the text
+inside a user message's wrapper tags; should that change, the catalog line and
+the first sentence of the description remain.
 
 ### Why the terminal is its own tool, off by default
 
