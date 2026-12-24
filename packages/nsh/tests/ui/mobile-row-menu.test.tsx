@@ -31,6 +31,8 @@ describe("MobileRowMenu", () => {
     test(`the fixtures have React's heights and fills (${scheme})`, async () => {
       const app = await openUnit(unit, { colorScheme: scheme });
       await app.waitFor(selector(`${opened}-rename`));
+      // React's fixture presses Home too: a menu opened without the pointer highlights no item.
+      await app.keyboard.press("home");
       expectHeightsAndFills(app, withoutFocusLayer(react, [`${opened}-rename`]));
       for (const state of mobileRowMenuStates) {
         expect(app.shows(selector(`${state.id}-rename`))).toBe(state.defaultOpen === true);

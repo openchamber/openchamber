@@ -1,5 +1,5 @@
-import { cleanup, keymap, signal, View } from "nsh";
-import type { JSX } from "nsh";
+import { cleanup, inputModality, keymap, signal, View } from "nsh";
+import type { JSX, ViewRef } from "nsh";
 import { ContextMenu as BaseContextMenu } from "nsh/base";
 
 import {
@@ -28,6 +28,30 @@ export type ContextMenuProps = {
   testID?: string;
 };
 
+function MenuFocusOnKeyboardOpen(props: { fromKeyboard: () => boolean; children?: JSX.Element }) {
+  const focusable = signal(false);
+  let node: ViewRef | undefined;
+  let settled = false;
+  return (
+    <View
+      ref={(view) => { node = view; }}
+      focusable={focusable()}
+      onFocusIn={() => {
+        if (settled) return;
+        settled = true;
+        if (!props.fromKeyboard()) return;
+        focusable.set(true);
+        const focusMenuOnceItemHasNotedItsFocus = () => node?.focus();
+        queueMicrotask(focusMenuOnceItemHasNotedItsFocus);
+      }}
+      onBlur={() => focusable.set(false)}
+      class="shrink-0 focus-visible:outline-none"
+    >
+      {props.children}
+    </View>
+  );
+}
+
 export function ContextMenu(props: ContextMenuProps) {
   const own = signal(false);
   const open = () => props.open ?? own();
@@ -36,6 +60,7 @@ export function ContextMenu(props: ContextMenuProps) {
     props.onOpenChange?.(next);
   };
   const tooltipScope = useMenuWindowDismiss(open, () => setOpen(false));
+  let byPointer = false;
   let unbind: (() => void) | undefined;
   cleanup(() => unbind?.());
   return (
@@ -48,7 +73,11 @@ export function ContextMenu(props: ContextMenuProps) {
       alignOffset={props.alignOffset ?? 2}
       margin={5}
       collisionSide="shift"
-      onOpenChange={({ open: next }) => setOpen(next)}
+      onOpenChange={({ open: next }) => {
+        byPointer = next && inputModality() !== "keyboard";
+        setOpen(next);
+      }}
+      onClose={() => { byPointer = false; }}
       popupClass={`${DROPDOWN_MENU_POPUP_CLASS} origin-top-left rtl:origin-top-right ${props.popupClass ?? ""}`}
       popupStartingClass={DROPDOWN_MENU_POPUP_STARTING_CLASS}
       popupEndingClass={DROPDOWN_MENU_POPUP_ENDING_CLASS}
@@ -77,7 +106,9 @@ export function ContextMenu(props: ContextMenuProps) {
       }
     >
       <MenuTooltipScope.Provider value={tooltipScope}>
-        <DropdownMenuNavigation open={open}>{props.children}</DropdownMenuNavigation>
+        <DropdownMenuNavigation open={open}>
+          <MenuFocusOnKeyboardOpen fromKeyboard={() => !byPointer}>{props.children}</MenuFocusOnKeyboardOpen>
+        </DropdownMenuNavigation>
       </MenuTooltipScope.Provider>
     </BaseContextMenu>
   );

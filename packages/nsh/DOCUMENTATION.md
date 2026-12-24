@@ -386,6 +386,12 @@ The chips of `SettingsChipGroup` open their hint on hover and on keyboard focus.
 
 `SessionWorkSettings` returns its view directly. As a render function it would rebuild the day picker after a choice, and the picker would lose the focus it gets back. `OpenChamberPage` passes its sections `liveProps` for the same reason: spreading a changing object rebuilds the section and drops the focus inside it.
 
+### Focus of a context menu opened from the keyboard
+
+`nsh/base` opens a context menu from the keyboard with the focus on its first item. React's menu takes the focus itself, so no item is highlighted until an arrow key moves there. `src/ui/context-menu.tsx` passes that first focus on to the menu, in a microtask, so the item notes the focus before it notes losing it. After a right click nothing is focused, and the first arrow key goes straight to an item.
+
+Shift+F10 on the trigger itself sets `open`. On a control inside the trigger, and for the Menu key, the base opens the menu and reports it through `onOpenChange`, as it does a right click; `inputModality()` tells the two apart.
+
 ### Why a button and a select fill differently on focus
 
 React lays `--interactive-hover` over a button's own fill while the button has visible keyboard focus, and that overlay replaces the hover one. Neutral, outline and secondary buttons hover with the same overlay, so `src/ui/button.tsx` gives them their hover token on focus, also while pressed; the other variants, and a button whose caller sets its own background, take `FOCUS_FILL`. A caller's own `focus-visible:bg-*` wins.

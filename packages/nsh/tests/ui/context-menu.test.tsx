@@ -26,6 +26,33 @@ describe("ContextMenu", () => {
     expect(app.shows("id:item-rename")).toBe(true);
   });
 
+  for (const [key, first] of [["down", "item-rename"], ["up", "item-delete"]] as const) {
+    test(`Shift+F10 highlights no item until ${key} goes to ${first}`, async () => {
+      const app = await openUnit("context-menu");
+      const highlighted = () => ["item-rename", "item-archive", "item-share", "item-delete"].filter((id) => app.viewStyle(`id:${id}`)?.backgroundColor);
+      await app.keyboard.press("tab");
+      await app.keyboard.press("shift+f10");
+      await app.waitFor("id:item-rename");
+      expect(highlighted()).toEqual([]);
+      await app.keyboard.press(key);
+      expect(highlighted()).toEqual([first]);
+    });
+  }
+
+  test("after a right click was dismissed, Shift+F10 still highlights no item", async () => {
+    const app = await openUnit("context-menu");
+    await app.rightClick("id:trigger");
+    await app.keyboard.press("escape");
+    await app.waitFor("id:item-rename", { state: "gone" });
+    await app.keyboard.press("tab");
+    await app.keyboard.press("shift+f10");
+    await app.waitFor("id:item-rename");
+    expect(app.viewStyle("id:item-rename")?.backgroundColor ?? null).toBe(null);
+    await app.keyboard.press("down");
+    await app.keyboard.press("enter");
+    expect(probeCount(app, "select:rename")).toBe(1);
+  });
+
   test("the second Down after a right click selects the second enabled item", async () => {
     const app = await openUnit("context-menu", {}, { nearBottom: "true" });
     await app.rightClick("id:trigger");

@@ -81,6 +81,17 @@ describe("TerminalView", () => {
     expect(probeCount(app, "close:t2")).toBe(1);
   });
 
+  test("a right-clicked tab's menu highlights no item until the first Down goes to Rename", async () => {
+    const app = await open("tabs");
+    await app.rightClick(part("tabs-strip-t1"));
+    const fill = () => app.viewStyle(part("tab-menu-rename"))?.backgroundColor ?? null;
+    expect(fill()).toBe(null);
+    await app.keyboard.press("down");
+    expect(fill()).not.toBe(null);
+    await app.keyboard.press("enter");
+    expect(app.shows(part("rename"))).toBe(true);
+  });
+
   test("a single-terminal runtime has no tab header", async () => {
     const app = await open("single");
     expect(app.count(part("header"))).toBe(0);

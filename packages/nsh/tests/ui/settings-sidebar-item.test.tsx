@@ -103,6 +103,11 @@ describe("SettingsSidebarItem", () => {
     for (let stop = 0; stop < 3; stop += 1) await app.keyboard.press("tab");
     await app.keyboard.press("shift+f10");
     await app.waitFor(id(`${desktop}-context-action-0`));
+    // As in React, no item is highlighted until an arrow key moves there.
+    const fill = () => app.viewStyle(id(`${desktop}-context-action-0`))?.backgroundColor ?? null;
+    expect(fill()).toBe(null);
+    await app.keyboard.press("down");
+    expect(fill()).not.toBe(null);
     expect(probeCount(app, `${desktop}:select`)).toBe(0);
   });
 
