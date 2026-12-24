@@ -314,6 +314,9 @@ class Place:
         if code and killed_for_memory(ended):
             say_killed("the kernel stopped this command")
             return KILLED
+        if why := line.no_result(self, bool(code), not ended.exists()):
+            say_killed(why)
+            return KILLED
         return code
 
     def quiet(self, name, command, cwd=REPO):
@@ -321,7 +324,7 @@ class Place:
         log.parent.mkdir(exist_ok=True)
         with log.open("wb") as output:
             code = self.run(command, cwd, stdout=output, stderr=output)
-        if code == KILLED and killed_for_memory(self.folder / "ended"):
+        if code == KILLED and (killed_for_memory(self.folder / "ended") or line.no_result(self)):
             sys.exit(KILLED)
         if code:
             print(f"FAILED {name}\n" + "\n".join(log.read_text(errors="replace").splitlines()[-60:]), flush=True)
@@ -850,6 +853,13 @@ def unit_seconds(name):
     return 0
 
 
+def freeze(name, still):
+    """Stops all processes of a unit where they are, or lets them go on. systemctl can stop such a unit too."""
+    folder = slice_folder() if slice_for(name) == "nshbuilds.slice" else slice_folder() / slice_for(name)
+    with contextlib.suppress(OSError):  # It hasn't started yet or is over.
+        (folder / f"{name}.service" / "cgroup.freeze").write_text("1" if still else "0")
+
+
 def spare():
     """GiB kept free for the few commands that take more than usual for a moment. Those let in took up to 8 more within a minute
     on BB, in one of a hundred minutes; most of that was still to come and is counted there."""
@@ -859,7 +869,7 @@ def spare():
 
 
 line = admission.Line(build, lambda: memory_left(), lambda: spare(), lambda name: unit_memory(name), lambda name: unit_seconds(name),
-                      lambda: beyond_limit())
+                      lambda: beyond_limit(), lambda name, still: freeze(name, still), lambda *names: stop_unit(*names))
 
 
 ASKING = []
@@ -1246,6 +1256,9 @@ def test(place, files):
                 [*_, report] = sorted(reports(place, begun))
                 clean_answers(place, report)
                 failed = runner(place, [*nsh, "--answered", str(report)], place.read()["tip"], False)
+            if line.no_result(place):  # What came out differently is no race then, and the next record would take it for one.
+                for note in (ROOT / "test-reports" / place.name).glob("*/racy.json"):
+                    note.unlink(missing_ok=True)
             whole = failed in (0, 1, 5) and bool(reports(place, begun))
             # A test stops at its first wrong box. The author gets them all at once, also those of a known failure.
             if whole and (more or len(nsh) <= 3) and (red := failures(reports(place, begun))) and differences(place, "--tests", *red) == KILLED:
@@ -1348,7 +1361,7 @@ def clean_run(place, tip, asked):
             code = clean.run(shlex.join(["python3", "-B", "tools/nsh-lab/loop/tests/run.py", "--clean", str(clean.folder / "ask.json"), "--jobs", str(jobs)]),
                              limits=("-p", "OOMPolicy=continue"))
             found = sorted((ROOT / "test-reports" / name).glob("*/answers.json"))
-            if code or not found:
+            if code or not found or line.no_result(place):  # Everybody on this base would get the answer.
                 print("The run on the clean base broke off", flush=True)
                 return {}
             return json.loads(found[-1].read_text())
@@ -1465,6 +1478,9 @@ def lost_stand(place, sides):
         stand = place.folder / "stands" / side
         if subprocess.run(["systemctl", "--user", "is-active", "--quiet", f"{place.unit}-stand-{side}.service"], env=user_env(), check=False).returncode == 0:
             continue
+        if why := line.no_result(place):
+            say_killed(why)
+            return KILLED
         if killed_for_memory(stand / "ended", 10):
             say_killed(f"the kernel stopped the server of {side}")
             return KILLED
@@ -1482,6 +1498,9 @@ def stands_ready(place, sides):
         if lost := lost_stand(place, sides):
             return lost
         if time.time() > end:
+            if why := line.no_result(place):
+                say_killed(why)
+                return KILLED
             sys.exit(f"The servers did not start in 240s. See {place.folder}/stands/*/pages.log")
         time.sleep(0.1)
     print(f"Waited {time.time() - started:.0f}s more for the servers", file=sys.stderr, flush=True)

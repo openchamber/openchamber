@@ -217,13 +217,117 @@ class MemoryTests(unittest.TestCase):
         with mock.patch.object(self.worker, "unit_memory", lambda name: 0):
             # The last two: the machine has 1 GiB beyond the limit, or less than the limit.
             for left, need, beyond, over in ((29, 2.8, 9, 3), (34, 5, 9, 3), (34, 6, 9, 3), (20, 1.5, 9, 3), (29, 1, 1, 1), (29, 1, -4, 0)):
-                line = self.worker.admission.Line(self.worker.build, lambda: left, lambda: 6.8, lambda name: 0, lambda name: 0, lambda: beyond)
+                line = self.worker.admission.Line(self.worker.build, lambda: left, lambda: 6.8, lambda name: 0, lambda name: 0, lambda: beyond, None, None)
                 rows = []
                 while len(rows) < 100 and left - line.still_to_come(rows) - line.spare() >= need:
                     rows.append({**self.row(need), "units": ["a"], "settles": 60})
                 self.assertGreater(len(rows), 1)
                 self.assertLessEqual(len(rows) * need, left + over)
                 self.assertGreater((len(rows) + 1) * need, left + over, "and it uses all of that")
+
+    def test_the_newest_commands_pause_while_memory_runs_out(self):
+        now = [1000.0]
+        def command(kind, since, **more):
+            return dict(kind=kind, place=kind, since=since, peak=1, using=1, pauses=kind not in self.worker.admission.NEVER, **more)
+        rows = [command("rust", 1), command("types", 2), command("pair", 3), command("pages", 4), command("gate", 2.5)]
+        old_kit = dict(kind="rust", place="old", since=9)
+        self.line.live.mkdir(parents=True)
+        def second(left, later=1):
+            now[0] += later
+            self.left = left - 7  # The fake machine adds the spare part.
+            with mock.patch.object(self.line, "running", lambda: [*map(dict, rows), old_kit]), mock.patch.object(self.worker.admission.time, "time", lambda: now[0]):
+                for row in rows:
+                    self.line.paused(row["place"], row)
+            return [row["place"] for row in rows if "paused" in row]
+        self.assertEqual(second(4), [])
+        self.assertEqual(second(3.9), ["gate"], "the newest, but not the pair, open pages or a kit that can't")
+        self.assertEqual(second(3.7), ["gate"], "it shrinks no further")
+        self.assertEqual(second(3.2), ["rust", "types", "gate"], "a fast fall holds several at once")
+        self.assertEqual(second(5.9), ["rust", "types", "gate"])
+        self.assertEqual(second(6), ["types", "gate"], "the oldest goes on first")
+        self.assertEqual(second(9), ["types", "gate"], "the next one only when that shows")
+        self.assertEqual(second(9, 5), ["gate"])
+        self.assertEqual(second(3.5), ["gate"], "nor does one that just went on pause again at once")
+        self.assertEqual(second(3.5, 5), ["types", "gate"], "after a rise the guard works as before")
+        self.assertEqual(second(5, 115), ["types"], "it may hold what others wait for")
+        self.assertFalse([row for row in rows if "stopped" in row])
+        second(0.5)
+        self.assertEqual([row["place"] for row in rows if "stopped" in row], ["types"])
+        rows[:] = [command("rust", 0), *(command("types", since, paused=now[0]) for since in (1, 2, 3))]
+        self.assertEqual([len(second(3.9, later)) for later in (121, 1, 5, 5)], [2, 2, 1, 0], "after a long pause too they go on one by one")
+        rows[:] = [command("types", 1, paused=now[0]), command("pages", 2)]
+        old_kit["kind"] = "pages"
+        self.assertEqual(second(1.5), [], "nothing else runs")
+        rows[:] = [command("pair", 1), command("record", 2)]
+        self.assertEqual(second(3.9), ["pair"], "a record never does")
+        said = [json.loads(line)["now"] for line in self.line.log.with_name("pauses.jsonl").read_text().splitlines()]
+        self.assertEqual((said[:4], said.count("stopped")), (["paused"] * 3 + ["goes on"], 1))
+        self.line.log = self.root / "full/disk"
+        self.assertEqual(second(9, 5), [], "a log that can't be written keeps nobody")
+
+    def test_a_pause_reaches_the_units_and_ends_with_the_command(self):
+        frozen, place, pause = {}, SimpleNamespace(name="chat", unit="nsh-loop-chat"), [True]
+        def until(still):
+            deadline = time.time() + 20
+            while time.time() < deadline and frozen.get("nsh-loop-chat_command") is not still:
+                threading.Event().wait(0.1)
+            self.assertIs(frozen.get("nsh-loop-chat_command"), still)
+        with mock.patch.object(self.worker, "freeze", frozen.__setitem__), mock.patch.object(self.line, "paused", lambda *_: pause[0]):
+            for ends in (lambda: pause.__setitem__(0, False), lambda: self.line.leave(place)):
+                pause[0] = True
+                self.worker.wait_for_memory("types", place)
+                until(True)
+                ends()
+                until(False)
+            self.assertIn("stands still until others end", self.said.getvalue())
+            self.assertEqual(self.line.past("types"), [], "a pause is no part of a curve")
+            # A killed one can't let its units go on, so whoever looks next does.
+            (self.line.reserved / "1-dead").write_text(json.dumps(dict(units=["nsh-loop-chat_command"])))
+            frozen["nsh-loop-chat_command"] = True
+            self.line.running()
+            self.assertIs(frozen["nsh-loop-chat_command"], False)
+
+    def test_a_command_in_whose_unit_the_lab_itself_runs_never_pauses(self):
+        with mock.patch.object(Path, "read_text", lambda _: "0::/user.slice/nshbuilds.slice/nsh-loop-tip_1.service\n"):
+            self.assertEqual([self.worker.admission.holds_me(unit) for unit in ("nsh-loop-tip_1", "nsh-loop-tip_1_command", "nsh-loop-tip")], [True, False, False])
+        for mine in (True, False):
+            place = SimpleNamespace(name="chat", unit="nsh-loop-chat")
+            with mock.patch.object(self.worker.admission, "holds_me", lambda _: mine):
+                self.worker.wait_for_memory("tip", place)
+            self.assertIs(place.reserved[2]["pauses"], not mine)
+            self.line.leave(place)
+
+    def test_a_failure_after_a_pause_is_no_result(self):
+        place = self.worker.Place(self.root / "work/chat", "chat")
+        place.folder.mkdir(parents=True)
+        def run(code, ended=True, **row):
+            place.reserved = None, None, row, None, None
+            with mock.patch.object(place, "inside", lambda *command: command), contextlib.redirect_stdout(io.StringIO()) as said, \
+                    mock.patch.object(self.worker.subprocess, "run", lambda *_, **__: ended and (place.folder / "ended").write_text("exit-code") and None or SimpleNamespace(returncode=code)):
+                return place.run("true"), "KILLED FOR MEMORY" in said.getvalue()
+        self.assertEqual(run(1, kind="pair", stood=True), (3, True))
+        self.assertEqual(run(0, kind="pair", stood=True), (0, False))
+        self.assertEqual(run(1, kind="types", stood=True), (1, False), "a compiler's errors don't come from a pause")
+        self.assertEqual(run(1, ended=False, kind="types", stood=True), (3, True), "the pause met its last moment")
+        self.assertEqual([run(code, kind="types", stopped=True) for code in (1, 0)], [(3, True)] * 2, "systemd calls a stopped unit a success")
+        self.assertEqual(run(1, kind="pair"), (1, False))
+
+    def test_an_answer_of_the_clean_base_after_a_pause_is_not_kept(self):
+        worker, name = self.worker, self.worker.clean_name(SimpleNamespace(name="chat"))
+        folder = worker.WORK / name
+        def ran(*_, **__):
+            answers = worker.ROOT / "test-reports" / name / "1/answers.json"
+            answers.parent.mkdir(parents=True)
+            answers.write_text('{"a": 1}')
+            return 0
+        def opened(*_):
+            folder.mkdir(parents=True)
+            return SimpleNamespace(folder=folder, read=lambda: {"tip": "tip"}, run=ran, close=lambda: worker.shutil.rmtree(folder))
+        worker.WORK.mkdir(parents=True, exist_ok=True)
+        with mock.patch.object(worker, "open_place", opened), contextlib.redirect_stdout(io.StringIO()):
+            for more, answers in (({}, {"a": 1}), ({"stood": True}, {}), ({"stopped": True}, {})):
+                place = SimpleNamespace(name="chat", reserved=(None, None, {"kind": "test", **more}, None, None))
+                self.assertEqual(worker.clean_run(place, "tip", {}), answers, more)
 
     def test_what_was_let_in_counts_until_its_process_ends(self):
         other = self.holder("types_ui")

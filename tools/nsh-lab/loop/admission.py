@@ -34,6 +34,15 @@ TOGETHER = 0.5
 # the time, the commands held 27 GiB of 34 at most. Only as far as the machine has room beyond the limit: there Linux would stop
 # anything, a landing too. Back to 0 if `oom_kill` rises in memory.events of nshbuilds.slice or in /proc/vmstat.
 SELDOM = 3
+# Under TIGHT GiB the newest command pauses, and one more for each STEP below that. On 24 December memory rose by 1.5 GiB in a second
+# at most. A pause gives nothing back, but the others end meanwhile, and Linux need not choose whom to kill. The oldest goes on
+# once EASY is free, one every GAP seconds, and any after LONG: it may hold what a running one waits for. Under LAST the newest
+# that pauses is stopped, which does give memory back.
+TIGHT, STEP, EASY, LAST, GAP, LONG = 4, 0.3, 6, 1, 5, 120
+# These watch the clock, so they pause after all others, and a failure after a pause is no result.
+BY_THE_CLOCK = "pair", "recapture", "test"
+# Open pages do nothing. A test record would keep a failure that only the pause made.
+NEVER = "pages", "record"
 # The processors of a command that has just started are not in the measured load yet.
 FRESH = 15
 # A new tip goes before all others: until it is there, everybody works on an old one. A replay of a landed pair and a record let
@@ -54,9 +63,18 @@ def ticks():
     return sum(spent) - spent[3] - spent[4], sum(spent)
 
 
+def holds_me(unit):
+    """A new base is made in the unit that this very process runs in. Such a one could never let itself go on."""
+    with contextlib.suppress(FileNotFoundError):
+        return f"/{unit}.service" in Path("/proc/self/cgroup").read_text()
+    return False
+
+
 class Line:
-    def __init__(self, build, left, spare, held, used, beyond):
-        """`left` and `spare` in GiB, `held` the GiB of a unit, `used` its processor seconds, `beyond` the GiB free beyond the limit."""
+    def __init__(self, build, left, spare, held, used, beyond, freeze, stop):
+        """`left` and `spare` in GiB, `held` the GiB of a unit, `used` its processor seconds, `beyond` the GiB free beyond the limit.
+        `freeze` holds a unit where it is, or lets it go on. `stop` ends units."""
+        self.freeze, self.stop = freeze, stop
         self.build, self.left, self.spare, self.held, self.used, self.beyond = build, left, spare, held, used, beyond
         self.reserved, self.waiting, self.history = build.SLOTS / "memory-reserved", build.LINE / "room", build.SLOTS / "used"
         self.live, self.load, self.log = build.SLOTS / "memory-live", build.SLOTS / "load.json", build.SLOTS / "waits.jsonl"
@@ -104,9 +122,60 @@ class Line:
                 except BlockingIOError:
                     rows.append({"using": 0, **json.loads(file.read()), **self.measured(path.name)})
                 else:
+                    # Killed during a pause it left its units standing, and nobody else would let them go on.
+                    with contextlib.suppress(ValueError, KeyError):
+                        self.go_on(json.loads(file.read())["units"])
                     path.unlink(missing_ok=True)
                     (self.live / path.name).unlink(missing_ok=True)
         return rows
+
+    def go_on(self, units):
+        for unit in units:
+            self.freeze(unit, False)
+
+    def paused(self, name, row):
+        """Whether this command stands still for the next second. Everybody asks for themselves and finds the same answer."""
+        was, now = "paused" in row, time.time()
+        if not row["pauses"] or not was and self.left() >= TIGHT:
+            return False
+        with self.locked():
+            left, rows = self.left(), self.running()
+            going = [other for other in rows if "paused" not in other and other.get("kind") != "pages"]
+            # Kits from before this one tell nothing about pauses.
+            may = sorted((other for other in rows if other.get("pauses")), key=lambda other: (other["kind"] in BY_THE_CLOCK, -other["since"]))
+            still = [other for other in may if "paused" in other]
+            def mine(some):
+                return bool(some) and (some[0]["place"], some[0]["since"]) == (row["place"], row["since"])
+            newer = next((number for number in range(len(may)) if mine(may[number:])), len(may) + TIGHT / STEP)
+            if was:
+                lately = any(now - other.get("resumed", 0) < GAP for other in going)
+                if not going or not lately and (now - row["paused"] > LONG or left >= EASY and mine(still[-1:])):
+                    del row["paused"]
+                    row["resumed"] = now
+                elif left < LAST and mine(still):
+                    row["stopped"] = True  # The next one waits until this one is gone and its memory back.
+            elif len(going) > 1 and now - row.get("resumed", 0) >= GAP and left < TIGHT - STEP * newer:
+                row["paused"] = now
+            if was != ("paused" in row) or "stopped" in row:
+                self.tell(name, row)
+                with contextlib.suppress(OSError), self.log.with_name("pauses.jsonl").open("a") as log:
+                    log.write(json.dumps(dict(t=round(now, 1), kind=row["kind"], place=row["place"], now="stopped" if "stopped" in row else "goes on" if was else "paused",
+                                              left=round(left, 2), going=len(going), still=len(still))) + "\n")
+        return "paused" in row
+
+    def no_result(self, place, failed=True, cut=False):
+        """Why the end of this command says nothing about the edit, if so. systemd reports success for one that was stopped,
+        and a failure for one that a pause met at its very end: that one is `cut`, without a note of how it ended."""
+        row = (getattr(place, "reserved", None) or (0, 0, {}))[2]
+        if "stopped" in row:
+            return "the lab stopped this command, the newest one"
+        if failed and row.get("stood") and (cut or row["kind"] in BY_THE_CLOCK):
+            return "this command stood still for a while and may have missed a time limit"
+
+    def tell(self, name, row):
+        with contextlib.suppress(OSError):  # A full disk must not end the measuring.
+            self.build.write(self.live / name, json.dumps({"peak": round(row["peak"], 2), "using": round(row["using"], 2),
+                                                           **{key: row[key] for key in ("pauses", "paused", "resumed") if key in row}}))
 
     def measured(self, name):
         with contextlib.suppress(FileNotFoundError):
@@ -270,7 +339,7 @@ class Line:
         self.live.mkdir(exist_ok=True)
         (self.live / path.name).unlink(missing_ok=True)
         part.replace(path)
-        row.update(peak=0, using=0)
+        row.update(peak=0, using=0, pauses=row["kind"] not in NEVER and not any(map(holds_me, units)))
         over = threading.Event()
         thread = threading.Thread(target=self.watch, args=(self.live / path.name, row, over), daemon=True)
         place.reserved = held, path, row, over, thread
@@ -281,7 +350,8 @@ class Line:
         """Measures the command while it runs."""
         def spent():
             return time.monotonic(), sum(map(self.used, row["units"]))
-        first = last = spent()
+        first, held = spent(), False
+        last = first
         while not over.wait(1):
             now = spent()
             # A unit that ended takes its count along.
@@ -296,8 +366,23 @@ class Line:
             curve = row.setdefault("curve", [])
             curve += [0] * (part + 1 - len(curve))
             curve[part] = max(curve[part], memory)
-            with contextlib.suppress(OSError):  # A full disk must not end the measuring.
-                self.build.write(path, json.dumps(dict(peak=round(row["peak"], 2), using=round(row["using"], 2))))
+            self.tell(path.name, row)
+            still = False
+            with contextlib.suppress(OSError):
+                still = "stopped" in row or self.paused(path.name, row)
+            if "stopped" in row:
+                with contextlib.suppress(OSError):  # Without memory for one more process it is tried again in a second.
+                    self.stop(*row["units"])
+            elif still:
+                for unit in row["units"]:  # Every second, for those that started since.
+                    self.freeze(unit, True)
+            elif held:
+                self.go_on(row["units"])
+            if still != held:
+                with contextlib.suppress(OSError):  # Nobody may read it any more.
+                    print("The machine has almost no memory left, so this command stands still until others end" if still else "This command goes on", file=sys.stderr, flush=True)
+            held = still
+            row["stood"] = row.get("stood", False) or still
 
     def leave(self, place):
         if not (reserved := getattr(place, "reserved", None)):
@@ -307,7 +392,9 @@ class Line:
         held, path, row, over, thread = reserved
         over.set()
         thread.join(5)
-        if row["peak"] and row.get("seconds", 0) >= 2:
+        if row.get("stood"):
+            self.go_on(row["units"])
+        if row["peak"] and row.get("seconds", 0) >= 2 and not row.get("stood"):  # A pause is no part of a curve.
             self.history.mkdir(parents=True, exist_ok=True)
             with self.locked():
                 rows = self.past(row["kind"])[1 - KNOWN:]
