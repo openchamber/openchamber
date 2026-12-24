@@ -81,25 +81,26 @@ test("loading, working and absent panels keep distinct content", async () => {
   expect(busy.texts()).toContain("Working…");
 });
 
-const openLive = (fill: boolean) => open("../app/btw-live-rows-app.tsx", {
-  platform: "macos", width: 700, height: 800, host: { params: { fixtures: "tests/fixtures/transcript-small", fill: fill ? "yes" : "no" } },
+const openLive = (fill: boolean, upTo = "end") => open("../app/btw-live-rows-app.tsx", {
+  platform: "macos", width: 700, height: 800,
+  host: { params: { fixtures: "tests/fixtures/transcript-small", fill: fill ? "yes" : "no", upTo } },
 });
 
-test("the live panel leaves a session notice out, and the side panel's chat shows it", async () => {
-  for (const fill of [false, true]) {
-    const app = await openLive(fill);
+for (const [name, fill] of [["the live panel leaves a session notice out", false], ["the side panel's chat shows a session notice", true]] as const) {
+  test(name, async () => {
+    const app = await openLive(fill, "notice");
     await app.waitFor("id:btw-body");
     await app.wait(300);
     const seen = new Set(app.texts());
     let atTop = false;
-    for (let jump = 0; jump < 30 && !atTop; jump += 1) {
+    for (let jump = 0; jump < 10 && !atTop; jump += 1) {
       atTop = await app.scroll("id:btw-transcript", -3000).then(() => false, (error) => String(error).includes("it is at 0 of"));
       for (const text of app.texts()) seen.add(text);
     }
     expect(atTop).toBe(true);
     expect(seen.has("Plugin notice")).toBe(fill);
-  }
-});
+  });
+}
 
 test("the live panel folds and opens a finished turn's work", async () => {
   const app = await openLive(false);

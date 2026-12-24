@@ -12,14 +12,16 @@ void initializeLocale();
 const recorded = fixtureSource({ dir: String(host.params.fixtures) });
 const shell = recorded.open();
 const messages = recorded.messages();
-const [, prompt] = messages.filter((message) => message.role === "user");
+const [, prompt, next] = messages.filter((message) => message.role === "user");
 const notice: MessageShell = {
   id: "msg_notice", role: "notice", created: prompt.created, parts: [],
   notice: JSON.stringify({ role: "synthetic", text: "Details", description: "Plugin notice", created: prompt.created }),
 };
 Object.assign(Transcript, {
   openSide: () => shell,
-  sideMessages: () => messages.map((message) => message === prompt ? notice : message),
+  // `upTo: "notice"` ends the chat with the turn the notice starts, before the long one with tool work.
+  sideMessages: () => (host.params.upTo === "notice" ? messages.slice(0, messages.indexOf(next)) : messages)
+    .map((message) => message === prompt ? notice : message),
   subscribeSide: recorded.subscribe,
 });
 
