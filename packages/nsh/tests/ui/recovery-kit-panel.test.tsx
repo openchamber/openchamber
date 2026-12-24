@@ -7,11 +7,16 @@ import interactions from "../../units/recovery-kit-panel/interactions.json";
 import reactDark from "../../units/recovery-kit-panel/react.dark.layout.json";
 import reactLight from "../../units/recovery-kit-panel/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { heightAroundTexts } from "../helpers/wrapped-text";
 
 const parts = [
   "title", "description", "new-description", "kit", "kit-line-0", "kit-line-1", "copy", "download",
   "check-label", "check", "confirm", "cancel", "error",
 ];
+/** Texts that wrap, with React's line height. The test host's letters have other widths, so the number of lines differs. */
+const wrapping = [["description", 18], ["new-description", 18], ["kit-line-0", 26], ["kit-line-1", 26], ["check-label", 24], ["error", 18]] as const;
+/** React's label is inline: its box is 17 px of a 24 px line. The port's Text has the whole line. */
+const INLINE_LABEL = 24 - 17;
 const SETUP = "recovery-kit-panel-setup";
 const field = (id: string) => `id:${id}-check >> label:Type the last four characters of the kit`;
 const KIT = "K7Q2-M9XD-4RTW-P8NB-Z3HC-6FJY-V2LS-Q5GE-T8KU-R4WA";
@@ -25,6 +30,18 @@ async function play(app: App, suffix: string) {
     else if ("type" in step && step.type) await app.type(field(scenario.from), step.text);
     else if ("key" in step && step.key === "Enter") await app.submit(field(scenario.from));
   }
+}
+
+type Bounds = { y: number; height: number };
+
+/** The panel without its texts and its two rows of controls, which wrap by text width: only paddings and gaps are left. */
+function paddingAndGaps(panel: Bounds, box: (part: string) => Bounds | undefined) {
+  const row = (names: readonly string[]) => {
+    const boxes = names.map(box).filter((bounds) => bounds !== undefined);
+    return Math.max(...boxes.map(({ y, height }) => y + height)) - Math.min(...boxes.map(({ y }) => y));
+  };
+  const texts = ["title", "description", "new-description", "check-label", "error"].reduce((sum, name) => sum + (box(name)?.height ?? 0), 0);
+  return panel.height - texts - row(["kit", "copy", "download"]) - row(["check", "confirm", "cancel"]);
 }
 
 describe("RecoveryKitPanel", () => {
@@ -42,9 +59,26 @@ describe("RecoveryKitPanel", () => {
           }
           if (!expected) throw new Error(`Missing React layout for ${id}`);
           expect(app.count(`id:${id}`)).toBe(1);
-          expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
-            id, height: expected.bounds.height, fill: expected.background,
-          });
+          const fill = app.viewStyle(`id:${id}`)?.backgroundColor ?? null;
+          let height = app.layout(`id:${id}`)?.height;
+          let reactHeight = expected.bounds.height;
+          const layout = (part: string) => app.count(`id:${state.id}-${part}`) ? app.layout(`id:${state.id}-${part}`) ?? undefined : undefined;
+          const reactLayout = (part: string) => {
+            const bounds = react.nodes.find((node: { testID: string | null }) => node.testID === `${state.id}-${part}`)?.bounds;
+            return bounds && part === "check-label" ? { ...bounds, height: bounds.height + INLINE_LABEL } : bounds;
+          };
+          const line = wrapping.find(([part]) => id === `${state.id}-${part}`)?.[1];
+          if (id === state.id || id === `${state.id}-frame`) {
+            height = paddingAndGaps(app.layout(`id:${id}`)!, layout);
+            reactHeight = paddingAndGaps(expected.bounds, reactLayout);
+          } else if (id === `${state.id}-check-label`) {
+            reactHeight += INLINE_LABEL;
+          }
+          if (state.id === "recovery-kit-panel-narrow" && line && reactHeight >= line) {
+            height = heightAroundTexts(height, [{ height, line }]);
+            reactHeight = heightAroundTexts(reactHeight, [{ height: reactHeight, line }]);
+          }
+          expectReactBox({ id, height, fill }, { id, height: reactHeight, fill: expected.background });
         }
       }
     });

@@ -79,7 +79,7 @@ export function RecoveryKitPanel(props: RecoveryKitPanelProps) {
           <View
             testID={part(id, "kit")}
             selectable
-            class="rounded-md border border-interactive-border bg-surface-elevated px-3 py-1.5"
+            class="min-w-0 shrink rounded-md border border-interactive-border bg-surface-elevated px-3 py-1.5"
           >
             {lines.map((line, index) => (
               <Text
@@ -101,8 +101,8 @@ export function RecoveryKitPanel(props: RecoveryKitPanelProps) {
             </Button>
           </View>
         </View>
-        <View class="flex-col gap-1">
-          <Text testID={part(id, "check-label")} class="text-[12.5px] leading-[18px] text-muted-foreground">
+        <View class="flex-col">
+          <Text testID={part(id, "check-label")} class="relative top-[1.5px] text-[12.5px] leading-6 text-muted-foreground">
             {t("settings.account.storage.kit.checkLabel")}
           </Text>
           <View class="flex-row flex-wrap items-center gap-2">
@@ -133,9 +133,9 @@ export function RecoveryKitPanel(props: RecoveryKitPanelProps) {
             />
           </View>
         </View>
-        <Text testID={part(id, "error")} class="min-h-4 text-[12.5px] leading-[18px] text-status-error">
-          {props.error ?? ""}
-        </Text>
+        <View testID={part(id, "error")} class="min-h-4">
+          {props.error ? <Text class="text-[12.5px] leading-[18px] text-status-error">{props.error}</Text> : null}
+        </View>
       </View>
     );
   };

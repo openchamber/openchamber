@@ -56,4 +56,6 @@ The codemod also re-added entries of other landed units that the base's file lac
 - `settings-section`: `SettingsGroupTitle` with React's props plus `testID`.
 - `input`: a `maxLength` prop (the port trims in `onChange` meanwhile).
 
-Both fixtures use a synthetic kit, intercept clipboard and download actions, and cover unavailable clipboard access without a success toast. The interactions exercise confirmation by click and Enter, the busy guard, cancellation, and download. The download test verifies the filename, account and kit contents. Layout assertions require each expected panel and part.
+Both fixtures use a synthetic kit, intercept clipboard and download actions, and cover unavailable clipboard access without a success toast. The interactions exercise confirmation by click and Enter, the busy guard, cancellation, and download. The download test verifies the filename, account and kit contents. Layout assertions require each expected panel and part. The test host has no fonts, so its narrower kit leaves the buttons beside it at 480 px, where React and the live port wrap them below. The layout test therefore compares a panel without its texts and control rows; compare the wrapping itself in a live pair.
+
+React's check label is inline: its line takes the page's 24 px, the text sits on that line's baseline and no gap follows, hence `leading-6` and `top-[1.5px]`. The error is a View because an empty NSH Text is as high as a normal line, while React's empty paragraph is only its 16 px minimum.
