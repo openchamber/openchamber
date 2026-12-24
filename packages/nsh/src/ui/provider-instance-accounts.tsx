@@ -50,6 +50,8 @@ export type ProviderAccountsAPI = Pick<
   | "authSetCliDisabled"
 >;
 
+const INPUT_CLASS = "w-full min-w-0 @xl:w-[222px] @xl:shrink";
+
 export type ProviderInstanceAccountsProps = {
   descriptor: SourceControlProviderDescriptor;
   identity: SourceControlIdentity;
@@ -68,6 +70,8 @@ export type ProviderInstanceAccountsProps = {
   setStatus?: (identity: SourceControlIdentity, status: SourceControlAuthStatus | null) => void;
   providerLabel?: (providerId: string) => string;
   openExternalUrl?: (url: string) => Promise<void> | void;
+  first?: boolean;
+  last?: boolean;
   testID?: string;
 };
 
@@ -466,8 +470,10 @@ export function ProviderInstanceAccounts(props: ProviderInstanceAccountsProps) {
     );
   };
 
+  const hasConnectContent = () => Boolean(method() || flow() || isAddingAccount());
+
   return (
-    <View testID={props.testID} class="gap-3 py-4">
+    <View testID={props.testID} class={`gap-3 ${props.first === false ? "pt-4" : ""} ${props.last === false ? "pb-4" : ""}`}>
       <View class="flex items-start justify-between gap-4">
         <View class="min-w-0">
           <Text testID={part(props.testID, "instance")} class="truncate text-[13.5px] leading-[20px] font-medium text-foreground">
@@ -503,10 +509,10 @@ export function ProviderInstanceAccounts(props: ProviderInstanceAccountsProps) {
                 : undefined
           }
         >
-          <View class={`${SETTINGS_CONTROL_CLUSTER_CLASS} flex flex-col gap-2`}>
+          <View class={`${SETTINGS_CONTROL_CLUSTER_CLASS} flex flex-col gap-2 @xl:flex-row @xl:items-center`}>
             <Input
               testID={part(props.testID, "ssh-url")}
-              class="w-full min-w-0"
+              class={INPUT_CLASS}
               value={sshUrl()}
               onChange={(value) => sshUrl.set(value)}
               placeholder={t("settings.sourceControl.field.sshUrl.placeholder")}
@@ -514,7 +520,7 @@ export function ProviderInstanceAccounts(props: ProviderInstanceAccountsProps) {
             />
             <Button
               testID={part(props.testID, "ssh-url-save")}
-              class="w-full"
+              class="w-full @xl:w-auto"
               size="sm"
               onPress={() => void saveSshUrl()}
               disabled={busy() || savingSshUrl() || sshUrl().trim() === (props.identity.instanceSshUrl ?? "")}
@@ -536,10 +542,10 @@ export function ProviderInstanceAccounts(props: ProviderInstanceAccountsProps) {
             return undefined;
           })()}
         >
-          <View class={`${SETTINGS_CONTROL_CLUSTER_CLASS} flex flex-col gap-2`}>
+          <View class={`${SETTINGS_CONTROL_CLUSTER_CLASS} flex flex-col gap-2 @xl:flex-row @xl:items-center`}>
             <Input
               testID={part(props.testID, "aliases")}
-              class="w-full min-w-0"
+              class={INPUT_CLASS}
               value={aliases()}
               onChange={(value) => aliases.set(value)}
               placeholder={t("settings.sourceControl.field.aliases.placeholder")}
@@ -547,7 +553,7 @@ export function ProviderInstanceAccounts(props: ProviderInstanceAccountsProps) {
             />
             <Button
               testID={part(props.testID, "aliases-save")}
-              class="w-full"
+              class="w-full @xl:w-auto"
               size="sm"
               onPress={() => void saveAliases()}
               disabled={busy() || savingAliases() || parseAliasesText(aliases()).join(", ") === storedAliasesText()}
@@ -628,7 +634,7 @@ export function ProviderInstanceAccounts(props: ProviderInstanceAccountsProps) {
         </View>
       </If>
 
-      <If when={showConnectionMethods() && settings()}>
+      <If when={showConnectionMethods() && settings() && (hasConnectContent() || (props.last === false && !showCli()))}>
         <View testID={part(props.testID, "connect")} class={SETTINGS_FIELDS_STACK_CLASS}>
           <If when={connectMethods().length > 1 && !flow()}>
             <SettingsFieldRow label={t("settings.sourceControl.method.label")}>
@@ -677,7 +683,7 @@ export function ProviderInstanceAccounts(props: ProviderInstanceAccountsProps) {
               <View class={SETTINGS_CONTROL_CLUSTER_CLASS}>
                 <Input
                   testID={part(props.testID, "username")}
-                  class="w-full min-w-0"
+                  class={INPUT_CLASS}
                   value={username()}
                   onChange={(value) => username.set(value)}
                   label={t("settings.sourceControl.field.username.label")}
@@ -714,10 +720,10 @@ export function ProviderInstanceAccounts(props: ProviderInstanceAccountsProps) {
                 ) : undefined
               }
             >
-              <View class={`${SETTINGS_CONTROL_CLUSTER_CLASS} flex flex-col gap-2`}>
+              <View class={`${SETTINGS_CONTROL_CLUSTER_CLASS} flex flex-col gap-2 @xl:flex-row @xl:items-center`}>
                 <Input
                   testID={part(props.testID, "token")}
-                  class="w-full min-w-0"
+                  class={INPUT_CLASS}
                   masked
                   value={token()}
                   onChange={(value) => token.set(value)}
@@ -725,7 +731,7 @@ export function ProviderInstanceAccounts(props: ProviderInstanceAccountsProps) {
                 />
                 <Button
                   testID={part(props.testID, "token-save")}
-                  class="w-full"
+                  class="w-full @xl:w-auto"
                   size="sm"
                   onPress={() => void saveToken()}
                   disabled={busy() || !token().trim() || (needsUsername() && !username().trim())}

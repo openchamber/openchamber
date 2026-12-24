@@ -163,6 +163,8 @@ function ProviderCard(props: SourceControlProviderCardProps & { sourceControl: S
                 testID={part(id, `instance-${item().instance}`)}
                 descriptor={descriptor()}
                 identity={item()}
+                first={index() === 0}
+                last={index() === instanceIdentities().length - 1}
                 sourceControl={props.sourceControl}
                 providerSettings={accountSettings}
                 authEntry={props.authEntryOf?.(item()) ?? null}
@@ -187,18 +189,18 @@ function ProviderCard(props: SourceControlProviderCardProps & { sourceControl: S
           info={translate(copy().instanceInfo)}
           description={instanceFailed() ? translate(copy().operationFailed) : undefined}
         >
-          <View class={`${SETTINGS_CONTROL_CLUSTER_CLASS} flex-col gap-2`}>
+          <View class={`${SETTINGS_CONTROL_CLUSTER_CLASS} flex-col gap-2 @xl:flex-row @xl:items-center`}>
             <Input
               testID={part(id, "instance-input")}
-              class="h-8 w-full min-w-0 rounded-md"
+              class="h-8 w-full min-w-0 shrink rounded-md @xl:w-[222px]"
               value={instanceInput()}
               onChange={(next) => instanceInput.set(next)}
               onSubmit={() => void applyInstance()}
               placeholder={descriptor().instances.placeholder}
               label={translate(copy().instanceLabel, { provider: provider() })}
             />
-            <Button testID={part(id, "use-instance")} class="w-full" size="sm" onPress={() => void applyInstance()} label={translate(copy().useInstance)} />
-            <Button testID={part(id, "cancel-instance")} class="w-full" size="sm" variant="ghost" onPress={closeInstanceForm} label={t("settings.common.actions.cancel")} />
+            <Button testID={part(id, "use-instance")} class="w-full @xl:w-auto" size="sm" onPress={() => void applyInstance()} label={translate(copy().useInstance)} />
+            <Button testID={part(id, "cancel-instance")} class="w-full @xl:w-auto" size="sm" variant="ghost" onPress={closeInstanceForm} label={t("settings.common.actions.cancel")} />
           </View>
         </SettingsFieldRow>
       </If>

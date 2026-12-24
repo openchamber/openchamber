@@ -83,7 +83,7 @@ export function ProviderApiKeyForm(props: ProviderApiKeyFormProps) {
           onSubmit={() => void save()}
           placeholder={t("settings.providers.page.auth.apiKeyPlaceholder")}
           label={t("settings.providers.page.auth.apiKeyLabel")}
-          class="flex-1"
+          class="h-[22px] @xl:h-8 @xl:flex-1"
           inputClass="font-mono text-[12px]"
         />
         <View class="shrink-0 flex-row items-center gap-1.5">
