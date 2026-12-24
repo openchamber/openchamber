@@ -76,7 +76,7 @@ import { ErrorBoundary } from "../../ui/error-boundary/error-boundary";
 import { IntegrationsCatalogView } from "../../ui/integrations-catalog-view";
 import { KeepAliveVisible } from "../../ui/keep-alive/keep-alive";
 import { ProjectActionsDialog } from "../../ui/project-actions-dialog";
-import { ScheduledTasksDialog } from "../../ui/scheduled-tasks-dialog";
+import { ScheduledTasksPage } from "../scheduled-tasks/scheduled-tasks-page";
 import { SourceBoardHost } from "./source-board";
 import { SharedTrustConfirmHost } from "../../ui/shared-trust-confirm-dialog";
 import { SpacesView } from "../../ui/spaces-view";
@@ -410,7 +410,7 @@ export function AppShell(props: AppShellProps) {
             ? <ErrorBoundary><MultirunScreen testID={part(props.testID, "run")} /></ErrorBoundary>
             : null;
         }}
-        {scheduledOpen() ? <ErrorBoundary><ScheduledTasksDialog /></ErrorBoundary> : null}
+        {scheduledOpen() ? <ErrorBoundary><ScheduledTasksPage /></ErrorBoundary> : null}
         {archiveOpen() ? <ErrorBoundary><ArchiveView sessions={archiveData().sessions} buckets={archiveData().buckets} labelOf={archiveData().labelOf}
           parentTitles={archiveData().parentTitles} sessionsStatus={archiveData().sessionsStatus}
           requestDelete={(sessions) => sessionEvents.requestDelete({ sessions: [...sessions], mode: "session" })}

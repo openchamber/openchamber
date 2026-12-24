@@ -26,6 +26,7 @@ import type { IconName } from "./icons";
 import { ProviderLogo } from "./provider-logo";
 import { ScheduledTaskEditorDialog } from "./scheduled-task-editor-dialog";
 import type { ScheduledTaskScopeOption } from "./scheduled-task-editor-dialog";
+import type { ScheduledTaskEditorSources } from "./scheduled-task-editor-sources";
 import { RunHereButton, ScheduledTaskRunnerLine } from "./scheduled-task-runner";
 import { ScrollableOverlay } from "./scrollable-overlay";
 import { Select } from "./select";
@@ -66,6 +67,7 @@ export type ScheduledTasksViewProps = {
   agentColor?: (name: string) => string | undefined;
   confirmDelete?: (message: string, taskName: string) => Promise<boolean>;
   sessionTitle?: (sessionId: string) => string | undefined;
+  editor?: ScheduledTaskEditorSources;
   testID?: string;
 };
 
@@ -204,10 +206,12 @@ export function ScheduledTasksView(props: ScheduledTasksViewProps) {
 
   effect(() => {
     const active = activeProjectId();
-    const available = projects();
-    const preferred = props.initialProjectId || available.find((project) => project.id === active)?.id
-      || (props.projects ? available[0]?.id : storedProjects()[0]?.id) || (chatsAvailable() ? chatsId() : "");
+    const stored = storedProjects();
+    const initial = props.initialProjectId;
     untracked(() => {
+      const available = projects();
+      const preferred = initial || available.find((project) => project.id === active)?.id
+        || (props.projects ? available[0]?.id : stored[0]?.id) || (chatsAvailable() ? chatsId() : "");
       selectProjectScope(preferred);
       if (preferred) void reloadTasks(preferred);
       else {
@@ -667,6 +671,7 @@ export function ScheduledTasksView(props: ScheduledTasksViewProps) {
     ),
     dialog,
     <ScheduledTaskEditorDialog
+      {...props.editor}
       open={editorOpen()}
       task={editorTask()}
       projectId={editorOwner() || selectedProjectID()}

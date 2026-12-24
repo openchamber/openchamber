@@ -38,7 +38,7 @@ const closePicker = () => setPickerOpen(false);
 
 const camel = (token: string) => token.replace(/-([a-z])/g, (_, letter: string) => letter.toUpperCase());
 
-function themeColor(color: string, theme: Theme): string {
+export function themeColor(color: string, theme: Theme): string {
   const token = /^var\(--([\w-]+)\)$/.exec(color)?.[1];
   if (!token) return color;
   if (token === "muted-foreground") return theme.colors.surface.mutedForeground;

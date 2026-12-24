@@ -38,7 +38,7 @@ import { planSendHost } from "../../ui/plan-send";
 import { SavedPlanView } from "../../ui/saved-plan-view";
 import { useKnowledgeOwner } from "../context-panel/surfaces";
 import { ReceivedPagePanel } from "../../ui/received-page-panel";
-import { ScheduledTasksView } from "../../ui/scheduled-tasks-dialog";
+import { LiveScheduledTasksView } from "../scheduled-tasks/scheduled-tasks-page";
 import { ProjectPicker, WorktreeCreator } from "../projects/lazy-dialogs";
 import { MobileProjectEditHost } from "../projects/mobile-project-edit-host";
 import { SourceBoardHost } from "../shell/source-board";
@@ -219,7 +219,7 @@ export function MobileShellView(props: MobileShellViewProps) {
   const surface = (name: Surface) => {
     switch (name) {
       case "usage": return <UsageStatsView />;
-      case "scheduled": return <ScheduledTasksView layout="mobile" onLeave={(reason: string) => { leave(); if (reason === "file") openFiles(); }} />;
+      case "scheduled": return <LiveScheduledTasksView layout="mobile" onLeave={(reason) => { leave(); if (reason === "file") openFiles(); }} />;
       case "board": return <SourceBoardHost open mobile={{
         sessionDirectory: props.sessionId ? (props.workspaceDirectory === undefined ? props.directory : props.workspaceDirectory) : null,
         onLeave: leave,

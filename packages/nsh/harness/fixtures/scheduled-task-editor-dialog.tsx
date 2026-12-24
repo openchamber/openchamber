@@ -6,7 +6,7 @@ import { useProjectsStore } from "@/stores/useProjectsStore";
 import { useUIStore } from "@/stores/useUIStore";
 
 import { ScheduledTaskEditorDialog } from "../../src/ui/scheduled-task-editor-dialog";
-import type { ScheduledTaskDraftSource } from "../../src/ui/scheduled-task-editor-dialog";
+import type { ScheduledTaskDraftSource } from "../../src/ui/scheduled-task-editor-sources";
 import { SCHEDULED_TASK_EDITOR_FRAME, SCHEDULED_TASK_PROJECT, scheduledTaskEditorStateOf } from "../../src/ui/scheduled-task-editor-dialog.states";
 import { probe } from "../probe";
 

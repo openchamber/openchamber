@@ -3,9 +3,7 @@ import type { JSX } from "nsh";
 
 import { isPrimaryMode } from "@/components/chat/mobileControlsUtils";
 import type { ScheduledTaskDraft } from "@/components/session/scheduledTaskEditorDraft";
-import type { I18nKey, I18nParams } from "@/lib/i18n";
 import { listModelVariantIds, type ModelVariantSource } from "@/lib/modelVariants";
-import type { Session } from "@/lib/opencode/model";
 import type { ScheduledTask } from "@/lib/scheduledTasksApi";
 import { canonicalizeTimezone } from "@/lib/timezones";
 import { useConfigStore } from "@/stores/useConfigStore";
@@ -21,7 +19,7 @@ import { AgentSelector } from "./commands-agent-selector";
 import { Button } from "./button";
 import { Checkbox } from "./checkbox";
 import { cx } from "./class-names";
-import { calendarPreferences } from "./date-time/calendar-preferences";
+import { calendarPreferences } from "./calendar-preferences";
 import { DatePicker, TimePill } from "./date-time/date-time";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./dialog/dialog";
 import { FileMentionAutocomplete } from "./file-mention-autocomplete";
@@ -31,6 +29,7 @@ import { MobileOverlayPanel } from "./mobile-overlay-panel/mobile-overlay-panel"
 import { ModelSelector } from "./model-selector";
 import { BranchSelector } from "./multirun-branch-selector";
 import { NumberInput } from "./number-input/number-input";
+import type { DraftDefaults, ScheduledTaskCronSource, ScheduledTaskDraftSource, ScheduledTaskEditorSources, ScheduledTaskTargets } from "./scheduled-task-editor-sources";
 import { FieldLabel, ScheduledTaskCheckField } from "./scheduled-task-editor-fields";
 import { ScheduledTaskTargetPicker } from "./scheduled-task-target-picker";
 import { ScrollableOverlay } from "./scrollable-overlay";
@@ -42,44 +41,19 @@ import { promptFieldHeight, ScheduledTaskPromptField } from "./scheduled-task-pr
 import { toast } from "./toast";
 import { TooltipContent } from "./tooltip";
 
-type Translate = (key: I18nKey, params?: I18nParams) => string;
-type DraftDefaults = { providerID: string; modelID: string; variant: string; agent: string };
 type ScheduleKind = ScheduledTaskDraft["schedule"]["kind"];
-type TargetLoad = "loading" | "error" | "ready";
 
 export type ScheduledTaskScopeOption = { id: string; label: JSX.Element; title?: string };
 
-export type ScheduledTaskCronSource = {
-  isValid: (expression: string) => { valid: boolean };
-  nextRuns: (expression: string, timezone: string) => Date[];
-  examples: ReadonlyArray<{ expression: string; labelKey: I18nKey }>;
-};
-
-export type ScheduledTaskDraftSource = {
-  toDraft: (task: ScheduledTask | null, defaults: DraftDefaults) => ScheduledTaskDraft;
-  validate: (draft: ScheduledTaskDraft, translate: Translate) => string | null;
-  buildPayload: (draft: ScheduledTaskDraft) => Partial<ScheduledTask>;
-};
-
-export type ScheduledTaskTargets = {
-  known: readonly Session[];
-  eligible: readonly Session[];
-  load: TargetLoad;
-  retry: () => void;
-};
-
-export type ScheduledTaskEditorDialogProps = {
+export type ScheduledTaskEditorDialogProps = ScheduledTaskEditorSources & {
   open: boolean;
   task: ScheduledTask | null;
   projectId: string;
   scopes: ScheduledTaskScopeOption[];
   onOpenChange: (open: boolean) => void;
   onSave: (draft: Partial<ScheduledTask>, projectId: string) => Promise<void>;
-  drafts?: ScheduledTaskDraftSource;
-  cron?: ScheduledTaskCronSource;
   targetsOf?: (projectId: string) => ScheduledTaskTargets;
   isGitRepository?: (projectPath: string | null) => boolean | undefined;
-  timezones?: readonly string[];
   testID?: string;
 };
 
@@ -252,6 +226,8 @@ export function ScheduledTaskEditorDialog(props: ScheduledTaskEditorDialogProps)
   const promptHeight = promptFieldHeight(() => props.open);
 
   const projectPath = selectStore(useProjectsStore, (state) => state.projects.find((entry) => entry.id === projectId())?.path ?? null);
+  const live = props.connect?.({ open: () => props.open, projectId, projectPath });
+  const isGitRepositoryAt = (path: string | null) => (live ? live.branches().isGitRepository ?? undefined : props.isGitRepository?.(path));
   const update = (change: (prev: ScheduledTaskDraft) => ScheduledTaskDraft) => draft.set(change(draft()));
 
   effect(() => {
@@ -405,7 +381,7 @@ export function ScheduledTaskEditorDialog(props: ScheduledTaskEditorDialogProps)
     }
     const payload = source.buildPayload(current);
     if (current.state && current.sessionMode === "new") payload.state = current.state;
-    if (current.sessionMode === "new" && props.isGitRepository?.(projectPath()) === false) payload.runInWorktree = false;
+    if (current.sessionMode === "new" && isGitRepositoryAt(projectPath()) === false) payload.runInWorktree = false;
     saving.set(true);
     try {
       await props.onSave(payload, projectId());
@@ -429,7 +405,7 @@ export function ScheduledTaskEditorDialog(props: ScheduledTaskEditorDialogProps)
     <TimePill
       testID={testID}
       value={value}
-      use24Hour={calendarPreferences({ locale: currentIntlLocale(), timeFormat: timeFormat(), weekStart: weekStart() }).use24Hour}
+      use24Hour={calendarPreferences(currentIntlLocale(), timeFormat(), weekStart()).use24Hour}
       hourAriaLabel={t("sessions.scheduledTasks.editor.time.hourAria")}
       minuteAriaLabel={t("sessions.scheduledTasks.editor.time.minuteAria")}
       periodAriaLabel={t("sessions.scheduledTasks.editor.time.periodAria")}
@@ -452,13 +428,13 @@ export function ScheduledTaskEditorDialog(props: ScheduledTaskEditorDialogProps)
   const formBody = (): JSX.Element => {
     const current = draft();
     const { schedule, execution } = current;
-    const targets = props.targetsOf?.(projectId()) ?? NO_TARGETS;
+    const targets = live?.targets() ?? props.targetsOf?.(projectId()) ?? NO_TARGETS;
     const variants = variantOptions();
     const hasVariantOptions = variants.length > 0;
     const selectedVariantValue = !hasVariantOptions || !execution.variant || !variants.includes(execution.variant) ? "__default" : execution.variant;
     const path = projectPath();
-    const isGitRepository = props.isGitRepository?.(path);
-    const weekdays = calendarPreferences({ locale: currentIntlLocale(), timeFormat: timeFormat(), weekStart: weekStart() }).weekdays;
+    const isGitRepository = isGitRepositoryAt(path);
+    const weekdays = calendarPreferences(currentIntlLocale(), timeFormat(), weekStart()).weekdays;
 
     let scheduleFields: JSX.Element;
     if (schedule.kind === "cron") {
@@ -649,6 +625,8 @@ export function ScheduledTaskEditorDialog(props: ScheduledTaskEditorDialogProps)
                     directory={path}
                     value={current.baseBranch}
                     onChange={(branch: string) => update((prev) => ({ ...prev, baseBranch: branch }))}
+                    branchOptions={live?.branches()}
+                    rootBranch={live?.rootBranch()}
                     class="w-fit"
                   />
                   {isGitRepository === false ? (

@@ -2,16 +2,13 @@ import { computed, effect, signal, untracked } from "nsh";
 
 import { useParallelComposer } from "@/components/chat/composer/parallel/useParallelComposer";
 import type { ComposerText } from "@/components/chat/composer/state/composerText";
-import { getRegisteredRuntimeAPIs } from "@/contexts/runtimeAPIRegistry";
 import { openParallelComposer } from "@/lib/multirun/openParallelComposer";
 import { resolveWorktreeSetupCommands } from "@/lib/sharedTrustConfirmation";
 import { useActiveSpaceTarget, useSpaceModelOffer } from "@/lib/spaces/space-model-offer";
 import { getRootBranch } from "@/lib/worktrees/worktreeStatus";
 import type { AttachedFile } from "@/stores/types/sessionTypes";
-import { useGitBranches, useGitBranchesFetchedAt, useGitLoadingBranches, useGitLoadingStatus, useGitStore, useIsGitRepo } from "@/stores/useGitStore";
 import { useProjectsStore } from "@/stores/useProjectsStore";
 import { useInputStore } from "@/sync/input-store";
-import { useEffect } from "react";
 
 import { promptAttachment } from "../../sources/live-source";
 import { select } from "../../state/bind";
@@ -19,8 +16,8 @@ import { useHook } from "../../state/hooks/use-hook";
 import { getRuntimeKey } from "../../state/runtime-switch";
 import { dataUrlOf, type Attachment } from "../../ui/composer/attachments";
 import type { ComposerApi } from "../../ui/composer/Composer";
-import type { BranchSelectorState } from "../../ui/multirun-branch-selector";
 import type { ParallelComposerStripProps } from "../../ui/parallel-composer-strip";
+import { useProjectBranches } from "../git/project-branches";
 
 export { openParallelComposer };
 
@@ -51,35 +48,6 @@ async function inputFileOf(attachment: Attachment): Promise<AttachedFile> {
     source: "local",
     serverPath: restoredUrl ?? undefined,
     agentPath: attachment.restoredFile?.filename,
-  };
-}
-
-function useProjectBranches(directory: string | null): BranchSelectorState {
-  const git = getRegisteredRuntimeAPIs()?.git;
-  const branches = useGitBranches(directory);
-  const isGitRepo = useIsGitRepo(directory);
-  const loadingStatus = useGitLoadingStatus(directory);
-  const loadingBranches = useGitLoadingBranches(directory);
-  const fetched = useGitBranchesFetchedAt(directory) > 0 && Boolean(branches?.all);
-  const fetchStatus = useGitStore((state) => state.fetchStatus);
-  const fetchBranches = useGitStore((state) => state.fetchBranches);
-
-  useEffect(() => {
-    if (!directory || !git || isGitRepo !== null || loadingStatus) return;
-    void fetchStatus(directory, git, { silent: true });
-  }, [directory, git, fetchStatus, isGitRepo, loadingStatus]);
-  useEffect(() => {
-    if (!directory || !git || isGitRepo !== true || fetched) return;
-    void fetchBranches(directory, git);
-  }, [directory, git, isGitRepo, fetched, fetchBranches]);
-
-  const all = branches?.all ?? [];
-  const isLoading = loadingStatus || (isGitRepo === true && loadingBranches);
-  return {
-    localBranches: all.filter((name) => !name.startsWith("remotes/")).sort(),
-    remoteBranches: all.filter((name) => name.startsWith("remotes/")).map((name) => name.slice("remotes/".length)).sort(),
-    isLoading,
-    isGitRepository: !directory ? null : isGitRepo ?? (!isLoading && branches?.all ? true : null),
   };
 }
 

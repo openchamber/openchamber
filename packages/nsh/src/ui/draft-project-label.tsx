@@ -12,7 +12,7 @@ import { projectGlyph, ProjectPicture } from "./project-picture";
 
 export type ProjectIconProps = {
   project: DraftTargetProject;
-  theme: Theme;
+  theme?: Theme;
   projectIconName?: IconName | null;
   projectIconColor?: string | null;
   projectIconImageSrc?: string | ImageAsset | null;
