@@ -191,6 +191,8 @@ struct Store {
     paging: HistoryPaging,
     /// Each known session's directory, for a file saved for it.
     directories: HashMap<String, String>,
+    /// Sessions the app shows before the server has them.
+    uncreated: HashSet<String>,
     /// The open session's steps that were mid-text when the event stream
     /// dropped (opencode-kit's catching-up barrier): their deltas are held
     /// back until whole text arrives. `None` while nothing is caught up.
@@ -385,6 +387,16 @@ impl Data {
         history_cache::schedule_expiry();
         permissions::refresh(permissions::Slot::Side, true);
         crate::transcript::store::store_of(crate::transcript::store::Slot::Side).borrow_mut().close();
+    }
+
+    /// Opens session `id` under the name the app gave it, before the server has it: an empty,
+    /// complete history. Nothing about it is read until `register_session` says it exists.
+    pub fn open_new_session(id: String, directory: String, _cx: &mut ModuleCx) {
+        with_store(|store| {
+            store.uncreated.insert(id.clone());
+            store.directories.insert(id.clone(), directory);
+        });
+        open(id);
     }
 
     /// Records `directory` for session `id` and reads the session list again.
@@ -609,6 +621,7 @@ fn connect_to(server: Option<String>, project: Option<String>, token: Option<Str
             history_revision: 0,
             paging: HistoryPaging::default(),
             directories: HashMap::new(),
+            uncreated: HashSet::new(),
             gapped: None,
             texts: HashMap::new(),
             text_owner: None,
@@ -645,11 +658,17 @@ fn register(id: String, directory: String) {
     if id.is_empty() {
         return;
     }
-    if !directory.is_empty() {
-        with_store(|store| {
+    let shown = with_store(|store| {
+        let shown = store.uncreated.remove(&id) && store.transcript.as_ref().is_some_and(|t| t.session == id);
+        if !directory.is_empty() {
             store.directories.insert(id, directory);
             store.prune_history_cache(Instant::now());
-        });
+        }
+        shown
+    });
+    if shown == Some(true) {
+        permissions::refresh(permissions::Slot::Open, false);
+        inbox::refresh(false);
     }
     list_sessions();
 }
@@ -695,7 +714,12 @@ fn open(id: String) {
     remember_history_directory(&id);
     let selected = with_store(|store| {
         let switched = store.transcript.as_ref().is_none_or(|t| t.session != id);
-        let warm = store.select_main_history(id.clone());
+        let mut warm = store.select_main_history(id.clone());
+        if store.uncreated.contains(&id) {
+            store.history_ready = true;
+            store.revert_checked = true;
+            warm = true;
+        }
         let previous_texts = if switched {
             store.texts.clear();
             store.text_owner.take()
@@ -1781,6 +1805,7 @@ impl Store {
 fn refresh_open_revert(reconnected: bool) {
     let Some((server, session, revision, previous)) = with_store(|store| {
         let session = store.transcript.as_ref()?.session.clone();
+        if store.uncreated.contains(&session) { return None; }
         store.revert_revision += 1;
         store.paging.revert_pending = true;
         Some((store.server.clone(), session, store.revert_revision, store.revert.clone()))
@@ -1851,6 +1876,7 @@ fn refresh_open_revert(reconnected: bool) {
 fn reread_open_session() {
     let Some((server, session, revision, ticket, plan)) = with_store(|store| {
         let session = store.transcript.as_ref()?.session.clone();
+        if store.uncreated.contains(&session) { return None; }
         let plan = store.main_read_plan()?;
         store.paging.tail_requested += 1;
         store.paging.failure = None;
@@ -2001,6 +2027,7 @@ mod tests {
             history_revision: 1,
             paging: HistoryPaging::default(),
             directories: Default::default(),
+            uncreated: Default::default(),
             gapped: None,
             texts: Default::default(),
             text_owner: None,
@@ -2088,6 +2115,7 @@ mod tests {
             history_revision: 0,
             paging: HistoryPaging::default(),
             directories: Default::default(),
+            uncreated: Default::default(),
             gapped: None,
             texts: Default::default(),
             text_owner: None,

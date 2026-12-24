@@ -28,6 +28,7 @@ import { onceTrue, UpdatePolling } from "../app-update";
 import { bootLikeReact } from "../boot";
 import { ChatScreen } from "../chat/ChatScreen";
 import { ComposerHost } from "../composer/ComposerHost";
+import { createDraftExit, selectShownDraft } from "../draft/draft-exit";
 import { DraftScreen } from "../draft/DraftScreen";
 import { BoundEditor } from "../files";
 import { installPluginPaneHost } from "../guests";
@@ -92,7 +93,8 @@ export function MobileShell(props: MobileShellProps) {
   // so the values everything below reads are held here and pass on only when they change.
   const sessionId = computed(() => live().session || null);
   const sessionRow = () => listed().items.find((item) => item.id === live().session);
-  const sessionDirectory = computed(() => sessionRow()?.directory ?? status().project);
+  const routeDirectory = select(useSessionUIStore, (state) => state.currentSessionId === null ? null : state.currentSessionDirectory);
+  const sessionDirectory = computed(() => sessionRow()?.directory ?? routeDirectory() ?? status().project);
   const draftDir = () => draftState()?.directoryOverride || sessionDirectory() || status().project;
   const directory = computed(() => (draft() ? draftDir() : sessionDirectory()) || null);
   const draftSpace = useHook(() => useDraftRemoteTarget());
@@ -132,8 +134,10 @@ export function MobileShell(props: MobileShellProps) {
 
   // The session opens where it was created (a Chats draft starts in its own new folder).
   const started = (id: string, directory?: string | null) => void useSessionUIStore.getState().setCurrentSession(id, directory || draftDir() || null, { transition: "submitted-draft" });
-  const showsDraft = computed(() => draft() || !sessionId());
-  const draftKey = computed(() => draftState()?.draftId);
+  const exit = createDraftExit({ openedSession: sessionId, glides: () => false });
+  const shownDraft = selectShownDraft();
+  const showsDraft = computed(() => draft() || exit.exiting() || !sessionId());
+  const draftKey = computed(() => shownDraft().draftId);
   // The shell's own directory: the draft is seeded from it only when it changes.
   const shellDir = () => sessionDirectory() || status().project;
 
@@ -172,6 +176,7 @@ export function MobileShell(props: MobileShellProps) {
               return untracked(() => (<View class="flex-1">
               <DraftScreen
                 directory={shellDir()}
+                exiting={exit.exiting()}
                 onStartSession={(request) => {
                   void Data.start(request.text, [], request.directory ?? draftDir() ?? null, null, null, null, draftMetadataJson()).then(started);
                 }}

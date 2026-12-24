@@ -25,6 +25,7 @@ type SlashCommandSend = {
   skills?: SkillMentions;
   onContextAdmitted?: (id: string) => void;
   onLeaving?: () => void | Promise<void>;
+  ready?: Promise<void>;
 };
 
 function assertCurrent(isCurrent: () => boolean) {
@@ -52,6 +53,7 @@ export async function sendSlashCommand(input: SlashCommandSend): Promise<void> {
   const target = sendTarget(input.model, input.shownModel === undefined ? currentModel() : input.shownModel);
   const parts = input.files.map(filePart);
   const files = target ? await filesForModel(target, parts, input.directory, input.isCurrent) : parts;
+  await input.ready;
   assertCurrent(input.isCurrent);
   const instruction = input.skills?.instructionFor(input.skills.names);
   const revertStaged = Boolean(findLiveSession(input.sessionId)?.revert);

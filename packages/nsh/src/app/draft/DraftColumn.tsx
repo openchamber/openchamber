@@ -7,6 +7,7 @@ import type { NewSessionDraftState } from "@/sync/session-ui-store";
 import { memo } from "../../state/bind";
 import { useHook } from "../../state/hooks/use-hook";
 import { createWorkStatusCard } from "../chat/work-status-card";
+import { trackDraftColumn } from "./draft-exit";
 
 type DraftColumnProps = {
   draft: Accessor<NewSessionDraftState>;
@@ -32,7 +33,7 @@ export function DraftColumn(props: DraftColumnProps) {
     testID: props.testID,
   });
   return (
-    <View class="relative flex-1" style={{ paddingBottom: windowSize().height * 0.06 }} onLayout={({ bounds }) => card.measure(bounds.size.width, bounds.size.height)}>
+    <View ref={trackDraftColumn} class="relative flex-1" style={{ paddingBottom: windowSize().height * 0.06 }} onLayout={({ bounds }) => card.measure(bounds.size.width, bounds.size.height)}>
       {props.children}
       {card.overlay()}
     </View>

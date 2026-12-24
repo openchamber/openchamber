@@ -127,6 +127,7 @@ pub(super) fn refresh(reset: bool) {
         global::<InboxPrompts>().set(InboxPrompts { session, items: Vec::new() });
     }
     let Some((session, server, directory)) = followed else { return };
+    if with_store(|store| store.uncreated.contains(&session)) == Some(true) { return; }
     spawn(async move {
         let route = format!("/api/session/{}/inbox?location%5Bdirectory%5D={}", encode(&session), encode(&directory));
         let answer = hub_get(&server, &route).await;

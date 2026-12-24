@@ -33,7 +33,7 @@ import { LeadStrip } from "../lead/lead-strip";
 import { isPromptMoving } from "../composer/stop-take-back";
 import { isLinkIdentifier, subscribeMessageFocus } from "../../chat/message-focus";
 import { useProjectContextStore } from "../../chat/project-context";
-import { ComposerPersistentRowsHeight, createComposerTailInset } from "../../chat/composer-presentation";
+import { createChatComposer } from "./chat-composer";
 import { Transcript, type TranscriptView } from "../../chat/Transcript";
 import type { Row } from "../../chat/rows";
 import { focusedField } from "../../host/focus";
@@ -440,7 +440,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
     contextsOf,
     testID: part("navigator"),
   });
-  const composerTail = createComposerTailInset({ expanded: () => expandedInput(), working: showsWork, readOnly: () => promptReadOnly() });
+  const composerTail = createChatComposer(() => props.sessionId, { expanded: () => expandedInput(), working: showsWork, readOnly: () => promptReadOnly() });
   // React's floating panel clearance: the end fade, the list's tail and the riders make room for it.
   const column = createColumnRequests({
     atEnd,
@@ -771,10 +771,10 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
             <ComposerSlot
               testID={part("composer")}
               attachComposerSlot={(node) => { composer = node; }}
-              renderChatInput={props.renderComposer ? () => <ComposerPersistentRowsHeight.Provider value={composerTail.onPersistentRowsHeight}>{props.renderComposer?.(composerInput)}</ComposerPersistentRowsHeight.Provider> : undefined}
+              renderChatInput={props.renderComposer ? () => composerTail.render(() => props.renderComposer?.(composerInput)) : undefined}
               floatingComposer={!expandedInput()}
               floatingPanelClearance={panelClearance()?.clearance ?? 0}
-              onLayout={composerTail.onLayout}
+              onLayout={composerTail.onLayout} glideStyle={composerTail.glideStyle()}
               onStatusOverlayNode={(node) => statusOverlay().onStatusOverlayNode(node)}
               onStatusOverlayLayout={(event) => statusOverlay().onStatusOverlayLayout(event)}
               isDesktopExpandedInput={expandedInput()}

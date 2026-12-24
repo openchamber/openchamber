@@ -134,6 +134,7 @@ pub(super) fn refresh(slot: Slot, reset: bool) {
         signal.set(PermissionAsks::default());
     }
     let Some((session, server, directory)) = followed(slot) else { return };
+    if with_store(|store| store.uncreated.contains(&session)) == Some(true) { return; }
     spawn(async move {
         let route = format!("/api/session/{}/permission?location%5Bdirectory%5D={}", encode(&session), encode(&directory));
         let result = hub_get(&server, &route).await.and_then(|answer| {

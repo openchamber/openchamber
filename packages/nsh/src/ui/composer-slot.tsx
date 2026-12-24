@@ -35,6 +35,7 @@ export type ComposerSlotProps = Omit<ComponentProps<typeof ReactComposerSlot>,
   attachComposerSlot?: (node: ViewRef | null) => void;
   onStatusOverlayNode?: (node: ViewRef | null) => void;
   onLayout?: ViewProps["onLayout"];
+  glideStyle?: ViewProps["style"];
   onStatusOverlayLayout?: ViewProps["onLayout"];
   renderChatInput?: (props: InputSlotProps) => JSX.Element;
   pinned?: boolean;
@@ -183,7 +184,7 @@ export function ComposerSlot(props: ComposerSlotProps) {
         props.isDesktopExpandedInput ? "flex-1" : "",
         draftCentered() ? "flex-1 items-center justify-center" : "",
       ].join(" ")}
-      style={draftCentered() ? { paddingBottom: props.draftBottomPadding ?? windowSize().height * 0.06 } : undefined}
+      style={draftCentered() ? { paddingBottom: props.draftBottomPadding ?? windowSize().height * 0.06 } : props.glideStyle}
     >
       {props.showRiders ? <ComposerRiders {...props} /> : null}
       {connectionHost() ? props.connectionNotice ?? null : null}

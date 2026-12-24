@@ -33,6 +33,7 @@ export async function deliverMessage(send: {
   delivery?: "steer";
   unconfirmed: TrackedSend | null;
   onLeaving?: () => void | Promise<void>;
+  ready?: Promise<void>;
 }): Promise<"command" | "prompt"> {
   const { context, isCurrent, assertRuntime, sessionId, directory, picks, synthetic, unconfirmed, delivery, queued = [] } = send;
   const typed = await readOutgoingText(send.text, send.confirmedMentions ?? [], directory, send.agents);
@@ -56,7 +57,7 @@ export async function deliverMessage(send: {
   const files = [...queued.flatMap((item) => (item.attachments ?? []).map(promptFile)), ...send.files];
   const route = {
     runtimeKey: context.runtimeKey, isCurrent, sessionId, directory, files, agent: picks.agent, model: picks.model, variant: picks.variant, shownModel: send.shownModel, createdIn: send.createdIn,
-    context: items, delivery, skills, onContextAdmitted: context.delivered, onLeaving: send.onLeaving ?? unconfirmed?.progress.requestLeaving,
+    context: items, delivery, skills, onContextAdmitted: context.delivered, onLeaving: send.onLeaving ?? unconfirmed?.progress.requestLeaving, ready: send.ready,
   };
   if (slash?.kind === "command") {
     await sendSlashCommand({ ...route, command: slash.command });

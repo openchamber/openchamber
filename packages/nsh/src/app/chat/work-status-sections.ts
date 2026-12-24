@@ -43,6 +43,7 @@ import { KEPT_CHATS } from "../../stores/row-snapshot";
 import { useHook } from "../../state/hooks/use-hook";
 import type { WorkStatusSectionListProps } from "../../ui/work-status-section-list";
 import type { WorkStatusUsage } from "../../ui/work-status-usage-section";
+import { isSessionBeingCreated } from "../composer/first-sends";
 import { clearSessionGoal, setSessionGoal, setSessionGoalStatus } from "../goals/goal-actions";
 import { observeGoalObjective } from "../goals/goal-objective";
 import { observeGoalCheckAvailable } from "../goals/goal-state";
@@ -125,7 +126,7 @@ export function createWorkStatusSections(scope: WorkStatusSectionScope, sources:
     }
     const working = scope.working();
     if (working) workedSession = sessionId;
-    if (working || !sessionId) return;
+    if (working || !sessionId || isSessionBeingCreated(sessionId)) return;
     if (workedSession === sessionId) forgetHistoryWindow(sessionId, directory);
     workedSession = null;
     let cancelled = false;

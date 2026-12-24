@@ -23,6 +23,17 @@ export function holdNextPrompt(): () => void {
   return refuse;
 }
 
+const names = new Map<string, string>();
+
+/** A name the tests can expect for a session whose ID the composer minted: `ses_new_1`, `ses_new_2`. */
+export function nameNewSession(id: string): string {
+  const name = names.get(id) ?? `ses_new_${names.size + 1}`;
+  names.set(id, name);
+  return name;
+}
+const nameOf = (id: string) => names.get(id) ?? id;
+export const newSessionNamed = (name: string) => [...names].find(([, given]) => given === name)?.[0] ?? name;
+
 const picked = new Map<"agent" | "model" | "variant", string | null>();
 
 /** The model and agent a created session starts with, as the server keeps them. */
@@ -82,7 +93,7 @@ export function installComposerSync(directory: string, items: SessionRow[] = [])
       await heldRevert;
       return { messageID };
     }, commit: async ({ sessionID }: { sessionID: string }) => probe(`commit-revert:${sessionID}`)() },
-    shell: async ({ sessionID, command }: { sessionID: string; command: string }) => probe(`shell:${sessionID}:${command}`)(),
+    shell: async ({ sessionID, command }: { sessionID: string; command: string }) => probe(`shell:${nameOf(sessionID)}:${command}`)(),
     prompt: async (prompt: Prompt) => {
       const id = prompt.id ?? "";
       const holding = held;

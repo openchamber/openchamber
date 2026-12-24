@@ -25,6 +25,7 @@ export type PromptSend = {
   onContextAdmitted?: (id: string) => void;
   onMessageMinted?: (messageId: string) => void;
   onLeaving?: () => void | Promise<void>;
+  ready?: Promise<void>;
 };
 
 export async function sendPrompt(input: PromptSend): Promise<void> {
@@ -39,6 +40,7 @@ export async function sendPrompt(input: PromptSend): Promise<void> {
     content: input.text,
     files,
     context: input.context,
+    ready: input.ready,
     markBusy: false,
     steer: input.delivery === "steer",
     onOptimisticInsert: input.onMessageMinted,

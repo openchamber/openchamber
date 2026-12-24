@@ -8,6 +8,7 @@ import { selectSmallModelAvailability, useSmallModelStore } from "@/stores/useSm
 import { useUIStore } from "@/stores/useUIStore";
 
 import { select } from "../../state/bind";
+import { isSessionBeingCreated } from "../composer/first-sends";
 import { captureRuntimeInstance, getRuntimeApiBaseUrl, getRuntimeKey } from "../../state/runtime-switch";
 
 function readGoalRecord(id: string, directory: string | null, signal: AbortSignal) {
@@ -41,7 +42,7 @@ export function observeSessionGoal(
     const base = getRuntimeApiBaseUrl();
     const runtimeKey = getRuntimeKey();
     const running = working();
-    if (!id || !active()) {
+    if (!id || !active() || isSessionBeingCreated(id)) {
       readScope = null;
       return;
     }

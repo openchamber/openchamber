@@ -117,12 +117,15 @@ export function selectDraftDirectory(target: DraftTarget, directory: string): bo
   return true;
 }
 
+let keptTarget: number | null = null;
+export const keepDraftTarget = (draftId: number) => { keptTarget = draftId; };
+
 /** The draft opened with an explicit folder (a project picked from the sidebar): the owner's
  *  directory must not replace it. A plain new draft, Chat by default, takes the owner's as before. */
 export const draftHoldsTarget = (
-  draft: { directoryOverride?: string | null; target?: "chat" | "project" },
+  draft: { draftId: number; directoryOverride?: string | null; target?: "chat" | "project" },
   ownerBefore: string | null,
-): boolean => ownerBefore === null ? Boolean(draft.directoryOverride) : ownerBefore !== "" && draft.target === "chat";
+): boolean => ownerBefore === null ? Boolean(draft.directoryOverride) || draft.draftId === keptTarget : ownerBefore !== "" && draft.target === "chat";
 
 export function seedDraftDirectory(target: DraftTarget, directory: string): void {
   const wanted = normalizePath(directory);

@@ -35,8 +35,14 @@ const openDraftComposer = (hooks: {
   projectFolder?: string;
   agentLoadFails?: boolean;
   holdAttachment?: boolean;
-}) =>
-  open("./composer-context-draft-app.tsx", {
+}) => {
+  const names = new Map<string, string>();
+  const nameOf = (id: string) => {
+    const name = names.get(id) ?? `ses_new_${names.size + 1}`;
+    names.set(id, name);
+    return name;
+  };
+  return open("./composer-context-draft-app.tsx", {
     platform: "macos",
     width: 1280,
     height: hooks.agentLoadFails || hooks.holdAttachment ? 960 : 800,
@@ -49,15 +55,19 @@ const openDraftComposer = (hooks: {
     } },
     modules: {
       "openchamber-native": {
-        "Data.registerSession": (id: string, directory: string) => hooks.register?.({ id, directory }),
+        "Data.registerSession": (id: string, directory: string) => hooks.register?.({ id: nameOf(id), directory }),
         "Data.prompt": (session: string, text: string, _files: unknown, agent: string | null, model: string | null, variant: string | null) => {
           hooks.selection?.({ agent, model, variant });
-          return hooks.prompt({ session, text });
+          return hooks.prompt({ session: nameOf(session), text });
         },
-        "Data.openSession": (id: string) => hooks.openSession?.(id),
+        "Data.openNewSession": (id: string) => {
+          const name = nameOf(id);
+          hooks.openSession?.(name);
+        },
       },
     },
   });
+};
 
 describe("a comment in the live composer", () => {
   test("added after the composer is shown, it makes Send possible with no text and goes out with it", async () => {
@@ -453,7 +463,7 @@ describe("a new-session draft with comments", () => {
   });
 
   for (const fail of [false, true]) {
-    test(`changing the folder in the same draft still opens the created chat on ${fail ? "failure" : "success"}`, async () => {
+    test(`what is typed while the session is created stays in its chat when the first message ${fail ? "fails" : "goes out"}`, async () => {
       const prompts: Prompt[] = [];
       const registered: Registered[] = [];
       const opened: string[] = [];
@@ -463,39 +473,65 @@ describe("a new-session draft with comments", () => {
         openSession: (id) => { opened.push(id); },
       });
       await app.waitFor(INPUT);
-      await app.type(INPUT, "Original folder");
+      await app.type(INPUT, "First message");
       await app.press("id:add-first");
       await app.press("id:hold-note");
       await app.press("id:hold-create");
       await app.waitUntil(() => app.enabled(SEND));
       await app.press(SEND);
-      await app.waitUntil(() => probeCount(app, "create:ses_new_1:/work/wt") === 1);
-      await app.paste(INPUT, { text: "Follow-up draft" });
-      await app.waitUntil(() => app.value(INPUT) === "Follow-up draft");
-      await app.press("id:retarget-draft");
-      await app.waitUntil(() => app.texts().includes("folder /work/app"));
-      expect(app.value(INPUT)).toBe("Follow-up draft");
+      await app.waitUntil(() => app.texts().includes("session ses_new_1") && probeCount(app, "create:ses_new_1:/work/wt") === 1);
+      expect(opened).toEqual(["ses_new_1"]);
+      expect(registered).toEqual([]);
+      expect(prompts).toEqual([]);
+      await app.type(INPUT, "Next message");
       expect(app.enabled(SEND)).toBe(false);
       await app.press("id:accept-create");
-      await app.waitUntil(() => app.texts().includes("session ses_new_1") && probeCount(app, "note-pending") === 1);
-      expect(prompts).toEqual([]);
-      await app.press(fail ? "id:release-note" : "id:accept-note");
-      expect(opened).toEqual(["ses_new_1"]);
+      await app.waitUntil(() => probeCount(app, "note-pending") === 1);
       expect(registered).toEqual([{ id: "ses_new_1", directory: "/work/wt" }]);
+      expect(app.value(INPUT)).toBe("Next message");
+      await app.press(fail ? "id:release-note" : "id:accept-note");
       if (fail) {
         await app.waitUntil(() => app.texts().some((text) => text.includes("held note refused")));
-        expect(app.value(INPUT)).toBe("Original folder");
+        expect(app.value(INPUT)).toBe("Next message\n\nFirst message");
         expect(app.texts()).toContain("session-comments 1");
         expect(prompts).toEqual([]);
       } else {
         await app.waitUntil(() => prompts.length === 1);
-        expect(app.value(INPUT)).toBe("");
-        expect(prompts).toEqual([{ session: "ses_new_1", text: "Original folder" }]);
+        expect(app.value(INPUT)).toBe("Next message");
+        expect(prompts).toEqual([{ session: "ses_new_1", text: "First message" }]);
       }
-      await app.press("id:open-other-draft");
-      await app.waitUntil(() => app.value(INPUT) === "Follow-up draft");
+      expect(app.texts()).toContain("session ses_new_1");
     });
   }
+
+  test("a session the server refuses gives the message, its comment and what was typed since back to the draft", async () => {
+    const prompts: Prompt[] = [];
+    const registered: Registered[] = [];
+    const app = await openDraftComposer({
+      register: (entry) => { registered.push(entry); },
+      prompt: (prompt) => { prompts.push(prompt); },
+    });
+    await app.waitFor(INPUT);
+    await app.type(INPUT, "First attempt");
+    await app.press("id:add-first");
+    await app.press("id:hold-create");
+    await app.waitUntil(() => app.enabled(SEND));
+    await app.press(SEND);
+    await app.waitUntil(() => app.texts().includes("session ses_new_1") && probeCount(app, "create:ses_new_1:/work/wt") === 1);
+    await app.type(INPUT, "Typed since");
+    await app.press("id:reject-create");
+    await app.waitUntil(() => app.texts().includes("session draft") && app.enabled(SEND));
+    expect(app.value(INPUT)).toBe("Typed since\n\nFirst attempt");
+    expect(app.texts()).toContain("folder /work/wt");
+    expect(app.texts()).toContain("draft-comments 1");
+    expect(registered).toEqual([]);
+    expect(prompts).toEqual([]);
+    await app.press(SEND);
+    await app.waitUntil(() => prompts.length === 1);
+    expect(registered).toEqual([{ id: "ses_new_2", directory: "/work/wt" }]);
+    expect(prompts).toEqual([{ session: "ses_new_2", text: "Typed since\n\nFirst attempt" }]);
+    expect(probeCount(app, "note:ses_new_2:first")).toBe(1);
+  });
 
   test("a failed note keeps its own draft in the created chat and leaves the replacement draft open", async () => {
     const prompts: Prompt[] = [];

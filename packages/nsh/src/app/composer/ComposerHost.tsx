@@ -1,7 +1,5 @@
 import { cleanup, colorScheme, computed, effect, keyboardFrame, keymap, platform, signal, untracked, Text, View, type Accessor } from "nsh";
-import { draftSessionMetadata } from "@/sync/draft-session-metadata";
-import type { JSX } from "nsh";
-import { Data } from "openchamber-native";
+import type { JSX, ViewRef } from "nsh";
 import { phoneSurface } from "../../host/phone-surface";
 import { createMobileComposerShell } from "../../mobile/composer-shell";
 import { useContext, useMemo } from "react";
@@ -17,14 +15,12 @@ import { getRegisteredRuntimeAPIs } from "@/contexts/runtimeAPIRegistry";
 import { normalizePath } from "@/components/chat/composer/attachments/filePaths";
 import { formatShortcutForDisplay } from "@/lib/shortcuts/bindings";
 import { getEffectiveShortcutCombo } from "@/lib/shortcuts/effectiveCombo";
-import { traitsOf } from "@/lib/locations/traits";
 import { getDefaultTheme } from "@/lib/theme/themes";
-import { captureChatDirectoryCleanup, getChatsRoot, subscribeChatsRoot } from "@/lib/chatDirectories";
+import { getChatsRoot, subscribeChatsRoot } from "@/lib/chatDirectories";
 import { opencodeClient } from "@/lib/opencode/client";
 import { withMissingCitations } from "@/lib/attachmentIdentity";
 import { NEW_CHAT_DRAFT_DIRECTORY, resolveWorkDraftComposerKey } from "@/components/chat/composer/input/composerDraftIdentity";
 import { createChatDraftIdentity, getChatDraftIdentityKey, workDraftComposerKey } from "@/lib/chatDraftPersistence";
-import { noteDraftSendWaiting, waitForPendingDraftWorktreeRequest } from "@/lib/worktrees/pendingDraftWorktree";
 import { useUIStore } from "@/stores/useUIStore";
 import { appendInlineText, appendWithLineBreaks, withLeadingSlashCommand } from "@/components/chat/composer/text";
 import { composerReferenceKey, withComposerReferences, type ComposerReference } from "@/components/chat/composer/composerReferences";
@@ -44,10 +40,7 @@ import { bindComposerFocus } from "./composer-focus";
 import { useInlineCommentDraftStore, type InlineCommentDraft, type InlineCommentDraftTarget } from "@/stores/useInlineCommentDraftStore";
 import { shortcutRegistry } from "@/lib/shortcuts/registry";
 import { useInputStore } from "@/sync/input-store";
-import { waitForConnectionOrThrow } from "@/sync/session-actions";
 import { stopPendingResends } from "@/lib/opencode/prompt-resend";
-import { descendingId } from "@/lib/opencode/ids";
-import { useSessionDraftsStore } from "@/stores/useSessionDraftsStore";
 import { useSessionUIStore } from "@/sync/session-ui-store";
 import { parseSlashCommand } from "@/components/chat/composer/submit/slashCommands";
 import { continuesSessionMention } from "@/components/chat/composer/input/composerMentionTokens";
@@ -70,11 +63,11 @@ import { t, template } from "../../lib/i18n";
 import { translateUi } from "../../lib/i18n/ui-translate";
 import { chatActionUnavailable } from "../connection/action-availability";
 import { sessions as listed } from "../../sources/desktop-data";
-import { select, snapshot } from "../../state/bind";
+import { select } from "../../state/bind";
 import { useHook } from "../../state/hooks/use-hook";
 import { useRepositoryReferenceProvider } from "@/components/references/referenceSources";
 import { useSessionActivity } from "@/hooks/useSessionActivity";
-import { captureRuntimeInstance, getRuntimeApiBaseUrl, getRuntimeKey } from "../../state/runtime-switch";
+import { captureRuntimeInstance, getRuntimeKey } from "../../state/runtime-switch";
 import { Composer } from "../../ui/composer/Composer";
 import type { ComposerApi, ComposerMessage } from "../../ui/composer/Composer";
 import type { PasteChoice } from "../../ui/composer/editor-files";
@@ -90,10 +83,7 @@ import { useComposerAbortEscape } from "../../ported/hooks/useComposerAbortEscap
 import { selectConfigAgentsForDirectory, useConfigStore } from "@/stores/useConfigStore";
 import { renderComposerForm } from "../../ui/render-composer-form";
 import { createComposerAutocomplete } from "./composer-autocomplete";
-import { deliverMessage } from "./deliver-message";
-import { holdFirstSend, isFirstSendPending } from "./first-sends";
-import { removeUnusedChatFolder, type PreparedChat } from "./prepared-chat";
-import { currentModel, pickedSelection } from "./send-parts";
+import { isFirstSendPending, isSessionBeingCreated, keepCaretIn, keptCaretOwner } from "./first-sends";
 import { createBtwSelection, picksOfBtw } from "./btw-selection";
 import { createMissingAttachments } from "./missing-attachments";
 import { followShownDraft } from "./shown-draft";
@@ -104,7 +94,7 @@ import { createPhoneHeight } from "./phone-height";
 import { promptFiles } from "./prompt-files";
 import { reportSendFailure } from "./send-failure";
 import { createSessionFolder } from "./session-folder";
-import { recoverInterruptedSends, trackSend } from "./unconfirmed-sends";
+import { recoverInterruptedSends } from "./unconfirmed-sends";
 import { createDraftLanguage } from "./draft-language";
 import { SharedTrustConfirmDialog } from "../../ui/shared-trust-confirm-dialog";
 import { MobileAgentButton } from "../../ui/mobile-agent-button";
@@ -119,19 +109,18 @@ import {
   selectDraftDirectory,
   selectDraftProject,
 } from "../draft/draft-target";
+import { ComposerEditorNode, submittedSession, trackDraftEditor } from "../draft/draft-exit";
 import { createDraftQuickWorktree } from "../draft/quick-worktree";
-import { takeArmedGoal } from "../goals/armed-goal";
 import { clearSessionGoal, setSessionGoal } from "../goals/goal-actions";
 import { observeGoalObjective } from "../goals/goal-objective";
 import { observeGoalCheckAvailable, observeSessionGoal } from "../goals/goal-state";
 import { createLatestReplyChoice } from "./latest-reply-choice";
-import { createComposerChoices, explicitDraftPicks, hydrateDraftDefaults, markOutsideComposerPick, pendingWorktreePicks } from "./composer-choices";
+import { createComposerChoices, hydrateDraftDefaults, markOutsideComposerPick } from "./composer-choices";
 import { createDraftTargetState } from "./draft-target-state";
 import { createComposerPromptHistory } from "./prompt-history";
 import { sessionCommandOf } from "./session-commands";
 import { createSessionCommandSend } from "./session-command-send";
 import { createAttachmentPreview, imageSaveMode } from "./attachment-preview";
-import { prepareMentionAttachments } from "./mention-attachments";
 import { removeReceivedPageReference } from "./received-page-context";
 import { contextItems, moveComposerContext, takeComposerContext } from "./composer-context";
 import { createComposerDictationHost } from "./composer-dictation-host";
@@ -141,15 +130,15 @@ import { createChatRequests } from "./chat-requests";
 import type { ChatRequests } from "./chat-requests";
 import { createPanelClearance } from "./panel-clearance";
 import { createMessageQueue } from "./message-queue";
+import { createFirstSend } from "./first-send";
 import { createFollowUpSend } from "./follow-up-send";
-import { takePendingParts, holdPendingParts } from "./held-parts";
 import { stopSession } from "./stop-take-back";
 import { restoredFiles } from "./queued-files";
 import { QueuedMessagesHost } from "./queued-messages-host";
 import { stagedReverts } from "../../chat/staged-reverts";
 import { useHeldQueuedSendRestore } from "@/hooks/useHeldQueuedSendRestore";
 import { useIsPageWaiting } from "@/sync/global-blocking-requests";
-import { createPermissionControl, withDraftPermissionMode } from "./permission-control";
+import { createPermissionControl } from "./permission-control";
 
 export type ComposerHostProps = {
   /** The open session, `null` while the new-session draft is shown. */
@@ -261,6 +250,8 @@ export function ComposerHost(props: ComposerHostProps) {
 
   // The draft's targets (draft-target-state.ts); the project root's branch and the target's changes come from git.
   const { newDraft, target, current, refresh: refreshDraftTarget } = createDraftTargetState();
+  const submitted = select(useSessionUIStore, submittedSession);
+  const exiting = () => props.draft && submitted() !== null;
   const themeSystem = useHook(() => useContext(ThemeSystemContext));
   const theme = () => themeSystem()?.currentTheme ?? getDefaultTheme(colorScheme() === "dark");
   const targetDirectory = () => {
@@ -325,7 +316,7 @@ export function ComposerHost(props: ComposerHostProps) {
     transcript: () => {
       if (props.draft) return null;
       const id = btwActive() ? btwPanel().btwSessionId : props.sessionId ?? null;
-      return id ? { sessionId: id, side: btwActive(), directory: (btwActive() ? btwPanel().btwDirectory : null) ?? (targetDirectory() || null) } : null;
+      return id && !isSessionBeingCreated(id) ? { sessionId: id, side: btwActive(), directory: (btwActive() ? btwPanel().btwDirectory : null) ?? (targetDirectory() || null) } : null;
     },
     directory: () => targetDirectory() || null, inputMode: () => btwActive() ? "normal" : composerMode(),
     composer: () => api(), onClearanceChange: (value) => publishClearance("history", value) });
@@ -338,8 +329,12 @@ export function ComposerHost(props: ComposerHostProps) {
     ? folderDraftKey(draftDirectory(), resolveWorkDraftComposerKey(newDraft()))
     : btwActive() ? sessionKey(btwComposerId() ?? "")
     : props.sessionId ? sessionKey(props.sessionId) : "";
+  const editKey = () => {
+    const id = props.draft ? submitted() : null;
+    return id ? sessionKey(id) : key();
+  };
   const sessionFolder = createSessionFolder(() => (props.draft ? null : props.directory || null));
-  const starting = () => props.draft && (drafts.isSending(draftSendKey(newDraft().draftId)) || drafts.isSending(key()));
+  const starting = () => props.draft && (exiting() || drafts.isSending(draftSendKey(newDraft().draftId)) || drafts.isSending(key()));
   const completedWorktree = computed(() => desktopDraft() && newDraft().bootstrapPendingDirectory ? targetDirectory() : null);
   const latestReply = createLatestReplyChoice(() => (props.draft || btwActive() ? null : props.sessionId ?? null));
   const choices = createComposerChoices(
@@ -430,9 +425,14 @@ export function ComposerHost(props: ComposerHostProps) {
     return !id || isFirstSendPending(id);
   };
 
+  let caretKeptIn: string | null = null;
   const show = (id: string, selectText = false) => {
     if (key() !== id) return;
-    composer?.setDraft(drafts.draft(id), selectText);
+    if (selectText && keptCaretOwner() !== null && keptCaretOwner() === (props.draft ? newDraft().draftId : props.sessionId)) {
+      caretKeptIn = id;
+      keepCaretIn(null);
+    }
+    composer?.setDraft(drafts.draft(id), selectText && caretKeptIn !== id);
     // React's immediateBtwSubmitRef: `/btw <question>` sends the question once its composer shows it.
     const immediate = btwImmediate;
     btwImmediate = null;
@@ -562,171 +562,13 @@ export function ComposerHost(props: ComposerHostProps) {
     return true;
   };
 
-  const start = (message: ComposerMessage) => {
-    const shellSend = untracked(composerMode) === "shell";
-    const { agents } = snapshot(useConfigStore), shownModel = currentModel(), agentNames = agents.map((agent) => agent.name);
-    const directory = targetDirectory();
-    const sentDraft = snapshot(useSessionUIStore).newSessionDraft;
-    const draftKey = key();
-    const sendKey = draftSendKey(sentDraft.draftId);
-    const pendingWorktree = sentDraft.pendingWorktreeRequestId ?? null;
-    const completedDirectory = completedWorktree();
-    const automaticPicksReady = !draftDefaultsDirectory() || defaultsHydration() === "applied";
-    const picks = pendingWorktree ? null
-      : !automaticPicksReady && (!completedDirectory || defaultsCatalogReady()) ? explicitDraftPicks()
-        : completedDirectory ? choices.worktreePicks(completedDirectory) : choices.picks(null);
-    const unconfirmedIdentity = draftIdentity();
-    const token = drafts.sent(draftKey, sendKey);
-    if (token === null) return false;
-    const unconfirmed = trackSend(unconfirmedIdentity, message);
-    const draftTarget = untracked(inlineTarget);
-    const sentReferenceTarget = untracked(referenceTarget);
-    const context = shellSend ? takeComposerContext(null) : takeComposerContext(draftTarget, sentReferenceTarget, message.text);
-    const sameRuntime = captureRuntimeInstance();
-    const base = getRuntimeApiBaseUrl();
-    const sentIdentity = untracked(draftIdentity);
-    const pendingParts = shellSend ? [] : takePendingParts();
-    const goal = shellSend ? null : takeArmedGoal(message.text, () => sameRuntime() && getRuntimeApiBaseUrl() === base);
-    const stillOwnsDraft = () => {
-      const current = useSessionUIStore.getState().newSessionDraft;
-      return sameRuntime() && current.open && current.draftId === sentDraft.draftId;
-    };
-    const movePendingDraft = (destination: InlineCommentDraftTarget) => {
-      moveComposerContext(draftTarget, destination, context.runtimeKey);
-      useLinkedReferenceDrafts.getState().move(sentReferenceTarget, createChatDraftIdentity(context.runtimeKey, destination.directory, destination.sessionKey));
-      const destinationKey = sessionKey(destination.sessionKey, context.runtimeKey);
-      drafts.bind(destinationKey, createChatDraftIdentity(context.runtimeKey, destination.directory, destination.sessionKey));
-      drafts.move(draftKey, destinationKey);
-      dictation.followMoved(sentDraft.draftId, createChatDraftIdentity(context.runtimeKey, destination.directory, destination.sessionKey));
-    };
-    const openCreated = (id: string, resolved: string) => {
-      Data.openSession(id);
-      props.onSent?.({ sessionId: id, started: true, directory: resolved });
-    };
-    const worktreeDirectory = async (): Promise<string> => {
-      if (!pendingWorktree) return directory;
-      noteDraftSendWaiting(pendingWorktree, true);
-      try {
-        const created = await waitForPendingDraftWorktreeRequest(pendingWorktree);
-        if (sameRuntime()) useSessionUIStore.getState().resolvePendingDraftWorktreeTarget(pendingWorktree, created);
-        return created;
-      } finally {
-        noteDraftSendWaiting(pendingWorktree, false);
-      }
-    };
-    // Adopt the draft's folder before session creation so closing the draft cannot delete it.
-    let preparedChat: PreparedChat | null = null;
-    let creating = false;
-    let created: { id: string; directory: string } | null = null;
-    let sending = { token, owner: sendKey };
-    let releaseFirstSend = () => {};
-    // The worktree wait registers at once, as before: a pending Quick worktree that finishes while
-    // the attachments convert must still be found.
-    const worktree = worktreeDirectory();
-    // A rejection is handled where it is awaited; this only keeps it from going unhandled early.
-    worktree.catch(() => undefined);
-    const startDirectory = async (): Promise<string> => {
-      const resolved = await worktree;
-      if (!sameRuntime()) throw new Error();
-      if (sentDraft.target !== "chat") return resolved;
-      const cleanupChat = await captureChatDirectoryCleanup(context.runtimeKey);
-      if (!stillOwnsDraft() || useSessionUIStore.getState().newSessionDraft.target !== "chat") throw new Error();
-      const chatDirectory = await useSessionUIStore.getState().prepareChatDraftDirectory();
-      const current = useSessionUIStore.getState().newSessionDraft;
-      if (!stillOwnsDraft() || !chatDirectory || current.preparedChatDirectory !== chatDirectory) throw new Error();
-      useSessionUIStore.setState({ newSessionDraft: { ...current, preparedChatDirectory: null } });
-      preparedChat = { directory: chatDirectory, cleanup: cleanupChat };
-      return chatDirectory;
-    };
-    // Finish converting attachments before taking the folder away from the draft.
-    void promptFiles(message.attachments, worktree, sameRuntime)
-      .then(async (files) => {
-        if (!shellSend) {
-          const mentionDirectory = await worktree;
-          const assertRuntime = () => {
-            if (!sameRuntime() || getRuntimeApiBaseUrl() !== base) throw new Error("Runtime changed before sending");
-          };
-          files.push(...await prepareMentionAttachments(message, mentionDirectory, agentNames, assertRuntime));
-        }
-        return { files, resolved: await startDirectory() };
-      })
-      .then(async ({ files, resolved }) => {
-        if (!sameRuntime()) throw new Error();
-        const selection = picks ?? await pendingWorktreePicks(resolved, () => stillOwnsDraft() && targetDirectory() === resolved);
-        if (!sameRuntime()) throw new Error();
-        await waitForConnectionOrThrow();
-        if (!sameRuntime()) throw new Error();
-        const metadata = withDraftPermissionMode(draftSessionMetadata(sentDraft), traitsOf(resolved).isolated, sentDraft.permissionMode);
-        creating = true;
-        const mintedId = descendingId("ses");
-        unconfirmed?.progress.sessionMinted(mintedId, sentDraft.target === "chat" ? resolved : null);
-        const { id } = await opencodeClient.createSession({ id: mintedId, metadata, ...pickedSelection(selection) }, resolved).catch((error: Error) => {
-          console.error("[composer] session creation failed", error);
-          throw new Error("Failed to create session");
-        });
-        created = { id, directory: resolved };
-        const createdKey = sessionKey(id, context.runtimeKey);
-        drafts.bind(createdKey, createChatDraftIdentity(context.runtimeKey, resolved, id));
-        if (!sameRuntime()) throw new Error();
-        if (sentDraft.workDraftId) void useSessionDraftsStore.getState().discard(sentDraft.workDraftId, { final: true }).catch(() => undefined);
-        Data.registerSession(id, resolved);
-        drafts.settled(sendKey, token);
-        sending = drafts.sentAlongside(createdKey);
-        releaseFirstSend = holdFirstSend(id);
-        if (stillOwnsDraft()) {
-          movePendingDraft({ directory: resolved, sessionKey: id });
-          openCreated(id, resolved);
-        }
-        const onLeaving = () => {
-          releaseFirstSend();
-          return unconfirmed?.progress.requestLeaving();
-        };
-        if (!shellSend) promptHistory.record(context.runtimeKey, id, resolved, message.text, message.attachments);
-        const current = () => sameRuntime() && getRuntimeApiBaseUrl() === base;
-        const assertRuntime = () => {
-          if (!current()) throw new Error();
-        };
-        assertRuntime();
-        if (shellSend) {
-          await onLeaving();
-          await opencodeClient.shellSession({ runtimeKey: context.runtimeKey, sessionId: id, directory: resolved, command: message.text });
-          if (untracked(key) === createdKey) composerMode.set("normal");
-        } else {
-          if (goal) await goal.save(id, resolved);
-          assertRuntime();
-          await deliverMessage({ context, isCurrent: current, assertRuntime, sessionId: id, directory: resolved, text: message.text, files, picks: selection, createdIn: resolved, synthetic: [...pendingParts, ...(goal?.synthetic ?? []).map((text) => ({ text }))], confirmedMentions: message.confirmedMentions, agents, shownModel, unconfirmed, onLeaving });
-        }
-      })
-      .catch((error: Error) => {
-        const restoreParts = (to: InlineCommentDraftTarget | null) => {
-          const identity = to ? createChatDraftIdentity(context.runtimeKey, to.directory, to.sessionKey) : sentIdentity;
-          holdPendingParts(identity, pendingParts);
-          goal?.restore(identity);
-        };
-        if (!created && preparedChat) removeUnusedChatFolder(preparedChat, creating, sameRuntime);
-        if (created) {
-          const createdTarget = { directory: created.directory, sessionKey: created.id };
-          const createdKey = sessionKey(created.id, context.runtimeKey);
-          const restored = drafts.failed(createdKey, message, null, sending.token, sending.owner);
-          if (!restored) return;
-          reportSendFailure(error, message.attachments.length > 0);
-          context.restore(createdTarget, !hasMessage(restored));
-          restoreParts(createdTarget);
-          return;
-        }
-        const restored = drafts.failed(draftKey, message, null, token, sendKey);
-        if (!restored) return;
-        reportSendFailure(error, message.attachments.length > 0);
-        context.restore(null, !hasMessage(restored));
-        restoreParts(null);
-      })
-      .finally(() => {
-        releaseFirstSend();
-        drafts.settled(sending.owner, sending.token);
-        unconfirmed?.settle();
-      });
-    return true;
-  };
+  const start = createFirstSend({
+    drafts, choices, key, sessionKey, draftSendKey, composerMode, targetDirectory, completedWorktree, draftIdentity,
+    draftDefaultsDirectory, defaultsHydration, defaultsCatalogReady, mounted: () => mounted,
+    inlineTarget: () => inlineTarget(), referenceTarget: () => referenceTarget(),
+    recordHistory: (...entry) => promptHistory.record(...entry), onSent: (result) => props.onSent?.(result),
+    followMoved: (draftId, identity) => dictation.followMoved(draftId, identity),
+  });
 
   const targets = { draftIdentity: () => untracked(draftIdentity), inlineTarget: () => untracked(inlineTarget), referenceTarget: () => untracked(referenceTarget) };
   const queue = createMessageQueue({
@@ -925,7 +767,7 @@ export function ComposerHost(props: ComposerHostProps) {
       return;
     }
     const directory = props.directory;
-    if (directory === seeded) return;
+    if (directory === seeded || exiting()) return;
     const before = seeded;
     seeded = directory;
     untracked(() => {
@@ -1016,9 +858,9 @@ export function ComposerHost(props: ComposerHostProps) {
         addProject: shortcut("add_project"),
         newLead: shortcut("new_lead"),
       },
-      showSelectors: true,
-      exiting: false,
-      presentationClassName: "",
+      showSelectors: !exiting(),
+      exiting: exiting(),
+      presentationClassName: `transition-opacity duration-[120ms] ease-out motion-reduce:transition-none ${exiting() ? "pointer-events-none opacity-0" : ""}`,
       onOpenPicker: (picker: DraftPicker) => mobileDraftPicker.set(picker),
       getComposerInput: () => composer,
     };
@@ -1402,12 +1244,12 @@ export function ComposerHost(props: ComposerHostProps) {
         show(key(), !btwActive());
       }}
       onDraftChange={(text, entries) => {
-        const id = key();
+        const id = editKey();
         drafts.edit(id, text, drafts.draft(id).attachments, entries);
         prepareTypedChat(text);
       }}
       onAttachmentsChange={(attachments) => {
-        const id = key();
+        const id = editKey();
         drafts.edit(id, composer?.text() ?? drafts.draft(id).text, attachments);
       }}
       onSend={(message, how) => {
@@ -1496,6 +1338,9 @@ export function ComposerHost(props: ComposerHostProps) {
     if (model || picks.agent) await opencodeClient.applySendSelection(id, { model, agent: picks.agent ?? undefined }, directory, getRuntimeKey());
     return () => choices.sent(id, picks.revision);
   }));
+  const chatEditorNode = ComposerEditorNode();
+  const editorNode = (node: ViewRef | null) => (props.draft ? trackDraftEditor : chatEditorNode)(node);
+  if (props.draft) cleanup(() => trackDraftEditor(null));
   const form = renderComposerForm({
     testID: "composer-form",
     get sessionId() {
@@ -1576,6 +1421,7 @@ export function ComposerHost(props: ComposerHostProps) {
       return parallelRun.strip();
     },
     editorSlot: editor,
+    dictationHeightHostRef: editorNode,
     get contextRows() {
       return hasContext() ? (
         <>
@@ -1605,7 +1451,7 @@ export function ComposerHost(props: ComposerHostProps) {
     get largeTextPasteOffer() { return largePasteOffer() ?? undefined; },
     get composerTopRows() {
       if (btwActive()) return undefined;
-      if (props.draft) return <ComposerDraftRows targetDirectory={targetDirectory()} workDraftId={newDraft().workDraftId} starting={starting()} />;
+      if (props.draft) return <ComposerDraftRows targetDirectory={targetDirectory()} workDraftId={newDraft().workDraftId} starting={starting() && !exiting()} />;
       return (
         <ComposerSessionRows
           sessionId={props.sessionId} directory={props.directory || undefined} targetDirectory={targetDirectory()}

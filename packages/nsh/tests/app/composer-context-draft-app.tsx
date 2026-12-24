@@ -22,7 +22,7 @@ import { Button } from "../../src/ui/button";
 import { catalogFor } from "./composer-context-catalog";
 import { installComposerContextProviders } from "./composer-context-providers";
 import { Toaster } from "../../src/ui/sonner";
-import { installComposerSync, pickAtCreate } from "./composer-sync";
+import { installComposerSync, nameNewSession, newSessionNamed, pickAtCreate } from "./composer-sync";
 
 const DIRECTORY = "/work/wt";
 const OTHER_DIRECTORY = "/work/app";
@@ -137,7 +137,6 @@ useSessionUIStore.setState((state) => ({
   },
 }));
 
-let nextSession = 0;
 let failSecondOnce = false;
 let heldNote: Promise<void> | undefined;
 let settleNote = (_error?: Error) => {};
@@ -165,8 +164,7 @@ if (holdAttachment) {
 
 opencodeClient.createSession = async (options, directory) => {
   pickAtCreate(options);
-  nextSession += 1;
-  const id = `ses_new_${nextSession}`;
+  const id = options?.id ?? "";
   const resolved = directory ?? DIRECTORY;
   let heldCreate: Promise<void> | undefined;
   if (holdCreate) {
@@ -176,7 +174,7 @@ opencodeClient.createSession = async (options, directory) => {
       rejectCreate = () => reject(new Error("create refused"));
     });
   }
-  await Promise.all([recordProbe(`create:${id}:${resolved}`), heldCreate]);
+  await Promise.all([recordProbe(`create:${nameNewSession(id)}:${resolved}`), heldCreate]);
   return {
     id,
     projectID: "p1",
@@ -200,7 +198,7 @@ opencodeClient.addSessionNote = async (note) => {
     failSecondOnce = false;
     throw new Error("second note refused");
   }
-  await recordProbe(`note:${note.sessionId}:${label}`);
+  await recordProbe(`note:${nameNewSession(note.sessionId)}:${label}`);
 };
 
 const opened = signal<{ sessionId: string; directory: string } | null>(null);
@@ -209,8 +207,18 @@ const draftOpen = select(useSessionUIStore, (state) => state.newSessionDraft.ope
 const draftId = select(useSessionUIStore, (state) => state.newSessionDraft.draftId);
 const draftDirectory = select(useSessionUIStore, (state) => state.newSessionDraft.directoryOverride);
 
+const sessionName = () => {
+  const active = opened();
+  return active ? nameNewSession(active.sessionId) : "draft";
+};
+// A session the store lets go of leaves the screen to the draft, as in the app's shell.
+useSessionUIStore.subscribe((state, previous) => {
+  if (previous.currentSessionId !== null && state.currentSessionId === null) opened.set(null);
+});
+
 const openFolderDraft = (directory: string) => {
   useSessionUIStore.setState((state) => ({
+    currentSessionId: null,
     newSessionDraft: {
       ...state.newSessionDraft, draftId: state.newSessionDraft.draftId + 1, open: true,
       target: "project", selectedProjectId: "p1", directoryOverride: directory,
@@ -253,7 +261,9 @@ const renderComposer = () => {
       draft
       testID="composer-host"
       onSent={(result) => {
-        if (result.started) opened.set({ sessionId: result.sessionId, directory: result.directory });
+        if (!result.started) return;
+        opened.set({ sessionId: result.sessionId, directory: result.directory });
+        useSessionUIStore.setState((state) => ({ currentSessionId: result.sessionId, newSessionDraft: { ...state.newSessionDraft, open: false } }));
       }}
     />
   ));
@@ -264,7 +274,7 @@ const renderControls = () => (
     <Button testID="add-first" label="Add first" onPress={() => addDraft("First note", 1)} />
     <Button testID="add-second" label="Add second" onPress={() => addDraft("Second note", 2)} />
     <Button testID="fail-second" label="Fail second" onPress={() => { failSecondOnce = true; }} />
-    <Text testID="active-session">{`session ${opened()?.sessionId ?? "draft"}`}</Text>
+    <Text testID="active-session">{`session ${sessionName()}`}</Text>
     <Button testID="hold-note" label="Hold next note" onPress={() => {
       heldNote = new Promise<void>((resolve, reject) => {
         settleNote = (error) => error ? reject(error) : resolve();
@@ -324,7 +334,7 @@ const renderControls = () => (
     }} />
     <Button testID="replace-draft" label="New draft" onPress={() => openFolderDraft(DIRECTORY)} />
     <Button testID="open-other-draft" label="New draft in the other folder" onPress={() => openFolderDraft(OTHER_DIRECTORY)} />
-    <Button testID="open-created" label="Open created session" onPress={() => opened.set({ sessionId: "ses_new_1", directory: DIRECTORY })} />
+    <Button testID="open-created" label="Open created session" onPress={() => opened.set({ sessionId: newSessionNamed("ses_new_1"), directory: DIRECTORY })} />
     <Text testID="draft-directory">{`folder ${draftDirectory()}`}</Text>
     <Text testID="draft-comments">{`draft-comments ${opened() ? 0 : count("draft", draftDirectory() ?? DIRECTORY)}`}</Text>
     <Text testID="session-comments">{`session-comments ${opened() ? count(opened()!.sessionId, opened()!.directory) : 0}`}</Text>

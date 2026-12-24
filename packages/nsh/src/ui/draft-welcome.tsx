@@ -52,7 +52,7 @@ export function DraftWelcome(props: DraftWelcomeProps) {
     <View
       testID={props.testID}
       class={cx(
-        "min-h-0 flex-1 flex-col items-center justify-center px-6 transition-opacity duration-[120ms] ease-out",
+        "min-h-0 flex-1 flex-col items-center justify-center px-6 transition-opacity duration-[120ms] ease-out motion-reduce:transition-none",
         props.exiting && "pointer-events-none opacity-0",
       )}
     >

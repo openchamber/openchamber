@@ -10,6 +10,7 @@ import { loadSurface } from "../app/load-surface";
 import { lastSessionRestore } from "../app/last-session-restore";
 import { CommentsProvider } from "../app/comments/CommentsProvider";
 import { ComposerHost } from "../app/composer/ComposerHost";
+import { createDraftExit, selectShownDraft } from "../app/draft/draft-exit";
 import { DraftColumn } from "../app/draft/DraftColumn";
 import { connectSpacesJourney } from "../app/spaces/spaces-journey";
 import { useAgentMemorySync } from "@/hooks/useAgentMemorySync";
@@ -285,11 +286,13 @@ export function AppRoot(props: { onShowWired: () => void }) {
   // draft write and every transcript write (both are whole-object signals): a new ComposerHost
   // re-seeded the target right after Chat was picked, and each new ChatColumn saved a mid-restore
   // "at end" over the session's remembered position.
-  const showsDraft = computed(() => draft() || !sessionId());
-  const draftKey = computed(() => draftState().draftId);
+  const exit = createDraftExit({ openedSession: sessionId, glides: () => !useUIStore.getState().isExpandedInput });
+  const shownDraft = selectShownDraft();
+  const showsDraft = computed(() => draft() || exit.exiting() || !sessionId());
+  const draftKey = computed(() => shownDraft().draftId);
   const center = () =>
     showsDraft() ? (
-      <DraftColumn draft={draftState} effectiveDirectory={sessionDirectory} testID="draft">
+      <DraftColumn draft={shownDraft} effectiveDirectory={sessionDirectory} testID="draft">
         {() => {
           void draftKey();
           return untracked(() => (

@@ -13,6 +13,7 @@ import { select, snapshot } from "../../state/bind";
 import { useHook } from "../../state/hooks/use-hook";
 import { DraftTargetSelectors } from "../../ui/draft-target-selectors";
 import { DraftWelcome } from "../../ui/draft-welcome";
+import { selectShownDraft } from "./draft-exit";
 import {
   deriveDraftTarget,
   getProjectDisplayLabel,
@@ -39,7 +40,7 @@ export function DraftScreen(props: DraftScreenProps) {
   const part = (name: string) => (props.testID ? `${props.testID}-${name}` : undefined);
   const projects = select(useProjectsStore, (state) => state.projects);
   const activeProjectId = select(useProjectsStore, (state) => state.activeProjectId);
-  const draft = select(useSessionUIStore, (state) => state.newSessionDraft);
+  const draft = selectShownDraft();
   const worktrees = select(useSessionUIStore, (state) => state.availableWorktreesByProject);
   const isMobile = select(useUIStore, (state) => state.isMobile);
   const themeSystem = useHook(() => useContext(ThemeSystemContext));
@@ -72,7 +73,7 @@ export function DraftScreen(props: DraftScreenProps) {
   let seeded: string | null = null;
   effect(() => {
     const directory = props.directory;
-    if (directory === seeded) return;
+    if (directory === seeded || props.exiting) return;
     const before = seeded;
     seeded = directory;
     untracked(() => {

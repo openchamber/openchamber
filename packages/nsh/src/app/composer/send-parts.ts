@@ -2,6 +2,7 @@ import type { PromptAttachment } from "openchamber-native";
 
 import { isAutoModel } from "@/lib/routing/autoModel";
 import { selectCatalogLoadedForDirectory, selectConfigAgentsForDirectory, useConfigStore } from "@/stores/useConfigStore";
+import { useSelectionStore } from "@/sync/selection-store";
 
 export type ModelPair = { providerID: string; modelID: string };
 
@@ -52,4 +53,19 @@ export function sendTarget(model: string | null, shownModel: ModelPair | null): 
 export function currentModel(): ModelPair | null {
   const { currentProviderId, currentModelId } = useConfigStore.getState();
   return currentProviderId && currentModelId ? { providerID: currentProviderId, modelID: currentModelId } : null;
+}
+
+export function keepSelectionOfNewSession(sessionId: string, { agent, model, variant }: SendPicks): void {
+  const picked = splitModel(model);
+  if (!picked) return;
+  const { providerID, modelID } = picked;
+  const config = useConfigStore.getState();
+  const selections = useSelectionStore.getState();
+  selections.saveSessionModelSelection(sessionId, providerID, modelID);
+  const agentName = agent ?? config.currentAgentName;
+  if (!agentName) return;
+  const shown = config.currentProviderId === providerID && config.currentModelId === modelID && config.currentAgentName === agentName;
+  selections.saveSessionAgentSelection(sessionId, agentName);
+  if (config.selectionSource === "manual") selections.saveAgentModelForSession(sessionId, agentName, providerID, modelID);
+  selections.saveAgentModelVariantForSession(sessionId, agentName, providerID, modelID, shown ? config.currentVariantSelection.override : variant);
 }
