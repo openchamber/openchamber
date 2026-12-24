@@ -48,6 +48,8 @@ describe("DraftPresetChips", () => {
 
   test("removing a personal chip calls remove once", async () => {
     const app = await openUnit("draft-preset-chips");
+    expect(app.count("id:starters-wide-chip-1-remove")).toBe(0);
+    await app.hover("id:starters-wide-chip-1");
     const remove = app.accessibility("id:starters-wide-chip-1-remove");
     expect(remove?.label).toBe(t("chat.draftStarters.remove"));
     await app.press("id:starters-wide-chip-1-remove");

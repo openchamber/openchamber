@@ -64,7 +64,7 @@ describe("ThemeAppearancePicker", () => {
 
   test("search narrows the rows, announces a miss, and restores the list when cleared", async () => {
     const app = await openUnit(unit);
-    const search = target("system", "search-input");
+    const search = `${target("system", "search-input")} >> label:Search themes`;
     expect(app.accessibility(search)?.label).toBe("Search themes");
     await app.type(search, "Flex");
     expect(app.count(target("system", "list-option-openchamber-light"))).toBe(0);

@@ -35,7 +35,7 @@ describe("ConnectComputerDialog", () => {
   test("the dialog is titled Connect a computer and describes the steps to screen readers", async () => {
     const app = await open();
     expect(app.texts()).toContain(t("settings.machines.devices.connectComputer"));
-    expect(app.accessibility(`id:${ID}`)?.description).toBe(t("settings.machines.devices.computerDirections"));
+    expect(app.accessibility("role:dialog")?.description).toBe(t("settings.machines.devices.computerDirections"));
     expect(app.count(part("description"))).toBe(0);
   });
 

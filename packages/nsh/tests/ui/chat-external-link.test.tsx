@@ -44,6 +44,7 @@ describe("ChatExternalLink", () => {
     await app.press("id:chat-external-link");
     await app.keyboard.up("mod");
     expect(probeCount(app, "chat-external-link:open:https://example.com/docs")).toBe(0);
+    expect(app.openedUrls()).toEqual(["https://example.com/docs"]);
   });
 
   test("a safe link is a link named by its text or its aria label; a javascript: link is no link", async () => {

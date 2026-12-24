@@ -143,7 +143,7 @@ describe("VoiceApiKeyField", () => {
       const app = await openField();
       await play(app, scenario);
       await app.waitUntil(() => app.enabled(field("failure")) && calls(app, "failure", "fixture-key") === count);
-      expect(app.accessibility(`id:${voiceApiKeyFieldErrorID}`)?.name).toBe("تعذّر حفظ المفتاح");
+      expect(app.accessibility("role:alert")?.name).toBe("تعذّر حفظ المفتاح");
       expect(app.value(field("failure"))).toBe(voiceApiKeyFieldFixtureKey);
       expect(app.shows(remove("failure"))).toBe(false);
       expect(calls(app, "failure", "onSaved")).toBe(0);

@@ -13,6 +13,7 @@ import reactLight from "../../units/reply-ui-block/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
 
 const unit = "reply-ui-block";
+const source = `id:${unit}-invalid >> role:button`;
 const frame = (state: string) => `id:${unit}-${state}`;
 const control = (state: string, label: string) => `${frame(state)} >> label:${label}`;
 
@@ -83,10 +84,10 @@ describe("ReplyUiBlock", () => {
           expect(probeCount(app, `${unit}-pending`)).toBe(1);
           break;
         case "reply-ui-block-source-open":
-          expect(app.accessibility(control("invalid", "Source"))).toMatchObject({ role: "button", expanded: true });
+          expect(app.accessibility(source)).toMatchObject({ role: "button", expanded: true });
           expect(app.texts()).toContain(invalidReplyCode);
-          await app.press(control("invalid", "Source"));
-          expect(app.accessibility(control("invalid", "Source"))?.expanded).toBe(false);
+          await app.press(source);
+          expect(app.accessibility(source)?.expanded).toBe(false);
           expect(app.texts()).not.toContain(invalidReplyCode);
           break;
         default:

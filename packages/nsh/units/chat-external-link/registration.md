@@ -39,9 +39,8 @@ import { ChatExternalLinkFixture } from "./chat-external-link";
 
 ## Lifted props
 
-- `chatExternalLinkHref?: string` — the result of `chatExternalLinkHref(href)` (`components/chat/message/parts/chatExternalLinkHref.ts`, on `lib/url.ts`'s `getUrlScheme`, not admitted): the href, or `undefined` for a `javascript:` link. Absent: `undefined`, so the view has no link role and a modified press opens nothing.
 - `openChatLink?: (url: string) => void` — `useOpenChatLink(useEffectiveDirectory() ?? "")` (`components/chat/useOpenChatLink.ts`, `hooks/useEffectiveDirectory.ts`, not admitted). Absent: `openUrl(href)`, the hook's final fallback (`openExternalUrl`).
 
 ## Needs from other units
 
-- Callers (tool result rows, web search results, JSON summary, guest tool cards): pass both lifted props once `lib/url.ts` and `useOpenChatLink` are admitted.
+- Callers (tool result rows, web search results, JSON summary, guest tool cards): pass `openChatLink`.

@@ -44,6 +44,7 @@ function NoticeFrame({ state }: { state: ConnectionNoticeHostState }) {
       {editor ? (
         <Input
           testID={`${id}-editor`}
+          role="textbox"
           accessibilityLabel={t("chat.chatInput.placeholder.chatCompact")}
           class="h-8 w-full rounded-none border-0 bg-background p-0 text-[14px] leading-[20px] text-foreground"
           value={draft()}

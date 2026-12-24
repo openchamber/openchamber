@@ -154,7 +154,7 @@ function DraftPresetChipsContent(props: DraftPresetChipsProps) {
           testID={part(`chip-${index}`)}
           onLayout={({ bounds }) => setBox(item.id, { x: bounds.origin.x, y: bounds.origin.y, width: bounds.size.width, height: bounds.size.height })}
           accessibilityElementsHidden={hidden() ? true : undefined}
-          class={cx("group relative shrink-0 pb-0.5 max-[1025px]:pointer-coarse:pb-0", offset() && "z-10 opacity-60", hidden() && "absolute opacity-0")}
+          class={cx("group relative shrink-0 pb-0.5 max-[1025px]:pointer-coarse:pb-0", offset() && "z-10 opacity-60", hidden() && "pointer-events-none absolute opacity-0")}
           style={offset() ? { transform: [{ translateX: offset()?.dx ?? 0 }, { translateY: offset()?.dy ?? 0 }] } : undefined}
         >
           <View

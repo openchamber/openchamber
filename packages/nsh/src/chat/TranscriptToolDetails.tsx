@@ -4,8 +4,9 @@ import { buildWritePreviewPatch } from "@/components/chat/message/parts/toolRow/
 import { fenceUiBlocks } from "@/components/chat/uiBlocks/taggedBlocks";
 import type { ToolInput } from "@/lib/opencode/model";
 import {
-  isEditTool, isExecuteTool, isOpenChamberTool, isPatchTool, isQuestionTool, isShellTool, isSubagentTool, isTodoWriteTool, isWriteTool, todoWriteItems,
+  isEditTool, isExecuteTool, isOpenChamberTool, isPatchTool, isQuestionTool, isShellTool, isSubagentTool, isTodoWriteTool, isWebSearchTool, isWriteTool, todoWriteItems,
 } from "@/lib/opencode/tools";
+import { parseWebSearchOutput, webSearchProviderOf } from "@/lib/opencode/websearch";
 import { formatToolInput } from "@/lib/toolHelpers";
 
 import { t } from "../lib/i18n";
@@ -18,6 +19,7 @@ import { DiffPreview } from "../ui/tool-row-diff-preview";
 import { META_TEXT, TOOL_SURFACE_META_TEXT } from "../ui/tool-row-text";
 import { ToolScrollableSection } from "../ui/tool-scrollable-section";
 import { ToolTodoList } from "../ui/tool-todo-list";
+import { WebSearchResults } from "../ui/web-search-results";
 import { readToolState } from "./activity-summary";
 import type { Row } from "./rows";
 import { subagentReport } from "./subagent-report";
@@ -90,7 +92,7 @@ function CallInput(props: { text: string; tool: string; input: ToolInput | undef
   return (
     <ToolScrollableSection maxHeightClass={patch ? "max-h-[50vh]" : "max-h-60"}>
       {patch ? <DiffPreview diff={patch} diffViewMode={mode()} plainLineHeight={CHAT_LINE_HEIGHT} /> : (
-        <Text class="font-mono text-[12px] leading-[18px] text-muted-foreground select-text whitespace-pre-wrap break-words">
+        <Text class="font-mono text-[12px] leading-[22px] text-muted-foreground select-text whitespace-pre-wrap break-words">
           {props.text}
         </Text>
       )}
@@ -145,6 +147,17 @@ export function TranscriptToolDetails(props: { row: Extract<Row, { kind: "tool" 
       if (items?.length) return <ToolTodoList items={items} />;
     }
     if (isWriteTool(tool)) return given && status === "completed" ? <View class="pb-2">{given}</View> : given;
+    const search = isWebSearchTool(tool) && status === "completed" ? parseWebSearchOutput(NativeTranscript.copyableToolOutput(partId) ?? "") : null;
+    if (search) {
+      return (
+        <View class="gap-2">
+          {given}
+          <ToolScrollableSection maxHeightClass="max-h-[50vh]">
+            <WebSearchResults testID={`tool-web-${partId}`} output={search} providerId={webSearchProviderOf(state().metadata)} />
+          </ToolScrollableSection>
+        </View>
+      );
+    }
     const nothingProduced = status === "completed" && !NativeTranscript.hasCopyableToolOutput(partId);
     return (
       <View class="gap-1">

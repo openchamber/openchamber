@@ -71,6 +71,7 @@ function MenuState({ state }: { state: PinToMenuState }) {
         trigger={
           <View
             testID={`${id}-parent`}
+            role="button"
             accessibilityLabel={t(pinToMenuKeys.parent)}
             style={{ width }}
             class="h-7 items-center justify-center rounded-md text-[13.5px] leading-[20px]"
