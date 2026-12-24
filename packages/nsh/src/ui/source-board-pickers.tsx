@@ -35,7 +35,7 @@ type PickerSize = "toolbar" | "inline";
 type Item = { id: string; label: string };
 
 const triggerClass = (size: PickerSize) => `min-w-0 self-start justify-start gap-1 ${
-  size === "toolbar" ? "max-w-[256px] px-2 font-medium" : "max-w-[224px] px-1.5 text-[12.5px] leading-[18px]"
+  size === "toolbar" ? "max-w-[256px] px-2 font-medium" : "max-w-[224px] px-1.5! text-[12.5px] leading-[18px]"
 }`;
 
 function PickerTrigger(props: {
@@ -52,7 +52,7 @@ function PickerTrigger(props: {
       class={`${triggerClass(props.size)}${props.open ? " bg-interactive-hover" : ""}`}
       onPress={props.onPress}
     >
-      <View class="min-w-0 flex-row items-center gap-1.5">
+      <View class="min-w-0 shrink flex-row items-center gap-1.5">
         {props.children}
         <Icon name="arrow-down-s" class="size-4 opacity-50" />
       </View>
@@ -159,7 +159,7 @@ export function SourceBoardProjectPicker(props: ProjectProps) {
   const projects = () => props.orderedProjects ?? props.projects;
   const name = (project: ProjectEntry) => props.projectName?.(project) ?? (project.label?.trim() || project.path);
   const theme = () => props.theme ?? getDefaultTheme(colorScheme() === "dark");
-  const projectLabel = (project: ProjectEntry) => <ProjectLabel project={project} theme={theme()} />;
+  const projectLabel = (project: ProjectEntry) => <ProjectLabel project={project} theme={theme()} glyphClass="size-4 shrink-0" />;
   const search = () => t("chat.chatInput.draftPicker.searchProjects");
   return () => props.sheet ? (
     <>

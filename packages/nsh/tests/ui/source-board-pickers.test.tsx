@@ -24,6 +24,18 @@ for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as co
   });
 }
 
+test("a long account and group name stays inside its picker", async () => {
+  const app = await openUnit(unit);
+  const button = app.layout("id:board-account-success");
+  const account = app.layout("id:board-account-success >> text:Primary · primary.example.test /");
+  const group = app.layout("id:board-account-success >> text:All groups");
+  if (!button || !account || !group) throw new Error("The account picker is missing");
+  expect(button.width).toBe(256);
+  expect(account.x + account.width).toBeLessThan(group.x);
+  // The 16 px arrow, its 6 px gap and the button's 8 px padding follow the group.
+  expect(group.x + group.width).toBeLessThanOrEqual(button.x + button.width - 30);
+});
+
 test("the repository picker names the current path or all repositories on desktop and mobile", async () => {
   const app = await openUnit(unit);
   for (const [id, label] of [
