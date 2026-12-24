@@ -87,7 +87,7 @@ PROMISES = ROOT / "promised"
 MIRRORED = ROOT / "mirrored.json"
 # Test files one run has at once there, unless it asks for another number.
 LENT_JOBS = 4
-OWN_KIT_VERBS = ("start", "show", "bundle", "test", "types", "gate", "pair", "ports", "sh", "recapture", "inspect", "close", "pictures", "recaptured")
+OWN_KIT_VERBS = ("start", "show", "bundle", "test", "types", "lint", "gate", "pair", "ports", "sh", "recapture", "inspect", "close", "pictures", "recaptured")
 FOUND = 10  # `gate` found something in the change. Every other failure ends with another code, most with 1, and blames nobody.
 ARCHIVE = "packages/nsh/tools/test-layouts/react.jsonl.xz"
 TIP_TEST = "tests/chat/list-scroll-anchor.test.tsx"
@@ -1389,14 +1389,25 @@ def gate(place):
     wrong = types(place)
     if wrong == KILLED:
         return wrong
+    wait_for_memory("gate", place)
+    code = changed_files(place, "--fast")
+    return code if code == KILLED or not wrong else FOUND
+
+
+def lint(place):
+    """The findings, comments and file sizes that this change adds, and what `check:changed` always looks at: translation keys
+    and the lint of the server. It needs 0.4 GB, so it does not wait in the line."""
+    return changed_files(place, "--ratchet-only")
+
+
+def changed_files(place, how):
     tip, borrowed, log = place.read()["tip"], place.folder / "gate.git", place.folder / "logs/gate.log"
     log.parent.mkdir(exist_ok=True)
-    wait_for_memory("gate", place)
     started = time.time()
     with log.open("wb") as output:
         code = place.run(f"""rm -rf {borrowed} && export GIT_DIR={borrowed} GIT_WORK_TREE={REPO} && git init -q &&
             echo {LAND}/repo/.git/objects > {borrowed}/objects/info/alternates && git update-ref HEAD {tip} && git read-tree {tip} &&
-            bun run check:changed -- --fast --base {tip}""", stdout=output, stderr=output)
+            bun run check:changed -- {how} --base {tip}""", stdout=output, stderr=output)
     shutil.rmtree(borrowed, ignore_errors=True)
     if code == KILLED:
         return code
@@ -1404,9 +1415,9 @@ def gate(place):
         subprocess.run([sys.executable, "-B", str(KIT / "findings.py"), str(log)])
         if "✗ Failed: " not in log.read_text(errors="replace"):
             print("check:changed broke off, which says nothing about the change", flush=True)
-            return FOUND if wrong else 1
+            return 1
     print(f"{'FAILED' if code else 'ok'} check:changed {time.time() - started:.1f}s", flush=True)
-    return FOUND if wrong or code else 0
+    return FOUND if code else 0
 
 
 def recapture(place, arguments):
@@ -2135,7 +2146,7 @@ def command(place, verb, rest):
         place.save(shown=None, shell=True)
         return place.run(rest[0])
     return {"test": lambda: test(place, rest), "types": lambda: types(place), "pair": lambda: pair(place, rest),
-            "recapture": lambda: recapture(place, rest), "gate": lambda: gate(place)}[verb]()
+            "recapture": lambda: recapture(place, rest), "gate": lambda: gate(place), "lint": lambda: lint(place)}[verb]()
 
 
 def main():
@@ -2269,7 +2280,7 @@ def main():
             return 0
         with build.locked(ROOT / "publish.lock", fcntl.LOCK_SH):
             place = open_place(name, rest[0] if verb == "start" and rest else None)
-        if verb in ("pair", "reference", "gate") and place.read().get("shell") and not place.own_kit:
+        if verb in ("pair", "reference", "gate", "lint") and place.read().get("shell") and not place.own_kit:
             print("Preserving shell work. Working in a separate place.", file=sys.stderr)
             return 94
         if verb == "start":

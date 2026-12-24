@@ -73,6 +73,8 @@ if sys.argv[1] in ("test", "pair"):
     (home / "pairs" / f"{tree}.json").write_text(json.dumps(dict(tree=tree, tip="0" * 40, base=git("rev-parse", "HEAD"), copy=Path.cwd().name, scenarios=["a"], sides=["react", "nsh"],
         arguments=[Path(sys.argv[2]).name, *options], pictures=str(pictures), differs="differs" in words, rule="same " + Path.cwd().name)))
     sys.exit(1 if "differs" in words else 0)
+if sys.argv[1] == "lint":
+    sys.exit(10 if subprocess.run(["git", "grep", "-q", "COMMENT", sys.argv[2], "--", "packages"]).returncode == 0 else 0)
 if sys.argv[1] == "gate":
     with open(os.environ["NSH_LAND_HOME"] + "/steps", "a") as log:
         log.write("gate\\n")
@@ -835,6 +837,7 @@ if "sh" in sys.argv:
                 ("Stopped at: test", "new", ["--test", "red.test.ts", "--pair", "a.mjs"], ["test red.test.ts"]),
                 ("fails now and then", "new", ["--test", "flaky.test.ts", "--pair", "a.mjs"], ["test flaky.test.ts"]),
                 ("says nothing about your change", "new", ["--test", "killed.test.ts", "--pair", "a.mjs"], ["test killed.test.ts"]),
+                ("Stopped at: comments", "COMMENT", ["--test", "red.test.ts", "--pair", "a.mjs"], []),
                 ("Stopped at: types, lint", "LINT", ["--pair", "a.mjs"], ["test", "gate"]),
                 ("did not come to its end", "new", ["--pair", "lost.mjs"], ["test", "gate", "pair lost.mjs"]),
                 ("reported differences", "new", ["--pair", "differs.mjs"], ["gate", "pair differs.mjs"]),

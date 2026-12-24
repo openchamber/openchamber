@@ -622,8 +622,8 @@ def main():
         if not arguments or any(not re.fullmatch(r"[a-z0-9][a-z0-9-]*|--all", unit) for unit in arguments):
             sys.exit("Name the units, as in packages/nsh/units: loop compare parallel-composer-strip")
         verb, arguments = "test", [f"unit:{unit}" for unit in arguments]
-    if own and (verb not in ("show", "bundle", "test", "types", "gate", "pair", "view", "sh", "recapture", "inspect", "close") or verb == "recapture" and "--check" not in arguments):
-        sys.exit("--own-kit works with show, bundle, test, types, gate, pair, view, sh, inspect, close and recapture --check. Only a landed kit may store references.")
+    if own and (verb not in ("show", "bundle", "test", "types", "lint", "gate", "pair", "view", "sh", "recapture", "inspect", "close") or verb == "recapture" and "--check" not in arguments):
+        sys.exit("--own-kit works with show, bundle, test, types, lint, gate, pair, view, sh, inspect, close and recapture --check. Only a landed kit may store references.")
     if own:
         print("RESULTS OF AN UNLANDED KIT. Not proof of anything about the app, and never a landing receipt.", flush=True)
     where = None
@@ -637,9 +637,9 @@ def main():
         if where == "second":
             sys.exit("An unlanded kit runs only on the build server")
         where = "server"
-    if verb in ("show", "bundle", "test", "types", "view", "sh", "recapture", "pair", "bisect", "gate"):
+    if verb in ("show", "bundle", "test", "types", "view", "sh", "recapture", "pair", "bisect", "lint", "gate"):
         working(root)
-    if not own and (verb in ("show", "bundle", "test", "types", "view", "sh", "recapture") or verb in ("pair", "bisect") and arguments or verb == "gate" and not arguments):
+    if not own and (verb in ("show", "bundle", "test", "types", "view", "sh", "recapture") or verb in ("pair", "bisect") and arguments or verb in ("lint", "gate") and not arguments):
         if come_back(root) and verb == "view" and (code := send(name, root, ["show"])):
             sys.exit(code)
     # A held clock hides how long the app took for a frame, so what it finds stands beside the receipt and never for it.
@@ -711,8 +711,8 @@ def main():
         os.execvp(WORKER[0], [*WORKER, "-N", *forwards])
     if verb == "recapture":
         return recapture(root, arguments, name if own else None, where)
-    if verb == "gate":
-        return gate(name, root, arguments[0] if arguments else tree_now(), own)
+    if verb in ("lint", "gate"):
+        return gate(verb, name, root, arguments[0] if arguments else tree_now(), own)
     if verb not in ("show", "bundle", "test", "types", "pair", "sh"):
         sys.exit(__doc__)
     if verb == "pair" and "--before" in arguments:
@@ -746,7 +746,7 @@ def main():
     sys.exit(send(name, root, [verb, *arguments], extra))
 
 
-def gate(name, root, tree, own):
+def gate(verb, name, root, tree, own):
     """`land submit` asks for exactly the tree it hands over. What passed once is not checked again."""
     passed = Path.home() / ".openchamber-nsh/land/gates" / tree
     if not own and passed.exists():
@@ -754,14 +754,14 @@ def gate(name, root, tree, own):
         return
     if not own:
         come_back(root, moves=False)  # `land submit` asks for the tree it holds, so nothing may move here. The round checks it then.
-    code = send(name, root, ["gate"], version=tree)
+    code = send(name, root, [verb], version=tree)
     if code == 94:
         isolated = "pair_" + uuid.uuid4().hex
         try:
-            code = send(isolated, root, ["gate"], version=tree)
+            code = send(isolated, root, [verb], version=tree)
         finally:
             forget(isolated)
-    if not code and not own:
+    if verb == "gate" and not code and not own:
         passed.parent.mkdir(exist_ok=True)
         passed.touch()
     sys.exit(code)

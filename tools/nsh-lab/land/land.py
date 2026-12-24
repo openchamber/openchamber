@@ -1577,6 +1577,8 @@ def finish(args):
         proof = read_json(ROOT / "pairs" / f"{tree}.json") or earlier_pair(copy, base, change, (args.same_drawing or "").strip())
         if proof.get("differs"):
             raise Refused("Your last pair reported differences. Fix them and name the scenario with --pair, or explain an expected one with `land submit --accept-diff 'reason'`.")
+    # Seconds, without a place in the line. Most stops named one of these, after minutes of tests and waiting.
+    step("comments, file sizes", loop("lint", tree), {10})
     passed = ROOT / "tested" / f"{tree}.json"
     known = set(read_json(passed) or [])
 

@@ -30,7 +30,7 @@ Edit in the copy. **While you work, check looks with `loop compare` and behavior
 
 `~/.openchamber-nsh/loop test` runs the own tests of the components you edited. For code that more than five files import it runs the 40 affected files closest to your edit. `--wide` runs every affected one. `--all` runs all NSH tests. You can also name files, including any `packages/ui` tests. Check the [report](loop/tests/README.md) for new failures. Until the record of your base is ready, they are compared with the last one before it.
 
-`~/.openchamber-nsh/loop gate` checks types, lint, new comments and file sizes, as the queue does. `land finish` and `submit` run it too. `pair` runs the edited code itself. `show` and `view` are optional for interactive inspection. Keep scratch scenarios outside the copy, in their own temporary folder.
+`~/.openchamber-nsh/loop gate` checks types, lint, new comments and file sizes, as the queue does, and `loop lint` only new comments, rules, file sizes, translation keys and the lint of the server, in about 20 s. `land finish` runs both, `submit` runs `loop gate`. `pair` runs the edited code itself. `show` and `view` are optional for interactive inspection. Keep scratch scenarios outside the copy, in their own temporary folder.
 
 Pick the closest scenario in `tools/nsh-lab/loop/scenarios`. If none fits, [write a scenario](loop/README.md#scenarios) that records the behavior you changed with `note`. Use `motion` for anything that moves or responds to hover. Add `--sides react,nsh,tip` to see the unedited tip. A `DIFF` needs investigation. An incomplete comparison gives no proof. Check the pictures and the values, including cases where both apps did the wrong thing.
 
@@ -50,7 +50,7 @@ For lab edits [refresh the inventory](DOCUMENTATION.md#update-the-inventory) bef
 ~/.openchamber-nsh/land/land finish -m "fix(nsh): describe the visible change" --test tests/ui/button.test.tsx --pair tools/nsh-lab/loop/scenarios/composer.mjs --only recall
 ```
 
-It looks for a conflict with what has landed, runs the test (without `--test` those that `loop test` chooses), the checks of `loop gate` and the pair on the same files, and submits. It stops at the first failure and submits nothing then. Leave `--pair` out if the last pair of this copy still counts. For a merge of `main` use `submit`.
+It looks for a conflict with what has landed, runs `loop lint`, the test (without `--test` those that `loop test` chooses), the checks of `loop gate` and the pair on the same files, and submits. It stops at the first failure and submits nothing then. Leave `--pair` out if the last pair of this copy still counts. For a merge of `main` use `submit`.
 
 If somebody else lands your change, give `--no-submit` instead of `-m`: the command takes the same steps and stops before the queue. `land finish -m` on the same files then does not run again what passed.
 
