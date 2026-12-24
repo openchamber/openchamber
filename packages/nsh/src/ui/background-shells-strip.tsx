@@ -12,6 +12,7 @@ import { t, translate } from "../lib/i18n";
 import { Button } from "./button";
 import { clockStep } from "./clock";
 import { Icon } from "./icon";
+import { mouseRest } from "./mouse-rest";
 import { longPressTooltip } from "./row-tooltip";
 import { ScrollableOverlay } from "./scrollable-overlay";
 import { toast } from "./toast";
@@ -118,6 +119,8 @@ function part(id: string | undefined, suffix: string): string | undefined {
 
 function CommandDetails(props: { id?: string; command: string }) {
   const open = signal(false);
+  const rest = mouseRest(DETAILS_DELAY, () => open.set(true));
+  cleanup(rest.stop);
   let closeTimer: ReturnType<typeof setTimeout> | undefined;
   cleanup(() => clearTimeout(closeTimer));
   const showOnTouch = () => {
@@ -131,11 +134,13 @@ function CommandDetails(props: { id?: string; command: string }) {
       class="min-w-0 flex-1"
       open={open()}
       onOpenChange={(event) => {
-        if (!TOUCH || event.reason !== "triggerPress") open.set(event.open);
+        if (TOUCH && event.reason === "triggerPress") return;
+        if (!event.open) rest.dismiss();
+        open.set(event.open);
       }}
       placement="top"
       offset={6}
-      openDelay={DETAILS_DELAY}
+      openDelay={Infinity}
       popupClass="transition duration-[251ms] ease-out"
       popupStartingClass="opacity-0 scale-95"
       popupEndingClass="opacity-0 scale-95 duration-[110ms] ease-in"
@@ -145,6 +150,9 @@ function CommandDetails(props: { id?: string; command: string }) {
           focusable={false}
           delayLongPress={600}
           onLongPress={TOUCH ? showOnTouch : undefined}
+          onMouseEnter={rest.events.onMouseEnter}
+          onMouseMove={rest.events.onMouseMove}
+          onMouseLeave={rest.events.onMouseLeave}
         >
           <Text class={`truncate ${CODE} leading-[18px] text-foreground`}>{props.command}</Text>
         </View>

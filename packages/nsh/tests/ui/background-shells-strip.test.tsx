@@ -1,3 +1,4 @@
+import { isolateInsertedText } from "@/lib/i18n/textDirection";
 import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, open, test } from "nsh/test";
 import type { App } from "nsh/test";
@@ -49,7 +50,7 @@ function expectButtons(app: App, state: BackgroundShellsStripState, id: string) 
     const stop = target(id, `shell-${shell.id}-stop`);
     if (count === 1 || state.defaultExpanded) {
       expect(app.accessibility(stop)).toMatchObject({
-        role: "button", label: `Stop ${shell.command}`, disabled: state.foregroundStoppingIds.includes(shell.id),
+        role: "button", label: `Stop ${isolateInsertedText(shell.command, false)}`, disabled: state.foregroundStoppingIds.includes(shell.id),
       });
     } else {
       expect(app.count(stop)).toBe(0);
