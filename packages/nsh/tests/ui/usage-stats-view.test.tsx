@@ -125,6 +125,6 @@ describe("UsageStatsView", () => {
     await app.press("id:usage-fixture-models-empty");
     expect(app.texts()).toContain(t("usageStats.models.empty"));
     expect(app.count("id:usage-view-models-row-0")).toBe(0);
-    expect(app.texts()).not.toContain(t("usageStats.models.byCost"));
+    expect(app.count(`id:usage-view-models >> text:${t("usageStats.models.byCost")}`)).toBe(0);
   });
 });

@@ -70,7 +70,9 @@ describe("SnippetAliasesField", () => {
       const outcome = outcomes.get(id.slice(unit.length + 1));
       if (!outcome) throw new Error(`No expected outcome for ${id}`);
       for (const step of steps) {
-        if ("press" in step && step.press) await app.press(`id:${step.press}`);
+        // The field itself hears the pointer going down, which is not a press to the test host.
+        if ("press" in step && step.press === narrow) await app.drag(`id:${narrow}`, { x: 0, y: 0 });
+        else if ("press" in step && step.press) await app.press(`id:${step.press}`);
         else if ("hover" in step && step.hover) await app.hover(`id:${step.hover}`);
         else if ("type" in step && step.type && step.text) await app.type(`id:${step.type}`, step.text);
         else if ("key" in step && step.key) await app.keyboard.press(step.key.toLowerCase());

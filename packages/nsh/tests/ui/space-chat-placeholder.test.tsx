@@ -47,10 +47,13 @@ describe("SpaceChatPlaceholder", () => {
 
   test("without Start the space's status lines show instead", async () => {
     const app = await openUnit("space-chat-placeholder");
-    for (const key of ["starting", "gatekeeper-gone", "unreachable", "missing", "running", "preparing", "failed", "start-failed"]) {
+    for (const key of ["starting", "gatekeeper-gone", "unreachable", "missing", "running", "failed", "start-failed"]) {
       expect({ key, start: app.shows(`id:${placeholder(key)}-start`), status: app.shows(`id:${placeholder(key)}-status`) }).toEqual({ key, start: false, status: true });
     }
+    expect(app.shows(`id:${placeholder("preparing")}-title`)).toBe(true);
+    expect(app.count(`id:${placeholder("preparing")}-start`) + app.count(`id:${placeholder("preparing")}-status`)).toBe(0);
     expect(app.texts()).toContain("This chat’s isolated space can’t answer now");
+    expect(app.texts()).toContain("Starting…");
   });
 
   test("a space the store does not know draws nothing", async () => {
@@ -61,10 +64,10 @@ describe("SpaceChatPlaceholder", () => {
   test("a stopped space titles itself stopped only while it is exited, whatever its action", async () => {
     const app = await openUnit("space-chat-placeholder");
     for (const key of ["stopped", "starting", "gatekeeper-gone", "start-failed"]) {
-      expect(app.count(`id:${placeholder(key)}-title >> text:This isolated space is stopped`)).toBe(1);
+      expect(app.accessibility(`id:${placeholder(key)}-title`)?.name).toBe("This isolated space is stopped");
     }
     for (const key of ["running", "preparing", "failed", "unreachable", "missing"]) {
-      expect(app.count(`id:${placeholder(key)}-title >> text:This chat’s isolated space can’t answer now`)).toBe(1);
+      expect(app.accessibility(`id:${placeholder(key)}-title`)?.name).toBe("This chat’s isolated space can’t answer now");
     }
   });
 

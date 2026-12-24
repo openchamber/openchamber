@@ -118,7 +118,9 @@ test("below-header controls have independent names, skip the disabled button and
   expect(app.accessibility(reload)).toMatchObject({ role: "button", name: "Reload", disabled: false });
   await expect(app.press(locked)).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
   expect(probeCount(app, 'ext-section-below:post:{"id":"locked"}')).toBe(0);
-  await app.press(reload);
+  // A press leaves the keyboard focus alone in the test host: walk to Reload, past the three headers above it and Refresh.
+  for (let stop = 0; stop < 5; stop++) await app.keyboard.press("tab");
+  await app.keyboard.press("enter");
   expect(probeCount(app, 'ext-section-below:post:{"id":"reload"}')).toBe(1);
 
   expect(app.accessibility(MODE)).toMatchObject({ role: "button", name: "Mode: Short", disabled: false });

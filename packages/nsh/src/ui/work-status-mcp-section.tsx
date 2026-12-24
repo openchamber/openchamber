@@ -1,11 +1,15 @@
-import { effect, signal, Text, untracked, View } from "nsh";
+import { computed, effect, signal, Text, untracked, View } from "nsh";
+import { useMcpDirectory } from "@/components/mcp/useMcpDirectory";
+import { runBackgroundNetworkTask } from "@/lib/background-network";
 import type { McpServerStatus } from "@/lib/opencode/model";
 import { useConfigStore } from "@/stores/useConfigStore";
+import { useMcpStore } from "@/stores/useMcpStore";
 import { useUIStore } from "@/stores/useUIStore";
 
 import { t } from "../lib/i18n";
 import { formatNumberToLocaleString } from "../lib/i18n/intl";
 import { select } from "../state/bind";
+import { useHook } from "../state/hooks/use-hook";
 import { cx } from "./class-names";
 import { McpIcon } from "./mcp-icon";
 import { McpOAuthSignIn } from "./mcp-o-auth-sign-in";
@@ -32,16 +36,24 @@ export type WorkStatusMcpSectionProps = {
 };
 
 export function WorkStatusMcpSection(props: WorkStatusMcpSectionProps) {
-  const directory = () => props.resolvedDirectory === undefined ? props.directory : props.resolvedDirectory;
+  const ownDirectory = useHook(() => useMcpDirectory(props.resolvedDirectory === undefined, { sessionId: props.sessionId, directory: props.directory }));
+  const directory = computed(() => props.resolvedDirectory === undefined ? ownDirectory() : props.resolvedDirectory);
+  const held = select(useMcpStore, (state) => {
+    const target = directory();
+    return target ? state.getStatusForDirectory(target) : null;
+  });
+  const setEnabled = (name: string, enabled: boolean, target: string) => (props.setEnabled ?? useMcpStore.getState().setEnabled)(name, enabled, target);
+  const connect = (name: string, target: string) => (props.connect ?? useMcpStore.getState().connect)(name, target);
   const expanded = select(useUIStore, (state) => state.workStatusExpandedSections.mcp === true);
   const connected = select(useConfigStore, (state) => state.isConnected);
   const busy = signal<Request | null>(null);
   const signIn = signal<Request | null>(null);
   const activeSignIn = signal<Request | null>(null);
-  const status = () => {
+  const status = computed(() => {
     const scoped = props.mcpStatus;
+    if (scoped === undefined) return held();
     return scoped?.directory === directory() ? scoped.servers : null;
-  };
+  });
   const liveSignIn = () => {
     const request = signIn();
     return request && expanded() && request.directory === directory()
@@ -52,8 +64,10 @@ export function WorkStatusMcpSection(props: WorkStatusMcpSectionProps) {
   const refreshScope = () => ({ target: directory(), isConnected: connected() });
   effect(() => {
     const { target } = refreshScope();
-    const refresh = props.ensureFresh;
-    if (target && refresh) untracked(() => { void refresh({ directory: target, silent: true, maxAgeMs: FRESHNESS_MS }); });
+    if (target) untracked(() => {
+      const refresh = props.ensureFresh ?? useMcpStore.getState().ensureFresh;
+      void runBackgroundNetworkTask(() => refresh({ directory: target, silent: true, maxAgeMs: FRESHNESS_MS }));
+    });
   });
   effect(() => {
     if (signIn() && !liveSignIn()) untracked(() => signIn.set(null));
@@ -86,66 +100,83 @@ export function WorkStatusMcpSection(props: WorkStatusMcpSectionProps) {
       startSignIn(name);
       return;
     }
-    const enable = props.setEnabled;
-    if (enable) void runForServer({ server: name, directory: target }, () => enable(name, next, target), t("errorBoundary.state.unknownError"));
+    void runForServer({ server: name, directory: target }, () => setEnabled(name, next, target), t("errorBoundary.state.unknownError"));
   };
   const signInDone = (request: Request) => {
     if (untracked(signIn) !== request) return;
     signIn.set(null);
-    const connect = props.connect;
-    if (connect) return runForServer(request, () => connect(request.server, request.directory), t("settings.mcp.page.toast.connectionFailed"));
+    return runForServer(request, () => connect(request.server, request.directory), t("settings.mcp.page.toast.connectionFailed"));
   };
 
-  return () => {
-    const servers = Object.entries(status() ?? {}).sort(([left], [right]) => left.localeCompare(right));
-    if (servers.length === 0) return null;
-    const ready = servers.filter(([, entry]) => entry.status.status === "connected").length;
-    const request = liveSignIn();
-    const touch = props.touch === true;
-    return (
-      <WorkStatusCollapsibleSection testID={props.testID} id="mcp" title={t("chat.workStatus.section.mcp")} iconNode={<McpIcon class="size-[13px] shrink-0 text-muted-foreground" />} summary={`${formatNumberToLocaleString(ready)}/${formatNumberToLocaleString(servers.length)}`}>
-        {servers.map(([name, entry]) => {
-          const checked = entry.status.status === "connected";
-          const currentBusy = busy();
-          const waiting = currentBusy?.server === name && currentBusy.directory === directory();
-          const auth = entry.status.status === "needs_auth";
-          const failed = entry.status.status === "failed";
-          const control = (
-            <Switch testID={part(`${name}-switch`)} label={t("chat.workStatus.mcp.toggle", { name })} checked={checked} disabled={waiting} loading={waiting} tone="info" class={cx("disabled:opacity-100", !touch && "scale-75")} onChange={(next) => toggle(name, next)} />
-          );
-          const action = auth ? (
-            <WorkStatusRowAction testID={part(`${name}-signin`)} tone="warning" disabled={waiting} onClick={() => startSignIn(name)}><Text>{t("chat.workStatus.mcp.needsAuth")}</Text></WorkStatusRowAction>
-          ) : failed ? (
-            <WorkStatusRowAction testID={part(`${name}-retry`)} tone="error" disabled={waiting} onClick={() => toggle(name, true)}><Text>{t("chat.workStatus.mcp.failed")}</Text></WorkStatusRowAction>
-          ) : null;
-          return (
-            <>
-              <WorkStatusRow testID={part(name)} leading={touch ? undefined : control} label={name} labelDir="auto" muted={!checked} value={touch ? <>{action}{control}</> : action ?? undefined} />
-              {request?.server === name ? (
-                <View testID={part(`${name}-auth`)} class={touch ? "mb-2 ms-[42px] me-2.5" : "mx-1 mb-1"}>
-                  <McpOAuthSignIn
-                    serverName={name}
-                    directory={request.directory}
-                    autoStart
-                    showStartButton={false}
-                    connectLabel={t("chat.workStatus.mcp.needsAuth")}
-                    onConnected={() => signInDone(request)}
-                    onUnavailable={() => {
-                      if (untracked(signIn) !== request) return;
-                      signIn.set(null);
-                      toast.message(t("chat.workStatus.mcp.needsAuthHint"));
-                    }}
-                    onActiveChange={(active: boolean) => {
-                      if (active && untracked(signIn) === request) activeSignIn.set(request);
-                      else if (untracked(activeSignIn) === request) activeSignIn.set(null);
-                    }}
-                  />
-                </View>
-              ) : null}
-            </>
-          );
-        })}
-      </WorkStatusCollapsibleSection>
-    );
+  const servers = computed(() => Object.entries(status() ?? {}).sort(([left], [right]) => left.localeCompare(right)));
+  const hasServers = computed(() => servers().length > 0);
+  const summary = () => {
+    const ready = servers().filter(([, entry]) => entry.status.status === "connected").length;
+    return `${formatNumberToLocaleString(ready)}/${formatNumberToLocaleString(servers().length)}`;
   };
+  const touch = computed(() => props.touch === true);
+  const requests = computed(() => {
+    const request = liveSignIn();
+    return request ? [request] : [];
+  });
+
+  const row = (name: string, state: () => McpServerStatus["status"]["status"]) => {
+    const checked = () => state() === "connected";
+    const waiting = () => {
+      const current = busy();
+      return current?.server === name && current.directory === directory();
+    };
+    const control = () => (
+      <Switch testID={part(`${name}-switch`)} label={t("chat.workStatus.mcp.toggle", { name })} checked={checked()} disabled={waiting()} loading={waiting()} tone="info" class={cx("disabled:opacity-100", !touch() && "scale-75")} onChange={(next) => toggle(name, next)} />
+    );
+    const action = () => state() === "needs_auth" ? (
+      <WorkStatusRowAction testID={part(`${name}-signin`)} tone="warning" disabled={waiting()} onClick={() => startSignIn(name)}><Text>{t("chat.workStatus.mcp.needsAuth")}</Text></WorkStatusRowAction>
+    ) : state() === "failed" ? (
+      <WorkStatusRowAction testID={part(`${name}-retry`)} tone="error" disabled={waiting()} onClick={() => toggle(name, true)}><Text>{t("chat.workStatus.mcp.failed")}</Text></WorkStatusRowAction>
+    ) : null;
+    return () => <WorkStatusRow testID={part(name)} leading={touch() ? undefined : control()} label={name} labelDir="auto" muted={!checked()} value={touch() ? <>{action()}{control()}</> : action() ?? undefined} />;
+  };
+
+  const signInRow = (name: string, request: Request) => (
+    <View testID={part(`${name}-auth`)} class={touch() ? "mb-2 ms-[42px] me-2.5" : "mx-1 mb-1"}>
+      <McpOAuthSignIn
+        testID={part(`${name}-oauth`)}
+        serverName={name}
+        directory={request.directory}
+        autoStart
+        showStartButton={false}
+        connectLabel={t("chat.workStatus.mcp.needsAuth")}
+        onConnected={() => signInDone(request)}
+        onUnavailable={() => {
+          if (untracked(signIn) !== request) return;
+          signIn.set(null);
+          toast.message(t("chat.workStatus.mcp.needsAuthHint"));
+        }}
+        onActiveChange={(active: boolean) => {
+          if (active && untracked(signIn) === request) activeSignIn.set(request);
+          else if (untracked(activeSignIn) === request) activeSignIn.set(null);
+        }}
+      />
+    </View>
+  );
+
+  return (
+    <If when={hasServers()}>
+      <WorkStatusCollapsibleSection testID={props.testID} id="mcp" title={t("chat.workStatus.section.mcp")} iconNode={<McpIcon class="size-[13px] shrink-0 text-muted-foreground" />} summary={summary()}>
+        <Each of={servers()} key={([name]) => name}>
+          {(server) => {
+            const [name] = untracked(server);
+            return (
+              <>
+                {row(name, () => server()[1].status.status)}
+                <Each of={requests().filter((request) => request.server === name)}>
+                  {(request) => signInRow(name, untracked(request))}
+                </Each>
+              </>
+            );
+          }}
+        </Each>
+      </WorkStatusCollapsibleSection>
+    </If>
+  );
 }

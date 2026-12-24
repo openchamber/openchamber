@@ -90,7 +90,7 @@ test("cleanup requires confirmation; cancellation and Escape do not call the hos
   expect(app.accessibility(`${disk}-cleanup`)).toMatchObject({ role: "button", name: "Free up 1 GB…" });
   await app.press(`${disk}-cleanup`);
   await app.waitFor(`${disk}-confirm-cancel`);
-  expect(app.accessibility(`${disk}-confirm`)).toMatchObject({ role: "dialog", name: "Clean up disk?" });
+  expect(app.accessibility("role:dialog")).toMatchObject({ role: "dialog", name: "Clean up disk?" });
   expect(app.texts()).toContain("The image downloads again when you create a space.");
   await app.press(`${disk}-confirm-cancel`);
   await app.waitUntil(() => app.count(`${disk}-confirm-confirm`) === 0);
@@ -175,7 +175,7 @@ test("a failed machine change is reported; the pending state disables both contr
   await pending.type(`id:${alias}-machine-input`, "lab.example.test");
   await pending.press(`id:${alias}-machine-check`);
   await pending.waitUntil(() => probeCount(pending, "save:saving") === 1);
-  expect(pending.enabled(`id:${alias}-machine-input`)).toBe(false);
+  expect(pending.accessibility(`id:${alias}-machine-input`)?.children[0]).toMatchObject({ name: "Machine", disabled: true });
   expect(pending.accessibility(`id:${alias}-machine-check`)).toMatchObject({ name: "Checking…", disabled: true });
 });
 

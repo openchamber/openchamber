@@ -108,7 +108,8 @@ describe("SyncItemLists", () => {
       expect(app.accessibility(trigger)?.expanded).toBe(true);
       expect(probeCount(app, `${mixed}:open`)).toBe(1);
       for (const [index, text] of reasons.entries()) {
-        expect(app.shows(`id:${mixed}-row-${index} >> text:${text}`)).toBe(true);
+        expect(app.shows(`id:${mixed}-row-${index}`)).toBe(true);
+        expect(app.accessibility(`id:${mixed}-row-${index}`)?.name).toBe(text);
       }
       expect(app.count(`id:${mixed}-row-${reasons.length}`)).toBe(0);
 

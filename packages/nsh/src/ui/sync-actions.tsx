@@ -211,7 +211,7 @@ export function SyncActions(props: SyncActionsProps) {
                         onPress={() => props.onRemoveRemote?.(current())}
                         accessibilityLabel={t("gitView.header.removeRemoteAria", { name })}
                       >
-                        {props.removingRemoteName === name
+                        {() => props.removingRemoteName === name
                           ? <Spinner testID={id(`remove-spinner-${name}`)} class="size-3.5" />
                           : <Icon name="close" class="size-3.5" />}
                       </Button>

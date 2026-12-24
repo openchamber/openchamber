@@ -145,7 +145,7 @@ describe("SpaceSetupOutputDialog", () => {
         expect(app.accessibility("id:panel-close")).toMatchObject({ role: "button", name: "Закрити", disabled: false });
         expect(app.layout("id:panel-sheet")?.width).toBe(state.width);
         expect(app.layout(part("output"))?.height).toBe(400);
-        await app.scroll(part("output"), 180);
+        await app.scroll(part("output-scroll"), 180);
       }
       if (state.locale === "ar") {
         expect(app.accessibility("role:dialog")?.name).toBe("فشل أمر الإعداد");

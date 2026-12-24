@@ -15,6 +15,7 @@ export type InputProps = {
   placeholder?: string;
   size?: InputSize;
   disabled?: boolean;
+  readOnly?: boolean;
   invalid?: boolean;
   bare?: boolean;
   masked?: boolean;
@@ -125,7 +126,7 @@ export function Input(props: InputProps) {
         placeholder={props.placeholder}
         masked={props.masked}
         maxLength={props.maxLength}
-        readonly={props.disabled}
+        readonly={props.disabled || props.readOnly}
         disabled={props.disabled}
         autoFocus={props.autoFocus}
         selectTextOnFocus={props.selectOnOpen === true && !opened()}

@@ -34,7 +34,7 @@ describe("UsageProviderCards", () => {
   test("a card shows its plan, account, rows with resets and values, or its status alone", async () => {
     const app = await openUnit("usage-provider-cards");
     const texts = app.texts();
-    for (const text of ["Claude", "max", "bo@example.com", "5h", "in 2h 10m", "42%", "Opus · Week", "86%", "Updated a while ago", "Nothing reported"]) {
+    for (const text of ["Claude", "Max", "bo@example.com", "5h", "in 2h 10m", "42%", "Opus · Week", "86%", "Updated a while ago", "Nothing reported"]) {
       expect(texts).toContain(text);
     }
     expect(app.count("id:usage-provider-cards-usage-row-openrouter-weekly")).toBe(0);

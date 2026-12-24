@@ -28,6 +28,8 @@ describe("WorkStatusUsageSection", () => {
 
   test("a provider without readable usage shows its message on its row", async () => {
     const app = await openUnit(ID);
+    expect(app.texts()).not.toContain("Claude");
+    await app.press(`id:${ID}-toggle`);
     const texts = app.texts();
     expect(texts).toContain("Claude");
     expect(texts).toContain("Sign in again to read usage.");

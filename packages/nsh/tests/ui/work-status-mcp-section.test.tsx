@@ -45,6 +45,24 @@ describe("WorkStatusMcpSection", () => {
     expect(probeCount(app, "refresh:/chats/prepared:60000:true")).toBe(0);
   });
 
+  test("reads and toggles the servers of its store when nothing hands it any", async () => {
+    const app = await openUnit(unit, {}, { state: "base", source: "store" });
+    expect(app.texts()).toContain("1/4");
+    expect(probeCount(app, "store-refresh:/proj-a")).toBe(1);
+    await app.press("id:mcp-section-archive-switch");
+    expect(probeCount(app, "store-toggle:archive:true:/proj-a")).toBe(1);
+  });
+
+  test("an open sign-in survives new data for the card's other sections", async () => {
+    const app = await openUnit(unit, {}, { state: "base", source: "store", list: "true" });
+    await app.press("id:list-mcp-docs-signin");
+    await app.waitFor("id:list-mcp-docs-oauth-mcp_docs-code-input");
+    await app.press("id:new-data");
+    expect(app.count("id:list-mcp-docs-oauth-mcp_docs-code-input")).toBe(1);
+    expect(probeCount(app, "oauth:mcp_docs")).toBe(1);
+    expect(probeCount(app, "store-refresh:/proj-a")).toBe(1);
+  });
+
   test("failure keeps the switch unchecked and usable and shows the actual error", async () => {
     const app = await open("toggle-failed");
     const toggle = "id:mcp-section-archive-switch";
@@ -60,7 +78,9 @@ describe("WorkStatusMcpSection", () => {
     test(`${action} opens inline OAuth for the server without turning it on`, async () => {
       const app = await open("base");
       await app.press(`id:mcp-section-docs-${action}`);
+      await app.waitFor("id:mcp-section-docs-oauth-mcp_docs-code-input");
       expect(app.count("id:mcp-section-docs-auth")).toBe(1);
+      expect(probeCount(app, "oauth:mcp_docs")).toBe(1);
       expect(probeCount(app, "toggle:docs:true:/proj-a")).toBe(0);
     });
   }
@@ -68,9 +88,9 @@ describe("WorkStatusMcpSection", () => {
   test("folding releases in-row OAuth and reopening requires a fresh action", async () => {
     const app = await open("base");
     await app.press("id:mcp-section-docs-signin");
-    expect(app.count("id:mcp-section-docs-auth")).toBe(1);
-    await app.press("id:mcp-section-trigger");
-    await app.press("id:mcp-section-trigger");
+    await app.waitFor("id:mcp-section-docs-oauth-mcp_docs-code-input");
+    await app.press("id:mcp-section-toggle");
+    await app.press("id:mcp-section-toggle");
     expect(app.count("id:mcp-section-docs-auth")).toBe(0);
     expect(probeCount(app, "connect:docs:/proj-a")).toBe(0);
   });

@@ -364,9 +364,10 @@ export function ProviderOAuthMethods(props: ProviderOAuthMethodsProps) {
               <Input
                 testID={id(`${prefix}-device-code-input`)}
                 value={code()}
-                disabled
+                readOnly
                 label={t("settings.providers.page.auth.oauth.deviceCodeLabel")}
-                class="flex-1 font-mono text-center tracking-widest"
+                class="flex-1"
+                inputClass="font-mono text-center tracking-widest"
               />
               <Button
                 testID={id(`${prefix}-copy-code`)}
@@ -384,9 +385,10 @@ export function ProviderOAuthMethods(props: ProviderOAuthMethodsProps) {
             <Input
               testID={id(`${prefix}-link-input`)}
               value={attempt().url}
-              disabled
+              readOnly
               label={t("settings.providers.page.auth.oauth.linkLabel")}
-              class="flex-1 text-xs text-muted-foreground"
+              class="flex-1"
+              inputClass="text-[12px] text-muted-foreground"
             />
             <View class="flex flex-row gap-1 shrink-0">
               <If when={!attempt().machineOnly}>
@@ -513,7 +515,8 @@ export function ProviderOAuthMethods(props: ProviderOAuthMethodsProps) {
                       onSubmit={() => void submitRedirect()}
                       placeholder={t("settings.providers.page.auth.oauth.pasteRedirectPlaceholder")}
                       label={t("settings.providers.page.auth.oauth.pasteRedirectPlaceholder")}
-                      class="flex-1 font-mono text-xs"
+                      class="flex-1"
+                      inputClass="font-mono text-[12px]"
                       disabled={redirectSubmit().submitting}
                     />
                     <Button
@@ -543,7 +546,8 @@ export function ProviderOAuthMethods(props: ProviderOAuthMethodsProps) {
                   value={codeInput()}
                   onChange={(value) => codeInput.set(value)}
                   placeholder={t("settings.providers.page.auth.pasteAuthorizationCodePlaceholder")}
-                  class="flex-1 font-mono text-xs"
+                  class="flex-1"
+                  inputClass="font-mono text-[12px]"
                   disabled={awaiting().submitting}
                 />
                 <Button

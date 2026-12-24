@@ -61,7 +61,7 @@ function SectionCase({ state }: { state: WorkStatusExtensionSectionState }) {
         />
       </PauseClock>
       {host.params.live === "true" && id === "ext-section-folded" ? (
-        <View class="flex-row gap-1">
+        <View class="flex-row flex-wrap gap-1">
           <Button testID="finish" label="Finish" onPress={() => finish?.()} />
           <Button testID="locale" label="Arabic" onPress={() => void showLocale("ar")} />
           <Button testID="clear" label="Clear" onPress={() => view.set({ rows: [{ kind: "line", id: "next", label: "New sample" }] })} />

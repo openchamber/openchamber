@@ -1,4 +1,4 @@
-import { Text, View } from "nsh";
+import { computed, Text, untracked, View } from "nsh";
 import type { JSX, TextStyle } from "nsh";
 import { useUIStore } from "@/stores/useUIStore";
 
@@ -120,18 +120,17 @@ export type WorkStatusCollapsibleSectionProps = {
 };
 
 export function WorkStatusCollapsibleSection(props: WorkStatusCollapsibleSectionProps) {
+  const expanded = computed(() => useUIStore((state) => state.workStatusExpandedSections[props.id]) ?? props.defaultExpanded ?? false);
+  const actionLayout = () => props.actionLayout ?? "inline";
+  const hasSummary = computed(() => props.summary !== undefined && props.summary !== null);
+  const summaryText = () => hasSummary() && isText(props.summary) ? String(props.summary) : undefined;
+  const chevron = () => expanded() ? "arrow-down-s" : "arrow-right-s";
+  const toggle = () => useUIStore.getState().setWorkStatusSectionExpanded(props.id, !untracked(expanded));
   return () => {
     const touch = props.touch === true;
-    const actionLayout = () => props.actionLayout ?? "inline";
-    const stored = useUIStore((state) => state.workStatusExpandedSections[props.id]);
-    const expanded = stored ?? props.defaultExpanded ?? false;
-    const hasSummary = props.summary !== undefined && props.summary !== null;
-    const summaryText = hasSummary && isText(props.summary) ? String(props.summary) : undefined;
     const hasIcon = Boolean(props.iconNode || props.icon);
     const leadingIcon = (size: string) =>
       props.iconNode ?? (props.icon ? <StatusIcon name={props.icon} color={props.iconColor} class={size} testID={part(props.testID, "icon")} /> : null);
-    const toggle = () => useUIStore.getState().setWorkStatusSectionExpanded(props.id, !expanded);
-    const chevron = expanded ? "arrow-down-s" : "arrow-right-s";
     return (
       <View testID={props.testID} class="flex-col">
         <View
@@ -142,8 +141,8 @@ export function WorkStatusCollapsibleSection(props: WorkStatusCollapsibleSection
             testID={part(props.testID, "toggle")}
             role="button"
             accessibilityLabel={props.title}
-            accessibilityDescription={summaryText}
-            accessibilityState={{ expanded }}
+            accessibilityDescription={summaryText()}
+            accessibilityState={{ expanded: expanded() }}
             onPress={toggle}
             class={cx(
               "group relative min-w-0 flex-1 flex-row items-center gap-2 rounded-md text-start focus-visible:ring-1 focus-visible:ring-interactive-focus-ring",
@@ -155,16 +154,16 @@ export function WorkStatusCollapsibleSection(props: WorkStatusCollapsibleSection
             ) : (
               <View class="relative size-[13px] shrink-0 items-center justify-center">
                 {hasIcon ? (
-                  <View class={cx("flex-row", expanded ? "opacity-0" : "group-hover:opacity-0 group-focus-visible:opacity-0")}>{leadingIcon("size-[13px]")}</View>
+                  <View class={cx("flex-row", expanded() ? "opacity-0" : "group-hover:opacity-0 group-focus-visible:opacity-0")}>{leadingIcon("size-[13px]")}</View>
                 ) : null}
                 <View
                   testID={part(props.testID, "chevron")}
                   class={cx(
                     "absolute inset-0 rtl:-scale-x-100",
-                    !hasIcon || expanded ? "opacity-100" : "opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100",
+                    !hasIcon || expanded() ? "opacity-100" : "opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100",
                   )}
                 >
-                  <Icon name={chevron} class="size-[13px] text-muted-foreground" />
+                  <Icon name={chevron()} class="size-[13px] text-muted-foreground" />
                 </View>
               </View>
             )}
@@ -180,27 +179,23 @@ export function WorkStatusCollapsibleSection(props: WorkStatusCollapsibleSection
               </View>
             ) : null}
             <View class="flex-1" />
-            {hasSummary ? (
+            {hasSummary() ? (
               <Slot node={props.summary} testID={part(props.testID, "summary")} style={AUTO} class={cx(SUMMARY_CLASS, touch ? SUMMARY_TOUCH_CLASS : SUMMARY_DESKTOP_CLASS)} />
             ) : null}
             {touch ? (
               <View testID={part(props.testID, "chevron")} class="me-2.5 shrink-0 rtl:-scale-x-100">
-                <Icon name={chevron} class="size-3.5 text-muted-foreground" />
+                <Icon name={chevron()} class="size-3.5 text-muted-foreground" />
               </View>
             ) : null}
           </View>
           {() => actionLayout() === "inline" ? props.action : null}
         </View>
         {() => actionLayout() === "below" ? props.action : null}
-        {touch
-          ? expanded
-            ? <TouchCard testID={part(props.testID, "card")}>{props.children}</TouchCard>
-            : props.collapsedContent
-              ? <TouchCard testID={part(props.testID, "card")}>{props.collapsedContent}</TouchCard>
-              : null
-          : expanded
-            ? props.children
-            : props.collapsedContent}
+        {() => {
+          const body = expanded() ? props.children : props.collapsedContent;
+          if (!touch) return body;
+          return body ? <TouchCard testID={part(props.testID, "card")}>{body}</TouchCard> : null;
+        }}
       </View>
     );
   };

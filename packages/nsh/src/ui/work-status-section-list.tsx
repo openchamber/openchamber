@@ -72,7 +72,18 @@ export function WorkStatusSectionList(props: WorkStatusSectionListProps) {
     />,
     tasks: () => <WorkStatusTasksSection {...props.sections?.tasks} sessionId={props.sessionId} testID={part("tasks")} />,
     workflows: () => <WorkStatusWorkflowsSection {...props.sections?.workflows} sessionId={props.sessionId} directory={props.directory} testID={part("workflows")} />,
-    mcp: () => <WorkStatusMcpSection {...props.sections?.mcp} sessionId={props.sessionId} directory={props.directory} testID={part("mcp")} />,
+    mcp: () => <WorkStatusMcpSection
+      resolvedDirectory={props.sections?.mcp?.resolvedDirectory}
+      mcpStatus={props.sections?.mcp?.mcpStatus}
+      touch={props.sections?.mcp?.touch}
+      ensureFresh={props.sections?.mcp?.ensureFresh}
+      setEnabled={props.sections?.mcp?.setEnabled}
+      connect={props.sections?.mcp?.connect}
+      onPresence={props.sections?.mcp?.onPresence}
+      sessionId={props.sessionId}
+      directory={props.directory}
+      testID={part("mcp")}
+    />,
     pinned: () => <WorkStatusPinnedSection {...props.sections?.pinned} sessionId={props.sessionId} directory={props.directory} testID={part("pinned")} />,
     contextSources: () => <WorkStatusContextSection {...props.sections?.context} sessionId={props.sessionId} directory={props.directory} testID={part("contextSources")} />,
   } satisfies Record<Exclude<WorkStatusSectionId, "session" | "repository">, () => JSX.Element>;

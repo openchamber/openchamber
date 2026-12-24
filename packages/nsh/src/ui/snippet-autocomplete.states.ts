@@ -41,7 +41,7 @@ export const snippetAutocompleteStates: readonly SnippetAutocompleteState[] = [
   { id: "snippet-autocomplete-filtered", width: 420, direction: "ltr", searchQuery: "fix" },
   { id: "snippet-autocomplete-alias", width: 420, direction: "ltr", searchQuery: "ship", draftText: "Run the CI", keys: true },
   { id: "snippet-autocomplete-save-draft", width: 420, direction: "ltr", searchQuery: "ship-it", draftText: "Run the CI and push", keys: true },
-  { id: "snippet-autocomplete-create", width: 420, direction: "ltr", searchQuery: "brand-new", draftText: "  " },
+  { id: "snippet-autocomplete-create", width: 420, direction: "ltr", searchQuery: "brand-new", draftText: "  ", keys: true },
   { id: "snippet-autocomplete-invalid-name", width: 420, direction: "ltr", searchQuery: "two words" },
   { id: "snippet-autocomplete-max-height", width: 420, direction: "ltr", searchQuery: "", maxHeight: 120 },
   { id: "snippet-autocomplete-narrow", width: 200, direction: "ltr", searchQuery: "re" },

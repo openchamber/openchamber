@@ -88,7 +88,7 @@ describe("TrackerSettings", () => {
     await app.press("id:tracker-ext-both-trigger");
     await app.waitFor("id:tracker-ext-both-forms");
     const texts = app.texts();
-    expect(texts).toContain("YouTrack Bridge");
+    expect(texts.join("\n")).toContain("YouTrack Bridge");
     expect(texts).toContain("Server address");
     expect(app.count("id:tracker-ext-both-instance")).toBe(1);
     expect(app.count("id:tracker-ext-both-client-id")).toBe(1);

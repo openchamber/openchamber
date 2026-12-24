@@ -1,15 +1,19 @@
 import { Text, View } from "nsh";
 
 import { SPACE_ACTION_TEXT } from "@/components/session/spaces/spaceActionText";
+import { spaceFailureText } from "@/components/session/spaces/spaceFailureText";
 import { SPACE_LOGIN_NAMES } from "@/lib/spaces/model-access";
-import type { spaceAccessNoticeOf } from "@/lib/spaces/space-access";
-import type { providerGrantOf, SpaceCreationStep, SpaceEntry, SpaceFailure } from "@/lib/spaces/spaces-api";
+import { spaceAccessNoticeOf } from "@/lib/spaces/space-access";
+import { runSpaceAction, spaceConditionOf } from "@/lib/spaces/space-repair";
 import type { SpaceCondition } from "@/lib/spaces/space-repair";
+import { providerGrantOf } from "@/lib/spaces/spaces-api";
+import type { SpaceCreationStep, SpaceEntry, SpaceFailure } from "@/lib/spaces/spaces-api";
+import { useSpacesStore } from "@/lib/spaces/spaces-store";
 import type { SpaceAction, SpaceActionState, SpaceMark } from "@/lib/spaces/spaces-store";
 import { useConfigStore } from "@/stores/useConfigStore";
 import { useUIStore } from "@/stores/useUIStore";
 
-import { t } from "../lib/i18n";
+import { t, translate } from "../lib/i18n";
 import { select } from "../state/bind";
 import { Button } from "./button";
 import { Icon } from "./icon";
@@ -97,23 +101,46 @@ function shownCommand(command: string): string {
   return first.length > MAX_COMMAND_SHOWN || lines.length > 1 ? `${first.slice(0, MAX_COMMAND_SHOWN)}…` : first;
 }
 
-function failureReason(failure: SpaceFailure, text?: string): string {
-  return text ?? t("spaces.failure.unexpected", { message: failure.message || failure.code });
+function failureReason(failure: SpaceFailure, text?: string, name?: string): string {
+  return text ?? spaceFailureText(translate, failure, name === undefined ? undefined : { name });
 }
 
-function statusLines(props: SpaceStatusLinesProps, catalog: ReturnType<typeof useConfigStore.getState>["providers"]): StatusLine[] {
-  const { spaceId, entry, mark, action, spaceCondition: condition, spaceAccessNotice: notice } = props;
+type StatusFacts = Pick<SpaceStatusData, "entry" | "mark" | "action" | "spaceCondition" | "spaceAccessNotice">;
+
+function statusFacts(props: SpaceStatusData): () => StatusFacts {
+  const storedEntry = select(useSpacesStore, (state) => state.journey?.get(props.spaceId));
+  const storedMark = select(useSpacesStore, (state) => state.spaces.get(props.spaceId));
+  const storedAction = select(useSpacesStore, (state) => state.actions.get(props.spaceId));
+  return () => {
+    if (props.entry || props.mark || props.action || props.spaceCondition || props.spaceAccessNotice) return props;
+    const entry = storedEntry();
+    const mark = storedMark();
+    const action = storedAction();
+    return { entry, mark, action, spaceCondition: spaceConditionOf(entry, mark, action), spaceAccessNotice: spaceAccessNoticeOf(entry) };
+  };
+}
+
+function statusLines(props: SpaceStatusLinesProps, facts: StatusFacts, catalog: ReturnType<typeof useConfigStore.getState>["providers"]): StatusLine[] {
+  const { spaceId } = props;
+  const { entry, mark, action, spaceCondition: condition, spaceAccessNotice: notice } = facts;
+  const store = () => useSpacesStore.getState();
+  const act = (next: SpaceAction) => void (props.runSpaceAction ?? runSpaceAction)(spaceId, next);
+  const loginOf = (providerId: string) => (props.providerGrants ? props.providerGrants.get(providerId) : providerGrantOf(entry?.grants ?? [], providerId))?.kind === "login";
   const providerName = (providerId: string) => catalog.find((provider) => provider.id === providerId)?.name ?? providerId;
   const repair = (next: SpaceAction): StatusLine["action"] => ({
     label: t(SPACE_ACTION_TEXT[next]),
     run: () => {
-      if (next === "remove") props.openDeleteDialog?.(spaceId);
-      else void props.runSpaceAction?.(spaceId, next);
+      if (next !== "remove") act(next);
+      else if (props.openDeleteDialog) props.openDeleteDialog(spaceId);
+      else store().openDeleteDialog(spaceId);
     },
   });
   const grant = (providerId: string | null): StatusLine["action"] => ({
     label: t("spaces.group.access.give"),
-    run: () => props.openAccessDialog?.(spaceId, providerId),
+    run: () => {
+      if (props.openAccessDialog) props.openAccessDialog(spaceId, providerId);
+      else store().openAccessDialog(spaceId, providerId);
+    },
   });
 
   if (entry?.state === "preparing" && entry.step && entry.step !== "ready" && entry.step !== "failed") {
@@ -123,7 +150,7 @@ function statusLines(props: SpaceStatusLinesProps, catalog: ReturnType<typeof us
   if (entry?.state === "failed") {
     const reason = entry.failure ? failureReason(entry.failure, props.spaceFailureText?.creation) : t("spaces.group.failedNoReason");
     const failed = t("spaces.group.failed", { reason });
-    const remove = { label: t("spaces.group.remove"), run: () => void props.runSpaceAction?.(spaceId, "remove") };
+    const remove = { label: t("spaces.group.remove"), run: () => act("remove") };
     return action?.kind === "failed"
       ? [{ tone: "error", text: failed }, { tone: "error", text: t("spaces.group.removeFailed", { reason: failureReason(action.failure, props.spaceFailureText?.action) }), action: remove }]
       : [{ tone: "error", text: failed, action: remove }];
@@ -156,24 +183,30 @@ function statusLines(props: SpaceStatusLinesProps, catalog: ReturnType<typeof us
   if (setup?.state === "running") {
     lines.push({ tone: "busy", text: t("spaces.group.setup.running", { current: setup.index + 1, total: setup.total, command: shownCommand(setup.command) }) });
   } else if (setup?.state === "interrupted") {
-    lines.push({ tone: "warning", text: t("spaces.group.setup.interrupted"), action: { label: t("spaces.group.setup.runAgain"), run: () => void props.runSpaceAction?.(spaceId, "setup") } });
+    lines.push({ tone: "warning", text: t("spaces.group.setup.interrupted"), action: { label: t("spaces.group.setup.runAgain"), run: () => act("setup") } });
   } else if (setup?.state === "failed") {
     lines.push({
       tone: "warning",
       text: t(setup.timedOut ? "spaces.group.setup.timedOut" : "spaces.group.setup.failed", { command: shownCommand(setup.command) }),
-      action: { label: t("spaces.group.setup.output"), run: () => props.openSetupOutputDialog?.(spaceId) },
+      action: {
+        label: t("spaces.group.setup.output"),
+        run: () => {
+          if (props.openSetupOutputDialog) props.openSetupOutputDialog(spaceId);
+          else store().openSetupOutputDialog(spaceId);
+        },
+      },
     });
   }
 
   const failures = entry?.accessFailures ?? [];
   if (failures.length > 0) {
     for (const [index, failure] of failures.entries()) {
-      const reason = failureReason(failure, props.spaceFailureText?.access?.[index]);
+      const reason = failureReason(failure, props.spaceFailureText?.access?.[index], SPACE_LOGIN_NAMES.get(failure.provider) ?? providerName(failure.provider));
       lines.push({ tone: "warning", text: t("spaces.group.accessMissing", { provider: providerName(failure.provider), reason }), action: grant(failure.provider) });
     }
   } else if (notice?.kind === "needs_again") {
     for (const providerId of notice.providers) {
-      const text = props.providerGrants?.get(providerId)?.kind === "login"
+      const text = loginOf(providerId)
         ? t("spaces.group.access.loginNeedsAgain", { name: SPACE_LOGIN_NAMES.get(providerId) ?? providerName(providerId) })
         : t("spaces.group.access.needsAgain", { provider: providerName(providerId) });
       lines.push({ tone: "warning", text, action: grant(providerId) });
@@ -198,8 +231,9 @@ function LineIcon(props: { tone: StatusTone; class: string }) {
 
 export function SpaceStatusLines(props: SpaceStatusLinesProps) {
   const catalog = select(useConfigStore, (state) => state.providers);
+  const facts = statusFacts(props);
   return () => {
-    const all = statusLines(props, catalog());
+    const all = statusLines(props, facts(), catalog());
     const lines = props.hideStopped ? all.filter((line) => line.tone !== "stopped") : all;
     if (lines.length === 0) return null;
     return (
@@ -236,8 +270,9 @@ export function SpaceStatusLines(props: SpaceStatusLinesProps) {
 
 export function SpaceStatusMark(props: SpaceStatusMarkProps) {
   const catalog = select(useConfigStore, (state) => state.providers);
+  const facts = statusFacts(props);
   return () => {
-    const lines = statusLines(props, catalog());
+    const lines = statusLines(props, facts(), catalog());
     if (lines.length === 0) return null;
     const tone = lines.reduce<StatusTone>((top, line) => TONE_RANK[line.tone] > TONE_RANK[top] ? line.tone : top, "note");
     if (tone === "stopped") {

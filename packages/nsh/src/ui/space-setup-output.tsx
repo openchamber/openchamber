@@ -125,6 +125,7 @@ export function SpaceSetupOutputDialog(props: SpaceSetupOutputDialogProps) {
             ) : null}
             <View class="min-w-0" style={{ direction: "ltr" }}>
               <ScrollableOverlay
+                testID={id("output-scroll")}
                 frameTestID={id("output")}
                 outerClass="rounded-md bg-surface-muted"
                 class={`max-h-[${windowSize().height / 2}px]`}
