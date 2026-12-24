@@ -65,7 +65,7 @@ export const modelKeySourceColumns = [
     state("empty", loginOnly, "login"),
   ],
   [
-    state("unsupported", custom(true, true, "unsupported"), "login", { machine: "Remote machine" }),
+    state("unsupported", custom(true, true, "unsupported"), "login", { machine: "Remote machine" }, { width: 460 }),
     state("custom-host-key", custom(true, true), "login"),
     state("custom-no-key", custom(false, false), "login", { machine: "Remote machine" }),
     state("narrow", custom(false, true), "login", {

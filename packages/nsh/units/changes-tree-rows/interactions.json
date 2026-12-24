@@ -3,7 +3,7 @@
   { "id": "changes-tree-rows-file-focus", "from": "changes-tree-rows-modified", "steps": [{ "focus": "changes-tree-rows-modified-row" }] },
   { "id": "changes-tree-rows-file-stage-key", "from": "changes-tree-rows-modified", "steps": [{ "focus": "changes-tree-rows-modified-row" }, { "key": "Space" }] },
   { "id": "changes-tree-rows-file-open-key", "from": "changes-tree-rows-modified", "steps": [{ "focus": "changes-tree-rows-modified-row" }, { "key": "Enter" }] },
-  { "id": "changes-tree-rows-action-focus", "from": "changes-tree-rows-modified", "steps": [{ "focus": "changes-tree-rows-modified-stage" }] },
+  { "id": "changes-tree-rows-action-focus", "from": "changes-tree-rows-modified", "steps": [{ "focus": "changes-tree-rows-modified-lane-stage" }] },
   { "id": "changes-tree-rows-directory-expanded-key", "from": "changes-tree-rows-directory", "steps": [{ "focus": "changes-tree-rows-directory-row" }, { "key": "Enter" }] },
   { "id": "changes-tree-rows-directory-expanded", "from": "changes-tree-rows-directory", "steps": [{ "press": "changes-tree-rows-directory-row" }] },
   { "id": "changes-tree-rows-directory-hover", "from": "changes-tree-rows-directory", "steps": [{ "hover": "changes-tree-rows-directory-row" }] }

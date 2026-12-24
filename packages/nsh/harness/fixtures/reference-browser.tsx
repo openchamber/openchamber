@@ -20,13 +20,15 @@ export function ReferenceBrowserFixture() {
             ) : state.part === "search" ? (
               <ReferenceBrowserSearch testID={state.id} browser={browser} onKeyDown={({ key }) => probe(`key:${state.id}:${key}`)()} />
             ) : (
-              <ReferenceBrowserList
-                testID={state.id}
-                browser={{ ...browser, list: { ...browser.list, retry: probe(`retry:${state.id}`), loadMore: probe(`loadMore:${state.id}`) } }}
-                label="References"
-                multiselectable={false}
-                onOpenSettings={probe(`settings:${state.id}`)}
-              />
+              <View testID={state.id}>
+                <ReferenceBrowserList
+                  testID={state.id}
+                  browser={{ ...browser, list: { ...browser.list, retry: probe(`retry:${state.id}`), loadMore: probe(`loadMore:${state.id}`) } }}
+                  label="References"
+                  multiselectable={false}
+                  onOpenSettings={probe(`settings:${state.id}`)}
+                />
+              </View>
             )}
           </View>
         );

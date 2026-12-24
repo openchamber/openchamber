@@ -12,10 +12,10 @@ import { Tagger } from "./tag";
 
 const tag = (element: Element | null | undefined, id: string) => element?.setAttribute("data-testid", id);
 
-const tagRow = (row: Element, id: string, message: (typeof queuedMessagesStripStates)[number]["messages"][number], composerAgentName: string | null | undefined, lead: "lead" | "handle") => {
+const tagRow = (row: Element, id: string, message: (typeof queuedMessagesStripStates)[number]["messages"][number], composerAgentName: string | null | undefined, leadID: string) => {
   const parts = [...row.children];
   let index = 0;
-  tag(parts[index++], lead === "lead" ? `${id}-lead` : `${id}-handle`);
+  tag(parts[index++], leadID);
   if (message.goal) tag(parts[index++], `${id}-goal`);
   tag(parts[index++], `${id}-text`);
   const agent = message.sendConfig?.agent;
@@ -34,7 +34,7 @@ const tagAll = (fixture: HTMLElement) => {
     tag(root, state.id);
     const first = state.messages[0];
     if (state.messages.length === 1 && first) {
-      tagRow(root, `${state.id}-row-${first.id}`, first, state.props.composerAgentName, "lead");
+      tagRow(root, `${state.id}-row-${first.id}`, first, state.props.composerAgentName, `${state.id}-lead`);
       continue;
     }
     tag(root.firstElementChild?.firstElementChild, `${state.id}-header`);
@@ -44,7 +44,7 @@ const tagAll = (fixture: HTMLElement) => {
       if (!message) return;
       const rowID = `${state.id}-row-${message.id}`;
       tag(row, rowID);
-      tagRow(row, rowID, message, state.props.composerAgentName, "handle");
+      tagRow(row, rowID, message, state.props.composerAgentName, `${rowID}-handle`);
     });
   }
 };

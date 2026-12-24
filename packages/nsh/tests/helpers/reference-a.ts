@@ -16,6 +16,8 @@ export function expectHeightsAndFills(app: App, reference: ReferenceDump, ids?: 
   for (const node of reference.nodes) {
     if (ids && !ids.includes(node.testID)) continue;
     const layout = app.layout(`id:${node.testID}`);
+    // A part squeezed to nothing has no frame here, while React still reports the height of its line. Neither app paints it.
+    if (!layout && node.bounds.width * node.bounds.height === 0) continue;
     expectReactBox({ id: node.testID, height: layout?.height }, { id: node.testID, height: node.bounds.height });
     const style = app.viewStyle(`id:${node.testID}`);
     expectReactBox({ id: node.testID, fill: style?.backgroundColor ?? null }, { id: node.testID, fill: node.background });

@@ -76,6 +76,9 @@ const PLAIN = "#1b1918ff";
 
 /** The dark reference with the dropdown triggers' sheen taken off.
  * React lays 1% of the text colour over the trigger's upper half. The test host does not report that layer, a gradient. */
-export function withoutTriggerSheen<R extends { nodes: readonly { background?: string | null }[] }>(reference: R): R {
-  return { ...reference, nodes: reference.nodes.map((node) => (node.background === LIT ? { ...node, background: PLAIN } : node)) };
+export function withoutTriggerSheen<N extends { testID?: string | null; background?: string | null }, R extends { nodes: readonly N[] }>(
+  reference: R,
+  isTrigger: (id: string) => boolean = () => true,
+): R {
+  return { ...reference, nodes: reference.nodes.map((node) => (node.background === LIT && isTrigger(node.testID ?? "") ? { ...node, background: PLAIN } : node)) };
 }

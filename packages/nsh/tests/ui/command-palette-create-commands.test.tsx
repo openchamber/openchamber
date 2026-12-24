@@ -15,6 +15,7 @@ const entries = [
   ["new-worktree", "new_chat_worktree", "Quick Worktree", "شجرة عمل (worktree) سريعة"],
   ["new-worktree-dialog", "open_new_worktree_dialog", "New Worktree…", "شجرة عمل (worktree) جديدة…"],
   ["new-lead", "new_lead", "New Lead", "قائد جديد"],
+  ["toggle-session-goal", "toggle_session_goal", "Arm or disarm Goal Mode", "تجهيز وضع الهدف أو إلغاء تجهيزه"],
 ] as const;
 
 const keys = new Map([["Tab", "tab"], ["ArrowDown", "down"], ["ArrowUp", "up"], ["Enter", "return"]]);

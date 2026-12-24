@@ -14,8 +14,8 @@ describe("ChangesTreeRows", () => {
       const ids = changesTreeRowsStates.flatMap((state) => {
         const { id } = state;
         return [
-          id, `${id}-row`, `${id}-lane`, `${id}-stage`,
-          ...(state.kind === "directory" || state.revert !== "none" ? [`${id}-revert`] : []),
+          id, `${id}-row`, `${id}-lane`, `${id}-lane-stage`,
+          ...(state.kind === "directory" || state.revert !== "none" ? [`${id}-lane-revert`] : []),
           ...(state.kind === "directory" && !state.expanded ? [`${id}-count`] : []),
         ];
       });

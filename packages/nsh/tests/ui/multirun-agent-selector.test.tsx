@@ -10,7 +10,7 @@ import interactions from "../../units/multirun-agent-selector/interactions.json"
 import reactDark from "../../units/multirun-agent-selector/react.dark.layout.json";
 import reactLight from "../../units/multirun-agent-selector/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
-import { expectReactBox } from "../helpers/react-box";
+import { expectReactBox, withoutTriggerSheen } from "../helpers/react-box";
 import { expectReferenceBoxes, referenceState } from "../helpers/react-reference";
 import type { ReferenceDump } from "../helpers/react-reference";
 
@@ -21,7 +21,7 @@ const build = "Développement";
 const plan = "Planification";
 const placeholder = "Sélectionnez un agent";
 const review = multirunAgentSelectorAgents[2].displayName;
-const reference = { light: reactLight, dark: reactDark } as const;
+const reference = { light: reactLight, dark: withoutTriggerSheen(reactDark) } as const;
 
 async function openFixture(scheme: "light" | "dark" = "light") {
   const app = await openUnit(unit, { colorScheme: scheme });

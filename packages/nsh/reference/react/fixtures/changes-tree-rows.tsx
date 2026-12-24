@@ -28,7 +28,7 @@ function tagParts(root: HTMLElement) {
     const hasRevert = state.kind === "directory" || state.revert !== "none";
     buttons.forEach((button, index) => {
       const name = hasRevert ? ["revert", "stage"][index] : ["stage"][index];
-      if (name) button.setAttribute("data-testid", `${id}-${name}`);
+      if (name) button.setAttribute("data-testid", `${id}-lane-${name}`);
     });
   }
 }

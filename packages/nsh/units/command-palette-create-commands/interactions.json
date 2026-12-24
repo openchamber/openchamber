@@ -50,7 +50,7 @@
       { "key": "Tab" },
       { "key": "ArrowUp" },
       { "key": "Enter" },
-      { "waitFor": "create-commands-vscode-selected-new-worktree-dialog" }
+      { "waitFor": "create-commands-vscode-selected-toggle-session-goal" }
     ]
   }
 ]

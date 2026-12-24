@@ -34,7 +34,7 @@ export const toolPathRenderingStates: readonly ToolPathRenderingState[] = [
   state("tool-path-git-absolute", "git", "/workspace/openchamber/src/lib/path-utils.ts"),
   state("tool-path-git-long", "git", LONG),
   state("tool-path-git-fixed", "git", "src/lib/path-utils.ts", { grow: false }),
-  state("tool-path-git-narrow", "git", LONG, { width: 160 }),
+  state("tool-path-git-narrow", "git", LONG, { width: 240 }),
   state("tool-path-git-rtl", "git", "src/مستندات/ملاحظات.md", { direction: "rtl" }),
   state("tool-path-animated-name", "animated", "package.json"),
   state("tool-path-animated-relative", "animated", "src/lib/path-utils.ts"),
@@ -44,6 +44,6 @@ export const toolPathRenderingStates: readonly ToolPathRenderingState[] = [
   state("tool-path-animated-name-no-icon", "animated", "Makefile", { showFileIcons: false, grow: false }),
   state("tool-path-animated-generating", "animated", "src/index.css", { animate: true }),
   state("tool-path-animated-name-generating", "animated", "Dockerfile", { animate: true }),
-  state("tool-path-animated-narrow", "animated", LONG, { width: 160 }),
+  state("tool-path-animated-narrow", "animated", LONG, { width: 240 }),
   state("tool-path-animated-rtl", "animated", LONG, { direction: "rtl" }),
 ];

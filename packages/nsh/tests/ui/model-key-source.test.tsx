@@ -6,12 +6,12 @@ import interactions from "../../units/model-key-source/interactions.json";
 import reactDark from "../../units/model-key-source/react.dark.layout.json";
 import reactLight from "../../units/model-key-source/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
-import { expectReactBox } from "../helpers/react-box";
+import { expectReactBox, withoutTriggerSheen } from "../helpers/react-box";
 import { expectReferenceBoxes, referenceState } from "../helpers/react-reference";
 import type { ReferenceDump } from "../helpers/react-reference";
 
 type TextDump = { nodes: Array<ReferenceDump["nodes"][number] & { text: string | null }> };
-const reference = { light: reactLight, dark: reactDark };
+const reference = { light: reactLight, dark: withoutTriggerSheen(reactDark, (id) => id.endsWith("-select")) };
 const ENV = "model-key-source-env";
 const TYPED = "model-key-source-typed";
 const ALL = "model-key-source-all-options";

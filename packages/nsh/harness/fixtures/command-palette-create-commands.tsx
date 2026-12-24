@@ -4,18 +4,35 @@ import { t } from "../../src/lib/i18n";
 import arabic from "../../src/lib/i18n/catalogs/ar.json";
 import { Command } from "../../src/ui/command";
 import { createCommands } from "../../src/ui/command-palette-create-commands";
+import type { CommandEntry } from "../../src/ui/command-palette-create-commands";
 import { createCommandsFrameHeight, createCommandsStates } from "../../src/ui/command-palette-create-commands.states";
 import type { CreateCommandsState } from "../../src/ui/command-palette-create-commands.states";
+import { Icon } from "../../src/ui/icon";
 import { probe } from "../probe";
 
+const GOAL_KEY = "settings.openchamber.keyboardShortcuts.action.toggle_session_goal.label";
+
 type FixtureKey = Parameters<Parameters<typeof createCommands>[0]["t"]>[0]
-  | "commandPalette.title" | "commandPalette.input.placeholder" | "commandPalette.empty.noResults";
+  | "commandPalette.title" | "commandPalette.input.placeholder" | "commandPalette.empty.noResults"
+  | typeof GOAL_KEY;
 
 function Frame({ state }: { state: CreateCommandsState }) {
   const { id, width, direction, locale, isVSCodeRuntime } = state;
   const translate = (key: FixtureKey) => locale === "ar" ? arabic[key] : t(key);
   const selected = signal<string | null>(null);
-  const entries = createCommands({
+  const goalTitle = translate(GOAL_KEY);
+  const goalFromPaletteCommands: CommandEntry = {
+    id: "toggle-session-goal",
+    title: goalTitle,
+    icon: <Icon name="target" class="me-2 h-4 w-4" />,
+    shortcutId: "toggle_session_goal",
+    searchText: goalTitle,
+    onSelect: () => {
+      probe("toggle-session-goal")();
+      probe("run:undefined")();
+    },
+  };
+  const entries = [...createCommands({
     t: translate,
     isVSCodeRuntime,
     run: (action) => () => {
@@ -32,7 +49,7 @@ function Frame({ state }: { state: CreateCommandsState }) {
       return false;
     },
     openOrToggleLeadDraft: probe("new-lead"),
-  });
+  }), goalFromPaletteCommands];
   const byId = new Map(entries.map((entry) => [entry.id, entry]));
   return (
     <View testID={id} style={{ width, direction, height: createCommandsFrameHeight }}>

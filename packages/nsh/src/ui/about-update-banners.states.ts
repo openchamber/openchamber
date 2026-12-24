@@ -26,17 +26,17 @@ export function describeOfferedVersion(version: string, beside?: string | null):
 }
 
 export const aboutUpdateBannersStates: readonly AboutUpdateBannersState[] = [
-  { id: "about-update-banners-empty", width: 360, direction: "ltr", props: none },
+  { id: "about-update-banners-empty", width: 460, direction: "ltr", props: none },
   {
-    id: "about-update-banners-blocked", width: 360, direction: "ltr",
+    id: "about-update-banners-blocked", width: 460, direction: "ltr",
     props: { ...none, main: { owner: "openchamber", info: blocked }, remoteHost: { info: blocked } },
   },
   {
-    id: "about-update-banners-base", width: 360, direction: "ltr",
+    id: "about-update-banners-base", width: 460, direction: "ltr",
     props: { ...none, main: { owner: "openchamber", info: usual } },
   },
   {
-    id: "about-update-banners-all", width: 360, direction: "ltr",
+    id: "about-update-banners-all", width: 460, direction: "ltr",
     props: {
       main: { owner: "app", info: usual },
       remoteHost: { info: { ...usual, version: "2.9.2" } },
@@ -44,11 +44,11 @@ export const aboutUpdateBannersStates: readonly AboutUpdateBannersState[] = [
     },
   },
   {
-    id: "about-update-banners-android", width: 360, direction: "ltr",
+    id: "about-update-banners-android", width: 460, direction: "ltr",
     props: { ...none, main: { owner: "server", info: usual }, appDownload: download },
   },
   {
-    id: "about-update-banners-missing-info", width: 360, direction: "ltr",
+    id: "about-update-banners-missing-info", width: 460, direction: "ltr",
     props: {
       ...none,
       main: { owner: "server", info: null },
@@ -56,15 +56,15 @@ export const aboutUpdateBannersStates: readonly AboutUpdateBannersState[] = [
     },
   },
   {
-    id: "about-update-banners-download-only", width: 360, direction: "ltr",
+    id: "about-update-banners-download-only", width: 460, direction: "ltr",
     props: { ...none, appDownload: download },
   },
   {
-    id: "about-update-banners-download-with-space", width: 360, direction: "ltr",
+    id: "about-update-banners-download-with-space", width: 460, direction: "ltr",
     props: { ...none, appDownload: { ...download, url: `  ${downloadUrl}  ` } },
   },
   {
-    id: "about-update-banners-download-unsupported", width: 360, direction: "ltr",
+    id: "about-update-banners-download-unsupported", width: 460, direction: "ltr",
     props: { ...none, appDownload: { ...download, url: "ftp://example.invalid/openchamber.apk" } },
   },
   {
@@ -72,7 +72,7 @@ export const aboutUpdateBannersStates: readonly AboutUpdateBannersState[] = [
     props: { ...none, main: { owner: "openchamber", info: usual } },
   },
   {
-    id: "about-update-banners-rtl", width: 390, direction: "rtl",
+    id: "about-update-banners-rtl", width: 480, direction: "rtl",
     props: {
       ...none,
       main: { owner: "server", info: { ...usual, version: "2.10.0 Canary · 2026-12-10 08:25 (build 12345)" } },

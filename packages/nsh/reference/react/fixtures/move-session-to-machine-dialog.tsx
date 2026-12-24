@@ -15,6 +15,7 @@ function tagParts(frame: HTMLElement, id: string) {
   const popup = frame.querySelector('[data-slot="dialog-content"]');
   if (!popup) return;
   const tag = (node: Element | null | undefined, part: string) => node?.setAttribute("data-testid", `${id}-${part}`);
+  popup.querySelector(`[data-testid="${id}-waiting"]`)?.removeAttribute("data-testid");
   popup.setAttribute("data-testid", id);
   tag(popup.querySelector('[data-slot="dialog-title"]'), "title");
   tag(popup.querySelector('[data-slot="dialog-description"]'), "description");

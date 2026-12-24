@@ -5,11 +5,13 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { I18nProvider } from "@/lib/i18n";
 
 import { referenceBrowserStates, referenceBrowserView } from "../../../src/ui/reference-browser.states";
+import { PHONE_FRAME, usePhoneFrames } from "./phone";
 import { Tag, Tagger } from "./tag";
 
 const noop = () => {};
 
 export function ReferenceBrowserFixture() {
+  usePhoneFrames();
   const apply = useCallback((root: HTMLElement) => {
     for (const state of referenceBrowserStates) {
       const view = root.querySelector(`[data-testid="${state.id}"]`);
@@ -26,7 +28,7 @@ export function ReferenceBrowserFixture() {
           {referenceBrowserStates.map((state) => {
             const browser = { ...referenceBrowserView(state.patch), searchRef: { current: null } };
             return (
-              <div key={state.id} dir={state.direction} data-testid={`${state.id}-frame`} style={{ width: state.width }}>
+              <div key={state.id} dir={state.direction} data-testid={`${state.id}-frame`} className={state.patch.isMobile ? PHONE_FRAME : undefined} style={{ width: state.width }}>
                 <Tag id={state.id}>
                   {state.part === "tabs" ? (
                     <ReferenceBrowserTabs browser={browser} />
