@@ -1,10 +1,13 @@
 import { Data } from "openchamber-native";
 
 import { fetchSessionStatus, submitPassword } from "@/components/auth/sessionAuthRequests";
+import { warmChatsRootDirectory } from "@/lib/chatDirectories";
 import { applyPersistedDirectoryPreferences } from "@/lib/directoryPersistence";
+import { opencodeClient } from "@/lib/opencode/client";
 import { authenticateWithPasskey, cancelPasskeyCeremony, fetchPasskeyStatus, getPasskeySupportState, isPasskeyCeremonyAbort, registerCurrentDevicePasskey } from "@/lib/passkeys";
 import { initializeAppearancePreferences, syncDesktopSettings } from "@/lib/persistence";
 import { installAuthSessionFocusWatch, useAuthSessionStore } from "@/lib/runtime-auth-expiry";
+import { ensureGlobalSessionsLoaded } from "@/stores/useGlobalSessionsStore";
 import { ensureHomeDirectoryResolved, useDirectoryStore } from "@/stores/useDirectoryStore";
 import { z } from "zod";
 
@@ -43,7 +46,13 @@ export function webSessionAuth(): SessionAuthHost {
   installAuthSessionFocusWatch();
   const storeHomeReady = select(useDirectoryStore, (state) => state.isHomeReady);
   return {
-    checkStatus: async () => gateStatusOf(await fetchSessionStatus()),
+    checkStatus: async () => {
+      void warmChatsRootDirectory();
+      void opencodeClient.supportsSessionWindow().catch(() => false);
+      const gate = await gateStatusOf(await fetchSessionStatus());
+      if (gate.kind === "authenticated") void ensureGlobalSessionsLoaded().catch(() => undefined);
+      return gate;
+    },
     submitPassword: async (password, trustDevice) => gateStatusOf(await submitPassword(password, trustDevice)),
     homeReady: () => storeHomeReady() && filesystemHome() !== null,
     resolveHome: async () => {

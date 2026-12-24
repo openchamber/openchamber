@@ -1121,6 +1121,10 @@ Every request these make is a relative fetch, which the route bridge sends throu
 
 `packages/web/src/api` is checked against declarations `scripts/nsh` writes into `.nsh/web-api` (`tools/web-api/tsconfig.json`), as packages/ui's are.
 
+### Why the web sign-in check starts the session list
+
+Building the screen is one long task, and answers that arrive during it wait. The full session list needs the chats folder and the server version first, so when it started with the shell, its first page was asked for only after the chat had drawn. `webSessionAuth().checkStatus` therefore asks for both next to the sign-in check, and starts the list if the browser is already signed in. After a password or a passkey the list starts with the shell. `syncSessionList` later joins the running load, or repeats it if it failed. A session event that arrives before the shell listens reaches nobody, so `syncSessionList` reads the list once more after an early load. The check does not ask for the full list while the server is locked.
+
 ### Why startup can activate a project catalog after initialization
 
 The shared initializer can finish before NSH restores a directory or reads its project settings. If it finished without either catalog, the NSH root gives the shared directory activation one startup scope: the selected session or project draft, then the connection's explicit project, then React's fallback project. A Chats draft owns its own scope. Activation uses the shared runtime-bound loads and leaves navigation and project preferences alone.

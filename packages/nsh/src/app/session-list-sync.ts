@@ -17,6 +17,8 @@ import { createConnectionReads, createDirectoryLoads } from "./directory-loads";
 const sameDirectories = (left: ReadonlySet<string>, right: ReadonlySet<string>) =>
   left.size === right.size && [...left].every((directory) => right.has(directory));
 
+const READ_AGAIN_MS = 2_000;
+
 const chatRootsReady = (): Promise<boolean> =>
   ensureChatsRootDirectory().catch(() => ensureChatsRootDirectory()).then(() => true, () => false);
 
@@ -35,13 +37,25 @@ export function syncSessionList(isOpen: () => boolean): void {
     // without it the sidebar's draft rows never paint.
     void useSessionDraftsStore.getState().load();
     const first = untracked(() => reads.next(runtime));
+    const startedEarlier = first === "cached" && useGlobalSessionsStore.getState().status !== "idle";
+    let readAgain: ReturnType<typeof setTimeout> | undefined;
+    let stopped = false;
     const load = async (initial: boolean) => {
       if (!(await chatRootsReady())) return false;
       if (initial && first === "cached") await ensureGlobalSessionsLoaded(getAllSyncSessions());
       else await refreshGlobalSessions(getAllSyncSessions());
-      return getRuntimeKey() === runtime && useGlobalSessionsStore.getState().status === "ready";
+      const ready = getRuntimeKey() === runtime && useGlobalSessionsStore.getState().status === "ready";
+      if (initial && startedEarlier && ready && !stopped) {
+        readAgain = setTimeout(() => void refreshGlobalSessions(getAllSyncSessions()), READ_AGAIN_MS);
+      }
+      return ready;
     };
-    return startGlobalSessionsPolling(() => load(true), () => load(false));
+    const stopPolling = startGlobalSessionsPolling(() => load(true), () => load(false));
+    return () => {
+      stopped = true;
+      clearTimeout(readAgain);
+      stopPolling();
+    };
   });
 
   const loads = createDirectoryLoads(async (directories) => (await chatRootsReady())
