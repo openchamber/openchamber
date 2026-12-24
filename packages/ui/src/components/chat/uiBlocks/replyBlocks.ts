@@ -3,7 +3,7 @@ import remarkParse from 'remark-parse';
 import { unified } from 'unified';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { getMarkdownProcessingOptions } from '../markdown/streamdownPlugins';
-import { blockSummary, parseUiBlock } from './catalog';
+import { NO_EXTENSION_BLOCKS, blockSummary, parseUiBlock } from './catalog';
 import { fenceReplyUiBlocks, mayHoldUiBlock, replyUiBlockProgram } from './taggedBlocks';
 
 const transcriptTree = (markdown: string): Nodes => {
@@ -22,7 +22,7 @@ export function readableReplyText(text: string): string {
   let cursor = 0;
   const visit = (node: Nodes) => {
     if (node.type === 'code' && (node.lang === 'openui-lang' || (!node.lang && mayHoldUiBlock(node.value)))) {
-      const parsed = parseUiBlock(replyUiBlockProgram(node.value, node.meta), true, true);
+      const parsed = parseUiBlock(replyUiBlockProgram(node.value, node.meta), true, true, NO_EXTENSION_BLOCKS, node.lang === 'openui-lang');
       if (node.lang || parsed.kind === 'ready') {
         prose += markdown.slice(cursor, node.position?.start.offset);
         cursor = node.position?.end.offset ?? cursor;

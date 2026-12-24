@@ -5,6 +5,7 @@ import { isRecord } from '@/lib/utils';
 import { STRAY_QUOTE_ERROR, escapeStrayQuotes } from './strayQuote';
 import { closeDanglingCalls } from './danglingCall';
 import { recoverReply } from './recoverReply';
+import { addMissingRoot } from './missingRoot';
 import { protectLiteralExtensionArgs } from './literalExtensionArgs';
 
 
@@ -293,7 +294,7 @@ function displaySignature(component: string) {
   return name.success && !ANSWER_COMPONENTS.has(component) ? blockProps[name.data].keyof().options : undefined;
 }
 
-export function parseUiBlock(source: string, complete: boolean, salvage = false, extensions: ExtensionBlocks = NO_EXTENSION_BLOCKS): UiBlockParse {
+export function parseUiBlock(source: string, complete: boolean, salvage = false, extensions: ExtensionBlocks = NO_EXTENSION_BLOCKS, addRoot: boolean | 'later' = true): UiBlockParse {
   const parsed = parseProgram(source, complete, salvage, extensions);
   if (!complete) return parsed;
   const errors = parseProblems(parsed);
@@ -314,6 +315,12 @@ export function parseUiBlock(source: string, complete: boolean, salvage = false,
         return result;
       }
     }
+  }
+  const code = addRoot && parsed.kind === 'invalid' ? withoutComments(source) : null;
+  const rooted = code === null || hasFence(code) ? null : addMissingRoot(code);
+  if (rooted !== null) {
+    const repaired = parseProgram(rooted, complete, salvage, extensions);
+    if (repaired.kind === 'ready' && !repaired.dropped.length && !repaired.unused.length) return addRoot === 'later' ? { kind: 'empty' } : repaired;
   }
   if (!errors.length && checkObject && quoteResult?.kind === 'ready' && !quoteResult.dropped.length) {
     return { kind: 'invalid', errors: [STRAY_QUOTE_ERROR] };

@@ -45,6 +45,11 @@ describe('fenceUiBlocks', () => {
     expect(fenceUiBlocks('```\n  root = Stack([])\n```')).toBe('```openui-lang\n  root = Stack([])\n```');
   });
 
+  test('a closed fence left without a language or a root line stays code, as it showed while streaming', () => {
+    const text = 'In openui-lang:\n```\nStack([Text("x")])\n```';
+    expect(fenceUiBlocks(text)).toBe(text);
+  });
+
   test('a language written on the first line inside a plain fence moves to the fence', () => {
     expect(fenceUiBlocks('```\nopenui-lang\nroot = Stack([a])\na = Text("x")\n```'))
       .toBe('```openui-lang\nroot = Stack([a])\na = Text("x")\n```');
