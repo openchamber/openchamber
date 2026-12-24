@@ -272,24 +272,27 @@ describe('window focus gating for background windows', () => {
     // but the host reports the chat surface focused and visible.
     setWindowFocused(false);
     reportHostViewerState({ windowFocused: true, surfaceVisible: true });
-    const { over } = await mountDelegated();
-    await over('pin');
-    await wait(DELAY_MS);
-    expect(tooltipText()).toBe('Pin it');
+    try {
+      const { over } = await mountDelegated();
+      await over('pin');
+      await wait(DELAY_MS);
+      expect(tooltipText()).toBe('Pin it');
 
-    // Losing host attention also fires window blur, which closes the open tooltip.
-    await act(async () => { window.dispatchEvent(new window.Event('blur')); });
-    expect(tooltipText()).toBeNull();
+      // Losing host attention also fires window blur, which closes the open tooltip.
+      await act(async () => { window.dispatchEvent(new window.Event('blur')); });
+      expect(tooltipText()).toBeNull();
 
-    // Host says the window is backgrounded even though the iframe document reports focus.
-    reportHostViewerState({ windowFocused: false, surfaceVisible: true });
-    setWindowFocused(true);
-    await over('send');
-    await wait(DELAY_MS);
-    expect(tooltipText()).toBeNull();
-
-    // Restore an attended host report so later suites in this file stay on the open path.
-    reportHostViewerState({ windowFocused: true, surfaceVisible: true });
+      // Host says the window is backgrounded even though the iframe document reports focus.
+      reportHostViewerState({ windowFocused: false, surfaceVisible: true });
+      setWindowFocused(true);
+      await over('send');
+      await wait(DELAY_MS);
+      expect(tooltipText()).toBeNull();
+    } finally {
+      // The host viewer state is a module singleton with no reset API; restore the open
+      // path even if an assertion above fails so later suites are not polluted.
+      reportHostViewerState({ windowFocused: true, surfaceVisible: true });
+    }
   });
 
   test('delegated: window blur cancels an armed touch long-press before it fires', async () => {
