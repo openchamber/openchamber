@@ -69,3 +69,9 @@ import icon_keyboard from "./keyboard.svg";
 ## Fixture notes
 
 Escape in the search field clears a typed query, as React's `onKeyDown` does: the unit binds Escape only while the field has focus, holds text and is not recording, since the ported `Input` has no key handler. The React fixture tags the recording badge (`-recording`) as the NSH unit does.
+
+The React fixture's wrapper carries `SettingsPageLayout`'s rule that the page's first section has no top padding. Without it React draws 40 px above the first heading that the live page does not have. The NSH unit wraps its sections in one view, so `first:pt-0` gives the same result.
+
+An action's name has a 16.1875 px line instead of the shared label's 1.2 (16.2 px), because Chrome rounds a line down to 1/64 px. Over the whole list of rows the difference adds up to more than a pixel. Its `py-[3px] -my-[3px]` is React's `oc-truncate`: room for the tails of letters without a taller row. `SettingsFieldRow` still clips them in the view around a custom label.
+
+`keyboard-shortcuts-catalog.ts` needs a new entry whenever `lib/shortcuts/config.ts` gains a customizable action. A missing one shortens the list by a row and fails the height tests.

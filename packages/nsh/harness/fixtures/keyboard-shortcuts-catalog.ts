@@ -90,6 +90,7 @@ export const SHORTCUT_CATALOG: readonly FixtureShortcutAction[] = [
   { id: "pin_current_session", category: "application", defaultBinding: "__unassigned__", customizable: true, settingsLabelKey: "settings.openchamber.keyboardShortcuts.action.pin_current_session.label" },
   { id: "copy_current_session_id", category: "application", defaultBinding: "__unassigned__", customizable: true, settingsLabelKey: "settings.openchamber.keyboardShortcuts.action.copy_current_session_id.label" },
   { id: "toggle_work_current_session", category: "application", defaultBinding: "__unassigned__", customizable: true, settingsLabelKey: "settings.openchamber.keyboardShortcuts.action.toggle_work_current_session.label" },
+  { id: "toggle_session_goal", category: "application", defaultBinding: "__unassigned__", customizable: true, settingsLabelKey: "settings.openchamber.keyboardShortcuts.action.toggle_session_goal.label" },
   { id: "open_multi_run", category: "application", defaultBinding: "__unassigned__", customizable: true, settingsLabelKey: "settings.openchamber.keyboardShortcuts.action.open_multi_run.label" },
   { id: "new_window", category: "application", defaultBinding: "mod+shift+alt+n", nativeMenu: "all", customizable: true, settingsLabelKey: "settings.openchamber.keyboardShortcuts.action.new_window.label" },
   { id: "show_diagnostics", category: "application", defaultBinding: "mod+shift+l", nativeMenu: "all", customizable: true, settingsLabelKey: "settings.openchamber.keyboardShortcuts.action.show_diagnostics.label" },

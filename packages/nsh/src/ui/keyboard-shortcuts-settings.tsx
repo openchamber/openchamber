@@ -17,6 +17,8 @@ import { Input } from "./input/input";
 import { SettingsChipGroup, SettingsFieldRow, SettingsSection } from "./settings-section";
 import { ShortcutRecordingDialog, updateShortcutRecordingState } from "./shortcut-recording-dialog";
 
+const ACTION_LABEL_CLASS = "min-w-0 truncate py-[3px] -my-[3px] text-[13.5px] leading-[16.1875px] pointer-coarse:text-[14px] pointer-coarse:leading-[16.796875px] font-normal text-foreground";
+
 const CATEGORIES = ["session", "models", "panels", "navigation", "application"] as const;
 
 export type KeyboardShortcutsModule = Pick<typeof Shortcuts,
@@ -354,7 +356,11 @@ export function KeyboardShortcutsSettings(props: KeyboardShortcutsSettingsProps)
               <View>
                 <Each of={visibleActions().filter((action) => action.category === category())}>
                   {(action: () => CustomizableShortcutAction) => (
-                    <SettingsFieldRow testID={id(`row-${action().id}`)} label={t(action().settingsLabelKey)} controlClass="flex-wrap">
+                    <SettingsFieldRow
+                      testID={id(`row-${action().id}`)}
+                      label={<Text class={ACTION_LABEL_CLASS}>{t(action().settingsLabelKey)}</Text>}
+                      controlClass="flex-wrap"
+                    >
                       <View class="min-w-32 rounded-md bg-tile-inset px-2 py-1">
                         <Text testID={id(`binding-${action().id}`)} class="text-center text-[12.5px] leading-[18px] text-foreground">{shortcutDisplay(action())}</Text>
                       </View>

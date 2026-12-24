@@ -61,7 +61,7 @@ export function KeyboardShortcutsSettingsFixture() {
           {keyboardShortcutsSettingsStates.map(({ id, width, direction }) => (
             <div key={id} dir={direction} data-testid={`${id}-frame`} style={{ width }}>
               <Tag id={id}>
-                <div>
+                <div className="[&>section:first-of-type]:border-t-0 [&>section:first-of-type]:pt-0">
                   <KeyboardShortcutsSettings />
                 </div>
               </Tag>
