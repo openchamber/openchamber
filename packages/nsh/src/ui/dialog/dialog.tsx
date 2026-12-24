@@ -135,7 +135,7 @@ const POPUP =
 const POPUP_SHEET = `p-4 pb-4 ${WINDOW_CORNERS_TOP}`;
 
 const CLOSE =
-  "absolute top-2.5 end-2.5 z-10 size-7 items-center justify-center rounded-[7px] text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background";
+  "absolute top-2.5 end-2.5 z-10 size-7 max-[1025px]:pointer-coarse:size-9 items-center justify-center rounded-[7px] text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background";
 
 export function DialogContent(props: DialogContentProps) {
   const root = DialogRootContext();
@@ -311,7 +311,7 @@ export function DialogTitle(props: DialogTextProps & { icon?: IconName }) {
   return (
     <View testID={props.testID} role="header" class={`${layout()} font-semibold text-foreground ${props.class ?? ""}`}>
       {props.icon ? <Icon name={props.icon} class="size-5" /> : null}
-      <Text class="text-[14px] leading-none">{props.children}</Text>
+      <Text class="text-[14px] leading-none max-[1025px]:pointer-coarse:text-[16px]">{props.children}</Text>
     </View>
   );
 }
@@ -319,10 +319,9 @@ export function DialogTitle(props: DialogTextProps & { icon?: IconName }) {
 export function DialogDescription(props: DialogTextProps) {
   const surface = SurfaceContext();
   effect(() => surface.setDescription(props.children));
-  const size = () => (surface.sheet ? "text-[14px] leading-[20px]" : "text-[12.5px] leading-[18px]");
   return (
     <View testID={props.testID} class={`${textAlign(surface.sheet)} text-muted-foreground ${props.class ?? ""}`}>
-      <Text class={size()}>{props.children}</Text>
+      <Text class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]">{props.children}</Text>
     </View>
   );
 }
