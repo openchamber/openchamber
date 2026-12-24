@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, wri
 import path from 'node:path';
 
 import {
-  CATALOGS_DIR, decode, encode, LOCALES_DIR, localeFile, newestInput, PACKAGE_DIR, parameters, readReactCatalog,
+  CATALOGS_DIR, decode, encode, ENGINE_ENGLISH_FILE, LOCALES_DIR, localeFile, newestInput, PACKAGE_DIR, parameters, readReactCatalog,
 } from './catalog.mjs';
 
 const TYPES_FILE = path.join(PACKAGE_DIR, 'src/lib/i18n/catalog.generated.ts');
@@ -33,6 +33,7 @@ function typesSource(catalog) {
   }
   return [
     ...Object.keys(catalog).filter((locale) => locale !== 'en').map((locale) => `import ${urlName(locale)} from "./catalogs/${locale}.json?url";`),
+    'import type english from "./catalogs/en.json";',
     '',
     `export const LOCALES = ${JSON.stringify(Object.keys(catalog))} as const;`,
     '',
@@ -41,6 +42,8 @@ function typesSource(catalog) {
     'export const CATALOG_URLS = {',
     ...Object.keys(catalog).filter((locale) => locale !== 'en').map((locale) => `  ${JSON.stringify(locale)}: ${urlName(locale)},`),
     '} satisfies Record<Exclude<Locale, "en">, string>;',
+    '',
+    'export type I18nKey = keyof typeof english;',
     '',
     'export type I18nValue = string | number | boolean | null | undefined;',
     '',
@@ -52,7 +55,7 @@ function typesSource(catalog) {
 }
 
 function generated(catalog) {
-  const files = new Map();
+  const files = new Map([[ENGINE_ENGLISH_FILE, '{}\n']]);
   for (const [locale, dict] of Object.entries(catalog)) {
     const out = {};
     for (const key of Object.keys(dict).sort()) out[key] = encode(dict[key]);
@@ -82,7 +85,7 @@ function write(catalog) {
 
 function check(catalog) {
   const problems = [];
-  const expectedFiles = new Set(Object.keys(catalog).map(localeFile));
+  const expectedFiles = new Set([ENGINE_ENGLISH_FILE, ...Object.keys(catalog).map(localeFile)]);
   for (const dir of [LOCALES_DIR, CATALOGS_DIR]) {
     for (const entry of existsSync(dir) ? readdirSync(dir) : []) {
       const file = path.join(dir, entry);
@@ -116,7 +119,7 @@ function check(catalog) {
   }
   const files = generated(catalog);
   for (const [file, source] of files) {
-    if (file.endsWith('.dictionary.js') && (!existsSync(file) || readFileSync(file, 'utf8') !== source)) {
+    if ((file.endsWith('.dictionary.js') || file === ENGINE_ENGLISH_FILE) && (!existsSync(file) || readFileSync(file, 'utf8') !== source)) {
       problems.push(`${path.relative(PACKAGE_DIR, file)} is out of date`);
     }
   }

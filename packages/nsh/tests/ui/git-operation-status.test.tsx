@@ -1,7 +1,7 @@
 import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
-import english from "../../locales/en.json";
+import english from "../../src/lib/i18n/catalogs/en.json";
 import { CATALOG_URLS } from "../../src/lib/i18n/catalog.generated";
 import { gitOperationStatusStates } from "../../src/ui/git-operation-status.states";
 import interactions from "../../units/git-operation-status/interactions.json";

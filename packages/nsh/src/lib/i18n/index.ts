@@ -1,7 +1,7 @@
 import { computed, locale as engineLocale, localeSettings, signal, Storage } from "nsh";
-import { addTranslations, setLocale as setNshLocale, t as nshT, type TranslationKey } from "nsh/i18n";
+import { addTranslations, setLocale as setNshLocale, t as nshT } from "nsh/i18n";
 
-import { CATALOG_URLS, type I18nParameters, type I18nValue } from "./catalog.generated";
+import { CATALOG_URLS, type I18nKey, type I18nParameters, type I18nValue } from "./catalog.generated";
 import { applyPluralTemplate, formatTemplate, templateParts, type I18nParams } from "./format";
 import { hasRightToLeftText, isolateInsertedText } from "@/lib/i18n/textDirection";
 import { dict as englishDictionary } from "@/lib/i18n/messages/en";
@@ -19,9 +19,7 @@ import {
   type Locale,
 } from "./runtime";
 
-export type I18nKey = TranslationKey;
-
-export type { I18nParams, I18nValue, LayoutDirection, Locale };
+export type { I18nKey, I18nParams, I18nValue, LayoutDirection, Locale };
 
 export { getInlineStartSide, getIntlLocale, getLocaleDirection, LOCALES, normalizeLocale } from "./runtime";
 

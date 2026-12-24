@@ -3,7 +3,7 @@ import { describe, expect, test } from "nsh/test";
 import type { OpenOptions } from "nsh/test";
 
 import { PROBE_KEY } from "../../harness/probe";
-import english from "../../locales/en.json";
+import english from "../../src/lib/i18n/catalogs/en.json";
 import { showLocale, t } from "../../src/lib/i18n";
 import { CATALOG_URLS } from "../../src/lib/i18n/catalog.generated";
 import { repositoryConfigurationState, sourceControlBindingSettingsStates } from "../../src/ui/source-control-binding-settings.states";

@@ -82,9 +82,8 @@ export async function readReactCatalog() {
   return catalog;
 }
 
-export function localeFile(locale) {
-  return locale === 'en' ? path.join(LOCALES_DIR, 'en.json') : path.join(CATALOGS_DIR, `${locale}.json`);
-}
+export const localeFile = (locale) => path.join(CATALOGS_DIR, `${locale}.json`);
+export const ENGINE_ENGLISH_FILE = path.join(LOCALES_DIR, 'en.json');
 
 export function newestInput() {
   let newest = 0;
