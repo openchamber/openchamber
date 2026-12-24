@@ -45,6 +45,9 @@ test('a same-version bundle is stale when its OpenChamber build recipe changed',
       fs.mkdirSync(path.join(dir, 'scripts'), { recursive: true });
       fs.writeFileSync(path.join(dir, 'scripts', 'prepare-opencode-server.mjs'), '// original recipe');
     }
+    const plugins = ['pacote-git-fallback-plugin.mjs', 'retry-kind-plugin.mjs', 'wildcard-match-plugin.mjs']
+      .map((name) => path.join(web, 'scripts', name));
+    for (const plugin of plugins) fs.writeFileSync(plugin, '// original plugin');
     fs.writeFileSync(path.join(electron, 'package.json'), JSON.stringify({ devDependencies: { '@opencode/server': '2.5.1' } }));
     fs.writeFileSync(path.join(artifact, 'serve.mjs'), '');
     const manifestPath = path.join(artifact, 'assets', 'manifest.json');
@@ -53,6 +56,12 @@ test('a same-version bundle is stale when its OpenChamber build recipe changed',
     assert.equal(isBundledOpenCodeServerCurrent(root), false);
     fs.writeFileSync(manifestPath, JSON.stringify({ ...manifest, sourceFingerprint: bundledOpenCodeSourceFingerprint(root) }));
     assert.equal(ensureBundledOpenCodeServer(root), artifact);
+    for (const plugin of plugins) {
+      fs.writeFileSync(plugin, '// patched plugin');
+      assert.equal(isBundledOpenCodeServerCurrent(root), false, plugin);
+      fs.writeFileSync(plugin, '// original plugin');
+      assert.equal(isBundledOpenCodeServerCurrent(root), true, plugin);
+    }
     fs.writeFileSync(path.join(web, 'scripts', 'prepare-opencode-server.mjs'), '// patched recipe');
     assert.equal(isBundledOpenCodeServerCurrent(root), false);
   } finally {
