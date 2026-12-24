@@ -26,6 +26,14 @@ function tag(root: HTMLElement) {
         const row = rows?.[at];
         const withFooter = row?.nextElementSibling?.classList.contains("ps-6") ? row.parentElement : row;
         withFooter?.setAttribute("data-testid", `${state.id}-${kind}`);
+        const buttons = [...(row?.nextElementSibling?.querySelectorAll("button") ?? [])];
+        const namespace = state.sync.status?.namespaces[kind];
+        const names = [
+          ...(namespace?.state === "retired" ? ["bring-back"] : []),
+          ...(namespace?.pendingDeletes ? ["confirm-deletes"] : []),
+          ...(namespace?.conflicts ?? []).map((conflict) => `resolve-${conflict.key}`),
+        ];
+        if (withFooter !== row) names.forEach((name, button) => buttons[button]?.setAttribute("data-testid", `${state.id}-${kind}-${name}`));
       });
     });
   }

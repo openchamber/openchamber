@@ -16,7 +16,7 @@ import { McpSkillsCheckbox, type McpSkillsCheckboxProps } from "./mcp-skills-che
 import { ScrollableOverlay } from "./scrollable-overlay";
 import { SettingsProjectSelector } from "./settings-project-selector";
 import type { SettingsProjectSelectorProps } from "./settings-project-selector";
-import { SETTINGS_SECTION_TITLE_CLASS } from "./settings-section";
+import { SETTINGS_SECTION_TITLE_CLASS, SettingsAnchorGate } from "./settings-section";
 import { SettingsSidebarNoMatches, SettingsSidebarSearch } from "./settings-sidebar-search";
 import { SidebarGroup } from "./sidebar-group";
 import { toast } from "./toast";
@@ -236,7 +236,7 @@ export function SkillsSidebar(props: SkillsSidebarProps) {
     if (!data.sortedGroups.length && !data.ungrouped.length) return null;
     return (
       <>
-        <Text class={`px-2 pb-1.5 text-[12px] leading-[17px] font-semibold uppercase tracking-wide text-muted-foreground ${scope === "project" ? "pt-2" : "pt-3"}`}>
+        <Text class={`px-2 pb-1.5 text-[12px] leading-[16px] font-semibold uppercase tracking-wide text-muted-foreground ${scope === "project" ? "pt-2" : "pt-3"}`}>
           {t(scope === "project" ? "settings.skills.sidebar.section.project" : "settings.skills.sidebar.section.user")}
         </Text>
         {data.sortedGroups.map(({ name, skills: entries }) => (
@@ -263,11 +263,13 @@ export function SkillsSidebar(props: SkillsSidebarProps) {
           </Button>
         </View>
         {skills().length > 0 ? <SettingsSidebarSearch testID={part(props.testID, "search")} value={query()} onChange={query.set} /> : null}
-        <McpSkillsCheckbox mcpSkillsSetting={props.mcpSkillsSetting} onChanged={() => {
-          const current = directory();
-          props.invalidateSkillsLoadCache?.(current);
-          void props.loadSkills?.(current);
-        }} />
+        <SettingsAnchorGate id="skills.mcp">
+          <McpSkillsCheckbox testID={part(props.testID, "mcp")} mcpSkillsSetting={props.mcpSkillsSetting} onChanged={() => {
+            const current = directory();
+            props.invalidateSkillsLoadCache?.(current);
+            void props.loadSkills?.(current);
+          }} />
+        </SettingsAnchorGate>
       </View>
       <ScrollableOverlay outerClass="min-h-0 flex-1" contentClass="gap-1 px-3 py-2" disableHorizontal>
         {skills().length === 0 ? (

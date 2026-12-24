@@ -3,6 +3,7 @@ import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { UsageStatsView } from "@/components/views/usage/UsageStatsView";
+import { useUsageHistoryStore } from "@/components/views/usage/usageHistoryStore";
 import { usageStatsKey, useUsageRangeStore, useUsageStatsStore } from "@/components/views/usage/usageStatsStore";
 import { RuntimeAPIProvider } from "@/contexts/RuntimeAPIProvider";
 import { I18nProvider, useI18n } from "@/lib/i18n";
@@ -37,6 +38,7 @@ function seed() {
   if (seeded) return;
   seeded = true;
   useProjectsStore.setState({ projects: [] });
+  useUsageHistoryStore.setState({ refresh: () => Promise.resolve() });
   applyScenario("report");
 }
 
@@ -59,7 +61,7 @@ function makeTag(t: (key: string) => string) {
     const header = content.firstElementChild;
     header?.querySelector(`button[aria-label="${t("usageStats.refresh.action")}"]`)?.setAttribute("data-testid", id("refresh"));
     header?.querySelector(".ms-auto > span")?.setAttribute("data-testid", id("updated"));
-    header?.querySelector("button[aria-pressed]")?.setAttribute("data-testid", id("custom-range"));
+    [...(header?.querySelectorAll("button[aria-pressed]") ?? [])].at(-1)?.setAttribute("data-testid", id("custom-range"));
     header?.querySelector(`[aria-label="${t("usageStats.scope.label")}"]`)?.setAttribute("data-testid", id("scope"));
     for (const child of Array.from(content.children).slice(1)) {
       const role = child.getAttribute("role");

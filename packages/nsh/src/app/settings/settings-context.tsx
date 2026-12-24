@@ -6,6 +6,7 @@ import { chatSettingsTabForSearchTarget, useChatSettingsTabStore } from "@/compo
 import { themeVariantForSearchTarget, useThemeVariantTabStore } from "@/components/sections/openchamber/themeVariantTab";
 import { projectSettingsTabForSearchTarget, useProjectSettingsTabStore } from "@/components/sections/projects/projectSettingsTabs";
 import { useMachineSettingsSupport } from "@/hooks/useMachineSettingsSupport";
+import { useMcpSkillsFlagAvailability } from "@/hooks/useExperimentalFlagSetting";
 import { useHasPairedMachines, useLoadMachineMarks, useMachines } from "@/hooks/useMachines";
 import { outboundProxySupported } from "../../state/settings-bridge";
 import { useSettingsDirectory } from "@/hooks/useSettingsDirectory";
@@ -156,7 +157,7 @@ export type SettingsShellContext = ViewProps & {
   withAvailability: (content: JSX.Element | undefined) => JSX.Element | undefined;
 };
 
-export function settingsShellContext(): SettingsShellContext {
+export function settingsShellContext(open: Accessor<boolean>): SettingsShellContext {
   const isMobile = select(useUIStore, (state) => state.isMobile);
   const isDesktop = !touchDevice();
   const runtime = useHook(() => useSettingsRuntimeContext(isDesktop, isMobile()));
@@ -171,6 +172,7 @@ export function settingsShellContext(): SettingsShellContext {
   const trackers = useHook(() => useTrackerDescriptors());
   const sourceControlProviders = useHook(() => useSourceControlProviders());
   const accountPageClosed = select(useOpenChamberAccountStore, (state) => state.status !== null && !accountsAvailableIn(state.status));
+  const mcpSkillsFlagSupported = useHook(() => useMcpSkillsFlagAvailability(open()));
   const newRevision = signal(0);
 
   const searchContext = computed((): SettingsSearchAvailabilityContext => ({
@@ -182,6 +184,7 @@ export function settingsShellContext(): SettingsShellContext {
     voiceSettings: voiceSettings(),
     overviewFeatureAvailable: overviewFeatureAvailable(),
     outboundProxySupported: outboundProxySupported(),
+    mcpSkillsFlagSupported: mcpSkillsFlagSupported(),
   }));
 
   const pages = computed(() => SETTINGS_PAGE_METADATA

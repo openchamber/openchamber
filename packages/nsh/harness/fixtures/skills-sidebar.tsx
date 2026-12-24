@@ -1,6 +1,8 @@
-import { signal, View } from "nsh";
+import { host, signal, View } from "nsh";
 
 import { SkillsSidebar } from "../../src/ui/skills-sidebar";
+import { SettingsAvailabilityProvider } from "../../src/ui/settings-section";
+import { SETTINGS_WEB_CONTEXT } from "../../src/ui/settings-section.states";
 import { skillsSidebarStates } from "../../src/ui/skills-sidebar.states";
 import { probe } from "../probe";
 
@@ -11,6 +13,7 @@ function Frame({ state }: { state: (typeof skillsSidebarStates)[number] }) {
   return (
     <View testID={`${id}-frame`} style={{ width: state.width, height: state.height, direction: state.direction }} class="flex-col">
       <SkillsSidebar testID={id} skills={skills()} selectedSkillName={selectedSkillName()} settingsDirectory={directory}
+        mcpSkillsSetting={{ enabled: false, save: async (enabled) => probe(`${id}:mcp-skills:${enabled}`)() }}
         isMobile={options.touch} hasFinePointer={!options.touch}
         skillOffReason={(skill) => skill.id === "switched-off" ? "switch" : skill.id === "blocked" ? "policy" : null}
         loadSkills={async (path) => { probe(`${id}:load:${path}`)(); return true; }}
@@ -42,8 +45,10 @@ function Frame({ state }: { state: (typeof skillsSidebarStates)[number] }) {
 
 export function SkillsSidebarFixture() {
   return (
-    <View testID="fixture" class="self-start items-start gap-3 bg-background p-4 text-foreground">
-      {skillsSidebarStates.map((state) => <Frame state={state} />)}
-    </View>
+    <SettingsAvailabilityProvider value={SETTINGS_WEB_CONTEXT} isSettingsAnchorAvailable={() => host.params.mcpSkills === "true"}>
+      <View testID="fixture" class="self-start items-start gap-3 bg-background p-4 text-foreground">
+        {skillsSidebarStates.map((state) => <Frame state={state} />)}
+      </View>
+    </SettingsAvailabilityProvider>
   );
 }

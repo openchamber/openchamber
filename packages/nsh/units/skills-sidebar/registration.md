@@ -53,7 +53,7 @@ import icon_edit from "./edit.svg";
 
 ## Integration notes
 
-- `settings-project-selector`, `settings-sidebar-search`, `mcp-skills-checkbox`, `sidebar-group` and `settings-section` are other units. Scope selection and MCP setting states are owned by those units; the sidebar passes the MCP change back to the cache invalidation and reload operations.
+- `settings-project-selector`, `settings-sidebar-search`, `mcp-skills-checkbox`, `sidebar-group` and `settings-section` are other units. Scope selection and MCP setting states are owned by those units; the sidebar passes the MCP change back to the cache invalidation and reload operations. `SettingsAnchorGate` shows the MCP checkbox only while `skills.mcp` is available, as in React; the NSH fixture turns it on with `mcpSkills=true`.
 - Native buttons do not carry DOM `data-settings-item`; the create control exposes a localized role/name and a test ID. Settings search anchoring needs the settings host's native equivalent.
 - The touch context-menu fixture requires a touch-pointer browser viewport for the React control to be visible. The native fixture supplies pointer capability explicitly.
 - No React behavior test is adjacent to this module. The native tests cover directory, draft and callback arguments and exercise menus, empty/search states and dialog state.

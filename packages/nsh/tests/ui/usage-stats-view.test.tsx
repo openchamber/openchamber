@@ -1,4 +1,5 @@
 import { expectReactBox } from "../helpers/react-box";
+import { expectReactTexts } from "../helpers/react-text";
 import { describe, expect, test } from "nsh/test";
 
 import { t } from "../../src/lib/i18n";
@@ -21,8 +22,7 @@ describe("UsageStatsView", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("usage-stats-view");
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    expectReactTexts(app, reactLight.nodes);
   });
 
   test("a report shows the tiles, the activity chart, the composition, efficiency, models and tools", async () => {

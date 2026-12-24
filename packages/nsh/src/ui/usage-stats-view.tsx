@@ -44,7 +44,7 @@ import { announcementText, LiveAnnouncement } from "./live-announcement";
 import { ProviderLogo } from "./provider-logo";
 import { ScrollableOverlay } from "./scrollable-overlay";
 import { Select } from "./select";
-import { SettingsChipGroup } from "./settings-section";
+import { SettingsChipGroup, settingsChipClassName } from "./settings-section";
 import { TooltipContent } from "./tooltip";
 import { UsageHistorySection } from "./usage-history-section";
 import type { UsageHistorySectionProps } from "./usage-history-section";
@@ -76,12 +76,11 @@ const RANGE_LABEL_KEYS = {
   all: "usageStats.range.all",
 } as const satisfies Record<UsagePresetRange, I18nKey>;
 
-const CHIP_SELECTED = "rounded-md font-normal bg-surface-background text-foreground hover:bg-surface-background dark:bg-surface-elevated dark:hover:bg-surface-elevated";
-const CHIP_IDLE = "rounded-md font-normal text-muted-foreground hover:bg-transparent hover:text-foreground";
-
 const TILE = "min-w-0 flex-col gap-0.5 rounded-lg border border-edge bg-surface-elevated px-3 py-2.5";
 
 type NumberFormatter = { format: (value: number) => string };
+
+type DayFormat = { format: (date: Date) => string; formatRange: (start: Date, end: Date) => string };
 
 type ViewFormats = {
   integer: NumberFormatter;
@@ -90,7 +89,7 @@ type ViewFormats = {
   percent: NumberFormatter;
   cost: NumberFormatter;
   costCompact: NumberFormatter;
-  day: { format: (date: Date) => string };
+  day: DayFormat;
   milliseconds: NumberFormatter;
   seconds: NumberFormatter;
   wholeSeconds: NumberFormatter;
@@ -153,7 +152,7 @@ function StatTile(props: { label: string; value: string; hint?: string; testID?:
 function CustomRangeChip(props: {
   range: UsageCustomRange | null;
   selected: boolean;
-  dayFormat: { format: (date: Date) => string };
+  dayFormat: DayFormat;
   onApply: (range: UsageCustomRange) => void;
   testID?: string;
 }) {
@@ -164,9 +163,7 @@ function CustomRangeChip(props: {
     const range = props.range;
     const label =
       props.selected && range
-        ? range.start === range.end
-          ? props.dayFormat.format(parseDay(range.start))
-          : `${props.dayFormat.format(parseDay(range.start))} – ${props.dayFormat.format(parseDay(range.end))}`
+        ? props.dayFormat.formatRange(parseDay(range.start), parseDay(range.end))
         : t("usageStats.range.custom");
     const current = draft();
     return (
@@ -186,7 +183,7 @@ function CustomRangeChip(props: {
         popupClass={`${DROPDOWN_MENU_POPUP_CLASS} w-fit flex-col gap-3 p-3 backdrop-saturate-[124%] dark:backdrop-saturate-[116%]`}
         popupStyle={phoneSurface() ? { minWidth: Math.min(360, windowSize().width - 32), maxWidth: Math.max(0, windowSize().width - 32) } : undefined}
         trigger={
-          <Button testID={props.testID} variant="ghost" size="sm" pressed={props.selected} class={props.selected ? CHIP_SELECTED : CHIP_IDLE}>
+          <Button testID={props.testID} variant="ghost" size="sm" pressed={props.selected} class={settingsChipClassName(props.selected)}>
             <Text>{label}</Text>
           </Button>
         }

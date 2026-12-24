@@ -37,7 +37,7 @@ export function TrackerSettingsFixture() {
         <Tagger apply={tagCards} />
         <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 12, padding: 16 }}>
           {trackerSettingsStates.map((state) => (
-            <div key={state.id} dir={state.direction} data-testid={`${state.id}-frame`} style={{ width: state.width }}>
+            <div key={state.id} dir={state.direction} data-testid={`${state.id}-frame`} className="@container" style={{ width: state.width }}>
               <TrackerSettings descriptor={state.descriptor} extension={state.extension} />
             </div>
           ))}

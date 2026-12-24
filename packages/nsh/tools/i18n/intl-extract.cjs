@@ -1,6 +1,6 @@
 'use strict';
 
-const { DATE_SKELETONS, LOCALE_TAGS, UNITS, CURRENCIES, RELATIVE_UNITS } = JSON.parse(process.argv[2]);
+const { DATE_SKELETONS, RANGE_SKELETONS, LOCALE_TAGS, UNITS, CURRENCIES, RELATIVE_UNITS } = JSON.parse(process.argv[2]);
 
 const NUMERIC = new Set(['integer', 'group', 'decimal', 'fraction']);
 
@@ -247,6 +247,41 @@ const datePattern = (tag, skeleton) => {
   return [resolved.hourCycle ?? '', ...tokens];
 };
 
+const RANGE_PROBES = {
+  day: (month) => [PROBE(month, 3, 0, 0, 0), PROBE(month, 6, 0, 0, 0)],
+  month: (month) => [PROBE(month, 3, 0, 0, 0), PROBE(month + 1, 6, 0, 0, 0)],
+  year: (month) => [new Date(Date.UTC(2025, month, 3)), PROBE(month, 6, 0, 0, 0)],
+};
+
+const rangePattern = (tag, skeleton, difference) => {
+  const format = new Intl.DateTimeFormat(tag, { ...skeleton, timeZone: 'UTC' });
+  const months = difference === 'month' ? 11 : 12;
+  const samples = Array.from({ length: months }, (_, month) => format.formatRangeToParts(...RANGE_PROBES[difference](month)));
+  const [sample] = samples;
+  const where = `${tag} ${JSON.stringify(skeleton)} over a ${difference}`;
+  for (const other of samples) {
+    if (other.length !== sample.length || other.some((part, index) => part.type !== sample[index].type || part.source !== sample[index].source)) {
+      fail(`${where}: the parts change with the month`);
+    }
+  }
+  return sample.map((part, index) => {
+    if (part.type === 'literal') {
+      if (samples.some((other) => other[index].value !== part.value)) fail(`${where}: literal ${JSON.stringify(part.value)} changes with the month`);
+      return `'${part.value}`;
+    }
+    const side = part.source === 'endRange' ? '>' : '';
+    const width = part.value.length === 2 ? 2 : 1;
+    if (part.type === 'year') return `${side}${part.value.length === 2 ? 'yy' : 'y'}`;
+    if (part.type === 'day') return side + 'd'.repeat(width);
+    if (part.type !== 'month') return fail(`${where}: no support for the ${part.type} part`);
+    const written = samples.map((other) => other[index].value);
+    const first = difference === 'month' && side ? 1 : 0;
+    if (written.every((name, month) => /^\d+$/.test(name) && Number(name) === month + first + 1)) return side + 'M'.repeat(width);
+    const names = Array.from({ length: 12 }, (_, month) => written[month - first] ?? '');
+    return `${side}M#${intern(names)}`;
+  });
+};
+
 const SKELETON_FIELDS = ['weekday', 'year', 'month', 'day', 'hour', 'minute', 'second', 'dateStyle', 'timeStyle', 'hour12'];
 const skeletonKey = (skeleton) => SKELETON_FIELDS.filter((field) => skeleton[field] !== undefined).map((field) => `${field}=${skeleton[field]}`).join(',');
 
@@ -284,6 +319,11 @@ for (const tag of LOCALE_TAGS) {
     relative: relativeTable(tag),
     list: listTable(tag),
     dates,
+    ranges: RANGE_SKELETONS.map((skeleton) => ({
+      day: rangePattern(tag, skeleton, 'day'),
+      month: rangePattern(tag, skeleton, 'month'),
+      year: rangePattern(tag, skeleton, 'year'),
+    })),
   };
   const key = JSON.stringify(table);
   if (!seen.has(key)) {
@@ -305,6 +345,7 @@ process.stdout.write(JSON.stringify({
     cldr: process.versions.cldr,
   },
   skeletons: DATE_SKELETONS.map(skeletonKey),
+  rangeSkeletons: RANGE_SKELETONS.map(skeletonKey),
   tags,
   tables,
   pool,

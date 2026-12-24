@@ -1,6 +1,6 @@
 import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
-import { expectReactText } from "../helpers/react-text";
+import { expectReactTexts, inCapitals } from "../helpers/react-text";
 
 import { skillsSidebarStates } from "../../src/ui/skills-sidebar.states";
 import reactDark from "../../units/skills-sidebar/react.dark.layout.json";
@@ -27,8 +27,19 @@ describe("SkillsSidebar", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("skills-sidebar");
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
+    const nodes: { testID: string | null; text?: string | null }[] = reactLight.nodes;
+    const isName = ({ testID }: { testID: string | null }) => testID?.endsWith("-select") === true;
+    const headings = inCapitals(nodes.filter((node) => !isName(node)), ["Project skills", "Publishing", "User skills", "Alpha", "repo"]);
+    expectReactTexts(app, [...headings, ...nodes.filter(isName)]);
+  });
+
+  test("offers skills from MCP servers only while OpenCode has that switch", async () => {
+    const app = await openUnit("skills-sidebar");
+    expect(app.count(target("default", "mcp"))).toBe(0);
+    const supported = await openUnit("skills-sidebar", {}, { mcpSkills: "true" });
+    expect(supported.accessibility(target("default", "mcp"))).toMatchObject({ role: "button", disabled: false });
+    await supported.press(target("default", "mcp"));
+    expect(probeCount(supported, `${id("default")}:mcp-skills:true`)).toBe(1);
   });
 
   test("keeps empty, disabled, blocked, and unmatched skills distinct", async () => {

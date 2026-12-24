@@ -575,6 +575,7 @@ bun tools/i18n/intl.mjs --check       # exit 1 when the tables differ from what 
 - A number pattern is the formatted text with its run of digits and separators replaced by `{n}`. Patterns by plural category collapse to `*` (`-*` for negative numbers) when every category writes the same.
 - Compact notation has, per power of ten, how many digits it shows and a pattern per plural category of the shown number (`1,5 million`, `2 millions`): ICU does not apply CLDR's exponent operand there. A form without digits (French `mille`) is the one for exactly 1 (`=1`).
 - A date pattern is the hour cycle, then one token per part, read from probe dates in UTC: `'text` is a literal, a field letter repeated to its width (`y`, `MM`, `d`, `h`/`H`/`K`/`k` by hour cycle, `mm`, `ss`) a number, and `M#n`, `E#n`, `a#n` month, weekday and day-period names at index `n` of the shared `pool`.
+- A date range (`formatRange`) has one pattern per largest differing field (`day`, `month`, `year`) for each skeleton in `RANGE_SKELETONS` in `tools/i18n/intl.mjs`. A token with `>` in front is the end's, every other one the start's.
 - A skeleton's key (`year=numeric,month=short`) lists its fields in one fixed order, `SKELETON_FIELDS` in both `intl-extract.cjs` and `date-time-format.ts`; the two lists must stay equal, or the formatter finds no pattern.
 - Locale tags whose tables are equal share one table.
 

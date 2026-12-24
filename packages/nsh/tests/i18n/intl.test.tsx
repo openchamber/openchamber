@@ -37,6 +37,17 @@ describe("intl edge cases, as Electron's ICU writes them", () => {
     expect(new RelativeTimeFormat("uk-UA").format(1.5, "hour")).toBe("через 1,5 години");
   });
 
+  test("a range of days names what both ends share once", () => {
+    const range = (locale: string, start: [number, number, number], end: [number, number, number]) =>
+      new DateTimeFormat(locale, { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }).formatRange(new Date(Date.UTC(...start)), new Date(Date.UTC(...end)));
+    expect(range("en-US", [2026, 10, 1], [2026, 10, 14])).toBe("Nov 1 – 14, 2026");
+    expect(range("en-US", [2026, 9, 30], [2026, 10, 14])).toBe("Oct 30 – Nov 14, 2026");
+    expect(range("en-US", [2025, 11, 30], [2026, 0, 4])).toBe("Dec 30, 2025 – Jan 4, 2026");
+    expect(range("en-US", [2026, 10, 1], [2026, 10, 1])).toBe("Nov 1, 2026");
+    expect(range("uk-UA", [2026, 10, 1], [2026, 10, 14])).toBe("1–14 лист. 2026 р.");
+    expect(range("ja-JP", [2026, 10, 1], [2026, 10, 14])).toBe("2026/11/01～2026/11/14");
+  });
+
   test("a date skeleton without a table names the list to extend", () => {
     expect(() => new DateTimeFormat("en-US", { year: "numeric", second: "2-digit" })).toThrow();
   });

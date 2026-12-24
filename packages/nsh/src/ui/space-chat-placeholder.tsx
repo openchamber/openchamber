@@ -34,7 +34,7 @@ export function SpaceChatPlaceholder(props: SpaceChatPlaceholderProps) {
   return (
     <If when={spaceId() && entry()}>
       <View testID={props.testID} class="min-h-0 flex-1 items-center justify-center px-6">
-        <View class="max-w-sm flex-col items-center">
+        <View class="w-full max-w-sm flex-col items-center">
           <View testID={id("icon")} class="mb-3 size-9 items-center justify-center rounded-full bg-muted-foreground/10 text-muted-foreground">
             <Icon name="instance" class="size-4" />
           </View>
@@ -57,12 +57,15 @@ export function SpaceChatPlaceholder(props: SpaceChatPlaceholderProps) {
               />
             </>
           ) : (
-            <SpaceStatusLines
-              testID={id("status")}
-              spaceId={spaceId() ?? ""}
-              className="mt-3 max-w-full items-center text-start"
-              hideStopped={stopped() && action() === undefined}
-            />
+            <View class="w-full flex-row justify-center">
+              <SpaceStatusLines
+                testID={id("status")}
+                spaceId={spaceId() ?? ""}
+                className="mt-3 min-w-0 shrink text-start"
+                centered
+                hideStopped={stopped() && action() === undefined}
+              />
+            </View>
           )}
         </View>
       </View>

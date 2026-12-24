@@ -44,6 +44,10 @@ export function skeletonIndex(key: string): number {
   return INTL_DATA.skeletons.indexOf(key);
 }
 
+export function rangeSkeletonIndex(key: string): number {
+  return INTL_DATA.rangeSkeletons.indexOf(key);
+}
+
 export function localizeDigits(text: string, digits: string | null): string {
   if (!digits) return text;
   const map = Array.from(digits);

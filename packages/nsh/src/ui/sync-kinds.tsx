@@ -27,6 +27,7 @@ export type SyncKindsProps = {
 };
 
 const META = "text-[12.5px] leading-[18px]";
+const BUTTON_LINE = "flex-row pt-[1.5px] max-[1025px]:pointer-coarse:pt-0";
 const TWO_COLUMNS_MIN_WIDTH = 576;
 
 const part = (testID: string | undefined, name: string) => (testID ? `${testID}-${name}` : undefined);
@@ -95,14 +96,14 @@ export function SyncKinds(props: SyncKindsProps) {
     const footer = retired || conflicts.length > 0 || pendingDeletes || hasLists ? (
       <View class="gap-1">
         {retired ? (
-          <View class="flex-row">
+          <View class={BUTTON_LINE}>
             <Button testID={part(id, "bring-back")} size="xs" variant="outline" disabled={props.busy} onPress={() => props.actions.onRetire(kind, false)}>
               <Text>{t("settings.account.storage.kind.bringBack")}</Text>
             </Button>
           </View>
         ) : null}
         {pendingDeletes ? (
-          <View class="flex-row">
+          <View class={BUTTON_LINE}>
             <Button testID={part(id, "confirm-deletes")} size="xs" variant="outline" disabled={props.busy} onPress={() => props.actions.onConfirmDeletes(kind, pendingDeletes.token)}>
               <Text>{t("settings.account.storage.kindState.confirmDeletes", { count: pendingDeletes.keys.length })}</Text>
             </Button>
@@ -138,24 +139,9 @@ export function SyncKinds(props: SyncKindsProps) {
     );
   };
 
-  const grid = (kinds: readonly (typeof SYNC_KIND_GROUPS)[number]["kinds"][number][]) => {
-    if (!wide()) return <View class="gap-y-1">{kinds.map(row)}</View>;
-    const pairs: (typeof kinds)[number][][] = [];
-    kinds.forEach((kind, index) => {
-      if (index % 2 === 0) pairs.push([]);
-      pairs[pairs.length - 1]?.push(kind);
-    });
-    return (
-      <View class="gap-y-1">
-        {pairs.map((pair) => (
-          <View class="flex-row gap-x-6">
-            {pair.map((kind) => <View class="min-w-0 flex-1 basis-0">{row(kind)}</View>)}
-            {pair.length === 1 ? <View class="min-w-0 flex-1 basis-0" /> : null}
-          </View>
-        ))}
-      </View>
-    );
-  };
+  const grid = (kinds: readonly (typeof SYNC_KIND_GROUPS)[number]["kinds"][number][]) => (
+    <View class={wide() ? "grid grid-cols-2 gap-x-6 gap-y-1" : "gap-y-1"}>{kinds.map(row)}</View>
+  );
 
   return (
     <View testID={props.testID} class="gap-3" onLayout={({ bounds }) => width.set(bounds.size.width)}>

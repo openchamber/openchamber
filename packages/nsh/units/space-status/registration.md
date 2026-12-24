@@ -58,6 +58,7 @@ Both exports accept these optional results for the current `spaceId`:
 | `spaceCondition` | `spaceConditionOf` from `lib/spaces/space-repair` | No repair condition. |
 | `spaceAccessNotice` | `spaceAccessNoticeOf` from `lib/spaces/space-access` | No access notice. Explicit access failures in the entry still show. |
 | `providerGrants` | Map of provider ID to `providerGrantOf` result from `lib/spaces/spaces-api` | No matching grant, so renewal uses the provider-key wording. |
+| `centered` (lines only) | React's `items-center` on the list, which `SpaceChatPlaceholder` passes. NSH measures a wrapped line at one line's height in a centered column, so each row is centered in a horizontal wrapper. | Rows start at the leading edge. |
 | `spaceFailureText` | Localized `spaceFailureText` from `components/session/spaces/spaceFailureText` | The generic failure reason includes the original message or code. If creation has no failure record, it says the reason is unknown. |
 
 `spaceFailureText.creation` formats `entry.failure`; `.action` formats the current repair or delete failure. `.access` follows `entry.accessFailures` order, with `{ name }` set to the shared login name, catalog name or provider ID. Recompute these results when the locale or records change.

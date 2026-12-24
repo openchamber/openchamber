@@ -6,6 +6,8 @@ import reactDark from "../../units/work-status-extension-section/react.dark.layo
 import reactLight from "../../units/work-status-extension-section/react.light.layout.json";
 import { expectHeightsAndFills } from "../helpers/reference-a";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
+import { expectReactHeightAroundLines } from "../helpers/wrapped-text";
 
 const UNIT = "work-status-extension-section";
 const CLOCK = "id:ext-section-folded-toggle";
@@ -25,17 +27,21 @@ for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as co
       const open = !absent && (storedExpanded ?? props.guest.statusDefaultExpanded ?? true);
       for (const [part, shown] of [[`${id}-frame`, true], [id, !absent], [`${id}-toggle`, !absent], [`${id}-body`, open]] as const) {
         expect({ id: part, inReact: ids.includes(part), inNative: app.count(`id:${part}`) }).toEqual({
-          id: part, inReact: shown, inNative: shown ? 1 : 0,
+          id: part, inReact: shown, inNative: shown && !(absent && part.endsWith("-frame")) ? 1 : 0,
         });
       }
       if (!absent) {
         expect(app.accessibility(`id:${id}-toggle`)).toMatchObject({ role: "button", name: title, expanded: open, disabled: false });
       }
     }
-    expectHeightsAndFills(app, react, ids.filter((id) => id.startsWith("ext-section-")));
+    const invalid = ["ext-section-invalid-frame", "ext-section-invalid", "ext-section-invalid-body"];
+    // This notice wraps, and the test host's letters take another number of lines than React's.
+    const notice = expectReactHeightAroundLines(app, react.nodes, "ext-section-invalid-body", { lines: [16] });
+    for (const id of invalid.slice(0, 2)) expectReactHeightAroundLines(app, react.nodes, id, { inside: [notice] });
+    for (const id of invalid) expect({ id, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }).toEqual({ id, fill: null });
+    expectHeightsAndFills(app, react, ids.filter((id) => id.startsWith("ext-section-") && !invalid.includes(id)));
     expect(app.texts()).toContain("Services");
-    const drawnText = app.texts().join("");
-    for (const { text } of nodes) if (text) expect(drawnText).toContain(text);
+    expectReactTexts(app, nodes);
   });
 }
 

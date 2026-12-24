@@ -1,11 +1,16 @@
 import { describe, expect, test } from "nsh/test";
 
+import { t } from "../../src/lib/i18n";
 import { skillsCatalogRowsStates } from "../../src/ui/skills-catalog-rows.states";
 import reactDark from "../../units/skills-catalog-rows/react.dark.layout.json";
 import reactLight from "../../units/skills-catalog-rows/react.light.layout.json";
 import { openUnit } from "../helpers/open-unit";
 import { expectReactBox } from "../helpers/react-box";
+import { heightAroundTexts } from "../helpers/wrapped-text";
 
+const LINE = 18;
+const ROW_AROUND_TEXT = 17;
+const WRAPPED = t("settings.skills.catalog.page.empty.noSkillsDescription");
 const liveRow = (index: number) => `id:skills-catalog-rows-live-skill-${index}`;
 const scroller = "id:skills-catalog-rows-scroll";
 const offset = (y: number) => `id:skills-catalog-rows-offset-${y}`;
@@ -17,10 +22,21 @@ describe("SkillsCatalogRows", () => {
       for (const { id } of skillsCatalogRowsStates) {
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
         const layout = app.layout(`id:${id}`);
-        expect({ id, drawn: layout !== null, reference: !!expected }).toEqual({ id, drawn: true, reference: true });
+        const room = (expected?.bounds.height ?? 0) > 0;
+        expect({ id, drawn: layout !== null, reference: !!expected }).toEqual({ id, drawn: room, reference: true });
         if (!expected || !layout) continue;
-        expectReactBox({ id, height: layout.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
-          id, height: expected.bounds.height, fill: expected.background,
+        let height: number = layout.height;
+        let reactHeight: number = expected.bounds.height;
+        if (id === "skills-catalog-rows-narrow") {
+          // The first row's text wraps, and the test host's letters take another number of lines than React's.
+          const row = react.nodes.find((node: { testID: string | null }) => node.testID === `${id}-skill-1`);
+          height = heightAroundTexts(height, [{ height: app.layout(`text:${WRAPPED}`)?.height, line: LINE }]);
+          reactHeight = heightAroundTexts(reactHeight, [{ height: row.bounds.height - ROW_AROUND_TEXT, line: LINE }]);
+        }
+        // React measures the last mounted row before the next one mounts, so that row still lacks its 1 px divider.
+        if (id === "skills-catalog-rows-virtual") reactHeight += 1;
+        expectReactBox({ id, height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
+          id, height: reactHeight, fill: expected.background,
         });
       }
     });

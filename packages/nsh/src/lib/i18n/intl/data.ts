@@ -25,6 +25,7 @@ export type LocaleTable = {
   relative: Record<string, RelativeUnit>;
   list: Record<string, Record<string, ListPatterns>>;
   dates: string[][];
+  ranges: Record<"day" | "month" | "year", string[]>[];
 };
 
 export type TagEntry = { resolved: string; plural: string; table: string };
@@ -32,6 +33,7 @@ export type TagEntry = { resolved: string; plural: string; table: string };
 export type IntlData = {
   source: { electron: string; chrome: string; icu: string; cldr: string };
   skeletons: string[];
+  rangeSkeletons: string[];
   tags: Record<string, TagEntry>;
   tables: Record<string, LocaleTable>;
   pool: string[][];

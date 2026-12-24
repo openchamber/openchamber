@@ -87,6 +87,7 @@ export type SpaceStatusMarkProps = SpaceStatusData;
 
 export type SpaceStatusLinesProps = SpaceStatusData & {
   hideStopped?: boolean;
+  centered?: boolean;
   onAction?: () => void;
   runSpaceAction?: (spaceId: string, action: SpaceAction) => void | Promise<void>;
   openDeleteDialog?: (spaceId: string) => void;
@@ -241,9 +242,9 @@ export function SpaceStatusLines(props: SpaceStatusLinesProps) {
         {lines.map((line, index) => {
           const id = props.testID && `${props.testID}-row-${index}`;
           const action = line.action;
-          return (
-            <View testID={id} class="max-w-full flex-col items-start gap-1.5">
-              <View class={`max-w-full flex-row items-start gap-1.5 ${TONE_CLASS[line.tone]}`}>
+          const row = (
+            <View testID={id} class={`max-w-full flex-col items-start gap-1.5 ${props.centered ? "min-w-0 shrink" : ""}`}>
+              <View class={`self-stretch flex-row items-start gap-1.5 ${TONE_CLASS[line.tone]}`}>
                 <LineIcon tone={line.tone} class="mt-px size-3 shrink-0" />
                 <Text class="min-w-0 shrink whitespace-normal break-words text-[12.5px] leading-[18px]">{line.text}</Text>
               </View>
@@ -262,6 +263,7 @@ export function SpaceStatusLines(props: SpaceStatusLinesProps) {
               ) : null}
             </View>
           );
+          return props.centered ? <View class="flex-row justify-center">{row}</View> : row;
         })}
       </View>
     );

@@ -34,7 +34,7 @@ import { UsageStatsViewFixture } from "./usage-stats-view";
 ## packages/nsh/DOCUMENTATION.md
 
 ```md
-| Usage stats view | `views/usage/UsageStatsView.tsx` | `src/ui/usage-stats-view.tsx`: the range chips with the custom range popover (two date pickers, the end-before-start note, Apply), the project scope select, the updated line and refresh, the loading, failed and empty states, and the report: stat tiles, `ActivityChart`, `UsageHistorySection`, token composition, efficiency tiles, models compared by tokens, cost or steps, and tools (load on request, totals and per-tool rows) on the shared `usageStatsModel` and `modelDisplay` | The stores and hooks it reads are props (`units/usage-stats-view/registration.md`); the custom chip's range label joins two formatted days (`Intl.DateTimeFormat.formatRange` has no NSH table); browser `title`s on tiles, tool names and model names; the popover's field ids and `aria-labelledby` (the pickers take an `ariaLabel`) |
+| Usage stats view | `views/usage/UsageStatsView.tsx` | `src/ui/usage-stats-view.tsx`: the range chips with the custom range popover (two date pickers, the end-before-start note, Apply), the project scope select, the updated line and refresh, the loading, failed and empty states, and the report: stat tiles, `ActivityChart`, `UsageHistorySection`, token composition, efficiency tiles, models compared by tokens, cost or steps, and tools (load on request, totals and per-tool rows) on the shared `usageStatsModel` and `modelDisplay` | The stores and hooks it reads are props (`units/usage-stats-view/registration.md`); browser `title`s on tiles, tool names and model names; the popover's field ids and `aria-labelledby` (the pickers take an `ariaLabel`) |
 ```
 
 ## Lifted props

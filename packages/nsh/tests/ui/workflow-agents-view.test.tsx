@@ -1,4 +1,5 @@
 import { expectReactBox } from "../helpers/react-box";
+import { expectReactTexts } from "../helpers/react-text";
 import { describe, expect, test } from "nsh/test";
 
 import reactDark from "../../units/workflow-agents-view/react.dark.layout.json";
@@ -20,8 +21,7 @@ describe("WorkflowAgentsView", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("workflow-agents-view");
-    const texts = app.texts().join("\n");
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    expectReactTexts(app, reactLight.nodes);
   });
 
   test("phases list their agents, steps and questions with spend", async () => {

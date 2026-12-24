@@ -44,7 +44,7 @@ export function SettingsApp(props: SettingsAppProps) {
   }, sameJump);
   const overrides = select(useUIStore, (state) => state.shortcutOverrides);
   const open = () => props.mobile !== undefined || (props.open ?? storeOpen());
-  const shell = settingsShellContext();
+  const shell = settingsShellContext(open);
   const targets = settingsTargets(page, shell.confirmSnippetReplacement);
   loadPageStores(page, open);
 

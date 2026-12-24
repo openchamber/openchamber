@@ -1,6 +1,6 @@
 import { localeSettings } from "nsh";
 
-import { localizeDigits, namesAt, resolveLocale, skeletonIndex, type ResolvedLocale } from "./locale-data";
+import { localizeDigits, namesAt, rangeSkeletonIndex, resolveLocale, skeletonIndex, type ResolvedLocale } from "./locale-data";
 
 const HostDateTimeFormat = globalThis.Intl.DateTimeFormat;
 
@@ -138,6 +138,7 @@ function render(token: string, fields: Fields, digits: string | null): DateTimeF
 export class DateTimeFormat {
   readonly #locale: ResolvedLocale;
   readonly #options: DateTimeFormatOptions;
+  readonly #key: string;
   readonly #pattern: string[];
   readonly #timeZone: string | undefined;
 
@@ -157,6 +158,7 @@ export class DateTimeFormat {
     const key = SKELETON_FIELDS.filter((field) => skeleton[field] !== undefined).map((field) => `${field}=${String(skeleton[field])}`).join(",");
     const index = skeletonIndex(key);
     if (index < 0) throw new RangeError(`no date pattern for {${key}} in the NSH app: add the skeleton to DATE_SKELETONS in tools/i18n/intl.mjs`);
+    this.#key = key;
     this.#pattern = this.#locale.table.dates[index];
     this.#options = skeleton;
     if (options.timeZone !== undefined && zoneOffsetMinutes(options.timeZone) === null && options.timeZone !== localeSettings().timeZone) {
@@ -174,6 +176,21 @@ export class DateTimeFormat {
 
   format(date: Date | number = Date.now()): string {
     return this.formatToParts(date).map((part) => part.value).join("");
+  }
+
+  formatRange(start: Date | number, end: Date | number): string {
+    const [from, to] = [start, end].map((date) => {
+      const time = date instanceof Date ? date.getTime() : date;
+      if (!Number.isFinite(time)) throw new RangeError("Invalid time value");
+      return fieldsOf(time, this.#timeZone);
+    });
+    const index = rangeSkeletonIndex(this.#key);
+    if (index < 0) throw new RangeError(`no range pattern for {${this.#key}} in the NSH app: add the skeleton to RANGE_SKELETONS in tools/i18n/intl.mjs`);
+    const difference = (["year", "month", "day"] as const).find((field) => from[field] !== to[field]);
+    if (!difference) return this.format(start);
+    return this.#locale.table.ranges[index][difference]
+      .map((token) => (token.startsWith(">") ? render(token.slice(1), to, this.#locale.table.digits) : render(token, from, this.#locale.table.digits)).value)
+      .join("");
   }
 
   resolvedOptions(): ResolvedDateTimeFormatOptions {

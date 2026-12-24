@@ -581,7 +581,7 @@ export type SettingsChipGroupProps<T extends string> = {
 export const SETTINGS_RAISED_CLASS =
   "inset-ring-[0.5px] inset-ring-foreground/16 shadow-[0_1px_1.5px_rgba(0,0,0,0.08)] dark:inset-ring-foreground/14 dark:shadow-[0_1px_2px_rgba(0,0,0,0.4)]";
 
-const settingsChipClassName = (selected: boolean, selectedClass?: string): string =>
+export const settingsChipClassName = (selected: boolean, selectedClass?: string): string =>
   cx(
     "rounded-md font-normal",
     selected

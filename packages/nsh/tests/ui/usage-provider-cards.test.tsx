@@ -1,10 +1,14 @@
 import { expectReactBox } from "../helpers/react-box";
+import { expectReactTexts } from "../helpers/react-text";
 import { describe, expect, test } from "nsh/test";
 
 import { usageProviderCardsStates, usageProviderRowIds } from "../../src/ui/usage-provider-cards.states";
 import reactDark from "../../units/usage-provider-cards/react.dark.layout.json";
 import reactLight from "../../units/usage-provider-cards/react.light.layout.json";
 import { openUnit } from "../helpers/open-unit";
+
+// React keeps the plan as the provider sent it and CSS capitalizes it; NSH lists what is drawn.
+const PLAN = { written: "max", drawn: "Max" };
 
 const ids = usageProviderCardsStates.flatMap((state) => [state.id, ...usageProviderRowIds(state)]);
 
@@ -27,8 +31,12 @@ describe("UsageProviderCards", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("usage-provider-cards");
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    const nodes = reactLight.nodes.map((node: { testID: string | null; text?: string | null }) => ({
+      testID: node.testID,
+      text: node.text?.replace(PLAN.written, PLAN.drawn),
+    }));
+    expect(nodes.filter(({ text }: { text?: string }) => text?.includes(PLAN.drawn)).length).toBe(usageProviderCardsStates.length);
+    expectReactTexts(app, nodes);
   });
 
   test("a card shows its plan, account, rows with resets and values, or its status alone", async () => {
