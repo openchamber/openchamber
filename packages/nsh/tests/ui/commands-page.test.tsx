@@ -23,7 +23,8 @@ describe("CommandsPage", () => {
           expect({ id, shown: app.count(`id:${id}`) }).toEqual({ id, shown: 0 });
           continue;
         }
-        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
+        const box = id.endsWith("-description") || id.endsWith("-template") ? `id:${id}-field` : `id:${id}`;
+        expectReactBox({ id, height: app.layout(box)?.height, fill: app.viewStyle(box)?.backgroundColor ?? null }, {
           id, height: expected.bounds.height, fill: expected.background,
         });
       }

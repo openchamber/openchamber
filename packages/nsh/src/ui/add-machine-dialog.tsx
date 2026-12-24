@@ -216,7 +216,7 @@ export function AddMachineDialog(props: AddMachineDialogProps) {
           </View>
           <DialogFooter class="items-center">
             <View testID={part(props.testID, "status")} accessibilityLiveRegion="polite" class={`w-full min-w-0 text-destructive sm:flex-1 ${META}`}>
-              <Text class="text-start">{failureText()?.text ?? ""}</Text>
+              {failureText() ? <Text class="text-start">{failureText()?.text}</Text> : null}
               {failureText()?.diagnostic ? (
                 <Text class="whitespace-pre-wrap text-muted-foreground" style={{ writingDirection: "ltr" }}>{failureText()?.diagnostic}</Text>
               ) : null}

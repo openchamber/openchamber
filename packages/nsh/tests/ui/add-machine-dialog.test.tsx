@@ -21,7 +21,8 @@ describe("AddMachineDialog", () => {
           expect({ testID, shown: app.count(`id:${testID}`) }).toEqual({ testID, shown: 0 });
           continue;
         }
-        expectReactBox({ testID, height: app.layout(`id:${testID}`)?.height, fill: app.viewStyle(`id:${testID}`)?.backgroundColor ?? null }, {
+        const box = testID === `${ADD_MACHINE_ID}-link` ? `id:${testID}-field` : `id:${testID}`;
+        expectReactBox({ testID, height: app.layout(box)?.height, fill: app.viewStyle(box)?.backgroundColor ?? null }, {
           testID, height: expected.bounds.height, fill: expected.background,
         });
       }

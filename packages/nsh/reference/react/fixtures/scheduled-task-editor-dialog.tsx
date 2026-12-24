@@ -23,14 +23,14 @@ function tagDialog() {
   if (!dialog) return;
   tag(dialog, state.id);
   tag(dialog.querySelector('[data-slot="dialog-title"]'), `${state.id}-title`);
-  const buttons = Array.from(dialog.querySelectorAll("button"));
+  const buttons = Array.from(dialog.querySelectorAll('button:not([data-slot="dialog-close"])'));
   const save = buttons.at(-1);
   const cancel = buttons.at(-2);
   tag(save, `${state.id}-save`);
   tag(cancel, `${state.id}-cancel`);
   tag(cancel?.parentElement?.parentElement, `${state.id}-footer`);
   tag(dialog.querySelector('[aria-label][aria-pressed]'), `${state.id}-auto-accept`);
-  tag(dialog.querySelector("textarea"), `${state.id}-prompt`);
+  tag(dialog.querySelector("#sched-prompt"), `${state.id}-prompt`);
   tag(dialog.querySelector("#sched-name"), `${state.id}-name`);
 }
 

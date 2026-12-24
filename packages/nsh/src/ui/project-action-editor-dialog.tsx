@@ -211,8 +211,8 @@ export function ProjectActionEditorDialog(props: ProjectActionEditorDialogProps)
               label={t("settings.projects.actionEditor.savedIn")}
               descriptionPlacement="after"
               description={
-                <View class="min-h-[36px]">
-                  <Text testID={partID("source-hint")}>{sourceHint()}</Text>
+                <View testID={partID("source-hint")} class="min-h-[36px]">
+                  <Text>{sourceHint()}</Text>
                 </View>
               }
             >
