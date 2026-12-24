@@ -16,7 +16,7 @@ export type HighlightedCodeProps = {
 };
 
 const CODE_BLOCK = "m-0 rounded-none border-0 bg-transparent p-0";
-const CODE_TEXT = "font-mono text-[12px] leading-[18px] text-syntax-foreground";
+const CODE_TEXT = "p-0 font-mono text-[12px] leading-[18px] text-syntax-foreground";
 
 const codeOf = (code: string, preserveLineEndings: boolean) => {
   const text = preserveLineEndings ? code : code.replace(/\r\n?/g, "\n");

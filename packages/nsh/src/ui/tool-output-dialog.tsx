@@ -98,7 +98,11 @@ const MERMAID_DIALOG_HEADER_HEIGHT = 40;
 const COMMAND_LABEL = "Command:";
 const SUBAGENT_LABEL = "Subagent Details:";
 const INPUT_LABEL = "Input:";
-const POPUP_TEXT = "font-mono text-[12px] leading-[18px]";
+const POPUP_TEXT = "font-mono text-[12px] leading-[22px]";
+const POPUP_CODE = { lineHeight: 22 };
+const INPUT_CODE_BOX = { backgroundColor: "transparent", padding: 12 };
+const FILE_CODE_BOX = { backgroundColor: "transparent", paddingHorizontal: 12, paddingVertical: 10 };
+const OUTPUT_CODE_BOX = { backgroundColor: "transparent", padding: 16 };
 
 const PREVIEW_VIEWPORT_LIMITS = {
   mobile: { widthRatio: 0.94, heightRatio: 0.86, padding: 10 },
@@ -444,7 +448,7 @@ function InputSection(props: { tool?: string; input: z.infer<typeof inputRecordS
     const content = value("content");
     let body: JSX.Element;
     if (isShellTool(tool) && command) {
-      body = <HighlightedCode language="bash" code={command} wrap />;
+      body = <HighlightedCode language="bash" code={command} style={INPUT_CODE_BOX} codeStyle={POPUP_CODE} wrap />;
     } else if (isSubagentTool(tool) && prompt) {
       const description = value("description");
       const agent = value("agent");
@@ -454,7 +458,7 @@ function InputSection(props: { tool?: string; input: z.infer<typeof inputRecordS
         </Text>
       );
     } else if (isWriteTool(tool) && content) {
-      body = <HighlightedCode language={getLanguageFromExtension(writeTarget) ?? "text"} code={content} wrap />;
+      body = <HighlightedCode language={getLanguageFromExtension(writeTarget) ?? "text"} code={content} style={FILE_CODE_BOX} wrap />;
     } else {
       body = <Text class={`${POPUP_TEXT} p-3 text-foreground/90`}>{formatInputForDisplay(input, tool ?? "")}</Text>;
     }
@@ -511,11 +515,11 @@ function OutputContent(props: { popup: ToolPopupContent; isMobile: boolean }) {
       );
     }
     if (tool === "web-search" || tool === "websearch" || tool === "search_web") {
-      return renderWebSearchOutput(content) ?? <HighlightedCode language="text" code={content} wrap />;
+      return renderWebSearchOutput(content) ?? <HighlightedCode language="text" code={content} style={OUTPUT_CODE_BOX} codeStyle={POPUP_CODE} wrap />;
     }
     if (tool === "read") return <ReadContent popup={props.popup} />;
     if (tryParseJsonOutput(content).isJson) return <JsonTreeView jsonString={content} initiallyExpandedDepth={3} />;
-    return <HighlightedCode language={props.popup.language || "text"} code={content} wrap />;
+    return <HighlightedCode language={props.popup.language || "text"} code={content} style={OUTPUT_CODE_BOX} codeStyle={POPUP_CODE} wrap />;
   };
 }
 
@@ -563,7 +567,7 @@ export function ToolOutputDialog(props: ToolOutputDialogProps) {
             <ScrollableOverlay outerClass="h-full max-h-[600px]" class="px-3 pe-4" disableHorizontal>
               {input ? <InputSection testID={part(props.testID, "input")} tool={toolName ?? undefined} input={input} /> : null}
               {popup.isDiff ? (
-                <HighlightedCode testID={part(props.testID, "diff")} language="diff" code={popup.content || ""} wrap />
+                <HighlightedCode testID={part(props.testID, "diff")} language="diff" code={popup.content || ""} style={FILE_CODE_BOX} wrap />
               ) : popup.content ? (
                 <View testID={part(props.testID, "output")} class="p-4">
                   <OutputContent popup={popup} isMobile={props.isMobile} />
