@@ -25,6 +25,7 @@ import { QuoteCommentMenu } from "./quote-comment-menu";
 import type { QuoteCommentDraft } from "./quote-comment-menu";
 import { Tooltip } from "./tooltip";
 import { UiBlock } from "./ui-block";
+import { ACTIVE_CELL, gridClasses, pinnedRowClasses, TAIL_COLUMN } from "./table-artifact-grid";
 
 const MIN_COLUMN_CHARS = 4;
 const MAX_COLUMN_CHARS = 64;
@@ -486,6 +487,7 @@ export function TableGrid(props: TableGridProps) {
         resizable: false,
       });
     }
+    list.push(TAIL_COLUMN);
     return list;
   };
 
@@ -516,9 +518,10 @@ export function TableGrid(props: TableGridProps) {
       return;
     }
     const offset = firstDataColumn();
+    const dataColumn = (column: number) => Math.min(offset + columnCount() - 1, Math.max(offset, column));
     if (next.range) {
-      const start = toPosition(next.range.start.row, Math.max(offset, next.range.start.column));
-      const end = toPosition(next.range.end.row, Math.max(offset, next.range.end.column));
+      const start = toPosition(next.range.start.row, dataColumn(next.range.start.column));
+      const end = toPosition(next.range.end.row, dataColumn(next.range.end.column));
       active.set(start);
       rangeEnd.set(start.row === end.row && start.column === end.column ? null : end);
     } else if (next.row !== null && next.row !== undefined && next.column !== null && next.column !== undefined) {
@@ -571,7 +574,7 @@ export function TableGrid(props: TableGridProps) {
           select(stepFrom(current, 1, 0));
         }}
         onBlur={() => finishEditing(true)}
-        class="h-[18px] flex-1 bg-transparent font-mono text-[12.5px] leading-[18px] text-foreground"
+        class="-me-2 h-[18px] flex-1 bg-transparent font-mono text-[12.5px] leading-[18px] text-foreground"
       />
     );
   };
@@ -587,6 +590,7 @@ export function TableGrid(props: TableGridProps) {
         </ContextMenu>
       ) : label;
     }
+    if (cell.key === TAIL_COLUMN.key) return <View />;
     const column = cell.column - firstDataColumn();
     const parts = () => props.cells?.cellParts?.(cell.text, props.hrefOf?.(rowIndex, column));
     return (
@@ -627,14 +631,14 @@ export function TableGrid(props: TableGridProps) {
   };
 
   const renderHeaderCell = (cell: DataTableHeaderCell) => {
-    if (cell.key === ROW_KEY) return null;
+    if (cell.key === ROW_KEY || cell.key === TAIL_COLUMN.key) return null;
     const column = cell.column - firstDataColumn();
     const sortLabel = () => t("filesView.artifact.table.sortBy", { column: cell.title || String(column + 1) });
     return (
-      <View class="relative min-w-0 flex-1">
+      <View class={cx("relative min-w-0 flex-1", active()?.row === -1 && active()?.column === column && ACTIVE_CELL)}>
         {() => {
           const current = editor();
-          if (current?.row === -1 && current.column === column) return renderEditor(current);
+          if (current?.row === -1 && current.column === column) return <View class="flex-1 flex-row px-2 py-1">{renderEditor(current)}</View>;
           const heading = (
             <View
               testID={part(props.testID, `heading-${column}`)}
@@ -653,7 +657,7 @@ export function TableGrid(props: TableGridProps) {
                   table?.focus();
                 } else toggleSort(column);
               }}
-              class="min-w-0 flex-1 flex-row items-center gap-1 focus-visible:bg-interactive-hover"
+              class="min-w-0 flex-1 flex-row items-center gap-1 px-2 py-1 focus-visible:bg-interactive-hover"
             >
               <Text class="min-w-0 truncate">{cell.title}</Text>
               {() => {
@@ -725,6 +729,7 @@ export function TableGrid(props: TableGridProps) {
     <View testID={props.testID} class="h-full min-h-0 flex-col">
       <ArtifactMetaBar
         testID={part(props.testID, "meta")}
+        class="shrink"
         lead={selectedPlace() ? t("filesView.artifact.table.selected", { place: selectedPlace() }) : undefined}
         status={props.status}
         hint={props.statusHint}
@@ -822,11 +827,11 @@ export function TableGrid(props: TableGridProps) {
       {() =>
         columnCount() === 0 ? (
           <View testID={part(props.testID, "empty")} class="p-3">
-            <Text class="text-[14px] leading-[20px] text-muted-foreground">{t("filesView.artifact.table.empty")}</Text>
+            <Text class="text-[16px] leading-[24px] text-muted-foreground">{t("filesView.artifact.table.empty")}</Text>
           </View>
         ) : (
           <View
-            class="min-h-0 flex-1"
+            class="min-h-0 flex-1 pe-1.5"
             captureKeys={active() ? [
               "tab", "shift+tab", "escape", "enter", "f2", "backspace", "delete",
               "up", "down", "left", "right", "shift+up", "shift+down", "shift+left", "shift+right",
@@ -852,20 +857,13 @@ export function TableGrid(props: TableGridProps) {
               cellClasses={cellClasses()}
               renderCell={renderCell}
               renderHeaderCell={renderHeaderCell}
-              classes={{
-                header: "bg-surface-subtle",
-                headerCell: "border-b border-e border-edge-muted px-2 py-1 text-start font-medium leading-[18px] text-foreground",
-                cell: "border-b border-e border-edge-muted px-2 py-1 leading-[18px] text-foreground",
-                rowOdd: "bg-surface-subtle/40",
-                row: "bg-surface-background",
-                selectionFill: "bg-interactive-selection/45",
-                cellSelected: "shadow-[inset_0_0_0_1px] shadow-primary-base",
-              }}
+              classes={gridClasses(pinnedRows())}
+              rowClasses={pinnedRowClasses(pinnedRows())}
               onSelectionChange={({ selection: next }) => onSelection(next)}
               onDoublePress={({ target }) => {
                 if (target.column === null || target.column === undefined) return;
                 const column = target.column - firstDataColumn();
-                if (column < 0) return;
+                if (column < 0 || column >= columnCount()) return;
                 if (target.row !== null && target.row !== undefined) startEditing({ row: viewRows()[target.row] ?? target.row, column });
               }}
             />
