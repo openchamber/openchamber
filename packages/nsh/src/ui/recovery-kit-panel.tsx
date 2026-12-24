@@ -1,5 +1,6 @@
-import { Clipboard, signal, Text, View } from "nsh";
+import { Clipboard, platform, signal, Text, View } from "nsh";
 
+import { downloadBrowserFile } from "../host/download";
 import { locale, t } from "../lib/i18n";
 import { dateToLocaleDateString } from "../lib/i18n/intl";
 import { Button } from "./button";
@@ -33,6 +34,10 @@ async function clipboardCopy(value: string): Promise<RecoveryKitCopyResult> {
   return written === "failed" ? { ok: false, error: "" } : { ok: true };
 }
 
+function saveKit(text: string, fileName: string) {
+  if (platform.os === "web") downloadBrowserFile(fileName, new Blob([text], { type: "text/plain;charset=utf-8" }));
+}
+
 export function RecoveryKitPanel(props: RecoveryKitPanelProps) {
   const check = signal("");
   const id = props.testID;
@@ -49,7 +54,7 @@ export function RecoveryKitPanel(props: RecoveryKitPanelProps) {
       date: dateToLocaleDateString(new Date(), locale()),
       kit: props.kit,
     });
-    props.downloadKit?.(text, FILE_NAME);
+    (props.downloadKit ?? saveKit)(text, FILE_NAME);
   };
 
   const submit = () => {

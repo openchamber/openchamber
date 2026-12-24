@@ -10,7 +10,7 @@ import type { StorageRequestError } from "@/lib/account/storage";
 import { kindLabel } from "@/lib/account/syncKinds";
 
 import { t, translate } from "../lib/i18n";
-import { AccountExportSection } from "./account-export-section";
+import { AccountExportSection, type AccountExportSectionProps } from "./account-export-section";
 import { BusyDots } from "./busy-dots";
 import { Button } from "./button";
 import { useConfirmDialog } from "./confirm-dialog";
@@ -31,7 +31,7 @@ export type AccountStorageSectionProps = {
   failureMessage?: (error: StorageRequestError | null) => string;
   onSignOut?: (accountId: string) => Promise<void>;
   testID?: string;
-};
+} & Pick<AccountExportSectionProps, "saveArchive" | "storageRequestErrorCode">;
 
 type PendingLink = NonNullable<ReturnType<typeof usePendingAccountLink>["link"]>;
 
@@ -268,7 +268,12 @@ export function AccountStorageSection(props: AccountStorageSectionProps) {
             <If when={at().backend.kind === "server" && (at().keys.keys === "ready" || at().keys.keys === "rotating") ? at().storage.sync?.policy : null}>
               {(policy) => (
                 <If when={policy().accountSync}>
-                  <AccountExportSection backend={at().backend} secretsAllowed={policy().accountSyncSecrets} />
+                  <AccountExportSection
+                    backend={at().backend}
+                    secretsAllowed={policy().accountSyncSecrets}
+                    saveArchive={props.saveArchive}
+                    storageRequestErrorCode={props.storageRequestErrorCode}
+                  />
                 </If>
               )}
             </If>

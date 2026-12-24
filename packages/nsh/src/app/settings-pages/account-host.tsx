@@ -5,8 +5,10 @@ import { failureText, useEnrolmentFlows } from "@/hooks/useEnrolmentFlows";
 import { usePendingAccountLink } from "@/hooks/usePendingAccountLink";
 import { accountDevicesUrl } from "@/lib/account/accountDevicesUrl";
 import type { AccountSummary } from "@/lib/account/status";
+import { StorageRequestError } from "@/lib/account/storage";
 import { accountActions, useOpenChamberAccountStore } from "@/stores/useOpenChamberAccountStore";
 
+import { downloadBrowserFile } from "../../host/download";
 import { translate } from "../../lib/i18n";
 import { select } from "../../state/bind";
 import { useHook } from "../../state/hooks/use-hook";
@@ -88,6 +90,8 @@ export function AccountPageHost(props: { testID?: string }) {
       enrolmentFlows={section().enrolmentFlows}
       pendingLink={section().pendingLink}
       failureMessage={(error) => failureText(translate, error)}
+      saveArchive={({ blob, filename }) => downloadBrowserFile(filename, blob)}
+      storageRequestErrorCode={(error) => error instanceof StorageRequestError ? error.code : undefined}
       onStorageSignOut={async (accountId) => { await accountActions.signOut(accountId); }}
     />
   );
