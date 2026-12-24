@@ -76,11 +76,16 @@ if sys.argv[1] in ("test", "pair"):
 if sys.argv[1] == "lint":
     sys.exit(10 if subprocess.run(["git", "grep", "-q", "COMMENT", sys.argv[2], "--", "packages"]).returncode == 0 else 0)
 if sys.argv[1] == "gate":
+    gates = os.environ["NSH_LAND_HOME"] + "/gates"  # A test that makes this folder has the real client's memory.
+    if os.path.exists(gates + "/" + sys.argv[2]):
+        sys.exit(0)
     with open(os.environ["NSH_LAND_HOME"] + "/steps", "a") as log:
         log.write("gate\\n")
     def names(word):
         return subprocess.run(["git", "grep", "-l", word, sys.argv[2], "--", "packages"], stdout=subprocess.PIPE, text=True).stdout
     print(names("LINT"))
+    if os.path.exists(gates) and not names("LINT"):
+        open(gates + "/" + sys.argv[2], "w").close()
     sys.exit(10 if names("LINT") else 1 if names("TIRED") else 0)
 if sys.argv[1] == "_replay":
     import json, time
@@ -795,7 +800,7 @@ if "sh" in sys.argv:
             subprocess.run([land, "copy", name], env=self.env, check=True, stdout=subprocess.DEVNULL)
         if text:
             (copy / "packages/nsh/src/a.ts").write_text(text + "\n")
-        for scenario in ("a", "lost", "differs", "slow"):
+        for scenario in ("a", "b", "lost", "differs", "slow"):
             (self.top / f"{scenario}.mjs").touch()
         options = [str(self.top / option) if option.endswith(".mjs") else option for option in options]
         steps.unlink(missing_ok=True)
@@ -855,6 +860,162 @@ if "sh" in sys.argv:
         steps = ["--test", "a.test.ts", "--pair", "a.mjs"]
         self.finish_with("whole", "new", "--no-submit", *steps)
         self.assertEqual(self.finish_with("whole", "newer", "--no-submit", *steps)[2], ["gate", "pair a.mjs", "test a.test.ts"])
+
+    def move(self, name, landing, edited=True):
+        """Lands these files from elsewhere and moves the copy there, as `loop update` does: {path: text}."""
+        seed, copy = self.top / "seed", self.home / "copies" / name
+        self.git("pull", "-q", str(self.hub), "port/nsh", cwd=seed)
+        for path, text in landing.items():
+            (seed / path).parent.mkdir(parents=True, exist_ok=True)
+            (seed / path).write_text(text)
+        self.git("add", "-A", cwd=seed)
+        self.git("commit", "-qm", "fix: elsewhere", cwd=seed)
+        self.git("push", "-q", str(self.hub), "port/nsh", cwd=seed)
+        self.git("fetch", "-q", "origin", "port/nsh", cwd=copy)
+        if edited:
+            self.git("stash", "-q", "-u", cwd=copy)
+        self.git("checkout", "-q", "--detach", "origin/port/nsh", cwd=copy)
+        if edited:
+            self.git("stash", "pop", "-q", cwd=copy)
+
+    def test_what_passed_moves_with_the_copy_unless_something_met_the_edit(self):
+        self.pairs()
+        (self.home / "gates").mkdir()
+        steps = ["--no-submit", "--test", "a.test.ts", "--pair", "a.mjs"]
+        everything = ["gate", "pair a.mjs", "test a.test.ts"]
+        source = "packages/nsh/src/{}.ts".format
+        self.assertEqual(self.finish_with("whole", 'import { c } from "./c"\nimport { d } from "./d.ts"', *steps)[2], everything)
+        self.move("whole", {source("b"): "far away\n", "packages/nsh/src/a.test.ts": "test\n", source("c"): "// Only a word.\nc\n"})
+        code, said, taken = self.finish_with("whole", None, *steps)
+        self.assertEqual((code, taken), (0, []), said)
+        for path, text, why in ((source("c"), "other\n", "your edit imports it"), (source("d"), "other\n", "your edit imports it"),
+                                (source("e"), 'export { a } from "./a"\n', "it imports your edit"), ("bun.lock", "other", "everything depends on it")):
+            self.move("whole", {path: text})
+            land = subprocess.run([str(self.home / "land"), "kept"], cwd=self.home / "copies/whole", env=self.env, text=True, stdout=subprocess.PIPE).stdout
+            self.assertRegex(land, f"No longer valid: pair of a.mjs(?s:.*){path}, and {why} \\(\\w+ fix: elsewhere")
+            code, said, taken = self.finish_with("whole", None, *steps)
+            self.assertEqual((code, taken), (0, everything), said)
+            self.assertIn(why, said)
+        # How a pair is played says nothing about types and tests.
+        self.move("whole", {"tools/nsh-lab/loop/motion.mjs": "other"})
+        self.assertEqual(self.finish_with("whole", None, *steps)[2], ["pair a.mjs"])
+        self.move("whole", {source("b"): "farther\n"})
+        land = subprocess.run([str(self.home / "land"), "kept"], cwd=self.home / "copies/whole", env=self.env, text=True, stdout=subprocess.PIPE).stdout
+        self.assertIn("Still valid on the new base, no need to run again: types, lint, comments, file sizes; pair of a.mjs; tests", land)
+        code, said, taken = self.finish_with("whole", None, "-m", "fix: whole", *steps[1:])
+        self.assertEqual((code, taken, self.landed()[0]), (0, [], "fix: whole"), said)
+        self.assertEqual(self.finish_with("whole", "the next edit", *steps)[2], everything)
+
+    def test_the_newest_pair_decides_what_is_handed_on(self):
+        self.pairs()
+        steps = ["--no-submit", "--test", "a.test.ts", "--pair"]
+        copy = self.home / "copies/whole"
+
+        def kept():
+            return subprocess.run([str(self.home / "land"), "kept"], cwd=copy, env=self.env, text=True, stdout=subprocess.PIPE).stdout
+        self.finish_with("whole", "new", *steps, "a.mjs")
+        self.move("whole", {"packages/nsh/src/b.ts": "far away\n"})
+        self.assertIn("pair of a.mjs", kept())
+        # Another scenario since: `submit` would take that one.
+        self.finish_with("whole", None, *steps, "b.mjs")
+        self.move("whole", {"packages/nsh/src/b.ts": "farther\n"})
+        self.assertIn("pair a.mjs", self.finish_with("whole", None, *steps, "a.mjs")[2])
+        self.move("whole", {"packages/nsh/src/b.ts": "farther still\n"})
+        self.assertIn("pair of a.mjs", kept())
+        (self.home / "broke").mkdir()
+        (self.home / "broke/1.json").write_text(json.dumps(dict(copy="whole", arguments=["a.mjs"])))
+        self.assertNotIn("pair of", kept())
+        self.assertIn("pair a.mjs", self.finish_with("whole", None, *steps, "a.mjs")[2])
+        self.assertEqual(self.finish_with("whole", None, *steps, "differs.mjs")[0], 1)
+        self.move("whole", {"packages/nsh/src/b.ts": "gone\n"})
+        self.assertNotIn("pair of", kept())
+        self.assertIn("pair a.mjs", self.finish_with("whole", None, *steps, "a.mjs")[2])
+
+    def test_imports_by_another_name_and_of_other_files_count(self):
+        self.pairs()
+        (self.home / "gates").mkdir()
+        steps = ["--no-submit", "--pair", "a.mjs"]
+        config = {"resolve": {"alias": {"@": "../ui/src", "@/lib/switch": "./src/d.ts", "store$": "./src/e.ts"}}}
+        source = 'import x from "@/lib/switch"\nimport y from "store"\nimport z from "store/none"\nimport w from "@/c/index.tsx"\nimport cases from "./cases.json"'
+        subprocess.run([str(self.home / "land"), "copy", "whole"], env=self.env, check=True, stdout=subprocess.DEVNULL)
+        self.move("whole", {"packages/nsh/nsh.json": json.dumps(config)}, edited=False)
+        self.finish_with("whole", source, *steps)
+        for path, counts in (("nsh/src/c.ts", True), ("nsh/src/d.ts", False), ("nsh/src/e.ts", False), ("ui/src/c/index.tsx", False), ("nsh/src/cases.json", False), ("ui/src/lib/switch.ts", False), ("ui/src/lib/other.ts", True)):
+            self.move("whole", {f"packages/{path}": f"{path}\n"})
+            self.assertEqual(self.finish_with("whole", None, *steps)[2] == [], counts, path)
+
+    def test_a_file_of_the_player_that_both_changed_ends_the_checks_too(self):
+        self.pairs()
+        (self.home / "gates").mkdir()
+        steps = ["--no-submit", "--test", "a.test.ts", "--pair", "a.mjs"]
+        theme, lines = "packages/nsh/theme/all.json", [f"{number}\n" for number in range(20)]
+        subprocess.run([str(self.home / "land"), "copy", "whole"], env=self.env, check=True, stdout=subprocess.DEVNULL)
+        self.move("whole", {theme: "".join(lines)}, edited=False)
+        (self.home / "copies/whole" / theme).write_text("".join(["mine\n", *lines[1:]]))
+        self.finish_with("whole", None, *steps)
+        self.move("whole", {theme: "".join([*lines[:-1], "theirs\n"])})
+        self.assertEqual(self.finish_with("whole", None, *steps)[2], ["gate", "pair a.mjs", "test a.test.ts"])
+
+    def test_what_passed_is_not_handed_on_to_another_edit(self):
+        self.pairs()
+        (self.home / "gates").mkdir()
+        steps = ["--no-submit", "--test", "a.test.ts", "--pair", "a.mjs"]
+        self.finish_with("whole", "new", *steps)
+        self.move("whole", {"packages/nsh/src/b.ts": "far away\n"})
+        # A comment changes nothing that is drawn, but lint reads it.
+        self.assertEqual(self.finish_with("whole", "// Why.\nnew", *steps)[2], ["gate", "test a.test.ts"])
+        self.assertEqual(self.finish_with("whole", "newer", *steps)[2], ["gate", "pair a.mjs", "test a.test.ts"])
+        # A failure on the new base is newer than the pass on the old one.
+        self.move("whole", {"packages/nsh/src/b.ts": "farther\n"})
+        for text in ("one more\n", "and another\n"):
+            self.finish_with("whole", None, *steps[:1], "--test", "a.test.ts", "flaky.test.ts")
+            self.assertIn("test a.test.ts", self.finish_with("whole", None, *steps)[2])
+            self.finish_with("whole", None, *steps[:1], "--test", "a.test.ts", "flaky.test.ts")
+            self.move("whole", {"packages/nsh/src/b.ts": text})
+        self.assertIn("test a.test.ts", self.finish_with("whole", None, *steps)[2])
+
+    def test_checks_that_failed_on_a_newer_base_are_made_again(self):
+        self.pairs()
+        (self.home / "gates").mkdir()
+        checks = ["--no-submit", "--test", "a.test.ts", "--pair", "a.mjs"]
+        self.finish_with("whole", "new", *checks)
+        self.move("whole", {"packages/nsh/src/a.txt": "LINT\n", "packages/nsh/src/b.ts": "one\n"})
+        tree = lambda: max((self.home / "trees").glob("*.json"), key=lambda path: path.stat().st_mtime)
+        self.assertEqual(self.finish_with("whole", None, *checks)[2], [], "nothing that landed meets it")
+        state = json.loads(tree().read_text())
+        tree().write_text(json.dumps({**state, "failed": ["checks"]}))
+        (self.home / "gates" / tree().stem).unlink()
+        self.move("whole", {"packages/nsh/src/a.txt": "fine\n"})
+        self.assertEqual(self.finish_with("whole", None, *checks)[2], ["gate"])
+        self.assertEqual(json.loads(tree().read_text())["failed"], [])
+
+    def test_a_scenario_counts_with_the_files_it_imports_and_no_others(self):
+        self.pairs()
+        (self.home / "gates").mkdir()
+        steps = ["--no-submit", "--pair", "a.mjs"]
+        (self.top / "a.mjs").write_text('import { open } from "./helper.mjs"')
+        (self.top / "helper.mjs").write_text("one")
+        self.finish_with("whole", "new", *steps)
+        (self.top / "landed-since.mjs").write_text("another scenario")
+        self.assertEqual(self.finish_with("whole", None, *steps)[2], [])
+        (self.top / "helper.mjs").write_text("two")
+        self.assertEqual(self.finish_with("whole", None, *steps)[2], ["pair a.mjs"])
+
+    def test_two_new_engine_patches_share_their_list(self):
+        series = "packages/nsh/patches/nsh/series"
+        seed = self.top / "seed"
+        (seed / series).parent.mkdir(parents=True)
+        (seed / series).write_text("one.patch\ntwo.patch\n")
+        self.git("add", "-A", cwd=seed)
+        self.git("commit", "-qm", "seed", cwd=seed)
+        self.git("push", "-q", str(self.hub), "port/nsh", cwd=seed)
+        for name in "ab":
+            subprocess.run([str(self.home / "land"), "copy", name], env=self.env, check=True, stdout=subprocess.DEVNULL)
+            (self.home / "copies" / name / series).write_text(f"one.patch\ntwo.patch\n{name}.patch\n")
+        (self.home / "copies/b" / series).write_text("one.patch\nb.patch\ntwo.patch\nlast.patch\n")
+        answers = [subprocess.run([str(self.home / "land"), "submit", "-m", f"fix: {name}"], cwd=self.home / "copies" / name, env=self.env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) for name in "ab"]
+        self.assertEqual([answer.returncode for answer in answers], [0, 0], answers[-1].stdout)
+        self.assertEqual(self.shown(series), b"one.patch\ntwo.patch\na.patch\nb.patch\nlast.patch\n")
 
     def test_finish_submits_nothing_after_a_step_that_fails(self):
         self.pairs()

@@ -508,6 +508,13 @@ def prepared(head, tip):
     return next((one for one in json.loads(asked.stdout)["sealed"] if git("merge-base", one, tip, check=False) == one and git("merge-base", head, one, check=False) == head), None)
 
 
+def land(*arguments):
+    try:
+        return subprocess.run([str(Path.home() / ".openchamber-nsh/land/land"), *arguments], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    except OSError as error:
+        return subprocess.CompletedProcess(arguments, 127, "", str(error))
+
+
 def update(root, latest):
     """Moves the local edits. Returns the base they are on now, or None if it is newer than every one that is ready."""
     if root.parent != Path.home() / ".openchamber-nsh/land/copies" or git("symbolic-ref", "-q", "HEAD", check=False):
@@ -532,7 +539,12 @@ def update(root, latest):
     saved = git("commit-tree", before, "-p", head, "-m", "before loop update")
     merged = git("merge-tree", "--write-tree", tip, saved, check=False)
     if not merged:
-        sys.exit("Overlapping edits. Your files are unchanged. Resolve in a new landing copy, after loop update --latest there.")
+        # Some files can be put together although Git sees a conflict, and the queue knows how.
+        settled = land("together", under, saved, tip)
+        if settled.returncode:
+            named = "".join(f"\n{line}" for line in settled.stderr.splitlines() if line.startswith("  "))
+            sys.exit(f"Overlapping edits. Your files are unchanged. Resolve in a new landing copy, after loop update --latest there.{named}")
+        merged = settled.stdout.strip()
     git("update-ref", f"refs/loop/{root.name}/saved/{saved}", saved)
     with tempfile.TemporaryDirectory() as tmp:
         env = {"GIT_INDEX_FILE": str(Path(tmp) / "index")}
@@ -712,7 +724,9 @@ def main():
             # A place that was on this base already stays as it is, with what a shell did there.
             if archive or place != base:
                 state.unlink(missing_ok=True)
-            print(f"Local copy and worker ready for {git('rev-parse', '--short', 'HEAD')}. Run pair again.")
+            print(f"Local copy and worker ready for {git('rev-parse', '--short', 'HEAD')}.", flush=True)
+            said = land("kept")
+            print(said.stdout.rstrip() if not said.returncode else "Whether the last pair still counts is not known: `land finish` finds out.")
         sys.exit(code)
     if verb == "pin":
         git("update-ref", f"refs/loop/{name}/pins/{arguments[0]}", tree_now())
@@ -1024,6 +1038,11 @@ def evidence(worker, arguments, code, name, tree, receipt, to=None):
                 print(f"Pair recorded for {tree[:10]}")
         elif code == 11:
             receipt.unlink(missing_ok=True)
+            if not receipt.name.endswith(".held.json"):
+                # An older pair of this scenario is not handed on after that: `keep` in land.py.
+                broke = receipt.parent.parent / "broke"
+                broke.mkdir(exist_ok=True)
+                (broke / receipt.name).write_text(json.dumps({"copy": name, "arguments": arguments}))
             print("Incomplete comparison. Fix the scenario and run it again.")
     return 1 if code in (10, 11) else code
 

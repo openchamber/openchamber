@@ -281,6 +281,28 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual((Path("mine.ts").read_text(), Path("b.ts").exists(), Path("c.ts").exists()), ("mine", True, False))
         self.assertEqual(self.update(self.two, "--latest", sealed=[]), (self.three, [[self.three]], 0, False))
 
+    def test_edits_that_only_the_queue_can_put_together_move_too(self):
+        self.git("checkout", "-q", "--detach", self.one)
+        Path("b.ts").write_text("mine and theirs")
+        blob = self.git("hash-object", "-w", "b.ts")
+        self.git("read-tree", self.two)
+        self.git("update-index", "--cacheinfo", f"100644,{blob},b.ts")
+        tree = self.git("write-tree")
+        self.git("read-tree", self.one)
+        Path("b.ts").write_text("mine")
+        asked = []
+
+        def land(*arguments):
+            asked.append(arguments[0])
+            if arguments[0] == "together":
+                # Not from a commit of the copy itself, or its edits would be lost.
+                self.assertEqual((arguments[1], arguments[3]), (self.one, self.two))
+            return SimpleNamespace(returncode=0, stdout=tree + "\n", stderr="")
+        committed = self.commit("own.ts")
+        with mock.patch.object(loop, "land", land):
+            self.assertEqual(self.update(committed, sealed=[[self.two, self.one]], place=self.one)[0], self.two)
+        self.assertEqual((asked, Path("b.ts").read_text(), Path("c.ts").exists()), (["together", "kept"], "mine and theirs", False))
+
     def test_without_a_newer_base_nothing_moves_and_an_archive_is_still_made(self):
         self.assertEqual(self.update(self.three, sealed=[[self.two]], place=self.one), (self.three, [[self.one]], 0, True))
         self.assertEqual(self.update(self.three, "--archive", sealed=[[self.two]], place=self.one), (self.three, [[self.one, "--archive"]], 0, False))

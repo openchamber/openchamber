@@ -34,9 +34,10 @@ WORKER = "tools/nsh-lab/land/worker.sh"
 QUEUE = ROOT / "queue"
 # One folder for each landed commit whose pair has not been played again on the branch.
 REPLAYS = ROOT / "replays"
-# Programs write these two, so two changes of them can be put together although Git sees a conflict.
+# Two changes of these can be put together although Git sees a conflict: programs write the first two, the third is a list.
 INVENTORY = "tools/nsh-lab/sources.json"
 LAYOUTS = "packages/nsh/tools/test-layouts/react.jsonl.xz"
+SERIES = "packages/nsh/patches/nsh/series"
 # A round takes everything that waits: it lasts about as long for thirty changes as for one, and each was checked by itself
 # before it came here. Only after a failure does a change get a smaller limit, until the culprit is alone.
 BATCH = 1000
@@ -271,6 +272,15 @@ def merged_layouts(base, change, tip):
     return lzma.compress("".join(line for _, line in ordered).encode(), preset=6)
 
 
+def merged_series(base, change, tip):
+    """The engine patches of both sides, those of the change last, or None if one of them did more than add some. Whether they
+    apply on top of each other shows when the engine is compiled."""
+    before, mine, theirs = (content(commit, SERIES).decode().splitlines() for commit in (base, change, tip))
+    if any([line for line in lines if line in before] != before for lines in (mine, theirs)):
+        return None
+    return "".join(line + "\n" for line in [*theirs, *(line for line in mine if line not in theirs)]).encode()
+
+
 def inventory(tree):
     """What `deploy.py inventory` writes for the lab in this tree."""
     lab, found = str(Path(INVENTORY).parent) + "/", {}
@@ -283,18 +293,19 @@ def inventory(tree):
 
 
 def settle(tree, conflicts, base, change, tip):
-    """The tree without its conflicts in files that a program writes, or None if others remain."""
+    """The tree without its conflicts in files that can be put together, or None if others remain."""
     # Some conflicts, such as a folder that was split in two, name no file. Only the messages have them all.
     told = git("merge-tree", "--write-tree", "--name-only", "--messages", f"--merge-base={base}", tip, change, check=False).stdout.decode()
     if {line for line in told.splitlines() if line.startswith("CONFLICT")} != {f"CONFLICT (content): Merge conflict in {path}" for path in conflicts} \
-            or not conflicts or set(conflicts) - {INVENTORY, LAYOUTS}:
+            or not conflicts or set(conflicts) - {INVENTORY, LAYOUTS, SERIES}:
         return None
     try:
-        if LAYOUTS in conflicts:
-            layouts = merged_layouts(base, change, tip)
-            if layouts is None:
-                return None
-            tree = tree_with(tree, {LAYOUTS: ["f", layouts]})
+        for path, merged in ((LAYOUTS, merged_layouts), (SERIES, merged_series)):
+            if path in conflicts:
+                both = merged(base, change, tip)
+                if both is None:
+                    return None
+                tree = tree_with(tree, {path: ["f", both]})
         # Last, because it depends on everything else in the lab.
         return tree_with(tree, {INVENTORY: ["f", inventory(tree)]}) if INVENTORY in conflicts else tree
     except (subprocess.CalledProcessError, lzma.LZMAError, ValueError, KeyError):
@@ -1471,23 +1482,27 @@ def undrawn(path, before, after):
     return texts[0] != texts[1] and code_lines(texts[0], rust) == code_lines(texts[1], rust)
 
 
-def earlier_pair(copy, base, change, reason):
-    """The last pair of this copy, when the edits after it do not change what is drawn. The pair plays again after the landing,
-    and `paired` tells then whether these edits are at fault."""
+def since_last_landing(copy, kind):
+    """The receipts of this copy in this folder, newest first. One from before the copy, or of a change that landed from it, says
+    nothing about its edits."""
     landed = Path(git("rev-parse", "--absolute-git-dir", cwd=copy)) / LANDED
-    # A receipt from before the copy, or of a change that landed from it, says nothing about these edits.
     made, receipts = max(path.stat().st_mtime for path in (copy / ".git", landed) if path.exists()), []
-    for path in (ROOT / "pairs").glob("*.json"):
+    for path in (ROOT / kind).glob("*.json"):
         with contextlib.suppress(FileNotFoundError):
             if not path.name.endswith(".held.json") and path.stat().st_mtime > made:
                 receipts.append((path.stat().st_mtime, path))
-    proof = None
-    for _, path in sorted(receipts, reverse=True):
+    for at, path in sorted(receipts, reverse=True):
+        proof = None
         with contextlib.suppress(ValueError):  # Being written for another copy.
             proof = read_json(path)
         if proof and (proof.get("copy") or Path(proof.get("pictures", "")).parent.name) == copy.name:
-            break
-        proof = None
+            yield {"tree": path.stem, "at": at, **proof}
+
+
+def earlier_pair(copy, base, change, reason):
+    """The last pair of this copy, when the edits after it do not change what is drawn. The pair plays again after the landing,
+    and `paired` tells then whether these edits are at fault."""
+    proof = next(since_last_landing(copy, "pairs"), None)
     if not proof or not (Path(proof["pictures"]) / "scenario").is_dir():
         raise Refused("Run ~/.openchamber-nsh/loop pair SCENARIO in this copy. It has no completed React + NSH comparison.")
     again = "Run ~/.openchamber-nsh/loop pair SCENARIO in this copy again."
@@ -1507,6 +1522,197 @@ def earlier_pair(copy, base, change, reason):
                       f"\nIf that changes what is drawn: {again} If not, say why: --same-drawing 'reason'.")
     print(f"Your last pair counts, of tree {proof['tree'][:10]}: the edits after it do not change what is drawn")
     return {**proof, "compared": compared, "paired": moved_on, "later": later}
+
+
+# What decides how every check and test comes out, and what draws or plays every pair.
+FOR_ALL = re.compile(r"^bun\.lock$|(^|/)(package|tsconfig[^/]*)\.json$|^packages/nsh/nsh\.json$")
+FOR_ALL_PAIRS = re.compile(r"^packages/nsh/theme/|^tools/nsh-lab/loop/((driver|side|play|motion|pages|proxy|registrations)\.mjs|[^/]+\.(js|conf))$")
+SCRIPT = re.compile(r"(/index)?\.[mc]?[jt]sx?$")
+
+
+def texts(files):
+    """What is in these [(commit, path)], in one call. A file that is not there is empty."""
+    asked, found = list(files), {}
+    out = subprocess.run(["git", "cat-file", "--batch"], cwd=REPO, input="".join(f"{commit}:{path}\n" for commit, path in asked).encode(), stdout=subprocess.PIPE, check=True).stdout
+    at = 0
+    for one in asked:
+        end = out.index(b"\n", at)
+        head, at = out[at:end], end + 1
+        if head.endswith(b" missing"):
+            found[one] = ""
+            continue
+        size = int(head.split()[-1])
+        found[one], at = out[at:at + size].decode(errors="replace"), at + size + 1
+    return found
+
+
+def aliases(commit):
+    """The names under which the app imports files, the longest first: (name, whether the whole import is it, the path it stands for)."""
+    try:
+        config = json.loads(texts([(commit, "packages/nsh/nsh.json")])[commit, "packages/nsh/nsh.json"] or "{}")
+    except ValueError:
+        config = {}
+    names = config.get("resolve", {}).get("alias", {})
+    return sorted(((name.rstrip("$"), name.endswith("$"), os.path.normpath(os.path.join("packages/nsh", path))) for name, path in names.items()), key=lambda alias: -len(alias[0]))
+
+
+def imports(text, path, known):
+    """The files that this source names in an import, a script without its ending."""
+    found = set()
+    for name in re.findall(r"""(?:from|import|require)\s*\(?\s*["']([^"'\n]+)["']""", text):
+        name = name.split("?")[0]
+        if name.startswith("."):
+            places = [os.path.join(os.path.dirname(path), name)]
+        else:
+            places = [target + name[len(short):] for short, whole, target in known if name == short or not whole and name.startswith(short + "/")][:1]
+            if name.startswith("@/"):
+                places.append(f"packages/ui/src/{name[2:]}")  # React takes this one also where the app has its own.
+        found.update(SCRIPT.sub("", re.sub(r"/index$", "", os.path.normpath(place))) for place in places)
+    return found
+
+
+ALL_PAIRS = "every pair is drawn or played with it"
+
+
+def touched(change, base, old):
+    """What landed from `old` to `base` that can change what was found out about this edit: {path: why}. That is what meets the edit:
+    its own files, what they import and what imports them. All that a scenario loads would be the whole app: the pair of one chat
+    ran 1,361 files, and after three landings 6 of 100 such pairs would still count, of these 65. What reaches the edit from
+    farther away, the engine too, shows in the round and when the pair plays again after the landing."""
+    landed = {path for path in git("diff", "--name-only", "--no-renames", old, base).splitlines() if path not in (INVENTORY, LAYOUTS) and not path.endswith(".md")}
+    own = {path for path in git("diff", "--name-only", "--no-renames", base, change).splitlines() if path != INVENTORY}
+    scripts = [path for path in landed if SCRIPT.search(path)]
+    text = texts([(change, path) for path in own if SCRIPT.search(path)] + [(commit, path) for commit in (old, base) for path in scripts])
+    known, sources = aliases(base), {SCRIPT.sub("", path) for path in own}
+    used = set().union(*(imports(text[change, path], path, known) for path in own if SCRIPT.search(path)))
+    compiled = any(path.startswith(tuple(RUST)) for path in own)
+    found = {}
+    for path in sorted(landed):
+        if path in own:
+            why = "you edit it too"
+        elif FOR_ALL.search(path):
+            why = "everything depends on it"
+        elif compiled and path.startswith(tuple(RUST)):
+            why = "it is compiled together with your edit"
+        elif SCRIPT.sub("", path) in used:
+            why = "your edit imports it"
+        elif SCRIPT.search(path) and any(sources & imports(text[commit, path], path, known) for commit in (old, base)):
+            why = "it imports your edit"
+        elif FOR_ALL_PAIRS.search(path):
+            why = ALL_PAIRS
+        else:
+            continue
+        if path in own or not undrawn(path, old, base):
+            found[path] = why
+    return found
+
+
+def carried(copy, base, change):
+    """The earlier states of this copy whose edit is the edit of now, newest first: the tree, the base it was on, whether the edit is
+    the same to the letter or only draws the same, and which steps failed there."""
+    now, seen = git("rev-parse", f"{change}^{{tree}}"), set()
+    for receipt in sorted([*since_last_landing(copy, "trees"), *since_last_landing(copy, "pairs")], key=lambda one: -one["at"]):
+        tree, old = receipt["tree"], receipt.get("base")
+        if tree == now or tree in seen or not old or len(seen) == 8 \
+                or not receipt.get("failed") and not any(path.exists() for path in (ROOT / "gates" / tree, ROOT / "tested" / f"{tree}.json", ROOT / "pairs" / f"{tree}.json")) \
+                or any(git("cat-file", "-e", name, check=False).returncode for name in (old, tree)):
+            continue
+        seen.add(tree)
+        try:
+            moved = tree if old == base else rebase(old, commit_tree(tree, old, "earlier"), base)
+        except Refused:
+            continue  # The same places changed on the branch, so the edit of now is another one.
+        edited = [path for path in git("diff", "--name-only", "--no-renames", moved, now).splitlines() if path != INVENTORY]
+        if all(undrawn(path, moved, now) for path in edited):
+            yield {"tree": tree, "base": old, "same": not edited, "failed": receipt.get("failed", [])}
+
+
+def named(landed, base, old):
+    """For the author: {path: why} with the commit that changed each."""
+    lines = [f"{path}, and {why} ({git('log', '-1', '--format=%h %s', f'{old}..{base}', '--', path)})" for path, why in landed.items()]
+    return "\n".join(f"  {line}" for line in lines[:4]) + (f"\n  and {len(lines) - 4} more" if len(lines) > 4 else "")
+
+
+def failed(tree, name, now):
+    """Remembers that this step fails for these files, or no more. An older pass then does not go to a newer base past it."""
+    path = folder(ROOT / "trees") / f"{tree}.json"
+    state = read_json(path) or {}
+    write_json(path, {**state, "failed": sorted({*state.get("failed", []), name} if now else {*state.get("failed", [])} - {name})})
+
+
+def keep(copy, base, change, words):
+    """Hands on what was found out about this edit on an older base, where nothing landed since that meets it. `words` says what the
+    pair is about to be asked: its scenario and options."""
+    tree = git("rev-parse", f"{change}^{{tree}}")
+    state = folder(ROOT / "trees") / f"{tree}.json"
+    write_json(state, {**(read_json(state) or {}), "copy": copy.name, "base": base, "at": time.time()})
+    gate, tested = ROOT / "gates" / tree, ROOT / "tested" / f"{tree}.json"
+    open_ = {name for name, wanted in (("checks", not gate.exists()), ("tests", not tested.exists()), ("pair", words)) if wanted} - set(read_json(state).get("failed", []))
+    # Only the newest pair says how the edit looks: `submit` takes that one, and an older one may be what it disproved.
+    pair = next(since_last_landing(copy, "pairs"), None) if words else None
+    if pair and any(broken["at"] > pair["at"] and broken["arguments"][:1] == pair["arguments"][:1] for broken in since_last_landing(copy, "broke")):
+        pair = None
+    passed, met, kept, dropped = [], {}, {}, {}
+    for one in carried(copy, base, change) if open_ else ():
+        there = {"checks": one["same"] and (ROOT / "gates" / one["tree"]).exists(),
+                 # The tests of the loop read the whole loop, which this does not follow.
+                 "tests": one["same"] and [name for name in read_json(ROOT / "tested" / f"{one['tree']}.json") or [] if name != OWN_TESTS],
+                 "pair": pair and pair["tree"] == one["tree"] and played(pair, *words)}
+        for name in sorted(open_):
+            if not there[name]:
+                continue
+            if one["base"] not in met:
+                met[one["base"]] = touched(change, base, one["base"])
+            meets = {path: why for path, why in met[one["base"]].items() if name == "pair" or why != ALL_PAIRS}
+            if meets:
+                dropped.setdefault(name, (one, meets))
+                continue
+            kept[name] = one
+            open_.remove(name)
+            passed = there["tests"] if name == "tests" else passed
+        if one["same"]:
+            open_ -= set(one["failed"])
+        if not open_:
+            break
+    if "checks" in kept:
+        (folder(gate.parent) / tree).write_text(f"kept from {kept['checks']['tree']}")
+    if passed:
+        write_json(folder(tested.parent) / tested.name, passed)
+    dropped = {name: found for name, found in dropped.items() if name not in kept}
+    if kept or dropped:
+        with (ROOT / "kept.jsonl").open("a") as log:
+            log.write(json.dumps({"at": time.time(), "copy": copy.name, "tree": tree, "kept": sorted(kept), "dropped": {name: found for name, (_, found) in dropped.items()}}) + "\n")
+    return kept, dropped
+
+
+def folder(path):
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def kept(args):
+    """After `loop update`: which proofs of this copy still count on the new base, and what ended the others."""
+    copy = Path(git("rev-parse", "--show-toplevel", cwd=Path.cwd()))
+    base, change = read_change(args)
+    if git("rev-parse", f"{base}^{{tree}}") == git("rev-parse", f"{change}^{{tree}}"):
+        return
+    last, words = next(since_last_landing(copy, "pairs"), None), None
+    if last and last.get("arguments"):
+        options = dict(zip(last["arguments"][1::2], last["arguments"][2::2]))
+        words = Path(last["pictures"]) / "scenario" / last["arguments"][0], argparse.Namespace(before=None, sides=None, only=options.get("--only"), theme=options.get("--theme"))
+    stay, ended = keep(copy, base, change, words)
+    label = {"pair": f"pair of {last['arguments'][0]}" if last else "", "checks": CHECKS, "tests": "tests"}
+    if stay:
+        print(f"Still valid on the new base, no need to run again: {'; '.join(label[name] for name in stay)}")
+    for name, (one, meets) in ended.items():
+        print(f"No longer valid: {label[name]}. This changed on the branch since:\n{named(meets, base, one['base'])}")
+    if ended:
+        print("`land finish` runs what is no longer valid, and only that")
+
+
+def put_together(args):
+    """For `loop update`, when Git alone cannot move the edits."""
+    print(rebase(args.base, args.change, args.tip))
 
 
 def submit(args, seen=None):
@@ -1546,6 +1752,8 @@ def submit(args, seen=None):
         compile_early(base, change, change if args.delta else git("rev-parse", "--show-toplevel", cwd=Path(args.copy or ".").resolve()))
     if args.proof and not merged:
         copy = Path(args.copy or ".").resolve()
+        if not args.delta:
+            keep(Path(git("rev-parse", "--show-toplevel", cwd=copy)), base, change, None)
         alone(git("rev-parse", "--show-toplevel", cwd=copy), git("rev-parse", f"{change}^{{tree}}"))
     if not args.check and git("diff", "--name-only", base, change, "--", "tools/nsh-lab/loop", ":!tools/nsh-lab/loop/scenarios", ":!*.md"):
         for_real(commit_tree(landing, git("rev-parse", TIP), "loop"))
@@ -1689,6 +1897,9 @@ def finish(args):
             raise Refused("Your last pair reported differences. Fix them and name the scenario with --pair, or explain an expected one with `land submit --accept-diff 'reason'`.")
     # Seconds, without a place in the line. Most stops named one of these, after minutes of tests and waiting.
     step("comments, file sizes", loop("lint", tree), {10})
+    held, ended = keep(copy, base, change, (here / args.pair, args) if args.pair else None)
+    for name, (one, meets) in ended.items():
+        print(f"== {name}: again, because this changed on the branch since the last time:\n{named(meets, base, one['base'])}", flush=True)
     passed = ROOT / "tested" / f"{tree}.json"
     known = set(read_json(passed) or [])
 
@@ -1717,6 +1928,8 @@ def finish(args):
             known -= tests
             write_json(passed, sorted(known))
         def tested(code):
+            if code in (0, 1, 2, 5):
+                failed(tree, "tests", code != 0)
             if code in ({1, 2, 4} if args.test else {1, 2}):
                 raise Refused(STOPPED.format("test"))
             if code == 5:
@@ -1731,6 +1944,8 @@ def finish(args):
         steps.append(("test", loop("test", *args.test or []), tested))
 
     def checked(code):
+        if code in (0, 10):
+            failed(tree, "checks", code == 10)
         if code == 10:
             raise Refused(STOPPED.format(CHECKS))
         if code and args.no_submit:
@@ -1742,6 +1957,8 @@ def finish(args):
     receipt = ROOT / "pairs" / f"{tree}.json"
     if args.pair and played(read_json(receipt), here / args.pair, args):
         print("== pair: the same for these files already", flush=True)
+    elif args.pair and "pair" in held:
+        print(f"== pair: the same on {held['pair']['base'][:9]}, and nothing that landed since meets your edit", flush=True)
     elif args.pair:
         def compared(code):
             proof = read_json(receipt)
@@ -1771,9 +1988,20 @@ def played(proof, scenario, args):
     if args.before or "before" in (args.sides or "") or not proof or proof.get("differs") or not {"react", "nsh"} <= set(proof.get("sides", [])):
         return False
     options = [part for name in ("only", "theme") if (value := getattr(args, name)) for part in (f"--{name}", value)]
-    # With its neighbours, because scenarios share helpers.
-    saved = {path.name: path.read_bytes() for path in (Path(proof.get("pictures", "")) / "scenario").glob("*.mjs")}
-    return proof.get("arguments") == [scenario.name, *options] and saved == {path.name: path.read_bytes() for path in scenario.parent.glob("*.mjs")}
+    there = Path(proof.get("pictures", "")) / "scenario"
+    return (there / scenario.name).is_file() and proof.get("arguments") == [scenario.name, *options] and steps_of(there / scenario.name) == steps_of(scenario)
+
+
+def steps_of(scenario):
+    """The scenario and the files beside it that it imports, by name. Others land beside it all the time."""
+    found, open_ = {}, [scenario.name]
+    while open_:
+        name = open_.pop()
+        path = scenario.parent / name
+        if name not in found:
+            found[name] = path.read_bytes() if path.is_file() else None
+            open_ += re.findall(r"""["']\./([^"'/]+\.mjs)["']""", (found[name] or b"").decode(errors="replace"))
+    return found
 
 
 def alone(copy, tree):
@@ -1781,6 +2009,8 @@ def alone(copy, tree):
     client = git("show", f"{SOURCE}:tools/nsh-lab/loop/loop")
     print("Checking your change by itself: types, lint, comments, file sizes")
     code = subprocess.run([sys.executable, "-c", client, "gate", tree], cwd=copy, stdin=subprocess.DEVNULL).returncode
+    if code in (0, 10):
+        failed(tree, "checks", code == 10)
     if code == 10:
         raise Refused("Your change does not pass its own checks, so it did not enter the queue. Fix what is named above and submit again.")
     if code:
@@ -2035,6 +2265,11 @@ def main():
     for name in PAIR_OPTIONS:
         whole.add_argument(f"--{name}", help="as for `loop pair`")
     whole.set_defaults(run=finish, check=False, copy=None, delta=None, accept_diff=None)
+    commands.add_parser("kept", help="which proofs of this copy still count after `loop update`, which says it by itself").set_defaults(run=kept, copy=None, delta=None)
+    together = commands.add_parser("together", help="internal: the edits of BASE to CHANGE on TIP, as a tree")
+    for name in ("base", "change", "tip"):
+        together.add_argument(name)
+    together.set_defaults(run=put_together)
     commands.add_parser("publish", help="build the branch tip and show it").set_defaults(run=publish_tip)
     commands.add_parser("lead", help="internal: one round of the queue, started by a waiting submit").set_defaults(run=lead)
     commands.add_parser("warm", help="internal: compile the changes with new Rust that wait, started by a round").set_defaults(run=warm)
