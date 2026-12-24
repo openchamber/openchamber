@@ -45,7 +45,7 @@ const rowAvatarUrl = (url: string): string => {
   }
 };
 
-export function RowPerson(props: { name: string; avatarUrl: string | null | undefined; testID?: string; mobile?: boolean }) {
+export function RowPerson(props: { name: string; avatarUrl: string | null | undefined; testID?: string; mobile?: boolean; onAvatarError?: (url: string) => void }) {
   const broken = signal<string | null>(null);
   return () => {
     const url = props.avatarUrl;
@@ -57,7 +57,10 @@ export function RowPerson(props: { name: string; avatarUrl: string | null | unde
             src={rowAvatarUrl(url)}
             accessibilityElementsHidden
             class="size-4 shrink-0 rounded-full bg-surface-muted"
-            onError={() => broken.set(url)}
+            onError={() => {
+              broken.set(url);
+              props.onAvatarError?.(url);
+            }}
           />
         ) : (
           <View testID={part(props.testID, "initial")} class="size-4 shrink-0 items-center justify-center rounded-full bg-surface-muted">

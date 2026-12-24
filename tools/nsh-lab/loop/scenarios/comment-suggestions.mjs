@@ -43,7 +43,8 @@ export const scenarios = [{ name: "chat", run: async (side, tools) => {
 } }, { name: "file", run: async (side, tools) => {
   const { note, wait } = tools
   await side.waitText("3 files changed", { timeoutMs: 30_000 }); await wait(1500)
-  await side.click({ text: "3 files changed" }); await wait(2500)
+  await side.click({ text: "3 files changed" }); await side.waitText("Revert all", { timeoutMs: 30_000 }); await wait(1500)
+  await side.hover({ x: 1000, y: 237 }); await wait(400)
   await side.click({ x: 1282, y: 237 }); await wait(1200)
   note("the comment has the focus", (await fieldBox(side))[0] > 780)
   await suggest(side, "file", tools)

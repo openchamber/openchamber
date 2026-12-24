@@ -1,4 +1,4 @@
-import { Text, View } from "nsh";
+import { signal, Text, View } from "nsh";
 import type { JSX } from "nsh";
 
 import type { RepositoryReferenceReviewer } from "@/lib/api/types";
@@ -42,17 +42,23 @@ export function MetaRow(props: MetaRowProps) {
 }
 
 export function ReferenceAssigneesRow(props: ReferenceAssigneesRowProps) {
+  const brokenAvatars = signal<ReadonlyMap<string, string>>(new Map());
+  const startsWithAvatar = () => {
+    const first = props.assignees[0];
+    return !!first?.avatarUrl && first.avatarUrl !== brokenAvatars().get(first.id);
+  };
   return (
     <MetaRow testID={props.testID} label={t("sourceBoard.assignees.label")}>
       {props.control ?? (
-        <View class={`min-w-0 ${props.assignees.length > 0 ? "min-h-[22px]" : "min-h-[18px]"}`}>
+        <View class={`min-w-0 ${startsWithAvatar() ? "min-h-[22px]" : "min-h-[18px]"}`}>
           <View class="min-w-0 flex-row flex-wrap items-center gap-x-2 gap-y-1">
             <Each of={props.assignees} key={(person) => person.id}>{(person) => (
               <View
                 testID={props.testID && `${props.testID}-person-${person().id}`}
                 class="min-h-[18px] min-w-0 max-w-full"
               >
-                <RowPerson name={person().login} avatarUrl={person().avatarUrl} />
+                <RowPerson name={person().login} avatarUrl={person().avatarUrl}
+                  onAvatarError={(url) => brokenAvatars.set(new Map(brokenAvatars()).set(person().id, url))} />
               </View>
             )}</Each>
           </View>

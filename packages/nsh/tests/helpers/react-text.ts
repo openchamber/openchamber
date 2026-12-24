@@ -97,11 +97,18 @@ export function expectReactTexts(app: App, nodes: readonly ReactNode[], hidden: 
   collect(app.accessibility());
   const texts = nodes.filter((node) => node.text && shown(node.text));
   expect(texts.length).toBeGreaterThan(0);
+  // The test host stops a script that computes too long at a stretch, and a unit can hold a thousand texts.
+  const holders = new Map<string, ReactNode[]>();
+  const holding = (run: string) => {
+    let found = holders.get(run);
+    if (!found) holders.set(run, found = texts.filter((other) => other.text?.includes(run)));
+    return found;
+  };
   for (const node of texts) {
     const text = node.text ?? "";
-    if (node.testID && app.count(`id:${node.testID}`) === 1 && app.value(`id:${node.testID}`) === text) continue;
-    const elsewhere = (run: string) => texts.some((other) => other !== node && other.text?.includes(run));
+    const elsewhere = (run: string) => holding(run).some((other) => other !== node);
     if (reactTextPieces(runs, text, names, elsewhere)) continue;
+    if (node.testID && app.count(`id:${node.testID}`) === 1 && app.value(`id:${node.testID}`) === text) continue;
     expect({ missing: text, testID: node.testID, runs, names }).toBe(null);
   }
 }
