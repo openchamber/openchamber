@@ -42,12 +42,16 @@ if sys.argv[1] == "_replay":
     tree, tip, name, machine = sys.argv[2:]
     if machine == "second":
         sys.exit(14)
-    rule = json.load(sys.stdin)["rule"]
+    proof = json.load(sys.stdin)
+    rule = proof["rule"]
     with open(os.environ["NSH_LAND_HOME"] + "/played", "a+") as log:
         log.seek(0)
         first = rule not in log.read()
         log.write(rule + " " + tree + "\\n")
-    if rule.startswith("always") or rule.startswith("once") and first:
+    if rule.startswith("silent") and first:
+        time.sleep(300)
+    clash = subprocess.run(["git", "grep", "-q", "BREAKS A", tree, "--", "packages"]).returncode == 0
+    if rule.startswith("whole") and "--only" not in proof["arguments"] or rule.startswith("always") or rule.startswith("once") and first or rule.startswith("clash") and clash:
         print("# light")
         print("  DIFF  row")
         sys.exit(10)
@@ -292,15 +296,58 @@ class Queue(unittest.TestCase):
         self.assertEqual([code for _, code in answers.values()], [0] * 3, answers)
         self.prepare_the_tip()
         notes = self.results(3)
-        self.assertEqual({name: note["result"] for name, note in notes.items()}, {"a": "same", "b": "flaky", "c": "differs"})
+        self.assertEqual({name: note["result"] for name, note in notes.items()}, {"a": "same", "b": "flaky", "c": "stale"})
         self.assertEqual(notes["b"]["keys"], ["light: row"])
-        # It is reported only: the branch keeps all three.
+        # Its author's own files show the difference too, so nothing is taken back.
         self.assertEqual(len(self.landed()), 4)
         news = lambda: subprocess.run([str(self.home / "land"), "news"], env=self.env, stdout=subprocess.PIPE, text=True, check=True).stdout
         said = news()
-        self.assertIn("DIFFERS after landing", said)
+        self.assertIn("OUTDATED", said)
         self.assertNotIn("fix: b", said)
         self.assertEqual(news(), "")
+
+    def test_the_commit_that_breaks_an_earlier_pair_is_taken_back(self):
+        self.pairs(a="clash")
+        answers = {**self.queue({"a": "new"}), **self.queue({"b": "new", "c": "BREAKS A", "d": "new"})}
+        self.assertEqual([code for _, code in answers.values()], [0] * 4, answers)
+        self.prepare_the_tip()
+        note = self.results(4)["a"]
+        self.assertEqual((note["result"], self.git("log", "-1", "--format=%s", note["culprit"], cwd=self.hub).strip()), ("differs", "fix: c"))
+        self.assertEqual(self.landed()[0], "revert: fix: c")
+        self.assertEqual(note["reverted"], self.git("rev-parse", "port/nsh", cwd=self.hub).strip())
+        self.assertEqual(self.git("show", "port/nsh:packages/nsh/src/c.ts", cwd=self.hub), "c\n")
+        self.assertEqual(self.git("show", "port/nsh:packages/nsh/src/d.ts", cwd=self.hub), "new\n")
+
+    def test_a_change_that_clashes_with_an_earlier_landing_stays(self):
+        self.pairs(a="clash")
+        holder = self.hold(120)
+        holder.stdout.readline()
+        both = {}
+        for name, text in {"c": "BREAKS A", "a": "new"}.items():
+            both[name] = self.submit(name, text)
+            while len(list((self.home / "queue").glob("*.ticket"))) < len(both):
+                time.sleep(0.1)
+        holder.kill()
+        holder.communicate()
+        self.assertEqual([code for _, code in self.finish(both).values()], [0, 0])
+        self.prepare_the_tip()
+        note = self.results(2)["a"]
+        self.assertEqual((note["result"], note.get("culprit")), ("differs", None))
+        self.assertIn("clashes with one that landed", note["reverted"])
+        self.assertEqual(self.landed()[:2], ["fix: a", "fix: c"])
+
+    def test_a_difference_that_only_the_whole_file_shows_is_not_flaky(self):
+        self.pairs(a="whole")
+        self.assertEqual([code for _, code in self.queue({"a": "new"}).values()], [0])
+        self.prepare_the_tip()
+        self.assertEqual(self.results(1)["a"]["result"], "stale")
+
+    def test_a_pair_that_falls_silent_plays_again(self):
+        self.env["NSH_LAND_SILENCE"] = "2"
+        self.pairs(a="silent")
+        self.assertEqual([code for _, code in self.queue({"a": "new"}).values()], [0])
+        self.prepare_the_tip()
+        self.assertEqual(self.results(1)["a"]["result"], "same")
 
     def test_a_scenario_that_cannot_be_kept_costs_nobody_the_answer(self):
         self.pairs()

@@ -32,7 +32,18 @@ The smoke and the preview run the landed page on the fixture's own OpenChamber s
 
 A round plays no pairs: a change lands on its author's comparison. `replays/<commit>` keeps the scenario and the receipt of each landed change, and the landing starts `land replays`, unless one runs. It plays each pair again on the last tip that the loop has prepared, two at a time on the second machine and two on the build server, there only between rounds.
 
-The same once is enough. A pair that differs, or whose scenario breaks off, plays up to twice more. If it then is the same, its facts are counted as flaky. If it differs three times, it is reported and **nothing is taken back**: the cause can also be a later landing, the scenario or React. Movement does not count. A pair whose machine failed four times is listed as not played.
+The same once is enough. A pair that differs, or whose scenario breaks off, plays up to twice more. If it then is the same, its facts are counted as flaky. Movement does not count.
+
+A pair that differs three times is looked into on the build server, one at a time and also during a round, with only the scenarios that differed:
+
+1. **The tip again.** If it is the same there, it counts as flaky.
+2. **The author's own files.** If they differ now too, React or the scenario moved: the pair is listed as outdated and nobody is blamed.
+3. **The change as it landed.** If it already differs, it clashes with something that landed after its author's base. Either of the two can be the wrong one, so both stay and it is listed.
+4. **The first later landing that differs** is the suspect. It is taken back only if the pair is the same on the newest prepared tip without it. If the pair is the same there anyway, somebody has repaired it.
+
+The commit goes by a `revert:` commit through the queue, before everybody else, built and tested like any change. A merge, a revert, a commit that others were built on and every further one after three reverts within an hour stay on the branch and are listed. So does all of it while landings are closed. The pair of a commit that was taken back is not played any more.
+
+A pair whose machine failed four times is listed as not played.
 
 `land status` shows the landings of the last hour, the oldest waiting change, how many pairs are owed, the differences of the last day and the flaky facts of seven days. `land news` prints only findings that nobody has read yet, and nothing if there are none. Both name the session of the author. Every result is a line in `replays/history.jsonl`, and `replays/logs` has the output of all that were not the same at once.
 

@@ -50,8 +50,13 @@ PLAYERS = {"second": 2, "server": 2}
 # A pair of one landed change plays this often before anybody is blamed: a busy machine or a late row makes one differ too.
 TRIES = 3
 DIFFERS = 10  # `_replay` ends with this only for a difference. A fault of the machine has other codes, most often 1.
+MOVED = "something landed in the same files and is not prepared yet, which may be the repair"
 NO_ROOM = 14  # The second machine takes no pair now.
-PLAY_LIMIT = 15 * 60  # A connection that died without a word would hold the pair for hours.
+UNBUILT = 13  # The page of these files does not build.
+SILENCE = float(os.environ.get("NSH_LAND_SILENCE", 600))  # A connection that died. A pair speaks at every scenario and every 30 s of waiting.
+# More commits than this taken back in an hour come from the lab or from React, not from that many changes.
+REVERTS = 3
+REVERTED = re.compile(r"^This takes back [0-9a-f]{40}\.", re.M)
 SUBJECT = re.compile(r"(feat|fix|perf|refactor|docs|test|build|ci|chore|style|revert)(\([a-z0-9,/ -]+\))?!?: \S.*")
 
 
@@ -442,15 +447,19 @@ def remember(note):
         history.write(json.dumps({"at": time.time(), **note}) + "\n")
 
 
+class Later(Exception):
+    """No answer now. With a reason it is no fault of the machines and does not count as one."""
+
+
 class Replays:
     """Plays the pairs of landed changes again on the branch, after the landing. Nobody waits for this.
 
     It plays on the last tip that the loop has prepared: nothing has to be built there. A pair that is the same once is fine.
-    One that differs every time is reported. The cause can also be a later landing, the scenario or React, so nothing is
-    taken off the branch for it."""
+    One that differs every time has a cause, but that is not always one commit. `blame` looks for it on one machine and takes a
+    commit back only when the pair is the same without it."""
 
     def __init__(self):
-        self.guard, self.taken, self.looked, self.tip = threading.Lock(), set(), 0, ""
+        self.guard, self.reverting, self.taken, self.looked, self.tip = threading.Lock(), threading.Lock(), set(), 0, ""
         self.client = git("show", f"{SOURCE}:tools/nsh-lab/loop/loop")
 
     def prepared(self):
@@ -466,17 +475,29 @@ class Replays:
             self.looked = time.time()
         return self.tip
 
-    def play(self, job, tip, name, machine):
+    def play(self, job, tree, tip, name, machine):
         """(True: the same, False: not, None: the machine failed), what differed, and the exit code."""
-        tree = git("rev-parse", f"{tip}^{{tree}}")
-        try:
-            process = subprocess.run([sys.executable, "-c", self.client, "_replay", tree, tip, name, machine], cwd=REPO, timeout=PLAY_LIMIT,
-                                     input=json.dumps(job["proof"]).encode(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-            said, code = process.stdout.decode(errors="replace"), process.returncode
-        except subprocess.TimeoutExpired as error:
-            said, code = f"{(error.stdout or b'').decode(errors='replace')}\nNo end after {PLAY_LIMIT} s\n", 124
+        with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as proof:
+            proof.write(json.dumps(job["proof"]).encode())
+            proof.seek(0)
+            process = subprocess.Popen([sys.executable, "-c", self.client, "_replay", tree, tip, name, machine], cwd=REPO,
+                                       stdin=proof, stdout=output, stderr=subprocess.STDOUT, start_new_session=True)
+            size, spoke, code = 0, time.time(), None
+            while code is None:
+                try:
+                    code = process.wait(timeout=1)
+                except subprocess.TimeoutExpired:
+                    if (now := os.fstat(output.fileno()).st_size) != size:
+                        size, spoke = now, time.time()
+                    elif time.time() - spoke > SILENCE:
+                        # Its ssh too, which would keep the place busy.
+                        os.killpg(process.pid, signal.SIGKILL)
+                        process.wait()
+                        code = 124
+            output.seek(0)
+            said = output.read().decode(errors="replace") + (f"\nNot a word for {SILENCE:.0f} s\n" if code == 124 else "")
         with (REPLAYS / job["commit"] / "log").open("a") as log:
-            log.write(f"\n== {time.strftime('%H:%M:%S')} {tip[:10]} on {machine}: {code}\n{said}")
+            log.write(f"\n== {time.strftime('%H:%M:%S')} tree {tree[:10]} on {machine}: {code}\n{said}")
         scenario, known, keys = "", {(one[0], one[1]) for one in job["proof"].get("differences", [])}, []
         for line in said.splitlines():
             if line.startswith("# "):
@@ -490,22 +511,130 @@ class Replays:
             subprocess.run([sys.executable, "-c", self.client, "_replay", "close", name, machine], cwd=REPO, stdin=subprocess.DEVNULL,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120)
 
+    def tree(self, commit, tip):
+        """The files of a commit with the server and the scripts of the tip, as `loop bisect` does it: they belong to the tool and
+        not to the change."""
+        if commit == tip:
+            return git("rev-parse", f"{tip}^{{tree}}")
+        with tempfile.TemporaryDirectory() as folder:
+            index = {"GIT_INDEX_FILE": str(Path(folder) / "index")}
+            git("read-tree", commit, env=index)
+            git("rm", "-r", "-q", "--cached", "--ignore-unmatch", "--", "scripts", "packages/web", env=index)
+            for path in ("scripts", "packages/web"):
+                if git("cat-file", "-e", f"{tip}:{path}", check=False).returncode == 0:
+                    git("read-tree", f"--prefix={path}/", f"{tip}:{path}", env=index)
+            return git("write-tree", env=index)
+
     def judge(self, job, tip, name, machine):
         """What came out, as a line of the history. None to try again later, and "busy" when the machine has something better to do."""
-        seen, tried = [], 0
-        for _ in range(TRIES + 1):
-            if machine == "server" and in_round():
+        found = self.holds(job, git("rev-parse", f"{tip}^{{tree}}"), tip, name, machine)
+        if not isinstance(found, dict) or found["result"] != "differs":
+            return found
+        # One at a time, and on the server also during a round: this is rare, and everybody works on a wrong branch meanwhile.
+        with self.reverting:
+            apart = f"replay_{uuid.uuid4().hex}"
+            # What differed must not get lost if this never comes to its end.
+            job["seen"] = found["keys"]
+            write_json(REPLAYS / job["commit"] / "job.json", job)
+            try:
+                return {**found, **self.blame(job, tip, apart)}
+            except Later as reason:
+                if not reason.args:
+                    return None
+                job["waits"] = job.get("waits", 0) + 1
+                if job["waits"] == 4:
+                    return {**found, **known_culprit(job), "reverted": f"left on the branch: {reason}"}
+                write_json(REPLAYS / job["commit"] / "job.json", {**job, "after": time.time() + REST * 6 * job["waits"]})
                 return "busy"
-            same, keys, code = self.play(job, tip, name, machine)
+            finally:
+                self.close(apart, "server")
+
+    def blame(self, job, tip, name):
+        """Finds the commit that made the pair differ and takes it back, or says why it stays."""
+        class Unclear(Exception):
+            pass
+
+        job.pop("culprit", None)  # From a search that did not come to its end.
+        played = narrow(job, job["seen"])
+
+        def same(tree, on=tip):
+            found = self.holds(played, tree, on, name, "server", patient=True)
+            if found == "unbuilt":
+                raise Unclear("left on the branch: an older version does not build with today's tools, so the cause is unknown")
+            if not found:
+                raise Later
+            return found["result"] != "differs"
+
+        def version(commit):
+            return self.tree(commit, tip)
+
+        try:
+            if same(version(tip)):
+                # It differed on the other machine, or a minute ago. Or only the whole file shows it.
+                whole, played = played is job, job
+                if whole or same(version(tip)):
+                    return {"result": "flaky"}
+            if not same(version(job["change"])):
+                return {"result": "stale"}
+            commits = git("rev-list", "--first-parent", "--reverse", f"{job['commit']}^..{tip}").splitlines()
+            if commits[0] == tip or not same(version(commits[0])):
+                # Alone it was right, so it clashes with something that landed before it. Either of the two can be the wrong one.
+                raise Unclear("left on the branch: the change clashes with one that landed between its author's base and itself")
+            good, bad = 0, len(commits) - 1
+            while bad - good > 1:
+                middle = (good + bad) // 2
+                good, bad = (middle, bad) if same(version(commits[middle])) else (good, middle)
+            culprit = commits[bad]
+            if done := taken_back(culprit):
+                return {"culprit": culprit, "reverted": done}
+            if len(git("rev-parse", f"{culprit}^@").splitlines()) != 1:
+                return {"culprit": culprit, "reverted": "left on the branch: it is a merge"}
+            if REVERTED.search(git("log", "-1", "--format=%B", culprit)):
+                return {"culprit": culprit, "reverted": "left on the branch: it takes back another commit"}
+            job["culprit"] = culprit
+            write_json(REPLAYS / job["commit"] / "job.json", job)
+            before = git("rev-parse", f"{culprit}^^{{tree}}")
+            change = commit_tree(before, culprit, "revert")
+            try:
+                # The newest prepared tip, where somebody may have repaired it already.
+                with self.guard:
+                    newest = self.prepared()
+                if newest != tip:
+                    self.close(name, "server")  # A place stays on the tip it was opened on.
+                if newest != tip and same(git("rev-parse", f"{newest}^{{tree}}"), newest):
+                    return {"culprit": culprit, "reverted": "repaired by a later landing"}
+                if not same(rebase(culprit, change, newest), newest):
+                    return {"culprit": culprit, "reverted": "left on the branch: without it the pair differs too"}
+                # Otherwise a disturbance that is over by now would look like the work of the newest commit.
+                if same(git("rev-parse", f"{newest}^{{tree}}"), newest):
+                    return {"result": "flaky"}
+                fetch()
+                if moved(newest, culprit):
+                    raise Later(MOVED)
+            except Refused as error:
+                return {"culprit": culprit, "reverted": f"left on the branch: {error}"}
+            return {"culprit": culprit, "reverted": self.take_back(job, culprit, before, newest)}
+        except Unclear as reason:
+            return {"reverted": str(reason)}
+
+    def holds(self, job, tree, tip, name, machine, patient=False):
+        """Whether the pair is the same on these files in one of its tries."""
+        seen, tried, code = [], 0, 0
+        for _ in range(TRIES + 1):
+            if machine == "server" and in_round() and not patient:
+                code = NO_ROOM
+            else:
+                same, keys, code = self.play(job, tree, tip, name, machine)
+            if code == NO_ROOM:
+                # One difference is enough to look closer: `blame` starts with the same files again.
+                return {"result": "differs", "keys": sorted(set(seen))} if seen else "busy"
             if same:
                 return {"result": "flaky" if seen else "same", "keys": sorted(set(seen))}
             if same is False:
                 tried, seen = tried + 1, seen + (keys or ["did not come to its end"])
                 if tried == TRIES:
                     return {"result": "differs", "keys": sorted(set(seen))}
-            elif code == NO_ROOM:
-                return "busy"
-        return None
+        return "unbuilt" if code == UNBUILT and patient else None
 
     def next(self, machine):
         with self.guard:
@@ -514,10 +643,21 @@ class Replays:
             tip = self.prepared()
             for job in owed():
                 if tip and job["commit"] not in self.taken and job.get("after", 0) <= time.time() \
-                        and git("merge-base", "--is-ancestor", job["commit"], tip, check=False).returncode == 0:
+                        and git("merge-base", "--is-ancestor", job["commit"], tip, check=False).returncode == 0 and not self.gone(job):
                     self.taken.add(job["commit"])
                     return job, tip
         return None, tip
+
+    def gone(self, job):
+        """Its commit was taken back, so its pair says nothing any more. Or it took one back itself, and this process ended before
+        it could say so."""
+        if "culprit" in job and (by := taken_back(job["culprit"])):
+            self.settle(job, {"result": "differs", "keys": job["seen"], "culprit": job["culprit"], "reverted": by})
+            return True
+        if not (by := taken_back(job["commit"])):
+            return False
+        self.settle(job, {"result": "gone", "keys": [], "reverted": by})
+        return True
 
     def work(self, machine):
         name = base = None
@@ -557,9 +697,36 @@ class Replays:
     def postpone(self, job):
         failed = job.get("failed", 0) + 1
         if failed == 4:
-            self.settle(job, {"result": "not played", "keys": []})
+            self.settle(job, {"result": "differs", "keys": job["seen"], **known_culprit(job), "reverted": "left on the branch: the machines failed four times during the search for the cause"}
+                        if job.get("seen") else {"result": "not played", "keys": []})
         else:
             write_json(REPLAYS / job["commit"] / "job.json", {**job, "failed": failed, "after": time.time() + REST * 3 * failed})
+
+    def take_back(self, job, culprit, before, newest):
+        """The commit that took the culprit off the branch, or why it is still there."""
+        if (ROOT / "closed").exists():
+            return "left on the branch: landings are closed"
+        hour = {note["reverted"] for note in replayed(time.time() - 3600) if re.fullmatch("[0-9a-f]{40}", note.get("reverted", ""))}
+        if len(hour) >= REVERTS:
+            return f"left on the branch: {REVERTS} changes were taken back within an hour, so something else may be wrong"
+        message = (f"revert: {git('log', '-1', '--format=%s', culprit)}\n\nThis takes back {culprit}. With it the pair of {job['commit'][:10]} "
+                   f"({job['message']}) differs from what its author saw in {TRIES} of {TRIES} plays of {job['proof']['arguments'][0]}, without it not.")
+        gave_up = []
+        try:
+            ticket = Ticket.create(culprit, commit_tree(before, culprit, message), None, argparse.Namespace(check=False, message=message, proof=None))
+            try:
+                # Before everybody else: until then all work on a branch that is known to be wrong.
+                write_json(ticket.state_path, {"turn": 0, "cap": BATCH, "proved": newest, "culprit": culprit})
+                take_turns(ticket, gave_up)
+                result = read_json(ticket.result_path) or {"ok": False, "text": "; ".join(gave_up)}
+            finally:
+                ticket.remove()
+        except Refused as error:
+            result = {"ok": False, "text": str(error)}
+        # The branch knows best, also after a round that died.
+        if result["text"] == MOVED and not taken_back(culprit):
+            raise Later(MOVED)
+        return taken_back(culprit) or f"left on the branch: {result['text'].strip()[-300:]}"
 
     def settle(self, job, found):
         remember({"commit": job["commit"], "message": job["message"], "session": job["session"], "scenario": job["proof"]["arguments"][0], **found})
@@ -569,6 +736,35 @@ class Replays:
             shutil.copyfile(folder / "log", REPLAYS / "logs" / f"{job['commit']}.log")
         shutil.rmtree(folder)
         git("update-ref", "-d", f"refs/land/replays/{job['commit']}", check=False)
+
+
+def known_culprit(job):
+    return {"culprit": job["culprit"]} if "culprit" in job else {}
+
+
+def narrow(job, keys):
+    """The same pair with only the scenarios that differed: a whole file can take half an hour, and `blame` plays it many times."""
+    proof = job["proof"]
+    names = [name for name in proof["scenarios"] if any(key.startswith(f"{name}: ") for key in keys)]
+    if not names or any("," in name for name in names):
+        return job
+    arguments = list(proof["arguments"])
+    if "--only" in arguments:
+        at = arguments.index("--only")
+        del arguments[at:at + 2]
+    return {**job, "proof": {**proof, "arguments": [*arguments, "--only", ",".join(names)],
+                             "differences": [one for one in proof.get("differences", []) if one[0] in names]}}
+
+
+def moved(newest, culprit):
+    """Whether something landed in the files of the culprit after the tip on which its guilt was shown."""
+    files = [path for path in git("diff", "--name-only", f"{culprit}^", culprit).splitlines() if path != INVENTORY]
+    return bool(files and git("diff", "--name-only", newest, TIP, "--", *files))
+
+
+def taken_back(commit):
+    """The commit on the branch that took this one back, if there is one."""
+    return git("log", "--first-parent", "-n", "1", "--format=%H", "--fixed-strings", f"--grep=This takes back {commit}.", f"{commit}..{TIP}")
 
 
 def in_round():
@@ -614,12 +810,26 @@ def start_replays():
             subprocess.Popen([str(ROOT / "land"), "replays"], stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True, cwd=ROOT)
 
 
+def findings(notes):
+    """What somebody has to know, in lines."""
+    known = {note["reverted"] for note in replayed(0) if note["result"] == "differs" and "reverted" in note}
+    return [told(note) for note in notes if note["result"] not in ("same", "flaky", "gone") or note["result"] == "gone" and note["reverted"] not in known]
+
+
 def told(note):
     """One finding, for the author and whoever watches the branch."""
     who = f"{note['message']} ({note['commit'][:10]}, session {note['session'] or 'unknown'})"
     what = f"{note['scenario']}: {'; '.join(note['keys'])[:400]}"
     if note["result"] == "differs":
-        return f"DIFFERS after landing: {who}\n  {what}\n  Nothing was taken back. Log: {REPLAYS}/logs/{note['commit']}.log"
+        # Notes from before the reverts have no culprit.
+        culprit, reverted = note.get("culprit"), note.get("reverted", "left on the branch")
+        own = f" because of {git('log', '-1', '--format=%h %s', culprit)}" if culprit else ""
+        ended = f"taken back by {reverted[:10]}" if re.fullmatch("[0-9a-f]{40}", reverted) else reverted
+        return f"DIFFERS after landing{own}: {who}\n  {what}\n  {ended}. Log: {REPLAYS}/logs/{note['commit']}.log"
+    if note["result"] == "gone":
+        return f"TAKEN BACK by {note['reverted'][:10]}, so its pair does not play any more: {who}"
+    if note["result"] == "stale":
+        return f"OUTDATED: the pair now differs on its author's own files too, so the scenario or React moved: {who}\n  {what}"
     return f"NOT PLAYED, {'; '.join(note['keys']) or 'the machines failed four times'}: {who}"
 
 
@@ -628,9 +838,8 @@ def news(_):
     seen = REPLAYS / "read"
     since = float(seen.read_text()) if seen.exists() else 0
     notes = [note for note in replayed(since) if note["at"] > since]
-    for note in notes:
-        if note["result"] not in ("same", "flaky"):
-            print(told(note))
+    for line in findings(notes):
+        print(line)
     if notes:
         seen.write_text(repr(notes[-1]["at"]))
 
@@ -656,6 +865,10 @@ def lead(_):
             owe_replay(ticket, commit, tip)
             ticket.answer(True, f"Landed {commit}\nIf the preview is behind, run `land publish`.", commit=tip)
     start_replays()
+    for ticket in tickets:
+        # A repair can land while a revert waits for its turn.
+        if "culprit" in ticket.state and not ticket.result_path.exists() and moved(ticket.state["proved"], ticket.state["culprit"]):
+            ticket.answer(False, MOVED)
     batch = compose([ticket for ticket in tickets if not ticket.result_path.exists()], tip)
     if not batch:
         return
@@ -872,9 +1085,8 @@ def status(_):
     waits, hour, day = owed(), replayed(time.time() - 3600), replayed(time.time() - 24 * 3600)
     print(f"Replays: {len(waits)} wait" + (f", the oldest for {int(time.time() - waits[0]['at']) // 60} min" if waits else "")
           + f"; in the last hour {sum(note['result'] in ('same', 'flaky') for note in hour)} of {len(hour)} were the same")
-    for note in day:
-        if note["result"] not in ("same", "flaky"):
-            print(told(note))
+    for line in findings(day):
+        print(line)
     unsteady = {}
     for note in replayed(time.time() - 7 * 24 * 3600):
         if note["result"] == "flaky":

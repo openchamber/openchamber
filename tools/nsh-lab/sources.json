@@ -6,7 +6,7 @@
     },
     "DOCUMENTATION.md": {
       "executable": false,
-      "sha256": "5e107179eb15db4459aab9254be88d8808e2b7fada009c510811378be7e802b3"
+      "sha256": "5d6dfdb7e24ec2eafe2f3768864aacc040db1205cee5d56f9bcd9dba1dc48ddf"
     },
     "README.md": {
       "executable": false,
@@ -14,7 +14,7 @@
     },
     "START.md": {
       "executable": false,
-      "sha256": "c455d66c280c7d8f069fc397e895575a0c8598add43b3ee02d9b86f8426464c0"
+      "sha256": "35d57ec6bef21d0a358692d974cc6ad1ba8c160baddd4c11a7a2137c075e9bf1"
     },
     "adapters.md": {
       "executable": false,
@@ -950,7 +950,7 @@
     },
     "land/README.md": {
       "executable": false,
-      "sha256": "92db178031cfa109241c796013b623a42fcfc41c031d12dc8fa800e7f300fe21"
+      "sha256": "dee2c8a778bbd2147ce34e952f1c355e1d8abf450f59bb58e2fa90afb8ddde21"
     },
     "land/build": {
       "executable": true,
@@ -974,11 +974,11 @@
     },
     "land/land.py": {
       "executable": true,
-      "sha256": "252182c58f206c6e47c06d7fd0647193d5765f412a369dca8a6e014922c7ab34"
+      "sha256": "f0ad3185db00fc9b3e28dd5d57729750d9614de9b49e2748c7ae4fb151af85d5"
     },
     "land/queue_test.py": {
       "executable": false,
-      "sha256": "c0dcaf5664ca07f0b7e42c0cf69436a8767346ae15185df9972192e9385811ea"
+      "sha256": "a4c04936ccb545d6e9716caee458f5b9d8a09c4398c4b484d6576a0b597ada67"
     },
     "land/real-preview.mjs": {
       "executable": false,
@@ -990,7 +990,7 @@
     },
     "land/touched_tests.py": {
       "executable": false,
-      "sha256": "2ffa3de1d1eaacc1ea37542ba4eba19c21e0126d3d04076d8ca4446b860eef3c"
+      "sha256": "615aa477e4c3de3734920a85593084280bc9bde05678c7b3f7774233bc60e569"
     },
     "land/worker.sh": {
       "executable": true,
@@ -1382,7 +1382,7 @@
     },
     "loop/tests/test_baseline.py": {
       "executable": false,
-      "sha256": "ffc0cc3ad916957faa0be2e3ba00279f9579f6982c7646c8a3a308050c1da2a7"
+      "sha256": "4bcf81cb8b2ef8c80473d17140d92c3db743319283473a7f98b4308dec7b902b"
     },
     "loop/tests/test_bundle.rs": {
       "executable": false,

@@ -195,17 +195,45 @@ class VerdictTests(unittest.TestCase):
 
     @unittest.skipIf(sys.version_info < (3, 10), "the gate runs on the Python of the server")
     def test_the_landing_gate_forgives_only_the_recorded_flake(self):
-        script = Path(__file__).resolve().parents[2] / "land/touched_tests.py"
+        tool = Path(__file__).resolve().parents[2] / "land/touched_tests.py"
         results, extra, _ = observe([dict(results=[item]) for item in (failed("late"), passed(), failed("late"))])
-        for now, left in ((failed("late"), ""), (failed("broken"), "a.test.ts\n"), (passed(), "")):
+        recorded, once = dict(results=results, **extra), dict(results=[passed()])
+        with tempfile.TemporaryDirectory() as folder:
+            def git(*arguments):
+                return subprocess.check_output(["git", "-c", "user.name=t", "-c", "user.email=t@t", *arguments], cwd=folder).decode().strip()
+            git("init", "-q")
+            (Path(folder) / "a.test.ts").write_text("test")
+            git("add", "a.test.ts")
+            git("commit", "-qm", "parent")
+            commit = git("rev-parse", "HEAD")
+            # A run on the parent that happened to pass must not make the flake a new failure.
+            for verb, before in (("guess", recorded), ("judge", once)):
+                for now, worse in ((failed("late"), False), (failed("broken"), True), (passed(), False)):
+                    for path, row in (("before.gz", before), ("known.gz", recorded), ("reports/copy/1/results.json.gz", dict(results=[now]))):
+                        save(Path(folder) / path, {"a.test.ts": row})
+                    done = subprocess.run([sys.executable, "-B", str(tool), verb, "before.gz", "known.gz", "reports", commit, commit, "open", "a.test.ts"],
+                                          cwd=folder, stdout=subprocess.PIPE, check=True)
+                    self.assertEqual((Path(folder) / "open").read_text(), "a.test.ts\n" if worse else "", done.stdout)
+                    self.assertEqual(b"FAILED TEST a.test.ts" in done.stdout, worse and verb == "judge", done.stdout)
+
+    def test_only_a_commit_that_takes_another_back_may_run_fewer_cases(self):
+        tool = Path(__file__).resolve().parents[2] / "land/touched_tests.py"
+        for message, worse in (("fix: x", True), (f"revert: x\n\nThis takes back {'a' * 40}. More.", False)):
             with tempfile.TemporaryDirectory() as folder:
-                row = dict(results=results, **extra)
-                for path, row in (("before.gz", dict(results=results)), ("known.gz", row), ("reports/copy/1/results.json.gz", dict(results=[now]))):
-                    save(Path(folder) / path, {"a.test.ts": row})
-                done = subprocess.run([sys.executable, "-B", script, "judge", folder + "/before.gz", folder + "/known.gz", folder + "/reports", "HEAD", "HEAD", folder + "/open", "a.test.ts"],
-                                      cwd=script.parents[3], stdout=subprocess.PIPE)
-                self.assertEqual(done.returncode, 0)
-                self.assertEqual((Path(folder) / "open").read_text(), left, done.stdout)
+                def git(*arguments):
+                    return subprocess.check_output(["git", "-c", "user.name=t", "-c", "user.email=t@t", *arguments], cwd=folder).decode().strip()
+                git("init", "-q")
+                commits = []
+                for text, said in (('test("one")\ntest("two")\n', "parent"), ('test("one")\n', message)):
+                    (Path(folder) / "a.test.ts").write_text(text)
+                    git("add", "a.test.ts")
+                    git("commit", "-qm", said)
+                    commits.append(git("rev-parse", "HEAD"))
+                for path, rows in (("before.gz", [passed("one"), passed("two")]), ("reports/copy/1/results.json.gz", [passed("one")])):
+                    save(Path(folder) / path, {"a.test.ts": dict(results=rows)})
+                done = subprocess.run([sys.executable, "-B", str(tool), "judge", "before.gz", "none.gz", "reports", *commits, "open", "a.test.ts"],
+                                      cwd=folder, stdout=subprocess.PIPE, check=True)
+                self.assertEqual(b"FAILED TEST" in done.stdout, worse, done.stdout)
 
     def test_a_landing_on_a_skipped_parent_knows_the_flakes_of_the_last_record(self):
         results, extra, _ = observe([dict(results=[item]) for item in (failed("late"), passed(), failed("late"))])

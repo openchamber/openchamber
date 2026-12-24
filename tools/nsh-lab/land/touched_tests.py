@@ -68,8 +68,11 @@ def worse(file, now, before, parent, commit):
         removed = [line for line in git("diff", "-U0", parent, commit, "--", file).splitlines() if line.startswith("-") and not line.startswith("---")]
         lines += [f"missing case {name}" for name in missing.elements()
                   if not any(quote + name.split(" › ")[-1] + quote in line for line in removed for quote in ("'", '"', "`"))]
-    if active(results).total() < active(old).total():
-        lines.append(f"ran {active(results).total()} cases, {active(old).total()} on the parent")
+    ran, expected = (sum(active(rows).values()) for rows in (results, old))
+    # Taking a commit back also takes the cases that it added. They are looked for by name above.
+    reverted = git("log", "--format=%H", "--extended-regexp", "--grep=^This takes back [0-9a-f]{40}\\.", f"{parent}..{commit}", "--", file)
+    if ran < expected and not reverted:
+        lines.append(f"ran {ran} cases, {expected} on the parent")
     failed, allowed = gate_failures(results, before if old else {}), sum(item["status"] == "Failed" for item in old)
     if not results or any(item["name"] == "[file]" for item in results) or failed > allowed:
         lines.append(f"{failed} failed, {allowed} on the parent")
