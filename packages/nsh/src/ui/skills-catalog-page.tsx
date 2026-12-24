@@ -161,12 +161,13 @@ export function SkillsCatalogPage(props: SkillsCatalogPageProps) {
     const items = untracked(uninstalling);
     if (items.length === 0 || untracked(deleting)) return;
     deleting.set(true);
+    const { hasCheckout, settingsDirectory = null } = props;
     const remaining: SkillsCatalogItem[] = [];
     const refresh = new Set<string>();
     try {
       for (const item of items) {
         const { scope, source, installationId } = item.installed ?? {};
-        const ok = scope && source && (scope !== "project" || props.hasCheckout) && await props.deleteSkill?.(item.skillName, props.settingsDirectory ?? null, { scope, source, installationId });
+        const ok = scope && source && (scope !== "project" || hasCheckout) && await props.deleteSkill?.(item.skillName, settingsDirectory, { scope, source, installationId });
         if (ok) { refresh.add(item.sourceId); updateSelection([item], false); } else remaining.push(item);
       }
       uninstalling.set(remaining);
@@ -260,7 +261,7 @@ export function SkillsCatalogPage(props: SkillsCatalogPageProps) {
           {props.showModeTabs !== false ? <View class="mb-4 h-7"><SortableTabsStrip items={[{ id: "manual", label: t("settings.skills.catalog.page.mode.manual") }, { id: "external", label: t("settings.skills.catalog.page.mode.external") }]}
             activeId={props.mode} onSelect={(next) => { if (next === "manual" || next === "external") props.onModeChange(next); }} label={t("settings.skills.catalog.page.title")} closeLabel={(name) => name} layoutMode="fit" variant="animated" animateActivePill={false} class="h-full" /></View> : null}
           <View class="mb-5 max-w-[28rem]">
-            <View class={`${FIELD_SURFACE} h-8 w-full flex-row items-center gap-2 px-2.5`}>
+            <View testID={part("search-box")} class={`${FIELD_SURFACE} h-8 w-full flex-row items-center gap-2 px-2.5`}>
               <FieldEdges radius={7} /><Icon name="search" class="size-3.5 text-muted-foreground" />
               <Input testID={part("search")} ref={(ref) => { searchField = ref; }} value={search()} placeholder={t("settings.skills.catalog.page.searchAllPlaceholder")}
                 accessibilityLabel={t("settings.skills.catalog.page.searchAllPlaceholder")} onChange={({ value }) => search.set(value)} class="h-7 min-w-0 flex-1 text-[14px] placeholder:text-muted-foreground" />

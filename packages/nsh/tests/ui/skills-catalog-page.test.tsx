@@ -15,12 +15,12 @@ describe("SkillsCatalogPage", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
     test(`the base page and search compare against React, ${scheme}`, async () => {
       const app = await openUnit("skills-catalog-page", { colorScheme: scheme });
-      for (const testID of [id("base"), `${id("base")}-search`]) {
+      for (const [testID, view] of [[id("base"), id("base")], [`${id("base")}-search`, `${id("base")}-search-box`]]) {
         const node = react.nodes.find((item: { testID: string | null }) => item.testID === testID);
         expect(node).toBeDefined();
         if (!node) continue;
-        expectReactBox({ id: testID, height: app.layout(`id:${testID}`)?.height }, { id: testID, height: node.bounds.height });
-        expectReactBox({ id: testID, fill: app.viewStyle(`id:${testID}`)?.backgroundColor ?? null }, { id: testID, fill: node.background });
+        expectReactBox({ id: testID, height: app.layout(`id:${view}`)?.height }, { id: testID, height: node.bounds.height });
+        expectReactBox({ id: testID, fill: app.viewStyle(`id:${view}`)?.backgroundColor ?? null }, { id: testID, fill: node.background });
       }
       for (const node of react.nodes) if (node.text) expect(app.texts()).toContain(node.text);
     });

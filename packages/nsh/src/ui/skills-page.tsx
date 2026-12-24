@@ -57,6 +57,8 @@ export type SkillsPageProps = {
 };
 
 const part = (id: string | undefined, suffix: string) => id ? `${id}-${suffix}` : undefined;
+const editorClasses = { gutter: "border-r border-interactive-border bg-syntax-background", lineNumber: "text-muted-foreground" };
+const editorStyles = { gutter: { paddingLeft: 0, paddingRight: 8 }, content: { paddingLeft: 6, paddingRight: 2, paddingVertical: 4 } };
 const titleClass = "text-[13.5px] leading-[20px] text-muted-foreground";
 const metaClass = "text-[12.5px] leading-[18px] text-muted-foreground";
 const frontmatter = z.object({ description: z.string() });
@@ -449,7 +451,7 @@ function SkillsInstalledPage(props: SkillsPageProps) {
                   }} />
               </SettingsFieldRow>
             ) : null}
-            <SettingsStackedField label={<View class="flex-row items-center gap-1"><Text>{t("settings.common.field.description")}</Text><Text class="text-status-error">*</Text></View>}
+            <SettingsStackedField label={<Text>{`${t("settings.common.field.description")} `}<Text class="text-status-error">*</Text></Text>}
               info={t("settings.skills.page.field.descriptionHint")} controlClass="w-full max-w-none">
               <View class="w-full" onFocusOut={requestSave}>
                 <Textarea testID={part(props.testID, "description")} rows={2} value={document().description} disabled={isReadOnly()}
@@ -473,7 +475,7 @@ function SkillsInstalledPage(props: SkillsPageProps) {
               ) : (
                 <CodeMirrorEditor testID={part(props.testID, "editor")} value={document().markdown} readOnly={isReadOnly()}
                   label={t("settings.skills.page.section.instructions")} labels={labels()} language="markdown" fontSize={editorFontSize()} softWrap
-                  lineHeight={Math.round((editorFontSize() ?? 13) * 5 / 3)} lineNumberMinWidth={30}
+                  lineHeight={Math.round((editorFontSize() ?? 13) * 5 / 3)} lineNumberMinWidth={42} classes={editorClasses} styles={editorStyles}
                   class="h-full" enableSearch={props.editorSearchLabels !== undefined} onChange={(markdown) => document.set(parseDocument(markdown, document().manual))} />
               )}
             </View>
@@ -541,9 +543,10 @@ function SkillsInstalledPage(props: SkillsPageProps) {
                 </View>
                 <View class="min-h-0 flex-1 gap-2">
                   <Text class={SETTINGS_FIELD_LABEL_CLASS}>{t("settings.skills.page.fileDialog.field.content")}</Text>
-                  <View class="h-[45%] min-h-[250px] overflow-hidden rounded-md border border-surface-subtle bg-background">
+                  <View class="min-h-[250px] overflow-hidden rounded-md border border-surface-subtle bg-background" style={{ height: windowSize().height * 0.45 }}>
                     <CodeMirrorEditor testID={part(props.testID, "file-editor")} labels={labels()} label={t("settings.skills.page.fileDialog.field.content")}
                       language={getLanguageFromExtension(fileEditor()?.path || "supporting-file.md") ?? undefined} fontSize={editorFontSize()}
+                      lineHeight={Math.round((editorFontSize() ?? 13) * 5 / 3)} lineNumberMinWidth={42} classes={editorClasses} styles={editorStyles}
                       softWrap enableSearch={props.editorSearchLabels !== undefined} class="h-full" readOnly={isReadOnly()} value={fileEditor()?.content ?? ""}
                       onChange={(content) => { const file = fileEditor(); if (file) fileEditor.set({ ...file, content }); }} />
                   </View>

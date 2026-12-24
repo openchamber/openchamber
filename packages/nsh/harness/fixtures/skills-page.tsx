@@ -1,5 +1,7 @@
 import { host, signal, View } from "nsh";
 
+import { useSkillsStore } from "@/stores/useSkillsStore";
+
 import { Button } from "../../src/ui/button";
 import { SkillsPage } from "../../src/ui/skills-page";
 import type { SkillsPageProps } from "../../src/ui/skills-page";
@@ -15,6 +17,7 @@ const labels = {
 export function SkillsPageFixture() {
   const frame = skillsPageStates.find(({ id }) => id === host.params.state) ?? skillsPageStates[0];
   const { id, options } = frame;
+  useSkillsStore.setState({ policiesByDirectory: { [options.noCheckout ? "__default__" : "/repo"]: [] } });
   const first = makeSkill(options);
   const entries = [first, secondSkill, builtInSkill, loadingSkill].filter((entry, index, list) => list.findIndex((candidate) => candidate.name === entry.name) === index);
   const skills = signal(options.kind === "unread" || options.kind === "stale" ? [] : entries);

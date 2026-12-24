@@ -18,7 +18,7 @@ const openState = (state: string) => {
 describe("SkillsPage", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
     test(`the installed skill sections match React, ${scheme}`, async () => {
-      const app = await openUnit("skills-page", { colorScheme: scheme, width: 712, height: 900 });
+      const app = await openUnit("skills-page", { colorScheme: scheme, width: 712, height: 800 });
       for (const part of ["basic", "instructions", "files"]) {
         const selector = target("installed", part);
         await app.waitFor(selector);

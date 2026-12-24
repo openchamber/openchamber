@@ -21,10 +21,12 @@ export function SkillsCatalogPageFixture() {
     loadCatalog: async (options) => { probe(`load-catalog:${!!options?.refresh}`)(); return true; },
     loadSource: async (id, options) => { probe(`load-source:${id}:${!!options?.refresh}`)(); return true; },
   };
+  const project = { id: "fixture", path: fixtureDirectory, label: "catalog" };
   return () => (
     <View testID="fixture" class="self-start bg-background p-4 text-foreground" style={{ direction: state.rtl ? "rtl" : "ltr" }}>
-      <View class="min-h-[600px]" style={{ width: state.width }}>
+      <View style={{ width: state.width - 32 }}>
         <SkillsCatalogPage testID={state.id} mode={mode()} showModeTabs={state.tabs} onModeChange={(next) => { mode.set(next); probe(`mode:${next}`)(); }} catalog={model}
+          projectSelector={{ target: { machine: null, directory: fixtureDirectory, directories: [fixtureDirectory] }, projectChoices: [project] }}
           settingsDirectory={fixtureDirectory} hasCheckout onOpenUrl={(url) => probe(`open:${url}`)()}
           deleteSkill={async (name, dir, location) => {
             probe(`delete:${name}:${dir}:${location?.scope}:${location?.source}:${location?.installationId}`)();
