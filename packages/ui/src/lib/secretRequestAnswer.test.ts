@@ -271,8 +271,9 @@ test('a typed value leaves only on the connection the server allowed it on, and 
   const sent: string[] = [];
   const realFetch = globalThis.fetch;
   globalThis.fetch = Object.assign(async (input: RequestInfo | URL) => {
-    sent.push(new URL(input instanceof Request ? input.url : String(input)).pathname);
-    return json(200, JSON.stringify(card));
+    const path = new URL(input instanceof Request ? input.url : String(input)).pathname;
+    sent.push(path);
+    return json(200, JSON.stringify(path.endsWith('/forget-saved') ? card : { status: 'submitted' }));
   }, realFetch);
   const call = { sessionId: 'ses_1', callId: 'call_1' };
   const confirmed = { ...call, values: {}, remember: [], save: [], saveGlobally: [], saved: ['API_TOKEN'] };
@@ -342,7 +343,7 @@ test('once the server refuses a typed value on a route, by its verdict or by ref
     expect(await readSecretConnection(8_000)).toBeNull();
     expect(rememberedRefusal()).toMatchObject({ canSendValues: false });
 
-    answerReply = () => json(200, '{}');
+    answerReply = () => json(200, JSON.stringify({ status: 'saved' }));
     await answerSecretRequest(declined, '/home/me/app', null);
     expect(posts.at(-1)).toEqual(declined);
 

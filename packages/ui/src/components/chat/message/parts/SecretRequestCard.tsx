@@ -161,7 +161,7 @@ function useSecretCardRead(part: ToolPart, directory: string | undefined, { enab
         const unsubscribe = subscribeRuntimeEndpointChanged(() => {
             deadline = FIRST_READ_DEADLINE_MS;
             waits = 0;
-            setRead(null);
+            setRead((shown) => (shown?.kind === 'machine-only' ? null : shown));
             void load();
         });
         return () => {
@@ -277,6 +277,8 @@ export function SecretRunCard({ part, run }: { part: ToolPart; run: RequestedSec
     const [forgetting, setForgetting] = React.useState(false);
     const [sent, setSent] = React.useState<SentRun | null>(null);
     const answeredRef = React.useRef(false);
+    const valueOf = (env: string) => (Object.hasOwn(values, env) ? values[env] : undefined) ?? '';
+    const keepOf = (env: string): SecretKeep => (Object.hasOwn(keep, env) ? keep[env] : undefined) ?? 'once';
     const waiting = useIsCallWaiting(part.sessionID, part.callID) && sent === null;
     const machine = useMachineNameOf(directory ?? '');
     const { read, card, applyCard, refresh } = useSecretCardRead(part, directory, { enabled: waiting, listed: waiting, untilCard: true });
@@ -291,10 +293,10 @@ export function SecretRunCard({ part, run }: { part: ToolPart; run: RequestedSec
         () => (asking && card ? run.fields.filter((field) => card.fields.includes(field.env) && !card.saved.includes(field.env)) : []),
         [asking, card, run.fields],
     );
-    const complete = asking && (asked.length === 0 || typable) && asked.every((field) => values[field.env]?.trim());
+    const complete = asking && (asked.length === 0 || typable) && asked.every((field) => valueOf(field.env).trim());
     const keepOptions = SECRET_KEEP_OPTIONS.filter((option) => (option !== 'project' || card?.canSave) && (option !== 'global' || card?.canSaveGlobally));
     const storing = asked.some((field) => {
-        const option = keep[field.env];
+        const option = keepOf(field.env);
         return (option === 'project' || option === 'global') && keepOptions.includes(option);
     });
 
@@ -338,7 +340,7 @@ export function SecretRunCard({ part, run }: { part: ToolPart; run: RequestedSec
     }
 
     const reusedLabels = run.fields.filter((field) => card?.reused.includes(field.env)).map((field) => field.label);
-    const missing = (field?: RequestedSecretRun['fields'][number]) => asked.find((other) => other !== field && !values[other.env]?.trim());
+    const missing = (field?: RequestedSecretRun['fields'][number]) => asked.find((other) => other !== field && !valueOf(other.env).trim());
     const submit = (event?: React.FormEvent) => {
         event?.preventDefault();
         if (running) return;
@@ -348,8 +350,8 @@ export function SecretRunCard({ part, run }: { part: ToolPart; run: RequestedSec
             return;
         }
         if (!complete) return;
-        const submitted = Object.fromEntries(asked.map((field) => [field.env, values[field.env] ?? '']));
-        const chosen = (option: SecretKeep) => asked.filter((field) => keep[field.env] === option && keepOptions.includes(option)).map((field) => field.env);
+        const submitted = Object.fromEntries(asked.map((field) => [field.env, valueOf(field.env)]));
+        const chosen = (option: SecretKeep) => asked.filter((field) => keepOf(field.env) === option && keepOptions.includes(option)).map((field) => field.env);
         void send({ values: submitted, remember: chosen('chat'), save: chosen('project'), saveGlobally: chosen('global'), saved: card?.saved ?? [] }, 'running');
     };
     return (
@@ -384,7 +386,7 @@ export function SecretRunCard({ part, run }: { part: ToolPart; run: RequestedSec
                                 <>
                                     <form className="flex" data-secret-field={field.env} onSubmit={submit}>
                                         <SecretInput
-                                            value={values[field.env] ?? ''}
+                                            value={valueOf(field.env)}
                                             onChange={(value) => setValues((current) => ({ ...current, [field.env]: value }))}
                                             placeholder={field.placeholder ?? t('chat.secretRequest.placeholder')}
                                             ariaLabel={field.label}
@@ -394,12 +396,12 @@ export function SecretRunCard({ part, run }: { part: ToolPart; run: RequestedSec
                                         />
                                     </form>
                                     <Select<SecretKeep>
-                                        value={keep[field.env] ?? 'once'}
+                                        value={keepOf(field.env)}
                                         onValueChange={(value) => setKeep((current) => ({ ...current, [field.env]: value }))}
                                         disabled={acting || !typable || pending}
                                     >
                                         <SelectTrigger aria-label={t('chat.secretRun.keepLabel')} className="h-7 w-fit px-2 typography-meta text-muted-foreground">
-                                            <SelectValue>{t(SECRET_KEEP_LABEL_KEYS[keep[field.env] ?? 'once'])}</SelectValue>
+                                            <SelectValue>{t(SECRET_KEEP_LABEL_KEYS[keepOf(field.env)])}</SelectValue>
                                         </SelectTrigger>
                                         <SelectContent>
                                             {keepOptions.map((option) => (

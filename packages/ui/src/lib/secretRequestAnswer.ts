@@ -102,6 +102,8 @@ const failure = (status: number, refusal: Refusal, fallback: string) => new Erro
 
 type SecretAnswer = { sessionId: string; callId: string } & ({ value: string } | { values: Record<string, string>; remember: string[]; save: string[]; saveGlobally: string[]; saved: string[] } | { declined: true });
 
+const answeredSchema = z.object({ status: z.enum(['saved', 'declined', 'submitted']) });
+
 const carriesValue = (input: SecretAnswer) => 'value' in input || ('values' in input && Object.keys(input.values).length > 0);
 
 export async function answerSecretRequest(input: SecretAnswer, directory: string | undefined, connection: SecretConnection | null): Promise<void> {
@@ -109,7 +111,10 @@ export async function answerSecretRequest(input: SecretAnswer, directory: string
     const key = currentRouteKey();
     if (typed && (!connection?.canSendValues || verdictOn(key) === false)) throw new Error(INSECURE_ROUTE_ERROR);
     await postSecret(directory, 'answer', JSON.stringify(input), async (response) => {
-        if (response.ok) return;
+        if (response.ok) {
+            if (parseText(answeredSchema, (await readText(response)) ?? '')) return;
+            throw new Error(`The secret was not saved (${response.status})`);
+        }
         const refusal = await readRefusal(response);
         if (response.status === 403 && refusal.code === 'insecure_connection') recordVerdict(key, false);
         throw failure(response.status, refusal, 'The secret was not saved');
