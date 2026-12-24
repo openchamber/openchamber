@@ -282,6 +282,17 @@ there, unless the focus has moved since (`search-request.ts`).
 - Sticky headers use the native list's `stickyHeaderIndices`. Its cells are separate native views, so raising a view inside the Pages cell cannot put it above the Archive cell. The first visible row in the list's natural coordinates selects the one cell to pin. Keeping only that index stops the native list from pushing the header away before the next one reaches the top. An inert copy of the old header fades over the newly pinned cell for 150 ms, except under reduced motion.
 - Session previews keep the native tooltip delay. The row owns the desktop tooltip's open state, clears it on leave, and rejects late open requests once the row has lost hover and focus.
 
+## Unchanged data keeps its objects
+
+Session lists, git facts and saved drafts are read again and again, mostly with the same content.
+The list recomputes every session row when it gets a new object, so what feeds it hands out the
+previous object while the content is the same: `nativeSidebarLists` per session and per list, and the
+memos in `collection.ts` and `zones.ts` through `sameData` (`state/same-data.ts`) or `shallow`.
+React does this for the session list in `useStructurallyStableSessions`. `sameData` compares functions
+by identity, so an object with a new callback counts as changed.
+`useSessionGrouping` stays outside this rule: its builder reads the children, ranks and branches through
+refs and keeps its identity when they change. Its new result object is what makes the groups run again.
+
 ## Unadmitted modules used
 
 - `components/session/sidebar/folders/useArchivedAutoFolders.ts`

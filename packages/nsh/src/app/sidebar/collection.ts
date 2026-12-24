@@ -54,6 +54,7 @@ import { rawWorktreesByProjectRef } from "../worktrees/worktree-topology";
 import { memo, select } from "../../state/bind";
 import { trace, tracing } from "../../testbuild/trace";
 import { useHook } from "../../state/hooks/use-hook";
+import { sameData } from "../../state/same-data";
 import { shallow } from "../../state/zustand-shallow";
 import type { SessionProjectCollectionModel, SessionProjectCollectionProps } from "../../ui/session-project-collection";
 import type { SessionProjectScrollerActions, SessionProjectScrollerModel } from "../../ui/session-project-scroller";
@@ -178,7 +179,7 @@ export function sidebarCollection(input: SidebarCollectionInput) {
     publishedWorktrees(),
     worktreeDiscovery(),
   ), worktreeMapsEqual);
-  const branches = memo(() => new Map(lists().branches));
+  const branches = memo(() => new Map(lists().branches), sameData);
   const baseKnown = memo((): ReadonlySet<string> => {
     const directories = new Set(ownProjects().map(({ normalizedPath }) => normalizedPath));
     for (const project of ownProjects()) {
@@ -189,7 +190,7 @@ export function sidebarCollection(input: SidebarCollectionInput) {
   const authoritativeProjects = memo(() => {
     const projects = input.native()?.opencodeProjects();
     return projects?.loaded ? projects.items : [];
-  });
+  }, sameData);
   const nestedOwners = nestedSessionOwners({
     connection: () => input.native()?.connection() || null,
     sessions: () => lists().sessions,
@@ -221,10 +222,10 @@ export function sidebarCollection(input: SidebarCollectionInput) {
     )));
     return goneFolderArchivedIds(lists().sessions, gone, { pinnedIds: pinnedSessionIds(), filed, busyIds: busySessions() });
   }, sameSet);
-  const collection = useHook(() => useSessionProjectCollection({
+  const collection = memo(useHook(() => useSessionProjectCollection({
     knownDirectories: knownDirectories(), isVSCode: false, showOtherMachines: showOtherMachines(), isVisible: true, searchActive: input.searching(), projectSortOrder: order(),
     pinnedSessionIds: pinnedSessionIds(), nestedSessionOwners: nestedOwners(), goneArchivedIds: goneArchivedIds(),
-  }));
+  })), shallow);
   const emptyArchive: readonly DirectorySessions[] = [];
   const archivedEntries = coalesceSidebarEntries(input.native, () => input.native()?.archived().entries ?? emptyArchive);
   const storedArchive = select(useGlobalSessionsStore, (state) => state.archivedSessions);
@@ -234,12 +235,12 @@ export function sidebarCollection(input: SidebarCollectionInput) {
     const loaded = new Set(archivedEntries().map((entry) => normalizePath(entry.directory)));
     const elsewhere = storedArchive().filter((session) => !ids.has(session.id) && !loaded.has(normalizePath(session.directory)) && listedInSidebar(session));
     return [...withoutHiddenMachines(elsewhere.length === 0 ? read : [...read, ...elsewhere], showOtherMachines())];
-  });
-  const remote = useHook(() => useSidebarRemoteWorks(input.projects(), false));
+  }, sameData);
+  const remote = memo(useHook(() => useSidebarRemoteWorks(input.projects(), false)), shallow);
   const ownership = memo(() => createSessionOwnershipIndex(
     collection().sessions, input.projects(), worktreesByProject(), false, archived(), authoritativeProjects(), remote().spaceList,
     collection().nestedSessionOwners, remote().machineWorks.ownership, remote().machineEvidence, goneDirectories(),
-  ));
+  ), sameData);
   const runIndex = memo(() => buildMultiRunIndex(
     collection().rootSessions,
     (session) => normalizePath(worktreeMetadata().get(session.id)?.projectDirectory ?? session.directory ?? null),
@@ -274,10 +275,10 @@ export function sidebarCollection(input: SidebarCollectionInput) {
   const projectRepoStatus = memo(() => new Map(reachableProjects().flatMap((project) => {
     const isRepo = select(useGitStore, (state) => state.directories.get(project.normalizedPath)?.isGitRepo ?? null);
     return isRepo() === true ? [[project.id, true] as const] : [];
-  })));
+  })), sameData);
   const projectRootBranches = memo(() => new Map(input.projects().flatMap((project) => (
     branches().has(project.normalizedPath) ? [[project.id, branches().get(project.normalizedPath) ?? null] as const] : []
-  ))));
+  ))), sameData);
   const search = sidebarSearch({
     active: () => input.isVisible() && input.searching(),
     text: input.searchText,
@@ -307,13 +308,13 @@ export function sidebarCollection(input: SidebarCollectionInput) {
       projectRootBranches().get(project.id) ?? null, Boolean(projectRepoStatus().get(project.id)),
     );
     return { project, groups };
-  }));
+  }), sameData);
   const sectionsForRender = memo(() => [...rankByLatestActivity(
     projectSections().map((section) => section.groups.some((group) => group.isArchivedBucket)
       ? { ...section, groups: section.groups.filter((group) => !group.isArchivedBucket) }
       : section),
     order(), (section) => section.project.id, ownership().sessionsByProject,
-  )]);
+  )], sameData);
   const zonesReady = signal<ReturnType<typeof sidebarZones> | null>(null);
   const folders = sidebarFolders({
     sections: () => sectionsForRender(),

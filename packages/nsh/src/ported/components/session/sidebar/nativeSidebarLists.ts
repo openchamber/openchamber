@@ -10,7 +10,9 @@ import { normalizePath } from "@/lib/pathNormalization";
 import { isBtwSession, wasPromotedBtwSession } from "@/lib/sessionBtwMetadata";
 import { operatorChildParentId } from "@/lib/sessionOperatorChild";
 import { isReviewSession } from "@/lib/sessionReviewMetadata";
+import { sameData } from "../../../../state/same-data";
 import { sessionOutcomeOf } from "../../../../state/session-outcome";
+import { shallow } from "../../../../state/zustand-shallow";
 
 export type NativeSessionRow = {
   id: string;
@@ -144,6 +146,18 @@ const branchesOf = (entries: readonly NativeDirectoryGit[]): Map<string, string 
   }),
 );
 
+const unchanged = <T,>(previous: T, next: T): T => (sameData(previous, next) ? previous : next);
+
+const keepUnchangedSessions = (previous: readonly Session[], next: readonly Session[]): readonly Session[] => {
+  const byId = new Map(previous.map((session) => [session.id, session]));
+  const sessions = next.map((session) => {
+    const known = byId.get(session.id);
+    return known ? unchanged(known, session) : session;
+  });
+  return sessions.length === previous.length && sessions.every((session, index) => session === previous[index]) ? previous : sessions;
+};
+
+let published = EMPTY_LISTS;
 const lists = computed<NativeSidebarLists>(() => {
   const source = bound();
   if (!source) return EMPTY_LISTS;
@@ -160,12 +174,14 @@ const lists = computed<NativeSidebarLists>(() => {
     sessions.push(session);
     ids.add(session.id);
   }
-  return {
-    loadedDirectories,
-    sessions,
-    worktreesByProject: worktreesOf(git),
-    branches: branchesOf(git),
+  const next: NativeSidebarLists = {
+    loadedDirectories: unchanged(published.loadedDirectories, loadedDirectories),
+    sessions: keepUnchangedSessions(published.sessions, sessions),
+    worktreesByProject: unchanged(published.worktreesByProject, worktreesOf(git)),
+    branches: unchanged(published.branches, branchesOf(git)),
   };
+  if (!shallow(published, next)) published = next;
+  return published;
 });
 
 export function isNativeChatDirectory(directory: string | null | undefined): boolean {

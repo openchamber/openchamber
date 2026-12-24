@@ -47,6 +47,7 @@ import { t } from "../../lib/i18n";
 import { filesystemHome } from "../../sources/filesystem-home";
 import { memo, select } from "../../state/bind";
 import { useHook } from "../../state/hooks/use-hook";
+import { sameData } from "../../state/same-data";
 import { shallow } from "../../state/zustand-shallow";
 import type { SidebarPage } from "../../ui/sidebar-page-row";
 import type { SidebarPages } from "./pages";
@@ -163,7 +164,7 @@ export function sidebarZones(input: SidebarZonesInput) {
     isPinnedWork,
   }));
 
-  const storedDrafts = select(useSessionDraftsStore, (state) => (state.runtimeKey === getRuntimeKey() ? state.drafts : NO_DRAFTS));
+  const storedDrafts = select(useSessionDraftsStore, (state) => (state.runtimeKey === getRuntimeKey() ? state.drafts : NO_DRAFTS), sameData);
   const openDraftDirectory = select(useSessionUIStore, (state) => (
     !state.currentSessionId && state.newSessionDraft.open && state.newSessionDraft.target === "project"
       ? normalizePath(state.newSessionDraft.directoryOverride ?? null)
@@ -192,7 +193,7 @@ export function sidebarZones(input: SidebarZonesInput) {
       if (!worktreeGroup) rootDrafts.push({ draft, projectId: section.project.id });
     }
     return { byGroupKey, rootDrafts };
-  });
+  }, sameData);
   const removingWorktreePaths = useHook(() => useRemovingWorktreePaths());
   let lastWorkKeys: readonly string[] = [];
   const candidates = memo(() => {
@@ -263,7 +264,7 @@ export function sidebarZones(input: SidebarZonesInput) {
     const unstarted = index.groupWorks.filter((ref) => !seen.has(ref.key));
     const leads = (ref: SidebarWorkRef): boolean => ref.kind === "group" && Boolean(ref.group.space && input.remote().liveSpaceIds.has(ref.group.space.id));
     return { pinned, work: listed, all: [...unstarted.filter(leads), ...all, ...unstarted.filter((ref) => !leads(ref))] };
-  });
+  }, sameData);
 
   const workSessions = memo(() => selectInWorkSessions(candidates().work, input.collection().orderedSessions, workIndex(), sessionRootIndex(), isNativeChatDirectory));
 
