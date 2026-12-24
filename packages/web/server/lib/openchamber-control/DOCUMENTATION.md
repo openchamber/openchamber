@@ -324,7 +324,10 @@ constructor retains its existing `Object.assign` behavior.
   insecure_connection`: nothing is written or handed to a command and the
   call keeps waiting, so a window that may send the value can still answer
   it. A decline, a run that only confirms saved secrets (`values: {}`) and a
-  forget answer carry no value and are taken on any connection.
+  forget answer carry no value and are taken on any connection. The answer
+  to a card of an isolated space is judged on the host, by the space
+  dispatcher, before it reaches the server inside, which sees only loopback
+  (`spaces/DOCUMENTATION.md`, *Route rules*).
   `GET /api/openchamber/secret/connection` answers `{ canSendValues }` for the
   asking window, so the card shows its note before anyone types. The route
   writes the value to

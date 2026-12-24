@@ -202,6 +202,25 @@ interface UpstreamAnswer {
 const isJsonAnswer = (headers: IncomingHttpHeaders) => /^\s*application\/json\b/i.test(String(headers['content-type'] ?? ''));
 const isJsonOrLinesAnswer = (headers: IncomingHttpHeaders) => /^\s*application\/(?:json|x-ndjson)\b/i.test(String(headers['content-type'] ?? ''));
 
+export const readRequestBody = (req: IncomingMessage, cap: number) => new Promise<Buffer | null>((resolve, reject) => {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  let over = false;
+  req.on('data', (chunk: Buffer) => {
+    if (over) return;
+    size += chunk.length;
+    if (size > cap) {
+      over = true;
+      resolve(null);
+      req.resume();
+      return;
+    }
+    chunks.push(chunk);
+  });
+  req.on('end', () => { if (!over) resolve(Buffer.concat(chunks)); });
+  req.on('error', reject);
+});
+
 const readCapped = (body: Readable, cap: number) => new Promise<Buffer | null>((resolve, reject) => {
   const chunks: Buffer[] = [];
   let size = 0;
@@ -391,17 +410,23 @@ export function createUpstreamForwarder({ connections = null, requester = null, 
   };
 
   const forwardOnceByAgent = (req: Request, res: Response, { id, innerPath, search, credential, options }: ForwardTarget) => new Promise<ForwardOutcome>((resolve, reject) => {
-    if (hasBody(req) && req.readableEnded) {
+    const replaced = options.body ?? null;
+    if (replaced === null && hasBody(req) && req.readableEnded) {
       reject(policy.errors.bodyConsumed());
       return;
     }
     const agents = agentConnections();
+    const headers = forwardRequestHeaders(req.headers, agents.hostFor(id), credential);
+    if (replaced !== null) {
+      headers['content-length'] = String(replaced.length);
+      delete headers['transfer-encoding'];
+    }
     const upstreamRequest = http.request({
       agent: agents.agentFor(id),
       joinDuplicateHeaders: true,
       method: req.method,
       path: `${innerPath}${search}`,
-      headers: forwardRequestHeaders(req.headers, agents.hostFor(id), credential),
+      headers,
     });
     const { finish, fail } = settleOnce<ForwardOutcome>(resolve, reject);
     const onClientGone = () => { if (!res.writableFinished) upstreamRequest.destroy(); };
@@ -417,7 +442,9 @@ export function createUpstreamForwarder({ connections = null, requester = null, 
       }
       fail(error);
     });
-    if (hasBody(req)) {
+    if (replaced !== null) {
+      upstreamRequest.end(replaced);
+    } else if (hasBody(req)) {
       req.pipe(upstreamRequest);
       req.on('error', () => upstreamRequest.destroy());
     } else {
