@@ -112,6 +112,14 @@ MOUNT_STAND = f'''mount --bind {STAND}/seed "$1/ui-shots/seed" && mount --rbind 
 SIDES = ("react", "nsh", "tip", "before")
 
 
+def timed(place):
+    """What measures time gets processors before builds and tests, or it measures the crowd. On 24 December, at a load of 23 to 49 on 32
+    processors, four plays of four movements took 86 to 154 s with the usual weight of 100 and lost 3 of 16 movements to gaps. With 1000
+    three of four took 28 to 31 s, and 1 of 16 was lost; with 300, 29 to 124 s and 1. On a small machine a few pairs want all
+    processors, and with 1000 a test beside them could run out of its time. Nobody reads the movement of a replay."""
+    return () if place.name.startswith("replay_") else ("-p", f"CPUWeight={1000 if os.cpu_count() > 16 else 300}")
+
+
 def user_env():
     return {**os.environ, "XDG_RUNTIME_DIR": f"/run/user/{os.getuid()}"}
 
@@ -1569,7 +1577,7 @@ def start_stands(place, sides):
         (stand / "tmp").mkdir()
         ports, log = {app: free[side, app] for app in SIDES}, stand / "pages.log"
         build.write(stand / "ports.json", json.dumps(ports))
-        unit(f"{place.unit}-stand-{side}", *leave_result(stand / "ended"), "-p", f"StandardOutput=file:{log}", "-p", f"StandardError=file:{log}",
+        unit(f"{place.unit}-stand-{side}", *timed(place), *leave_result(stand / "ended"), "-p", f"StandardOutput=file:{log}", "-p", f"StandardError=file:{log}",
              *place.inside(*pages_command(place, ports, stand / "stand.json"), through=("unshare", "-m", "--propagation", "private", "bash", "-c", MOUNT_STAND, "_", str(stand))))
 
 
@@ -1634,7 +1642,7 @@ def pair(place, arguments):
         if lost := stands_ready(place, sides):
             return lost
         build.write(place.folder / "compared", place.read()["tree"])
-        code = place.run(f"node {KIT}/play.mjs {place.folder}/scenario/{shlex.join(arguments)}")
+        code = place.run(f"node {KIT}/play.mjs {place.folder}/scenario/{shlex.join(arguments)}", limits=timed(place))
         if code not in (0, KILLED) and (lost := lost_stand(place, sides)):
             # An app lost its server on the way, so every difference may come from that.
             return lost
@@ -1725,7 +1733,7 @@ def probe(place, arguments):
                     start_stands(place, ["react", "nsh"])
                     log = place.folder / "logs/probe.log"
                     log.parent.mkdir(exist_ok=True)
-                    unit(f"{place.unit}{PROBING}", *leave_result(session.home / "ended"), "-p", "TimeoutStopSec=4", "-p", f"StandardOutput=file:{log}", "-p", f"StandardError=file:{log}",
+                    unit(f"{place.unit}{PROBING}", *timed(place), *leave_result(session.home / "ended"), "-p", "TimeoutStopSec=4", "-p", f"StandardOutput=file:{log}", "-p", f"StandardError=file:{log}",
                          *place.inside(sys.executable, "-B", str(KIT / "worker.py"), "--probe", str(place.folder), place.name))
                 if stale and not compiles and (failed := page_for(place)):
                     stop_unit(*place.stands())

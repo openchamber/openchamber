@@ -563,8 +563,18 @@ class KilledTests(unittest.TestCase):
                 patched.enter_context(mock.patch.object(self.worker, name, step))
             for name, does in (("rust_of", lambda _: rust[0]), ("tip_rust", lambda _: rust[1]), ("described", lambda _: True)):
                 patched.enter_context(mock.patch.object(self.worker, name, does))
-            patched.enter_context(mock.patch.object(self.place, "run", lambda *_: order.append("play") or replaced.get("code", 0)))
+            patched.enter_context(mock.patch.object(self.place, "run", lambda *_, limits: self.assertEqual(limits, self.worker.timed(self.place)) or order.append("play") or replaced.get("code", 0)))
             return self.worker.pair(self.place, list(arguments)), order
+
+    def test_only_what_measures_time_goes_before_others(self):
+        self.place.save(tree="new")
+        (self.place.folder / "changes.json").write_text("[]")
+        for name, processors, weight in (("chat", 32, ["CPUWeight=1000"]), ("chat", 8, ["CPUWeight=300"]), ("replay_ab", 32, [])):
+            self.place.name = name
+            with mock.patch.object(self.worker.os, "cpu_count", lambda: processors), mock.patch.object(self.worker, "unit") as unit, \
+                    mock.patch.object(self.place, "inside", lambda *command, through: command):
+                self.worker.start_stands(self.place, ["react", "nsh"])
+            self.assertEqual([[part for part in call.args if str(part).startswith("CPUWeight")] for call in unit.call_args_list], [weight] * 2)
 
     def test_the_servers_start_while_the_page_is_bundled(self):
         self.place.save(tree="new", shown="old")
