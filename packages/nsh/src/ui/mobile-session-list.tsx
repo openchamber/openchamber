@@ -20,7 +20,7 @@ import { useSessionMarkedUnread, useSessionUnread } from "@/sync/session-unread"
 import { useHasSessionTurnDuration } from "@/sync/session-turn-duration";
 import { useMobileSidebarRowsStore } from "@/apps/mobileSidebar/mobileSidebarState";
 import { isPinnedZoneRowKey, type SessionSidebarRow } from "@/components/session/sidebar/sessionSidebarRowModel";
-import { requestPinTo } from "@/components/session/sidebar/sections/sectionActions";
+import { clearSidebarFocus, requestPinTo, useSidebarSectionsUiStore } from "@/components/session/sidebar/sections/sectionActions";
 import { selectBlockingBadgeSessions } from "@/components/session/sidebar/sessions/sessionNodeItemUtils";
 import { useProjectLeads } from "@/components/session/sidebar/sessions/useProjectLeads";
 import { useWorkRowGuestMarks } from "@/components/session/sidebar/sessions/useRowGuestMarks";
@@ -187,6 +187,7 @@ const textInset = (row: RowOf<"status"> | RowOf<"show-control">) => row.flat ? F
 export function MobileSessionList(props: MobileSessionListProps) {
   const scrollElement = signal<ScrollRef | null>(null);
   const scrollRequest = signal<{ index: number; id: number } | null>(null);
+  const focus = select(useSidebarSectionsUiStore, (state) => state.focus);
   const close = () => props.closeSidebar?.();
   const pinnedRowIndexes = () => {
     const { renamingKey } = track(useMobileSidebarRowsStore);
@@ -332,7 +333,7 @@ export function MobileSessionList(props: MobileSessionListProps) {
 
   return (
     <View testID={props.testID} class="min-h-0 flex-1">
-      <MobileSidebarFocusChip />
+      <MobileSidebarFocusChip testID={props.testID ? `${props.testID}-focus` : undefined} focus={focus()} clearSidebarFocus={clearSidebarFocus} />
       <ScrollableOverlay ref={(scroll) => scrollElement.set(scroll)} outerClass="min-h-0 flex-1" class="px-3 pb-4" useScrollShadow disableHorizontal>
         <SessionSidebarRows
           model={props.model.rowModel}

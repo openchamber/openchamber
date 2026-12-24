@@ -76,7 +76,8 @@ export type MobileSessionsSheetProps = {
   onOpenGuestPage?: (id: string) => void;
   settingsShortcut?: string;
   searchFailure?: string | null;
-  onSearchQueryChange?: (query: string) => void;
+  searchScopes?: readonly SearchScope[];
+  onSearchQueryChange?: (query: string, scope: SearchScope) => void;
   subscribeDirectoryRequest?: (open: () => void) => () => void;
   onListActive?: () => void;
   resetMobileRows?: () => void;
@@ -372,8 +373,9 @@ export function MobileSessionsSheet(props: MobileSessionsSheetProps) {
       <Picker {...props.directoryProps} isMobile={drawer() || props.directoryProps?.isMobile} open={dir()} onOpenChange={dir.set} />
       <WorktreeDialog {...props.worktreeProps} open={newWorktree()} onOpenChange={setWorktree}
         project={project ? { id: project.id, path: normalizePath(project.path) ?? project.path } : undefined}
-        onWorktreeCreated={(path: string) => {
-          props.openNewSessionDraft?.({ selectedProjectId: worktreeProject(), directoryOverride: path, preserveDirectoryOverride: true });
+        onWorktreeCreated={(path: string, created: { id: string }) => {
+          // The dialog closes first, which clears worktreeProject.
+          props.openNewSessionDraft?.({ selectedProjectId: created.id, directoryOverride: path, preserveDirectoryOverride: true });
           close();
         }} />
       {edited && props.renderProjectEdit ? props.renderProjectEdit(edited, () => editProject.set(null))
@@ -384,7 +386,8 @@ export function MobileSessionsSheet(props: MobileSessionsSheetProps) {
   const searchShown = () => drawer() || searchOpen();
   effect(() => {
     const listed = searchShown() ? query() : "";
-    untracked(() => props.onSearchQueryChange?.(listed));
+    const listedScope = scope();
+    untracked(() => props.onSearchQueryChange?.(listed, listedScope));
   });
   const sidebarProps = liveProps(() => props.sidebarProps ?? {});
   const listProps = liveProps(() => props.listProps ?? {});
@@ -419,7 +422,7 @@ export function MobileSessionsSheet(props: MobileSessionsSheetProps) {
         <SessionSearchInput testID={id("search")} value={query()} onSearch={changeQuery} onClose={drawer() ? undefined : toggleSearch} active={props.open} mobile
           class={drawer() ? "min-h-[45px]" : undefined}
           placeholder={t("mobile.sessions.search.placeholder")} clearLabel={t("mobile.sessions.clearSearchAria")}
-          trailing={query() ? <><SearchStatusMark status={status()} scope={scope()} /><SearchInMenu mobile scope={scope()} onChange={scope.set} /></> : undefined} />
+          trailing={query() ? <><SearchStatusMark status={status()} scope={scope()} /><SearchInMenu mobile scope={scope()} scopes={props.searchScopes} onChange={scope.set} /></> : undefined} />
         {query() && props.searchFailure ? <Text accessibilityLiveRegion="polite" class={`px-2.5 pt-1 ${typography("micro")} text-muted-foreground`}>{props.searchFailure}</Text> : null}
       </View> : null}
       {isEmpty() ? <View testID={id("empty")} class="min-h-0 flex-1 items-center justify-center gap-3 px-6 text-center">

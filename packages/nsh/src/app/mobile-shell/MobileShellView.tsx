@@ -128,6 +128,7 @@ export function MobileShellView(props: MobileShellViewProps) {
 
   const sessions = mobileSessionsData({
     native: props.native,
+    isOpen: () => sessionsOpen(),
     onSelectSession: (sessionId) => {
       sessionsOpen.set(false);
       props.onSelectSession(sessionId);
@@ -291,6 +292,7 @@ export function MobileShellView(props: MobileShellViewProps) {
         clearAttentionFocus={sessions.clearAttentionFocus} settings={sessions.settings()} setSettings={sessions.setSettings}
         customSections={sessions.customSections()} setSectionHidden={sessions.setSectionHidden}
         canMarkAllRead={sessions.canMarkAllRead()} markAllRead={sessions.markAllRead} onSearchQueryChange={sessions.onSearchQueryChange}
+        searchScopes={sessions.searchScopes()} searchFailure={sessions.searchFailure()} resetMobileRows={sessions.resetMobileRows} closeRevealedRow={sessions.closeRevealedRow}
         onListActive={sessions.onListActive} subscribeDirectoryRequest={sessions.subscribeDirectoryRequest}
         sidebarProps={sessions.sidebarProps()} listProps={sessions.listProps()}
         renderProjectPicker={(picker) => <ProjectPicker {...picker} testID={id("add-project")} />}

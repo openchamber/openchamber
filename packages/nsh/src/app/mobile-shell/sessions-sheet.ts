@@ -1,13 +1,16 @@
-import { cleanup, platform, signal } from "nsh";
+import { cleanup, effect, platform, signal, untracked } from "nsh";
 import type { Accessor } from "nsh";
 
 import { getProjectLabel } from "@/apps/mobilePaths";
 import type { ProjectEntry } from "@/lib/api/types";
 import { normalizePath } from "@/lib/pathNormalization";
-import type { SearchScope } from "@/lib/search/omniQuery";
+import { searchScopeQuery, type SearchScope } from "@/lib/search/omniQuery";
 import { formatShortcutOnPlatform } from "@/lib/shortcuts/combo";
 import { getEffectiveShortcutCombo } from "@/lib/shortcuts/effectiveCombo";
 import { selectHasChats } from "@/apps/mobileSessionFields";
+import { useMobileSidebarRowsStore } from "@/apps/mobileSidebar/mobileSidebarState";
+import { effectiveSearchScope, useSearchScopes } from "@/components/search/searchScopes";
+import { useSearchFailureText } from "@/components/search/searchStatusText";
 import { sortProjectsByOrder } from "@/components/session/sidebar/list/projectSort";
 import { canAddSidebarSection, clearSidebarFocus, closePinListRequest, closePinToRequest, createPinListWithSection, requestNewPinList, setSidebarSectionHidden, useSidebarSectionsUiStore } from "@/components/session/sidebar/sections/sectionActions";
 import { SIDEBAR_PIN_LISTS_MAX } from "@/lib/sidebarSections";
@@ -18,6 +21,7 @@ import { useHasNativeSessionBanners } from "@/hooks/useHasNativeSessionBanners";
 import { updateDesktopSettings } from "@/lib/persistence";
 import { sessionEvents } from "@/lib/sessionEvents";
 import { refreshGlobalSessionsWhenShown, useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
+import { useConfigStore } from "@/stores/useConfigStore";
 import { useProjectsStore } from "@/stores/useProjectsStore";
 import { resolveSidebarGrouping, useSessionDisplayStore } from "@/stores/useSessionDisplayStore";
 import { useUIStore } from "@/stores/useUIStore";
@@ -50,6 +54,7 @@ type SheetSettings = NonNullable<MobileSessionsSheetProps["settings"]>;
 
 export type MobileSessionsInput = {
   native?: SidebarNative;
+  isOpen: () => boolean;
   onSelectSession?: (sessionId: string) => void;
   onNewSession?: (options: DraftOptions) => void;
   onProjectChange?: (projectId: string, path: string) => void;
@@ -73,7 +78,11 @@ export type MobileSessionsData = {
   setSectionHidden: (id: string, hidden: boolean) => void;
   canMarkAllRead: Accessor<boolean>;
   markAllRead: () => void;
-  onSearchQueryChange: (query: string) => void;
+  onSearchQueryChange: (query: string, scope: SearchScope) => void;
+  searchScopes: Accessor<readonly SearchScope[]>;
+  searchFailure: Accessor<string | null>;
+  closeRevealedRow: () => boolean;
+  resetMobileRows: () => void;
   onListActive: () => void;
   subscribeDirectoryRequest: NonNullable<MobileSessionsSheetProps["subscribeDirectoryRequest"]>;
 };
@@ -116,6 +125,9 @@ export function mobileSessionsData(input: MobileSessionsInput): MobileSessionsDa
   const shortcutOverrides = select(useUIStore, (state) => state.shortcutOverrides);
 
   const search = signal("");
+  const scope = signal<SearchScope>("everything");
+  const scopes = useHook(() => useSearchScopes());
+  const searchScope = () => effectiveSearchScope(scope(), scopes());
   const native = signal<SidebarNative | null>(input.native ?? null);
   if (!input.native) {
     let active = true;
@@ -137,11 +149,9 @@ export function mobileSessionsData(input: MobileSessionsInput): MobileSessionsDa
     activeProjectId,
     homeDirectory: () => filesystemHome()?.home ?? null,
     searching: () => search().trim().length > 0,
-    // The sheet exists only while shown. Its search has no scope picker yet (React's phone sheet has
-    // one), so it searches everything, React's default scope.
     isVisible: () => true,
     searchText: () => search().trim(),
-    searchScope: (): SearchScope => "everything",
+    searchScope,
     mobileVariant: () => true,
     view,
     onSessionSelected: input.onSelectSession,
@@ -150,6 +160,7 @@ export function mobileSessionsData(input: MobileSessionsInput): MobileSessionsDa
     openNewSessionDraft: openDraft,
   });
 
+  const searchFailure = useHook(() => useSearchFailureText(sidebar.searchStatus(), searchScopeQuery(searchScope()).searchIn === "messages"));
   const sheetProjects = memo(() => storedProjects().map(sheetProject), shallow);
   const manualOrder = select(useProjectsStore, (state) => state.manualProjectOrder);
   const manualProjects = memo(() => sortProjectsByOrder([...sheetProjects()], "manual", manualOrder()), shallow);
@@ -182,6 +193,14 @@ export function mobileSessionsData(input: MobileSessionsInput): MobileSessionsDa
   const refreshShown = () => {
     void refreshGlobalSessionsWhenShown(GLOBAL_SESSIONS_FULL_REFRESH_INTERVAL_MS).then(() => seedGlobalSessionStatusFromHost());
   };
+  const connectionPhase = select(useConfigStore, (state) => state.connectionPhase);
+  let previousPhase = untracked(connectionPhase);
+  effect(() => {
+    const phase = connectionPhase();
+    const reconnected = previousPhase === "reconnecting" && phase === "connected";
+    previousPhase = phase;
+    if (reconnected && untracked(input.isOpen)) refreshShown();
+  });
   const projectLabels = memo(() => new Map(sheetProjects().map((project) => [project.id, project.label])));
   const pinToRequest = select(useSidebarSectionsUiStore, (state) => state.pinToRequest);
   const pinListRequest = select(useSidebarSectionsUiStore, (state) => state.pinListRequest);
@@ -207,7 +226,12 @@ export function mobileSessionsData(input: MobileSessionsInput): MobileSessionsDa
       unresolvedWorktreeProjectPaths: NO_DIRECTORIES,
       projectView: view.state(),
     },
-    collection: { model: sidebar.model(), scrollerActions: sidebar.scrollerActions },
+    collection: {
+      model: sidebar.model(),
+      scrollerActions: sidebar.scrollerActions,
+      searchStatus: sidebar.searchStatus(),
+      searchTotalCount: sidebar.searchTotalCount(),
+    },
     actions: {
       ...actions,
       projectViewActions: view.actions,
@@ -265,7 +289,19 @@ export function mobileSessionsData(input: MobileSessionsInput): MobileSessionsDa
     setSectionHidden: setSidebarSectionHidden,
     canMarkAllRead: () => hasUnread() || hasBanners(),
     markAllRead: markAllSessionsViewed,
-    onSearchQueryChange: search.set,
+    onSearchQueryChange: (query, next) => {
+      search.set(query);
+      scope.set(next);
+    },
+    searchScopes: scopes,
+    searchFailure,
+    closeRevealedRow: () => {
+      const rows = useMobileSidebarRowsStore.getState();
+      if (!rows.revealedKey) return false;
+      rows.setRevealed(rows.revealedKey, false);
+      return true;
+    },
+    resetMobileRows: () => useMobileSidebarRowsStore.getState().reset(),
     onListActive: refreshShown,
     subscribeDirectoryRequest: (open) => sessionEvents.onDirectoryRequest(open),
   };
