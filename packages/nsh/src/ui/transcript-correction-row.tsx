@@ -32,10 +32,15 @@ export function TranscriptCorrectionRow(props: TranscriptCorrectionRowProps = {}
       testID={props.testID}
       checked={enabled()}
       onChange={(checked: boolean) => useConfigStore.getState().setSttCorrectTranscript(checked)}
-      label={t("settings.voice.page.field.correctTranscript")}
+      class="min-h-7 py-0"
+      label={
+        <Text testID={props.testID && `${props.testID}-label`} class="me-0.5 shrink text-[12.5px] leading-[18px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] font-normal text-foreground">
+          {t("settings.voice.page.field.correctTranscript")}
+        </Text>
+      }
       info={t("settings.voice.page.field.correctTranscriptInfo")}
       footer={enabled() ? (
-        <View class={`flex-row flex-wrap items-baseline gap-x-[3px] ${SETTINGS_HELPER_CLASS}`}>
+        <View class={`-ms-0.5 flex-row flex-wrap items-baseline gap-x-[3px] ${SETTINGS_HELPER_CLASS}`}>
           {props.smallModel === "unavailable" ? (
             <Text class="shrink">{t("settings.voice.page.field.correctTranscriptUnavailable")}</Text>
           ) : null}

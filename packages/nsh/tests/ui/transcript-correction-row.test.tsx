@@ -29,7 +29,8 @@ describe("TranscriptCorrectionRow", () => {
       const app = await openUnit(PREFIX, { colorScheme: scheme });
       const nodes: LayoutNode[] = react.nodes;
       for (const id of [`${OFF}-frame`, OFF, `${OFF}-checkbox`, `${OFF}-info`]) {
-        const expected = nodes.find((node) => node.testID === id);
+        // React's row takes no test id of its own. Its frame holds only the row, and the live row is as high as the frame and has no fill.
+        const expected = nodes.find((node) => node.testID === (id === OFF ? `${OFF}-frame` : id));
         expect(expected).toBeDefined();
         expect(app.count(selector(id))).toBe(1);
         expectReactBox({ id, height: app.layout(selector(id))?.height }, { id, height: expected?.bounds.height });

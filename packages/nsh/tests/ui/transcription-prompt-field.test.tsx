@@ -15,8 +15,10 @@ import type { ReferenceDump } from "../helpers/react-reference";
 const unit = "transcription-prompt-field";
 const base = `${unit}-base`;
 const field = `id:${base}-field`;
-const hint = `id:${base}-section-info`;
-const tooltip = `${hint}-tooltip`;
+/** The shared info hint names its button and its popup after the row's info id. */
+const nshID = (id: string) => id.replace(/-section-info-tooltip$/, "-section-info-popup").replace(/-section-info$/, "-section-info-trigger");
+const hint = `id:${nshID(`${base}-section-info`)}`;
+const tooltip = `id:${nshID(`${base}-section-info-tooltip`)}`;
 const rtl = `${unit}-rtl`;
 
 const references: ReadonlyArray<{
@@ -37,9 +39,9 @@ async function play(app: App, name: string) {
   for (const step of interaction.steps) {
     if ("type" in step && step.type !== undefined) await app.type(`id:${step.type}`, step.text);
     if ("key" in step && step.key !== undefined) await app.keyboard.press(step.key.toLowerCase());
-    if ("hover" in step && step.hover !== undefined) await app.hover(`id:${step.hover}`);
-    if ("press" in step && step.press !== undefined) await app.press(`id:${step.press}`);
-    if ("waitFor" in step && step.waitFor !== undefined) await app.waitFor(`id:${step.waitFor}`);
+    if ("hover" in step && step.hover !== undefined) await app.hover(`id:${nshID(step.hover)}`);
+    if ("press" in step && step.press !== undefined) await app.press(`id:${nshID(step.press)}`);
+    if ("waitFor" in step && step.waitFor !== undefined) await app.waitFor(`id:${nshID(step.waitFor)}`);
   }
 }
 
@@ -54,7 +56,7 @@ describe("TranscriptionPromptField", () => {
         }
         expect(app.value(`id:${state.id}-field`)).toBe(state.props.sttPrompt ?? "");
       }
-      expectReferenceBoxes(app, dump);
+      expectReferenceBoxes(app, { nodes: dump.nodes.map((node) => ({ ...node, testID: nshID(node.testID) })) });
       for (const node of dump.nodes) {
         if (!node.text) continue;
         if (node.testID.endsWith("-field")) expect(app.value(`id:${node.testID}`)).toBe(node.text);
@@ -141,7 +143,7 @@ describe("TranscriptionPromptField", () => {
     await play(app, "hint-outside");
     await app.waitUntil(() => !app.shows(tooltip));
     expect(app.accessibility(hint)?.expanded).toBe(false);
-    expect(app.accessibility(`id:${unit}-narrow-section-info`)?.expanded).toBe(true);
+    expect(app.accessibility(`id:${unit}-narrow-section-info-trigger`)?.expanded).toBe(true);
   });
 
   test("Escape dismisses the hint and Tab moves from it to the textbox", async () => {
