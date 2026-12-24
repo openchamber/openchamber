@@ -112,7 +112,6 @@ function TimezoneSelect(props: { value: string; options: readonly string[]; onCh
       options={options()}
       value={props.value}
       onValueChange={props.onChange}
-      fitContent
       triggerClass="w-fit max-w-full"
     />
   );
@@ -589,7 +588,6 @@ export function ScheduledTaskEditorDialog(props: ScheduledTaskEditorDialogProps)
               label={t("sessions.scheduledTasks.editor.scheduleType.label")}
               options={scheduleKinds.map((kind) => ({ value: kind, title: scheduleKindLabel(kind) }))}
               value={schedule.kind}
-              fitContent
               triggerClass="w-fit max-w-full"
               onValueChange={(value: string) => {
                 if (!isScheduleKind(value)) return;
@@ -685,7 +683,6 @@ export function ScheduledTaskEditorDialog(props: ScheduledTaskEditorDialogProps)
                   ]}
                   value={selectedVariantValue}
                   disabled={!hasVariantOptions}
-                  fitContent
                   triggerClass="w-fit max-w-full"
                   onValueChange={(value: string) => update((prev) => ({
                     ...prev,

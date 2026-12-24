@@ -103,7 +103,6 @@ export function InstallConflictsDialog(props: InstallConflictsDialogProps) {
                         label={decisionLabel(choice())}
                         options={options()}
                         align="end"
-                        fitContent
                         triggerClass="w-fit"
                         popupClass="min-w-[128px]"
                         renderValue={(option) => <Text class="min-w-0 shrink whitespace-nowrap capitalize">{option?.title}</Text>}

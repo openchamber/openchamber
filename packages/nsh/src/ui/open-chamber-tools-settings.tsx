@@ -316,7 +316,7 @@ export function OpenChamberToolsSettings(props: OpenChamberToolsSettingsProps) {
       value && !imageModelKnown() && imageModels().status === "ready"
         ? [{ value, title: t("settings.openchamber.tools.imageModel.unavailable", { model: value }), disabled: true }]
         : [];
-    return [...unavailable, ...imageModelOptions().map((model) => ({ value: model.value, title: model.name }))];
+    return [...unavailable, ...imageModelOptions().map((model) => ({ value: model.value, title: model.name, rowText: `${model.name} ${model.providerID}` }))];
   };
 
   const renderImageOption = (option: SelectOption) => {

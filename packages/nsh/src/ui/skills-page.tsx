@@ -426,7 +426,7 @@ function SkillsInstalledPage(props: SkillsPageProps) {
                 <Input testID={part(props.testID, "name")} size="compact" class="w-40 px-2" value={draftName()}
                   onChange={(value) => draftName.set(value.toLowerCase().replace(/\s+/g, "-"))}
                   placeholder={t("settings.skills.page.field.skillNamePlaceholder")} />
-                <Select testID={part(props.testID, "location")} label={t("settings.skills.page.field.skillNameLocation")} align="start" fitContent
+                <Select testID={part(props.testID, "location")} label={t("settings.skills.page.field.skillNameLocation")} align="start"
                   options={locationOptions()} value={draftLocation()} onValueChange={locationSelect}
                   renderValue={() => <View class="flex-row items-center gap-1.5">{locationIcons(draftLocation())}</View>}
                   renderOption={(option) => {

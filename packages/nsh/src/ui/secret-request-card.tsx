@@ -276,7 +276,7 @@ export function SecretRunCard(props: CardProps & { run: RequestedSecretRun }) {
                   <>
                     <SecretInput testID={id} label={field.label} placeholder={field.placeholder} value={values()[field.env] ?? ""}
                       onChange={(value) => values.set({ ...values(), [field.env]: value })} onSubmit={submit} disabled={busy()} />
-                    <Select testID={childID(id, "keep")} label={t("chat.secretRun.keepLabel")} fitContent triggerClass="h-7 px-2 text-muted-foreground"
+                    <Select testID={childID(id, "keep")} label={t("chat.secretRun.keepLabel")} triggerClass="h-7 px-2 text-muted-foreground"
                       disabled={busy()} value={keep()[field.env] ?? "once"} options={options().map((value) => ({ value, title: t(keepKeys[value]) }))}
                       onValueChange={(value) => {
                         const choice = options().find((option) => option === value);

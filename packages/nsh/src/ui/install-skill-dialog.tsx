@@ -219,7 +219,6 @@ export function InstallSkillDialog(props: InstallSkillDialogProps) {
                   options={locationOptions()}
                   value={location()}
                   align="start"
-                  fitContent
                   onValueChange={(value) => {
                     const selected = SKILL_LOCATION_OPTIONS.find((option) => option.value === value);
                     if (!selected) return;
@@ -263,7 +262,6 @@ export function InstallSkillDialog(props: InstallSkillDialogProps) {
                       placeholder={t("settings.skills.catalog.installSkill.field.chooseProjectPlaceholder")}
                       disabled={projects().length === 1}
                       align="start"
-                      fitContent
                       onValueChange={(value) => targetProjectId.set(value)}
                     />
                   )}

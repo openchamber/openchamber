@@ -457,7 +457,7 @@ function ScopedPullRequest({ input, directory, branch, scope }: ScopeProps) {
     <Icon name="arrow-right" class="size-3.5 text-muted-foreground rtl:rotate-180" />
     {upstream() ? <Text class={`min-w-0 shrink truncate ${META}`}>{joinProjectPath(upstream()?.owner ?? "", upstream()?.name ?? "")}</Text> : null}
     {baseBranches().length ? <Hint label={text("gitView.pr.field.baseBranch")}>
-      <Select testID={part("base")} label={text("gitView.pr.field.baseBranch")} value={form().base} placeholder={text("gitView.pr.placeholder.selectBaseBranch")} fitContent
+      <Select testID={part("base")} label={text("gitView.pr.field.baseBranch")} value={form().base} placeholder={text("gitView.pr.placeholder.selectBaseBranch")}
         options={baseBranches().map((value) => ({ value, title: value }))} onValueChange={setBase} />
     </Hint> : <Input testID={part("base-input")} value={form().base} onChange={setBase} size="compact" class="w-32" placeholder={text("gitView.pr.placeholder.main")} label={text("gitView.pr.field.baseBranch")} />}
     <View class="ms-auto shrink-0 flex-row items-center gap-0.5">{repoUrl() ? repoButton(repoUrl() ?? "", true) : null}{refreshButton()}</View>

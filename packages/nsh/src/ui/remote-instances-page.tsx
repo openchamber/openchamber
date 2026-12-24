@@ -178,7 +178,7 @@ function SshSettingsGroup(props: { group: SshGroup; testID?: string }) {
           control = <NumberInput testID={id} label={field.label} value={field.value} min={field.min} max={field.max} step={1} emptyLabel={field.emptyLabel} onClear={field.clear} disabled={field.disabled} onValueChange={field.set} />;
           break;
         case "select":
-          control = <Select testID={id} label={field.label} value={field.value} options={field.choices} disabled={field.disabled} onValueChange={field.set} fitContent />;
+          control = <Select testID={id} label={field.label} value={field.value} options={field.choices} disabled={field.disabled} onValueChange={field.set} />;
           break;
         case "switch":
           control = <Switch testID={id} label={field.label} checked={field.value} disabled={field.disabled} onChange={field.set} />;

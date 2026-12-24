@@ -360,7 +360,6 @@ function WorkbookView(props: WorkbookInputs & {
                 options={sheets.map((entry, at) => ({ value: String(at), title: entry.name }))}
                 value={String(index)}
                 triggerClass="max-w-48"
-                fitContent
                 onValueChange={(next) => selected.set(Number(next))}
               />
             ) : null}

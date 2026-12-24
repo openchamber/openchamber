@@ -358,7 +358,6 @@ export function AddCatalogDialog(props: AddCatalogDialogProps) {
                     invalidateScan();
                   }}
                   align="start"
-                  fitContent
                   fitMaxWidth={320}
                   renderOption={renderIdentityOption}
                 />

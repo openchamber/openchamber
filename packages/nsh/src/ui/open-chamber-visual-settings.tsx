@@ -139,7 +139,7 @@ function FontPicker(props: {
       description={custom() ? t("settings.openchamber.visual.field.customFontHint") : undefined} descriptionPlacement="after"
     >
       <Select
-        testID={props.testID} label={props.selectLabel} value={props.value} triggerClass={SETTINGS_SELECT_TRIGGER_CLASS} fitContent
+        testID={props.testID} label={props.selectLabel} value={props.value} triggerClass={SETTINGS_SELECT_TRIGGER_CLASS}
         popupClass={props.popupClass}
         options={[
           ...props.options.map((option) => ({ value: option.id, title: fontOptionLabel(option, translate) ?? option.id, disabled: props.blocked && Boolean(option.source) })),

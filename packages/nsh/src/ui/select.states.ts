@@ -1,4 +1,4 @@
-export type SelectOption = { value: string; title: string; disabled?: boolean; group?: string };
+export type SelectOption = { value: string; title: string; disabled?: boolean; group?: string; rowText?: string };
 
 export const selectOptions: SelectOption[] = [
   { value: "anthropic", title: "Anthropic", group: "Cloud" },

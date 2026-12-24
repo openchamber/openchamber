@@ -308,7 +308,6 @@ export function DesktopAppSettings(props: DesktopAppSettingsProps) {
         disabled={savingKeepAwake()}
         triggerClass={SETTINGS_SELECT_ROW_TRIGGER_CLASS}
         align="end"
-        fitContent
       />
     </SettingsFieldRow>
   );

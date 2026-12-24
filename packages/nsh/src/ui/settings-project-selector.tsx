@@ -8,6 +8,7 @@ import type { Theme } from "@/types/theme";
 
 import { t } from "../lib/i18n";
 import { select } from "../state/bind";
+import { projectRowText } from "./draft-project-label";
 import { ProjectLabel, ProjectPickerSheet } from "./draft-target-selectors";
 import { DropdownTrigger } from "./dropdown-trigger/dropdown-trigger";
 import { FOCUS_FILL } from "./focus";
@@ -49,7 +50,7 @@ export function SettingsProjectSelector(props: SettingsProjectSelectorProps) {
   };
   const label = () => t("settings.shared.projectSelector.switchProjectAria");
   const projectLabel = (project: DraftTargetProject) => <ProjectLabel project={project} theme={theme()} />;
-  const options = (): SelectOption[] => projects().map((project) => ({ value: project.id, title: project.label?.trim() || project.path }));
+  const options = (): SelectOption[] => projects().map((project) => ({ value: project.id, title: project.label?.trim() || project.path, rowText: projectRowText(project) }));
   const renderOption = (option: SelectOption) => {
     const project = projects().find((candidate) => candidate.id === option.value);
     return project ? <View class="max-w-[24rem] shrink">{projectLabel(project)}</View> : null;

@@ -241,7 +241,6 @@ function SnippetEditor(props: {
                 options={scopeOptions()}
                 onValueChange={(value) => updateForm({ scope: value === "project" ? "project" : "global" })}
                 align="end"
-                fitContent
                 popupClass="min-w-32"
                 renderValue={() => (
                   <Text class="min-w-0 shrink whitespace-nowrap text-foreground">{t(form().scope === "project" ? "settings.common.scope.project" : "settings.common.scope.global")}</Text>

@@ -82,11 +82,13 @@ function UploadedIcon(props: { src: string | ImageAsset; fallback: () => JSX.Ele
   );
 }
 
+export function projectRowText(project: ProjectLabelProps["project"]): string {
+  return project.label?.trim() || splitRelativePath(project.path.replace(/\/+$/, "")).name || "/";
+}
+
 export function ProjectLabel(props: ProjectLabelProps) {
   const folded = () => props.labelClassName?.split(/\s+/).includes("sr-only") === true;
-  const label = () => props.projectDisplayLabel ?? (
-    props.project.label?.trim() || splitRelativePath(props.project.path.replace(/\/+$/, "")).name || "/"
-  );
+  const label = () => props.projectDisplayLabel ?? projectRowText(props.project);
   return (
     <View
       testID={props.testID}

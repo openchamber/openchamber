@@ -555,7 +555,6 @@ export function AgentsPage(props: AgentsPageProps) {
                   onValueChange={(value) => draftScope.set(value === "project" ? "project" : "user")}
                   disabled={!formReady()}
                   align="end"
-                  fitContent
                   triggerClass="w-fit min-w-[100px]"
                   options={[
                     { value: "user", title: t("settings.common.scope.global") },
