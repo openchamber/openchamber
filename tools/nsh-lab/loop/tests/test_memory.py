@@ -104,6 +104,13 @@ class MemoryTests(unittest.TestCase):
         self.assertEqual(self.line.usual("pair", "new"), (0.9, 4, 80))
         self.assertEqual(self.line.usual("pair", "chat")[0], 5)
         self.assertEqual(self.line.usual("pair", "small")[0], 0.5)
+        self.past("pair", *((f"p{n}", 3 + n % 2, 2, 1) for n in range(10)))
+        rows = [{**row, "sides": 2 + number % 2} for number, row in enumerate(self.line.past("pair"))]
+        (self.line.history / "pair.json").write_text(json.dumps(rows))
+        self.assertEqual([self.line.usual("pair", "new", sides)[0] for sides in (None, 1, 2, 3)], [4, 4, 3, 4], "one side is not known yet")
+        for before, need in ((None, 4.8), (1, 4.8), (2, 4.8), (3, 3)):
+            (self.line.history / "pair.json").write_text(json.dumps([{**rows[0], "place": "chat", "peak": 4.8, "sides": before}, *rows]))
+            self.assertEqual(self.line.usual("pair", "chat", 2)[0], need, before)
         self.past("pair", *((f"p{n}", 1, 32, 1) for n in range(9)))
         self.assertEqual(self.line.usual("pair", "new")[1], 16)
 

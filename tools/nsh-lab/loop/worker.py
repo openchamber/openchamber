@@ -1174,6 +1174,7 @@ def pair(place, arguments):
     if not set(sides) <= set(SIDES) or len(set(sides)) < len(sides):
         sys.exit(f"Sides are {', '.join(SIDES)}, each once at most")
     stop_unit(f"{place.unit}-pages", *place.stands())
+    place.sides = len(sides)
     try:
         stale = place.read().get("shown") != place.read()["tree"] or place.read().get("fast")
         # Cargo needs more memory than the servers leave, so it goes first and alone.
