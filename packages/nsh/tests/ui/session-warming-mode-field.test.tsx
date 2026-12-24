@@ -66,7 +66,7 @@ describe("SessionWarmingModeField", () => {
   test("unavailable per-session settings still allow turning global warming off", async () => {
     const app = await openUnit(`${SESSION_WARMING_FIELD_ID}-unavailable`);
     await app.waitUntil(() => app.enabled("label:Off"));
-    expect(app.accessibility("label:All sessions")?.pressed).toBe(true);
+    expect(app.accessibility("label:All sessions")?.pressed).toBe("true");
     expect(app.accessibility("label:Chosen sessions")?.disabled).toBe(true);
     expect(app.enabled(duration)).toBe(false);
     await app.press("label:Off");

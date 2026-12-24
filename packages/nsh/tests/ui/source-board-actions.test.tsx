@@ -160,7 +160,7 @@ describe("merging", () => {
     const app = await openUnit("source-board-actions");
     await app.press("id:board-merge-merge-method");
     await app.waitFor("id:board-merge-merge-method-rebase");
-    expect(app.accessibility("id:board-merge-merge-method-squash")?.checked).toBe(true);
+    expect(app.accessibility("id:board-merge-merge-method-squash")?.checked).toBe("true");
     expect(app.shows("id:board-merge-merge-method-merge")).toBe(true);
     await app.press("id:board-merge-merge-method-rebase");
     expect(probeCount(app, "board-merge:remember:rebase")).toBe(1);

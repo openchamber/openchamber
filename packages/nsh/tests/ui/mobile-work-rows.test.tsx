@@ -32,12 +32,12 @@ test("opening and expanding a worktree call different actions with the right ide
   const app = await open("work");
   const id = `${unit}-work`;
   expect(app.accessibility(`id:${id}-open`)).toMatchObject({ role: "button", name: t("sessions.sidebar.work.openAria", { label: "Review changes" }) });
-  expect(app.accessibility(`id:${id}-expand`)?.expanded).toBe("false");
+  expect(app.accessibility(`id:${id}-expand`)?.expanded).toBe(false);
   await app.press(`id:${id}-open`);
   expect(probeCount(app, `${id}:open:session-work`)).toBe(1);
   await app.press(`id:${id}-expand`);
   expect(probeCount(app, `${id}:toggle:group-work`)).toBe(1);
-  expect(app.accessibility(`id:${id}-expand`)?.expanded).toBe("true");
+  expect(app.accessibility(`id:${id}-expand`)?.expanded).toBe(true);
 });
 
 test("empty work and runs have no disclosure", async () => {
@@ -55,7 +55,7 @@ test("a run discloses its exact parent key and retains the one-lane label", asyn
   expect(app.texts()).toContain(t("sessions.sidebar.run.laneCountSingle", { count: 1 }));
   await app.press(`id:${id}-expand`);
   expect(probeCount(app, `${id}:toggle:expand-run-single`)).toBe(1);
-  expect(app.accessibility(`id:${id}-expand`)?.expanded).toBe("false");
+  expect(app.accessibility(`id:${id}-expand`)?.expanded).toBe(false);
 });
 
 test("Escape cancels rename and restores the original run title", async () => {

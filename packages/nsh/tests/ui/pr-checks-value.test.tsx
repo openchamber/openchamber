@@ -46,7 +46,7 @@ describe("PrChecksValue", () => {
     const opacity = (id: string) => app.viewStyle(`id:${id}-dot`)?.opacity;
     expect(opacity("pr-checks-value-running")).toBe(1);
     await app.wait(1000);
-    expect(opacity("pr-checks-value-running")).toBe(0.4);
+    expect(opacity("pr-checks-value-running")).toBe(Math.fround(0.4));
     expect(opacity("pr-checks-value-passed")).toBe(1);
     expect(opacity("pr-checks-value-none-passed")).toBe(1);
     await app.wait(1000);

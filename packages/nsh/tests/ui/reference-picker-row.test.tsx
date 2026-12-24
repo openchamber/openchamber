@@ -53,7 +53,7 @@ describe("ReferencePickerRow", () => {
     await app.press(box);
     expect(probeCount(app, "toggle:reference-picker-row-unchecked")).toBe(1);
     expect(probeCount(app, "highlight:reference-picker-row-unchecked")).toBe(0);
-    expect(app.accessibility(box)?.checked).toBe(true);
+    expect(app.accessibility(box)?.checked).toBe("true");
     expect(app.count("id:reference-picker-row-issue-checkbox")).toBe(0);
   });
 

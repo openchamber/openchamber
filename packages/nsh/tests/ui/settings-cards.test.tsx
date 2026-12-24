@@ -155,7 +155,7 @@ describe("SettingsCards", () => {
 
   test("a muted card dims its icon and texts, not its tile", async () => {
     const app = await openUnit("settings-cards");
-    expect(app.viewStyle("id:card-muted-icon")?.opacity).toBe(0.6);
+    expect(app.viewStyle("id:card-muted-icon")?.opacity).toBe(Math.fround(0.6));
     expect(app.viewStyle("id:card-muted-card")?.opacity ?? 1).toBe(1);
   });
 

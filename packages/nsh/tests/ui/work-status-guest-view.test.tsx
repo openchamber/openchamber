@@ -44,7 +44,7 @@ describe("GuestStatusViewBody", () => {
     expect(texts).toContain("The extension's service sent something the app can't show.");
     expect(texts).toContain("Nothing to show yet");
     expect(app.shows("id:guest-view-stale-failure")).toBe(true);
-    expect(app.viewStyle("id:guest-view-stale")?.opacity).toBe(0.6);
+    expect(app.viewStyle("id:guest-view-stale")?.opacity).toBe(Math.fround(0.6));
   });
 
   test("draws the service view and keeps no web content", async () => {

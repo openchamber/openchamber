@@ -64,7 +64,7 @@ describe("ReplyUiBlock", () => {
           await app.waitFor(`${frame("ready")} >> text:Sent`);
           expectAnswer(app, "ready", { picks: [{ button: "Confirm reply", value: "plan" }], values: {}, skipped: [] },
             "The user answered the UI block in your previous reply:\n- plan: Confirm reply");
-          expect(app.accessibility(control("ready", "Confirm reply"))).toMatchObject({ role: "button", pressed: true, disabled: true });
+          expect(app.accessibility(control("ready", "Confirm reply"))).toMatchObject({ role: "button", pressed: "true", disabled: true });
           break;
         case "reply-ui-block-delivery-error":
           await app.waitFor(`${frame("retry")} >> text:Not sent. Try again.`);
@@ -106,7 +106,7 @@ describe("ReplyUiBlock", () => {
       await expect(app.press(button)).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
       expect(probeCount(app, `${unit}-${stateName}`)).toBe(0);
     }
-    expect(app.accessibility(control("answered", "Previous reply"))?.pressed).toBe(true);
+    expect(app.accessibility(control("answered", "Previous reply"))?.pressed).toBe("true");
     expect(app.shows(`${frame("answered")} >> text:Sent`)).toBe(true);
   });
 

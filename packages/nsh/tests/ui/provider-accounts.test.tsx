@@ -56,7 +56,7 @@ describe("ProviderAccounts", () => {
 
   test("an unused account is dimmed and offers no Use", async () => {
     const app = await openUnit("provider-accounts");
-    expect(app.viewStyle(`id:${row("unused", PERSONAL)}`)?.opacity).toBe(0.6);
+    expect(app.viewStyle(`id:${row("unused", PERSONAL)}`)?.opacity).toBe(Math.fround(0.6));
     expect(app.count(`id:${row("unused", PERSONAL)}-use`)).toBe(0);
   });
 

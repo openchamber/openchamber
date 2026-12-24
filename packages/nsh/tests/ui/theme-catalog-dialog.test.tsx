@@ -72,7 +72,7 @@ describe("ThemeCatalogDialog", () => {
     expect(probeCount(app, `${ID}:package:${RESULT}`)).toBe(1);
     expect(app.accessibility(`id:${ID}-variant-${MOCHA}`)?.role).toBe("checkbox");
     expect(app.accessibility(`id:${ID}-variant-${MOCHA}`)).toMatchObject({ name: "Catppuccin Mocha", disabled: false });
-    expect(app.accessibility(`id:${ID}-variant-${MOCHA}`)?.checked).toBe(true);
+    expect(app.accessibility(`id:${ID}-variant-${MOCHA}`)?.checked).toBe("true");
     expect(app.texts()).toContain("This file is not a supported VS Code color theme.");
     expect(app.accessibility(`id:${ID}-variant-3:themes/broken.json`)?.disabled).toBe(true);
     expect(app.texts()).toContain("Catppuccin for VSCode");
@@ -84,9 +84,9 @@ describe("ThemeCatalogDialog", () => {
     await openPackage(app, ID);
     await app.waitUntil(() => app.count(`id:${ID}-variant-${MOCHA}`) === 1);
     await app.press(`id:${ID}-variant-${MOCHA}`);
-    expect(app.accessibility(`id:${ID}-variant-${MOCHA}`)?.checked).toBe(false);
+    expect(app.accessibility(`id:${ID}-variant-${MOCHA}`)?.checked).toBe("false");
     await app.press(`id:${ID}-select-all`);
-    expect(app.accessibility(`id:${ID}-variant-${MOCHA}`)?.checked).toBe(true);
+    expect(app.accessibility(`id:${ID}-variant-${MOCHA}`)?.checked).toBe("true");
     await app.press(`id:${ID}-select-all`);
     expect(app.accessibility(`id:${ID}-import`)?.disabled).toBe(true);
   });
@@ -112,7 +112,7 @@ describe("ThemeCatalogDialog", () => {
     await app.waitUntil(() => app.count(`id:${unit}-import`) === 1);
     await app.press(`id:${unit}-import`);
     await app.waitUntil(() => app.texts().includes("Some themes could not be saved. Successful imports were kept. You can retry the remaining variants."));
-    expect(app.accessibility(`id:${unit}-variant-${LATTE}`)?.checked).toBe(true);
+    expect(app.accessibility(`id:${unit}-variant-${LATTE}`)?.checked).toBe("true");
   });
 
   test("a package that is loading or failed shows a skeleton or the error, and Back returns to the search", async () => {
