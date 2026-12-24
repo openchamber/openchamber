@@ -266,11 +266,11 @@ def send(commit, gate):
         env={"GIT_SSH_COMMAND": shlex.join(settings["ssh"])})
 
 
-def verify(commit, parent, output=None):
+def verify(commit, parent, output=None, check=False):
     """The worker's exit code; its report goes to `output` or to the terminal."""
     gate = gate_base(commit, parent)
     send(commit, gate)
-    return worker("verify", commit, parent, gate, output=output).returncode
+    return worker("verify", commit, parent, gate, *(["check"] if check else []), output=output).returncode
 
 
 def screenshot(commit, target):
@@ -635,10 +635,10 @@ def news(_):
         seen.write_text(repr(notes[-1]["at"]))
 
 
-def build(head, tip, said):
+def build(head, tip, said, check=False):
     """`verify`, when the server may be out of reach: that is no fault of the changes, and the round goes on."""
     try:
-        return verify(head, tip, said)
+        return verify(head, tip, said, check)
     except Refused as error:
         said.write(f"{error}\n".encode())
         return 255
@@ -665,7 +665,7 @@ def lead(_):
     log = QUEUE / "rounds" / f"{head}.log"
     log.parent.mkdir(exist_ok=True)
     with log.open("wb") as output:
-        code = build(head, tip, output)
+        code = build(head, tip, output, members[0].check)
     report = log.read_text(errors="replace")
     outcome = "failed"
     if code in (75, 255):

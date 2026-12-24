@@ -1121,6 +1121,7 @@ def share(last, stage):
     is still younger. An output can now look older than an input that changed without changing it. Cargo and `tsc -b` go by such
     times and would do that work again in every new place, so Cargo's output and the type checker's records keep their own files."""
     saved = 0
+    # A stage begins as a copy of the last tip, so most files have its times to the nanosecond, and those are not read. Whole seconds prove nothing: Git writes them.
     for folder, folders, names in os.walk(stage):
         inside = Path(folder).relative_to(stage)
         if inside == Path("files"):
@@ -1137,7 +1138,8 @@ def share(last, stage):
                 here, there = new.lstat(), old.lstat()
                 same = all(getattr(here, part) == getattr(there, part) for part in ("st_size", "st_mode", "st_uid", "st_gid"))
                 if not (same and here.st_size and stat.S_ISREG(here.st_mode) and here.st_ino != there.st_ino
-                        and there.st_mtime_ns <= here.st_mtime_ns and filecmp.cmp(new, old, shallow=False)):
+                        and there.st_mtime_ns <= here.st_mtime_ns and (
+                        there.st_mtime_ns == here.st_mtime_ns and here.st_mtime_ns % 10**9 or filecmp.cmp(new, old, shallow=False))):
                     continue
                 linked.unlink(missing_ok=True)
                 os.link(old, linked)
@@ -1151,8 +1153,179 @@ def share(last, stage):
     return saved
 
 
+# What a place takes over from its author without a build. Everything else, such as packages/ui, needs the whole one.
+PLAIN = re.compile(r"(?:tools/nsh-lab|docs|\.agents)/.+|(?:[^/]+/)*[^/]+\.md"
+                   r"|packages/nsh/(?:src|harness|tools)/.+\.(?:tsx?|m?js|json|py|xz)|packages/nsh/(?:tests|snapshots|units|reference)/.+")
+# What makes the translations, and what our Rust takes into itself.
+COMPILED = ("packages/nsh/tools/i18n/", "packages/nsh/tests/fixtures/transcript-small/")
+
+
+def plain_changes(git, last, commit):
+    """What landed between two tips, or None if some of it has to be compiled or generated."""
+    paths = subprocess.run([*git, "diff", "--no-renames", "--name-only", "-z", last, commit], stdout=subprocess.PIPE, check=True).stdout
+    paths = os.fsdecode(paths).split("\0")[:-1]
+    # Cargo knows the folder of our Rust by these names too, but nobody compiles a document.
+    if all(PLAIN.fullmatch(path) and not path.startswith(COMPILED) and not path.endswith("package.json") for path in paths):
+        return paths
+    return None
+
+
+def refit(git, commit, stage, place, source, units):
+    """Makes the stage from the last tip and what landed since, as a place does with an edit. Most landings change no Rust, and a
+    package of the same Rust takes minutes that nothing here needs. Whether that was possible."""
+    if not (TIPS / "current").exists():
+        return False
+    last = current_tip()
+    paths = plain_changes(git, last, commit)
+    if paths is None:
+        return False
+    line.enter("tip", place, units)
+    old = TIPS / last
+    stage.mkdir()
+    # A copy: the overlay would write through a link into the last tip. As root, for the marks of deleted files.
+    subprocess.run(["sudo", "-n", "cp", "-a", "--reflink=auto", str(old / "files"), str(stage / "files")], check=True)
+    # Its files belong to root, are replaced and never written, so here links are safe. A place takes them the same way.
+    subprocess.run(["sudo", "-n", "cp", "-al", str(old / "site"), str(stage / "site")], check=True)
+    shutil.copy(old / "layers.json", stage / "layers.json")
+    place.save(below=json.loads((stage / "layers.json").read_text()))
+    place.mount()
+    there = set(os.fsdecode(subprocess.run([*git, "ls-tree", "-r", "--name-only", "-z", commit], stdout=subprocess.PIPE, check=True).stdout).split("\0"))
+    files = source / "files"
+    files.mkdir(parents=True)
+    brought = [path for path in paths if path in there]
+    if brought:
+        # Through a list, because a landing can change more files than a command line holds.
+        (source / "index").unlink(missing_ok=True)
+        own = {**os.environ, "GIT_INDEX_FILE": str(source / "index")}
+        subprocess.run([*git, "read-tree", commit], env=own, check=True)
+        subprocess.run([*git, "--work-tree", str(files), "checkout-index", "-f", "-z", "--stdin"], input=b"".join(os.fsencode(path) + b"\0" for path in brought), env=own, check=True)
+    (source / "gone").write_bytes(b"".join(os.fsencode(path) + b"\0" for path in paths if path not in there))
+    place.quiet("take", f"""set -e
+xargs -0r rm -f -- < {source}/gone
+xargs -0r dirname -z -- < {source}/gone | sort -zu | xargs -0r rmdir -p --ignore-fail-on-non-empty -- 2>/dev/null || true
+find {files} -type f -exec touch {{}} +
+rsync -rlpt --ignore-times --force {files}/ ./""")
+    site, generation = stage / "site", f"r{time.time_ns() // 10**6:x}"
+    # The types use one processor and the bundle a few, so they go together.
+    seconds = place.quiet("bundle", f"""{TYPES} & types=$!
+{TOOLS}/live_bundle {NSH}/bundle.tsx {NSH}/.nsh/rust-describe/description.json {site}/{generation} || {{ wait $types; exit 1; }}
+wait $types""")
+    if new := new_parts(site, generation) or sorted(set(paths) & {f"packages/nsh/{asset}" for asset in page_app(site)["assets"]}):
+        print(f"The last tip's package lacks {', '.join(new[:5])}", flush=True)
+        place.close()
+        return False
+    publish(site, (site / "index.html").read_text(), generation)
+    template(place, stage)
+    for path in site.glob("r*"):
+        if path.is_dir() and re.fullmatch(r"r[0-9a-f]{11}", path.name) and path.name != generation:
+            subprocess.run(["sudo", "-n", "rm", "-rf", "--one-file-system", str(path)], check=True)
+    print(f"From the last tip with {len(paths)} changed files, nothing compiled. Bundle and types {seconds:.0f}s", flush=True)
+    return True
+
+
+# NSH links into a page's runtime only what the app names. These words count besides its imports (NativeUse in nsh-bundler).
+NAMED = re.compile(r"""["'`.](shader|shadereffect|shadertransition|screeneffect|screentransition|transitionShader|scrollbar|webview|video|image|onFileDrop)\b|"""
+                   r"""\b(transitionShader|scrollbar|onFileDrop|WebSocket|crypto|Crypto|CryptoKey|SubtleCrypto)\b""")
+
+
+def page_app(site):
+    return json.loads(re.search(r'<script[^>]*id="nsh-app"[^>]*>([\s\S]*?)</script>', (site / "index.html").read_text())[1])
+
+
+def new_parts(site, generation):
+    """What the new bundle needs and the package it goes into may lack."""
+    app, bundle = page_app(site), json.loads((site / generation / "bundle.json").read_text())
+
+    def parts(exports, scripts):
+        words = {word for script in scripts for match in NAMED.finditer((site / script).read_text()) for word in match.groups() if word}
+        return words | {f"{name} of {module}" for module, names in exports.items() for name in names}
+
+    code = [path for path in map(str, bundle["watchFiles"]) if "/packages/nsh/src/" in path and not path.endswith((".ts", ".tsx", ".js", ".mjs", ".json"))]
+    return sorted(parts(bundle["nativeExports"], [f"{generation}/{name}" for name in ("bundle.js", *bundle["chunks"])])
+                  - parts(app["nativeExports"], [app["code"], *app["chunks"].values()])
+                  | {asset for asset in (path.split("/packages/nsh/", 1)[1] for path in code) if asset not in app["assets"]})
+
+
+def template(place, stage):
+    shutil.rmtree(stage / "template", ignore_errors=True)
+    place.quiet("template", f"python3 -B {KIT}/literals.py {TOOLS}/live_bundle {stage}/template", NSH)
+
+
+TYPES = f"(cd {NSH} && ../../node_modules/.bin/tsc --noEmit --incremental --tsBuildInfoFile .nsh/loop.tsbuildinfo -p tsconfig.json || true)"
+
+
+# GiB of a new layer of compiled Rust. Measured on 24 December.
+LAYER = 10
+MEASURED = {**os.environ, "NSH_BUILD_SCOPE": "1"}
+
+
+def ahead(commit):
+    """Compiles the Rust of a landing that is still being verified, so that its seal finds it done. If the landing fails, the next
+    try has the same Rust or most of it."""
+    source, stage = ROOT / f"ahead-{commit[:12]}", ROOT / f"ahead-{commit[:12]}.stage"
+    with build.locked(ROOT / "ahead.lock"):
+        subprocess.run(["sudo", "-n", "rm", "-rf", "--one-file-system", *map(str, ROOT.glob("ahead-*"))], check=False)  # Of a run that was killed.
+        if shutil.disk_usage(ROOT).free < 50 * 2**30:
+            print("Too little disk to compile ahead; the seal does it", flush=True)
+            return 0
+        return compile_ahead(commit, source, stage)
+
+
+def compiled_rust(source):
+    """The key of the Rust in this folder, and whether it is compiled for a tip."""
+    key = build.rust_key(build.rust_files(source))
+    return key, {"check", "package", "test"} <= set(build.read_key(key)["steps"])
+
+
+def forget(commit):
+    """The landing did not pass, so nobody waits for its Rust. What is compiled goes first when the disk needs room: the author
+    often lands the same Rust an hour later."""
+    stop_unit(f"nsh-loop-ahead_{commit}")
+    with build.locked(ROOT / "ahead.lock"):
+        subprocess.run(["sudo", "-n", "rm", "-rf", "--one-file-system", *map(str, ROOT.glob("ahead-*"))], check=False)
+        with contextlib.suppress(FileNotFoundError):
+            made = json.loads((ROOT / "ahead.json").read_text())
+            if made["commit"] == commit:
+                os.utime(build.KEYS / made["key"], (0, 0))
+    build.clean_up()
+
+
+def wait_for_ahead(commit):
+    """Before the seal takes room for a build of its own. Once let in, a build gets half an hour for a step."""
+    end = time.time() + 2400
+    while time.time() < end and not subprocess.run(["systemctl", "--user", "is-active", "--quiet", f"nsh-loop-ahead_{commit}"], env=user_env(), check=False).returncode:
+        time.sleep(2)
+
+
+def compile_ahead(commit, source, stage):
+    try:
+        unpack(["git", "-C", str(LAND / "repo")], commit, source)
+        key, compiled = compiled_rust(source)
+        if (TIPS / commit).exists() or compiled:
+            if compiled:
+                # A landing that failed can have left it as the first to go.
+                build.write(ROOT / "ahead.json", json.dumps({"commit": commit, "key": key}))
+                os.utime(build.KEYS / key)
+            print("This Rust is compiled already", flush=True)
+            return 0
+        build.write(ROOT / "ahead.json", json.dumps({"commit": commit, "key": key}))
+        line.enter("seal", Place(stage, "ahead"), [f"nsh-loop-ahead_{commit}"], disk=LAYER)
+        # What the build makes besides the layer of compiled Rust is of no use yet.
+        return subprocess.run([str(LAND / "build"), str(source), "--keep", str(stage), "--out", str(stage / "out"), "check", "package", f"test={TIP_TEST}"], env=MEASURED, check=False).returncode
+    finally:
+        subprocess.run(["sudo", "-n", "rm", "-rf", "--one-file-system", str(source), str(stage)], check=False)
+
+
+def unpack(git, commit, source):
+    shutil.rmtree(source, ignore_errors=True)
+    source.mkdir()
+    archive = subprocess.Popen([*git, "archive", commit], stdout=subprocess.PIPE)
+    subprocess.run(["tar", "x", "-C", str(source)], stdin=archive.stdout, check=True)
+
+
 def seal(commit):
     """Makes the branch tip ready for everybody who opens a place from now on."""
+    started = time.time()
     TIPS.mkdir(parents=True, exist_ok=True)
     with build.locked(ROOT / "seal.lock"), contextlib.ExitStack() as cleanup:
         if (ROOT / "desired").exists() and (ROOT / "desired").read_text().strip() != commit:
@@ -1166,37 +1339,52 @@ def seal(commit):
             place = Place(stage, "seal")
             cleanup.callback(lambda: place.close() if stage.exists() else None)
             stop_unit(place.unit)
+            # The build and what runs in the mounted stage. The build makes no scope of its own, so that it is measured here.
+            units = [f"nsh-loop-tip_{commit}", f"{place.unit}_command"]
+            fitted = False
             if not (stage / "built").exists():
                 if stage.exists():
                     place.close()
-                source.mkdir()
-                archive = subprocess.Popen([*git, "archive", commit], stdout=subprocess.PIPE)
-                subprocess.run(["tar", "x", "-C", str(source)], stdin=archive.stdout, check=True)
-                subprocess.run([str(LAND / "build"), str(source), "--keep", str(stage), "--out", str(stage / "out"), "check", "types", "package", f"test={TIP_TEST}"], check=True)
+                try:
+                    fitted = refit(git, commit, stage, place, source, units)
+                except (Exception, SystemExit) as error:
+                    print(f"The last tip could not be brought up to date, so this one is built whole: {error!r}", flush=True)
+                    if stage.exists():
+                        place.close()
+            if not fitted and (stage / "built").exists():
+                line.enter("seal", place, units)
+            elif not fitted:
+                unpack(git, commit, source)
+                wait_for_ahead(commit)
+                cleanup.enter_context(build.wanted(compiled_rust(source)[0]))  # Or a cleanup could delete it while this waits.
+                line.enter("seal", place, units, disk=0 if compiled_rust(source)[1] else LAYER)
+                subprocess.run([str(LAND / "build"), str(source), "--keep", str(stage), "--out", str(stage / "out"), "check", "types", "package", f"test={TIP_TEST}"], env=MEASURED, check=True)
                 shutil.rmtree(source)
                 (stage / "built").touch()
-            place.save(below=json.loads((stage / "layers.json").read_text()))
-            place.mount()
-            reuse(git, commit, stage)
-            shutil.rmtree(stage / "template", ignore_errors=True)
-            place.quiet("template", f"python3 -B {KIT}/literals.py {TOOLS}/live_bundle {stage}/template", NSH)
+            if not fitted:
+                place.save(below=json.loads((stage / "layers.json").read_text()))
+                place.mount()
+                reuse(git, commit, stage)
+                template(place, stage)
             if (ROOT / "layouts").exists() and not has_runner(commit):
                 # Measured React layouts that hundreds of component tests import and Git does not hold.
                 units = stage / "files/repo/packages/nsh/units"
                 units.mkdir(parents=True, exist_ok=True)
                 subprocess.run(["cp", "-r", "--update=none", f"{ROOT}/layouts/.", str(units)], check=True)
-            print(f"React {place.quiet('react', '[ -f packages/web/dist/index.html ] && [ -f packages/web/build/opencode-server/serve.mjs ] || bun run --cwd packages/web build'):.0f}s", flush=True)
-            print(f"Sessions {place.quiet('sessions', f'node {KIT}/pages.mjs seed || node {KIT}/pages.mjs seed'):.0f}s", flush=True)
-            print(f"Types {place.quiet('types', 'cd packages/nsh && ../../node_modules/.bin/tsc --noEmit --incremental --tsBuildInfoFile .nsh/loop.tsbuildinfo -p tsconfig.json || true'):.0f}s", flush=True)
+            if not fitted:
+                print(f"React {place.quiet('react', '[ -f packages/web/dist/index.html ] && [ -f packages/web/build/opencode-server/serve.mjs ] || bun run --cwd packages/web build'):.0f}s", flush=True)
+                print(f"Sessions {place.quiet('sessions', f'node {KIT}/pages.mjs seed || node {KIT}/pages.mjs seed'):.0f}s", flush=True)
+                print(f"Types {place.quiet('types', TYPES):.0f}s", flush=True)
             tree = subprocess.run([*git, "rev-parse", f"{commit}^{{tree}}"], stdout=subprocess.PIPE, check=True).stdout.decode().strip()
             build.write(stage / "tip.json", json.dumps({"tree": tree, "rust": rust_of(place)}))
             stop_unit(place.unit)
-            (stage / "out" / APP).rename(stage / "site")
+            if not fitted:
+                (stage / "out" / APP).rename(stage / "site")
             for left in ("out", "work", "logs"):
                 subprocess.run(["sudo", "-n", "rm", "-rf", str(stage / left)], check=True)
             (stage / "lock").touch()
             # An interrupted seal goes on in its stage and writes there. Without this mark it starts from nothing.
-            (stage / "built").unlink()
+            (stage / "built").unlink(missing_ok=True)
             lock_shared(stage)
             if not (TIPS / "current").exists():
                 print("There is no last tip to share files with", flush=True)
@@ -1205,7 +1393,7 @@ def seal(commit):
             else:
                 subprocess.run(["sudo", "-n", sys.executable, "-B", str(KIT / "worker.py"), "--share", str(TIPS / current_tip()), str(stage)], check=True)
         publish_tip(commit, stage)
-    print(f"sealed {commit}", flush=True)
+    print(f"sealed {commit} in {time.time() - started:.0f}s", flush=True)
     mirror()
 
 
@@ -1514,6 +1702,11 @@ def main():
     if arguments[0] == "seal":
         seal(arguments[1])
         return 0
+    if arguments[0] == "ahead" and re.fullmatch(r"[0-9a-f]{40}", "".join(arguments[1:])):
+        return ahead(arguments[1])
+    if arguments[0] == "forget" and re.fullmatch(r"[0-9a-f]{40}", "".join(arguments[1:])):
+        forget(arguments[1])
+        return 0
     if arguments[0] == "record":
         return record(arguments[1])
     name, *arguments = arguments
@@ -1523,7 +1716,7 @@ def main():
         sys.exit("Name a command")
     if name.endswith(OWN_KIT):
         sys.exit(f"A copy cannot be called *{OWN_KIT}: that is where loop --own-kit works")
-    if not re.fullmatch(rf"[a-z0-9][a-z0-9-]{{0,70}}|{ONE_RUN}", name) or name in ("tip", "seal"):
+    if not re.fullmatch(rf"[a-z0-9][a-z0-9-]{{0,70}}|{ONE_RUN}", name) or name in ("tip", "seal", "ahead", "forget"):
         sys.exit("Use a checkout folder with a short name in small letters, digits and dashes")
     if verb == "tips":
         sealed = sorted((tip for tip in TIPS.glob("*/tip.json") if re.fullmatch(r"[0-9a-f]{40}", tip.parent.name)), key=lambda tip: tip.stat().st_mtime, reverse=True)

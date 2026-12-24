@@ -1,8 +1,13 @@
 import contextlib
 import json
 import os
+from pathlib import Path
+import re
 import shutil
 import subprocess
+import sys
+import tempfile
+import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -131,10 +136,11 @@ class TipTests(unittest.TestCase):
                 return real([part for part in command if part not in ("sudo", "-n", "--one-file-system")], **how)
             return subprocess.CompletedProcess(command, 0)
 
+        w.build.KEYS.mkdir(parents=True, exist_ok=True)
         patches = []
         try:
             for target, name, value in ((w.subprocess, "run", run), (w.subprocess, "Popen", lambda command, *a, **how: SimpleNamespace(stdout=None) if "archive" in command else popen(command, *a, **how)), (w, "stop_unit", lambda *_: None),
-                                        (w, "rust_of", lambda _: "rust"), (w, "has_runner", lambda _: False), (w, "schedule_record", lambda: None), (w.Place, "mount", lambda _: None),
+                                        (w, "rust_of", lambda _: "rust"), (w, "has_runner", lambda _: False), (w, "wait_for_ahead", lambda _: None), (w, "schedule_record", lambda: None), (w.line, "enter", lambda *_, **__: None), (w.Place, "mount", lambda _: None),
                                         (w.Place, "stop", lambda _: None), (w.Place, "quiet", lambda place, name, *_: name == "template" and self.put(stage, "template/a.js", "chunk", 2000) and 0)):
                 patches.append(patch.object(target, name, value))
                 patches[-1].start()
@@ -175,6 +181,122 @@ class TipTests(unittest.TestCase):
     def test_the_first_seal_of_a_server_has_nothing_to_share_with(self):
         self.assertEqual(self.seal(), ["build", ("chown", ["site", "template"])])
         self.assertEqual(self.w.current_tip(), NEXT)
+
+
+class RefitTests(unittest.TestCase):
+    """A tip made from the last one, with real Git and without a compiler."""
+
+    def setUp(self):
+        TipTests.setUp(self)
+        self.git = ["git", "-C", str(self.w.LAND / "repo"), "-c", "user.name=t", "-c", "user.email=t@t"]
+        (self.w.LAND / "repo").mkdir(parents=True, exist_ok=True)
+        subprocess.run([*self.git, "init", "-q"], check=True)
+
+    def commit(self, **files):
+        for name, text in files.items():
+            path = self.w.LAND / "repo" / name.replace("__", "/")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.unlink(missing_ok=True) if text is None else path.write_text(text)
+        subprocess.run([*self.git, "add", "-A"], check=True)
+        subprocess.run([*self.git, "commit", "-qm", "x"], check=True)
+        return subprocess.run([*self.git, "rev-parse", "HEAD"], stdout=subprocess.PIPE, check=True).stdout.decode().strip()
+
+    def test_only_what_nobody_compiles_is_plain(self):
+        first = self.commit(**{"a": "1"})
+        for path, plain in (("packages/nsh/src/app/a.tsx", True), ("packages/nsh/units/a/react.json", True), ("packages/nsh/tests/fixtures/a.png", True), ("tools/nsh-lab/loop/worker.py", True),
+                            ("packages/nsh/ext/openchamber-native/DOCUMENTATION.md", True), ("packages/nsh/ext/openchamber-native/src/lib.rs", False), ("packages/nsh/patches/nsh/a.patch", False),
+                            ("packages/nsh/patches/nsh/a.d.ts", False), ("packages/nsh/nsh.json", False), ("packages/nsh/package.json", False), ("bun.lock", False), ("packages/ui/src/a.ts", False),
+                            ("packages/nsh/src/icon.png", False), ("packages/nsh/tools/i18n/codegen.mjs", False), ("packages/nsh/scripts/nsh", False), ("scripts/design/shots.mjs", False)):
+            with self.subTest(path):
+                self.assertEqual(self.w.plain_changes(self.git, first, self.commit(**{path: str(time.time_ns())})) is not None, plain)
+                subprocess.run([*self.git, "reset", "-q", "--hard", first], check=True)
+
+    def test_a_tip_takes_what_landed_and_leaves_the_last_one_alone(self):
+        w, src = self.w, "packages/nsh/src/"
+        first = self.commit(**{src + "same.ts": "same", src + "old.ts": "old", src + "gone/away.ts": "gone"})
+        last, real, bundles = w.TIPS / first, subprocess.run, []
+        (last / "files/repo").mkdir(parents=True)
+        subprocess.run(["cp", "-R", str(w.LAND / "repo/packages"), str(last / "files/repo/")], check=True)
+        (last / "site/r00000000001").mkdir(parents=True)
+        (last / "site/r00000000001/bundle.js").write_text("old")
+        page = {"code": "r00000000001/bundle.js", "chunks": {}, "nativeExports": {"nsh": ["View"]}, "assets": {"src/a.svg": "a"}}
+        (last / "site/index.html").write_text(f'<script id="nsh-app">{json.dumps(page)}</script>')
+        (last / "layers.json").write_text('["base"]')
+        (w.TIPS / "current").write_text(first)
+        second = self.commit(**{src + "old.ts": "new", src + "gone/away.ts": None, src + "deep/fresh.ts": "fresh"})
+        stage = w.TIPS / f".{second}"
+
+        def run(command, **how):
+            command = [part for part in command if part not in ("sudo", "-n", "--one-file-system", "--reflink=auto")]
+            if command[:2] == ["cp", "-al"] and sys.platform == "darwin":
+                command[1] = "-a"
+            return real(command, **how)
+
+        def quiet(place, name, script, *_):
+            if name == "take":
+                script = script.replace("find ", "true ").replace("sort -zu", "sort -u").replace("dirname -z", "true")
+                script = script.replace("xargs -0r rmdir -p --ignore-fail-on-non-empty", "xargs -0 true").replace("xargs -0r rm", "xargs -0 rm").replace("rsync -rlpt --ignore-times --force", "rsync -rlpt --ignore-times")
+                real(["bash", "-c", script], cwd=stage / "files/repo", check=True)
+            else:
+                bundles.append(script)
+                output = stage / "site" / script.split(f"{stage}/site/")[1].split()[0]
+                output.mkdir()
+                (output / "bundle.js").write_text(bundle["code"])
+                (output / "bundle.json").write_text(json.dumps({"chunks": [], "nativeExports": {"nsh": bundle["names"]}, "watchFiles": bundle["watched"]}))
+            return 0
+
+        good = {"code": "old", "names": ["View"], "watched": ["/repo/packages/nsh/src/a.svg", "/repo/packages/nsh/src/old.ts"]}
+        with patch.object(w.subprocess, "run", run), patch.object(w.Place, "quiet", quiet), patch.object(w.Place, "mount", lambda _: None), \
+                patch.object(w.Place, "close", lambda place: shutil.rmtree(place.folder)), patch.object(w, "template", lambda *_: None), \
+                patch.object(w.line, "enter", lambda *_, **__: None), patch.object(w, "publish", lambda site, *_: None), tempfile.TemporaryDirectory() as source:
+            # The last tip's package lacks an export, a tag or a picture that the new code uses.
+            for more in ({"names": ["View", "Carousel"]}, {"code": 'element("shader")'}, {"watched": ["/repo/packages/nsh/src/new.svg"]}):
+                with self.subTest(more):
+                    bundle = {**good, **more}
+                    self.assertFalse(w.refit(self.git, second, stage, w.Place(stage, "seal"), w.Path(source) / "source", []))
+                    self.assertFalse(stage.exists())
+                    shutil.rmtree(w.Path(source) / "source")
+            bundle, bundles = good, []
+            self.assertTrue(w.refit(self.git, second, stage, w.Place(stage, "seal"), w.Path(source) / "source", []))
+        read = lambda tip: {str(path.relative_to(tip / "files/repo" / src)): path.read_text() for path in (tip / "files/repo" / src).rglob("*") if path.is_file()}
+        self.assertEqual(read(stage), {"same.ts": "same", "old.ts": "new", "deep/fresh.ts": "fresh"})
+        self.assertEqual(read(last), {"same.ts": "same", "old.ts": "old", "gone/away.ts": "gone"})
+        self.assertEqual(((last / "site/r00000000001/bundle.js").read_text(), (stage / "site/r00000000001").exists(), len(bundles)), ("old", False, 1))
+        self.assertEqual((stage / "layers.json").read_text(), '["base"]')
+        third = self.commit(**{"packages/nsh/ext/a.rs": "rust"})
+        self.assertFalse(w.refit(self.git, third, w.TIPS / f".{third}", None, None, []))
+
+    def test_what_our_rust_takes_from_outside_its_folder_is_not_plain(self):
+        package = Path(__file__).resolve().parents[4] / "packages/nsh"
+        for source in (package / "ext").rglob("*.rs"):
+            if "target" in source.parts:
+                continue
+            for name in re.findall(r'include_(?:str|bytes)!\(\s*"([^"]+)"', source.read_text()):
+                path = os.path.relpath((source.parent / name).resolve(), package.parents[1])
+                if not path.startswith("packages/nsh/ext/"):
+                    self.assertFalse(self.w.PLAIN.fullmatch(path) and not path.startswith(self.w.COMPILED), path)
+
+    def test_a_landing_with_forgotten_rust_keeps_it(self):
+        w = self.w
+        w.build.KEYS.mkdir(parents=True, exist_ok=True)
+        (w.build.KEYS / "k").write_text("{}")
+        os.utime(w.build.KEYS / "k", (0, 0))
+        with patch.object(w, "unpack"), patch.object(w, "compiled_rust", return_value=("k", True)), patch.object(w.subprocess, "run"):
+            self.assertEqual(w.compile_ahead(NEXT, w.ROOT / "source", w.ROOT / "stage"), 0)
+        self.assertGreater((w.build.KEYS / "k").stat().st_mtime, 0)
+        self.assertEqual(json.loads((w.ROOT / "ahead.json").read_text()), {"commit": NEXT, "key": "k"})
+
+    def test_the_rust_of_a_landing_that_failed_is_forgotten_first(self):
+        w = self.w
+        w.build.KEYS.mkdir(parents=True, exist_ok=True)
+        (w.build.KEYS / "k").write_text("{}")
+        (w.ROOT / "ahead.json").write_text(json.dumps({"commit": LAST, "key": "k"}))
+        with patch.object(w, "stop_unit") as stop, patch.object(w.build, "clean_up"), patch.object(w.subprocess, "run"):
+            w.forget(NEXT)
+            self.assertGreater((w.build.KEYS / "k").stat().st_mtime, 0)
+            w.forget(LAST)
+        self.assertEqual((w.build.KEYS / "k").stat().st_mtime, 0)
+        self.assertEqual(stop.call_args.args, (f"nsh-loop-ahead_{LAST}",))
 
 
 class Killed(contextlib.ExitStack):

@@ -169,6 +169,11 @@ class MemoryTests(unittest.TestCase):
         found = [self.line.row(kind, name)[key] for kind, name in (("pair", "replay_1"), ("test", "chat"), ("test", "record_1"), ("types", "record_1")) for key in ("rank", "kind")]
         self.assertEqual(found, [0, "pair", 0, "test", 1, "record", 0, "types"])
 
+    def test_a_new_tip_goes_before_everybody(self):
+        ranks = [self.line.row(kind, name)["rank"] for kind, name in (("tip", "seal"), ("seal", "ahead"), ("pair", "chat"), ("test", "record_1"))]
+        self.assertEqual(ranks, sorted(ranks))
+        self.assertLess(ranks[1], ranks[2])
+
     def test_the_next_step_of_a_command_takes_the_place_of_the_last(self):
         place = SimpleNamespace(name="chat", unit="nsh-loop-chat")
         for kind in ("rust", "pair", "test"):

@@ -19,7 +19,7 @@ import time
 
 # Until a kind has a history: GiB at its peak, processors on average, seconds until the peak. Measured on BB on 23 December.
 USUAL = dict(pair=(1.7, 2, 60), recapture=(2.5, 2, 120), rust=(5, 2, 300), bundle=(1.5, 2, 20), types=(3, 4, 30), types_ui=(6, 2, 60), gate=(4, 3, 40),
-             test=(1.5, 1.5, 60), pages=(0.8, 1, 30), record=(8, 4, 600))
+             test=(1.5, 1.5, 60), pages=(0.8, 1, 30), record=(8, 4, 600), tip=(4, 4, 30), seal=(8, 12, 300))
 KNOWN, ENOUGH = 60, 5
 # Seconds in which a smaller command may pass one that does not fit.
 PATIENCE = 60
@@ -27,7 +27,8 @@ PATIENCE = 60
 FRESH = 15
 # Seconds after which a record no longer lets everybody pass. Later records wait for it.
 OVERDUE = 1200
-ORDINARY, RECORD = range(2)
+# A new tip goes before all others: until it is there, everybody works on an old one.
+TIP, ORDINARY, RECORD = range(-1, 2)
 
 
 def share(values, part):
@@ -157,6 +158,8 @@ class Line:
         rank = ORDINARY
         if kind == "test" and name.startswith("record_"):
             kind, rank = "record", RECORD
+        elif kind in ("tip", "seal"):
+            rank = TIP
         need, cores, settles = self.usual(kind, name)
         return dict(kind=kind, place=name, rank=rank, need=need, cores=cores, settles=settles, since=since or time.time())
 

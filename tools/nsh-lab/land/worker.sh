@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build-worker side of `land`. The client runs the version committed at the branch tip.
-#   worker.sh verify <commit> <parent> [<gate base>]   gate, package and smoke one commit; leaves builds/<commit>
+#   worker.sh verify <commit> <parent> [<gate base> [check]]   gate, package and smoke one commit; leaves builds/<commit>
 #   worker.sh publish <commit>           show a verified build in the web preview
 #   worker.sh delta <sha256>             print an accepted lab delta with its file contents
 #   worker.sh status                     what the preview shows, and free disk
@@ -233,7 +233,8 @@ verify() {
     sha256sum packages/nsh/nsh-rust.lock > "$L/rust-lock.sha256"
   fi
   tree=$(git rev-parse "$commit^{tree}")
-  trap clean_up EXIT
+  [[ ${3:-} == check ]] || compile_ahead "$parent"
+  trap 'forget_ahead $?; clean_up' EXIT
   trap 'exit 130' INT TERM HUP
   mkdir -p "$OPENCHAMBER_NSH_HOME/ghostty/$(sed -n 's/^const COMMIT: &str = "\([0-9a-f]*\)";$/\1/p' packages/nsh/ext/ghostty-term/build.rs)"
   start_stand || exit 75
@@ -305,6 +306,24 @@ verify() {
   find "$L/builds" -mindepth 1 -maxdepth 1 -name '[0-9a-f]*' -printf '%T@ %p\n' | sort -rn | tail -n +6 | cut -d' ' -f2- | xargs -r rm -rf --
   find "$L/logs" -mindepth 1 -maxdepth 1 -type d -mtime +3 -exec rm -rf {} +
   echo "verified $commit"
+}
+
+# New Rust takes the seal ten minutes and more to compile. It starts together with the verification, so that the tip is ready
+# soon after the push. The seal waits for it if need be.
+compile_ahead() {
+  local loop=${L%/*}/nsh-loop paths
+  paths=$(git diff --name-only --no-renames "$1" "$commit" -- packages/nsh/{nsh.json,scripts/nsh,scripts/nsh-patches.sh,nsh-rust.lock,ext,patches} | grep -vE '\.(md|d\.ts)$' || true)
+  [[ -n $paths && -f $loop/kit/worker.py ]] || return 0
+  ahead=1
+  XDG_RUNTIME_DIR=/run/user/$UID systemd-run --user --quiet --collect --unit="nsh-loop-ahead_$commit" --slice=nshbuilds.slice \
+    -p "StandardOutput=append:$loop/seal.log" -p "StandardError=append:$loop/seal.log" \
+    python3 -B "$loop/kit/worker.py" ahead "$commit" || true
+}
+
+# A landing that did not pass leaves no compiler running.
+forget_ahead() {
+  (($1)) && [[ -n ${ahead:-} ]] || return 0
+  XDG_RUNTIME_DIR=/run/user/$UID systemd-run --user --quiet --collect python3 -B "${L%/*}/nsh-loop/kit/worker.py" forget "$commit" || true
 }
 
 # The edit loop opens on the branch tip. A newer landing replaces a seal that still runs.
@@ -387,7 +406,7 @@ PY
 }
 
 case $verb in
-  verify) verify "${3:?parent}" "${4:-$3}" ;;
+  verify) verify "${3:?parent}" "${4:-$3}" "${5:-}" ;;
   publish) publish ;;
   delta) delta "${2:-}" ;;
   status)

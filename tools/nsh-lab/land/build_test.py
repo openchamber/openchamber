@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import shutil
 import signal
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -81,6 +82,15 @@ class Builds(unittest.TestCase):
         self.assertEqual(code, 0, text)
         return (out / "app.tsx").read_text(), (out / "files").read_text().split()
 
+    def test_a_layer_keeps_the_records_of_our_own_rust_only(self):
+        build = runpy.run_path(str(HERE / "build"))
+        output = self.root / "output"
+        for path in ("debug/incremental/nsh_core-1/s", "wasm32-unknown-unknown/web/incremental/nsh_base-1/s", "debug/incremental/openchamber_native-1/s", "debug/incremental/nsh_app_x-1/s", "debug/build/nsh_core-1/s"):
+            (output / path).mkdir(parents=True)
+        build["drop_engine_records"](output)
+        self.assertEqual(sorted(str(path.relative_to(output)) for path in output.rglob("s")),
+                         ["debug/build/nsh_core-1/s", "debug/incremental/nsh_app_x-1/s", "debug/incremental/openchamber_native-1/s"])
+
     def test_a_change_without_rust_compiles_nothing(self):
         self.assertEqual(self.package(self.source("a", app="mine"))[0], "mine")
         self.assertEqual(self.compiled.read_text(), "")
@@ -131,12 +141,15 @@ class Builds(unittest.TestCase):
         self.assertEqual(self.build(self.source("good", rust="two"), "check")[0], 0)
         self.assertEqual(self.compiled.read_text(), "check two\n")
 
-    def stopped(self, number):
-        process = self.start(self.source("slow", app="slow"), "check")
+    def stopped(self, number, *steps, again=False):
+        process = self.start(self.source("slow", app="slow"), *(steps or ["check"]))
         pid = Path(f"{self.compiled}.pid")
         while not pid.exists():
             time.sleep(0.1)
         process.send_signal(number)
+        if again:
+            # What is mounted gets a second signal when the first one ends its caller.
+            subprocess.run(["pkill", f"-{number}", "-f", f"{self.root}/land/build --mounted"], check=False)
         process.communicate(timeout=20)
         for _ in range(50):
             if not Path(f"/proc/{pid.read_text().strip()}").exists():
@@ -146,6 +159,9 @@ class Builds(unittest.TestCase):
 
     def test_a_stopped_build_stops_its_compiler(self):
         self.stopped(signal.SIGTERM)
+
+    def test_a_stopped_build_stops_the_steps_that_run_side_by_side(self):
+        self.stopped(signal.SIGTERM, "--out", str(self.root / "out"), "package", "test=a.test.tsx", again=True)
 
     def test_a_killed_build_stops_its_compiler(self):
         self.stopped(signal.SIGKILL)

@@ -17,6 +17,7 @@ and Rust nobody built yet starts from the compiled Rust most like it.
 """
 
 import argparse
+import concurrent.futures
 import contextlib
 import fcntl
 import hashlib
@@ -327,6 +328,14 @@ def instead_of_the_same_build(arguments, source):
                 path.unlink()
 
 
+def drop_engine_records(output):
+    """What rustc keeps to compile the engine's own crates again in part: 4 of a layer's 14 GiB. Only an engine patch
+    needs it, and then the records in the layers below serve. Those of our own Rust stay, because places edit it."""
+    for path in output.glob("**/incremental/nsh_*"):
+        if not path.name.startswith("nsh_app"):
+            shutil.rmtree(path, ignore_errors=True)
+
+
 def prepare_folders():
     for folder in (MOUNT, LAYERS / "empty/files", KEYS, RUNS, REQUESTS, WAITING, DECLARATIONS):
         folder.mkdir(parents=True, exist_ok=True)
@@ -371,6 +380,8 @@ def build(source, out, steps, new_base, keep=None):
             result = json.loads(report.read_text()) if report.exists() else {"steps": [], "times": {}}
             with locked(SLOTS / "index.lock"):
                 if set(result["steps"]) - set(known["steps"]):
+                    if not new_base:
+                        drop_engine_records(run / "files/build")
                     layer = f"{key[:12]}-{uuid.uuid4().hex[:8]}"
                     (LAYERS / layer).mkdir()
                     (run / "files").rename(LAYERS / layer / "files")
@@ -411,6 +422,9 @@ def environment(slot, make=True):
     return env
 
 
+STOPS = signal.SIGTERM, signal.SIGHUP, signal.SIGINT
+
+
 class Failed(Exception):
     pass
 
@@ -418,7 +432,7 @@ class Failed(Exception):
 class Builder:
     def __init__(self, slot, env):
         self.slot, self.env, self.repo, self.times = slot, env, slot / "repo", {}
-        self.steps = []
+        self.steps, self.running, self.starting = [], set(), threading.RLock()
         shutil.rmtree(slot / "logs", ignore_errors=True)
         (slot / "logs").mkdir()
 
@@ -426,8 +440,10 @@ class Builder:
         started = time.time()
         log = self.slot / "logs" / f"{name}.log"
         with log.open("wb") as output:
-            process = subprocess.Popen(command, cwd=self.repo / cwd, env=self.env, stdin=subprocess.DEVNULL,
-                                       stdout=output, stderr=output, start_new_session=True)
+            with self.starting:
+                process = subprocess.Popen(command, cwd=self.repo / cwd, env=self.env, stdin=subprocess.DEVNULL,
+                                           stdout=output, stderr=output, start_new_session=True)
+                self.running.add(process.pid)
             try:
                 code = process.wait(STEP_LIMIT)
             except subprocess.TimeoutExpired:
@@ -436,6 +452,7 @@ class Builder:
                 # The step's own children, also when this build is stopped.
                 with contextlib.suppress(ProcessLookupError):
                     os.killpg(process.pid, signal.SIGKILL)
+                self.running.discard(process.pid)
         seconds = round(time.time() - started)
         self.times[shown or name] = seconds
         if code:
@@ -448,6 +465,17 @@ class Builder:
         if not quiet:
             print(f"ok {shown or name} {seconds}s", flush=True)
         return log
+
+    def stop(self):
+        """Ends all steps, also those in other threads, and lets no new one start. systemd and the caller can both send a signal."""
+        for number in STOPS:
+            signal.signal(number, signal.SIG_IGN)
+        self.starting.acquire()
+        for pid in list(self.running):
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(pid, signal.SIGKILL)
+        sys.stdout.flush()
+        os._exit(130)
 
     def types(self, name, *command, cwd="", quiet=False):
         """Checking packages/ui takes 6 GiB, so one build at a time does it."""
@@ -543,15 +571,27 @@ def build_mounted(mounts, source, out, steps):
     for lock in locks:
         fcntl.flock(lock, fcntl.LOCK_SH)
     builder, code = Builder(MOUNT, environment(MOUNT)), 0
+    # Not as an exception: that would wait for the steps in the other threads.
+    for number in STOPS:
+        signal.signal(number, lambda *_: builder.stop())
     try:
         builder.copy(source)
         builder.prepare()
-        for step in steps:
+        def one(step):
             # The author learns everything from one run: a file that fails says nothing about the next one.
             try:
                 builder.step(step, out)
             except Failed:
-                code = 1
+                return 1
+            return 0
+
+        # The check writes what the others read. Then each compiles in a profile of its own, as a landing does it too.
+        code = max([0, *map(one, [step for step in steps if step == "check"])])
+        with concurrent.futures.ThreadPoolExecutor(4) as pool:
+            rest = {kind(step): pool.submit(one, step) for step in steps if step in ("types", "package")}
+            # Two files of tests would share one host and its lock.
+            tests = pool.submit(lambda: max([0, *map(one, [step for step in steps if kind(step) == "test"])]))
+            code = max(code, tests.result(), *(task.result() for task in rest.values()))
     except Failed:
         code = 1
     for folder in ("tmp", "stage", "repo/packages/nsh/.nsh/test/build"):
@@ -570,7 +610,7 @@ def main():
     parser.add_argument("--mounted", help=argparse.SUPPRESS)
     parser.add_argument("steps", nargs="*", metavar="STEP")
     args = parser.parse_intermixed_args()
-    for number in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+    for number in STOPS:
         signal.signal(number, lambda *_: sys.exit(130))
     os.umask(0o022)
     source, out = args.source.resolve(), args.out and args.out.resolve()
