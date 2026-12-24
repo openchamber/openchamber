@@ -62,21 +62,53 @@ if [ "$#" -gt 0 ]; then
   exec "$@"
 fi
 
+# Only this shell receives the container's stop signal, and the kernel kills
+# every other process as soon as it exits. It passes the signal to the server
+# and waits, so the server can save its state and stop OpenCode.
+stop_server() {
+  trap '' TERM INT
+  # `openchamber restart` replaces the server and records the new PID here.
+  pid_file="${OPENCHAMBER_DATA_DIR:-${HOME}/.config/openchamber}/run/openchamber-${port}.pid"
+  if [ -r "$pid_file" ]; then
+    read -r server_pid < "$pid_file" || true
+  fi
+  if [ -n "$server_pid" ] && kill -TERM "$server_pid" 2>/dev/null; then
+    while kill -0 "$server_pid" 2>/dev/null; do
+      sleep 0.1
+    done
+    # The log follower reads the file every 0.4 s.
+    sleep 0.5
+  fi
+  kill "$logs_pid" 2>/dev/null || true
+  exit 0
+}
+
+stop_requested=
+trap 'stop_requested=1' TERM INT
+
 set -- bun packages/web/build/bin/cli.js
 if [ -n "${OPENCHAMBER_PORT:-}" ]; then
   set -- "$@" --port "$OPENCHAMBER_PORT"
 fi
 
 if startup=$("$@" --json); then
-  port=$(printf '%s\n' "$startup" | node -e '
-    const { port, messages } = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+  server=$(printf '%s\n' "$startup" | node -e '
+    const { port, pid, messages } = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
     for (const { message } of messages) console.error(message);
-    console.log(port);
+    console.log(`${port} ${pid ?? ""}`);
   ')
+  port=${server%% *}
+  server_pid=${server#* }
 else
   status=$?
   printf '%s\n' "$startup" >&2
   exit "$status"
 fi
 
-exec bun packages/web/build/bin/cli.js logs --port "$port"
+bun packages/web/build/bin/cli.js logs --port "$port" &
+logs_pid=$!
+trap stop_server TERM INT
+if [ -n "$stop_requested" ]; then
+  stop_server
+fi
+wait "$logs_pid"

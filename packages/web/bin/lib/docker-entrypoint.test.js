@@ -1,5 +1,6 @@
-import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -56,6 +57,66 @@ fi
       `cli argc=4 argv=packages/web/build/bin/cli.js logs --port 31991 password=<${password}> file=<${filePath}>`,
     ]);
   } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it.skipIf(process.platform === 'win32').each([
+  ['SIGTERM', ['SIGTERM'], 'following'],
+  ['SIGINT', ['SIGINT'], 'following'],
+  ['a second signal', ['SIGTERM', 'SIGTERM'], 'following'],
+  ['a signal during startup', ['SIGTERM'], 'booting'],
+])('lets the current server finish its shutdown on %s', async (_case, signals, sendAt) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'docker-entrypoint-'));
+  try {
+    mkdirSync(path.join(dir, 'run'));
+    for (const command of ['mkdir', 'chmod', 'ssh-keygen', 'cat', 'rm']) {
+      writeFileSync(path.join(dir, command), '#!/bin/sh\nexit 0\n', { mode: 0o700 });
+    }
+    symlinkSync('/bin/sleep', path.join(dir, 'sleep'));
+    symlinkSync(process.execPath, path.join(dir, 'node'));
+    // The PID in the startup answer is stale, as after `openchamber restart`.
+    writeFileSync(path.join(dir, 'server'), `#!/bin/sh
+trap 'echo stopping >> events; sleep 0.5; echo stopped >> events; exit 0' TERM
+echo $$ > run/openchamber-31991.pid
+while :; do sleep 0.05; done
+`, { mode: 0o700 });
+    writeFileSync(path.join(dir, 'bun'), `#!/bin/sh
+if [ "$2" = logs ]; then
+  echo following
+  exec sleep 30
+fi
+echo booting >&2
+sleep 0.5
+./server > /dev/null 2>&1 &
+while [ -d run ] && [ ! -s run/openchamber-31991.pid ]; do sleep 0.05; done
+echo '{"port":31991,"pid":999999999,"messages":[]}'
+`, { mode: 0o700 });
+
+    const container = spawn('/bin/sh', [entrypoint], {
+      cwd: dir,
+      env: { PATH: dir, OPENCHAMBER_DATA_DIR: dir },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    const exited = once(container, 'exit');
+    const reached = new Promise((resolve) => {
+      for (const stream of [container.stdout, container.stderr]) {
+        stream.on('data', (chunk) => { if (String(chunk).includes(sendAt)) resolve(); });
+      }
+    });
+    await reached;
+    for (const [index, signal] of signals.entries()) {
+      if (index > 0) await vi.waitFor(() => expect(readFileSync(path.join(dir, 'events'), 'utf8')).toBe('stopping\n'));
+      container.kill(signal);
+    }
+    expect(await exited).toEqual([0, null]);
+    expect(readFileSync(path.join(dir, 'events'), 'utf8')).toBe('stopping\nstopped\n');
+  } finally {
+    try {
+      process.kill(Number(readFileSync(path.join(dir, 'run/openchamber-31991.pid'), 'utf8')), 'SIGKILL');
+    } catch {
+      void 0;
+    }
     rmSync(dir, { recursive: true, force: true });
   }
 });
