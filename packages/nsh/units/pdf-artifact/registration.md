@@ -62,4 +62,4 @@ The NSH fixture, opened with the host param `unmount=1`, adds an `Unmount` butto
 ## Needs from other units
 
 - `action-toolbar`: export `ButtonTooltip` (React's `{ label, side, sideOffset, className, children }`). Until then the unit uses `Tooltip` from `./tooltip` with `side="bottom"` and `sideOffset={6}`, the mapping the codemod gives `ButtonTooltip`.
-- `scrollable-overlay`: a `style` (or padding) prop on the scroll element; the unit passes `contentClass="p-2"` for React's `style={{ padding: 8 }}`, and measures the pane outside the overlay because the overlay's own `pr-[6px]` makes its scroll element 6 px narrower than React's.
+- `scrollable-overlay`: a `style` (or padding) prop on the scroll element; the unit passes `contentClass="p-2"` for React's `style={{ padding: 8 }}`. The fit width is read from a full-width view inside that padding, so it leaves out the overlay's 6 px scrollbar room as React's `scroller.clientWidth` does.

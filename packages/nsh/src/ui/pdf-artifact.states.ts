@@ -14,7 +14,7 @@ export type PdfArtifactState = {
 export const PDF_DOWNLOAD_KEY = "sidebarFilesTree.menu.download";
 
 const LETTER = { width: 612, height: 792 };
-const SMALL = { width: 288, height: 432 };
+const SMALL = { width: 283.5, height: 425.25 };
 
 const fakeDocument = (pages: number, size: { width: number; height: number }): PdfDocument => ({
   numPages: pages,

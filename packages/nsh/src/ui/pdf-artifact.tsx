@@ -6,7 +6,6 @@ import type { OpenedPdf, PdfDocument } from "@/components/views/files/previews/p
 import {
   PDF_PAGE_GAP_PX,
   clampPdfZoom,
-  fitPageWidth,
   pageAtY,
   pageCssWidth,
   pageDisplayHeight,
@@ -68,7 +67,7 @@ function PdfPageBox(props: { size: PageSize; width: number; label: string; testI
 
 function PdfPages(props: PdfPagesProps) {
   const state = signal<PagesState>({ status: "loading" });
-  const paneWidth = signal(0);
+  const fitWidth = signal(0);
   const viewportHeight = signal(0);
   const zoom = signal(1);
   let scrollTop = 0;
@@ -106,7 +105,6 @@ function PdfPages(props: PdfPagesProps) {
     const current = state();
     return current.status === "ready" ? current.sizes : null;
   });
-  const fitWidth = () => fitPageWidth(paneWidth());
   const referenceWidth = () => pageCssWidth(sizes()?.[0]?.width ?? 0);
   const ceiling = () => pdfZoomCeiling(referenceWidth(), fitWidth());
   const shownZoom = () => clampPdfZoom(zoom(), ceiling());
@@ -201,7 +199,7 @@ function PdfPages(props: PdfPagesProps) {
       />
       <If when={state().status !== "failed"} else={
         <View testID={part(props.testID, "failed")} class="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
-          <Text testID={part(props.testID, "message")} class="max-w-md text-muted-foreground">
+          <Text testID={part(props.testID, "message")} class="max-w-md text-[16px] leading-[24px] text-muted-foreground">
             {t(unreadable() ? "filesView.artifact.pdf.loadFailed" : "filesView.error.readFileFailed")}
           </Text>
           {props.download}
@@ -210,13 +208,12 @@ function PdfPages(props: PdfPagesProps) {
         <If when={state().status === "ready"} else={
           <View testID={part(props.testID, "loading")} class="flex items-center gap-2 p-3 text-muted-foreground">
             <Icon name="loader-4" class="size-4 animate-spin" />
-            <Text>{t("common.loading")}</Text>
+            <Text class="text-[16px] leading-[24px]">{t("common.loading")}</Text>
           </View>
         }>
           <View
             class="min-h-0 flex-1"
             onLayout={({ bounds }) => {
-              paneWidth.set(bounds.size.width);
               viewportHeight.set(bounds.size.height);
             }}
           >
@@ -232,17 +229,19 @@ function PdfPages(props: PdfPagesProps) {
               outerClass="min-h-0 flex-1 bg-surface-background"
               contentClass="p-2"
             >
-              <View class="flex flex-col" style={{ gap: PDF_PAGE_GAP_PX, width: pageWidth() }}>
-                {pageWidth() > 0
-                  ? (sizes() ?? []).map((size, index) => (
-                      <PdfPageBox
-                        testID={part(props.testID, `page-${index}`)}
-                        size={size}
-                        width={pageWidth()}
-                        label={t("filesView.artifact.pdf.pageLabel", { page: index + 1, name: props.name })}
-                      />
-                    ))
-                  : null}
+              <View class="w-full" onLayout={({ bounds }) => fitWidth.set(bounds.size.width)}>
+                <View class="flex flex-col" style={{ gap: PDF_PAGE_GAP_PX, width: pageWidth() }}>
+                  {pageWidth() > 0
+                    ? (sizes() ?? []).map((size, index) => (
+                        <PdfPageBox
+                          testID={part(props.testID, `page-${index}`)}
+                          size={size}
+                          width={pageWidth()}
+                          label={t("filesView.artifact.pdf.pageLabel", { page: index + 1, name: props.name })}
+                        />
+                      ))
+                    : null}
+                </View>
               </View>
             </ScrollableOverlay>
           </View>

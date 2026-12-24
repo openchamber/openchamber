@@ -77,17 +77,17 @@ describe("PdfArtifact", () => {
     expect(app.accessibility("id:pdf-artifact-pages-zoom-in")?.name).toBe(t("filesView.artifact.pdf.zoomIn"));
     expect(app.accessibility("id:pdf-artifact-pages-zoom-out")?.disabled).toBe(true);
     expect(app.accessibility("id:pdf-artifact-pages-fit")?.name).toBe(t("filesView.artifact.pdf.fitTitle"));
-    expect(label()).toContain("47%");
+    expect(label()).toContain("46%");
     expect(percent()).toBe(t("filesView.artifact.pdf.actualTitle"));
     await app.press("id:pdf-artifact-pages-zoom-in");
-    await app.waitUntil(() => label().includes("59%"));
+    await app.waitUntil(() => label().includes("58%"));
     expect(app.accessibility("id:pdf-artifact-pages-zoom-out")?.disabled).toBe(false);
-    expect(app.layout("id:pdf-artifact-pages-page-0")?.width).toBe(480);
+    expect(app.layout("id:pdf-artifact-pages-page-0")?.width).toBe(473);
     await app.press("id:pdf-artifact-pages-actual");
     await app.waitUntil(() => label().includes("100%"));
     await app.press("id:pdf-artifact-pages-fit");
-    await app.waitUntil(() => label().includes("47%"));
-    expect(app.layout("id:pdf-artifact-pages-page-0")?.width).toBe(384);
+    await app.waitUntil(() => label().includes("46%"));
+    expect(app.layout("id:pdf-artifact-pages-page-0")?.width).toBe(378);
   });
 
   test("the Fit chip is pressed only while the page fits the panel", async () => {
@@ -107,16 +107,16 @@ describe("PdfArtifact", () => {
     await app.keyboard.press("tab");
     await app.keyboard.press("tab");
     await app.keyboard.press("return");
-    await app.waitUntil(() => app.texts().includes("59%"));
-    expect(app.layout("id:pdf-artifact-pages-page-0")?.width).toBe(480);
+    await app.waitUntil(() => app.texts().includes("58%"));
+    expect(app.layout("id:pdf-artifact-pages-page-0")?.width).toBe(473);
   });
 
   test("a disabled zoom button takes no press", async () => {
     const app = await openUnit("pdf-artifact");
     await app.waitFor("id:pdf-artifact-small-page-page-0");
     const width = app.layout("id:pdf-artifact-small-page-page-0")?.width;
-    await app.press("id:pdf-artifact-small-page-zoom-out");
-    await app.press("id:pdf-artifact-small-page-actual");
+    await expect(app.press("id:pdf-artifact-small-page-zoom-out")).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
+    await expect(app.press("id:pdf-artifact-small-page-actual")).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
     expect(app.layout("id:pdf-artifact-small-page-page-0")?.width).toBe(width);
   });
 
