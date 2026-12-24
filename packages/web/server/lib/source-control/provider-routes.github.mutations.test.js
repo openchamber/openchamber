@@ -701,6 +701,7 @@ describe('canonical GitHub mutations', () => {
           ? jsonResponse({ status: 'failed', details: { message: 'Required status check "ci" is failing.' } })
           : jsonResponse({ message: 'Not Found' }, 404);
       }
+      if (pathname === '/graphql') return jsonResponse({ data: { repository: { pullRequest: { mergeStateStatus: 'CLEAN', viewerCanMergeAsAdmin: true, mergeQueue: null } } } });
       return jsonResponse({ merged: true, message: 'Pull Request successfully merged' });
     }));
     const { app } = makeApp();
@@ -789,6 +790,65 @@ describe('canonical GitHub mutations', () => {
       expect(classic).not.toHaveBeenCalled();
       expect((await send({ bypassRules: true, idempotencyKey: 'request-three' })).body.result).toEqual({ merged: true });
       expect(classic).toHaveBeenCalledTimes(1);
+    });
+
+    describe('on a host without the asynchronous merge', () => {
+      const unsupported = (...fields) => ({ errors: fields.map((field) => ({ message: `Field '${field}' doesn't exist on type 'PullRequest'` })) });
+      const mergeOn = async (answer) => {
+        const classic = vi.fn(() => jsonResponse({ merged: true, message: 'Merged' }));
+        const queries = [];
+        vi.stubGlobal('fetch', vi.fn(async (url, options) => {
+          const { pathname } = new URL(url);
+          if (pathname === '/graphql') {
+            const { query } = JSON.parse(options.body);
+            queries.push(query);
+            return answer(query);
+          }
+          if (options.method === 'GET') return jsonResponse(pullRequest());
+          return pathname.endsWith('/merge-async') ? jsonResponse({ message: 'Not Found' }, 404) : classic();
+        }));
+        return { response: await send(), classic, queries };
+      };
+      const olderHost = (mergeStateStatus) => (query) => {
+        const newer = ['viewerCanMergeAsAdmin', 'mergeQueue'].filter((field) => query.includes(field));
+        return jsonResponse(newer.length ? unsupported(...newer) : { data: { repository: { pullRequest: { mergeStateStatus } } } });
+      };
+      const state = (fields) => () => jsonResponse({ data: { repository: { pullRequest: { mergeStateStatus: 'CLEAN', viewerCanMergeAsAdmin: true, mergeQueue: null, ...fields } } } });
+
+      it.each([
+        ['the check fails', () => jsonResponse({ message: 'Server Error' }, 500)],
+        ['the check is refused', () => jsonResponse({ errors: [{ message: 'Resource not accessible' }] })],
+        ['even the state field is unsupported', () => jsonResponse(unsupported('mergeStateStatus', 'mergeQueue'))],
+        ['GitHub has not worked the state out', state({ mergeStateStatus: 'UNKNOWN' })],
+      ])('refuses without merging when %s', async (_name, answer) => {
+        const { response, classic } = await mergeOn(answer);
+        expect(response.status).toBe(409);
+        expect(response.body.error).toBe('The branch rules could not be checked, so nothing was merged. Try again.');
+        expect(classic).not.toHaveBeenCalled();
+      });
+
+      it('merges a clean pull request when the newer fields are unsupported', async () => {
+        const { response, classic, queries } = await mergeOn(olderHost('CLEAN'));
+        expect(response.body.result).toEqual({ merged: true });
+        expect(classic).toHaveBeenCalledTimes(1);
+        expect(queries).toHaveLength(2);
+      });
+
+      it.each(['BLOCKED', 'BEHIND'])('refuses a %s pull request when the newer fields are unsupported', async (status) => {
+        const { response, classic } = await mergeOn(olderHost(status));
+        expect(response.status).toBe(405);
+        expect(response.body.error).toBe('Branch rules block this merge');
+        expect(classic).not.toHaveBeenCalled();
+      });
+
+      it('keeps a clean pull request out of the way past a merge queue, also when only the permission is unsupported', async () => {
+        const queued = state({ mergeQueue: { id: 'Q' } });
+        for (const answer of [queued, (query) => query.includes('viewerCanMergeAsAdmin') ? jsonResponse(unsupported('viewerCanMergeAsAdmin')) : queued()]) {
+          const { response, classic } = await mergeOn(answer);
+          expect(response.status).toBe(405);
+          expect(classic).not.toHaveBeenCalled();
+        }
+      });
     });
 
     it('refuses a moved head, a missing head and a malformed or contradictory request before any merge', async () => {

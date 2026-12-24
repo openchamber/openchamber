@@ -1,7 +1,7 @@
+import { readClassicMergeRules } from './classic-merge-rules.js';
 import { fieldAt, requireField } from './contracts.js';
 import type { GitHubEnvelope, Octokit } from './contracts.js';
 import { invalidProviderPayload, isPlainObject, isProviderString } from './mappers.js';
-import { readMergeEligibility } from './merge-bypass.js';
 import { enableMergeWhenReady } from './merge-when-ready.js';
 import { failureFields, graphqlRejection, mutationError, providerRejection, statusOf } from './mutation-errors.js';
 import type { MutationResult } from '../source-control/mutation-storage.js';
@@ -40,15 +40,6 @@ const mergeClassic = async (octokit: Octokit, project: Project, target: MergeTar
   return { merged: data.merged };
 };
 
-const classicWouldBypass = async (octokit: Octokit, project: Project, target: MergeTarget) => {
-  try {
-    const pull = await readMergeEligibility({ octokit, owner: project.owner, repo: project.name, number: requireField(target.number, 'number') });
-    return pull !== null && pull.viewerCanMergeAsAdmin && pull.heldByRules;
-  } catch {
-    return false;
-  }
-};
-
 export const mergePullRequest = async ({ octokit, project, target, method, bypassRules }: MergeRequest): Promise<MutationResult> => {
   const whenReady = async () => {
     if (bypassRules) return null;
@@ -66,7 +57,13 @@ export const mergePullRequest = async ({ octokit, project, target, method, bypas
   } catch (error) {
     const status = statusOf(error);
     if (status === 404) {
-      if (!bypassRules && await classicWouldBypass(octokit, project, target)) {
+      const rules = bypassRules ? 'follows' : await readClassicMergeRules({
+        octokit, owner: project.owner, repo: project.name, number: requireField(target.number, 'number'),
+      });
+      if (rules === 'unknown') {
+        throw mutationError('The branch rules could not be checked, so nothing was merged. Try again.', 'SOURCE_CONTROL_MUTATION_REJECTED', 409);
+      }
+      if (rules === 'would-bypass') {
         const waiting = await whenReady();
         if (waiting) return waiting;
         throw mutationError('Branch rules block this merge', 'SOURCE_CONTROL_MUTATION_REJECTED', 405);

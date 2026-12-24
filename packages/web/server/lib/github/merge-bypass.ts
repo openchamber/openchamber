@@ -162,21 +162,15 @@ const readRuleHolds = async (query: Omit<PullRequestQuery, 'octokit'>, octokit: 
   }
 };
 
-export async function readMergeEligibility({ octokit, ...query }: PullRequestQuery) {
-  const pull = eligibilitySchema.parse(await octokit.graphql(ELIGIBILITY_QUERY, query)).repository?.pullRequest;
-  if (!pull) return null;
-  const heldByRules = pull.mergeStateStatus === 'BLOCKED' || pull.mergeStateStatus === 'BEHIND';
-  return { ...pull, heldByRules };
-}
-
 export async function readMergeBypass({ octokit, ...query }: PullRequestQuery): Promise<MergeBypass | null> {
-  const pull = await readMergeEligibility({ octokit, ...query });
+  const pull = eligibilitySchema.parse(await octokit.graphql(ELIGIBILITY_QUERY, query)).repository?.pullRequest;
+  const heldByRules = pull?.mergeStateStatus === 'BLOCKED' || pull?.mergeStateStatus === 'BEHIND';
   if (!pull || !pull.viewerCanMergeAsAdmin || pull.state !== 'OPEN' || pull.isDraft || pull.isInMergeQueue
     || pull.mergeable !== 'MERGEABLE' || !['BLOCKED', 'BEHIND', 'UNSTABLE', 'HAS_HOOKS', 'CLEAN'].includes(pull.mergeStateStatus)
-    || (!pull.heldByRules && pull.mergeQueue === null)) return null;
-  const holds = pull.heldByRules ? await readRuleHolds(query, octokit) : [];
+    || (!heldByRules && pull.mergeQueue === null)) return null;
+  const holds = heldByRules ? await readRuleHolds(query, octokit) : [];
   if (pull.mergeStateStatus === 'BEHIND') holds.push({ kind: 'behind' });
-  if (pull.heldByRules && holds.length === 0) holds.push({ kind: 'unknown' });
+  if (heldByRules && holds.length === 0) holds.push({ kind: 'unknown' });
   if (pull.mergeQueue !== null) holds.push({ kind: 'queue' });
   return { headSha: pull.headRefOid, holds };
 }
