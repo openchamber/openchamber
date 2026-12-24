@@ -1,8 +1,10 @@
 // The web player resolves ImageAsset keys through #nsh-app. Give it the
 // drawings in the document, so tint, size and the native assets stay intact.
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { join, resolve } from "node:path";
+import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { brotliCompressSync, gzipSync } from "node:zlib";
 
 const args = process.argv.slice(2);
@@ -56,3 +58,9 @@ const output = html
 writeFileSync(index, output);
 if (existsSync(index + ".gz")) writeFileSync(index + ".gz", gzipSync(output));
 if (existsSync(index + ".br")) writeFileSync(index + ".br", brotliCompressSync(output));
+
+const web = resolve(dirname(fileURLToPath(import.meta.url)), "../../web");
+execFileSync("bun", ["build", join(web, "src/sw.ts"), "--outfile", join(site, "sw.js"), "--target=browser", "--format=iife", "--minify", "--define", "self.__WB_MANIFEST=[]"], { stdio: ["ignore", "ignore", "inherit"] });
+for (const icon of ["pwa-192.png", "pwa-512.png", "pwa-maskable-192.png", "pwa-maskable-512.png", "apple-touch-icon-180x180.png", "favicon-32.png"]) {
+  copyFileSync(join(web, "public", icon), join(site, icon));
+}

@@ -655,7 +655,7 @@ declare global {
     open: typeof windowProperties.open.value;
     requestIdleCallback: typeof windowProperties.requestIdleCallback.value;
     cancelIdleCallback: typeof windowProperties.cancelIdleCallback.value;
-    parent?: Pick<typeof globalThis, "location" | "history">;
+    parent?: Pick<typeof globalThis, "location" | "history" | "navigator" | "Notification">;
   }
 
   interface Node {

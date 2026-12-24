@@ -1392,6 +1392,10 @@
       "executable": false,
       "sha256": "9d9650487dc835d5cb346cba1ff977eb00a50c5b772ef5ef7f40b3858de3bd44"
     },
+    "loop/scenarios/settings-browser.mjs": {
+      "executable": false,
+      "sha256": "c09336d5ded850b620a231377461b3a27652b86b4afa863ff525ec8ca01f6068"
+    },
     "loop/scenarios/start.mjs": {
       "executable": false,
       "sha256": "13d8910b125c817faa0aaa7e3156cc667e308a3ac0cf87bb0abb8ffee39e7e51"

@@ -14,6 +14,10 @@ The native builds load generated SVG files locally. On the web each visible icon
 
 The same script adds a small blocking `openchamber-splash` file to the page. Until the app draws, it paints the background of the theme last used in this browser; without a stored theme it uses React's default splash colours for the system scheme. `theme-bridge.ts` writes `themeMode`, `splashBgLight` and `splashBgDark` to the page's own `localStorage` under the names React uses, because NSH storage cannot be read before the app starts. A browser that blocks site data gets the default colour.
 
+### What the web package takes from packages/web
+
+`scripts/web-package.mjs` bundles `packages/web/src/sw.ts` to `/sw.js` and copies the icons the server's install manifest and push payloads name. Background notifications (Settings, Notifications) register that worker when the user turns them on. React registers it when the page opens. The worker caches nothing.
+
 ## Layout
 
 | Path | What it holds |

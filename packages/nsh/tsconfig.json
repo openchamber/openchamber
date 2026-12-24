@@ -27,6 +27,7 @@
       "zustand/react/shallow": ["./src/state/zustand-shallow.ts"],
       "zustand/shallow": ["./src/state/zustand-shallow.ts"],
       "bun:test": ["./tests/support/bun-test.ts"],
+      "qrcode": ["./src/host/qrcode.d.ts"],
       "*": ["./.nsh/types/*.d.ts"]
     }
   },

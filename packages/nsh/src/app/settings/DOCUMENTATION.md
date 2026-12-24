@@ -75,7 +75,6 @@ React drops the first section's top padding with `first:pt-0` and the page's `[&
 | Mac menu bar honoured at start | `desktopMacMenuBarEnabled` from settings | none | General, Desktop app |
 | Audio playback of a fetched clip | URL and body of `/api/tts/speak`, `/api/tts/say/speak` | play, stop, ended | Voice previews |
 | System speech voices (`speechSynthesis.getVoices`) | none | `Array<{ name: string; lang: string }>` | Voice, browser provider |
-| QR code image of a URL | `url: string` | image data | Tunnel connect link |
 
 Launch at login and restart use NSH's `Application.launchAtLogin`, `setLaunchAtLogin` and `restart`.
 The Linux native frame comes from the local `settings.json` at startup, as described in [App shell](../shell/DOCUMENTATION.md#where-linux-reads-its-frame-setting).

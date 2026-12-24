@@ -65,6 +65,7 @@
       "sonner$": "./src/host/sonner.ts",
       "@aparajita/capacitor-secure-storage$": "./src/host/secure-storage.ts",
       "heic2any$": "./src/host/heic2any.ts",
+      "qrcode$": "../ui/node_modules/qrcode/lib/browser.js",
       "@capacitor/core$": "./src/host/capacitor/core.ts",
       "@capacitor/app$": "./src/host/capacitor/app.ts",
       "@capacitor/keyboard$": "./src/host/capacitor/keyboard.ts",

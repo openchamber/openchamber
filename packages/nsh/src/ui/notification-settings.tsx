@@ -1,11 +1,13 @@
-import { signal, Text, View } from "nsh";
+import { computed, signal, Text, View } from "nsh";
 
 import { getRegisteredRuntimeAPIs } from "@/contexts/runtimeAPIRegistry";
 import { useUIStore } from "@/stores/useUIStore";
 
 import { t, template } from "../lib/i18n";
+import { storeFields } from "../lib/store-fields";
 import { select, snapshot } from "../state/bind";
 import { Button } from "./button";
+import { waitingBlink } from "./clock";
 import { ExtensionNotificationSettings } from "./extension-notification-settings";
 import { Input } from "./input/input";
 import { JevAccessNote } from "./jev-access-note";
@@ -48,7 +50,6 @@ export type NotificationSettingsProps = {
   browserPush?: BrowserPush;
   pushLocalOnly?: "device" | "server" | null;
   jevBlocked?: boolean;
-  waitingBlinkClass?: (active: boolean) => string | undefined;
   testID?: string;
 };
 
@@ -111,15 +112,19 @@ export function NotificationSettings(props: NotificationSettingsProps) {
   const isVSCode = () => runtime() === "vscode";
   const isNativeApp = () => runtime() === "native";
   const isBrowser = () => runtime() === "browser";
-  const ui = select(useUIStore, (state) => state);
-  const nativeNotificationsEnabled = () => ui().nativeNotificationsEnabled;
-  const notificationTemplates = () => ui().notificationTemplates;
+  const ui = storeFields(useUIStore, [
+    "notificationTemplates", "notificationMode", "suppressMobilePushWhileDesktopActive", "notifyOnCompletion", "notifyOnWorkDone",
+    "notifyOnWaitingOnYou", "notifyOnPullRequests", "notifyOnSubtasks", "notifyOnError", "notifyOnQuestion",
+  ]);
+  const nativeNotificationsEnabled = select(useUIStore, (state) => state.nativeNotificationsEnabled);
+  const notificationTemplates = () => ui.notificationTemplates;
   const jevBlocked = () => props.jevBlocked === true;
 
   const notificationPermission = signal<NotificationPermissionState>(props.notificationPermission ?? "default");
   const pushSupported = signal(false);
   const pushSubscribed = signal(false);
   const pushBusy = signal(false);
+  const pushBlink = waitingBlink(pushBusy);
   const requestPermission = async (): Promise<NotificationPermissionState> => {
     const next = props.requestNotificationPermission ? await props.requestNotificationPermission() : notificationPermission();
     notificationPermission.set(next);
@@ -173,7 +178,7 @@ export function NotificationSettings(props: NotificationSettingsProps) {
 
   const canShowNotifications = () =>
     isDesktop() || isVSCode() || (isNativeApp() && !localOnlyDevice()) || (isBrowser() && notificationPermission() === "granted");
-  const showEvents = () => nativeNotificationsEnabled() && canShowNotifications();
+  const showEvents = computed(() => nativeNotificationsEnabled() && canShowNotifications());
 
   const updateTemplate = (event: TemplateEvent, field: "title" | "message", value: string) => {
     snapshot(useUIStore).setNotificationTemplates((current) => ({
@@ -296,7 +301,7 @@ export function NotificationSettings(props: NotificationSettingsProps) {
             <SettingsCheckboxRow
               testID={part(props.testID, "desktop-active")}
               settingsItem="notifications.desktop-active"
-              checked={ui().suppressMobilePushWhileDesktopActive}
+              checked={ui.suppressMobilePushWhileDesktopActive}
               onChange={(checked: boolean) => snapshot(useUIStore).setSuppressMobilePushWhileDesktopActive(checked)}
               label={t("settings.notifications.desktopActive.label")}
               ariaLabel={t("settings.notifications.desktopActive.label")}
@@ -308,7 +313,7 @@ export function NotificationSettings(props: NotificationSettingsProps) {
             <>
               <SettingsCheckboxRow
                 testID={part(props.testID, "focused")}
-                checked={ui().notificationMode === "always"}
+                checked={ui.notificationMode === "always"}
                 onChange={(checked: boolean) => snapshot(useUIStore).setNotificationMode(checked ? "always" : "hidden-only")}
                 label={t("settings.notifications.page.delivery.focusedLabel")}
                 ariaLabel={t("settings.notifications.page.delivery.focusedAria")}
@@ -347,7 +352,7 @@ export function NotificationSettings(props: NotificationSettingsProps) {
           <View class={SETTINGS_OPTION_STACK_CLASS}>
             <SettingsCheckboxRow
               testID={part(props.testID, "completion")}
-              checked={ui().notifyOnCompletion}
+              checked={ui.notifyOnCompletion}
               onChange={(checked: boolean) => snapshot(useUIStore).setNotifyOnCompletion(checked)}
               label={t("settings.notifications.page.events.completionLabel")}
               ariaLabel={t("settings.notifications.page.events.completionAria")}
@@ -357,7 +362,7 @@ export function NotificationSettings(props: NotificationSettingsProps) {
                 <SettingsCheckboxRow
                   testID={part(props.testID, "work-done")}
                   settingsItem="notifications.workDone"
-                  checked={ui().notifyOnWorkDone && !jevBlocked()}
+                  checked={ui.notifyOnWorkDone && !jevBlocked()}
                   disabled={jevBlocked()}
                   onChange={(checked: boolean) => snapshot(useUIStore).setNotifyOnWorkDone(checked)}
                   label={t("settings.notifications.workDone.label")}
@@ -366,7 +371,7 @@ export function NotificationSettings(props: NotificationSettingsProps) {
                 <SettingsCheckboxRow
                   testID={part(props.testID, "waiting-on-you")}
                   settingsItem="notifications.waitingOnYou"
-                  checked={ui().notifyOnWaitingOnYou && !jevBlocked()}
+                  checked={ui.notifyOnWaitingOnYou && !jevBlocked()}
                   disabled={jevBlocked()}
                   onChange={(checked: boolean) => snapshot(useUIStore).setNotifyOnWaitingOnYou(checked)}
                   label={t("settings.notifications.waitingOnYou.label")}
@@ -375,7 +380,7 @@ export function NotificationSettings(props: NotificationSettingsProps) {
                 <SettingsCheckboxRow
                   testID={part(props.testID, "pull-requests")}
                   settingsItem="notifications.pullRequests"
-                  checked={ui().notifyOnPullRequests}
+                  checked={ui.notifyOnPullRequests}
                   onChange={(checked: boolean) => snapshot(useUIStore).setNotifyOnPullRequests(checked)}
                   label={t("settings.notifications.pullRequests.label")}
                   info={t("settings.notifications.pullRequests.info")}
@@ -384,21 +389,21 @@ export function NotificationSettings(props: NotificationSettingsProps) {
             ) : null}
             <SettingsCheckboxRow
               testID={part(props.testID, "subtasks")}
-              checked={ui().notifyOnSubtasks}
+              checked={ui.notifyOnSubtasks}
               onChange={(checked: boolean) => snapshot(useUIStore).setNotifyOnSubtasks(checked)}
               label={t("settings.notifications.page.events.subtaskLabel")}
               ariaLabel={t("settings.notifications.page.events.subtaskAria")}
             />
             <SettingsCheckboxRow
               testID={part(props.testID, "errors")}
-              checked={ui().notifyOnError}
+              checked={ui.notifyOnError}
               onChange={(checked: boolean) => snapshot(useUIStore).setNotifyOnError(checked)}
               label={t("settings.notifications.page.events.errorLabel")}
               ariaLabel={t("settings.notifications.page.events.errorAria")}
             />
             <SettingsCheckboxRow
               testID={part(props.testID, "questions")}
-              checked={ui().notifyOnQuestion}
+              checked={ui.notifyOnQuestion}
               onChange={(checked: boolean) => snapshot(useUIStore).setNotifyOnQuestion(checked)}
               label={t("settings.notifications.page.events.questionLabel")}
               ariaLabel={t("settings.notifications.page.events.questionAria")}
@@ -409,7 +414,8 @@ export function NotificationSettings(props: NotificationSettingsProps) {
 
       {isVSCode() ? null : <ExtensionNotificationSettings testID={part(props.testID, "extensions")} />}
 
-      <SettingsSection testID={part(props.testID, "push")} settingsItem="notifications.push" title={t("settings.notifications.page.push.title")}>
+      <If when={isBrowser()}>
+        <SettingsSection testID={part(props.testID, "push")} settingsItem="notifications.push" title={t("settings.notifications.page.push.title")}>
           <SettingsCheckboxRow
             testID={part(props.testID, "push-enable")}
             checked={pushSupported() ? pushSubscribed() : false}
@@ -427,12 +433,13 @@ export function NotificationSettings(props: NotificationSettingsProps) {
                 <View
                   testID={part(props.testID, "push-busy")}
                   accessibilityLabel={t("settings.notifications.page.push.loadingAria")}
-                  class={`h-1.5 w-1.5 rounded-full bg-muted-foreground ${props.waitingBlinkClass?.(true) ?? ""}`}
+                  class={`h-1.5 w-1.5 rounded-full bg-muted-foreground ${pushBlink() ? "opacity-40" : ""}`}
                 />
               ) : null
             }
           />
         </SettingsSection>
+      </If>
 
       {showEvents() && !isNativeApp() ? (
         <SettingsSection

@@ -50,7 +50,6 @@ None.
 | `browserPush` | the service worker and `PushManager` flow, `getRegisteredRuntimeAPIs().push` and `getClientPlatform()` (`lib/platform.ts`, not admitted) | push unsupported |
 | `pushLocalOnly` | `usePushDeliveryLocalOnly(isNativeApp)` (`hooks/usePushDeliveryLocalOnly.ts`, not admitted); its hint keys are mapped in the unit | `null` |
 | `jevBlocked` | `useJevBlockedByEnterprise()` (`stores/useEnterprisePolicyStore.ts`, not admitted) | `false` |
-| `waitingBlinkClass` | `useWaitingBlink(pushBusy)` (`hooks/useDurationTicker.ts`, not admitted) | no blink while subscribing |
 
 ## Fixture
 

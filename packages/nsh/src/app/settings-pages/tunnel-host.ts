@@ -1,5 +1,7 @@
+import { Picker } from "nsh";
 import { z } from "zod";
 
+import { requestFileAccess } from "@/lib/desktop";
 import { loadDesktopSettings, updateDesktopSettings } from "@/lib/persistence";
 import { runtimeFetch, type RuntimeFetchOptions } from "@/lib/runtime-fetch";
 import { getRuntimeApiBaseUrl } from "@/lib/runtime-switch";
@@ -97,6 +99,14 @@ export const tunnelHost: TunnelSettingsHost = {
   },
   readSettings: () => loadDesktopSettings(),
   writeSettings: (payload) => updateDesktopSettings(payload),
+};
+
+export const pickTunnelConfig = async (): Promise<string | null> => {
+  const filters = [{ name: "Config", extensions: ["yml", "yaml", "json"] }];
+  const granted = await requestFileAccess({ filters });
+  if (granted.success && granted.path?.trim()) return granted.path;
+  const [picked] = await Picker.pickFiles({ multiple: false, filters });
+  return picked?.name ?? null;
 };
 
 export const tunnelRuntimePort = (): number | null => {
