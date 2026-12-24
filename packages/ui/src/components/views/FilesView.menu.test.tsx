@@ -1,7 +1,12 @@
 import React, { act } from 'react';
 import { afterAll, afterEach, beforeEach, expect, jest, test } from 'bun:test';
+import { plugin } from 'bun';
 import { Window } from 'happy-dom';
 import type { FileEditorChange, GuestMessage } from '@openchamber/sdk';
+
+plugin({ name: 'vite-worker-url', setup(build) {
+  build.onLoad({ filter: /\?worker&url$/ }, () => ({ contents: `export default ${JSON.stringify(import.meta.resolve('@pierre/diffs/worker/worker.js'))};`, loader: 'js' }));
+} });
 
 const ROOT = '/repo';
 const dom = new Window({ url: 'http://localhost', settings: { disableIframePageLoading: true } });
@@ -30,7 +35,9 @@ for (const [name, value] of Object.entries(globals)) {
 for (const name of ['offsetHeight', 'offsetWidth', 'clientHeight', 'clientWidth']) {
   Object.defineProperty(dom.HTMLElement.prototype, name, { configurable: true, get: () => 1200 });
 }
-afterAll(() => {
+afterAll(async () => {
+  const { terminateWorkerPoolsForTests } = await import('@/contexts/DiffWorkerProvider');
+  await terminateWorkerPoolsForTests();
   for (const [name, descriptor] of originals) {
     if (descriptor) Object.defineProperty(globalThis, name, descriptor);
     else Reflect.deleteProperty(globalThis, name);
