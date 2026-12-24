@@ -108,7 +108,7 @@ describe("KeyboardShortcutsSettings", () => {
     expect(app.texts()).toContain("Ctrl + N");
   });
   test("a recorded key filters the list to the actions bound to it, and Clear empties the filter", async () => {
-    const app = await openUnit("keyboard-shortcuts-settings");
+    const app = await openUnit("keyboard-shortcuts-settings", { platform: "linux" });
     await app.press(`id:${ID}-find-by-key`);
     await app.waitFor(`id:${ID}-recording`);
     await app.keyboard.press("mod+shift+k");
@@ -122,7 +122,7 @@ describe("KeyboardShortcutsSettings", () => {
   });
 
   test("Escape while recording empties the recorded filter and keeps recording", async () => {
-    const app = await openUnit("keyboard-shortcuts-settings");
+    const app = await openUnit("keyboard-shortcuts-settings", { platform: "linux" });
     await app.press(`id:${ID}-find-by-key`);
     await app.keyboard.press("mod+shift+k");
     await app.waitFor(`id:${ID}-key-filter`);

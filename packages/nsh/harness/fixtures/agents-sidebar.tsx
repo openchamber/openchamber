@@ -12,6 +12,10 @@ export function AgentsSidebarFixture() {
   const query = signal(state.query ?? "");
   const agents = signal(state.agents);
   const disabled = signal(state.disabled ? [{ ...sidebarDisabledAgent }] : []);
+  const search = (next: string) => {
+    query.set(next);
+    if (host.params.refresh) agents.update((list) => list.map((agent) => ({ ...agent })));
+  };
   const actions: SidebarAgentActions = {
     setSelectedAgent: (name) => { selected.set(name); void Storage.setItem("selected-agent", JSON.stringify(name)); },
     setAgentDraft: (draft) => { void Storage.setItem("agent-draft", JSON.stringify(draft)); },
@@ -35,7 +39,7 @@ export function AgentsSidebarFixture() {
   };
   return (
     <View testID="fixture" class="self-start bg-background text-foreground" style={{ width: state.width, height: 520, direction: state.direction }}>
-      <AgentsSidebar testID={state.id} hasFinePointer={!state.coarse} query={query()} onQueryChange={query.set} selectedAgentName={selected()} directory={AGENTS_SIDEBAR_DIR} agents={agents()} disabledAgents={disabled()} actions={actions} />
+      <AgentsSidebar testID={state.id} hasFinePointer={!state.coarse} query={query()} onQueryChange={search} selectedAgentName={selected()} directory={AGENTS_SIDEBAR_DIR} agents={agents()} disabledAgents={disabled()} actions={actions} />
     </View>
   );
 }

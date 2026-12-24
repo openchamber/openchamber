@@ -40,6 +40,33 @@ describe("AgentsSidebar", () => {
     expect(app.count("id:agents-mixed-agent-docs-select")).toBe(1);
   });
 
+  test("the search and the rename field keep the keyboard focus after each letter", async () => {
+    const app = await open("agents-mixed");
+    const search = `label:${t("settings.common.sidebar.searchPlaceholder")}`;
+    await app.type(search, "d");
+    await app.keyboard.press("o");
+    await app.keyboard.press("c");
+    expect(app.value(search)).toBe("doc");
+    await app.keyboard.press("escape");
+    expect(app.value(search)).toBe("");
+    await app.rightClick("id:agents-mixed-agent-docs");
+    await app.press("id:agents-mixed-agent-docs-context-rename");
+    const name = `label:${t("settings.agents.sidebar.renameDialog.placeholder")}`;
+    await app.type(name, "-");
+    await app.keyboard.press("a");
+    await app.keyboard.press("b");
+    expect(app.value(name)).toBe("docs-ab");
+  });
+
+  test("the search keeps the keyboard focus when the agents load again while typing", async () => {
+    const app = await openUnit("agents-sidebar", {}, { state: "agents-mixed", refresh: "1" });
+    const search = `label:${t("settings.common.sidebar.searchPlaceholder")}`;
+    await app.type(search, "d");
+    await app.keyboard.press("o");
+    await app.keyboard.press("c");
+    expect(app.value(search)).toBe("doc");
+  });
+
   test("create selects a user draft while selecting a row selects that exact agent", async () => {
     const app = await open("agents-mixed");
     expect(app.accessibility("id:agents-mixed-agent-build-select")?.role).toBe("button");

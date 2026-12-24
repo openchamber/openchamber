@@ -63,3 +63,4 @@ import icon_robot from "./robot.svg";
 ## Needs from other units
 
 `settings-project-selector`, `settings-sidebar-search`, `sidebar-group`, and `settings-section` own the project selector, query input, group disclosure and section-title style. The query input needs a stable native ID to replay the paired interactions.
+- The sidebar is drawn once and reads its lists through `computed`. A render function here rebuilt the search and rename fields on every letter, so the focus was lost and Escape closed Settings.

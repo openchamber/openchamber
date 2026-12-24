@@ -90,8 +90,12 @@ describe("McpAdvancedSharingFields", () => {
 
   test("the keyboard opens the list, moves to the next option and chooses it with Return", async () => {
     const app = await openUnit("mcp-advanced-sharing-fields");
-    await app.press(`id:${id}-codemode`);
+    await app.keyboard.press("tab");
+    await app.keyboard.press("tab");
+    await app.keyboard.press("arrowdown");
+    expect(app.accessibility(`id:${id}-codemode`)?.expanded).toBe(true);
     await app.keyboard.press("escape");
+    expect(app.accessibility(`id:${id}-codemode`)?.expanded).toBe(false);
     await app.keyboard.press("arrowdown");
     expect(app.accessibility(`id:${id}-codemode`)?.expanded).toBe(true);
     await app.keyboard.press("arrowdown");

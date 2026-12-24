@@ -2,6 +2,7 @@ import { expectReactBox } from "../helpers/react-box";
 import { expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
+import { integrationsPageStates } from "../../src/ui/integrations-page.states";
 import type { IntegrationsPageState } from "../../src/ui/integrations-page.states";
 import reactDark from "../../units/integrations-page/react.dark.layout.json";
 import reactLight from "../../units/integrations-page/react.light.layout.json";
@@ -44,7 +45,8 @@ test("Browse integrations opens the catalog and closes settings exactly once", a
 
 test("keyboard activation on Browse performs the same navigation", async () => {
   const app = await openUnit("integrations-page");
-  await app.press("id:integrations-state-narrow-rtl");
+  await state(app, "narrow-rtl");
+  for (const _ of integrationsPageStates) await app.keyboard.press("tab");
   await app.keyboard.press("tab");
   await app.keyboard.press("enter");
   expect(app.count("id:integrations-catalog-open")).toBe(1);

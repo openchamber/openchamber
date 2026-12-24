@@ -137,7 +137,8 @@ describe("BranchIntegrationSection", () => {
     await app.waitFor(part("picker", "branches-empty"));
     expect(app.texts()).toContain("No branches found.");
     await app.keyboard.press("escape");
-    await app.waitUntil(() => !app.shows(part("picker", "dropdown")));
+    await app.waitUntil(() => !app.shows(part("picker", "branches-root")));
+    expect(app.accessibility(part("picker", "picker"))?.expanded).toBe(false);
     await app.press(part("picker", "picker"));
     expect(app.value(search("picker"))).toBe("");
   });

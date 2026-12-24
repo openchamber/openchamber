@@ -1,4 +1,4 @@
-import { effect, signal, Text, View } from "nsh";
+import { computed, effect, signal, Text, View } from "nsh";
 
 import { isPrimaryMode } from "@/components/chat/mobileControlsUtils";
 import { matchesRankQuery } from "@/lib/search/fuzzySearch";
@@ -191,88 +191,101 @@ export function AgentsSidebar(props: AgentsSidebarProps) {
     renameAgent.set(null);
   };
 
-  return () => {
-    const agents = props.agents ?? [];
-    const disabled = props.disabledAgents ?? [];
-    const disabledNames = new Set(disabled.map((agent) => agent.name));
-    const manageable = agents.filter((agent) => agent.manageable && !disabledNames.has(agent.name));
-    const shown = manageable.filter((agent) => matchesRankQuery([agent.name, agent.description], query()));
-    const shownDisabled = disabled.filter((agent) => matchesRankQuery([agent.name, agent.description], query()));
-    const builtIn = shown.filter((agent) => agent.builtIn);
-    const custom = shown.filter((agent) => !agent.builtIn);
-    const primaryCount = agents.filter((agent) => isPrimaryMode(agent.mode) && !agent.isHidden).length;
-    const groups = new Map<string, SidebarAgent[]>();
-    for (const agent of custom) {
+  const agents = () => props.agents ?? [];
+  const disabled = () => props.disabledAgents ?? [];
+  const matches = (agent: { name: string; description?: string | null }) => matchesRankQuery([agent.name, agent.description], query());
+  const manageable = computed(() => {
+    const disabledNames = new Set(disabled().map((agent) => agent.name));
+    return agents().filter((agent) => agent.manageable && !disabledNames.has(agent.name));
+  });
+  const hasAgents = computed(() => manageable().length > 0);
+  const shown = computed(() => manageable().filter(matches));
+  const shownDisabled = computed(() => disabled().filter(matches));
+  const builtIn = computed(() => shown().filter((agent) => agent.builtIn));
+  const custom = computed(() => shown().filter((agent) => !agent.builtIn));
+  const groups = computed(() => {
+    const byName = new Map<string, SidebarAgent[]>();
+    for (const agent of custom()) {
       if (!agent.group) continue;
-      const group = groups.get(agent.group);
+      const group = byName.get(agent.group);
       if (group) group.push(agent);
-      else groups.set(agent.group, [agent]);
+      else byName.set(agent.group, [agent]);
     }
-    const row = (agent: SidebarAgent) => <AgentRow
-      testID={part(`agent-${agent.name}`)} agent={agent} selected={props.selectedAgentName === agent.name}
-      onSelect={() => select(agent.name)}
-      rename={agent.builtIn ? undefined : () => { newName.set(agent.name); renameAgent.set(agent); }}
-      duplicate={() => void duplicate(agent)}
-      disable={isPrimaryMode(agent.mode) && !agent.isHidden && primaryCount <= 1 ? undefined : () => void toggle(agent.name, true)}
-      remove={agent.builtIn ? undefined : () => deleteAgent.set(agent)}
-      menuOpen={menu() === agent.name} setMenu={(open) => menu.set(open ? agent.name : null)}
-      hasFinePointer={props.hasFinePointer ?? true}
-    />;
-    return (
-      <View testID={props.testID} class="h-full flex-col bg-background">
-        <View testID={part("header")} class="border-b border-border px-3 pt-4 pb-3">
-          <Text role="header" class={`${SETTINGS_SECTION_TITLE_CLASS} mb-3`}>{t("settings.agents.sidebar.title")}</Text>
-          <SettingsProjectSelector {...props.projectSelector} className="mb-3" />
-          <View class="flex-row items-center justify-between gap-2">
-            <Text class={`${META} text-muted-foreground`}>{t("settings.agents.sidebar.total", { count: manageable.length })}</Text>
-            <Button testID={part("create")} size="sm" variant="ghost" class="-my-1 h-7 w-7 px-0 text-muted-foreground" onPress={create}><Icon name="add" class="size-3.5" /></Button>
-          </View>
-          {manageable.length > 0 ? <SettingsSidebarSearch testID={part("search")} value={query()} onChange={props.onQueryChange ?? localQuery.set} /> : null}
+    return [...byName.entries()].sort(([a], [b]) => a.localeCompare(b));
+  });
+  const primaryCount = computed(() => agents().filter((agent) => isPrimaryMode(agent.mode) && !agent.isHidden).length);
+  const rows = (items: readonly SidebarAgent[]) => (
+    <Each of={items} key={(agent) => agent.name}>
+      {(agent) => (
+        <AgentRow
+          testID={part(`agent-${agent().name}`)} agent={agent()} selected={props.selectedAgentName === agent().name}
+          onSelect={() => select(agent().name)}
+          rename={agent().builtIn ? undefined : () => { newName.set(agent().name); renameAgent.set(agent()); }}
+          duplicate={() => void duplicate(agent())}
+          disable={isPrimaryMode(agent().mode) && !agent().isHidden && primaryCount() <= 1 ? undefined : () => void toggle(agent().name, true)}
+          remove={agent().builtIn ? undefined : () => deleteAgent.set(agent())}
+          menuOpen={menu() === agent().name} setMenu={(open) => menu.set(open ? agent().name : null)}
+          hasFinePointer={props.hasFinePointer ?? true}
+        />
+      )}
+    </Each>
+  );
+  return (
+    <View testID={props.testID} class="h-full flex-col bg-background">
+      <View testID={part("header")} class="border-b border-border px-3 pt-4 pb-3">
+        <Text role="header" class={`${SETTINGS_SECTION_TITLE_CLASS} mb-3`}>{t("settings.agents.sidebar.title")}</Text>
+        <SettingsProjectSelector {...props.projectSelector} className="mb-3" />
+        <View class="flex-row items-center justify-between gap-2">
+          <Text class={`${META} text-muted-foreground`}>{t("settings.agents.sidebar.total", { count: manageable().length })}</Text>
+          <Button testID={part("create")} size="sm" variant="ghost" class="-my-1 h-7 w-7 px-0 text-muted-foreground" onPress={create}><Icon name="add" class="size-3.5" /></Button>
         </View>
-        <ScrollableOverlay outerClass="flex-1 min-h-0" class="px-3 py-2" contentClass="gap-1" disableHorizontal>
-          {manageable.length === 0 ? <View testID={part("empty")} class="items-center px-4 py-12 text-muted-foreground">
-            <Icon name="robot-2" class="mb-3 size-10 opacity-50" />
-            <Text class={`${LABEL} text-center font-medium`}>{t("settings.agents.sidebar.empty.title")}</Text>
-            <Text class={`${META} mt-1 text-center opacity-75`}>{t("settings.agents.sidebar.empty.description")}</Text>
-          </View> : shown.length === 0 ? <SettingsSidebarNoMatches query={query()} /> : <>
-            {builtIn.length ? <><Text class={`${GROUP} pt-2`}>{t("settings.agents.sidebar.section.builtIn")}</Text>{builtIn.map(row)}</> : null}
-            {custom.length ? <>
-              <Text class={GROUP}>{t("settings.agents.sidebar.section.custom")}</Text>
-              {[...groups.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([name, entries]) => <SidebarGroup label={name} count={entries.length} storageKey="agents">{entries.map(row)}</SidebarGroup>)}
-              {custom.filter((agent) => !agent.group).map(row)}
-            </> : null}
-          </>}
-          {shownDisabled.length > 0 ? <>
-            <Text class={GROUP}>{t("settings.agents.sidebar.section.disabled")}</Text>
-            {shownDisabled.map((agent) => <View testID={part(`disabled-${agent.name}`)} class="flex-row items-center gap-2 rounded-md px-1.5 py-1">
-              <View class="min-w-0 flex-1">
-                <Text class={`${LABEL} truncate text-muted-foreground`}>{agent.name}</Text>
-                {agent.description ? <Text class="truncate text-[12px] leading-tight text-muted-foreground max-[1025px]:pointer-coarse:text-[16px]">{agent.description}</Text> : null}
-              </View>
-              <Button testID={part(`enable-${agent.name}`)} size="xs" variant="outline" disabled={pendingToggle() === agent.name} accessibilityLabel={t("settings.agents.sidebar.actions.enableAria", { name: agent.name })} onPress={() => void toggle(agent.name, false)}><Text>{t("settings.agents.sidebar.actions.enable")}</Text></Button>
-            </View>)}
-          </> : null}
-        </ScrollableOverlay>
-        <Dialog open={deleteAgent() !== null} onOpenChange={(open) => { if (!open && !deleting()) deleteAgent.set(null); }}>
-          <DialogContent testID={part("delete-dialog")} class="max-w-md" closeOnEscape={!deleting()} closeOnBackdropPress={!deleting()}>
-            <DialogHeader><DialogTitle>{t("settings.agents.sidebar.dialog.deleteTitle")}</DialogTitle><DialogDescription>{t("settings.agents.sidebar.dialog.deleteDescription", { name: deleteAgent()?.name ?? "" })}</DialogDescription></DialogHeader>
-            <DialogFooter>
-              <Button size="sm" variant="ghost" disabled={deleting()} onPress={() => deleteAgent.set(null)}><Text>{t("settings.common.actions.cancel")}</Text></Button>
-              <Button testID={part("delete-confirm")} size="sm" disabled={deleting()} onPress={() => void remove()}><Text>{t("settings.common.actions.delete")}</Text></Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
-        <Dialog open={renameAgent() !== null} onOpenChange={(open) => { if (!open) renameAgent.set(null); }}>
-          <DialogContent testID={part("rename-dialog")}>
-            <DialogHeader><DialogTitle>{t("settings.agents.sidebar.renameDialog.title")}</DialogTitle><DialogDescription>{t("settings.agents.sidebar.renameDialog.description", { name: renameAgent()?.name ?? "" })}</DialogDescription></DialogHeader>
-            <Input testID={part("rename-input")} value={newName()} onChange={newName.set} placeholder={t("settings.agents.sidebar.renameDialog.placeholder")} onSubmit={() => void rename()} />
-            <DialogFooter>
-              <Button size="sm" variant="ghost" onPress={() => renameAgent.set(null)}><Text>{t("settings.common.actions.cancel")}</Text></Button>
-              <Button testID={part("rename-confirm")} size="sm" onPress={() => void rename()}><Text>{t("settings.common.actions.rename")}</Text></Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
+        {hasAgents() ? <SettingsSidebarSearch testID={part("search")} value={query()} onChange={props.onQueryChange ?? localQuery.set} /> : null}
       </View>
-    );
-  };
+      <ScrollableOverlay outerClass="flex-1 min-h-0" class="px-3 py-2" contentClass="gap-1" disableHorizontal>
+        {manageable().length === 0 ? <View testID={part("empty")} class="items-center px-4 py-12 text-muted-foreground">
+          <Icon name="robot-2" class="mb-3 size-10 opacity-50" />
+          <Text class={`${LABEL} text-center font-medium`}>{t("settings.agents.sidebar.empty.title")}</Text>
+          <Text class={`${META} mt-1 text-center opacity-75`}>{t("settings.agents.sidebar.empty.description")}</Text>
+        </View> : shown().length === 0 ? <SettingsSidebarNoMatches query={query()} /> : <>
+          {builtIn().length ? <><Text class={`${GROUP} pt-2`}>{t("settings.agents.sidebar.section.builtIn")}</Text>{rows(builtIn())}</> : null}
+          {custom().length ? <>
+            <Text class={GROUP}>{t("settings.agents.sidebar.section.custom")}</Text>
+            <Each of={groups()} key={([name]) => name}>
+              {(group) => <SidebarGroup label={group()[0]} count={group()[1].length} storageKey="agents">{rows(group()[1])}</SidebarGroup>}
+            </Each>
+            {rows(custom().filter((agent) => !agent.group))}
+          </> : null}
+        </>}
+        {shownDisabled().length > 0 ? <>
+          <Text class={GROUP}>{t("settings.agents.sidebar.section.disabled")}</Text>
+          <Each of={shownDisabled()} key={(agent) => agent.name}>{(agent) => <View testID={part(`disabled-${agent().name}`)} class="flex-row items-center gap-2 rounded-md px-1.5 py-1">
+            <View class="min-w-0 flex-1">
+              <Text class={`${LABEL} truncate text-muted-foreground`}>{agent().name}</Text>
+              {agent().description ? <Text class="truncate text-[12px] leading-tight text-muted-foreground max-[1025px]:pointer-coarse:text-[16px]">{agent().description}</Text> : null}
+            </View>
+            <Button testID={part(`enable-${agent().name}`)} size="xs" variant="outline" disabled={pendingToggle() === agent().name} accessibilityLabel={t("settings.agents.sidebar.actions.enableAria", { name: agent().name })} onPress={() => void toggle(agent().name, false)}><Text>{t("settings.agents.sidebar.actions.enable")}</Text></Button>
+          </View>}</Each>
+        </> : null}
+      </ScrollableOverlay>
+      <Dialog open={deleteAgent() !== null} onOpenChange={(open) => { if (!open && !deleting()) deleteAgent.set(null); }}>
+        <DialogContent testID={part("delete-dialog")} class="max-w-md" closeOnEscape={!deleting()} closeOnBackdropPress={!deleting()}>
+          <DialogHeader><DialogTitle>{t("settings.agents.sidebar.dialog.deleteTitle")}</DialogTitle><DialogDescription>{t("settings.agents.sidebar.dialog.deleteDescription", { name: deleteAgent()?.name ?? "" })}</DialogDescription></DialogHeader>
+          <DialogFooter>
+            <Button size="sm" variant="ghost" disabled={deleting()} onPress={() => deleteAgent.set(null)}><Text>{t("settings.common.actions.cancel")}</Text></Button>
+            <Button testID={part("delete-confirm")} size="sm" disabled={deleting()} onPress={() => void remove()}><Text>{t("settings.common.actions.delete")}</Text></Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      <Dialog open={renameAgent() !== null} onOpenChange={(open) => { if (!open) renameAgent.set(null); }}>
+        <DialogContent testID={part("rename-dialog")}>
+          <DialogHeader><DialogTitle>{t("settings.agents.sidebar.renameDialog.title")}</DialogTitle><DialogDescription>{t("settings.agents.sidebar.renameDialog.description", { name: renameAgent()?.name ?? "" })}</DialogDescription></DialogHeader>
+          <Input testID={part("rename-input")} value={newName()} onChange={newName.set} placeholder={t("settings.agents.sidebar.renameDialog.placeholder")} onSubmit={() => void rename()} />
+          <DialogFooter>
+            <Button size="sm" variant="ghost" onPress={() => renameAgent.set(null)}><Text>{t("settings.common.actions.cancel")}</Text></Button>
+            <Button testID={part("rename-confirm")} size="sm" onPress={() => void rename()}><Text>{t("settings.common.actions.rename")}</Text></Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </View>
+  );
 }
