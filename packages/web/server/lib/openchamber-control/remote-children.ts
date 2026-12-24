@@ -35,7 +35,7 @@ interface RemoteChildrenDependencies {
   register: (entry: { parentSessionId: string; sessionId: string; dispatchedAt: number; afterIdleId?: string | null; remoteOwner: { hub: string; hubLabel: string }; follow: boolean; chosenByAuto?: true; prompt?: SentPrompt }) => Promise<{ id: string }>;
   noteParentMessage: (message: ParentMessage) => Promise<void>;
   unregister: (id: string) => Promise<void>;
-  readSession: (sessionId: string) => Promise<{ metadata?: unknown }>;
+  readSession: (sessionId: string) => Promise<{ metadata?: unknown; time?: { archived?: number | null } }>;
   archive: (sessionId: string) => Promise<{ failedIds: string[] }>;
   now?: () => number;
 }
@@ -90,20 +90,22 @@ export const createRemoteChildren = ({ reserveSlot, register, noteParentMessage,
     const sessionId = z.string().min(1).safeParse(input.sessionId).data;
     const request = ownerInputSchema.safeParse(input.remoteOwner).data;
     if (!sessionId || !request) throw new OpenChamberControlError('Name the session and the hub session that owns it', 400);
-    const owner = childOwnerOf(await readSession(sessionId));
+    const session = await readSession(sessionId);
+    const owner = childOwnerOf(session);
     const owned = owner?.kind === 'remote' && owner.hub === caller.hub && owner.sessionId === request.sessionId;
     if (!owned && request.returnResult === false) return runAction(null);
     if (!owned) {
       throw new OpenChamberControlError(`${sessionId} is not owned by that session on this hub`, 403);
     }
+    const resumes = Boolean(session.time?.archived) && input.returnResult !== false && input.wait !== true;
     const dispatchedAt = now();
     const answer = await runAction(null);
     if (!('promptDispatched' in answer) || answer.promptDispatched !== true) return answer;
     const baseline = 'baselineIdleRecordId' in answer ? z.string().nullable().safeParse(answer.baselineIdleRecordId).data : undefined;
     const prompt = sentPromptOf(sentReceiptSchema.parse(answer));
-    if (request.returnResult === false) {
+    if (request.returnResult === false && !resumes) {
       if (prompt) await noteParentMessage({ parentSessionId: owner.sessionId, sessionId, dispatchedAt, remoteOwner: caller, prompt }).catch((error: Error) => console.warn('[node-self] could not note a message from the hub:', error));
-      return answer;
+      return { ...answer, remoteOwnerConfirmed: true };
     }
     const registration: Parameters<typeof register>[0] = { parentSessionId: owner.sessionId, sessionId, dispatchedAt, remoteOwner: caller, follow: true };
     if (owner.chosenByAuto) registration.chosenByAuto = true;

@@ -216,14 +216,13 @@ export function createMachineWork(dependencies: MachineWorkDependencies) {
     return delegation.control(node.id, 'models.search', forwarded);
   };
 
-  const ownedDelegation = (nodeId: string, sessionId: string, context: MachineWorkContext) => {
-    const record = delegations.find(nodeId, sessionId);
-    return record && record.owned !== false && record.parentSessionId === context.contextSessionId ? record : null;
-  };
+  const ownedBy = (record: ReturnType<Delegations['find']>, context: MachineWorkContext) => (
+    record && record.owned !== false && record.parentSessionId === context.contextSessionId ? record : null
+  );
 
   const bySessionOn = async (nodeId: string, action: string, input: ControlInput, context: MachineWorkContext) => {
     const sessionId = String(input.sessionId);
-    const owned = ownedDelegation(nodeId, sessionId, context);
+    const owned = ownedBy(delegations.find(nodeId, sessionId), context);
     if (action === 'session.archive') {
       if (!owned) throw new OpenChamberControlError(`${sessionId} is not a session you created with ownWork; only those can be archived here`, 403);
       const answer = await delegation.control(nodeId, 'session.archive', { sessionId });
@@ -231,19 +230,24 @@ export function createMachineWork(dependencies: MachineWorkDependencies) {
       return answer;
     }
     if (input.returnResult === true && action !== 'session.send') throw new OpenChamberControlError('returnResult on another machine works with session.send to a session you created there with ownWork', 400);
-    if (input.returnResult === true && !owned) throw new OpenChamberControlError(`${sessionId} runs on another machine and was not created by you with ownWork, so its answer cannot come back here`, 400);
+    const closed = action === 'session.send' && !owned ? ownedBy(delegations.findClosed(nodeId, sessionId), context) : null;
+    const child = owned ?? closed;
+    if (input.returnResult === true && !child) throw new OpenChamberControlError(`${sessionId} runs on another machine and was not created by you with ownWork, so its answer cannot come back here`, 400);
     const forwarded = withoutFields(input, ['returnResult', 'ownWork', 'target', 'directory', 'projectId']);
-    const startDelivery = input.returnResult === true && owned?.returnResult === false;
-    if (input.returnResult === true && owned) forwarded.remoteOwner = { sessionId: owned.parentSessionId };
-    else if (action === 'session.send' && owned && owned.returnResult !== false) forwarded.remoteOwner = { sessionId: owned.parentSessionId, returnResult: false };
+    const startDelivery = input.returnResult === true && child?.returnResult === false;
+    if (input.returnResult === false) forwarded.returnResult = false;
+    if (input.returnResult === true && child) forwarded.remoteOwner = { sessionId: child.parentSessionId };
+    else if (action === 'session.send' && child && child.returnResult !== false) forwarded.remoteOwner = { sessionId: child.parentSessionId, returnResult: false };
     try {
       const answer = asKeyed(nodeId, await delegation.control(nodeId, action, forwarded, action === 'session.status' ? STATUS_TIMEOUT_MS : undefined));
       if (action === 'session.status') {
         const { session: _, ...status } = answer;
         return status;
       }
-      const { remoteResultScheduled, baselineIdleRecordId: _idle, baselineAssistantMessageId: _assistant, commandPosition: _position, ...sent } = answer;
-      if (input.returnResult !== true) return sent;
+      const { remoteResultScheduled, remoteOwnerConfirmed, baselineIdleRecordId: _idle, baselineAssistantMessageId: _assistant, commandPosition: _position, ...sent } = answer;
+      const ownerConfirmed = remoteOwnerConfirmed === true || remoteResultScheduled !== undefined;
+      if (closed && ownerConfirmed && sent.promptDispatched === true) await delegations.reopen(nodeId, sessionId);
+      if (input.returnResult !== true && remoteResultScheduled === undefined) return sent;
       const scheduled = sent.promptDispatched === true && remoteResultScheduled === true;
       if (scheduled && startDelivery) await delegations.enableDelivery(nodeId, sessionId);
       if (!scheduled && sent.promptDispatched === true) return {
