@@ -53,7 +53,7 @@ const base64UrlEncode = (value: string): string => {
   return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
 };
 
-const base64UrlDecode = (value: string): string | null => {
+export const base64UrlDecode = (value: string): string | null => {
   try {
     if (globalWithBuffer.Buffer) {
       return globalWithBuffer.Buffer.from(value, 'base64url').toString('utf8');

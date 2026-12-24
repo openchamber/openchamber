@@ -460,10 +460,12 @@ PDF, audio, video and fonts through `runtimeFetch` into an object URL: the
 browser cannot attach those headers to a URL it loads, the Android WebView
 blocks an `http:` media address from its `https://localhost` page as mixed
 content, and such a URL never enters the relay tunnel. The same test
-(`runtimeAssetsNeedFetch`) sends chat images through `runtimeFetch`. Reads retain at
+(`runtimeAssetsNeedFetch`) sends chat images and videos through `runtimeFetch`. Reads retain at
 most the existing 10 MiB file-open limit and have a 30-second deadline. A
 file, revision or runtime change aborts the old read and revokes its URL;
-unmount does the same. Failed reads show the existing error without falling
+unmount does the same. An oversized audio or video file shows the limit
+and a Download action. `tooLarge` belongs to the current request and clears
+on a new selection. Other failures show the existing error without falling
 back to an unauthenticated browser URL. Playback seeks within the downloaded
 file and needs no URL-token renewal. Other runtimes keep streamed byte ranges.
 

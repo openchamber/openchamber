@@ -4,6 +4,7 @@ import { Window } from 'happy-dom';
 import { adoptRelayTunnel, deactivateRelayTunnel } from '@/lib/relay/runtime-tunnel';
 import type { RelayTunnelClient } from '@/lib/relay/tunnel-client';
 import { configureRuntimeUrlResolver } from '@/lib/runtime-url';
+import { setRuntimeAuthEndpoint } from '@/lib/runtime-auth';
 import type { SourceControlReadContext } from '@/lib/source-control/types';
 
 import { rewriteProjectUploads, uploadUrls } from './projectUploads';
@@ -120,12 +121,18 @@ describe('GitHub attachments', () => {
     expect(rewriteProjectUploads(markdown, urls)).toBe(markdown);
   });
 
-  test('leaves a GitHub clip as written on the relay', () => {
+  test('reads a private GitHub repository clip through its bound account over the relay', () => {
     adoptRelayTunnel({ relayUrl: 'wss://relay.test/ws', serverId: 'srv_test', hostEncPubJwk: { kty: 'EC', crv: 'P-256', x: 'eA', y: 'eQ' } }, tunnel);
     const urls = uploadUrls(context, { owner: 'acme', repo: 'app', source: 'origin' }, true);
     const markdown = '![clip](https://github.com/acme/app/blob/main/demo.mp4?raw=true)';
 
-    expect(rewriteProjectUploads(markdown, urls)).toBe(markdown);
+    const output = rewriteProjectUploads(markdown, urls);
+    expect(routeTarget(output, 'demo.mp4')).toBe('https://github.com/acme/app/blob/main/demo.mp4?raw=true');
+    expect(output).toContain('accountId=account');
+    expect(output).not.toContain('oc_url_token');
+    expect(output).not.toContain('linked=undefined');
+    const other = '![clip](https://github.com/acme/other/blob/main/demo.mp4?raw=true)';
+    expect(rewriteProjectUploads(other, urls)).toBe(other);
   });
 
   test('keeps a GitHub picture on the bare uploads route over the relay', () => {
@@ -160,22 +167,39 @@ describe('GitHub attachments', () => {
       .toBe('https://raw.githubusercontent.com/Acme/App/main/a.png');
   });
 
-  test('keeps a raw video source on the relay and reads a raw picture through it', () => {
+  test('routes raw videos, child sources and pictures through the relay', () => {
     adoptRelayTunnel({ relayUrl: 'wss://relay.test/ws', serverId: 'srv_test', hostEncPubJwk: { kty: 'EC', crv: 'P-256', x: 'eA', y: 'eQ' } }, tunnel);
     const urls = uploadUrls(context, { owner: 'acme', repo: 'app', source: 'origin' }, true);
     const asset = 'https://github.com/user-attachments/assets/47f9b551-5ecf-4bb0-9122-0c1b8302e1b9';
     const video = `<video src="${asset}" controls></video>\n<video controls><source src="${asset}"></video>`;
 
-    expect(rewriteProjectUploads(video, urls)).toBe(video);
+    expect(rewriteProjectUploads(video, urls).match(/src="\/api\/source-control\/github\/uploads\//g)).toHaveLength(2);
     expect(rewriteProjectUploads(`<img width="300" src="${asset}">`, urls).startsWith('<img width="300" src="/api/source-control/github/uploads/')).toBe(true);
   });
 
-  test('leaves a Markdown clip named only by its alt text as written on the relay', () => {
+  test('routes a clip named by its alt text and a standalone GitHub clip over the relay', () => {
     adoptRelayTunnel({ relayUrl: 'wss://relay.test/ws', serverId: 'srv_test', hostEncPubJwk: { kty: 'EC', crv: 'P-256', x: 'eA', y: 'eQ' } }, tunnel);
     const urls = uploadUrls(context, { owner: 'acme', repo: 'app', source: 'origin' }, true);
     const markdown = '![clip.mp4](https://github.com/user-attachments/assets/47f9b551-5ecf-4bb0-9122-0c1b8302e1b9)';
 
-    expect(rewriteProjectUploads(markdown, urls)).toBe(markdown);
+    expect(rewriteProjectUploads(markdown, urls).startsWith('![clip.mp4](/api/source-control/github/uploads/')).toBe(true);
+    const bare = 'https://github.com/user-attachments/assets/47f9b551-5ecf-4bb0-9122-0c1b8302e1b9';
+    expect(rewriteProjectUploads(bare, urls).startsWith('<video src="/api/source-control/github/uploads/')).toBe(true);
+    expect(rewriteProjectUploads(`See ${bare}\n\n\`${bare}\``, urls)).toBe(`See ${bare}\n\n\`${bare}\``);
+  });
+
+  test('handles standalone clips on WebViews without URL.canParse', () => {
+    adoptRelayTunnel({ relayUrl: 'wss://relay.test/ws', serverId: 'srv_test', hostEncPubJwk: { kty: 'EC', crv: 'P-256', x: 'eA', y: 'eQ' } }, tunnel);
+    const urls = uploadUrls(context, { owner: 'acme', repo: 'app', source: 'origin' }, true);
+    const clip = 'https://raw.githubusercontent.com/acme/app/main/demo.webm';
+    const descriptor = Object.getOwnPropertyDescriptor(URL, 'canParse');
+    Reflect.deleteProperty(URL, 'canParse');
+    try {
+      expect(routeTarget(rewriteProjectUploads(clip, urls), 'demo.webm')).toBe(clip);
+      expect(rewriteProjectUploads('https://[invalid/demo.mp4', urls)).toBe('https://[invalid/demo.mp4');
+    } finally {
+      if (descriptor) Object.defineProperty(URL, 'canParse', descriptor);
+    }
   });
 
   test('leaves a repository clip at its own URL so the browser keeps byte ranges', () => {
@@ -183,6 +207,22 @@ describe('GitHub attachments', () => {
     const markdown = '![clip](https://github.com/acme/app/blob/main/demo.mp4?raw=true)';
 
     expect(rewriteProjectUploads(markdown, urls)).toBe(markdown);
+  });
+
+  test('Capacitor proxy headers route private clips without adding credentials to the source', () => {
+    Object.assign(window, { Capacitor: { isNativePlatform: () => true } });
+    setRuntimeAuthEndpoint({ apiBaseUrl: 'https://runtime.test', requestHeaders: { 'X-Proxy': 'fixture' }, runtimeChanged: true });
+    try {
+      const urls = uploadUrls(context, { owner: 'acme', repo: 'app', source: 'origin' }, true);
+      const raw = 'https://raw.githubusercontent.com/acme/app/main/demo.webm';
+      const output = rewriteProjectUploads(`![demo](${raw})`, urls);
+      expect(routeTarget(output, 'demo.webm')).toBe(raw);
+      expect(output.startsWith('![demo](/api/source-control/github/uploads/')).toBe(true);
+      expect(output).not.toContain('fixture');
+      expect(output).not.toContain('oc_url_token');
+    } finally {
+      setRuntimeAuthEndpoint({ apiBaseUrl: '', runtimeChanged: true });
+    }
   });
 
   test('leaves a fragment-bearing GitHub picture as written', () => {
@@ -216,7 +256,7 @@ describe('uploadUrls', () => {
     Object.assign(globalThis, { window: originalWindow });
   });
 
-  test('over the relay a picture keeps the bare route and a clip points at the host', () => {
+  test('over the relay a picture and a clip keep the bare uploads route', () => {
     adoptRelayTunnel({ relayUrl: 'wss://relay.test/ws', serverId: 'srv_test', hostEncPubJwk: { kty: 'EC', crv: 'P-256', x: 'eA', y: 'eQ' } }, tunnel);
     const urls = uploadUrls(context, { owner: 'team', repo: 'repo', source: 'origin' });
 
@@ -226,7 +266,7 @@ describe('uploadUrls', () => {
     expect(picture).not.toContain('oc_url_token');
     const written = new URLSearchParams(urls.media(`/uploads/${secret}/shot.png?inline=1`).split('?')[1]);
     expect([written.get('inline'), written.get('owner')]).toEqual(['1', 'team']);
-    expect(urls.media(`/uploads/${secret}/demo.webm`)).toBe(`https://gitlab.test/team/repo/uploads/${secret}/demo.webm`);
+    expect(urls.media(`/uploads/${secret}/demo.webm`).startsWith(`/api/source-control/gitlab/uploads/${secret}/demo.webm?`)).toBe(true);
   });
 
   test('off the relay a picture and a clip stay addresses the browser loads', () => {

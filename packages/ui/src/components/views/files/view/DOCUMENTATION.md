@@ -27,6 +27,9 @@ functions.
 
 ## Invariants
 
+- A buffered media preview over the size limit still renders `MediaArtifact`
+  in the error slot. Download uses the selected file's read options. Other
+  read failures keep the retry action.
 - Position memory retains coordinates only, without editor instances or file
   contents. Editor positions are read before DOM teardown collapses offsets;
   preview cleanup keeps the last scroll event's coordinates.
