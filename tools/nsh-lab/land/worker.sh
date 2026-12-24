@@ -99,6 +99,13 @@ begin_rust() {
   stamps restore
   [[ $(said cache/rust) == "$1" ]] || echo mixed > "$L/cache/rust"
 }
+# The engine as Cargo linked it, 16 MB: only it holds the names of the functions, for `loop pair --profile`. No landing depends on it.
+# The package step writes it each time. An older one could belong to other Rust. Later settle_tests may check out the parent.
+keep_engine() {
+  local engine=$L/repo/packages/nsh/.nsh/rust-describe/web-runtime/nsh-browser.wasm kept=$stage/engine.wasm.zst
+  [[ $engine -nt $logs/native ]] || return 0
+  zstd -q -3 -T2 -f "$engine" -o "$kept" || rm -f "$kept"
+}
 end_rust() { stamps keep && echo "$1" > "$L/cache/rust"; }
 
 # above REPO ARGUMENT...: this script over the layer, with REPO in the place of the checkout.
@@ -483,6 +490,7 @@ PY
   lane=''
   if ((failed)); then exit 1; fi
   end_rust "$rust"
+  keep_engine
   # A merge of main can break a package that neither side changed.
   if [[ $gate != "$parent" ]]; then
     step extensions bash -c '! grep -q "\"extensions:build\"" package.json || bun run extensions:build' || exit 1

@@ -8,7 +8,7 @@
 
 1. Fetches the branch and takes everything that waits. Each change is merged onto the one before it (three-way, from the commit its author started on) and becomes its own commit with its author's message. A change that conflicts with the branch is refused and the files are named. One that conflicts only with a change of this batch waits for the next round.
 2. Checks the last commit on the worker, in `NSH_LAND_ROOT/repo`: install, `check:changed` against the tip (with the types and the lint of the other packages only when the batch changes more than `packages/nsh`, `tools/nsh-lab` and Markdown), `nsh check`, `tsc` for `packages/nsh`, the web package, the test files the batch touches, then `web-smoke.mjs` in Chrome against a fresh fixture server. The code checks, the build and the tests run side by side, and the fixture server starts at the beginning.
-3. Writes `builds/<commit>/receipt.json` (commit, parent, tree, manifest, smoke) as the last step, so a build without a passed smoke has no receipt.
+3. Writes `builds/<commit>/receipt.json` (commit, parent, tree, manifest, smoke) as the last step, so a build without a passed smoke has no receipt. Beside it, `engine.wasm.zst` is the engine as Cargo linked it, for the function names of `loop pair --profile`. It can be missing.
 4. Pushes the commits without force. If GitHub refuses because the branch moved, the changes stay in the queue and the next round stacks them on the new tip.
 5. Publishes the last commit: checks the receipt and every file against the manifest, then swaps the preview's `site` link in one rename.
 

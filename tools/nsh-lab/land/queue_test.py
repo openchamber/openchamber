@@ -6,6 +6,7 @@ import json
 import lzma
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -1263,6 +1264,34 @@ if "sh" in sys.argv:
         self.git("merge", "-q", "--no-ff", "-m", "m", "mine", cwd=copy)
         answer = self.finish({"merge": self.land_merge(copy)})["merge"]
         self.assertIn("is not on GitHub's main", answer[0])
+
+    def test_the_linked_engine_is_kept_if_it_is_new_and_never_fails_a_round(self):
+        source = (HERE / "worker.sh").read_text()
+        keep = re.search(r"^keep_engine\(\) \{\n.*?^\}\n", source, re.M | re.S)[0]
+        self.assertRegex(source, r'end_rust "\$rust"\n  keep_engine\n')
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            engine, native, kept = root / "repo/packages/nsh/.nsh/rust-describe/web-runtime/nsh-browser.wasm", root / "logs/native", root / "stage/engine.wasm.zst"
+            for path in (engine, native, kept, root / "bin/zstd"):
+                path.parent.mkdir(parents=True, exist_ok=True)
+            native.touch()
+            zstd = root / "bin/zstd"
+
+            def round_ends(age, exit_code):
+                kept.unlink(missing_ok=True)
+                engine.write_text("engine")
+                os.utime(engine, (native.stat().st_mtime + age,) * 2)
+                # A full disk leaves half a file.
+                zstd.write_text(f'#!/bin/bash\necho packed > "${{@: -1}}"\nexit {exit_code}\n')
+                zstd.chmod(0o755)
+                done = subprocess.run(["bash", "-c", f"set -euo pipefail\nL={root} logs={root}/logs stage={root}/stage\n{keep}\nkeep_engine\necho landed"],
+                                      env={**os.environ, "PATH": f"{root}/bin:{os.environ['PATH']}"}, stdout=subprocess.PIPE, text=True)
+                self.assertEqual((done.returncode, done.stdout), (0, "landed\n"))
+                return kept.exists()
+
+            self.assertTrue(round_ends(60, 0))
+            self.assertFalse(round_ends(60, 1), "half a file is not kept")
+            self.assertFalse(round_ends(-60, 0), "an old engine is not taken")
 
     def test_a_push_from_elsewhere_is_built_upon(self):
         (self.worker / "delay").write_text("4")
