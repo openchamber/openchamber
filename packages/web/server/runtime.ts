@@ -1032,6 +1032,7 @@ const extensionNotificationChannels = createExtensionNotificationChannels({
   isAnyUiVisible,
 });
 
+const knownWalkLink = (sessionId: string) => sessionIndexRuntime.index.currentWalkLink(sessionId);
 const notificationTriggerRuntime = createNotificationTriggerRuntime({
   readSettingsFromDisk,
   prepareNotificationLastMessage,
@@ -1048,8 +1049,7 @@ const notificationTriggerRuntime = createNotificationTriggerRuntime({
   openPushTagsStore: createDiskPushTagsStore(PUSH_OPEN_TAGS_FILE_PATH),
   isAnyInteractiveClientVisible,
   isAnyUiVisible,
-  buildOpenCodeUrl,
-  getOpenCodeAuthHeaders,
+  buildOpenCodeUrl, getOpenCodeAuthHeaders, knownWalkLink,
   readSessionMetadata: readStoredSessionMetadata,
   getSpacesHost: () => spacesHost, openRemoteFetch: openMachineFetch, nameRemoteProject: nameMachineProject, nameRemoteMachine: nameMachine, gateTurnPush: gateMachinePush, subscribeRemoteTurnEnds: subscribeMachineTurnEnds,
   isInAutoReview: (sessionId, turnEndedAt) => autoReviewRuntime.speaksFor(sessionId, turnEndedAt),
@@ -1086,7 +1086,7 @@ const sessionAssistRuntime = createSessionAssistRuntime({
 
 const sessionGoalRuntime = createSessionGoalRuntime({
   buildOpenCodeUrl,
-  getOpenCodeAuthHeaders,
+  getOpenCodeAuthHeaders, knownWalkLink,
   getSmallModelService: async () => import('./lib/small-model/index.js'),
   classifierEndpoint: () => routingRuntime.classifierEndpoint(),
   jev: createJevClient({ timeoutMs: JEV_BACKGROUND_TIMEOUT_MS }),
@@ -1136,7 +1136,7 @@ const extensionSessionEvents = createExtensionSessionEvents({
   proxyServiceRequest: proxyGuestServiceRequest,
   persistPath: extensionsPersistPath(OPENCHAMBER_DATA_DIR),
   buildOpenCodeUrl,
-  getOpenCodeAuthHeaders,
+  getOpenCodeAuthHeaders, knownWalkLink,
   fetchLastAssistantMessageText,
   readSessionMetadata: readStoredSessionMetadata,
   isInAutoReview: (sessionId, turnEndedAt) => autoReviewRuntime.speaksFor(sessionId, turnEndedAt),
@@ -1180,7 +1180,7 @@ const sessionWorkRuntime = createSessionWorkRuntime({
   isWorktreePinned: isWorktreeDirectoryPinned,
   chatRoots: [path.join(OPENCHAMBER_USER_CONFIG_ROOT, 'chats'), OPENCHAMBER_CHATS_DIR],
   lineage: sessionLineage, globalEventHub: globalMessageStreamHub,
-  activityProbe: createSessionActivityProbe({ buildOpenCodeUrl, getOpenCodeAuthHeaders, timeoutMs: 2_000 }),
+  activityProbe: createSessionActivityProbe({ buildOpenCodeUrl, getOpenCodeAuthHeaders, timeoutMs: 2_000, knownWalkLink }),
 });
 
 const spacePermissionDefaultFile = process.env.OPENCHAMBER_SPACE_PERMISSION_DEFAULT_FILE;
@@ -1200,7 +1200,7 @@ permissionAutoAcceptRuntime.start();
 const autoReviewRuntime = createAutoReviewRuntime({
   globalEventHub: globalMessageStreamHub,
   buildOpenCodeUrl,
-  getOpenCodeAuthHeaders,
+  getOpenCodeAuthHeaders, knownWalkLink,
   sessionKnowledgeRuntime,
   broadcastUiEvent: broadcastOpenChamberUiEvent,
   onRunSettled: (sessionId) => messageQueueRuntime.release(sessionId),
@@ -1284,7 +1284,7 @@ const isWorkflowToolEnabled = async () => (await readWorkflowSettings())?.agentW
 const workflowAgentSessions = createWorkflowAgentSessions({
   updateSessionMetadata: updateSessionMetadataWith,
   getSessionDirectoryCanonicalizer,
-  buildOpenCodeUrl, getOpenCodeAuthHeaders,
+  buildOpenCodeUrl, getOpenCodeAuthHeaders, knownWalkLink,
   waitForOpenCodeReady: (...args) => waitForOpenCodeReady(...args),
   globalEventHub: globalMessageStreamHub,
 });

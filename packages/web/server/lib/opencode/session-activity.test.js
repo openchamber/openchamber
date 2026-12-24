@@ -1,13 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { createSessionActivityProbe } from './session-activity.js';
 
-const createProbe = (sessions, { failureId, timeoutMs = 10_000, delayMs = 0 } = {}) => {
+const createProbe = (sessions, { failureId, timeoutMs = 10_000, delayMs = 0, knownWalkLink } = {}) => {
   const reads = [];
   const signals = new Set();
   const probe = createSessionActivityProbe({
     buildOpenCodeUrl: (route) => `http://opencode.test${route}`,
     getOpenCodeAuthHeaders: () => ({}),
     timeoutMs,
+    knownWalkLink,
     fetchImpl: async (url, init) => {
       const id = decodeURIComponent(new URL(url).pathname.split('/').at(-1));
       reads.push(id);
@@ -99,6 +100,14 @@ describe('queue descendant activity', () => {
     sessions.other.parentID = 'root';
     expect(await probe.hasWorkingDescendants('root', { child_0: running })).toBe(true);
     expect(reads).toHaveLength(103);
+  });
+
+  it('takes a parent the server already knows and reads only the others', async () => {
+    const known = { child: { id: 'root', viaWorkflowLink: false }, top: { id: null, viaWorkflowLink: false } };
+    const { probe, reads } = createProbe({ grandchild: { id: 'grandchild', parentID: 'child' } }, { knownWalkLink: (id) => known[id] });
+    expect(await probe.hasWorkingDescendants('root', { top: running, grandchild: running })).toBe(true);
+    expect(await probe.hasWorkingChildren('root', { top: running })).toBe(false);
+    expect(reads).toEqual(['grandchild']);
   });
 
   it('keeps unreadable lineage unknown and allows a later successful read', async () => {

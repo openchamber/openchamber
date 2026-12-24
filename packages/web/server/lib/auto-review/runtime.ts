@@ -3,7 +3,7 @@ import path from 'path';
 import { z } from 'zod';
 import { assertOpenCodeApiResponse } from '../opencode/prompt-response.js';
 import { unwrapOpenCodeResponse } from '../opencode/response-envelope.js';
-import { createSessionActivityProbe } from '../opencode/session-activity.js';
+import { createSessionActivityProbe, type SessionActivityOptions } from '../opencode/session-activity.js';
 import { formatSyntheticConflictWarning, sendSyntheticWithConflictRecovery } from '../opencode/synthetic-conflict.js';
 import { createMessageId } from '../dispatch-results/runtime.js';
 import { readDispatchOutcome, withOlderRecords } from '../dispatch-results/turns.js';
@@ -120,6 +120,7 @@ export interface AutoReviewOptions {
   };
   buildOpenCodeUrl: (route: string, query: string) => string | URL;
   getOpenCodeAuthHeaders: () => Record<string, string>;
+  knownWalkLink?: SessionActivityOptions['knownWalkLink'];
   sessionKnowledgeRuntime?: { sync: (sessionID: string, directory: string) => Promise<boolean> } | null;
   broadcastUiEvent?: (event: {
     type: 'openchamber:auto-review.updated';
@@ -226,6 +227,7 @@ export function createAutoReviewRuntime({
   globalEventHub,
   buildOpenCodeUrl,
   getOpenCodeAuthHeaders,
+  knownWalkLink,
   sessionKnowledgeRuntime = null,
   broadcastUiEvent,
   onRunSettled,
@@ -372,7 +374,7 @@ export function createAutoReviewRuntime({
     return result;
   };
 
-  const activityProbe = createSessionActivityProbe({ buildOpenCodeUrl, getOpenCodeAuthHeaders, timeoutMs: FETCH_TIMEOUT_MS, fetchImpl, signal: undefined });
+  const activityProbe = createSessionActivityProbe({ buildOpenCodeUrl, getOpenCodeAuthHeaders, timeoutMs: FETCH_TIMEOUT_MS, fetchImpl, signal: undefined, knownWalkLink });
 
   const readSession = async (sessionID: string, baselines: (string | null)[]): Promise<SessionRead | null> => {
     const statuses = await activityProbe.fetchActiveSessionStatuses();

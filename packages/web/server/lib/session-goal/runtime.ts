@@ -55,7 +55,7 @@ interface GoalSettlement extends GoalSession, Partial<Pick<SessionGoal, 'tokensU
   isCurrent?: (() => boolean) | null;
 }
 
-interface GoalRuntimeOptions extends Pick<SessionActivityOptions, 'buildOpenCodeUrl' | 'getOpenCodeAuthHeaders'>, GoalAuditOptions {
+interface GoalRuntimeOptions extends Pick<SessionActivityOptions, 'buildOpenCodeUrl' | 'getOpenCodeAuthHeaders' | 'knownWalkLink'>, GoalAuditOptions {
   emitGoalNotification?: (notification: GoalSession & { status: SettledGoalStatus }) => void;
   isEnabled?: () => boolean;
   idleQuietMs?: number;
@@ -324,7 +324,7 @@ const hasRepeatedLengthTail = (messages: LoopMessage[], latestAssistant: LoopMes
 
 export const createSessionGoalRuntime = ({
   buildOpenCodeUrl,
-  getOpenCodeAuthHeaders,
+  getOpenCodeAuthHeaders, knownWalkLink,
   getSmallModelService,
   classifierEndpoint = async () => null,
   jev = null,
@@ -409,7 +409,7 @@ export const createSessionGoalRuntime = ({
   const activityProbe = createSessionActivityProbe({
     buildOpenCodeUrl,
     getOpenCodeAuthHeaders,
-    timeoutMs: FETCH_TIMEOUT_MS,
+    timeoutMs: FETCH_TIMEOUT_MS, knownWalkLink,
   });
 
   const fetchOwnRunningShells = async (session: JsonObject | JsonValue[], sessionId: string, directory: string) => {

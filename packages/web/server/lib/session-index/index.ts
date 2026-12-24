@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { PERMISSION_MODES, type PermissionMode } from '../permission-auto-accept/modes.js';
 import { leadMarkSchema } from '../session-lead/metadata.js';
-import { sessionParentId } from '../session-lineage.js';
+import { sessionParentId, sessionWalkLink, type SessionWalkLink } from '../session-lineage.js';
 import { asNonEmptyString, isRecord } from '../shared/guards.js';
 import type { JsonValue } from '../shared/json-values.js';
 
@@ -13,6 +13,7 @@ export interface IndexedSession {
   poolId?: string | undefined;
   id: string;
   parentID: string | null;
+  walkLink?: SessionWalkLink | undefined;
   kind: string | null;
   directory: string;
   title: string;
@@ -117,6 +118,7 @@ export const toIndexedSession = (value: JsonValue, overlay: ArchiveOverlay): Ind
     cost: record.cost,
     poolId: record.metadata?.openchamber?.poolId,
     parentID,
+    walkLink: sessionWalkLink(value, record.id),
     kind: record.metadata?.openchamber?.kind ?? null,
     directory: record.location?.directory ?? record.directory ?? '',
     title: record.title,
@@ -181,6 +183,7 @@ export function createSessionIndex({
   };
   const leads = new Map<string, IndexedSession>();
   const dirty = new Set<string>();
+  let refreshing: ReadonlySet<string> = new Set();
   const deleted = new Set<string>();
   const lifecycle = new Map<string, number>();
   const readyWaiters = new Set<(ready: boolean) => void>();
@@ -266,8 +269,11 @@ export function createSessionIndex({
   const flushDirty = async (walk: number) => {
     while (dirty.size > 0 && walk === generation) {
       const batch = [...dirty];
+      const inFlight = new Set(batch);
+      refreshing = inFlight;
       dirty.clear();
       const complete = await refreshInto(entries, walk, batch);
+      if (refreshing === inFlight) refreshing = new Set();
       if (!complete && walk === generation && state === 'ready') {
         state = 'stale';
         onStale();
@@ -419,6 +425,9 @@ export function createSessionIndex({
     state: () => state,
     whenReady,
     get: (sessionID: string) => entries.get(sessionID) ?? null,
+    currentWalkLink: (sessionID: string): SessionWalkLink | undefined => (
+      state !== 'ready' || dirty.has(sessionID) || refreshing.has(sessionID) ? undefined : entries.get(sessionID)?.walkLink
+    ),
     entries: (): Iterable<IndexedSession> => entries.values(),
     *tree(root: string): Iterable<IndexedSession> {
       const visit = new Set([root]);
