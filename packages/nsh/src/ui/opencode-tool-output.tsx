@@ -6,13 +6,14 @@ import { currentIntlLocale, t } from "../lib/i18n";
 import { dateToLocaleString } from "../lib/i18n/intl";
 import { Icon } from "./icon";
 import { Actions, Field, List, ListRow, RawToggleContext, Section, WebLinkRow } from "./tool-result-parts";
+import { TOOL_SURFACE_META_TEXT } from "./tool-row-text";
 
 type ResultOf<Tool extends OpencodeToolResult["tool"]> = Extract<OpencodeToolResult, { tool: Tool }>["data"];
 
 type FormattedDateTimes = { nextDueAt?: string; end?: string };
 type RowScope = { testID?: string };
 
-const META_TEXT = "text-[12.5px] leading-[18px] whitespace-pre-wrap break-words text-foreground";
+const META_TEXT = `${TOOL_SURFACE_META_TEXT} whitespace-pre-wrap break-words text-foreground`;
 const CODE_TEXT = "font-mono text-[12px] leading-[18px]";
 
 const rowID = (scope: RowScope, index: number) => scope.testID ? `${scope.testID}-row-${index}` : undefined;
@@ -132,7 +133,7 @@ function McpContentBody(props: { data: ResultOf<"read_mcp_resource"> } & RowScop
         content.type === "text" ? (
           <Text testID={contentID(props, index)} class={META_TEXT}>{content.text}</Text>
         ) : (
-          <Text testID={contentID(props, index)} class="text-[12.5px] leading-[18px] text-muted-foreground">
+          <Text testID={contentID(props, index)} class={`${TOOL_SURFACE_META_TEXT} text-muted-foreground`}>
             {t("chat.toolPart.opencode.mcp.binary", { type: content.mimeType ?? "application/octet-stream" })}
           </Text>
         ),

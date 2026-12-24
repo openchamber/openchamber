@@ -4,6 +4,7 @@ import type { TodoItem } from "@/lib/opencode/tools";
 
 import { Icon } from "./icon";
 import { ToolScrollableSection } from "./tool-scrollable-section";
+import { TOOL_SURFACE_META_TEXT } from "./tool-row-text";
 
 export function ToolTodoList(props: {
   items: readonly TodoItem[];
@@ -22,7 +23,7 @@ export function ToolTodoList(props: {
               <View class="h-[18px] shrink-0 flex-row items-center">
                 <Icon name={TODO_STATUS_ICON[item.status].name} class={`size-3.5 ${color}`} />
               </View>
-              <Text class={`min-w-0 flex-1 text-[12.5px] leading-[18px] ${settled ? "text-muted-foreground line-through" : "text-foreground"}`}>
+              <Text class={`min-w-0 flex-1 ${TOOL_SURFACE_META_TEXT} ${settled ? "text-muted-foreground line-through" : "text-foreground"}`}>
                 {item.content}
               </Text>
             </View>

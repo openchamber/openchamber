@@ -28,7 +28,7 @@ import type { IconName } from "../ui/icon";
 import { ReasoningTimelineBlock } from "../ui/reasoning-part";
 import { SessionNoticeBlock } from "../ui/session-notice-block";
 import ToolPart from "../ui/tool-part";
-import { toolRowText } from "../ui/tool-row-text";
+import { META_TEXT, toolRowText } from "../ui/tool-row-text";
 import type { Row } from "./rows";
 import { timelineMessage } from "./turns";
 
@@ -97,7 +97,7 @@ function OpenSession(props: { onPress: () => void; testID: string }) {
     <View testID={props.testID} role="button" onPress={props.onPress}
       class="h-6 flex-row items-center gap-1.5 whitespace-nowrap text-muted-foreground hover:text-foreground focus-visible:text-foreground">
       <Icon name="external-link" class="size-3.5" />
-      <Text class="text-[12.5px] leading-[18px]">{t("chat.dispatchedSession.open")}</Text>
+      <Text class={META_TEXT}>{t("chat.dispatchedSession.open")}</Text>
     </View>
   );
 }

@@ -3,6 +3,7 @@ import { computed, Text, View } from "nsh";
 import type { ToolContentCompletion } from "@/hooks/useToolContentCompletion";
 
 import { t } from "../lib/i18n";
+import { META_TEXT } from "./tool-row-text";
 import { BlockBody } from "./block-line";
 import { ToolExpandedContent } from "./tool-expanded-content";
 import { QuietAction } from "./tool-result-parts";
@@ -13,7 +14,7 @@ export type ToolRowBodyProps = Parameters<typeof ToolExpandedContent>[0] & {
   bodyTestID?: string;
 };
 
-const META = "text-[12.5px] leading-[18px] text-muted-foreground";
+const META = `${META_TEXT} text-muted-foreground`;
 
 export function ToolRowBody(props: ToolRowBodyProps) {
   const status = computed(() => props.completion.status);

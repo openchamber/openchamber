@@ -11,7 +11,7 @@ import { Icon } from "./icon";
 import type { IconName } from "./icon";
 import { icons } from "./icons";
 import { ReasoningTimelineBlock } from "./reasoning-part";
-import { toolRowText } from "./tool-row-text";
+import { META_TEXT, toolRowText } from "./tool-row-text";
 import { t } from "../lib/i18n";
 
 const LINE = "flex-row w-full min-w-0 items-center gap-1.5 py-1.5 sm:py-1 ps-px pe-2";
@@ -134,7 +134,7 @@ export function SessionReportBlock(props: SessionReportBlockProps) {
             class="h-6 flex-row items-center gap-1.5 whitespace-nowrap text-muted-foreground hover:text-foreground focus-visible:text-foreground"
           >
             <Icon name="external-link" class="size-3.5" />
-            <Text class="text-[12.5px] leading-[18px]">{t("chat.dispatchedSession.open")}</Text>
+            <Text class={META_TEXT}>{t("chat.dispatchedSession.open")}</Text>
           </View>
         ) : undefined}
         presentation={{

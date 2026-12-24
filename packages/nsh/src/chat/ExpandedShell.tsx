@@ -4,6 +4,7 @@ import { ToolOutput, Transcript as NativeTranscript } from "openchamber-native";
 import { t } from "../lib/i18n";
 import { CopyToolOutputButton } from "../ui/copy-tool-output-button";
 import { ToolScrollableSection } from "../ui/tool-scrollable-section";
+import { TOOL_SURFACE_META_TEXT } from "../ui/tool-row-text";
 import type { Row } from "./rows";
 
 export function ExpandedShell(props: { row: () => Extract<Row, { kind: "tool" }> }) {
@@ -19,7 +20,7 @@ export function ExpandedShell(props: { row: () => Extract<Row, { kind: "tool" }>
       <View class="relative min-h-7 min-w-0 ps-1.5 pe-8">
         <If when={props.row().status === "completed" && !NativeTranscript.hasCopyableToolOutput(partId())}
           else={<ToolOutput partId={partId()} language="bash" plainSurface />}>
-          <Text class="text-[12.5px] leading-[18px] text-muted-foreground">{t("chat.toolPart.noOutputProduced")}</Text>
+          <Text class={`${TOOL_SURFACE_META_TEXT} text-muted-foreground`}>{t("chat.toolPart.noOutputProduced")}</Text>
         </If>
         <If when={canCopy()}>
           <View class="absolute inset-e-2 top-1 z-10">

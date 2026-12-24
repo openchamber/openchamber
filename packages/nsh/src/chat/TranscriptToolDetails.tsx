@@ -15,6 +15,7 @@ import { FormMarkdown } from "../ui/form-markdown";
 import { SimpleMarkdownRenderer } from "../ui/markdown-renderer";
 import { CHAT_LINE_HEIGHT } from "../ui/plain-diff-fallback";
 import { DiffPreview } from "../ui/tool-row-diff-preview";
+import { META_TEXT, TOOL_SURFACE_META_TEXT } from "../ui/tool-row-text";
 import { ToolScrollableSection } from "../ui/tool-scrollable-section";
 import { ToolTodoList } from "../ui/tool-todo-list";
 import { readToolState } from "./activity-summary";
@@ -23,9 +24,10 @@ import { subagentReport } from "./subagent-report";
 import { useToolDiffMode } from "./tool-diff-rows";
 import { toolOutputLanguage } from "./tool-output-language";
 
-const META = "text-[12.5px] leading-[18px]";
+const META = META_TEXT;
+const SCROLLED_META = TOOL_SURFACE_META_TEXT;
 const MICRO = "text-[12px] leading-[17px]";
-const PROSE = "text-[12.5px] leading-[20px]";
+const PROSE = "text-[12.5px] leading-[20px] pointer-coarse:text-[14px] pointer-coarse:leading-[23px]";
 
 function QuestionBody(props: { partId: string; completed: boolean }) {
   const state = computed(() => readToolState(NativeTranscript.toolState, props.partId));
@@ -41,7 +43,7 @@ function QuestionBody(props: { partId: string; completed: boolean }) {
             {answers().map(({ question, answer }) => (
               <View class="gap-0.5">
                 <FormMarkdown content={question} size="micro" className="text-muted-foreground" />
-                <Text class={`${META} text-foreground whitespace-pre-wrap`}>{answer}</Text>
+                <Text class={`${SCROLLED_META} text-foreground whitespace-pre-wrap`}>{answer}</Text>
               </View>
             ))}
           </View>
@@ -130,7 +132,7 @@ export function TranscriptToolDetails(props: { row: Extract<Row, { kind: "tool" 
               <ToolScrollableSection>
                 <SimpleMarkdownRenderer content={fenceUiBlocks(subagentReport(report))} singleTilde={false} variant="tool" directory={props.directory} uiBlocks />
               </ToolScrollableSection>
-            ) : <Text class={`${META} text-muted-foreground`}>{t("chat.toolPart.noOutputProduced")}</Text>}
+            ) : <Text class={`${SCROLLED_META} text-muted-foreground`}>{t("chat.toolPart.noOutputProduced")}</Text>}
         </View>
       );
     }
@@ -148,7 +150,7 @@ export function TranscriptToolDetails(props: { row: Extract<Row, { kind: "tool" 
       <View class="gap-1">
         {given}
         {nothingProduced
-          ? <Text class={`${META} text-muted-foreground`}>{t("chat.toolPart.noOutputProduced")}</Text>
+          ? <Text class={`${SCROLLED_META} text-muted-foreground`}>{t("chat.toolPart.noOutputProduced")}</Text>
           : <ToolOutput partId={partId} language={toolOutputLanguage(tool, target)} plainSurface={!isShellTool(tool) && !isExecuteTool(tool)} />}
         {script?.truncation ? (
           <Text class={`${META} mt-1 text-muted-foreground`}>

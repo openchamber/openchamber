@@ -5,6 +5,7 @@ import { t } from "../lib/i18n";
 import { ChatExternalLink } from "./chat-external-link";
 import { Icon } from "./icon";
 import type { IconName } from "./icons";
+import { TOOL_SURFACE_META_TEXT } from "./tool-row-text";
 import { TooltipContent } from "./tooltip";
 
 export type WarningProps = {
@@ -15,7 +16,7 @@ export type WarningProps = {
 export function Warning(props: WarningProps) {
   return () =>
     props.text ? (
-      <Text testID={props.testID} class="break-words text-[12.5px] leading-[18px] text-status-warning">
+      <Text testID={props.testID} class={`break-words ${TOOL_SURFACE_META_TEXT} text-status-warning`}>
         {props.text}
       </Text>
     ) : null;
@@ -29,7 +30,7 @@ export type FieldProps = {
 
 export function Field(props: FieldProps) {
   return () => (
-    <View testID={props.testID} class="min-w-0 flex-row items-baseline gap-3 text-[12.5px] leading-[18px]">
+    <View testID={props.testID} class={`min-w-0 flex-row items-baseline gap-3 ${TOOL_SURFACE_META_TEXT}`}>
       <Text class="w-24 shrink-0 text-muted-foreground">{props.label}</Text>
       <Text class="min-w-0 shrink break-words text-foreground">{props.children}</Text>
     </View>
@@ -54,7 +55,7 @@ export function QuietAction(props: QuietActionProps) {
       testID={props.testID}
       role="button"
       accessibilityLabel={props.label}
-      class="h-6 shrink-0 flex-row items-center self-start gap-1.5 whitespace-nowrap text-[12.5px] leading-[18px] text-muted-foreground transition-colors hover:text-foreground focus-visible:text-foreground"
+      class={`h-6 shrink-0 flex-row items-center self-start gap-1.5 whitespace-nowrap ${TOOL_SURFACE_META_TEXT} text-muted-foreground transition-colors hover:text-foreground focus-visible:text-foreground`}
       onMouseEnter={() => props.onPointerEnter?.()}
       onMouseLeave={() => props.onPointerLeave?.()}
       onPressDown={() => props.onPointerDown?.()}
@@ -92,7 +93,7 @@ export function Actions(props: ActionsProps) {
 }
 
 const LINK_ROW_CLASS =
-  "w-full min-w-0 flex-row items-center gap-1.5 text-start text-[12.5px] leading-[18px] text-foreground/80 hover:text-foreground";
+  `w-full min-w-0 flex-row items-center gap-1.5 text-start ${TOOL_SURFACE_META_TEXT} text-foreground/80 hover:text-foreground`;
 
 type LinkRowContentProps = {
   icon: IconName;
@@ -169,7 +170,7 @@ export function ListRow(props: ListRowProps) {
   return () => (
     <View
       testID={props.testID}
-      class="min-w-0 flex-row items-center gap-2 text-[12.5px] leading-[18px]"
+      class={`min-w-0 flex-row items-center gap-2 ${TOOL_SURFACE_META_TEXT}`}
       tooltip={props.title ? <TooltipContent><Text>{props.title}</Text></TooltipContent> : undefined}
     >
       {props.icon ?? null}
@@ -190,7 +191,7 @@ export function List(props: ListProps) {
   return () => {
     if (props.count === 0) {
       return (
-        <Text testID={props.testID} class="text-[12.5px] leading-[18px] text-muted-foreground">
+        <Text testID={props.testID} class={`${TOOL_SURFACE_META_TEXT} text-muted-foreground`}>
           {t("chat.toolPart.openchamber.list.empty")}
         </Text>
       );
@@ -200,7 +201,7 @@ export function List(props: ListProps) {
       <View testID={props.testID} class="min-w-0 gap-1">
         <View role="list" class="min-w-0 gap-0.5">{props.children}</View>
         {more && more > 0 ? (
-          <Text class="text-[12.5px] leading-[18px] text-muted-foreground">
+          <Text class={`${TOOL_SURFACE_META_TEXT} text-muted-foreground`}>
             {t("chat.toolPart.openchamber.list.more", { count: more })}
           </Text>
         ) : null}
@@ -218,7 +219,7 @@ export type SectionProps = {
 export function Section(props: SectionProps) {
   return () => (
     <View testID={props.testID} class="min-w-0 gap-0.5">
-      <Text class="text-[12px] leading-[17px] font-medium text-muted-foreground">{props.label}</Text>
+      <Text class="text-[12px] leading-[17px] pointer-coarse:text-[14px] pointer-coarse:leading-[20px] font-medium text-muted-foreground">{props.label}</Text>
       {props.children}
     </View>
   );

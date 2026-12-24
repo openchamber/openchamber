@@ -42,6 +42,7 @@ import { DiffPreview } from "./tool-row-diff-preview";
 import { ToolScrollableSection } from "./tool-scrollable-section";
 import { ToolScrollableTextOutput } from "./tool-scrollable-text-output";
 import { ToolTodoList } from "./tool-todo-list";
+import { META_TEXT, PROSE_META_TEXT, TOOL_SURFACE_META_TEXT } from "./tool-row-text";
 import { Tooltip } from "./tooltip";
 import { WebSearchResults } from "./web-search-results";
 import { t } from "../lib/i18n";
@@ -90,7 +91,8 @@ type ScrollOptions = {
   followKey?: string;
 };
 
-const META = "text-[12.5px] leading-[18px]";
+const META = META_TEXT;
+const SCROLLED_META = TOOL_SURFACE_META_TEXT;
 const MICRO = "text-[12px] leading-[17px]";
 const INPUT = "self-start font-mono text-[12px] leading-[18px] text-muted-foreground";
 const TOOL_INPUT = "rounded-xl bg-syntax-background";
@@ -210,13 +212,13 @@ export function ToolExpandedContent(props: ToolExpandedContentProps) {
     if (!section) return null;
     return (
       <View testID={partId(props.testID, "diagnostics")} class="gap-2 rounded-xl bg-status-error-background p-2">
-        <Text class={cx(META, "font-medium text-status-error")}>{t("chat.toolPart.lspErrors")}</Text>
+        <Text class={cx(SCROLLED_META, "font-medium text-status-error")}>{t("chat.toolPart.lspErrors")}</Text>
         <View class="gap-1">
           <View class="min-w-0 flex-row items-center gap-1">{renderPathLikeGitChanges(section.displayPath, false)}</View>
           {section.diagnostics.map((diagnostic, index) => (
             <View testID={partId(props.testID, `diagnostic-${index}`)} class="min-w-0 flex-row items-start gap-2 rounded-md bg-tile-inset px-2 py-1">
               <Text class={cx(MICRO, "shrink-0 text-status-error")}>{`[${integer(diagnostic.line)}:${integer(diagnostic.character)}]`}</Text>
-              <Text class={cx(META, "min-w-0 flex-1 text-foreground")}>{diagnostic.message}</Text>
+              <Text class={cx(SCROLLED_META, "min-w-0 flex-1 text-foreground")}>{diagnostic.message}</Text>
             </View>
           ))}
           {section.remaining > 0 ? <Text class={cx(MICRO, "text-muted-foreground")}>{t("chat.toolPart.moreErrors", { count: section.remaining })}</Text> : null}
@@ -232,7 +234,7 @@ export function ToolExpandedContent(props: ToolExpandedContentProps) {
         {answers.map(({ question, answer }, index) => (
           <View testID={partId(props.testID, `answer-${index}`)} class="gap-0.5">
             <FormMarkdown content={question} size="micro" className="text-muted-foreground" />
-            <Text class={cx(META, "text-foreground")}>{answer}</Text>
+            <Text class={cx(SCROLLED_META, "text-foreground")}>{answer}</Text>
           </View>
         ))}
       </View>
@@ -281,7 +283,7 @@ export function ToolExpandedContent(props: ToolExpandedContentProps) {
           <View testID={partId(props.testID, `diff-${entry.id}`)} class="w-full min-w-0">
             {hasDelegatedHeader() ? null : (
               <View class="mb-1 min-w-0 flex-row items-center gap-1 py-1">
-                <View class={cx(META, "min-w-0 flex-1 font-medium text-muted-foreground")}>{renderPathLikeGitChanges(entry.title)}</View>
+                <View class={cx(SCROLLED_META, "min-w-0 flex-1 font-medium text-muted-foreground")}>{renderPathLikeGitChanges(entry.title)}</View>
                 {buttons(entry)}
               </View>
             )}
@@ -312,7 +314,7 @@ export function ToolExpandedContent(props: ToolExpandedContentProps) {
         <View class="gap-2">
           {secret.output ? <CommandOutput output={secret.output} language="text" />
             : secret.file ? <Field label={t("chat.toolPart.openchamber.field.file")}>{secret.file}</Field>
-            : ran ? <Text class={cx(META, "text-muted-foreground")}>{t("chat.toolPart.noOutputProduced")}</Text> : null}
+            : ran ? <Text class={cx(SCROLLED_META, "text-muted-foreground")}>{t("chat.toolPart.noOutputProduced")}</Text> : null}
           {rawToggle()}
         </View>
       ), { maxHeightClass: ran ? "max-h-[46vh]" : "max-h-60" });
@@ -320,7 +322,7 @@ export function ToolExpandedContent(props: ToolExpandedContentProps) {
 
     if (envelopeValue && !showRawToolAnswer()) {
       if (!envelopeValue.ok && envelopeValue.errorMessage) return scroll("openchamber-error", (
-        <View class="gap-1.5"><Text class={cx(META, "text-status-error")}>{envelopeValue.errorMessage}</Text>{rawToggle()}</View>
+        <View class="gap-1.5"><Text class={cx(SCROLLED_META, "text-status-error")}>{envelopeValue.errorMessage}</Text>{rawToggle()}</View>
       ));
       if (hasOpenChamberView(envelopeValue)) {
         const directory = props.currentDirectory;
@@ -338,7 +340,7 @@ export function ToolExpandedContent(props: ToolExpandedContentProps) {
     if (output().trim()) return scroll("output", (
       (envelopeValue || parsed) && showRawToolAnswer() ? <View class="gap-2">{rawToggle()}{scrolledOutput(false)}</View> : scrolledOutput(false)
     ), { maxHeightClass: isShellTool(tool()) ? "max-h-[46vh]" : undefined, followKey: isStreamingBash() ? output() : undefined });
-    return scroll("empty-output", <Text class={cx(META, "text-muted-foreground")}>{t("chat.toolPart.noOutputProduced")}</Text>, { maxHeightClass: "max-h-60" });
+    return scroll("empty-output", <Text class={cx(SCROLLED_META, "text-muted-foreground")}>{t("chat.toolPart.noOutputProduced")}</Text>, { maxHeightClass: "max-h-60" });
   };
 
   const renderExecute = () => {
@@ -349,13 +351,13 @@ export function ToolExpandedContent(props: ToolExpandedContentProps) {
         {script ? scroll("script", <InputCode code={script} language="javascript" />, { maxHeightClass: "max-h-60" }) : null}
         {calls.length > 0 ? (
           <View class="gap-1">
-            <Text class={cx(META, "font-medium text-muted-foreground")}>{t("chat.toolPart.scriptCalls")}</Text>
+            <Text class={cx(SCROLLED_META, "font-medium text-muted-foreground")}>{t("chat.toolPart.scriptCalls")}</Text>
             <View role="list" class="gap-0.5">
               {calls.map((call, index) => (
                 <View testID={partId(props.testID, `call-${index}`)} class="min-w-0 flex-row items-baseline gap-2">
                   <Text class={cx(INPUT, "shrink-0", call.status === "error" && "text-status-error")}>{call.tool}</Text>
                   {call.status && call.status !== "completed" && call.status !== "error" ? <Text class={cx(MICRO, "shrink-0 text-muted-foreground")}>{call.status}</Text> : null}
-                  {call.input ? <Text class={cx(META, "truncate text-muted-foreground")}>{call.input}</Text> : null}
+                  {call.input ? <Text class={cx(SCROLLED_META, "truncate text-muted-foreground")}>{call.input}</Text> : null}
                 </View>
               ))}
             </View>
@@ -388,7 +390,7 @@ export function ToolExpandedContent(props: ToolExpandedContentProps) {
             {isExecute ? renderExecute() : null}
             {inputText.trim() ? scroll("input", writePreview
               ? <DiffPreview diff={writePreview} diffViewMode={diffViewMode()} />
-              : <Text class={isSubagentTool(tool()) ? cx(META, "text-muted-foreground") : INPUT}>{inputText}</Text>,
+              : <Text class={isSubagentTool(tool()) ? cx(PROSE_META_TEXT, "text-muted-foreground") : INPUT}>{inputText}</Text>,
              { maxHeightClass: writePreview && props.isExpanded ? "max-h-[50vh]" : "max-h-60", class: TOOL_INPUT }) : null}
             {shouldRenderResult() ? (
               <View>
