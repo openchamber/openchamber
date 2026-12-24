@@ -558,16 +558,26 @@ describe('space dispatcher', () => {
       expect(inside.state.secretAnswers).toHaveLength(0);
     });
 
-    it('carries an answer without a value into the space over plain HTTP, and a typed one over a local connection', async () => {
+    it('carries an answer without a value into the space over plain HTTP, and a typed one over a local connection or through an HTTPS proxy', async () => {
       await start({ host: { commonMiddleware: true } });
       const send = (body, extra = {}) => fetch(host.url('/api/openchamber/secret/answer'), { method: 'POST', headers: { ...spaceHeaders, ...extra }, body: JSON.stringify(body) });
+      const httpsProxy = {
+        'x-real-ip': '192.168.1.20',
+        'x-forwarded-for': '192.168.1.20',
+        'x-forwarded-proto': 'https',
+        'x-forwarded-host': 'openchamber.example',
+        'cf-connecting-ip': '192.168.1.20',
+        'true-client-ip': '192.168.1.20',
+      };
       expect((await send({ sessionId: 'ses_space', callId: 'call_decline', declined: true }, plainHttp)).status).toBe(200);
       expect((await send({ sessionId: 'ses_space', callId: 'call_saved', values: {}, remember: [], save: [], saveGlobally: [], saved: ['API_TOKEN'] }, plainHttp)).status).toBe(200);
       expect((await send(typedAnswers[0])).status).toBe(200);
+      expect((await send({ ...typedAnswers[0], callId: 'call_proxied' }, httpsProxy)).status).toBe(200);
       expect(inside.state.secretAnswers).toEqual([
         { callId: 'call_decline', keys: ['callId', 'declined', 'sessionId'] },
         { callId: 'call_saved', keys: ['callId', 'remember', 'save', 'saveGlobally', 'saved', 'sessionId', 'values'] },
         { callId: 'call_value', keys: ['callId', 'sessionId', 'value'] },
+        { callId: 'call_proxied', keys: ['callId', 'sessionId', 'value'] },
       ]);
     });
   });
