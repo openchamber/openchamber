@@ -3,9 +3,10 @@ import type { JSX } from "nsh";
 import { Popover } from "nsh/base";
 import type { ChangeRequestReview } from "@/components/review/useChangeRequestReview";
 import { unknownProviderDescriptor } from "@/lib/source-control/providers/descriptor";
-import type { SourceControlProviderDescriptor } from "@/lib/source-control/providers/descriptor";
+import { useSourceControlProviderRegistry } from "@/lib/source-control/providers/registry";
 import { reviewLabelsOf } from "@/lib/source-control/reviewLabels";
 import type { ChangeRequestVoteLabel, ReviewVerdict, SourceControlProvider } from "@/lib/source-control/types";
+import { useUIStore } from "@/stores/useUIStore";
 
 import { Button } from "./button";
 import { cx } from "./class-names";
@@ -18,6 +19,7 @@ import { Spinner } from "./spinner";
 import { Textarea } from "./textarea";
 import { Tooltip } from "./tooltip";
 import { t } from "../lib/i18n";
+import { select } from "../state/bind";
 
 type Busy = ReviewVerdict | "votes" | "discard" | null;
 
@@ -26,8 +28,6 @@ export type ReviewSubmitFormProps = {
   provider: SourceControlProvider;
   voteLabels?: ChangeRequestVoteLabel[];
   onDone: () => void;
-  descriptor?: SourceControlProviderDescriptor;
-  isMobile?: boolean;
   testID?: string;
 };
 
@@ -37,21 +37,24 @@ export type ReviewSubmitButtonProps = {
   voteLabels?: ChangeRequestVoteLabel[];
   class?: string;
   labelClass?: string;
-  descriptor?: SourceControlProviderDescriptor;
-  isMobile?: boolean;
   testID?: string;
 };
 
 const POPUP_CLASS = `${DROPDOWN_MENU_POPUP_CLASS.replace("p-1", "p-3")} w-[544px]`;
-const META = "text-[12.5px] leading-[18px]";
+const META = "text-[12.5px] leading-[18px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px]";
 
 const part = (testID: string | undefined, name: string) => (testID ? `${testID}-${name}` : undefined);
 
 const draftCount = (review: ChangeRequestReview) => review.state?.draft?.comments.length ?? 0;
 
+const descriptorOf = (props: Pick<ReviewSubmitFormProps, "provider">) => {
+  const registered = select(useSourceControlProviderRegistry, (state) => state.byId);
+  return () => registered().get(props.provider) ?? unknownProviderDescriptor(props.provider);
+};
+
 export function ReviewSubmitForm(props: ReviewSubmitFormProps) {
-  const descriptor = () => props.descriptor ?? unknownProviderDescriptor(props.provider);
-  const isMobile = () => props.isMobile === true;
+  const descriptor = descriptorOf(props);
+  const isMobile = select(useUIStore, (state) => state.isMobile);
   const buttonClass = () => (isMobile() ? "min-w-0 px-1.5" : undefined);
   const confirmation = useConfirmDialog({ cancel: t("dialog.common.actions.cancel") }, part(props.testID, "confirm"));
   const text = signal("");
@@ -106,6 +109,7 @@ export function ReviewSubmitForm(props: ReviewSubmitFormProps) {
           testID={part(props.testID, "body")}
           value={text()}
           onChange={(next) => text.set(next)}
+          autoFocus
           placeholder={t("review.submit.placeholder")}
           accessibilityLabel={t("review.submit.placeholder")}
           disabled={busy() !== null}
@@ -219,7 +223,8 @@ export function ReviewSubmitForm(props: ReviewSubmitFormProps) {
 }
 
 export function ReviewSubmitButton(props: ReviewSubmitButtonProps) {
-  const descriptor = () => props.descriptor ?? unknownProviderDescriptor(props.provider);
+  const descriptor = descriptorOf(props);
+  const isMobile = select(useUIStore, (state) => state.isMobile);
   const open = signal(false);
   const count = () => draftCount(props.review);
   const label = () => (count() > 0 ? t("review.submit.buttonWithCount", { count: count() }) : t("review.submit.button"));
@@ -229,14 +234,12 @@ export function ReviewSubmitButton(props: ReviewSubmitButtonProps) {
       review={props.review}
       provider={props.provider}
       voteLabels={props.voteLabels}
-      descriptor={props.descriptor}
-      isMobile={props.isMobile}
       onDone={() => open.set(false)}
     />
   );
   return () => {
     if (!descriptor().features.reviews && !props.review.readFailed && (count() === 0 || !props.review.canWrite)) return null;
-    if (props.isMobile === true) {
+    if (isMobile()) {
       return (
         <>
           <Button

@@ -1,5 +1,6 @@
 import { View } from "nsh";
 import type { ChangeRequestReview } from "@/components/review/useChangeRequestReview";
+import { useSourceControlProviderRegistry } from "@/lib/source-control/providers/registry";
 
 import { ReviewSubmitButton, ReviewSubmitForm } from "../../src/ui/review-submit-button";
 import { reviewSubmitDescriptors, reviewSubmitStates } from "../../src/ui/review-submit-button.states";
@@ -27,9 +28,12 @@ const reviewOf = ({ id, review }: ReviewSubmitState): ChangeRequestReview => ({
   },
 });
 
-const descriptorOf = (provider: string) => reviewSubmitDescriptors.find((descriptor) => descriptor.id === provider);
+const seedProviders = () => {
+  useSourceControlProviderRegistry.setState({ ordered: reviewSubmitDescriptors, byId: new Map(reviewSubmitDescriptors.map((descriptor) => [descriptor.id, descriptor])) });
+};
 
 export function ReviewSubmitFormFixture() {
+  seedProviders();
   return (
     <View testID="fixture" class="self-start items-start gap-3 bg-background p-4 text-foreground">
       {reviewSubmitStates.map((state) => (
@@ -41,7 +45,6 @@ export function ReviewSubmitFormFixture() {
                 review={reviewOf(state)}
                 provider={state.provider}
                 voteLabels={state.voteLabels}
-                descriptor={descriptorOf(state.provider)}
                 onDone={probe(`${state.id}:done`)}
               />
             </View>
@@ -50,7 +53,6 @@ export function ReviewSubmitFormFixture() {
               testID={state.id}
               review={reviewOf(state)}
               provider={state.provider}
-              descriptor={descriptorOf(state.provider)}
             />
           )}
         </View>
