@@ -371,7 +371,7 @@ test('a card keeps one status line under its actions in every connection state, 
   }
 });
 
-test('a value shown with the eye is hidden again as soon as its field locks, and stays hidden once the route answers, with the draft kept', async () => {
+test('a value shown with the eye disappears as soon as its field locks, without the field turning into a password field while it is read-only, and comes back hidden once the route answers, with the draft kept', async () => {
   directory = '/project';
   const input = (container: HTMLDivElement) => container.querySelector<HTMLInputElement>('input[aria-label="chat.secretRequest.inputLabel"]')!;
   const eye = (container: HTMLDivElement) => container.querySelector<HTMLButtonElement>('button[aria-pressed]')!;
@@ -385,7 +385,8 @@ test('a value shown with the eye is hidden again as soon as its field locks, and
 
         readConnection = locking;
         await endpointChanged();
-        expect(input(container).type).toBe('password');
+        expect(input(container).value).toBe('');
+        expect(input(container).type).toBe('text');
 
         readConnection = async () => allowed;
         await endpointChanged();
@@ -494,23 +495,27 @@ test('failed answers while a connection read is under way wait for that read rat
 
 test('a server that answers its connection read in 9 seconds unlocks the card once later reads are given longer, and a new route starts again from the first deadline', async () => {
   directory = '/project';
-  const deadlines: (number | undefined)[] = [];
-  readConnection = (deadline) => {
-    deadlines.push(deadline);
-    return new Promise((resolve) => {
-      setTimeout(() => resolve((deadline ?? 0) > 9_000 ? allowed : null), Math.min(deadline ?? 0, 9_000));
-    });
+  const pending: { deadline: number; resolve: (next: SecretConnection | null) => void }[] = [];
+  readConnection = (deadline) => new Promise((resolve) => {
+    pending.push({ deadline: deadline ?? 0, resolve });
+  });
+  const answerInNineSeconds = async () => {
+    const read = pending.at(-1)!;
+    await act(async () => read.resolve(read.deadline > 9_000 ? allowed : null));
   };
   const input = (container: HTMLDivElement) => container.querySelector<HTMLInputElement>('input[aria-label="chat.secretRequest.inputLabel"]')!;
   jest.useFakeTimers();
   try {
     await renderCard(async (container) => {
-      for (let step = 0; step < 30 && !takesValue(input(container)); step += 1) await advance(1_000);
-      expect(takesValue(input(container))).toBe(true);
-
-      const first = deadlines[0];
+      await answerInNineSeconds();
+      await advance(2_000);
       await endpointChanged();
-      expect(deadlines.at(-1)).toBe(first);
+      for (let read = 0; read < 6 && !takesValue(input(container)); read += 1) {
+        await answerInNineSeconds();
+        await advance(2_000);
+      }
+      expect(takesValue(input(container))).toBe(true);
+      expect(pending.map((read) => read.deadline)).toEqual([8_000, 16_000, 8_000, 16_000]);
     });
   } finally {
     jest.useRealTimers();
