@@ -21,6 +21,7 @@ const { I18nProvider } = await import('@/lib/i18n');
 const { RuntimeAPIContext } = await import('@/contexts/runtimeAPIContext');
 const { ThemeSystemContext } = await import('@/contexts/theme-system-context');
 const { ProviderAuthMethodCards } = await import('./ProviderAuthMethodCards');
+const { ProviderConnectAuth } = await import('./ProviderConnectAuth');
 const { toConfigDirectoryKey } = await import('@/stores/config/directories');
 const { useConfigStore } = await import('@/stores/useConfigStore');
 const { quotaScopeKey, quotaScopeOf, useQuotaStore } = await import('@/stores/useQuotaStore');
@@ -43,9 +44,26 @@ afterEach(() => {
 const consoleSignIn: SignInMethod = { id: 'console', type: 'oauth', label: 'OpenCode Console account' };
 const goKey: CredentialConnection = { type: 'credential', id: 'cred_key', label: 'OpenCode Go', method: 'key' };
 const consoleAccount: CredentialConnection = { type: 'credential', id: 'cred_console', label: 'Default', method: 'oauth' };
+const secondConsoleAccount: CredentialConnection = { ...consoleAccount, id: 'cred_console_second', label: 'Second' };
 
 const { createTestRuntimeAPIs, testThemeContext } = await import('@/contexts/testing/appContexts');
 const apis = createTestRuntimeAPIs({ runtime: { platform: 'vscode', isDesktop: false, isVSCode: true } });
+
+const mountProviderAuth = async (content: React.ReactNode) => {
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  cleanups.push(() => {
+    act(() => root.unmount());
+    host.remove();
+  });
+  await act(async () => root.render(
+    <RuntimeAPIContext.Provider value={apis}><ThemeSystemContext.Provider value={testThemeContext}><I18nProvider>
+      {content}
+    </I18nProvider></ThemeSystemContext.Provider></RuntimeAPIContext.Provider>,
+  ));
+  return host;
+};
 
 const render = async (input: {
   integrationId?: string;
@@ -59,44 +77,35 @@ const render = async (input: {
   renewStates?: Readonly<Record<string, { status: 'renewed'; expires?: number } | { status: 'needs_signin'; methodID?: string } | { status: 'unsupported'; methodID?: string } | { status: 'failed' }>>;
   onRenew?: (account: CredentialConnection) => void;
 }) => {
-  const host = document.createElement('div');
-  document.body.append(host);
-  const root = createRoot(host);
-  await act(async () => root.render(
-    <RuntimeAPIContext.Provider value={apis}><ThemeSystemContext.Provider value={testThemeContext}><I18nProvider>
-      <ProviderAuthMethodCards
-        integrationId={input.integrationId ?? 'opencode-go'}
-        showApiKey={input.showApiKey ?? true}
-        keyMethod={{ type: 'key' }}
-        signInIntegrationId={input.integrationId ?? 'opencode'}
-        signInMethods={input.signInMethods ?? [consoleSignIn]}
-        credentials={input.credentials ?? []}
-        accounts={input.credentials ? {
-          activeId: input.activeId ?? null,
-          unusedIds: new Set(),
-          busyId: null,
-          renewingId: input.renewingId ?? null,
-          renewStates: input.renewStates,
-          canSwitch: false,
-          showActive: true,
-          onActivate: () => {},
-          onRename: () => {},
-          onRemove: () => {},
-          onRenew: input.onRenew,
-        } : undefined}
-        canAdd={input.canAdd ?? true}
-        inUseWithoutCredential={input.inUseWithoutCredential ?? null}
-        directory={null}
-        connectKey={async () => {}}
-        onKeySaved={() => {}}
-        onSignedIn={() => {}}
-      />
-    </I18nProvider></ThemeSystemContext.Provider></RuntimeAPIContext.Provider>,
-  ));
-  cleanups.push(() => {
-    act(() => root.unmount());
-    host.remove();
-  });
+  const host = await mountProviderAuth(
+    <ProviderAuthMethodCards
+      integrationId={input.integrationId ?? 'opencode-go'}
+      showApiKey={input.showApiKey ?? true}
+      keyMethod={{ type: 'key' }}
+      signInIntegrationId={input.integrationId ?? 'opencode'}
+      signInMethods={input.signInMethods ?? [consoleSignIn]}
+      credentials={input.credentials ?? []}
+      accounts={input.credentials ? {
+        activeId: input.activeId ?? null,
+        unusedIds: new Set(),
+        busyId: null,
+        renewingId: input.renewingId ?? null,
+        renewStates: input.renewStates,
+        canSwitch: false,
+        showActive: true,
+        onActivate: () => {},
+        onRename: () => {},
+        onRemove: () => {},
+        onRenew: input.onRenew,
+      } : undefined}
+      canAdd={input.canAdd ?? true}
+      inUseWithoutCredential={input.inUseWithoutCredential ?? null}
+      directory={null}
+      connectKey={async () => {}}
+      onKeySaved={() => {}}
+      onSignedIn={() => {}}
+    />,
+  );
   const cards = () => [...host.querySelectorAll('button')].filter((button) => button.querySelector('[aria-live]'));
   const card = (name: string) => {
     const trigger = cards().find((button) => button.textContent?.includes(name));
@@ -116,6 +125,58 @@ const render = async (input: {
     },
   };
 };
+
+const renderConnectAuth = async (input: {
+  providerId?: string;
+  connections?: CredentialConnection[];
+  connectedProviderIds?: ReadonlySet<string>;
+  loading?: boolean;
+} = {}) => {
+  const openedProviders: string[] = [];
+  const host = await mountProviderAuth(
+    <ProviderConnectAuth
+      providerId={input.providerId ?? 'opencode-go'}
+      directory={null}
+      integrations={[{
+        id: 'opencode',
+        name: 'OpenCode Zen',
+        methods: [consoleSignIn],
+        connections: input.connections ?? [consoleAccount, secondConsoleAccount],
+      }]}
+      connectedProviderIds={input.connectedProviderIds ?? new Set(['opencode'])}
+      loading={input.loading ?? false}
+      connectKey={async () => {}}
+      onKeySaved={() => {}}
+      onSignedIn={() => {}}
+      onOpenProvider={(providerId) => openedProviders.push(providerId)}
+    />,
+  );
+  const manageAccounts = [...host.querySelectorAll('button')].find(
+    (button) => button.textContent?.trim() === 'Manage existing OpenCode accounts',
+  );
+  return { manageAccounts, openedProviders };
+};
+
+test('OpenCode Go opens the Zen accounts page when there is another account to switch to', async () => {
+  const { manageAccounts, openedProviders } = await renderConnectAuth();
+  if (!manageAccounts) throw new Error('Missing OpenCode account shortcut');
+  await act(async () => manageAccounts.click());
+  expect(openedProviders).toEqual(['opencode']);
+});
+
+for (const { reason, input } of [
+  { reason: 'there is no saved account', input: { connections: [] } },
+  { reason: 'a single account is saved', input: { connections: [consoleAccount] } },
+  { reason: 'only API keys are saved', input: { connections: [goKey, { ...goKey, id: 'cred_key_second' }] } },
+  { reason: 'Zen is unavailable', input: { connectedProviderIds: new Set(['opencode-go']) } },
+  { reason: 'the form is for OpenCode Zen', input: { providerId: 'opencode' } },
+  { reason: 'authentication methods are still loading', input: { loading: true } },
+]) {
+  test(`the OpenCode account shortcut is hidden when ${reason}`, async () => {
+    const { manageAccounts } = await renderConnectAuth(input);
+    expect(manageAccounts).toBeUndefined();
+  });
+}
 
 test('each way to connect is its own card, closed until picked', async () => {
   const view = await render({});
