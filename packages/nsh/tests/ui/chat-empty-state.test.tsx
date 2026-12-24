@@ -42,9 +42,12 @@ describe("ChatEmptyState", () => {
 
   test("uses the theme's custom muted foreground for the prompt", async () => {
     const app = await openUnit(unit);
-    const selector = "id:chat-empty-state-theme-prompt";
-    await app.waitFor(selector);
-    expect(app.spanStyle(selector).color).toBe("#806ec8ff");
+    const id = "chat-empty-state-theme-prompt";
+    const expected = reactLight.nodes.find((node: { testID: string | null }) => node.testID === id);
+    expect(expected?.text).toBe(prompt);
+    expect(expected?.color).toBe("#806ec8ff");
+    await app.waitFor(`id:${id}`);
+    expect(app.spanStyle(`id:${id} >> text:${prompt}`).color).toBe(expected?.color);
   });
 
   test("the faded logo is a localized image and the empty state has no controls", async () => {

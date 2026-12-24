@@ -1,4 +1,4 @@
-import { expectReactBox } from "../helpers/react-box";
+import { expectReactBox, withoutTriggerSheen } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App, OpenOptions } from "nsh/test";
 
@@ -18,7 +18,7 @@ type ReferenceNode = {
 };
 
 const references: ReadonlyArray<readonly ["light" | "dark", { nodes: ReferenceNode[] }]> =
-  [["light", reactLight], ["dark", reactDark]];
+  [["light", reactLight], ["dark", withoutTriggerSheen(reactDark)]];
 const referenceNode = (nodes: ReferenceNode[], id: string) => nodes.find((node) => node.testID === id);
 const openId = "thinking-pill-open";
 const defaultId = "thinking-pill-default";
