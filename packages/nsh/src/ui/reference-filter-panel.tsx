@@ -646,7 +646,7 @@ export function ReferenceFilterPanel(props: ReferenceFilterPanelProps) {
         accessibilityState={{ expanded: props.mobile ? undefined : open(), hasPopup: true }}
         tooltip={<TooltipContent><Text>{tooltip()}</Text></TooltipContent>}
         onPress={onOpen}
-        class={cx(dropdownTriggerVariants({ size: props.mobile ? "mobile" : "default" }), "min-w-0 shrink-0", props.mobile ? "max-w-[45%] h-9 text-[16px] leading-[23px]" : "max-w-[288px]")}
+        class={cx(dropdownTriggerVariants({ size: props.mobile ? "mobile" : "default" }), "min-w-0 shrink-0", props.mobile ? "max-w-[45%]" : "max-w-[288px]")}
       >
         <DropdownTriggerEdges />
         <View class="min-w-0 flex-row items-center gap-1.5">
