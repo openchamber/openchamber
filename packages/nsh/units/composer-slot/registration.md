@@ -52,4 +52,4 @@ import { ComposerSlotFixture } from "./composer-slot";
 
 ## Fixture limits
 
-The React stand seeds illustrative session data and mounts its real slot. The native stand supplies the existing native Composer as the editor; the application host owns the full draft, attachment and dictation integration. These fixtures do not start a recording or connect to a server.
+The React stand seeds illustrative session data and mounts its real slot. The native stand puts the composer form around the bare native editor, as `ComposerHost` does, because the form owns the 16 px under the composer; the application host owns the full draft, attachment and dictation integration. These fixtures do not start a recording or connect to a server.
