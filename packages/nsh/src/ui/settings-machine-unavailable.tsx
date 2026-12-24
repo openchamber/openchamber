@@ -50,7 +50,6 @@ export function SettingsMachineUnavailable(props: SettingsMachineUnavailableProp
           activeCheckout={props.projectSelector?.activeCheckout}
           theme={props.projectSelector?.theme}
           isVSCode={props.projectSelector?.isVSCode}
-          desktopTriggerGlyphClass={props.projectSelector?.desktopTriggerGlyphClass}
           onSelectTarget={props.onSelectTarget}
           className="w-56 max-w-full px-4 pt-3"
           testID={part("project")}

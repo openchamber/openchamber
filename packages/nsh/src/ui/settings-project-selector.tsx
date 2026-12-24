@@ -19,7 +19,6 @@ type SettingsProjectTarget = Pick<ReturnType<typeof useSettingsTarget>, "machine
 
 export type SettingsProjectSelectorProps = {
   className?: string;
-  desktopTriggerGlyphClass?: string;
   area?: SettingsTargetArea;
   target?: SettingsProjectTarget;
   projectChoices?: readonly DraftTargetProject[];
@@ -31,6 +30,8 @@ export type SettingsProjectSelectorProps = {
 };
 
 const GLOBAL_PROJECT_ID = "machine-only";
+const GLYPH = "size-4 shrink-0";
+const VALUE = "min-w-0 shrink pb-[3px]";
 
 export function SettingsProjectSelector(props: SettingsProjectSelectorProps) {
   const mobile = select(useUIStore, (state) => state.isMobile);
@@ -49,7 +50,7 @@ export function SettingsProjectSelector(props: SettingsProjectSelectorProps) {
     if (project) props.onSelectTarget?.(props.area ?? "opencode", props.target?.machine ?? null, project.path || null);
   };
   const label = () => t("settings.shared.projectSelector.switchProjectAria");
-  const projectLabel = (project: DraftTargetProject) => <ProjectLabel project={project} theme={theme()} />;
+  const projectLabel = (project: DraftTargetProject) => <ProjectLabel project={project} theme={theme()} glyphClass={GLYPH} />;
   const options = (): SelectOption[] => projects().map((project) => ({ value: project.id, title: project.label?.trim() || project.path, rowText: projectRowText(project) }));
   const renderOption = (option: SelectOption) => {
     const project = projects().find((candidate) => candidate.id === option.value);
@@ -70,7 +71,7 @@ export function SettingsProjectSelector(props: SettingsProjectSelectorProps) {
                 class={`w-full min-w-0 ${FOCUS_FILL}`}
                 expanded={open()}
               >
-                <View class="min-w-0 flex-1 font-medium">{projectLabel(active())}</View>
+                <View class="min-w-0 flex-1 pb-[3px] font-medium">{projectLabel(active())}</View>
               </DropdownTrigger>
               <ProjectPickerSheet
                 testID={props.testID ? `${props.testID}-sheet` : undefined}
@@ -93,7 +94,7 @@ export function SettingsProjectSelector(props: SettingsProjectSelectorProps) {
               onValueChange={choose}
               fitContent
               triggerClass="w-full"
-              renderValue={() => <ProjectLabel project={active()} theme={theme()} glyphClass={props.desktopTriggerGlyphClass} />}
+              renderValue={() => <View class={VALUE}>{projectLabel(active())}</View>}
               renderOption={renderOption}
             />
           )}

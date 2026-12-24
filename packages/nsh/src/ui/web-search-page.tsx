@@ -272,7 +272,7 @@ export function WebSearchPage(props: WebSearchPageProps) {
     </Each>
     <If when={detail().length === 0}>
       <SettingsPageLayout title={t("settings.page.webSearch.title")} namedBySidebar showSaveStatus>
-        <SettingsProjectSelector {...props.projectSelector} desktopTriggerGlyphClass="size-4 shrink-0" className="ms-auto mb-4 w-56 max-w-full" />
+        <SettingsProjectSelector {...props.projectSelector} className="ms-auto mb-4 w-56 max-w-full" />
         <Each of={ready()} key={(current) => current.scope}>
           {(current) => <View>
             <ModeSection snapshot={current()} choose={choose} testID={part("mode")} />

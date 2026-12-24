@@ -304,7 +304,7 @@ export function SkillsCatalogPage(props: SkillsCatalogPageProps) {
                 </If>
               </View>
             </View>
-            <If when={selectable().length > 0}><View class="min-h-8 flex-row flex-wrap items-center justify-between gap-3 pb-2">
+            <If when={selectable().length > 0}><View class="min-h-8 flex-row flex-wrap content-center items-center justify-between gap-3 pb-2">
               <View class={`flex-row items-center gap-2 ${META} text-muted-foreground`}><Checkbox testID={part("select-all")} checked={allSelected()} indeterminate={selected().length > 0 && !allSelected()} onChange={(checked) => updateSelection(selectable(), checked)} ariaLabel={selectLabel()} />
                 <Text>{selectLabel()}{searching() && batchLabel() ? ` · ${batchLabel()}` : ""}</Text></View>
               <If when={selected().length > 0}><View class="flex-row items-center gap-2"><Text class={`${META} text-muted-foreground`}>{t("settings.skills.catalog.installFromRepo.selectedCount", { selected: selected().length, total: selectable().length })}</Text>
