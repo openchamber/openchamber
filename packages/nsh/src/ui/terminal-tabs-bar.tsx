@@ -7,6 +7,7 @@ import { SortableTabsStrip } from "./sortable-tabs-strip";
 import type { SortableTabsStripItem, SortableTabsStripProps } from "./sortable-tabs-strip";
 import { TerminalTabsSheet } from "./terminal-tabs-sheet";
 import { Tooltip } from "./tooltip";
+import { TabDragOutContext } from "./zone-drag";
 import { t } from "../lib/i18n";
 
 export type TerminalTabsBarDevice = {
@@ -39,6 +40,7 @@ export function TerminalTabsBar(props: TerminalTabsBarProps) {
   const device = () => props.device ?? DESKTOP;
   const isTouch = () => device().isMobile || device().isTablet;
   const partID = (part: string) => (props.testID ? `${props.testID}-${part}` : undefined);
+  const dragOut = TabDragOutContext();
   const newTab = () => t("contextTooltips.terminalBrowser.terminal.newTab");
 
   return () => {
@@ -71,7 +73,7 @@ export function TerminalTabsBar(props: TerminalTabsBarProps) {
             onClose={props.onClose}
             onReorder={props.onReorder}
             onTabContextMenu={isMobile ? undefined : props.onTabContextMenu}
-            onTabDragOut={props.onTabDragOut}
+            onTabDragOut={props.onTabDragOut ?? (dragOut ? (_id: string, isOutside: (point: Point) => boolean) => dragOut(isOutside) : undefined)}
             layoutMode="scrollable"
             variant="default"
             tabHeight={props.inPanelHeader ? 40 : undefined}

@@ -30,6 +30,7 @@ function Strip(props: { state: typeof tabStripStates[number] }) {
         onTabDragOut={host.params.dragOut ? (id, outside) => {
           if (outside({ x: 0, y: 0 })) probe(`drag-outside:${state.id}:${id}`)();
           return {
+            move: () => undefined,
             finish: () => {
               probe(`drag-finish:${state.id}:${id}`)();
               return true;

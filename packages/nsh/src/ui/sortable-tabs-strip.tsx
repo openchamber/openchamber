@@ -3,6 +3,7 @@ import type { JSX, Point, ScrollRef, ViewStyle, ViewRef, WheelEvent } from "nsh"
 import { Tab, Tabs } from "nsh/base";
 
 import { Icon } from "./icon";
+import type { TabDragOut } from "./zone-drag";
 
 export type SortableTabsStripItem = {
   id: string;
@@ -17,7 +18,6 @@ export type SortableTabsStripItem = {
   accessory?: JSX.Element;
 };
 
-type DragOut = { finish: () => boolean; cancel: () => void };
 
 export type SortableTabsStripProps = {
   items: readonly SortableTabsStripItem[];
@@ -29,7 +29,7 @@ export type SortableTabsStripProps = {
   onReorder?: (id: string, overId: string) => void;
   onDoubleClickTab?: (id: string) => void;
   onTabContextMenu?: (id: string, point: Point) => void;
-  onTabDragOut?: (id: string, isOutside: (point: Point) => boolean) => DragOut | null;
+  onTabDragOut?: (id: string, isOutside: (point: Point) => boolean) => TabDragOut | null;
   layoutMode?: "scrollable" | "fit";
   scrollWithWheel?: boolean;
   variant?: "default" | "active-pill" | "animated";
@@ -82,6 +82,14 @@ export function verticalWheelDelta(event: Pick<WheelEvent, "delta" | "deltaMode"
   return delta.y * (deltaMode === "lines" ? 16 : 1);
 }
 
+type HeldTab = { out: TabDragOut | null; last: Point | null; released: boolean; ready: Promise<void> };
+
+function release(held: HeldTab | null) {
+  if (!held) return;
+  held.released = true;
+  held.out?.cancel();
+}
+
 export function SortableTabsStrip(props: SortableTabsStripProps) {
   const pill = () => props.variant === "active-pill" || props.variant === "animated";
   const scrollable = () => props.layoutMode !== "fit";
@@ -107,9 +115,8 @@ export function SortableTabsStrip(props: SortableTabsStripProps) {
   const activeBox = computed(() => props.activeId === null ? undefined : boxes().get(props.activeId));
   let strip: ViewRef | undefined;
   let scroll: ScrollRef | undefined;
-  let dragOut: DragOut | null = null;
+  let held: HeldTab | null = null;
   let dragStartOffset = 0;
-  let dragGeneration = 0;
 
   function scrollTo(x: number) {
     const next = Math.max(0, Math.min(x, maxOffset()));
@@ -140,8 +147,7 @@ export function SortableTabsStrip(props: SortableTabsStripProps) {
     });
   });
   effect(() => () => {
-    dragGeneration++;
-    dragOut?.cancel();
+    release(held);
   });
 
   function wheel(event: WheelEvent) {
@@ -151,22 +157,30 @@ export function SortableTabsStrip(props: SortableTabsStripProps) {
   }
 
   function finish(id: string, commit: boolean) {
-    dragGeneration++;
     const moved = drag();
-    const handoff = dragOut;
-    dragOut = null;
+    const dropped = held;
+    held = null;
     drag.set(null);
     if (!commit || !moved || moved.id !== id || !props.items.some((item) => item.id === id)) {
-      handoff?.cancel();
+      release(dropped);
       return;
     }
-    if (handoff?.finish()) return;
+    const over = closestTab(id, moved.offset);
+    const reorder = () => { if (over !== id) props.onReorder?.(id, over); };
+    if (!dropped) {
+      reorder();
+      return;
+    }
+    void dropped.ready.then(() => dropped.out?.finish() ?? false).then((leftStrip) => { if (!leftStrip) reorder(); });
+  }
+
+  function closestTab(id: string, movedBy: number) {
     const measured = boxes();
     const source = measured.get(id);
-    if (!source) return;
-    const center = source.x + source.width / 2 + moved.offset;
+    if (!source) return id;
+    const center = source.x + source.width / 2 + movedBy;
     let closest = id;
-    let distance = Math.abs(moved.offset);
+    let distance = Math.abs(movedBy);
     for (const item of props.items) {
       const box = measured.get(item.id);
       if (!box) continue;
@@ -176,7 +190,7 @@ export function SortableTabsStrip(props: SortableTabsStripProps) {
         closest = item.id;
       }
     }
-    if (closest !== id) props.onReorder?.(id, closest);
+    return closest;
   }
 
   function Item(itemProps: { item: SortableTabsStripItem }) {
@@ -200,22 +214,24 @@ export function SortableTabsStrip(props: SortableTabsStripProps) {
 
     const pan = PanResponder.create({
       onPanResponderGrant: (_event, gesture) => {
-        dragOut?.cancel();
-        dragOut = null;
+        release(held);
+        held = null;
         dragStartOffset = offset();
         dragged = true;
         lastClick = undefined;
         drag.set({ id: id(), offset: gesture.dx });
-        const generation = ++dragGeneration;
-        if (strip && props.onTabDragOut) {
-          void strip.measure().then((rect) => {
-            if (!rect || generation !== dragGeneration) return;
-            const { x, y } = rect.pagePosition;
-            const { width, height } = rect.bounds.size;
-            dragOut = props.onTabDragOut?.(id(), (point) => point.x < x || point.x > x + width
-              || point.y < y - DRAG_OUT_SLACK || point.y > y + height + DRAG_OUT_SLACK) ?? null;
-          });
-        }
+        if (!strip || !props.onTabDragOut) return;
+        const tab = id();
+        const current: HeldTab = { out: null, last: null, released: false, ready: Promise.resolve() };
+        held = current;
+        current.ready = strip.measure().then((rect) => {
+          if (!rect || current.released) return;
+          const { x, y } = rect.pagePosition;
+          const { width, height } = rect.bounds.size;
+          current.out = props.onTabDragOut?.(tab, (point) => point.x < x || point.x > x + width
+            || point.y < y - DRAG_OUT_SLACK || point.y > y + height + DRAG_OUT_SLACK) ?? null;
+          if (current.last) current.out?.move(current.last);
+        });
       },
       onMoveShouldSetPanResponder: (_event, gesture) => {
         const distance = Math.hypot(gesture.dx, gesture.dy);
@@ -223,7 +239,12 @@ export function SortableTabsStrip(props: SortableTabsStripProps) {
         if (Date.now() - downAt < 200 && distance > 6) touchMoved = true;
         return !touchMoved && Date.now() - downAt >= 200 && distance > 0;
       },
-      onPanResponderMove: (_event, gesture) => drag.set({ id: id(), offset: gesture.dx + offset() - dragStartOffset }),
+      onPanResponderMove: (_event, gesture) => {
+        drag.set({ id: id(), offset: gesture.dx + offset() - dragStartOffset });
+        if (!held) return;
+        held.last = { x: gesture.moveX, y: gesture.moveY };
+        held.out?.move(held.last);
+      },
       onPanResponderRelease: () => finish(id(), true),
       onPanResponderTerminate: () => finish(id(), false),
     });

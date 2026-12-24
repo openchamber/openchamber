@@ -1,4 +1,5 @@
-import { computed, signal, Text, View, windowSize } from "nsh";
+import { cleanup, computed, PanResponder, platform, signal, Text, untracked, View, windowSize } from "nsh";
+import type { Point, ViewRef } from "nsh";
 
 import { changeRequestCopy } from "@/lib/source-control/changeRequestCopy";
 import type { SourceControlProviderDescriptor } from "@/lib/source-control/providers/descriptor";
@@ -6,11 +7,12 @@ import { PROVIDER_FALLBACK_ICON, providerIconSrc, providerSpriteName } from "@/c
 import {
   contextSurfaceGroup,
   getVisibleContextRailSurfaces,
+  sortContextSurfaces,
   type ContextSurfaceDescriptor,
 } from "@/lib/surfaces/registry";
 import { isPluginContextPanelMode, pluginIdFromMode, type ContextPanelMode } from "@/lib/surfaces/modes";
-import { railDockOf, shownContextModes, type ContextZonePlacement, type ZonedPanel } from "@/lib/workspace/zones";
-import { t, translate } from "../lib/i18n";
+import { railDockOf, shownContextModes, zoneOfMode, type ContextZonePlacement, type ZonedPanel } from "@/lib/workspace/zones";
+import { direction, t, translate } from "../lib/i18n";
 import { TooltipLabelWithShortcut } from "./action-toolbar/action-toolbar";
 import { cx } from "./class-names";
 import { ContextMenu } from "./context-menu";
@@ -20,9 +22,17 @@ import { GuestIcon } from "./guest-rail-icon";
 import { Icon } from "./icon";
 import { TooltipContent } from "./tooltip";
 import { WaitingReceivedPagesBadge } from "./waiting-received-pages-badge";
+import { ZoneDragContext } from "./zone-drag";
+import type { ZoneDragHandle } from "./zone-drag";
 import { ZoneMoveMenuItems } from "./zone-move-menu-items";
 
 const RAIL_TOOLTIP_DELAY_MS = 150;
+const RAIL_DRAG_DISTANCE = 8;
+const RAIL_DRAG_OUT = 16;
+const RAIL_TOUCH_HOLD_MS = 200;
+const RAIL_TOUCH_SLACK = 6;
+const RAIL_PITCH = 36;
+const touch = platform.idiom === "phone" || platform.idiom === "pad";
 
 type RailTab = { id: string; mode: ContextPanelMode; touchedAt: number; targetPath?: string | null };
 
@@ -48,6 +58,7 @@ export type ContextPanelRailProps = {
   surfaceShortcut?: (orderNumber: number) => string | undefined;
   terminalShortcut?: string;
   onOpenSurface?: (directoryKey: string, mode: ContextPanelMode) => void;
+  onReorder?: (order: ContextSurfaceDescriptor["id"][]) => void;
   onClearGuestBadge?: (pluginId: string) => void;
   detachAvailable?: boolean;
   onDetach?: () => void;
@@ -67,6 +78,14 @@ const trackerRailIcon = (descriptor: SourceControlProviderDescriptor | null): Ra
 const ICON_BUTTON = "flex h-7 w-7 items-center justify-center rounded-md transition-colors";
 const QUIET_ICON = "text-oc-quiet-icon hover:text-foreground";
 
+type RailItemDrag = {
+  offset: () => number;
+  dragging: () => boolean;
+  start: () => void;
+  move: (from: Point, point: Point) => void;
+  end: (commit: boolean) => void;
+};
+
 type RailItemProps = {
   surface: ContextSurfaceDescriptor;
   isActive: boolean;
@@ -81,6 +100,7 @@ type RailItemProps = {
   tooltipSide: "left" | "top";
   shortcut: string | undefined;
   onSelect: (surface: ContextSurfaceDescriptor) => void;
+  drag: RailItemDrag;
   testID?: string;
 };
 
@@ -94,8 +114,35 @@ function ContextPanelRailItem(props: RailItemProps) {
     if (hasBadge()) return "badge";
     return null;
   };
+  let downAt = 0;
+  let down: Point = { x: 0, y: 0 };
+  let movedEarly = false;
+  const pan = PanResponder.create({
+    onMoveShouldSetPanResponder: (_event, gesture) => {
+      const distance = Math.hypot(gesture.dx, gesture.dy);
+      if (!touch) return distance >= RAIL_DRAG_DISTANCE;
+      const held = Date.now() - downAt >= RAIL_TOUCH_HOLD_MS;
+      if (!held && distance > RAIL_TOUCH_SLACK) movedEarly = true;
+      return held && !movedEarly && distance > 0;
+    },
+    onPanResponderGrant: () => props.drag.start(),
+    onPanResponderMove: (_event, gesture) => props.drag.move(down, { x: gesture.moveX, y: gesture.moveY }),
+    onPanResponderRelease: () => props.drag.end(true),
+    onPanResponderTerminate: () => props.drag.end(false),
+  });
+  const offset = () => props.drag.offset();
+  const across = () => props.tooltipSide === "top";
   return (
-    <View class="relative">
+    <View
+      class={cx("relative", props.drag.dragging() && "z-10 opacity-70")}
+      style={{ transform: offset() ? [across() ? { translateX: offset() } : { translateY: offset() }] : undefined }}
+      {...pan.panHandlers}
+      onTouchStart={(event) => {
+        downAt = Date.now();
+        down = { x: event.pageX, y: event.pageY };
+        movedEarly = false;
+      }}
+    >
       <ContextMenu
         trigger={
           <View
@@ -105,7 +152,7 @@ function ContextPanelRailItem(props: RailItemProps) {
             accessibilityLabel={props.badgeAriaLabel ?? props.label}
             accessibilityState={{ pressed: props.isActive }}
             class={cx(ICON_BUTTON, "select-none", props.isActive ? "bg-oc-chat-background bg-linear-to-b from-interactive-selection to-interactive-selection text-interactive-selection-foreground" : QUIET_ICON)}
-            tooltip={(
+            tooltip={props.drag.dragging() ? undefined : (
               <TooltipContent side={props.tooltipSide} sideOffset={8} delay={RAIL_TOOLTIP_DELAY_MS} class="max-w-72">
                 <View class="flex flex-col gap-0.5">
                   <TooltipLabelWithShortcut label={props.label} shortcut={props.shortcut} />
@@ -195,6 +242,78 @@ export function ContextPanelRail(props: ContextPanelRailProps) {
 
   const labelOf = (surface: ContextSurfaceDescriptor) => surface.label ?? translate(changeRequestCopy(surface.labelKey, changeRequestTerm()));
 
+  const zoneDrag = ZoneDragContext();
+  const drag = signal<{ id: string; offset: number } | null>(null);
+  let rail: ViewRef | null = null;
+  let gesture: ZoneDragHandle | null = null;
+  let draggedFrom = "";
+  let dragging = false;
+  const groupOf = (id: string) => groups().find((group) => group.some((surface) => surface.id === id)) ?? [];
+  const readingSign = () => (horizontal() && direction() === "rtl" ? -1 : 1);
+  const landing = computed(() => {
+    const held = drag();
+    if (!held) return null;
+    const group = groupOf(held.id);
+    const from = group.findIndex((surface) => surface.id === held.id);
+    if (from < 0) return null;
+    const along = Math.max(-from * RAIL_PITCH, Math.min((group.length - 1 - from) * RAIL_PITCH, held.offset * readingSign()));
+    return { group, from, along, to: from + Math.round(along / RAIL_PITCH) };
+  });
+  const offsetOf = (id: string) => {
+    const place = landing();
+    const index = place ? place.group.findIndex((surface) => surface.id === id) : -1;
+    if (!place || index < 0) return 0;
+    if (index === place.from) return place.along * readingSign();
+    const shift = index > place.from && index <= place.to ? -RAIL_PITCH : index < place.from && index >= place.to ? RAIL_PITCH : 0;
+    return shift * readingSign();
+  };
+  const startDrag = (surface: ContextSurfaceDescriptor) => {
+    gesture?.cancel();
+    gesture = null;
+    draggedFrom = untracked(directoryKey);
+    dragging = true;
+    drag.set({ id: surface.id, offset: 0 });
+    if (!zoneDrag) return;
+    const across = horizontal();
+    const leftRail = (rail?.measure() ?? Promise.resolve(null)).then((measured) => (point: Point) => {
+      if (!measured) return false;
+      const { x, y } = measured.pagePosition;
+      const { width, height } = measured.bounds.size;
+      return across
+        ? point.y < y - RAIL_DRAG_OUT || point.y > y + height + RAIL_DRAG_OUT
+        : point.x < x - RAIL_DRAG_OUT || point.x > x + width + RAIL_DRAG_OUT;
+    });
+    gesture = zoneDrag.start({ mode: surface.mode, label: labelOf(surface), icon: surface.icon, iconSrc: surface.iconSrc, from: zoneOfMode(zones(), surface.mode) }, leftRail);
+  };
+  const orderWith = (moved: ContextSurfaceDescriptor["id"], over: ContextSurfaceDescriptor["id"]) => {
+    const order = sortContextSurfaces([...(props.railOrder ?? [])], [...(props.guestSurfaces ?? [])]).map((surface) => surface.id);
+    const from = order.indexOf(moved);
+    const to = order.indexOf(over);
+    if (from < 0 || to < 0) return null;
+    order.splice(from, 1);
+    order.splice(to, 0, moved);
+    return order;
+  };
+  const endDrag = async (commit: boolean) => {
+    if (!dragging) return;
+    dragging = false;
+    const place = untracked(landing);
+    const held = gesture;
+    gesture = null;
+    drag.set(null);
+    if (!commit) {
+      held?.cancel();
+      return;
+    }
+    const order = place && place.to !== place.from ? orderWith(place.group[place.from].id, place.group[place.to].id) : null;
+    if (await held?.finish(draggedFrom)) return;
+    if (order) props.onReorder?.(order);
+  };
+  cleanup(() => {
+    dragging = false;
+    gesture?.cancel();
+  });
+
   const renderItem = (surface: ContextSurfaceDescriptor) => {
     const label = () => labelOf(surface);
     const plugin = isPluginContextPanelMode(surface.mode) ? pluginIdFromMode(surface.mode) : null;
@@ -244,6 +363,17 @@ export function ContextPanelRail(props: ContextPanelRailProps) {
         tooltipSide={tooltipSide()}
         shortcut={surface.id === "terminal" ? props.terminalShortcut : orderNumber <= 10 ? props.surfaceShortcut?.(orderNumber) : undefined}
         onSelect={selectSurface}
+        drag={{
+          offset: () => offsetOf(surface.id),
+          dragging: () => drag()?.id === surface.id,
+          start: () => startDrag(surface),
+          move: (from, point) => {
+            if (!dragging) return;
+            drag.set({ id: surface.id, offset: untracked(horizontal) ? point.x - from.x : point.y - from.y });
+            gesture?.move(point);
+          },
+          end: (commit) => void endDrag(commit),
+        }}
       />
     );
   };
@@ -253,6 +383,7 @@ export function ContextPanelRail(props: ContextPanelRailProps) {
   return (
     <If when={directoryKey()}>
       <View
+        ref={(ref) => { rail = ref; }}
         testID={props.testID}
         role="navigation"
         accessibilityLabel={t("contextRail.aria.rail")}

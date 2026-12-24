@@ -66,6 +66,7 @@ mount(() => (
       <Button id="chrome-ready" onPress={() => chromeReady.set(true)} />
       <Button id="select-b" onPress={() => useSessionUIStore.setState({ currentSessionId: SESSION_B })} />
       <Button id="clear-session" onPress={() => useSessionUIStore.setState({ currentSessionId: null, currentSessionDirectory: null })} />
+      <Button id="hide-surface" onPress={() => useUIStore.setState({ contextRailHiddenSurfaces: ["browser"] })} />
       <Button id="request-shared-trust" onPress={() => {
         void ensureSharedSetupTrusted({ id: "p1", path: DIRECTORY }, {
           ...setup,
@@ -85,6 +86,7 @@ mount(() => (
         sidebar={<Text testID="slot-sidebar">Sidebar slot</Text>}
         center={<Text testID="slot-center">Center slot</Text>}
         contextPanel={<Text testID="slot-panel">Panel slot</Text>}
+        contextPanels={host.params.zones === "true" ? () => null : undefined}
       />
     </View>
   </View>

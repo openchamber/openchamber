@@ -72,6 +72,17 @@ describe("AppShell", () => {
     expect(app.layout("id:shell-row")?.width).toBe(before);
   });
 
+  test("a rail icon stays in hand while the rail's own data changes", async () => {
+    const app = await openShell({ zones: "true" });
+    await app.dragAndHold("id:shell-rail-surface-git", { x: -900 });
+    await app.waitFor("id:shell-zone-drop");
+    await app.press("id:hide-surface");
+    expect(app.count("id:shell-zone-drop")).toBe(1);
+    await app.drop();
+    await app.waitFor("id:shell-zone-drop", { state: "gone" });
+    expect(calls(app)).toContain(`open:${DIRECTORY}:git`);
+  });
+
   test("clearing the selection hides the rail", async () => {
     const app = await openShell();
     expect(app.count("id:shell-rail")).toBe(1);

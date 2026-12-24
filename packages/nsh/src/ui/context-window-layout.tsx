@@ -14,6 +14,7 @@ import { GuestHosts } from "./guest-hosts";
 import { ProjectActionsProvider } from "./project-actions-provider";
 import { ThemeBackdrop } from "./theme-backdrop";
 import { WindowsWindowControls } from "./windows-window-controls";
+import { createZoneDragSurface, ZoneDragContext } from "./zone-drag";
 import { ZoneDropOverlay } from "./zone-drop-overlay";
 
 type Side = "left" | "right";
@@ -80,16 +81,19 @@ export function ContextWindowLayout(props: ContextWindowLayoutProps) {
   const panel = (zone: ContextZone, variant: "center" | "side") => props.renderPanel
     ? props.renderPanel(zone, variant)
     : <ContextPanel {...props.panels?.[zone]} zone={zone} variant={variant} />;
+  const zoneDrag = createZoneDragSurface({ centre: true });
+  const zoneDrop = () => props.zoneDrop ?? zoneDrag.overlay;
   const content = () => (
+    <ZoneDragContext.Provider value={zoneDrag}>
     <ProjectActionsProvider {...props.projectActions}>
       <View testID={props.testID} class="relative h-full min-h-0 w-full flex-col bg-background" style={{ direction: direction(), paddingTop: insets().top, paddingBottom: insets().bottom }}>
         <ThemeBackdrop />
         {props.desktop ? <ContextWindowHeader desktop={props.desktop} followedSessionTitle={props.followedSessionTitle} effectiveDirectory={props.effectiveDirectory} windowControls={props.windowControls} testID={props.testID} /> : null}
         <View testID={id("workspace")} class={`relative min-h-0 flex-1 overflow-hidden ${horizontalRail() ? "flex-col" : "flex-row"} ${props.desktop ? "" : "pt-2"}`}>
-          <View class="relative min-h-0 min-w-0 flex-1 flex-row overflow-hidden">
+          <View ref={zoneDrag.setRow} class="relative min-h-0 min-w-0 flex-1 flex-row overflow-hidden">
             {centerZone() === "left" ? null : panel("left", "side")}
             <View class="relative min-h-0 min-w-0 flex-1 flex-row overflow-hidden">
-              <View testID={id("center")} class="relative min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+              <View ref={zoneDrag.setChat} testID={id("center")} class="relative min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
                 {panel(centerZone() ?? "bottom", "center")}
                 {centerZone() ? null : (
                   <View testID={id("empty")} class="pointer-events-none absolute inset-0 z-10 items-center justify-center px-6">
@@ -99,7 +103,7 @@ export function ContextWindowLayout(props: ContextWindowLayoutProps) {
               </View>
               {centerZone() === "right" ? null : panel("right", "side")}
               {!props.renderPanel || props.panes ? <ContextSurfacePanes {...(props.panes ?? {})} /> : null}
-              <ZoneDropOverlay {...props.zoneDrop} inContextWindow />
+              <ZoneDropOverlay drag={zoneDrop().drag} hovered={zoneDrop().hovered} pointer={zoneDrop().pointer} inContextWindow />
             </View>
           </View>
           <View>
@@ -109,6 +113,7 @@ export function ContextWindowLayout(props: ContextWindowLayoutProps) {
         </View>
       </View>
     </ProjectActionsProvider>
+    </ZoneDragContext.Provider>
   );
   return props.withWindowProviders ? props.withWindowProviders(content()) : content;
 }

@@ -1,5 +1,5 @@
 import { cleanup, Clipboard, effect, signal, untracked, View } from "nsh";
-import type { JSX } from "nsh";
+import type { JSX, Point, ViewRef } from "nsh";
 import { shallow } from "zustand/shallow";
 
 import { isBrowserClientRuntime } from "@/lib/desktop";
@@ -36,6 +36,8 @@ import { GuestModePane } from "../../ui/guest-mode-pane";
 import { Icon } from "../../ui/icon";
 import { toast } from "../../ui/toast";
 import { useContextFileTabDrafts } from "../../ui/use-context-file-tab-drafts";
+import { TabDragOutContext, ZoneDragContext } from "../../ui/zone-drag";
+import type { TabDragOut } from "../../ui/zone-drag";
 import { LeadSurface } from "../lead/lead-panel";
 import { ReceivedPagesSurface, WorkflowsSurface } from "../surfaces";
 import { guestTabsOf, keptGuestPanes, seenGuestTabs } from "./guest-panes";
@@ -241,7 +243,7 @@ export function ContextPanelScreen(props: ContextPanelScreenProps) {
       case "diff": return diffContent(tab.id, tab);
       case "walkthrough": return walkthroughContent();
       case "git": return props.git;
-      case "terminal": return props.terminal;
+      case "terminal": return <TabDragOutContext.Provider value={(isOutside) => startDrag("terminal", isOutside)}>{props.terminal}</TabDragOutContext.Provider>;
       case "file": return filesContent;
       case "browser": return <BrowserPanel directory={directory()} tabId={tab.id} inContextWindow={Boolean(props.variant)} />;
       case "context": return <ContextSurface visible={isOpen()} />;
@@ -281,6 +283,20 @@ export function ContextPanelScreen(props: ContextPanelScreenProps) {
 
   const statusColumnWidth = () => zone() === "right" && !props.variant && workStatusReserved() && workStatusBeside() && !chatCovered()
     ? WORK_STATUS_COLUMN_WIDTH : 0;
+
+  const zoneDrag = ZoneDragContext();
+  function startDrag(dragged: ContextPanelTab["mode"], isOutside: (point: Point) => boolean): TabDragOut | null {
+    if (!zoneDrag) return null;
+    const key = directoryKey();
+    const gesture = zoneDrag.start({ mode: dragged, label: modeLabel(dragged, guestLabels()), from: zone() }, isOutside);
+    return { move: gesture.move, finish: () => gesture.finish(key), cancel: gesture.cancel };
+  }
+  const ownZone = untracked(zone);
+  const setZone = (ref: ViewRef | null) => { if (ownZone === "bottom") zoneDrag?.setBottomZone(ref); };
+  cleanup(() => {
+    setZone(null);
+    zoneDrag?.setCard(ownZone, null);
+  });
 
   const withKey = (run: (key: string) => void) => {
     const key = directoryKey();
@@ -334,6 +350,13 @@ export function ContextPanelScreen(props: ContextPanelScreenProps) {
       onCloseTabs={closeTabs}
       onPinTab={(id) => withKey((key) => ui().pinContextPanelTab(key, id))}
       onReorder={(id, overId) => withKey((key) => ui().reorderContextPanelTabs(key, id, overId))}
+      onZoneRef={setZone}
+      onCardRef={(ref) => zoneDrag?.setCard(ownZone, ref)}
+      onHeaderDragOut={zoneDrag ? (tab) => startDrag(tab.mode, () => true) : undefined}
+      onTabDragOut={zoneDrag ? (id, isOutside) => {
+        const tab = tabs().find((entry) => entry.id === id);
+        return tab ? startDrag(tab.mode, isOutside) : null;
+      } : undefined}
       onCopyPath={(path, relative) => {
         void Clipboard.writeText(path).catch(() => "failed" as const).then((result) => {
           if (result === "failed") toast.error(t("sidebarFilesTree.toast.copyFailed"));

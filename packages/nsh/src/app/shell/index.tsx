@@ -68,7 +68,7 @@ import { chatAreaWidth } from "../chat/work-status-placement";
 import { ArchiveView } from "../../ui/archive-view";
 import { archiveData } from "../sidebar/archive-data";
 import { MainCollisionBoundary } from "../../ui/dropdown-menu/dropdown-menu";
-import { ContextPanelRail } from "../../ui/context-panel-rail";
+import { ContextPanelRail, type ContextPanelRailProps } from "../../ui/context-panel-rail";
 import { ContextWindowLayout } from "../../ui/context-window-layout";
 import { DetachedPanelRail } from "../../ui/detached-panel-rail";
 import { ErrorBoundary } from "../../ui/error-boundary/error-boundary";
@@ -87,6 +87,8 @@ import { Sidebar } from "../../ui/sidebar";
 import { SidebarTopBar } from "../../ui/sidebar-top-bar";
 import { ThemeBackdrop } from "../../ui/theme-backdrop";
 import { TitlebarLeftControls } from "../../ui/titlebar-left-controls";
+import { createZoneDragSurface, ZoneDragContext } from "../../ui/zone-drag";
+import { ZoneDropOverlay } from "../../ui/zone-drop-overlay";
 import {
   activeProject,
   activeSurface,
@@ -299,41 +301,48 @@ export function AppShell(props: AppShellProps) {
     if (!key || detached()) return;
     return untracked(() => watchZoneFit({ directoryKey: key, folded: sidebarFold, readRowWidth: () => untracked(contextAreaWidth) }));
   });
-  const railProps = () => ({
-    directoryKey: directoryKey(),
-    contextSurfaceZones: contextSurfaceZones(),
-    panelState: panelState(),
-    railOrder: railOrder(),
-    hiddenSurfaces: hiddenSurfaces(),
-    changedFilesCount: changedFilesCount(),
-    sourceControlConnected: sourceControlConnected(),
-    trackerDescriptor: trackerDescriptor(),
-    receivedPagesShown: receivedPagesShown(),
-    subagentsShown: subagentsShown(),
-    lead: lead(),
-    workflowsShown: workflowsAvailable() && Boolean(hooked().effectiveDirectory),
-    guestSurfaces: guestSurfaces(),
-    guestBadges: guestBadges(),
-    surfaceShortcut,
-    terminalShortcut: shortcutLabel("toggle_terminal", ""),
+  const railProps = {
+    get directoryKey() { return directoryKey(); },
+    get contextSurfaceZones() { return contextSurfaceZones(); },
+    get panelState() { return panelState(); },
+    get railOrder() { return railOrder(); },
+    get hiddenSurfaces() { return hiddenSurfaces(); },
+    get changedFilesCount() { return changedFilesCount(); },
+    get sourceControlConnected() { return sourceControlConnected(); },
+    get trackerDescriptor() { return trackerDescriptor(); },
+    get receivedPagesShown() { return receivedPagesShown(); },
+    get subagentsShown() { return subagentsShown(); },
+    get lead() { return lead(); },
+    get workflowsShown() { return workflowsAvailable() && Boolean(hooked().effectiveDirectory); },
+    get guestSurfaces() { return guestSurfaces(); },
+    get guestBadges() { return guestBadges(); },
+    surfaceShortcut: (orderNumber) => surfaceShortcut(orderNumber),
+    get terminalShortcut() { return shortcutLabel("toggle_terminal", ""); },
+    onReorder: (order) => snapshot(useUIStore).setContextRailOrder(order),
     onOpenSurface: (key, mode) => snapshot(useUIStore).openContextSurface(key, mode),
     onClearGuestBadge: (pluginId) => snapshot(useGuestBadgeStore).clearBadge(pluginId),
-  } satisfies Parameters<typeof ContextPanelRail>[0]);
-  const renderPanelWindow = (returnToOwner: () => void) => (
-    <ToasterScope.Provider value={CONTEXT_WINDOW_TOASTER}>
-      <View class="flex-1 text-[16px] leading-[1.5] antialiased">
-        <ContextWindowLayout
-          testID="context-window"
-          effectiveDirectory={hooked().effectiveDirectory ?? ""}
-          rail={{ ...railProps(), testID: "context-window-rail", onReturnToOwner: returnToOwner }}
-          renderPanel={(zone, variant) => (
-            <CommentsProvider>{props.contextPanels?.({ zone, variant }) ?? null}</CommentsProvider>
-          )}
-        />
-        <ContextWindowToaster />
-      </View>
-    </ToasterScope.Provider>
-  );
+  } satisfies ContextPanelRailProps;
+  const renderPanelWindow = (returnToOwner: () => void) => {
+    const rail: ContextPanelRailProps = Object.defineProperties(
+      { testID: "context-window-rail", onReturnToOwner: returnToOwner },
+      Object.getOwnPropertyDescriptors(railProps),
+    );
+    return (
+      <ToasterScope.Provider value={CONTEXT_WINDOW_TOASTER}>
+        <View class="flex-1 text-[16px] leading-[1.5] antialiased">
+          <ContextWindowLayout
+            testID="context-window"
+            effectiveDirectory={hooked().effectiveDirectory ?? ""}
+            rail={rail}
+            renderPanel={(zone, variant) => (
+              <CommentsProvider>{props.contextPanels?.({ zone, variant }) ?? null}</CommentsProvider>
+            )}
+          />
+          <ContextWindowToaster />
+        </View>
+      </ToasterScope.Provider>
+    );
+  };
   const panelWindow = webPanel ?? (props.contextPanels && contextPanelWindowAvailable
     ? createContextPanelWindow(renderPanelWindow, props.restoreContextPanelOwner)
     : null);
@@ -385,6 +394,7 @@ export function AppShell(props: AppShellProps) {
   }));
 
   const publishChatArea = ({ bounds }: { bounds: { size: { width: number } } }) => chatAreaWidth.set(bounds.size.width);
+  const zoneDrag = createZoneDragSurface({ centre: false });
   const mainView = signal<ViewRef | null>(null);
   const center = () => (
     <View testID={part(props.testID, "main")} ref={mainView.set} role="region" class="relative min-h-0 min-w-0 flex-1 overflow-hidden">
@@ -426,6 +436,7 @@ export function AppShell(props: AppShellProps) {
     return <View class="flex-1 bg-background">{webPanel.ready() ? renderPanelWindow(webPanel.bringBack) : null}</View>;
   }
   return (
+    <ZoneDragContext.Provider value={zoneDrag}>
     <View
       testID={props.testID}
       class="relative h-full flex-row bg-background"
@@ -504,6 +515,7 @@ export function AppShell(props: AppShellProps) {
           />
           <View testID={part(props.testID, "workspace")} class={`relative min-h-0 flex-1 overflow-hidden ${railAtBottom() ? "flex-col" : "flex-row"}`}>
             <View
+              ref={zoneDrag.setRow}
               testID={part(props.testID, "row")}
               class="relative min-h-0 min-w-0 flex-1 flex-row overflow-hidden"
               onLayout={({ bounds }) => {
@@ -516,7 +528,7 @@ export function AppShell(props: AppShellProps) {
                 <>
                   {props.contextPanels({ zone: "left", get availableSize() { return contextAreaWidth(); }, get detached() { return detached(); }, get onDetach() { return detachPanel(); } })}
                   <View testID={part(props.testID, "chat-area")} class="min-h-0 min-w-0 flex-1 flex-row overflow-hidden" onLayout={publishChatArea}>
-                    <View class="min-h-0 min-w-0 flex-1 flex-col">
+                    <View ref={zoneDrag.setChat} class="min-h-0 min-w-0 flex-1 flex-col">
                       <View class="min-h-0 min-w-0 flex-1 flex-row">
                         {center()}
                         {statusColumn()}
@@ -543,7 +555,7 @@ export function AppShell(props: AppShellProps) {
               />
             ) : directoryKey() ? (
               <ContextPanelRail
-                {...railProps()}
+                {...railProps}
                 testID={part(props.testID, "rail")}
                 detachAvailable={Boolean(detachPanel())}
                 onDetach={detachPanel()}
@@ -552,6 +564,8 @@ export function AppShell(props: AppShellProps) {
           </View>
         </View>
       </View>
+      <ZoneDropOverlay testID={part(props.testID, "zone-drop")} drag={zoneDrag.overlay.drag} hovered={zoneDrag.overlay.hovered} pointer={zoneDrag.overlay.pointer} />
     </View>
+    </ZoneDragContext.Provider>
   );
 }

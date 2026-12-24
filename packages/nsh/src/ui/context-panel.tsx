@@ -1,4 +1,4 @@
-import { cleanup, computed, createAnimatedValue, effect, signal, Text, View } from "nsh";
+import { cleanup, computed, createAnimatedValue, effect, PanResponder, platform, signal, Text, View } from "nsh";
 import type { JSX, Point, ViewRef } from "nsh";
 
 import { getRelativePathLabel } from "@/components/layout/contextPanelPaths";
@@ -32,6 +32,7 @@ import { Tooltip } from "./tooltip";
 import { TrackerItemView } from "./tracker-item-view";
 import { WorkflowsPanel } from "./workflows-panel";
 import { ZoneMoveMenuItems } from "./zone-move-menu-items";
+import type { TabDragOut } from "./zone-drag";
 import { DockedPanelSurfaceContext } from "./zone-pane";
 
 type PanelTab = { tab: ContextPanelTab; item: SortableTabsStripProps["items"][number] };
@@ -72,13 +73,17 @@ export type ContextPanelProps = {
   onPinTab?: (id: string) => void;
   onReorder?: SortableTabsStripProps["onReorder"];
   onTabDragOut?: SortableTabsStripProps["onTabDragOut"];
-  onHeaderDragOut?: (tab: ContextPanelTab, translation: Point) => void;
+  onZoneRef?: (ref: ViewRef | null) => void;
+  onCardRef?: (ref: ViewRef | null) => void;
+  onHeaderDragOut?: (tab: ContextPanelTab) => TabDragOut | null;
   onCopyPath?: (path: string, relative: boolean) => void;
   fileReveal?: Pick<ContextPanelRevealMenuItemProps, "revealPath" | "isBrowserClient" | "foreignDisk">;
   onResizeEnd?: (size: number, mode: "zone" | "expanded-chat" | "file-tree") => void;
   testID?: string;
 };
 
+const HEADER_DRAG_DISTANCE = 8;
+const touch = platform.idiom === "phone" || platform.idiom === "pad";
 const MULTI_INSTANCE_MODES = new Set(["file", "chat", "browser", "pr", "pages"]);
 const PANEL_TONE =
   "bg-oc-panel-card shadow-[0_1px_2px_-0.5px_rgba(0,0,0,0.06),0_4px_10px_-2px_rgba(0,0,0,0.07)] dark:shadow-[0_2px_4px_0_rgba(0,0,0,0.25),0_1px_2px_0_rgba(0,0,0,0.25)]";
@@ -226,6 +231,23 @@ export function ContextPanel(props: ContextPanelProps) {
   const multiInstance = computed(() => MULTI_INSTANCE_MODES.has(mode() ?? ""));
   const toolbar = createContextPanelHeaderSlot();
   const headerSlot = () => !multiInstance() && !props.headerToolbar ? toolbar : null;
+  let headerDrag: TabDragOut | null = null;
+  let bareHeaderPressed = false;
+  const endHeaderDrag = (commit: boolean) => {
+    const held = headerDrag;
+    headerDrag = null;
+    bareHeaderPressed = false;
+    if (commit) held?.finish();
+    else held?.cancel();
+  };
+  cleanup(() => endHeaderDrag(false));
+  const headerPan = PanResponder.create({
+    onMoveShouldSetPanResponder: (_event, gesture) => bareHeaderPressed && Math.hypot(gesture.dx, gesture.dy) >= HEADER_DRAG_DISTANCE,
+    onPanResponderGrant: () => { headerDrag = props.activeTab ? props.onHeaderDragOut?.(props.activeTab) ?? null : null; },
+    onPanResponderMove: (_event, gesture) => headerDrag?.move({ x: gesture.moveX, y: gesture.moveY }),
+    onPanResponderRelease: () => endHeaderDrag(true),
+    onPanResponderTerminate: () => endHeaderDrag(false),
+  });
   const modeTabs = () => props.tabs?.filter(({ tab }) => tab.mode === mode()) ?? [];
   const menuTabs = () => modeTabs().map(({ tab }) => tab.id);
   const menuTarget = () => modeTabs().find(({ tab }) => tab.id === menu()?.id);
@@ -244,6 +266,7 @@ export function ContextPanel(props: ContextPanelProps) {
   return (
     <View
       testID={props.testID}
+      ref={(ref) => props.onZoneRef?.(ref)}
       class={`relative min-h-0 shrink-0 overflow-hidden ${center() ? "w-full flex-1 bg-background" : vertical() ? "w-full" : "h-full"}`}
       style={center() ? undefined : vertical()
         ? { height: open() ? size() : 0, maxHeight: "100%" }
@@ -285,7 +308,7 @@ export function ContextPanel(props: ContextPanelProps) {
       {open() ? (
         <View
           testID={id("card")}
-          ref={(ref) => { card = ref; }}
+          ref={(ref) => { card = ref; props.onCardRef?.(ref); }}
           class={`relative z-10 mb-2 min-h-0 shrink-0 overflow-hidden rounded-[10px] ${PANEL_TONE} ${vertical() && !center() ? "mt-2" : "flex-1"}`}
           style={{
             width: bodyWidth(),
@@ -300,10 +323,9 @@ export function ContextPanel(props: ContextPanelProps) {
           <View
             testID={id("header")}
             class="min-h-10 flex-row items-stretch border-b border-border"
-            onPanEnd={({ translation }) => {
-              const tab = props.activeTab;
-              if (tab && Math.hypot(translation.x, translation.y) >= 8) props.onHeaderDragOut?.(tab, translation);
-            }}
+            {...(props.onHeaderDragOut && !touch ? headerPan.panHandlers : {})}
+            onTouchStart={() => { bareHeaderPressed = false; }}
+            onPressDown={props.onHeaderDragOut && !touch ? () => { bareHeaderPressed = true; } : undefined}
           >
             {multiInstance() ? (
               <ContextPagesHeader tab={props.activeTab ?? null} directoryKey={props.directoryKey ?? null}>
