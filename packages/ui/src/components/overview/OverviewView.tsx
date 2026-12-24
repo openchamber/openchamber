@@ -30,11 +30,11 @@ import {
 import { normalizePath } from '@/lib/pathNormalization';
 import { captureRuntimeInstance } from '@/lib/runtime-switch';
 import { getCurrentSessionAssist } from '@/lib/sessionAssistMetadata';
-import { isSessionInWork } from '@/lib/sessionWorkMetadata';
+import { getSessionWork, isSessionInWork } from '@/lib/sessionWorkMetadata';
 import { cn } from '@/lib/utils';
 import { getWorktreeDisplayName } from '@/lib/worktrees/worktreeManager';
 import { deleteWithoutTeardownToast } from '@/lib/worktrees/worktreeRemovalFlow';
-import { resolveGlobalSessionDirectory } from '@/stores/useGlobalSessionsStore';
+import { resolveGlobalSessionDirectory, useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { settleRunningOperatorChildren } from '@/sync/operator-children-done';
@@ -112,7 +112,8 @@ const OverviewRow: React.FC<{
   actions?: React.ReactNode;
   onOpen?: (event: React.MouseEvent) => void;
   settled?: boolean;
-}> = ({ layout, mark, title, strong, plain, note, noteColor, sub, subHidden, end, fixed, actions, onOpen, settled }) => {
+  blank?: boolean;
+}> = ({ layout, mark, title, strong, plain, note, noteColor, sub, subHidden, end, fixed, actions, onOpen, settled, blank }) => {
   const touch = layout === 'mobile';
   const noteText = note ? (
     <span className={cn('whitespace-nowrap typography-micro text-muted-foreground', touch ? 'max-w-full shrink-0 truncate' : 'shrink-0')} style={noteColor ? { color: noteColor } : undefined}>{note}</span>
@@ -139,7 +140,7 @@ const OverviewRow: React.FC<{
   );
   const bodyClass = 'flex min-w-0 flex-1 flex-col gap-0.5 text-start';
   return (
-    <div className="group flex min-w-0 items-center gap-4 rounded-lg px-2 py-1.5">
+    <div className={cn('group flex min-w-0 items-center gap-4 rounded-lg px-2 py-1.5', blank && 'invisible')}>
       {onOpen && !settled ? (
         <button type="button" onClick={onOpen} className={cn(bodyClass, 'cursor-pointer focus-visible:outline-none')}>{body}</button>
       ) : (
@@ -175,8 +176,7 @@ const Section = React.forwardRef<HTMLElement, {
       <span className="typography-ui-label font-medium text-foreground">{label}</span>
       <span className="typography-ui-label tabular-nums text-muted-foreground">{count}</span>
       {hint ? <span className="min-w-0 truncate typography-micro text-muted-foreground">{hint}</span> : null}
-      <span className="flex-1" />
-      {action}
+      <span className="flex h-0 flex-1 items-center justify-end">{action}</span>
     </div>
     <div className="flex flex-col">{children}</div>
   </section>
@@ -289,6 +289,7 @@ export function OverviewPage({ layout, onLeave }: { layout: Layout; onLeave: () 
   const waitingPages = useReceivedPagesStore((state) => state.waitingForAnswer);
   const openReceivedPage = useOpenReceivedPage();
   const data = useOverviewData();
+  const entityById = useGlobalSessionsStore((state) => state.entityById);
   const workEnabled = useUIStore((state) => state.sessionWorkEnabled);
   const reviews = useOverviewReviewRequests();
   const askingRuns = useTriggeredRunsAskingYou();
@@ -556,7 +557,6 @@ export function OverviewPage({ layout, onLeave }: { layout: Layout; onLeave: () 
     );
   }
 
-  const waitingCount = drawn.length;
   const workingCount = sections.working.length + sections.stalled.length;
   const groups = groupByProject(data, sections);
   const groupOpen = (group: ProjectGroup) => groups.length === 1 || openProjects.has(group.label);
@@ -565,6 +565,9 @@ export function OverviewPage({ layout, onLeave }: { layout: Layout; onLeave: () 
     if (!next.delete(label)) next.add(label);
     return next;
   });
+  const drawnElsewhere = new Set([...sections.running, ...sections.done, ...groups.filter(groupOpen).flatMap((group) => group.rows)].map((row) => row.session.id));
+  const movedAway = (row: DrawnRow) => Boolean(row.settled) && (drawnElsewhere.has(row.key) || getSessionWork(entityById.get(row.key))?.state === 'done');
+  const waitingCount = drawn.filter((row) => !movedAway(row)).length;
 
   type CountEntry = { id: SectionId; count: number; one: I18nKey; many: I18nKey; color: string };
   const counts = ([
@@ -587,7 +590,7 @@ export function OverviewPage({ layout, onLeave }: { layout: Layout; onLeave: () 
     <Section key="waiting" ref={sectionRef('waiting')} divider={divider} label={t('overview.section.waiting')} count={String(waitingCount)} action={sections.done.length === 0 ? doneAllButton : null}>
       {drawn.map((row) => (
         <React.Fragment key={row.key}>
-          <OverviewRow {...row.props} settled={row.settled} />
+          <OverviewRow {...row.props} settled={row.settled} blank={movedAway(row)} />
           {open && row.key === open.session.id ? <OverviewAnswer key={open.form.id} layout={layout} area={open} onClose={() => close(open.form)} onOpen={() => openSession(open.session)} /> : null}
         </React.Fragment>
       ))}

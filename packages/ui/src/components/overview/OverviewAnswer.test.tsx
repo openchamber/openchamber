@@ -30,6 +30,7 @@ const { toast } = await import('@/components/ui');
 const { opencodeClient } = await import('@/lib/opencode/client');
 const { useGlobalSessionsStore } = await import('@/stores/useGlobalSessionsStore');
 const { useConfigStore } = await import('@/stores/useConfigStore');
+const { useGlobalSessionStatusStore } = await import('@/sync/global-session-status');
 const { applyGlobalBlockingRequestEvents, resetGlobalBlockingRequests } = await import('@/sync/global-blocking-requests');
 const { useConnectionRecoveryStore } = await import('@/components/connection/connectionRecovery');
 const { useNodesStore, parseNodeMarks } = await import('@/lib/locations/nodes-store');
@@ -124,6 +125,7 @@ afterEach(async () => {
   resetGlobalBlockingRequests();
   resetFormDrafts();
   useConnectionRecoveryStore.setState({ actionsUnavailable: false });
+  useGlobalSessionStatusStore.setState({ activeSessionIds: new Set() });
   useNodesStore.getState().resetForRuntimeSwitch();
 });
 
@@ -1014,10 +1016,14 @@ test('a guessed wait marked done under an open area keeps its place, and a secon
     await click(button('Answer'));
     await type('half');
     const [beta, stood, drawn] = [row('Beta'), area()!, row('Beta').textContent];
+    const needYou = (count: number) => expect(container.textContent).toContain(`${count} need you`);
+    needYou(3);
     const done = button('Mark done', beta);
     await click(done);
     expect(marked.mock.calls.map(([id]) => id)).toEqual(Array(index + 1).fill('b'));
     expect([row('Beta') === beta, beta.textContent, titles()?.length]).toEqual([true, drawn, 5]);
+    expect(beta.classList.contains('invisible')).toBe(true);
+    needYou(2);
     expect([buttons('Mark done', beta).length, buttons('Open', beta).length]).toEqual([0, 0]);
     await act(async () => { beta.dispatchEvent(new Event('click', { bubbles: true })); });
     expect([marked.mock.calls.length, left, area() === stood, area()!.querySelector('textarea')!.value]).toEqual([index + 1, 0, true, 'half']);
@@ -1029,6 +1035,32 @@ test('a guessed wait marked done under an open area keeps its place, and a secon
     await settle('a', 'f1');
     resetFormDrafts();
   }
+  marked.mockRestore();
+});
+
+test('a held row whose session is marked done from Looks done stays empty until the session needs the user again', async () => {
+  const marked = spyOn(sessionActions, 'setSessionWorkState').mockImplementation(async (id) => {
+    useGlobalSessionsStore.getState().upsertSession(guessedWait(id, 'Beta', NOW - 2000, { state: 'done', doneAt: NOW }));
+    return null;
+  });
+  await act(async () => useGlobalSessionsStore.getState().applySnapshot([
+    session('a', 'Alpha'), guessedWait('b', 'Beta', NOW - 2000),
+  ], [], 'ready'));
+  await ask(form('a', 'f1'));
+  await mount();
+  await click(button('Answer'));
+  const betas = () => [...container.querySelectorAll('.group')].filter((item) => item.textContent?.includes('Beta'));
+  const hidden = () => betas().map((item) => item.classList.contains('invisible'));
+  await act(async () => useGlobalSessionsStore.getState().upsertSession(
+    session('b', 'Beta', { metadata: { openchamber: { work: { state: 'open', openedAt: 1, suggestDoneAt: NOW } } } }),
+  ));
+  expect(hidden()).toEqual([true, false]);
+  await click(button('Mark done', betas()[1]));
+  expect(hidden()).toEqual([true]);
+  expect(container.textContent).toContain('1 needs you');
+  await ask(form('b', 'f2'));
+  expect(hidden()).toEqual([false]);
+  expect(container.textContent).toContain('2 need you');
   marked.mockRestore();
 });
 
@@ -1054,4 +1086,46 @@ test('a session that seems to wait again while its own area is open is not marke
   await click(button('Mark all done'));
   expect(dialog().textContent).toContain('Mark 3 sessions done?');
   await click(button('Cancel', dialog()));
+});
+
+test('a held row whose session starts running shows and counts once, and the header button adds no height', async () => {
+  await act(async () => useGlobalSessionsStore.getState().applySnapshot([
+    session('a', 'Alpha'), guessedWait('b', 'Beta', NOW - 2000), guessedWait('c', 'Gamma', NOW - 3000), session('d', 'Delta'),
+  ], [], 'ready'));
+  await ask(form('a', 'f1'));
+  await ask(form('d', 'f2'));
+  await mount('mobile');
+  const header = () => button('Mark all done').parentElement!;
+  expect(header().classList.contains('h-0')).toBe(true);
+  await click(button('Answer', row('Alpha')));
+  const open = area();
+  const rows = (title: string) => [...container.querySelectorAll('.group')]
+    .filter((item) => item.textContent?.includes(title)).map((item) => item.classList.contains('invisible'));
+  // One row only guessed a wait, the other had a question answered elsewhere.
+  await settle('d', 'f2');
+  await act(async () => useGlobalSessionStatusStore.setState({ activeSessionIds: new Set(['b', 'd']) }));
+  expect([rows('Beta'), rows('Delta'), rows('Gamma')]).toEqual([[true, false], [true, false], [false]]);
+  expect(container.textContent).toContain('2 need you');
+  expect(container.textContent).toContain('2 running');
+  expect(area() === open).toBe(true);
+});
+
+test('a held row moved into a closed project group stays until that group opens', async () => {
+  const work = { openchamber: { work: { state: 'open', openedAt: 1 } } };
+  await act(async () => useGlobalSessionsStore.getState().applySnapshot([
+    session('a', 'Alpha'), { ...guessedWait('b', 'Beta', NOW - 2000), directory: '/other' }, session('c', 'Gamma', { metadata: work }),
+  ], [], 'ready'));
+  await ask(form('a', 'f1'));
+  await mount();
+  await click(button('Answer', row('Alpha')));
+  const open = area();
+  await act(async () => useGlobalSessionsStore.getState().upsertSession(session('b', 'Beta', { directory: '/other', metadata: work })));
+  const betas = () => [...container.querySelectorAll('.group')]
+    .filter((item) => item.textContent?.includes('Beta')).map((item) => item.classList.contains('invisible'));
+  expect(betas()).toEqual([false]);
+  expect(container.textContent).toContain('2 need you');
+  await click([...container.querySelectorAll('button')].find((item) => item.textContent === 'other')!);
+  expect(betas()).toEqual([true, false]);
+  expect(container.textContent).toContain('1 needs you');
+  expect(area() === open).toBe(true);
 });
