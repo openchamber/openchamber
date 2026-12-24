@@ -1,4 +1,4 @@
-import { computed, effect, Image, keymap, signal, Text, untracked, View } from "nsh";
+import { computed, effect, Image, keymap, platform, signal, Text, untracked, View } from "nsh";
 import type { InputRef, JSX, ViewRef } from "nsh";
 import { Input } from "nsh/base";
 
@@ -229,6 +229,7 @@ export function SettingsView(props: SettingsViewProps) {
     .sort((left, right) => (PAGE_RANK.get(left.slug) ?? 999) - (PAGE_RANK.get(right.slug) ?? 999)));
   const newPages = () => props.newSettingPages ?? [];
   const hasNew = () => pages().some(({ slug: page }) => newPages().includes(page));
+  const searching = computed(() => query().trim() !== "");
   const search = computed(() => query().trim() ? (props.getSearchResults?.(query()) ?? []).filter((result) =>
     (!props.visiblePageSlugs || props.visiblePageSlugs.includes(result.page)) && metaFor(result.page)?.available !== false) : []);
   const grouped = computed(() => {
@@ -374,20 +375,32 @@ export function SettingsView(props: SettingsViewProps) {
     }, { when: "always", forFocus: true, overFocused: true });
   });
 
-  const resultRows = () => grouped().length ? grouped().map((group) => (
-    <View class="gap-0.5">
-      <Text class="px-2 pb-0.5 pt-2 text-[12px] leading-[17px] font-medium text-muted-foreground pointer-coarse:text-[16px] pointer-coarse:leading-[23px]">{group[0].pageTitle}</Text>
-      {group.map((result) => (
-        <View testID={part(props.testID, `result-${result.id}`)} role="button" onPress={() => void selectResult(result)}
-          onMouseMove={() => activeIndex.set(position(result))}
-          ref={(view) => { resultRefs.set(result.id, view); }}
-          class={`w-full flex-col rounded-md px-2 text-start focus-visible:ring-2 focus-visible:ring-ring ${result.description ? "min-h-11 py-1.5" : "py-2"} ${position(result) === activeIndex() ? "bg-interactive-selection" : "hover:bg-interactive-hover"}`}>
-          <Text class="truncate text-[13.5px] leading-[20px] text-foreground pointer-coarse:text-[16px] pointer-coarse:leading-[23px]">{result.title}</Text>
-          {result.description ? <Text class="line-clamp-2 text-[12px] leading-[17px] text-muted-foreground pointer-coarse:text-[16px] pointer-coarse:leading-[23px]">{result.description}</Text> : null}
-        </View>
-      ))}
+  const resultRow = (result: () => SearchResult) => (
+    <View testID={part(props.testID, `result-${result().id}`)} role="button" onPress={() => void selectResult(result())}
+      onMouseMove={() => activeIndex.set(position(result()))}
+      ref={(view) => { resultRefs.set(untracked(result).id, view); }}
+      class={`w-full flex-col rounded-md px-2 text-start focus-visible:ring-2 focus-visible:ring-ring ${result().description ? "min-h-11 py-1.5" : "py-2"} ${position(result()) === activeIndex() ? "bg-interactive-selection" : "hover:bg-interactive-hover"}`}>
+      <Text class="truncate text-[13.5px] leading-[20px] text-foreground pointer-coarse:text-[16px] pointer-coarse:leading-[23px]">{result().title}</Text>
+      <If when={result().description}>
+        <Text class="line-clamp-2 text-[12px] leading-[17px] text-muted-foreground pointer-coarse:text-[16px] pointer-coarse:leading-[23px]">{result().description}</Text>
+      </If>
     </View>
-  )) : <Text class="px-2 py-6 text-center text-[16px] leading-[24px] text-muted-foreground">{t("settings.view.search.noResults")}</Text>;
+  );
+
+  const resultRows = () => (
+    <If when={grouped().length > 0} else={<Text class="px-2 py-6 text-center text-[16px] leading-[24px] text-muted-foreground">{t("settings.view.search.noResults")}</Text>}>
+      <Each of={grouped()} key={(group) => group[0].page}>
+        {(group) => (
+          <View class="gap-0.5">
+            <Text class="px-2 pb-0.5 pt-2 text-[12px] leading-[17px] font-medium text-muted-foreground pointer-coarse:text-[16px] pointer-coarse:leading-[23px]">{group()[0].pageTitle}</Text>
+            {platform.os === "web"
+              ? <Each of={group()} key={(result) => result.id}>{resultRow}</Each>
+              : group().map((result) => resultRow(() => result))}
+          </View>
+        )}
+      </Each>
+    </If>
+  );
 
   const pageRows = () => GROUPS.map((group) => ({ group, pages: pages().filter((page) => page.group === group) }))
     .filter(({ pages: groupPages }) => groupPages.length > 0).map(({ group, pages: groupPages }, index) => (
@@ -419,17 +432,17 @@ export function SettingsView(props: SettingsViewProps) {
             onCompositionChange={({ composing: value }) => composing.set(value)}
             submitBehavior="submit" onSubmit={() => { const item = ordered()[activeIndex()]; if (item && !composing()) void selectResult(item); }}
             class={`h-5 min-w-0 flex-1 bg-transparent text-foreground placeholder:text-muted-foreground ${mobile() ? "text-[12.5px]" : "text-[13.5px]"} pointer-coarse:text-[16px]`} />
-          {query().trim() ? (
+          <If when={searching()}>
             <View testID={part(props.testID, "clear")} role="button" focusable onPress={() => changeQuery("")} accessibilityLabel={t("settings.view.search.clear")}
               class="size-7 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-interactive-hover hover:text-foreground sm:size-5">
               <Icon name="close" class="size-3.5" accessibilityElementsHidden />
             </View>
-          ) : null}
+          </If>
         </View>
       </View>
       <View class="min-h-0 flex-1">
         <ScrollableOverlay memoryKey={navMemory()} outerClass="min-h-0 flex-1" disableHorizontal>
-          <View class="flex-col gap-0.5 px-4 pb-2 pt-4">{query().trim() ? resultRows() : pageRows()}</View>
+          <View class="flex-col gap-0.5 px-4 pb-2 pt-4"><If when={searching()} else={<>{pageRows()}</>}>{resultRows()}</If></View>
         </ScrollableOverlay>
       </View>
     </View>
