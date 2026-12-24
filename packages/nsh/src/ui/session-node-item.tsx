@@ -49,6 +49,7 @@ type ActionLayout = SessionRowActionsProps["layout"];
 
 const NO_PINS: ReadonlySet<string> = new Set();
 export type SessionNodeItemProps = Omit<ReactProps, "children" | "startSessionWorktreeMenuLoad"> & {
+  underMachine?: boolean;
   startSessionWorktreeMenuLoad?: ReactProps["startSessionWorktreeMenuLoad"];
   children?: JSX.Element;
   testID?: string;
@@ -167,7 +168,7 @@ export function SessionNodeItem(props: SessionNodeItemProps) {
   const machineName = () => meta()?.machineName ?? props.secondaryMeta?.machineName ?? null;
   const projectLabel = () => meta()?.tooltipProjectLabel ?? props.secondaryMeta?.projectLabel ?? null;
   const branchLabel = () => meta()?.tooltipBranchLabel ?? props.secondaryMeta?.branchLabel ?? null;
-  const placeMark = () => rowPlaceMark(branchPlace(), {
+  const placeMark = () => rowPlaceMark(props.underMachine && branchPlace() === "machine" ? null : branchPlace(), {
     space: t("sessions.sidebar.group.space"),
     machine: machineName() ? t("sessions.sidebar.group.machineNamed", { machine: machineName() ?? "" }) : t("sessions.sidebar.group.machine"),
   });

@@ -57,6 +57,7 @@ export type WorktreeWorkRowProps = {
   inPinnedZone: boolean;
   collapsed: boolean;
   empty: boolean;
+  underMachine?: boolean;
   alwaysShowActions: boolean;
   mobileVariant: boolean;
   onToggle: (groupKey: string) => void;
@@ -164,8 +165,9 @@ export function WorktreeWorkRow(props: WorktreeWorkRowProps) {
     const stateMark = worktreeRemoving || finishing
       ? <Spinner class="h-3 w-3" />
       : activityState ? <CollapsedActivityIndicator state={activityState} /> : null;
-    const machineMark = (size: string) => machineLocation ? (
-      <View role="image" accessibilityLabel={t("sessions.sidebar.group.machineNamed", { machine: machineLocation.name })}>
+    const markedMachine = props.underMachine ? null : machineLocation;
+    const machineMark = (size: string) => markedMachine ? (
+      <View role="image" accessibilityLabel={t("sessions.sidebar.group.machineNamed", { machine: markedMachine.name })}>
         <Icon name="server" class={`${size} shrink-0 text-muted-foreground`} />
       </View>
     ) : null;
@@ -488,8 +490,8 @@ export function WorktreeWorkRow(props: WorktreeWorkRowProps) {
           >
             <View class={cx("w-full min-w-0 flex-1 flex-row items-center gap-1.5", props.detailed && "h-5")}>
               {props.detailed ? null : slot}
-              {!props.detailed && machineLocation && expandable && always ? <View class="size-3.5 shrink-0 items-center justify-center">{machineMark("h-3.5 w-3.5")}</View> : null}
-              {!props.detailed && machineLocation ? <View class="size-3.5 shrink-0 items-center justify-center">{workMark("h-3.5 w-3.5")}</View> : null}
+              {!props.detailed && markedMachine && expandable && always ? <View class="size-3.5 shrink-0 items-center justify-center">{machineMark("h-3.5 w-3.5")}</View> : null}
+              {!props.detailed && markedMachine ? <View class="size-3.5 shrink-0 items-center justify-center">{workMark("h-3.5 w-3.5")}</View> : null}
               <View
                 testID={sub(props.testID, "open")}
                 role="button"
@@ -522,9 +524,9 @@ export function WorktreeWorkRow(props: WorktreeWorkRowProps) {
             </View>
             {props.detailed ? (
               <View class="h-4 w-full min-w-0 flex-row items-center gap-1">
-                {machineLocation ? (
+                {markedMachine ? (
                   <SidebarRowMarkTooltip
-                    label={t("sessions.sidebar.group.machineNamed", { machine: machineLocation.name })}
+                    label={t("sessions.sidebar.group.machineNamed", { machine: markedMachine.name })}
                     renderTrigger={(bindings) => <View {...bindings} class="size-3 shrink-0 items-center justify-center">{machineMark("h-3 w-3")}</View>}
                   />
                 ) : null}

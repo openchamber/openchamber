@@ -20,9 +20,9 @@ import { CollapsedSessionActivityIndicator } from "./collapsed-activity-indicato
 import { useConfirmDialog } from "./confirm-dialog";
 import { FolderDeleteConfirmDialog } from "./confirm-dialogs";
 import { OutgoingZoneHeader, useCrossfadeZoneHeaders } from "./crossfade-zone-headers";
-import { RemoteSessionRow } from "./remote-session-row";
+import { RemoteSessionRowHost } from "./remote-session-row-host";
 import { RowDragPreview } from "./row-drag-preview";
-import { RunSidebarRow } from "./run-sidebar-row";
+import { RunSidebarRowHost } from "./work-row-hosts";
 import { ScrollableOverlay } from "./scrollable-overlay";
 import { SessionDraftRow } from "./session-draft-row";
 import { sessionDraftRowActions } from "./session-draft-row-actions";
@@ -67,7 +67,7 @@ export type SessionProjectScrollerModel = Omit<ReactProps["model"], "emptyState"
   worktreeWorkRow?: (props: WorktreeWorkRowProps) => JSX.Element;
   isPinnedZoneRow?: (key: string) => boolean;
   sessionExtras?: (row: Row<"session">) => Parameters<typeof SessionTreeItem>[0]["renderExtras"];
-  searchRow?: (result: Row<"search-result">["result"]) => Pick<SidebarConversationRowProps, "openSession" | "messageMatches" | "formatAge" | "excerptSegments">;
+  searchRow?: (result: Row<"search-result">["result"], mobile?: boolean) => Pick<SidebarConversationRowProps, "openSession" | "messageMatches" | "formatAge" | "excerptSegments">;
 };
 export type SessionProjectScrollerView = ReactProps["view"];
 export type SessionProjectScrollerActions = Omit<ReactProps["actions"], "renderProjectStatusIndicator"> & {
@@ -325,7 +325,7 @@ export function SessionProjectScroller(props: SessionProjectListProps) {
       <SessionTreeItem {...groupProps} node={row().node} depth={row().depth} ownsWork={row().ownsWork} groupDirectory={row().groupDirectory}
         projectId={row().projectId} ownerProjectId={row().ownerProjectId} folderOwnerKey={row().ownerKey} selectionScopeKey={row().selectionScopeKey}
         archivedBucket={row().archived} renderContext={row().renderContext} detailed={row().detailed} repeat={row().repeat} rowKey={row().key} dragKey={row().key}
-        secondaryMeta={row().secondaryMeta} renderChildren={false} editingId={props.model.state.editingId} openSidebarMenuKey={props.model.state.openSidebarMenuKey}
+        secondaryMeta={row().secondaryMeta} underMachine={row().underMachine} renderChildren={false} editingId={props.model.state.editingId} openSidebarMenuKey={props.model.state.openSidebarMenuKey}
         setOpenSidebarMenuKey={props.model.state.setOpenSidebarMenuKey} renderExtras={props.model.sessionExtras?.(row())}
       />
     </View>
@@ -428,7 +428,7 @@ export function SessionProjectScroller(props: SessionProjectListProps) {
     const edit = () => props.actions.openProjectEditDialog(projectId());
     const close = () => props.actions.removeProject(projectId());
     return <SortableProjectItem id={projectId()} sortGroup={sortGroup()} sortable={drag}
-      disabled={!sortable() || (sortGroup() === PROJECTS && (!registered() || props.view.projectSortOrder !== "manual"))}
+      disabled={!sortable() || row().underMachine || (sortGroup() === PROJECTS && (!registered() || props.view.projectSortOrder !== "manual"))}
       projectLabel={label()} projectDescription={descriptionOf(path())} projectDirectory={path()}
       projectIcon={project().icon} projectColor={project().color} projectIconImage={project().iconImage} projectIconBackground={project().iconBackground}
       isCollapsed={collapsed()} isRepo={isRepo()} hideDirectoryControls={props.view.hideDirectoryControls}
@@ -461,7 +461,7 @@ export function SessionProjectScroller(props: SessionProjectListProps) {
       const WorkRow = workRow();
       return <WorkRow testID={id(untracked(row).key)}
         group={row().group} groupKey={row().groupKey} projectId={row().projectId} depth={row().depth} detailed={row().detailed} mixed={row().mixed}
-        inPinnedZone={props.model.isPinnedZoneRow?.(row().key) ?? false} collapsed={row().collapsed} empty={row().empty} alwaysShowActions={props.view.alwaysShowActions}
+        inPinnedZone={props.model.isPinnedZoneRow?.(row().key) ?? false} collapsed={row().collapsed} empty={row().empty} underMachine={row().underMachine} alwaysShowActions={props.view.alwaysShowActions}
         mobileVariant={props.view.mobileVariant} onToggle={props.actions.group.onToggleCollapsedGroup} setSessionSwitcherOpen={props.actions.setSessionSwitcherOpen}
       />;
     };
@@ -553,9 +553,9 @@ export function SessionProjectScroller(props: SessionProjectListProps) {
   const searchMore = (row: () => Row<"search-more">): JSX.Element =>
     <SidebarSearchMore onLoadMore={() => props.model.search?.loadMore(row().section)} />;
   const remoteSession = (row: () => Row<"remote-session">): JSX.Element =>
-    <RemoteSessionRow row={row()} renderRow={renderRow} onOpened={() => { if (props.view.mobileVariant) props.actions.setSessionSwitcherOpen(false); }} />;
+    <RemoteSessionRowHost row={row()} renderSession={(session) => renderSession(session, liveGroupProps())} onOpened={() => { if (props.view.mobileVariant) props.actions.setSessionSwitcherOpen(false); }} />;
   const runRow = (row: () => Row<"run">): JSX.Element =>
-    <RunSidebarRow run={row().run} depth={row().depth} laneNodes={row().laneNodes} blockingSessionIds={row().blockingSessionIds}
+    <RunSidebarRowHost run={row().run} depth={row().depth} laneNodes={row().laneNodes} blockingSessionIds={row().blockingSessionIds}
       detailed={row().detailed} mixed={row().renderContext === "timeline-mixed" || row().renderContext === "mixed-compact"} projectId={row().projectId}
       projectLabel={row().projectLabel} expansionKey={row().expansionKey} expanded={row().expanded} alwaysShowActions={props.view.alwaysShowActions}
       toggleParent={props.model.groupProps.toggleParent} />;

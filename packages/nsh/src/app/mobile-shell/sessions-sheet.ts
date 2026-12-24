@@ -41,6 +41,7 @@ import type { SidebarProject } from "../sidebar/collection";
 import { workspaceNative } from "../sidebar/native-source";
 import type { SidebarNative } from "../sidebar/native-source";
 import { sidebarProjectView } from "../sidebar/project-view";
+import { sidebarSearchRow } from "../sidebar/search-rows";
 
 type SheetProjects = NonNullable<MobileSessionsSheetProps["projects"]>;
 type SidebarProps = NonNullable<MobileSessionsSheetProps["sidebarProps"]>;
@@ -249,7 +250,7 @@ export function mobileSessionsData(input: MobileSessionsInput): MobileSessionsDa
   return {
     projects: sheetProjects,
     sidebarProps,
-    listProps: memo((): ListProps => ({ projectLabels: projectLabels() })),
+    listProps: memo((): ListProps => ({ projectLabels: projectLabels(), searchRow: sidebarSearchRow })),
     sessionWorkEnabled,
     settingsShortcut,
     reorderProjects: (from, to) => useProjectsStore.getState().reorderProjects(from, to),

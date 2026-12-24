@@ -180,7 +180,7 @@ export function MobileWorktreeRow(props: MobileWorktreeRowProps) {
       testID={id("expand")} kind="work" label={label} expanded={!row.collapsed}
       onToggle={() => props.onToggle(row.groupKey)}
     />;
-    const machineMark = machine ? <View role="image" accessibilityLabel={t("sessions.sidebar.group.machineNamed", { machine: machine.name })}>
+    const machineMark = machine && !row.underMachine ? <View role="image" accessibilityLabel={t("sessions.sidebar.group.machineNamed", { machine: machine.name })}>
       <Icon name="server" class="size-3.5 text-muted-foreground" />
     </View> : null;
     const branchMark = <View

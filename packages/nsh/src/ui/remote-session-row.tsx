@@ -34,6 +34,21 @@ const DISABLED_ITEMS = [
   "sessions.sidebar.bulkActions.delete",
 ] as const;
 
+export const remoteAsSessionRow = (row: RemoteSessionRowProps["row"], cached: Session, machineName: string): Extract<SessionSidebarRow, { kind: "session" }> => ({
+  ...row,
+  kind: "session",
+  node: { session: cached, children: [], worktree: null },
+  ownsWork: !cached.parentID,
+  projectId: null,
+  ownerProjectId: null,
+  groupDirectory: resolveGlobalSessionDirectory(cached),
+  ownerKey: null,
+  selectionScopeKey: null,
+  archived: Boolean(cached.time?.archived),
+  renderContext: row.mixed ? "mixed-compact" : "project",
+  secondaryMeta: { place: "machine", machineName },
+});
+
 export function RemoteSessionRow(props: RemoteSessionRowProps) {
   const menuOpen = signal(false);
   const hoveringMark = signal(false);
@@ -59,21 +74,7 @@ export function RemoteSessionRow(props: RemoteSessionRowProps) {
   return () => {
     const cached = props.cached;
     if (cached && props.renderRow) {
-      const row = props.row;
-      return props.renderRow({
-        ...row,
-        kind: "session",
-        node: { session: cached, children: [], worktree: null },
-        ownsWork: !cached.parentID,
-        projectId: null,
-        ownerProjectId: null,
-        groupDirectory: resolveGlobalSessionDirectory(cached),
-        ownerKey: null,
-        selectionScopeKey: null,
-        archived: Boolean(cached.time?.archived),
-        renderContext: row.mixed ? "mixed-compact" : "project",
-        secondaryMeta: { place: "machine", machineName: machineName() },
-      });
+      return props.renderRow(remoteAsSessionRow(props.row, cached, machineName()));
     }
     const id = props.testID;
     return (
@@ -119,14 +120,16 @@ export function RemoteSessionRow(props: RemoteSessionRowProps) {
                   onMouseLeave={() => hoveringMark.set(false)}
                   class="size-3.5 shrink-0 items-center justify-center text-muted-foreground"
                 >
-                  <View
-                    testID={id ? `${id}-icon` : undefined}
-                    role="image"
-                    accessibilityLabel={machineLabel()}
-                    class="size-3"
-                  >
-                    <Icon name="server" class="h-3 w-3" />
-                  </View>
+                  <If when={!props.row.underMachine}>
+                    <View
+                      testID={id ? `${id}-icon` : undefined}
+                      role="image"
+                      accessibilityLabel={machineLabel()}
+                      class="size-3"
+                    >
+                      <Icon name="server" class="h-3 w-3" />
+                    </View>
+                  </If>
                 </View>
               )}
             />

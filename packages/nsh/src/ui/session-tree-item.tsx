@@ -23,6 +23,7 @@ type RemovalSource = Parameters<ReactNodeProps["handleDeleteSession"]>[1];
 type Folder = { id: string; name: string };
 
 export type SessionTreeItemProps = Omit<ReactProps, "startSessionWorktreeMenuLoad"> & {
+  underMachine?: boolean;
   startSessionWorktreeMenuLoad?: ReactProps["startSessionWorktreeMenuLoad"];
   listedChildrenFor?: (node: SessionNode) => readonly SessionNode[];
   resolveDescendantIds?: (node: SessionNode, hardDelete: boolean) => string[] | null | Promise<string[] | null>;
@@ -119,7 +120,7 @@ export function SessionTreeItem(props: SessionTreeItemProps) {
         node={props.node} depth={props.depth ?? 0} ownsWork={props.ownsWork ?? true}
         groupDirectory={props.groupDirectory} projectId={props.projectId} folderOwnerKey={props.folderOwnerKey}
         ownerProjectId={props.ownerProjectId} selectionScopeKey={props.selectionScopeKey} archivedBucket={props.archivedBucket}
-        secondaryMeta={props.secondaryMeta} renderContext={props.renderContext} detailed={props.detailed} repeat={props.repeat}
+        secondaryMeta={props.secondaryMeta} underMachine={props.underMachine} renderContext={props.renderContext} detailed={props.detailed} repeat={props.repeat}
         testID={props.testID} rowKey={rowKey()} dragKey={props.dragKey ?? props.rowKey ?? props.node.session.id}
         pinnedSessionIds={props.pinnedSessionIds} expandedParents={props.expandedParents} hasListedChildren={listedChildren().length > 0}
         editingId={props.editingId} editingRowKey={props.editingRowKey} setEditingId={props.setEditingId} setEditingRowKey={props.setEditingRowKey}

@@ -58,9 +58,10 @@ function runShell(parentId: string, child: Session): MessageShell {
 export function runningSubagentRuns(
   parentId: string, messages: readonly MessageShell[], toolPartOf: (part: PartShell) => ToolPart, ended: boolean,
 ): MessageShell[] {
+  const directory = sessionRecord(parentId)?.directory;
   const busy = [...useGlobalSessionStatusStore.getState().activeSessionIds].flatMap((id) => {
     const child = sessionRecord(id);
-    return child?.parentID === parentId ? [child] : [];
+    return child?.parentID === parentId && (!directory || child.directory === directory) ? [child] : [];
   });
   if (busy.length === 0) return [];
   const { known, unjoinedCallSince } = accountedChildren(messages, toolPartOf, ended);

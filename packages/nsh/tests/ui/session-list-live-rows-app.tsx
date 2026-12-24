@@ -3,6 +3,7 @@ import { effect, keymap, mount, signal, Text, View } from "nsh";
 
 import type { SessionSidebarRow } from "@/components/session/sidebar/sessionSidebarRowModel";
 
+import { installScreenProviders } from "../app/screen-providers";
 import { SessionProjectScroller } from "../../src/ui/session-project-scroller";
 import { scrollerFixtureInput, scrollerState } from "../../src/ui/session-project-scroller.states";
 
@@ -30,4 +31,5 @@ function App() {
   );
 }
 
+installScreenProviders("/work/app");
 mount(App);

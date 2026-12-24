@@ -13,6 +13,7 @@ import { stagedReverts } from "../chat/staged-reverts";
 import { provide, provideToEveryHook, useHook } from "./hooks/use-hook";
 import { streamReconnects } from "./connection-bridge";
 import { getRuntimeKey } from "./runtime-switch";
+import { linkedParentId, parsedMetadata } from "./session-metadata-bridge";
 import { sessionOutcomeOf } from "./session-outcome";
 import { setSessionRecordStores } from "./session-records";
 
@@ -64,7 +65,8 @@ const sameRow = (left: SessionRow, right: SessionRow) =>
   && left.archived === right.archived
   && left.outcome === right.outcome
   && left.agent === right.agent
-  && left.cost === right.cost;
+  && left.cost === right.cost
+  && left.metadata === right.metadata;
 
 function toSession(row: SessionRow, directory: string): Session {
   const time: Session["time"] = { created: row.created, updated: row.updated };
@@ -80,7 +82,10 @@ function toSession(row: SessionRow, directory: string): Session {
     tokens: useGlobalSessionsStore.getState().entityById.get(row.id)?.tokens ?? NO_TOKENS,
     time,
   };
-  if (row.parentId) session.parentID = row.parentId;
+  const metadata = row.metadata ? parsedMetadata(row.metadata) : undefined;
+  if (metadata) session.metadata = metadata;
+  const parentID = row.parentId || linkedParentId(metadata);
+  if (parentID) session.parentID = parentID;
   if (row.agent) session.agent = row.agent;
   const outcome = sessionOutcomeOf(row.outcome);
   if (outcome) session.outcome = outcome;
@@ -105,7 +110,7 @@ export const staleBusySessions: Accessor<ReadonlySet<string>> = staleBusy;
 const byId = (left: SessionRow, right: SessionRow) => (left.id < right.id ? -1 : left.id > right.id ? 1 : 0);
 
 function withRow(existing: Session, { revert: _revert, ...fromRow }: Session): Session {
-  const { parentID: _parent, agent: _agent, outcome: _outcome, ...kept } = existing;
+  const { parentID: _parent, agent: _agent, outcome: _outcome, metadata: _metadata, ...kept } = existing;
   const { idle: _idle, viewed: _viewed, archived: _archived, ...keptTime } = existing.time;
   return { ...kept, ...fromRow, tokens: existing.tokens, time: { ...keptTime, ...fromRow.time } };
 }

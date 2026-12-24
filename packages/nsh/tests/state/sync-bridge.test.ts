@@ -55,3 +55,14 @@ test("the card's cost adds the subagents, and is hidden while one of them has no
   expect(shownCost(rollup(unknown), true, 0.5).totalCost).toBeNull();
   expect(shownCost(rollup([]), false, 0.5)).toMatchObject({ totalCost: 0.5, subagentCount: 0 });
 });
+
+test("a mirrored session carries its metadata, follows a later change of it and drops it once cleared", () => {
+  const run = (title: string) => JSON.stringify({ openchamber: { multirun: { title } } });
+  const { sessions, held } = bridge([{ ...row("lane", 1), metadata: run("Before") }]);
+  const lane = () => held().find((session) => session.id === "lane");
+  expect(lane()?.metadata).toEqual({ openchamber: { multirun: { title: "Before" } } });
+  sessions.set({ entries: [{ directory: DIRECTORY, items: [{ ...row("lane", 1), metadata: run("After") }] }] });
+  expect(lane()?.metadata).toEqual({ openchamber: { multirun: { title: "After" } } });
+  sessions.set({ entries: [{ directory: DIRECTORY, items: [row("lane", 1)] }] });
+  expect(lane()?.metadata).toBeUndefined();
+});

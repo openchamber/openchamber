@@ -10,7 +10,7 @@ import { workflowAgentParentId } from "../app/sidebar/session-lineage";
 
 const metadataSchema = z.record(z.string(), z.json());
 
-const parsedMetadata = (raw: string): Metadata | undefined => {
+export const parsedMetadata = (raw: string): Metadata | undefined => {
   try {
     const parsed = metadataSchema.safeParse(JSON.parse(raw));
     return parsed.success ? parsed.data : undefined;
@@ -19,7 +19,7 @@ const parsedMetadata = (raw: string): Metadata | undefined => {
   }
 };
 
-const linkedParentId = (metadata: Metadata | undefined): string | undefined => (
+export const linkedParentId = (metadata: Metadata | undefined): string | undefined => (
   workflowAgentParentId(metadata) ?? operatorChildParentId(metadata)
 );
 

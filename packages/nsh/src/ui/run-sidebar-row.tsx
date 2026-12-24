@@ -143,6 +143,7 @@ export function RunSidebarRow(props: RunSidebarRowProps) {
         value={renameDraft()}
         onChange={(value) => renameDraft.set(value)}
         onSubmit={() => void saveRename()}
+        onEscape={() => renaming.set(false)}
         label={t("multirun.overview.rename.aria")}
         class="min-w-0 flex-1 h-[20px] px-0"
         inputClass="text-[13.5px] text-foreground"
@@ -251,7 +252,7 @@ export function RunSidebarRow(props: RunSidebarRowProps) {
             "group relative my-0.5 flex cursor-pointer select-none flex-row items-center rounded-md pe-2.5",
             props.detailed ? "py-1.5" : "py-[5px]",
             !props.detailed && "gap-1.5",
-            work().isActive ? "bg-interactive-selection text-interactive-selection-foreground" : "hover:bg-interactive-hover/60",
+            work().isActive ? "bg-oc-selected text-interactive-selection-foreground" : "hover:bg-interactive-hover/60",
           )}
         >
           <If when={!props.detailed}>{slot()}</If>

@@ -45,10 +45,10 @@ const openSession = (sessionId: string, messageId: string | null): void => {
 };
 
 /** What React's SidebarConversationRow does itself, given to the NSH row unit. */
-export const sidebarSearchRow: SearchRow = (result) => ({
+export const sidebarSearchRow: SearchRow = (result, mobile) => ({
   openSession,
   messageMatches,
   formatAge: formatSessionCompactDateLabel,
-  // React's ConversationResultRow, off phones: the snippet led to its first match within 20 characters.
-  excerptSegments: result.excerpt ? leadWithMatch(splitSnippet(result.excerpt.snippet), 20) : undefined,
+  // React's ConversationResultRow: the snippet led to its first match within 48 characters on phones, 20 elsewhere.
+  excerptSegments: result.excerpt ? leadWithMatch(splitSnippet(result.excerpt.snippet), mobile ? 48 : 20) : undefined,
 });

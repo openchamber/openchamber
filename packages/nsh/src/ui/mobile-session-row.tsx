@@ -230,7 +230,7 @@ export function MobileSessionRow(props: MobileSessionRowProps) {
       </View>
     );
   };
-  const machineMark = () => (place() === "machine" ? (
+  const machineMark = () => (place() === "machine" && !props.row.underMachine ? (
     <View
       testID={id("machine")}
       role="image"
