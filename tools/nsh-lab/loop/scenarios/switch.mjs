@@ -69,8 +69,8 @@ export const scenarios = [{
     await shot("back")
     if (kind !== "react" && wrong.length) throw Error(`Going back to a chat: ${wrong.join("; ")}`)
   },
-}, {
-  name: "a chat opened for the first time",
+}, ...[["a chat opened for the first time", true], ["a chat opened with a quick click", false]].map(([name, rests]) => ({
+  name,
   height: 1100,
   run: async (side, { kind, state, note, shot, wait }) => {
     const rows = await chats(side, { state, wait }, 8), press = presser(side)
@@ -78,9 +78,13 @@ export const scenarios = [{
     const wrong = [], drawn = []
     // The app starts with one of them open.
     const open = (await chatTexts(side)).map(({ text }) => text)
-    for (const row of rows.filter(({ said }) => !said.some((line) => open.some((text) => text.includes(line))))) {
-      await side.page.mouse("mouseMoved", { x: row.row.x + 30, y: row.row.cy })
-      await wait(900)
+    const unread = rows.filter(({ said }) => !said.some((line) => open.some((text) => text.includes(line))))
+    // Every second one from the end, so that none was read as the neighbour of the last.
+    for (const row of rests ? unread : unread.reverse().filter((_, at) => at % 2 === 0)) {
+      if (rests) {
+        await side.page.mouse("mouseMoved", { x: row.row.x + 30, y: row.row.cy })
+        await wait(900)
+      }
       const seen = chatOnly(await watch(side, LEFT, 1300, () => press(row)))
       const came = arrival(seen)
       const skeleton = seen.frames.some(([, frame]) => frame.skeleton)
@@ -89,7 +93,7 @@ export const scenarios = [{
       const now = (await chatTexts(side)).map(({ text }) => text)
       const shown = row.said.some((line) => now.some((text) => text.includes(line)))
       drawn.push(`${row.title}: ${shown}`)
-      console.log(`${kind.padEnd(5)} first ${row.title}: shows ${came?.first} ms, whole ${came?.last} ms, longest frame ${seen.gap}${skeleton ? ", skeleton" : ""}${empty ? `, empty for ${empty} ms from ${seen.frames[blank][0]}` : ""}, late ${came?.late.slice(0, 5).map(([name, at]) => `${name}@${at}`).join(" | ") || "nothing"}`)
+      console.log(`${kind.padEnd(5)} ${rests ? "first" : "quick"} ${row.title}: shows ${came?.first} ms, whole ${came?.last} ms, longest frame ${seen.gap}${skeleton ? ", skeleton" : ""}${empty ? `, empty for ${empty} ms from ${seen.frames[blank][0]}` : ""}, late ${came?.late.slice(0, 5).map(([name, at]) => `${name}@${at}`).join(" | ") || "nothing"}`)
       if (!shown || !came) wrong.push(`${row.title} never came`)
       if (skeleton || empty) wrong.push(`${row.title} was ${skeleton ? "a skeleton" : `empty for ${empty} ms`} first`)
     }
@@ -97,4 +101,4 @@ export const scenarios = [{
     await shot("first")
     if (kind !== "react" && wrong.length) throw Error(`Opening a chat for the first time: ${wrong.join("; ")}`)
   },
-}]
+}))]

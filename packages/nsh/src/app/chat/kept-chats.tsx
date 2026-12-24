@@ -9,7 +9,7 @@ import { keptTranscript, whileShown, type ShownTranscript } from "../../stores/k
 import { KEPT_CHATS } from "../../stores/row-snapshot";
 import type { TranscriptStore } from "../../stores/transcript";
 import type { resolvePromptSession } from "./chat-data";
-import { chatLeftOnScreen } from "./chat-left-on-screen";
+import { chatLeftOnScreen, waitBeforeSkeleton } from "./chat-left-on-screen";
 
 type ContextsOf = ReturnType<typeof createMessageContexts>;
 type Place = { view: TranscriptView | null; atEnd: boolean; scrolled: boolean; topTurn: string | null };
@@ -42,7 +42,7 @@ export function createKeptChats(input: RowScope & {
   contextsOf: ContextsOf;
   view: () => TranscriptView | null;
   findingPlace: Accessor<boolean>;
-  showsPlaceholder: () => boolean;
+  failed: () => boolean;
   showView: (view: TranscriptView | null) => void;
   showAtEnd: (atEnd: boolean) => void;
   showScrolled: (scrolled: boolean) => void;
@@ -61,11 +61,20 @@ export function createKeptChats(input: RowScope & {
     return [...recent].sort();
   }, (one, other) => one.join() === other.join());
 
+  const hasRows = () => transcript.rows().length > 0;
+  const waiting = platform.os === "web" && !phoneSurface()
+    ? waitBeforeSkeleton({ sessionId: input.sessionId, pending: () => !hasRows() && !input.failed() })
+    : () => false;
   const covering = chatLeftOnScreen({
     session: () => transcript.session()?.id ?? null,
     findingPlace: input.findingPlace,
-    showsPlaceholder: input.showsPlaceholder,
-    hasRows: () => transcript.rows().length > 0,
+    mayCover: () => waiting() || (hasRows() && !input.failed()),
+  });
+  const holdsSkeleton = memo(() => {
+    if (!waiting()) return false;
+    if (transcript.session()?.id !== input.sessionId()) return hasRows() && !input.findingPlace();
+    const left = covering();
+    return left !== null && owners().includes(left);
   });
 
   const mount = (owner: Accessor<string>) => {
@@ -121,5 +130,5 @@ export function createKeptChats(input: RowScope & {
     );
   };
 
-  return { owners, mount, placeOf: (sessionId: string) => places.get(sessionId) };
+  return { owners, mount, holdsSkeleton, placeOf: (sessionId: string) => places.get(sessionId) };
 }

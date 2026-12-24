@@ -7,6 +7,8 @@ import { memo } from "../../state/bind";
 
 const HOVER_MS = 180;
 const SETTLE_MS = 150;
+const IDLE_MS = 2000;
+const TOP_ROWS = 4;
 const AT_ONCE = 2;
 const WAITING_LIMIT = 8;
 
@@ -55,7 +57,7 @@ export function sidebarReadAhead(input: Input): SidebarReadAhead {
     }
     timers.set(id, { hover, timer: setTimeout(() => {
       timers.delete(id);
-      waiting = [...waiting, target].slice(-WAITING_LIMIT);
+      waiting = hover ? [target, ...waiting].slice(0, WAITING_LIMIT) : [...waiting, target].slice(-WAITING_LIMIT);
       pump();
     }, HOVER_MS) });
   };
@@ -84,6 +86,17 @@ export function sidebarReadAhead(input: Input): SidebarReadAhead {
     const timer = setTimeout(() => {
       for (let at = 0; at < near.length; at += 2) schedule({ id: near[at]!, directory: near[at + 1] }, false);
     }, SETTLE_MS);
+    cleanup(() => clearTimeout(timer));
+  });
+
+  const top = memo(() => (
+    input.pressOnly() ? "" : input.lists().flatMap((list) => list.slice(0, TOP_ROWS)).map(({ id }) => id).join(" ")
+  ));
+  effect(() => {
+    if (!top() || !input.current()) return;
+    const timer = setTimeout(() => {
+      for (const list of untracked(input.lists)) for (const session of list.slice(0, TOP_ROWS)) schedule(session, false);
+    }, IDLE_MS);
     cleanup(() => clearTimeout(timer));
   });
 

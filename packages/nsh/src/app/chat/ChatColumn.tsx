@@ -298,7 +298,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
     directory: () => props.directory,
     pins: () => pins(),
     selecting: selection.active,
-    view: () => view, findingPlace: entry.findingPlace, showsPlaceholder: () => showsPlaceholder(),
+    view: () => view, findingPlace: entry.findingPlace, failed: () => load().loadStatus === "error",
     showView: (next) => { view = next; },
     showAtEnd: atEnd.set,
     showScrolled: scrolledOffTop.set,
@@ -419,7 +419,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
     effectiveSessionDirectory: props.directory ?? undefined,
     ...load(),
   }));
-  const showsPlaceholder = memo(() => placeholder() !== null && placeholder() !== undefined);
+  const showsPlaceholder = memo(() => !chats.holdsSkeleton() && placeholder() !== null && placeholder() !== undefined);
   let firstFrameReported = false;
   effect(() => {
     const notify = props.onFirstTranscriptFrame;
