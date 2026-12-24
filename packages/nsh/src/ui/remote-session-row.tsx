@@ -9,6 +9,7 @@ import { resolveGlobalSessionDirectory } from "@/stores/globalSessionStructure";
 import { t } from "../lib/i18n";
 import { cx } from "./class-names";
 import { ContextMenu, ContextMenuItem } from "./context-menu";
+import { FOCUS_FILL } from "./focus";
 import { Icon } from "./icon";
 import { SidebarRowMarkTooltip as RowMarkTooltip } from "./sidebar-row-mark-tooltip";
 import { TooltipContent } from "./tooltip";
@@ -81,7 +82,8 @@ export function RemoteSessionRow(props: RemoteSessionRowProps) {
       <ContextMenu
         open={menuOpen()}
         onOpenChange={menuOpen.set}
-        triggerClass="min-w-0"
+        triggerClass={cx("my-0.5 min-w-0 rounded-md", !reachable() && `focus-visible:ring-2 focus-visible:ring-ring ${FOCUS_FILL}`)}
+        triggerFocusable={!reachable()}
         trigger={
           <View
             testID={id}
@@ -90,12 +92,6 @@ export function RemoteSessionRow(props: RemoteSessionRowProps) {
             accessibilityLabel={`${title()}, ${status()}`}
             accessibilityState={{ disabled: !reachable() }}
             onPress={open}
-            captureKeys={["shift+f10"]}
-            onKeyDown={({ key, modifiers }) => {
-              if (key === "F10" && modifiers.shift && !modifiers.alt && !modifiers.control && !modifiers.platform) {
-                menuOpen.set(true);
-              }
-            }}
             tooltip={
               <TooltipContent delay={500} disabled={hoveringMark() || menuOpen()}>
                 <Text>{status()}</Text>
@@ -103,7 +99,8 @@ export function RemoteSessionRow(props: RemoteSessionRowProps) {
             }
             style={{ paddingStart: paddingStart() }}
             class={cx(
-              "my-0.5 flex-row min-w-0 select-none items-center gap-1.5 rounded-md py-[5px] pe-2.5 focus-visible:ring-2 focus-visible:ring-ring",
+              "flex-row min-w-0 select-none items-center gap-1.5 rounded-md py-[5px] pe-2.5 focus-visible:ring-2 focus-visible:ring-ring",
+              FOCUS_FILL,
               reachable() ? "cursor-pointer" : "cursor-default",
               reachable() && (props.selected ? "hover:bg-oc-selected-hover" : "hover:bg-interactive-hover/60"),
               props.selected && "bg-oc-selected text-interactive-selection-foreground",

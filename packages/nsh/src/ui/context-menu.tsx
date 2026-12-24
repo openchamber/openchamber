@@ -99,9 +99,9 @@ export function ContextMenu(props: ContextMenuProps) {
           focusable={props.triggerFocusable ?? true}
           class={props.triggerClass}
           onFocus={() => { if (!focusStaysInside()) bindMenuKey(); }}
-          onBlur={() => { if (!focusStaysInside()) releaseMenuKey(); }}
+          onBlur={releaseMenuKey}
           onFocusIn={() => { if (focusStaysInside()) bindMenuKey(); }}
-          onFocusOut={() => { if (focusStaysInside()) releaseMenuKey(); }}
+          onFocusOut={releaseMenuKey}
         >
           {props.trigger}
         </View>

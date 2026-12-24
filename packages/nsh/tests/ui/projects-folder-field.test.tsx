@@ -127,12 +127,13 @@ describe("ProjectsFolderField", () => {
     expect(probeCount(app, "projects-folder-field-load-failed:blur")).toBe(0);
   });
 
-  test("Enter blurs and saves the trimmed draft once; Escape leaves editing alone", async () => {
+  test("Enter blurs and saves the trimmed draft once; Escape goes to Settings and leaves editing alone", async () => {
     const app = await openField();
     await play(app, "enter-save", (key) => {
       if (key !== "Escape") return;
       expect(app.value(emptyInput)).toBe("  ~/new  ");
       expect(probeCount(app, `${empty}:blur`)).toBe(0);
+      expect(probeCount(app, `${empty}:closeSettings`)).toBe(1);
     });
     expect(app.value(emptyInput)).toBe("  ~/new  ");
     expect(probeCount(app, `${empty}:edit`)).toBe(9);

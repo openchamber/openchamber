@@ -110,10 +110,11 @@ export function MachineAccessField(props: MachineAccessFieldProps) {
 }
 
 export function ThisComputerSection(props: ThisComputerSectionProps) {
+  const shown = computed(() => props.policy?.known === true && props.policy.remoteMachines);
+  const slots = () => props.agentSlots;
+  const auto = () => props.autoLocal;
   return () => {
-    if (!props.policy?.known || !props.policy.remoteMachines) return null;
-    const slots = props.agentSlots;
-    const auto = props.autoLocal;
+    if (!shown()) return null;
     const slotLabel = t("settings.machines.slots.labelPlain");
     const autoLabel = t("settings.machines.auto");
     return (
@@ -122,30 +123,36 @@ export function ThisComputerSection(props: ThisComputerSectionProps) {
           <SettingsStackedField label={slotLabel} info={t("settings.machines.slots.info")} settingsItem="machines.local-slots">
             <NumberInput
               testID={props.testID ? `${props.testID}-slots` : undefined}
-              value={slots?.slots}
+              value={slots()?.slots}
               min={1}
               max={64}
-              disabled={slots?.slots === undefined || slots.saving}
+              disabled={slots()?.slots === undefined || slots()?.saving}
               deferExternalValueWhileFocused
               label={slotLabel}
               inputClass={SETTINGS_NUMBER_INPUT_CLASS}
-              onValueChange={(value) => void slots?.save(value)}
+              onValueChange={(value) => void slots()?.save(value)}
             />
-            {slots?.loadFailed ? <Text accessibilityLiveRegion="polite" class={`${META} text-destructive`}>{t("settings.machines.slots.loadFailed")}</Text> : null}
+            {slots()?.loadFailed ? <Text accessibilityLiveRegion="polite" class={`${META} text-destructive`}>{t("settings.machines.slots.loadFailed")}</Text> : null}
           </SettingsStackedField>
-          <ProjectsFolderField {...(props.projectsFolder ?? {})} />
-          <PreviewDomainField {...(props.previewDomain ?? {})} />
+          <ProjectsFolderField
+            testID={props.projectsFolder?.testID}
+            value={props.projectsFolder?.value}
+            loadFailed={props.projectsFolder?.loadFailed}
+            setValue={(value) => props.projectsFolder?.setValue?.(value)}
+            save={() => props.projectsFolder?.save?.()}
+          />
+          <PreviewDomainField testID={props.previewDomain?.testID} previewDomain={props.previewDomain?.previewDomain} />
         </View>
         <SettingsCheckboxRow
           testID={props.testID ? `${props.testID}-auto` : undefined}
-          checked={auto?.included ?? true}
-          disabled={auto?.included === undefined || auto.saving}
-          onChange={(next: boolean) => void auto?.save(next)}
+          checked={auto()?.included ?? true}
+          disabled={auto()?.included === undefined || auto()?.saving}
+          onChange={(next: boolean) => void auto()?.save(next)}
           label={autoLabel}
           ariaLabel={autoLabel}
           info={t("settings.machines.autoInfo")}
           settingsItem="machines.auto-local"
-          footer={auto?.loadFailed ? <Text accessibilityLiveRegion="polite" class={`${META} text-destructive`}>{t("settings.machines.autoLocal.loadFailed")}</Text> : undefined}
+          footer={auto()?.loadFailed ? <Text accessibilityLiveRegion="polite" class={`${META} text-destructive`}>{t("settings.machines.autoLocal.loadFailed")}</Text> : undefined}
         />
       </SettingsSection>
     );

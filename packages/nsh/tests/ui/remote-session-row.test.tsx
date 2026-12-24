@@ -178,11 +178,9 @@ describe("RemoteSessionRow", () => {
     test(`${key} on the focused row opens it once and cannot open the next, offline row`, async () => {
       const app = await openUnit("remote-session-row");
       await app.keyboard.press("tab");
-      await app.keyboard.press("tab");
       await app.keyboard.press(key);
       expect(probeCount(app, openCall("online"))).toBe(1);
       expect(probeCount(app, "remote-session-row-online:onOpened")).toBe(1);
-      await app.keyboard.press("tab");
       await app.keyboard.press("tab");
       await app.keyboard.press(key);
       expect(probeCount(app, openCall("offline"))).toBe(0);
@@ -207,7 +205,7 @@ describe("RemoteSessionRow", () => {
 
   test("Shift+F10 on the focused offline row opens its menu without opening the session", async () => {
     const app = await openUnit("remote-session-row");
-    for (let step = 0; step < 4; step++) await app.keyboard.press("tab");
+    for (let step = 0; step < 2; step++) await app.keyboard.press("tab");
     await app.keyboard.press("shift+f10");
     await app.waitFor("id:remote-session-row-offline-menu-rename");
     await app.keyboard.press("down");
