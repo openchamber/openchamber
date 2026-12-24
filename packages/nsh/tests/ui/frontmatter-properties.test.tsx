@@ -1,4 +1,4 @@
-import { expectReactBox } from "../helpers/react-box";
+import { expectReactBox, matchesReactHeight } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { frontmatterPropertiesStates } from "../../src/ui/frontmatter-properties.states";
@@ -57,7 +57,10 @@ describe("FrontmatterProperties", () => {
       ["empty"],
     ].flat();
     expect(app.texts().slice(0, visibleCells.length)).toEqual(visibleCells);
-    expect(app.count(`id:${base}-property-4-value`)).toBe(1);
+    const row = (index: number, part: string) => app.layout(`id:${base}-property-${index}-${part}`);
+    expect(matchesReactHeight(row(4, "value")?.height, 0)).toBe(true);
+    expect(row(4, "key")?.height).toBe(row(0, "key")?.height);
+    expect(row(4, "key")?.x).toBe(row(0, "key")?.x);
     expect(app.count("id:frontmatter-properties-empty-list-property-1-value-item-0")).toBe(0);
     expect(app.count("id:frontmatter-properties-empty-property-0-key")).toBe(0);
     expect(app.texts()).toContain("x");

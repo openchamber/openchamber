@@ -1,4 +1,4 @@
-import { expectReactBox } from "../helpers/react-box";
+import { expectReactBox, matchesReactHeight } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -67,7 +67,7 @@ describe("JsonSummaryView", () => {
     disclosure(app, `${unit}-named-array-field-issues`, "Issues (1)", true);
     disclosure(app, `${unit}-named-array-field-issues-0`, "OPE-1 · Example issue", false);
     disclosure(app, `${unit}-empty-array`, "(0)", true);
-    expect(app.layout(selector(`${unit}-empty-record`))?.height).toBe(0);
+    expect(matchesReactHeight(app.layout(selector(`${unit}-empty-record`))?.height, 0)).toBe(true);
     for (const text of ["Camel Case", "Snake case", "Kebab case", "1200", "false", "true", "null", "No key", "42"]) {
       expect(app.texts()).toContain(text);
     }

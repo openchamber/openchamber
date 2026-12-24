@@ -42,8 +42,8 @@ describe("ManagedSshCredentials", () => {
 
   test("mount reads the saved keys once and never the host's ~/.ssh", async () => {
     const app = await openUnit("managed-ssh-credentials");
-    for (const { id, replies } of states) {
-      expect({ id, inventory: probeCount(app, `${id}:inventory`) }).toEqual({ id, inventory: replies ? 1 : 0 });
+    for (const { id, replies, props } of states) {
+      expect({ id, inventory: probeCount(app, `${id}:inventory`) }).toEqual({ id, inventory: replies && !props.disabled ? 1 : 0 });
       expect({ id, discover: probeCount(app, `${id}:discover:`) }).toEqual({ id, discover: 0 });
     }
   });

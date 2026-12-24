@@ -1,4 +1,4 @@
-import { platform, resource, Text, View } from "nsh";
+import { platform, resource, signal, Text, View } from "nsh";
 import type { Component, JSX } from "nsh";
 
 import type {
@@ -43,9 +43,18 @@ function renderWhenLoaded(
 ) {
   if (!load && loadedModule) return render(loadedModule);
 
-  const module = resource(load ?? loadMarkdownRenderer);
+  const failure = signal<{ error: unknown } | null>(null);
+  const module = resource(async () => {
+    try {
+      return await (load ?? loadMarkdownRenderer)();
+    } catch (error) {
+      setTimeout(() => failure.set({ error }), 0);
+      return undefined;
+    }
+  });
   return () => {
-    if (module.state() === "errored") throw module.error();
+    const failed = failure();
+    if (failed) throw failed.error;
     const renderer = module();
     return renderer ? render(renderer) : fallback();
   };
@@ -77,10 +86,7 @@ function mobileFallback(props: Pick<MarkdownRendererProps, "content" | "variant"
 export function MarkdownRenderer(props: MarkdownRendererProps) {
   return renderWhenLoaded(
     props.loadMarkdownRendererModule,
-    ({ MarkdownRenderer: Renderer }) => {
-      const { loadMarkdownRendererModule: _load, isMobileSurfaceRuntime: _surface, ...rendererProps } = props;
-      return <Renderer {...rendererProps} />;
-    },
+    ({ MarkdownRenderer: Renderer }) => <Renderer {...props} />,
     () => mobileFallback(props),
   );
 }
@@ -88,10 +94,7 @@ export function MarkdownRenderer(props: MarkdownRendererProps) {
 export function MarkdownContent(props: MarkdownContentProps) {
   return renderWhenLoaded(
     props.loadMarkdownRendererModule,
-    ({ MarkdownContent: Content }) => {
-      const { loadMarkdownRendererModule: _load, ...contentProps } = props;
-      return <Content {...contentProps} />;
-    },
+    ({ MarkdownContent: Content }) => <Content {...props} />,
     emptyFallback,
   );
 }
@@ -99,10 +102,7 @@ export function MarkdownContent(props: MarkdownContentProps) {
 export function SimpleMarkdownRenderer(props: SimpleMarkdownRendererProps) {
   return renderWhenLoaded(
     props.loadMarkdownRendererModule,
-    ({ SimpleMarkdownRenderer: Renderer }) => {
-      const { loadMarkdownRendererModule: _load, isMobileSurfaceRuntime: _surface, fallbackContent: _fallback, content: _content, ...rendererProps } = props;
-      return <Renderer {...rendererProps} content={props.content} />;
-    },
+    ({ SimpleMarkdownRenderer: Renderer }) => <Renderer {...props} />,
     () => {
       const content = props.fallbackContent;
       if (content == null) return mobileFallback(props);

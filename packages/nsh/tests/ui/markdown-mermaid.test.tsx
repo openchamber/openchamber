@@ -100,6 +100,7 @@ describe("MarkdownMermaid", () => {
     await app.drag(viewport, { x: 32, y: 16 });
     expect(app.layout(artwork)?.x).toBe((zoomed?.x ?? 0) + 32);
     expect(probeCount(app, `${base}-preview`)).toBe(0);
+    await app.clock?.runFor(400);
     await play(app, "preview");
     expect(probeCount(app, `${base}-preview`)).toBe(1);
   });

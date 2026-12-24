@@ -112,6 +112,8 @@ export function LongVoicePicker(props: LongVoicePickerProps) {
           testID={part("list")}
           items={items()}
           shouldFilter={false}
+          fitContent
+          listClass="max-h-[313px] p-1"
           autoFocus
           placeholder={searchLabel()}
           accessibilityLabel={searchLabel()}

@@ -44,7 +44,7 @@ function MarkdownRendererLifecycle(props: { fail: boolean; controls: boolean }) 
         </View>
       ) : null}
       <ErrorBoundary fallback={<Text testID="markdown-renderer-load-error">{t("errorBoundary.title")}</Text>}>
-        {shown() ? <MarkdownContent content={content()} loadMarkdownRendererModule={load} enableFileReferences={false} /> : null}
+        {() => shown() ? <MarkdownContent content={content()} loadMarkdownRendererModule={load} enableFileReferences={false} /> : null}
       </ErrorBoundary>
     </View>
   );

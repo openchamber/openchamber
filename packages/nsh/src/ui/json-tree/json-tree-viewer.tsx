@@ -14,6 +14,7 @@ export type JsonTreeViewerProps = {
   data: unknown;
   class?: string;
   initiallyExpandedDepth?: number;
+  fitContent?: boolean;
   onCopyPath?: (path: string) => void;
   handle?: (handle: JsonTreeViewerHandle) => void;
   testID?: string;
@@ -178,7 +179,7 @@ export function JsonTreeViewer(props: JsonTreeViewerProps) {
   });
 
   return (
-    <OverlayScroll class={props.class} contentClass="pe-1.5">
+    <OverlayScroll class={props.class} fitContent={props.fitContent} contentClass="pe-1.5">
       <View style={{ direction: "ltr" }}>
         <List each={rows()} viewport="parent" estimatedItemSize={24} keyExtractor={(row) => row.key}>
           {(row, index) => (

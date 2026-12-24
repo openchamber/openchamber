@@ -1,7 +1,7 @@
-import { cleanup, computed, Image, keymap, Scroll, signal, Text, View } from "nsh";
+import { cleanup, computed, keymap, Scroll, signal, Text, View } from "nsh";
 import type { JSX } from "nsh";
 import { Link, TextView } from "nsh/base";
-import type { TextViewBlock, TextViewDocument, TextViewInline, TextViewTable } from "nsh/base";
+import type { TextViewBlock, TextViewDocument, TextViewFootnote, TextViewInline, TextViewTable } from "nsh/base";
 
 import { hasRightToLeftText } from "@/lib/i18n/textDirection";
 import { formatNumberToLocaleString } from "../lib/i18n/intl";
@@ -29,7 +29,8 @@ const MARKS = {
   small: "text-sm",
 } as const;
 const CODE = "rounded-[6px] bg-markdown-inline-code-chip px-[5.6px] font-mono text-[12px] leading-[12px] text-markdown-inline-code";
-const IMAGE_DATA = /^data:image\/(?:png|jpeg|gif|webp|avif);base64,/i;
+const PADDED = /(?:^|\s)p[ybt]?-/;
+const REMOTE_IMAGE = /^https?:/i;
 const LINK_WITH_SCHEME = /^[^/?#]*:/;
 const REPORTABLE_LINK = /^(?:https?|mailto|irc|ircs|xmpp):/i;
 const PARSE_OPTIONS = { math: false, alerts: false };
@@ -93,11 +94,14 @@ function MarkdownLink(props: { node: Extract<TextViewInline, { type: "link" }>; 
 }
 
 function MarkdownImage({ image, id }: { image: Extract<TextViewInline, { type: "image" }>; id?: string }) {
-  const failed = signal(false);
-  return () => IMAGE_DATA.test(image.src) && !failed()
-    ? <Image testID={id} src={image.src} role="image" accessibilityLabel={image.alt} class="max-w-full self-start"
-        onError={() => failed.set(true)} />
-    : <Text testID={id} role="image" accessibilityLabel={image.alt}>{image.alt}</Text>;
+  if (REMOTE_IMAGE.test(image.src)) return <Text testID={id} role="image" accessibilityLabel={image.alt}>{image.alt}</Text>;
+  return (
+    <View testID={id} class="flex-row">
+      <View class="min-w-0 rounded bg-[#e5e7eb] px-3 py-1 dark:bg-[#364153]">
+        <Text class="text-[14px] leading-[20px] text-[#4a5565] dark:text-[#99a1af]">{`[Image blocked: ${image.alt || "No description"}]`}</Text>
+      </View>
+    </View>
+  );
 }
 
 function inline(content: TextViewInline[], id: string | undefined, context: RenderContext): JSX.Element {
@@ -174,17 +178,17 @@ function MarkdownCode({ block, id }: { block: Extract<TextViewBlock, { type: "co
     <View testID={id} class="w-full min-w-0 overflow-hidden rounded-[16px] border border-border/80 bg-surface-elevated text-surface-elevated-foreground"
       style={{ direction: "ltr" }}>
       <View class="min-h-8 justify-center border-b border-border/70 px-3">
-        {block.language ? <Text testID={partID(id, "language")} class="ms-1 font-mono text-[13px] leading-[19.5px] lowercase">{block.language}</Text> : null}
+        {block.language ? <Text testID={partID(id, "language")} class="font-mono text-[13px] leading-[17.3px] lowercase">{block.language}</Text> : null}
       </View>
       <Scroll testID={partID(id, "body")} class="max-h-[400px]">
         <Scroll horizontal>
           <View class="flex-row px-3 py-2.5">
             {numbered && (
-              <Text accessibilityElementsHidden class="me-3 w-8 shrink-0 border-e border-border/50 pe-2 text-end font-mono text-[13px] leading-[19px] text-muted-foreground/50">
+              <Text accessibilityElementsHidden class="me-3 w-8 shrink-0 border-e border-border/50 pe-2 text-end font-mono text-[13px] leading-[17px] text-muted-foreground/50">
                 {numbers}
               </Text>
             )}
-            <Text testID={partID(id, "code")} class={cx("shrink-0 whitespace-pre font-mono text-[12px]", numbered ? "leading-[19px]" : "leading-[17px]")}>{code}</Text>
+            <Text testID={partID(id, "code")} class="shrink-0 whitespace-pre font-mono text-[12px] leading-[17px]">{code}</Text>
           </View>
         </Scroll>
       </Scroll>
@@ -228,14 +232,15 @@ function renderBlock(block: TextViewBlock, id: string | undefined, context: Rend
             const itemID = partID(id, index);
             const mark = block.ordered ? `${formatNumberToLocaleString((block.start ?? 1) + index, "en", { useGrouping: false })}.` : "•";
             return (
-              <View testID={itemID} class={cx("flex-row", block.loose && index > 0 && "mt-[10.4px]")}>
-                <Text accessibilityElementsHidden class={cx(BODY, "w-6 shrink-0 pe-2 text-end", !context.quoted && "text-markdown-prose")}>
-                  {mark}
-                </Text>
-                {item.checked !== undefined && (
+              <View testID={itemID} class={cx("flex-row", index > 0 && (block.loose ? "mt-[10.4px]" : "mt-1"))}>
+                {item.checked === undefined ? (
+                  <Text accessibilityElementsHidden class={cx(BODY, "shrink-0 pe-2 text-end", block.ordered ? "min-w-7" : "w-5", !context.quoted && "text-markdown-prose")}>
+                    {mark}
+                  </Text>
+                ) : (
                   <View testID={partID(itemID, "task")} role="checkbox" disabled
                     accessibilityState={{ disabled: true, checked: item.checked }}
-                    class="me-1 mt-1 size-[13px] shrink-0 items-center justify-center rounded-[2px] border border-border bg-muted">
+                    class="me-[7px] mt-[4.7px] size-[13px] shrink-0 items-center justify-center rounded-[2px] border border-border bg-muted">
                     {item.checked && <Text accessibilityElementsHidden class="text-[11px] leading-[11px]">✓</Text>}
                   </View>
                 )}
@@ -259,22 +264,38 @@ function MarkdownDisclosure({ block, id, context }: {
   const open = signal(block.open ?? false);
   return (
     <View testID={id}>
-      <View testID={partID(id, "summary")} role="button" class="flex-row"
+      <View testID={partID(id, "summary")} role="button" class="flex-row py-1.5"
         accessibilityLabel={visibleText(block.summary)} accessibilityState={{ expanded: open() }}
         onPress={() => open.set(!open())}>
         <Text accessibilityElementsHidden class={cx(BODY, "me-1")}>{open() ? "▾" : "▸"}</Text>
-        <Text class={BODY}>{inline(block.summary, partID(id, "summary"), context)}</Text>
+        <Text class={cx(BODY, "font-medium")}>{inline(block.summary, partID(id, "summary"), context)}</Text>
       </View>
-      {open() ? <View class="py-[10.4px]">{renderBlocks(block.children, id, context)}</View> : null}
+      {open() ? <View class="pt-[10.4px]">{renderBlocks(block.children, id, context)}</View> : null}
     </View>
   );
 }
 
 function renderBlocks(blocks: TextViewBlock[], id: string | undefined, context: RenderContext, tightList = false) {
   return blocks.map((block, index) =>
-    <View class="min-w-0" style={{ marginTop: index === 0 ? 0 : block.type === "heading" ? 20 : 10.4 }}>
+    <View class="min-w-0" style={{ marginTop: index === 0 || (tightList && block.type === "list") ? 0 : block.type === "heading" ? 20 : 10.4 }}>
       {renderBlock(block, tightList && block.type === "paragraph" ? undefined : partID(id, index), context)}
     </View>);
+}
+
+function footnoteBlocks({ children: blocks, index, label }: TextViewFootnote): TextViewBlock[] {
+  const back: TextViewInline[] = [
+    { type: "text", text: " " },
+    { type: "link", url: `#user-content-fnref-${encodeURIComponent(label.toLowerCase())}`, content: [{ type: "text", text: "↩" }] },
+  ];
+  const mark: TextViewInline = { type: "text", text: `${formatNumberToLocaleString(index, "en", { useGrouping: false })}. ` };
+  return blocks.map((block, position) => block.type !== "paragraph" ? block : {
+    ...block,
+    content: [
+      ...(position === 0 ? [mark] : []),
+      ...block.content,
+      ...(position === blocks.length - 1 ? back : []),
+    ],
+  });
 }
 
 export function MarkdownContent(props: MarkdownContentProps) {
@@ -282,14 +303,18 @@ export function MarkdownContent(props: MarkdownContentProps) {
   const context = { activate: (href: string) => props.onLinkPress?.(href) };
   return (
     <View testID={props.testID} selectable class={cx("w-full", BODY, "break-words", props.className)}>
-      {renderBlocks(parsed().blocks, props.testID, context)}
-      {parsed().footnotes?.length ? (
-        <TextView testID={partID(props.testID, parsed().blocks.length)} class="mt-[10.4px]"
-          document={{ blocks: [], footnotes: parsed().footnotes }} links="report"
-          onLinkPress={({ url }) => { if (canReportLink(url)) context.activate(url); }}
-          contextMenu={[]} renderImage={(image) => <Text>{image.alt}</Text>}
-          classes={{ paragraph: `${BODY} text-markdown-prose` }} />
-      ) : null}
+      <View class={cx("min-w-0", PADDED.test(props.className ?? "") && "py-[10.4px]")}>
+        {renderBlocks(parsed().blocks, props.testID, context)}
+        {parsed().footnotes?.length ? (
+          <View testID={partID(props.testID, parsed().blocks.length)} role="list" class="mt-[10.4px]">
+            {parsed().footnotes?.map((footnote, index) => (
+              <View class="min-w-0">
+                {renderBlocks(footnoteBlocks(footnote), partID(partID(props.testID, parsed().blocks.length), index), context)}
+              </View>
+            ))}
+          </View>
+        ) : null}
+      </View>
     </View>
   );
 }

@@ -9,7 +9,7 @@ import type { ReferenceDump } from "../helpers/react-reference";
 
 const id = (name: string) => `markdown-media-${name}`;
 const selector = (name: string) => `id:${id(name)}`;
-const openCase = (name: string, params: Record<string, string> = {}) => openUnit("markdown-media", {}, { case: id(name), ...params });
+const openCase = (name: string, params: Record<string, string> = {}) => openUnit("markdown-media", {}, { case: id(name), decoded: "true", ...params });
 type References = { light: ReferenceDump; dark: ReferenceDump };
 const references: References = { light: reactLight, dark: reactDark };
 const textReference: { nodes: { text?: string | null }[] } = reactLight;
@@ -102,6 +102,13 @@ describe("Markdown media", () => {
     expect(app.accessibility(selector("ready-image"))?.name).toBe("Architecture diagram");
   });
 
+  test("a source that has not decoded shows its name and no picture", async () => {
+    const app = await openCase("ready", { observe: "true", decoded: "false" });
+    await app.waitUntil(() => probeCount(app, `${id("ready")}:resolve:${PHOTO}`) === 1);
+    expect(app.shows(selector("ready-label"))).toBe(true);
+    expect(app.count(selector("ready-image"))).toBe(0);
+  });
+
   test("aborting a pending read leaves it without an image", async () => {
     const app = await openCase("loading", { observe: "true" });
     expect(app.texts()).toContain(PHOTO);
@@ -157,7 +164,7 @@ describe("Markdown media", () => {
   });
 
   test("only a fully decoded image-only paragraph joins the row", async () => {
-    const app = await openUnit("markdown-media");
+    const app = await openUnit("markdown-media", {}, { decoded: "true" });
     await app.waitFor(selector("row-ready-second-image"));
     expect(app.layout(selector("row-ready-first-media"))?.y).toBe(app.layout(selector("row-ready-second-media"))?.y);
     expect(app.layout(selector("row-ready-first-media"))?.height).toBe(app.layout(selector("row-ready-second-media"))?.height);

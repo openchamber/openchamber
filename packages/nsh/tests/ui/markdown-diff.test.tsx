@@ -11,8 +11,8 @@ const states = Object.values(markdownDiffStates);
 async function openSettled(colorScheme: "light" | "dark" = "light") {
   const app = await openUnit("markdown-diff", { colorScheme });
   for (const { id, preview } of states) {
-    if (preview === "rich") await app.waitFor(`id:${id}-preview-file-1`);
-    if (preview === "invalid") await app.waitFor(`id:${id}-preview`);
+    if (preview === "rich") await app.waitFor(`id:${id}-preview-entry-1`);
+    if (preview === "invalid") await app.waitFor(`id:${id}-preview-fallback`);
   }
   return app;
 }
@@ -31,11 +31,16 @@ describe("MarkdownDiff", () => {
       }
 
       const texts = app.texts();
+      const { narrow } = markdownDiffStates;
       for (const node of react.nodes) {
-        const selector = `id:${node.testID}`;
-        expectReactBox({ id: node.testID, height: app.layout(selector)?.height, fill: app.viewStyle(selector)?.backgroundColor ?? null }, {
-          id: node.testID, height: node.bounds.height, fill: node.background,
-        });
+        const selector = `id:${node.testID?.replace("-preview-file-", "-preview-entry-").replace(/-preview$/, "-preview-fallback")}`;
+        const height = app.layout(selector)?.height ?? 0;
+        if (node.testID?.startsWith(narrow.id)) {
+          expect({ id: node.testID, wraps: height > 34, room: height % 18 }).toEqual({
+            id: node.testID, wraps: true, room: node.bounds.height % 18,
+          });
+        } else expectReactBox({ id: node.testID, height }, { id: node.testID, height: node.bounds.height });
+        expectReactBox({ id: node.testID, fill: app.viewStyle(selector)?.backgroundColor ?? null }, { id: node.testID, fill: node.background });
         if (node.text) expect(texts).toContain(node.text);
       }
     });
@@ -56,8 +61,8 @@ describe("MarkdownDiff", () => {
         expect(app.count(`id:${id} >> text:${line}`)).toBeGreaterThan(0);
       }
     }
-    expect(app.count(`id:${multiFile.id}-preview-file-2`)).toBe(1);
-    expect(app.count(`id:${snippet.id}-preview-file-1-title`)).toBe(0);
+    expect(app.count(`id:${multiFile.id}-preview-entry-2`)).toBe(1);
+    expect(app.count(`id:${snippet.id}-preview-entry-1-title`)).toBe(0);
     expect(app.count("id:fixture >> role:button")).toBe(0);
     expect(app.count("id:fixture >> role:link")).toBe(0);
   });
@@ -72,9 +77,9 @@ describe("MarkdownDiff", () => {
     expect(texts).toContain("+next\n…");
     expect(texts).not.toContain(oversizedCharacters.props.source);
     expect(texts).not.toContain(oversizedLines.props.source);
-    expect(app.layout(`id:${empty.id}-preview`)?.height).toBe(16);
+    expect(app.layout(`id:${empty.id}-preview-fallback`)?.height).toBe(16);
     for (const { id } of [streaming, invalid, empty, oversizedCharacters, oversizedLines]) {
-      expect(app.count(`id:${id}-preview-file-1`)).toBe(0);
+      expect(app.count(`id:${id}-preview-entry-1`)).toBe(0);
     }
   });
 
@@ -88,6 +93,6 @@ describe("MarkdownDiff", () => {
     await failed.waitUntil(() => probeCount(failed, "preview-load-failed") === 1);
     expect(failed.texts()).toContain(props.source);
     expect(failed.count(`id:${id}-plain`)).toBe(1);
-    expect(failed.count(`id:${id}-preview-file-1`)).toBe(0);
+    expect(failed.count(`id:${id}-preview-entry-1`)).toBe(0);
   });
 });

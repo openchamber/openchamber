@@ -34,4 +34,17 @@ describe("JsonToolOutput", () => {
     expect(app.count(`id:${id}-tree`)).toBe(1);
     expect(app.count(`id:${id}-code`)).toBe(0);
   });
+
+  test("a tree longer than 400 px stays inside that height", async () => {
+    const app = await openUnit("json-tool-output", { width: 1280, height: 6000 }, { long: "true" });
+    const id = "json-tool-output-long";
+    await app.press(`id:${id}-formatted`);
+    expect(app.layout(`id:${id}-tree`)?.height).toBe(400);
+    expect(app.count(`id:${id}-tree-row-1`)).toBe(1);
+    expect(app.count(`id:${id}-tree-row-60`)).toBe(0);
+    await app.scroll(`id:${id}-tree-row-1`, 5000);
+    const frame = app.layout(`id:${id}-tree`);
+    const last = app.layout(`id:${id}-tree-row-60`);
+    expect(last && frame && last.y + last.height <= frame.y + frame.height).toBe(true);
+  });
 });

@@ -41,8 +41,8 @@ export function JsonToolOutput(props: JsonToolOutputProps) {
   const body = () => {
     if (mode() === "formatted") {
       return (
-        <View style={{ maxHeight: TREE_MAX_HEIGHT }}>
-          <JsonTreeViewer testID={part("tree")} data={props.jsonResult.data} initiallyExpandedDepth={1} />
+        <View testID={part("tree")} style={{ maxHeight: TREE_MAX_HEIGHT }}>
+          <JsonTreeViewer testID={part("tree")} data={props.jsonResult.data} class="min-h-0 shrink" fitContent initiallyExpandedDepth={1} />
         </View>
       );
     }

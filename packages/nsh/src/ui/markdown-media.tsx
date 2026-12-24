@@ -30,6 +30,7 @@ export type MarkdownMediaEnvironment = {
   settled: boolean;
   owner: MarkdownMediaOwner;
   documentAssets?: { colorScheme: "light" | "dark" };
+  decodedSize?: (url: string) => Size | undefined;
   onShowPopup?: ShowPopup;
 };
 
@@ -346,6 +347,11 @@ function OwnedImage(props: MarkdownImageProps) {
     if (current && value && safeSource(value)) return current.register?.(value);
   });
   effect(() => {
+    const current = attempt();
+    const decoded = current && props.media?.decodedSize?.(current.url);
+    if (decoded) dimensions.set({ attempt: current, size: decoded });
+  });
+  effect(() => {
     const currentSize = size();
     if (row && drawn() && currentSize) return row.report(rowKey, currentSize);
   });
@@ -419,7 +425,7 @@ function OwnedImage(props: MarkdownImageProps) {
     const current = size();
     if (!row?.ready() || !current) return undefined;
     const ratio = current.width / current.height;
-    return { flexGrow: ratio, flexShrink: 1, flexBasis: 0, minWidth: 128 * ratio, maxWidth: Math.min(current.width, 480 * ratio), margin: 0 };
+    return { flexGrow: ratio, flexShrink: 1, flexBasis: 0, minWidth: 128 * ratio, maxWidth: Math.min(current.width, 480 * ratio), margin: 0, marginEnd: 0 };
   };
   const label = () => <MediaLabel {...props} source={source()} name={name()} state={failed() ? "failed" : active() ? "loading" : undefined} />;
   return () => documentMode()

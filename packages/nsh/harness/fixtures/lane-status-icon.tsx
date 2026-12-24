@@ -17,7 +17,7 @@ function Fixture({ language }: { language: "ar" | "en" }) {
   return (
     <View testID="fixture" class="self-start items-start gap-3 bg-background p-4 text-foreground">
       <PauseClock paused>
-        {ready() ? laneStatusIconStates.map(({ id, width, direction, props }) => (
+        {() => ready() ? laneStatusIconStates.map(({ id, width, direction, props }) => (
           <View testID={`${id}-frame`} class="flex-row" style={{ width, direction }}>
             <LaneStatusIcon
               {...props}

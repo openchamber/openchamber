@@ -11,6 +11,7 @@ import { probe } from "../probe";
 const CLIP = "asset:/units/markdown-media/clip.mp4";
 const ROW_PNG = "asset:/units/markdown-media/row.png";
 const WIDE_PNG = "asset:/units/markdown-media/wide.png";
+const DECODED = new Map([[PNG, { width: 72, height: 48 }], [THEME_PNG, { width: 72, height: 48 }], [ROW_PNG, { width: 128, height: 128 }], [WIDE_PNG, { width: 144, height: 128 }]]);
 
 function MediaCase({ state }: { state: MarkdownMediaState }) {
   const { id, width, direction, props: { mode, settled: initialSettled, ...props } } = state;
@@ -59,6 +60,7 @@ function MediaCase({ state }: { state: MarkdownMediaState }) {
   const opened = () => { probe(id)(); completed.set(true); };
   const environment = (): MarkdownMediaEnvironment | undefined => mode ? {
     owner, mode, settled: settled(),
+    decodedSize: host.params.decoded === "true" ? (url) => DECODED.get(url) : undefined,
     documentAssets: state.kind === "picture" ? { colorScheme: state.scheme } : undefined,
     onShowPopup: "gallery" in state && state.gallery ? (popup) => {
       probe(`${id}:gallery:${popup.image?.filename}:${popup.image?.index}:${popup.image?.gallery?.length}`)();

@@ -10,8 +10,8 @@ for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as co
   test(`markdown-diff fixture, ${scheme}`, async () => {
     const app = await openUnit("markdown-diff", { platform: "linux", colorScheme: scheme }, { reportPlatform: "true" });
     for (const { id, preview } of Object.values(markdownDiffStates)) {
-      if (preview === "rich") await app.waitFor(`id:${id}-preview-file-1`);
-      if (preview === "invalid") await app.waitFor(`id:${id}-preview`);
+      if (preview === "rich") await app.waitFor(`id:${id}-preview-entry-1`);
+      if (preview === "invalid") await app.waitFor(`id:${id}-preview-fallback`);
     }
     const fixture = app.layout("id:fixture");
     expect(fixture).not.toBeNull();
