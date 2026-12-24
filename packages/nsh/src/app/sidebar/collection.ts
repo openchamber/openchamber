@@ -64,6 +64,7 @@ import { coalesceSidebarEntries, listedInSidebar, parentsWithChildren, sidebarAr
 import { isWorkExpanded, type sidebarProjectView } from "./project-view";
 import { liveTurns, turnActivity } from "../session-switcher/switcher-status";
 import { sidebarBlockDrag } from "./block-drag";
+import { sidebarReadAhead } from "./read-ahead";
 import { sidebarRowBindings, sessionTreeItemFolders } from "./row-bindings";
 import { isSubagentSession, isWorkflowAgentSession } from "./session-lineage";
 import { sidebarFolders } from "./folders";
@@ -393,10 +394,16 @@ export function sidebarCollection(input: SidebarCollectionInput) {
     const activityOf = turnActivity(nativeTurns());
     return (sessionId: string) => activityOf(sessionId) ?? null;
   });
+  const readAhead = sidebarReadAhead({
+    current: select(useSessionUIStore, (state) => state.currentSessionId),
+    lists: () => [collection().orderedSessions, zones.workSessions()],
+    pressOnly: input.mobileVariant,
+    read: async (sessionId) => input.native()?.readAhead?.(sessionId),
+  });
   const rowBindings = sidebarRowBindings(nativeActivity, () => {
     const { selectionEntries, selectionDescendantIds } = untracked(rowModel);
     return { entries: selectionEntries, descendantIds: selectionDescendantIds };
-  });
+  }, readAhead);
 
   const projectDisplayMode = select(useSessionDisplayStore, (state) => state.projectDisplayMode);
   const savedSingleProjectId = select(useSessionDisplayStore, (state) => state.singleProjectId);

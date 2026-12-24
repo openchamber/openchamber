@@ -18,7 +18,7 @@ import { useSidebarSectionsUiStore } from "@/components/session/sidebar/sections
 import { readSidebarClock, useSidebarLiveFacts, useSidebarSectionPlans } from "@/components/session/sidebar/sections/useSidebarLiveFacts";
 import { buildSidebarWorkFacts } from "@/components/session/sidebar/sections/workFacts";
 import {
-  buildFolderMembershipIndex, buildSessionRootIndex, buildSidebarWorkIndex, isFiledInFolder, isGroupWork, buildWorktreeArchiveAnchors, orderInWorkWorks, orderSidebarWorks, type SidebarWorkRef,
+  buildFolderMembershipIndex, buildSessionRootIndex, buildSidebarWorkIndex, isFiledInFolder, isGroupWork, buildWorktreeArchiveAnchors, orderInWorkWorks, orderSidebarWorks, selectInWorkSessions, type SidebarWorkRef,
 } from "@/components/session/sidebar/works/sidebarWorks";
 import { useClosePinnedWork } from "@/components/session/sidebar/works/useClosePinnedWork";
 import { buildTimelineEntries } from "@/components/session/sidebar/list/timelineEntries";
@@ -265,6 +265,8 @@ export function sidebarZones(input: SidebarZonesInput) {
     return { pinned, work: listed, all: [...unstarted.filter(leads), ...all, ...unstarted.filter((ref) => !leads(ref))] };
   });
 
+  const workSessions = memo(() => selectInWorkSessions(candidates().work, input.collection().orderedSessions, workIndex(), sessionRootIndex(), isNativeChatDirectory));
+
   const customTimeSections = () => listedSections().flatMap((section) => (
     section.kind === "custom" && section.section.grouping === "time" ? [section.section] : []
   ));
@@ -411,7 +413,7 @@ export function sidebarZones(input: SidebarZonesInput) {
     draftsByGroupKey: () => draftPlacement().byGroupKey,
     worktreeArchiveAnchors: () => worktreeArchive().anchors,
     timelineTodayStart: () => input.timeGrouping() ? clock().dayStart : 0,
-    blocks, pageById, pinnedItems, pinnedWorktrees, workEntries, moved,
+    blocks, pageById, pinnedItems, pinnedWorktrees, workEntries, workSessions, moved,
     chatGroup: () => showChats() ? chatGroup() : null,
     detailedZoneRows: () => display().detailedZoneRows,
     liveSectionKeys: memo((): ReadonlySet<string> => new Set(customTimeSections().flatMap((section) => (

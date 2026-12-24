@@ -18,6 +18,7 @@ import { useHasSessionTurnDuration, useSessionFinishedTurnDurationMs } from "@/s
 
 import { useSessionRowInteractions } from "../../ported/components/session/sidebar/sessions/useSessionRowInteractions";
 import { useHook } from "../../state/hooks/use-hook";
+import type { SidebarReadAhead } from "./read-ahead";
 import type { SessionRowBindings, SessionTreeItemProps } from "../../ui/session-tree-item";
 
 type TreeItemFolders = Required<Pick<SessionTreeItemProps, "createFolder" | "expandParentFolder">>;
@@ -34,7 +35,7 @@ export type NativeTurnActivity = Accessor<(sessionId: string) => LiveState["turn
 // running turn comes from the native rows' busy flag (with its parents as "subagent"), as the
 // session switcher reads it: the store's activity first, the native one when it has none. The
 // row then derives the rest of its live state from that activity with React's formulas.
-export function sidebarRowBindings(nativeActivity: NativeTurnActivity, getRowOrder: SidebarRowOrder): (row: SessionTreeItemProps) => SessionRowBindings {
+export function sidebarRowBindings(nativeActivity: NativeTurnActivity, getRowOrder: SidebarRowOrder, readAhead: SidebarReadAhead): (row: SessionTreeItemProps) => SessionRowBindings {
   return (row) => {
     const hooked = useHook(() => {
       const { t } = useI18n();
@@ -117,6 +118,11 @@ export function sidebarRowBindings(nativeActivity: NativeTurnActivity, getRowOrd
       selectRow: ({ modifiers }: PressEvent, openSession) => hooked().selection.handleRowSelect(openSession, {
         shiftKey: modifiers.shift, altKey: modifiers.alt, ctrlKey: modifiers.control,
       }),
+      readAhead: (moment) => {
+        const { id } = row.node.session;
+        if (moment === "leave") readAhead.leave(id);
+        else if (!hooked().selection.selectionModeEnabled) readAhead[moment]({ id, directory: hooked().place.sessionDirectory });
+      },
       openBlockingRequest: (kind, openSession) => {
         const isExpanded = row.expandedParents.has(sessionExpansionKey(row.renderContext ?? "project", row.archivedBucket ?? false, row.node.session.id));
         const badgeSessions = row.renderExtras?.blockingBadgeSessionScopes

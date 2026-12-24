@@ -24,6 +24,14 @@ there, unless the focus has moved since (`search-request.ts`).
 - `collection.ts` builds the project tree: ownership, grouping, the row model,
   and the visibility actions (section and Projects headers fold, Show more and
   Show fewer) that React's scroller runs itself.
+- `read-ahead.ts` reads a chat's history before it opens, by the rules of React's `useSessionPrefetch`:
+  a pointer or focus that rests on its row, a press, and the chats beside the open one in the list
+  and in work. The phone reads on a press only. Rust parks the history (`sync/read_ahead.rs`), and
+  opening the chat shows it without a skeleton. An event that comes during the read marks it for
+  another read on opening; a chat with a staged revert is left to its opening. A full history cache takes nothing more, and
+  what was read ahead is dropped before any chat that was open. When the chat opens
+  before the read ends, the answer fills it and a normal read follows, because the read the opening
+  began planned for an empty chat and would misplace older pages.
 - `SessionProjectScroller` keeps the scroll view and keyed list mounted as
   the row model changes. Its callers pass reactive getters one prop at a time
   so evaluating a spread cannot rebuild the collection or scroller. Drag

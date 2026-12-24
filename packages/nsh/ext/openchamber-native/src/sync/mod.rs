@@ -18,6 +18,7 @@ mod choices;
 mod discover;
 mod history_cache;
 mod history_tail;
+mod read_ahead;
 mod history_page;
 mod machines;
 mod inbox;
@@ -172,6 +173,8 @@ struct Store {
     project: String,
     project_revision: u64,
     history_cache: history_cache::HistoryCache,
+    /// The histories being read before their sessions open, and whether events passed meanwhile.
+    reading_ahead: HashMap<String, bool>,
     transcript: Option<KitTranscript>,
     revert: Option<String>,
     /// A boundary which Kit omits (e.g. a context carrier) cuts at the
@@ -355,6 +358,12 @@ impl Data {
         });
         Drain { changed_from: Some(0), ..Drain::default() }.publish();
         true
+    }
+
+    /// Reads the end of a session likely to be opened next, so that opening it shows its history at once.
+    /// Does nothing for one already held. Settles when the read is over, whatever became of it.
+    pub async fn read_ahead(session: String) {
+        read_ahead::read(session).await;
     }
 
     /// Prepends one older page to the open session. Duplicate clicks and
@@ -588,6 +597,7 @@ fn connect_to(server: Option<String>, project: Option<String>, token: Option<Str
             project,
             project_revision: 0,
             history_cache: Default::default(),
+            reading_ahead: Default::default(),
             transcript: None,
             revert: None,
             revert_cut: None,
@@ -1975,6 +1985,7 @@ mod tests {
             project: String::new(),
             project_revision: 0,
             history_cache: Default::default(),
+            reading_ahead: Default::default(),
             transcript: Some(KitTranscript {
                 session: "open".into(),
                 messages: vec![user("kept"), user("discarded")],
@@ -2065,6 +2076,7 @@ mod tests {
             project: "/p".into(),
             project_revision: 0,
             history_cache: Default::default(),
+            reading_ahead: Default::default(),
             transcript: Some(KitTranscript { session: session.into(), ..KitTranscript::default() }),
             revert: None,
             revert_cut: None,
@@ -2148,6 +2160,76 @@ mod tests {
         assert_eq!(store.transcript.as_ref().unwrap().messages[0].id(), "old");
         let revision = store.history_revision;
         assert!(store.apply_open_tail("a", revision, 1, Err(PageError::other("offline"))).is_err());
+        assert!(super::needs_read(store.history_ready, &store.paging.coverage));
+    }
+
+    fn finish_reading_ahead(store: &mut Store, id: &str, reverted: bool) -> bool {
+        store.finish_read_ahead(id, super::read_ahead::plan(id), Ok(super::Window::from_tail(user_page(id))), Ok(reverted))
+    }
+
+    #[test]
+    fn a_history_read_ahead_opens_at_once_and_asks_again_only_after_a_missed_event() {
+        let mut store = store_with_open("open");
+        store.reading_ahead.extend([("quiet".into(), false), ("busy".into(), false), ("reverted".into(), false)]);
+        store.mark_parked_gap(Some("busy"));
+        assert!(!finish_reading_ahead(&mut store, "quiet", false));
+        assert!(!finish_reading_ahead(&mut store, "busy", false));
+        assert!(!finish_reading_ahead(&mut store, "reverted", true));
+        assert!(!finish_reading_ahead(&mut store, "unasked", false));
+        assert!(store.reading_ahead.is_empty());
+        assert!(!store.holds_history("reverted") && !store.holds_history("unasked"));
+
+        assert!(store.select_main_history("quiet".into()));
+        assert_eq!(store.transcript.as_ref().unwrap().messages[0].id(), "quiet");
+        assert!(!super::needs_read(store.history_ready, &store.paging.coverage));
+        assert!(store.select_main_history("busy".into()));
+        assert!(super::needs_read(store.history_ready, &store.paging.coverage));
+    }
+
+    #[test]
+    fn a_history_read_ahead_shows_in_a_session_opened_meanwhile_but_never_replaces_what_it_read() {
+        let mut store = store_with_open("before");
+        store.reading_ahead.insert("open".into(), false);
+        assert!(!store.select_main_history("open".into()));
+        assert!(finish_reading_ahead(&mut store, "open", false));
+        assert!(store.history_ready && store.revert_checked);
+        assert!(super::needs_read(store.history_ready, &store.paging.coverage));
+
+        store.merge_tail(user_page("own read"));
+        store.reading_ahead.insert("open".into(), false);
+        assert!(!finish_reading_ahead(&mut store, "open", false));
+        assert!(store.transcript.as_ref().unwrap().messages.iter().any(|message| message.id() == "own read"));
+
+        store.reading_ahead.insert("reverted meanwhile".into(), false);
+        assert!(!store.select_main_history("reverted meanwhile".into()));
+        store.mark_parked_gap(Some("reverted meanwhile"));
+        assert!(!finish_reading_ahead(&mut store, "reverted meanwhile", false));
+        assert!(!store.history_ready && !store.revert_checked);
+    }
+
+    #[test]
+    fn a_history_read_ahead_never_takes_the_place_of_a_chat_that_was_open() {
+        let mut store = store_with_open("first");
+        for next in 0..18 {
+            store.select_main_history(format!("left_{next}"));
+            store.merge_tail(user_page("tail"));
+            store.revert_checked = true;
+        }
+        assert!(store.has_room_ahead("ahead"));
+        store.reading_ahead.insert("ahead".into(), false);
+        assert!(!finish_reading_ahead(&mut store, "ahead", false));
+        assert!(!store.has_room_ahead("another"));
+        store.select_main_history("last".into());
+        assert!(store.holds_history("first") && !store.holds_history("ahead"));
+    }
+
+    #[test]
+    fn a_history_read_ahead_of_the_first_handshake_is_read_again() {
+        let mut store = store_with_open("open");
+        store.reading_ahead.insert("early".into(), false);
+        assert!(!finish_reading_ahead(&mut store, "early", false));
+        store.stream_opened();
+        assert!(store.select_main_history("early".into()));
         assert!(super::needs_read(store.history_ready, &store.paging.coverage));
     }
 

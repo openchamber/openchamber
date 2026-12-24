@@ -276,7 +276,49 @@ impl Store {
         self.release_user_extras(dropped);
     }
 
+    /// Keeps a history read before its session was opened. Every chat that was really open outranks it:
+    /// it goes first in the list, where histories are dropped from.
+    pub(super) fn park_ahead(&mut self, id: String, transcript: KitTranscript, older_cursor: Option<String>, stale: bool) {
+        if self.history_cache.entries.iter().any(|entry| entry.id == id && entry.main.is_some()) {
+            return;
+        }
+        let mut main = MainHistory {
+            transcript, older_cursor,
+            revert: None, revert_cut: None, discarded_messages: HashSet::new(), revert_reload: None,
+            coverage: Coverage::Fresh, gapped: None,
+        };
+        if stale {
+            main.coverage.mark_gap(&main.transcript, &mut main.gapped);
+        }
+        if let Some(entry) = self.history_cache.entries.iter_mut().find(|entry| entry.id == id) {
+            entry.main = Some(main);
+        } else {
+            self.history_cache.entries.push_front(Entry { id, idle_since: None, main: Some(main), side: None });
+        }
+        self.prune_history_cache(Instant::now());
+    }
+
+    /// Whether one more history of this session's folder fits without dropping another.
+    pub(super) fn has_room_ahead(&self, id: &str) -> bool {
+        let directory = |id: &str| self.directories.get(id).filter(|path| !path.is_empty());
+        let wanted = directory(id);
+        let held: HashSet<&str> = self.transcript.iter().map(|open| open.session.as_str())
+            .chain(self.side.iter().map(|side| side.transcript.session.as_str()))
+            .chain(self.history_cache.entries.iter().map(|entry| entry.id.as_str()))
+            .chain(self.reading_ahead.keys().map(String::as_str))
+            .filter(|held| *held != id && directory(held) == wanted).collect();
+        held.len() < LIMIT
+    }
+
+    pub(super) fn holds_history(&self, id: &str) -> bool {
+        self.transcript.as_ref().is_some_and(|open| open.session == id)
+            || self.history_cache.entries.iter().any(|entry| entry.id == id && entry.main.is_some())
+    }
+
     pub(super) fn mark_parked_gap(&mut self, session: Option<&str>) {
+        for (id, stale) in &mut self.reading_ahead {
+            *stale |= session.is_none_or(|session| session == id);
+        }
         for entry in &mut self.history_cache.entries {
             if session.is_some_and(|id| id != entry.id) {
                 continue;
@@ -294,6 +336,7 @@ impl Store {
     }
 
     pub(super) fn invalidate_parked_history(&mut self, id: &str) {
+        self.reading_ahead.remove(id);
         if let Some(entry) = self.history_cache.remove(id) {
             self.release_user_extras(entry.transcripts().flat_map(|t| user_ids(&t.messages)).map(str::to_owned).collect());
         }

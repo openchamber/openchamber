@@ -25,6 +25,7 @@ mount(() => {
   bridgePackagesUi();
   const log = signal<string[]>([]);
   const note = (line: string) => log.update((lines) => [...lines, line]);
+  const ahead = signal<string[]>([]);
   const sessions = signal(listOf(FIRST));
   const native: SidebarNative = {
     connection: () => "http://fixture",
@@ -39,6 +40,7 @@ mount(() => {
     loadChildren: async () => undefined,
     checkFolders: async (directories) => directories,
     loadOpencodeProjects: async () => undefined,
+    readAhead: async (id) => { ahead.update((ids) => [...ids, id]); },
   };
   useProjectsStore.setState({ projects: [{ id: "p2", path: DIRECTORY, label: "Beta" }], activeProjectId: "p2" });
   useSessionDisplayStore.setState({ sidebarGrouping: "project" });
@@ -65,8 +67,10 @@ mount(() => {
     }]]) });
     useSessionMultiSelectStore.setState({ enabled: true, selectedIds: new Set(["m1", "x0"]) });
   }, { when: "always" }));
+  effect(() => keymap.bind("f9", () => useSessionUIStore.setState({ currentSessionId: "m0" }), { when: "always" }));
   return (
     <View class="h-[700px] w-[360px]">
+      <Text>{`ahead:${ahead().join(",")}`}</Text>
       <Text>{`log:${log().join("|")}`}</Text>
       <Text>{`selected:${selected()}`}</Text>
       <SidebarScreen testID="sb" native={native} />

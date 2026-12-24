@@ -1,5 +1,6 @@
 {
   "known": {
+    "lib/locations/liveness.ts": "src/app/sidebar/read-ahead.ts asks isDirectoryOffline so that it never reads a chat of a stopped space or an unreachable computer, as React's useSessionPrefetch does; a switch over traits, spaces-store and nodes-store with no state of its own",
     "stores/useSmallModelStore.ts": "src/app/composer/ComposerHost.tsx reads the Small Model availability the goal button needs, as React's useGoalCheckAvailable does; runs through the state binding (zustand aliased to src/state/zustand.ts) and reads only GET /api/small-model over the route bridge. Its only test imports happy-dom, so the sweep has no runnable case yet",
     "components/session/sidebar/sessions/sessionRowOrder.tsx": "mergeSessionRowLifecycle is the lifecycle registry the sidebar row model owns; NSH imports only that helper, never the React provider",
     "lib/opencode/conversation-revert.ts": "ConversationRevertRefused, whose reason src/app/chat/ChatColumn.tsx turns into its message; already in the graph of sync/revert-stage.ts, which src/app/chat/rewind.ts runs. Covered by tests/app/rewind.test.ts",

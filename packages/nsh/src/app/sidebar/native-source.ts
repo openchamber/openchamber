@@ -1,5 +1,5 @@
 import { cleanup, computed, effect, signal, untracked, type Accessor } from "nsh";
-import { Workspace } from "openchamber-native";
+import { Data, Workspace } from "openchamber-native";
 import type { ArchivedSessions, DirectorySessions, GitByDirectory, OpencodeProjects, SessionRow } from "openchamber-native";
 
 import type { Session } from "@/lib/opencode/model";
@@ -29,6 +29,7 @@ export type SidebarNative = {
   loadChildren: (parentIds: string[]) => Promise<void>;
   checkFolders: (directories: string[]) => Promise<string[]>;
   loadOpencodeProjects: () => Promise<void>;
+  readAhead?: (sessionId: string) => Promise<void>;
 };
 
 export function coalesceSidebarEntries<T>(owner: Accessor<object | null>, read: Accessor<readonly T[]>): Accessor<readonly T[]> {
@@ -85,6 +86,7 @@ export async function workspaceNative(): Promise<SidebarNative> {
     loadChildren: (parentIds) => Workspace.loadChildren(parentIds),
     checkFolders: (directories) => Workspace.checkFolders(directories),
     loadOpencodeProjects: () => Workspace.loadOpencodeProjects(),
+    readAhead: (sessionId) => Data.readAhead(sessionId),
   };
 }
 

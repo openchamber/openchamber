@@ -11,22 +11,27 @@ const chatOnly = (seen) => ({
   frames: seen.frames.map(([at, { items, skeleton }]) => [at, { skeleton, items: Object.fromEntries(Object.entries(items).filter(([, place]) => inChat(place))) }]),
 })
 
+async function chats(side, { state, wait }, most) {
+  await side.waitText("Issues and PRs", { timeoutMs: 30_000 })
+  await wait(4000)
+  const api = async (path) => (await (await fetch(`http://127.0.0.1:${state.server}/api${path}`)).json()).data
+  const ids = Object.values(state.sessions), rows = []
+  for (const { id, title } of (await api("/session?limit=50")).filter((session) => ids.includes(session.id))) {
+    const [row] = (await side.find({ contains: title.slice(0, 16) })).filter(({ cx }) => cx < 270)
+    const said = (await api(`/session/${id}/message?limit=200`)).filter((message) => message.type === "user" && message.text).map((message) => message.text.replace(/[`*_]/g, "").trim().split("\n")[0].slice(0, 22))
+    if (row && said.length && rows.length < most) rows.push({ title: title.slice(0, 20), row, said })
+  }
+  if (rows.length < 4) throw Error(`Only ${rows.length} chats to switch between`)
+  return rows
+}
+const presser = (side) => ({ row }) => side.click({ x: row.x + 30, y: row.cy })
+const chatTexts = async (side) => (await side.texts()).filter(({ box }) => box.x > LEFT && box.x < RIGHT && box.y > TOP && box.y < BOTTOM)
+
 export const scenarios = [{
   name: "back to a chat",
   height: 1100,
   run: async (side, { kind, state, note, shot, wait }) => {
-    await side.waitText("Issues and PRs", { timeoutMs: 30_000 })
-    await wait(4000)
-    const api = async (path) => (await (await fetch(`http://127.0.0.1:${state.server}/api${path}`)).json()).data
-    const ids = Object.values(state.sessions), rows = []
-    for (const { id, title } of (await api("/session?limit=50")).filter((session) => ids.includes(session.id))) {
-      const [row] = (await side.find({ contains: title.slice(0, 16) })).filter(({ cx }) => cx < 270)
-      const said = (await api(`/session/${id}/message?limit=200`)).filter((message) => message.type === "user" && message.text).map((message) => message.text.replace(/[`*_]/g, "").trim().split("\n")[0].slice(0, 22))
-      if (row && said.length && rows.length < 4) rows.push({ title: title.slice(0, 20), row, said })
-    }
-    if (rows.length < 4) throw Error(`Only ${rows.length} chats to switch between`)
-    const press = ({ row }) => side.click({ x: row.x + 30, y: row.cy })
-    const texts = async () => (await side.texts()).filter(({ box }) => box.x > LEFT && box.x < RIGHT && box.y > TOP && box.y < BOTTOM)
+    const rows = await chats(side, { state, wait }, 4), press = presser(side), texts = () => chatTexts(side)
     const wrong = [], drawn = [], times = []
     for (const row of rows) { await press(row); await wait(1500) }
     await side.evaluate(watcher)
@@ -63,5 +68,33 @@ export const scenarios = [{
     if (!kept) wrong.push(`${rows[0].title} lost its place: ${left[0]} became ${found[0]}`)
     await shot("back")
     if (kind !== "react" && wrong.length) throw Error(`Going back to a chat: ${wrong.join("; ")}`)
+  },
+}, {
+  name: "a chat opened for the first time",
+  height: 1100,
+  run: async (side, { kind, state, note, shot, wait }) => {
+    const rows = await chats(side, { state, wait }, 8), press = presser(side)
+    await side.evaluate(watcher)
+    const wrong = [], drawn = []
+    // The app starts with one of them open.
+    const open = (await chatTexts(side)).map(({ text }) => text)
+    for (const row of rows.filter(({ said }) => !said.some((line) => open.some((text) => text.includes(line))))) {
+      await side.page.mouse("mouseMoved", { x: row.row.x + 30, y: row.row.cy })
+      await wait(900)
+      const seen = chatOnly(await watch(side, LEFT, 1300, () => press(row)))
+      const came = arrival(seen)
+      const skeleton = seen.frames.some(([, frame]) => frame.skeleton)
+      const blank = seen.frames.findIndex(([, { items }]) => Object.keys(items).length === 0)
+      const empty = blank < 0 ? 0 : (seen.frames.slice(blank).find(([, { items }]) => Object.keys(items).length > 0)?.[0] ?? 1300) - seen.frames[blank][0]
+      const now = (await chatTexts(side)).map(({ text }) => text)
+      const shown = row.said.some((line) => now.some((text) => text.includes(line)))
+      drawn.push(`${row.title}: ${shown}`)
+      console.log(`${kind.padEnd(5)} first ${row.title}: shows ${came?.first} ms, whole ${came?.last} ms, longest frame ${seen.gap}${skeleton ? ", skeleton" : ""}${empty ? `, empty for ${empty} ms from ${seen.frames[blank][0]}` : ""}, late ${came?.late.slice(0, 5).map(([name, at]) => `${name}@${at}`).join(" | ") || "nothing"}`)
+      if (!shown || !came) wrong.push(`${row.title} never came`)
+      if (skeleton) wrong.push(`${row.title} was a skeleton first`)
+    }
+    note("chats", drawn)
+    await shot("first")
+    if (kind !== "react" && wrong.length) throw Error(`Opening a chat for the first time: ${wrong.join("; ")}`)
   },
 }]

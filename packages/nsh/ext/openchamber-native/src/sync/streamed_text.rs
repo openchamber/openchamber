@@ -220,6 +220,8 @@ impl Store {
     }
 
     pub(super) fn stream_opened(&mut self) -> (bool, bool) {
+        // Histories read before the first handshake missed what happened until now.
+        self.mark_parked_gap(None);
         let running = |ready: bool, transcript: &KitTranscript| ready && transcript.messages.iter().any(|message| open_step(message).is_some());
         let open = self.transcript.as_ref().is_some_and(|transcript| running(self.history_ready, transcript));
         if open { self.mark_main_gap(); } else { self.paging.streamed.restart(); }
