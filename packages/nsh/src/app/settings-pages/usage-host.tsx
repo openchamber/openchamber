@@ -1,14 +1,16 @@
 import { computed } from "nsh";
 
 import { useUsageMachine } from "@/components/sections/usage/useUsageMachine";
+import { useHasPairedMachines, useMachines } from "@/hooks/useMachines";
 import { retryMachine } from "@/lib/locations/nodes-api";
 import { updateDesktopSettings } from "@/lib/persistence";
 import { resolveUsageTone } from "@/lib/quota";
 import { isVSCodeRuntime } from "@/lib/desktop";
+import { useSettingsTarget } from "@/lib/settings/machine-target";
 import { quotaScopeOf, useQuotaAutoRefresh, useQuotaDropdownProviderIds, useQuotaProviders, useQuotaStore } from "@/stores/useQuotaStore";
 import { useUIStore } from "@/stores/useUIStore";
 
-import { select, track } from "../../state/bind";
+import { memo, select, track } from "../../state/bind";
 import { useHook } from "../../state/hooks/use-hook";
 import { UsagePage } from "../../ui/usage-page";
 import { UsageSidebar } from "../../ui/usage-sidebar";
@@ -63,8 +65,20 @@ export function UsagePageHost(props: { testID?: string }) {
 
 export function UsageSidebarHost(props: { onItemSelect?: () => void }) {
   const { model, state, scope } = usageModel();
+  const target = useHook(() => useSettingsTarget("usage"));
+  const machine = memo(() => target().machine);
+  const pending = memo(() => target().pending);
+  const hasMachines = useHook(useHasPairedMachines);
+  const nodes = useHook(useMachines);
+  const machineTarget = {
+    get machine() { return machine(); },
+    get pending() { return pending(); },
+    get hasMachines() { return hasMachines(); },
+    get nodes() { return nodes(); },
+  };
   return (
     <UsageSidebar
+      machineTarget={machineTarget}
       onItemSelect={props.onItemSelect}
       providers={model().providers}
       results={scope().results}

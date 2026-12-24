@@ -27,7 +27,7 @@ export function UsageSidebarFixture() {
                 sidebar.setAttribute("data-testid", id);
                 sidebar.querySelector("h2")?.setAttribute("data-testid", `${id}-title`);
                 sidebar.querySelector('button[aria-label="Refresh usage"]')?.setAttribute("data-testid", `${id}-refresh`);
-                sidebar.querySelectorAll(".group.relative").forEach((row, index) => {
+                sidebar.querySelectorAll("div.group.relative").forEach((row, index) => {
                   const provider = QUOTA_PROVIDERS[index];
                   if (!provider) return;
                   row.setAttribute("data-testid", `${id}-provider-${provider.id}`);

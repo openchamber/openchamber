@@ -29,7 +29,8 @@ describe("UsageSidebar", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("usage-sidebar");
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    const parts = reactLight.nodes.filter((node: { testID: string | null }) => !usageSidebarStates.some(({ id }) => id === node.testID));
+    for (const node of parts) if (node.text) expect(texts).toContain(node.text);
   });
 
   test("lists every provider with the total, and marks the selected one", async () => {
