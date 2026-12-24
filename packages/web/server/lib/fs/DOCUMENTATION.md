@@ -157,7 +157,7 @@ the real `git` to finish that one read, about 250 ms in a 20,000-file checkout.
 to start fewer. The Git service's untracked listing uses it because that listing
 can walk for a minute.
 
-### Why workspace search reads ignored paths per repository
+### Why a file-link click checks the disk and not only the cached listing
 
 `/api/fs/find-by-name` answers file links from one cached `git ls-files` listing
 per folder (`workspace-file-names.ts`). Lookups during render use only that
@@ -167,6 +167,8 @@ files created since, so a click sends `live=true`: its matches are checked on
 disk, and when none exists the folder is listed again, unless that listing
 already started after the click. Only a file known to be gone is dropped. One
 that cannot be checked stays, and opening it reports the reason.
+
+### Why workspace search reads ignored paths per repository
 
 Workspace search runs `git ls-files --others --ignored --exclude-standard
 --directory -z` once per repository in each query. Per-directory `check-ignore`
@@ -393,7 +395,7 @@ Cross-built desktop apps require the target architecture's staged binary because
 
 ### Why bare-name lookups share a workspace listing and not one Git process per name
 
-Git startup and Windows untracked-file walks make repeated name lookups expensive, so concurrent requests share a short-lived workspace listing. A deadline and output-size cap bound the work and retained data; Git failure or a non-repository directory yields no match.
+Git startup and Windows untracked-file walks make repeated name lookups expensive, so concurrent requests share a short-lived workspace listing. A deadline and output-size cap bound the work and retained data. The route answers 500 when no listing succeeds: Git fails, the folder is not a repository, or the listing exceeds either limit. The click then shows "Couldn't open" and not "not found".
 
 ### Why Windows folder reveal uses the default handler and not Explorer selection
 

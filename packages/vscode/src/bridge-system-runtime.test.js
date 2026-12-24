@@ -802,3 +802,43 @@ describe('VS Code system bridge api:provider:renew-account', () => {
     }
   });
 });
+
+describe('VS Code system bridge api:openchamber:update-check', () => {
+  test.each([
+    [
+      'maps the update service answer',
+      {
+        ok: true,
+        appType: 'vscode',
+        latestVersion: '2.11.2',
+        updateAvailable: true,
+        required: false,
+        nextSuggestedCheckInSec: 3600,
+      },
+      { success: true, data: { available: true, nextSuggestedCheckInSec: 3600 } },
+    ],
+    [
+      'rejects an answer without updateAvailable',
+      { ok: true, appType: 'vscode', latestVersion: '2.11.2', nextSuggestedCheckInSec: 3600 },
+      { success: false, error: 'The update service returned an invalid answer' },
+    ],
+    [
+      'keeps an answer with a null interval',
+      { ok: true, appType: 'vscode', latestVersion: '2.11.2', updateAvailable: false, nextSuggestedCheckInSec: null },
+      { success: true, data: { available: false } },
+    ],
+  ])('%s for the webview update check', async (_case, answer, expected) => {
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = mock(async () => Response.json(answer));
+    try {
+      const response = await handleSystemBridgeMessage({
+        id: 'update',
+        type: 'api:openchamber:update-check',
+        payload: { currentVersion: '2.11.0', reportUsage: false },
+      }, undefined, deps);
+      expect(response).toEqual({ id: 'update', type: 'api:openchamber:update-check', ...expected });
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
+});

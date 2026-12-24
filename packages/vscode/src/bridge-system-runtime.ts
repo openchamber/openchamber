@@ -17,6 +17,7 @@ import { handleQuotaLimitResetsBridge } from './bridge-quota-limit-resets';
 import { credentialStatus, deleteCredential, importCursorCredential, normalizeCredential, readCredential, validateCredential, writeCredential, type ManagedProvider } from './quotaCredentials';
 import { getSessionActivitySnapshot } from './sessionActivityWatcher';
 import { sessionNotificationSchema } from './sessionNotifications';
+import { readUpdateCheckAnswer } from './updateCheckAnswer';
 import { getOpenCodeUpgradeStatus, upgradeManagedOpenCode } from './opencode-upgrade-runtime';
 import { normalizeWindowsDriveLetter, pathsEqualWithNormalizedDriveLetter } from './pathUtils';
 import { resolveWorkspaceFolders } from './workspaceResolver';
@@ -348,8 +349,7 @@ export async function handleSystemBridgeMessage(
           return { id, type, success: false, error: text || `Update check failed with ${response.status}` };
         }
 
-        const data = await response.json();
-        return { id, type, success: true, data };
+        return { id, type, ...await readUpdateCheckAnswer(response) };
       } catch (error) {
         const errorMessage = error instanceof Error ? error.message : String(error);
         return { id, type, success: false, error: errorMessage };
