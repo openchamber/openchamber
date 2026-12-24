@@ -1125,7 +1125,19 @@ def prepare_host(place):
     print(f"Compiled the test host in {took:.0f}s", flush=True)
 
 
-def runner(place, args, tip, native):
+CHOOSES = "NSH_TEST_CHOICE"
+
+
+def chosen(place):
+    """The test files that belong to this edit, or the runner's code if it could not tell. Reading the record takes a second, so
+    this waits for no memory."""
+    choice = place.folder / "choice.json"
+    choice.unlink(missing_ok=True)
+    code = runner(place, ["--affected"], place.read()["tip"], False, choice)
+    return code or json.loads(choice.read_text())
+
+
+def runner(place, args, tip, native, choice=None, *more):
     changes = place.folder / "changes.json"
     # An unlanded kit may write only in its own place.
     env = [f"NSH_TEST_ASK={int(not OWN)}", f"NSH_TEST_TIP={tip}", f"NSH_TEST_CHANGES={changes}", f"NSH_TEST_SHELL={int(bool(place.read().get('shell')))}"]
@@ -1155,6 +1167,9 @@ def runner(place, args, tip, native):
         prepare_host(place)
     if MIRRORED.exists() and "--jobs" not in args:
         args = ["--jobs", str(LENT_JOBS), *args]
+    if choice:
+        return place.run(shlex.join([*env, f"{CHOOSES}={choice}", "python3", "-B", "tools/nsh-lab/loop/tests/run.py", *args]))
+    env += more
     if "--answered" not in args or not getattr(place, "reserved", None):
         wait_for_memory("test", place)
     started = time.time()
@@ -1181,8 +1196,16 @@ def size_of(files):
 
 def test(place, files):
     (place.folder / "verdict.json").unlink(missing_ok=True)
-    whole, begun = True, time.time()
-    if not files or files == ["--wide"]:
+    whole, begun, more = True, time.time(), []
+    if not files and place.run(f"grep -q {CHOOSES} tools/nsh-lab/loop/tests/run.py") == 0:
+        files, more = chosen(place), ["NSH_TEST_CHOSEN=1"]
+        if not isinstance(files, list):
+            return files
+        if not files:
+            print("Your edit reaches no NSH test", flush=True)
+            finished(place, 0)
+            return 0
+    elif not files or files == ["--wide"]:
         files = ["--affected", *files]
     place.size = {"test": size_of(files)}
     failed = 0
@@ -1200,14 +1223,14 @@ def test(place, files):
     nsh = [file for file in files if not file.startswith("packages/ui/")]
     with compiling(place, *TEST_HOST) if nsh else contextlib.nullcontext(False) as compiled:
         if nsh and place.run("test -f tools/nsh-lab/loop/tests/run.py") == 0:
-            failed = runner(place, nsh, place.read()["tip"], compiled)
+            failed = runner(place, nsh, place.read()["tip"], compiled, None, *more)
             if failed == ASKS:
                 [*_, report] = sorted(reports(place, begun))
                 clean_answers(place, report)
                 failed = runner(place, [*nsh, "--answered", str(report)], place.read()["tip"], False)
             whole = failed in (0, 1, 5) and bool(reports(place, begun))
             # A test stops at its first wrong box. The author gets them all at once, also those of a known failure.
-            if whole and len(nsh) <= 3 and (red := failures(reports(place, begun))) and differences(place, "--tests", *red) == KILLED:
+            if whole and (more or len(nsh) <= 3) and (red := failures(reports(place, begun))) and differences(place, "--tests", *red) == KILLED:
                 print("Only the table of differences is missing. The test results above are complete.", flush=True)
             files = [file for file in files if file not in nsh]
         arrived("test", place)  # Tests of packages/ui take a second and wait for no room.

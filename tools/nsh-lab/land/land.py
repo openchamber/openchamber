@@ -76,7 +76,7 @@ REVERTS = 3
 # Only tests read these, and React's stored layouts and pictures. The app is compiled with some of the fixtures.
 UNDRAWN = re.compile(r"\.md$|\.test\.tsx?$|^packages/nsh/tests/(?!fixtures/)|^packages/nsh/tools/test-layouts/|^packages/nsh/units/[^/]+/react\.")
 REVERTED = re.compile(r"^This takes back [0-9a-f]{40}\.", re.M)
-OWN_TESTS = "the tests of the loop"
+OWN_TESTS, CHOSEN = "the tests of the loop", "the tests that loop test chooses"
 PAIR_OPTIONS = "only", "sides", "theme", "before", "on"  # Not --held: such a pair is no proof.
 SUBJECT = re.compile(r"(feat|fix|perf|refactor|docs|test|build|ci|chore|style|revert)(\([a-z0-9,/ -]+\))?!?: \S.*")
 
@@ -1526,6 +1526,8 @@ def finish(args):
         remember(set())
     # The same file has three names: from here, from the top of the copy and from packages/nsh.
     tests = {(str((here / file).resolve().relative_to(copy)) if (here / file).exists() else file).removeprefix("packages/nsh/") for file in args.test or []}
+    if not tests and any(path.startswith("packages/") or path in ("bun.lock", "package.json") for path in changed):
+        tests = {CHOSEN}
     if tests and tests <= known:
         print("== test: passed for these files already", flush=True)
     elif tests:
@@ -1533,13 +1535,16 @@ def finish(args):
             # Should they fail now, the earlier pass counts no more.
             known -= tests
             write_json(passed, sorted(known))
-        code = step("test", loop("test", *args.test), {1, 2, 4})
+        code = step("test", loop("test", *args.test or []), {1, 2, 4} if args.test else {1, 2})
         if code == 5:
             raise Refused("A test fails now and then, or failed in every run here while the clean commit passes sometimes. Nothing was submitted. Run its file several times "
-                          "and compare how often it fails. If your edit is not the cause, go on with this command without that file.")
-        if code:
+                          "and compare how often it fails. If your edit is not the cause, go on with this command and name the other files with --test. If there is no other, use `land submit`.")
+        if code == 4:
+            print("Nothing says yet which tests this change reaches, so none ran. The record after the landing runs them.", flush=True)
+        elif code:
             raise Refused("The test did not finish, which says nothing about your change. Nothing was submitted. Run the same command again.")
-        remember(tests)
+        else:
+            remember(tests)
     code = step("types, lint, comments, file sizes", loop("gate", tree), {10})
     if code and args.no_submit:
         raise Refused("The checks did not finish, which says nothing about your change. Run the same command again.")
@@ -1826,7 +1831,7 @@ def main():
     goal.add_argument("-m", "--message", help="commit message")
     goal.add_argument("--no-submit", action="store_true", help="stop before the submit, when somebody else lands the change")
     whole.add_argument("--same-drawing", help="as for submit")
-    whole.add_argument("--test", nargs="+", metavar="FILE", help="the test files of this change")
+    whole.add_argument("--test", nargs="+", metavar="FILE", help="the test files of this change. Without it those that `loop test` chooses")
     whole.add_argument("--pair", metavar="SCENARIO", help="the scenario of `loop pair`. Without it the last pair of this copy has to count")
     for name in PAIR_OPTIONS:
         whole.add_argument(f"--{name}", help="as for `loop pair`")

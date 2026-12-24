@@ -54,7 +54,7 @@ if sys.argv[1] in ("test", "pair"):
     if sys.argv[1] == "test":
         if "shelled" in words:
             (Path(git("rev-parse", "--absolute-git-dir")) / f"nsh-loop-{Path.cwd().name}.json").write_text('{"shell": true}')
-        sys.exit(1 if "red" in words else 5 if "flaky" in words else 3 if "killed" in words else 0)
+        sys.exit(1 if "red" in words else 5 if "flaky" in words else 3 if "killed" in words else 4 if (home / "no-record").exists() else 0)
     if "lost" in words:
         sys.exit(1)
     git("add", "-A")
@@ -774,6 +774,14 @@ if "sh" in sys.argv:
         for _ in range(2):
             self.assertIn("test shelled.test.ts", self.finish_with("whole", None, *both, "shelled.test.ts")[2])
 
+    def test_without_a_record_the_tests_wait_and_do_not_count_as_passed(self):
+        self.pairs()
+        (self.home / "no-record").touch()
+        pair = ["--no-submit", "--pair", "a.mjs"]
+        code, said, steps = self.finish_with("whole", "new", *pair)
+        self.assertEqual((code, steps), (0, ["test", "gate", "pair a.mjs"]), said)
+        self.assertEqual(self.finish_with("whole", None, *pair)[2], ["test", "gate"])
+
     def test_a_pair_with_all_sides_counts_for_any_machine(self):
         self.pairs()
         pair = ["--no-submit", "--pair", "a.mjs"]
@@ -793,8 +801,8 @@ if "sh" in sys.argv:
                 ("Stopped at: test", "new", ["--test", "red.test.ts", "--pair", "a.mjs"], ["test red.test.ts"]),
                 ("fails now and then", "new", ["--test", "flaky.test.ts", "--pair", "a.mjs"], ["test flaky.test.ts"]),
                 ("says nothing about your change", "new", ["--test", "killed.test.ts", "--pair", "a.mjs"], ["test killed.test.ts"]),
-                ("Stopped at: types, lint", "LINT", ["--pair", "a.mjs"], ["gate"]),
-                ("did not come to its end", "new", ["--pair", "lost.mjs"], ["gate", "pair lost.mjs"]),
+                ("Stopped at: types, lint", "LINT", ["--pair", "a.mjs"], ["test", "gate"]),
+                ("did not come to its end", "new", ["--pair", "lost.mjs"], ["test", "gate", "pair lost.mjs"]),
                 ("reported differences", "new", ["--pair", "differs.mjs"], ["gate", "pair differs.mjs"]),
                 ("Your last pair reported differences", None, [], []),
                 ("There is no scenario", "new", ["--pair", "none.mjs"], []),

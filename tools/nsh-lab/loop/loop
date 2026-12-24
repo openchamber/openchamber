@@ -8,7 +8,7 @@
   loop saved [--delete ID|--all]  list or delete places preserved by update
   loop pin NAME                 remember this version for pair --before NAME
   loop bisect GOOD BAD SCENARIO find the first change that differs from React
-  loop test [--wide|--all|FILE...]  run the 40 affected test files closest to the edit; --wide runs every affected one
+  loop test [--wide|--all|FILE...]  run the own tests of the components you edited, for shared code the 40 closest; --wide runs every affected one
   loop compare UNIT... [--all]  everything in which these units differ from React, in one table
   loop types                    type-check
   loop pair SCENARIO [...]      play a scenario in React and NSH, print what is the same and what differs

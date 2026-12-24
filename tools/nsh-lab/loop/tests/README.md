@@ -1,6 +1,10 @@
 # NSH headless tests on BB
 
-From a landing copy, run `loop test` for the affected files closest to your edit, 40 at most, `loop test tests/ui/button.test.tsx` for one file, `loop test --wide` for every affected file or `loop test --all` for a full run. The command says how many files it left out. The record after your landing runs those once. Paths may also start with `packages/nsh/`. While the tip has no baseline yet, `loop test` [compares with the last record before it](#a-tip-without-a-record).
+From a landing copy, run `loop test` for the tests of your edit, `loop test tests/ui/button.test.tsx` for one file, `loop test --wide` for every affected file or `loop test --all` for a full run. The command says how many files it left out. The next record of the branch runs those.
+
+`loop test` without a name runs the own tests of each component you edited: they have its name. If a part of a component has no test, it runs those of the files that import it. A source that more than five files import is shared code, and so are our Rust, patches and themes. For these it runs the closest of all affected files, 40 at most.
+
+Paths may also start with `packages/nsh/`. While the tip has no baseline yet, `loop test` [compares with the last record before it](#a-tip-without-a-record).
 
 | Label | Meaning | Exit code |
 | --- | --- | --- |

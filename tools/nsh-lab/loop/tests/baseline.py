@@ -9,7 +9,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
-from collections import Counter
+from collections import Counter, defaultdict
 
 
 def read(folder, revision):
@@ -90,6 +90,10 @@ RUNNER = {f"tools/nsh-lab/loop/tests/{name}" for name in ("baseline.py", "engine
 SAMPLE = 48
 # How many files `loop test` runs by itself. In 22 of 27 landings that broke a test, one of these 40 showed it.
 CLOSEST = 40
+# A source that more files than this import is shared code. Nineteen of twenty components have fewer.
+IMPORTERS = 5
+IMPORT = re.compile(r"""(?:from|import)\s*\(?\s*["'](\.[^"']+)["']""")
+SRC = Path("packages/nsh/src")
 
 
 def spread(files, number):
@@ -99,12 +103,55 @@ def spread(files, number):
     return [ordered[index * len(ordered) // number] for index in range(number)]
 
 
+def importers():
+    """Which sources of the app import a source, by its path without the ending."""
+    found = defaultdict(set)
+    for path in SRC.rglob("*.ts*"):
+        for target in IMPORT.findall(path.read_text(errors="replace")):
+            name = re.sub(r"(/index)?(\.[jt]sx?)?$", "", os.path.normpath(path.parent / target))
+            found[name].add(str(path))
+    return found
+
+
+def aliased():
+    """The sources that stand in for a package. Everybody imports them by its name, also packages/ui."""
+    config = SRC.with_name("nsh.json")
+    names = json.loads(config.read_text()).get("resolve", {}).get("alias", {}).values() if config.exists() else ()
+    return {os.path.normpath(config.parent / name) for name in names if isinstance(name, str) and name.startswith("./")}
+
+
+def components(files, changes):
+    """The own tests of every changed path that belongs to one component: they have its name. A part of a component without a test
+    has those of the files that import it. Shared code is not in the answer."""
+    stem = lambda path: Path(path).name.split(".")[0]
+    tests, used, stand_ins, found = defaultdict(set), None, aliased(), {}
+    for file in files:
+        tests[stem(file)].add(file)
+    for path in changes:
+        parts = Path(path).parts
+        if path in files:
+            found[path] = {path}
+        elif parts[:3] == ("packages", "nsh", "units") and len(parts) > 4:
+            found[path] = tests[parts[3]]
+        elif parts[:4] == ("packages", "nsh", "harness", "fixtures"):
+            found[path] = tests[stem(path)]
+        elif Path(path).is_relative_to(SRC) and path not in stand_ins:
+            used = importers() if used is None else used
+            readers = used[re.sub(r"(/index)?\.tsx?$", "", path)] - {path}
+            if len(readers) <= IMPORTERS:
+                found[path] = tests[stem(path)] or set().union(*(tests[stem(reader)] for reader in readers))
+    return {path: own for path, own in found.items() if own}
+
+
 def closest(files, baseline, changes, number=CLOSEST):
-    """The files most likely to show what these changes broke. Every changed path takes turns, the one with the fewest tests
-    first: its own test, the one of the same name, then those that read most of the edit and little else."""
+    """The files most likely to show what these changes broke. A component runs its own tests only, for looks it is `loop compare`
+    that tells. The paths of shared code take turns, the one with the fewest tests first: its own test, the one of the same name,
+    then those that read most of the edit and little else."""
     deps = {file: set(baseline.get(file, {}).get("deps", ())) for file in files}
     readers = {path: [file for file in files if file == path or path in deps[file]] for path in changes}
     readers = {path: found for path, found in readers.items() if found}
+    own = components(files, changes)
+    readers.update({path: sorted(tests) for path, tests in own.items()})
     weight = Counter()
     for found in readers.values():
         for file in found:
@@ -114,7 +161,11 @@ def closest(files, baseline, changes, number=CLOSEST):
              for path, found in sorted(readers.items(), key=lambda item: (len(item[1]), item[0]))]
     order = dict.fromkeys(row[place] for place in range(max(map(len, turns), default=0)) for row in turns if place < len(row))
     # Some changes, such as our Rust, reach tests that don't name them.
-    order.update(dict.fromkeys(spread(files - order.keys(), number)))
+    others = set(changes) - own.keys()
+    rest = affected({file for file in files if file in baseline and not incomplete(baseline[file])}, baseline, others)
+    if any(path.startswith("packages/") and path.endswith(SCRIPTS) and path not in readers for path in others):
+        rest |= files - baseline.keys()  # What landed since the record may be the only reader.
+    order.update(dict.fromkeys(spread(rest - order.keys(), number)))
     return set(list(order)[:number])
 
 

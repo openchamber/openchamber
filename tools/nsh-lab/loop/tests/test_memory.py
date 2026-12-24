@@ -139,6 +139,18 @@ class MemoryTests(unittest.TestCase):
                 self.assertEqual(compiles(*self.worker.DECLARATIONS)["rust"], size, path)
                 self.worker.shutil.rmtree(self.root / "files")
 
+    def test_a_run_without_names_reserves_for_the_files_it_chose(self):
+        for files, size in ((["a.test.tsx"], 1), ([f"{number}.test.tsx" for number in range(11)], 3), ([], None), (4, None)):
+            place, sizes = mock.MagicMock(), []
+            place.run.return_value = 0
+            with mock.patch.object(self.worker, "chosen", return_value=files), mock.patch.object(self.worker, "compiling", lambda *_: contextlib.nullcontext(False)), \
+                    mock.patch.object(self.worker, "runner", side_effect=lambda place, names, *_: sizes.append((names, place.size["test"])) or 3), \
+                    mock.patch.object(self.worker, "arrived"), mock.patch.object(self.worker, "finished"), contextlib.redirect_stdout(io.StringIO()):
+                place.folder = Path("/nowhere")
+                code = self.worker.test(place, [])
+            self.assertEqual(sizes, [(files, size)] if size else [])
+            self.assertEqual(code, 3 if size else files or 0)
+
     def test_one_that_once_took_everything_still_starts(self):
         self.past("test", *((f"p{n}", 1, 1, 1) for n in range(9)), ("chat", 28, 2, 7))
         need = self.line.row("test", "chat")["need"]

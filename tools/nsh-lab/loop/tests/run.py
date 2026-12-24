@@ -423,7 +423,7 @@ def main():
         answer(asked, args, directory)
         return 0
     asks, answered = os.environ.get("NSH_TEST_ASK") == "1" and not args.answered and not args.record, Path(args.answered) if args.answered else None
-    say = print if not answered else lambda *_, **__: None  # The first part has said all this.
+    say = print if not answered and os.environ.get("NSH_TEST_CHOSEN") != "1" else lambda *_, **__: None  # The first part has said all this.
     baseline = read(folder, tip)
     # The landing gate runs outside the loop's folders, so this never stops it. It has its own answer to a skipped parent.
     skipped = tip and not baseline and not args.record and (TOOLS.parent / "tips" / tip / "skipped").exists()
@@ -484,10 +484,16 @@ def main():
         finish(folder, args, complete, report, baseline, files)
         return 0
     if args.affected and not args.wide and len(near := closest(selected, recorded or baseline, changes)) < len(selected):
-        say(f"Your edit reaches {len(selected)} files. This runs the {len(near)} closest; the record after your landing runs the others once. "
-              "To run them all now: loop test --wide", flush=True)
+        if near:
+            say(f"Your edit reaches {len(selected)} files. This runs {len(near)}: the own tests of the components you edited, and for shared code the closest ones. "
+                "The next record runs the others. To run them all now: loop test --wide", flush=True)
         selected = near
-    say(f"Running {len(selected)} of {len(files)} files", flush=True)
+    if selected:
+        say(f"Running {len(selected)} of {len(files)} files", flush=True)
+    if choice := os.environ.get("NSH_TEST_CHOICE"):
+        # The worker reserves memory for this many files, and then names them.
+        write(Path(choice), sorted(selected))
+        return 0
     # Start the longest files first so one chat test doesn't hold up the rest at the end.
     order = sorted(selected, key=lambda f: (-(recorded or baseline).get(f, {}).get("seconds", 0), "/tests/app/" not in f, f))
     copy = Path(os.environ.get("LOOP_WORK", ROOT)).name

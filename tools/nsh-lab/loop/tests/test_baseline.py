@@ -1,3 +1,4 @@
+import json
 import os
 import subprocess
 import sys
@@ -20,9 +21,9 @@ class BaselineTests(unittest.TestCase):
         self.assertEqual(now[-1]["failure"]["message"], "Test did not run: press")
 
     def test_the_closest_tests_come_first_and_every_changed_file_gets_some(self):
-        rows = {f"tests/app/wide{number}.test.tsx": dict(results=[], deps=["src/button.tsx", "src/chat.tsx", *map(str, range(50))]) for number in range(100)}
-        rows["tests/ui/button.test.tsx"] = dict(results=[], deps=["src/button.tsx"])
-        rows["tests/ui/chat.test.tsx"] = dict(results=[], deps=["src/chat.tsx", "1"])
+        rows = {f"tests/app/wide{number}.test.tsx": dict(results=[dict(name="case")], deps=["src/button.tsx", "src/chat.tsx", *map(str, range(50))]) for number in range(100)}
+        rows["tests/ui/button.test.tsx"] = dict(results=[dict(name="case")], deps=["src/button.tsx"])
+        rows["tests/ui/chat.test.tsx"] = dict(results=[dict(name="case")], deps=["src/chat.tsx", "1"])
         found = closest(set(rows), rows, {"src/button.tsx", "src/chat.tsx", "tests/ui/edited.test.tsx"}, 4)
         self.assertLessEqual({"tests/ui/button.test.tsx", "tests/ui/chat.test.tsx"}, found)
         self.assertEqual(len(found), 4)
@@ -31,7 +32,44 @@ class BaselineTests(unittest.TestCase):
         self.assertIn("tests/ui/edited.test.tsx", closest(files, rows, {"src/button.tsx", "tests/ui/edited.test.tsx"}, 2))
         # Nothing names our Rust, so the choice is spread over the whole suite.
         self.assertEqual(len(closest(set(rows), rows, {"packages/nsh/ext/a.rs"}, 40)), 40)
-        self.assertEqual(closest(set(rows), rows, {"src/button.tsx"}, 500), set(rows))
+        self.assertEqual(closest(set(rows), rows, {"src/button.tsx"}, 500), set(rows) - {"tests/ui/chat.test.tsx"})
+
+    def test_a_component_runs_its_own_tests_and_shared_code_the_closest(self):
+        self.addCleanup(os.chdir, os.getcwd())
+        with tempfile.TemporaryDirectory() as folder:
+            os.chdir(folder)
+            ui = Path("packages/nsh/src/ui")
+            ui.mkdir(parents=True)
+            texts = {"card": 'import { Row } from "./card-row";\nimport { Button } from "./button";', "card-row": "", "button": "",
+                     **{f"page{number}": 'import { Button } from "./button"; const Card = import("./card");' for number in range(6)}}
+            for name, text in texts.items():
+                (ui / f"{name}.tsx").write_text(text)
+            test = lambda name: f"packages/nsh/tests/ui/{name}.test.tsx"
+            source = lambda name: str(ui / f"{name}.tsx")
+            rows = {test(name): dict(results=[dict(name="case")], deps=[*map(source, texts), f"packages/nsh/units/{name}/react.layout.json", f"packages/nsh/harness/fixtures/{name}.tsx"])
+                    for name in texts if name != "card-row"}
+            files = {*rows, test("landed-since")}
+            own = lambda *changes: closest(affected(files, rows, set(changes)), rows, set(changes))
+            self.assertEqual(own(source("page1")), {test("page1")})
+            self.assertEqual(own(source("page1"), test("page1"), "packages/nsh/units/page2/react.layout.json", "notes.md"), {test("page1"), test("page2")})
+            self.assertEqual(own("packages/nsh/harness/fixtures/page3.tsx"), {test("page3")})
+            # Part of a component. It has no test of its own.
+            self.assertEqual(own(source("card-row")), {test("card")})
+            # Seven files import the button and six the card.
+            self.assertLessEqual(set(rows), own(source("button")))
+            self.assertLessEqual(set(rows), own(source("card")))
+            # A test that one helper reaches brings no others along.
+            rows[test("page4")]["deps"].append("packages/nsh/tests/helpers/one.ts")
+            self.assertEqual(own(source("page1"), "packages/nsh/tests/helpers/one.ts"), {test("page1"), test("page4")})
+            # Nothing knows who reads a file that landed after the record.
+            (ui / "fresh.tsx").write_text("")
+            self.assertEqual(own(source("fresh")), {test("landed-since")})
+            self.assertEqual(own("notes.md"), set())
+            # Everybody imports this one by the name of a package.
+            Path("packages/nsh/nsh.json").write_text(json.dumps(dict(resolve=dict(alias=dict(sonner="./src/ui/page2.tsx")))))
+            self.assertLessEqual(set(rows), own(source("page2")))
+            # Our Rust is under every test.
+            self.assertLessEqual(set(rows), own(source("page1"), "packages/nsh/ext/a.rs"))
 
     def test_failures_are_per_case_and_cause_with_multiplicity(self):
         previous = [failure("clicked"), failure("error", "[file]")]
