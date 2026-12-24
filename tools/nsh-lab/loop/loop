@@ -301,6 +301,8 @@ def on_second(kind, root, where, work, places=(), promised=False):
 RUST = re.compile(r"packages/nsh/(?:nsh\.json|nsh-rust\.lock|scripts/nsh|scripts/nsh-patches\.sh|(?:ext|patches)/(?!.*(?:\.md|\.d\.ts|/Cargo\.lock)$).*)")
 # More test files than this go to the server, which has room for twice as many at once.
 FEW = 40
+# Makes a test run wait for the clean base and repeat new failures, as in worker.py. An author at work gets one run of each file.
+SURE = "--sure"
 
 
 def edits(root):
@@ -317,7 +319,8 @@ def only_server(name, verb, arguments, changed):
         return "it has an edit of our Rust or the engine"
     if verb not in ("test", "types"):
         return None
-    if verb == "test" and (not arguments or any(argument.startswith("-") for argument in arguments) or len(arguments) > FEW):
+    named = [argument for argument in arguments if argument != SURE]
+    if verb == "test" and (not named or any(argument.startswith("-") for argument in named) or len(named) > FEW):
         return f"only runs of 1 to {FEW} named test files go there"
     state = Path(git("rev-parse", "--absolute-git-dir")) / f"nsh-loop-{name}.json"
     if state.exists() and json.loads(state.read_text()).get("shell", True):
@@ -665,6 +668,8 @@ def main():
         arguments[index] = scenario.name
     if verb == "test":
         arguments = [str((caller / file).resolve().relative_to(root)) if (caller / file).exists() else file for file in arguments]
+        if "NSH_LAND_FINISH" in os.environ:
+            arguments = [*(argument for argument in arguments if argument != SURE), SURE]
     if verb == "pair":
         arguments.extend(["--receipt", uuid.uuid4().hex])
     os.chdir(root)
@@ -742,7 +747,7 @@ def main():
         kind = "types_ui" if verb == "types" and any(path.startswith("packages/ui/") for path in changed or []) else verb
         tree = tree_now()  # Once: the author goes on editing while this waits.
         code = either(kind, root, where, lambda to: alone(name, root, verb, arguments, to, tree), lambda: send(name, root, [verb, *arguments], version=tree),
-                      [len(arguments)] if verb == "test" else [])
+                      [sum(argument != SURE for argument in arguments)] if verb == "test" else [])
         if verb == "test" and not own and "NSH_LAND_FINISH" not in os.environ and not all(file.startswith(("unit:", "packages/ui/")) for file in arguments or [""]):
             # At the end, because agents read the last lines.
             print("While you edit: `loop compare UNIT` shows every difference in looks. You need no test run for the landing: `land finish` runs the NSH tests of your edit.", flush=True)

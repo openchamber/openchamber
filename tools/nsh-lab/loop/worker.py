@@ -908,7 +908,7 @@ def wait_for_memory(kind, place, **more):
     """Without this all big commands start at once, and the kernel then kills a hundred processes of everybody. Test files have a
     pool of their own. Says why it waits on stderr, because `ports` prints for the client."""
     units = [f"{place.unit}{part}" for part in {"pair": ("_command", *(f"-stand-{side}" for side in SIDES)), "pages": ("-pages",), "probe": ("_command", PROBING, *(f"-stand-{side}" for side in SIDES))}.get(kind, ("_command",))]
-    if kind == "test":
+    if kind == "test" and not getattr(place, "once", False):  # The background asks the clean base under a ticket of its own.
         units.append(f"nsh-loop-{clean_name(place)}_command")
     # The client says what it would ask the second machine for, if its command may run there: "TIP KIND FILES".
     offer = os.environ.get("NSH_LOOP_OFFER", "").split()
@@ -1245,11 +1245,23 @@ def size_of(files):
     return 1 if named <= 3 else 2 if named <= 10 else 3
 
 
+# With it `loop test` waits until each failure is known to be the author's or not.
+SURE = "--sure"
+
+
 def test(place, files):
     (place.folder / "verdict.json").unlink(missing_ok=True)
-    whole, begun, more = True, time.time(), []
+    # An author at work sees each failure after one run. Until 24 December every red run waited for the clean base and for two repeats,
+    # 125 s at the median after a first pass of 26 s. What decides about a landing still does.
+    sure, files = SURE in files, [file for file in files if file != SURE]
+    whole, begun, more, asked = True, time.time(), [] if sure else ["NSH_TEST_ONCE=1"], []
+    silent = []
+    chose = False
+    if not sure and place.run("grep -q NSH_TEST_ONCE tools/nsh-lab/loop/tests/run.py"):
+        sure, more = True, []  # An older checkout repeats failures anyway.
+    place.once = not sure
     if not files and place.run(f"grep -q {CHOOSES} tools/nsh-lab/loop/tests/run.py") == 0:
-        files, more = chosen(place), ["NSH_TEST_CHOSEN=1"]
+        files, more, chose = chosen(place), [*more, "NSH_TEST_CHOSEN=1"], True
         if not isinstance(files, list):
             return files
         if not files:
@@ -1277,15 +1289,21 @@ def test(place, files):
             failed = runner(place, nsh, place.read()["tip"], compiled, None, *more)
             if failed == ASKS:
                 [*_, report] = sorted(reports(place, begun))
-                clean_answers(place, report)
-                failed = runner(place, [*nsh, "--answered", str(report)], place.read()["tip"], False)
+                if sure:
+                    clean_answers(place, report)
+                else:
+                    asked, silent = answers_so_far(place, report)
+                failed = runner(place, [*nsh, "--answered", str(report)], place.read()["tip"], False, None, *([] if sure else ["NSH_TEST_ONCE=1"]))
             if line.no_result(place):  # What came out differently is no race then, and the next record would take it for one.
                 for note in (ROOT / "test-reports" / place.name).glob("*/racy.json"):
                     note.unlink(missing_ok=True)
             whole = failed in (0, 1, 5) and bool(reports(place, begun))
             # A test stops at its first wrong box. The author gets them all at once, also those of a known failure.
-            if whole and (more or len(nsh) <= 3) and (red := failures(reports(place, begun))) and differences(place, "--tests", *red) == KILLED:
+            if whole and (chose or len(nsh) <= 3) and (red := failures(reports(place, begun))) and differences(place, "--tests", *red) == KILLED:
                 print("Only the table of differences is missing. The test results above are complete.", flush=True)
+            if failed in (1, 5) and not sure:
+                print("Every file ran once. " + (f"Whether {len(asked)} of them fail without your edit too is not known yet: the clean base runs them in the background, and a later run "
+                                                 "has the answer. " if asked else "") + (f"{len(silent)} of these gave no answer there before. " if silent else "") + f"loop test {SURE} FILE waits for the clean base and repeats new failures, as land finish does.", flush=True)
             files = [file for file in files if file not in nsh]
         arrived("test", place)  # Tests of packages/ui take a second and wait for no room.
         for file in files:
@@ -1321,16 +1339,73 @@ def failures(folders):
     return sorted(found)[:3]
 
 
-def clean_answers(place, report):
-    """Runs the files that failed for the author on the clean base, unless somebody did on this base already. Without an answer they
-    stay UNKNOWN. A whole record per base would cost five processor hours, and a run asks about one file, seldom more than six."""
-    os.environ.pop("NSH_LOOP_OFFER", None)  # The second machine would start the whole command again.
-    tip, asked = place.read()["tip"], json.loads((report / "ask.json").read_text())
+def kept_answers(tip, asked):
+    """Where the answers of the clean base to these files are, and those that are there."""
     folder, rows = ROOT / "test-answers" / tip, {}
     folder.mkdir(parents=True, exist_ok=True)
     kept = {file: folder / f"{hashlib.sha256(file.encode()).hexdigest()[:20]}.json" for file in sorted(asked)}
+    for file, path in kept.items():
+        with contextlib.suppress(FileNotFoundError, ValueError):
+            row = json.loads(path.read_text())
+            # Runs that were killed can leave a file that races with too few to call a failure flaky.
+            if not asked[file]["flaky"] or sum(times for times, _ in row.get("seen", [])) > 2:
+                rows[file] = row
+    return kept, rows
+
+
+def answers_so_far(place, report):
+    """Gives the author at work the answers that are there, and lets the clean base run the other files meanwhile. Returns these, and
+    which of them did not come to an end there before."""
+    tip, asked = place.read()["tip"], json.loads((report / "ask.json").read_text())
+    kept, rows = kept_answers(tip, asked)
+    build.write(place.folder / "answers.json", json.dumps(rows))
+    if missing := {file: row for file, row in asked.items() if file not in rows}:
+        questions = ROOT / "test-answers" / tip / f".{clean_name(place)}-{time.time_ns()}.ask"
+        build.write(questions, json.dumps(missing))
+        for _ in range(3):
+            try:
+                unit(f"{place.unit}_asking", sys.executable, "-B", str(KIT / "worker.py"), "--ask-clean", place.name)
+                break
+            except subprocess.CalledProcessError:  # It still works, and takes these too, unless it was about to end.
+                time.sleep(1)
+                if not questions.exists():
+                    break
+    return sorted(missing), sorted(file for file in missing if kept[file].with_suffix(".silent").exists())
+
+
+def ask_clean(name):
+    """The background part. In the line it stands for itself, under the name of the clean place: the author's own command is over."""
+    place = Place(WORK / name, name)
+    while waiting := sorted((ROOT / "test-answers").glob(f"*/.{clean_name(place)}-*.ask"), key=lambda path: path.name):
+        asked = json.loads(waiting[-1].read_text())  # The newest: the author may have moved on.
+        tip = waiting[-1].parent.name
+        for path in waiting:
+            if path.parent.name == tip:
+                asked = {**json.loads(path.read_text()), **asked}
+            path.unlink()
+        holder = Place(WORK / clean_name(place), clean_name(place))
+        holder.size, holder.came = {"test": size_of(asked)}, True  # It was promised no room on the second machine.
+        try:
+            rows = ask_base(place, tip, asked, holder)
+        finally:
+            line.leave(holder)
+        for file, path in kept_answers(tip, asked)[0].items():
+            if file not in rows:
+                path.with_suffix(".silent").touch()
+
+
+def clean_answers(place, report):
+    """Runs the files that failed for the author on the clean base, unless somebody did on this base already. Without an answer they
+    stay UNKNOWN. A whole record per base would cost five processor hours, and a run asks about one file, seldom more than six."""
+    tip, asked = place.read()["tip"], json.loads((report / "ask.json").read_text())
     print(f"{len(asked)} of your files failed, and nothing says yet how they end on the clean base {tip[:9]}. They run there now, without your edits, "
           "or their answer is there from somebody else", flush=True)
+    build.write(place.folder / "answers.json", json.dumps(ask_base(place, tip, asked)))
+
+
+def ask_base(place, tip, asked, holder=None):
+    os.environ.pop("NSH_LOOP_OFFER", None)  # The second machine would start the whole command again.
+    kept, _ = kept_answers(tip, asked)
     with contextlib.ExitStack() as locks:
         for path in kept.values():
             # In one order, so that nobody waits in a circle. Who has to wait for another copy's run gives its room up.
@@ -1339,24 +1414,19 @@ def clean_answers(place, report):
                 if not free:
                     line.leave(place)
             locks.enter_context(build.locked(lock))
-        for file, path in kept.items():
-            with contextlib.suppress(FileNotFoundError, ValueError):
-                row = json.loads(path.read_text())
-                # Runs that were killed can leave a file that races with too few to call a failure flaky.
-                if not asked[file]["flaky"] or sum(times for times, _ in row.get("seen", [])) > 2:
-                    rows[file] = row
+        _, rows = kept_answers(tip, asked)
         missing = {file: asked[file] for file in asked if file not in rows}
         if missing:
             found = {}
             try:
-                found = clean_run(place, tip, missing)
+                found = clean_run(place, tip, missing, *([holder] if holder else []))
             except (SystemExit, OSError, subprocess.SubprocessError) as error:
                 print(f"The clean base could not be asked: {error}", flush=True)
             for file, row in found.items():
                 build.write(kept[file], json.dumps(row))
                 rows[file] = row
-    build.write(place.folder / "answers.json", json.dumps(rows))
     print(f"{len(asked) - len(missing)} answers were there, {len(missing)} files ran on the clean base" + (f", {len(asked) - len(rows)} of them gave no answer" if len(rows) < len(asked) else ""), flush=True)
+    return rows
 
 
 def clean_name(place):
@@ -1364,10 +1434,14 @@ def clean_name(place):
     return f"test_{hashlib.md5(place.name.encode()).hexdigest()}"
 
 
-def clean_run(place, tip, asked):
-    """In the room that the author's run has already, because that one is over."""
+def clean_run(place, tip, asked, holder=None):
+    """In the room that the author's run has already, because that one is over, or in that of `holder`."""
     name = clean_name(place)
-    with build.locked(WORK / f".{name}.lock"):
+    lock = WORK / f".{name}.lock"
+    with build.locked(lock, fcntl.LOCK_EX | fcntl.LOCK_NB) as free:
+        if not free:
+            line.leave(place)  # Its background run may wait for this very room.
+    with build.locked(lock):
         clean = Place(WORK / name, name)
         if clean.folder.exists():
             clean.close()  # A run that was killed left it.
@@ -1377,14 +1451,15 @@ def clean_run(place, tip, asked):
             if clean.read()["tip"] != tip:
                 return {}
             build.write(clean.folder / "ask.json", json.dumps(asked))
-            if not getattr(place, "reserved", None):
-                wait_for_memory("test", place)
+            holder = holder or place
+            if not getattr(holder, "reserved", None):
+                wait_for_memory("test", holder)
             jobs = LENT_JOBS if MIRRORED.exists() else 10
             # Its output goes to the author: the runner stops when nobody reads that any more.
             code = clean.run(shlex.join(["python3", "-B", "tools/nsh-lab/loop/tests/run.py", "--clean", str(clean.folder / "ask.json"), "--jobs", str(jobs)]),
                              limits=("-p", "OOMPolicy=continue"))
             found = sorted((ROOT / "test-reports" / name).glob("*/answers.json"))
-            if code or not found or line.no_result(place):  # Everybody on this base would get the answer.
+            if code or not found or line.no_result(holder):  # Everybody on this base would get the answer.
                 print("The run on the clean base broke off", flush=True)
                 return {}
             return json.loads(found[-1].read_text())
@@ -2232,16 +2307,17 @@ RECORD_AGE, QUIET, LONG_WAIT = 3 * 3600, 900, 30
 
 
 def time_for_record():
+    # Nobody waits for the clean base in the background, whose place is called test_.
     ages = [time.time() - path.stat().st_mtime for path in baseline("x").parent.glob("*.json.gz")]
     if not ages or min(ages) > RECORD_AGE:
         return True
-    if any(row["rank"] == admission.ORDINARY and time.time() - row["since"] > LONG_WAIT for _, row in line.tickets()):
+    if any(row["rank"] == admission.ORDINARY and not row.get("place", "").startswith("test_") and time.time() - row["since"] > LONG_WAIT for _, row in line.tickets()):
         return False
     for log in (line.log, line.log.with_name("waits-old.jsonl")):
         for text in log.read_text().splitlines() if log.exists() else ():
             with contextlib.suppress(ValueError):
                 row = json.loads(text)
-                if row["t"] > time.time() - QUIET and row["waited"] > LONG_WAIT and row["kind"] not in ("tip", "seal", "record") and not row["place"].startswith("replay_"):
+                if row["t"] > time.time() - QUIET and row["waited"] > LONG_WAIT and row["kind"] not in ("tip", "seal", "record") and not row["place"].startswith(("replay_", "test_")):
                     return False
     return True
 
@@ -2432,6 +2508,9 @@ def main():
             sys.exit("A copy's own kit works only in its own place")
         return command(Place(KIT.parent, KIT.parent.name), arguments[1], arguments[2:])
     keep_limit()  # Also for the timer's sweep, which starts records.
+    if arguments[0] == "--ask-clean":
+        ask_clean(*arguments[1:])
+        return 0
     if arguments == ["sweep"]:
         sweep()
         return 0

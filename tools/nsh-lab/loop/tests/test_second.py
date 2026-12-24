@@ -154,9 +154,9 @@ class Routing(unittest.TestCase):
             self.assertIsNone(self.why(changed=[path]))
 
     def test_only_named_files_and_not_many(self):
-        for arguments in ([], ["--all"], ["--affected"], ["a", "--jobs", "2"], ["a"] * (loop.FEW + 1)):
+        for arguments in ([], ["--sure"], ["--all"], ["--affected"], ["a", "--jobs", "2"], ["a"] * (loop.FEW + 1)):
             self.assertIn("named test files", self.why(arguments=arguments))
-        self.assertIsNone(self.why(arguments=["a"] * loop.FEW))
+        self.assertIsNone(self.why(arguments=[*["a"] * loop.FEW, "--sure"]))
         self.assertIsNone(self.why("types", []))
 
     def test_a_shell_in_the_copys_place_keeps_tests_there_and_not_pairs(self):

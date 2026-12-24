@@ -79,13 +79,13 @@ class TipTests(unittest.TestCase):
             log.write_text("".join(json.dumps(dict(dict(t=time.time() - 60, kind="pair", place="chat", waited=40), **row)) + "\n" for row in rows))
             with patch.object(w.line, "log", log), patch.object(w.line, "tickets", lambda: [("one", row) for row in waiting]):
                 return w.time_for_record()
-        self.assertTrue(after(dict(waited=20), dict(t=time.time() - 1000), dict(place="replay_1"), dict(kind="seal"), dict(kind="record")))
+        self.assertTrue(after(dict(waited=20), dict(t=time.time() - 1000), dict(place="replay_1"), dict(place="test_1"), dict(kind="seal"), dict(kind="record")))
         self.assertFalse(after({}))
         log.rename(self.root / "waits-old.jsonl")
         self.assertFalse(after(), "the log was replaced a moment ago")
         (self.root / "waits-old.jsonl").unlink()
         self.assertFalse(after(waiting=[dict(rank=0, since=time.time() - 40)]))
-        self.assertTrue(after(waiting=[dict(rank=0, since=time.time() - 5), dict(rank=1, since=time.time() - 900)]))
+        self.assertTrue(after(waiting=[dict(rank=0, since=time.time() - 5), dict(rank=0, place="test_1", since=time.time() - 900), dict(rank=1, since=time.time() - 900)]))
         os.utime(last, (time.time() - 4 * 3600,) * 2)
         self.assertTrue(after({}))
 
@@ -123,6 +123,35 @@ class TipTests(unittest.TestCase):
             self.assertEqual(ask("three", a=True, b=False), ["a", "b"])
             self.assertEqual(ask("four", a=True, broken=False), ["a"])
         self.assertEqual(runs, [["a", "lost"], ["b", "lost"], ["a"], ["broken"]])
+
+    def test_an_author_at_work_gets_the_answers_that_are_there_and_the_others_with_the_next_run(self):
+        w, runs = self.w, []
+        def clean_run(place, tip, missing, holder):
+            runs.append((sorted(missing), holder.name == w.clean_name(place), place.reserved if hasattr(place, "reserved") else None))
+            return {file: dict(results=[]) for file in missing if file != "mute"}
+        place, report = w.Place(w.WORK / "chat", "chat"), self.root / "report"
+        place.folder.mkdir(parents=True), report.mkdir()
+        place.save(tip=LAST, tree="t")
+        def ask(*files):
+            (report / "ask.json").write_text(json.dumps({file: dict(flaky=False, results=[]) for file in files}))
+            return w.answers_so_far(place, report), sorted(json.loads((place.folder / "answers.json").read_text()))
+        with patch.object(w, "clean_run", clean_run), patch.object(w, "unit") as unit, contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(ask("a", "b"), ((["a", "b"], []), []))
+            name, *_, asks, copy = unit.call_args[0]
+            self.assertEqual((name, asks, copy), (f"{place.unit}_asking", "--ask-clean", "chat"))
+            unit.side_effect = w.subprocess.CalledProcessError(1, "it still works on the last ones")
+            with patch.object(w.time, "sleep"):
+                self.assertEqual(ask("a", "c", "mute"), ((["a", "c", "mute"], []), []))
+            shutil.rmtree(place.folder)  # The author may close the copy meanwhile.
+            w.ask_clean(copy)
+            place.folder.mkdir()
+            place.save(tip=LAST, tree="t")
+            unit.reset_mock(side_effect=True)
+            self.assertEqual(ask("a", "c", "mute"), ((["mute"], ["mute"]), ["a", "c"]))
+            unit.reset_mock()
+            self.assertEqual(ask("a", "b"), (([], []), ["a", "b"]))
+            unit.assert_not_called()
+        self.assertEqual(runs, [(["a", "b", "c", "mute"], True, None)])
 
     def test_the_time_of_a_folder_stays(self):
         _, new = self.both("files/repo/a")

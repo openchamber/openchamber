@@ -31,6 +31,8 @@ ARCHIVE = "packages/nsh/tools/test-layouts/react.jsonl.xz"
 SPARE, BATCH = 0.6, 32
 # This run ends with that when the clean base has to say something first. The worker asks it and starts the run again with `--answered`.
 ASKS = 6
+# Set for an author at work, who wants to know after one run what failed.
+ONCE = "NSH_TEST_ONCE"
 # More clean runs of a file that is known to race.
 CLEAN_ROUNDS = 4
 
@@ -509,7 +511,7 @@ def main():
         judged, killed = json.loads((directory / "ask.json").read_text()).keys() & baseline.keys(), kills()
         for file in judged:
             check_coverage(report[file]["results"], baseline[file]["results"], file in changes)
-        again, gone = repeat({file: report[file] for file in judged}, baseline, args)
+        again, gone = repeat({file: report[file] for file in judged if ONCE not in os.environ}, baseline, args)
         runs.update(again)
         save(directory / "repeats.json.gz", {file: results[1:] for file, results in runs.items() if len(results) > 1})
         return tell_verdict(directory, args, report, runs, baseline, recorded, unknown, answers, gone, killed, start)
@@ -537,7 +539,7 @@ def main():
     killed = kills()
     runs = {file: [row["results"]] for file, row in report.items()}
     if baseline and not args.record:
-        again, more = repeat({file: row for file, row in report.items() if file not in unknown}, baseline, args)
+        again, more = repeat({file: row for file, row in report.items() if file not in unknown and ONCE not in os.environ}, baseline, args)
         runs.update(again)
         gone |= more
         if any(len(results) > 1 for results in runs.values()):
@@ -584,7 +586,7 @@ def tell_verdict(directory, args, report, runs, baseline, recorded, unknown, ans
                 print(f"  The last record shows this failure too, but {len(unpack(answers[file]))} clean runs on your base did not.")
             if stack := item["failure"].get("stack"):
                 print(stack)
-            if status == "KNOWN-FLAKY" and times == len(runs[file]):
+            if status == "KNOWN-FLAKY" and times == len(runs[file]) and ONCE not in os.environ:
                 steady += 1
                 print("  It failed every time here. Run the file several times and compare the rates: your edit may have made it worse.")
         for name in fixed(results, baseline.get(file, {})):

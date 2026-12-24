@@ -478,7 +478,7 @@ class MemoryTests(unittest.TestCase):
             systemd.side_effect = run
             with mock.patch.object(place, "inside", lambda *command: command):
                 self.ended = "success"
-                self.assertEqual(self.worker.test(place, ["a.test.tsx"]), 0)
+                self.assertEqual(self.worker.test(place, ["a.test.tsx", "--sure"]), 0)
                 (_, _), (host, compiling), (runner, testing) = steps
                 self.assertIn("__prepare_host__", host)
                 self.assertNotIn("OOMPolicy", host)
@@ -487,7 +487,7 @@ class MemoryTests(unittest.TestCase):
                 self.assertEqual((compiling, testing, self.sizes), (["rust"], ["test"], [1]))
                 self.ended = "oom-kill"
                 with self.assertRaises(SystemExit) as stopped:
-                    self.worker.test(place, ["a.test.tsx"])
+                    self.worker.test(place, ["a.test.tsx", "--sure"])
                 self.assertEqual(stopped.exception.code, self.worker.KILLED)
 
     def test_the_limit_comes_back_after_a_restart(self):

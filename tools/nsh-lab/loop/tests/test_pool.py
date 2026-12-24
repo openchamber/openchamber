@@ -241,6 +241,13 @@ class LostTests(unittest.TestCase):
         self.assertTrue(self.asked[file]["flaky"])
         for ending, code in (("passed", 0), ("gone", 3)):
             self.assertEqual((self.play(ending, ask=True, **known)[0], self.asked), (code, None))
+        # An author at work gets one run of each file, whatever is known about it.
+        with patch.dict(os.environ, NSH_TEST_ONCE="1"):
+            for answers, code, label in (({file: dict(results=[passed])}, 1, "NEW"), ({}, 1, "UNKNOWN"), ({file: dict(flaky, seen=[[3, [passed]], [2, [bad]]])}, 0, "KNOWN-FLAKY")):
+                found, text = self.play("bad", answers=answers, **known)
+                self.assertEqual((found, f"\n{label} {file}" in text, "Running 1 files again" in text), (code, True, False), label)
+            code, text = self.play("other")
+            self.assertEqual((code, "NEW" in text, "again" in text), (1, True, False))
         # What the clean base did there decides, and a failure of the edit is repeated as always.
         for rounds, answers, code, label in ((("bad",), {file: dict(results=[bad])}, 0, "KNOWN"), (("bad", "bad", "bad"), {file: dict(results=[passed])}, 1, "NEW"),
                                              (("bad", "passed", "bad"), {file: dict(results=[late])}, 5, "UNSTABLE"), (("bad",), {}, 1, "UNKNOWN"),
