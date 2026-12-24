@@ -123,6 +123,22 @@ class MemoryTests(unittest.TestCase):
         (self.line.history / "test.json").write_text(json.dumps(rows))
         self.assertEqual([self.line.row("test", "new", size=size)["need"] for size in (1, 2, 3, None)], [0.9, 1.1, 3.5, 3.5])
 
+    def test_a_compile_for_declarations_reserves_less_than_others(self):
+        place, seen = SimpleNamespace(folder=self.root, size={"pair": 3}, read=lambda: {"rust": "tip"}), []
+        def compiles(*made):
+            with self.worker.compiling(place, *made) as stale:
+                self.assertTrue(stale)
+            return seen.pop()
+        with mock.patch.object(self.worker, "needs_cargo", lambda *_: True), mock.patch.object(self.worker, "tip_rust", lambda _: "tip"), contextlib.redirect_stdout(io.StringIO()), \
+                mock.patch.object(self.worker, "rust_of", lambda _: "edited"), mock.patch.object(self.worker, "room", lambda place: seen.append(place.size)):
+            self.assertEqual([compiles(*made) for made in (self.worker.DECLARATIONS, self.worker.TEST_HOST, ())], [{"pair": 3, "rust": size} for size in (1, None, None)])
+            for path, size in (("packages/nsh/ext/a.rs", 1), ("packages/ui/a.ts", None), ("packages/web/a.ts", None), ("packages/nsh/tools/web-api/tsconfig.json", None), ("bun.lock", None)):
+                own = self.root / "files/repo" / path
+                own.parent.mkdir(parents=True, exist_ok=True)
+                own.touch()
+                self.assertEqual(compiles(*self.worker.DECLARATIONS)["rust"], size, path)
+                self.worker.shutil.rmtree(self.root / "files")
+
     def test_one_that_once_took_everything_still_starts(self):
         self.past("test", *((f"p{n}", 1, 1, 1) for n in range(9)), ("chat", 28, 2, 7))
         need = self.line.row("test", "chat")["need"]

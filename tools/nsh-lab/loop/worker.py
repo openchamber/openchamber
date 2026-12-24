@@ -599,8 +599,21 @@ def compiling(place, *made):
         yield False
         return
     print("Rust or engine patches differ from the tip here, or did before, so Cargo first brings up to date what it made", flush=True)
+    # The declarations for a type check never took more than 3.3 GiB on 24 December, a page or the test host up to 5.8. The
+    # others learn from all compiles.
+    place.size = {**getattr(place, "size", {}), "rust": 1 if made == DECLARATIONS and only_nsh(place) else None}
     room(place)
     yield True
+
+
+def only_nsh(place):
+    """`nsh check` also runs tsc over packages/ui, packages/web and what they import. That has work as soon as this place has a
+    file of its own there, also one that was edited back or in `loop sh`: changes.json names neither."""
+    repo = place.folder / "files/repo"
+    with contextlib.suppress(FileNotFoundError):
+        if set(os.listdir(repo / "packages")) - {"nsh"}:
+            return False
+    return not any(os.path.lexists(repo / path) for path in ("bun.lock", "packages/nsh/tools/web-api"))
 
 
 def room(place):

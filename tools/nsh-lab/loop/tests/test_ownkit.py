@@ -156,6 +156,7 @@ echo "$1" >> {self.log}
 case "$1" in
   *" start") echo '{json.dumps({"tree": tree, "tip": tip})}';;
   *" pictures "*) tar c -C {folder} .;;
+  *" tips here") echo '{json.dumps({"place": True, "sealed": [tip]})}';;
   *) cat > /dev/null;;
 esac
 """)
