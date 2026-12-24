@@ -31,7 +31,7 @@ describe("ImageArtifact", () => {
     const app = await openUnit("image-artifact");
     await app.waitFor("id:image-artifact-base-image");
     await app.waitFor("id:image-artifact-failed-failed");
-    await app.waitFor("id:image-artifact-loading-label");
+    await app.waitFor("id:image-artifact-loading-loading-label");
     const texts = app.texts();
     for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
   });

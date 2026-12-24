@@ -39,7 +39,7 @@ describe("FileTreeFallbackList", () => {
     expect(app.shows(`id:${list("tree")}-loading`)).toBe(false);
     expect(app.shows(`id:${list("searching")}-searching`)).toBe(true);
     expect(app.shows(`id:${list("empty")}-empty`)).toBe(true);
-    expect(app.shows(`id:${list("content-searching")}-content`)).toBe(true);
+    expect(app.shows(`id:${list("content-searching")}-content-searching`)).toBe(true);
     expect(app.texts()).toContain("Couldn't list /home/dev/openchamber: permission denied.");
   });
 

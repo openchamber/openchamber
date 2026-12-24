@@ -30,7 +30,7 @@ export const dataFileArtifactStates = [
   state("sqlite-wal", "sqlite", { tables: ["orders"], staleWal: true, sizeBytes: null }),
   state("sqlite-empty", "sqlite", { tables: [] }),
   state("sqlite-first-error", "sqlite", { tables: ["broken"] }),
-  state("query-open", "sqlite", { tables: ["orders"], showQuery: true, height: 250 }),
+  state("query-open", "sqlite", { tables: ["orders"], showQuery: true, height: 330 }),
   state("sqlite-truncated", "sqlite", { tables: ["samples"], truncated: true }),
   state("narrow", "delimited", { width: 215, name: "Довга назва документа.csv" }),
   state("rtl", "sqlite", { tables: ["الطلبات", "المرتجعات"], direction: "rtl" }),

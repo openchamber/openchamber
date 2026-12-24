@@ -78,8 +78,8 @@ describe("FileTreeRowParts", () => {
       } else if (end.kind === "badge") {
         expect(app.count(`id:${id}-badge-modified`)).toBe(end.modified > 0 ? 1 : 0);
         expect(app.count(`id:${id}-badge-added`)).toBe(end.added > 0 ? 1 : 0);
-        if (end.modified > 0) expect(app.count(`id:${id}-badge-modified >> text:M${end.modified}`)).toBe(1);
-        if (end.added > 0) expect(app.count(`id:${id}-badge-added >> text:A${end.added}`)).toBe(1);
+        if (end.modified > 0) expect(app.count(`id:${id}-badge >> text:M${end.modified}`)).toBe(1);
+        if (end.added > 0) expect(app.count(`id:${id}-badge >> text:A${end.added}`)).toBe(1);
       }
     }
     expect(app.layout(`id:${modified}`)!.x).toBeGreaterThan(app.layout(`id:${unit}-modified-markers-dot`)!.x);

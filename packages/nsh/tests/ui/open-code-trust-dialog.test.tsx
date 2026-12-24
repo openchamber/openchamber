@@ -8,10 +8,20 @@ import reactLight from "../../units/open-code-trust-dialog/react.light.layout.js
 import { openUnit, probeCount } from "../helpers/open-unit";
 import { expectReactBox } from "../helpers/react-box";
 import type { ReferenceNode } from "../helpers/reference-a";
+import theme from "../../theme/themes/openchamber.theme.json";
 
 type LayoutNode = ReferenceNode & { text?: string };
 
 const base = openCodeTrustDialogStates[0].id;
+// "Not this time" has the focus, whose fill is a gradient of this color over the button's own, and viewStyle reads only the latter.
+const focusFill = (scheme: "light" | "dark") => theme.cssVars[scheme]["interactive-hover"];
+const underFocus = (color: string | null | undefined, scheme: "light" | "dark") => {
+  const focus = focusFill(scheme);
+  if (!color) return focus;
+  expectReactBox({ fill: color }, { fill: focus });
+  const alpha = Number.parseInt(focus.slice(7), 16);
+  return `${focus.slice(0, 7)}${Math.round(2 * alpha - alpha * alpha / 255).toString(16).padStart(2, "0")}`;
+};
 const selector = (id: string) => `id:${id}`;
 const open = async (id = base, colorScheme: "light" | "dark" = "light") => {
   const { props, width, height } = openCodeTrustDialogState(id);
@@ -109,10 +119,13 @@ describe("OpenCodeTrustDialog", () => {
       if (id.endsWith("hover-skip") || id.endsWith("hover-trust")) {
         const target = id.endsWith("hover-skip") ? skip : trust;
         const reference = reactLight.nodes.find((node: LayoutNode) => selector(node.testID) === target);
-        expectReactBox({ id: target, hover: app.viewStyle(target)?.backgroundColor ?? null }, {
+        const hover = app.viewStyle(target)?.backgroundColor;
+        expectReactBox({ id: target, hover: target === skip ? underFocus(hover, "light") : hover ?? null }, {
           id: target, hover: reference?.states?.hover?.background ?? null,
         });
         expect(probeCount(app, "skip") + probeCount(app, "trust")).toBe(0);
+        await app.keyboard.press("return");
+        await closesWith(app, from, "skip");
       } else if (id.endsWith("-saving")) {
         for (const button of [skip, trust]) {
           expect(app.enabled(button)).toBe(false);
@@ -158,7 +171,8 @@ describe("OpenCodeTrustDialog", () => {
         const texts = app.texts();
         for (const node of expected) {
           const target = selector(node.testID);
-          expectReactBox({ id: node.testID, height: app.layout(target)?.height, fill: app.viewStyle(target)?.backgroundColor ?? null }, {
+          const fill = app.viewStyle(target)?.backgroundColor;
+          expectReactBox({ id: node.testID, height: app.layout(target)?.height, fill: node.testID === `${base}-skip` ? underFocus(fill, scheme) : fill ?? null }, {
             id: node.testID, height: node.bounds.height, fill: node.background,
           });
           if (node.text && node.testID !== id) expect(texts).toContain(node.text);

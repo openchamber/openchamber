@@ -64,8 +64,11 @@ describe("FileContentMatchSummary", () => {
     expect(app.texts()).toContain("\u200Esrc\u200E");
     expect(app.texts()).toContain("\u200E.config/locale\u200E");
     expect(app.texts()).toContain("5012");
-    expect(app.layout("id:file-content-match-summary-root-file-directory")?.height).toBe(0);
-    expect(app.layout("id:file-content-match-summary-empty-preview-preview")?.height).toBe(0);
+    expect(app.shows("id:file-content-match-summary-root-file-directory")).toBe(false);
+    expect(app.shows("id:file-content-match-summary-empty-preview-preview")).toBe(false);
+    const rootFile = app.layout("id:file-content-match-summary-root-file")!;
+    const rootLine = app.layout("id:file-content-match-summary-root-file-line")!;
+    expect(rootLine.x + rootLine.width).toBe(rootFile.x + rootFile.width);
 
     const base = "id:file-content-match-summary-base";
     const rtl = "id:file-content-match-summary-rtl";

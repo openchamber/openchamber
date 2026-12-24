@@ -85,19 +85,19 @@ export const browserEmptyStateColumns: readonly (readonly BrowserEmptyStateState
       ],
     },
     {
-      id: "browser-empty-state-announced", width: 304, height: 268, direction: "ltr",
+      id: "browser-empty-state-announced", width: 304, height: 340, direction: "ltr",
       directory: "/nodes/000000000006", visible: false,
       servers: [server(4200, "localhost:4200", "", { announced: true, loopback: true })],
     },
   ],
   [
     {
-      id: "browser-empty-state-space", width: 255, height: 322, direction: "ltr",
+      id: "browser-empty-state-space", width: 255, height: 380, direction: "ltr",
       directory: space.path, visible: true, discovery: "ready", remoteOnly: true, space: { name: space.label },
       servers: [server(4400, "lab.example:4400", "Lab preview", { folder: space })],
     },
     {
-      id: "browser-empty-state-remote", width: 255, height: 358, direction: "ltr",
+      id: "browser-empty-state-remote", width: 255, height: 440, direction: "ltr",
       directory: "/fixture/remote", visible: true, discovery: "ready", remoteOnly: true,
       servers: [server(4500, "localhost:4500/report", "Report preview", { loopback: true })],
     },
@@ -119,12 +119,12 @@ export const browserEmptyStateColumns: readonly (readonly BrowserEmptyStateState
   ],
   [
     {
-      id: "browser-empty-state-narrow", width: 180, height: 325, direction: "ltr",
+      id: "browser-empty-state-narrow", width: 180, height: 460, direction: "ltr",
       directory: "/nodes/000000000004", visible: true, discovery: "ready",
       servers: [server(4700, "preview.example:4700/some/particularly/long/address", "vite", { title: "Documentation previews for the customer dashboard and billing settings" })],
     },
     {
-      id: "browser-empty-state-rtl", width: 180, height: 325, direction: "rtl",
+      id: "browser-empty-state-rtl", width: 180, height: 460, direction: "rtl",
       directory: "/nodes/000000000005", visible: true, discovery: "ready",
       servers: [server(4800, "preview.example:4800/account", "vite", { title: "واجهة إعدادات الحساب والفواتير" })],
     },

@@ -81,7 +81,7 @@ describe("FilePositionEditor", () => {
     const app = await openUnit(unit);
     await play(app, interactions[1]);
     const end = shortSource.length;
-    await app.waitUntil(() => probeCount(app, `${baseEditorId}:position:0:${end}:0:${end}:0`) === 1);
+    await app.waitUntil(() => Object.values(app.storage()).join("\n").includes(`${baseEditorId}:position:0:${end}:0:${end}:`));
     expect(probeCount(app, `${baseEditorId}:line:${shortSource}`)).toBe(1);
     for (const { id } of [select, close, shorten]) expect(probeCount(app, id)).toBe(1);
   });

@@ -18,7 +18,7 @@ const tag = (element: Element | null | undefined, id: string, on = true) => {
 export function ImageArtifactFixture() {
   const apply = useCallback((root: HTMLElement) => {
     for (const { id, props } of imageArtifactStates) {
-      const view = root.querySelector(`[data-testid="${id}-frame"]`)?.firstElementChild;
+      const view = root.querySelector(`[data-testid="${id}"]`);
       if (!view) continue;
       const [bar, viewer] = Array.from(view.children);
       tag(bar, `${id}-bar`);

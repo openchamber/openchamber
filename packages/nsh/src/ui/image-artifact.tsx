@@ -64,6 +64,7 @@ export type ImageArtifactProps = {
   fullscreen?: ImageFullscreenToggle;
   lead?: string;
   barClassName?: string;
+  decodedImage?: (src: string) => Size | "failed" | undefined;
   testID?: string;
 };
 
@@ -72,11 +73,23 @@ function ImageArtifactView(props: ImageArtifactProps) {
   const natural = signal<Size | null>(null);
   const failed = signal(false);
   const attempt = signal(0);
-  const viewport = signal<Size | null>(null);
+  const viewportWidth = signal<number | null>(null);
+  const viewportHeight = signal<number | null>(null);
+  const viewport = (): Size | null => {
+    const width = viewportWidth();
+    const height = viewportHeight();
+    return width === null || height === null ? null : { width, height };
+  };
   const dragging = signal(false);
   let scroller: ScrollRef | undefined;
   let offset: Point = { x: 0, y: 0 };
   let drag: DragState | null = null;
+  effect(() => {
+    attempt();
+    const decoded = props.decodedImage?.(props.src);
+    if (decoded === "failed") failed.set(true);
+    else if (decoded) natural.set(decoded);
+  });
   const part = (suffix: string) => (props.testID ? `${props.testID}-${suffix}` : undefined);
 
   const fitScale = () => {
@@ -329,7 +342,11 @@ function ImageArtifactView(props: ImageArtifactProps) {
           </>
         )}
       />
-      <View testID={part("viewer")} class="relative min-h-0 flex-1 flex-col">
+      <View
+        testID={part("viewer")}
+        class="relative min-h-0 flex-1 flex-col"
+        onLayout={({ bounds }) => viewportHeight.set(bounds.size.height)}
+      >
         {failed() ? (
           <ContentState
             testID={part("failed")}
@@ -366,7 +383,7 @@ function ImageArtifactView(props: ImageArtifactProps) {
           class={cx(canPan() && (dragging() ? "cursor-grabbing" : "cursor-grab"))}
           onScroll={(event) => {
             offset = event.offset;
-            viewport.set({ width: event.size.width, height: event.size.height });
+            viewportWidth.set(event.size.width);
           }}
         >
           <View
@@ -375,7 +392,7 @@ function ImageArtifactView(props: ImageArtifactProps) {
             class={cx("items-center justify-center p-3", scale() === null ? "h-full w-full" : "min-h-full min-w-full")}
             style={contentStyle()}
             onLayout={({ bounds }) => {
-              if (scale() === null) viewport.set({ width: bounds.size.width, height: bounds.size.height });
+              if (scale() === null) viewportWidth.set(bounds.size.width);
             }}
             onWheel={onWheel}
             onPinch={onPinch}

@@ -80,7 +80,7 @@ describe("BrowserAddressSuggestions", () => {
       const app = await openUnit(unit, { clock: {} });
       for (const step of interaction.steps) {
         if ("hover" in step && step.hover) await app.hover(`id:${step.hover}`);
-        if ("press" in step && step.press) await app.press(`id:${step.press}`);
+        if ("press" in step && step.press) await app.drag(`id:${step.press}`, {}, { hold: 0 });
         if ("key" in step && step.key) await app.keyboard.press(step.key.toLowerCase());
         if ("waitFor" in step && step.waitFor) await app.waitFor(`id:${step.waitFor}`);
       }

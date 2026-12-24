@@ -2,8 +2,10 @@ import { host, View } from "nsh";
 
 import { showLocale } from "../../src/lib/i18n";
 import { ImageArtifact } from "../../src/ui/image-artifact";
-import { imageArtifactStates } from "../../src/ui/image-artifact.states";
+import { IMAGE_ARTIFACT_BROKEN, IMAGE_ARTIFACT_PNG, imageArtifactStates } from "../../src/ui/image-artifact.states";
 import { probe } from "../probe";
+
+const decodedImage = (src: string) => src === IMAGE_ARTIFACT_PNG ? { width: 240, height: 160 } : src === IMAGE_ARTIFACT_BROKEN ? "failed" as const : undefined;
 
 export function ImageArtifactFixture() {
   if (host.params.locale === "ar") void showLocale("ar");
@@ -17,6 +19,7 @@ export function ImageArtifactFixture() {
             name={props.name}
             sizeBytes={props.sizeBytes}
             lead={props.lead}
+            decodedImage={decodedImage}
             neighbors={props.neighbors
               ? {
                   previous: { name: props.neighbors.previous, open: probe(`previous:${id}`) },

@@ -112,7 +112,7 @@ function BrowserServerRow(props: {
             <Icon name="global" class="size-3.5 text-muted-foreground" />
           </View>
         )}
-        <Text testID={props.testID && `${props.testID}-title`} class={`min-w-0 truncate ${LABEL}`} style={{ writingDirection: "auto" }}>{title()}</Text>
+        <Text testID={props.testID && `${props.testID}-title`} class={`min-w-0 shrink truncate ${LABEL}`} style={{ writingDirection: "auto" }}>{title()}</Text>
         {props.previewLabel ? (
           <View role="image" accessibilityLabel={props.previewLabel} tooltip={<Text>{props.previewLabel}</Text>} class="shrink-0 text-muted-foreground">
             <Icon name="computer" class="size-3.5" />

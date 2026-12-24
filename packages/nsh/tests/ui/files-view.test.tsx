@@ -46,7 +46,8 @@ describe("FilesView", () => {
     expect(app.count(id("source"))).toBe(0);
     await app.type(id("tree-search"), "README");
     expect(app.accessibility(id("tree-result-0"))?.role).toBe("button");
-    for (let index = 0; index < 6; index++) await app.keyboard.press("tab");
+    // Typing leaves the focus outside the tree here: the field, its clear button, four tree actions, then the result.
+    for (let index = 0; index < 7; index++) await app.keyboard.press("tab");
     await app.keyboard.press("enter");
     expect(probeCount(app, `open:${FILE.path}`)).toBe(1);
     expect(app.count(id("source"))).toBe(1);

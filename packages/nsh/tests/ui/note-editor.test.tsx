@@ -168,6 +168,7 @@ describe("NoteEditor", () => {
 
   test("passes the whole untouched Markdown including the new line to onChange", async () => {
     const app = await openUnit("note-editor");
+    await app.press(live);
     await app.type(live, NOTE_EDITOR_TYPED);
     expect(app.storage()[`${NOTE_EDITOR_LIVE_ID}:value`]).toBe(`${NOTE_EDITOR_BODY}${NOTE_EDITOR_TYPED}`);
   });
@@ -177,6 +178,7 @@ describe("NoteEditor", () => {
     await app.type(limited, "x");
     expect(probeCount(app, `${NOTE_EDITOR_LIMITED_ID}:onChange`)).toBe(0);
     expect(app.enabled(limited)).toBe(true);
+    await app.press(live);
     await app.type(live, "x");
     expect(probeCount(app, `${NOTE_EDITOR_LIVE_ID}:onChange`)).toBe(1);
     expect(app.storage()[`${NOTE_EDITOR_LIVE_ID}:value`]).toBe(`${NOTE_EDITOR_BODY}x`);
