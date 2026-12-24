@@ -2,6 +2,7 @@ import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import { expectReactText } from "../helpers/react-text";
 
+import { t } from "../../src/lib/i18n";
 import { CHAT_SETTINGS_STATE_PARAM } from "../../src/ui/chat-settings.states";
 import reactDark from "../../units/chat-settings/react.dark.layout.json";
 import reactLight from "../../units/chat-settings/react.light.layout.json";
@@ -54,5 +55,20 @@ describe("ChatSettings", () => {
     const before = app.accessibility("label:Wrap code block lines")?.checked;
     await app.press("label:Wrap code block lines");
     expect(app.accessibility("label:Wrap code block lines")?.checked).not.toBe(before);
+  });
+
+  test("the goal's progress check offers Jev once Jev is set up", async () => {
+    const jev = "id:session-goal-checker-checker >> text:Jev";
+    const state = { [CHAT_SETTINGS_STATE_PARAM]: "chat-settings-assistance" };
+    expect((await openUnit(UNIT, {}, state)).enabled(jev)).toBe(false);
+    expect((await openUnit(UNIT, {}, { ...state, jev: "true" })).enabled(jev)).toBe(true);
+  });
+
+  test("the goal's progress check wait stands between the turn limit and the budget", async () => {
+    const app = await openState("chat-settings-assistance");
+    const texts = app.texts();
+    const at = (key: Parameters<typeof t>[0]) => texts.indexOf(t(key));
+    expect(at("settings.openchamber.visual.goal.auditTimeoutLabel")).toBeGreaterThan(at("settings.openchamber.visual.goal.maxTurnsLabel"));
+    expect(at("settings.openchamber.visual.goal.budgetLabel")).toBeGreaterThan(at("settings.openchamber.visual.goal.auditTimeoutLabel"));
   });
 });

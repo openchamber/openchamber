@@ -6,6 +6,7 @@ import { useUIStore } from "@/stores/useUIStore";
 import { t, template } from "../lib/i18n";
 import { select, snapshot } from "../state/bind";
 import { Button } from "./button";
+import { ExtensionNotificationSettings } from "./extension-notification-settings";
 import { Input } from "./input/input";
 import { JevAccessNote } from "./jev-access-note";
 import {
@@ -405,6 +406,8 @@ export function NotificationSettings(props: NotificationSettingsProps) {
           </View>
         </SettingsSection>
       ) : null}
+
+      {isVSCode() ? null : <ExtensionNotificationSettings testID={part(props.testID, "extensions")} />}
 
       <SettingsSection testID={part(props.testID, "push")} settingsItem="notifications.push" title={t("settings.notifications.page.push.title")}>
           <SettingsCheckboxRow

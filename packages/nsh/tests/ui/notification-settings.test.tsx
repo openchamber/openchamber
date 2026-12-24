@@ -73,4 +73,19 @@ describe("NotificationSettings", () => {
     const app = await openUnit(P);
     expect(app.accessibility(`id:${BASE}-template-error-title`)?.name).toBe(t("settings.notifications.page.template.field.title"));
   });
+
+  test("only extensions allowed to notify get a switch, with what was saved", async () => {
+    const app = await openUnit(P, { height: 6000 }, { extensions: "true" });
+    await app.waitFor(`id:${BASE}-extensions`);
+    expect(app.count(`id:${BASE}-extensions-loud`)).toBe(1);
+    expect(app.count(`id:${BASE}-extensions-muted`)).toBe(1);
+    expect(app.count(`id:${BASE}-extensions-silent`)).toBe(0);
+    expect(app.accessibility(`id:${BASE}-extensions-loud`)?.pressed).toBe("true");
+    expect(app.accessibility(`id:${BASE}-extensions-muted`)?.pressed).toBe("false");
+  });
+
+  test("without such an extension the section is not there", async () => {
+    const app = await openUnit(P, { height: 6000 });
+    expect(app.count(`id:${BASE}-extensions`)).toBe(0);
+  });
 });

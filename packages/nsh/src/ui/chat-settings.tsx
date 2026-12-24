@@ -1,23 +1,26 @@
 import { signal, Text, View } from "nsh";
 
 import { canCopyImageToClipboard } from "@/components/chat/message/imageExportTarget";
+import { openClassificationProviders } from "@/components/sections/classification/classifierSources";
 import type { ChatSettingsTab } from "@/components/sections/openchamber/chatSettingsTabs";
 import { MAX_INPUT_HISTORY_LIMIT, MIN_INPUT_HISTORY_LIMIT, isInputHistoryLimit } from "@/lib/inputHistoryScope";
 import type { InputHistoryScope } from "@/lib/inputHistoryScope";
 import { deleteMessageSearchIndex, readMessageSearchStatus } from "@/lib/messageSearch";
 import { updateDesktopSettings } from "@/lib/persistence";
 import type { FollowUpBehavior } from "@/stores/messageQueueStore";
+import { useEnterpriseMode } from "@/stores/useEnterprisePolicyStore";
 import { useUIStore } from "@/stores/useUIStore";
 import type { ChatWidth, DocumentAttachBehavior, ImageExportTarget, LargeTextPasteBehavior } from "@/stores/useUIStore";
 
 import { t, translate } from "../lib/i18n";
 import type { I18nKey } from "../lib/i18n";
 import { select } from "../state/bind";
+import { useHook } from "../state/hooks/use-hook";
 import { JevAccessNote } from "./jev-access-note";
 import { MessageSearchSettings } from "./message-search-settings";
 import { NumberInput } from "./number-input/number-input";
 import { SelectionQuickRepliesField } from "./selection-quick-replies-field";
-import { SessionGoalCheckerField, SessionGoalMaxTurnsField } from "./session-goal-checker-field";
+import { SessionGoalAuditTimeoutField, SessionGoalCheckerField, SessionGoalMaxTurnsField } from "./session-goal-checker-field";
 import {
   SETTINGS_NUMBER_INPUT_CLASS,
   SETTINGS_NUMBER_STEPPER_ROW_CLASS,
@@ -620,6 +623,7 @@ function AssistanceTab(outer: { settings: ChatSettingsProps }) {
   const sessionGoalDefaultBudgetEnabled = ui((state) => state.sessionGoalDefaultBudgetEnabled);
   const sessionGoalDefaultBudget = ui((state) => state.sessionGoalDefaultBudget);
   const jevAvailable = () => props.jevAvailable === true;
+  const enterpriseMode = useHook(() => useEnterpriseMode());
 
   return (
     <>
@@ -677,8 +681,15 @@ function AssistanceTab(outer: { settings: ChatSettingsProps }) {
           settingsItem="chat.session-goal"
         />
         <View>
-          <SessionGoalCheckerField disabled={!sessionGoalEnabled()} />
+          <SessionGoalCheckerField
+            testID="session-goal-checker"
+            disabled={!sessionGoalEnabled()}
+            jevAvailable={jevAvailable()}
+            canSetUpJev={!enterpriseMode()}
+            openClassificationProviders={openClassificationProviders}
+          />
           <SessionGoalMaxTurnsField disabled={!sessionGoalEnabled()} />
+          <SessionGoalAuditTimeoutField testID="session-goal-audit-timeout" disabled={!sessionGoalEnabled()} />
           <SettingsFieldRow
             label={(
               <SettingsCheckboxRow

@@ -2,7 +2,7 @@ import { host, View } from "nsh";
 
 import { useUIStore } from "@/stores/useUIStore";
 
-import { SessionGoalCheckerField, SessionGoalMaxTurnsField } from "../../src/ui/session-goal-checker-field";
+import { SessionGoalAuditTimeoutField, SessionGoalCheckerField, SessionGoalMaxTurnsField } from "../../src/ui/session-goal-checker-field";
 import { sessionGoalFieldStates } from "../../src/ui/session-goal-checker-field.states";
 import { probe } from "../probe";
 
@@ -25,6 +25,7 @@ export function SessionGoalCheckerFieldFixture() {
           )}
         </View>
       ))}
+      {host.params.timeout === "true" ? <SessionGoalAuditTimeoutField testID="goal-audit-timeout" /> : null}
     </View>
   );
 }

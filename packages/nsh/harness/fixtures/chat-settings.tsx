@@ -3,9 +3,12 @@ import { host, signal, View } from "nsh";
 
 import type { InputHistoryScope } from "@/lib/inputHistoryScope";
 
+import { bridgeI18n } from "../../src/state/i18n-bridge";
 import { ChatSettings } from "../../src/ui/chat-settings";
 import { CHAT_SETTINGS_INPUT_HISTORY, CHAT_SETTINGS_STATE_PARAM, chatSettingsState } from "../../src/ui/chat-settings.states";
 import { probe } from "../probe";
+
+bridgeI18n();
 
 export function ChatSettingsFixture() {
   const state = chatSettingsState(String(host.params[CHAT_SETTINGS_STATE_PARAM] ?? ""));
@@ -22,6 +25,7 @@ export function ChatSettingsFixture() {
             tab.set(next);
             probe(`${state.id}:tab:${next}`)();
           }}
+          jevAvailable={host.params.jev === "true"}
           inputHistory={{
             scope: scope(),
             entryLimit: limit(),

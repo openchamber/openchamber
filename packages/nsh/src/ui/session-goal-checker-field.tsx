@@ -1,6 +1,7 @@
 import { Text, View } from "nsh";
 
-import { DEFAULT_SESSION_GOAL_MAX_AUTO_TURNS, SESSION_GOAL_MAX_AUTO_TURNS_LIMIT } from "@/lib/sessionGoalTurnLimit";
+import { DEFAULT_SESSION_GOAL_MAX_AUTO_TURNS, SESSION_GOAL_AUDIT_TIMEOUT_MAX_SECONDS, SESSION_GOAL_MAX_AUTO_TURNS_LIMIT } from "@/lib/sessionGoalTurnLimit";
+import type { SessionGoalAuditTimeout } from "@/lib/sessionGoalTurnLimit";
 import { useUIStore } from "@/stores/useUIStore";
 import type { SessionGoalChecker } from "@/stores/useUIStore";
 
@@ -120,6 +121,47 @@ export function SessionGoalMaxTurnsField(props: SessionGoalMaxTurnsFieldProps) {
             <Icon name="restart" class="size-3.5" />
           </Button>
         </Tooltip>
+      </View>
+    </SettingsFieldRow>
+  );
+}
+
+export function SessionGoalAuditTimeoutField(props: SessionGoalMaxTurnsFieldProps) {
+  const mode = select(useUIStore, (state) => state.sessionGoalAuditTimeout);
+  const seconds = select(useUIStore, (state) => state.sessionGoalAuditTimeoutSeconds);
+  const disabled = () => props.disabled ?? false;
+
+  return (
+    <SettingsFieldRow
+      testID={props.testID}
+      settingsItem="chat.session-goal-audit-timeout"
+      label={t("settings.openchamber.visual.goal.auditTimeoutLabel")}
+      info={t("settings.openchamber.visual.goal.auditTimeoutInfo")}
+    >
+      <View class={`${SETTINGS_NUMBER_STEPPER_ROW_CLASS} flex-wrap`}>
+        <If when={mode() === "custom"}>
+          <NumberInput
+            testID={part(props.testID, "seconds")}
+            value={seconds()}
+            onValueChange={(value) => useUIStore.getState().setSessionGoalAuditTimeoutSeconds(Math.floor(value))}
+            min={1}
+            max={SESSION_GOAL_AUDIT_TIMEOUT_MAX_SECONDS}
+            step={1}
+            disabled={disabled()}
+            inputClass={SETTINGS_NUMBER_INPUT_CLASS}
+            label={t("settings.openchamber.visual.goal.auditTimeoutSecondsAria")}
+          />
+        </If>
+        <SettingsChipGroup
+          testID={part(props.testID, "mode")}
+          accessibilityLabel={t("settings.openchamber.visual.goal.auditTimeoutLabel")}
+          value={mode()}
+          onChange={(value: SessionGoalAuditTimeout) => useUIStore.getState().setSessionGoalAuditTimeout(value)}
+          options={[
+            { value: "default", label: t("settings.openchamber.visual.goal.auditTimeout.default"), disabled: disabled() },
+            { value: "custom", label: t("settings.openchamber.visual.goal.auditTimeout.custom"), disabled: disabled() },
+          ]}
+        />
       </View>
     </SettingsFieldRow>
   );

@@ -58,4 +58,13 @@ describe("SessionGoalCheckerField", () => {
     expect(changed.enabled("id:goal-max-turns-reset")).toBe(false);
     expect(changed.enabled("id:goal-max-turns-disabled-reset")).toBe(false);
   });
+
+  test("the seconds show only for a custom timeout", async () => {
+    const app = await openUnit("session-goal-checker-field", {}, { timeout: "true" });
+    expect(app.count("id:goal-audit-timeout-seconds")).toBe(0);
+    await app.press(`id:goal-audit-timeout-mode >> text:${t("settings.openchamber.visual.goal.auditTimeout.custom")}`);
+    await app.waitFor("id:goal-audit-timeout-seconds");
+    await app.press(`id:goal-audit-timeout-mode >> text:${t("settings.openchamber.visual.goal.auditTimeout.default")}`);
+    await app.waitFor("id:goal-audit-timeout-seconds", { state: "gone" });
+  });
 });

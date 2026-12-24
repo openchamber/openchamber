@@ -21,7 +21,8 @@ import { SessionGoalCheckerFieldFixture } from "./session-goal-checker-field";
       "module": "src/ui/session-goal-checker-field.tsx",
       "exports": {
         "SessionGoalCheckerField": "SessionGoalCheckerField",
-        "SessionGoalMaxTurnsField": "SessionGoalMaxTurnsField"
+        "SessionGoalMaxTurnsField": "SessionGoalMaxTurnsField",
+        "SessionGoalAuditTimeoutField": "SessionGoalAuditTimeoutField"
       }
     },
 ```
