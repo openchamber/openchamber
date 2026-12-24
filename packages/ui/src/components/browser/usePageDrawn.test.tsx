@@ -3,7 +3,7 @@ import { expect, spyOn, test } from 'bun:test';
 import { Window } from 'happy-dom';
 import { usePageDrawn } from './usePageDrawn';
 
-test('input runs with a deadline on a drawn stage, and a timeout restores it', async () => {
+test('input runs with a deadline on a drawn stage that the running action can shorten, and a timeout restores it', async () => {
   const dom = new Window();
   const originals = new Map<string, PropertyDescriptor | undefined>();
   for (const [name, value] of Object.entries({ window: dom, document: dom.document, navigator: dom.navigator, HTMLElement: dom.HTMLElement, Node: dom.Node, IS_REACT_ACT_ENVIRONMENT: true })) {
@@ -17,12 +17,13 @@ test('input runs with a deadline on a drawn stage, and a timeout restores it', a
   let withInput: (<T>(run: (expiresAt: number) => Promise<T>) => Promise<T>) | undefined;
   let drawn = false;
   let reveals = 0;
+  let actionDeadline = Infinity;
   const reveal = () => { reveals++; drawn = true; return () => { drawn = false; }; };
   const wait = async () => true;
   function Probe() {
     const stage = React.useRef<HTMLElement | null>(null);
     const page = React.useRef<HTMLElement | null>(null);
-    withInput = usePageDrawn(stage, page, reveal, wait);
+    withInput = usePageDrawn(stage, page, reveal, wait, () => actionDeadline);
     return null;
   }
   const input = <T,>(run: (expiresAt: number) => Promise<T>) => {
@@ -41,6 +42,18 @@ test('input runs with a deadline on a drawn stage, and a timeout restores it', a
     expect(drawn).toBe(false);
     await input(async () => { expect(drawn).toBe(true); });
     expect(reveals).toBe(3);
+
+    // The agent stops waiting at 5_000, before the 12 s the page is given for an input.
+    actionDeadline = 5_000;
+    const early = spyOn(Date, 'now').mockImplementation(() => 1_000);
+    const capped = await input(async (expiresAt) => expiresAt).finally(() => early.mockRestore());
+    expect(capped).toBe(5_000);
+
+    // A step that never answers is cut off when the agent stops waiting, not after the 12 s.
+    actionDeadline = Date.now() + 50;
+    const started = Date.now();
+    await expect(input(() => new Promise(() => {}))).rejects.toThrow('did not take the input in time');
+    expect(Date.now() - started).toBeLessThan(5_000);
   } finally {
     await act(async () => root.unmount());
     for (const [name, descriptor] of originals) {

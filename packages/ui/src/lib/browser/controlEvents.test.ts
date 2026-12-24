@@ -16,6 +16,7 @@ describe('reading browser control events off the stream', () => {
       action: 'browser.open',
       parameters: { url: 'https://example.com' },
       context: { directory: '/repo', sessionId: 'ses_1' },
+      timeoutMs: null,
       preferredConnectionId: null,
     });
   });
@@ -32,8 +33,16 @@ describe('reading browser control events off the stream', () => {
       action: 'browser.snapshot',
       parameters: {},
       context: { directory: null, sessionId: null },
+      timeoutMs: null,
       preferredConnectionId: 'desktop',
     });
+  });
+
+  test('a request carries how long the server waits for its answer, and an unusable wait counts as none', () => {
+    const waitOf = (timeoutMs: number | string) => parseBrowserControlEvent(requestEnvelope({ requestId: 'req-1', action: 'browser.click', timeoutMs }));
+    expect(waitOf(20_000)).toMatchObject({ timeoutMs: 20_000 });
+    expect(waitOf(0)).toMatchObject({ timeoutMs: null });
+    expect(waitOf('soon')).toMatchObject({ timeoutMs: null });
   });
 
   test('a request without an id or an action is dropped', () => {
