@@ -9,6 +9,7 @@ import { openUnit, probeCount } from "../helpers/open-unit";
 
 const editable = "table-artifact-editable";
 const quoted = "table-artifact-quoted";
+const DOUBLE_PRESS_MS = 600;
 const diskPrices = tablePrices.replace("water,1.50,90", "water,1.50,75");
 const changedPrice = tablePrices.replace("tea,2.00", "tea,2.20");
 const editedQuoted = "item,note\r\ntea,x\r\ncoffee,y\r\n";
@@ -83,6 +84,7 @@ describe("TableArtifact", () => {
   test("undo restores exact quoted text and CRLF one step at a time, and redo restores both edits", async () => {
     const app = await openUnit("table-artifact");
     await replaceCell(app, quoted, 0, 1, "x");
+    await app.wait(DOUBLE_PRESS_MS);
     await replaceCell(app, quoted, 1, 1, "y");
     await expectContent(app, editedQuoted, quoted);
     await app.keyboard.press("mod+z");
@@ -177,10 +179,16 @@ describe("TableArtifact", () => {
     const handle = `id:${editable}-resize-1`;
     expect(app.accessibility(heading)).toMatchObject({ role: "button", name: "Sort by price", disabled: false });
     expect(app.accessibility(handle)).toMatchObject({ role: "adjustable", name: "Resize column price" });
+    const drawn = () => [0, 1, 2, 3]
+      .map((row) => ({ row, y: app.layout(cell(editable, row, 1))?.y }))
+      .filter((entry): entry is { row: number; y: number } => entry.y !== undefined)
+      .sort((left, right) => left.y - right.y)
+      .map((entry) => entry.row);
     await app.press(heading);
-    expect(app.layout(cell(editable, 2, 1))?.y).toBeLessThan(app.layout(cell(editable, 1, 1))?.y ?? 0);
+    expect(drawn()).toEqual([2, 0]);
+    await app.wait(DOUBLE_PRESS_MS);
     await app.press(heading);
-    expect(app.layout(cell(editable, 1, 1))?.y).toBeLessThan(app.layout(cell(editable, 2, 1))?.y ?? 0);
+    expect(drawn()).toEqual([1, 3]);
     const width = app.layout(heading)?.width ?? 0;
     await app.drag(handle, { x: 28, y: 0 });
     expect(app.layout(heading)?.width).toBeGreaterThan(width);
@@ -202,6 +210,29 @@ describe("TableArtifact", () => {
     expect(app.count(`id:${editable}-chart-panel`)).toBe(1);
     await app.press(toggle);
     expect(app.count(`id:${editable}-chart-panel`)).toBe(0);
+  });
+
+  test("select all works with no cell selected", async () => {
+    const app = await openUnit("table-artifact");
+    await app.press(cell(editable, 0, 1));
+    await app.keyboard.press("escape");
+    await app.keyboard.press("mod+a");
+    await app.waitUntil(() => app.texts().join(" ").includes("Count 12"));
+  });
+
+  test("the comment button sits above the selected cell and follows it", async () => {
+    const app = await openUnit("table-artifact");
+    const id = "table-artifact-details";
+    const bubble = `id:${id}-comment`;
+    const gap = (row: number) => {
+      const [box, target] = [app.layout(bubble), app.layout(cell(id, row, 1))];
+      return box && target ? target.y - (box.y + box.height) : Number.NaN;
+    };
+    await app.press(cell(id, 1, 1));
+    await app.waitUntil(() => app.count(bubble) === 1);
+    await app.waitUntil(() => gap(1) >= 0 && gap(1) < 30);
+    await app.keyboard.press("down");
+    await app.waitUntil(() => gap(2) >= 0 && gap(2) < 30);
   });
 
   test("seen cells and the supplied action report their exact targets", async () => {

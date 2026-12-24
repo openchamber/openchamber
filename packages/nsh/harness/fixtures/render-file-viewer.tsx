@@ -10,7 +10,9 @@ function Viewer(props: { state: RenderFileViewerFixtureState }) {
   return renderFileViewer({
     commentPanel: state.commentPanel ? (
       <View testID={`${state.id}-comment-panel`} class="shrink-0 border-b border-edge-muted px-3 py-2">
-        <Text class={TEXT}>{renderFileViewerText.commentPanel}</Text>
+        <View class="pt-1 pb-0.5">
+          <Text class={TEXT}>{renderFileViewerText.commentPanel}</Text>
+        </View>
       </View>
     ) : null,
     content: (
@@ -21,7 +23,9 @@ function Viewer(props: { state: RenderFileViewerFixtureState }) {
     discardDialog: null,
     extensionNotice: state.extensionNotice ? (
       <View testID={`${state.id}-notice`} class="shrink-0 px-3 py-2">
-        <Text class={TEXT}>{renderFileViewerText.extensionNotice}</Text>
+        <View class="pt-1 pb-0.5">
+          <Text class={TEXT}>{renderFileViewerText.extensionNotice}</Text>
+        </View>
       </View>
     ) : null,
     hasFile: state.hasFile,

@@ -138,9 +138,7 @@ describe("TerminalViewport", () => {
     await gone(tracked, "narrow");
     await tracked.rightClick(id("narrow"));
     expect(tracked.shows(id("narrow", "-paste"))).toBe(false);
-    await tracked.keyboard.down("shift");
-    await tracked.rightClick(id("narrow"));
-    await tracked.keyboard.up("shift");
+    await play(tracked, "app-menu-override");
     await opened(tracked, "narrow");
     await tracked.keyboard.press("escape");
     await gone(tracked, "narrow");

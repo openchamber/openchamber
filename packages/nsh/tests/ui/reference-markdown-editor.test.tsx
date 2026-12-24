@@ -85,8 +85,12 @@ describe("ReferenceMarkdownEditor", () => {
 
   test("a disabled editor takes no typing", async () => {
     const app = await openUnit("reference-markdown-editor");
-    expect(app.enabled("id:reference-markdown-editor-disabled")).toBe(false);
-    expect(app.enabled("id:reference-markdown-editor-field-disabled")).toBe(false);
+    for (const state of ["disabled", "field-disabled"]) {
+      const editor = `id:reference-markdown-editor-${state}`;
+      const before = app.value(editor);
+      await expect(app.type(editor, "typed")).rejects.toThrow("is not editable");
+      expect(app.value(editor)).toBe(before);
+    }
     expect(probeCount(app, "reference-markdown-editor-disabled:onChange")).toBe(0);
   });
 

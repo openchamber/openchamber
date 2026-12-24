@@ -1,10 +1,12 @@
 import { describe, expect, test } from "nsh/test";
 
-import { renderFileViewerStates } from "../../src/ui/render-file-viewer.states";
+import { renderFileViewerStates, renderFileViewerText } from "../../src/ui/render-file-viewer.states";
 import reactDark from "../../units/render-file-viewer/react.dark.layout.json";
 import reactLight from "../../units/render-file-viewer/react.light.layout.json";
-import { openUnit, probeCount } from "../helpers/open-unit";
+import { openUnit } from "../helpers/open-unit";
 import { expectReferenceBoxes } from "../helpers/react-reference";
+
+const GUTTER = 6;
 
 describe("renderFileViewer", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
@@ -12,7 +14,7 @@ describe("renderFileViewer", () => {
       const app = await openUnit("render-file-viewer", { colorScheme: scheme });
       for (const { id, hasFile } of renderFileViewerStates) {
         expect(react.nodes.some((node: { testID: string }) => node.testID === id)).toBe(true);
-        expect(react.nodes.some((node: { testID: string }) => node.testID === `${id}-preview`)).toBe(true);
+        expect(react.nodes.some((node: { testID: string }) => node.testID === `${id}-content`)).toBe(true);
         expect(react.nodes.some((node: { testID: string }) => node.testID === `${id}-toolbar`)).toBe(hasFile);
         expect(app.count(`id:${id}-toolbar`)).toBe(hasFile ? 1 : 0);
       }
@@ -20,10 +22,10 @@ describe("renderFileViewer", () => {
     });
   }
 
-  test("shows the supplied slots in order and leaves the rest of the height to the preview", async () => {
+  test("shows the supplied slots in order and leaves the rest of the height to the content", async () => {
     const app = await openUnit("render-file-viewer");
     const id = "render-file-viewer-rtl";
-    const parts = ["discard", "toolbar", "comments", "notice", "preview"];
+    const parts = ["toolbar", "comment-panel", "notice", "content"];
     let y = app.layout(`id:${id}`)!.y;
     for (const part of parts) {
       const box = app.layout(`id:${id}-${part}`)!;
@@ -39,26 +41,19 @@ describe("renderFileViewer", () => {
     const texts = app.texts();
     expect(reactLight.nodes.some((node: { text: string | null }) => node.text)).toBe(true);
     for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
-    expect(texts).toContain("Aperçu indisponible");
-    expect(texts).not.toContain("hidden.txt");
+    expect(texts.filter((text) => text === renderFileViewerText.toolbar).length).toBe(renderFileViewerStates.filter((state) => state.hasFile).length);
   });
 
-  test("scrolls through the viewport ref and clears it when the viewer closes", async () => {
+  test("bounds the content to the height left over and keeps the scroll bar's gutter at its end, since each file scrolls itself", async () => {
     const app = await openUnit("render-file-viewer");
-    const id = "render-file-viewer-large";
-    await app.waitUntil(() => probeCount(app, `${id}:attached`) === 1);
-    const toolbar = app.layout(`id:${id}-toolbar`);
-    const firstRow = `id:${id}-row-0`;
-    const top = app.layout(firstRow)!.y;
-    await app.host.send("render-file-viewer:scroll", 24);
-    await app.waitUntil(() => app.layout(firstRow)?.y === top - 24);
-    await app.scroll(`id:${id}-preview`, -24);
-    await app.waitUntil(() => app.layout(firstRow)?.y === top);
-    expect(app.layout(`id:${id}-toolbar`)).toEqual(toolbar);
-    expect(probeCount(app, `${id}:attached`)).toBe(1);
-    expect(probeCount(app, `${id}:detached`)).toBe(0);
-    await app.host.send("render-file-viewer:close");
-    await app.waitUntil(() => probeCount(app, `${id}:detached`) === 1);
-    expect(app.count(`id:${id}`)).toBe(0);
+    for (const { id, direction } of renderFileViewerStates) {
+      const viewer = app.layout(`id:${id}`)!;
+      const content = app.layout(`id:${id}-content`)!;
+      const file = app.layout(`id:${id}-file`)!;
+      expect({ id, bottom: content.y + content.height }).toEqual({ id, bottom: viewer.y + viewer.height });
+      expect({ id, y: file.y, height: file.height }).toEqual({ id, y: content.y, height: content.height });
+      expect({ id, width: file.width }).toEqual({ id, width: content.width - GUTTER });
+      expect({ id, start: direction === "rtl" ? file.x - content.x : file.x }).toEqual({ id, start: direction === "rtl" ? GUTTER : content.x });
+    }
   });
 });

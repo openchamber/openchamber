@@ -24,3 +24,17 @@ const PINNED_HEADING_CLASSES = { ...GRID_CLASSES, row: STRIPED_ROW, rowOdd: PLAI
 export const gridClasses = (pinnedRows: number) => (pinnedRows % 2 === 0 ? GRID_CLASSES : PINNED_HEADING_CLASSES);
 
 export const pinnedRowClasses = (pinnedRows: number): string[] => Array.from({ length: pinnedRows }, () => PLAIN_ROW);
+
+export const MIN_COLUMN_CHARS = 4;
+const MAX_COLUMN_CHARS = 64;
+
+export const measureColumnChars = (header: string[], rows: string[][], columnCount: number): number[] => {
+  const widths = Array.from({ length: columnCount }, (_, column) => (header[column] ?? "").length);
+  for (const row of rows) {
+    for (let column = 0; column < row.length; column += 1) {
+      const length = row[column]?.length ?? 0;
+      if (length > (widths[column] ?? 0)) widths[column] = length;
+    }
+  }
+  return widths.map((width) => Math.min(MAX_COLUMN_CHARS, Math.max(MIN_COLUMN_CHARS, width)));
+};

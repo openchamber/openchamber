@@ -71,7 +71,7 @@ describe("OpencodeToolOutput", () => {
       ["automation-session", ["ses_ci", "Finished"]],
       ["automation-shell", ["bun run check:changed -- --fast"]],
       ["automation-list-row-0", ["CI"]],
-      ["automation-list-row-1", ["git status"]],
+      ["automation-list-row-2", ["git status"]],
       ["artifact-row-1", ["notes.md"]],
     ] as const) {
       for (const text of texts) expect({ state, text, shown: textIn(app, state, text) }).toEqual({ state, text, shown: true });
@@ -128,9 +128,12 @@ describe("OpencodeToolOutput", () => {
 
   test("artifact headings are named, enabled links", async () => {
     const app = await openUnit(unit, viewport);
-    for (const name of ["Release notes draft Pages", "Updated notes", "Empty artifact Pages"]) {
-      expect(app.accessibility(`label:${name}`)).toMatchObject({ role: "link", name });
-      expect(app.enabled(`label:${name}`)).toBe(true);
+    for (const [state, name] of [
+      ["artifact-create", "Release notes draft Pages"], ["artifact-update", "Updated notes"], ["artifact-empty", "Empty artifact Pages"],
+    ]) {
+      const link = `${id(state)} >> role:link`;
+      expect(app.accessibility(link)).toMatchObject({ role: "link", name });
+      expect(app.enabled(link)).toBe(true);
     }
   });
 
@@ -144,7 +147,7 @@ describe("OpencodeToolOutput", () => {
     expect(app.count(id("rename-answer"))).toBe(0);
     await app.keyboard.press("enter");
     expect(app.openedUrls()).toEqual(["https://pages.example.com/a/1"]);
-    await app.press("label:Release notes draft Pages");
+    await app.press(`${id("artifact-create")} >> role:link`);
     expect(app.openedUrls()).toEqual(["https://pages.example.com/a/1", "https://pages.example.com/a/1"]);
   });
 

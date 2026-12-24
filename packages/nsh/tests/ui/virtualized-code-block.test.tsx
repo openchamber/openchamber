@@ -6,6 +6,7 @@ import interactions from "../../units/virtualized-code-block/interactions.json";
 import reactDark from "../../units/virtualized-code-block/react.dark.layout.json";
 import reactLight from "../../units/virtualized-code-block/react.light.layout.json";
 import { openUnit } from "../helpers/open-unit";
+import { matchesReactHeight } from "../helpers/react-box";
 import { expectReferenceBoxes } from "../helpers/react-reference";
 
 const UNIT = "virtualized-code-block";
@@ -24,8 +25,9 @@ describe("VirtualizedCodeBlock", () => {
     test(`frames and rows match React's heights, fills and text, ${scheme}`, async () => {
       const app = await openUnit(UNIT, { colorScheme: scheme });
       for (const { id, props } of virtualizedCodeBlockStates) {
-        expect(react.nodes.some((node: { testID: string }) => node.testID === id)).toBe(true);
-        expect(app.count(`id:${id}`)).toBe(1);
+        const node = react.nodes.find((node: { testID: string }) => node.testID === id);
+        expect(node).toBeDefined();
+        expect(app.count(`id:${id}`)).toBe(node?.bounds.height === 0 ? 0 : 1);
         if (props.lines.length) {
           expect(react.nodes.some((node: { testID: string }) => node.testID === `${id}-row-0`)).toBe(true);
         }
@@ -51,7 +53,9 @@ describe("VirtualizedCodeBlock", () => {
     expect(app.layout(`${base}-row-2-number`)?.width).toBe(first?.width);
     expect(app.texts()).not.toContain("99");
     expect(app.count(`id:${UNIT}-unnumbered-row-0-number`)).toBe(0);
-    expect(app.layout(`id:${UNIT}-empty`)?.height).toBe(0);
+    const empty = reactLight.nodes.find((node: { testID: string | null }) => node.testID === `${UNIT}-empty`);
+    expect(empty?.bounds.height).toBe(0);
+    expect(matchesReactHeight(app.layout(`id:${UNIT}-empty`)?.height, empty?.bounds.height)).toBe(true);
   });
 
   test("windows only above 80 lines and reaches the last line by scrolling", async () => {

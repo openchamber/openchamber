@@ -17,7 +17,7 @@ import { FileMarkdownPreview, renderFileMarkdownPreview } from "./render-file-ma
 import { FileSourceEditor, renderFileSourceEditor } from "./render-file-source-editor";
 import { renderFileTreePanel } from "./render-file-tree-panel";
 import { FileViewerShell } from "./render-file-viewer";
-import { useArtifactPreview } from "./use-artifact-preview";
+import { FileTablePreview, useArtifactPreview } from "./use-artifact-preview";
 import { useFileAssets } from "./use-file-assets";
 import { useFileCanvas, useFileCanvasState } from "./use-file-canvas";
 import { useFileComments } from "./use-file-comments";
@@ -148,10 +148,15 @@ function BoundFilesView(props: FilesViewProps & { bindings: FilesViewBindings })
     t,
     testID: id("canvas"),
   });
-  const artifacts = computed(() => useArtifactPreview({ ...b().artifacts, fileAssets: assets() }));
+  const sourceKey = computed(() => b().source(comments, preview).fileDocument.filePositionKey);
+  const tableArgs = () => ({ ...b().artifacts, fileAssets: assets() });
+  const tableContent = computed(() => {
+    void sourceKey();
+    return <FileTablePreview args={tableArgs} />;
+  });
+  const artifacts = computed(() => useArtifactPreview({ ...tableArgs(), tableContent }));
   const toolbar = computed(() => useFileToolbar({ ...b().toolbar, fileAssets: assets(), fileComments: comments, canvasState, isMobile: mobile(), t, testID: id("toolbar") }));
   const sourceArgs = () => ({ ...b().source(comments, preview), filePreviewRendering: { blockWidgets: preview.blockWidgets() }, isMobile: mobile(), visible: visible(), t, testID: id("source") });
-  const sourceKey = computed(() => b().source(comments, preview).fileDocument.filePositionKey);
   const sourceEditor = computed(() => {
     void sourceKey();
     return <FileSourceEditor args={sourceArgs} />;
@@ -172,7 +177,7 @@ function BoundFilesView(props: FilesViewProps & { bindings: FilesViewBindings })
     testID: id("content"),
   });
   const branch = computed(() => fileContentBranch(contentOptions()));
-  const content = computed(() => branch() === "source" ? sourceEditor() : branch() === "markdown" ? markdownPreview() : renderFileContent(contentOptions()));
+  const content = computed(() => branch() === "source" ? sourceEditor() : branch() === "markdown" ? markdownPreview() : branch() === "table" ? tableContent() : renderFileContent(contentOptions()));
   const hasFile = computed(() => Boolean(b().content.tabs.selectedFile));
   const discard = () => b().discard({ visible: visible(), isMobile: mobile(), onCloseFile: props.onCloseFile });
   const discardDialog = renderFileDiscardDialog({

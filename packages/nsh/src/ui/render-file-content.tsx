@@ -9,7 +9,7 @@ import { JsonTreeView } from "./json-tree/json-tree-view";
 import { t } from "../lib/i18n";
 
 export type FileContentOptions = {
-  artifacts: { artifactPreview?: JSX.Element; fileLoadingState?: JSX.Element; renderFileErrorState: (file: FileNode) => JSX.Element };
+  artifacts: { artifactPreview?: JSX.Element; showsTable?: boolean; fileLoadingState?: JSX.Element; renderFileErrorState: (file: FileNode) => JSX.Element };
   diagram: { diagramEditorRef?: (handle: { getXml: () => string } | null) => void; drawioRemountNonce: number };
   draft: { draftContent: string };
   fileAssets: { isPdfAssetAuthLoading: boolean };
@@ -44,7 +44,7 @@ function JsonContent(props: { content: string; testID?: string }) {
   );
 }
 
-export type FileContentBranch = "none" | "loading" | "error" | "canvas" | "artifact" | "diagram" | "json" | "markdown" | "html" | "code-view" | "source";
+export type FileContentBranch = "none" | "loading" | "error" | "canvas" | "artifact" | "table" | "diagram" | "json" | "markdown" | "html" | "code-view" | "source";
 
 export function fileContentBranch(options: Omit<FileContentOptions, "htmlContent" | "markdownContent" | "sourceEditor" | "testID">): FileContentBranch {
   const { artifacts, fileDocument, fileKinds, filePreviewModes, filePreviewRendering, tabs, viewModes } = options;
@@ -52,7 +52,7 @@ export function fileContentBranch(options: Omit<FileContentOptions, "htmlContent
   if (fileDocument.fileLoading || options.fileAssets.isPdfAssetAuthLoading) return "loading";
   if (fileDocument.fileError) return "error";
   if (filePreviewRendering.showCanvas) return "canvas";
-  if (artifacts.artifactPreview) return "artifact";
+  if (artifacts.artifactPreview) return artifacts.showsTable ? "table" : "artifact";
   if (fileKinds.isDrawio && viewModes.drawioViewMode === "preview") return "diagram";
   if (fileKinds.isJson && viewModes.jsonViewMode === "tree") return "json";
   if (fileKinds.isMarkdown && filePreviewModes.getMdViewMode() === "preview") return "markdown";
@@ -69,7 +69,7 @@ export function renderFileContent(options: FileContentOptions): JSX.Element {
   if (branch === "loading") return artifacts.fileLoadingState;
   if (branch === "error") return artifacts.renderFileErrorState(file);
   if (branch === "canvas") return options.fileCanvas.canvasElement;
-  if (branch === "artifact") return artifacts.artifactPreview;
+  if (branch === "artifact" || branch === "table") return artifacts.artifactPreview;
   if (branch === "diagram") {
     return (
       <View testID={options.testID ? `${options.testID}-diagram` : undefined} class="h-full min-h-[400px] overflow-hidden">

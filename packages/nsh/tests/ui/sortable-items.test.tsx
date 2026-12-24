@@ -47,7 +47,7 @@ describe("SortableProjectItem", () => {
           expect({ id, shown: app.count(`id:${id}`) }).toEqual({ id, shown: 0 });
           continue;
         }
-        expect(app.count(`id:${id}`)).toBe(1);
+        expect(app.count(`id:${id}`)).toBe(expected.bounds.height === 0 ? 0 : 1);
         expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
           id, height: expected.bounds.height, fill: expected.background,
         });
@@ -113,14 +113,15 @@ describe("SortableProjectItem", () => {
   });
 
   test("a right click opens the same actions, unless directory controls are hidden", async () => {
-    const app = await openUnit("sortable-items");
+    const app = await openUnit("sortable-items", {}, { state: REPO });
     await app.rightClick(`id:${REPO}-header`);
     await app.waitFor(`id:${REPO}-context-archive-all`);
     await app.press(`id:${REPO}-context-archive-all`);
     expect(probeCount(app, `${REPO}:archive-all`)).toBe(1);
-    await app.rightClick("id:sortable-items-chats-header");
-    await app.wait(100);
-    expect(app.count("id:sortable-items-chats-context-new-lead")).toBe(0);
+    const chats = await openUnit("sortable-items", {}, { state: "sortable-items-chats" });
+    await chats.rightClick("id:sortable-items-chats-header");
+    await chats.wait(100);
+    expect(chats.count("id:sortable-items-chats-context-new-lead")).toBe(0);
   });
 
   test("hidden directory controls drop the menu button and the worktree action", async () => {

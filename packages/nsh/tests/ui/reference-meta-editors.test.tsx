@@ -25,8 +25,9 @@ describe("ReferenceMetaEditors", () => {
           if (control === "checkbox") parts.push(`${id}-checkbox`);
         }
         for (const part of parts) {
-          expect(reference.nodes.some((node: { testID: string }) => node.testID === part)).toBe(true);
-          expect(app.count(`id:${part}`)).toBe(1);
+          const expected = reference.nodes.find((node: { testID: string }) => node.testID === part);
+          expect(expected).toBeDefined();
+          expect(app.count(`id:${part}`)).toBe(expected?.bounds.height === 0 ? 0 : 1);
         }
       }
       expectHeightsAndFills(app, reference);

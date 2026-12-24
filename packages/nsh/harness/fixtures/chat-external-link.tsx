@@ -14,7 +14,6 @@ export function ChatExternalLinkFixture() {
           <ChatExternalLink
             testID={id}
             href={props.href}
-            chatExternalLinkHref={props.href.startsWith("javascript:") ? undefined : props.href}
             openChatLink={(url) => probe(`${id}:open:${url}`)()}
             title={props.title}
             aria-label={props.ariaLabel}

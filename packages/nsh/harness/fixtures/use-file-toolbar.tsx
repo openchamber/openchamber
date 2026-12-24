@@ -69,6 +69,7 @@ function ToolbarFixtureLine({ state }: { state: FileToolbarState }) {
     },
     diagram: { diagramSaved: Boolean(state.saved) },
     editor: {
+      editorViewRef: { current: null },
       handleToolbarDropdownOpenChange: (open) => record("menu", open),
       get isGoToLineOpen() { return go(); },
       setIsGoToLineOpen: toggleGo,

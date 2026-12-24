@@ -2,7 +2,7 @@ import { Clipboard, signal, Storage, View } from "nsh";
 
 import { Button } from "../../src/ui/button";
 import { TableArtifact, TableGrid } from "../../src/ui/table-artifact";
-import type { TableCellHelpers } from "../../src/ui/table-artifact";
+import type { TableCellHelpers } from "../../src/ui/table-cell-helpers";
 import { bulkTable, tableArtifactStates, tableDetails, tablePasteSample, tableWideHeader } from "../../src/ui/table-artifact.states";
 import { probe } from "../probe";
 

@@ -18,6 +18,7 @@ import { useContext } from "react";
 
 import { focusChatInput } from "@/components/chat/composer/editor/dom";
 
+import { TYPING_KEYS } from "../../lib/typing-keys";
 import { redirectKeyToComposer } from "../composer/composer-key-redirect";
 import { ThemeSystemContext } from "@/contexts/theme-system-context";
 import { cycleThinkingVariant } from "@/lib/cycleThinkingVariant";
@@ -282,13 +283,6 @@ export const GLOBAL_SHORTCUT_IDS = [
 // React's cycle: light, dark, system, light.
 const NEXT_THEME_MODE: Readonly<Record<ThemeMode, ThemeMode>> = { light: "dark", dark: "system", system: "light" };
 
-/** The characters a US layout types without a shortcut, and what Shift makes of them. */
-const TYPING_KEYS: readonly string[] = [..."abcdefghijklmnopqrstuvwxyz0123456789`-=[]\\;',./"];
-const SHIFTED: Readonly<Record<string, string>> = {
-  "`": "~", "1": "!", "2": "@", "3": "#", "4": "$", "5": "%", "6": "^", "7": "&", "8": "*", "9": "(", "0": ")",
-  "-": "_", "=": "+", "[": "{", "]": "}", "\\": "|", ";": ":", "'": "\"", ",": "<", ".": ">", "/": "?",
-};
-
 const typedKey = (character: string, shift: boolean): KeyEvent => ({
   key: character, code: "", repeat: false, defaultPrevented: false, timestamp: 0, cancelled: false,
   modifiers: { control: false, alt: false, shift, platform: false, altGraph: false },
@@ -324,11 +318,7 @@ export function GlobalShortcuts() {
   effect(() => {
     if (menuOpen() || dialogOpen()) return;
     const typing: (() => void)[] = [];
-    for (const key of TYPING_KEYS) {
-      bindTyping(typing, key, typeIntoComposer(key, false));
-      const shifted = /[a-z]/.test(key) ? key.toUpperCase() : SHIFTED[key];
-      if (shifted && shifted !== key) bindTyping(typing, `shift+${key}`, typeIntoComposer(shifted, true));
-    }
+    for (const { combo, character, shift } of TYPING_KEYS) bindTyping(typing, combo, typeIntoComposer(character, shift));
     return () => typing.forEach((stop) => stop());
   });
   cleanup(() => stops.forEach((stop) => stop()));

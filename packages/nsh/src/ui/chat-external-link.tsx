@@ -1,5 +1,7 @@
-import { openUrl, Text, View } from "nsh";
+import { cleanup, keymap, openUrl, Text, View } from "nsh";
 import type { JSX, PressEvent } from "nsh";
+
+import { chatExternalLinkHref } from "@/components/chat/message/parts/chatExternalLinkHref";
 
 import { TooltipContent } from "./tooltip";
 
@@ -9,7 +11,6 @@ export type ChatExternalLinkProps = {
   class?: string;
   title?: string;
   "aria-label"?: string;
-  chatExternalLinkHref?: string;
   openChatLink?: (url: string) => void;
   testID?: string;
 };
@@ -24,14 +25,26 @@ const openOutside = (url: string) => {
 
 export function ChatExternalLink(props: ChatExternalLinkProps) {
   const openInNewWindow = () => {
-    if (props.chatExternalLinkHref) openOutside(props.chatExternalLinkHref);
+    const href = chatExternalLinkHref(props.href);
+    if (href) openOutside(href);
   };
+  let releaseSpace: (() => void) | undefined;
+  const leaveSpace = () => {
+    releaseSpace?.();
+    releaseSpace = undefined;
+  };
+  cleanup(leaveSpace);
   return () => (
     <View
       testID={props.testID}
-      role={props.chatExternalLinkHref ? "link" : undefined}
+      role={chatExternalLinkHref(props.href) ? "link" : undefined}
       accessibilityLabel={props["aria-label"]}
       tooltip={props.title ? <TooltipContent>{props.title}</TooltipContent> : undefined}
+      onFocus={() => {
+        leaveSpace();
+        releaseSpace = keymap.bind("space", () => {}, { forFocus: true });
+      }}
+      onBlur={leaveSpace}
       onPress={(event) => {
         if (modified(event)) {
           openInNewWindow();

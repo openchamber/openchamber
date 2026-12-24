@@ -18,7 +18,8 @@ describe("files view toolbar", () => {
     test(`selected files show matching React toolbar dimensions in ${colorScheme}`, async () => {
       const app = await openUnit(unit, { colorScheme });
       for (const { id, file } of fileToolbarCases()) {
-        expect(app.count(`id:${id}-frame`)).toBe(1);
+        const frame: ReferenceRow | undefined = reference.nodes.find((node: ReferenceRow) => node.testID === `${id}-frame`);
+        expect(app.count(`id:${id}-frame`)).toBe(frame?.bounds.height === 0 ? 0 : 1);
         const row: ReferenceRow | undefined = reference.nodes.find((node: ReferenceRow) => node.testID === id);
         if (!file) {
           expect(row).toBeUndefined();

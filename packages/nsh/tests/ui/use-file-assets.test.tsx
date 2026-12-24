@@ -62,10 +62,12 @@ describe("useFileAssets", () => {
     expect(app.texts()).toContain("Save file");
   });
 
-  test("every state has its own frame", async () => {
-    for (const { id } of useFileAssetsStates) {
+  test("every state has its own frame, and only one with an action to offer takes any room", async () => {
+    for (const { id, canDownload, path } of useFileAssetsStates) {
       const app = await openUnit(id);
-      expect(app.count(`id:${id}`)).toBe(1);
+      const shown = canDownload && path ? 1 : 0;
+      expect({ id, frames: app.count(`id:${id}`) }).toEqual({ id, frames: shown });
+      expect({ id, actions: app.count("text:Save file") }).toEqual({ id, actions: shown });
     }
   });
 });

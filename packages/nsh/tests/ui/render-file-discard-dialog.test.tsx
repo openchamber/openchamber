@@ -97,7 +97,7 @@ describe("renderFileDiscardDialog", () => {
       });
       expect(app.accessibility(selector(id, "discard"))).toMatchObject({ role: "button", name: discard, disabled: false });
       expect(app.count("role:button")).toBe(2);
-      expect(app.layout(selector(id, "paths")) !== null).toBe(!props.confirmDiscardOpen && props.paths !== undefined);
+      expect(app.layout(selector(id, "paths")) !== null).toBe(!props.confirmDiscardOpen && (props.paths?.length ?? 0) > 0);
       if (!props.confirmDiscardOpen && props.paths) {
         for (const [index, path] of props.paths.entries()) {
           expect(app.shows(selector(id, `path-${index + 1}`))).toBe(true);

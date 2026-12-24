@@ -1,5 +1,5 @@
 import { Clipboard, cleanup, computed, effect, keymap, signal, Text, untracked, View } from "nsh";
-import type { InputRef, JSX, KeyEvent } from "nsh";
+import type { InputRef, JSX, ViewRef } from "nsh";
 import { DataTable, Input as NativeInput } from "nsh/base";
 import type { DataTableCell, DataTableColumn, DataTableHeaderCell, DataTableRef, DataTableSelection } from "nsh/base";
 
@@ -25,23 +25,25 @@ import { QuoteCommentMenu } from "./quote-comment-menu";
 import type { QuoteCommentDraft } from "./quote-comment-menu";
 import { Tooltip } from "./tooltip";
 import { UiBlock } from "./ui-block";
-import { ACTIVE_CELL, gridClasses, pinnedRowClasses, TAIL_COLUMN } from "./table-artifact-grid";
+import { ACTIVE_CELL, gridClasses, measureColumnChars, MIN_COLUMN_CHARS, pinnedRowClasses, TAIL_COLUMN } from "./table-artifact-grid";
+import { createCommentPlacer } from "./table-artifact-comment";
+import type { TableComment } from "./table-artifact-comment";
+import { bindGridKeys } from "./table-artifact-keys";
+import type { GridKey } from "./table-artifact-keys";
+import { keepAcrossReruns } from "../lib/keep-across-reruns";
+import { appTableCells, appWidthMemory, openTableLink } from "./table-cell-helpers";
+import type { TableCellHelpers, TableWidthMemory } from "./table-cell-helpers";
 
-const MIN_COLUMN_CHARS = 4;
-const MAX_COLUMN_CHARS = 64;
 const MAX_UNDO = 100;
 const MAX_PASTE_COLUMN = 256;
 const MAX_FILTER_VALUES = 500;
-const COMMENT_DELAY_MS = 220;
 const CHAR_WIDTH = 7.5;
 const CELL_PADDING = 17;
 const ROW_HEIGHT = 27;
 const ROW_KEY = "__row";
 
 // TableGrid re-runs when the app's focused-field state changes; keep the search controls across it.
-const savedSearchOpen = signal(false);
-const savedSearchQuery = signal("");
-let savedSearchTable: string | undefined;
+const tableSearch = keepAcrossReruns(() => ({ open: signal(false), query: signal("") }));
 
 const PRESSED_CLASS = "bg-interactive-selection text-interactive-selection-foreground hover:bg-interactive-selection";
 
@@ -66,36 +68,10 @@ export type TableStructure = {
   deleteColumn: (column: number) => void;
 };
 
-export type TableCellHelpers = {
-  sortedRowOrder: (rows: string[][], column: number, direction: SortDirection, pinnedRows: number) => number[];
-  cellParts: (text: string, href?: string) => CellPart[];
-  selectionSummary: (values: string[]) => { count: number; sum: string; average: string } | null;
-  fromTsv: (text: string) => string[][];
-  toTsv: (rows: string[][]) => string;
-  chartProgram: (rows: string[][], headings: string[]) => string | null;
-  columnValues: (values: string[]) => string[];
-};
-
-export type TableWidthMemory = {
-  load: (table: string) => ColumnWidths;
-  save: (table: string, widths: ColumnWidths) => void;
-};
-
 export type TableCommentDraft = {
   target: InlineCommentDraftTarget | null;
   addDraft: (target: InlineCommentDraftTarget, draft: QuoteCommentDraft) => string | null;
   focusChatInput?: () => void;
-};
-
-const measureColumnChars = (header: string[], rows: string[][], columnCount: number): number[] => {
-  const widths = Array.from({ length: columnCount }, (_, column) => (header[column] ?? "").length);
-  for (const row of rows) {
-    for (let column = 0; column < row.length; column += 1) {
-      const length = row[column]?.length ?? 0;
-      if (length > (widths[column] ?? 0)) widths[column] = length;
-    }
-  }
-  return widths.map((width) => Math.min(MAX_COLUMN_CHARS, Math.max(MIN_COLUMN_CHARS, width)));
 };
 
 const part = (testID: string | undefined, name: string) => (testID ? `${testID}-${name}` : undefined);
@@ -129,18 +105,17 @@ export type TableGridProps = {
 
 export function TableGrid(props: TableGridProps) {
   const pinnedRows = () => props.pinnedRows ?? 0;
+  const helpers = (): Partial<TableCellHelpers> => props.cells ?? appTableCells;
+  const widthMemory = () => props.widthMemory ?? appWidthMemory;
   const columnCount = () => props.columnCount;
-  if (savedSearchTable !== props.tableId) {
-    savedSearchTable = props.tableId;
-    savedSearchOpen.set(false);
-    savedSearchQuery.set("");
-  }
+  const hasColumns = computed(() => columnCount() > 0);
+  const search = tableSearch(untracked(() => props.tableId));
   const columnChars = computed(() => measureColumnChars(props.header, props.rows, props.columnCount));
-  const widths = signal<ColumnWidths>(untracked(() => props.widthMemory?.load(props.tableId) ?? {}));
+  const widths = signal<ColumnWidths>(untracked(() => widthMemory().load(props.tableId)));
   const sort = signal<{ column: number; direction: SortDirection } | null>(null);
   const order = signal<number[] | null>(null);
-  const searchOpen = () => savedSearchOpen();
-  const query = () => savedSearchQuery();
+  const searchOpen = search.open;
+  const query = search.query;
   const valueFilters = signal<ReadonlyMap<number, ReadonlySet<string>>>(new Map());
   const frozenColumns = signal(0);
   const active = signal<CellPosition | null>(null);
@@ -148,10 +123,13 @@ export function TableGrid(props: TableGridProps) {
   const editor = signal<CellPosition | null>(null);
   const draft = signal("");
   const chartOpen = signal(false);
-  const comment = signal<{ key: string; quote: string; anchor: { x: number; y: number } } | null>(null);
-  const lockedComment = signal<ReturnType<typeof comment>>(null);
-  const gridFrame = signal({ x: 0, y: 0, width: 0 });
+  const focusWithin = signal(false);
+  const comment = signal<TableComment | null>(null);
+  const lockedComment = signal<TableComment | null>(null);
+  const shownComment = computed(() => lockedComment() ?? comment());
+  const commentOpen = computed(() => Boolean(shownComment() && props.commentTarget));
   let table: DataTableRef | undefined;
+  let grid: ViewRef | undefined;
   let editorBindings: Array<() => void> = [];
   let composing = false;
   const releaseEditorBindings = () => {
@@ -197,6 +175,11 @@ export function TableGrid(props: TableGridProps) {
     const current = range();
     return Boolean(current && (current.top !== current.bottom || current.left !== current.right));
   };
+  const isSelected = (row: number, column: number) => {
+    const current = range();
+    const viewIndex = viewIndexOf().get(row);
+    return Boolean(current && viewIndex !== undefined && viewIndex >= current.top && viewIndex <= current.bottom && column >= current.left && column <= current.right);
+  };
   const rangeRows = () => {
     const current = range();
     return current
@@ -212,12 +195,12 @@ export function TableGrid(props: TableGridProps) {
     if (!current) return "";
     return isMultiCell() ? `${reference(current.top, current.left)}:${reference(current.bottom, current.right)}` : reference(current.top, current.left);
   };
-  const selection = computed(() => (isMultiCell() ? props.cells?.selectionSummary?.(rangeRows().flat()) : null));
+  const selection = computed(() => (isMultiCell() ? helpers().selectionSummary?.(rangeRows().flat()) : null));
   const selectionChart = computed(() => {
     const current = range();
     if (!isMultiCell() || !current) return null;
     const headings = (pinnedRows() > 0 ? props.rows[0] ?? [] : props.header).slice(current.left, current.right + 1);
-    return props.cells?.chartProgram?.(rangeRows(), headings) ?? null;
+    return helpers().chartProgram?.(rangeRows(), headings) ?? null;
   });
 
   const summary = () =>
@@ -231,14 +214,12 @@ export function TableGrid(props: TableGridProps) {
   };
 
   effect(() => {
-    const current = range();
     const changed = props.changedCells;
-    if (!current || !changed || changed.size === 0) return;
+    if (!range() || !changed || changed.size === 0) return;
     untracked(() => {
       const inView = Array.from(changed).filter((key) => {
         const [row, column] = key.split(":").map(Number);
-        const viewIndex = viewIndexOf().get(row ?? -1);
-        return viewIndex !== undefined && viewIndex >= current.top && viewIndex <= current.bottom && (column ?? -1) >= current.left && (column ?? -1) <= current.right;
+        return isSelected(row ?? -1, column ?? -1);
       });
       if (inView.length > 0) props.onSeen?.(inView);
     });
@@ -261,12 +242,15 @@ export function TableGrid(props: TableGridProps) {
       untracked(() => comment.set(null));
       return;
     }
-    const timer = setTimeout(() => {
-      const frame = gridFrame();
-      const quote = commentQuote();
-      if (quote) comment.set({ key: name, quote, anchor: { x: frame.x + frame.width / 2, y: frame.y + 48 } });
-    }, COMMENT_DELAY_MS);
-    return () => clearTimeout(timer);
+    return commentPlacer.schedule();
+  });
+
+  effect(() => {
+    order();
+    untracked(() => {
+      const start = active();
+      if (start && start.row >= 0) extend(start, rangeEnd() ?? start);
+    });
   });
 
   const commentQuote = () => {
@@ -275,9 +259,17 @@ export function TableGrid(props: TableGridProps) {
     const place = [props.commentTarget?.place, rangeName()].filter(Boolean).join(", ");
     const headingRow = pinnedRows() > 0 ? props.rows[0] : props.header;
     const heading = current.top === 0 && pinnedRows() > 0 ? null : headingRow?.slice(current.left, current.right + 1);
-    const text = props.cells?.toTsv?.(heading && heading.some(Boolean) ? [heading, ...rangeRows()] : rangeRows());
+    const text = helpers().toTsv?.(heading && heading.some(Boolean) ? [heading, ...rangeRows()] : rangeRows());
     return text === undefined ? "" : `${place}:\n${text}`;
   };
+
+  const commentPlacer = createCommentPlacer({
+    grid: () => grid,
+    isSelected,
+    selection: () => ({ key: rangeName(), quote: commentQuote() }),
+    shown: comment,
+    show: (next) => comment.set(next),
+  });
 
   const toggleSort = (column: number) => {
     const current = sort();
@@ -290,7 +282,7 @@ export function TableGrid(props: TableGridProps) {
     const direction: SortDirection = current?.column === column ? "descending" : "ascending";
     sort.set({ column, direction });
     if (props.onSort) props.onSort({ column, direction });
-    else order.set(props.cells?.sortedRowOrder?.(props.rows, column, direction, pinnedRows()) ?? null);
+    else order.set(helpers().sortedRowOrder?.(props.rows, column, direction, pinnedRows()) ?? null);
   };
 
   const toggleValue = (column: number, value: string) => {
@@ -318,7 +310,7 @@ export function TableGrid(props: TableGridProps) {
 
   const storeWidths = (next: ColumnWidths) => {
     widths.set(next);
-    props.widthMemory?.save(props.tableId, next);
+    widthMemory().save(props.tableId, next);
   };
 
   const select = (position: CellPosition) => {
@@ -326,15 +318,12 @@ export function TableGrid(props: TableGridProps) {
     rangeEnd.set(null);
     comment.set(null);
     const viewIndex = viewIndexOf().get(position.row);
-    if (viewIndex !== undefined) {
-      table?.select({ row: viewIndex, column: position.column + firstDataColumn() });
-      table?.scrollToRow(viewIndex);
-    }
-    table?.scrollToColumn(String(position.column));
+    if (viewIndex === undefined) table?.scrollToColumn(String(position.column));
+    else table?.select({ row: viewIndex, column: position.column + firstDataColumn() });
   };
 
   const extend = (start: CellPosition, end: CellPosition) => {
-    rangeEnd.set(end);
+    rangeEnd.set(start.row === end.row && start.column === end.column ? null : end);
     comment.set(null);
     const first = viewIndexOf().get(start.row);
     const last = viewIndexOf().get(end.row);
@@ -357,7 +346,7 @@ export function TableGrid(props: TableGridProps) {
     if (commit && draft() !== props.editing?.inputOf(current.row, current.column)) {
       props.editing?.commit([{ row: current.row, column: current.column, input: draft() }]);
     }
-    table?.focus();
+    grid?.focus();
   };
   const stepFrom = (position: CellPosition, rowStep: number, columnStep: number): CellPosition => {
     const rows = viewRows();
@@ -377,16 +366,16 @@ export function TableGrid(props: TableGridProps) {
   const selectAll = () => {
     const rows = viewRows();
     if (rows.length === 0) return;
-    active.set({ row: rows[0] ?? 0, column: 0 });
-    rangeEnd.set({ row: rows[rows.length - 1] ?? 0, column: columnCount() - 1 });
-    table?.select({ range: { start: { row: 0, column: firstDataColumn() }, end: { row: rows.length - 1, column: firstDataColumn() + columnCount() - 1 } } });
+    const start = { row: rows[0] ?? 0, column: 0 };
+    active.set(start);
+    extend(start, { row: rows[rows.length - 1] ?? 0, column: columnCount() - 1 });
   };
 
   const pasteText = (text: string) => {
     const editing = props.editing;
     const current = range();
     if (!editing || !current || editor() || !text) return;
-    const records = props.cells?.fromTsv?.(text) ?? [];
+    const records = helpers().fromTsv?.(text) ?? [];
     if (records.length === 0) return;
     const rows = viewRows();
     const cells: CellText[] = records.length === 1 && records[0]?.length === 1
@@ -399,11 +388,9 @@ export function TableGrid(props: TableGridProps) {
     if (allowed.length > 0) editing.commit(allowed);
   };
 
-  const onGridKey = (event: KeyEvent) => {
-    const command = !event.modifiers.altGraph && (event.modifiers.platform || event.modifiers.control);
-    const key = event.key.toLowerCase();
+  const onGridKey = ({ key, command, shift }: GridKey) => {
     if (command && key === "z" && props.editing) {
-      if (event.modifiers.shift) props.editing.redo();
+      if (shift) props.editing.redo();
       else props.editing.undo();
       return;
     }
@@ -421,7 +408,7 @@ export function TableGrid(props: TableGridProps) {
     }
     const start = active();
     if (!start || editor()) return;
-    if (event.key === "Escape") {
+    if (key === "Escape") {
       if (comment()) comment.set(null);
       else {
         active.set(null);
@@ -431,34 +418,39 @@ export function TableGrid(props: TableGridProps) {
       return;
     }
     if (command && key === "c") {
-      const text = start.row < 0 ? props.header[start.column] ?? "" : props.cells?.toTsv?.(rangeRows());
+      const text = start.row < 0 ? props.header[start.column] ?? "" : helpers().toTsv?.(rangeRows());
       if (text !== undefined) void Clipboard.writeText(text);
       return;
     }
-    if (command || (event.modifiers.alt && !event.modifiers.altGraph)) return;
+    if (command) return;
     const horizontal = direction() === "rtl" ? -1 : 1;
     const steps = new Map<string, [number, number]>([
       ["ArrowUp", [-1, 0]],
       ["ArrowDown", [1, 0]],
       ["ArrowLeft", [0, -horizontal]],
       ["ArrowRight", [0, horizontal]],
-      ["Tab", [0, event.modifiers.shift ? -1 : 1]],
+      ["Tab", [0, shift ? -1 : 1]],
     ]);
-    const step = steps.get(event.key);
-    if (step && event.modifiers.shift && event.key !== "Tab" && start.row >= 0) {
+    const step = steps.get(key);
+    if (step && shift && key !== "Tab" && start.row >= 0) {
       extend(start, stepFrom(rangeEnd() ?? start, ...step));
     } else if (step) {
       select(stepFrom(start, ...step));
-    } else if (event.key === "Enter" || event.key === "F2") {
+    } else if (key === "Enter" || key === "F2") {
       startEditing(start);
-    } else if ((event.key === "Delete" || event.key === "Backspace") && props.editing) {
+    } else if ((key === "Delete" || key === "Backspace") && props.editing) {
       const editing = props.editing;
       const cells = selectedCells().filter((cell) => editing.canEdit(cell.row, cell.column) && editing.inputOf(cell.row, cell.column) !== "");
       if (cells.length > 0) editing.commit(cells.map((cell) => ({ ...cell, input: "" })));
-    } else if (event.key.length === 1 && props.editing) {
-      startEditing(start, event.key);
+    } else if (key.length === 1 && props.editing) {
+      startEditing(start, key);
     }
   };
+
+  effect(() => {
+    if (!focusWithin() || editor()) return;
+    return bindGridKeys({ cell: active() !== null, editable: Boolean(props.editing) }, onGridKey);
+  });
 
   const moveFromEditor = (step: number) => {
     const current = editor();
@@ -540,6 +532,7 @@ export function TableGrid(props: TableGridProps) {
       rangeEnd.set({ row: rows[rows.length - 1] ?? 0, column });
     }
     comment.set(null);
+    grid?.focus();
   };
 
   const cellLabel = (position: CellPosition) =>
@@ -592,9 +585,13 @@ export function TableGrid(props: TableGridProps) {
     }
     if (cell.key === TAIL_COLUMN.key) return <View />;
     const column = cell.column - firstDataColumn();
-    const parts = () => props.cells?.cellParts?.(cell.text, props.hrefOf?.(rowIndex, column));
+    const parts = () => helpers().cellParts?.(cell.text, props.hrefOf?.(rowIndex, column));
     return (
-      <View testID={part(props.testID, `cell-${rowIndex}-${column}`)} class="min-w-0 flex-1 -me-2">
+      <View
+        testID={part(props.testID, `cell-${rowIndex}-${column}`)}
+        ref={(view: ViewRef) => commentPlacer.track(view, rowIndex, column)}
+        class="min-w-0 flex-1 -me-2"
+      >
         {() => {
           const current = editor();
           if (current?.row === rowIndex && current.column === column) return renderEditor(current);
@@ -605,7 +602,7 @@ export function TableGrid(props: TableGridProps) {
                 <Text
                   role="link"
                   class="text-primary-base underline"
-                  onPress={() => { if (entry.href) props.openExternalUrl?.(entry.href); }}
+                  onPress={() => { if (entry.href) (props.openExternalUrl ?? openTableLink)(entry.href); }}
                 >
                   {entry.text}
                 </Text>
@@ -621,7 +618,7 @@ export function TableGrid(props: TableGridProps) {
     const unique = new Set<string>();
     for (let index = pinnedRows(); index < props.rows.length; index += 1) unique.add(props.rows[index]?.[column] ?? "");
     const values = Array.from(unique);
-    return (props.cells?.columnValues?.(values) ?? values).slice(0, MAX_FILTER_VALUES);
+    return (helpers().columnValues?.(values) ?? values).slice(0, MAX_FILTER_VALUES);
   };
 
   const rememberWidth = (column: number, width: number) => storeWidths({ ...widths(), [column]: width });
@@ -654,7 +651,7 @@ export function TableGrid(props: TableGridProps) {
                   active.set({ row: rows[0] ?? 0, column });
                   rangeEnd.set({ row: rows[rows.length - 1] ?? 0, column });
                   table?.select({ column: cell.column });
-                  table?.focus();
+                  grid?.focus();
                 } else toggleSort(column);
               }}
               class="min-w-0 flex-1 flex-row items-center gap-1 px-2 py-1 focus-visible:bg-interactive-hover"
@@ -744,18 +741,19 @@ export function TableGrid(props: TableGridProps) {
           <>
             {searchOpen() ? (
               <InputEscapeAction.Provider value={() => {
-                savedSearchQuery.set("");
-                savedSearchOpen.set(false);
-                table?.focus();
+                query.set("");
+                searchOpen.set(false);
+                grid?.focus();
               }}>
                 <View testID={part(props.testID, "search-field")} class={`${FIELD_SURFACE} h-7 w-40 min-w-0 flex-row items-center px-2.5`}>
                   <FieldEdges radius={7} />
                   <FieldInput
                     autoFocus
+                    role="textbox"
                     value={query()}
                     placeholder={t("filesView.artifact.table.search")}
                     accessibilityLabel={t("filesView.artifact.table.search")}
-                    onChange={({ value }) => savedSearchQuery.set(value)}
+                    onChange={({ value }) => query.set(value)}
                     class="h-[21px] flex-1 bg-transparent text-[14px] text-foreground placeholder:text-muted-foreground selection:bg-interactive-selection"
                   />
                 </View>
@@ -770,8 +768,8 @@ export function TableGrid(props: TableGridProps) {
                 accessibilityLabel={t("filesView.artifact.table.search")}
                 class={searchOpen() ? PRESSED_CLASS : undefined}
                 onPress={() => {
-                  if (searchOpen()) savedSearchQuery.set("");
-                  savedSearchOpen.set(!searchOpen());
+                  if (searchOpen()) query.set("");
+                  searchOpen.set(!searchOpen());
                 }}
               >
                 <Icon name="search" class="size-4" />
@@ -804,41 +802,34 @@ export function TableGrid(props: TableGridProps) {
           </View>
         ) : null;
       }}
-      {() => {
-        const shown = lockedComment() ?? comment();
-        const target = props.commentTarget;
-        return shown && target ? (
-          <QuoteCommentMenu
-            testID={part(props.testID, "comment")}
-            anchor={shown.anchor}
-            quote={shown.quote}
-            fileLabel={target.fileLabel}
-            draftTarget={props.commentDraft?.target}
-            addDraft={props.commentDraft?.addDraft}
-            focusChatInput={props.commentDraft?.focusChatInput}
-            onClose={() => {
-              comment.set(null);
-              lockedComment.set(null);
-            }}
-            onDirtyChange={(dirty: boolean) => lockedComment.set(dirty ? lockedComment() ?? shown : null)}
-          />
-        ) : null;
-      }}
+      {() => commentOpen() ? (
+        <QuoteCommentMenu
+          testID={part(props.testID, "comment")}
+          anchor={shownComment()?.anchor ?? { x: 0, y: 0 }}
+          quote={shownComment()?.quote ?? ""}
+          fileLabel={props.commentTarget?.fileLabel ?? ""}
+          draftTarget={props.commentDraft?.target}
+          addDraft={props.commentDraft?.addDraft}
+          focusChatInput={props.commentDraft?.focusChatInput}
+          onClose={() => {
+            comment.set(null);
+            lockedComment.set(null);
+          }}
+          onDirtyChange={(dirty: boolean) => lockedComment.set(dirty ? shownComment() : null)}
+        />
+      ) : null}
       {() =>
-        columnCount() === 0 ? (
+        !hasColumns() ? (
           <View testID={part(props.testID, "empty")} class="p-3">
             <Text class="text-[16px] leading-[24px] text-muted-foreground">{t("filesView.artifact.table.empty")}</Text>
           </View>
         ) : (
           <View
+            ref={(node: ViewRef) => { grid = node; }}
+            focusable
             class="min-h-0 flex-1 pe-1.5"
-            captureKeys={active() ? [
-              "tab", "shift+tab", "escape", "enter", "f2", "backspace", "delete",
-              "up", "down", "left", "right", "shift+up", "shift+down", "shift+left", "shift+right",
-              "mod+a", "mod+c", "mod+v", "mod+z", "mod+shift+z",
-            ] : ["mod+z", "mod+shift+z"]}
-            onKeyDown={(event) => { if (!editor()) onGridKey(event); }}
-            onLayout={({ bounds }) => gridFrame.set({ x: bounds.origin.x, y: bounds.origin.y, width: bounds.size.width })}
+            onFocusIn={() => focusWithin.set(true)}
+            onFocusOut={() => focusWithin.set(false)}
           >
             <DataTable
               testID={part(props.testID, "grid")}
@@ -851,6 +842,7 @@ export function TableGrid(props: TableGridProps) {
               rowHeader={false}
               cellSelectable
               cellRangeSelectable
+              rowSelectable={false}
               movableColumns={false}
               stripe fontFamily="mono"
               fontSize={12.5}
@@ -860,6 +852,9 @@ export function TableGrid(props: TableGridProps) {
               classes={gridClasses(pinnedRows())}
               rowClasses={pinnedRowClasses(pinnedRows())}
               onSelectionChange={({ selection: next }) => onSelection(next)}
+              onVisibleRowsChange={commentPlacer.follow}
+              onVisibleColumnsChange={commentPlacer.follow}
+              onRowPress={() => { if (!editor()) grid?.focus(); }}
               onDoublePress={({ target }) => {
                 if (target.column === null || target.column === undefined) return;
                 const column = target.column - firstDataColumn();

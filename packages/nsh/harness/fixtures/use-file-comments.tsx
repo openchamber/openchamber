@@ -1,6 +1,9 @@
 import { effect, Text, untracked, View } from "nsh";
 
+import { useFileDraftReset } from "../../src/ported/components/views/files/view/useFileDraftReset";
+import { useHook } from "../../src/state/hooks/use-hook";
 import { useFileComments } from "../../src/ui/use-file-comments";
+import { fileNodeOf } from "../../src/ui/use-file-assets.states";
 import { useFileCommentsStates } from "../../src/ui/use-file-comments.states";
 import type { UseFileCommentsState } from "../../src/ui/use-file-comments.states";
 import { probe } from "../probe";
@@ -20,16 +23,23 @@ const pressed = (action: () => void) => () => {
 };
 
 function FileCommentsProbe(props: { id: string; state: UseFileCommentsState["props"] }) {
+  const draft = { setDraftContent: probe(`${props.id}:setDraftContent`), setIsSaving: probe(`${props.id}:setIsSaving`) };
+  const pendingPathMoveRef = { current: null };
+  const tabs = { selectedFile: fileNodeOf(props.state.path) };
+  useHook(() => {
+    useFileDraftReset({ draft, fileDocument: { pendingPathMoveRef }, tabs });
+    return null;
+  });
   const comments = useFileComments({
-    draft: { setDraftContent: probe(`${props.id}:setDraftContent`), setIsSaving: probe(`${props.id}:setIsSaving`) },
+    draft,
     editor: { editorViewRef: { current: null } },
     fileDocument: {
       fileContent: props.state.content,
       fileLoading: props.state.loading,
       loadedFilePath: props.state.path,
-      pendingPathMoveRef: { current: null },
+      pendingPathMoveRef,
     },
-    tabs: { selectedFile: props.state.path ? { path: props.state.path } : null },
+    tabs,
     isMobile: false,
     visible: true,
     subscribeOutsidePress,

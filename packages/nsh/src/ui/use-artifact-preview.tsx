@@ -69,16 +69,31 @@ export type ArtifactPreviewArgs = {
   tabs: { selectedFile: FileNode | null; selectedFileIsOutsideWorkspace: boolean };
   viewModes: { mermaidViewMode: "preview" | "edit"; tableViewMode: "table" | "text" };
   files: { uploadFile?: unknown };
+  tableContent?: () => JSX.Element;
   t?: unknown;
 };
 
+export function FileTablePreview(props: { args: () => ArtifactPreviewArgs }) {
+  const canEdit = () => props.args().fileKinds.canEdit;
+  const edit = (content: string) => props.args().fileSaving.editDraft(content);
+  return (
+    <ErrorBoundary fallback={<ContentState title={t("filesView.error.previewUnavailable")} />}>
+      <TableArtifact
+        path={props.args().tabs.selectedFile?.path ?? ""}
+        content={canEdit() ? props.args().draft.draftContent : props.args().fileDocument.fileContent}
+        delimiter={props.args().fileAssets.tableDelimiter}
+        sizeBytes={props.args().fileDocument.artifactSize}
+        onContentChange={canEdit() ? edit : undefined}
+      />
+    </ErrorBoundary>
+  );
+}
+
 export function useArtifactPreview(args: ArtifactPreviewArgs) {
-  const { draftContent } = args.draft;
-  const { editDraft } = args.fileSaving;
-  const { assetAuthErrorFallback, binaryFileActions, downloadButton, imageSrc, isPdfAssetAuthLoading, loadDataBytes, loadOfficeBytes, maxDataBytes, pdfSrc, rawAsset, saveOfficeBytes, tableDelimiter } = args.fileAssets;
+  const { assetAuthErrorFallback, binaryFileActions, downloadButton, imageSrc, isPdfAssetAuthLoading, loadDataBytes, loadOfficeBytes, maxDataBytes, pdfSrc, rawAsset, saveOfficeBytes } = args.fileAssets;
   const { artifactSize, fileContent, fileError, fileLoading } = args.fileDocument;
   const { reloadSelectedFile } = args.fileFreshness;
-  const { canEdit, isMermaid, isNotebook, isSelectedFont, isSelectedImage, isSelectedMedia, isSelectedPdf, isSelectedVideo, isSvgSource, isTable, isUnsupportedBinary } = args.fileKinds;
+  const { isMermaid, isNotebook, isSelectedFont, isSelectedImage, isSelectedMedia, isSelectedPdf, isSelectedVideo, isSvgSource, isTable, isUnsupportedBinary } = args.fileKinds;
   const { imageNeighbors } = args.imageNavigation;
   const { suppressFileLoadingIndicator } = args.layout;
   const { selectedFile, selectedFileIsOutsideWorkspace } = args.tabs;
@@ -100,6 +115,7 @@ export function useArtifactPreview(args: ArtifactPreviewArgs) {
     />
   );
 
+  let showsTable = false;
   const renderArtifactPreview = (file: FileNode): JSX.Element => {
     if (isSelectedImage && !isSvgSource) {
       return renderImageArtifact(file, {
@@ -143,15 +159,8 @@ export function useArtifactPreview(args: ArtifactPreviewArgs) {
     }
     if (isNotebook && tableViewMode === "table") return <NotebookArtifact content={fileContent} sizeBytes={artifactSize} />;
     if (isTable && tableViewMode === "table") {
-      return previewBoundary(
-        <TableArtifact
-          path={file.path}
-          content={canEdit ? draftContent : fileContent}
-          delimiter={tableDelimiter}
-          sizeBytes={artifactSize}
-          onContentChange={canEdit ? editDraft : undefined}
-        />,
-      );
+      showsTable = true;
+      return args.tableContent?.() ?? <FileTablePreview args={() => args} />;
     }
     if (isMermaid && mermaidViewMode === "preview") {
       return (
@@ -194,5 +203,5 @@ export function useArtifactPreview(args: ArtifactPreviewArgs) {
     />
   );
 
-  return { artifactPreview, fileLoadingState, renderFileErrorState, renderImageArtifact };
+  return { artifactPreview, showsTable, fileLoadingState, renderFileErrorState, renderImageArtifact };
 }

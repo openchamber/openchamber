@@ -1,4 +1,4 @@
-import { expectReactBox } from "../helpers/react-box";
+import { expectReactBox, matchesReactHeight } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import { expectReactText } from "../helpers/react-text";
 
@@ -76,6 +76,8 @@ describe("TurnChangedFilePills", () => {
   test("no files draw nothing", async () => {
     const app = await openUnit("turn-changed-file-pills");
     expect(app.count("id:pills-empty-file-0")).toBe(0);
-    expect(app.layout("id:pills-empty-frame")?.height).toBe(0);
+    const frame = reactLight.nodes.find((node: { testID: string | null }) => node.testID === "pills-empty-frame");
+    expect(frame?.bounds.height).toBe(0);
+    expect(matchesReactHeight(app.layout("id:pills-empty-frame")?.height, frame?.bounds.height)).toBe(true);
   });
 });
