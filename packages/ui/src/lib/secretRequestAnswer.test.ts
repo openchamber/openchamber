@@ -40,7 +40,7 @@ test('a machine card waits on the machine-only note while the machine is out of 
   globalThis.fetch = Object.assign(async () => { throw new TypeError('Failed to fetch'); }, realFetch);
   try {
     configureRuntimeUrlResolver({ apiBaseUrl: 'https://hub.example.com' });
-    expect(await readSecretCard({ sessionId: 'ses_1', callId: 'call_1' }, MACHINE_DIRECTORY)).toEqual({ kind: 'machine-only', needsUpdate: false, retry: 'unreachable' });
+    expect(await readSecretCard({ sessionId: 'ses_1', callId: 'call_1' }, MACHINE_DIRECTORY, 8_000)).toEqual({ kind: 'machine-only', needsUpdate: false, retry: 'unreachable' });
   } finally {
     globalThis.fetch = realFetch;
     configureRuntimeUrlResolver({});
@@ -122,6 +122,71 @@ test('a connection read the server never answers ends after eight seconds as no 
     expect(settled).toBe(false);
     jest.advanceTimersByTime(1);
     expect(await read).toBeNull();
+  } finally {
+    jest.useRealTimers();
+    globalThis.fetch = realFetch;
+    configureRuntimeUrlResolver({});
+  }
+});
+
+test('a connection read and a card read wait as long as they are given: an answer after 10 seconds counts within 16', async () => {
+  const realFetch = globalThis.fetch;
+  let respond: (response: Response) => void = () => undefined;
+  globalThis.fetch = Object.assign(async () => new Promise<Response>((resolve) => {
+    respond = resolve;
+  }), realFetch);
+  jest.useFakeTimers();
+  const settle = async () => {
+    for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
+  };
+  try {
+    configureRuntimeUrlResolver({ apiBaseUrl: 'https://hub.example.com' });
+    const connection = readSecretConnection(16_000);
+    await settle();
+    jest.advanceTimersByTime(10_000);
+    await settle();
+    respond(json(200, JSON.stringify({ canSendValues: false })));
+    expect((await connection)?.canSendValues).toBe(false);
+
+    for (const where of ['/home/me/app', MACHINE_DIRECTORY]) {
+      const read = readSecretCard({ sessionId: 'ses_1', callId: 'call_1' }, where, 16_000);
+      await settle();
+      jest.advanceTimersByTime(10_000);
+      await settle();
+      respond(json(200, JSON.stringify(where === MACHINE_DIRECTORY ? { card } : card)));
+      expect(await read).toEqual({ kind: 'card', card });
+    }
+  } finally {
+    jest.useRealTimers();
+    globalThis.fetch = realFetch;
+    configureRuntimeUrlResolver({});
+  }
+});
+
+test('a card read the server never answers ends at its deadline with no answer, on a machine too, so the card reads again', async () => {
+  const realFetch = globalThis.fetch;
+  let aborted = 0;
+  globalThis.fetch = Object.assign(async (_url: unknown, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
+    init?.signal?.addEventListener('abort', () => {
+      aborted += 1;
+      reject(new DOMException('aborted', 'AbortError'));
+    });
+  }), realFetch);
+  jest.useFakeTimers();
+  try {
+    configureRuntimeUrlResolver({ apiBaseUrl: 'https://hub.example.com' });
+    for (const where of ['/home/me/app', MACHINE_DIRECTORY]) {
+      let settled = false;
+      const read = readSecretCard({ sessionId: 'ses_1', callId: 'call_1' }, where, 8_000).then(() => 'answered', () => 'no answer').finally(() => {
+        settled = true;
+      });
+      jest.advanceTimersByTime(7_999);
+      for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
+      expect(settled).toBe(false);
+      jest.advanceTimersByTime(1);
+      expect(await read).toBe('no answer');
+    }
+    expect(aborted).toBe(2);
   } finally {
     jest.useRealTimers();
     globalThis.fetch = realFetch;

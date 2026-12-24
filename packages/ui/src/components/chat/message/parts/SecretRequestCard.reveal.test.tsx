@@ -27,7 +27,7 @@ Object.assign(globalThis, {
 let directory = '/project';
 let cardRead: SecretCardRead | null = null;
 let reads = 0;
-let readCard: () => Promise<SecretCardRead | null> = async () => cardRead;
+let readCard: (deadline?: number) => Promise<SecretCardRead | null> = async () => cardRead;
 let answer: () => Promise<void> = async () => undefined;
 let forget: () => Promise<SecretRunFields | null> = async () => null;
 let connection: SecretConnection | null = { canSendValues: true, route: () => true };
@@ -43,9 +43,9 @@ mock.module('@/lib/secretRequestAnswer', () => ({
     answers.push(input);
     return answer();
   },
-  readSecretCard: async () => {
+  readSecretCard: async (_input: unknown, _directory: unknown, deadline?: number) => {
     reads += 1;
-    return readCard();
+    return readCard(deadline);
   },
   forgetSavedSecret: async () => forget(),
   readSecretConnection: async (deadline?: number) => readConnection(deadline),
@@ -56,7 +56,7 @@ mock.module('@/stores/useUIStore', () => ({ useUIStore: () => false }));
 mock.module('./ToolPart', () => ({ default: () => null }));
 
 const { createRoot } = await import('react-dom/client');
-const { SecretRequestCard, SecretRunCard } = await import('./SecretRequestCard');
+const { SecretForgetCard, SecretRequestCard, SecretRunCard } = await import('./SecretRequestCard');
 const { resetGlobalBlockingRequests, useGlobalBlockingRequestsStore } = await import('@/sync/global-blocking-requests');
 
 afterAll(() => browser.close());
@@ -543,6 +543,197 @@ test('a connection read that gets no answer is read again, and the card takes a 
   } finally {
     jest.useRealTimers();
     connection = allowed;
+  }
+});
+
+const savedForForget: SecretCardRead = { kind: 'card', card: { fields: [], reused: [], saved: ['API_KEY'], savedGlobally: [], savedInBoth: [], canSave: true, canSaveGlobally: false } };
+const hangs = () => new Promise<never>(() => undefined);
+
+test('a Forget that fails while the card read after it hangs gives the buttons back at once, and Decline answers', async () => {
+  directory = '/project';
+  answers.length = 0;
+  waitOnCall();
+  cardRead = savedKey;
+  forget = async () => {
+    throw new Error('the server did not forget it');
+  };
+  try {
+    await renderCard(async (container) => {
+      readCard = hangs;
+      await act(async () => button(container, 'chat.secretRun.forgetSaved')!.click());
+      expect(button(container, 'chat.secretRun.forgetSaved')!.disabled).toBe(false);
+      expect(button(container, 'chat.secretRequest.decline')!.disabled).toBe(false);
+      await act(async () => button(container, 'chat.secretRequest.decline')!.click());
+      expect(answers).toEqual([{ sessionId: 'ses-1', callId: 'call-1', declined: true }]);
+    }, <SecretRunCard part={part} run={deployRun} />);
+  } finally {
+    readCard = async () => cardRead;
+    forget = async () => null;
+    cardRead = null;
+    answers.length = 0;
+    resetGlobalBlockingRequests();
+  }
+});
+
+test('Decline answers while a Forget is still under way, and the card takes no other action until the Forget ends', async () => {
+  directory = '/project';
+  answers.length = 0;
+  waitOnCall();
+  cardRead = savedKey;
+  forget = hangs;
+  try {
+    await renderCard(async (container) => {
+      await act(async () => button(container, 'chat.secretRun.forgetSaved')!.click());
+      expect(button(container, 'chat.secretRun.forgetSaved')!.disabled).toBe(true);
+      expect(button(container, 'chat.secretRun.submit')!.disabled).toBe(true);
+      expect(button(container, 'chat.secretRequest.decline')!.disabled).toBe(false);
+      await act(async () => button(container, 'chat.secretRequest.decline')!.click());
+      expect(answers).toEqual([{ sessionId: 'ses-1', callId: 'call-1', declined: true }]);
+    }, <SecretRunCard part={part} run={deployRun} />);
+  } finally {
+    forget = async () => null;
+    cardRead = null;
+    answers.length = 0;
+    resetGlobalBlockingRequests();
+  }
+});
+
+test('a Keep that fails while the card read after it hangs gives the buttons back at once, so Keep can be tried again', async () => {
+  directory = '/project';
+  answers.length = 0;
+  waitOnCall();
+  cardRead = savedForForget;
+  answer = async () => {
+    throw new Error('the server did not take it');
+  };
+  try {
+    await renderCard(async (container) => {
+      readCard = hangs;
+      await act(async () => button(container, 'chat.secretForget.keep')!.click());
+      expect(button(container, 'chat.secretForget.keep')!.disabled).toBe(false);
+      expect(button(container, 'chat.secretForget.confirm')!.disabled).toBe(false);
+      answer = async () => undefined;
+      await act(async () => button(container, 'chat.secretForget.keep')!.click());
+      expect(answers).toEqual([{ sessionId: 'ses-1', callId: 'call-1', declined: true }, { sessionId: 'ses-1', callId: 'call-1', declined: true }]);
+    }, <SecretForgetCard part={part} />);
+  } finally {
+    answer = async () => undefined;
+    readCard = async () => cardRead;
+    cardRead = null;
+    answers.length = 0;
+    resetGlobalBlockingRequests();
+  }
+});
+
+test('while the first card read has not answered, a run card shows its fields locked with Decline, and fields still to type stay where they were once it answers', async () => {
+  directory = '/project';
+  answers.length = 0;
+  waitOnCall();
+  let finishRead: (read: SecretCardRead) => void = () => undefined;
+  readCard = () => new Promise((resolve) => {
+    finishRead = resolve;
+  });
+  try {
+    await renderCard(async (container) => {
+      const pending = container.querySelector<HTMLInputElement>('input[aria-label="API key"]')!;
+      expect(takesValue(pending)).toBe(false);
+      expect(button(container, 'chat.secretRun.submit')!.disabled).toBe(true);
+      expect(button(container, 'chat.secretRequest.decline')!.disabled).toBe(false);
+
+      await act(async () => finishRead(freshKey));
+      const answered = container.querySelector<HTMLInputElement>('input[aria-label="API key"]')!;
+      expect(answered).toBe(pending);
+      expect(takesValue(answered)).toBe(true);
+    }, <SecretRunCard part={part} run={deployRun} />);
+
+    readCard = hangs;
+    await renderCard(async (container) => {
+      await act(async () => button(container, 'chat.secretRequest.decline')!.click());
+      expect(answers).toEqual([{ sessionId: 'ses-1', callId: 'call-1', declined: true }]);
+    }, <SecretRunCard part={part} run={deployRun} />);
+  } finally {
+    readCard = async () => cardRead;
+    cardRead = null;
+    answers.length = 0;
+    resetGlobalBlockingRequests();
+  }
+});
+
+test('while the first card read has not answered, a Forget card holds one row with Keep, and one saved name fills that row', async () => {
+  directory = '/project';
+  answers.length = 0;
+  waitOnCall();
+  let finishRead: (read: SecretCardRead) => void = () => undefined;
+  readCard = () => new Promise((resolve) => {
+    finishRead = resolve;
+  });
+  try {
+    await renderCard(async (container) => {
+      expect(container.querySelectorAll('li').length).toBe(1);
+      expect(button(container, 'chat.secretForget.confirm')!.disabled).toBe(true);
+      expect(button(container, 'chat.secretForget.keep')!.disabled).toBe(false);
+
+      await act(async () => finishRead(savedForForget));
+      expect(container.querySelectorAll('li').length).toBe(1);
+      expect(container.querySelector('li')!.textContent).toContain('API_KEY');
+      expect(button(container, 'chat.secretForget.confirm')!.disabled).toBe(false);
+    }, <SecretForgetCard part={part} />);
+
+    readCard = hangs;
+    await renderCard(async (container) => {
+      await act(async () => button(container, 'chat.secretForget.keep')!.click());
+      expect(answers).toEqual([{ sessionId: 'ses-1', callId: 'call-1', declined: true }]);
+    }, <SecretForgetCard part={part} />);
+  } finally {
+    readCard = async () => cardRead;
+    cardRead = null;
+    answers.length = 0;
+    resetGlobalBlockingRequests();
+  }
+});
+
+test('while the first card read of a machine card has not answered, the card shows its field locked with Decline', async () => {
+  directory = '/nodes/a1b2c3d4e5f6/home/me/app';
+  answers.length = 0;
+  waitOnCall();
+  readCard = hangs;
+  try {
+    await renderCard(async (container) => {
+      expect(takesValue(container.querySelector<HTMLInputElement>('input[aria-label="chat.secretRequest.inputLabel"]')!)).toBe(false);
+      expect(button(container, 'chat.secretRequest.save')!.disabled).toBe(true);
+      await act(async () => button(container, 'chat.secretRequest.decline')!.click());
+      expect(answers).toEqual([{ sessionId: 'ses-1', callId: 'call-1', declined: true }]);
+    });
+  } finally {
+    readCard = async () => cardRead;
+    answers.length = 0;
+    resetGlobalBlockingRequests();
+  }
+});
+
+test('a card read that gets no answer is read again with a longer deadline, back to the first one on a new route, and the fields arrive once it answers', async () => {
+  directory = '/project';
+  waitOnCall();
+  const pending: { deadline: number; resolve: (read: SecretCardRead | null) => void }[] = [];
+  readCard = (deadline) => new Promise((resolve) => {
+    pending.push({ deadline: deadline ?? 0, resolve });
+  });
+  jest.useFakeTimers();
+  try {
+    await renderCard(async (container) => {
+      await act(async () => pending.at(-1)!.resolve(null));
+      await advance(2_000);
+      await endpointChanged();
+      await act(async () => pending.at(-1)!.resolve(null));
+      await advance(2_000);
+      await act(async () => pending.at(-1)!.resolve(freshKey));
+      expect(takesValue(container.querySelector<HTMLInputElement>('input[aria-label="API key"]')!)).toBe(true);
+      expect(pending.map((read) => read.deadline)).toEqual([8_000, 16_000, 8_000, 16_000]);
+    }, <SecretRunCard part={part} run={deployRun} />);
+  } finally {
+    jest.useRealTimers();
+    readCard = async () => cardRead;
+    resetGlobalBlockingRequests();
   }
 });
 
