@@ -1,4 +1,5 @@
 import contextlib
+import io
 import json
 import os
 from pathlib import Path
@@ -98,6 +99,30 @@ class TipTests(unittest.TestCase):
                 with patch.object(w, "time_for_record", lambda: ready):
                     w.schedule_record()
                 self.assertEqual((unit.call_count, task.exists()), (started, True))
+
+    def test_the_clean_base_answers_a_file_once_for_all_copies(self):
+        runs = []
+        def clean_run(place, tip, missing):
+            runs.append(sorted(missing))
+            if "broken" in missing:
+                sys.exit("no room")
+            return {file: dict(results=[], **({"seen": [[5, []]]} if row["flaky"] else {})) for file, row in missing.items() if file != "lost"}
+        def ask(name, **files):
+            place, report = self.w.Place(self.w.WORK / name, name), self.root / name
+            place.folder.mkdir(parents=True), report.mkdir()
+            place.save(tip=LAST, tree="t")
+            (report / "ask.json").write_text(json.dumps({file: dict(flaky=flaky, results=[]) for file, flaky in files.items()}))
+            self.w.clean_answers(place, report)
+            return sorted(json.loads((place.folder / "answers.json").read_text()))
+        with patch.object(self.w, "clean_run", clean_run), patch.object(self.w.line, "leave"), patch.dict(os.environ, NSH_LOOP_OFFER="a test b"), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(ask("one", a=False, lost=False), ["a"])
+            self.assertNotIn("NSH_LOOP_OFFER", os.environ)
+            # A lost file is no answer, and one clean run is none for a file that races.
+            self.assertEqual(ask("two", a=False, b=True, lost=False), ["a", "b"])
+            self.assertEqual(ask("three", a=True, b=False), ["a", "b"])
+            self.assertEqual(ask("four", a=True, broken=False), ["a"])
+        self.assertEqual(runs, [["a", "lost"], ["b", "lost"], ["a"], ["broken"]])
 
     def test_the_time_of_a_folder_stays(self):
         _, new = self.both("files/repo/a")

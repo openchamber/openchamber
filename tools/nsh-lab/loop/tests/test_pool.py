@@ -13,7 +13,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import run
-from baseline import affected, classify, gate_failures, publish, racy, read, unsettled
+from baseline import affected, classify, gate_failures, publish, racy, read, save, unsettled
 from engine import Lost, check_killed
 from pool import LANDING, RECORD, Pool, shares
 
@@ -148,7 +148,7 @@ class LostTests(unittest.TestCase):
         for code in (0, 1, -signal.SIGABRT, -signal.SIGSEGV):
             check_killed(SimpleNamespace(returncode=code), "test host")
 
-    def play(self, *rounds, arguments=("a.test.ts",), baseline=True, tip="a" * 40, landed=None, state="skipped", changes=()):
+    def play(self, *rounds, arguments=("a.test.ts",), baseline=True, tip="a" * 40, landed=None, state="skipped", changes=(), ask=False, answers=None, races=()):
         """Runs main() with one test file that ends as `rounds` say. With `landed` the tip has no record, and those paths changed
         since the record of commit b. `state` says whether its own was skipped or is still to come."""
         passed = dict(name="press", status="Passed", failure=None)
@@ -162,17 +162,27 @@ class LostTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()) as out:
             before = {"packages/nsh/a.test.ts": dict(results=[passed], deps=[])} if baseline is True else baseline or {}
             (Path(folder) / "changes.json").write_text(json.dumps(changes))
-            nearest = {}
+            nearest = dict(NSH_TEST_ASK="1") if ask else {}
+            racing = dict(racy=lambda *_: (set(races), {})) if races else {}
+            if answers is not None:
+                (Path(folder) / "answers.json").write_text(json.dumps(answers))
+                nearest["LOOP_WORK"], report = folder, Path(folder) / "one"
+                report.mkdir()
+                (report / "ask.json").write_text(json.dumps({"packages/nsh/a.test.ts": {}}))
+                save(report / "results.json.gz", {"packages/nsh/a.test.ts": dict(results=[dict(left.pop(0))], seconds=1, deps=[])})
+                arguments = (*arguments, "--answered", str(report))
             if landed is not None:
                 mark = Path(folder) / "tips" / tip / state
                 mark.parent.mkdir(parents=True)
                 mark.touch()
                 (Path(folder) / "nearest.json").write_text(json.dumps(dict(commit="b" * 40, changes=landed)))
-                nearest, before = dict(NSH_TEST_NEAREST=folder + "/nearest.json"), {"b" * 40: before, tip: {}}
+                nearest, before = dict(nearest, NSH_TEST_NEAREST=folder + "/nearest.json"), {"b" * 40: before, tip: {}}
             with patch.dict(os.environ, NSH_TEST_POOL=folder + "/pool", NSH_TEST_REPORTS=folder, NSH_TEST_TIP=tip, NSH_TEST_CHANGES=folder + "/changes.json", **nearest), \
                     patch.multiple(run, TOOLS=run.TOOLS if landed is None else Path(folder) / "tools", run=once, read=lambda _, commit: before.get(commit, before), discover=lambda: ["packages/nsh/a.test.ts"],
-                                   restore_layouts=lambda _: None, kills=lambda: 0, idle=lambda: True, queued=lambda: False), patch.object(sys, "argv", ["run.py", *arguments]):
-                return run.main(), out.getvalue()
+                                   restore_layouts=lambda _: None, kills=lambda: 0, idle=lambda: True, queued=lambda: False, **racing), patch.object(sys, "argv", ["run.py", *arguments]):
+                code = run.main()
+                self.asked = next((json.loads(path.read_text()) for path in Path(folder).glob("*/*/ask.json")), None)
+                return code, out.getvalue()
 
     def test_a_lost_file_is_never_an_ordinary_failure(self):
         code, text = self.play("gone")
@@ -217,6 +227,56 @@ class LostTests(unittest.TestCase):
             self.assertNotIn(f"\nNEW {file}", text)
         self.assertEqual(self.play("passed", baseline=rows, landed=["packages/nsh/read.ts"])[0], 0)
         self.assertEqual(self.play("passed", baseline={}, landed=[])[0], 4)
+
+    def test_a_failure_nobody_knows_is_asked_on_the_clean_base(self):
+        file, late = "packages/nsh/a.test.ts", dict(name="press", status="Failed", failure=dict(message="late"))
+        passed, bad = dict(late, status="Passed", failure=None), dict(late, failure=dict(message="broken"))
+        flaky = dict(results=[passed], flaky=[dict(bad, times=2, failed=2, runs=5, most=1)], deps=["packages/nsh/read.ts"])
+        known = dict(baseline={file: dict(flaky, flaky=[])}, landed=["packages/nsh/read.ts"])
+        code, text = self.play("bad", ask=True, **known)
+        self.assertEqual((code, self.asked[file]["flaky"], "UNKNOWN" in text), (run.ASKS, False, False))
+        self.play("bad", ask=True, races=[file], **known)
+        self.assertTrue(self.asked[file]["flaky"])
+        self.play("bad", ask=True, landed=known["landed"], baseline={file: flaky})
+        self.assertTrue(self.asked[file]["flaky"])
+        for ending, code in (("passed", 0), ("gone", 3)):
+            self.assertEqual((self.play(ending, ask=True, **known)[0], self.asked), (code, None))
+        # What the clean base did there decides, and a failure of the edit is repeated as always.
+        for rounds, answers, code, label in ((("bad",), {file: dict(results=[bad])}, 0, "KNOWN"), (("bad", "bad", "bad"), {file: dict(results=[passed])}, 1, "NEW"),
+                                             (("bad", "passed", "bad"), {file: dict(results=[late])}, 5, "UNSTABLE"), (("bad",), {}, 1, "UNKNOWN"),
+                                             (("bad", "bad", "passed"), {file: dict(flaky, seen=[[3, [passed]], [2, [bad]]])}, 0, "KNOWN-FLAKY")):
+            found, text = self.play(*rounds, answers=answers, **known)
+            self.assertEqual(found, code, label)
+            self.assertIn(f"\n{label} {file}", text)
+            self.assertNotIn("Comparing with", text)
+        found, text = self.play("bad", "bad", "bad", answers={file: dict(results=[passed], seen=[[5, [passed]]])}, landed=known["landed"], baseline={file: flaky})
+        self.assertIn("5 clean runs on your base did not", text)
+        # A known failure doesn't hide that the edit keeps another test from running.
+        other = dict(passed, name="hold")
+        code, text = self.play("bad", answers={file: dict(results=[bad, other])}, **known)
+        self.assertEqual((code, "Test did not run: hold" in text), (1, True))
+        # A record that finished meanwhile knows more than one clean run.
+        code, text = self.play("bad", "bad", "passed", answers={file: dict(results=[passed])}, baseline={file: flaky})
+        self.assertEqual((code, f"KNOWN-FLAKY {file}" in text), (0, True))
+
+    def test_the_clean_base_repeats_a_file_that_races(self):
+        file, bad = "packages/nsh/a.test.ts", dict(name="press", status="Failed", failure=dict(message="broken"))
+        passed, killed = dict(bad, status="Passed", failure=None), dict(name="[file]", status="Failed", failure=dict(message="timeout"))
+        for flaky, rounds, seen in ((False, [passed], None), (True, [bad, passed, passed, passed, bad], 5), (True, [passed, bad, passed, bad, passed], 5), (True, [passed, killed, passed, passed, passed], 4), (False, [killed], "none")):
+            left = list(rounds)
+
+            async def suite(files, *_):
+                return {name: dict(results=[left.pop(0)], seconds=1, deps=[]) for name in files}
+            with tempfile.TemporaryDirectory() as folder, patch.object(run, "suite", suite):
+                run.answer({file: dict(flaky=flaky, results=[bad])}, SimpleNamespace(jobs=1, timeout=1), Path(folder))
+                rows = json.loads((Path(folder) / "answers.json").read_text())
+            self.assertEqual((left, sum(times for times, _ in rows[file].get("seen", [])) or None if rows else "none"), ([], seen))
+        self.assertEqual(rows, {})
+        # A kill that no file reports leaves no answer of that round.
+        killed, left = iter([0, 1, 1, 1]), [bad, passed]
+        with tempfile.TemporaryDirectory() as folder, patch.multiple(run, suite=suite, kills=lambda: next(killed)):
+            run.answer({file: dict(flaky=False, results=[bad])}, SimpleNamespace(jobs=1, timeout=1), Path(folder))
+            self.assertEqual(json.loads((Path(folder) / "answers.json").read_text())[file]["results"], [passed])
 
     def test_a_skipped_tip_starts_no_full_run_without_a_verdict(self):
         rows = {"packages/nsh/a.test.ts": dict(results=[dict(name="press", status="Passed", failure=None)], deps=[])}

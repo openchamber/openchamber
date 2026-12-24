@@ -1,6 +1,7 @@
 """NSH headless tests. Paths are relative to packages/nsh or the repository root."""
 
 import argparse
+import gzip
 import hashlib
 import asyncio
 import json
@@ -28,6 +29,10 @@ REPEATED = 40
 ARCHIVE = "packages/nsh/tools/test-layouts/react.jsonl.xz"
 # The part of the processors that must be free before a record repeats what can wait, and how many files it repeats between two looks.
 SPARE, BATCH = 0.6, 32
+# This run ends with that when the clean base has to say something first. The worker asks it and starts the run again with `--answered`.
+ASKS = 6
+# More clean runs of a file that is known to race.
+CLEAN_ROUNDS = 4
 
 
 def discover():
@@ -348,6 +353,38 @@ def progress(tip):
     return f"Its record has finished {sum(1 for _ in journals[-1].open())} of {total[-1]} files"
 
 
+def questions(report, unknown, recorded, known_racy):
+    """The files with failures of which nobody knows whether the clean base has them, and what the worker needs to find out."""
+    asked = {}
+    for file in sorted(unknown & report.keys()):
+        row = report[file]
+        if not any(item["failure"] for item in row["results"]) or lost(row):
+            continue
+        # A failure that comes and goes: one clean run that passes would make it the author's.
+        flaky = file in known_racy or any(label for _, label in classify(row["results"], recorded.get(file, {})))
+        asked[file] = dict(flaky=flaky, results=[item for item in row["results"] if item["failure"]])
+    return asked
+
+
+def answer(asked, args, directory):
+    """On the clean base: what these files do there. One that did not come to its end gives no answer. A file that races runs
+    every round, also when the first shows this author's failure: the answer is for all copies on this base."""
+    def whole(files):
+        for _ in range(2):
+            killed = kills()
+            rows = asyncio.run(suite(files, args.jobs, args.timeout))
+            # A kill that no file reports may have hit any of them.
+            if kills() == killed or any(lost(row) for row in rows.values()):
+                return {file: row for file, row in rows.items() if not incomplete(row) and not lost(row)}
+        return {}
+    rows = whole(sorted(asked))
+    runs = {file: [row] for file, row in rows.items() if asked[file]["flaky"]}
+    for _ in range(CLEAN_ROUNDS if runs else 0):
+        for file, row in whole(sorted(runs)).items():
+            runs[file].append(row)
+    write(directory / "answers.json", {file: recall(row, runs[file], [])[0] if file in runs else row for file, row in rows.items()})
+
+
 def finish(folder, args, complete, report, baseline, files):
     """The second stage of a record: with the repeats, and with what it found broken."""
     # First, so that a record that is done always has it.
@@ -364,6 +401,8 @@ def main():
     mode.add_argument("--all", action="store_true")
     mode.add_argument("--affected", action="store_true")
     mode.add_argument("--record")
+    parser.add_argument("--clean", help="internal: the questions of another run, answered here on the clean base")
+    parser.add_argument("--answered", help="internal: the report whose questions the clean base has answered")
     parser.add_argument("--wide", action="store_true", help="with --affected: every affected file, not only the closest")
     parser.add_argument("--changes", default=os.environ.get("NSH_TEST_CHANGES"))
     parser.add_argument("--jobs", type=int, default=10)
@@ -376,6 +415,15 @@ def main():
     folder = Path(os.environ.get("NSH_TEST_BASELINES", TOOLS.parent / "test-results"))
     # The worker replaces an overlay on a tip change. Keep evidence outside its lifetime.
     reports = Path(os.environ.get("NSH_TEST_REPORTS", TOOLS.parent / "test-reports"))
+    if args.clean:
+        asked = json.loads(Path(args.clean).read_text())
+        restore_layouts(set())
+        directory = reports / Path(os.environ.get("LOOP_WORK", ROOT)).name / str(time.time_ns())
+        directory.mkdir(parents=True)
+        answer(asked, args, directory)
+        return 0
+    asks, answered = os.environ.get("NSH_TEST_ASK") == "1" and not args.answered and not args.record, Path(args.answered) if args.answered else None
+    say = print if not answered else lambda *_, **__: None  # The first part has said all this.
     baseline = read(folder, tip)
     # The landing gate runs outside the loop's folders, so this never stops it. It has its own answer to a skipped parent.
     skipped = tip and not baseline and not args.record and (TOOLS.parent / "tips" / tip / "skipped").exists()
@@ -383,14 +431,14 @@ def main():
     nearest = json.loads(Path(os.environ["NSH_TEST_NEAREST"]).read_text()) if (skipped or waiting) and "NSH_TEST_NEAREST" in os.environ else None
     recorded = read(folder, nearest["commit"]) if nearest else {}
     if skipped and not recorded:
-        print(f"There is no baseline for {tip[:10]} and there will be none, because a newer tip replaced it before its record started: run loop update", flush=True)
+        say(f"There is no baseline for {tip[:10]} and there will be none, because a newer tip replaced it before its record started: run loop update", flush=True)
         return 4
     if not recorded:
-        print(f"Comparing with {tip[:10]}" if baseline else "No clean baseline for this revision. All failures count.", flush=True)
+        say(f"Comparing with {tip[:10]}" if baseline else "No clean baseline for this revision. All failures count.", flush=True)
     if tip and not baseline and not recorded and not args.affected and not args.record:
-        print(f"{progress(tip)}.", flush=True)
+        say(f"{progress(tip)}.", flush=True)
     if (baseline or recorded) and unsettled(folder, nearest["commit"] if recorded else tip).exists():
-        print("Its record is still repeating files: some known flaky failures may show as NEW or UNSTABLE until it is done", flush=True)
+        say("Its record is still repeating files: some known flaky failures may show as NEW or UNSTABLE until it is done", flush=True)
     files = set(discover())
     changes = set(json.loads(Path(args.changes).read_text())) if args.changes else set()
     if not files:
@@ -400,14 +448,15 @@ def main():
         baseline, reached, unknown = borrow(files, recorded, set(nearest["changes"]), changes)
         state = f"{tip[:10]} has no record yet" if waiting else f"{tip[:10]} was never recorded"
         if args.affected and not baseline and reached == files:
-            print(f"{state}, and since the last record, {nearest['commit'][:10]}, something landed that every test depends on. "
+            say(f"{state}, and since the last record, {nearest['commit'][:10]}, something landed that every test depends on. "
                   "The whole suite would run and give no verdict: " + (f"name the test files of what you changed, or wait. {progress(tip)}" if waiting else "run loop update"), flush=True)
             return 4
-        print(f"{state}. Comparing with {nearest['commit'][:10]}, the last record before it. "
-              f"What landed in between changed something that {len(unknown)} of {len(files)} files read: their failures are UNKNOWN until "
-              + (f"the record is there. {progress(tip)}" if waiting else "loop update"), flush=True)
+        say(f"{state}. Comparing with {nearest['commit'][:10]}, the last record before it. "
+              f"What landed in between changed something that {len(unknown)} of {len(files)} files read: "
+              + ("those that fail here run on the clean base too, at the end." if asks or answered else
+                 "their failures are UNKNOWN until " + (f"the record is there. {progress(tip)}" if waiting else "loop update")), flush=True)
     if args.affected and not baseline and not recorded and tip:
-        print(f"There is no baseline for {tip[:10]} yet, so the affected files are unknown. {progress(tip)}.\n"
+        say(f"There is no baseline for {tip[:10]} yet, so the affected files are unknown. {progress(tip)}.\n"
               "Name the test files of what you changed: loop test tests/ui/button.test.tsx\n"
               "loop test --all runs the whole suite, and every failure counts as new.", flush=True)
         return 4
@@ -430,19 +479,34 @@ def main():
     if args.record and unsettled(folder, args.record).exists() and (complete := read(folder, args.record)):
         # The first pass is published, but its repeats were interrupted.
         report = {file: row for file, row in complete.items() if row != baseline.get(file)}
-        print(f"Resuming the repeats of {args.record[:10]}", flush=True)
+        say(f"Resuming the repeats of {args.record[:10]}", flush=True)
         settle(complete, report, baseline, args, folder, reports)
         finish(folder, args, complete, report, baseline, files)
         return 0
     if args.affected and not args.wide and len(near := closest(selected, recorded or baseline, changes)) < len(selected):
-        print(f"Your edit reaches {len(selected)} files. This runs the {len(near)} closest; the record after your landing runs the others once. "
+        say(f"Your edit reaches {len(selected)} files. This runs the {len(near)} closest; the record after your landing runs the others once. "
               "To run them all now: loop test --wide", flush=True)
         selected = near
-    print(f"Running {len(selected)} of {len(files)} files", flush=True)
+    say(f"Running {len(selected)} of {len(files)} files", flush=True)
     # Start the longest files first so one chat test doesn't hold up the rest at the end.
     order = sorted(selected, key=lambda f: (-(recorded or baseline).get(f, {}).get("seconds", 0), "/tests/app/" not in f, f))
     copy = Path(os.environ.get("LOOP_WORK", ROOT)).name
-    directory = reports / copy / str(time.time_ns())
+    directory = answered or reports / copy / str(time.time_ns())
+    if answered:
+        report, repeats = (json.loads(gzip.open(path).read()) if path.exists() else {} for path in (directory / "results.json.gz", directory / "repeats.json.gz"))
+        runs = {file: [row["results"], *repeats.get(file, [])] for file, row in report.items()}
+        answers = {file: row for file, row in json.loads((Path(os.environ["LOOP_WORK"]) / "answers.json").read_text()).items() if file in report}
+        # The tip's own record may be there by now, and it knows more than one run.
+        answers = {file: row for file, row in answers.items() if file not in baseline or lost(baseline[file])}
+        baseline = {**baseline, **answers}
+        unknown -= answers.keys()
+        judged, killed = json.loads((directory / "ask.json").read_text()).keys() & baseline.keys(), kills()
+        for file in judged:
+            check_coverage(report[file]["results"], baseline[file]["results"], file in changes)
+        again, gone = repeat({file: report[file] for file in judged}, baseline, args)
+        runs.update(again)
+        save(directory / "repeats.json.gz", {file: results[1:] for file, results in runs.items() if len(results) > 1})
+        return tell_verdict(directory, args, report, runs, baseline, recorded, unknown, answers, gone, killed, start)
     directory.mkdir(parents=True)
     print(f"Report: {directory}", flush=True)
     partial = directory / "results.partial.jsonl"
@@ -475,6 +539,19 @@ def main():
         # What a shell changed on the worker is not in the list of changes.
         if args.changes and not gone and not killed and os.environ.get("NSH_TEST_SHELL") != "1":
             note_races(runs, files, baseline, changes, directory)
+    if asks and not gone and not killed:
+        asked = questions(report, unknown | {file for file, row in baseline.items() if lost(row)}, recorded, racy(folder, reports)[0])
+        if len(asked) > REPEATED:
+            print(f"{len(asked)} files failed of which nobody knows how they end on the clean base. More than {REPEATED} do not run there, so they stay UNKNOWN: "
+                  "the edit breaks something general, or name fewer files", flush=True)
+        elif asked:
+            write(directory / "ask.json", asked)
+            return ASKS
+    return tell_verdict(directory, args, report, runs, baseline, recorded, unknown, {}, gone, killed, start, record=lambda: (files, selected, changes, folder, reports))
+
+
+def tell_verdict(directory, args, report, runs, baseline, recorded, unknown, answers, gone, killed, start, record=None):
+    """Prints what each failure means and returns the exit code. A record is stored here too."""
     counts, steady = Counter(), 0
     groups = defaultdict(set)
     for file, row in sorted(report.items()):
@@ -497,6 +574,8 @@ def main():
                 red, clean = clean_rate(item["name"], baseline[file])
                 often = f", failed in {times} of {len(runs[file])} runs, {red} of {clean} on the clean commit"
             print(f"{status} {file} › {item['name']} ({group}{often})\n  {cause(item)}")
+            if status in ("NEW", "UNSTABLE") and file in answers and any(label for _, label in classify([item], recorded.get(file, {}))):
+                print(f"  The last record shows this failure too, but {len(unpack(answers[file]))} clean runs on your base did not.")
             if stack := item["failure"].get("stack"):
                 print(stack)
             if status == "KNOWN-FLAKY" and times == len(runs[file]):
@@ -508,6 +587,8 @@ def main():
     for group, members in sorted(groups.items()):
         print(f"{group}: {len(members)} files")
     print(f"{len(report)} files in {time.monotonic() - start:.1f}s: {dict(counts)}")
+    if not args.record:
+        write(directory / "labels.json", dict(counts=counts, answered=sorted(answers)))
     if gone or killed:
         print(f"INFRASTRUCTURE FAILURE: the worker killed or starved test processes ({kills()} killed for memory). "
               f"Don't read this run as a result of your edit. Run these {len(gone)} files again:\n"
@@ -515,6 +596,7 @@ def main():
         if not args.record:
             return 3
     if args.record:
+        files, selected, changes, folder, reports = record()
         complete = {file: baseline[file] for file in files - selected}
         remember(report, baseline, changes, files)
         complete.update(report)

@@ -67,6 +67,8 @@ MOST_OLD_LAYERS, TIGHT = 5, 60
 # A place that belongs to one command. Without its client nobody comes back for it.
 ONE_RUN = r"(?:before|bisect|replay|pair|recapture|test|types)_[a-f0-9]{32}"
 ONE_RUN_IDLE = 3600
+# A test run ends with that in tests/run.py when it has to know first how its failures end on the clean base.
+ASKS = 6
 # GiB of disk. Below FLOOR nobody compiles, so that the rest stays for landings and sealing, and below LEAST no command starts.
 # Under ROOMY the places that rested longest give up what Cargo made there: 3 GiB after `types` or the test host, 8 to 12 after pages.
 LEAST, FLOOR, ROOMY = 40, 50, 80
@@ -803,6 +805,8 @@ def wait_for_memory(kind, place, **more):
     """Without this all big commands start at once, and the kernel then kills a hundred processes of everybody. Test files have a
     pool of their own. Says why it waits on stderr, because `ports` prints for the client."""
     units = [f"{place.unit}{part}" for part in {"pair": ("_command", *(f"-stand-{side}" for side in SIDES)), "pages": ("-pages",)}.get(kind, ("_command",))]
+    if kind == "test":
+        units.append(f"nsh-loop-{clean_name(place)}_command")
     # The client says what it would ask the second machine for, if its command may run there: "TIP KIND FILES".
     offer = os.environ.get("NSH_LOOP_OFFER", "").split()
     if len(offer) == 3 and offer[1] == kind and not OWN and (ROOT / "second.json").exists():
@@ -1071,7 +1075,8 @@ def prepare_host(place):
 
 def runner(place, args, tip, native):
     changes = place.folder / "changes.json"
-    env = [f"NSH_TEST_TIP={tip}", f"NSH_TEST_CHANGES={changes}", f"NSH_TEST_SHELL={int(bool(place.read().get('shell')))}"]
+    # An unlanded kit may write only in its own place.
+    env = [f"NSH_TEST_ASK={int(not OWN)}", f"NSH_TEST_TIP={tip}", f"NSH_TEST_CHANGES={changes}", f"NSH_TEST_SHELL={int(bool(place.read().get('shell')))}"]
     # The launcher sources this script. Include the launcher in selection without
     # changing the exact Git paths passed in NSH_TEST_CHANGES.
     paths = json.loads(changes.read_text())
@@ -1098,7 +1103,8 @@ def runner(place, args, tip, native):
         prepare_host(place)
     if MIRRORED.exists() and "--jobs" not in args:
         args = ["--jobs", str(LENT_JOBS), *args]
-    wait_for_memory("test", place)
+    if "--answered" not in args or not getattr(place, "reserved", None):
+        wait_for_memory("test", place)
     started = time.time()
     # Without OOMPolicy systemd stops the whole run when the kernel kills one test, and the report just ends.
     code = place.run(shlex.join([*env, "python3", "-B", "tools/nsh-lab/loop/tests/run.py", *args]), limits=("-p", "OOMPolicy=continue", *(("-p", "CPUWeight=10") if "--record" in args else ())),
@@ -1133,6 +1139,10 @@ def test(place, files):
     with compiling(place, *TEST_HOST) if nsh else contextlib.nullcontext(False) as compiled:
         if nsh and place.run("test -f tools/nsh-lab/loop/tests/run.py") == 0:
             failed = runner(place, nsh, place.read()["tip"], compiled)
+            if failed == ASKS:
+                [*_, report] = sorted(reports(place, begun))
+                clean_answers(place, report)
+                failed = runner(place, [*nsh, "--answered", str(report)], place.read()["tip"], False)
             whole = failed in (0, 1, 5) and bool(reports(place, begun))
             # A test stops at its first wrong box. The author gets them all at once, also those of a known failure.
             if whole and len(nsh) <= 3 and (red := failures(reports(place, begun))) and differences(place, "--tests", *red) == KILLED:
@@ -1170,6 +1180,80 @@ def failures(folders):
         with gzip.open(folder / "results.json.gz", "rt") as report:
             found |= {file for file, row in json.load(report).items() if any(item["failure"] for item in row["results"])}
     return sorted(found)[:3]
+
+
+def clean_answers(place, report):
+    """Runs the files that failed for the author on the clean base, unless somebody did on this base already. Without an answer they
+    stay UNKNOWN. A whole record per base would cost five processor hours, and a run asks about one file, seldom more than six."""
+    os.environ.pop("NSH_LOOP_OFFER", None)  # The second machine would start the whole command again.
+    tip, asked = place.read()["tip"], json.loads((report / "ask.json").read_text())
+    folder, rows = ROOT / "test-answers" / tip, {}
+    folder.mkdir(parents=True, exist_ok=True)
+    kept = {file: folder / f"{hashlib.sha256(file.encode()).hexdigest()[:20]}.json" for file in sorted(asked)}
+    print(f"{len(asked)} of your files failed, and nothing says yet how they end on the clean base {tip[:9]}. They run there now, without your edits, "
+          "or their answer is there from somebody else", flush=True)
+    with contextlib.ExitStack() as locks:
+        for path in kept.values():
+            # In one order, so that nobody waits in a circle. Who has to wait for another copy's run gives its room up.
+            lock = path.with_suffix(".lock")
+            with build.locked(lock, fcntl.LOCK_EX | fcntl.LOCK_NB) as free:
+                if not free:
+                    line.leave(place)
+            locks.enter_context(build.locked(lock))
+        for file, path in kept.items():
+            with contextlib.suppress(FileNotFoundError, ValueError):
+                row = json.loads(path.read_text())
+                # Runs that were killed can leave a file that races with too few to call a failure flaky.
+                if not asked[file]["flaky"] or sum(times for times, _ in row.get("seen", [])) > 2:
+                    rows[file] = row
+        missing = {file: asked[file] for file in asked if file not in rows}
+        if missing:
+            found = {}
+            try:
+                found = clean_run(place, tip, missing)
+            except (SystemExit, OSError, subprocess.SubprocessError) as error:
+                print(f"The clean base could not be asked: {error}", flush=True)
+            for file, row in found.items():
+                build.write(kept[file], json.dumps(row))
+                rows[file] = row
+    build.write(place.folder / "answers.json", json.dumps(rows))
+    print(f"{len(asked) - len(missing)} answers were there, {len(missing)} files ran on the clean base" + (f", {len(asked) - len(rows)} of them gave no answer" if len(rows) < len(asked) else ""), flush=True)
+
+
+def clean_name(place):
+    """The place on the clean base that belongs to a copy's test run. Its name is known before, so that its memory counts from the start."""
+    return f"test_{hashlib.md5(place.name.encode()).hexdigest()}"
+
+
+def clean_run(place, tip, asked):
+    """In the room that the author's run has already, because that one is over."""
+    name = clean_name(place)
+    with build.locked(WORK / f".{name}.lock"):
+        clean = Place(WORK / name, name)
+        if clean.folder.exists():
+            clean.close()  # A run that was killed left it.
+        try:
+            with build.locked(ROOT / "publish.lock", fcntl.LOCK_SH):
+                clean = open_place(name, tip)
+            if clean.read()["tip"] != tip:
+                return {}
+            build.write(clean.folder / "ask.json", json.dumps(asked))
+            if not getattr(place, "reserved", None):
+                wait_for_memory("test", place)
+            jobs = LENT_JOBS if MIRRORED.exists() else 10
+            # Its output goes to the author: the runner stops when nobody reads that any more.
+            code = clean.run(shlex.join(["python3", "-B", "tools/nsh-lab/loop/tests/run.py", "--clean", str(clean.folder / "ask.json"), "--jobs", str(jobs)]),
+                             limits=("-p", "OOMPolicy=continue"))
+            found = sorted((ROOT / "test-reports" / name).glob("*/answers.json"))
+            if code or not found:
+                print("The run on the clean base broke off", flush=True)
+                return {}
+            return json.loads(found[-1].read_text())
+        finally:
+            if clean.folder.exists():
+                clean.close()
+            shutil.rmtree(ROOT / "test-reports" / name, ignore_errors=True)
+            (WORK / f".{name}.lock").unlink(missing_ok=True)
 
 
 def reports(place, since):
@@ -1730,6 +1814,9 @@ def prune_tips(commit):
             if not old.name.startswith("."):
                 old = old.rename(TIPS / f".gone-{old.name}")
             subprocess.run(["sudo", "-n", "rm", "-rf", "--one-file-system", str(old)], check=True)
+    for answers in (ROOT / "test-answers").glob("*"):
+        if not (TIPS / answers.name).exists():
+            shutil.rmtree(answers, ignore_errors=True)
 
 
 def baseline(commit):
