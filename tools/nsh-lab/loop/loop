@@ -3,7 +3,7 @@
 
   loop show                     put the edits on your page; prints its address on the worker
   loop bundle                   publish the bundle without starting a server
-  loop update                   move your edits to the latest tip
+  loop update [--latest]        move your edits to the newest prepared base; --latest: to the branch itself, which can take minutes to prepare
   loop inspect [ID] 'COMMAND'   read the worker copy without sending local edits
   loop saved [--delete ID|--all]  list or delete places preserved by update
   loop pin NAME                 remember this version for pair --before NAME
@@ -306,13 +306,30 @@ def alone(name, root, verb, arguments, to):
         forget(isolated, to)
 
 
-def update(root):
+def prepared(head, tip):
+    """The newest base between the two that the worker has ready, or None. One that is being prepared takes a minute, and many with new Rust."""
+    asked = call("update", ["tips"], stdout=subprocess.PIPE)
+    if asked.returncode:
+        sys.exit(asked.returncode)
+    return next((one for one in json.loads(asked.stdout)["sealed"] if git("merge-base", one, tip, check=False) == one and git("merge-base", head, one, check=False) == head), None)
+
+
+def update(root, latest):
+    """Moves the local edits. Returns the base they are on now, or None if it is newer than every one that is ready."""
     if root.parent != Path.home() / ".openchamber-nsh/land/copies" or git("symbolic-ref", "-q", "HEAD", check=False):
         sys.exit("Use a detached landing copy")
     git("fetch", "-q", "origin", "port/nsh")
-    head, tip = git("rev-parse", "HEAD"), git("rev-parse", "origin/port/nsh")
-    if head == tip:
-        return
+    head, branch = git("rev-parse", "HEAD"), git("rev-parse", "origin/port/nsh")
+    # A copy with commits of its own moves as before.
+    under = git("merge-base", head, branch, check=False) or head
+    tip = branch if latest else prepared(under, branch)
+    if not tip:
+        print(f"Your files are on {under[:9]}, which is newer than every base that is ready. There is nothing to move to yet; your commands go on.", flush=True)
+        return None
+    if tip != branch:
+        print(f"{tip[:9]} is the newest base that is ready. {git('rev-list', '--count', f'{tip}..{branch}')} newer landings are still being prepared; if you need them now, run loop update --latest.", flush=True)
+    if head == tip or tip == under and not latest:
+        return tip
     if git("rev-list", "--merges", f"{tip}..{head}"):
         sys.exit("Keep this merge copy intact. Update a separate landing copy instead.")
     if git("ls-files", "-u") or git("rev-parse", "--verify", "MERGE_HEAD", check=False):
@@ -321,7 +338,7 @@ def update(root):
     saved = git("commit-tree", before, "-p", head, "-m", "before loop update")
     merged = git("merge-tree", "--write-tree", tip, saved, check=False)
     if not merged:
-        sys.exit("Overlapping edits. Your files are unchanged. Resolve in a new landing copy.")
+        sys.exit("Overlapping edits. Your files are unchanged. Resolve in a new landing copy, after loop update --latest there.")
     git("update-ref", f"refs/loop/{root.name}/saved/{saved}", saved)
     with tempfile.TemporaryDirectory() as tmp:
         env = {"GIT_INDEX_FILE": str(Path(tmp) / "index")}
@@ -330,6 +347,7 @@ def update(root):
         git("read-tree", "-m", "-u", before, merged, env=env)
     git("reset", "--mixed", "-q", tip)
     print(f"Local copy moved to {tip[:9]}. Edits are unstaged. Backup: {saved}.")
+    return tip
 
 
 def revision(name, ref):
@@ -472,14 +490,21 @@ def main():
     if verb == "saved" or verb == "inspect" and len(arguments) in (1, 2):
         sys.exit(call(name, [verb, *arguments]).returncode)
     if verb == "update":
-        if arguments not in ([], ["--archive"]):
-            sys.exit("Use loop update or loop update --archive")
-        update(root)
-        code = call(name, ["advance", git("rev-parse", "HEAD"), *arguments]).returncode
-        if not code:
-            state = Path(git("rev-parse", "--absolute-git-dir")) / f"nsh-loop-{name}.json"
+        if set(arguments) - {"--archive", "--latest"}:
+            sys.exit("Use loop update, with --archive or --latest if you need them")
+        state = Path(git("rev-parse", "--absolute-git-dir")) / f"nsh-loop-{name}.json"
+        latest, archive = "--latest" in arguments, [argument for argument in arguments if argument == "--archive"]
+        for last in (latest, True):
+            place = json.loads(state.read_text()).get("tip") if state.exists() else None
+            # Without a newer base the place still goes to its own one: that archives it if asked, or after a transfer that was cut short.
+            base = update(root, latest) or place
+            code = call(name, ["advance", base, *archive]).returncode if base else 0
+            # A base can be deleted for a newer one between the two calls.
+            if not code or last:
+                break
+        if base and not code:
             # A place that was on this base already stays as it is, with what a shell did there.
-            if arguments or not state.exists() or json.loads(state.read_text()).get("tip") != git("rev-parse", "HEAD"):
+            if archive or place != base:
                 state.unlink(missing_ok=True)
             print(f"Local copy and worker ready for {git('rev-parse', '--short', 'HEAD')}. Run pair again.")
         sys.exit(code)

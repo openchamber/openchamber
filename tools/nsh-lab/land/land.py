@@ -259,7 +259,7 @@ def rebase(base, change, tip):
         if settled := settle(lines[0], lines[1:], base, change, tip):
             return settled
         raise Refused("These files changed on the branch in the same places:\n  " + "\n  ".join(lines[1:]) +
-                      "\nMake a fresh copy (`land copy NAME`), redo the edit there and land that copy.")
+                      "\nMake a fresh copy (`land copy NAME`), run `loop update --latest` there so that it has them, redo the edit there and land that copy.")
     if result.returncode:
         raise Refused(result.stderr.decode(errors="replace").strip())
     return lines[0]
@@ -1026,6 +1026,19 @@ def refresh(copy, change, commit):
     forget(copy.name, ["saved", "--delete", "--all"], ["close", "--landed"])
 
 
+def prepared(tip):
+    """The newest landed commit that the loop has ready, so that a new copy works at once. The branch itself if the worker does not say."""
+    try:
+        settings = config()
+        loop = Path(settings["root"]).parent / "nsh-loop"
+        asked = subprocess.run([*settings["ssh"], settings["host"], f"cd {shlex.quote(str(loop))} && exec timeout -k 5 15 python3 -B kit/worker.py copy tips"],
+                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=30, check=True).stdout
+        sealed = json.loads(asked)["sealed"]
+    except (Refused, OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
+        return tip
+    return next((one for one in sealed if git("merge-base", "--is-ancestor", one, tip, check=False).returncode == 0), tip)
+
+
 def make_copy(args):
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", args.name):
         raise Refused("Name the copy with lowercase letters, digits and dashes")
@@ -1034,7 +1047,7 @@ def make_copy(args):
         raise Refused(f"{target} exists; pick another name or run `land drop {args.name}`")
     with (ROOT / "copies.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        tip = fetch()
+        tip = prepared(fetch())
         git("worktree", "add", "-q", "--detach", str(target), tip)
     print(target)
 
@@ -1146,7 +1159,7 @@ def main():
     sys.stdout.reconfigure(line_buffering=True)
     parser = argparse.ArgumentParser(prog="land", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    copy = commands.add_parser("copy", help="make a private checkout of the branch tip")
+    copy = commands.add_parser("copy", help="make a private checkout of the newest landed commit that the loop has ready")
     copy.add_argument("name")
     copy.set_defaults(run=make_copy)
     remove = commands.add_parser("drop", help="remove a private checkout")

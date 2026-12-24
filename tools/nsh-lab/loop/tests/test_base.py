@@ -191,6 +191,15 @@ class LandedRustTests(unittest.TestCase):
         with mock.patch.object(loop, "WORKER", ["worker"]), mock.patch.object(loop.subprocess, "run", run), mock.patch.object(loop.time, "sleep"), mock.patch.dict(loop.WAITED, clear=True), contextlib.redirect_stdout(io.StringIO()):
             return loop.base_with_rust(Path("chat"), tip)
 
+    def test_an_update_goes_to_the_newest_tip_that_is_ready(self):
+        self.git("checkout", "-q", "--detach", self.other)
+        self.git("commit", "-q", "--allow-empty", "-m", "beside the branch")
+        beside = self.git("rev-parse", "HEAD")
+        for sealed, found in (([self.later, self.text], self.later), ([beside, self.rust], self.rust), ([self.old], None), ([], None)):
+            answer = json.dumps(dict(sealed=sealed, coming=self.other, age=0))
+            with self.subTest(sealed), mock.patch.object(loop, "WORKER", ["sh", "-c", f"echo '{answer}'"]):
+                self.assertEqual(loop.prepared(self.text, self.other), found)
+
     def test_a_place_with_the_same_rust_stays_and_asks_nobody(self):
         self.assertEqual([self.base(self.text, self.old), self.base(self.later, self.rust), self.asked], [self.old, self.rust, []])
 
@@ -208,6 +217,60 @@ class LandedRustTests(unittest.TestCase):
     def test_a_tip_without_that_rust_is_not_waited_for(self):
         self.assertEqual(self.base(self.rust, self.old, ([self.other, self.old], self.other)), self.old)
         self.assertEqual(self.base(self.rust, self.old, ([self.old], self.other)), self.old)
+
+
+class UpdateTests(unittest.TestCase):
+    """`loop update` as a whole, with real Git and a worker that only answers."""
+    git = LandedRustTests.git
+    commit = LandedRustTests.commit
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.addCleanup(os.chdir, os.getcwd())
+        home = Path(temp.name).resolve()
+        copy = home / ".openchamber-nsh/land/copies/chat"
+        copy.mkdir(parents=True)
+        os.chdir(copy)
+        self.git("init", "-q")
+        self.one, self.two, self.three = [self.commit(path) for path in ("a.ts", "b.ts", "c.ts")]
+        self.git("remote", "add", "origin", str(copy))
+        self.git("update-ref", "refs/heads/port/nsh", self.three)
+        self.home = mock.patch.dict(os.environ, HOME=str(home))
+        self.home.start()
+        self.addCleanup(self.home.stop)
+        self.state = copy / ".git/nsh-loop-chat.json"
+
+    def update(self, on, *arguments, sealed, place=None, refuse=()):
+        """The commit under the files, what the worker was asked, the exit code and whether the client still knows its place."""
+        self.git("checkout", "-q", "--detach", on)
+        self.state.write_text(json.dumps(dict(tip=place or on)))
+        answers, asked = iter(sealed), []
+
+        def call(name, rest, **_):
+            if rest == ["tips"]:
+                return SimpleNamespace(returncode=0, stdout=json.dumps(dict(sealed=next(answers))))
+            asked.append(rest[1:])
+            return SimpleNamespace(returncode=int(rest[1] in refuse))
+        with mock.patch.object(loop, "call", call), mock.patch.object(sys, "argv", ["loop", "update", *arguments]), contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as end:
+            loop.main()
+        return self.git("rev-parse", "HEAD"), asked, end.exception.code or 0, self.state.exists()
+
+    def test_edits_move_to_the_newest_base_that_is_ready(self):
+        Path("mine.ts").write_text("mine")
+        self.assertEqual(self.update(self.one, sealed=[[self.two, self.one]]), (self.two, [[self.two]], 0, False))
+        self.assertEqual((Path("mine.ts").read_text(), Path("b.ts").exists(), Path("c.ts").exists()), ("mine", True, False))
+        self.assertEqual(self.update(self.two, "--latest", sealed=[]), (self.three, [[self.three]], 0, False))
+
+    def test_without_a_newer_base_nothing_moves_and_an_archive_is_still_made(self):
+        self.assertEqual(self.update(self.three, sealed=[[self.two]], place=self.one), (self.three, [[self.one]], 0, True))
+        self.assertEqual(self.update(self.three, "--archive", sealed=[[self.two]], place=self.one), (self.three, [[self.one, "--archive"]], 0, False))
+        self.git("checkout", "-q", "--detach", self.two)
+        mine = self.commit("mine.ts")
+        self.assertEqual(self.update(mine, sealed=[[self.two]], place=self.two), (mine, [[self.two]], 0, True))
+
+    def test_a_base_that_was_deleted_meanwhile_is_replaced_by_the_next(self):
+        self.assertEqual(self.update(self.one, sealed=[[self.two], [self.three]], refuse=[self.two]), (self.three, [[self.two], [self.three]], 0, False))
 
 
 class BorrowTests(unittest.TestCase):

@@ -96,6 +96,18 @@ class Queue(unittest.TestCase):
     def git(self, *args, cwd):
         return subprocess.run(["git", *args], cwd=cwd, env=self.env, check=True, stdout=subprocess.PIPE).stdout.decode()
 
+    def test_a_new_copy_starts_on_the_newest_commit_that_the_loop_has_ready(self):
+        seed = self.top / "seed"
+        first = self.git("rev-parse", "HEAD", cwd=seed).strip()
+        self.git("commit", "-q", "--allow-empty", "-m", "next", cwd=seed)
+        self.git("push", "-q", str(self.hub), "port/nsh", cwd=seed)
+        kit = self.top / "nsh-loop/kit"
+        kit.mkdir(parents=True)
+        for name, answer, base in (("ready", json.dumps(dict(sealed=["f" * 40, first])), first), ("silent", "", self.git("rev-parse", "HEAD", cwd=seed).strip())):
+            (kit / "worker.py").write_text(f"print({answer!r})")
+            subprocess.run([str(self.home / "land"), "copy", name], env=self.env, check=True, stdout=subprocess.DEVNULL)
+            self.assertEqual(self.git("rev-parse", "HEAD", cwd=self.home / "copies" / name).strip(), base)
+
     def submit(self, name, text, file=None, verb="submit"):
         land = str(self.home / "land")
         subprocess.run([land, "copy", name], env=self.env, check=True, stdout=subprocess.DEVNULL)
@@ -145,11 +157,11 @@ class Queue(unittest.TestCase):
         loop.parent.mkdir(parents=True)
         loop.write_text(f"import sys\nopen({str(calls)!r}, 'a').write(' '.join(sys.argv[1:]) + '\\n')\n")
         self.submit("a", "one").communicate()
-        self.assertEqual(calls.read_text(), "a saved --delete --all\na close --landed\n")
+        self.assertEqual(calls.read_text(), "copy tips\na saved --delete --all\na close --landed\n")
         land = str(self.home / "land")
         subprocess.run([land, "copy", "b"], env=self.env, check=True, stdout=subprocess.DEVNULL)
         subprocess.run([land, "drop", "b/"], env=self.env, check=True)
-        self.assertEqual(calls.read_text().splitlines()[2:], ["b saved --delete --all", "b close"])
+        self.assertEqual(calls.read_text().splitlines()[-2:], ["b saved --delete --all", "b close"])
         subprocess.run([land, "copy", "c"], env=self.env, check=True, stdout=subprocess.DEVNULL)
         loop.write_text(f"import sys\nopen({str(calls)!r}, 'a').write(' '.join(sys.argv[1:]) + '\\n')\nraise SystemExit(sys.argv[2] == 'saved')\n")
         dropped = subprocess.run([land, "drop", "c"], env=self.env, check=True, stdout=subprocess.PIPE).stdout.decode()
