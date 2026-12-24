@@ -36,7 +36,7 @@ function ConfirmationForm({ state }: { state: SshConfirmationState }) {
   cleanup(host.on("ssh-confirmation:switch", () => instance.set("second")));
   if (state.initiallyOpen) ask("primary");
 
-  const form = (
+  const form = () => (
     <View class="gap-2 items-start" accessibilityElementsHidden={open()}>
       {state.nested ? (
         <Input label={t("settings.remoteInstances.page.field.sshPasswordOptional")} value={value()} onChange={value.set} />
@@ -59,11 +59,11 @@ function ConfirmationForm({ state }: { state: SshConfirmationState }) {
     <Dialog open>
       <DialogContent showCloseButton={false}>
         <DialogTitle>{t("settings.remoteInstances.page.title")}</DialogTitle>
-        {form}
+        {form()}
         {dialog}
       </DialogContent>
     </Dialog>
-  ) : <>{form}{dialog}</>;
+  ) : <>{form()}{dialog}</>;
 }
 
 function fixture(state: SshConfirmationState) {

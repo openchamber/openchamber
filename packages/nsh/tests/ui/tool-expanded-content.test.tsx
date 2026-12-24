@@ -15,15 +15,17 @@ describe("ToolExpandedContent", () => {
       for (const { id } of toolExpandedContentStates) {
         const expected = reference.nodes.find((node: { testID: string | null }) => node.testID === id);
         if (!expected) throw new Error(`Missing React tool fixture ${id}`);
+        const frame = reference.nodes.find((node: { testID: string | null }) => node.testID === `${id}-frame`);
+        if (!frame) throw new Error(`Missing React tool frame ${id}`);
         const selector = `id:${id}`;
-        expectReactBox({ id, height: app.layout(selector)?.height, fill: app.viewStyle(selector)?.backgroundColor ?? null }, { id, height: expected.bounds.height, fill: expected.background });
+        expectReactBox({ id, height: app.layout(`${selector}-frame`)?.height, fill: app.viewStyle(selector)?.backgroundColor ?? null }, { id, height: frame.bounds.height, fill: expected.background });
       }
     });
   }
 
   test("shows posed question options, recorded answers, and the actual error text", async () => {
     const app = await open();
-    expect(app.shows("id:tool-question-pending-question-0-option-0 >> text:Stable")).toBe(true);
+    expect(app.accessibility("id:tool-question-pending-question-0-option-0")?.name).toBe("Stable");
     expect(app.shows("id:tool-question-answer-answer-1 >> text:A note with \"quotes\", kept.")).toBe(true);
     expect(app.texts()).not.toContain("A stale value");
     expect(app.shows("id:tool-question-error-error >> text:The question timed out")).toBe(true);
@@ -63,7 +65,7 @@ describe("ToolExpandedContent", () => {
     const app = await open();
     const file = "id:tool-diff-header-diff-fallback-0-file";
     const changes = "id:tool-diff-header-diff-fallback-0-changes";
-    expect(app.shows("id:tool-diff-header >> id:tool-diff-header-diff-fallback-0-file")).toBe(true);
+    expect(app.shows("id:tool-diff-header-header >> id:tool-diff-header-diff-fallback-0-file")).toBe(true);
     expect(app.shows("id:tool-diff-header-collapsed-diff-fallback-0-file")).toBe(false);
     expect(app.accessibility(file)?.name).toBe("Open file at first change");
     expect(app.accessibility(changes)?.name).toBe("Open file diff");

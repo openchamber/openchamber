@@ -166,6 +166,8 @@ export function ToolExpandedContent(props: ToolExpandedContentProps) {
     />
   );
 
+  const rawToggleLine = () => <View class="items-start pb-px">{rawToggle()}</View>;
+
   const actionTarget = (entry: ResolvedDiff): FileTarget => {
     const directory = props.currentDirectory;
     const absolutePath = toAbsoluteFilePath(directory, entry.filePath ?? entry.title);
@@ -306,7 +308,7 @@ export function ToolExpandedContent(props: ToolExpandedContentProps) {
 
     const parsed = opencodeResult();
     const envelopeValue = envelope();
-    if (parsed && !showRawToolAnswer()) return scroll("opencode", <View class="gap-2"><OpencodeToolOutput result={parsed} rawToggle={rawToggle()} /></View>);
+    if (parsed && !showRawToolAnswer()) return scroll("opencode", <OpencodeToolOutput class="gap-2" result={parsed} rawToggle={rawToggle()} />);
 
     const secret = showRawToolAnswer() ? null : secretRowView(envelopeValue);
     if (secret) {
@@ -316,14 +318,14 @@ export function ToolExpandedContent(props: ToolExpandedContentProps) {
           {secret.output ? <CommandOutput output={secret.output} language="text" />
             : secret.file ? <Field label={t("chat.toolPart.openchamber.field.file")}>{secret.file}</Field>
             : ran ? <Text class={cx(SCROLLED_META, "text-muted-foreground")}>{t("chat.toolPart.noOutputProduced")}</Text> : null}
-          {rawToggle()}
+          {rawToggleLine()}
         </View>
       ), { maxHeightClass: ran ? "max-h-[46vh]" : "max-h-60" });
     }
 
     if (envelopeValue && !showRawToolAnswer()) {
       if (!envelopeValue.ok && envelopeValue.errorMessage) return scroll("openchamber-error", (
-        <View class="gap-1.5"><Text class={cx(SCROLLED_META, "text-status-error")}>{envelopeValue.errorMessage}</Text>{rawToggle()}</View>
+        <View class="gap-1.5"><Text class={cx(SCROLLED_META, "text-status-error")}>{envelopeValue.errorMessage}</Text>{rawToggleLine()}</View>
       ));
       if (hasOpenChamberView(envelopeValue)) {
         const directory = props.currentDirectory;
@@ -339,7 +341,7 @@ export function ToolExpandedContent(props: ToolExpandedContentProps) {
     }
 
     if (output().trim()) return scroll("output", (
-      (envelopeValue || parsed) && showRawToolAnswer() ? <View class="gap-2">{rawToggle()}{scrolledOutput(false)}</View> : scrolledOutput(false)
+      (envelopeValue || parsed) && showRawToolAnswer() ? <View class="gap-2">{rawToggleLine()}{scrolledOutput(false)}</View> : scrolledOutput(false)
     ), { maxHeightClass: isShellTool(tool()) ? "max-h-[46vh]" : undefined, followKey: isStreamingBash() ? output() : undefined });
     return scroll("empty-output", <Text class={cx(SCROLLED_META, "text-muted-foreground")}>{t("chat.toolPart.noOutputProduced")}</Text>, { maxHeightClass: "max-h-60" });
   };
@@ -402,7 +404,7 @@ export function ToolExpandedContent(props: ToolExpandedContentProps) {
             {errorText !== undefined ? <ToolError error={errorText} testID={partId(props.testID, "error")} /> : null}
           </>
         )}
-        {files.length > 0 ? <MessageFilesDisplay files={files} onShowPopup={props.onShowPopup} compact /> : null}
+        {files.length > 0 ? <MessageFilesDisplay files={files} onShowPopup={props.onShowPopup} compact className="mt-0" /> : null}
       </View>
     );
   };

@@ -127,7 +127,7 @@ describe("useSshConfirmation", () => {
       if (choice === "escape") await app.keyboard.press("escape");
       else await app.press(`id:${nested}-${choice}`);
       await app.waitFor(`id:${nested}-popup`, { state: "gone" });
-      await app.press(password);
+      await app.drag(password, { x: 0, y: 0 }, { hold: 0 });
       await app.keyboard.press(text);
     }
     expect(app.value(password)).toBe("abc");

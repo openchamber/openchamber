@@ -16,11 +16,12 @@ const calls = (app: App, state: string, action: string) => probeCount(app, `${un
 const name = (app: App, state: string, action: string) => app.accessibility(selector(state, action))?.name;
 const copied = "text:Copied to clipboard";
 
-async function play(app: App, id: string) {
+async function play(app: App, id: string, afterFirst?: () => Promise<void>) {
   const interaction = interactions.find((entry) => entry.id === `${unit}-${id}`);
   if (!interaction) throw new Error(`Unknown interaction: ${id}`);
   const keys = { Tab: "tab", Enter: "return", Space: "space" };
-  for (const step of interaction.steps) {
+  for (const [index, step] of interaction.steps.entries()) {
+    if (index === 1) await afterFirst?.();
     if ("press" in step) await app.press(`id:${step.press}`);
     else {
       const key = Object.entries(keys).find(([input]) => input === step.key)?.[1];
@@ -82,12 +83,11 @@ for (const [scheme, reference] of [["light", reactLight], ["dark", reactDark]] a
 
 test("each enabled action invokes its own handler once; pin switches to Unpin", async () => {
   const app = await openUnit(unit, {}, { observeCopy: "true" });
-  await play(app, "base-activated");
+  await play(app, "base-activated", async () => { await app.waitFor(copied); });
   for (const action of ["copy", "copy-link", "review-transfer", "share-image", "select-messages", "save-as-plan", "pin-context", "fork-from-here", "fork", "extra", "extra-second"]) {
     expect({ action, count: calls(app, "base", action) }).toEqual({ action, count: 1 });
   }
   expect(name(app, "base", "pin-context")).toBe("Unpin from context (will not survive compaction)");
-  expect(app.texts()).toContain("Copied to clipboard");
 });
 
 test("pin can be removed and reverts to the Pin label", async () => {

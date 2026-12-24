@@ -4,7 +4,7 @@ import type { JSX } from "nsh";
 import { getToolIcon } from "./tool-presentation";
 import { toolRowText } from "./tool-row-text";
 
-export const toolPartErrorRowClass = "min-w-0 flex-row items-center gap-1.5 ps-px pe-2 py-1 rounded-xl";
+export const toolPartErrorRowClass = "min-w-0 flex-row items-center gap-1.5 ps-px pe-2 py-1.5 sm:py-1 rounded-xl";
 
 type Props = {
   children?: JSX.Element;

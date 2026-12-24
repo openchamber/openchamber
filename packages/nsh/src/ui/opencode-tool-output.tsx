@@ -420,13 +420,14 @@ export type OpencodeToolOutputProps = {
   result: OpencodeToolResult;
   rawToggle: JSX.Element;
   formattedDateTimes?: FormattedDateTimes;
+  class?: string;
   testID?: string;
 };
 
 export function OpencodeToolOutput(props: OpencodeToolOutputProps) {
   return (
     <RawToggleContext.Provider value={props.rawToggle}>
-      <View testID={props.testID}>
+      <View testID={props.testID} class={props.class}>
         {() => renderOpencodeView(props.result, props)}
       </View>
     </RawToggleContext.Provider>

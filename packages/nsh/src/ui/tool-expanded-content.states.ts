@@ -77,9 +77,9 @@ export const toolExpandedContentStates: readonly ToolExpandedState[] = [
     width: 200,
     data: { questions: [{ header: "النشر", question: "اختر مسار الإصدار", options: [{ label: "مستقر" }] }] },
   }),
-  card("tool-shell-running", "bash", running({ command: "printf 'build log'" }, { output: "Building the package…" }), { data: { streamedOutput: "Building the package…" } }),
-  card("tool-shell-done", "bash", complete({ command: "printf 'build log'" }, "0%\r100%\nBuild completed"), { data: { output: "100%\nBuild completed" } }),
-  card("tool-shell-error", "bash", failed({ command: "check-build" }, "Could not start check-build")),
+  card("tool-shell-running", "shell", running({ command: "printf 'build log'" }, { output: "Building the package…" }), { data: { streamedOutput: "Building the package…" } }),
+  card("tool-shell-done", "shell", complete({ command: "printf 'build log'" }, "0%\r100%\nBuild completed"), { data: { output: "100%\nBuild completed" } }),
+  card("tool-shell-error", "shell", failed({ command: "check-build" }, "Could not start check-build")),
   card("tool-no-output", "read", complete({}, "")),
   card("tool-input-content", "fixture_lookup", complete({ content: "Retain this literal input." }, "A plain result"), { width: 200 }),
   card("tool-guest-override", "fixture_lookup", complete({ request: '{"build":"preview"}' }, '{"status":"ready"}'), { presentation: guestRule }),
@@ -90,7 +90,7 @@ export const toolExpandedContentStates: readonly ToolExpandedState[] = [
   card("tool-diff", "edit", complete({ filePath }, "File updated", { diff: demoPatch }), { data: { diffs: [patchEntry] } }),
   card("tool-diff-header", "edit", complete({ filePath }, "File updated", { diff: demoPatch }), { data: { diffs: [patchEntry] }, header: true }),
   card("tool-diff-header-collapsed", "edit", complete({ filePath }, "File updated", { diff: demoPatch }), { data: { diffs: [patchEntry] }, header: true, collapsed: true }),
-  card("tool-diff-plain", "apply_patch", complete({}, "Patch applied", { diff: plainPatch }), {
+  card("tool-diff-plain", "patch", complete({}, "Patch applied", { diff: plainPatch }), {
     data: { diffs: [{ id: "fallback-0", title: "Diff", patch: plainPatch, renderMode: "text" }] },
   }),
   card("tool-write-diagnostics", "write", complete({ filePath, content: "const version = 2;" }, "Saved", {
