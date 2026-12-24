@@ -65,6 +65,8 @@ Sections: Runtimes and backends, Platform scope, Localization, Composer, Chat, S
 - **A slash command typed in another capitalization runs the command when exactly one matches**; an exact match wins, an ambiguous or unverifiable one is not run ([#8551](https://github.com/openchamber/openchamber/pull/8551)).
 - **A queued message is retried automatically only when it provably never reached the server**; after an uncertain outcome it waits for the user ([#8537](https://github.com/openchamber/openchamber/pull/8537)).
 - **Audio and video go to models that list them as input**, the rest as a saved path ([#8468](https://github.com/openchamber/openchamber/pull/8468)).
+- **An attached video stays a chip in the composer**, with no thumbnail above the input; a click opens the player, and the sent message shows a poster ([#9454](https://github.com/openchamber/openchamber/pull/9454)).
+- **Compressing a large video on the device is offered in the composer**: above the upload limit, and from 20 to 100 MB for models that take video directly ([#9457](https://github.com/openchamber/openchamber/pull/9457)).
 - Attachments go up to 100 MiB and upload on Send with progress and Cancel ([#9326](https://github.com/openchamber/openchamber/pull/9326)).
 
 ## Chat
@@ -81,6 +83,7 @@ Sections: Runtimes and backends, Platform scope, Localization, Composer, Chat, S
 - **Activity stays open while its text is being commented on**, on the phone too ([#7250](https://github.com/openchamber/openchamber/pull/7250)).
 - **No automatic "start Build?" prompt after a Plan turn**: a plan is rarely done in one turn, so the question after every turn is noise ([#6910](https://github.com/openchamber/openchamber/pull/6910)).
 - Video generation gets status and Stop, inline playback, a shared Media gallery and a video model choice in settings ([#9325](https://github.com/openchamber/openchamber/pull/9325)).
+- Rewinding only the conversation is allowed after a subagent ran: it changes that chat alone, keeps subagent conversations and files, and does not stop running subagents ([#9470](https://github.com/openchamber/openchamber/pull/9470)).
 
 ## Sessions and sidebar
 
@@ -146,6 +149,7 @@ Sections: Runtimes and backends, Platform scope, Localization, Composer, Chat, S
 - **A Walkthrough base an extension opens with becomes the remembered base**, the same as a manual pick ([#7144](https://github.com/openchamber/openchamber/pull/7144)).
 - The Merge button follows every GitHub branch rule: required reviews, checks and the merge queue, also for accounts allowed to bypass them. Bypassing is done on GitHub ([#9254](https://github.com/openchamber/openchamber/pull/9254)).
 - Git blame for the current line in Files is off by default, with a switch in Git settings ([#9346](https://github.com/openchamber/openchamber/pull/9346)).
+- The file menus in the tree and of an open file share their actions. Opening in the default app lives in the "Open in desktop app" submenu, and an open file can be revealed, renamed and deleted from its menu ([#8992](https://github.com/openchamber/openchamber/pull/8992), [#8993](https://github.com/openchamber/openchamber/pull/8993)).
 
 ## Agent tools
 
