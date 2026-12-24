@@ -14,7 +14,8 @@ interface CodeMirrorCommentWidgetsOptions {
   drafts: InlineCommentDraft[];
   editingDraftId: string | null;
   commentText: string;
-  onTextChange: (text: string) => void;
+  commentImages?: ReadonlyMap<string, File>;
+  onTextChange: (text: string, images: ReadonlyMap<string, File>) => void;
   selection: LineRange | null;
   isDragging: boolean;
   fileLabel: string;
@@ -31,6 +32,7 @@ export function buildCodeMirrorCommentWidgets(options: CodeMirrorCommentWidgetsO
     drafts,
     editingDraftId,
     commentText,
+    commentImages,
     onTextChange,
     selection,
     isDragging,
@@ -55,6 +57,7 @@ export function buildCodeMirrorCommentWidgets(options: CodeMirrorCommentWidgetsO
           <InlineCommentInput
             key={`edit-${draft.id}`}
             initialText={commentText}
+            initialImages={commentImages}
             onTextChange={onTextChange}
             fileLabel={fileLabel}
             lineRange={draftRange}
@@ -95,6 +98,7 @@ export function buildCodeMirrorCommentWidgets(options: CodeMirrorCommentWidgetsO
         <InlineCommentInput
           key={newWidgetId}
           initialText={commentText}
+          initialImages={commentImages}
           onTextChange={onTextChange}
           fileLabel={fileLabel}
           lineRange={normalizedSelection}

@@ -56,6 +56,7 @@ const { useSessionUIStore } = await import('@/sync/session-ui-store');
 const { useProjectsStore } = await import('@/stores/useProjectsStore');
 const { useInlineCommentDraftStore } = await import('@/stores/useInlineCommentDraftStore');
 const { loadEmojiTable } = await import('@/lib/emoji/shortcodes');
+const { beginFilePathMove } = await import('@/lib/filePathMoves');
 const { readCodeSelectionQuote } = await import('./codeSelectionComments');
 const { useCodeSelectionComment } = await import('./useCodeSelectionComment');
 
@@ -113,12 +114,12 @@ describe('comment on a code selection', () => {
   const { addDraft } = useInlineCommentDraftStore.getState();
   const sdk = OpenCode.make({ baseUrl: 'http://comments.test', fetch: () => new Promise<Response>(() => undefined) });
 
-  const Host = ({ filePath, scope, value = DOC }: { filePath: string; scope: string; value?: string }) => {
+  const Host = ({ filePath, scope, value = DOC, loading = false }: { filePath: string | null; scope: string; value?: string; loading?: boolean }) => {
     const { extension, menu } = useCodeSelectionComment({ filePath, scope });
     const extensions = React.useMemo(() => [State.allowMultipleSelections.of(true), extension], [extension]);
     return (
       <>
-        <CodeMirrorEditor
+        {loading ? null : <CodeMirrorEditor
           value={value}
           onChange={() => {}}
           extensions={extensions}
@@ -134,13 +135,13 @@ describe('comment on a code selection', () => {
             Object.defineProperty(ready.scrollDOM, 'getBoundingClientRect', { value: () => ({ ...layout.box, width: layout.box.right - layout.box.left, height: layout.box.bottom - layout.box.top }) });
             view = ready;
           }}
-        />
+        />}
         {menu}
       </>
     );
   };
 
-  const render = async (props: { filePath: string; scope: string; value?: string } = { filePath: 'src/a.ts', scope: 'docked' }) => {
+  const render = async (props: { filePath: string | null; scope: string; value?: string; loading?: boolean } = { filePath: 'src/a.ts', scope: 'docked' }) => {
     await act(async () => root.render(
       <I18nProvider>
         <SyncProvider sdk={sdk} directory={directory}>
@@ -195,6 +196,9 @@ describe('comment on a code selection', () => {
     useInlineCommentDraftStore.setState({ drafts: {} });
   });
   afterEach(async () => {
+    // A typed field waits for its file once the view closes; close it so the next test starts without it.
+    const open = document.body.querySelector('textarea');
+    if (open) await act(async () => { open.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); });
     await act(async () => root.unmount());
     document.body.replaceChildren();
     useInlineCommentDraftStore.setState({ drafts: {}, addDraft });
@@ -381,6 +385,75 @@ describe('comment on a code selection', () => {
     expect(closeButton?.disabled).toBe(false);
     await act(async () => closeButton?.click());
     expect(document.body.querySelector('textarea')).toBeNull();
+  });
+
+  // Files shows a loading state between two files, so the editor mounts again for the next one.
+  const open = async (filePath: string, value = DOC) => {
+    if (view) await render({ filePath, scope: 'docked', value, loading: true });
+    await render({ filePath, scope: 'docked', value });
+    await settle();
+    if (!view) throw new Error('editor did not mount');
+    return view;
+  };
+
+  test('a typed comment on selected code waits for its file with its quote, and an empty field does not', async () => {
+    let editor = await open('src/a.ts');
+    await select(editor, Selection.single(offset(editor.state, 3, 0), editor.state.doc.length));
+    await act(async () => commentButton()?.click());
+    await write('why b?');
+    editor = await open('src/b.ts', 'other();');
+    expect(document.body.querySelector('textarea')).toBeNull();
+
+    await select(editor, Selection.single(0, 5));
+    await act(async () => commentButton()?.click());
+    await open('src/c.ts', 'third();');
+    await open('src/b.ts', 'other();');
+    expect(document.body.querySelector('textarea')).toBeNull();
+
+    await open('src/a.ts');
+    expect(document.body.querySelector('textarea')?.value).toBe('why b?');
+
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    await open('src/a.ts');
+    await writeAndAttach('why b?');
+    expect(drafts().map(({ startLine, endLine, code, text }) => ({ startLine, endLine, code, text })))
+      .toEqual([{ startLine: 3, endLine: 4, code: '  const b = 1;\n}', text: 'why b?' }]);
+    await open('src/b.ts', 'other();');
+    await open('src/a.ts');
+    expect(document.body.querySelector('textarea')).toBeNull();
+  });
+
+  test('a typed comment on selected code waits while its view is hidden, and Cancel ends it', async () => {
+    const editor = await open('src/d.ts');
+    await select(editor, Selection.single(offset(editor.state, 1, 9), offset(editor.state, 1, 14)));
+    await act(async () => commentButton()?.click());
+    await write('drop me');
+    await render({ filePath: null, scope: 'hidden' });
+    expect(document.body.querySelector('textarea')).toBeNull();
+    await render({ filePath: 'src/d.ts', scope: 'docked' });
+    await settle();
+    expect(document.body.querySelector('textarea')?.value).toBe('drop me');
+
+    await act(async () => document.body.querySelector<HTMLButtonElement>('button[aria-label="Cancel"]')?.click());
+    await open('src/b.ts', 'other();');
+    await open('src/d.ts');
+    expect(document.body.querySelector('textarea')).toBeNull();
+  });
+
+  test('a typed comment on selected code stays open when its file is renamed, and waits under the new name', async () => {
+    const editor = await open('src/e.ts');
+    await select(editor, Selection.single(offset(editor.state, 1, 9), offset(editor.state, 1, 14)));
+    await act(async () => commentButton()?.click());
+    await write('follow me');
+    beginFilePathMove('src/e.ts').commit('src/f.ts');
+    await render({ filePath: 'src/f.ts', scope: 'docked' });
+    await settle();
+    expect(document.body.querySelector('textarea')?.value).toBe('follow me');
+
+    await open('src/b.ts', 'other();');
+    await open('src/f.ts');
+    expect(document.body.querySelector('textarea')?.value).toBe('follow me');
   });
 
   test('a narrowed window places the open field inside it again', async () => {

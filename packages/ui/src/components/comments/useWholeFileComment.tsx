@@ -28,7 +28,7 @@ export function useWholeFileComment({
     toStoreRange: () => ({ startLine: 0, endLine: 0 }),
     fromDraftRange: () => WHOLE_FILE_RANGE,
   });
-  const { drafts, selection, setSelection, commentText, setCommentText, editingDraftId, saveComment, cancel, startEdit, deleteDraft } = controller;
+  const { drafts, selection, setSelection, commentText, setCommentText, commentImages, editingDraftId, saveComment, cancel, keepComment, resumeComment, startEdit, deleteDraft } = controller;
   const { t } = useI18n();
   const fileDrafts = React.useMemo(() => drafts.filter(isWholeFileComment), [drafts]);
   const review = useChangeRequestReviewContext();
@@ -36,8 +36,16 @@ export function useWholeFileComment({
   const reviewThreads = (review?.state?.threads ?? []).filter((thread) => thread.path === fileLabel && isWholeFileReviewThread(thread));
 
   React.useEffect(() => {
-    cancel();
-  }, [fileLabel, cancel]);
+    if (source === 'diff') cancel();
+  }, [fileLabel, cancel, source]);
+
+  const [resumed, setResumed] = React.useState(0);
+  const keep = React.useCallback((path: string, since: number) => keepComment(path, 'whole-file', since), [keepComment]);
+  const resume = React.useCallback((path: string) => {
+    if (!resumeComment(path, 'whole-file')) return;
+    setSelection(WHOLE_FILE_RANGE);
+    setResumed((count) => count + 1);
+  }, [resumeComment, setSelection]);
 
   const toggle = React.useCallback(() => {
     if (selection) cancel();
@@ -80,7 +88,9 @@ export function useWholeFileComment({
   const editor = selection ? (
     <div className="px-3 py-2">
       <InlineCommentInput
+        key={resumed}
         initialText={commentText}
+        initialImages={commentImages}
         onTextChange={setCommentText}
         onSave={(text) => saveComment(text, WHOLE_FILE_RANGE)}
         onCancel={cancel}
@@ -93,5 +103,5 @@ export function useWholeFileComment({
     </div>
   ) : null;
 
-  return { toggle, isOpen: selection !== null, cards, editor };
+  return { toggle, isOpen: selection !== null, cards, editor, keep, resume };
 }

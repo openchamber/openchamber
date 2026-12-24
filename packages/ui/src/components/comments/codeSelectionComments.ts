@@ -1,6 +1,8 @@
 import type { EditorState, Extension } from '@codemirror/state';
 import { ViewPlugin, type EditorView, type ViewUpdate } from '@codemirror/view';
 
+import { filePathChangeCount, keepWaitingComment, takeWaitingComment } from '@/lib/fileDrafts';
+import { getRuntimeKey } from '@/lib/runtime-switch';
 import { collectSelectionOverlayRects } from '@/lib/selectionOverlayRects';
 
 type CodeSelectionQuote = { from: number; to: number; code: string; startLine: number; endLine: number };
@@ -54,10 +56,7 @@ const highlightRectsFor = (view: EditorView, range: DisplayRange | null): DOMRec
   return collectSelectionOverlayRects(domRange).filter((rect) => rect.bottom > box.top && rect.top < box.bottom);
 };
 
-const mapRange = ({ from, to }: DisplayRange, code: string, update: ViewUpdate): DisplayRange | null => {
-  const mapped = { from: update.changes.mapPos(from, 1), to: update.changes.mapPos(to, -1) };
-  if (mapped.from < mapped.to) return mapped;
-  const text = update.state.doc.toString();
+const nearestCopy = (text: string, code: string, from: number): DisplayRange | null => {
   let nearest: number | null = null;
   for (let at = text.indexOf(code); at !== -1; at = text.indexOf(code, at + 1)) {
     if (nearest === null || Math.abs(at - from) < Math.abs(nearest - from)) nearest = at;
@@ -65,32 +64,49 @@ const mapRange = ({ from, to }: DisplayRange, code: string, update: ViewUpdate):
   return nearest === null ? null : { from: nearest, to: nearest + code.length };
 };
 
+const mapRange = ({ from, to }: DisplayRange, code: string, update: ViewUpdate): DisplayRange | null => {
+  const mapped = { from: update.changes.mapPos(from, 1), to: update.changes.mapPos(to, -1) };
+  if (mapped.from < mapped.to) return mapped;
+  return nearestCopy(update.state.doc.toString(), code, from);
+};
+
 export class CodeSelectionComments {
   private state: CodeSelectionMenuState | null = null;
   private filePath: string | null = null;
+  private view: EditorView | null = null;
   private readonly listeners = new Set<() => void>();
   private menu: HTMLElement | null = null;
   private stopTracking: (() => void) | null = null;
   private readonly measureKey = {};
+  private runtimeKey = '';
+  private since = 0;
 
-  readonly extension: Extension = ViewPlugin.define((view) => ({
-    update: (update) => {
-      if (update.selectionSet || update.docChanged || update.focusChanged || update.geometryChanged) this.editorChanged(update);
-    },
-    destroy: () => {
-      if (this.state?.view === view) this.hide();
-    },
-  }));
+  readonly extension: Extension = ViewPlugin.define((view) => {
+    this.view = view;
+    this.resume();
+    return {
+      update: (update) => {
+        if (update.selectionSet || update.docChanged || update.focusChanged || update.geometryChanged) this.editorChanged(update);
+      },
+      destroy: () => {
+        if (this.view === view) this.view = null;
+        if (this.state?.view === view) this.leave();
+      },
+    };
+  });
 
   readonly getSnapshot = () => this.state;
 
   attach(filePath: string | null, notify: () => void) {
     this.filePath = filePath;
+    this.runtimeKey = getRuntimeKey();
+    this.since = filePathChangeCount();
     this.listeners.add(notify);
+    this.resume();
     return () => {
       this.listeners.delete(notify);
       this.filePath = null;
-      this.hide();
+      this.leave();
     };
   }
 
@@ -98,24 +114,48 @@ export class CodeSelectionComments {
     this.menu = element;
   };
 
-  private hasCommentText = false;
+  commentText = '';
+  commentImages?: ReadonlyMap<string, File>;
 
-  readonly setHasCommentText = (hasText: boolean) => {
-    this.hasCommentText = hasText;
+  readonly setCommentText = (text: string, images?: ReadonlyMap<string, File>) => {
+    this.commentText = text;
+    this.commentImages = images;
   };
 
   readonly openComment = () => {
     if (!this.state) return;
-    this.hasCommentText = false;
+    this.setCommentText('');
     this.publish({ ...this.state, commentMode: true });
     this.measure(this.state.view);
   };
 
   readonly hide = () => {
     if (!this.state) return;
-    this.hasCommentText = false;
+    this.setCommentText('');
     this.publish(null);
   };
+
+  private leave() {
+    const current = this.state;
+    if (current?.commentMode && this.commentText.trim()) {
+      const { code, startLine, endLine } = current.quote;
+      const { from } = current.range ?? current.quote;
+      keepWaitingComment(current.filePath, 'quote', { runtimeKey: this.runtimeKey, code, startLine, endLine, from, text: this.commentText, images: this.commentImages }, this.since);
+    }
+    this.hide();
+  }
+
+  private resume() {
+    const { view, filePath } = this;
+    const comment = view && filePath && !this.state ? takeWaitingComment(filePath, 'quote', null) : null;
+    if (!view || !filePath || !comment) return;
+    const { doc } = view.state;
+    const line = doc.line(Math.min(comment.startLine, doc.lines)).from;
+    const range = nearestCopy(doc.toString(), comment.code, comment.from ?? line) ?? { from: line, to: line };
+    this.setCommentText(comment.text, comment.images);
+    this.publish({ view, filePath, quote: { ...range, code: comment.code, startLine: comment.startLine, endLine: comment.endLine }, range, anchor: null, commentMode: true, highlightRects: null });
+    this.measure(view);
+  }
 
   private editorChanged(update: ViewUpdate) {
     const { view } = update;
@@ -175,7 +215,7 @@ export class CodeSelectionComments {
       const editorScrollbar = pressed?.closest('.overlay-scrollbar')?.parentElement?.parentElement?.contains(view.dom);
       if (fieldSuggestions || editorScrollbar) return;
       if (!this.state?.commentMode && view.contentDOM.contains(event.target)) return;
-      if (this.state?.commentMode && this.hasCommentText) return;
+      if (this.state?.commentMode && this.commentText.trim()) return;
       this.hide();
     };
     const remeasure = () => this.measure(view);

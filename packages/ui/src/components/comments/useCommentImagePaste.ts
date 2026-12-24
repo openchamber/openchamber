@@ -7,6 +7,7 @@ import {
   renameFileForAttachmentCitation,
 } from '@/components/chat/attachmentCitations';
 import { buildImagePasteInsertion, withInlineInsertionBoundaries } from '@/components/chat/composer/text';
+import { waitingCommentImageNames } from '@/lib/fileDrafts';
 import { useI18n } from '@/lib/i18n';
 import { useInputStore } from '@/sync/input-store';
 import { readComposerAttachmentTarget } from '@/hooks/useComposerAddress';
@@ -30,10 +31,10 @@ interface CommentImageInsertion {
   insertion: string;
 }
 
-export const useCommentImagePaste = () => {
+export const useCommentImagePaste = (initialImages?: ReadonlyMap<string, File>) => {
   const { t } = useI18n();
-  const pendingRef = React.useRef(new Map<string, File>());
-  const pendingFilenamesRef = React.useRef(new Set<string>());
+  const pendingRef = React.useRef(new Map<string, File>(initialImages));
+  const pendingFilenamesRef = React.useRef(new Set<string>(initialImages?.keys()));
 
   const takePastedImages = React.useCallback((
     clipboardData: DataTransfer,
@@ -46,6 +47,7 @@ export const useCommentImagePaste = () => {
     const filenames = assignImageAttachmentFilenames(images, [
       ...useInputStore.getState().attachedFiles.map((file) => file.filename),
       ...pendingRef.current.keys(),
+      ...waitingCommentImageNames(),
     ]);
     filenames.forEach((filename, index) => {
       pendingRef.current.set(filename, renameFileForAttachmentCitation(images[index], filename));

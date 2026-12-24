@@ -2,7 +2,9 @@ import { create } from 'zustand';
 
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import type { FileTextEncoding } from '@/lib/api/files-api';
+import type { CommentAnchorInput } from '@/lib/commentAnchor';
 import { rebaseMovedPath, subscribeToFilePathMoves } from '@/lib/filePathMoves';
+import type { InlineCommentDraftTarget } from '@/stores/useInlineCommentDraftStore';
 
 export type FileDraft = {
   runtimeKey: string;
@@ -82,9 +84,65 @@ export const discardFileDraftsUnder = (path: string): void => {
     return candidate === root || candidate.startsWith(`${root}/`);
   });
   if (gone.length > 0) discardFileDrafts(gone.map((entry) => entry.path));
+  settleWaitingComments(getRuntimeKey(), path, null);
+};
+
+export type WaitingComment = CommentAnchorInput & {
+  runtimeKey: string;
+  text: string;
+  images?: ReadonlyMap<string, File>;
+  from?: number;
+  editing?: { draftId: string; target: InlineCommentDraftTarget };
+};
+
+type WaitingCommentEntry = WaitingComment & { path: string; slot: string };
+
+const waitingComments = new Map<string, WaitingCommentEntry>();
+const filePathChanges: Array<{ runtimeKey: string; from: string; to: string | null }> = [];
+
+const waitingCommentKey = (runtimeKey: string, path: string, slot: string, target?: InlineCommentDraftTarget): string => (
+  JSON.stringify([runtimeKey, comparablePath(path), slot, target?.directory, target?.sessionKey])
+);
+
+export const filePathChangeCount = (): number => filePathChanges.length;
+
+const settleWaitingComments = (runtimeKey: string, from: string, to: string | null): void => {
+  filePathChanges.push({ runtimeKey, from, to });
+  for (const [key, entry] of [...waitingComments]) {
+    const moved = entry.runtimeKey === runtimeKey ? rebaseMovedPath(entry.path, from, to ?? from) : null;
+    if (moved === null) continue;
+    waitingComments.delete(key);
+    if (to !== null) waitingComments.set(waitingCommentKey(runtimeKey, moved, entry.slot, entry.editing?.target), { ...entry, path: moved });
+  }
+};
+
+export const keepWaitingComment = (path: string, slot: string, comment: WaitingComment, since: number): void => {
+  const { runtimeKey } = comment;
+  let current: string | null = path;
+  for (const change of filePathChanges.slice(since)) {
+    const moved: string | null = current && change.runtimeKey === runtimeKey ? rebaseMovedPath(current, change.from, change.to ?? change.from) : null;
+    if (moved !== null) current = change.to && moved;
+  }
+  if (!current) return;
+  waitingComments.set(waitingCommentKey(runtimeKey, current, slot, comment.editing?.target), { ...comment, path: current, slot });
+};
+
+export const waitingCommentImageNames = (): string[] => [...waitingComments.values()].flatMap((entry) => [...entry.images?.keys() ?? []]);
+
+export const takeWaitingComment = (path: string, slot: string, target: InlineCommentDraftTarget | null): WaitingComment | null => {
+  const runtimeKey = getRuntimeKey();
+  for (const key of [target && waitingCommentKey(runtimeKey, path, slot, target), waitingCommentKey(runtimeKey, path, slot)]) {
+    const comment = key ? waitingComments.get(key) : undefined;
+    if (key && comment) {
+      waitingComments.delete(key);
+      return comment;
+    }
+  }
+  return null;
 };
 
 subscribeToFilePathMoves(({ runtimeKey, from, to }) => {
+  settleWaitingComments(runtimeKey, from, to);
   useFileDraftsStore.setState((state) => {
     let moved = false;
     const next: Record<string, FileDraft> = {};

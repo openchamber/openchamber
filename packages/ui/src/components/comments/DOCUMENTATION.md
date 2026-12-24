@@ -39,8 +39,9 @@ to [review](../review/DOCUMENTATION.md).
   through subsequent moves; a rewrite must not replace it with unrelated code.
   Saving an edit replaces old neighbouring context and clears its changed-code
   mark, including when replacement context is unavailable.
-- Whole-file comments have start and end 0. Switching files cancels an open
-  whole-file editor because the files view reuses its hook instance.
+- Whole-file comments have start and end 0. A diff viewer closes an open
+  whole-file editor when it shows another file.
+- In the files view, a field that holds text waits when its file leaves the view: on a switch to another file, when the view closes, or on a phone's Back. New comments, edits, whole-file comments and fields on selected code wait in `lib/fileDrafts.ts` with their lines and code anchor, per runtime and file path. The next view that shows the file opens them again, moved to their code if the file changed meanwhile. An empty field closes. An edit waits for the session it started in. It shows only while the file shows its comment, so it ends when the comment is removed or the file moves. A waiting field follows its file through a rename or move and goes with a deleted file, also when the field closes after the move or delete. Attach, Cancel and Escape end it. When the view cleans up before a field it opened again has rendered, as React's development double effect does, the field waits again.
 - Comment shortcuts wait for IME composition to finish because Enter and Escape
   also confirm or abandon candidates. Mobile submission follows the prompt's
   Return key setting; desktop keeps the field's Enter preference.
@@ -52,7 +53,7 @@ to [review](../review/DOCUMENTATION.md).
 - Pasted images remain local until the comment attaches. Only images still
   cited in the saved text join composer attachments, so cancelling leaves no
   attachments behind. Clipboard file and file-item entries can describe the
-  same image and require deduplication.
+  same image and require deduplication. A waiting field keeps its pasted images and gets them back when it opens again, and an image newly pasted into a comment or the composer takes a name that no waiting field uses.
 - A gutter drag follows the pointer on the window so selection survives leaving
   the gutter or editor. Its config retains identity to avoid rebuilding the
   gutter. Edge scrolling inside the editor starts only after the range grows,
@@ -65,7 +66,10 @@ to [review](../review/DOCUMENTATION.md).
   editing. The quote is the selected text of the editor's current document,
   unsaved edits and whitespace included, and a range that stops at the start
   of a line ends on the line before. The quote is captured when the field
-  opens, and a new file or host scope closes the menu. While the field is
+  opens. A new file or host scope closes an empty field and the plain Comment
+  button; a field with typed text waits for its file with its quote and opens
+  again at the copy of the quote nearest its old place, or at its old line once
+  the quote is gone. While the field is
   open, edits to the document move only where the quote is drawn, and a
   refresh that replaces the whole document finds the quoted text again, the
   copy nearest its old place; once the quoted text is gone, the field keeps
@@ -160,6 +164,10 @@ longer path to truncate.
 
 Opening the editor while scrolled down keeps it visible below the header.
 Saved cards stay under that header so the file's diff does not move.
+
+### Why a waiting field stays in a page-wide store and not in its view
+
+A phone's Back unmounts the files view, so a field kept in the view's controller would go with it. The store lives as long as the page, like unsaved file text, so a field kept on a desktop also opens again after the files view closes and opens. It is not the draft store, because the draft store feeds the composer and a field kept there would show as an attached comment before the user attaches it. Opening a waiting field takes it out of the store, so only one view of its file gets it.
 
 ### Why soft Send drops deferred Shift and not hardware Shift
 

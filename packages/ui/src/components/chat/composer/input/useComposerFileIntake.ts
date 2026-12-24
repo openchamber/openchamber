@@ -19,6 +19,7 @@ import { buildImagePasteInsertion, withInlineInsertionBoundaries } from '../../c
 import { getFileMentionInputSourceForInsertedText } from './composerMentionTokens';
 import { isDocumentAttachmentFilename } from '@/sync/attachment-files';
 import { isCapacitorApp } from '@/lib/platform';
+import { waitingCommentImageNames } from '@/lib/fileDrafts';
 import { beginLargeTextPasteOffer, resolveLargeTextPasteOffer } from '../../composer/largeTextPasteOffer';
 import type { LargeTextPasteChoiceAction } from '../../composer/ui/LargeTextPasteChoice';
 import type { RejectedSharedFile } from '@/lib/nativeSharedFiles';
@@ -105,6 +106,7 @@ export function useComposerFileIntake({
             ...useInputStore.getState().attachedFiles.map((file) => file.filename),
             ...pendingPastedAttachmentFilenamesRef.current,
             ...findImagePathCitationNames(composerRef.current?.getValue() ?? composerText.get()),
+            ...waitingCommentImageNames(),
         ];
 
         let attached = false;
@@ -267,6 +269,7 @@ export function useComposerFileIntake({
             ...useInputStore.getState().getAttachedFiles(currentTarget()).map((file) => file.filename),
             ...reserved,
             ...(isOnScreen() ? findImagePathCitationNames(composerRef.current?.getValue() ?? composerText.get()) : []),
+            ...waitingCommentImageNames(),
         ];
         const images = files.filter((file) => file.type.startsWith('image/'));
         const others = files.filter((file) => !file.type.startsWith('image/'));

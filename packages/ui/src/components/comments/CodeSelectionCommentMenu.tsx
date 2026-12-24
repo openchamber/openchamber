@@ -63,9 +63,11 @@ export function CodeSelectionCommentMenu({ comments, filePath }: { comments: Cod
       commentMode={shown.commentMode}
       commentInput={(
         <InlineCommentInput
+          initialText={comments.commentText}
+          initialImages={comments.commentImages}
           fileLabel={shown.filePath}
           lineRange={{ start: shown.quote.startLine, end: shown.quote.endLine }}
-          onTextChange={(text) => comments.setHasCommentText(text.trim().length > 0)}
+          onTextChange={comments.setCommentText}
           onSave={saveComment}
           onCancel={comments.hide}
           floating

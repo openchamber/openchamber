@@ -25,7 +25,8 @@ import { useChatGuestScope } from '@/lib/guests/machine-scope-context';
 
 export interface InlineCommentInputProps {
   initialText?: string;
-  onTextChange?: (text: string) => void;
+  initialImages?: ReadonlyMap<string, File>;
+  onTextChange?: (text: string, images: ReadonlyMap<string, File>) => void;
   onSave: (text: string, range?: { start: number; end: number; side?: 'additions' | 'deletions' }) => boolean | void;
   onCancel: () => void;
   fileLabel?: string;
@@ -49,6 +50,7 @@ const baseName = (path: string) => path.split('/').pop() || path;
 
 export function InlineCommentInput({
   initialText = '',
+  initialImages,
   onTextChange,
   onSave,
   onCancel,
@@ -70,6 +72,7 @@ export function InlineCommentInput({
   const chatScope = useChatGuestScope();
   const lineActions = guestActionsWhere(useGuestActions(), 'diff');
   const [text, setText] = React.useState(initialText);
+  const imagePaste = useCommentImagePaste(initialImages);
   const [closeTooltipOpen, setCloseTooltipOpen] = React.useState(false);
   const [addingToReview, setAddingToReview] = React.useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -79,7 +82,7 @@ export function InlineCommentInput({
   const handleTextChange = (value: string) => {
     setText(value);
     if (!value.trim()) setCloseTooltipOpen(false);
-    onTextChange?.(value);
+    onTextChange?.(value, imagePaste.snapshotPastedImages());
   };
 
   useFittedCommentField(textareaRef, text);
@@ -119,7 +122,6 @@ export function InlineCommentInput({
     if (isMobile) textarea.scrollIntoView({ behavior: 'auto', block: 'nearest' });
   }, [isMobile]);
 
-  const imagePaste = useCommentImagePaste();
   const pendingCaretRef = useRef<number | null>(null);
   React.useLayoutEffect(() => {
     const caret = pendingCaretRef.current;

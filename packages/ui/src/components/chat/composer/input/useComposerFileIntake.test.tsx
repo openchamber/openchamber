@@ -10,6 +10,8 @@ import { useInputStore, type AddAttachedFileOptions } from '@/sync/input-store';
 import { useUIStore } from '@/stores/useUIStore';
 import { attachmentsCitedIn } from '@/lib/attachmentIdentity';
 import { getChatDraftIdentityKey, type ChatDraftIdentity } from '@/lib/chatDraftPersistence';
+import { filePathChangeCount, keepWaitingComment, takeWaitingComment } from '@/lib/fileDrafts';
+import { getRuntimeKey } from '@/lib/runtime-switch';
 import type { LargeTextPasteChoiceAction, LargeTextPasteChoiceKind } from '../ui/LargeTextPasteChoice';
 import { useComposerFileIntake } from './useComposerFileIntake';
 import { useSessionUIStore } from '@/sync/session-ui-store';
@@ -232,6 +234,16 @@ describe('useComposerFileIntake with office documents', () => {
             expect(sharedCalls).toEqual([]);
             expect(attached).toEqual(['image-1.png']);
             expect(writes).toEqual([]);
+        });
+
+        test('a pasted image skips the names of images in file comments that wait for their file', async () => {
+            keepWaitingComment('/repo/waiting.ts', 'whole-file', { runtimeKey: getRuntimeKey(), code: '', startLine: 0, endLine: 0, text: 'see [image-1.png]', images: new Map([['image-1.png', png()]]) }, filePathChangeCount());
+            try {
+                await act(async () => { await intake?.attachFilesWithCitation([png()], 'look'); });
+                expect(attached).toEqual(['image-2.png']);
+            } finally {
+                takeWaitingComment('/repo/waiting.ts', 'whole-file', null);
+            }
         });
     });
 

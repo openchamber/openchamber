@@ -4,13 +4,14 @@ import { textLineSource } from '@/lib/commentAnchor';
 import { isWholeFileComment, normalizeLineRange, useCodeSelectionComment, useInlineCommentController, useLineNumberDragSelection, useWholeFileComment } from '@/components/comments';
 import { type SelectedLineRange } from './fileViewTypes';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
+import { filePathChangeCount } from '@/lib/fileDrafts';
 import { type useFileDraft } from './useFileSaving';
 import { type useFileEditor } from './useFileEditorExtensions';
 import { type useFileDocument } from './useFileDocument';
 import { type useFileTabs } from './useFileTabs';
 
 type CommentController = ReturnType<typeof useInlineCommentController<SelectedLineRange>>;
-type FileComments = Pick<CommentController, 'commentText' | 'setCommentText' | 'editingDraftId' | 'cancel' | 'startEdit' | 'deleteDraft'>
+type FileComments = Pick<CommentController, 'commentText' | 'setCommentText' | 'commentImages' | 'editingDraftId' | 'cancel' | 'startEdit' | 'deleteDraft'>
   & Pick<ReturnType<typeof useLineNumberDragSelection>, 'isDragging' | 'lineNumbersConfig'>
   & {
     lineSelection: SelectedLineRange | null;
@@ -67,16 +68,19 @@ export function useFileComments({ draft, editor, fileDocument, tabs, isMobile, v
     drafts: filesFileDrafts,
     commentText,
     setCommentText,
+    commentImages,
     editingDraftId,
     setSelection: setCommentSelection,
     saveComment,
     cancel,
-    reset,
+    keepComment,
+    resumeComment,
     startEdit,
     deleteDraft,
   } = fileCommentController;
   const filesLineDrafts = React.useMemo(() => filesFileDrafts.filter((draft) => !isWholeFileComment(draft)), [filesFileDrafts]);
   const wholeFileComment = useWholeFileComment({ fileLabel: selectedFile?.path ?? '', source: 'file' });
+  const { keep: keepWholeFileComment, resume: resumeWholeFileComment } = wholeFileComment;
 
   const { isDragging, lineNumbersConfig, isDragReleaseClick } = useLineNumberDragSelection({
     lineSelection,
@@ -86,12 +90,19 @@ export function useFileComments({ draft, editor, fileDocument, tabs, isMobile, v
   });
 
   React.useEffect(() => {
-    if (pendingPathMoveRef.current?.to === selectedFile?.path) return;
-    setLineSelection(null);
-    reset();
-    setDraftContent('');
-    setIsSaving(false);
-  }, [selectedFile?.path, reset]);
+    const path = selectedFile?.path ?? '';
+    const since = filePathChangeCount();
+    setLineSelection(resumeComment(path, 'lines'));
+    resumeWholeFileComment(path);
+    if (pendingPathMoveRef.current?.to !== path) {
+      setDraftContent('');
+      setIsSaving(false);
+    }
+    return () => {
+      keepComment(path, 'lines', since);
+      keepWholeFileComment(path, since);
+    };
+  }, [selectedFile?.path, keepComment, resumeComment, keepWholeFileComment, resumeWholeFileComment]);
 
   React.useEffect(() => {
     setCommentSelection(lineSelection);
@@ -155,10 +166,10 @@ export function useFileComments({ draft, editor, fileDocument, tabs, isMobile, v
       {wholeFileComment.cards}
     </ScrollableOverlay>
   ) : null;
-  const codeSelectionComment = useCodeSelectionComment({ filePath: selectedFile?.path ?? null, scope: String(visible) });
+  const codeSelectionComment = useCodeSelectionComment({ filePath: visible ? selectedFile?.path ?? null : null, scope: String(visible) });
   return {
   lineSelection, setLineSelection, wholeFileCommentPanel,
-  markdownPreviewRef, commentText, setCommentText, editingDraftId, cancel, startEdit, deleteDraft, filesLineDrafts,
+  markdownPreviewRef, commentText, setCommentText, commentImages, editingDraftId, cancel, startEdit, deleteDraft, filesLineDrafts,
   wholeFileComment, codeSelectionComment, isDragging, lineNumbersConfig, handleSaveComment,
   };
 }

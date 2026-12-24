@@ -13,10 +13,12 @@ import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useI18n } from '@/lib/i18n';
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { useComposerDraftTarget } from '@/hooks/useComposerAddress';
+import { useLatestRef } from '@/hooks/useLatestRef';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { focusChatInput } from '@/components/chat/composer/editor/dom';
 import { diffCommentOriginKey, type DiffCommentOrigin } from '@/lib/diffCommentOrigin';
 import { anchorComment, commentContext, type CommentAnchorInput, type CommentLineSource } from '@/lib/commentAnchor';
+import { keepWaitingComment, takeWaitingComment, type WaitingComment } from '@/lib/fileDrafts';
 
 type LineRangeBase = {
   start: number;
@@ -90,6 +92,11 @@ export function useInlineCommentController<TRange extends LineRangeBase>(
 
   const [selection, setSelection] = React.useState<TRange | null>(null);
   const [commentText, setCommentText] = React.useState('');
+  const [commentImages, setCommentImages] = React.useState<ReadonlyMap<string, File>>();
+  const setComment = React.useCallback((text: string, images?: ReadonlyMap<string, File>) => {
+    setCommentText(text);
+    setCommentImages(images);
+  }, []);
   const [editingDraftId, setEditingDraftId] = React.useState<string | null>(null);
 
   const target = useComposerDraftTarget(sessionDirectory ?? effectiveDirectory);
@@ -139,11 +146,19 @@ export function useInlineCommentController<TRange extends LineRangeBase>(
 
   const selectionAnchorRef = React.useRef<Omit<CommentAnchorInput, 'startLine' | 'endLine'> | null>(null);
   const movedSelectionRef = React.useRef<{ start: number; end: number } | null>(null);
+  const resumedCommentRef = React.useRef<{ comment: WaitingComment; lines: LineRangeBase; open: unknown } | null>(null);
   React.useEffect(() => {
     const { lineSource, getCodeForRange: codeOf, toStoreRange: storeRangeOf } = optionsRef.current;
     const lines = selection ? lineSource?.(selection) : null;
     const moved = movedSelectionRef.current;
     movedSelectionRef.current = null;
+    const resumed = resumedCommentRef.current;
+    resumedCommentRef.current = null;
+    if (resumed && resumed.lines === selection) {
+      const { code, contextBefore, contextAfter } = resumed.comment;
+      selectionAnchorRef.current = { code, contextBefore, contextAfter };
+      return;
+    }
     if (!selection || !lines) {
       selectionAnchorRef.current = null;
       return;
@@ -168,9 +183,50 @@ export function useInlineCommentController<TRange extends LineRangeBase>(
 
   const reset = React.useCallback(() => {
     setSelection(null);
-    setCommentText('');
+    setComment('');
     setEditingDraftId(null);
-  }, []);
+  }, [setComment]);
+
+  const openCommentRef = useLatestRef({ selection, commentText, commentImages, editingDraftId, target, drafts, runtimeKey: getRuntimeKey() });
+  const editTargetRef = React.useRef(target);
+
+  const keepComment = React.useCallback((path: string, slot: string, since: number) => {
+    const open = openCommentRef.current;
+    const resumed = resumedCommentRef.current;
+    if (resumed?.open === open) {
+      keepWaitingComment(path, slot, resumed.comment, since);
+      return;
+    }
+    if (!open.selection || !open.commentText.trim()) return;
+    const stored = normalizeStoreRange(optionsRef.current.toStoreRange(normalizeLineRange(open.selection)));
+    keepWaitingComment(path, slot, {
+      code: '',
+      ...selectionAnchorRef.current,
+      startLine: stored.startLine,
+      endLine: stored.endLine,
+      runtimeKey: open.runtimeKey,
+      text: open.commentText,
+      images: open.commentImages,
+      editing: open.editingDraftId && editTargetRef.current ? { draftId: open.editingDraftId, target: editTargetRef.current } : undefined,
+    }, since);
+  }, [openCommentRef]);
+
+  const resumeComment = React.useCallback((path: string, slot: string): LineRangeBase | null => {
+    const open = openCommentRef.current;
+    const taken = takeWaitingComment(path, slot, open.target);
+    const comment = taken?.editing && !open.drafts.some((draft) => draft.id === taken.editing?.draftId) ? takeWaitingComment(path, slot, open.target) : taken;
+    const editing = comment?.editing;
+    if (!comment) {
+      reset();
+      return null;
+    }
+    const lines = { start: comment.startLine, end: comment.endLine };
+    resumedCommentRef.current = { comment, lines, open };
+    editTargetRef.current = editing?.target ?? null;
+    setComment(comment.text, comment.images);
+    setEditingDraftId(editing?.draftId ?? null);
+    return lines;
+  }, [openCommentRef, reset, setComment]);
 
   const cancel = React.useCallback(() => {
     reset();
@@ -179,9 +235,10 @@ export function useInlineCommentController<TRange extends LineRangeBase>(
   const startEdit = React.useCallback((draft: InlineCommentDraft) => {
     const draftRange = normalizeLineRange(fromDraftRange(draft));
     setSelection(draftRange);
-    setCommentText(draft.text);
+    setComment(draft.text);
     setEditingDraftId(draft.id);
-  }, [fromDraftRange]);
+    editTargetRef.current = target;
+  }, [fromDraftRange, setComment, target]);
 
   const deleteDraft = React.useCallback((draft: InlineCommentDraft) => {
     if (!target) return;
@@ -262,10 +319,13 @@ export function useInlineCommentController<TRange extends LineRangeBase>(
     selection,
     setSelection,
     commentText,
-    setCommentText,
+    setCommentText: setComment,
+    commentImages,
     editingDraftId,
     setEditingDraftId,
     reset,
+    keepComment,
+    resumeComment,
     cancel,
     startEdit,
     deleteDraft,
