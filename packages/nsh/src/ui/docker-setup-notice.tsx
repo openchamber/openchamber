@@ -247,16 +247,18 @@ export function DockerSetupNotice(props: DockerSetupNoticeProps) {
               <View testID={id("failure")} role="alert" accessibilityLiveRegion="assertive" class="gap-1">
                 <Text class={`${META} text-status-error`}>{failureText()}</Text>
                 <If when={current().output}>
-                  <View
-                    testID={id("details")}
-                    role="button"
-                    accessibilityLabel={t("spaces.setup.action.details")}
-                    onPress={() => showOutput.set(!showOutput())}
-                    class={`group self-start flex-row items-center ${META} text-muted-foreground hover:text-foreground ${FOCUS_FILL}`}
-                  >
-                    <Text class="group-hover:underline">{t("spaces.setup.action.details")}</Text>
-                    <View class="ms-0.5" accessibilityElementsHidden>
-                      <Icon name={showOutput() ? "arrow-down-s" : "arrow-right-s"} class="size-3.5" />
+                  <View class="h-6 items-start pt-[5px]">
+                    <View
+                      testID={id("details")}
+                      role="button"
+                      accessibilityLabel={t("spaces.setup.action.details")}
+                      onPress={() => showOutput.set(!showOutput())}
+                      class={`group self-start flex-row items-center ${META} text-muted-foreground hover:text-foreground ${FOCUS_FILL}`}
+                    >
+                      <Text class="group-hover:underline">{t("spaces.setup.action.details")}</Text>
+                      <View class="ms-0.5" accessibilityElementsHidden>
+                        <Icon name={showOutput() ? "arrow-down-s" : "arrow-right-s"} class="size-3.5" />
+                      </View>
                     </View>
                   </View>
                   <If when={showOutput()}>

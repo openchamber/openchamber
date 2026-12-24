@@ -35,11 +35,13 @@ describe("DraftFolderTarget", () => {
   for (const state of draftFolderTargetStates.slice(1)) {
     test(`shows the resolved destination for ${state.id}`, async () => {
       const app = await openUnit(state.id);
-      await app.waitFor(`id:${state.id}-frame`);
+      await app.waitFor("id:fixture");
       if (state.props.open && state.props.folderName) {
         await app.waitFor(`id:${state.id}-text`);
         expect(app.accessibility(`id:${state.id}-text`)?.name).toContain(state.props.folderName);
       } else {
+        // The frame stays without a height; only the fixture's 16 px padding is left.
+        expect(app.layout("id:fixture")).toMatchObject({ width: state.width + 32, height: 32 });
         expect(app.count(`id:${state.id}`)).toBe(0);
       }
     });
@@ -79,7 +81,8 @@ describe("DraftFolderTarget", () => {
     expect(fullName).toBeTruthy();
     await app.hover(`id:${target}`);
     await app.waitUntil(() => count() === before + 1);
-    await app.keyboard.press("escape");
+    // React shows the name in the browser's own title, which goes away with the pointer.
+    await app.hover("id:fixture");
     await app.waitUntil(() => count() === before);
   });
 

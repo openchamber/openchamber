@@ -55,9 +55,9 @@ describe("ConversationResultRow", () => {
 
   test("the excerpt names its author", async () => {
     const app = await openUnit("conversation-result-row");
-    const texts = app.texts();
-    expect(texts).toContain("Agent:");
-    expect(texts).toContain("You:");
+    // The author and the excerpt are one line of text, as in React, so the author starts the run.
+    expect(app.texts().filter((text) => text.startsWith("Agent:")).length).toBeGreaterThan(0);
+    expect(app.texts().filter((text) => text.startsWith("You:")).length).toBeGreaterThan(0);
   });
 
   test("a row without an excerpt, age or context draws no excerpt line, age or meta line", async () => {

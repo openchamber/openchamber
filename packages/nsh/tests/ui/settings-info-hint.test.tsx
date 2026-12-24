@@ -56,7 +56,7 @@ describe("SettingsInfoHint", () => {
     });
   }
 
-  test("Tab opens, blur and Escape close, and Enter can expand without a visible popup", async () => {
+  test("Tab opens, blur and Escape close, and Enter opens it again", async () => {
     const app = await openFixture({ platform: "macos" });
     await app.keyboard.press("tab");
     await app.waitFor(popup());
@@ -71,11 +71,12 @@ describe("SettingsInfoHint", () => {
     await app.waitFor(popup(), { state: "gone" });
     expectHint(app, standard.id, false, false);
     await app.keyboard.press("enter");
-    expectHint(app, standard.id, true, false);
+    await app.waitFor(popup());
+    expectHint(app, standard.id, true, true);
     expect(probeCount(app, "outside")).toBe(0);
   });
 
-  test("a press closes the hovered hint once, and another press expands it without a popup", async () => {
+  test("a press closes the hovered hint once, and another press opens it again", async () => {
     const app = await openFixture();
     await app.hover(trigger());
     await app.waitFor(popup());
@@ -83,7 +84,8 @@ describe("SettingsInfoHint", () => {
     await app.waitFor(popup(), { state: "gone" });
     expectHint(app, standard.id, false, false);
     await app.press(trigger());
-    expectHint(app, standard.id, true, false);
+    await app.waitFor(popup());
+    expectHint(app, standard.id, true, true);
   });
 
   test("a tap opens the hint without hover and another tap on the trigger closes it", async () => {
@@ -108,7 +110,7 @@ describe("SettingsInfoHint", () => {
     expect(probeCount(app, "outside")).toBe(1);
   });
 
-  test("outside pointerdown dismisses both a focused popup and the expanded trigger after Enter", async () => {
+  test("outside pointerdown dismisses a hint opened by focus and one opened by Enter", async () => {
     const app = await openFixture({ platform: "macos" }, { outsideNonFocusable: "true" });
     await app.keyboard.press("tab");
     await app.waitFor(popup());
@@ -119,9 +121,11 @@ describe("SettingsInfoHint", () => {
     expectHint(app, standard.id, false, false);
     await app.touch([{ id: 1, actions: [{ type: "up" }] }]);
     await app.keyboard.press("enter");
-    expectHint(app, standard.id, true, false);
+    await app.waitFor(popup());
+    expectHint(app, standard.id, true, true);
 
     await app.touch([{ id: 1, actions: [{ type: "down", target: outside }, { type: "up" }] }]);
+    await app.waitFor(popup(), { state: "gone" });
     expectHint(app, standard.id, false, false);
     expect(probeCount(app, "outside")).toBe(0);
   });

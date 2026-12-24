@@ -1,13 +1,14 @@
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
-import { dockerSetupNoticeStates, FAILURE_OUTPUT, LONG_FAILURE_OUTPUT } from "../../src/ui/docker-setup-notice.states";
+import { dockerSetupNoticeColumns, dockerSetupNoticeStates, FAILURE_OUTPUT, LONG_FAILURE_OUTPUT } from "../../src/ui/docker-setup-notice.states";
 import interactions from "../../units/docker-setup-notice/interactions.json";
 import reactDark from "../../units/docker-setup-notice/react.dark.layout.json";
 import reactLight from "../../units/docker-setup-notice/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
-import { expectHeightsAndFills } from "../helpers/reference-a";
+import { expectReactBox } from "../helpers/react-box";
 import type { ReferenceNode } from "../helpers/reference-a";
+import { heightAroundTexts } from "../helpers/wrapped-text";
 
 const prefix = "docker-setup-notice";
 const named = (part: string) => `${prefix}-${part}`;
@@ -18,6 +19,29 @@ const tabStops = [
   "install-all-start", "install-all-check", "install-cli-start", "start-colima-start", "start-colima-check",
   "start-desktop-start", "get-brew-link", "linux-install-link", "linux-install-check", "linux-start-copy",
 ];
+
+type Bounds = { y: number; height: number };
+
+const GAP = 8;
+const LINE = 18;
+
+/** Heights of a notice and its failure block without the lines of their texts, which the test host wraps by its own
+ * letter widths. A text ends one gap above the control under it. */
+function heightsAroundTexts(id: string, boundsOf: (target: string) => Bounds | undefined) {
+  const whole = boundsOf(id);
+  const failure = boundsOf(`${id}-failure`);
+  const details = boundsOf(`${id}-details`);
+  if (!whole) throw new Error(`${id} has no box`);
+  const failed = failure && { height: details ? details.y - failure.y - 9 : failure.height, line: LINE };
+  const below = [failure, ...["command", "link", "start", "check"].map((part) => boundsOf(`${id}-${part}`))].find((bounds) => bounds);
+  const first = below ? below.y - whole.y - GAP : whole.height;
+  const texts = [...(first > 0 ? [{ height: first, line: LINE }] : []), ...(failed ? [failed] : [])];
+  expect({ id, texts: texts.length > 0 }).toEqual({ id, texts: true });
+  return {
+    whole: heightAroundTexts(whole.height, texts),
+    failure: failure && failed && heightAroundTexts(failure.height, [failed]),
+  };
+}
 
 async function play(app: App, name: string) {
   const interaction = interactions.find(({ id }) => id === named(name));
@@ -44,14 +68,39 @@ async function advance(app: App, ms: number) {
 describe("DockerSetupNotice", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
     test(`renders each reference state with its height, fill and text in ${scheme}`, async () => {
-      const app = await openUnit(prefix, { colorScheme: scheme });
+      // The clock moves only with the test, so a running setup does not finish while the states are compared.
+      const app = await openUnit(prefix, { colorScheme: scheme, clock: {} });
       await app.waitFor(select("matrix"));
       for (const { id, empty } of dockerSetupNoticeStates) {
-        expect(app.count(`id:${id}-frame`)).toBe(1);
+        // An empty frame has no height, so it is not on screen. The matrix around it proves the state was mounted.
+        expect(app.count(`id:${id}-frame`)).toBe(empty ? 0 : 1);
         expect(react.nodes.some((node: ReferenceNode) => node.testID === id)).toBe(!empty);
         expect(app.count(`id:${id}`)).toBe(empty ? 0 : 1);
       }
-      expectHeightsAndFills(app, react);
+      const inApp = (id: string) => app.layout(`id:${id}`) ?? undefined;
+      const inReact = (id: string) => react.nodes.find((node: ReferenceNode) => node.testID === id)?.bounds;
+      const wrapped = new Set([named("matrix")]);
+      for (const { id, empty } of dockerSetupNoticeStates) {
+        if (empty) continue;
+        expect({ id, ...heightsAroundTexts(id, inApp) }).toEqual({ id, ...heightsAroundTexts(id, inReact) });
+        expect({ id, frame: inApp(`${id}-frame`)?.height }).toEqual({ id, frame: inApp(id)?.height });
+        for (const part of [id, `${id}-frame`, `${id}-failure`]) wrapped.add(part);
+      }
+      for (const [bounds, name] of [[inApp, "app"], [inReact, "React"]] as const) {
+        const matrix = bounds(named("matrix"));
+        const bottoms = dockerSetupNoticeColumns.map((column) => {
+          const last = column.filter(({ empty }) => !empty).at(-1);
+          const frame = last && bounds(`${last.id}-frame`);
+          return frame ? frame.y + frame.height : 0;
+        });
+        expect({ name, bottom: (matrix?.y ?? 0) + (matrix?.height ?? 0) }).toEqual({ name, bottom: Math.max(...bottoms) });
+      }
+      for (const node of react.nodes) {
+        if (!node.bounds.height) continue;
+        const id = node.testID;
+        const own = { fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null, height: wrapped.has(id) ? undefined : inApp(id)?.height };
+        expectReactBox({ id, ...own }, { id, fill: node.background, height: wrapped.has(id) ? undefined : node.bounds.height });
+      }
       const texts = app.texts();
       for (const node of react.nodes) if (node.text) expect(texts).toContain(node.text);
     });

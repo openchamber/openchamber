@@ -8,6 +8,7 @@ import { openUnit, probeCount } from "../helpers/open-unit";
 
 const open = () => openUnit("electron-mini-chat-app");
 const composer = "id:mini-composer";
+const editor = "id:composer-input";
 const interrupt = `interrupt:${miniId}:{"resume":true}`;
 
 describe("ElectronMiniChatApp", () => {
@@ -26,12 +27,12 @@ describe("ElectronMiniChatApp", () => {
   test("double Escape stops the current Mini Chat session and keeps the typed draft", async () => {
     const app = await open();
     const text = "a draft typed during the run";
-    await app.type(composer, text);
+    await app.type(editor, text);
     await app.keyboard.press("escape");
     expect(probeCount(app, interrupt)).toBe(0);
     await app.keyboard.press("escape");
     expect(probeCount(app, interrupt)).toBe(1);
-    expect(app.value(composer)).toBe(text);
+    expect(app.value(editor)).toBe(text);
     await app.keyboard.press("escape");
     expect(probeCount(app, interrupt)).toBe(1);
   });
@@ -41,11 +42,11 @@ describe("ElectronMiniChatApp", () => {
     await app.press("id:mini-busy");
     await app.keyboard.press("escape");
     await app.keyboard.press("escape");
-    await app.type(composer, "a new draft");
+    await app.type(editor, "a new draft");
     await app.keyboard.press("escape");
     await app.keyboard.press("escape");
     expect(probeCount(app, interrupt)).toBe(0);
-    expect(app.value(composer)).toBe("a new draft");
+    expect(app.value(editor)).toBe("a new draft");
   });
 
   test("an unavailable session replaces the composer; a draft shows it again", async () => {
@@ -55,6 +56,7 @@ describe("ElectronMiniChatApp", () => {
     expect(app.texts()).toContain("Session unavailable");
     expect(app.shows(composer)).toBe(false);
     await app.press("id:mini-draft");
-    expect(app.shows(composer)).toBe(true);
+    await app.waitFor(composer);
+    expect(app.count("id:mini-unavailable")).toBe(0);
   });
 });

@@ -5,6 +5,7 @@ import { draftWelcomeStates } from "../../src/ui/draft-welcome.states";
 import reactDark from "../../units/draft-welcome/react.dark.layout.json";
 import reactLight from "../../units/draft-welcome/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 const states = [...draftWelcomeStates];
 
@@ -27,8 +28,7 @@ describe("DraftWelcome", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("draft-welcome");
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    expectReactTexts(app, reactLight.nodes);
   });
 
   test("the heading names the project where the template says, as plain text", async () => {
@@ -38,7 +38,7 @@ describe("DraftWelcome", () => {
     expect(app.accessibility("id:draft-welcome-project-heading")?.role).toBe("header");
     expect(app.shows("id:draft-welcome-project-heading-button")).toBe(false);
     expect(app.accessibility("id:draft-welcome-project-project")?.role).not.toBe("button");
-    await app.press("id:draft-welcome-project-project");
+    await expect(app.press("id:draft-welcome-project-project")).rejects.toMatchObject({ code: "ERR_NSH_TEST_NOT_FOUND" });
     expect(probeCount(app, "draft-welcome-project:picker")).toBe(0);
   });
 

@@ -60,15 +60,18 @@ describe("DraftAttachmentNotes", () => {
   test("shows no panel for a draft without notes", async () => {
     const { id } = emptyDraftAttachmentNotesState;
     const app = await openUnit(id);
-    await app.waitFor(`id:${id}-frame`);
+    await app.waitFor("id:fixture");
+    expect(app.layout("id:fixture")).toMatchObject({ width: 672, height: 32 });
     expect(app.count(`id:${id}`)).toBe(0);
   });
 
   for (const scenario of draftAttachmentNotesEmptyScenarios) {
     test(`shows no panel with ${scenario}`, async () => {
       const app = await openUnit(unit, {}, { state: `${unit}-${scenario}` });
-      await app.waitFor(`id:${wide}-frame`);
-      expect(app.count(`id:${wide}`)).toBe(0);
+      await app.waitFor("id:fixture");
+      // Three frames without a height, the two gaps between them and the padding.
+      expect(app.layout("id:fixture")).toMatchObject({ width: 672, height: 56 });
+      for (const id of [wide, narrow, rtl]) expect(app.count(`id:${id}`)).toBe(0);
     });
   }
 

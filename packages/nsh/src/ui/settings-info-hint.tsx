@@ -1,5 +1,5 @@
-import { ErrorBoundary, inputModality, Overlay, platform, signal, Text, View } from "nsh";
-import type { JSX, ViewProps, ViewRef } from "nsh";
+import { effect, ErrorBoundary, inputModality, keymap, Overlay, signal, Text, View } from "nsh";
+import type { JSX, ViewRef } from "nsh";
 
 import { t } from "../lib/i18n";
 import { Icon } from "./icon";
@@ -14,19 +14,17 @@ type SettingsInfoHintProps = {
   popupTestID?: string;
 };
 
-const touch = platform.idiom === "phone" || platform.idiom === "pad";
-
 export function SettingsInfoHint(props: SettingsInfoHintProps) {
-  const reason = signal<"hover" | "focus" | "touch" | "activation" | null>(null);
+  const reason = signal<"hover" | "focus" | "press" | null>(null);
   const anchor = signal<ViewRef | null>(null);
   const description = signal<ViewRef | null>(null);
   const contentFailed = signal(false);
-  const visible = () => !contentFailed() && reason() !== null && reason() !== "activation";
+  const visible = () => !contentFailed() && reason() !== null;
   const close = () => reason.set(null);
-  const press: NonNullable<ViewProps["onPress"]> = (event) => {
-    if (reason() !== null) close();
-    else reason.set(touch && event.clickCount !== 0 ? "touch" : "activation");
-  };
+  effect(() => {
+    if (visible()) return keymap.bind("escape", close, { when: "always", overFocused: true });
+  });
+  const press = () => reason.set(reason() === null ? "press" : null);
   const partID = (part: string) => props.testID ? `${props.testID}-${part}` : undefined;
 
   const trigger = (withTooltip: boolean) => (
@@ -46,10 +44,6 @@ export function SettingsInfoHint(props: SettingsInfoHintProps) {
       onBlur={withTooltip ? close : undefined}
       onMouseLeave={withTooltip ? () => {
         if (reason() === "hover") close();
-      } : undefined}
-      captureKeys={withTooltip && reason() !== null ? ["escape"] : undefined}
-      onKeyDown={withTooltip ? (event) => {
-        if (event.key.toLowerCase() === "escape") close();
       } : undefined}
       onPress={withTooltip ? press : undefined}
       tooltip={withTooltip ? (

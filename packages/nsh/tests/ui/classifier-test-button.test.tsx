@@ -6,6 +6,7 @@ import interactions from "../../units/classifier-test-button/interactions.json";
 import reactDark from "../../units/classifier-test-button/react.dark.layout.json";
 import reactLight from "../../units/classifier-test-button/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { heightAroundTexts } from "../helpers/wrapped-text";
 
 type ReferenceNode = {
   testID: string | null;
@@ -29,7 +30,7 @@ const busyLabel = "Test en cours…";
 const nativeKeys = new Map([["Tab", "tab"], ["Enter", "return"], ["Space", "space"]]);
 
 async function openClassifier(colorScheme: "light" | "dark" = "light") {
-  const app = await openUnit(unit, { colorScheme });
+  const app = await openUnit(unit, { colorScheme, height: 1400 });
   await app.waitFor(button(base));
   return app;
 }
@@ -48,12 +49,19 @@ describe("ClassifierTestButton", () => {
         const { id } = state;
         const hasReport = state.started === true && state.outcome.kind !== "running";
         const ids = [`${id}-frame`, id, `${id}-button`, ...(hasReport ? [`${id}-report`] : [])];
+        if (hasReport) await app.waitFor(report(id));
+        // The report's box is its text, which wraps by the test host's own letter widths.
+        const reportHeight = hasReport ? app.layout(report(id))?.height : 0;
+        const reactReportHeight = hasReport ? referenceNode(react.nodes, `${id}-report`).bounds.height : 0;
+        const around = (height: number | undefined, text: number | undefined) =>
+          hasReport ? heightAroundTexts(height, [{ height: text, line: 18 }]) : height;
         for (const testID of ids) {
           const expected = referenceNode(react.nodes, testID);
           const layout = app.layout(`id:${testID}`);
           const style = app.viewStyle(`id:${testID}`);
-          expectReactBox({ testID, height: layout?.height, fill: style?.backgroundColor ?? null }, {
-            testID, height: expected.bounds.height, fill: expected.background,
+          const wraps = !testID.endsWith("-button");
+          expectReactBox({ testID, height: wraps ? around(layout?.height, reportHeight) : layout?.height, fill: style?.backgroundColor ?? null }, {
+            testID, height: wraps ? around(expected.bounds.height, reactReportHeight) : expected.bounds.height, fill: expected.background,
           });
           if (testID.endsWith("-button")) expect(style?.opacity).toBe(expected.opacity);
           if (expected.text) expect(app.texts()).toContain(expected.text);

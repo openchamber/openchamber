@@ -7,37 +7,65 @@ import { formFieldControlStates } from "../../src/ui/form-field-control.states";
 import reactDark from "../../units/form-field-control/react.dark.layout.json";
 import reactLight from "../../units/form-field-control/react.light.layout.json";
 import { openUnit } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
+import { heightAroundTexts } from "../helpers/wrapped-text";
 
 const calls = (app: App, prefix: string) => (app.storage()[PROBE_KEY] ?? "").split("\n").filter((call) => call.startsWith(prefix));
 const parts = ["", "-link", "-boolean", "-number", "-text", "-other", "-option-0", "-option-1", "-option-2"];
+
+const LINE = 18;
+const narrow = "form-field-control-long";
+
+type Bounds = { y: number; height: number };
+
+/** The narrow state's height and its option's without the lines of the title and the option label, which both wrap. */
+function heightsAroundNarrowTexts(boundsOf: (id: string) => Bounds | null | undefined) {
+  const whole = boundsOf(narrow);
+  const option = boundsOf(`${narrow}-option-0`);
+  if (!whole || !option) throw new Error("The narrow state has no box");
+  const title = { height: option.y - whole.y - 4, line: LINE };
+  const label = { height: option.height - 8, line: LINE };
+  return { whole: heightAroundTexts(whole.height, [title, label]), option: heightAroundTexts(option.height, [label]) };
+}
 
 describe("FormFieldControl", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
     test(`every state and control is drawn where React draws one, with React's height and fill, ${scheme}`, async () => {
       const app = await openUnit("form-field-control", { colorScheme: scheme });
       let compared = 0;
-      for (const { id: state } of formFieldControlStates) {
+      for (const { id: state, field } of formFieldControlStates) {
         for (const suffix of parts) {
           const id = `${state}${suffix}`;
-          const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
+          // React names the box around the "rtl" state like the "rtl-frame" state inside the next one, so the last is the state.
+          // React's checkbox carries a hidden 1 px input for form submission, which the reference names after the field.
+          const hiddenInput = (suffix === "-number" || suffix === "-text") && (field.type === "boolean" || field.type === "multiselect");
+          // The clash also leaves the answer field of "rtl-frame" unnamed in the reference; the state's own height covers it.
+          if (id === "form-field-control-rtl-frame-text") {
+            expect(app.layout(`id:${id}`)?.height).toBe(app.layout("id:form-field-control-text-text")?.height);
+            continue;
+          }
+          const expected = hiddenInput ? undefined : react.nodes.findLast((node: { testID: string | null }) => node.testID === id);
           if (!expected) {
             expect({ id, shown: app.count(`id:${id}`) }).toEqual({ id, shown: 0 });
             continue;
           }
           compared += 1;
-          expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
-            id, height: expected.bounds.height, fill: expected.background,
+          const wraps = state === narrow;
+          expectReactBox({ id, height: wraps ? undefined : app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
+            id, height: wraps ? undefined : expected.bounds.height, fill: expected.background,
           });
         }
       }
+      expect(heightsAroundNarrowTexts((id) => app.layout(`id:${id}`))).toEqual(
+        heightsAroundNarrowTexts((id) => react.nodes.find((node: { testID: string | null }) => node.testID === id)?.bounds),
+      );
       expect(compared).toBeGreaterThanOrEqual(formFieldControlStates.length);
     });
   }
 
   test("shows React's texts", async () => {
     const app = await openUnit("form-field-control");
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    expectReactTexts(app, reactLight.nodes);
   });
 
   test("a required field says so, and a missing one turns its label to the error color", async () => {
@@ -98,8 +126,8 @@ describe("FormFieldControl", () => {
 
   test("the boolean row toggles its value", async () => {
     const app = await openUnit("form-field-control");
-    await app.press("id:form-field-control-boolean");
-    await app.press("id:form-field-control-boolean");
+    await app.press("id:form-field-control-boolean-boolean");
+    await app.press("id:form-field-control-boolean-boolean");
     expect(calls(app, "form-field-control-boolean:updateValue:")).toEqual([
       'form-field-control-boolean:updateValue:confirm:{"boolean":true}',
       'form-field-control-boolean:updateValue:confirm:{"boolean":false}',
@@ -139,7 +167,7 @@ describe("FormFieldControl", () => {
 
   test("Enter in the answer field sends, with and without the shortcut, and Shift+Enter adds a line", async () => {
     const app = await openUnit("form-field-control");
-    await app.press("id:form-field-control-text-text");
+    await app.type("id:form-field-control-text-text", "First line");
     await app.keyboard.press("shift+enter");
     expect(calls(app, "form-field-control-text:onTextEnter:")).toEqual([]);
     await app.keyboard.press("enter");

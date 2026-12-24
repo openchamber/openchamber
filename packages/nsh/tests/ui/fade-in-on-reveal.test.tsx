@@ -15,6 +15,14 @@ type ReferenceNode = {
   text: string | null;
 };
 
+/** The app right after the states mount, before the frame that starts their fade. */
+async function openOnFirstFrame(reducedMotion: boolean) {
+  const app = await openUnit(unit, { clock: {}, reducedMotion }, { revealOnPress: "true" });
+  await app.clock?.pause();
+  await app.press("id:reveal");
+  return app;
+}
+
 describe("FadeInOnReveal", () => {
   for (const [colorScheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
     test(`matches React's state heights, fills, and texts in ${colorScheme}`, async () => {
@@ -44,7 +52,7 @@ describe("FadeInOnReveal", () => {
   }
 
   test("starts transparent on a forced reveal and becomes opaque without changing layout", async () => {
-    const app = await openUnit(unit, { clock: {}, reducedMotion: false });
+    const app = await openOnFirstFrame(false);
     const forced = `id:${unit}-forced-text`;
     const opacity = () => app.viewStyle(forced)?.effectiveOpacity;
     const row = app.layout(`id:${unit}-forced`);
@@ -62,7 +70,7 @@ describe("FadeInOnReveal", () => {
   });
 
   test("skips the reveal from its first frame when reduced motion is requested and respected", async () => {
-    const app = await openUnit(unit, { clock: {}, reducedMotion: true });
+    const app = await openOnFirstFrame(true);
     expect(app.viewStyle(`id:${unit}-respect-motion-text`)?.effectiveOpacity).toBe(1);
     expect(app.viewStyle(`id:${unit}-forced-text`)?.effectiveOpacity).toBe(0);
   });

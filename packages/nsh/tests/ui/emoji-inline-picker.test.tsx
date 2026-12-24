@@ -6,6 +6,7 @@ import { emojiInlinePickerStates } from "../../src/ui/emoji-inline-picker.states
 import reactDark from "../../units/emoji-inline-picker/react.dark.layout.json";
 import reactLight from "../../units/emoji-inline-picker/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactText } from "../helpers/react-text";
 
 const states = [...emojiInlinePickerStates];
 
@@ -27,7 +28,7 @@ describe("emojiInlinePicker", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("emoji-inline-picker");
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("the picker is 'emoji', 280 points wide and opens on typing only", () => {

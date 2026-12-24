@@ -71,8 +71,8 @@ describe("FormDock", () => {
 
   test("typing keeps the field focused through every key and a refresh of the form", async () => {
     const app = await open("dock-disabled");
-    await app.press("id:dock-disabled-note-text");
-    for (const key of ["a", "b"]) await app.keyboard.press(key);
+    await app.type("id:dock-disabled-note-text", "a");
+    await app.keyboard.press("b");
     await app.keyboard.press("ctrl+e");
     for (const key of ["c", "d"]) await app.keyboard.press(key);
     await app.waitUntil(() => app.storage()["draft-a"]?.includes("abcd") === true);

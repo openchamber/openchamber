@@ -16,7 +16,7 @@ function State(props: { state: FormFieldControlState }) {
     values.set({ ...current, [key]: { ...valueOf(current, key), ...patch } });
   };
   return () => (
-    <View testID={`${state.id}-frame`} style={{ width: state.width, direction: state.direction }}>
+    <View testID={`${state.id}-box`} style={{ width: state.width, direction: state.direction }}>
       <FormFieldControl
         testID={state.id}
         field={state.field}

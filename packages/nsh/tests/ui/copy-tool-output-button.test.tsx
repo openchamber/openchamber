@@ -1,6 +1,7 @@
 import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
+import { PROBE_KEY } from "../../harness/probe";
 import { copyToolOutputButtonStates } from "../../src/ui/copy-tool-output-button.states";
 import reactDark from "../../units/copy-tool-output-button/react.dark.layout.json";
 import reactLight from "../../units/copy-tool-output-button/react.light.layout.json";
@@ -33,8 +34,9 @@ describe("CopyToolOutputButton", () => {
     const app = await openUnit(unit, { clock: {} });
     expect(app.accessibility(`id:${plain.id}`)).toMatchObject({ role: "button", name: "Copy output" });
     await app.press(`id:${plain.id}`);
-    expect(probeCount(app, `copy:${plain.output}`)).toBe(1);
     await app.waitUntil(() => app.accessibility(`id:${plain.id}`)?.name === "Copied output");
+    // The output has a line break, so the record is counted in the whole log instead of by lines.
+    expect((app.storage()[PROBE_KEY] ?? "").split(`copy:${plain.output}`).length - 1).toBe(1);
     await app.clock?.runFor(1100);
     expect(app.accessibility(`id:${plain.id}`)?.name).toBe("Copied output");
     await app.clock?.runFor(200);

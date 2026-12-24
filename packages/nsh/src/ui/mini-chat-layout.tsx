@@ -43,9 +43,7 @@ export type MiniChatLayoutProps = {
   focusMain?: (request: FocusMainRequest) => Promise<boolean>;
   closeCurrentWindow?: () => void;
   followZonePlacement?: () => () => void;
-  onComposerEscape?: () => boolean;
-  onComposerBlur?: () => void;
-  composerTestID?: string;
+  renderChatInput?: Parameters<typeof ChatContainer>[0]["renderChatInput"];
   unavailableTestID?: string;
   body?: JSX.Element;
   sessionSwitcher?: Pick<SessionSwitcherDropdownProps, "sources" | "open" | "onOpenChange" | "currentSessionId" | "onSelectSession">;
@@ -186,7 +184,15 @@ export function MiniChatLayout(props: MiniChatLayoutProps) {
               <Text class="mt-1 text-center text-[13.5px] leading-[20px] text-muted-foreground">{t("miniChat.unavailable.description")}</Text>
             </View>
           </View>
-        ) : props.body ?? <ChatContainer autoOpenDraft={props.autoOpenDraft ?? false} chatSurfaceMode="mini-chat" />}
+        ) : props.body ?? (
+          <ChatContainer
+            autoOpenDraft={props.autoOpenDraft ?? false}
+            chatSurfaceMode="mini-chat"
+            draftOpen={props.draftOpen}
+            currentSelection={props.currentSessionId ? { sessionId: props.currentSessionId, directory: props.session?.directory ?? props.currentDirectory ?? null } : null}
+            renderChatInput={props.renderChatInput}
+          />
+        )}
       </View>
       <GuestHosts />
     </View>

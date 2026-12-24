@@ -288,7 +288,8 @@ describe("CustomEndpointFields", () => {
     test(`the ${hint} hint opens from its trigger`, async () => {
       const app = await openFixture();
       await play(app, hint === "url" ? "url-hint-closed" : `${hint}-hint`);
-      expect(app.shows(field("empty", `${hint}-info-popup`))).toBe(hint !== "url");
+      // The closed hint fades out, as React's does.
+      await app.waitFor(field("empty", `${hint}-info-popup`), { state: hint === "url" ? "gone" : "shown" });
       expect(app.accessibility(field("empty", `${hint}-info`))?.expanded).toBe(hint !== "url");
       expect(calls(app, "empty", "save")).toBe(0);
     });

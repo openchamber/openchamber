@@ -97,8 +97,15 @@ describe("DraftsHerePicker", () => {
     await app.waitFor(control(`${desktop}-row-newest-discard`));
     await app.keyboard.press("escape");
     await app.waitFor(control(`${desktop}-heading`), { state: "gone" });
-    await app.keyboard.press("down");
-    await app.waitFor(control(`${desktop}-row-newest-discard`));
+
+    // A menu the keyboard opened gives the focus back, so Enter alone opens it again.
+    await app.keyboard.press("tab");
+    await app.keyboard.press("enter");
+    await app.waitFor(control(`${desktop}-heading`));
+    await app.keyboard.press("escape");
+    await app.waitFor(control(`${desktop}-heading`), { state: "gone" });
+    await app.keyboard.press("enter");
+    await app.waitFor(control(`${desktop}-heading`));
   });
 
   test("the long menu scrolls to the last draft by keyboard", async () => {
@@ -125,7 +132,7 @@ describe("DraftsHerePicker", () => {
     await app.waitFor(control(`${id}-row-attachment`));
     expect(app.accessibility("id:panel-title")).toMatchObject({ role: "header", name: "Drafts here" });
     expect(app.accessibility("id:panel-close")).toMatchObject({ role: "button", name: "Close" });
-    expect(app.accessibility(control(`${id}-row-attachment`))).toMatchObject({ role: "button", name: "Draft with 1 attachment" });
+    expect(app.accessibility(control(`${id}-row-attachment`))).toMatchObject({ role: "button", name: "Draft with 1 attachment 7m" });
     expect(app.count(control(`${id}-row-attachment-discard`))).toBe(0);
   });
 
@@ -146,7 +153,8 @@ describe("DraftsHerePicker", () => {
         await app.waitFor(control(`${desktop}-row-newest`), { state: "gone" });
         expect(app.accessibility(control(desktop))?.expanded).toBe(true);
       }
-      if (selects || discards) expect(app.accessibility(control(interaction.from))?.name).toBe("2 drafts");
+      // Opening "newest" leaves the current draft behind, which then joins the list, so only a discard makes it shorter.
+      if (selects || discards) expect(app.accessibility(control(interaction.from))?.name).toBe(discards ? "2 drafts" : "3 drafts");
       expect(probeCount(app, `${interaction.from}:open`)).toBe(interaction.id === "desktop-hover-tooltip" ? 0 : 1);
       expect(probeCount(app, `${interaction.from}:close`)).toBe(closes ? 1 : 0);
       expect(probeCount(app, "open:newest")).toBe(selects ? 1 : 0);
