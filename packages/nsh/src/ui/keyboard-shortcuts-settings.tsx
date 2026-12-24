@@ -4,6 +4,7 @@ import type { KeyEvent, ViewRef } from "nsh";
 import type * as Desktop from "@/lib/desktop";
 import { updateDesktopSettings as persistDesktopSettings } from "@/lib/persistence";
 import type * as Shortcuts from "@/lib/shortcuts";
+import { shortcutSearchItemId } from "@/lib/settings/search";
 import type { CustomizableShortcutAction, ShortcutActionId, ShortcutCombo } from "@/lib/shortcuts";
 import { useUIStore } from "@/stores/useUIStore";
 
@@ -16,8 +17,6 @@ import { Icon } from "./icon";
 import { Input } from "./input/input";
 import { SettingsChipGroup, SettingsFieldRow, SettingsSection } from "./settings-section";
 import { ShortcutRecordingDialog, updateShortcutRecordingState } from "./shortcut-recording-dialog";
-
-const ACTION_LABEL_CLASS = "min-w-0 truncate py-[3px] -my-[3px] text-[13.5px] leading-[16.1875px] max-[1025px]:pointer-coarse:text-[14px] max-[1025px]:pointer-coarse:leading-[16.796875px] font-normal text-foreground";
 
 const CATEGORIES = ["session", "models", "panels", "navigation", "application"] as const;
 
@@ -258,7 +257,7 @@ export function KeyboardShortcutsSettings(props: KeyboardShortcutsSettingsProps)
 
   return (
     <View testID={props.testID} class="min-w-0">
-      <View class={cx("mb-6 flex-col items-start gap-3 max-w-[30.25rem]", hasVisibleActions() && "mb-10")}>
+      <View class={cx("mb-6 flex-col items-start gap-3 @xl:max-w-[30.25rem]", hasVisibleActions() && "mb-10")}>
         <View testID={id("search-row")} class="relative w-full justify-center">
           <Input
             testID={id("search")}
@@ -358,12 +357,11 @@ export function KeyboardShortcutsSettings(props: KeyboardShortcutsSettingsProps)
                   {(action: () => CustomizableShortcutAction) => (
                     <SettingsFieldRow
                       testID={id(`row-${action().id}`)}
-                      label={<Text class={ACTION_LABEL_CLASS}>{t(action().settingsLabelKey)}</Text>}
+                      settingsItem={shortcutSearchItemId(action().id)}
+                      label={t(action().settingsLabelKey)}
                       controlClass="flex-wrap"
                     >
-                      <View class="min-w-32 rounded-md bg-tile-inset px-2 py-1">
-                        <Text testID={id(`binding-${action().id}`)} class="text-center text-[12.5px] leading-[18px] text-foreground">{shortcutDisplay(action())}</Text>
-                      </View>
+                      <Text testID={id(`binding-${action().id}`)} class="min-w-32 rounded-md bg-tile-inset px-2 py-1 text-center text-[12.5px] leading-[18px] text-foreground">{shortcutDisplay(action())}</Text>
                       <Button
                         testID={id(`edit-${action().id}`)}
                         variant="secondary"

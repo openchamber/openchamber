@@ -53,6 +53,8 @@ export const SETTINGS_BRAND_TITLE_CLASS = "text-[14px] leading-[1.2] max-[1025px
 
 const FIELD_LABEL_CLIP_ROOM_CLASS = "py-[3.375px] -my-[3.375px] max-[1025px]:pointer-coarse:py-[3.5px] max-[1025px]:pointer-coarse:-my-[3.5px]";
 
+const FIELD_ROW_LABEL_CLASS = "text-[13.5px] leading-[16.1875px] max-[1025px]:pointer-coarse:text-[14px] max-[1025px]:pointer-coarse:leading-[16.796875px] font-normal text-foreground";
+
 const RADIO_LABEL_CLASS = "text-[13.5px] leading-[1.2] max-[1025px]:pointer-coarse:text-[14px] font-normal text-foreground";
 
 const isText = (node: JSX.Element): node is JSX.Element & (string | number) => Object(node) instanceof String || Object(node) instanceof Number;
@@ -372,7 +374,7 @@ export function SettingsFieldRow(props: SettingsFieldRowProps) {
       <View testID={part(props.testID, "label-column")} class="min-w-0 shrink @xl:w-56 @xl:shrink-0">
         <View testID={part(props.testID, "label-row")} class="flex flex-row min-w-0 items-center gap-1.5">
           {isText(label()) ? (
-            <Text testID={part(props.testID, "label")} class={cx("min-w-0 shrink truncate", FIELD_LABEL_CLIP_ROOM_CLASS, SETTINGS_FIELD_LABEL_CLASS)}>
+            <Text testID={part(props.testID, "label")} class={cx("min-w-0 shrink truncate", FIELD_LABEL_CLIP_ROOM_CLASS, FIELD_ROW_LABEL_CLASS)}>
               {String(label())}
             </Text>
           ) : (
