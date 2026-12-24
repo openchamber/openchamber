@@ -345,7 +345,7 @@ class MemoryTests(unittest.TestCase):
                 self.assertEqual(stopped.exception.code, self.worker.KILLED)
 
     def test_the_limit_comes_back_after_a_restart(self):
-        for found, set_again in ((None, True), ("max", True), (str(34 * 2**30), True), (str(self.worker.build.MEMORY_GIB * 2**30), False)):
+        for found, set_again in ((None, True), ("max", True), (str((self.worker.build.MEMORY_GIB - 2) * 2**30), True), (str(self.worker.build.MEMORY_GIB * 2**30), False)):
             folder = self.root / f"slice-{found}"
             if found:
                 folder.mkdir()

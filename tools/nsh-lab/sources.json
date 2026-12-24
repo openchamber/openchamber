@@ -1418,7 +1418,7 @@
     },
     "loop/tests/test_memory.py": {
       "executable": false,
-      "sha256": "d8f4674bb1cae87801e7068e945a684bf2951c3d080adb1e207524003dafb654"
+      "sha256": "651c83a3acb14e031302a7979cbf61da441e4f47c76091d6384fbf3dc688840b"
     },
     "loop/tests/test_motion.mjs": {
       "executable": false,
