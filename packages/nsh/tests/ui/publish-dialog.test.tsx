@@ -6,6 +6,7 @@ import type { GitPublishTargets } from "@/lib/boundGitNetworkOperation";
 import reactDark from "../../units/publish-dialog/react.dark.layout.json";
 import reactLight from "../../units/publish-dialog/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 const ID = "publish-dialog";
 const PARTS = ["popup", "header", "title", "description", "form", "push", "push-remote", "push-branch", "footer", "cancel", "submit"].map((part) => `${ID}-${part}`);
@@ -31,8 +32,7 @@ describe("PublishDialog", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit(ID);
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    expectReactTexts(app, reactLight.nodes);
   });
 
   test("a push starts from the tracked remote and the current branch, and publishes there once", async () => {
@@ -74,6 +74,7 @@ describe("PublishDialog", () => {
     const app = await openUnit(`${ID}-single-remote`);
     await app.type("label:Destination branch", "  ");
     expect(app.accessibility(`id:${ID}-single-remote-submit`)?.disabled ?? false).toBe(false);
+    await app.keyboard.press("escape");
     await app.press(`id:${ID}-single-remote-submit`);
     expect(probeCount(app, selected(`${ID}-single-remote`, { push: { remoteName: "origin", ref: "refs/heads/feature/publish" } }))).toBe(1);
   });
@@ -165,6 +166,16 @@ describe("PublishDialog", () => {
     expect(app.shows(`id:${unit}-push-branch-suggestions`)).toBe(true);
     await app.keyboard.press("escape");
     expect(app.count(`id:${unit}-push-branch-suggestions`)).toBe(0);
+    expect(probeCount(app, `${unit}:onSelect:null`)).toBe(0);
+    await app.keyboard.press("escape");
+    expect(probeCount(app, `${unit}:onSelect:null`)).toBe(1);
+  });
+
+  test("on a short window the dialog takes 85% of the height and scrolls to its buttons", async () => {
+    const app = await openUnit(ID, { height: 300 });
+    expect(app.layout(`id:${ID}-popup`)?.height).toBe(255);
+    await app.scroll(`id:${ID}-scroll`, 400);
+    expect(app.shows(`id:${ID}-submit`)).toBe(true);
   });
 });
 

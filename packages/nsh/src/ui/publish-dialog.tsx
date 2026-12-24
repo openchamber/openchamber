@@ -1,4 +1,5 @@
-import { signal, Text, View } from "nsh";
+import { effect, keymap, Overlay, signal, Text, View, windowSize } from "nsh";
+import type { ViewRef } from "nsh";
 
 import { trackedRemote } from "@/components/views/git/gitPublishTargets";
 import type { GitPublishContext, GitPublishTargets } from "@/lib/boundGitNetworkOperation";
@@ -52,6 +53,9 @@ export function PublishDialog(props: PublishDialogProps) {
   const suggesting = signal(false);
   const overSuggestions = signal(false);
   const highlighted = signal(-1);
+  const suggestionRows = new Map<string, ViewRef | null>();
+  const branchField = signal<ViewRef | null>(null);
+  const branchFieldWidth = signal(0);
   const suggestions = () => {
     const typed = pushBranch().trim().toLowerCase();
     return destinationBranches().filter((branch) => branch !== pushBranch() && branch.toLowerCase().includes(typed));
@@ -65,19 +69,17 @@ export function PublishDialog(props: PublishDialogProps) {
     pushBranch.set(branch);
     closeSuggestions();
   };
-  const moveHighlight = (key: string) => {
-    const count = suggestions().length;
-    if (!count) return;
-    if (key === "ArrowDown") {
-      suggesting.set(true);
-      highlighted.set((highlighted() + 1) % count);
-    } else if (key === "ArrowUp") {
-      suggesting.set(true);
-      highlighted.set(highlighted() <= 0 ? count - 1 : highlighted() - 1);
-    } else if (key === "Escape") {
-      closeSuggestions();
-    }
+  const listOpen = () => suggesting() && suggestions().length > 0;
+  const moveHighlight = (step: 1 | -1) => {
+    const branches = suggestions();
+    const from = highlighted() < 0 && step < 0 ? 0 : highlighted();
+    highlighted.set((from + step + branches.length) % branches.length);
+    suggestionRows.get(branches[highlighted()])?.reveal({ vertical: "nearest", animated: false });
   };
+  effect(() => {
+    if (!listOpen()) return;
+    return keymap.bind({ down: () => moveHighlight(1), up: () => moveHighlight(-1) }, { when: "always", forFocus: true, overFocused: true, repeat: true });
+  });
   const fetchUrl = () => remotes().find((remote) => remote.name === fetchRemote())?.fetch.displayUrl;
   const pushUrl = () => remotes().find((remote) => remote.name === pushRemote())?.push.displayUrl;
 
@@ -97,8 +99,8 @@ export function PublishDialog(props: PublishDialogProps) {
         if (!open) props.onSelect(null);
       }}
     >
-      <DialogContent testID={sub(props.testID, "popup")} class="max-w-lg max-h-[85vh]" closeOnEscape={!(suggesting() && suggestions().length > 0)}>
-        <ScrollableOverlay testID={sub(props.testID, "scroll")} outerClass="min-h-0 shrink" class="gap-4" fillContainer={false} disableHorizontal>
+      <DialogContent testID={sub(props.testID, "popup")} class={`max-w-lg max-h-[${Math.round(windowSize().height * 0.85)}px] p-0`} closeOnEscape={!listOpen()}>
+        <ScrollableOverlay testID={sub(props.testID, "scroll")} outerClass="min-h-0 shrink" class="min-h-0 shrink" contentClass="gap-4 p-5" reserveScrollbar={false} fillContainer={false} disableHorizontal>
           <DialogHeader testID={sub(props.testID, "header")}>
             <DialogTitle testID={sub(props.testID, "title")}>{t(isSync() ? "gitView.publish.syncTitle" : "gitView.publish.title")}</DialogTitle>
             <DialogDescription testID={sub(props.testID, "description")}>
@@ -176,7 +178,11 @@ export function PublishDialog(props: PublishDialogProps) {
                 />
               </SettingsStackedField>
               <SettingsStackedField label={t("gitView.publish.destinationBranch")} controlClass={CONTROL_CLASS}>
-                <View class="relative">
+                <View
+                  ref={(ref) => { branchField.set(ref); }}
+                  onLayout={({ bounds }) => branchFieldWidth.set(bounds.size.width)}
+                  class="relative w-full min-w-0 shrink"
+                >
                   <Input
                     testID={sub(props.testID, "push-branch")}
                     label={t("gitView.publish.destinationBranch")}
@@ -191,37 +197,54 @@ export function PublishDialog(props: PublishDialogProps) {
                     onBlur={() => {
                       if (!overSuggestions()) closeSuggestions();
                     }}
-                    onKeyPress={({ key }) => moveHighlight(key)}
+                    onEscape={() => {
+                      if (listOpen()) closeSuggestions();
+                      else props.onSelect(null);
+                    }}
                     onSubmit={() => {
                       const branch = suggesting() ? suggestions()[highlighted()] : undefined;
                       if (branch !== undefined) pickSuggestion(branch);
                       else submit();
                     }}
                   />
-                  {suggesting() && suggestions().length ? (
-                    <View
-                      testID={sub(props.testID, "push-branch-suggestions")}
-                      role="listbox"
-                      accessibilityLabel={t("gitView.publish.destinationBranch")}
-                      onMouseEnter={() => overSuggestions.set(true)}
-                      onMouseLeave={() => overSuggestions.set(false)}
-                      class="absolute start-0 end-0 top-full z-10 mt-1 max-h-48 overflow-hidden rounded-md bg-surface-elevated p-1 shadow-md"
+                  {listOpen() ? (
+                    <Overlay
+                      anchor={branchField()}
+                      placement="bottom"
+                      align="start"
+                      offset={4}
+                      margin={8}
+                      class="z-[100]"
+                      style={{ width: branchFieldWidth() }}
                     >
-                      <Each of={suggestions()}>
-                        {(branch, index) => (
-                          <View
-                            testID={sub(props.testID, `push-branch-suggestion-${branch()}`)}
-                            role="option"
-                            accessibilityLabel={branch()}
-                            accessibilityState={{ selected: highlighted() === index() }}
-                            onPress={() => pickSuggestion(branch())}
-                            class={cx("rounded px-2 py-1 hover:bg-interactive-hover", highlighted() === index() && "bg-interactive-hover")}
-                          >
-                            <Text class="truncate text-[13px] leading-[18px] text-foreground" style={{ writingDirection: "ltr" }}>{branch()}</Text>
-                          </View>
-                        )}
-                      </Each>
-                    </View>
+                      <View
+                        testID={sub(props.testID, "push-branch-suggestions")}
+                        role="listbox"
+                        accessibilityLabel={t("gitView.publish.destinationBranch")}
+                        onMouseEnter={() => overSuggestions.set(true)}
+                        onMouseLeave={() => overSuggestions.set(false)}
+                        class="max-h-48 w-full rounded-md bg-surface-elevated shadow-md"
+                      >
+                        <ScrollableOverlay outerClass="min-h-0 shrink" class="min-h-0 shrink" contentClass="p-1" reserveScrollbar={false} fillContainer={false} disableHorizontal>
+                          <Each of={suggestions()}>
+                            {(branch, index) => (
+                              <View
+                                testID={sub(props.testID, `push-branch-suggestion-${branch()}`)}
+                                ref={(ref) => { suggestionRows.set(branch(), ref); }}
+                                role="option"
+                                accessibilityLabel={branch()}
+                                accessibilityState={{ selected: highlighted() === index() }}
+                                focusable={false}
+                                onPress={() => pickSuggestion(branch())}
+                                class={cx("shrink-0 rounded px-2 py-1 hover:bg-interactive-hover", highlighted() === index() && "bg-interactive-hover")}
+                              >
+                                <Text class="truncate text-[13px] leading-[18px] text-foreground" style={{ writingDirection: "ltr" }}>{branch()}</Text>
+                              </View>
+                            )}
+                          </Each>
+                        </ScrollableOverlay>
+                      </View>
+                    </Overlay>
                   ) : null}
                 </View>
               </SettingsStackedField>

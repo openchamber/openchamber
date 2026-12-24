@@ -29,7 +29,7 @@ function tagDialog(frame: HTMLElement) {
   fetchTriggers?.[0]?.setAttribute("data-testid", `${id}-fetch-remote`);
   fetchTriggers?.[1]?.setAttribute("data-testid", `${id}-fetch-branch`);
   pushGroup?.querySelector('[data-slot="select-trigger"]')?.setAttribute("data-testid", `${id}-push-remote`);
-  pushGroup?.querySelector("input")?.setAttribute("data-testid", `${id}-push-branch`);
+  pushGroup?.querySelector('[data-slot="input"]')?.setAttribute("data-testid", `${id}-push-branch`);
   form.querySelector('p[role="status"]')?.setAttribute("data-testid", `${id}-no-grants`);
   tag('[data-slot="dialog-footer"]', "footer");
   const open = popup.querySelector('[data-slot="select-trigger"][aria-expanded="true"]')?.getAttribute("data-testid");
