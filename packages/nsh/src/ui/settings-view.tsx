@@ -52,6 +52,7 @@ import { TooltipPressable } from "./tooltip-hold";
 import { UsagePage } from "./usage-page";
 import { UsageSidebar } from "./usage-sidebar";
 import { WebSearchPage } from "./web-search-page";
+import { WholeSwap } from "./whole-swap";
 
 type MobileStage = "nav" | "page-sidebar" | "page-content";
 type Group = SettingsPageMeta["group"];
@@ -451,7 +452,7 @@ export function SettingsView(props: SettingsViewProps) {
   const sidebar = (shown: SettingsPageSlug, onItemSelect?: () => void) =>
     untracked(() => props.renderSidebar?.(shown, onItemSelect)) ?? <PageSidebar slug={shown} onItemSelect={onItemSelect} />;
   const unavailable = computed(() => meta()?.available === false);
-  const page = (shown: SettingsPageSlug) => unavailable() ? (
+  const page = (shown: SettingsPageSlug, closed: () => boolean = unavailable) => closed() ? (
     <View class="h-full items-center justify-center px-6">
       <View class="max-w-md items-center">
         <Text class={SETTINGS_SECTION_TITLE_CLASS}>{t("settings.view.unavailable.title")}</Text>
@@ -460,26 +461,35 @@ export function SettingsView(props: SettingsViewProps) {
     </View>
   ) : untracked(() => props.renderPage?.(shown)) ?? <PageContent slug={shown} />;
   const targetArea = computed(() => props.isVSCode ? null : props.target?.area ?? null);
-  const target = (content: JSX.Element) => {
-    const area = targetArea();
+  const target = (area: Target["area"] | null, shown: SettingsPageSlug, content: JSX.Element) => {
     if (!area) return content;
-    const scope = slug() === "behavior" ? "machine" : "checkout";
+    const scope = shown === "behavior" ? "machine" : "checkout";
     return untracked(() => props.renderMachineTarget?.(area, scope, content))
       ?? <SettingsMachineTarget area={area} scope={scope}>{content}</SettingsMachineTarget>;
   };
   const clearance = () => props.onClose ? CLOSE_BUTTON_CLEARANCE : 0;
-  const desktopContent = () => (
+  const desktopContent = (shown: SettingsPageSlug, hasSidebar: () => boolean, closed: () => boolean) => (
     <View class="h-full min-h-0 flex-row overflow-hidden">
-      {split() ? <View class={`h-full w-[280px] min-w-[280px] border-e border-interactive-border ${props.isVSCode ? "bg-background" : "bg-sidebar"}`}>
-        <Each of={[slug()]} key={(shown) => shown}>{(shown) => <ErrorBoundary>{sidebar(untracked(shown))}</ErrorBoundary>}</Each>
+      {hasSidebar() ? <View class={`h-full w-[280px] min-w-[280px] border-e border-interactive-border ${props.isVSCode ? "bg-background" : "bg-sidebar"}`}>
+        <ErrorBoundary>{sidebar(shown)}</ErrorBoundary>
       </View> : null}
       <ScrollableOverlay outerClass="min-h-0 flex-1" class="bg-background" contentClass={PAGE_FILLS_VIEWPORT} verticalTrackStart={TRACK_INSET + clearance()} disableHorizontal>
         <SettingsScrollbarTopClearance.Provider value={clearance()}>
-          <Each of={[slug()]} key={(shown) => shown}>{(shown) => <ErrorBoundary>{page(untracked(shown))}</ErrorBoundary>}</Each>
+          <ErrorBoundary>{page(shown, closed)}</ErrorBoundary>
         </SettingsScrollbarTopClearance.Provider>
       </ScrollableOverlay>
     </View>
   );
+  const desktopPage = (shown: SettingsPageSlug) => {
+    let area = untracked(targetArea);
+    const ownArea = computed(() => {
+      if (slug() === shown) area = targetArea();
+      return area;
+    });
+    const hasSidebar = computed(() => metaFor(shown)?.kind === "split");
+    const closed = computed(() => metaFor(shown)?.available === false);
+    return <>{() => target(ownArea(), shown, () => desktopContent(shown, hasSidebar, closed))}</>;
+  };
   const closeButton = () => {
     if (!props.onClose) return null;
     const button = (
@@ -515,12 +525,12 @@ export function SettingsView(props: SettingsViewProps) {
         <View class="min-h-0 flex-1 flex-row overflow-hidden">
           {mobile() ? (
             showing() === "nav" ? <View class="min-h-0 flex-1 overflow-hidden bg-background"><ErrorBoundary>{nav()}</ErrorBoundary></View>
-              : target(() => split() ? <SettingsSplitStage showSidebar={showing() === "page-sidebar"} sidebar={sidebar(slug(), showDetail)} content={showing() === "page-content" ? page(slug()) : null} />
+              : target(targetArea(), slug(), () => split() ? <SettingsSplitStage showSidebar={showing() === "page-sidebar"} sidebar={sidebar(slug(), showDetail)} content={showing() === "page-content" ? page(slug()) : null} />
                 : <ScrollableOverlay outerClass="min-h-0 flex-1" class="bg-background" contentClass={PAGE_FILLS_VIEWPORT} disableHorizontal><ErrorBoundary>{page(slug())}</ErrorBoundary></ScrollableOverlay>)
           ) : (
             <>
               <View class={`h-full min-h-0 w-36 min-w-36 flex-col overflow-hidden border-e border-interactive-border sm:w-64 sm:min-w-64 ${props.isVSCode ? "bg-background" : "bg-sidebar"}`}><ErrorBoundary>{nav()}</ErrorBoundary></View>
-              <View class="min-w-0 flex-1 overflow-hidden bg-background">{target(desktopContent)}</View>
+              <View class="relative min-w-0 flex-1 overflow-hidden bg-background"><WholeSwap page={slug()}>{desktopPage}</WholeSwap></View>
             </>
           )}
         </View>

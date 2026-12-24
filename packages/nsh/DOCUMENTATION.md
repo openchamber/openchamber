@@ -372,6 +372,10 @@ The comparer compares a text's extent, which Chromium measures from the font's a
 
 React's raised surfaces draw their 0.5 px edges as box shadows (`0 0 0 0.5px`, inset rings). NSH 0.9.0 casts every shadow through Core Animation, which blurs even a shadow of radius 0 over three device pixels on a 2x screen, so edges looked soft. `src/ui/edge.tsx` draws them as views with a 0.5 pt border inside or around the surface, which lands on one device pixel: the work status card's and the dialogs' edges equal Chromium's pixel values in both appearances. Surfaces that kept their ring classes (the live composer, raised buttons and fields: `inset-ring-[0.5px]`) are sharp through `0021-macos-sharp-rings.patch`, so a new surface may write React's ring as it is; an `Edge` stays where it already is, since both draw the same pixel.
 
+### Why a Settings page waits behind the one on screen
+
+A page asks the server for its data as it mounts, so shown at once it filled in part by part. `src/ui/whole-swap.tsx` mounts the next page hidden and swaps when the GETs it started are answered and drawn, or 250 ms after its first frame. `src/host/open-reads.ts` knows which GETs are out; `src/host/fetch.ts` feeds it. Reads the server passes on to the internet (release notes, update checks) are never waited for, so give them a place that does not move the rest. A page left before it showed keeps its mark: asked for again, it joins its own earlier requests. The old page unmounts 50 ms after the swap, because taking it down would delay the new one. The phone layout shows pages directly. `tools/nsh-lab/loop/scenarios/whole.mjs` fails when a page comes in parts.
+
 ### Focus and hints in Settings rows
 
 A disabled NSH view takes everything inside it out of the Tab order, while React keeps the info button of a disabled `SettingsCheckboxRow` reachable. The disabled button of such a row therefore lies under the row's content, and its checkbox is addressed by its own test id.

@@ -3,6 +3,7 @@ import { Routes } from "openchamber-native";
 
 import { getRuntimeApiBaseUrl, getRuntimeKey, IN_APP_ORIGIN } from "../state/runtime-switch";
 import { terminalTrace, terminalTraceRuntime, terminalTraceUrl } from "../testbuild/terminal-trace";
+import { trackRead } from "./open-reads";
 import { acceptsEventStream, streamedRoute } from "./route-stream";
 
 const PARSE_BASE = "http://route.invalid";
@@ -130,10 +131,14 @@ export function bridgeFetch(input: FetchInput, init?: RequestInit): Promise<Resp
   const origin = routeOrigin();
   const route = serverRoute(input, origin);
   const runtimeBase = route === null ? "" : getRuntimeApiBaseUrl();
-  const send = () => route === null ? hostFetch(input, init) : bridged(route, input, init, origin, runtimeBase);
+  const method = init?.method ?? (input instanceof Request ? input.method : "GET");
+  const send = () => {
+    if (route === null) return hostFetch(input, init);
+    const answer = bridged(route, input, init, origin, runtimeBase);
+    return method.toUpperCase() === "GET" ? trackRead(route.path, answer) : answer;
+  };
   const trace = terminalTrace();
   if (!trace) return send();
-  const method = init?.method ?? (input instanceof Request ? input.method : "GET");
   if (method.toUpperCase() !== "POST") return send();
   const url = input instanceof Request ? input.url : input instanceof URL ? input.href : input;
   if (!URL.canParse(url, PARSE_BASE)) return send();
