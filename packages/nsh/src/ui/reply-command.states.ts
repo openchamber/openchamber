@@ -33,7 +33,7 @@ export const replyCommandStates: readonly ReplyCommandState[] = [
   { id: "reply-command-stopped", width: 360, direction: "ltr", source: "tail -f server.log", run: { status: "killed" }, terminal: true },
   { id: "reply-command-finished-empty", width: 360, direction: "ltr", source: "true", run: { status: "exited", exit: 0, output: "" }, terminal: true },
   { id: "reply-command-long", width: 360, direction: "ltr", source: "bun install", run: { status: "exited", exit: 0, output: LONG_LINE }, terminal: true },
-  { id: "reply-command-narrow", width: 160, direction: "ltr", source: "git status", run: { status: "exited", exit: 128, output: FAILURE }, terminal: true },
+  { id: "reply-command-narrow", width: 152, direction: "ltr", source: "git status", run: { status: "exited", exit: 128, output: FAILURE }, terminal: true },
   { id: "reply-command-rtl", width: 360, direction: "rtl", source: "ls", run: { status: "exited", exit: 0, output: LISTING }, terminal: true },
 ];
 

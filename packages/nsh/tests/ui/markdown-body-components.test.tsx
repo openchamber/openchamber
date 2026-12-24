@@ -1,4 +1,4 @@
-import { expectReactBox } from "../helpers/react-box";
+import { expectReactBox, reactLineHeight } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { markdownBodyComponentsStates } from "../../src/ui/markdown-body-components.states";
@@ -12,14 +12,16 @@ describe("MarkdownBodyComponents", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
     test(`every state is drawn where React draws one, with React's height and fill, ${scheme}`, async () => {
       const app = await openUnit("markdown-body-components", { colorScheme: scheme });
-      for (const { id } of states) {
-        const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
+      for (const state of states) {
+        const parts = [state.id, `${state.id}-label`, `${state.id}-paragraph`];
+        const expected = react.nodes.find((node: { testID: string | null }) => parts.includes(node.testID ?? ""));
+        const id = expected?.testID ?? state.id;
         if (!expected) {
           expect({ id, shown: app.count(`id:${id}`) }).toEqual({ id, shown: 0 });
           continue;
         }
         expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
-          id, height: expected.bounds.height, fill: expected.background,
+          id, height: reactLineHeight(react.nodes, id), fill: expected.background,
         });
       }
     });
@@ -51,7 +53,7 @@ describe("MarkdownBodyComponents", () => {
 
   test("strong text is bold in the markdown bold color", async () => {
     const app = await openUnit("markdown-body-components");
-    expect(app.spanStyle("id:markdown-body-components-strong").fontWeight).toBe(700);
+    expect(app.spanStyle("text:Bold words").fontWeight).toBe(700);
   });
 
   test("a summary is an expandable control whose arrow turns when open", async () => {

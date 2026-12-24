@@ -135,8 +135,9 @@ pub struct PartTextProps {
 /// table cells 14/23 padded 10 by 16. A code block is a 16 pt card with a
 /// 32 pt header (its language in 13/17.33 mono, its actions 24 pt ghost
 /// buttons with a 5 pt radius, 6 pt from the end), its lines numbered in a
-/// 44 pt column ruled at its end (each number 13 pt before the rule), code
-/// 12/23 padded 12 by 10. The text's own color is `PartText`'s, by variant.
+/// 44 pt column (each number 13 pt before its end), code 12/23 padded 12 by
+/// 10. Off the phone a 10 pt scrollbar has its room at the code's end. The
+/// text's own color is `PartText`'s, by variant.
 /// Colors are passed as closures: bound, they win over the text view's own
 /// bound colors (a link's primary, a quote's 80% foreground) and follow
 /// the theme. The margins that depend on a block's place are classes
@@ -156,7 +157,7 @@ fn inline_code_size(phone: bool) -> f32 {
     if phone { 14.0 } else { 12.0 }
 }
 
-fn chat_parts((prose_size, prose_line): (f32, f32), code_size: f32, reasoning: bool) -> TextViewParts {
+fn chat_parts((prose_size, prose_line): (f32, f32), code_size: f32, phone: bool, reasoning: bool) -> TextViewParts {
     let ink = |normal| token(if reasoning { "surface-muted-foreground" } else { normal });
     let heading = ink("foreground");
     let bold = ink("markdown-bold");
@@ -168,7 +169,6 @@ fn chat_parts((prose_size, prose_line): (f32, f32), code_size: f32, reasoning: b
     let quote = ink("markdown-blockquote");
     let quote_border = token("markdown-blockquote-border");
     let cell = ink("markdown-table-cell");
-    let code_rule = token("markdown-code-rule");
     let line_number = token("markdown-code-line-number");
     // Reasoning removes the bottom margin, but the next block still has its top margin.
     let parts = TextViewParts::new()
@@ -193,8 +193,11 @@ fn chat_parts((prose_size, prose_line): (f32, f32), code_size: f32, reasoning: b
             // 1 pt above the header's middle, where React's label line sits.
             s.font_family(mono_font).text_size(px(13.0)).line_height(px(13.0 * 4.0 / 3.0)).mb(px(2.0)).text_color(heading)
         })
-        .part(TextViewPart::CodeBlockCode, |s| s.text_size(px(12.0)).line_height(px(23.0)).px(px(12.0)).py(px(10.0)))
-        .part(TextViewPart::CodeBlockLineNumbers, move |s| s.w(px(44.0)).border_r_1().border_color(code_rule))
+        .part(TextViewPart::CodeBlockCode, move |s| {
+            let end = if phone { 12.0 } else { 22.0 };
+            s.text_size(px(12.0)).line_height(px(23.0)).pl(px(12.0)).pr(px(end)).py(px(10.0))
+        })
+        .part(TextViewPart::CodeBlockLineNumbers, |s| s.w(px(44.0)))
         .part(TextViewPart::CodeBlockLineNumber, move |s| {
             s.text_size(px(12.0)).line_height(px(23.0)).pr(px(13.0)).mt(px(10.0)).text_color(line_number)
         })
@@ -249,6 +252,7 @@ fn chat_classes() -> TextViewClasses {
     TextViewClasses {
         heading: Some("mt-[9.6px] first:mt-0".into()),
         code_block: Some("first:mt-[10.4px]".into()),
+        code_block_header: Some("border-b border-border/70".into()),
         table: Some("w-fit max-w-full".into()),
         ..TextViewClasses::default()
     }
@@ -298,7 +302,7 @@ pub fn PartText(props: PartTextProps, cx: Scope<PartTextEvent>) -> impl IntoElem
     let phone = props.phone.get_untracked();
     let kind = props.variant.get_untracked();
     let prose = prose_metrics(&kind, phone);
-    provide_context(chat_parts(prose, inline_code_size(phone), kind.as_ref() == "reasoning"));
+    provide_context(chat_parts(prose, inline_code_size(phone), phone, kind.as_ref() == "reasoning"));
     let has_link = |links: Prop<Vec<SharedString>>| move |href: &str| links.with(|links| links.iter().any(|link| link.as_ref() == href));
     let is_session = has_link(props.session_links);
     let is_reference = has_link(props.reference_links);

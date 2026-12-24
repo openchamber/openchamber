@@ -24,7 +24,7 @@ export function MarkdownLinkFixture() {
   return (
     <View testID="fixture" class="self-start items-start gap-3 bg-background p-4 text-foreground text-[14px] leading-[23px]">
       {markdownLinkStates.filter((state) => behavior || !state.behaviorOnly).map((state) => (
-        <View testID={`${state.id}-frame`} class="flex-row" style={{ width: 420 }}>
+        <View testID={`${state.id}-frame`} class="flex-row" style={{ width: 400 }}>
           {state.kind === "code" ? (
             <MarkdownInlineCode
               testID={state.id}

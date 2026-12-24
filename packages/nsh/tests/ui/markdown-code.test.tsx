@@ -25,8 +25,10 @@ describe("MarkdownCode", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("markdown-code");
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    // React joins a block's header and lines and keeps the header's case, which CSS lowers. NSH lists what is shown, with line numbers.
+    const flat = (text: string) => text.replace(/\s/g, "").toLowerCase();
+    const texts = flat(app.texts().filter((text) => !/^\d+$/.test(text)).join(""));
+    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(flat(node.text));
   });
 
   test("the header names the fence's language, text without one, and a proposal or suggestion by its title", async () => {
@@ -34,8 +36,8 @@ describe("MarkdownCode", () => {
     const texts = app.texts();
     expect(texts).toContain("ts");
     expect(texts).toContain("text");
-    expect(texts).toContain("Proposal");
-    expect(texts).toContain("Suggested change");
+    expect(texts).toContain("proposal");
+    expect(texts).toContain("suggested change");
   });
 
   test("numbers every line of the source, the empty one too", async () => {
@@ -106,7 +108,7 @@ describe("MarkdownCode", () => {
     for (const state of states.filter((entry) => entry.purpose)) {
       expect(app.count(`id:${state.id}-copy`)).toBe(0);
       expect(app.count(`id:${state.id}-wrap`)).toBe(0);
-      expect(probeCount(app, `${state.id}:onExportCode:${state.language}:${state.source}\n`)).toBe(1);
+      expect(probeCount(app, `${state.id}:onExportCode:${state.language}:${JSON.stringify(`${state.source}\n`)}`)).toBe(1);
     }
   });
 

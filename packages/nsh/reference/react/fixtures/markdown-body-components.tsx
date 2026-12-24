@@ -39,14 +39,25 @@ function render(state: MarkdownBodyComponentsState): ReactNode {
     case "source":
       return <ExportSafeSource src={state.src} />;
     case "paragraph":
-      return <MarkdownBodyParagraph node={state.node}>{state.node.tagName === "p" && state.node.children[0]?.type === "element" && state.node.children[0].tagName === "code" ? <code>{state.text}</code> : state.text}</MarkdownBodyParagraph>;
+      return <MarkdownBodyParagraph node={state.node}>{state.node.tagName === "p" && state.node.children[0]?.type === "element" && state.node.children[0].tagName === "code" ? <code data-streamdown="inline-code">{state.text}</code> : state.text}</MarkdownBodyParagraph>;
     case "strong":
       return <MarkdownStrong>{state.text}</MarkdownStrong>;
     case "list-item":
       return <ul><Tag id={state.id}><MarkdownListItem>{state.text}</MarkdownListItem></Tag></ul>;
     case "summary":
-      return <details open={state.open}><Tag id={state.id}><MarkdownSummary>{state.text}</MarkdownSummary></Tag></details>;
+      return <details open={state.open}><MarkdownSummary data-testid={state.id}>{state.text}</MarkdownSummary></details>;
   }
+}
+
+function tagged(state: MarkdownBodyComponentsState): ReactNode {
+  if (state.kind === "list-item" || state.kind === "summary") return render(state);
+  if ("purpose" in state && state.purpose || state.kind === "strong") return <Tag id={state.id}>{render(state)}</Tag>;
+  if (state.kind === "paragraph") return <Tag id={state.id.endsWith("-plain") ? `${state.id}-paragraph` : state.id}>{render(state)}</Tag>;
+  return (
+    <span style={{ display: "contents" }} ref={(el) => el?.querySelector("[data-oc-media-label]")?.setAttribute("data-testid", `${state.id}-label`)}>
+      {render(state)}
+    </span>
+  );
 }
 
 export function ExportSafeImageFixture() {
@@ -56,7 +67,7 @@ export function ExportSafeImageFixture() {
         {markdownBodyComponentsStates.map((state) => (
           <div key={state.id} dir={"direction" in state ? state.direction : undefined} data-testid={`${state.id}-frame`} style={{ width: 320 }}>
             <MarkdownPresentationContext.Provider value={presentation("purpose" in state ? state.purpose : undefined)}>
-              {state.kind === "list-item" || state.kind === "summary" ? render(state) : <Tag id={state.id}>{render(state)}</Tag>}
+              {tagged(state)}
             </MarkdownPresentationContext.Provider>
           </div>
         ))}

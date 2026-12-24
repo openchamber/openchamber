@@ -47,3 +47,14 @@ export function expectReactBox<A extends Box, E extends Box>(actual: A, expected
   }
   expect({ ...actual, ...same }).toEqual(expected);
 }
+
+type ReactNode = { testID: string | null; text?: string | null; bounds: { height: number }; font: { lineHeight: number } };
+
+/** React's height of a state. Chromium measures inline text by its glyphs (19 px of a 23 px line) and an NSH text is its
+ * whole line, so an inline element shorter than its line is measured by the line it fills: the frame around it.
+ * `wraps` says the inline text takes several lines, which its own height cannot tell from a block. */
+export function reactLineHeight(nodes: readonly ReactNode[], id: string, wraps = false) {
+  const node = nodes.find((candidate) => candidate.testID === id);
+  if (!node?.text || !wraps && node.bounds.height >= node.font.lineHeight) return node?.bounds.height;
+  return nodes.find((candidate) => candidate.testID === `${id}-frame`)?.bounds.height;
+}

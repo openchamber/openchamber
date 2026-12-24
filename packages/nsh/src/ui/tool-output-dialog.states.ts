@@ -29,7 +29,7 @@ export const toolOutputDialogStates: readonly ToolOutputDialogState[] = [
       open: true,
       title: "bun run check",
       content: "Checked 412 files in 3.1s. No fixes applied.",
-      metadata: { tool: "bash", input: { command: "bun run check -- --fast", description: "Run the checks" } },
+      metadata: { tool: "shell", input: { command: "bun run check -- --fast", description: "Run the checks" } },
     },
   },
   {

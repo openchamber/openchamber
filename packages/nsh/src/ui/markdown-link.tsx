@@ -53,6 +53,8 @@ const part = (testID: string | undefined, name: string) => (testID ? `${testID}-
 
 const textOf = (children: JSX.Element | undefined): string => (children === String(children) ? String(children) : "");
 
+const INLINE_CODE_CHIP = "rounded-[6px] bg-markdown-inline-code-chip px-[5.6px] py-[1.6px] font-mono text-[12px] text-markdown-inline-code";
+
 export type MarkdownInlineCodeProps = {
   children?: JSX.Element;
   className?: string;
@@ -89,12 +91,12 @@ export function MarkdownInlineCode(props: MarkdownInlineCodeProps) {
       class={cx(
         path()
           ? "font-mono text-[12px] leading-[15px] text-markdown-link underline hover:text-markdown-link-hover"
-          : "rounded-[6px] bg-markdown-inline-code-chip px-[5.6px] py-[1.6px] font-mono text-[12px] leading-[15px] text-markdown-inline-code",
-        short() && "max-w-full self-start",
+          : short() ? `${INLINE_CODE_CHIP} leading-[15px]` : "min-w-0",
+        cx("max-w-full", short() && "self-start"),
         props.className,
       )}
     >
-      <Text>{props.children}</Text>
+      <Text>{path() || short() ? props.children : <Text class={INLINE_CODE_CHIP}>{props.children}</Text>}</Text>
     </View>
   );
 }

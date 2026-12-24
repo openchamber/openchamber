@@ -1,4 +1,4 @@
-import { expectReactBox } from "../helpers/react-box";
+import { expectReactBox, reactLineHeight } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { t } from "../../src/lib/i18n";
@@ -14,14 +14,17 @@ describe("MarkdownLink", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
     test(`every link and code span is drawn where React draws one, with React's height and fill, ${scheme}`, async () => {
       const app = await openUnit("markdown-link", { colorScheme: scheme });
-      for (const { id } of states) {
+      for (const { id, text } of states) {
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
         if (!expected) {
           expect({ id, shown: app.count(`id:${id}`) }).toEqual({ id, shown: 0 });
           continue;
         }
-        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
-          id, height: expected.bounds.height, fill: expected.background,
+        // Long code paints a chip on each of its lines, so its fill is the text's and not the box's.
+        const wraps = id === "md-code-long";
+        const fill = (wraps ? app.spanStyle(`text:${text}`) : app.viewStyle(`id:${id}`))?.backgroundColor ?? null;
+        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill }, {
+          id, height: reactLineHeight(react.nodes, id, wraps), fill: expected.background,
         });
       }
     });

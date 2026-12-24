@@ -21,7 +21,7 @@ export function MarkdownLinkFixture() {
       <TooltipProvider>
         <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 12, padding: 16 }}>
           {states.map((state) => (
-            <div key={state.id} data-testid={`${state.id}-frame`} style={{ width: 420 }}>
+            <div key={state.id} data-testid={`${state.id}-frame`} style={{ width: 400 }}>
               <MarkdownContent content={state.markdown} enableFileReferences={false} />
             </div>
           ))}

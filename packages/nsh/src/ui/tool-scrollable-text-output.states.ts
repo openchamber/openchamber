@@ -48,6 +48,6 @@ export const toolScrollableTextOutputStates: readonly State[] = [
   { id: "tool-scrollable-text-output-code-default", width: 360, direction: "ltr", props: { ...base, output: issue, presentation: rule("code") } },
   { id: "tool-scrollable-text-output-auto-json", width: 360, direction: "ltr", props: { ...base, output: issue, presentation: rule("auto") } },
   { id: "tool-scrollable-text-output-invalid-json", width: 360, direction: "ltr", props: { ...base, output: "{not a JSON value", outputLanguage: "text" } },
-  { id: "tool-scrollable-text-output-narrow", width: 180, direction: "ltr", props: { ...base, output: "The recalculated report contains an exceptionally long value that wraps in a narrow tool panel.", outputLanguage: "text" } },
+  { id: "tool-scrollable-text-output-narrow", width: 155, direction: "ltr", props: { ...base, output: "The recalculated report contains an exceptionally long value that wraps in a narrow tool panel.", outputLanguage: "text" } },
   { id: "tool-scrollable-text-output-rtl", width: 360, direction: "rtl", props: { ...base, output: "**Готово**\n\nتم حفظ التقرير.", presentation: rule("markdown") } },
 ];

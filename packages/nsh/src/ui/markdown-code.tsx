@@ -189,10 +189,12 @@ function MarkdownCodeBlock(props: MarkdownCodeProps & { command: RenderedCommand
             </View>
           )}
           {proposal() && !purpose ? (
-            <MarkdownDiff
-              source={suggestion() ? suggestionPatch(copySource(), props.suggestion?.excerpt ?? null) : copySource()}
-              incomplete={incomplete()}
-            />
+            <View class="w-full min-w-0 pe-2.5 pointer-coarse:pe-0">
+              <MarkdownDiff
+                source={suggestion() ? suggestionPatch(copySource(), props.suggestion?.excerpt ?? null) : copySource()}
+                incomplete={incomplete()}
+              />
+            </View>
           ) : (
             <MarkdownCodeBody source={copySource()} lines={props.highlightedLines} wrap={wrap()} onFilePress={openFile} />
           )}
@@ -232,8 +234,7 @@ function MarkdownCodeBody(props: {
 }) {
   const lines = () => props.lines ?? props.source.split("\n").map((content) => [{ content }]);
   const code = () => (
-    <View class="relative px-3 py-2.5" selectable>
-      <View class="pointer-events-none absolute start-[43px] top-2.5 bottom-2.5 w-px bg-border/50" />
+    <View class="py-2.5 ps-3 pe-[22px] pointer-coarse:pe-3" selectable>
       {lines().map((tokens, index) => (
         <CodeLine tokens={tokens} number={index + 1} wrap={props.wrap} onFilePress={props.onFilePress} />
       ))}

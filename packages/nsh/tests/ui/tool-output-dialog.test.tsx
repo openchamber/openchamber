@@ -18,7 +18,8 @@ describe("ToolOutputDialog", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("tool-output-dialog", frame);
-    const texts = app.texts();
+    // React joins the title, the output and the hidden word of the cross, which NSH only names.
+    const texts = `${app.texts().join("")}${app.accessibility("label:Close")?.name}`;
     for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
   });
 

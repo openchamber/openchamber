@@ -198,7 +198,7 @@ function ImagePreviewDialog(props: PreviewProps & { downloadImage?: ToolOutputDi
           role="button"
           accessibilityLabel={t(kind === "previous" ? "chat.toolOutputDialog.image.previousAria" : "chat.toolOutputDialog.image.nextAria")}
           onPress={() => step(kind === "previous" ? -1 : 1)}
-          class="h-10 w-10 items-center justify-center rounded-full bg-surface-elevated/90 text-surface-elevated-foreground hover:bg-surface-elevated focus:ring-2 focus:ring-ring"
+          class="pointer-events-auto h-10 w-10 items-center justify-center rounded-full bg-surface-elevated/90 text-surface-elevated-foreground hover:bg-surface-elevated focus:ring-2 focus:ring-ring"
         >
           <Icon name={kind === "previous" ? "arrow-left-s" : "arrow-right-s"} class="h-6 w-6" />
         </View>

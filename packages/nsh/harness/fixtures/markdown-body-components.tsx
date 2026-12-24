@@ -51,7 +51,7 @@ function render(state: MarkdownBodyComponentsState): JSX.Element {
 
 export function ExportSafeImageFixture() {
   return (
-    <View testID="fixture" class="self-start items-start gap-3 bg-background p-4 text-foreground text-[14px] leading-[22px] antialiased">
+    <View testID="fixture" class="self-start items-start gap-3 bg-background p-4 text-foreground text-[14px] leading-[23px] antialiased">
       {markdownBodyComponentsStates.map((state) => (
         <View testID={`${state.id}-frame`} class="w-[320px]" style={{ direction: "direction" in state ? (state.direction ?? "ltr") : "ltr" }}>
           {render(state)}

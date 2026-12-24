@@ -14,7 +14,7 @@ const presentationOf = (id: string, purpose: "copy" | "image" | undefined): Mark
   uiBlocks: false,
   svgFences: false,
   settledReply: null,
-  onExportCode: (source, language) => probe(`${id}:onExportCode:${language}:${source}`)(),
+  onExportCode: (source, language) => probe(`${id}:onExportCode:${language}:${JSON.stringify(source)}`)(),
 });
 
 function CodeCase({ state }: { state: MarkdownCodeState }) {
@@ -46,7 +46,7 @@ function CodeCase({ state }: { state: MarkdownCodeState }) {
           probe(`${id}:reset-scheduled`)();
           return () => {};
         },
-      }}>{shown() ? code() : null}</MarkdownClipboard.Provider> : code()}
+      }}>{() => shown() ? code() : null}</MarkdownClipboard.Provider> : code()}
     </View>
   );
 }
