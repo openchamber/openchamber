@@ -18,6 +18,7 @@ import { ConversationContext } from '@/components/dictation/ConversationContext'
 import { BackgroundConversation, VoiceDestination } from './BackgroundConversation';
 import { PermissionDock } from '../PermissionDock';
 import { FormDock } from '../FormDock';
+import { composerRadius } from '../composer/input/useComposerPreferences';
 import { MessageSelectionBar } from '../messageSelection/MessageSelectionBar';
 import { useChatColumnActions } from '../chatColumnSession';
 import { ReadOnlyPromptBanner } from './ReadOnlyPromptBanner';
@@ -233,7 +234,7 @@ export const ComposerSlot: React.FC<{
                             sessionId={currentSessionId}
                             directory={directory ?? null}
                             isMobile={isMobile}
-                            radius={isMobile ? '1.25rem' : 'var(--radius-xl)'}
+                            radius={composerRadius(isMobile)}
                         />
                     </ComposerRecordingSlotContext.Provider>
                 </div>

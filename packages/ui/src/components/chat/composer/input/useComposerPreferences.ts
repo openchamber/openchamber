@@ -6,6 +6,7 @@ import { useThemeSystem } from '@/contexts/useThemeSystem';
 import { getEffectiveShortcutCombo } from '@/lib/shortcuts';
 
 
+export const composerRadius = (isMobile: boolean) => (isMobile ? 'calc(1.25rem * var(--oc-corners, 1))' : 'var(--radius-xl)');
 
 export function useComposerPreferences() {
     const isMobile = useUIStore((state) => state.isMobile);
@@ -31,7 +32,7 @@ export function useComposerPreferences() {
     ), [cycleAgentShortcutOverride]);
 
     const { currentTheme } = useThemeSystem();
-    const chatInputRadius = isMobile ? 'calc(1.25rem * var(--oc-corners, 1))' : 'var(--radius-xl)';
+    const chatInputRadius = composerRadius(isMobile);
 
     return {
     isMobile, hasHardwareKeyboard, enterToSend, enterToSendConfigured, mobileReturnKeySends,
