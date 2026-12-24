@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { Plugin, PluginOption, SourceMapInput } from 'vite';
+import type babel from '@rolldown/plugin-babel';
+import type { Plugin, PluginOption, Rollup } from 'vite';
 import { z } from 'zod';
 
 const require = createRequire(import.meta.url);
@@ -11,6 +12,7 @@ const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
 const manifestSchema = z.object({ name: z.string().optional(), version: z.string().optional() });
 const compiledSchema = z.object({ code: z.string(), map: z.unknown() });
+const singleSourceSchema = z.looseObject({ sources: z.tuple([z.string()]) });
 const entrySchema = z.union([z.object({ skipped: z.literal(true) }), compiledSchema]);
 type Entry = z.infer<typeof entrySchema>;
 
@@ -36,11 +38,12 @@ const versionOf = (from: NodeRequire, name: string): { version: string; resolve:
 const toolVersions = (): string | null => {
   const pluginReact = versionOf(require, '@vitejs/plugin-react');
   if (!pluginReact) return null;
-  const babel = versionOf(pluginReact.resolve, '@babel/core');
-  const refresh = versionOf(pluginReact.resolve, 'react-refresh');
-  const compiler = versionOf(require, 'babel-plugin-react-compiler');
-  if (!babel || !refresh || !compiler) return null;
-  return [pluginReact.version, babel.version, refresh.version, compiler.version].join(':');
+  const pluginBabel = versionOf(require, '@rolldown/plugin-babel');
+  if (!pluginBabel) return null;
+  const babel = versionOf(pluginBabel.resolve, '@babel/core');
+  const compiler = versionOf(pluginReact.resolve, 'babel-plugin-react-compiler');
+  if (!babel || !compiler) return null;
+  return [pluginReact.version, pluginBabel.version, babel.version, compiler.version].join(':');
 };
 
 const pruneOld = (directory: string) => {
@@ -81,21 +84,21 @@ const writeEntry = (directory: string, file: string, value: Entry) => {
   }
 };
 
-export function cacheReactBabel(plugins: PluginOption[], { directory, root, setup }: { directory: string; root: string; setup: unknown }): PluginOption[] {
+export async function cacheReactBabel(plugin: ReturnType<typeof babel>, { directory, root, setup }: { directory: string; root: string; setup: unknown }): Promise<PluginOption[]> {
   const rootPrefix = `${root}${path.sep}`;
   const placeholderPrefix = `${ROOT_PLACEHOLDER}${path.sep}`;
   const toStored = (text: string) => text.split(rootPrefix).join(placeholderPrefix);
   const fromStored = (text: string) => text.split(placeholderPrefix).join(rootPrefix);
-  const babelPlugin = plugins.flat().find((plugin) => plugin && 'name' in plugin && plugin.name === 'vite:react-babel');
-  const transform = babelPlugin && 'name' in babelPlugin ? babelPlugin.transform : undefined;
-  if (!transform || !('handler' in transform)) return plugins;
+  const babelPlugin = await plugin;
+  const { transform } = babelPlugin;
+  if (!transform || !('handler' in transform)) throw new Error('The React Compiler plugin has no transform to cache');
   const original = transform.handler;
   const api = { setup, transformMiss: original };
   let salt: string | null = null;
 
   const cached: typeof original = async function cachedTransform(code, id, options) {
     if (salt === null || code.includes(root) || code.includes(ROOT_PLACEHOLDER)) return original.call(this, code, id, options);
-    const key = createHash('sha256').update(salt).update('\0').update(toStored(id)).update('\0').update(String(options?.ssr === true)).update('\0').update(code).digest('hex');
+    const key = createHash('sha256').update(salt).update('\0').update(toStored(id)).update('\0').update(code).digest('hex');
     const file = path.join(directory, `${key}.json`);
     const hit = readEntry(file);
     if (hit) {
@@ -103,8 +106,8 @@ export function cacheReactBabel(plugins: PluginOption[], { directory, root, setu
       fs.utimes(file, now, now, () => {});
       if ('skipped' in hit) return undefined;
       const map = hit.map === null ? null : JSON.parse(fromStored(JSON.stringify(hit.map)));
-      // SAFETY: entries are written below from plugin-react's own result, whose map is Babel's source map.
-      return { code: fromStored(hit.code), map: map as SourceMapInput };
+      // SAFETY: entries are written below from the compiler plugin's own result, whose map is Babel's source map.
+      return { code: fromStored(hit.code), map: map as Rollup.SourceMapInput };
     }
     const result = await api.transformMiss.call(this, code, id, options);
     if (result === undefined || result === null) {
@@ -112,8 +115,11 @@ export function cacheReactBabel(plugins: PluginOption[], { directory, root, setu
     } else {
       const compiled = compiledSchema.safeParse(result);
       if (compiled.success) {
-        const map = compiled.data.map ?? null;
+        const named = singleSourceSchema.safeParse(compiled.data.map);
+        const map = named.success ? { ...named.data, sources: [id] } : compiled.data.map ?? null;
         writeEntry(directory, file, { code: toStored(compiled.data.code), map: map === null ? null : JSON.parse(toStored(JSON.stringify(map))) });
+        // SAFETY: the map is Babel's own source map with its source renamed.
+        return { code: compiled.data.code, map: map as Rollup.SourceMapInput };
       }
     }
     return result;
@@ -131,5 +137,5 @@ export function cacheReactBabel(plugins: PluginOption[], { directory, root, setu
       pruneOld(directory);
     },
   };
-  return [...plugins, enable];
+  return [babelPlugin, enable];
 }
