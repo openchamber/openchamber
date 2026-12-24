@@ -1,7 +1,9 @@
 import { signal, Text, View } from "nsh";
-import type { JSX } from "nsh";
+import type { JSX, TextStyle } from "nsh";
 import { z } from "zod";
 
+import { getVisiblePermissionPatterns } from "@/components/chat/permissionCardPatterns";
+import { permissionFilePreviewsSchema } from "@/components/chat/permissionFilePreviews";
 import type { I18nKey } from "@/lib/i18n";
 import type { JsonValue, PermissionReply, PermissionRequest } from "@/lib/opencode/model";
 import { toolFileDiffs } from "@/lib/opencode/tools";
@@ -63,7 +65,8 @@ export type PermissionCardProps = {
 };
 
 const META = "text-[12.5px] leading-[18px]";
-const CODE_BLOCK = "rounded-[4px] p-2 text-[12.5px] leading-[20px]";
+const CODE_BLOCK = "rounded-[4px] p-2";
+const CODE_TEXT: TextStyle = { fontSize: 12.5, lineHeight: 20 };
 const TOOL_SURFACE = "rounded-xl border border-edge-muted bg-transparent p-1";
 
 const SAFETY_KIND_LABEL_KEYS = new Map<string, I18nKey>([
@@ -111,7 +114,7 @@ function BashBlock(props: { code: string; class?: string; testID?: string }) {
       useScrollShadow
       scrollShadowSize={16}
     >
-      <HighlightedCode language="bash" code={props.code} class={cx(CODE_BLOCK, "bg-transparent")} wrap />
+      <HighlightedCode language="bash" code={props.code} class={cx(CODE_BLOCK, "bg-transparent")} codeStyle={CODE_TEXT} wrap />
     </ScrollableOverlay>
   );
 }
@@ -166,10 +169,10 @@ export function PermissionRequestContent(props: PermissionRequestContentProps) {
       ? firstMeta(metadata, ["command", "cmd", "script"]) || props.sourceCommand || permission.resources.join("\n")
       : "";
     const summary = props.summary ?? DEFAULT_SUMMARY(toolName);
-    const filePreviews = props.filePreviews ?? [];
+    const filePreviews = props.filePreviews ?? permissionFilePreviewsSchema.parse(metadata.files);
     const hasFilePreviews = (displayToolName === "edit" || displayToolName === "write") && filePreviews.length > 0;
     const targets: PermissionTarget[] = isBashTool
-      ? (props.visiblePatterns ?? []).map((value) => ({ value, isPath: false }))
+      ? (props.visiblePatterns ?? getVisiblePermissionPatterns([...permission.resources], bashCommand)).map((value) => ({ value, isPath: false }))
       : hasFilePreviews ? [] : summary.targets;
     const showTarget = (target: PermissionTarget) => (target.isPath ? displayPath(target.value) : target.value);
 
@@ -189,9 +192,9 @@ export function PermissionRequestContent(props: PermissionRequestContentProps) {
           <>
             {description ? <Text testID={part(props.testID, "description")} class={cx(META, "mb-2 text-muted-foreground")}>{description}</Text> : null}
             {workingDir ? (
-              <View testID={part(props.testID, "working-directory")} class="mb-2 flex-row flex-wrap items-center gap-1">
+              <View testID={part(props.testID, "working-directory")} class="mb-2 flex-row flex-wrap items-center gap-x-[3.25px]">
                 <Text class={cx(META, "font-semibold text-muted-foreground")}>{t("chat.permissionCard.workingDirectory")}</Text>
-                <Text class={cx(META, "rounded bg-muted/30 px-1 py-0.5 font-mono text-muted-foreground")}>{workingDir}</Text>
+                <Text class={cx(META, "-my-[0.5px] rounded bg-muted/30 px-1 py-[0.5px] font-mono text-muted-foreground")}>{workingDir}</Text>
               </View>
             ) : null}
             {timeout ? (
@@ -249,14 +252,14 @@ export function PermissionRequestContent(props: PermissionRequestContentProps) {
             {headers.success && Object.keys(headers.data).length > 0 ? (
               <Labelled label={t("chat.permissionCard.headers")}>
                 <ScrollableOverlay outerClass="max-h-24">
-                  <HighlightedCode language="json" code={JSON.stringify(headers.data, null, 2)} class={cx(CODE_BLOCK, "bg-muted/30")} wrap />
+                  <HighlightedCode language="json" code={JSON.stringify(headers.data, null, 2)} class={cx(CODE_BLOCK, "bg-muted/30")} codeStyle={CODE_TEXT} wrap />
                 </ScrollableOverlay>
               </Labelled>
             ) : null}
             {body ? (
               <Labelled label={t("chat.permissionCard.body")}>
                 <ScrollableOverlay outerClass="max-h-32">
-                  <HighlightedCode language="text" code={body} class={cx(CODE_BLOCK, "bg-muted/30")} wrap />
+                  <HighlightedCode language="text" code={body} class={cx(CODE_BLOCK, "bg-muted/30")} codeStyle={CODE_TEXT} wrap />
                 </ScrollableOverlay>
               </Labelled>
             ) : null}
@@ -443,9 +446,9 @@ export function PermissionCard(props: PermissionCardProps) {
     if (response().hasResponded) return null;
     const tool = getPermissionToolPresentation(props.permission);
     return (
-      <View testID={props.testID} class="w-full pb-2 pt-0">
+      <View testID={props.testID} class="-mt-1 w-full pb-2 pt-0">
         <View class="w-full max-w-[768px] self-center">
-          <View class="-mt-1 rounded-xl border border-edge-muted bg-muted/10">
+          <View class="rounded-xl border border-edge-muted bg-muted/10">
             <View testID={part(props.testID, "header")} class="flex-row items-center justify-between border-b border-edge-muted bg-muted/5 px-2 py-1.5">
               <View class="flex-row items-center gap-2">
                 <Icon name="question" class="h-3.5 w-3.5 text-status-warning" />

@@ -4,6 +4,8 @@ import { OpenCode } from "@opencode/client";
 import { PermissionDock } from "@/components/chat/PermissionDock";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { I18nProvider } from "@/lib/i18n";
+import { UNASSIGNED_SHORTCUT } from "@/lib/shortcuts/bindings";
+import { useUIStore } from "@/stores/useUIStore";
 import { useDirectoryStore } from "@/sync/directory-sync-hooks";
 import { SyncProvider } from "@/sync/sync-context";
 
@@ -21,6 +23,17 @@ function Seeded({ state }: { state: PermissionDockState }) {
   return <PermissionDock sessionId={state.sessionId} directory={state.directory} hidden={state.hidden} />;
 }
 
+const seedShortcuts = () => {
+  useUIStore.setState({
+    shortcutOverrides: {
+      permission_allow_once: UNASSIGNED_SHORTCUT,
+      permission_allow_always: UNASSIGNED_SHORTCUT,
+      permission_deny: UNASSIGNED_SHORTCUT,
+    },
+  });
+  return true;
+};
+
 const tag = (root: HTMLElement) => {
   for (const { id } of permissionDockStates) {
     const frame = root.querySelector(`[data-testid="${id}-frame"]`);
@@ -34,13 +47,14 @@ const tag = (root: HTMLElement) => {
 };
 
 export function PermissionDockFixture() {
+  useState(seedShortcuts);
   return (
     <SyncProvider sdk={sdk} directory={permissionDockStates[0].directory}>
       <I18nProvider>
         <TooltipProvider>
           <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 12, padding: 16 }}>
             {permissionDockStates.map((state) => (
-              <div key={state.id} dir={state.direction} data-testid={`${state.id}-frame`} style={{ width: state.width }}>
+              <div key={state.id} dir={state.direction} data-testid={`${state.id}-frame`} style={{ width: state.width, position: "relative" }}>
                 <Seeded state={state} />
               </div>
             ))}

@@ -39,7 +39,7 @@ const tagActions = (root: Element, id: string, variant: "inline" | "dock") => {
     button.querySelector("kbd")?.setAttribute("data-testid", `${id}-${names[index]}-shortcut`);
   });
   root.querySelector(":scope > span.typography-meta")?.setAttribute("data-testid", `${id}-offline`);
-  if (variant === "inline") root.querySelector(":scope > div:last-child:not(button)")?.setAttribute("data-testid", `${id}-responding`);
+  if (variant === "inline") root.querySelector(":scope > div:has(> .animate-spin)")?.setAttribute("data-testid", `${id}-responding`);
 };
 
 const tag = (states: readonly PermissionCardState[]) => (fixture: HTMLElement) => {
