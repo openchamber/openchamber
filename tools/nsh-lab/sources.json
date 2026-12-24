@@ -950,7 +950,7 @@
     },
     "land/README.md": {
       "executable": false,
-      "sha256": "3bf6095cd8684b650a09ad1f53880469c9d32e52c01e91540cede257d71eef4a"
+      "sha256": "b4d723e9ec551bc7905f2435c2797d871585ba8874ad57f0ad319fa99a1d0cc7"
     },
     "land/build": {
       "executable": true,
@@ -974,11 +974,11 @@
     },
     "land/land.py": {
       "executable": true,
-      "sha256": "6e2601f1d08edaef909f9302ef24347982502520d6003d0dd8ba24dbe65e22e3"
+      "sha256": "9e12d3387772930f99a3b81596f78af1c2c439ae3a93ab050c69de0cdab99564"
     },
     "land/queue_test.py": {
       "executable": false,
-      "sha256": "85936ea4b238504c73283bc7861687fa9a2dc9d95544bd1e7ba75d8f421243ed"
+      "sha256": "48f7e4725d963860bab831aa2c66c10138939e05808a082457d7d760d09e0a10"
     },
     "land/real-preview.mjs": {
       "executable": false,
@@ -1411,6 +1411,10 @@
     "loop/scenarios/settings-browser.mjs": {
       "executable": false,
       "sha256": "c09336d5ded850b620a231377461b3a27652b86b4afa863ff525ec8ca01f6068"
+    },
+    "loop/scenarios/shortcut-search.mjs": {
+      "executable": false,
+      "sha256": "8f445fa75d0f5c606feb1228d0d7b87fc4bf2270cfbe7634b1018b0d02b570e4"
     },
     "loop/scenarios/start.mjs": {
       "executable": false,

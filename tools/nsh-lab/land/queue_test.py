@@ -763,10 +763,10 @@ class Queue(unittest.TestCase):
             space = {"__name__": "land"}
             exec(compile(code, "land.py", "exec"), space)
             branch = space["Replays"].__new__(space["Replays"])
-            branch.guard, branch.taken, branch.refused, branch.drawn, branch.replaced = threading.Lock(), {}, set(), {}, False
+            branch.guard, branch.taken, branch.refused, branch.drawn, branch.replaced = threading.Lock(), {}, 0, {}, False
             for name in ("prepared", "gone", "undrawn", "overtaken"):
                 setattr(branch, name, {"prepared": lambda: "HEAD"}.get(name, lambda job: False))
-            space["git"] = lambda *_, **__: SimpleNamespace(returncode=0)
+            space["git"] = lambda *words, **_: SimpleNamespace(returncode=int(any(word.startswith("ahead") for word in words)))
 
             def job(name, **more):
                 path = self.home / "replays" / name / "job.json"
@@ -790,8 +790,16 @@ class Queue(unittest.TestCase):
             self.assertEqual(taken("server"), "twin")
             (self.home / "replays/twin/job.json").unlink()
             branch.taken = {"new": {"commit": "new", "proof": {}}}
-            branch.refused.add("new")
+            branch.refused = time.time()
             self.assertIsNone(taken())
+            # It plays by now. And what the prepared tip does not hold yet keeps no machine idle.
+            branch.refused -= 61
+            job("ahead1")
+            job("ahead2")
+            self.assertEqual(taken(), "old")
+            for name in ("ahead1", "ahead2"):
+                (self.home / "replays" / name / "job.json").unlink()
+            branch.taken.pop("old")
             job("old", late=1, at=time.time() - 9000, seen=["a: b"])
             self.assertFalse(space["Replays"].overtaken(branch, json.loads((self.home / "replays/old/job.json").read_text())))
             job("old", late=1, at=time.time() - 4 * 86400, seen=["a: b"])

@@ -73,6 +73,8 @@ PLAYING, SEARCHING = float(os.environ.get("NSH_LAND_PLAYING", 1800)), 2 * float(
 # waits: one such pair at a time, the newest landing first, on the machine that builds nothing.
 LATE = 3600
 LATE_ON, LATE_KEPT = os.environ.get("NSH_LAND_LATE_ON", "second"), 3 * 86400
+# A new pair without room asks again within this time, unless it plays or is done by then.
+REFUSED_FOR = 60
 # A pair of one landed change plays this often before anybody is blamed: a busy machine or a late row makes one differ too.
 TRIES = 3
 DIFFERS = 10  # `_replay` ends with this only for a difference. A fault of the machine has other codes, most often 1.
@@ -752,7 +754,7 @@ class Replays:
 
     def __init__(self):
         self.guard, self.reverting, self.taken, self.looked, self.tip = threading.Lock(), threading.Lock(), {}, 0, ""
-        self.drawn, self.refused, self.slow, self.searches = {}, set(), threading.Lock(), []
+        self.drawn, self.refused, self.slow, self.searches = {}, 0, threading.Lock(), []
         self.client, self.replaced = git("show", f"{SOURCE}:tools/nsh-lab/loop/loop"), False
         self.started = git("rev-parse", SOURCE)  # SOURCE is a name that moves with the branch.
 
@@ -1007,14 +1009,17 @@ class Replays:
             tip = self.prepared()
             if self.replaced:
                 return None, tip
-            jobs = [job for job in owed() if job["commit"] not in self.taken]
-            # One that a machine has refused looks for room again and again. A late pair must not get it instead.
-            if machine == LATE_ON and len(jobs) < 2 and not self.refused & {job["commit"] for job in owed()} \
+
+            def playable(job):
+                return tip and job.get("after", 0) <= time.time() and git("merge-base", "--is-ancestor", job["commit"], tip, check=False).returncode == 0
+            # The server takes up to 20 minutes to prepare the tip after new Rust. Until then what has just landed needs no machine.
+            jobs = [job for job in owed() if job["commit"] not in self.taken and playable(job)]
+            # One that a machine has refused looks for room again every few seconds. A late pair must not get it instead.
+            if machine == LATE_ON and len(jobs) < 2 and time.time() - self.refused > REFUSED_FOR \
                     and not any("late" in job and "searched" not in job for job in self.taken.values()):
                 jobs += [job for job in late() if job["commit"] not in self.taken]
             for job in jobs:
-                if tip and job.get("after", 0) <= time.time() \
-                        and git("merge-base", "--is-ancestor", job["commit"], tip, check=False).returncode == 0 and not self.gone(job) \
+                if playable(job) and not self.gone(job) \
                         and not self.undrawn(job) and not self.overtaken(job) and not any("searched" not in other and same_pair(job, other) for other in self.taken.values()):
                     scenario_files(job)
                     job.pop("searched", None)  # From a process that ended.
@@ -1090,7 +1095,8 @@ class Replays:
             if found == "search":
                 return found
             if found == "busy":
-                self.refused.add(job["commit"])
+                if "late" not in job:
+                    self.refused = time.time()
                 time.sleep(REST / 4)
                 note_time(job)
             elif found:
