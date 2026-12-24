@@ -291,6 +291,36 @@ describe('realtime proxy', () => {
     }
   });
 
+  it('proxies the dictation socket', async () => {
+    let upstreamRequest = null;
+    const upstreamServer = http.createServer();
+    const upstreamWs = new WebSocketServer({ server: upstreamServer });
+    upstreamWs.on('connection', (socket, request) => {
+      upstreamRequest = request;
+      socket.send('ready');
+    });
+    const upstreamOrigin = await listen(upstreamServer);
+    const { origin, runtime } = await startProxyServer({ apiBaseUrl: upstreamOrigin });
+
+    try {
+      const client = new WebSocket(buildRealtimeProxyWsUrl(origin, `${upstreamOrigin.replace(/^http:/, 'ws:')}/api/dictation/ws`), {
+        headers: { Origin: 'openchamber-ui://app' },
+      });
+      const first = await new Promise((resolve, reject) => {
+        client.once('message', (data) => resolve({ message: data.toString() }));
+        client.once('close', (code, reason) => resolve({ code, reason: reason.toString() }));
+        client.once('error', reject);
+      });
+
+      expect(first).toEqual({ message: 'ready' });
+      expect(upstreamRequest?.headers['x-proxy-auth']).toBe('secret');
+      client.close();
+      upstreamWs.close();
+    } finally {
+      runtime.stop();
+    }
+  });
+
   it('proxies the sockets of an isolated space by path shape, and refuses another path under the prefix', async () => {
     const seen = [];
     const upstreamServer = http.createServer();
@@ -314,6 +344,33 @@ describe('realtime proxy', () => {
       expect(await attempt('/api/spaces/a1b2c3d4e5f6/dictation/ws')).toEqual({ code: 1008 });
       expect(await attempt('/api/spaces/A1B2C3D4E5F6/terminal/ws')).toEqual({ code: 1008 });
       expect(seen).toEqual(['/api/spaces/a1b2c3d4e5f6/terminal/ws', '/api/spaces/a1b2c3d4e5f6/event/ws?directory=%2Fspaces%2Fa1b2c3d4e5f6%2Frepo']);
+      upstreamWs.close();
+    } finally {
+      runtime.stop();
+    }
+  });
+
+  it('proxies the shared surface socket of an extension, and refuses another path under the prefix', async () => {
+    const seen = [];
+    const upstreamServer = http.createServer();
+    const upstreamWs = new WebSocketServer({ server: upstreamServer });
+    upstreamWs.on('connection', (socket, request) => {
+      seen.push({ url: request.url, header: request.headers['x-proxy-auth'] });
+      socket.send('ready');
+    });
+    const upstreamOrigin = await listen(upstreamServer);
+    const { origin, runtime } = await startProxyServer({ apiBaseUrl: upstreamOrigin });
+    const attempt = (path) => new Promise((resolve, reject) => {
+      const client = new WebSocket(buildRealtimeProxyWsUrl(origin, `${upstreamOrigin.replace(/^http:/, 'ws:')}${path}`), { headers: { Origin: 'openchamber-ui://app' } });
+      client.once('message', (data) => { client.close(); resolve({ message: data.toString() }); });
+      client.once('close', (code) => resolve({ code }));
+      client.once('error', reject);
+    });
+
+    try {
+      expect(await attempt('/api/guests/browser-2/surface/ws')).toEqual({ message: 'ready' });
+      expect(await attempt('/api/guests/browser-2/service/ws')).toEqual({ code: 1008 });
+      expect(seen).toEqual([{ url: '/api/guests/browser-2/surface/ws', header: 'secret' }]);
       upstreamWs.close();
     } finally {
       runtime.stop();
