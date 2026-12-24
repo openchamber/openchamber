@@ -1,4 +1,4 @@
-import { Text, View } from "nsh";
+import { computed, Text, View } from "nsh";
 
 import type { GuestAttachItem } from "@/hooks/useGuestSurfaces";
 import { unknownProviderDescriptor } from "@/lib/source-control/providers/descriptor";
@@ -51,6 +51,8 @@ export function ComposerAttachmentControls(props: ComposerAttachmentControlsProp
     return id === "github" ? { ...fallback, label: "GitHub", icon: { sprite: "github" } } : fallback;
   };
   const filesOnly = () => props.filesOnly === true;
+  const control = computed(() => props.onOpenMobileSheet && !filesOnly() ? "sheet" : props.isVSCode || filesOnly() ? "files" : "menu");
+  const hasSettings = computed(() => Boolean(props.onOpenSettings));
   const iconClass = () => `${props.iconSizeClass} text-current`;
   // React's label inside an HTML button collapses the double space an unknown (empty) provider
   // name leaves; an NSH text keeps it, so the label collapses it itself.
@@ -71,7 +73,7 @@ export function ComposerAttachmentControls(props: ComposerAttachmentControlsProp
   return (
     <View testID={props.testID} class="flex items-center gap-x-1.5">
       <View class="relative flex-row">
-        {props.onOpenMobileSheet && !filesOnly() ? (
+        {control() === "sheet" ? (
           <View
             testID={part(props.testID, "add")}
             role="button"
@@ -81,7 +83,7 @@ export function ComposerAttachmentControls(props: ComposerAttachmentControlsProp
           >
             <Icon name="add-circle" class={iconClass()} />
           </View>
-        ) : props.isVSCode || filesOnly() ? (
+        ) : control() === "files" ? (
           <Tooltip side="top" sideOffset={8} content={<Text>{t("chat.chatInput.actions.attachFiles")}</Text>}>
             <TooltipPressable
               testID={part(props.testID, "attach-files")}
@@ -153,7 +155,7 @@ export function ComposerAttachmentControls(props: ComposerAttachmentControlsProp
         )}
       </View>
 
-      {props.onOpenSettings ? (
+      {hasSettings() ? (
         <Tooltip side="top" sideOffset={8} content={<Text>{t("chat.chatInput.actions.modelAgentSettings")}</Text>}>
           <TooltipPressable
             testID={part(props.testID, "settings")}

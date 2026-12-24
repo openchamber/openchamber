@@ -1,4 +1,4 @@
-import { effect, Image, keymap, signal, Text, untracked, View } from "nsh";
+import { computed, effect, Image, keymap, signal, Text, untracked, View } from "nsh";
 import type { ViewRef } from "nsh";
 import { Input } from "nsh/base";
 
@@ -318,9 +318,9 @@ export function Header(props: HeaderProps = {}) {
       <RenameControl testID={part(props.testID, "rename-cancel")} icon="close" label={t("sessions.sidebar.session.rename.cancel")} onPress={cancelRename} />
     </View>
   );
+  const hasPlainMenu = computed(() => Boolean(id()) && !draft() && !renaming());
   const plainMenu = () => {
-    const current = id();
-    if (!current || draft() || renaming()) return null;
+    if (!hasPlainMenu()) return null;
     return (
       <DropdownMenu
         testID={part(props.testID, "session-actions-menu")}
@@ -333,7 +333,7 @@ export function Header(props: HeaderProps = {}) {
         contentClass="min-w-[190px]"
         trigger={<View testID={part(props.testID, "session-actions")} role="button" accessibilityLabel={t("header.sessionActions.openAria")} class={cx(ICON_BUTTON, "h-[18px] rounded-[5px]")}><Image src={icons.more} class="size-4 tint-current" accessibilityElementsHidden /></View>}
       >
-        {menuItems(current, menuOpen(), dropdownSessionMenuSlots, () => { pendingRename = current; })}
+        {menuItems(id() ?? "", menuOpen(), dropdownSessionMenuSlots, () => { pendingRename = id(); })}
       </DropdownMenu>
     );
   };

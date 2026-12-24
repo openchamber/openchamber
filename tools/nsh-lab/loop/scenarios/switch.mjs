@@ -28,13 +28,21 @@ async function chats(side, { state, wait }, most) {
 const countRemoved = `(() => {
   window.__removed = 0
   window.__removedParts = []
-  const column = (function find(root) {
+  window.__around = []
+  const find = (root, id) => {
     for (const e of root.querySelectorAll("*")) {
-      if (e.getAttribute("data-testid") === "shell-status-column") return e
-      const inner = e.shadowRoot && find(e.shadowRoot)
+      if (e.getAttribute("data-testid") === id) return e
+      const inner = e.shadowRoot && find(e.shadowRoot, id)
       if (inner) return inner
     }
-  })(document)
+  }
+  const column = find(document, "shell-status-column")
+  // The buttons under the message field and the menu beside the title stay as well.
+  for (const id of ["composer-form-footer", "shell-header"]) {
+    const part = find(document, id)
+    if (!part) window.__around.push("no " + id)
+    else new MutationObserver((list) => { for (const { removedNodes } of list) for (const n of removedNodes) if (n.nodeType === 1 && (n.getAttribute("role") === "button" || n.querySelector('[role="button"]'))) window.__around.push(id + " " + (1 + n.querySelectorAll("*").length) + " " + (n.querySelector("[aria-label]") ?? n).getAttribute("aria-label") + " " + n.textContent.slice(0, 40)) }).observe(part, { subtree: true, childList: true })
+  }
   if (column) new MutationObserver((list) => { for (const { removedNodes } of list) for (const n of removedNodes) if (n.nodeType === 1) { const size = 1 + n.querySelectorAll("*").length; window.__removed += size; window.__removedParts.push(size + " " + (n.getAttribute("data-testid") ?? n.localName) + " " + n.textContent.slice(0, 40)) } }).observe(column, { subtree: true, childList: true })
   window.__column = column
   return Boolean(column)
@@ -119,6 +127,8 @@ export const scenarios = [{
     if (kind !== "react" && !(await side.evaluate("window.__column?.isConnected === true"))) wrong.push("the status column was replaced")
     if (!/Project/.test(beside) || !/Turn stats .*\d+(\.\d+)?s/.test(beside)) wrong.push(`the status column lacks its figures: ${beside.slice(0, 200)}`)
     console.log(`${kind.padEnd(5)} status column: ${removed} elements removed`)
+    const around = await side.evaluate("window.__around")
+    if (kind !== "react" && around.length) wrong.push(`buttons around the chat were built again: ${around.join(", ")}`)
     if (removed > 20) wrong.push(`the status column was built again, ${removed} elements removed: ${(await side.evaluate("window.__removedParts")).join(" | ")}`)
     note("chats", drawn)
     await shot("first")

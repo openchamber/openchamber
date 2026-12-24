@@ -295,7 +295,7 @@ export function ComposerHost(props: ComposerHostProps) {
     const panel = btwPanel();
     return panel.pending ? btwPendingComposerKey(id) : panel.btwSessionId;
   };
-  const btwActive = () => Boolean(btwComposerId()) && !btwPanel().collapsed;
+  const btwActive = computed(() => Boolean(btwComposerId()) && !btwPanel().collapsed);
   const btwVisible = () => btwOn() && btwHoldsDock(btwPanel(), requests.asking());
   const btwRow = () => {
     const id = btwPanel().btwSessionId;

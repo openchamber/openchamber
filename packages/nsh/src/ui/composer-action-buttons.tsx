@@ -1,4 +1,4 @@
-import { cleanup, effect, inputModality, keymap, platform, signal, Text, View } from "nsh";
+import { cleanup, computed, effect, inputModality, keymap, platform, signal, Text, View } from "nsh";
 import type { JSX } from "nsh";
 import type { FollowUpBehavior } from "@/stores/messageQueueStore";
 
@@ -154,7 +154,8 @@ export function ComposerActionButtons(props: ComposerActionButtonsProps) {
     </View>
   ) : <Text>{sendText()}</Text>;
 
-  return () => props.canAbort && !props.hasContent ? (
+  const onlyStops = computed(() => props.canAbort && !props.hasContent);
+  return () => onlyStops() ? (
     <>
       {props.offline ? <Text testID={id("reason")} class={REASON_CLASS}>{stopText()}</Text> : null}
       <Action

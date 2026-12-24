@@ -311,7 +311,7 @@ export function ModelControls(props: ModelControlsProps) {
   const catalogDirectory = () => (selection() ? props.catalogDirectory : undefined);
   const models = () => props.modelsReadiness ?? READY;
   const agentsReady = () => props.agentsReadiness ?? READY;
-  const isReady = () => models().isReady;
+  const isReady = computed(() => models().isReady);
   const isUnavailable = () => models().isUnavailable;
   const canSelectAgent = () => agentsReady().isReady;
   const readinessLabel = () => (isUnavailable() ? t("common.unavailable") : t("common.loading"));
@@ -343,7 +343,7 @@ export function ModelControls(props: ModelControlsProps) {
   const isMobile = computed(() => (props.isMobile ?? false) || uiIsMobile());
   const isCompact = isMobile;
   const agentOnly = computed(() => props.agentOnly === true);
-  const isAutoSelected = () => isAutoModel(currentProviderId(), currentModelId());
+  const isAutoSelected = computed(() => isAutoModel(currentProviderId(), currentModelId()));
   const modelSelectionReady = () =>
     Boolean(currentModelId()) || (selection() ? isReady() : defaultsLoaded() && providersResolved() && agentsResolved());
   const agentSelectionReady = () => Boolean(uiAgentName()) || (selection() ? canSelectAgent() : defaultsLoaded() && agentsResolved());
@@ -431,7 +431,7 @@ export function ModelControls(props: ModelControlsProps) {
     return listModelVariantIds(model?.variants ?? null);
   };
   const displayVariants = () => variantOptions(currentProviderId(), currentModelId());
-  const hasVariants = () => displayVariants().length > 0;
+  const hasVariants = computed(() => displayVariants().length > 0);
   const variantFor = (providerId: string, modelId: string) => {
     if (props.variantForModel) return props.variantForModel(providerId, modelId);
     return providerId === currentProviderId() && modelId === currentModelId() ? currentVariant() : undefined;

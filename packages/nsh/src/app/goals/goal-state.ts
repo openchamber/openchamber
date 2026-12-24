@@ -10,6 +10,7 @@ import { useUIStore } from "@/stores/useUIStore";
 import { select } from "../../state/bind";
 import { isSessionBeingCreated } from "../composer/first-sends";
 import { captureRuntimeInstance, getRuntimeApiBaseUrl, getRuntimeKey } from "../../state/runtime-switch";
+import { sameJson } from "../../state/same-json";
 
 function readGoalRecord(id: string, directory: string | null, signal: AbortSignal) {
   const sameRuntime = captureRuntimeInstance();
@@ -19,7 +20,7 @@ function readGoalRecord(id: string, directory: string | null, signal: AbortSigna
     if (signal.aborted || !sameRuntime() || base !== getRuntimeApiBaseUrl()) return;
     const current = useGlobalSessionsStore.getState();
     const held = current.entityById.get(id);
-    if (held?.metadata !== before) return;
+    if (held?.metadata !== before || (held && sameJson(held.metadata ?? {}, session.metadata ?? {}))) return;
     current.upsertSession({ ...(held ?? session), metadata: session.metadata ?? {} });
   }).catch(() => undefined);
 }

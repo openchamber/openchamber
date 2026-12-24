@@ -1,10 +1,12 @@
-import { computed, signal, Text, View } from "nsh";
-import type { JSX, ViewRef } from "nsh";
+import { computed, signal, Text, untracked, View } from "nsh";
+import type { Accessor, JSX, ViewRef } from "nsh";
 
 import { builtinAgentLabel } from "@/lib/agentLabel";
 import type { TurnGroupingContext } from "@/components/chat/lib/turns/types";
+import { useUIStore } from "@/stores/useUIStore";
 
 import { locale, t } from "../lib/i18n";
+import { select } from "../state/bind";
 import { AgentModelIcon } from "./agent-model-icon";
 import { Button } from "./button";
 import { cx } from "./class-names";
@@ -12,6 +14,7 @@ import { Icon } from "./icon";
 import { MobileOverlayPanel } from "./mobile-overlay-panel/mobile-overlay-panel";
 import { MobileSheetRow } from "./mobile-sheet-list/mobile-sheet-list";
 import { ProviderLogo } from "./provider-logo";
+import { rem } from "./root-size";
 import { rowTooltip } from "./row-tooltip";
 import { TurnChangedFilePills } from "./turn-changed-file-pills";
 
@@ -69,23 +72,53 @@ export type AssistantTurnFooterFactsRowProps = {
   testID?: string;
 };
 
+const LOGO_AND_GAP_REM = 1.1875;
+const EFFORT_GAP_REM = 0.25;
+
+function naturalWidth(look: Accessor<string>) {
+  const last = signal<{ look: string; width: number } | null>(null);
+  return {
+    width: () => {
+      const known = last();
+      return known?.look === look() ? known.width : null;
+    },
+    measured: (width: number) => {
+      const now = untracked(look);
+      const known = untracked(last);
+      if (known?.look !== now || known.width !== width) last.set({ look: now, width });
+    },
+  };
+}
+
 export function AssistantTurnFooterFactsRow(props: AssistantTurnFooterFactsRowProps) {
   const part = (suffix: string) => (props.testID ? `${props.testID}-${suffix}` : undefined);
   const rowWidth = signal<number | null>(null);
   const actionsWidth = signal(0);
-  const keptWidth = signal(0);
-  const effortWidth = signal(0);
-  const agentWidth = signal(0);
+  const durationWidth = signal(0);
   const agentLabel = () => {
     const name = props.agentName ?? "";
     return (locale() !== "en" && builtinAgentLabel(name, t)) || name;
   };
-  const fits = (width: number) => {
+  const uiFont = select(useUIStore, (state) => state.uiFont);
+  const uiFontWeight = select(useUIStore, (state) => state.uiFontWeight);
+  const look = computed(() => JSON.stringify([props.modelName, props.effortLabel, props.agentName, agentLabel(), props.factsClass, rem(1), uiFont(), uiFontWeight()]));
+  const model = naturalWidth(look);
+  const effortFact = naturalWidth(look);
+  const agent = naturalWidth(look);
+  const fits = (facts: readonly (() => number | null)[]) => {
     const row = rowWidth();
-    return !props.modelName || row === null || width <= row - actionsWidth() + 1;
+    if (!props.modelName || row === null) return true;
+    let taken = rem(LOGO_AND_GAP_REM) + (props.durationText ? durationWidth() : 0) + actionsWidth();
+    for (const fact of facts) {
+      const width = fact();
+      if (width === null) return true;
+      taken += width;
+    }
+    return taken <= row + 1;
   };
-  const showsEffort = computed(() => fits(keptWidth() + (props.agentName ? agentWidth() : 0) + effortWidth()));
-  const showsAgent = computed(() => showsEffort() || fits(keptWidth() + agentWidth()));
+  const showsEffort = computed(() => fits([model.width, ...(props.agentName ? [agent.width] : []), ...(props.effortLabel ? [effortFact.width] : [])]));
+  const showsAgent = computed(() => showsEffort() || fits([model.width, agent.width]));
+  const mayHide = computed(() => Boolean(props.effortLabel && showsEffort()) || Boolean(props.agentName && showsAgent()));
 
   const logo = () => props.providerID ? (
     <ProviderLogo
@@ -98,33 +131,9 @@ export function AssistantTurnFooterFactsRow(props: AssistantTurnFooterFactsRowPr
   ) : (
     <AgentModelIcon agentName={props.agentName} />
   );
-  const effort = () => <Text testID={part("effort")} class="-ms-0.5 shrink-0 whitespace-nowrap opacity-60">{`/ ${props.effortLabel}`}</Text>;
+  const effort = () => <Text testID={part("effort")} class="-ms-0.5 shrink-0 whitespace-nowrap opacity-60"
+    onLayout={({ bounds }) => effortFact.measured(bounds.size.width + rem(EFFORT_GAP_REM))}>{`/ ${props.effortLabel}`}</Text>;
   const separator = () => <Text class="opacity-60" accessibilityElementsHidden>{SEPARATOR}</Text>;
-
-  const widths = () => (
-    <View accessibilityElementsHidden class="invisible pointer-events-none absolute start-0 top-0 flex-row items-center">
-      <View class="shrink-0 flex-row items-center" onLayout={({ bounds }) => keptWidth.set(bounds.size.width)}>
-        <Text class="shrink-0 whitespace-nowrap ps-[19px]">{props.modelName}</Text>
-        {props.durationText ? (
-          <View class="shrink-0 flex-row items-center gap-1.5 ps-1.5">
-            <Text>{SEPARATOR}</Text>
-            <Text class="whitespace-nowrap tabular-nums">{props.durationText}</Text>
-          </View>
-        ) : null}
-      </View>
-      {props.effortLabel ? (
-        <View class="shrink-0 ps-1" onLayout={({ bounds }) => effortWidth.set(bounds.size.width)}>
-          <Text class="whitespace-nowrap">{`/ ${props.effortLabel}`}</Text>
-        </View>
-      ) : null}
-      {props.agentName ? (
-        <View class="shrink-0 flex-row items-center gap-1.5 ps-1.5" onLayout={({ bounds }) => agentWidth.set(bounds.size.width)}>
-          <Text>{SEPARATOR}</Text>
-          <Text class="whitespace-nowrap">{agentLabel()}</Text>
-        </View>
-      ) : null}
-    </View>
-  );
 
   return (
     <View class={cx("min-w-0 flex-row items-center", props.class)} onLayout={({ bounds }) => rowWidth.set(bounds.size.width)}>
@@ -133,24 +142,34 @@ export function AssistantTurnFooterFactsRow(props: AssistantTurnFooterFactsRowPr
         ref={(ref: ViewRef) => props.factsRef?.(ref)}
         class={cx("relative min-w-0 shrink flex-row items-center overflow-hidden whitespace-nowrap text-muted-foreground", props.factsClass)}
       >
-        {props.modelName && (props.effortLabel || props.agentName) ? widths() : null}
-        {props.modelName ? (
-          <View testID={part("model")} class="min-w-0 shrink flex-row items-center gap-1.5">
-            {logo()}
-            <Text class="shrink truncate whitespace-nowrap">{props.modelName}</Text>
-            {props.effortLabel && showsEffort() ? effort() : null}
-          </View>
-        ) : null}
-        {props.agentName && showsAgent() ? (
-          <View testID={part("agent")} class="shrink-0 flex-row items-center gap-1.5 ps-1.5">
-            {separator()}
-            <Text class="whitespace-nowrap">{agentLabel()}</Text>
-          </View>
-        ) : null}
+        {() => {
+          look();
+          return (
+            <>
+              {props.modelName ? (
+                <View testID={part("model")} class="min-w-0 shrink flex-row items-center gap-1.5">
+                  {logo()}
+                  <Text
+                    class={mayHide() ? "shrink-0 whitespace-nowrap" : "shrink truncate whitespace-nowrap"}
+                    onLayout={mayHide() ? ({ bounds }) => model.measured(bounds.size.width) : undefined}
+                  >{props.modelName}</Text>
+                  {props.effortLabel && showsEffort() ? effort() : null}
+                </View>
+              ) : null}
+              {props.agentName && showsAgent() ? (
+                <View testID={part("agent")} class="shrink-0 flex-row items-center gap-1.5 ps-1.5" onLayout={({ bounds }) => agent.measured(bounds.size.width)}>
+                  {separator()}
+                  <Text class="whitespace-nowrap">{agentLabel()}</Text>
+                </View>
+              ) : null}
+            </>
+          );
+        }}
         {props.durationText ? (
           <View
             testID={part("duration")}
             class="shrink-0 flex-row items-center gap-1.5 ps-1.5"
+            onLayout={({ bounds }) => durationWidth.set(bounds.size.width)}
             tooltip={props.timestamp ? rowTooltip(props.timestamp, { testID: part("timestamp-tooltip") }) : undefined}
           >
             {props.modelName || props.agentName ? separator() : null}

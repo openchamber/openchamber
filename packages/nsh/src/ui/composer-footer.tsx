@@ -112,6 +112,8 @@ export function ComposerFooter(props: ComposerFooterProps) {
   const showDictation = computed(() => dictationEnabled() && (props.dictationSupported ?? false));
   const dictationControl = computed(() => props.isBtw ? "none" : !props.dictationOverlayOutside ? "field" : showDictation() ? "button" : "none");
   const mobileDictationShown = computed(() => !props.isBtw && showDictation());
+  const parallelRun = computed(() => props.parallelRun);
+  const isBtw = computed(() => props.isBtw === true);
   const partID = (part: string) => (props.testID ? `${props.testID}-${part}` : undefined);
 
   const mobileActionClass = () => `${props.footerIconButtonClass} w-6`;
@@ -146,7 +148,7 @@ export function ComposerFooter(props: ComposerFooterProps) {
   );
 
   const goal = (withTooltip: boolean) =>
-    props.isBtw ? null : (
+    isBtw() ? null : (
       <>
         <SessionGoalButton
           sessionId={props.sessionId}
@@ -324,7 +326,7 @@ export function ComposerFooter(props: ComposerFooterProps) {
             />
           ) : null}
           {() => {
-            const parallel = props.parallelRun;
+            const parallel = parallelRun();
             return parallel ? (
               <ComposerActionButtons
                 isMobile={props.isMobile}

@@ -712,6 +712,8 @@ Building a chat's rows is most of the cost of a switch, so on the web `src/app/c
 
 The status column beside the chat stays too. Its sections decide what to build from `memo`s and read figures only where they are drawn, so another chat with the same rows changes words and builds nothing. Open Turn stats and Context sources still build their rows again when their data differs. The figures of the chat you leave stay until the next chat's messages and cost are read, as in React, and at most 2 s however many chats are clicked through (`src/app/chat/held-figures.ts`). The header takes its context usage from the unheld values, because it names the session they belong to.
 
+The buttons under the message field and the header's session menu stay as well. A condition in JSX (`x ? <A /> : null`) runs again, and builds its branch again, whenever something it read has notified, even if the answer is the same. So a condition that depends on the session or on the composer's controls goes through `computed` first, which passes on only a changed answer.
+
 ### Why live turns go through the transcript store
 
 The data layer's own rows are one per message with a single `MessageText`, enough for the diagnostic screen and too coarse for the chat: a turn hides its work behind a fold, groups tool calls and opens a tool's diff or output. Rendering those rows directly would either lose the native `Transcript` components or force a second row projection. Mapping opencode-kit's messages and parts into the store keeps one set of rows and part views for both recorded and live sessions. The cost is the synthetic id for a text or reasoning part, which opencode-kit does not carry; the id follows the part's index in its step, which OpenCode only appends to.

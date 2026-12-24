@@ -182,6 +182,8 @@ function ComposerForm(props: ComposerFormProps) {
   const footer = computed(() => props.footer);
   const modelControlsProps = computed(() => footer().modelControlsProps);
   const goalProps = computed(() => footer().goalProps);
+  const dragging = computed(() => props.isDragging === true);
+  const btwPanel = computed(() => (props.sessionId ? props.btwPanel : undefined));
   const column = () => {
     const padding = composerColumnPadding(windowSize().width, parentWidth());
     return { maxWidth: props.columnMaxWidth ?? rem(48), paddingHorizontal: props.columnPadding ?? padding };
@@ -282,10 +284,10 @@ function ComposerForm(props: ComposerFormProps) {
                   style={{ borderRadius: props.radius }} onFileDragEnter={(event) => { props.claimAttachmentSlot?.(); props.onFileDragEnter?.(event); }}
                   onFileDragLeave={props.onFileDragLeave} onFileDrop={props.onFileDrop}
                 >
-                  {!props.isDragging ? (
+                  {!dragging() ? (
                     <View class="hidden pointer-events-none absolute inset-0 bg-gradient-to-b from-foreground/1 to-transparent to-50% dark:flex" style={{ borderRadius: props.radius }} />
                   ) : null}
-                  {props.isDragging ? (
+                  {dragging() ? (
                     <View testID={id("drop")} class="absolute inset-0 z-50 items-center justify-center rounded-xl bg-background/90">
                       <Button testID={id("attach-drop")} size="icon" variant="ghost" onPress={props.onPickLocalFiles} accessibilityLabel={t("chat.chatInput.actions.attachFiles")}>
                         <Icon name="attachment-2" class={props.footer.iconSizeClass} />
@@ -304,7 +306,10 @@ function ComposerForm(props: ComposerFormProps) {
                           <ActiveEditorFileSuggestion {...props.activeEditorFile} isVSCodeRuntime />
                         </View>
                       ) : null}
-                      {props.contextRows ? <View class="relative z-10 px-1.5">{props.contextRows}</View> : null}
+                      {() => {
+                        const rows = props.contextRows;
+                        return rows ? <View class="relative z-10 px-1.5">{rows}</View> : null;
+                      }}
                       <View
                         ref={props.dictationHeightHostRef}
                         onFocusIn={() => {
@@ -407,7 +412,7 @@ function ComposerForm(props: ComposerFormProps) {
                   {!props.isMobile && !props.isBtwActive && props.desktopDictation ? (
                     <ComposerDictation {...props.desktopDictation} footerHeight={footerHeight()} isMobile={false} radius={radius()} renderTrigger={false} selectingMessages={Boolean(selection())} />
                   ) : null}
-                   {!props.isDragging && props.isMobile ? (
+                   {!dragging() && props.isMobile ? (
                      <>
                       <TopLight testID={id("top-light")} radius={props.radius} class="bg-white/70 dark:top-[0.5px] dark:h-[0.5px] dark:bg-white/4" />
                       <Edge radius={props.radius} outside class="border-oc-elevation-ring dark:border-black/55" />
@@ -431,9 +436,10 @@ function ComposerForm(props: ComposerFormProps) {
       ) : null}
       {() => <PermissionDock {...props.permissionDock} offline={props.offline} sessionId={props.sessionId} directory={directory()} hidden={hideDocks()} />}
       {() => <FormDock {...props.formDock} sessionId={props.sessionId} directory={directory()} hidden={hideDocks() || props.hasPendingPermission === true} />}
-      {props.sessionId && props.btwPanel ? (
-        <BtwPanel {...props.btwPanel} parentSessionId={props.sessionId} hidden={!props.isBtwPanelVisible} onExit={props.onExitBtw ?? noop} />
-      ) : null}
+      {() => {
+        const panel = btwPanel();
+        return panel ? <BtwPanel {...panel} parentSessionId={props.sessionId ?? ""} hidden={!props.isBtwPanelVisible} onExit={props.onExitBtw ?? noop} /> : null;
+      }}
     </View>
   );
 }
