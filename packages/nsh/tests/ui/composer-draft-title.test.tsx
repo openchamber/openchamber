@@ -36,7 +36,7 @@ describe("renderDraftTitle", () => {
 
   test("the inserted project is plain text: no title has a button", async () => {
     const app = await openUnit(unit);
-    expect(app.texts()).toContain("What will this lead take on in ");
+    expect(app.texts()).toContain("What will this lead take on in lead?");
     expect(app.count("role:button")).toBe(0);
     expect(app.accessibility(`id:${picker}-project`)?.role).not.toBe("button");
     await app.keyboard.press("tab");
@@ -49,13 +49,16 @@ describe("renderDraftTitle", () => {
     const texts = app.texts();
     expect(texts).toContain("What are we working on?");
     expect(texts).toContain("What are we working on in {project}?");
-    expect(texts).toContain(" / {project}");
-    expect(texts).toContain("⁨OpenChamber Infrastructure⁩");
-    expect(texts).toContain("⁨البنية التحتية⁩");
+    expect(texts).toContain("acme / {project}");
+    expect(texts).toContain("على ماذا نعمل في ⁨OpenChamber Infrastructure⁩؟");
+    expect(texts).toContain("What are we working on in ⁨البنية التحتية⁩?");
     for (const state of ["no-project", "empty-label", "no-slot", "empty"]) {
       expect(app.count(`id:${unit}-${state}-project`)).toBe(0);
     }
-    expect(app.layout(`id:${unit}-empty`)?.height).toBe(0);
+    const above = app.layout(`id:${unit}-no-slot`);
+    const below = app.layout(`id:${unit}-first-slot`);
+    const gapsAroundEmptyTitle = (below?.y ?? NaN) - (above ? above.y + above.height : NaN);
+    expect(gapsAroundEmptyTitle).toBe(24);
   });
 
   test("a title that fits keeps its words before the project on the project's line", async () => {

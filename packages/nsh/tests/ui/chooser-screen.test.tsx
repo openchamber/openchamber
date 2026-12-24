@@ -153,7 +153,7 @@ describe("ChooserScreen", () => {
     const app = await openUnit(UNIT, {}, { pinned: "true" });
     await app.press("id:chooser-local-advanced-summary");
     expect(app.value("id:chooser-local-binary")).toBe("/opt/company/bin/opencode");
-    expect(app.accessibility("id:chooser-local-binary")?.disabled).toBe(true);
+    expect(app.accessibility("id:chooser-local-binary")?.children).toMatchObject([{ disabled: true }]);
     expect(app.count("id:chooser-local-browse")).toBe(0);
     expect(app.count("id:chooser-local-apply")).toBe(0);
     expect(app.texts()).toContain(t("onboarding.localSetup.helper.pinnedByAdministrator"));

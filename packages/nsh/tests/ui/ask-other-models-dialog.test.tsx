@@ -2,6 +2,7 @@ import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
 import { ASK_UNIT, askSession, askState, FIRST_TURN_ID, MODEL_ID, RUN_KEY } from "../../src/ui/ask-other-models-dialog.states";
+import { t } from "../../src/lib/i18n";
 import interactions from "../../units/ask-other-models-dialog/interactions.json";
 import reactDark from "../../units/ask-other-models-dialog/react.dark.layout.json";
 import reactLight from "../../units/ask-other-models-dialog/react.light.layout.json";
@@ -9,7 +10,19 @@ import { openUnit, probeCount } from "../helpers/open-unit";
 import { expectHeightsAndFills } from "../helpers/reference-a";
 
 const keyNames = new Map([["ArrowDown", "down"], ["Enter", "return"], ["Escape", "escape"], ["Space", "space"], ["Tab", "tab"]]);
-const selector = (id: string) => `id:${id}`;
+const pickerParts: [RegExp, (...match: string[]) => string][] = [
+  [/-picker-search$/, () => `label:${t("multirun.modelMultiSelect.search.placeholder")}`],
+  [/-picker-option-0$/, () => "role:option"],
+  [/^(.*-picker)-remove-(\d+)$/, (_, picker, index) => `id:${picker}-chip-${index}-remove`],
+  [/-picker-variant-0-high$/, () => "role:option[high]"],
+];
+const selector = (id: string) => {
+  for (const [pattern, find] of pickerParts) {
+    const match = pattern.exec(id);
+    if (match) return find(...match);
+  }
+  return `id:${id}`;
+};
 const part = (state: string, name: string) => selector(`${state}-${name}`);
 const open = (state = ASK_UNIT) => openUnit(state, { width: askState(state).width });
 

@@ -36,7 +36,7 @@
   { "id": "picker-keyboard-selected", "from": "ask-other-models-dialog", "steps": [
     { "press": "ask-other-models-dialog-picker-add" },
     { "waitFor": "ask-other-models-dialog-picker-search" },
-    { "type": "ask-other-models-dialog-picker-search", "text": "worktree" },
+    { "type": "ask-other-models-dialog-picker-search", "text": "comparison" },
     { "waitFor": "ask-other-models-dialog-picker-option-0" },
     { "key": "ArrowDown" },
     { "key": "Enter" },

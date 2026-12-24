@@ -12,7 +12,7 @@ import { openUnit } from "../helpers/open-unit";
 const states = [...consoleBudgetsSectionStates];
 const ALL = "console-budgets-section-all";
 const usd = (amount: number) => new NumberFormat(currentIntlLocale(), { style: "currency", currency: "USD" }).format(amount);
-const reads = (app: Awaited<ReturnType<typeof openUnit>>, id: string, text: string) => app.shows(`id:${id} >> text:${text}`);
+const reads = (app: Awaited<ReturnType<typeof openUnit>>, id: string, text: string) => app.shows(`id:${id}`) && app.accessibility(`id:${id}`)?.name === text;
 
 describe("ConsoleBudgetsSection", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
@@ -56,9 +56,11 @@ describe("ConsoleBudgetsSection", () => {
 
   test("the amount left, or reached in the error color, and the spend of the limit", async () => {
     const app = await openUnit("console-budgets-section");
-    expect(reads(app, `${ALL}-budget-all-left`, t("settings.usage.consoleBudgets.left", { amount: usd(75) }))).toBe(true);
-    expect(reads(app, `${ALL}-budget-reached-left`, t("settings.usage.consoleBudgets.reached"))).toBe(true);
-    expect(app.spanStyle(`id:${ALL}-budget-reached-left`).color).not.toBe(app.spanStyle(`id:${ALL}-budget-all-left`).color);
+    const left = t("settings.usage.consoleBudgets.left", { amount: usd(75) });
+    const reached = t("settings.usage.consoleBudgets.reached");
+    expect(reads(app, `${ALL}-budget-all-left`, left)).toBe(true);
+    expect(reads(app, `${ALL}-budget-reached-left`, reached)).toBe(true);
+    expect(app.spanStyle(`text:${reached} >> nth=0`).color).not.toBe(app.spanStyle(`text:${left} >> nth=0`).color);
     expect(reads(app, `${ALL}-budget-all-spent`, t("settings.usage.consoleBudgets.spentOf", { spent: usd(25), limit: usd(100) }))).toBe(true);
   });
 });

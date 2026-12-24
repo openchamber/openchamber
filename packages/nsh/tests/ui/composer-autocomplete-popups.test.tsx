@@ -1,6 +1,8 @@
 import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
+import type { App } from "nsh/test";
 
+import { t } from "../../src/lib/i18n";
 import { composerAutocompletePopupsStates } from "../../src/ui/composer-autocomplete-popups.states";
 import reactDark from "../../units/composer-autocomplete-popups/react.dark.layout.json";
 import reactLight from "../../units/composer-autocomplete-popups/react.light.layout.json";
@@ -9,6 +11,14 @@ import { openUnit } from "../helpers/open-unit";
 
 const UNIT = "composer-autocomplete-popups";
 const states = [...composerAutocompletePopupsStates];
+
+function popupsDrawnIn(app: App, frameSelector: string) {
+  const frame = app.layout(frameSelector);
+  if (!frame) throw new Error(`Missing frame: ${frameSelector}`);
+  const hint = `text:${t("chat.autocomplete.keyboardHint")}`;
+  return Array.from({ length: app.count(hint) }, (_, index) => app.layout(`${hint} >> nth=${index}`)?.y ?? NaN)
+    .filter((y) => y >= frame.y && y < frame.y + frame.height).length;
+}
 
 describe("ComposerAutocompletePopups", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
@@ -31,8 +41,10 @@ describe("ComposerAutocompletePopups", () => {
 
   test("nothing is drawn while no autocomplete is open", async () => {
     const app = await openUnit(UNIT);
-    expect(app.count("id:composer-popups-closed")).toBe(0);
-    expect(app.count("id:composer-popups-command")).toBe(1);
+    await app.wait(400);
+    expect(popupsDrawnIn(app, "id:composer-popups-closed-frame")).toBe(0);
+    expect(popupsDrawnIn(app, "id:composer-popups-command-frame")).toBe(1);
+    expect(app.count(`text:${t("chat.commandAutocomplete.empty")}`)).toBe(1);
   });
 
   test("an open mention popup is the file mention list", async () => {
@@ -46,6 +58,6 @@ describe("ComposerAutocompletePopups", () => {
     await app.wait(400);
     const above = app.layout("id:composer-popups-caret-above-mention");
     expect(above?.width).toBe(360);
-    expect(above?.x).toBe(40);
+    expect((above?.x ?? NaN) - (app.layout("id:composer-popups-caret-above-frame")?.x ?? NaN)).toBe(40);
   });
 });

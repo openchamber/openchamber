@@ -12,6 +12,7 @@ import type { ComposerDictationOverlayState } from "../../src/ui/composer-dictat
 import { probe } from "../probe";
 
 const TRANSCRIPT = "transcript";
+const aboveRecordingOverlay = "z-[60]";
 
 function fixtureEngine(id: string, initial: ComposerDictationOverlayState["engine"]) {
   const status = signal<DictationStatus>(initial.status);
@@ -115,7 +116,7 @@ function Frame(props: {
         accessibilityLabel={`${props.id} toggle`}
         focusable={false}
         onPress={() => toggle.set({ id: (untracked(toggle)?.id ?? 0) + 1 })}
-        class="absolute start-0 top-0 size-px opacity-0"
+        class={`absolute start-0 top-0 ${aboveRecordingOverlay} size-px opacity-0`}
       />
       <View
         testID={`${props.id}-start-only`}
@@ -123,7 +124,7 @@ function Frame(props: {
         accessibilityLabel={`${props.id} start only`}
         focusable={false}
         onPress={() => toggle.set({ id: (untracked(toggle)?.id ?? 0) + 1, startOnly: true })}
-        class="absolute start-px top-0 size-px opacity-0"
+        class={`absolute start-px top-0 ${aboveRecordingOverlay} size-px opacity-0`}
       />
     </View>
   );

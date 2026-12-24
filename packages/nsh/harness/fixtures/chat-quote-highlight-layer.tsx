@@ -102,7 +102,6 @@ function HighlightFrame({ state }: { state: typeof chatQuoteHighlightLayerStates
           scrollToMessage={async (message) => { probe(`${id}:scroll:${message}`)(); return true; }}
         />
       ) : null}
-      {flash() ? <View testID={`${id}-flash`} /> : null}
       {host.params.only && !host.params.state ? (
         <View class="flex-row flex-wrap gap-2">
           <View role="button" testID="reveal" onPress={() => store.reveal(MESSAGE_ID, anchor)}><Text>Reveal</Text></View>

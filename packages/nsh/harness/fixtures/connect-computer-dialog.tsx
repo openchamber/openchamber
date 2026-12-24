@@ -1,5 +1,6 @@
 import { host, View } from "nsh";
 
+import "../../src/host/buffer";
 import { ConnectComputerDialog } from "../../src/ui/connect-computer-dialog";
 import { CONNECT_COMPUTER_ID, CONNECT_QR_PLACEHOLDER, connectComputerState, connectPairingResult } from "../../src/ui/connect-computer-dialog.states";
 import { probe } from "../probe";

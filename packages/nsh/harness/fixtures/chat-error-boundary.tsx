@@ -1,4 +1,4 @@
-import { host, platform, signal, Text, View } from "nsh";
+import { computed, host, platform, signal, Text, untracked, View } from "nsh";
 import type { JSX } from "nsh";
 
 import { Button } from "../../src/ui/button";
@@ -18,11 +18,15 @@ function SessionChat(props: { sessionId: string; broken: boolean }) {
   const fail = probe("chat-failed");
   const mount = probe("chat-mounted");
   const increment = probe("chat-incremented");
+  const check = () => {
+    if (!props.broken) return;
+    fail();
+    throw new Error(`Failed ${props.sessionId}`);
+  };
+  const failOnceIfBrokenFromTheStart = () => untracked(check);
+  failOnceIfBrokenFromTheStart();
   return () => {
-    if (props.broken) {
-      fail();
-      throw new Error(`Failed ${props.sessionId}`);
-    }
+    check();
     return (
       <View ref={mount} class="items-start">
         <Button
@@ -42,10 +46,11 @@ function SessionChat(props: { sessionId: string; broken: boolean }) {
 
 function InteractiveChat() {
   const session = signal({ sessionId: "A", broken: host.params.initialSession !== "healthy" });
+  const broken = computed(() => session().broken);
   return (
     <>
       <ChatErrorBoundary testID={baseId} sessionId={session().sessionId}>
-        <SessionChat sessionId={session().sessionId} broken={session().broken} />
+        <SessionChat sessionId={session().sessionId} broken={broken()} />
       </ChatErrorBoundary>
       <View class="absolute top-0 end-0 flex-row gap-1">
         {sessionActions.map((action) => {

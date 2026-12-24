@@ -1,5 +1,6 @@
 import { expectReactBox } from "../helpers/react-box";
 import { expect, test } from "nsh/test";
+import type { App } from "nsh/test";
 
 import { chatQuoteHighlightLayerStates, COMMENT, highlightID, MESSAGE_ID, QUOTE_TEXT } from "../../src/ui/chat-quote-highlight-layer.states";
 import reactDark from "../../units/chat-quote-highlight-layer/react.dark.layout.json";
@@ -7,6 +8,7 @@ import reactLight from "../../units/chat-quote-highlight-layer/react.light.layou
 import { openUnit, probeCount } from "../helpers/open-unit";
 
 const open = (only: string) => openUnit("chat-quote-highlight-layer", {}, { only });
+const quoteFlashes = (app: App) => app.shows(`text:${QUOTE_TEXT}`) && app.spanStyle(`text:${QUOTE_TEXT}`).backgroundColor !== undefined;
 
 for (const [colorScheme, reference] of [["light", reactLight], ["dark", reactDark]] as const) {
   test(`transcript frames match React in ${colorScheme}`, async () => {
@@ -31,12 +33,12 @@ test("loads and scrolls to an older message, then waits for its rendered quote",
   await app.press("id:reveal");
   expect(probeCount(app, `${id}:load:${MESSAGE_ID}`)).toBe(1);
   expect(probeCount(app, `${id}:scroll:${MESSAGE_ID}`)).toBe(1);
-  expect(app.count(`id:${id}-flash`)).toBe(0);
+  expect(quoteFlashes(app)).toBe(false);
   const reads = probeCount(app, `${id}:resolve:${MESSAGE_ID}`);
   await app.press("id:unrelated");
   expect(probeCount(app, `${id}:resolve:${MESSAGE_ID}`)).toBe(reads);
   await app.press("id:ready");
-  await app.waitFor(`id:${id}-flash`);
+  await app.waitUntil(() => quoteFlashes(app));
   expect(probeCount(app, `${id}:reveal:${QUOTE_TEXT}`)).toBe(1);
 });
 
@@ -44,7 +46,7 @@ test("an already mounted UI-rendered quote is revealed within the page without a
   const app = await open("ui-page");
   const id = highlightID("ui-page");
   await app.press("id:reveal");
-  await app.waitFor(`id:${id}-flash`);
+  await app.waitUntil(() => quoteFlashes(app));
   expect(probeCount(app, `${id}:scroll:${MESSAGE_ID}`)).toBe(0);
   expect(probeCount(app, `${id}:reveal:${QUOTE_TEXT}`)).toBe(1);
 });
@@ -57,7 +59,7 @@ for (const control of ["supersede", "switch", "interrupt", "unmount", "changed"]
     await app.press(`id:${control}`);
     await app.press("id:ready");
     expect(probeCount(app, `${id}:reveal:${QUOTE_TEXT}`)).toBe(0);
-    expect(app.count(`id:${id}-flash`)).toBe(0);
+    expect(quoteFlashes(app)).toBe(false);
   });
 }
 

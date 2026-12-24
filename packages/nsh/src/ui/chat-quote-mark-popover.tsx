@@ -175,7 +175,7 @@ export function ChatQuoteMarkPopover(props: ChatQuoteMarkPopoverProps) {
       closeOnPressOutside={false}
       popupClass="z-50"
     >
-      {props.editing ? editor() : viewer()}
+      <View>{props.editing ? editor() : viewer()}</View>
     </Popover>
   );
 }

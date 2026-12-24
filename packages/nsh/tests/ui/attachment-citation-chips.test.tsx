@@ -1,5 +1,6 @@
 import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
+import type { App } from "nsh/test";
 
 import { joinChipPunctuation, withAttachmentChips } from "../../src/ui/attachment-citation-chips";
 import { attachmentCitationChipsStates, attachmentCitationChipsUnit } from "../../src/ui/attachment-citation-chips.states";
@@ -18,6 +19,11 @@ type ReferenceNode = {
 
 const normalize = (text: string) => text.replace(/\uFFFC/g, "").replace(/\s+/g, " ").trim();
 const unit = attachmentCitationChipsUnit;
+
+function pressChip(app: App, id: string, openable: boolean) {
+  if (!openable) return expect(app.press(`id:${id}`)).rejects.toThrow("no pressable view matches");
+  return app.press(`id:${id}`, { position: { x: 8, y: 9 } });
+}
 
 describe("withAttachmentChips", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
@@ -77,7 +83,7 @@ describe("withAttachmentChips", () => {
     test(id, async () => {
       const app = await openUnit(unit, {}, { case: from });
       for (const step of steps) {
-        if ("press" in step && step.press) await app.press(`id:${step.press}`);
+        if ("press" in step && step.press) await pressChip(app, step.press, openedByInteraction.has(id));
         if ("hover" in step) {
           const selector = `id:${step.hover}`;
           await app.hover(selector);

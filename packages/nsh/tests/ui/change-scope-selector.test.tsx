@@ -24,6 +24,7 @@ function referenceNodes(scheme: "light" | "dark"): readonly ReferenceNode[] {
   return (scheme === "light" ? reactLight : reactDark).nodes;
 }
 
+const shownText = (app: App, node: string) => app.shows(id(node)) ? app.accessibility(id(node))?.name : undefined;
 const fill = (app: App, node: string) => app.viewStyle(id(node))?.backgroundColor ?? null;
 const expanded = (app: App, trigger: string) => app.accessibility(id(trigger))?.expanded === true;
 const callback = (trigger: string) => `${trigger}:onScopeChange`;
@@ -103,9 +104,9 @@ describe("ChangeScopeSelector", () => {
     const app = await openUnit(unit);
     await app.press(id(historical));
     await app.waitFor(id(`${historical}-turn`));
-    expect(app.shows(id(`${historical}-historical-turn-label`) + " >> text:Earlier turn")).toBe(true);
-    expect(app.shows(id(`${historical}-historical-turn-count`) + " >> text:2")).toBe(true);
-    expect(app.shows(id(`${historical}-turn-count`) + " >> text:5")).toBe(true);
+    expect(shownText(app, `${historical}-historical-turn-label`)).toBe("Earlier turn");
+    expect(shownText(app, `${historical}-historical-turn-count`)).toBe("2");
+    expect(shownText(app, `${historical}-turn-count`)).toBe("5");
     expect(app.accessibility(id(`${historical}-historical-turn`))).toMatchObject({
       role: "menuitemradio", name: "Earlier turn 2", checked: "true",
     });
@@ -119,9 +120,9 @@ describe("ChangeScopeSelector", () => {
     const app = await openUnit(unit, {}, { state: trigger });
     await app.waitFor(id(`${trigger}-historical-turn`));
     for (const option of ["historical-turn", "turn", "commit", "branch", "pr"]) {
-      expect(app.shows(`${id(`${trigger}-${option}-count`)} >> text:…`)).toBe(true);
+      expect(shownText(app, `${trigger}-${option}-count`)).toBe("…");
     }
-    expect(app.shows(`${id(`${trigger}-working-count`)} >> text:4`)).toBe(true);
+    expect(shownText(app, `${trigger}-working-count`)).toBe("4");
   });
 
   test("selection still dismisses the menu when the caller provides no callback", async () => {

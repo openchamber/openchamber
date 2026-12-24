@@ -1,3 +1,6 @@
+import { chatRootsForHome, confirmChatRoots } from "@/lib/chatDirectoryRoots";
+import { getRuntimeKey } from "@/lib/runtime-switch";
+import { useSpaceArchivesStore } from "@/lib/spaces/space-archives";
 import { useSessionUIStore } from "@/sync/session-ui-store";
 import { cleanup, host, platform, signal, View } from "nsh";
 
@@ -16,7 +19,35 @@ import {
 } from "../../src/ui/chat-view.states";
 import { probe } from "../probe";
 
+const lateHome = "/late-home";
+const lateFolders = {
+  chats: {
+    directory: `${lateHome}/.config/openchamber/chats/one`,
+    arrive: () => confirmChatRoots(getRuntimeKey(), chatRootsForHome({ home: lateHome })),
+  },
+  archive: {
+    directory: "/late-archive",
+    arrive: () => useSpaceArchivesStore.setState({
+      byDirectory: new Map([["/late-archive", { spaceId: "late", name: "Late", directory: "/late-archive" }]]),
+    }),
+  },
+};
+
+function LateFolderChat(props: { folder: keyof typeof lateFolders }) {
+  const { directory, arrive } = lateFolders[props.folder];
+  return (
+    <View class="items-start gap-3 bg-background text-foreground">
+      <Button testID="chat-view-folder-arrives" label="Folder arrives" onPress={arrive} />
+      <View style={{ width: 480, height: 192 }}>
+        <ChatView pinnedSession={{ sessionId: "ses_chat_view_late", directory }} />
+      </View>
+    </View>
+  );
+}
+
 export function ChatViewFixture() {
+  const late = host.params.lateFolder;
+  if (late === "chats" || late === "archive") return <LateFolderChat folder={late} />;
   if (host.params.reportPlatform === "true") probe(`platform:${platform.os}`)();
   const { currentSessionId, currentSessionDirectory, newSessionDraft } = useSessionUIStore.getState();
   useSessionUIStore.setState({

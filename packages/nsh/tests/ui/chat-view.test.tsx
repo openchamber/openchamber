@@ -8,6 +8,7 @@ import {
   chatViewStates,
   chatViewSwitchID,
 } from "../../src/ui/chat-view.states";
+import { t } from "../../src/lib/i18n";
 import interactions from "../../units/chat-view/interactions.json";
 import reactDark from "../../units/chat-view/react.dark.layout.json";
 import reactLight from "../../units/chat-view/react.light.layout.json";
@@ -54,6 +55,16 @@ describe("ChatView", () => {
     expect(probeCount(app, `${parent}:unavailable`)).toBe(1);
     expect(probeCount(app, `${parent}:available`)).toBe(0);
   });
+
+  for (const lateFolder of ["chats", "archive"]) {
+    test(`a pinned chat opens once its folder becomes known: ${lateFolder}`, async () => {
+      const app = await openUnit("chat-view", {}, { lateFolder });
+      const empty = `text:${t("chat.emptyState.startNewChat")}`;
+      await app.waitFor(empty);
+      await app.press("id:chat-view-folder-arrives");
+      await app.waitUntil(() => app.count(empty) === 0);
+    });
+  }
 
   for (const interaction of interactions) {
     test(interaction.id, async () => {
