@@ -1,6 +1,5 @@
 import type { Accessor } from "nsh";
 import { computed } from "nsh";
-import type { MessageShell, TranscriptChange } from "openchamber-native";
 import { Transcript as NativeTranscript } from "openchamber-native";
 
 import { getBtwBoundaryMessageID, getBtwSessionID, wasPromotedBtwSession } from "@/lib/sessionBtwMetadata";
@@ -11,6 +10,7 @@ import { select } from "../../state/bind";
 import type { TranscriptSource } from "../../sources/transcript-source";
 import type { BtwPanelState } from "../../ui/btw-panel";
 import type { ListedSession } from "../chat/chat-data";
+import { createBtwTail } from "./btw-tail";
 
 /** React's `btwPendingComposerKey`: the composer draft a /btw question is written in before its fork exists. */
 export const btwPendingComposerKey = (parentSessionId: string): string => `btw-pending:${parentSessionId}`;
@@ -105,26 +105,9 @@ function readPanel(
   };
 }
 
-/**
- * The side session's transcript as React's BtwPanel shows it (`filterBtwTailMessages`): only what
- * follows the fork's boundary, the last message it copied from its parent. A boundary the history
- * does not hold shows everything, as React's filter does.
- */
-export function btwTranscriptSource(boundaryMessageID: string | null): TranscriptSource {
-  const hidden = new Set<string>();
-  const tail = (messages: readonly MessageShell[]): MessageShell[] => {
-    hidden.clear();
-    const at = boundaryMessageID ? messages.findIndex((message) => message.id === boundaryMessageID) : -1;
-    if (at < 0) return [...messages];
-    for (const message of messages.slice(0, at + 1)) hidden.add(message.id);
-    return messages.slice(at + 1);
-  };
-  const keep = (change: TranscriptChange): TranscriptChange | null => {
-    if (change.kind === "replace" && change.messages) return { ...change, messages: tail(change.messages) };
-    if ((change.kind === "message" || change.kind === "removed") && change.message && hidden.has(change.message.id)) return null;
-    if (change.kind === "part" && change.part && hidden.has(change.part.messageId)) return null;
-    return change;
-  };
+/** The side session's transcript, without what `createBtwTail` leaves out. */
+export function btwTranscriptSource(boundaryMessageID: string | null, dropNotices: boolean): TranscriptSource {
+  const { tail, keep } = createBtwTail(boundaryMessageID, dropNotices);
   return {
     open: () => NativeTranscript.openSide(),
     messages: () => tail(NativeTranscript.sideMessages()),

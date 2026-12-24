@@ -36,7 +36,7 @@ export function LiveBtwBody(props: { sessionId: string; directory: string; bound
 }
 
 export function SideMessages(props: { sessionId: string; directory: string; boundaryMessageID: string | null; working: boolean; fill?: boolean; filePanelDirectory?: () => string; bar?: (busy: () => boolean) => JSX.Element; testID?: string }) {
-  const store = createSideTranscript(props.sessionId, props.boundaryMessageID);
+  const store = createSideTranscript(props.sessionId, props.boundaryMessageID, !props.fill);
   const requests = createBtwRequests(props.sessionId, props.directory);
   return (
     <>

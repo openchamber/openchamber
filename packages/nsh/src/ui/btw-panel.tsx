@@ -158,7 +158,7 @@ export function BtwPanel(props: BtwPanelProps) {
     );
     const transcript = props.transcript;
     const body = isCollapsed() ? undefined : props.renderLiveBody ? props.renderLiveBody(ref) : !transcript?.messages.length ? loading() : (
-      <View testID={id("body")} class="relative min-h-0 w-full overflow-hidden" style={{ maxHeight: Math.min(520, props.bodyMaxHeight ?? 520) }}>
+      <View testID={id("body")} class="relative min-h-0 w-full overflow-hidden" style={{ height: Math.min(520, props.bodyMaxHeight ?? 520) }}>
         <MessageList
           key={ref.btwSessionId}
           {...transcript}

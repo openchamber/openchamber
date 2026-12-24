@@ -50,8 +50,8 @@ import { BtwPanelFixture, btwPanelVariants } from "./btw-panel";
 
 ## React test coverage
 
-- `BtwPanel.test.tsx`: the fixtures exercise comment-only and late-context quotes, an inherited boundary, and session notices. The behavior test checks quote expansion, preserved text, and excluded text.
-- `BtwPanel.activity.test.tsx`: the Activity test checks the folded output, visible command after opening, and hidden command after closing.
+- `BtwPanel.test.tsx`: the live panel filters its rows in `src/app/btw/btw-tail.ts`, so `tests/app/btw-tail.test.ts` checks the inherited boundary, comments and session notices there. Quote expansion is the shared transcript's (`tests/ui/parts-user-context-part.test.tsx`).
+- `BtwPanel.activity.test.tsx`: folding is the shared transcript's (`tests/chat/transcript.test.tsx`).
 - `BtwPanel.forms.test.tsx`: both frames mount the panel and its forms with scoped draft ownership. The behavior tests compare the actual input values across parent switches and form settlement in either parent.
 - `BtwPanel.tool-completion.test.tsx`: exact read arguments, parent store isolation, and removal during completion remain integration cases for the shared transcript's fork-scoped data owner; this panel passes the fork's directory and contents through.
 - `useBtwPanelState.test.ts` covers a separate hook and its dock ownership rules.

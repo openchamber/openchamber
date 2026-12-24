@@ -30,8 +30,8 @@ export function claimSideSession(sessionId: string): () => boolean {
   return computed(() => claims().at(-1) === claim);
 }
 
-export function createSideTranscript(sessionId: string, boundaryMessageID: string | null): TranscriptStore {
-  const source = btwTranscriptSource(boundaryMessageID);
+export function createSideTranscript(sessionId: string, boundaryMessageID: string | null, dropNotices: boolean): TranscriptStore {
+  const source = btwTranscriptSource(boundaryMessageID, dropNotices);
   const store = createTranscriptStore({
     ...source,
     open: () => {

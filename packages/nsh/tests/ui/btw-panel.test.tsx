@@ -1,5 +1,5 @@
 import { expectReactBox } from "../helpers/react-box";
-import { expect, test } from "nsh/test";
+import { expect, open, test } from "nsh/test";
 
 import reactDark from "../../units/btw-panel/react.dark.layout.json";
 import reactLight from "../../units/btw-panel/react.light.layout.json";
@@ -81,29 +81,37 @@ test("loading, working and absent panels keep distinct content", async () => {
   expect(busy.texts()).toContain("Working…");
 });
 
-test("the transcript keeps comment-only and late quote rows and omits inherited history and notices", async () => {
-  const quote = await openUnit("btw-panel-quote");
-  expect(quote.texts()).toContain("Quoted from an earlier message");
-  expect(quote.texts()).toContain("Why is that?");
-  await quote.press("text:Why is that?");
-  expect(quote.texts()).toContain("Earlier answer");
-  const boundary = await openUnit("btw-panel-boundary");
-  expect(boundary.texts()).toContain("Why is that?");
-  expect(boundary.texts()).not.toContain("Old comment");
-  const notice = await openUnit("btw-panel-notice");
-  expect(notice.texts()).toContain("Because of the cache.");
-  expect(notice.texts()).not.toContain("OpenCode restarted");
-  expect(notice.texts()).not.toContain("Plugin notice");
+const openLive = (fill: boolean) => open("../app/btw-live-rows-app.tsx", {
+  platform: "macos", width: 700, height: 800, host: { params: { fixtures: "tests/fixtures/transcript-small", fill: fill ? "yes" : "no" } },
 });
 
-test("the shared transcript starts with completed Activity folded", async () => {
-  const app = await openUnit("btw-panel-activity");
-  expect(app.texts()).toContain("The repo is clean.");
-  expect(app.texts()).not.toContain("git status");
-  await app.press("text:Activity");
-  expect(app.texts()).toContain("git status");
-  await app.press("text:Activity");
-  expect(app.texts()).not.toContain("git status");
+test("the live panel leaves a session notice out, and the side panel's chat shows it", async () => {
+  for (const fill of [false, true]) {
+    const app = await openLive(fill);
+    await app.waitFor("id:btw-body");
+    await app.wait(300);
+    const seen = new Set(app.texts());
+    let atTop = false;
+    for (let jump = 0; jump < 30 && !atTop; jump += 1) {
+      atTop = await app.scroll("id:btw-transcript", -3000).then(() => false, (error) => String(error).includes("it is at 0 of"));
+      for (const text of app.texts()) seen.add(text);
+    }
+    expect(atTop).toBe(true);
+    expect(seen.has("Plugin notice")).toBe(fill);
+  }
+});
+
+test("the live panel folds and opens a finished turn's work", async () => {
+  const app = await openLive(false);
+  const worked = "text:Worked ·";
+  await app.waitFor("id:btw-body");
+  for (let step = 0; step < 40 && !app.layout(worked); step += 1) await app.scroll("id:btw-transcript", -120);
+  const step = "Перевіряю, що змінилось:";
+  expect(app.texts()).not.toContain(step);
+  await app.press(worked);
+  await app.waitUntil(() => app.texts().includes(step));
+  await app.press(worked);
+  await app.waitUntil(() => !app.texts().includes(step));
 });
 
 test("a form ID shared by two forks retains only the draft for its own parent", async () => {

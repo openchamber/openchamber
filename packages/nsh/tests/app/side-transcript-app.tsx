@@ -15,7 +15,7 @@ const revision = await Data.sideForms();
 
 function Side() {
   claimSideSession(shell.id);
-  const store = createSideTranscript(shell.id, null);
+  const store = createSideTranscript(shell.id, null, true);
   return <Text>{`rows ${store.rows().length} busy ${store.busy()}`}</Text>;
 }
 
