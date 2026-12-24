@@ -1,10 +1,13 @@
 import { cleanup, effect, signal, untracked } from "nsh";
 
-import { useAccountStorage } from "@/hooks/useAccountStorage";
+import { useAccountStorage, useAccountStorageDraft } from "@/hooks/useAccountStorage";
+import { failureText, useEnrolmentFlows } from "@/hooks/useEnrolmentFlows";
+import { usePendingAccountLink } from "@/hooks/usePendingAccountLink";
 import { accountDevicesUrl } from "@/lib/account/accountDevicesUrl";
 import type { AccountSummary } from "@/lib/account/status";
-import { accountActions, connectAccountStore, useOpenChamberAccountStore } from "@/stores/useOpenChamberAccountStore";
+import { accountActions, useOpenChamberAccountStore } from "@/stores/useOpenChamberAccountStore";
 
+import { translate } from "../../lib/i18n";
 import { select } from "../../state/bind";
 import { useHook } from "../../state/hooks/use-hook";
 import { AccountPage } from "../../ui/account-page";
@@ -57,7 +60,6 @@ const accountPageActions = {
 };
 
 export function AccountPageHost(props: { testID?: string }) {
-  cleanup(connectAccountStore());
   const status = select(useOpenChamberAccountStore, (state) => state.status);
   const loadFailed = select(useOpenChamberAccountStore, (state) => state.loadFailed);
   const accounts = () => {
@@ -65,7 +67,14 @@ export function AccountPageHost(props: { testID?: string }) {
     return current?.available ? current.accounts : [];
   };
   const avatarSource = accountAvatars(accounts);
-  const storage = useHook(() => useAccountStorage(accounts().length > 0));
+  const section = useHook(() => {
+    const storage = useAccountStorage(accounts().length > 0);
+    const keys = storage.keys?.find((entry) => entry.syncs) ?? null;
+    const storageDraft = useAccountStorageDraft(storage.backend, keys);
+    const enrolmentFlows = useEnrolmentFlows(storage, keys);
+    const pendingLink = usePendingAccountLink(keys);
+    return { storage, storageDraft, enrolmentFlows, pendingLink };
+  });
   return (
     <AccountPage
       testID={props.testID}
@@ -74,7 +83,12 @@ export function AccountPageHost(props: { testID?: string }) {
       actions={accountPageActions}
       avatarSource={avatarSource}
       devicesUrl={accountDevicesUrl}
-      storage={storage()}
+      storage={section().storage}
+      storageDraft={section().storageDraft}
+      enrolmentFlows={section().enrolmentFlows}
+      pendingLink={section().pendingLink}
+      failureMessage={(error) => failureText(translate, error)}
+      onStorageSignOut={async (accountId) => { await accountActions.signOut(accountId); }}
     />
   );
 }

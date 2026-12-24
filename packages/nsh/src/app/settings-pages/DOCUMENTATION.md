@@ -7,7 +7,7 @@
 - Pages whose React store is created per settings target (plugins, the skills catalog) use the ambient store on this computer and a store scoped with `captureSettingsDirectory` on a paired machine, as React's `SettingsDirectoryContext` does.
 - MCP: with no server selected the host mounts `McpGrid` with its data; with one selected, `McpPage`. The page's form comes from the selected server as React's hydration builds it. On mount and on a target change with no server selected the host asks `useMcpStore.ensureFresh` for the target's status, the global scope when no checkout is chosen, so the grid shows each server's real runtime state without a press on Refresh. The grid does not load it on its own, as React's grid does not; the status arrives from this page request or from the chat's work status card. A selected server's page refreshes its own status as React's does.
 - Plugins: the host carries React's `PluginEditor` state (draft hydration, the file read, the autosave) and gives the editor model to `PluginsPage`. `openPluginAdd` opens its Add dialog, for the settings view's command.
-- Account: the host holds the account store connection while the page is open (`connectAccountStore`), as React's app does for its lifetime.
+- Account: both app roots hold the account store connection for the app's lifetime (`useAccountStoreConnection` in `testbuild/AppRoot.tsx` and `app/mobile-shell`), as React's `SyncAppEffects` does. Without it the store has no status until the page opens, and Settings does not list Account at all, so the page that would connect it cannot be reached.
 
 ## Unadmitted modules used
 
@@ -25,6 +25,7 @@ On the test-build line these packages/ui modules are imported although `shared-m
 | `components/sections/usage/useUsageMachine.ts` | `usage-host.tsx` |
 | `hooks/useAccountStorage.ts` | `account-host.tsx` (reaches `sync/optimistic.ts` through `lib/account/storage.ts` → `lib/openchamberEvents.ts` → `stores/messageQueueStore.ts`; check-imports reports it as a hot-path reach) |
 | `hooks/useMcpSavedOAuthReconnect.ts` | `mcp-host.tsx` |
+| `hooks/useEnrolmentFlows.ts`, `hooks/usePendingAccountLink.ts` | `account-host.tsx` |
 | `lib/account/accountDevicesUrl.ts` | `account-host.tsx` |
 | `lib/desktop.ts` | `settings-target.ts`, `extensions-host.tsx`, `usage-host.tsx` |
 | `lib/gitApi.ts` | `extensions-host.tsx` |

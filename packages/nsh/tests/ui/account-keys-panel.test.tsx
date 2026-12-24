@@ -79,4 +79,23 @@ describe("AccountKeysPanel", () => {
     expect(app.count("id:account-keys-panel-fork")).toBe(1);
     expect(app.count("id:account-keys-panel-update")).toBe(1);
   });
+
+  test("a storage refresh keeps the shown code and a half-typed recovery kit", async () => {
+    const waiting = "account-keys-panel-waiting";
+    const code = await openUnit("account-keys-panel", {}, { case: waiting, refresh: "true" });
+    await code.press(`id:${waiting}-show-typed`);
+    await code.waitFor(`id:${waiting}-code`);
+    const seen = probeCount(code, `${waiting}:refreshed`);
+    await code.waitUntil(() => probeCount(code, `${waiting}:refreshed`) > seen + 2);
+    expect(code.count(`id:${waiting}-code`)).toBe(1);
+
+    const joining = "account-keys-panel-enrolment";
+    const kit = await openUnit("account-keys-panel", {}, { case: joining, refresh: "true" });
+    const field = `id:${joining}-kit >> label:Recovery kit`;
+    await kit.press(`id:${joining}-with-kit`);
+    await kit.type(field, "K7Q2-M9XD");
+    const before = probeCount(kit, `${joining}:refreshed`);
+    await kit.waitUntil(() => probeCount(kit, `${joining}:refreshed`) > before + 2);
+    expect(kit.value(field)).toBe("K7Q2-M9XD");
+  });
 });

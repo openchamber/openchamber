@@ -34,6 +34,7 @@ import { desktopBridgeFor } from "../desktop";
 import { linkRuntimeKey } from "../desktop/links";
 import { locale } from "../lib/i18n";
 import { bridgePackagesUi } from "../state/app-bridges";
+import { useAccountStoreConnection } from "@/hooks/useAccountStoreConnection";
 import { usePartLoadFailedNotice } from "@/hooks/usePartLoadFailedNotice";
 import { useRoutingSync } from "@/hooks/useRoutingSync";
 import { getRuntimeKey } from "@/lib/runtime-switch";
@@ -92,6 +93,7 @@ export function AppRoot(props: { onShowWired: () => void }) {
   bootLikeReact();
   useHook(() => useRoutingSync());
   useHook(usePartLoadFailedNotice);
+  useHook(useAccountStoreConnection);
   const runtimeEpoch = signal(0);
   effect(() => subscribeRuntimeEndpointChanged(() => runtimeEpoch.update((count) => count + 1)));
   refreshIntegrationRegistries(runtimeEpoch);

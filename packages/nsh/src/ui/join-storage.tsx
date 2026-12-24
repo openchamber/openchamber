@@ -66,7 +66,7 @@ function MatchBlock(props: { match: string; enrolment: Enrolment; busy: boolean;
       >
         {groupedMatch(props.match)}
       </Text>
-      {props.enrolment.matchConfirmed ? null : (
+      <If when={!props.enrolment.matchConfirmed}>
         <Button
           testID={part(props.testID, "match-seen")}
           size="sm"
@@ -74,7 +74,7 @@ function MatchBlock(props: { match: string; enrolment: Enrolment; busy: boolean;
           onPress={props.onMatchSeen}
           label={t("settings.account.storage.code.matchSeen")}
         />
-      )}
+      </If>
     </View>
   );
 }
@@ -131,17 +131,17 @@ export function EnrolmentCodePanel(props: EnrolmentCodePanelProps) {
   const qr = useHook(() => useQrDataUrl(props.enrolment.link ?? null));
   return (
     <View testID={props.testID} class="gap-3 rounded-md bg-tile-inset p-3">
-      {props.enrolment.match ? (
-        <MatchBlock
-          testID={props.testID}
-          match={props.enrolment.match}
-          enrolment={props.enrolment}
-          busy={props.busy}
-          onMatchSeen={props.onMatchSeen}
-        />
-      ) : (
-        <CodeBlock testID={props.testID} enrolment={props.enrolment} qr={props.qr ?? qr()} />
-      )}
+      <If when={props.enrolment.match} else={<CodeBlock testID={props.testID} enrolment={props.enrolment} qr={props.qr ?? qr()} />}>
+        {(match) => (
+          <MatchBlock
+            testID={props.testID}
+            match={match()}
+            enrolment={props.enrolment}
+            busy={props.busy}
+            onMatchSeen={props.onMatchSeen}
+          />
+        )}
+      </If>
       <View class="flex-row flex-wrap items-center justify-between gap-2">
         <Text testID={part(props.testID, "waiting")} class="max-w-full text-[12px] leading-[17px] text-muted-foreground">
           {waiting()}

@@ -2,13 +2,12 @@ import { effect, Image, openUrl, platform, signal, Text, untracked, View } from 
 import type { JSX } from "nsh";
 
 import { accountFailureMessage } from "@/components/sections/account/accountFailure";
-import type { useAccountStorage } from "@/hooks/useAccountStorage";
 import type { AccountStatus, AccountSummary, SignInState } from "@/lib/account/status";
 import type { accountActions } from "@/stores/useOpenChamberAccountStore";
 import { useUIStore } from "@/stores/useUIStore";
 
 import { t, translate } from "../lib/i18n";
-import { AccountStorageSection } from "./account-storage-section";
+import { AccountStorageSection, type AccountStorageSectionProps } from "./account-storage-section";
 import { Button } from "./button";
 import { useConfirmDialog } from "./confirm-dialog";
 import { DeviceFlowCode } from "./device-flow-code";
@@ -26,10 +25,10 @@ export type AccountPageProps = {
   devicesUrl?: (siteUrl: string) => string;
   phone?: boolean;
   phoneNotifications?: JSX.Element;
-  storage?: ReturnType<typeof useAccountStorage>;
   openExternal?: (url: string) => void;
+  onStorageSignOut?: AccountStorageSectionProps["onSignOut"];
   testID?: string;
-};
+} & Pick<AccountStorageSectionProps, "storage" | "storageDraft" | "enrolmentFlows" | "pendingLink" | "failureMessage">;
 
 const nameOf = (account: AccountSummary) => [account.firstName, account.lastName].filter(Boolean).join(" ").trim() || account.email;
 const TILE = "bg-foreground/6 dark:bg-foreground/[4.5%]";
@@ -149,6 +148,7 @@ export function AccountPage(props: AccountPageProps = {}) {
       busy.set(null);
     }
   };
+  const signedIn = () => props.status?.available && props.status.accounts.length > 0 ? props.status.accounts : null;
   const content = () => {
     const status = props.status;
     if (!status) return props.loadFailed ? <Text class={SETTINGS_HELPER_CLASS}>{t("settings.account.loadFailed")}</Text> : null;
@@ -213,22 +213,35 @@ export function AccountPage(props: AccountPageProps = {}) {
           </View>
         </SettingsSection>
         {accounts.length ? (
-          <>
-            <View class={`${SETTINGS_HELPER_CLASS} flex-row`}>
-              <SettingsInlineLink testID={id("machines")} onClick={() => useUIStore.getState().setSettingsPage("remote-instances")}>
-                {t("settings.account.machines.settingsLink")}
-              </SettingsInlineLink>
-            </View>
-            <AccountStorageSection accounts={accounts} storage={props.storage} />
-          </>
+          <View class={`${SETTINGS_HELPER_CLASS} flex-row`}>
+            <SettingsInlineLink testID={id("machines")} onClick={() => useUIStore.getState().setSettingsPage("remote-instances")}>
+              {t("settings.account.machines.settingsLink")}
+            </SettingsInlineLink>
+          </View>
         ) : null}
-        {dialog}
       </>
     );
   };
   return (
     <View testID={props.testID} class="min-h-0 flex-1">
-      <SettingsPageLayout title={t("settings.page.account.title")} namedBySidebar>{content()}</SettingsPageLayout>
+      <SettingsPageLayout title={t("settings.page.account.title")} namedBySidebar>
+        {content()}
+        <If when={signedIn()}>
+          {(accounts) => (
+            <AccountStorageSection
+              testID={id("storage")}
+              accounts={accounts()}
+              storage={props.storage}
+              storageDraft={props.storageDraft}
+              enrolmentFlows={props.enrolmentFlows}
+              pendingLink={props.pendingLink}
+              failureMessage={props.failureMessage}
+              onSignOut={props.onStorageSignOut}
+            />
+          )}
+        </If>
+        {dialog}
+      </SettingsPageLayout>
     </View>
   );
 }

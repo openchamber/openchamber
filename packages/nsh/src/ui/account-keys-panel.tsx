@@ -49,6 +49,7 @@ const NO_STORAGE: AccountStorageView = {
 };
 
 const READY_STATES = new Set<AccountKeys["keys"]>(["ready", "rotating"]);
+const PANEL_STATES = new Set<AccountKeys["keys"]>(["checking", "offline", "needs-setup", "needs-enrolment", "waiting-approval", "ready", "rotating"]);
 
 export function AccountKeysPanel(props: AccountKeysPanelProps) {
   const ownKit = signal<string | null>(null);
@@ -85,95 +86,109 @@ export function AccountKeysPanel(props: AccountKeysPanelProps) {
     if (ready()) props.prompt.finish(true);
   });
 
-  const helper = (content: () => string, dots: boolean) => (
-    <Text testID={props.testID} class={SETTINGS_HELPER_CLASS}>
-      {content()}
-      {dots ? <BusyDots /> : null}
-    </Text>
-  );
-
-  return () => {
+  const loaded = computed(() => {
+    const view = storage();
     const entry = keys();
-    const backend = storage().backend;
-    const accountId = props.prompt.accountId;
-    if (!entry || !backend || ready()) {
-      return storage().loadFailed
-        ? helper(() => t("settings.account.storage.offline"), false)
-        : helper(() => t("settings.account.storage.checking"), true);
-    }
+    return entry && view.backend && !ready() ? { storage: view, backend: view.backend, entry, accountId: entry.accountId } : null;
+  });
+  type Loaded = NonNullable<ReturnType<typeof loaded>>;
+  const act = (task: (at: Loaded) => Promise<void>, onError?: (error: StorageRequestError | null) => void) => {
+    const at = loaded();
+    if (at) void run(() => task(at), onError);
+  };
+  const restore = async (text: string) => {
+    const at = loaded();
+    if (!at) return false;
+    const restored = await run(async () => {
+      at.storage.apply((await at.backend.restore(at.accountId, text)).accounts);
+      return true;
+    });
+    return restored === true;
+  };
+  const draft = () => {
+    const kind = loaded()?.entry.draft;
+    const text = kit();
+    return kind && text ? { kind, kit: text } : null;
+  };
+  const state = computed(() => draft() ? "kit" : loaded()?.entry.keys ?? null);
+  const checking = () => state() === "checking" || (!loaded() && !storage().loadFailed);
+  const offline = () => state() === "offline" || (!loaded() && storage().loadFailed);
+  const problem = () => {
+    const current = state();
+    return current && current !== "kit" && !PANEL_STATES.has(current) ? problemText(translate, current) : null;
+  };
 
-    const currentKit = kit();
-    if (entry.draft && currentKit) {
-      return (
-        <RecoveryKitPanel
-          testID={props.testID}
-          kit={currentKit}
-          kind={entry.draft}
-          email={props.email ?? ""}
-          busy={busy()}
-          error={kitError()}
-          onConfirm={(check: string) => void run(async () => {
-            kitError.set(null);
-            storage().apply((await backend.confirmDraft(accountId, check)).accounts);
-            setKit(null);
-          }, (error: StorageRequestError | null) => kitError.set(failure(error)))}
-          onCancel={() => props.cancelAccountKeysPrompt?.()}
-        />
-      );
-    }
-
-    switch (entry.keys) {
-      case "checking":
-        return helper(() => t("settings.account.storage.checking"), true);
-      case "offline":
-        return helper(() => t("settings.account.storage.offline"), false);
-      case "needs-setup":
-        return (
-          <View testID={props.testID} class="flex-row flex-wrap items-center justify-between gap-3">
-            <Text class="text-[13.5px] leading-[20px] text-foreground">{t("settings.account.storage.setup.description")}</Text>
-            <Button
-              testID={props.testID ? `${props.testID}-setup` : undefined}
-              size="sm"
-              disabled={busy()}
-              onPress={() => void run(async () => {
-                setKit((await backend.beginSetup(accountId)).kit);
-                await storage().reload();
-              })}
-              label={t("settings.account.storage.setup.action")}
-            />
-          </View>
-        );
-      case "needs-enrolment":
-        return (
+  return (
+    <>
+      <If when={checking()}>
+        <Text testID={props.testID} class={SETTINGS_HELPER_CLASS}>{t("settings.account.storage.checking")}<BusyDots /></Text>
+      </If>
+      <If when={offline()}>
+        <Text testID={props.testID} class={SETTINGS_HELPER_CLASS}>{t("settings.account.storage.offline")}</Text>
+      </If>
+      <If when={draft()}>
+        {(shown) => (
+          <RecoveryKitPanel
+            testID={props.testID}
+            kit={shown().kit}
+            kind={shown().kind}
+            email={props.email ?? ""}
+            busy={busy()}
+            error={kitError()}
+            onConfirm={(check: string) => act(async (at) => {
+              kitError.set(null);
+              at.storage.apply((await at.backend.confirmDraft(at.accountId, check)).accounts);
+              setKit(null);
+            }, (error) => kitError.set(failure(error)))}
+            onCancel={() => props.cancelAccountKeysPrompt?.()}
+          />
+        )}
+      </If>
+      <If when={state() === "needs-setup"}>
+        <View testID={props.testID} class="flex-row flex-wrap items-center justify-between gap-3">
+          <Text class="text-[13.5px] leading-[20px] text-foreground">{t("settings.account.storage.setup.description")}</Text>
+          <Button
+            testID={props.testID ? `${props.testID}-setup` : undefined}
+            size="sm"
+            disabled={busy()}
+            onPress={() => act(async (at) => {
+              setKit((await at.backend.beginSetup(at.accountId)).kit);
+              await at.storage.reload();
+            })}
+            label={t("settings.account.storage.setup.action")}
+          />
+        </View>
+      </If>
+      <If when={state() === "needs-enrolment" ? loaded()?.entry : null}>
+        {(entry) => (
           <JoinStorage
             testID={props.testID}
-            keys={entry}
+            keys={entry()}
             busy={busy()}
             canScan={props.enrolmentFlows?.canScan ?? false}
-            onScan={() => void props.enrolmentFlows?.scanToJoin(accountId)}
-            onStartEnrolment={() => void run(async () => {
-              await backend.startEnrolment(accountId);
-              await storage().reload();
+            onScan={() => void props.enrolmentFlows?.scanToJoin(props.prompt.accountId)}
+            onStartEnrolment={() => act(async (at) => {
+              await at.backend.startEnrolment(at.accountId);
+              await at.storage.reload();
             })}
-            onRestore={async (text: string) => (await run(async () => storage().apply((await backend.restore(accountId, text)).accounts))) !== null}
+            onRestore={restore}
           />
-        );
-      case "waiting-approval":
-        return entry.enrolment ? (
+        )}
+      </If>
+      <If when={state() === "waiting-approval" ? loaded()?.entry.enrolment : null}>
+        {(enrolment) => (
           <EnrolmentCodePanel
             testID={props.testID}
-            enrolment={entry.enrolment}
+            enrolment={enrolment()}
             busy={busy()}
-            onMatchSeen={() => void run(async () => storage().apply((await backend.confirmMatchSeen(accountId)).accounts))}
-            onCancel={() => void run(async () => storage().apply((await backend.cancelEnrolment(accountId)).accounts))}
+            onMatchSeen={() => act(async (at) => at.storage.apply((await at.backend.confirmMatchSeen(at.accountId)).accounts))}
+            onCancel={() => act(async (at) => at.storage.apply((await at.backend.cancelEnrolment(at.accountId)).accounts))}
           />
-        ) : null;
-      default:
-        return (
-          <Text testID={props.testID} class="text-[13.5px] leading-[20px] text-status-warning">
-            {problemText(translate, entry.keys)}
-          </Text>
-        );
-    }
-  };
+        )}
+      </If>
+      <If when={problem()}>
+        {(text) => <Text testID={props.testID} class="text-[13.5px] leading-[20px] text-status-warning">{text()}</Text>}
+      </If>
+    </>
+  );
 }

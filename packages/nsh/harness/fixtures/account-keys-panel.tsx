@@ -1,4 +1,4 @@
-import { host, platform, signal, View } from "nsh";
+import { cleanup, host, platform, signal, View } from "nsh";
 
 import type { AccountKeys } from "@/lib/account/storage";
 
@@ -15,6 +15,13 @@ function PanelFrame(props: { state: AccountKeysPanelState }) {
   const failed = host.params.case === "load-failed";
   const keys = signal<AccountKeys[] | null>(failed ? null : allKeys());
   const currentKit = signal(kit ?? null);
+  if (host.params.refresh) {
+    const timer = setInterval(() => {
+      keys.update((entries) => entries?.map((entry) => ({ ...entry, enrolment: entry.enrolment && { ...entry.enrolment } })) ?? null);
+      probe(`${id}:refreshed`)();
+    }, 50);
+    cleanup(() => clearInterval(timer));
+  }
   let setupStarted = false;
   const storage = (): AccountStorageView => ({
     backend: {

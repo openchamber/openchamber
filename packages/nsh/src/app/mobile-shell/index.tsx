@@ -2,6 +2,7 @@ import { computed, effect, platform, signal, untracked, UrlScheme, View } from "
 import { Data } from "openchamber-native";
 
 import { getRegisteredRuntimeAPIs } from "@/contexts/runtimeAPIRegistry";
+import { useAccountStoreConnection } from "@/hooks/useAccountStoreConnection";
 import { useRoutingSync } from "@/hooks/useRoutingSync";
 import { useTerminalSessionKeepalive } from "@/hooks/useTerminalSessionKeepalive";
 import { useDraftRemoteTarget } from "@/lib/locations/useDraftRemoteTarget";
@@ -67,6 +68,7 @@ export function MobileShell(props: MobileShellProps) {
   installPluginPaneHost();
   followFilesystemHome();
   useHook(() => useRoutingSync());
+  useHook(useAccountStoreConnection);
   connectSpacesJourney();
   refreshIntegrationRegistries(memo(() => readableServer() === null ? null : getRuntimeKey()));
   syncSessionList(() => readableServer() !== null);

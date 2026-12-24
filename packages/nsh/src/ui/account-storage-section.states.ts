@@ -12,6 +12,7 @@ export type AccountStorageSectionState = {
 };
 
 export const fixtureKit = "TEST-AAAA-BBBB-CCCC-DDDD-EEEE-FFFF-GGGG-HHHH-IIII";
+export const refusedCheck = "ABCD";
 export const waitingSetupID = "account-storage-section-setup-waits";
 
 function state(
