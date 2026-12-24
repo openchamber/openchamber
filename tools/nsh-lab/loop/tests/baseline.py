@@ -149,15 +149,24 @@ def affected(files, baseline, changes):
             or incomplete(baseline[file])}
 
 
+def naming(landed, changes):
+    """The landed sources that may import an edited file: its name stands in them. The record doesn't know such a new import. One
+    that leads there through a third file is left to the record after the landing."""
+    names = set()
+    for path in map(Path, changes):
+        whole = f"{path.parent.name}/{path.name}"  # Every unit has a `react.dark.layout.json`.
+        names.add(re.escape(whole if path.suffix not in SCRIPTS else path.parent.name if path.stem == "index" else path.name.split(".")[0]))
+    named = re.compile(rf"""["'`/](?:{"|".join(sorted(names))})(?:\.\w+)*["'`]""") if names else None
+    return {path for path in landed if named and path.endswith(SCRIPTS) and Path(path).is_file() and named.search(Path(path).read_text(errors="replace"))}
+
+
 def borrow(files, recorded, landed, changes):
     """For a tip without a record, from the nearest recorded commit: the results that still hold on the tip, the tests that
     `changes` can reach, and the tests nothing is known about because what landed since changed something they read."""
     landed = landed - RUNNER
     rows = {file: recorded[file] for file in files - affected(files, recorded, landed)}
-    # Rust and the lab import no TypeScript, so what they changed cannot have led an edit to more tests.
-    imports = {path for path in landed if not path.startswith(("packages/nsh/ext/", "tools/nsh-lab/"))}
     own = {file for file in changes if file not in recorded and file not in landed}
-    return rows, affected(files, recorded, changes) | affected(files, recorded, imports), files - rows.keys() - own
+    return rows, affected(files, recorded, changes) | affected(files, recorded, naming(landed, changes)), files - rows.keys() - own
 
 
 def incomplete(row):

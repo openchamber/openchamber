@@ -291,10 +291,25 @@ class BorrowTests(unittest.TestCase):
         return set(rows), reached, unknown
 
     def test_only_files_that_the_landings_left_alone_are_compared(self):
-        self.assertEqual(self.borrow(["b.ts"], ["a.ts"]), ({"a", "c"}, {"a", "b"}, {"b"}))
+        self.assertEqual(self.borrow(["b.ts"], ["a.ts"]), ({"a", "c"}, {"a"}, {"b"}))
+
+    def test_a_landed_source_that_may_import_the_edit_brings_its_tests(self):
+        """The record is older than that import."""
+        layout, before = "units/dialog/react.dark.layout.json", os.getcwd()
+        with tempfile.TemporaryDirectory() as folder:
+            os.chdir(folder)
+            self.addCleanup(os.chdir, before)
+            Path("c.ts").write_text("export {}")
+            for text, edit, found in (('import x from "./a"', "a.ts", {"a", "b"}), ('import x from "~/ui/a.js"', "a.ts", {"a", "b"}), ("the a in a comment", "a.ts", {"a"}),
+                                      ('import x from "../ui/list"', "ui/list/index.ts", {"b"}), (f'import x from "../../{layout}"', layout, {"b"}),
+                                      (f'import x from "../../{layout}"', layout.replace("dialog", "menu"), set())):
+                Path("b.ts").write_text(text)
+                self.assertEqual(self.borrow(["b.ts", "c.ts", "gone.ts", "theme.json"], [edit])[1], found, text)
+            os.chdir(before)
 
     def test_landed_rust_makes_everything_unknown_and_selects_nothing_more(self):
-        self.assertEqual(self.borrow(["packages/nsh/ext/a.rs"], ["a.ts"]), (set(), {"a"}, {"a", "b", "c"}))
+        for landed in ("packages/nsh/ext/a.rs", "packages/nsh/patches/nsh/0001.patch", "bun.lock"):
+            self.assertEqual(self.borrow([landed], ["a.ts"]), (set(), {"a"}, {"a", "b", "c"}))
 
     def test_a_test_from_a_landing_is_unknown_and_the_authors_own_is_not(self):
         self.assertEqual(self.borrow(["landed"], ["mine"], ("a", "landed", "mine")), ({"a"}, {"landed", "mine"}, {"landed"}))

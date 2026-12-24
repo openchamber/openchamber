@@ -1,6 +1,6 @@
 # NSH headless tests on BB
 
-From a landing copy, run `loop test` for the 40 affected files closest to your edit, `loop test tests/ui/button.test.tsx` for one file, `loop test --wide` for every affected file or `loop test --all` for a full run. The command says how many files it left out. The record after your landing runs those once. Paths may also start with `packages/nsh/`. While the tip has no baseline yet, `loop test` [compares with the last record before it](#a-tip-without-a-record).
+From a landing copy, run `loop test` for the affected files closest to your edit, 40 at most, `loop test tests/ui/button.test.tsx` for one file, `loop test --wide` for every affected file or `loop test --all` for a full run. The command says how many files it left out. The record after your landing runs those once. Paths may also start with `packages/nsh/`. While the tip has no baseline yet, `loop test` [compares with the last record before it](#a-tip-without-a-record).
 
 | Label | Meaning | Exit code |
 | --- | --- | --- |
@@ -46,9 +46,9 @@ Each test file has its own native test host, bytecode and source maps. The bundl
 
 A tip that was skipped never gets a record, and a copy can stay on it. A new tip has none until its record is done. `loop test` then compares with the last recorded commit before it. A result from there counts only for a test file that nothing landed in between can reach, by the same rule that selects affected tests. Every failure in the other files is `UNKNOWN`, also one that the older record shows, and `loop test` ends with 1 as for a new failure. `loop update` gives them a verdict, or the record once it is there.
 
-`loop test` without files also runs the tests that landed changes reach, because the older record doesn't know what those import now. It adds tests that the record doesn't have too. Landed Rust selects no further tests, but makes all verdicts `UNKNOWN`. Only `.rs` files under `ext/openchamber-native/src/sync` and `src/transcript` are narrower: tests whose bundle doesn't import `openchamber-native` keep their verdicts. A test file that only you added is judged as usual.
+`loop test` without files also runs the tests of a landed source in which the name of an edited file stands, because the older record doesn't know what that source imports now. A new import that leads to the edit through a third file escapes this; the record after your landing runs those tests. It adds tests that the record doesn't have too. Landed Rust, engine patches or data select no further tests, but can make all verdicts `UNKNOWN`. Only `.rs` files under `ext/openchamber-native/src/sync` and `src/transcript` are narrower: tests whose bundle doesn't import `openchamber-native` keep their verdicts. A test file that only you added is judged as usual.
 
-The command ends with 4 and asks for `loop update`, or to wait for the record, when there is no earlier record, and without files also when something landed that every test depends on, such as `bun.lock`, the engine patches or the translations: the whole suite would run without a verdict. Named files still run then.
+The command ends with 4 and asks for `loop update`, or to wait for the record, when there is no earlier record, and without files also when both your edit and something landed reach every test, such as `bun.lock` or the translations: the whole suite would run without a verdict. Named files still run then.
 
 ## A test in an archived place
 

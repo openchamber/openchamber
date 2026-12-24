@@ -148,7 +148,7 @@ class LostTests(unittest.TestCase):
         for code in (0, 1, -signal.SIGABRT, -signal.SIGSEGV):
             check_killed(SimpleNamespace(returncode=code), "test host")
 
-    def play(self, *rounds, arguments=("a.test.ts",), baseline=True, tip="a" * 40, landed=None, state="skipped"):
+    def play(self, *rounds, arguments=("a.test.ts",), baseline=True, tip="a" * 40, landed=None, state="skipped", changes=()):
         """Runs main() with one test file that ends as `rounds` say. With `landed` the tip has no record, and those paths changed
         since the record of commit b. `state` says whether its own was skipped or is still to come."""
         passed = dict(name="press", status="Passed", failure=None)
@@ -161,7 +161,7 @@ class LostTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()) as out:
             before = {"packages/nsh/a.test.ts": dict(results=[passed], deps=[])} if baseline is True else baseline or {}
-            (Path(folder) / "changes.json").write_text("[]")
+            (Path(folder) / "changes.json").write_text(json.dumps(changes))
             nearest = {}
             if landed is not None:
                 mark = Path(folder) / "tips" / tip / state
@@ -220,8 +220,8 @@ class LostTests(unittest.TestCase):
 
     def test_a_skipped_tip_starts_no_full_run_without_a_verdict(self):
         rows = {"packages/nsh/a.test.ts": dict(results=[dict(name="press", status="Passed", failure=None)], deps=[])}
-        for landed, code in ((["bun.lock"], 4), (["packages/nsh/patches/1.patch"], 4), (["packages/nsh/ext/a.rs"], 0)):
-            found, text = self.play(arguments=("--affected",), baseline=rows, landed=landed)
+        for landed, changes, code in ((["bun.lock"], ["bun.lock"], 4), (["bun.lock"], ["packages/nsh/other.ts"], 0), (["packages/nsh/ext/a.rs"], ["packages/nsh/other.ts"], 0)):
+            found, text = self.play(arguments=("--affected",), baseline=rows, landed=landed, changes=changes)
             self.assertEqual(found, code, landed)
             self.assertEqual("run loop update" in text, code == 4)
         self.assertEqual(self.play("bad", baseline=rows, landed=["bun.lock"])[0], 1)
@@ -235,7 +235,7 @@ class LostTests(unittest.TestCase):
         self.assertIn("has no record yet. Comparing with bbbbbbbbbb", text)
         self.assertIn(f"\nKNOWN {file}", text)
         self.assertEqual(self.play("bad", baseline=rows, landed=["packages/nsh/read.ts"], state="record.json")[0], 1)
-        code, text = self.play(arguments=("--affected",), baseline=rows, landed=["bun.lock"], state="record.json")
+        code, text = self.play(arguments=("--affected",), baseline=rows, landed=["bun.lock"], state="record.json", changes=["bun.lock"])
         self.assertEqual(code, 4)
         self.assertIn("or wait. Its record has not started yet", text)
         self.assertNotIn("run loop update", text)
