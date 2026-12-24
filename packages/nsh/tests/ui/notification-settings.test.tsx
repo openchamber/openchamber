@@ -53,6 +53,15 @@ describe("NotificationSettings", () => {
     expect(app.texts()).toContain(t("settings.notifications.page.delivery.permissionGrantedButDisabled"));
   });
 
+  test("muting mobile push while the desktop is active is kept in the shared settings", async () => {
+    const app = await openUnit(P);
+    const row = `id:${BASE}-desktop-active`;
+    const before = app.accessibility(row)?.pressed;
+    await app.press(row);
+    await app.waitUntil(() => app.accessibility(row)?.pressed !== before);
+    expect(app.accessibility(`id:notification-settings-narrow-desktop-active`)?.pressed).toBe(app.accessibility(row)?.pressed);
+  });
+
   test("the push switch subscribes once", async () => {
     const app = await openUnit(P);
     await app.press(`id:${BASE}-push-enable`);

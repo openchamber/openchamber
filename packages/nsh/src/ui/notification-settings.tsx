@@ -291,6 +291,18 @@ export function NotificationSettings(props: NotificationSettingsProps) {
             }
           />
 
+          {!isVSCode() ? (
+            <SettingsCheckboxRow
+              testID={part(props.testID, "desktop-active")}
+              settingsItem="notifications.desktop-active"
+              checked={ui().suppressMobilePushWhileDesktopActive}
+              onChange={(checked: boolean) => snapshot(useUIStore).setSuppressMobilePushWhileDesktopActive(checked)}
+              label={t("settings.notifications.desktopActive.label")}
+              ariaLabel={t("settings.notifications.desktopActive.label")}
+              info={t("settings.notifications.desktopActive.info")}
+            />
+          ) : null}
+
           {showEvents() && !isNativeApp() ? (
             <>
               <SettingsCheckboxRow
@@ -435,7 +447,7 @@ export function NotificationSettings(props: NotificationSettingsProps) {
             </Text>
           }
         >
-          <SettingsTwoColumn class="gap-2">
+          <SettingsTwoColumn class="gap-2 md:grid-cols-2 md:gap-3 lg:gap-3">
             {templateEvents().map((event) => (
               <View testID={part(props.testID, `template-${event}`)} class="p-2">
                 <SettingsGroupTitle class="capitalize">{templateLabel(event)}</SettingsGroupTitle>
