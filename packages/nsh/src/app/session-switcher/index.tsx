@@ -10,6 +10,7 @@ import type { ProjectEntry } from "@/lib/api/types";
 import { toastContextFileOpenFailure, validateContextFileOpen } from "@/lib/contextFileOpenGuard";
 import { guestSessionActions, type GuestActionEntry } from "@/lib/guests/actions";
 import { guestPackageIconSrc, resolveGuestIconName } from "@/lib/guests/icon";
+import { guardGuestPageLeave } from "@/lib/guests/page-dirty";
 import { runGuestSessionAction } from "@/lib/guests/session-action";
 import { useGuestsStore } from "@/lib/guests/store";
 import { showOpenCodeStatus } from "@/lib/openCodeStatus";
@@ -68,6 +69,7 @@ import { MobileSessionSwitcher } from "../../ui/mobile-session-switcher";
 import { OpenCodeStatusDialog } from "../../ui/opencode-status/opencode-status-dialog";
 import type { HeapSnapshotState } from "../../ui/opencode-status/opencode-status.states";
 import { SessionSwitcherDropdown } from "../../ui/session-switcher-dropdown";
+import { copySessionLink } from "../../ui/session-menu-actions";
 import { toast } from "../../ui/toast";
 import type { SessionSwitcherSources } from "../../ui/session-switcher-dropdown";
 import { translateUi } from "../../lib/i18n/ui-translate";
@@ -374,6 +376,16 @@ function paletteCommands(isMobile: boolean, overviewAvailable: boolean): Palette
       onSelect: copyCurrentSessionId,
     },
     {
+      id: "copy-session-link",
+      secondary: true,
+      title: t("commandPalette.item.copySessionLink"),
+      icon: "link",
+      onSelect: () => {
+        const sessionId = currentSession();
+        if (sessionId) void copySessionLink(sessionId);
+      },
+    },
+    {
       id: "open-archive",
       secondary: true,
       title: t("commandPalette.item.openArchive"),
@@ -461,7 +473,7 @@ export function CommandPalette(props: CommandPaletteProps) {
     const guestIcons = new Map(guests.map((guest) => [guest.id, guest.icon]));
     return [
       ...(hasSession ? guestSessionActions(actions).map((entry): PaletteCommand => ({
-        id: `extension-action:${entry.guest.id}:${entry.action.id}`,
+        id: `extension-action:${entry.nodeId ?? "local"}:${entry.guest.id}:${entry.action.id}`,
         secondary: true,
         title: entry.action.label,
         detail: entry.guest.name,
@@ -469,21 +481,21 @@ export function CommandPalette(props: CommandPaletteProps) {
         guestIcon: { icon: entry.icon, iconSrc: entry.iconSrc },
         onSelect: () => runSessionAction(entry),
       })) : []),
-      ...guestCommands.map(({ guestId, guestName, command }): PaletteCommand => {
-        const icon = guestIcons.get(guestId) ?? "";
+      ...guestCommands.map(({ guestId, guestName, command, nodeId }): PaletteCommand => {
+        const icon = nodeId ? "" : guestIcons.get(guestId) ?? "";
         return {
-          id: `extension-command:${guestId}:${command.name}`,
+          id: `extension-command:${nodeId ?? "local"}:${guestId}:${command.name}`,
           secondary: true,
           title: `/${command.name}`,
           detail: guestName,
           keywords: `${guestName} ${command.description ?? ""}`,
           guestIcon: { icon: resolveGuestIconName(icon), iconSrc: guestPackageIconSrc(guestId, icon, authenticatedAsset) },
-          onSelect: () => {
+          onSelect: () => guardGuestPageLeave(() => {
             const ui = snapshot(useUIStore);
             ui.setSettingsDialogOpen(false);
             ui.closeMainSurfaces();
             snapshot(useInputStore).setPendingInputText(command.name, "slash-command");
-          },
+          }),
         };
       }),
     ];

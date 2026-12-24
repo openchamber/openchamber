@@ -14,6 +14,8 @@
 - `ChatColumn` (`src/app/chat`) as the layout's `body`, in place of the layout's own `ChatContainer` below the header: the native transcript, the composer slot (`renderComposer`, by default the chat column's `ComposerHost` for the session), return to parent, search and the timeline dialog. "Return to parent" opens the parent in the mini chat itself.
 - `sessionSwitcher` for the header's switcher: the list is `sessionSwitcherSources` (`src/app/session-switcher`) over the global sessions store and the native session and Git lists (`switcherNative`, or `Workspace` once per mount). React's mini window runs its own stores, so its switcher opens, marks the current session and picks inside that window only. The native windows share one set of stores, so the window keeps its own open state, marks its own session and opens a picked session in itself instead of writing `isSessionDropdownOpen` and `setCurrentSession`, which drive the main window.
 
+The chat it shows is marked viewed while the window is open (`followViewedChat` in `app/viewed-chats.ts`), focused or not, as React's mini window does.
+
 ## Not filled yet
 
 - `contextUsage`: `buildSessionContextUsage` needs the session's messages with their token counts (`useSessionMessages`, sync context) and `useContextWindowLimits`; neither is admitted, and the native `MessageShell` carries no tokens.

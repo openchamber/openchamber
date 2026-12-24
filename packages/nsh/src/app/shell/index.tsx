@@ -109,6 +109,7 @@ import { OverviewHost } from "./overview";
 import { useProjectActionsRunner } from "./project-actions";
 import type { ProjectActionScope } from "./project-actions";
 import { sessionMenuPlacements } from "./session-menu-placement";
+import { MachineWorkHost } from "./machine-work-host";
 import { SessionDialogsHost } from "./session-dialogs-host";
 
 type SidebarFold = { current: SidebarFoldReason | null };
@@ -448,6 +449,7 @@ export function AppShell(props: AppShellProps) {
       {projectActionsDialogOpen() ? <ProjectActionsDialog runner={actionRunner()} runStartedByAgentByActionId={actionAgentBadges()} /> : null}
       <SharedTrustConfirmHost />
       <ErrorBoundary><AccountConsentHost testID={part(props.testID, "account-consent")} /></ErrorBoundary>
+      <ErrorBoundary><MachineWorkHost testID={part(props.testID, "machine-work")} /></ErrorBoundary>
       <ErrorBoundary><SessionDialogsHost testID={part(props.testID, "session-dialogs")} /></ErrorBoundary>
       <TitlebarLeftControls
         testID={part(props.testID, "titlebar")}

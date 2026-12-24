@@ -12,6 +12,7 @@ import { ChatColumn } from "../chat/ChatColumn";
 import { sessionSwitcherSources, switcherNative } from "../session-switcher";
 import type { SwitcherNative } from "../session-switcher";
 import type { ChatComposerInput } from "../chat/ChatColumn";
+import { followViewedChat } from "../viewed-chats";
 import { ChildOpensHere } from "../surfaces/open-child";
 import { findSession, isChatContext, resolveSessionPlace, samePlace, UNAVAILABLE_AFTER_MS } from "./mini-chat-data";
 import type { MiniChatData } from "./mini-chat-data";
@@ -46,6 +47,11 @@ export function MiniChatView(props: MiniChatViewProps & { data: MiniChatData }) 
     },
     (a, b) => a === b || (!!a && !!b && a.title === b.title && a.directory === b.directory),
   );
+  const viewed = memo(() => {
+    const shown = directory();
+    return shown ? { sessionId: sessionId(), directory: shown } : null;
+  }, (a, b) => a?.sessionId === b?.sessionId && a?.directory === b?.directory);
+  followViewedChat(viewed, () => true);
   const chatContext = memo(() => isChatContext(sessionDirectory(), data.home()));
   const place = memo(
     () => resolveSessionPlace({

@@ -40,6 +40,7 @@ import { TabDragOutContext, ZoneDragContext } from "../../ui/zone-drag";
 import type { TabDragOut } from "../../ui/zone-drag";
 import { LeadSurface } from "../lead/lead-panel";
 import { ReceivedPagesSurface, WorkflowsSurface } from "../surfaces";
+import { followViewedChat } from "../viewed-chats";
 import { guestTabsOf, keptGuestPanes, seenGuestTabs } from "./guest-panes";
 import { BrowserPanel } from "../browser";
 import { RegisterFileTabClose, type CloseFileTabs } from "../files/tab-close";
@@ -232,6 +233,7 @@ export function ContextPanelScreen(props: ContextPanelScreenProps) {
     const sessionId = tab?.mode === "chat" ? getSessionIDFromDedupeKey(tab.dedupeKey) : null;
     return sessionId ? { sessionId, directory: tab?.targetDirectory ?? directory() } : null;
   }, (a, b) => a?.sessionId === b?.sessionId && a?.directory === b?.directory);
+  followViewedChat(memo(() => (isOpen() ? chatTab() : null)));
   const chatContent = () => {
     const chat = chatTab();
     return chat ? untracked(() => <ChatSurface sessionId={chat.sessionId} directory={chat.directory} panelDirectory={directory} testID={props.testID ? `${props.testID}-chat` : undefined} />) : undefined;

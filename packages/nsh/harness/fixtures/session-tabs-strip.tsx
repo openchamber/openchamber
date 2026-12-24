@@ -25,6 +25,7 @@ import {
   sessionTabsTabIds,
 } from "../../src/ui/session-tabs-strip.states";
 import { probe } from "../probe";
+import { bridgeUnitContexts } from "../unit-bridges";
 
 let prepared = false;
 
@@ -74,6 +75,7 @@ function activateSessionTabByIndex(index: number) {
 
 export function SessionTabsStripFixture() {
   if (host.params.reportPlatform) probe(`platform:${platform.os}`)();
+  bridgeUnitContexts(SESSION_TABS_DIRECTORY);
   prepare();
   const entities = select(useGlobalSessionsStore, (state) => state.entityById);
 

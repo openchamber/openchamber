@@ -25,6 +25,17 @@ import { contextSessionMenuSlots } from "./session-menu-slots";
 import type { SessionMenuSlots } from "./session-menu-slots";
 import { SessionProjectIcon } from "./session-project-icon";
 import type { SessionProjectMark } from "./session-project-icon";
+import { ProjectPicture } from "./project-picture";
+import {
+  activateSessionTab,
+  closeSessionTab,
+  openTabInSidePanel,
+  registerTabCloseTarget,
+  sessionTabScope,
+  toggleTabRead,
+  useSessionTabsWiring,
+  useSessionTabWiring,
+} from "./session-tab-wiring";
 import { Tooltip } from "./tooltip";
 import { TooltipPressable } from "./tooltip-hold";
 
@@ -85,6 +96,7 @@ type TabItemProps = {
   dragOffset: number | undefined;
   strip: SessionTabsStripProps;
   activeFill: () => string;
+  closeTabShortcut: string | undefined;
   onSelect: (tab: SessionTab) => void;
   onPin: (id: string) => void;
   onClose: (id: string) => void;
@@ -96,8 +108,6 @@ type TabItemProps = {
   children?: JSX.Element;
   testID?: string;
 };
-
-const NO_PROJECT_MARK: SessionProjectMark = { kind: "none" };
 
 const touch = platform.idiom === "phone" || platform.idiom === "pad";
 const TITLE_CLASS = "max-w-full text-start text-[13px] font-medium leading-[16px]";
@@ -128,15 +138,20 @@ function SessionTabItem(props: TabItemProps) {
   const id = () => props.tab.id;
   const title = () => props.tab.session.title?.trim() || t("sessions.sidebar.session.untitled");
   const directory = () => resolveGlobalSessionDirectory(props.tab.session);
-  const isAiRenaming = () => props.strip.isAiRenamePending?.(id(), directory()) ?? false;
-  const turnActivity = () => props.strip.sessionTurnActivity?.(id()) ?? null;
+  const wiring = useSessionTabWiring(() => props.tab.session);
+  const isAiRenaming = () => props.strip.isAiRenamePending ? props.strip.isAiRenamePending(id(), directory()) : wiring.aiRenaming();
+  const turnActivity = () => props.strip.sessionTurnActivity ? props.strip.sessionTurnActivity(id()) : wiring.activity();
   const isStreaming = () => turnActivity() !== null;
   const isFailed = () => !isStreaming() && props.tab.session.outcome === "failed";
-  const pendingRequest = () => props.strip.pendingRequest?.(id()) ?? null;
-  const isUnread = () => props.strip.isSessionUnread?.(id()) ?? false;
-  const markedUnread = () => props.strip.isSessionMarkedUnread?.(id()) ?? false;
+  const pendingRequest = () => props.strip.pendingRequest ? props.strip.pendingRequest(id()) : wiring.pendingRequest();
+  const isUnread = () => props.strip.isSessionUnread ? props.strip.isSessionUnread(id()) : wiring.unread();
+  const markedUnread = () => props.strip.isSessionMarkedUnread ? props.strip.isSessionMarkedUnread(id()) : wiring.markedUnread();
   const showUnread = () => isUnread() && (!props.isActive || markedUnread()) && !isStreaming();
   const showDot = () => isStreaming() || isFailed() || showUnread();
+  const projectMark = () => props.strip.sessionProjectMark
+    ? props.strip.sessionProjectMark(directory(), props.tab.session.projectID || null)
+    : wiring.projectMark();
+  const picture = computed(() => (props.strip.sessionProjectMark ? null : wiring.project()));
   const leadAvatar = computed(() => getLeadAvatar(props.tab.session));
   const tabShortcut = () => props.strip.tabShortcut?.(props.tabNumber);
   const hovered = signal(false);
@@ -181,12 +196,12 @@ function SessionTabItem(props: TabItemProps) {
       return;
     }
     if (event.modifiers.alt) {
-      props.strip.toggleSessionRead?.(id(), isUnread());
+      (props.strip.toggleSessionRead ?? toggleTabRead)(id(), isUnread());
       return;
     }
     const dir = directory();
     if (event.modifiers.shift && dir && props.strip.vscodeRuntime !== true) {
-      props.strip.openSessionInSidePanel?.(id(), dir, title());
+      (props.strip.openSessionInSidePanel ?? openTabInSidePanel)(id(), dir, title());
       return;
     }
     if (!props.isActive) props.onSelect(props.tab);
@@ -254,7 +269,14 @@ function SessionTabItem(props: TabItemProps) {
               <View class="flex min-w-0 flex-1 items-center">
                 <View class="relative me-1.5 size-3.5 shrink-0 items-center justify-center">
                   <View class="size-3.5 items-center justify-center" style={{ opacity: showControls() ? 0 : 1 }}>
-                    <SessionProjectIcon mark={props.strip.sessionProjectMark?.(directory(), props.tab.session.projectID || null) ?? NO_PROJECT_MARK} />
+                    {() => {
+                      const owner = picture();
+                      return owner?.iconImage ? (
+                        <View class="size-3.5 items-center justify-center overflow-hidden rounded-[3px]" style={{ backgroundColor: owner.iconBackground ?? undefined }}>
+                          <ProjectPicture project={owner} fallback={<SessionProjectIcon mark={projectMark()} />} />
+                        </View>
+                      ) : <SessionProjectIcon mark={projectMark()} />;
+                    }}
                   </View>
                   {!props.suppressControls ? (
                     <Tooltip
@@ -264,7 +286,7 @@ function SessionTabItem(props: TabItemProps) {
                       content={
                         <TooltipLabelWithShortcut
                           label={t("header.sessionTabs.closeTab")}
-                          shortcut={props.isActive ? props.strip.closeTabShortcut : undefined}
+                          shortcut={props.isActive ? props.closeTabShortcut : undefined}
                         />
                       }
                     >
@@ -341,6 +363,8 @@ function SessionTabItem(props: TabItemProps) {
 
 export function SessionTabsStrip(props: SessionTabsStripProps) {
   const activeFill = useActiveTabFill();
+  const wiring = useSessionTabsWiring();
+  const closeTab = (id: string) => (props.closeSessionTab ?? closeSessionTab)(id);
   const tabIds = select(useSessionTabsStore, (state) => state.tabIds);
   const previewTabId = select(useSessionTabsStore, (state) => state.previewTabId);
   const currentSessionId = select(useSessionUIStore, (state) => state.currentSessionId);
@@ -361,7 +385,7 @@ export function SessionTabsStrip(props: SessionTabsStripProps) {
   effect(() => {
     const tabsStore = snapshot(useSessionTabsStore);
     const sessionId = currentSessionId();
-    const members = props.multiRunMemberIds?.(sessionId) ?? [];
+    const members = props.multiRunMemberIds ? props.multiRunMemberIds(sessionId) : wiring.runMembers();
     if (!perWorkspace()) {
       tabsStore.enterScope(GLOBAL_SESSION_TAB_SCOPE, () => []);
     } else {
@@ -369,9 +393,9 @@ export function SessionTabsStrip(props: SessionTabsStripProps) {
       const runtimeKey = getRuntimeKey();
       const chatDraft = !sessionId && draftOpen() && draftIsChat();
       const dir = sessionId ? currentSessionDirectory() : draftOpen() && !draftIsChat() ? draftDirectory() ?? draftProjectPath() : null;
-      const scopes = props.tabScope;
-      const scope = !scopes ? null : chatDraft ? scopes.chats(runtimeKey) : scopes.forDirectory(runtimeKey, dir ?? null);
-      if (!scope || !scopes) return;
+      const scopes = props.tabScope ?? sessionTabScope;
+      const scope = chatDraft ? scopes.chats(runtimeKey) : scopes.forDirectory(runtimeKey, dir ?? null);
+      if (!scope) return;
       tabsStore.enterScope(scope, () =>
         scopes.seed(
           dir ?? null,
@@ -399,30 +423,30 @@ export function SessionTabsStrip(props: SessionTabsStripProps) {
   };
 
   const handleClose = (id: string) => {
-    props.closeSessionTab?.(id);
+    closeTab(id);
   };
 
   const showDraftTab = () => !currentSessionId() && draftOpen();
   const draftFirstLine = () => {
     const draftId = workDraftId();
     if (!showDraftTab() || !draftId) return "";
-    const text = props.draftText?.(draftId) ?? "";
+    const text = props.draftText ? props.draftText(draftId) : wiring.draftText(draftId);
     return text.split(/\r?\n/).find((line) => line.trim())?.trim() ?? "";
   };
 
   const openNewSessionHere = () => {
     const { currentSessionId: openId, newSessionDraft, openNewSessionDraft } = snapshot(useSessionUIStore);
-    const dir = openId ? props.currentDirectory ?? null : newSessionDraft.directoryOverride;
+    const dir = openId ? props.currentDirectory ?? wiring.currentDirectory() : newSessionDraft.directoryOverride;
     openNewSessionDraft(dir ? { directoryOverride: dir } : undefined);
   };
 
-  const hasClosableTab = () => tabs().some((tab) => tab.id === currentSessionId()) || (showDraftTab() && tabs().length > 0);
+  const hasClosableTab = computed(() => tabs().some((tab) => tab.id === currentSessionId()) || (showDraftTab() && tabs().length > 0));
   effect(() => {
-    if (!hasClosableTab() || !props.registerCloseTabTarget) return;
-    return props.registerCloseTabTarget(() => {
+    if (!hasClosableTab()) return;
+    return (props.registerCloseTabTarget ?? registerTabCloseTarget)(() => {
       const id = snapshot(useSessionUIStore).currentSessionId;
-      if (id) props.closeSessionTab?.(id);
-      else props.activateSessionTabByIndex?.(-1);
+      if (id) closeTab(id);
+      else (props.activateSessionTabByIndex ?? activateSessionTab)(-1);
     });
   });
 
@@ -502,6 +526,8 @@ export function SessionTabsStrip(props: SessionTabsStripProps) {
 
   const showPendingTab = () => Boolean(currentSessionId()) && !tabs().some((tab) => tab.id === currentSessionId());
 
+  const tabIndex = (id: string) => tabs().findIndex((tab) => tab.id === id);
+
   const separatorBefore = (index: number) => {
     const list = tabs();
     const tab = list[index];
@@ -540,18 +566,19 @@ export function SessionTabsStrip(props: SessionTabsStripProps) {
             class="flex h-full flex-none items-center gap-1.5"
             onLayout={({ bounds }) => content.set(bounds.size.width)}
           >
-            {tabs().map((tab, index) => (
+            <Each of={tabs()} key={(tab) => tab.id}>{(tab) => (
               <SessionTabItem
-                testID={part(props.testID, `tab-${tab.id}`)}
-                tab={tab}
-                tabNumber={index + 1}
-                isActive={tab.id === currentSessionId()}
-                isPreview={tab.id === previewTabId()}
-                suppressControls={tab.id === currentSessionId() && props.suppressActiveTabControls === true}
-                separator={separatorBefore(index)}
-                dragOffset={drag()?.id === tab.id ? drag()?.offset : undefined}
+                testID={part(props.testID, `tab-${tab().id}`)}
+                tab={tab()}
+                tabNumber={tabIndex(tab().id) + 1}
+                isActive={tab().id === currentSessionId()}
+                isPreview={tab().id === previewTabId()}
+                suppressControls={tab().id === currentSessionId() && props.suppressActiveTabControls === true}
+                separator={separatorBefore(tabIndex(tab().id))}
+                dragOffset={drag()?.id === tab().id ? drag()?.offset : undefined}
                 strip={props}
                 activeFill={activeFill}
+                closeTabShortcut={props.closeTabShortcut ?? wiring.closeShortcut()}
                 onSelect={handleSelect}
                 onPin={(id) => snapshot(useSessionTabsStore).pinTab(id)}
                 onClose={handleClose}
@@ -567,9 +594,9 @@ export function SessionTabsStrip(props: SessionTabsStripProps) {
                 onDragMove={(id, dragOffset) => drag.set({ id, offset: dragOffset })}
                 onDragEnd={finishDrag}
               >
-                {tab.id === currentSessionId() ? props.children : undefined}
+                {tab().id === currentSessionId() ? props.children : undefined}
               </SessionTabItem>
-            ))}
+            )}</Each>
             {showDraftTab() ? (
               <View
                 testID={part(props.testID, "draft")}
@@ -605,7 +632,7 @@ export function SessionTabsStrip(props: SessionTabsStripProps) {
       <Tooltip
         side="bottom"
         sideOffset={6}
-        content={<TooltipLabelWithShortcut label={t("sessions.sidebar.header.actions.newSession")} shortcut={props.newChatShortcut} />}
+        content={<TooltipLabelWithShortcut label={t("sessions.sidebar.header.actions.newSession")} shortcut={props.newChatShortcut ?? wiring.newChatShortcut()} />}
       >
         <TooltipPressable
           testID={part(props.testID, "new")}

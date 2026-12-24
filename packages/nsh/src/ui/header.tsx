@@ -15,6 +15,7 @@ import { HeaderPlaceMark } from "./header-place-mark";
 import { HeaderProjectControls } from "./header-project-controls";
 import type { HeaderProjectControlsProps } from "./header-project-controls";
 import { HeaderSessionActionsMenuItems, type HeaderSessionActionsMenuItemsProps } from "./header-session-actions-menu-items";
+import { Icon } from "./icon";
 import { icons } from "./icons";
 import { MoveSessionDialog } from "./move-session-dialog";
 import { SessionMenuItemHint } from "./session-menu-item-hint";
@@ -268,6 +269,7 @@ export function Header(props: HeaderProps = {}) {
 
   const menuItems = (sessionId: string, open: boolean, slots: typeof dropdownSessionMenuSlots, onRename: () => void) => (
     <HeaderSessionActionsMenuItems
+      testID={part(props.testID, "session-menu")}
       sessionId={sessionId}
       listedSession={props.listedSessionById?.(sessionId)}
       open={open}
@@ -283,7 +285,10 @@ export function Header(props: HeaderProps = {}) {
   const tabMenu = (args: SessionTabMenuArgs) => (
     <>
       <SessionMenuItemHint hint={t("sessions.sidebar.session.menuHint.closeOtherTabs")}>
-        <DropdownMenuItem label={t("header.sessionTabs.closeOtherTabs")} onSelect={args.closeOtherTabs} icon="close-circle" />
+        <DropdownMenuItem accessibilityLabel={t("header.sessionTabs.closeOtherTabs")} onSelect={args.closeOtherTabs}>
+          <Icon name="close-circle" class="me-1 size-3.5 text-muted-foreground" />
+          <Text>{t("header.sessionTabs.closeOtherTabs")}</Text>
+        </DropdownMenuItem>
       </SessionMenuItemHint>
       <DropdownMenuSeparator />
       {menuItems(args.session.id, args.open, args.components, () => {
@@ -356,7 +361,7 @@ export function Header(props: HeaderProps = {}) {
           >
             <View class="min-w-0 justify-center">
               {renaming() ? renameField("text-[13px] leading-4 font-medium") : (
-                <Text class="min-w-0 truncate text-[13px] leading-4 font-medium text-foreground">{draft() ? t("sessions.switcher.draftTitle") : title()}</Text>
+                <Text class="max-w-full text-start text-[13px] leading-4 font-medium text-foreground">{draft() ? t("sessions.switcher.draftTitle") : title()}</Text>
               )}
             </View>
           </SessionTabsStrip>

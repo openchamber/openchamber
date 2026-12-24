@@ -15,6 +15,7 @@ import {
   type StartSessionWorktreeMenuLoadArgs,
   type StartSessionWorktreeMenuLoadResult,
 } from "@/components/session/sidebar/sessionWorktreeMenu";
+import { openMachineWorkDialog } from "@/components/machine-work/machineWorkDialogState";
 import { useSessionAiRenameAction } from "@/components/session/useSessionAiRenameAction";
 import {
   buildSessionTreeMoveMessages,
@@ -49,6 +50,7 @@ import { useSessionUIStore } from "@/sync/session-ui-store";
 import type { WorktreeMetadata } from "@/types/worktree";
 
 import { copySessionLink, toggleSessionMenuRead } from "./session-menu-actions";
+import { useSessionMenuWiring } from "./session-menu-wiring";
 import { t } from "../lib/i18n";
 import { translateUi } from "../lib/i18n/ui-translate";
 import { nativeSidebarLists } from "../ported/components/session/sidebar/nativeSidebarLists";
@@ -166,6 +168,7 @@ function StoredAiRenameMenuItem(props: Omit<SessionAiRenameMenuItemProps, "aiRen
 
 export function SessionActionsMenuItems(props: SessionActionsMenuItemsProps) {
   const testID = (part: string) => (props.testID ? `${props.testID}-${part}` : undefined);
+  const wiring = useSessionMenuWiring(props);
   const isCurrentSession = select(useSessionUIStore, (state) => state.currentSessionId === props.session.id);
   const shortcutOverrides = select(useUIStore, (state) => state.shortcutOverrides);
   const renameShortcut = () => props.shortcuts?.rename
@@ -193,7 +196,9 @@ export function SessionActionsMenuItems(props: SessionActionsMenuItemsProps) {
     && Boolean(props.directory) && directoryTraits().warming;
   const isolated = () => directoryTraits().isolated;
   const canMoveToProject = () => !isSubtaskSession() && !props.archived && Boolean(props.directory) && !isolated();
-  const machineSource = () => (props.canMoveToMachine && !isSubtaskSession() && !props.archived && Boolean(props.directory) && !isolated() ? props.machineMove ?? null : null);
+  const machineSource = () => (canMoveToProject() && props.canMoveToMachine !== false
+    ? props.machineMove === undefined ? wiring.machineMove() : props.machineMove
+    : null);
 
   const readAvailable = select(useGlobalSessionsStore, (state) => canSessionBeUnread(state.entityById.get(props.session.id) ?? props.session));
   const unread = select(useGlobalSessionsStore, (state) => isSessionUnread(state.entityById.get(props.session.id) ?? props.session));
@@ -244,7 +249,19 @@ export function SessionActionsMenuItems(props: SessionActionsMenuItemsProps) {
   };
 
   const openTargets = (): OpenTarget[] => {
-    const targets: OpenTarget[] = [{
+    const targets: OpenTarget[] = [];
+    if (wiring.canOpenInNewTab()) {
+      targets.push({
+        key: "new-tab",
+        icon: <MenuIcon name="add" />,
+        label: t("sessions.sidebar.session.menu.openInNewTabTarget"),
+        targetLabel: t("sessions.sidebar.session.menu.openInNewTabTarget"),
+        hint: t("sessions.sidebar.session.menuHint.openInNewTab"),
+        disabled: false,
+        run: wiring.openInNewTab,
+      });
+    }
+    targets.push({
       key: "side-panel",
       icon: <MenuIcon name="chat-4" />,
       label: t("sessions.sidebar.session.menu.openInSidePanel"),
@@ -256,9 +273,9 @@ export function SessionActionsMenuItems(props: SessionActionsMenuItemsProps) {
         if (props.openSessionInSidePanel) props.openSessionInSidePanel();
         else openSessionInSidePanel(props.session.id, props.directory, sessionTitle());
       },
-    }];
-    if (props.openMiniChatWindow) {
-      const openMiniChat = props.openMiniChatWindow;
+    });
+    const openMiniChat = props.openMiniChatWindow ?? wiring.openMiniChat;
+    if (openMiniChat) {
       targets.push({
         key: "mini-chat",
         icon: <MenuIcon name="picture-in-picture-2" />,
@@ -312,7 +329,7 @@ export function SessionActionsMenuItems(props: SessionActionsMenuItemsProps) {
 
   const movePending = useHook(() => useIsSessionWorktreeMovePending(props.session.id));
   const isMovingToWorktree = () => props.isMovingToWorktree ?? movePending();
-  const isStreaming = () => props.isStreaming === true;
+  const isStreaming = () => props.isStreaming ?? wiring.isStreaming();
   const worktreeTargets = signal<SessionWorktreeMenuTarget[]>([]);
   const worktreeTargetsLoadFailed = signal(false);
   let worktreeSubmenuOpen = false;
@@ -475,6 +492,10 @@ export function SessionActionsMenuItems(props: SessionActionsMenuItemsProps) {
                   projectLabel={machine.projectLabel}
                   sessionId={props.session.id}
                   title={sessionTitle()}
+                  machines={wiring.machines()}
+                  holding={wiring.holding()}
+                  openMachineWorkDialog={openMachineWorkDialog}
+                  testID={testID("machines")}
                 />
               ) : null}
             </>
@@ -618,10 +639,10 @@ export function SessionActionsMenuItems(props: SessionActionsMenuItemsProps) {
         sessionDirectory: props.directory,
       }) ? builtWorktreeMenu : null);
     const machine = machineSource();
-    const guestActions = props.guestActions ?? [];
+    const guestActions = props.guestActions ?? wiring.guestActions();
     const folderMenu = props.directory && !props.archived && props.folders ? props.folderMenu ?? buildFolderMenu(props.folders, props.directory) : null;
     return (
-      <MenuAvailability reason={props.machineActionUnavailable ?? null}>
+      <MenuAvailability reason={props.machineActionUnavailable ?? wiring.unavailable()}>
         {targets.length > 1 ? (
           <Sub>
             <SubTrigger testID={testID("open-in")} class="[&>svg]:me-1">

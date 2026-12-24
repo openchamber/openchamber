@@ -15,6 +15,7 @@ import type { MiniChatData } from "../../src/app/mini-chat/mini-chat-data";
 import { MiniChatView } from "../../src/app/mini-chat/MiniChatView";
 import type { SwitcherNative } from "../../src/app/session-switcher";
 import type { SidebarSessions } from "../../src/app/sidebar/native-source";
+import { bridgeSync } from "../../src/state/sync-bridge";
 import { Button } from "../../src/ui/button";
 import { bridgeI18n } from "../../src/state/i18n-bridge";
 import { installComposerSync } from "./composer-sync";
@@ -98,6 +99,12 @@ const data: MiniChatData = {
 };
 
 function MiniChatApp() {
+  bridgeSync({
+    directory: () => DIRECTORY,
+    sessions: () => ({ entries: [] }),
+    live: () => ({ loaded: true, items: [] }),
+    load: async () => {},
+  });
   return (
     <View class="flex-1 bg-background">
       <MiniChatView

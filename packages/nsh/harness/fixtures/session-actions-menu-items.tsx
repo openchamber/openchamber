@@ -12,9 +12,11 @@ import {
   sessionActionsMenuItemsState,
 } from "../../src/ui/session-actions-menu-items.states";
 import { probe } from "../probe";
+import { bridgeUnitContexts } from "../unit-bridges";
 
 export function SessionActionsMenuItemsFixture() {
   const state = sessionActionsMenuItemsState(String(host.params[SESSION_ACTIONS_STATE_PARAM] ?? ""));
+  bridgeUnitContexts(SESSION_ACTIONS_DIRECTORY);
   const { id } = state;
   const work = state.work === "blocked-by-pin" ? "blocked-by-pin" as const
     : state.work ? { inWork: state.work === "done", toggle: probe(`${id}:work`) } : null;

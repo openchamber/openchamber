@@ -16,6 +16,7 @@ import { useAgentMemorySync } from "@/hooks/useAgentMemorySync";
 import { useTerminalSessionKeepalive } from "@/hooks/useTerminalSessionKeepalive";
 import { useDirectoryStore } from "@/stores/useDirectoryStore";
 import { syncSessionList } from "../app/session-list-sync";
+import { markOpenChatViewedOnFocus } from "../app/viewed-chats";
 import { followActiveProject } from "../app/projects/follow-active-project";
 import { useWorktreeTopology } from "../app/worktrees/worktree-topology";
 import { onceTrue, UpdatePolling } from "../app/app-update";
@@ -95,6 +96,7 @@ export function AppRoot(props: { onShowWired: () => void }) {
   refreshIntegrationRegistries(runtimeEpoch);
   connectSpacesJourney();
   syncSessionList(() => readableServer() !== null);
+  if (!panelPage) markOpenChatViewedOnFocus();
   useHook(() => useAgentMemorySync(useDirectoryStore((state) => state.currentDirectory) || null));
 
   // The new-session draft lives where React keeps it (useSessionUIStore.newSessionDraft), so every

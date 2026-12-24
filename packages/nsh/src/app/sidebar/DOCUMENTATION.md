@@ -192,6 +192,10 @@ there, unless the focus has moved since (`search-request.ts`).
   whose metadata is pinned, as React's pinned store derives them from the
   global session list. They lead their project's list, and sessions follow the
   shared ordering store's ranks while the sidebar shows, as in React.
+- `ui/session-menu-wiring.ts` gives that menu, for the chat it was opened on, its
+  turn activity, the offline computer's reason, Open in new tab, Open in mini
+  chat (only when the desktop bridge has the command), the computers to move to
+  and the extension actions.
 - The session actions menu (`ui/session-actions-menu-items.tsx`, the sidebar
   row's and the chat header's) reads the shared stores where React's
   `SessionActionsMenuItems` reads them: lead, take over, hand to lead

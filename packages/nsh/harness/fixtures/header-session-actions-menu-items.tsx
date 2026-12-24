@@ -11,9 +11,11 @@ import { headerSessionState, session } from "../../src/ui/header-session-actions
 import { dropdownSessionMenuSlots } from "../../src/ui/session-menu-slots";
 import { Toaster } from "../../src/ui/sonner";
 import { probe } from "../probe";
+import { bridgeUnitContexts } from "../unit-bridges";
 
 export function HeaderSessionActionsMenuItemsFixture() {
   const state = headerSessionState(String(host.params.state ?? ""));
+  bridgeUnitContexts("/repo");
   const menuOpen = signal(true);
   const initial = useGlobalSessionsStore.getState();
   if (state.parent) initial.upsertSession(state.parent);

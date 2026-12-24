@@ -9,6 +9,7 @@ import { useSessionUIStore } from "@/sync/session-ui-store";
 
 import { ContextPanelScreen } from "../../src/app/context-panel";
 import { AppShell } from "../../src/app/shell";
+import { bridgePackagesUi } from "../../src/state/app-bridges";
 import { select } from "../../src/state/bind";
 import { registerMenuActions } from "../../src/testbuild/menu-actions";
 import { DIRECTORY, OTHER_DIRECTORY, SESSION, SWITCHES_KEY } from "./menu-actions-keys";
@@ -32,7 +33,9 @@ registerMenuActions({
 
 const activeProject = select(useProjectsStore, (state) => state.activeProjectId ?? "");
 
-mount(() => (
+mount(() => {
+  bridgePackagesUi();
+  return (
   <View class="h-[800px] w-[1280px] flex-col bg-background">
     <Text testID="active-project">{`project:${activeProject()}`}</Text>
     <View class="flex-1">
@@ -51,4 +54,5 @@ mount(() => (
       />
     </View>
   </View>
-));
+);
+});

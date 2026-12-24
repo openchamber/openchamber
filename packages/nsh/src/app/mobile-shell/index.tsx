@@ -34,6 +34,7 @@ import { lastSessionRestore } from "../last-session-restore";
 import { refreshIntegrationRegistries } from "../settings-pages/integration-registries";
 import { MobileUpdatePage, SETTINGS_PAGE_REGISTRY } from "../settings-pages/pages";
 import { AppQuestions } from "../shell/app-questions";
+import { MachineWorkHost } from "../shell/machine-work-host";
 import { SpaceAccessDialogHost } from "../spaces/space-access-dialog-host";
 import { connectSpacesJourney } from "../spaces/spaces-journey";
 import { terminalScreenWiring } from "../../testbuild/terminal-wiring";
@@ -201,6 +202,7 @@ export function MobileShell(props: MobileShellProps) {
       <SpaceAccessDialogHost />
       <SharedTrustConfirmHost sheet />
       <AppQuestions sheet />
+      <MachineWorkHost />
       <MobileToaster />
     </View>
   );

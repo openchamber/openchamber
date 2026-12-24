@@ -1,6 +1,7 @@
-import { computed, effect, signal, Text, View } from "nsh";
+import { cleanup, computed, effect, signal, Text, untracked, View } from "nsh";
 
 import type { ProjectUseNext } from "@/components/machine-work/machineWorkDialogState";
+import { guardGuestPageLeave } from "@/lib/guests/page-dirty";
 import type { CarryCandidate, matchProjectOnMachine, sendProjectToMachine } from "@/lib/locations/machine-work-api";
 import type { bindSatelliteProject, SatelliteProject } from "@/lib/locations/nodes-api";
 import type { NodeMark } from "@/lib/locations/nodes-store";
@@ -47,6 +48,7 @@ export type UseProjectOnMachineDialogProps = {
   satelliteError?: Error | null;
   machineRequestErrorText?: (error: Error) => string;
   openMachineWorkDialog?: (dialog: MoveSessionDialog) => void;
+  onPreparingChange?: (preparing: boolean) => void;
   testID?: string;
 };
 
@@ -127,6 +129,11 @@ export function UseProjectOnMachineDialog(props: UseProjectOnMachineDialogProps)
     const project = satellite();
     return project !== null && isPreparing(project);
   };
+  effect(() => {
+    const waiting = preparing();
+    untracked(() => props.onPreparingChange?.(waiting));
+  });
+  cleanup(() => untracked(() => props.onPreparingChange?.(false)));
   const latestSatellite = computed(() => {
     const id = machineKey();
     const identity = satellite()?.identity;
@@ -153,27 +160,31 @@ export function UseProjectOnMachineDialog(props: UseProjectOnMachineDialogProps)
     chosenId.set(entry?.id ?? null);
   };
 
-  const continueThere = (id: string, key: string, openDraft = false) => {
-    const next = props.next;
-    if (next?.kind === "move") {
-      props.openMachineWorkDialog?.({ kind: "move-session", sessionId: next.sessionId, title: next.title, machineId: id });
-      return true;
-    }
-    if (next?.kind === "draft") {
-      const draft = useSessionUIStore.getState().newSessionDraft;
-      if (draft?.open && draft.draftId === next.draftId && !draft.pendingWorktreeRequestId && !draft.bootstrapPendingDirectory) {
-        useSessionUIStore.getState().setNewSessionDraftTarget({ projectId: next.projectId, directoryOverride: key }, { force: true });
-        props.onClose();
+  const captureContinue = () => {
+    const { next, openMachineWorkDialog, onClose } = props;
+    const project = projectId();
+    return (id: string, key: string, openDraft = false) => {
+      if (next?.kind === "move") {
+        openMachineWorkDialog?.({ kind: "move-session", sessionId: next.sessionId, title: next.title, machineId: id });
         return true;
       }
-    }
-    if (!openDraft) return false;
-    props.onClose();
-    useUIStore.getState().closeMainSurfaces();
-    const project = projectId();
-    if (project) useProjectsStore.getState().setActiveProjectIdOnly(project);
-    useSessionUIStore.getState().openNewSessionDraft({ selectedProjectId: project, directoryOverride: key });
-    return true;
+      if (next?.kind === "draft") {
+        const draft = useSessionUIStore.getState().newSessionDraft;
+        if (draft?.open && draft.draftId === next.draftId && !draft.pendingWorktreeRequestId && !draft.bootstrapPendingDirectory) {
+          useSessionUIStore.getState().setNewSessionDraftTarget({ projectId: next.projectId, directoryOverride: key }, { force: true });
+          onClose();
+          return true;
+        }
+      }
+      if (!openDraft) return false;
+      onClose();
+      guardGuestPageLeave(() => {
+        useUIStore.getState().closeMainSurfaces();
+        if (project) useProjectsStore.getState().setActiveProjectIdOnly(project);
+        useSessionUIStore.getState().openNewSessionDraft({ selectedProjectId: project, directoryOverride: key });
+      });
+      return true;
+    };
   };
 
   const submit = async () => {
@@ -185,6 +196,7 @@ export function UseProjectOnMachineDialog(props: UseProjectOnMachineDialogProps)
       return;
     }
     const isCurrentRuntime = captureRuntimeInstance();
+    const continueThere = captureContinue();
     busy.set(true);
     error.set(null);
     try {
@@ -288,7 +300,7 @@ export function UseProjectOnMachineDialog(props: UseProjectOnMachineDialogProps)
         </View>
       );
     }
-    if (!current) return <MachinePicker onPick={setMachine} />;
+    if (!current) return <MachinePicker onPick={setMachine} machines={machines()} />;
     if (!choices) {
       return (
         <View testID={testID("loading")} class="min-h-24 items-center justify-center">
@@ -392,7 +404,7 @@ export function UseProjectOnMachineDialog(props: UseProjectOnMachineDialogProps)
           {key && current ? (
             <Button
               testID={testID("open")}
-              onPress={() => continueThere(current.id, key, true)}
+              onPress={() => captureContinue()(current.id, key, true)}
               label={props.next?.kind === "move" ? t("machineWork.move.submit") : t("machineWork.send.openThere")}
             />
           ) : null}
