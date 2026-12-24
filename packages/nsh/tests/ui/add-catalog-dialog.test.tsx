@@ -6,6 +6,7 @@ import { addCatalogDialogStates } from "../../src/ui/add-catalog-dialog.states";
 import reactDark from "../../units/add-catalog-dialog/react.dark.layout.json";
 import reactLight from "../../units/add-catalog-dialog/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 const PARTS = ["", "-title", "-description", "-name", "-source", "-subpath", "-identity", "-cancel", "-scan", "-add"];
 
@@ -31,8 +32,7 @@ describe("AddCatalogDialog", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("add-catalog-dialog");
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    expectReactTexts(app, reactLight.nodes);
   });
 
   test("every state opens with its title", async () => {

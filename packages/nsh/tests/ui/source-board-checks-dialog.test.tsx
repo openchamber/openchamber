@@ -5,6 +5,7 @@ import { t } from "../../src/lib/i18n";
 import reactDark from "../../units/source-board-checks-dialog/react.dark.layout.json";
 import reactLight from "../../units/source-board-checks-dialog/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 const id = (state: string) => `source-board-checks-dialog-${state}`;
 const open = (state: string) => openUnit("source-board-checks-dialog", {}, { state: id(state) });
@@ -23,7 +24,7 @@ describe("SourceBoardChecksDialog", () => {
       expectReactBox({ id: selected, fill: app.viewStyle(`id:${selected}`)?.backgroundColor ?? null }, {
         id: selected, fill: node.background,
       });
-      for (const item of react.nodes) if (item.text) expect(app.texts()).toContain(item.text);
+      expectReactTexts(app, react.nodes);
     });
   }
 

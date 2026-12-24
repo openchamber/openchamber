@@ -6,6 +6,7 @@ import { formCardStates } from "../../src/ui/form-card.states";
 import reactDark from "../../units/form-card/react.dark.layout.json";
 import reactLight from "../../units/form-card/react.light.layout.json";
 import { openUnit } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 const open = (state: string) => openUnit("form-card", {}, { state });
 
@@ -18,8 +19,7 @@ describe("FormCard", () => {
         if (!node) throw new Error(`No React measurement for ${id}`);
         expectReactBox({ id: node?.testID, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id: node?.testID, height: node.bounds.height, fill: node.background });
       }
-      const actual = app.texts();
-      for (const node of react.nodes) if (node.text) expect(actual).toContain(node.text);
+      expectReactTexts(app, react.nodes);
     });
   }
 

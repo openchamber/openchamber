@@ -5,6 +5,7 @@ import { t } from "../../src/lib/i18n";
 import reactDark from "../../units/guest-integrations-section/react.dark.layout.json";
 import reactLight from "../../units/guest-integrations-section/react.light.layout.json";
 import { openUnit } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 const ids = ["ltr", "rtl"].flatMap((direction) => [`guests-${direction}`, `guests-${direction}-frame`]);
 
@@ -27,8 +28,7 @@ describe("GuestIntegrationsSection", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("guest-integrations-section");
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    expectReactTexts(app, reactLight.nodes);
   });
 
   test("lists active non-bundled integrations with their connection status", async () => {

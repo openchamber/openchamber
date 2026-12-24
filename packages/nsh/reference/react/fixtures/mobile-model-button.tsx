@@ -46,11 +46,17 @@ function tag(root: HTMLElement) {
   }
 }
 
+function useConfigAgainAfterStoreStartReset(loadedLocale: string) {
+  useLayoutEffect(() => {
+    useConfigStore.setState(mobileModelButtonConfig);
+  }, [loadedLocale]);
+}
+
 export function MobileModelButtonFixture() {
   const [opened, setOpened] = useState<string | null>(null);
   const locale = useI18nStore((state) => state.locale);
+  useConfigAgainAfterStoreStartReset(locale);
   useLayoutEffect(() => {
-    useConfigStore.setState(mobileModelButtonConfig);
     useSessionUIStore.setState({ currentSessionId: null, currentSessionDirectory: null, newSessionDraft: null });
     const unknown: SpaceEntry = {
       ...space,

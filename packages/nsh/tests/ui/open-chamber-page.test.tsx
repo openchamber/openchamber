@@ -5,6 +5,7 @@ import { t } from "../../src/lib/i18n";
 import reactDark from "../../units/open-chamber-page/react.dark.layout.json";
 import reactLight from "../../units/open-chamber-page/react.light.layout.json";
 import { openUnit } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 const id = (state: string) => `open-chamber-page-${state}`;
 const open = (state: string) => openUnit("open-chamber-page", {}, { state: id(state) });
@@ -19,7 +20,8 @@ describe("OpenChamberPage", () => {
       if (!node) return;
       expectReactBox({ id: root, height: app.layout(`id:${root}`)?.height }, { id: root, height: node.bounds.height });
       expectReactBox({ id: root, fill: app.viewStyle(`id:${root}`)?.backgroundColor ?? null }, { id: root, fill: node.background });
-      for (const item of react.nodes) if (item.text && item.text !== t("settings.page.git.title")) expect(app.texts()).toContain(item.text);
+      // The section's title "Git" is there for screen readers alone.
+      expectReactTexts(app, react.nodes, ["Git"]);
     });
   }
 

@@ -4,6 +4,7 @@ import { describe, expect, test } from "nsh/test";
 import reactDark from "../../units/guest-attach-dialog/react.dark.layout.json";
 import reactLight from "../../units/guest-attach-dialog/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 const ID = "guest-attach-dialog-attach";
 
@@ -22,7 +23,7 @@ describe("GuestAttachDialog", () => {
   test("names the guest by its id when it is not installed and says what attaching does", async () => {
     const app = await openUnit("guest-attach-dialog", {}, { state: ID });
     expect(app.texts()).toContain("acme.tracker");
-    for (const node of reactLight.nodes) if (node.text && node.testID === ID) expect(app.texts()).toContain(node.text);
+    expectReactTexts(app, reactLight.nodes.filter((node) => node.testID === ID));
   });
 
   test("Escape closes it once", async () => {

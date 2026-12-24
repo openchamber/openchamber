@@ -5,6 +5,7 @@ import { t } from "../../src/lib/i18n";
 import reactDark from "../../units/ready-storage/react.dark.layout.json";
 import reactLight from "../../units/ready-storage/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 const part = (state: string, name: string) => `id:ready-storage-${state}-${name}`;
 const open = (state: string) => openUnit("ready-storage", {}, { state: `ready-storage-${state}` });
@@ -20,7 +21,7 @@ describe("ReadyStorage", () => {
         expectReactBox({ id: id, height: app.layout(`id:${id}`)?.height }, { id: id, height: node.bounds.height });
         expectReactBox({ id, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id, fill: node.background });
       }
-      for (const node of react.nodes) if (node.text) expect(app.texts()).toContain(node.text);
+      expectReactTexts(app, react.nodes);
     });
   }
 

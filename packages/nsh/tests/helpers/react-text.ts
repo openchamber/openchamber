@@ -1,4 +1,5 @@
 import { expect } from "nsh/test";
+import type { App } from "nsh/test";
 
 /** React's textContent joins descendant nodes. NSH returns the individual text runs in order.
  * Require complete consecutive runs: "Save" must not match a single "Save as…" label. */
@@ -11,4 +12,72 @@ export function expectReactText(runs: readonly string[], text: string) {
     }
   }
   expect(runs).toContain(text);
+}
+
+type ReactNode = { testID: string | null; text?: string | null };
+type Named = { name?: string; children?: readonly Named[] };
+
+/** The browser drops the spaces at both ends of a box, so they are not on screen in React either. */
+const shown = (text: string) => text.trim();
+
+/** Splits `text` into complete runs in screen order. A run may be passed over only when `skippable`
+ * says React reports it under another test id. A `hidden` name stands for text React keeps for
+ * screen readers alone. Returns the pieces, or null when some of the text is missing. */
+export function reactTextPieces(
+  runs: readonly string[],
+  text: string,
+  hidden: readonly string[] = [],
+  skippable: (run: string) => boolean = () => false,
+): string[] | null {
+  const wanted = shown(text);
+  const failed = new Set<string>();
+  const walk = (at: number, length: number, names: readonly string[], started: boolean): string[] | null => {
+    if (length === wanted.length) return [];
+    const key = `${at}:${length}:${names.join()}:${started}`;
+    if (failed.has(key)) return null;
+    const run = at < runs.length ? shown(runs[at]) : "";
+    if (run) {
+      const gap = /^\s*/.exec(wanted.slice(length))?.[0].length ?? 0;
+      if (wanted.startsWith(run, length + gap)) {
+        const rest = walk(at + 1, length + gap + run.length, names, true);
+        if (rest) return [run, ...rest];
+      }
+    }
+    for (const name of names) {
+      if (!wanted.startsWith(name, length)) continue;
+      const others = names.filter((other) => other !== name);
+      const rest = walk(at, length + name.length, others, started);
+      if (rest) return [name, ...rest];
+    }
+    if (at < runs.length && (!started || !run || skippable(run))) {
+      const rest = walk(at + 1, length, names, started);
+      if (rest) return rest;
+    }
+    failed.add(key);
+    return null;
+  };
+  return walk(0, 0, hidden, false);
+}
+
+/** Requires every text of a React layout on screen. React joins the texts a test id holds and
+ * leaves out those under a nested test id; NSH lists each on its own and keeps an input's text in
+ * its value. `hidden` lists the words React draws for screen readers alone, such as a cross's
+ * "Close": each counts only when a view carries it as its accessible name. */
+export function expectReactTexts(app: App, nodes: readonly ReactNode[], hidden: readonly string[] = ["Close"]) {
+  const runs = app.texts();
+  const names: string[] = [];
+  const collect = (node: Named | null) => {
+    if (node?.name && hidden.includes(node.name) && !names.includes(node.name)) names.push(node.name);
+    for (const child of node?.children ?? []) collect(child);
+  };
+  collect(app.accessibility());
+  const texts = nodes.filter((node) => node.text && shown(node.text));
+  expect(texts.length).toBeGreaterThan(0);
+  for (const node of texts) {
+    const text = node.text ?? "";
+    if (node.testID && app.count(`id:${node.testID}`) === 1 && app.value(`id:${node.testID}`) === text) continue;
+    const elsewhere = (run: string) => texts.some((other) => other !== node && other.text?.includes(run));
+    if (reactTextPieces(runs, text, names, elsewhere)) continue;
+    expect({ missing: text, testID: node.testID, runs, names }).toBe(null);
+  }
 }

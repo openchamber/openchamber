@@ -213,6 +213,8 @@ describe("HeaderProjectControls", () => {
     await app.press(selector("unassign"));
     await app.hover(selector("idle"));
     await app.waitFor(selector("idle-tooltip"));
+    // The first hint fades out while the next one opens.
+    await app.waitFor(selector("running-tooltip"), { state: "gone" });
     expect(app.texts()).toContain("Run Dev server");
     expect(app.texts()).not.toContain("Started by the agent");
     expect(app.texts()).not.toContain("⌘ + ⌥ + R");

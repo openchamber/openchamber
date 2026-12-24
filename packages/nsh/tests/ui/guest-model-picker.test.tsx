@@ -6,6 +6,7 @@ import { guestModelPickerStates } from "../../src/ui/guest-model-picker.states";
 import reactDark from "../../units/guest-model-picker/react.dark.layout.json";
 import reactLight from "../../units/guest-model-picker/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 const PARTS = ["", "-title", "-guest", "-state"];
 const open = (state: string) => openUnit("guest-model-picker", {}, { state });
@@ -30,8 +31,7 @@ describe("GuestModelPicker", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("guest-model-picker");
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    expectReactTexts(app, reactLight.nodes);
   });
 
   test("every state titles the picker and names the guest that asked", async () => {

@@ -7,6 +7,7 @@ import interactions from "../../units/add-plugin-dialog/interactions.json";
 import reactDark from "../../units/add-plugin-dialog/react.dark.layout.json";
 import reactLight from "../../units/add-plugin-dialog/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 const unit = ADD_PLUGIN_DIALOG;
 const id = (part?: string) => `id:${part ? `${unit}-${part}` : unit}`;
@@ -42,7 +43,7 @@ describe("AddPluginDialog", () => {
       expect(expected).toBeDefined();
       expectReactBox({ id: expected?.testID, height: app.layout(popup)?.height }, { id: expected?.testID, height: expected?.bounds.height });
       expectReactBox({ id: unit, fill: app.viewStyle(popup)?.backgroundColor ?? null }, { id: unit, fill: expected?.background });
-      for (const node of react.nodes) if (node.text) expect(app.texts()).toContain(node.text);
+      expectReactTexts(app, react.nodes);
     });
   }
 

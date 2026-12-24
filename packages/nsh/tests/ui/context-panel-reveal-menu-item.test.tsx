@@ -8,6 +8,7 @@ import reactDark from "../../units/context-panel-reveal-menu-item/react.dark.lay
 import reactLight from "../../units/context-panel-reveal-menu-item/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
 import type { ReferenceNode } from "../helpers/reference-a";
+import { expectReactTexts } from "../helpers/react-text";
 
 const unit = "context-panel-reveal-menu-item";
 const item = (part: string) => `id:${unit}-${part}`;
@@ -73,8 +74,7 @@ describe("ContextPanelRevealMenuItem", () => {
 
   test("shows React's texts and names every available option", async () => {
     const app = await openMenu();
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    expectReactTexts(app, reactLight.nodes);
     expect(app.accessibility(item("trigger"))?.role).toBe("button");
     expect(app.accessibility(item("trigger"))?.label).toBe("Weitere Aktionen");
     for (const { id, availability } of states) {

@@ -5,6 +5,7 @@ import reactDark from "../../units/tool-output-dialog/react.dark.layout.json";
 import reactLight from "../../units/tool-output-dialog/react.light.layout.json";
 import { expectHeightsAndFills } from "../helpers/reference-a";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 const frame = { width: TOOL_OUTPUT_FRAME.width, height: TOOL_OUTPUT_FRAME.height };
 
@@ -19,8 +20,7 @@ describe("ToolOutputDialog", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("tool-output-dialog", frame);
     // React joins the title, the output and the hidden word of the cross, which NSH only names.
-    const texts = `${app.texts().join("")}${app.accessibility("label:Close")?.name}`;
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    expectReactTexts(app, reactLight.nodes);
   });
 
   test("the output dialog shows its title and output, and Escape closes it", async () => {

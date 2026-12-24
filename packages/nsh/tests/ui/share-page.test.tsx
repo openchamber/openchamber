@@ -6,6 +6,7 @@ import { sharePageStates } from "../../src/ui/share-page.states";
 import reactDark from "../../units/share-page/react.dark.layout.json";
 import reactLight from "../../units/share-page/react.light.layout.json";
 import { openUnit } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 const open = (state: string) => openUnit("share-page", {}, { state });
 
@@ -18,7 +19,7 @@ describe("SharePage", () => {
         if (!node) throw new Error(`Missing React layout for ${id}`);
         expectReactBox({ id: node?.testID, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id: node?.testID, height: node.bounds.height, fill: node.background });
       }
-      for (const node of react.nodes) if (node.text) expect(app.texts()).toContain(node.text);
+      expectReactTexts(app, react.nodes);
     });
   }
 

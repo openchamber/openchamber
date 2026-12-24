@@ -125,7 +125,9 @@ describe("MobileConnectionHeaders", () => {
   test("the translated state shows the Ukrainian texts", async () => {
     const app = await openUnit("mobile-connection-headers", {}, { state: "mobile-connection-headers-uk" });
     await app.waitFor("id:mobile-connection-headers-uk");
-    expect(app.texts()).not.toContain("Additional headers");
+    // React's Ukrainian catalog keeps the title "Additional headers", so the hint shows the language.
+    expect(app.texts()).toContain("Застосовується лише до цієї адреси. Authorization зарезервовано для токена клієнта.");
+    expect(app.texts()).not.toContain("Applies only to this address. Authorization is reserved for the client token.");
     expect(app.count("id:mobile-connection-headers-base")).toBe(0);
   });
 });

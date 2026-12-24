@@ -6,6 +6,7 @@ import { currentSpaces, staleReadFailure } from "../../src/ui/spaces-view.states
 import reactDark from "../../units/spaces-view/react.dark.layout.json";
 import reactLight from "../../units/spaces-view/react.light.layout.json";
 import { openUnit } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 const id = (state: string) => `spaces-view-${state}`;
 const open = (state: string) => openUnit("spaces-view", {}, { state: id(state) });
@@ -21,7 +22,7 @@ describe("SpacesView", () => {
       expectReactBox({ id: id("base"), fill: app.viewStyle(`id:${id("base")}`)?.backgroundColor ?? null }, {
         id: id("base"), fill: node.background,
       });
-      for (const item of react.nodes) if (item.text) expect(app.texts()).toContain(item.text);
+      expectReactTexts(app, react.nodes);
     });
   }
 

@@ -36,8 +36,15 @@ describe("DraftProjectName", () => {
     expect(app.texts()).toContain("What will this lead take on in ");
     expect(app.texts()).toContain("acme?");
     expect(app.texts()).toContain("Cafe\u0301,");
-    expect(app.texts()).toContain(" welcome back");
-    await app.press(`id:${picker}-name`);
+    // NSH draws the space before the trailing words as a margin.
+    expect(app.texts()).toContain("welcome back");
+    const greeted = app.layout("id:draft-project-name-punctuation-and-words-name");
+    const words = app.layout("text:welcome back");
+    const gap = words && greeted ? words.x - greeted.x - greeted.width : 0;
+    // The space is 7.5 px wide; views sit on whole pixels.
+    expect(Math.abs(gap - 7.5)).toBeLessThan(1);
+    expect(app.count(`id:${picker}-name`)).toBe(1);
+    await expect(app.press(`id:${picker}-name`)).rejects.toMatchObject({ code: "ERR_NSH_TEST_NOT_FOUND" });
     await app.keyboard.press("tab");
     expect(probeCount(app, `${picker}:focus`)).toBe(0);
   });

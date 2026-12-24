@@ -5,6 +5,7 @@ import { mcpCommandTextareaStates } from "../../src/ui/mcp-command-textarea.stat
 import reactDark from "../../units/mcp-command-textarea/react.dark.layout.json";
 import reactLight from "../../units/mcp-command-textarea/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 const BASE = "mcp-command-textarea-base";
 const EMPTY = "mcp-command-textarea-empty";
@@ -33,8 +34,7 @@ describe("CommandTextarea", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("mcp-command-textarea");
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    expectReactTexts(app, reactLight.nodes);
   });
 
   test("the field, resize handle and disclosure have accessible names", async () => {

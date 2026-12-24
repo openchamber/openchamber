@@ -6,6 +6,7 @@ import { mcpDirectory, mcpEchoUrl, mcpName } from "../../src/ui/mcp-page.states"
 import reactDark from "../../units/mcp-page/react.dark.layout.json";
 import reactLight from "../../units/mcp-page/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 const id = (state: string) => `mcp-page-${state}`;
 const part = (state: string, name: string) => `id:${id(state)}-${name}`;
@@ -22,7 +23,7 @@ describe("McpPage", () => {
       expectReactBox({ id: id("base"), fill: app.viewStyle(`id:${id("base")}`)?.backgroundColor ?? null }, {
         id: id("base"), fill: expected.background,
       });
-      for (const node of react.nodes) if (node.text) expect(app.texts()).toContain(node.text);
+      expectReactTexts(app, react.nodes);
     });
   }
 

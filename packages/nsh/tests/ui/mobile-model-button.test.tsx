@@ -6,6 +6,7 @@ import reactDark from "../../units/mobile-model-button/react.dark.layout.json";
 import reactLight from "../../units/mobile-model-button/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
 import { expectHeightsAndFills, expectHoverFill } from "../helpers/reference-a";
+import { expectReactTexts } from "../helpers/react-text";
 
 const unit = "mobile-model-button";
 const base = `${unit}-base`;
@@ -44,7 +45,7 @@ describe("MobileModelButton", () => {
   test("shows React's text and names each button, including the warning that takes precedence", async () => {
     const app = await openUnit(unit);
     await app.waitFor(`id:${base}`);
-    for (const node of reactLight.nodes) if (node.text) expect(app.texts()).toContain(node.text);
+    expectReactTexts(app, reactLight.nodes);
     expect(mobileModelButtonStates.map(({ id }) => app.accessibility(`id:${id}`)?.name)).toEqual(names);
     for (const { id, disabled } of mobileModelButtonStates) {
       expect(app.accessibility(`id:${id}`)?.role).toBe("button");

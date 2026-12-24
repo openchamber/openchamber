@@ -6,6 +6,7 @@ import { FORM_SESSION, formDockStates } from "../../src/ui/form-dock.states";
 import reactDark from "../../units/form-dock/react.dark.layout.json";
 import reactLight from "../../units/form-dock/react.light.layout.json";
 import { openUnit } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 const open = (state: string) => openUnit("form-dock", {}, { state });
 const ids = ["dock-open", "dock-open-toggle", "dock-open-step-0", "dock-open-step-1", "dock-open-next", "dock-open-dismiss"];
@@ -19,8 +20,7 @@ describe("FormDock", () => {
         if (!node) throw new Error(`No React layout for ${id}`);
         expectReactBox({ id: node?.testID, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id: node?.testID, height: node.bounds.height, fill: node.background });
       }
-      const texts = app.texts();
-      for (const entry of react.nodes) if (entry.text) expect(texts).toContain(entry.text);
+      expectReactTexts(app, react.nodes);
     });
   }
 

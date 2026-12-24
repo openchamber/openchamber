@@ -6,6 +6,7 @@ import { CONNECT_COMPUTER_ID } from "../../src/ui/connect-computer-dialog.states
 import reactDark from "../../units/connect-computer-dialog/react.dark.layout.json";
 import reactLight from "../../units/connect-computer-dialog/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 const ID = CONNECT_COMPUTER_ID;
 const part = (name: string) => `id:${ID}-${name}`;
@@ -28,8 +29,7 @@ describe("ConnectComputerDialog", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("connect-computer-dialog");
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    expectReactTexts(app, reactLight.nodes);
   });
 
   test("the dialog is titled Connect a computer and describes the steps to screen readers", async () => {

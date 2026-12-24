@@ -6,6 +6,7 @@ import { SECTIONS_MANAGER_ID } from "../../src/ui/sidebar-sections-manager.state
 import reactDark from "../../units/sidebar-sections-manager/react.dark.layout.json";
 import reactLight from "../../units/sidebar-sections-manager/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 const ID = SECTIONS_MANAGER_ID;
 const part = (name: string) => `id:${ID}-${name}`;
@@ -38,8 +39,7 @@ describe("SidebarSectionsManager", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("sidebar-sections-manager");
     await app.waitUntil(() => app.shows(`id:${ID}`));
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    expectReactTexts(app, reactLight.nodes);
   });
 
   test("the panel is a dialog named Sections, and Escape or a press outside closes it", async () => {

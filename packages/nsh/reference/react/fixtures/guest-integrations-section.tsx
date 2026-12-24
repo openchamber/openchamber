@@ -37,7 +37,7 @@ export function GuestIntegrationsSectionFixture() {
         <Tagger apply={tagSections} />
         <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 24, padding: 16 }}>
           {guestIntegrationDirections.map((direction) => (
-            <div key={direction} dir={direction} data-testid={`guests-${direction}-frame`} style={{ width: GUEST_INTEGRATIONS_WIDTH }}>
+            <div key={direction} className="@container" dir={direction} data-testid={`guests-${direction}-frame`} style={{ width: GUEST_INTEGRATIONS_WIDTH }}>
               <GuestIntegrationsSection />
             </div>
           ))}

@@ -6,6 +6,7 @@ import { agentText, sessionID, workDirectory } from "../../src/ui/workflow-live-
 import reactDark from "../../units/workflow-live-column/react.dark.layout.json";
 import reactLight from "../../units/workflow-live-column/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 const stateID = (state: string) => `workflow-live-column-${state}`;
 const part = (state: string, name: string) => `id:${stateID(state)}-column-${name}`;
@@ -22,7 +23,7 @@ describe("WorkflowLiveColumn", () => {
         expectReactBox({ id: id, height: app.layout(`id:${id}`)?.height }, { id: id, height: node.bounds.height });
         expectReactBox({ id, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id, fill: node.background });
       }
-      for (const node of react.nodes) if (node.text) expect(app.texts()).toContain(node.text);
+      expectReactTexts(app, react.nodes);
     });
   }
 
