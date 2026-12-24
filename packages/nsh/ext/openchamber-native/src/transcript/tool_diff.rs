@@ -1,7 +1,7 @@
 //! A file tool's change, as the React chat's tool row draws it with
 //! `@pierre/diffs`: [`ToolDiff`] and the geometry it takes from the patch.
 
-use nsh_base::{DiffIndicators, DiffInline, DiffLayout, DiffSeparator, DiffUnifiedNumbers, DiffViewElement, DiffViewEvent, DiffViewStyles, diff_view, text_view::PartStyle, theme};
+use nsh_base::{DiffIndicators, DiffInline, DiffLayout, DiffSeparator, DiffUnifiedNumbers, DiffViewClasses, DiffViewElement, DiffViewEvent, DiffViewStyles, diff_view, text_view::PartStyle, theme};
 use nsh_core::element::{Style, StyleRefinement};
 use nsh_core::prelude::*;
 use serde_json::Value;
@@ -121,6 +121,12 @@ fn first_changed_line(patch: &str) -> u32 {
         }
     }
     first.unwrap_or(1)
+}
+
+/// Whether git names the file as new or deleted: React then draws one column, also side by side.
+fn is_one_sided(patch: &str) -> bool {
+    let mut header = patch.lines().take_while(|line| !line.starts_with("@@")).skip_while(|line| !line.starts_with("diff --git "));
+    header.any(|line| line.starts_with("new file mode") || line.starts_with("deleted file mode"))
 }
 
 /// A hunk's header (`@@ -a,b +c,d @@`): its old start and length, its new
@@ -250,11 +256,21 @@ fn diff_styles() -> DiffViewStyles {
     styles.line_number_deleted = style(|s| s.text_color(token("tool-diff-deletion")));
     styles.gutter_added = style(|s| s.bg(token("tool-diff-addition-gutter")).border_r(px(2.0)).border_color(token("tool-diff-bg")));
     styles.gutter_deleted = style(|s| s.bg(token("tool-diff-deletion-gutter")).border_r(px(2.0)).border_color(token("tool-diff-bg")));
+    styles.gutter_filler = style(|s| s.bg(token("tool-diff-buffer-gutter")).border_r(px(2.0)).border_color(token("tool-diff-bg")));
+    styles.filler = style(|s| s.bg(token("tool-diff-bg")));
+    styles.side_old = style(|s| s.border_r(px(2.0)).border_color(token("tool-diff-bg")));
     styles.line_added = style(|s| s.bg(token("tool-diff-addition-row")));
     styles.line_deleted = style(|s| s.bg(token("tool-diff-deletion-row")));
     styles.word_added = style(|s| s.bg(token("tool-diff-addition-emphasis")));
     styles.word_deleted = style(|s| s.bg(token("tool-diff-deletion-emphasis")));
     styles
+}
+
+/// The stripes over the empty half of split rows, as Pierre's CSS draws them.
+fn diff_classes() -> DiffViewClasses {
+    let mut classes = DiffViewClasses::default();
+    classes.filler = Some("bg-[repeating-linear-gradient(-45deg,transparent_0px,transparent_4.24px,var(--tool-diff-buffer)_4.24px,var(--tool-diff-buffer)_5.66px)]".into());
+    classes
 }
 
 /// A file tool's change as the React row draws it with `@pierre/diffs`:
@@ -304,10 +320,11 @@ fn change(patch: Memo<Option<SharedString>>, split: Prop<bool>) -> DiffViewEleme
     let laid_out = signal(None::<Points>);
     let estimated = move || px(patch.get().map_or(0.0, |p| diff_height(&p)));
     let parsed = computed(move || patch.get().map(|p| hunks(&p)).unwrap_or_default());
+    let one_sided = computed(move || patch.get().is_some_and(|p| is_one_sided(&p)));
     let number_end = COLUMN + 2.0;
     diff_view()
         .patch(move || patch.get())
-        .layout(move || if split.get() { DiffLayout::Split } else { DiffLayout::Unified })
+        .layout(move || if split.get() && !one_sided.get() { DiffLayout::Split } else { DiffLayout::Unified })
         .unified_numbers(DiffUnifiedNumbers::One)
         .indicators(DiffIndicators::None)
         .inline(DiffInline::WordLine)
@@ -321,6 +338,7 @@ fn change(patch: Memo<Option<SharedString>>, split: Prop<bool>) -> DiffViewEleme
         .soft_wrap(true)
         .font_size(px(12.0))
         .line_height(px(DIFF_LINE))
+        .classes(diff_classes())
         .styles(move || diff_styles())
         .render_separator(move |separator: &DiffSeparator| {
             let hunks = parsed.get_untracked();
@@ -362,6 +380,14 @@ mod tests {
         assert!(is_oversized(&"+a\n".repeat(2_001)));
         assert!(!is_oversized(&"é".repeat(256 * 1024)));
         assert!(is_oversized(&"é".repeat(256 * 1024 + 1)));
+    }
+
+    #[test]
+    fn only_git_headers_make_a_patch_one_sided() {
+        assert!(is_one_sided("diff --git a/x b/x\nnew file mode 100644\n--- /dev/null\n+++ b/x\n@@ -0,0 +1 @@\n+a\n"));
+        assert!(is_one_sided("diff --git a/x b/x\ndeleted file mode 100644\n--- a/x\n+++ /dev/null\n@@ -1 +0,0 @@\n-a\n"));
+        assert!(!is_one_sided("--- /dev/null\n+++ b/x\n@@ -0,0 +1 @@\n+a\n"));
+        assert!(!is_one_sided("diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1,2 @@\n a\n+new file mode\n"));
     }
 
     #[test]

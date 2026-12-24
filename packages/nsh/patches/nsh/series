@@ -32,6 +32,7 @@ diff-marks.patch
 diff-scroll-to-position.patch
 diff-rows-in-outer-scroll.patch
 0021-diff-word-line.patch
+0023-diff-split-parts.patch
 0005-list-kept-rows.patch
 0006-list-fit-width.patch
 0007-tree-press.patch

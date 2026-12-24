@@ -1,0 +1,188 @@
+diff --git a/crates/nsh-base/src/diff/controller.rs b/crates/nsh-base/src/diff/controller.rs
+index eacbbdc..6fb4ac5 100644
+--- a/crates/nsh-base/src/diff/controller.rs
++++ b/crates/nsh-base/src/diff/controller.rs
+@@ -522,6 +522,15 @@ impl State {
+         Some((old_cell, new_cell))
+     }
+ 
++    /// The first of the rows up to `row` with no line on `side`.
++    pub(crate) fn filler_start(&self, row: usize, side: Option<DiffSide>) -> usize {
++        layout::run_start(&self.rows, row, |row| match (row, side) {
++            (Row::Line { old, .. }, Some(DiffSide::Old)) => old.is_none(),
++            (Row::Line { new, .. }, Some(DiffSide::New)) => new.is_none(),
++            _ => false,
++        })
++    }
++
+     /// The line paired with old line `old` (or new line `new`) of hunk
+     /// `hunk`: the other side's.
+     fn partner(
+diff --git a/crates/nsh-base/src/diff/layout.rs b/crates/nsh-base/src/diff/layout.rs
+index db12abd..c25315f 100644
+--- a/crates/nsh-base/src/diff/layout.rs
++++ b/crates/nsh-base/src/diff/layout.rs
+@@ -378,6 +378,11 @@ impl Rows<'_> {
+     }
+ }
+ 
++/// The first of the rows right before `row` for which `same` holds, or `row`.
++pub(crate) fn run_start(rows: &[Row], row: usize, same: impl Fn(&Row) -> bool) -> usize {
++    row - rows[..row].iter().rev().take_while(|row| same(row)).count()
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+@@ -443,6 +448,14 @@ mod tests {
+             .count()
+     }
+ 
++    #[test]
++    fn a_run_starts_after_the_last_other_row() {
++        let rows = [ctx(0, 0), added(1, 0), added(2, 0), ctx(1, 3)];
++        let empty = |row: &Row| matches!(row, Row::Line { old: None, .. });
++        assert_eq!(run_start(&rows, 1, empty), 1);
++        assert_eq!(run_start(&rows, 2, empty), 1);
++    }
++
+     #[test]
+     fn no_changes_collapse_into_one_separator() {
+         let t = text(&LETTERS);
+diff --git a/crates/nsh-base/src/diff/parts.rs b/crates/nsh-base/src/diff/parts.rs
+index adcfa2b..20ba336 100644
+--- a/crates/nsh-base/src/diff/parts.rs
++++ b/crates/nsh-base/src/diff/parts.rs
+@@ -52,12 +52,17 @@ macro_rules! parts {
+ parts! {
+     /// Each side (split) or the one column (unified): its gutter and text.
+     side => Side,
++    /// The old side of a split view, after `side`: its right border is the
++    /// line between the two.
++    side_old => SideOld,
+     /// The gutter of a side: its line numbers and change indicators.
+     gutter => Gutter,
+     /// The gutter's cell of an added line (behind its number).
+     gutter_added => GutterAdded,
+     /// The gutter's cell of a deleted line.
+     gutter_deleted => GutterDeleted,
++    /// The gutter's cell beside a `filler`.
++    gutter_filler => GutterFiller,
+     /// Every line number (muted, right-aligned).
+     line_number => LineNumber,
+     /// The numbers of added lines, after `lineNumber`.
+@@ -73,8 +78,9 @@ parts! {
+     line_added => LineAdded,
+     /// Deleted lines' rows, after `line` (a red tint).
+     line_deleted => LineDeleted,
+-    /// The empty half of a split row whose other side changed (a faint
+-    /// fill).
++    /// The empty half of split rows whose other side changed (a faint
++    /// fill). Its boxes are placed so that a pattern whose period divides
++    /// 40 px goes on from row to row.
+     filler => Filler,
+     /// The words changed within an added line (a stronger green).
+     word_added => WordAdded,
+diff --git a/crates/nsh-base/src/diff/view.rs b/crates/nsh-base/src/diff/view.rs
+index 91dc7a7..d384d51 100644
+--- a/crates/nsh-base/src/diff/view.rs
++++ b/crates/nsh-base/src/diff/view.rs
+@@ -153,11 +153,13 @@ pub(crate) fn render(dv: Dv) -> impl IntoElement {
+                                         .absolute()
+                                         .inset_0()
+                                         .flex_row()
+-                                        .child(
++                                        .child(part(
+                                             side(split_dv.clone(), Column::Old, rows)
+                                                 .border_r_1()
+                                                 .border_color(move || theme().border),
+-                                        )
++                                            props,
++                                            DiffViewPart::SideOld,
++                                        ))
+                                         .child(side(split_dv.clone(), Column::New, rows))
+                                 },
+                             )
+@@ -456,7 +458,8 @@ fn gutter_row(
+             el = match tint {
+                 Tint::Added => part(el, props, DiffViewPart::GutterAdded),
+                 Tint::Deleted => part(el, props, DiffViewPart::GutterDeleted),
+-                _ => el,
++                Tint::Filler => part(el, props, DiffViewPart::GutterFiller),
++                Tint::Context => el,
+             };
+             // A name per line for tests (`diff-line:new:2`): a line number's
+             // text is ambiguous when an old and a new line share it.
+@@ -703,7 +706,7 @@ fn line_row(
+             match tint {
+                 Tint::Added => list.push(DiffViewPart::LineAdded),
+                 Tint::Deleted => list.push(DiffViewPart::LineDeleted),
+-                Tint::Filler => list.push(DiffViewPart::Filler),
++                Tint::Filler => return Some(filler(&wrap, row, column)),
+                 Tint::Context => {}
+             }
+             // The columns lines wrap at change with the box's width (`rev`),
+@@ -727,7 +730,7 @@ fn line_row(
+                 props,
+                 list,
+             );
+-            if tint != Tint::Filler && props.select_line_on_press.get() {
++            if props.select_line_on_press.get() {
+                 let dv = wrap.clone();
+                 let side = column.side().unwrap_or(if tint == Tint::Deleted {
+                     DiffSide::Old
+@@ -743,12 +746,11 @@ fn line_row(
+                     .collect::<Vec<_>>();
+                 let lh = lh.clone();
+                 // The code's lines select across rows in the side's area
+-                // ([`content`]); a filler (no line on this side) stays out,
+-                // so a copy has no blank line for it.
++                // ([`content`]).
+                 // The platform's own highlight: the line selection's tint is
+                 // the theme's selection color, and the two stay apart.
+                 let line = text("")
+-                    .when(tint != Tint::Filler, |t| t.select_text())
++                    .select_text()
+                     // A wrapped line's later parts continue its first:
+                     // a copy gives the line whole.
+                     .when(index > 0, |t| t.continues_text(true))
+@@ -777,6 +779,39 @@ fn line_row(
+         .child(tint_el)
+ }
+ 
++/// The step an empty half's boxes are placed at ([`filler`]).
++const FILLER_STEP: f32 = 40.0;
++
++/// An empty half's row. Its box starts and ends at whole steps from the top of the run of such rows it is in, and the row
++/// shows its part, so a pattern goes on from row to row and costs the same however long the run is.
++fn filler(dv: &Dv, row: usize, column: Column) -> View {
++    let props = dv.props;
++    let first = dv.st.borrow().filler_start(row, column.side());
++    let place = {
++        let dv = dv.clone();
++        move || filler_box((dv.row_top(row) - dv.row_top(first)).0, dv.row_height(row).0)
++    };
++    let height = place.clone();
++    part(view().absolute().inset_0().overflow_hidden(), props, DiffViewPart::Line).child(part(
++        view()
++            .absolute()
++            .left_0()
++            .right_0()
++            .top(move || Length::from(px(place().0)))
++            .h(move || Length::from(px(height().1)))
++            .bg(move || line_tint(props, Tint::Filler).unwrap_or(AdaptiveColor::TRANSPARENT)),
++        props,
++        DiffViewPart::Filler,
++    ))
++}
++
++/// The top (from the row's) and the height of the box of a row `height` tall, `offset` below its run's top.
++fn filler_box(offset: f32, height: f32) -> (f32, f32) {
++    let start = (offset / FILLER_STEP).floor() * FILLER_STEP;
++    let end = ((offset + height) / FILLER_STEP).ceil() * FILLER_STEP;
++    (start - offset, end - start)
++}
++
+ fn span_view(props: DiffViewProps, span: Span, tint: Tint) -> AnyElement {
+     let mut el = text(span.text);
+     if let Some(token) = span.token {
