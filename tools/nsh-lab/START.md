@@ -26,11 +26,11 @@ Run the relevant test and scenario before editing. Pick the actual files for you
 
 For how a component looks, `~/.openchamber-nsh/loop compare UNIT` [names every difference from React at once](loop/README.md#compare-a-unit), without a scenario. Fix them all, run it again, then play one pair.
 
-Edit in the copy. **While you work, one named test file and one scenario with `--only` are enough.** Make the full proof once, right before `submit`: `loop test`, `loop gate` and the whole pair. After `~/.openchamber-nsh/loop update`, repeat it only if the update touched files you edited.
+Edit in the copy. **While you work, check looks with `loop compare` and behavior with one named test file or one scenario with `--only`.** Do not run tests or checks to prepare the landing: [`land finish`](#land-a-finished-change) makes the full proof once, at the end. Name `packages/ui` tests there with `--test`, it does not choose those itself.
 
 `~/.openchamber-nsh/loop test` runs the own tests of the components you edited. For code that more than five files import it runs the 40 affected files closest to your edit. `--wide` runs every affected one. `--all` runs all NSH tests. You can also name files, including any `packages/ui` tests. Check the [report](loop/tests/README.md) for new failures. Until the record of your base is ready, they are compared with the last one before it.
 
-Run `~/.openchamber-nsh/loop gate`: types, lint, new comments and file sizes, as the queue checks them. Fix what it names. Check each result. `pair` runs the edited code itself. `show` and `view` are optional for interactive inspection. Keep scratch scenarios outside the copy, in their own temporary folder.
+`~/.openchamber-nsh/loop gate` checks types, lint, new comments and file sizes, as the queue does. `land finish` and `submit` run it too. `pair` runs the edited code itself. `show` and `view` are optional for interactive inspection. Keep scratch scenarios outside the copy, in their own temporary folder.
 
 Pick the closest scenario in `tools/nsh-lab/loop/scenarios`. If none fits, [write a scenario](loop/README.md#scenarios) that records the behavior you changed with `note`. Use `motion` for anything that moves or responds to hover. Add `--sides react,nsh,tip` to see the unedited tip. A `DIFF` needs investigation. An incomplete comparison gives no proof. Check the pictures and the values, including cases where both apps did the wrong thing.
 

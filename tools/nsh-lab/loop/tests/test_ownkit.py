@@ -194,6 +194,19 @@ esac
         self.loop("some-copy", "pair", "look.mjs", "--held")
         self.assertFalse((pairs / f"{tree}.json").exists())
 
+    def test_a_test_run_points_to_the_cheap_way(self):
+        environment = mock.patch.dict(os.environ)
+        environment.start()
+        self.addCleanup(environment.stop)
+        os.environ.pop("NSH_LAND_FINISH", None)
+        hint = "While you edit: `loop compare UNIT`"
+        for arguments, says in ((["test"], True), (["test", "tests/ui/a.test.tsx"], True), (["compare", "button"], False),
+                                (["test", "packages/ui/a.test.ts"], False), (["--own-kit", "test"], False)):
+            done, _ = self.loop("some-copy", *arguments)
+            self.assertEqual(hint in done.stdout, says, (arguments, done.stdout, done.stderr))
+        with mock.patch.dict(os.environ, NSH_LAND_FINISH="1"):
+            self.assertNotIn(hint, self.loop("some-copy", "test")[0].stdout)
+
     def test_an_own_recapture_tells_the_worker_that_it_only_compares(self):
         _, asked = self.loop("some-copy", "--own-kit", "recapture", "--check", "button")
         self.assertIn("some-copy --own-kit recapture --check button", asked)

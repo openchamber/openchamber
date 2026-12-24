@@ -1484,7 +1484,7 @@ def finish(args):
     def step(name, command, stops, cwd=here):
         print(f"== {name}", flush=True)
         started = time.time()
-        running = subprocess.Popen(command, cwd=cwd, stdin=subprocess.DEVNULL)
+        running = subprocess.Popen(command, cwd=cwd, stdin=subprocess.DEVNULL, env={**os.environ, **({"NSH_LAND_FINISH": "1"} if name == "test" else {})})
         before = {number: signal.signal(number, stop) for number in (signal.SIGTERM, signal.SIGHUP)}
         try:
             code = running.wait()

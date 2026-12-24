@@ -737,8 +737,12 @@ def main():
     if verb in ("test", "types"):
         kind = "types_ui" if verb == "types" and any(path.startswith("packages/ui/") for path in changed or []) else verb
         tree = tree_now()  # Once: the author goes on editing while this waits.
-        sys.exit(either(kind, root, where, lambda to: alone(name, root, verb, arguments, to, tree), lambda: send(name, root, [verb, *arguments], version=tree),
-                        [len(arguments)] if verb == "test" else []))
+        code = either(kind, root, where, lambda to: alone(name, root, verb, arguments, to, tree), lambda: send(name, root, [verb, *arguments], version=tree),
+                      [len(arguments)] if verb == "test" else [])
+        if verb == "test" and not own and "NSH_LAND_FINISH" not in os.environ and not all(file.startswith(("unit:", "packages/ui/")) for file in arguments or [""]):
+            # At the end, because agents read the last lines.
+            print("While you edit: `loop compare UNIT` shows every difference in looks. You need no test run for the landing: `land finish` runs the NSH tests of your edit.", flush=True)
+        sys.exit(code)
     sys.exit(send(name, root, [verb, *arguments], extra))
 
 
