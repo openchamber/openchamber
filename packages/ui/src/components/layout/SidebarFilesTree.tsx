@@ -147,7 +147,7 @@ const SidebarFilesTreeContent: React.FC<{ visible: boolean; currentDirectory: st
     isDialogSubmitting,
     handleOpenDialog,
     handleDialogSubmit,
-  } = useFileTreeDialogs({ root, panelRoot, selectedPath, refreshDirectory });
+  } = useFileTreeDialogs({ root, panelRoot, refreshDirectory });
 
   const canCreateFile = Boolean(files.writeFile);
   const canCreateFolder = Boolean(files.createDirectory);

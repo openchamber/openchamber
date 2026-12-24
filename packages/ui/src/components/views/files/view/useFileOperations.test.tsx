@@ -39,9 +39,10 @@ test('New File sends one create per submit, however often Enter is pressed while
       fileDocument: { setDesktopImageSrc: noop, setFileContent: noop, setFileError: noop, setLoadedFilePath: noop },
       layout: { setShowMobilePageContent: noop },
       scope: { panelRoot: '/repo', root: '/repo' },
-      tabs: { removeOpenPathsByPrefix: noop, selectedFile: null, setSelectedPath: noop },
+      tabs: { selectedFile: null },
       files,
       isMobile: false,
+      onFileDeleted: undefined,
       t: (key) => key,
     });
     return null;

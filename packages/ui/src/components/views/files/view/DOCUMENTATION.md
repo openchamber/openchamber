@@ -92,6 +92,10 @@ functions.
   context-panel tab shows a dot while text waits.
 - A rename or move carries the text to the new path (`lib/fileDrafts` follows
   `filePathMoves`), and deleting a file or folder drops the text inside it.
+- A delete, from the open file's menu or the sidebar tree, goes through
+  `closeDeletedPath`: it drops the unsaved text first, so nothing asks and
+  Auto-save cannot write the file back, then closes every file tab at or below
+  the path and selects the file the active tab names.
 - Only a closed tab drops its text, so every user close path goes through
   `closeFilesKeepingDrafts`: the tab strip's close button, its Close others /
   left / right / all menu, the close shortcut and the editor's own close. A

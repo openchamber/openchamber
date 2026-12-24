@@ -14,7 +14,6 @@ export function useFileTabs({ scope }: {
   const expandedPaths = useFilesViewTabsStore((state) => (root ? (state.byRoot[root]?.expandedPaths ?? EMPTY_PATHS) : EMPTY_PATHS));
   const expandedPathSet = React.useMemo(() => new Set(expandedPaths), [expandedPaths]);
   const removeOpenPath = useFilesViewTabsStore((state) => state.removeOpenPath);
-  const removeOpenPathsByPrefix = useFilesViewTabsStore((state) => state.removeOpenPathsByPrefix);
   const removeUnselectedOpenPath = useFilesViewTabsStore((state) => state.removeUnselectedOpenPath);
   const removeExpandedPathsByPrefix = useFilesViewTabsStore((state) => state.removeExpandedPathsByPrefix);
   const setSelectedPath = useFilesViewTabsStore((state) => state.setSelectedPath);
@@ -69,5 +68,5 @@ export function useFileTabs({ scope }: {
   const resolveFileReadOptions = React.useCallback((path: string) => ({
     allowOutsideWorkspace: Boolean(root && !isPathWithinRoot(path, root)),
   }), [root]);
-  return { openPaths, expandedPaths, expandedPathSet, removeOpenPath, removeOpenPathsByPrefix, removeUnselectedOpenPath, removeExpandedPathsByPrefix, setSelectedPath, toggleExpandedPath, expandPaths, toFileNode, openFiles, selectedFile, selectedFilePath, selectedFilePathRef, selectedFileIsOutsideWorkspace, selectedFileReadOptions, resolveFileReadOptions };
+  return { openPaths, expandedPaths, expandedPathSet, removeOpenPath, removeUnselectedOpenPath, removeExpandedPathsByPrefix, setSelectedPath, toggleExpandedPath, expandPaths, toFileNode, openFiles, selectedFile, selectedFilePath, selectedFilePathRef, selectedFileIsOutsideWorkspace, selectedFileReadOptions, resolveFileReadOptions };
 }

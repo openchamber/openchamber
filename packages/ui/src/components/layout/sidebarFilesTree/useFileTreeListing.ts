@@ -230,7 +230,7 @@ export const useFileTreeListing = ({
     return () => { cancelled = true; };
   }, [directoryRequests, expandedPaths, loadDirectory, root, visible]);
 
-  const applyFileTreeChanges = React.useCallback(({ directories }: FileTreeChangeBatch) => {
+  const applyFileTreeChanges = React.useCallback(({ directories, byUser = [] }: FileTreeChangeBatch) => {
     if (!root) return;
     const expanded = new Set(
       (useFilesViewTabsStore.getState().byRoot[root]?.expandedPaths ?? []).map((path) => normalizePath(path)),
@@ -260,8 +260,9 @@ export const useFileTreeListing = ({
     if (toForget.size > 0) {
       loadedDirsRef.current = new Set([...loadedDirsRef.current].filter((dir) => !toForget.has(dir)));
     }
+    const changedByUser = new Set(byUser.map((dir) => nearestLoaded(normalizePath(dir))));
     const queue = [...toLoad].filter(
-      (dir) => (entryCountByDirRef.current.get(dir) ?? 0) <= AUTO_RELIST_MAX_ENTRIES,
+      (dir) => changedByUser.has(dir) || (entryCountByDirRef.current.get(dir) ?? 0) <= AUTO_RELIST_MAX_ENTRIES,
     );
     void (async () => {
       for (let i = 0; i < queue.length; i += 3) {

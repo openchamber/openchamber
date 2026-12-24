@@ -49,7 +49,7 @@ import { renderFileTreePanel } from './files/view/renderFileTreePanel';
 import { useFileImageFullscreen } from './files/view/useFileImageFullscreen';
 import { renderFileImageFullscreen } from './files/view/renderFileImageFullscreen';
 
-export const FilesView: React.FC<FilesViewProps> = ({ visible = true, onCloseFile }) => {
+export const FilesView: React.FC<FilesViewProps> = ({ visible = true, onCloseFile, onFileDeleted }) => {
   const { t } = useI18n();
   const { files, runtime, git } = useRuntimeAPIs();
   const { isMobile, isTablet } = useDeviceInfo();
@@ -73,7 +73,7 @@ export const FilesView: React.FC<FilesViewProps> = ({ visible = true, onCloseFil
   const fileComments = useFileComments({ draft, editor, fileDocument, tabs, isMobile, visible });
   const fileDirectory = useFileDirectory({ fileDocument, layout, scope, tabs, files });
   const uploads = useFileUploads({ fileDirectory, scope });
-  const operations = useFileOperations({ fileDirectory, fileDocument, layout, scope, tabs, files, isMobile, t });
+  const operations = useFileOperations({ fileDirectory, fileDocument, layout, scope, tabs, files, isMobile, onFileDeleted, t });
   const search = useFileSearch({ scope });
   const treeSearchQuery = search.debouncedSearchQuery.trim();
   const treeRuntimeKey = getRuntimeKey();
@@ -137,7 +137,7 @@ export const FilesView: React.FC<FilesViewProps> = ({ visible = true, onCloseFil
   });
   const fileToolbar = useFileToolbar({
     fileAssets, draft, fileKinds, canvasState, viewModes, diagram, editor, fileDocument, filePreviewModes,
-    externalActions, fileSaving, markdownPreview, tabs, fileComments, files, isMobile, runtime, t,
+    externalActions, operations, fileSaving, markdownPreview, tabs, fileComments, files, isMobile, runtime, t,
   });
   const fileCanvas = useFileCanvas({
     canvasState, draft, fileAssets, fileDocument, fileKinds, filePreviewModes, filePreviewRendering, fileSaving,

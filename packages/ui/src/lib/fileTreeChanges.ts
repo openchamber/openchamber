@@ -3,7 +3,7 @@ import { getNormalizedParentDirectory, normalizePath } from '@/lib/pathNormaliza
 import { isFinalToolStatus, type Part } from '@/lib/opencode/model';
 import { toolListingChanges } from '@/lib/opencode/tools';
 
-export type FileTreeChange = { directory: string; paths?: string[] };
+export type FileTreeChange = { directory: string; paths?: string[]; byUser?: boolean };
 
 type FileTreeChangeListener = (change: FileTreeChange) => void;
 
@@ -20,7 +20,7 @@ export const subscribeFileTreeChanges = (listener: FileTreeChangeListener): (() 
 export const notifyFileTreeChanged = (change: FileTreeChange): void => {
   const directory = normalizePath(change.directory);
   if (!directory) return;
-  const next = change.paths ? { directory, paths: change.paths } : { directory };
+  const next = { ...change, directory };
   for (const listener of listeners) {
     listener(next);
   }
