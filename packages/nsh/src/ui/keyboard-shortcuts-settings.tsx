@@ -1,4 +1,4 @@
-import { Text, View, computed, effect, keymap, signal, untracked } from "nsh";
+import { Text, View, computed, effect, keymap, signal, untracked, windowSize } from "nsh";
 import type { KeyEvent, ViewRef } from "nsh";
 
 import type * as Desktop from "@/lib/desktop";
@@ -10,13 +10,17 @@ import { useUIStore } from "@/stores/useUIStore";
 
 import { reportShortcutCapture } from "../host/focus";
 import { t } from "../lib/i18n";
+import { builtRows } from "./built-rows";
 import { Button } from "./button";
 import { cx } from "./class-names";
 import { useConfirmDialog } from "./confirm-dialog";
 import { Icon } from "./icon";
 import { Input } from "./input/input";
+import { rem } from "./root-size";
 import { SettingsChipGroup, SettingsFieldRow, SettingsSection } from "./settings-section";
 import { ShortcutRecordingDialog, updateShortcutRecordingState } from "./shortcut-recording-dialog";
+
+const ROW_REMS = 34 / 16;
 
 const CATEGORIES = ["session", "models", "panels", "navigation", "application"] as const;
 
@@ -210,6 +214,19 @@ export function KeyboardShortcutsSettings(props: KeyboardShortcutsSettingsProps)
   };
   const visibleCategories = computed(() => CATEGORIES.filter((category) => visibleActions().some((action) => action.category === category)));
 
+  const positions = computed(() => new Map(visibleCategories()
+    .flatMap((category) => visibleActions().filter((action) => action.category === category))
+    .map((action, position) => [action, position])));
+  const rowHeight = signal<number | null>(null);
+  const firstRows = Math.ceil(untracked(windowSize).height / untracked(() => rem(ROW_REMS)));
+  const built = builtRows(firstRows, () => positions().size);
+  const heights = new Map<string, number>();
+  const measured = (id: string, height: number) => {
+    heights.set(id, height);
+    if (heights.size < Math.min(firstRows, untracked(positions).size)) return;
+    rowHeight.set([...heights.values()].reduce((sum, one) => sum + one, 0) / heights.size);
+  };
+
   effect(() => {
     if (!searchFocused() || recordingKey() || !query()) return;
     const unbind = keymap.bind("escape", () => query.set(""), { forFocus: true, when: "always", overFocused: true });
@@ -354,48 +371,54 @@ export function KeyboardShortcutsSettings(props: KeyboardShortcutsSettingsProps)
             >
               <View>
                 <Each of={visibleActions().filter((action) => action.category === category())}>
-                  {(action: () => CustomizableShortcutAction) => (
-                    <SettingsFieldRow
-                      testID={id(`row-${action().id}`)}
-                      settingsItem={shortcutSearchItemId(action().id)}
-                      label={t(action().settingsLabelKey)}
-                      controlClass="flex-wrap"
-                    >
-                      <Text testID={id(`binding-${action().id}`)} class="min-w-32 rounded-md bg-tile-inset px-2 py-1 text-center text-[12.5px] leading-[18px] text-foreground">{shortcutDisplay(action())}</Text>
-                      <Button
-                        testID={id(`edit-${action().id}`)}
-                        variant="secondary"
-                        size="xs"
-                        class="!font-normal"
-                        label={t("settings.openchamber.keyboardShortcuts.actions.edit")}
-                        onPress={() => {
-                          refreshGlobalMiniChatCombo();
-                          refreshGlobalQuakeCombo();
-                          editingAction.set(action());
-                        }}
-                      />
-                      {action().id in shortcutOverrides() ? (
+                  {(action: () => CustomizableShortcutAction) => {
+                    const first = untracked(() => (positions().get(action()) ?? 0) < firstRows);
+                    let stays = false;
+                    const ready = computed(() => stays ||= (positions().get(action()) ?? 0) < built());
+                    return () => ready() ? (
+                      <SettingsFieldRow
+                        testID={id(`row-${action().id}`)}
+                        settingsItem={shortcutSearchItemId(action().id)}
+                        label={t(action().settingsLabelKey)}
+                        controlClass="flex-wrap"
+                        onHeight={first ? (height) => measured(action().id, height) : undefined}
+                      >
+                        <Text testID={id(`binding-${action().id}`)} class="min-w-32 rounded-md bg-tile-inset px-2 py-1 text-center text-[12.5px] leading-[18px] text-foreground">{shortcutDisplay(action())}</Text>
                         <Button
-                          testID={id(`reset-${action().id}`)}
-                          variant="ghost"
+                          testID={id(`edit-${action().id}`)}
+                          variant="secondary"
                           size="xs"
                           class="!font-normal"
-                          label={t("settings.common.actions.reset")}
-                          onPress={() => resetOne(action().id)}
+                          label={t("settings.openchamber.keyboardShortcuts.actions.edit")}
+                          onPress={() => {
+                            refreshGlobalMiniChatCombo();
+                            refreshGlobalQuakeCombo();
+                            editingAction.set(action());
+                          }}
                         />
-                      ) : (
-                        <Button
-                          testID={id(`clear-${action().id}`)}
-                          variant="ghost"
-                          size="xs"
-                          class="!font-normal"
-                          disabled={!isAssigned(action())}
-                          label={t("settings.openchamber.keyboardShortcuts.actions.clear")}
-                          onPress={() => save(action().id, unassigned())}
-                        />
-                      )}
-                    </SettingsFieldRow>
-                  )}
+                        {action().id in shortcutOverrides() ? (
+                          <Button
+                            testID={id(`reset-${action().id}`)}
+                            variant="ghost"
+                            size="xs"
+                            class="!font-normal"
+                            label={t("settings.common.actions.reset")}
+                            onPress={() => resetOne(action().id)}
+                          />
+                        ) : (
+                          <Button
+                            testID={id(`clear-${action().id}`)}
+                            variant="ghost"
+                            size="xs"
+                            class="!font-normal"
+                            disabled={!isAssigned(action())}
+                            label={t("settings.openchamber.keyboardShortcuts.actions.clear")}
+                            onPress={() => save(action().id, unassigned())}
+                          />
+                        )}
+                      </SettingsFieldRow>
+                    ) : <View style={{ height: rowHeight() ?? rem(ROW_REMS) }} />;
+                  }}
                 </Each>
               </View>
             </SettingsSection>

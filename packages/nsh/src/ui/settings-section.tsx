@@ -357,6 +357,7 @@ export type SettingsFieldRowProps = {
   controlClass?: string;
   labelAccessory?: JSX.Element;
   alignEnd?: boolean;
+  onHeight?: (height: number) => void;
   testID?: string;
 } & InfoTestIDs;
 
@@ -369,6 +370,7 @@ export function SettingsFieldRow(props: SettingsFieldRowProps) {
     <View
       ref={anchor.ref}
       testID={props.testID}
+      onLayout={props.onHeight ? ({ bounds }) => props.onHeight?.(bounds.size.height) : undefined}
       class={cx("flex flex-col gap-2 py-1 @xl:flex-row @xl:items-center @xl:gap-8", props.class, anchor.highlightClass())}
     >
       <View testID={part(props.testID, "label-column")} class="min-w-0 shrink @xl:w-56 @xl:shrink-0">
