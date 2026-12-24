@@ -29,6 +29,7 @@ const handle = (id: string) => `role:button[${t("contextRail.configure.reorder",
 function selectorFor(id: string) {
   if (!id.startsWith(CONTEXT_RAIL_SETTINGS_PREFIX)) return `id:${id}`;
   const surface = id.slice(CONTEXT_RAIL_SETTINGS_PREFIX.length);
+  if (surface.endsWith("-reorder-tooltip")) return `text:${t("contextRail.configure.reorder", { label: labelFor(surface.slice(0, -16)) })}`;
   if (surface.endsWith("-reorder")) return handle(surface.slice(0, -8));
   if (surface.endsWith("-checkbox")) return `role:checkbox[${labelFor(surface.slice(0, -9))}]`;
   return row(surface);
@@ -270,6 +271,7 @@ describe("ContextRailSurfacesDialog", () => {
     await app.press("label:Close");
     await app.waitFor(`id:${closed}`, { state: "gone" });
     expect(probeCount(app, "close")).toBe(1);
+    await app.keyboard.press("tab");
     await app.keyboard.press("enter");
     await app.waitFor(`id:${closed}`);
     expect(probeCount(app, "open")).toBe(2);

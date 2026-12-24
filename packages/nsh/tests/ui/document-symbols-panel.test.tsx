@@ -29,7 +29,7 @@ async function play(app: App, state: string) {
   for (const step of interaction.steps) {
     if ("press" in step && step.press) await app.press(target(step.press));
     else if ("hover" in step && step.hover) await app.hover(target(step.hover));
-    else if ("focus" in step && step.focus) await app.press(target(step.focus));
+    else if ("focus" in step && step.focus) await app.type(target(step.focus), "");
     else if ("type" in step && step.type) await app.type(target(step.type), step.text);
     else if ("waitFor" in step && step.waitFor) await app.waitFor(target(step.waitFor));
     else if ("key" in step && step.key) await app.keyboard.press(step.key.toLowerCase().replace("arrow", "").replace("control+", "ctrl+").replace("meta+", "cmd+"));
@@ -43,6 +43,9 @@ async function expectClosed(app: App, selection?: DocumentSymbol, refocus = true
   expect(probeCount(app, `${OPEN}:editorFocused`)).toBe(refocus ? 1 : 0);
   expect(selectCalls(app)).toEqual(selection ? [`${OPEN}:select:${JSON.stringify(selection)}`] : []);
 }
+
+// The id sits on the text itself, so there is no descendant text to look for.
+const showsText = (app: App, id: string, text: string) => app.shows(`id:${id}`) && app.accessibility(`id:${id}`)?.name === text;
 
 const flatten = (root: AccessibilityNode | null): AccessibilityNode[] => root ? [root, ...root.children.flatMap(flatten)] : [];
 
@@ -60,13 +63,18 @@ describe("DocumentSymbolsPanel", () => {
           continue;
         }
         if (!expected) throw new Error(`React layout is missing open state ${id}`);
-        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
+        // The headless host's letters are wider, so the empty message takes one more line than in React.
+        const message = `${id}-command-empty`;
+        const reactMessage = react.nodes.find((node: { testID: string | null }) => node.testID === message);
+        const extra = reactMessage ? (app.layout(`id:${message}`)?.height ?? 0) - reactMessage.bounds.height : 0;
+        expect([0, 18]).toContain(extra);
+        expectReactBox({ id, height: (app.layout(`id:${id}`)?.height ?? 0) - extra, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
           id, height: expected.bounds.height, fill: expected.background,
         });
         const texts = react.nodes.filter((node: { testID: string | null; text: string | null }) => node.testID?.startsWith(`${id}-command-`) && node.text);
         expect(texts.length).toBeGreaterThan(0);
         for (const node of texts) {
-          expect(app.shows(`id:${node.testID} >> text:${node.text}`)).toBe(true);
+          expect(showsText(app, node.testID ?? "", node.text ?? "")).toBe(true);
         }
       }
     });
@@ -101,7 +109,7 @@ describe("DocumentSymbolsPanel", () => {
   test("a missing editor and a file without a parser show the same empty message", async () => {
     const app = await openUnit(UNIT);
     for (const state of ["empty", "no-parser"]) {
-      expect(app.shows(`id:${UNIT}-${state}-command-empty >> text:${t("filesView.symbols.noneInFile")}`)).toBe(true);
+      expect(showsText(app, `${UNIT}-${state}-command-empty`, t("filesView.symbols.noneInFile"))).toBe(true);
       expect(flatten(app.accessibility(`id:${UNIT}-${state}-command-root`)).filter(({ role }) => role === "option")).toEqual([]);
     }
   });
@@ -117,7 +125,7 @@ describe("DocumentSymbolsPanel", () => {
   test("typing a line number yields no matches; Enter has no selection to activate", async () => {
     const app = await openUnit(UNIT);
     await play(app, "no-matches");
-    expect(app.shows(`id:${OPEN}-command-empty >> text:${t("filesView.symbols.noMatches")}`)).toBe(true);
+    expect(showsText(app, `${OPEN}-command-empty`, t("filesView.symbols.noMatches"))).toBe(true);
     for (const symbol of markdown) expect(app.count(row(OPEN, symbol.from))).toBe(0);
     expect(app.shows(`id:${OPEN}`)).toBe(true);
     expect(selectCalls(app)).toEqual([]);
@@ -209,7 +217,7 @@ describe("DocumentSymbolsPanel", () => {
     const app = await openUnit(UNIT);
     await play(app, "translated");
     expect(app.accessibility(search("Aller au symbole…"))?.name).toBe("Aller au symbole…");
-    expect(app.shows(`id:${OPEN}-command-empty >> text:Aucun symbole correspondant`)).toBe(true);
-    expect(app.shows(`id:${UNIT}-empty-command-empty >> text:Aucune fonction, classe ni titre trouvé dans ce fichier`)).toBe(true);
+    expect(showsText(app, `${OPEN}-command-empty`, "Aucun symbole correspondant")).toBe(true);
+    expect(showsText(app, `${UNIT}-empty-command-empty`, "Aucune fonction, classe ni titre trouvé dans ce fichier")).toBe(true);
   });
 });

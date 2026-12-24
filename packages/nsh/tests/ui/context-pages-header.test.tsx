@@ -140,7 +140,7 @@ describe("ContextPagesHeader", () => {
   test("with an Arabic interface, an English page title keeps the Back button at the right and its name localized", async () => {
     const state = "context-pages-header-arabic";
     const app = await openHeader("light", "macos", state);
-    expect(app.accessibility(`id:${state}-back`)?.name).toBe("العودة إلى الصفحات المشتركة");
+    expect(app.accessibility(`id:${state}-back`)?.name).toBe("العودة إلى \u2068الصفحات المشتركة\u2069");
     expect(app.texts()).toContain("Design review");
     const back = app.layout(`id:${state}-back`);
     const title = app.layout(`id:${state}-label`);

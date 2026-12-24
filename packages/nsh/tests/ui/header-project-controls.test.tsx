@@ -40,6 +40,11 @@ describe("HeaderProjectControls", () => {
         for (const testID of ids) {
           const expected = nodes.find((node) => node.testID === testID);
           if (!expected) throw new Error(`Missing React measurement for ${testID}`);
+          if (expected.bounds.height === 0) {
+            // A view without a size has no frame here.
+            expect(app.layout(`id:${testID}`)).toBeNull();
+            continue;
+          }
           expect(app.count(`id:${testID}`)).toBe(1);
           expectReactBox({
             id: expected?.testID, height: app.layout(`id:${testID}`)?.height,
@@ -123,7 +128,8 @@ describe("HeaderProjectControls", () => {
   test("a missing runner, unavailable runner or missing action leaves its frame empty", async () => {
     const app = await openUnit(unit);
     for (const state of ["missing-runner", "unavailable", "no-action"]) {
-      expect(app.layout(selector(`${state}-frame`))?.height).toBe(0);
+      // An empty frame takes no room, so it has no box at all.
+      expect(app.layout(selector(`${state}-frame`))).toBeNull();
       expect(app.count(selector(state))).toBe(0);
     }
     expect(probeCount(app, `observe:${id("missing-runner")}`)).toBe(0);
@@ -152,6 +158,7 @@ describe("HeaderProjectControls", () => {
     await app.press(autoItem);
     expect(probeCount(app, call("select", "controls", auto))).toBe(1);
     expect(probeCount(app, call("toggle", "controls", auto))).toBe(1);
+    await app.waitUntil(() => app.count(autoItem) === 0);
     await app.press(selector("scope"));
     expect(app.count(selector("controls"))).toBe(0);
     await app.press(selector("scope"));
@@ -257,11 +264,12 @@ describe("HeaderProjectControls", () => {
     await app.keyboard.press("shift+f10");
     await app.waitFor(selector("idle-add"));
     await app.keyboard.press("escape");
-    await app.waitFor(selector("idle-add"), { state: "gone" });
+    await app.waitUntil(() => app.count(selector("idle-add")) === 0);
     expect(probeCount(app, `settings:${id("idle")}`)).toBe(0);
     expect(probeCount(app, call("toggle", "idle", dev))).toBe(0);
     await app.keyboard.press("shift+f10");
     await app.waitFor(selector("idle-add"));
+    await app.wait(400);
     await app.keyboard.press("home");
     await app.keyboard.press("down");
     await app.waitUntil(() => !!app.viewStyle(selector(menuItem("idle", dev)))?.backgroundColor);
@@ -271,7 +279,9 @@ describe("HeaderProjectControls", () => {
     await app.waitUntil(() => !!app.viewStyle(selector(menuItem("idle", dev)))?.backgroundColor);
     await app.keyboard.press("up");
     await app.waitUntil(() => !!app.viewStyle(selector("idle-add"))?.backgroundColor);
+    await app.wait(400);
     await app.keyboard.press("end");
+    await app.waitUntil(() => !!app.viewStyle(selector(menuItem("idle", auto)))?.backgroundColor);
     await app.keyboard.press("enter");
     await app.waitFor(selector("idle-add"), { state: "gone" });
     expect(probeCount(app, call("select", "idle", auto))).toBe(1);

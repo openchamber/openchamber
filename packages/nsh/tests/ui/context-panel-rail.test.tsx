@@ -7,7 +7,8 @@ import reactDark from "../../units/context-panel-rail/react.dark.layout.json";
 import reactLight from "../../units/context-panel-rail/react.light.layout.json";
 
 const reference = { light: reactLight, dark: reactDark };
-const frame = { width: RAIL_FRAME.width, height: RAIL_FRAME.height };
+// React hides surfaces by the window's width, not the rail's.
+const frame = { width: 1280, height: RAIL_FRAME.height };
 
 describe("ContextPanelRail", () => {
   test("the rail is a named navigation with one button per shown surface and a configure button", async () => {
@@ -22,9 +23,9 @@ describe("ContextPanelRail", () => {
 
   test("a surface press opens it in this directory, once", async () => {
     const app = await openUnit("context-panel-rail", frame);
-    await app.press("id:rail-surface-files");
-    expect(probeCount(app, "rail:open:files")).toBe(1);
-    expect(app.accessibility("id:rail-surface-files")?.pressed ?? "false").toBe("false");
+    await app.press("id:rail-surface-editor");
+    expect(probeCount(app, "rail:open:file")).toBe(1);
+    expect(app.accessibility("id:rail-surface-editor")?.pressed ?? "false").toBe("false");
   });
 
   test("mounted rail buttons are renamed when the locale changes", async () => {

@@ -42,8 +42,10 @@ describe("ProjectActionsDialog", () => {
     const app = await openUnit("project-actions-dialog");
     await app.waitFor(row("lint"));
     expect(probeCount(app, "observe")).toBe(1);
-    expect(app.accessibility(row("dev"))?.name).toContain("Stop Dev server");
-    expect(app.accessibility(row("lint"))?.name).toContain("Run Lint every package in the monorepo before pushing");
+    // The list gives each row's name to its option, around the row's own content.
+    for (const name of ["Stop Dev server", "Run Lint every package in the monorepo before pushing"]) {
+      expect(app.accessibility(`label:${name}`)).toMatchObject({ role: "option", name });
+    }
     expect(app.texts()).toContain("repo");
     expect(app.texts()).toContain("Configure actions");
   });

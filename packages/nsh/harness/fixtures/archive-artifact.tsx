@@ -1,14 +1,14 @@
 import { View } from "nsh";
 
 import { ArchiveArtifact } from "../../src/ui/archive-artifact";
-import type { UnzipSync } from "../../src/ui/archive-artifact";
 import { archiveArtifactStates, archiveFileBytes } from "../../src/ui/archive-artifact.states";
 import type { ArchiveArtifactState } from "../../src/ui/archive-artifact.states";
+import type { UnzipArchive } from "../../src/lib/zip-archive";
 import { probe } from "../probe";
 
 const archives = new Map<Uint8Array, ArchiveArtifactState>();
 
-const fixtureUnzip: UnzipSync = (data, { filter }) => {
+const fixtureUnzip: UnzipArchive = async (data, filter) => {
   const files = archives.get(data)?.files ?? [];
   const result: Record<string, Uint8Array> = {};
   for (const file of files) {
@@ -35,7 +35,7 @@ export function ArchiveArtifactFixture() {
             testID={state.id}
             {...state.props}
             loadBytes={loaderOf(state)}
-            unzipSync={fixtureUnzip}
+            unzip={fixtureUnzip}
             downloadEntry={(fileName) => probe(`${state.id}:download:${fileName}`)()}
           />
         </View>

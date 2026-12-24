@@ -1,4 +1,4 @@
-import { announce, computed, effect, keymap, PanResponder, platform, signal, View } from "nsh";
+import { announce, cleanup, computed, effect, keymap, PanResponder, signal, View } from "nsh";
 import type { ViewRef } from "nsh";
 
 import { t } from "../lib/i18n";
@@ -32,7 +32,6 @@ type Drag = { id: string; over: string; offset: number; keyboard: boolean };
 const MOUSE_DISTANCE = 8;
 const TOUCH_DELAY = 200;
 const TOUCH_TOLERANCE = 6;
-const touch = platform.idiom === "phone" || platform.idiom === "pad";
 
 function arrayMove<T>(items: readonly T[], from: number, to: number): T[] {
   const next = items.slice();
@@ -141,19 +140,31 @@ export function SettingsSortableVisibilityList(props: SettingsSortableVisibility
     const id = () => item().id;
     const label = () => t("contextRail.configure.reorder", { label: item().label });
     const dragging = computed(() => drag()?.id === id());
-    let downAt = 0;
-    let touchMoved = false;
+    const held = () => dragging() && drag()?.keyboard === false;
+    let touch = false;
+    let movedBeforeGrant = 0;
+    let hold: ReturnType<typeof setTimeout> | undefined;
+    const forgetHold = () => {
+      clearTimeout(hold);
+      hold = undefined;
+    };
+    cleanup(forgetHold);
+    const follow = (dy: number) => moveTo(closest(id(), movedBeforeGrant + dy), movedBeforeGrant + dy);
 
     const pan = PanResponder.create({
       onMoveShouldSetPanResponder: (_event, gesture) => {
         if (drag()?.keyboard) return false;
         const distance = Math.hypot(gesture.dx, gesture.dy);
+        movedBeforeGrant = gesture.dy;
         if (!touch) return distance >= MOUSE_DISTANCE;
-        if (Date.now() - downAt < TOUCH_DELAY && distance > TOUCH_TOLERANCE) touchMoved = true;
-        return !touchMoved && Date.now() - downAt >= TOUCH_DELAY && distance > 0;
+        if (distance > TOUCH_TOLERANCE) forgetHold();
+        return held();
       },
-      onPanResponderGrant: () => begin(id(), false),
-      onPanResponderMove: (_event, gesture) => moveTo(closest(id(), gesture.dy), gesture.dy),
+      onPanResponderGrant: (_event, gesture) => {
+        if (!held()) begin(id(), false);
+        follow(gesture.dy);
+      },
+      onPanResponderMove: (_event, gesture) => follow(gesture.dy),
       onPanResponderRelease: () => end(),
       onPanResponderTerminate: () => cancel(),
     });
@@ -205,9 +216,18 @@ export function SettingsSortableVisibilityList(props: SettingsSortableVisibility
           <View
             {...pan.panHandlers}
             accessibilityHint={props.dragInstructions}
-            onTouchStart={() => {
-              downAt = Date.now();
-              touchMoved = false;
+            onTouchStart={({ nativeEvent }) => {
+              touch = nativeEvent.pointerType === "touch";
+              forgetHold();
+              if (touch && !drag()) hold = setTimeout(() => begin(id(), false), TOUCH_DELAY);
+            }}
+            onTouchEnd={() => {
+              forgetHold();
+              if (held()) end();
+            }}
+            onTouchCancel={() => {
+              forgetHold();
+              if (held()) cancel();
             }}
           >
             <Button
@@ -220,6 +240,7 @@ export function SettingsSortableVisibilityList(props: SettingsSortableVisibility
               }}
               onFocus={() => focused.set(true)}
               onBlur={() => focused.set(false)}
+              pressed={dragging() ? true : undefined}
               accessibilityLabel={label()}
               class="shrink-0 select-none text-muted-foreground hover:bg-transparent"
             >

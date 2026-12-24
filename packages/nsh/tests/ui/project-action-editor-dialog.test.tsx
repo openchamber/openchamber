@@ -128,8 +128,10 @@ describe("ProjectActionEditorDialog", () => {
 
   test("the URL field is disabled until opening a URL is on", async () => {
     const app = await open("edit-personal-no-share");
-    expect(app.accessibility(part("url"))?.disabled ?? true).toBe(true);
+    const field = `${part("url")} >> label:${t("settings.projects.actions.field.overrideUrlPlaceholder")}`;
+    expect(app.accessibility(field)?.disabled).toBe(true);
     await app.press(`${part("open-url")} >> text:${t("settings.projects.actionEditor.openUrl")}`);
+    expect(app.accessibility(field)?.disabled).toBe(false);
     await app.type(`${part("url")}`, " http://localhost:3000 ");
     await app.press(part("save"));
     expect(probeCount(app, "save:personal:Dev server|bun run dev --host 0.0.0.0 --port 5173|rocket|parent|macos|http://localhost:3000|")).toBe(1);

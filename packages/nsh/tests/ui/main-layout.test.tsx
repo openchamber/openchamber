@@ -25,14 +25,23 @@ for (const [colorScheme, reference] of [["light", reactLight], ["dark", reactDar
   });
 }
 
-test("the embedded and detached rail retain the configured dock", async () => {
-  for (const [state, edge] of [["base", "right"], ["detached", "right"], ["bottom", "bottom"], ["detached-bottom", "bottom"]] as const) {
+test("the detached rail keeps the configured dock and the embedded one takes no room without an open folder", async () => {
+  for (const reference of [reactLight, reactDark]) {
+    expect(reference.nodes.find((item: { testID: string | null }) => item.testID === "main-layout-rail")?.bounds.width).toBe(0);
+  }
+  for (const [state, edge] of [["base", null], ["detached", "right"], ["bottom", null], ["detached-bottom", "bottom"]] as const) {
     const app = await open(state);
     const workspace = app.layout(row);
     const controls = app.layout(rail);
-    expect(!!workspace && !!controls).toBe(true);
-    if (edge === "bottom") expect(controls?.y).toBe((workspace?.y ?? 0) + (workspace?.height ?? 0));
-    else expect(controls?.x).toBe((workspace?.x ?? 0) + (workspace?.width ?? 0));
+    if (!workspace) throw new Error(`Missing workspace row in ${state}`);
+    if (edge === null) {
+      expect(controls).toBe(null);
+      expect(workspace).toEqual(app.layout("id:main-layout-workspace"));
+    } else {
+      if (!controls) throw new Error(`Missing rail in ${state}`);
+      if (edge === "bottom") expect(controls.y).toBe(workspace.y + workspace.height);
+      else expect(controls.x).toBe(workspace.x + workspace.width);
+    }
   }
 });
 

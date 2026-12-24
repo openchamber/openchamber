@@ -52,7 +52,10 @@ describe("InvitePanel", () => {
     const app = await openUnit("invite-panel");
     expect(app.accessibility("id:invite-panel-open-qr")).toMatchObject({ role: "image", name: t("settings.account.storage.invite.qrAlt") });
     const time = dateToLocaleTimeString(new Date(INVITE_EXPIRES_AT), locale(), { hour: "2-digit", minute: "2-digit" });
-    expect(app.shows(`id:invite-panel-open-waiting >> text:${t("settings.account.storage.code.expires", { time })}`)).toBe(true);
+    expect(app.shows("id:invite-panel-open-waiting")).toBe(true);
+    const waiting = app.accessibility("id:invite-panel-open-waiting")?.name;
+    expect(waiting).toContain(t("settings.account.storage.invite.waiting"));
+    expect(waiting).toContain(t("settings.account.storage.code.expires", { time }));
     const cancel = "id:invite-panel-open-cancel";
     expect(app.accessibility(cancel)).toMatchObject({ role: "button", name: t("settings.common.actions.cancel"), disabled: false });
     await app.press(cancel);

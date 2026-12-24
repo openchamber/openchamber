@@ -3,7 +3,7 @@
     "id": "context-panel-rail-files-hover",
     "from": "rail",
     "steps": [
-      { "hover": "rail-surface-files" }
+      { "hover": "rail-surface-editor" }
     ]
   },
   {

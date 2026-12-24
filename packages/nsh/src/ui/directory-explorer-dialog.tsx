@@ -2,8 +2,6 @@ import { computed, effect, keymap, platform, Scroll, signal, Text, untracked, Vi
 import type { InputRef, JSX, ScrollRef } from "nsh";
 import { Input as BaseInput } from "nsh/base";
 
-import type { ExistingRepositorySummary } from "@/components/session/useExistingRepositorySummary";
-import type { useOpenCodeProjects } from "@/components/session/project-import/useOpenCodeProjects";
 import {
   browseListMemory,
   getBrowseParentPath,
@@ -14,12 +12,10 @@ import {
   resolveBrowseQuery,
   trimTrailingSeparators,
 } from "@/components/session/directoryExplorerStart";
-import type { GitActionRecovery } from "@/components/views/git/useGitOperationRecovery";
 import { identityTransport, isCompleteIdentity } from "@/lib/api/git-identity";
 import { isFilesystemError } from "@/lib/api/files-errors";
 import type { FilesystemErrorReason } from "@/lib/api/files-errors";
-import type { GitIdentityProfile, SourceControlIdentity } from "@/lib/api/types";
-import type { runGitClone } from "@/lib/boundGitNetworkOperation";
+import type { GitIdentityProfile } from "@/lib/api/types";
 import { opencodeClient } from "@/lib/opencode/client";
 import { getRuntimeKey } from "@/lib/runtime-switch";
 import type { IdentityApplicability } from "@/lib/source-control/applyIdentity";
@@ -675,6 +671,7 @@ export function DirectoryExplorerDialog(props: DirectoryExplorerDialogProps) {
       enter: openHighlighted,
       [`${primaryKey}+up`]: browseUp,
       [`${primaryKey}+enter`]: () => void finalizeSelection(submitTarget()),
+      escape: () => handleClose(),
     }, { forFocus: true, when: "always", overFocused: true });
   });
   effect(() => {

@@ -30,7 +30,8 @@ describe("ArchiveArtifact", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("archive-artifact");
     await app.waitFor("id:archive-artifact-base-entry-0");
-    const texts = app.texts();
+    // React hides the word "Loading" from sight beside its spinner; here it is the spinner's name.
+    const texts = app.texts().join("") + app.accessibility("id:archive-artifact-loading")?.name;
     for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
   });
 
@@ -40,7 +41,7 @@ describe("ArchiveArtifact", () => {
     expect(app.accessibility("id:archive-artifact-base-entry-0")?.name).toBe("assets/blob.bin");
     expect(app.accessibility("id:archive-artifact-base-entry-1")?.name).toBe("README.md");
     expect(app.count("id:archive-artifact-base-entry-4")).toBe(0);
-    expect(app.count("text:4 files")).toBeGreaterThanOrEqual(1);
+    expect(app.count("text:4 files · 2.4 KB")).toBeGreaterThanOrEqual(1);
   });
 
   test("a text file opens in place and Back returns to the list", async () => {
