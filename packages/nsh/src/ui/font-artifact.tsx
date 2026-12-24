@@ -13,6 +13,8 @@ export type FontArtifactProps = {
   src: string;
   name: string;
   sizeBytes: number | null;
+  path?: string;
+  loadBytes?: (path: string, signal: AbortSignal) => Promise<Uint8Array<ArrayBuffer>>;
   fontFace?: RegisteredFont | "loading" | null;
   testID?: string;
 };
@@ -28,9 +30,10 @@ const sizeLabels = new NumberFormat("en-US", { useGrouping: false });
 export function FontArtifact(props: FontArtifactProps) {
   const registeredFont = resource(
     () => props.fontFace === undefined ? props.src : undefined,
-    async (src) => {
+    async (src, { signal: abort }) => {
+      const { loadBytes, path } = props;
       try {
-        return await registerFont(src);
+        return await registerFont(loadBytes && path ? await loadBytes(path, abort) : src);
       } catch {
         return null;
       }

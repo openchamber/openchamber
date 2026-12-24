@@ -126,7 +126,7 @@ export function useArtifactPreview(args: ArtifactPreviewArgs) {
     if (isSelectedMedia) {
       return <MediaArtifact kind={isSelectedVideo ? "video" : "audio"} src={pdfSrc} renewSrc={rawAsset.renew} name={file.name} sizeBytes={artifactSize} download={downloadButton} />;
     }
-    if (isSelectedFont) return <FontArtifact src={pdfSrc} name={file.name} sizeBytes={artifactSize} />;
+    if (isSelectedFont) return <FontArtifact src={pdfSrc} path={file.path} loadBytes={loadDataBytes} name={file.name} sizeBytes={artifactSize} />;
     if (isUnsupportedBinary) {
       const officeTooLarge = artifactSize !== null && artifactSize > MAX_OFFICE_PREVIEW_BYTES;
       if (isArchiveFile(file.path) && !officeTooLarge) {

@@ -13,7 +13,22 @@ import { probe } from "../probe";
 
 const sources = { valid: fontUrl, invalid: fontArtifactInvalidSrc, pending: fontArtifactPendingSrc };
 
+const DENIED_SRC = "https://openchamber.invalid/api/fs/raw?path=Specimen.ttf";
+
+async function loadBytes(path: string) {
+  probe(`load:${path}`)();
+  const response = await fetch(fontUrl);
+  return new Uint8Array(await response.arrayBuffer());
+}
+
 export function FontArtifactFixture() {
+  if (host.params.source === "bytes") {
+    return (
+      <View testID="fixture" class="h-[500px] w-[1200px] bg-background text-foreground">
+        <FontArtifact testID="font-artifact-bytes" src={DENIED_SRC} path="fonts/Specimen.ttf" loadBytes={loadBytes} name="Specimen.ttf" sizeBytes={139512} />
+      </View>
+    );
+  }
   if (host.params.reportPlatform === "true") probe(`platform:${platform.os}`)();
   void showLocale(fontArtifactFixtureLocale);
   return (

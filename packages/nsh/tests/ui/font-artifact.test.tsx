@@ -5,7 +5,7 @@ import { fontArtifactStates } from "../../src/ui/font-artifact.states";
 import interactions from "../../units/font-artifact/interactions.json";
 import reactDark from "../../units/font-artifact/react.dark.layout.json";
 import reactLight from "../../units/font-artifact/react.light.layout.json";
-import { openUnit } from "../helpers/open-unit";
+import { openUnit, probeCount } from "../helpers/open-unit";
 import type { ReferenceNode } from "../helpers/reference-a";
 
 const ready = "font-artifact-ready";
@@ -41,18 +41,26 @@ describe("FontArtifact", () => {
     await app.waitFor(`id:${ready}-glyph-0`);
     await app.waitFor(`id:${loading}-label`);
     const texts = app.texts();
-    expect(texts).toContain("Franz jagt im komplett verwahrlosten Taxi quer durch Bayern");
+    const sample = "Franz jagt im komplett verwahrlosten Taxi quer durch Bayern";
+    expect(texts).toContain(sample);
     expect(texts).toContain("ABCDEFGHIJKLMNOPQRSTUVWXYZ");
     expect(texts).toContain("abcdefghijklmnopqrstuvwxyz");
     expect(texts).toContain("0123456789 .,;:!?&@#%()[]{}<>+-=/\\*\"'");
-    const specimen = app.spanStyle(`id:${ready}-text-48`);
+    const specimen = app.spanStyle(`id:${ready}-text-48 >> text:${sample}`);
     expect(specimen.fontFamily).toContain("Liberation Sans");
     for (const size of [48, 32, 24, 18, 14]) {
-      expect(app.spanStyle(`id:${ready}-text-${size}`).fontSize).toBe(size);
-      expect(app.spanStyle(`id:${ready}-size-${size}`).fontFamily).not.toBe(specimen.fontFamily);
+      expect(app.spanStyle(`id:${ready}-text-${size} >> text:${sample}`).fontSize).toBe(size);
+      expect(app.spanStyle(`id:${ready}-size-${size} >> text:${size}`).fontFamily).not.toBe(specimen.fontFamily);
       expect(texts).toContain(String(size));
     }
     for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+  });
+
+  test("a font whose address the app may not read is drawn from the bytes the file loader gives", async () => {
+    const app = await openUnit("font-artifact", {}, { source: "bytes" });
+    await app.waitFor("id:font-artifact-bytes-glyph-0");
+    expect(app.count("id:font-artifact-bytes-failed")).toBe(0);
+    expect(probeCount(app, "load:fonts/Specimen.ttf")).toBe(1);
   });
 
   test("invalid font data shows a translated error while zero and unknown sizes keep their meaning", async () => {
