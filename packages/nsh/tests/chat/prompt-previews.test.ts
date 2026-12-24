@@ -46,17 +46,25 @@ test("a comment-only prompt previews as React's labelled summary, not the serial
 
 test("the rail searches the prompt's whole text, past the shell's preview, as React's filterPromptEntries", () => {
   const whole = new Map([["u4", `${"x".repeat(100)} deepword`]]);
-  const rail = promptRailOf(promptEntriesOf("s", promptPreviewsOf(messages), whole, NO_CONTEXT));
+  const rail = promptRailOf(promptEntriesOf("s", promptPreviewsOf(messages), whole, NO_CONTEXT), false);
   const rows = rail.promptTurnIds.map((turnId) => ({ turnId }));
   expect(filterPromptEntries(rows, rail.promptPreviewsByTurnId, "deepword").map((row) => row.turnId)).toEqual(["u4"]);
 });
 
 test("the rail's active turn falls back to the nearest earlier prompt, as React's usePromptRail", () => {
-  const rail = promptRailOf(promptEntriesOf("s", promptPreviewsOf(messages), NO_TEXTS, NO_CONTEXT));
+  const rail = promptRailOf(promptEntriesOf("s", promptPreviewsOf(messages), NO_TEXTS, NO_CONTEXT), false);
   const hasPrompt = (id: string) => rail.promptPreviewsByTurnId.has(id);
   expect(railActiveTurnId("u2", ["u1", "u2", "u3"], hasPrompt)).toBe("u1");
   expect(railActiveTurnId("head:r0", ["head:r0", "u1"], hasPrompt)).toBe(null);
   expect(railActiveTurnId(null, ["u1"], hasPrompt)).toBe(null);
+});
+
+test("the rail leaves out later prompts another session sent, as React's buildPromptPreviewsByTurnId", () => {
+  const sent = messages.map((message) => (message.id === "u1" || message.id === "u3" ? { ...message, promptOriginSessionId: "ses_other" } : message));
+  const entries = promptEntriesOf("s", promptPreviewsOf(sent), NO_TEXTS, NO_CONTEXT);
+  expect(entries.map((entry) => entry.id)).toEqual(["u1", "u3", "u4"]);
+  expect(promptRailOf(entries, false).promptTurnIds).toEqual(["u1", "u4"]);
+  expect(promptRailOf(entries, true).promptTurnIds).toEqual(["u1", "u3", "u4"]);
 });
 
 test("the Timeline row searches and previews the prompt's whole text, cut at 80 characters", () => {

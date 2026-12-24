@@ -31,8 +31,10 @@ describe("PermissionDock", () => {
     expect(app.count("id:permission-dock-hidden")).toBe(0);
   });
 
+  const openWithRoomAbove = () => openUnit("permission-dock", {}, { roomAbove: "480" });
+
   test("several requests show their progress and a step per request that selects it", async () => {
-    const app = await openUnit("permission-dock");
+    const app = await openWithRoomAbove();
     expect(app.accessibility(`id:${several}-progress`)?.name).toBe("1 of 3");
     expect(app.accessibility(`id:${several}-step-0`)?.selected).toBe(true);
     await app.press(`id:${several}-step-2`);
@@ -42,7 +44,7 @@ describe("PermissionDock", () => {
   });
 
   test("the header collapses the dock to its title and expands it again", async () => {
-    const app = await openUnit("permission-dock");
+    const app = await openWithRoomAbove();
     const single = "permission-dock-single";
     expect(app.accessibility(`id:${single}-toggle`)?.expanded).toBe(true);
     expect(app.shows(`id:${single}-body`)).toBe(true);

@@ -5,12 +5,13 @@
 // reader scrolls.
 import { effect, platform, signal } from "nsh";
 
+import { isOperatorChildSession } from "@/lib/sessionOperatorChild";
+import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 import { useUIStore } from "@/stores/useUIStore";
 
 import type { PromptContext } from "../../chat/message-contexts";
 import { filterPromptEntries, getMessagePreview } from "../../chat/prompt-preview-text";
 import { promptEntriesOf, promptRailOf, railActiveTurnId, timelinePromptOf } from "../../chat/prompt-previews";
-import { MESSAGE_COLUMN_WIDTH } from "../../chat/Transcript";
 import { translateUi } from "../../lib/i18n/ui-translate";
 import { memo, select } from "../../state/bind";
 import type { TranscriptStore } from "../../stores/transcript";
@@ -22,8 +23,6 @@ const noop = () => undefined;
 const RAIL_PROPS = {
   getMessagePreview: (parts: Parameters<typeof getMessagePreview>[0], maxLength: number) => getMessagePreview(parts, maxLength, translateUi),
   filterPromptEntries,
-  // React ends the rail at the message column (.oc-prompt-navigator); this column's rows are 768 wide.
-  messageColumnWidth: MESSAGE_COLUMN_WIDTH,
 };
 
 export function createPromptNavigation(options: {
@@ -38,13 +37,14 @@ export function createPromptNavigation(options: {
 }) {
   const { transcript } = options;
   const enabled = select(useUIStore, (state) => state.promptNavigatorEnabled);
+  const promptsAreOwn = select(useGlobalSessionsStore, (state) => isOperatorChildSession(state.entityById.get(options.sessionId() ?? "")));
   const topTurn = signal<string | null>(null);
   // React's showPromptNavigator: not on phones, not in mini chat (another column), with the
   // setting on and at least two turns.
   const showPromptNavigator = memo(() => platform.idiom !== "phone" && enabled() && transcript.prompts().length >= 2);
   const entries = () => promptEntriesOf(options.sessionId() ?? "", transcript.promptPreviews(), transcript.promptTexts(), options.contextsOf);
   // The whole texts are read only while the rail can show.
-  const rail = memo(() => promptRailOf(showPromptNavigator() ? entries() : []));
+  const rail = memo(() => promptRailOf(showPromptNavigator() ? entries() : [], promptsAreOwn()));
   const activeTurn = memo(() => {
     const { promptPreviewsByTurnId } = rail();
     return railActiveTurnId(topTurn(), transcript.turnIds(), (turnId) => promptPreviewsByTurnId.has(turnId));
@@ -66,7 +66,7 @@ export function createPromptNavigation(options: {
     timelinePrompts: () => entries().map(timelinePromptOf),
     /** React's scrollByTurnOffset over the prompts: from the active turn, or past the last one. */
     scrollByTurnOffset: (offset: number) => {
-      const ids = entries().map((entry) => entry.id);
+      const ids = promptRailOf(entries(), promptsAreOwn()).promptTurnIds;
       const active = activeTurn();
       const from = active === null ? ids.length : ids.indexOf(active);
       const target = ids[Math.max(0, Math.min(ids.length - 1, from + offset))];

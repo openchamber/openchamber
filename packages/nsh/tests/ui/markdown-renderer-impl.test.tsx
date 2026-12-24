@@ -8,6 +8,15 @@ import { openUnit, probeCount } from "../helpers/open-unit";
 
 const states = [...markdownRendererImplStates];
 
+/** Headless tests do not report views without height, so a frame of height 0 shows as two row gaps between its neighbours, as in React. */
+function expectEmptyBetween(app: Awaited<ReturnType<typeof openUnit>>, before: string, empty: string, after: string) {
+  const upper = app.layout(`id:${before}`);
+  const lower = app.layout(`id:${after}`);
+  if (!upper || !lower) throw new Error(`No layout around ${empty}`);
+  expect(app.count(`id:${empty}`)).toBe(0);
+  expect(lower.y - (upper.y + upper.height)).toBe(24);
+}
+
 describe("MarkdownRendererImpl", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
     test(`every state is drawn where React draws one, with React's height and fill, ${scheme}`, async () => {
@@ -50,8 +59,7 @@ describe("MarkdownRendererImpl", () => {
 
   test("text with only invisible characters draws an empty document", async () => {
     const app = await openUnit("markdown-renderer-impl");
-    expect(app.count("id:markdown-invisible")).toBe(1);
-    expect(app.layout("id:markdown-invisible-document")?.height).toBe(0);
+    expectEmptyBetween(app, "markdown-streaming-frame", "markdown-invisible-document", "markdown-renderer-frame");
   });
 
   test("GitHub alerts show their text, not their markers", async () => {
@@ -104,8 +112,7 @@ describe("MarkdownRendererImpl", () => {
 
   test("empty content draws an empty document", async () => {
     const app = await openUnit("markdown-renderer-impl");
-    expect(app.count("id:markdown-empty")).toBe(1);
-    expect(app.layout("id:markdown-empty-document")?.height ?? 0).toBe(0);
+    expectEmptyBetween(app, "markdown-math-frame", "markdown-empty-document", "markdown-renderer-tool-frame");
   });
 
   test("a press on a link reports its URL once", async () => {

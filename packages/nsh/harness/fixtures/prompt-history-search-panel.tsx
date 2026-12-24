@@ -12,7 +12,7 @@ import type { PromptHistorySearchPanelState } from "../../src/ui/prompt-history-
 import { probe } from "../probe";
 
 function Frame(props: { state: PromptHistorySearchPanelState; olderRequest?: number }) {
-  const { id, direction, history, initialQuery, anchorClearance } = props.state;
+  const { id, direction, initialQuery, anchorClearance } = props.state;
   return (
     <View
       testID={`${id}-frame`}
@@ -21,7 +21,7 @@ function Frame(props: { state: PromptHistorySearchPanelState; olderRequest?: num
     >
       <PromptHistorySearchPanel
         testID={id}
-        history={history}
+        history={props.state.history}
         initialQuery={initialQuery}
         olderRequest={props.olderRequest ?? 0}
         anchorClearance={anchorClearance}

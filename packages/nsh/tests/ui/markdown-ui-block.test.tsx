@@ -6,6 +6,15 @@ import reactLight from "../../units/markdown-ui-block/react.light.layout.json";
 import { openUnit } from "../helpers/open-unit";
 import { expectReactBox } from "../helpers/react-box";
 
+/** Headless tests do not report views without height, so a frame of height 0 shows as two row gaps between its neighbours, as in React. */
+function expectEmptyBetween(app: Awaited<ReturnType<typeof openUnit>>, before: string, empty: string, after: string) {
+  const upper = app.layout(`id:${before}`);
+  const lower = app.layout(`id:${after}`);
+  if (!upper || !lower) throw new Error(`No layout around ${empty}`);
+  expect(app.count(`id:${empty}`)).toBe(0);
+  expect(lower.y - (upper.y + upper.height)).toBe(24);
+}
+
 describe("MarkdownUiBlock", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
     test(`every state is drawn where React draws one, with React's height and fill, ${scheme}`, async () => {
@@ -13,6 +22,10 @@ describe("MarkdownUiBlock", () => {
       for (const { id } of markdownUiBlockStates) {
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
         if (!expected) throw new Error(`React fixture is missing ${id}`);
+        if (expected.bounds.height === 0) {
+          expectEmptyBetween(app, "markdown-ui-block-rtl", id, "markdown-ui-block-image-ready");
+          continue;
+        }
         expect(app.count(`id:${id}`)).toBe(1);
         const layout = app.layout(`id:${id}`);
         if (!layout) throw new Error(`NSH fixture has no layout for ${id}`);
@@ -34,7 +47,7 @@ describe("MarkdownUiBlock", () => {
     for (const { id, props, rendererReady } of markdownUiBlockStates) {
       if (rendererReady) continue;
       if (props.code) expect(app.texts()).toContain(props.code);
-      else expect(app.layout(`id:${id}`)?.height).toBe(0);
+      else expectEmptyBetween(app, "markdown-ui-block-rtl", id, "markdown-ui-block-image-ready");
     }
   });
 

@@ -4,6 +4,7 @@ import { dominantTextDirection } from "@/lib/i18n/textDirection";
 import type { PromptOrigin } from "@/lib/opencode/prompt-origin";
 
 import { t } from "../lib/i18n";
+import { TooltipContent } from "./tooltip";
 
 export type PromptOriginLinkProps = {
   origin: PromptOrigin;
@@ -31,7 +32,7 @@ export function PromptOriginLink(props: PromptOriginLinkProps) {
       accessibilityLabel={label()}
       class={LINK}
       style={{ minHeight: 0, numberOfLines: 1, direction: titleDirection(), writingDirection: titleDirection() }}
-      tooltip={title() || undefined}
+      tooltip={hasTitle() ? <TooltipContent delay={500}><Text>{label()}</Text></TooltipContent> : undefined}
       onPress={open}
     >
       {label()}

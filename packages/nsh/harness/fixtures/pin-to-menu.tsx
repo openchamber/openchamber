@@ -34,6 +34,7 @@ function MenuState({ state }: { state: PinToMenuState }) {
       <View
         testID={props.testID}
         accessibilityLabel={props.accessibilityLabel}
+        disabled={state.disabled}
         class={`${DROPDOWN_MENU_SUB_TRIGGER_CLASS} ${props.className ?? ""}`}
       >
         {props.children}

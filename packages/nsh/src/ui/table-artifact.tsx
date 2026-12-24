@@ -851,8 +851,8 @@ export function TableGrid(props: TableGridProps) {
               rowHeader={false}
               cellSelectable
               cellRangeSelectable
-              stripe
-              fontFamily="mono"
+              movableColumns={false}
+              stripe fontFamily="mono"
               fontSize={12.5}
               cellClasses={cellClasses()}
               renderCell={renderCell}

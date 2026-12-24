@@ -126,7 +126,7 @@ describe("MarkdownTable", () => {
     const handle = `${cell}-resize`;
     expect(app.accessibility(handle)).toMatchObject({ role: "adjustable", name: "Resize column 1", value: "124" });
     expect(app.accessibility("id:markdown-table-resizable-cell-0-1-resize")?.name).toBe("Resize column 2");
-    await app.drag(handle, { x: 20 });
+    await app.drag(`${handle}-grip`, { x: 20 });
     expect(app.layout(cell)?.width).toBe(144);
     expect(app.layout("id:markdown-table-resizable-cell-1-0")?.width).toBe(144);
     expect(probeCount(app, 'markdown-table-resizable#ItemStatus:{"0":144}')).toBe(1);

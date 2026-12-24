@@ -74,7 +74,7 @@ export function PromptNavigatorRail(props: PromptNavigatorRailProps) {
   const keyboardOpen = computed(() => !props.pinned && (props.isPromptNavigatorPanelOpen
     ?? useUIStore((state) => state.isPromptNavigatorPanelOpen)));
   const open = computed(() => pointerOpen() || keyboardOpen());
-  const chatWidth = computed(() => props.messageColumnWidth ?? (useUIStore((state) => state.chatWidth) === "wider" ? 1024 : 768));
+  const chatWidth = computed(() => props.messageColumnWidth ?? { default: 768, wider: 1024, full: Infinity }[useUIStore((state) => state.chatWidth)]);
   const setKeyboardOpen = (value: boolean) => {
     if (props.pinned) return;
     if (props.setPromptNavigatorPanelOpen) props.setPromptNavigatorPanelOpen(value);
@@ -356,10 +356,12 @@ export function PromptNavigatorRail(props: PromptNavigatorRailProps) {
     );
   };
 
+  const hasPrompts = computed(() => prompts().length > 0);
+  const tickCount = computed(() => Math.min(5, prompts().length));
+  const currentTick = computed(() =>
+    tickCount() <= 1 ? 0 : Math.round(currentIndex() * (tickCount() - 1) / (prompts().length - 1)));
   return () => {
-    if (!prompts().length) return null;
-    const tickCount = Math.min(5, prompts().length);
-    const currentTick = tickCount <= 1 ? 0 : Math.round(currentIndex() * (tickCount - 1) / (prompts().length - 1));
+    if (!hasPrompts()) return null;
     return (
       <View
         testID={props.testID}
@@ -382,11 +384,11 @@ export function PromptNavigatorRail(props: PromptNavigatorRailProps) {
             onMouseEnter={enterIndicator}
             onPress={() => { clearTimers(); pointerOpen.set(true); }}
           >
-            {Array.from({ length: tickCount }, (_, tick) => (
+            {Array.from({ length: tickCount() }, (_, tick) => (
               <View
                 testID={id(`tick-${tick}`)}
                 accessibilityElementsHidden
-                class={`h-[1.5px] w-3 rounded-full ${tick === currentTick ? "bg-muted-foreground" : "bg-muted-foreground/40"}`}
+                class={`h-[1.5px] w-3 rounded-full ${tick === currentTick() ? "bg-muted-foreground" : "bg-muted-foreground/40"}`}
               />
             ))}
           </View>

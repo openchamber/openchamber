@@ -40,10 +40,13 @@ describe("ReasoningPart", () => {
     expect(app.count("id:reasoning-part-done-block-summary")).toBe(0);
   });
 
-  test("a streaming trace is expanded and says it is thinking; cached reasoning without an end is not streaming", async () => {
+  test("a streaming trace says it is thinking and stays collapsed until pressed; cached reasoning without an end is not streaming", async () => {
     const app = await openUnit("reasoning-part");
-    expect(app.accessibility("id:reasoning-part-streaming-block-toggle")?.expanded).toBe(true);
+    const streaming = "id:reasoning-part-streaming-block-toggle";
+    expect(app.accessibility(streaming)?.expanded).toBe(false);
     expect(app.texts()).toContain("Thinking");
+    await app.press(streaming);
+    expect(app.accessibility(streaming)?.expanded).toBe(true);
     expect(app.accessibility("id:reasoning-part-cached-block-toggle")?.expanded).toBe(false);
   });
 

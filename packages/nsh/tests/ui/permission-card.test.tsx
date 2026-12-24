@@ -46,8 +46,13 @@ describe("PermissionCard", () => {
 
   test("an external directory names the folder and the file that triggered it", async () => {
     const app = await openUnit("permission-card");
-    expect(app.texts()).toContain("/home/me/.config/app/themes/");
-    expect(app.texts()).toContain("jade.json");
+    const target = "id:permission-card-external-content-target-0";
+    expect(app.texts()).toContain("/home/me/.config/app/themes/jade.json");
+    const folder = app.spanStyle(`${target} >> text:/home/me/.config/app/themes/`)?.color;
+    const file = app.spanStyle(`${target} >> text:jade.json`)?.color;
+    expect(folder).toBeTruthy();
+    expect(file).toBeTruthy();
+    expect(file).not.toBe(folder);
   });
 
   test("a held request shows the safety net with its kind instead of the message", async () => {

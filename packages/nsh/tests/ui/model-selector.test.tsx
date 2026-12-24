@@ -75,7 +75,8 @@ describe("ModelSelector", () => {
     expect(app.enabled(trigger("model-selector-disabled"))).toBe(false);
     expect(app.accessibility(trigger("model-selector-disabled"))?.disabled).toBe(true);
     expect(app.enabled("id:model-selector-disabled-variant")).toBe(false);
-    expect(app.viewStyle(trigger("model-selector-disabled"))?.opacity).toBe(0.6);
+    expect(app.viewStyle(trigger("model-selector-disabled"))?.opacity).toBe(Math.fround(0.6));
+    expect(app.viewStyle("id:model-selector-disabled-variant")?.opacity).toBe(Math.fround(0.6));
     await pressDisabled(app, trigger("model-selector-disabled"));
     expect(app.count("id:model-selector-disabled-picker")).toBe(0);
   });

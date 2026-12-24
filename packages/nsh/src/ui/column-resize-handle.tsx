@@ -1,4 +1,4 @@
-import { cleanup, createAnimatedValue, platform, View } from "nsh";
+import { cleanup, createAnimatedValue, platform, Text, View } from "nsh";
 
 import { MIN_COLUMN_PX } from "./column-resize-handle.states";
 
@@ -66,6 +66,7 @@ export function ColumnResizeHandle(props: ColumnResizeHandleProps) {
       class={`group absolute inset-y-0 end-0 z-10 ${coarse ? "w-5" : "w-2"}`}
     >
       <View class="absolute inset-y-0 end-0 w-px bg-transparent group-hover:bg-primary-base" />
+      <Text testID={props.testID ? `${props.testID}-grip` : undefined} class="absolute inset-0 select-none">{" "}</Text>
     </View>
   );
 }

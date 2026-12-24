@@ -220,6 +220,7 @@ export function ModelPickerSectionRail(props: ModelPickerSectionRailProps) {
 
     const pan = PanResponder.create({
       onMoveShouldSetPanResponder: (_event, gesture) => {
+        if (!canReorder()) return false;
         const distance = Math.hypot(gesture.dx, gesture.dy);
         activationDy = gesture.dy;
         if (!touch) return distance >= 8;
@@ -232,47 +233,44 @@ export function ModelPickerSectionRail(props: ModelPickerSectionRailProps) {
       onPanResponderTerminate: () => finishDrag(providerId(), false),
     });
 
-    return () => {
-      const dragging = isDragging();
-      const offset = dragging ? drag()?.dy ?? 0 : shiftOf(providerId());
-      return (
+    const offset = () => (isDragging() ? drag()?.dy ?? 0 : shiftOf(providerId()));
+    return (
+      <View
+        class={cx("shrink-0", isDragging() && "z-10")}
+        style={{ transform: [{ translateY: offset() }] }}
+        onLayout={({ bounds }) => {
+          const { y } = bounds.origin;
+          const { height } = bounds.size;
+          const current = boxes().get(providerId());
+          if (current?.y !== y || current.height !== height) boxes.set(new Map(boxes()).set(providerId(), { y, height }));
+        }}
+        {...pan.panHandlers}
+        onTouchStart={() => {
+          downAt = Date.now();
+          touchMoved = false;
+        }}
+      >
         <View
-          class={cx("shrink-0", dragging && "z-10")}
-          style={{ transform: offset ? [{ translateY: offset }] : undefined }}
-          onLayout={({ bounds }) => {
-            const { y } = bounds.origin;
-            const { height } = bounds.size;
-            const current = boxes().get(providerId());
-            if (current?.y !== y || current.height !== height) boxes.set(new Map(boxes()).set(providerId(), { y, height }));
-          }}
-          {...(canReorder() ? pan.panHandlers : {})}
-          onTouchStart={() => {
-            downAt = Date.now();
-            touchMoved = false;
-          }}
+          ref={(node) => { if (node) nodes.set(key(), node); else nodes.delete(key()); }}
+          testID={part(key())}
+          role="button"
+          accessibilityLabel={buttonProps.section.label}
+          accessibilityState={{ current: isActive() || undefined }}
+          tooltip={buttonProps.section.label}
+          onPress={jump}
+          onFocus={keys.onFocus}
+          onBlur={keys.onBlur}
+          class={cx(
+            "group relative w-8 shrink-0 flex-col items-center justify-center rounded-md cursor-pointer select-none transition-colors",
+            subLabel() ? "h-9 gap-0.5" : "h-8",
+            buttonTone(isActive()),
+            isDragging() && "bg-interactive-selection text-interactive-selection-foreground opacity-85 cursor-grabbing",
+          )}
         >
-          <View
-            ref={(node) => { if (node) nodes.set(key(), node); else nodes.delete(key()); }}
-            testID={part(key())}
-            role="button"
-            accessibilityLabel={buttonProps.section.label}
-            accessibilityState={{ current: isActive() || undefined }}
-            tooltip={buttonProps.section.label}
-            onPress={jump}
-            onFocus={keys.onFocus}
-            onBlur={keys.onBlur}
-            class={cx(
-              "group relative w-8 shrink-0 flex-col items-center justify-center rounded-md cursor-pointer select-none transition-colors",
-              subLabel() ? "h-9 gap-0.5" : "h-8",
-              buttonTone(isActive()),
-              dragging && "bg-interactive-selection text-interactive-selection-foreground opacity-85 cursor-grabbing",
-            )}
-          >
-            <RailButtonGlyph section={buttonProps.section} isActive={isActive() || dragging} subLabel={subLabel()} />
-          </View>
+          <RailButtonGlyph section={buttonProps.section} isActive={isActive() || isDragging()} subLabel={subLabel()} />
         </View>
-      );
-    };
+      </View>
+    );
   }
 
   const providerButtons = () => (

@@ -38,14 +38,14 @@ describe("ModelControls", () => {
     const app = await openUnit("model-controls", frame);
     const texts = app.texts();
     expect(texts).toContain("GPT-5.5");
-    expect(texts).toContain("High");
+    expect(texts).toContain("high");
     expect(texts).toContain("Build");
   });
 
   test("a selection shows its own model, effort and agent", async () => {
     const app = await openUnit("model-controls", frame);
     expect(app.accessibility("id:model-controls-selection-agent-trigger")?.label).toBe("Plan");
-    expect(app.texts()).toContain("Max");
+    expect(app.texts()).toContain("max");
   });
 
   test("a model without efforts has no effort control", async () => {
@@ -91,7 +91,7 @@ describe("ModelControls", () => {
     const app = await openUnit("model-controls", frame);
     await app.press("id:model-controls-store-agent-trigger");
     await app.waitFor("id:model-controls-store-agent-plan");
-    expect(app.texts()).toContain("Favorites");
+    expect(app.texts()).toContain("FAVORITES");
     await app.press("id:model-controls-store-agent-build");
     expect(probeCount(app, "model-controls-store:agent:build")).toBe(1);
   });
@@ -124,7 +124,7 @@ describe("ModelControls", () => {
     const app = await openUnit("model-controls", frame);
     const trigger = app.accessibility("id:model-controls-model-missing-model-trigger");
     expect(trigger?.role).toBe("button");
-    expect(trigger?.label).toBe(t("chat.modelControls.modelUnavailable", { model: "gpt-4-retired" }));
+    expect(trigger?.label).toBe(t("chat.modelControls.modelUnavailable", { model: "GPT-4 Retired" }));
     expect(app.count("id:model-controls-model-missing-variant-trigger")).toBe(0);
   });
 
@@ -143,10 +143,12 @@ describe("ModelControls", () => {
     expect(app.count("id:model-controls-auto-agent-trigger")).toBe(0);
   });
 
-  test("a folder whose catalog has not loaded keeps the loading labels and no effort", async () => {
+  test("a folder whose catalog has not loaded still names its selection and has no effort", async () => {
     const app = await openUnit("model-controls", frame);
     expect(app.count("id:model-controls-loading-variant-trigger")).toBe(0);
-    expect(app.texts()).toContain(t("common.loading"));
+    expect(app.count("id:model-controls-loading-frame >> text:GPT-5.5 mini")).toBe(1);
+    expect(app.accessibility("id:model-controls-loading-agent-trigger")?.label).toBe("Build");
+    expect(app.texts()).not.toContain(t("common.loading"));
   });
 
   test("Escape closes the agent menu without a pick", async () => {

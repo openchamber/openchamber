@@ -17,7 +17,7 @@ import { rankByQuery } from "@/lib/search/fuzzySearch";
 import type { EditPermissionMode } from "@/stores/types/sessionTypes";
 import type { SpaceModelPicker } from "@/lib/spaces/useSpaceModelPicker";
 import type { BtwSelection } from "@/stores/useBtwStore";
-import { selectConfigAgentsForDirectory, selectProvidersForDirectory, useConfigStore } from "@/stores/useConfigStore";
+import { selectConfigAgentsForDirectory, selectKnownAgent, selectKnownCatalogModel, selectProvidersForDirectory, useConfigStore } from "@/stores/useConfigStore";
 import { useUIStore } from "@/stores/useUIStore";
 import { useSelectionStore } from "@/sync/selection-store";
 import { carryColumnLevelToAgent } from "@/components/chat/columnAgentLevel";
@@ -437,12 +437,12 @@ export function ModelControls(props: ModelControlsProps) {
     return providerId === currentProviderId() && modelId === currentModelId() ? currentVariant() : undefined;
   };
 
-  const modelDisplayName = (model: Parameters<typeof getSharedModelDisplayName>[0], fallbackModelId?: string) =>
-    getSharedModelDisplayName(model, fallbackModelId, { maxLength: 40 });
+  const modelDisplayName = (model: Parameters<typeof getSharedModelDisplayName>[0], fallbackModelId?: string) => getSharedModelDisplayName(model, fallbackModelId, { maxLength: 40 });
+  const knownModel = select(useConfigStore, (state) => selectKnownCatalogModel(state, currentProviderId(), currentModelId()));
   const currentModelDisplayName = () => {
     if (!currentModelId()) return t("chat.modelControls.selectModel");
     if (isAutoSelected()) return t("chat.modelControls.autoModel");
-    return modelDisplayName(currentModel(), currentModelId()) || t("chat.modelControls.selectModel");
+    return modelDisplayName(currentModel() ?? knownModel(), currentModelId()) || t("chat.modelControls.selectModel");
   };
   const providerDisplayName = () => currentProvider()?.name || currentProviderId();
   const modelUnavailableText = () => {
@@ -458,14 +458,14 @@ export function ModelControls(props: ModelControlsProps) {
     const name = uiAgentName();
     return name ? agents().find((agent) => agent.name === name) : undefined;
   };
+  const knownAgent = select(useConfigStore, (state) => state.agents.length > 0 ? undefined : selectKnownAgent(state, uiAgentName() || state.settingsDefaultAgent || "build"));
   const agentDisplayName = () => {
     const name = uiAgentName();
     if (!name) {
-      const shown = primaryAgents().find((agent) => agent.name === "build") ?? primaryAgents()[0];
+      const shown = primaryAgents().find((agent) => agent.name === "build") ?? primaryAgents()[0] ?? knownAgent();
       return shown ? agentLabel(shown, t) : t("chat.modelControls.selectAgent");
     }
-    const agent = agents().find((entry) => entry.name === name);
-    return agentLabel(agent ?? { name, displayName: "" }, t);
+    return agentLabel(currentAgent() ?? knownAgent() ?? { name, displayName: "" }, t);
   };
   const autoEntry = (): ModelPickerEntry | null =>
     props.autoReady
