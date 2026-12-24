@@ -53,6 +53,16 @@ test("an unavailable host keeps its last-seen space names visible", async () => 
   expect(app.texts()).toContain("Staging");
 });
 
+test("a space whose container is gone says so and Delete asks to delete that space", async () => {
+  const app = await openUnit(unit);
+  const action = `id:${unit}-docker-space-000000000003-status-row-0-action`;
+  await app.waitFor(action);
+  expect(app.texts()).toContain("The container of this space is gone.");
+  expect(app.accessibility(action)).toMatchObject({ role: "button", name: "Delete…" });
+  await app.press(action);
+  expect(probeCount(app, "delete:000000000003")).toBe(1);
+});
+
 test("disk and journey read failures show both reasons", async () => {
   const app = await openUnit(`${unit}-disk-failed`);
   await app.waitFor(`id:${unit}-disk-failed-docker-disk-read-error`);

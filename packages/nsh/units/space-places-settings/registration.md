@@ -63,7 +63,7 @@ import icon_instance from "./instance.svg";
 
 ## Dependencies and controls
 
-- `docker-setup-notice` owns the setup action and recheck controls; `space-row` owns each row's available actions and focus. `settings-section` supplies `SettingsControlGroup` and `SettingsFieldRow`.
+- `docker-setup-notice` owns the setup action and recheck controls; `space-row` owns each row's available actions and focus. The settings gives each row its status from the entry and the spaces store, so a space whose container is gone shows the warning and Delete, which opens the store's delete dialog. `settings-section` supplies `SettingsControlGroup` and `SettingsFieldRow`.
 - Retry and Download now are buttons. Press, Enter or Space initiates the operation once. Download becomes a live progress line while the image is downloading.
 - Free up opens a desktop dialog or mobile sheet. Cancel, close or Escape dismisses without calling cleanup; Clean up sends the selected place and replaces the action with progress. The dialog or sheet owns focus and its return.
 - Machine is a textbox named by its label. Enter submits a changed value; Check is the equivalent button. The unchanged value disables Check. While saving, the field, Check and Remove are disabled. Remove submits the empty value; any error keeps the current draft and editing clears it.

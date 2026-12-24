@@ -60,6 +60,7 @@ import icon_instance from "./instance.svg";
 | Prop | Stands for |
 |---|---|
 | `spaceActions?: SpaceActionsState` | `useSpaceActions(entry.id)` of `spaces/spaceActionsState` (the spaces store's journey and running action): `actions`, `applicable`, `busy`, `unavailable`. Absent: no actions |
+| `spaceStatus?` | The data and callbacks `SpaceStatusLines` needs for this space (Lifted props in `units/space-status/registration.md`). Absent: no status lines |
 | `openSpaceApply?: (spaceId) => void` | `openSpaceApply` of `spaces/spaceActionsState` |
 | `pickSpaceAction?: (spaceId, action) => void` | `pickSpaceAction` of `spaces/spaceActionsState` |
 | `openActionsSheet?: (spaceId) => void` | `useSpacesStore.getState().openActionsSheet` of `lib/spaces/spaces-store` |

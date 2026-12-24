@@ -1,5 +1,6 @@
 import { cleanup, signal, View } from "nsh";
 
+import { useSpacesStore } from "@/lib/spaces/spaces-store";
 import { useUIStore } from "@/stores/useUIStore";
 
 import { probe } from "../probe";
@@ -11,6 +12,10 @@ function Fixture({ state }: { state: SpacePlacesSettingsState }) {
   const previousMobile = useUIStore.getState().isMobile;
   useUIStore.setState({ isMobile: state.mobile });
   cleanup(() => useUIStore.setState({ isMobile: previousMobile }));
+  cleanup(useSpacesStore.subscribe((next, previous) => {
+    if (next.deleteDialog && next.deleteDialog !== previous.deleteDialog) probe(`delete:${next.deleteDialog}`)();
+  }));
+  cleanup(() => useSpacesStore.getState().closeDeleteDialog());
   const localized = signal(state.variant !== "translated");
   if (state.variant === "translated") {
     const previous = locale();

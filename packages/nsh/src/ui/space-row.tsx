@@ -11,6 +11,7 @@ import { ContextMenu } from "./context-menu";
 import { Icon } from "./icon";
 import { SpaceActionsMenu, SpaceMenuItems } from "./space-actions";
 import { SpaceStatusLines } from "./space-status";
+import type { SpaceStatusLinesProps } from "./space-status";
 import { contextSessionMenuSlots } from "./session-menu-slots";
 
 const SPACE_STATE_TEXT = {
@@ -40,6 +41,7 @@ export type SpaceRowProps = {
   showFolder?: boolean;
   diskSize?: string | null;
   spaceActions?: SpaceActionsState;
+  spaceStatus?: Omit<SpaceStatusLinesProps, "spaceId" | "className" | "hideStopped">;
   openSpaceApply?: (spaceId: string) => void;
   pickSpaceAction?: (spaceId: string, action: SpaceAction) => void;
   openActionsSheet?: (spaceId: string) => void;
@@ -92,7 +94,7 @@ export function SpaceRow(props: SpaceRowProps) {
             <NetworkBadge testID={id("network")} network={entry.network} />
           </View>
           {props.showFolder ? <FolderLine testID={id("folder")} folder={entry.projectFolder} format={props.formatPathForDisplay ?? ((path) => path)} /> : null}
-          <SpaceStatusLines spaceId={entry.id} className="pt-1" hideStopped />
+          <SpaceStatusLines {...props.spaceStatus} spaceId={entry.id} className="pt-1" hideStopped />
         </View>
         <View class="shrink-0 flex-row items-center gap-1">
           {props.actions === "menu" ? [

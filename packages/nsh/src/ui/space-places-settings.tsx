@@ -3,7 +3,11 @@ import type { JSX } from "nsh";
 
 import { IMAGE_SETTLE_REFRESH_MS, nextDiskReadDelay } from "@/components/sections/openchamber/spacePlacesDisk";
 import { reportSettingsSaveState } from "@/lib/persistence";
+import { spaceAccessNoticeOf } from "@/lib/spaces/space-access";
+import { runSpaceAction, spaceConditionOf } from "@/lib/spaces/space-repair";
+import { providerGrantOf } from "@/lib/spaces/spaces-api";
 import type { SpaceCleanUp, SpaceDisk, SpaceEntry, SpaceFailure, SpacePlace } from "@/lib/spaces/spaces-api";
+import { useSpacesStore } from "@/lib/spaces/spaces-store";
 import { useUIStore } from "@/stores/useUIStore";
 
 import { currentIntlLocale, t } from "../lib/i18n";
@@ -17,6 +21,7 @@ import { Input } from "./input/input";
 import { MobileOverlayPanel } from "./mobile-overlay-panel/mobile-overlay-panel";
 import { SettingsControlGroup, SettingsFieldRow } from "./settings-section";
 import { SpaceRow } from "./space-row";
+import type { SpaceRowProps } from "./space-row";
 import { Spinner } from "./spinner";
 
 type SaveState = "saving" | "saved" | "error";
@@ -342,13 +347,46 @@ function MachineField(props: {
   );
 }
 
+function PlaceSpaceRow(props: { entry: SpaceEntry; mobile: boolean; describe: (failure: Failure) => string; testID?: string }) {
+  const mark = select(useSpacesStore, (state) => state.spaces.get(props.entry.id));
+  const action = select(useSpacesStore, (state) => state.actions.get(props.entry.id));
+  const status = (): NonNullable<SpaceRowProps["spaceStatus"]> => {
+    const entry = props.entry;
+    const current = action();
+    const store = useSpacesStore.getState();
+    return {
+      testID: part(props.testID, "status"),
+      entry,
+      mark: mark(),
+      action: current,
+      spaceCondition: spaceConditionOf(entry, mark(), current),
+      spaceAccessNotice: spaceAccessNoticeOf(entry),
+      providerGrants: new Map(entry.grants.flatMap((grant) => "provider" in grant ? [[grant.provider, providerGrantOf(entry.grants, grant.provider)] as const] : [])),
+      spaceFailureText: {
+        creation: entry.failure ? props.describe(entry.failure) : undefined,
+        action: current?.kind === "failed" ? props.describe(current.failure) : undefined,
+        access: entry.accessFailures.map((failure) => props.describe(failure)),
+      },
+      runSpaceAction: (spaceId, next) => void runSpaceAction(spaceId, next),
+      openDeleteDialog: (spaceId) => store.openDeleteDialog(spaceId),
+      openAccessDialog: (spaceId, providerId) => store.openAccessDialog(spaceId, providerId),
+      openSetupOutputDialog: (spaceId) => store.openSetupOutputDialog(spaceId),
+    };
+  };
+  return (
+    <View testID={props.testID}>
+      <SpaceRow entry={props.entry} actions={props.mobile ? "sheet" : "menu"} showFolder spaceStatus={status()} />
+    </View>
+  );
+}
+
 function PlaceBlock(props: DiskProps & {
   place: SpacePlace; title: string; field?: JSX.Element; spaces?: readonly SpaceEntry[] | null;
   journeyError?: Error | null; retry: () => void;
 }) {
   const id = (suffix: string) => part(props.testID, suffix);
   const row = (entry: SpaceEntry) => (
-    <View testID={id(`space-${entry.id}`)}><SpaceRow entry={entry} actions={props.mobile ? "sheet" : "menu"} showFolder /></View>
+    <PlaceSpaceRow testID={id(`space-${entry.id}`)} entry={entry} mobile={props.mobile} describe={props.describe} />
   );
   const content = () => {
     const place = props.place;
@@ -469,7 +507,7 @@ export function SpacePlacesSettings(props: SpacePlacesSettingsProps = {}) {
               {field()}
               {leftBehind.length ? (
                 <View class="gap-1 pt-1">{leftBehind.map((entry) => (
-                  <View testID={id(`unassigned-${entry.id}`)}><SpaceRow entry={entry} actions={mobile() ? "sheet" : "menu"} showFolder /></View>
+                  <PlaceSpaceRow testID={id(`unassigned-${entry.id}`)} entry={entry} mobile={mobile()} describe={describe} />
                 ))}</View>
               ) : null}
             </View>
