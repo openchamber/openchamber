@@ -49,7 +49,7 @@ The commit goes by a `revert:` commit through the queue, before everybody else, 
 
 A pair whose machine failed four times is listed as not played.
 
-`land status` shows the landings of the last hour, the oldest waiting change, how many pairs are owed, the differences of the last day and the flaky facts of seven days. `land news` prints only findings that nobody has read yet, and nothing if there are none. Both name the session of the author. Every result is a line in `replays/history.jsonl`, and `replays/logs` has the output of all that were not the same at once.
+`land status` shows the landings of the last hour, the oldest waiting change, how many pairs are owed, the differences of the last day and the flaky facts of seven days. Both also name the tests that the last [record](../loop/tests/README.md) found newly broken, with the landings that can be at fault: nothing is taken back for those. `land news` prints only findings that nobody has read yet, and nothing if there are none. Both name the session of the author. Every result is a line in `replays/history.jsonl`, and `replays/logs` has the output of all that were not the same at once.
 
 ## Invariants
 

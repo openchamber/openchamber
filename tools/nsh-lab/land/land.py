@@ -51,6 +51,7 @@ PLAYERS = {"second": 2, "server": 2}
 TRIES = 3
 DIFFERS = 10  # `_replay` ends with this only for a difference. A fault of the machine has other codes, most often 1.
 LANDED = "nsh-landed"  # In the Git folder of a copy: when its last landed change was submitted.
+OWN_CODE = "tools/nsh-lab/land/land.py", "tools/nsh-lab/loop/loop"
 MOVED = "something landed in the same files and is not prepared yet, which may be the repair"
 NO_ROOM = 14  # The second machine takes no pair now.
 UNBUILT = 13  # The page of these files does not build.
@@ -465,7 +466,8 @@ class Replays:
 
     def __init__(self):
         self.guard, self.reverting, self.taken, self.looked, self.tip = threading.Lock(), threading.Lock(), set(), 0, ""
-        self.client = git("show", f"{SOURCE}:tools/nsh-lab/loop/loop")
+        self.client, self.replaced = git("show", f"{SOURCE}:tools/nsh-lab/loop/loop"), False
+        self.started = git("rev-parse", SOURCE)  # SOURCE is a name that moves with the branch.
 
     def prepared(self):
         """The tip on which places start without building anything."""
@@ -477,6 +479,8 @@ class Replays:
             fetch()
             if re.fullmatch("[0-9a-f]{40}", said) and git("cat-file", "-e", said, check=False).returncode == 0:
                 self.tip = said
+            # With pairs always owed it would play by the rules of a week ago.
+            self.replaced = "NSH_LAND_SOURCE" not in os.environ and bool(git("diff", "--name-only", self.started, TIP, "--", *OWN_CODE))
             self.looked = time.time()
         return self.tip
 
@@ -584,7 +588,7 @@ class Replays:
             if not same(version(job["change"])):
                 proof = job["proof"]
                 if "paired" not in proof or not same(version(proof["paired"])):
-                    if "compared" in proof and same(version(proof["compared"])):
+                    if "compared" in proof and git("diff", "--name-only", proof["compared"], proof["paired"]) and same(version(proof["compared"])):
                         raise Unclear("left on the branch: something that landed after the pair, and before its copy was updated, clashes with the change")
                     return {"result": "stale"}
                 own = True  # The edits after the pair did change what is drawn.
@@ -653,6 +657,8 @@ class Replays:
             if machine == "server" and in_round():
                 return None, self.tip  # The build of a round comes first there.
             tip = self.prepared()
+            if self.replaced:
+                return None, tip
             for job in owed():
                 if tip and job["commit"] not in self.taken and job.get("after", 0) <= time.time() \
                         and git("merge-base", "--is-ancestor", job["commit"], tip, check=False).returncode == 0 and not self.gone(job):
@@ -674,7 +680,7 @@ class Replays:
     def work(self, machine):
         name = base = None
         try:
-            while owed():
+            while owed() and not self.replaced:
                 try:
                     job, tip = self.next(machine)
                 except (Refused, OSError, ValueError, subprocess.SubprocessError) as error:
@@ -815,6 +821,9 @@ def replays(_):
                 player.start()
             for player in players:
                 player.join()
+        if branch.replaced:
+            print(f"{time.strftime('%H:%M:%S')} A newer version is on the branch and takes over", flush=True)
+            return start_replays()
 
 
 def start_replays():
@@ -846,6 +855,36 @@ def told(note):
     return f"NOT PLAYED, {'; '.join(note['keys']) or 'the machines failed four times'}: {who}"
 
 
+def broken_tests():
+    """What the records of the clean tips found broken by the landings between two of them, the oldest record first."""
+    folder = shlex.quote(str(Path(config()["root"]).parent / "nsh-loop/test-results"))
+    said = subprocess.run([*config()["ssh"], config()["host"], f"cd {folder} 2>/dev/null || exit 0; for f in $(ls -tr | grep -E '^[0-9a-f]+[.]new[.]json$' | tail -n 100); do "
+                           "[ -e \"${f%.new.json}.unsettled\" ] || { cat \"$f\"; echo; }; done"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE).stdout.decode()
+    records = []
+    for line in said.splitlines():
+        with contextlib.suppress(ValueError):
+            records.append(json.loads(line))
+    return [record for record in records if isinstance(record, dict)]
+
+
+def blamed_tests(record):
+    """One line per test file, and the landings that can have broken it."""
+    authors = {note["commit"]: note["session"] for note in [*replayed(0), *owed()]}
+    files = {}
+    for failure in record["failures"]:
+        files.setdefault((failure["file"], tuple(failure["commits"])), []).append(failure)
+    lines = []
+    for (file, commits), failures in files.items():
+        lines.append(f"TESTS BROKEN between {record['previous'][:10]} and {record['commit'][:10]}: {file}, {len(failures)} cases\n"
+                     f"  {failures[0]['name']}: {' '.join(failures[0]['cause'].split())[:200]}")
+        for commit in commits[:8]:
+            shown = git("log", "-1", "--format=%h %s", commit, check=False).stdout.decode().strip() or commit[:10]
+            lines.append(f"  {'by' if len(commits) == 1 else 'perhaps by'} {shown} (session {authors.get(commit) or 'unknown'})")
+        if len(commits) > 8:
+            lines.append(f"  or by one of {len(commits) - 8} more landings")
+    return lines
+
+
 def news(_):
     """What nobody has read yet: for a scheduled check, which stays silent when this prints nothing."""
     seen = REPLAYS / "read"
@@ -855,6 +894,14 @@ def news(_):
         print(line)
     if notes:
         seen.write_text(repr(notes[-1]["at"]))
+    told_tests = REPLAYS / "read-tests"
+    known = told_tests.read_text().split() if told_tests.exists() else []
+    records = [record for record in broken_tests() if record["commit"] not in known]
+    for record in records:
+        print(*blamed_tests(record), sep="\n", end="\n" if record["failures"] else "")
+    if records:
+        REPLAYS.mkdir(exist_ok=True)
+        told_tests.write_text("\n".join([*known, *(record["commit"] for record in records)][-200:]))
 
 
 def build(head, tip, said, check=False):
@@ -1011,9 +1058,11 @@ def undrawn(path, before, after):
         return True
     if not re.search(r"\.(tsx?|mjs|js|rs)$", path):
         return False
+    if any(git("cat-file", "-e", f"{commit}:{path}", check=False).returncode for commit in (before, after)):
+        return False  # New or deleted.
     try:
         texts = [content(commit, path).decode() for commit in (before, after)]
-    except (subprocess.CalledProcessError, UnicodeDecodeError):
+    except UnicodeDecodeError:
         return False
     rust = path.endswith(".rs")
     if rust and any(re.search(r'\br#*"', text) for text in texts):
@@ -1259,6 +1308,8 @@ def status(_):
           + f"; in the last hour {sum(note['result'] in ('same', 'flaky') for note in hour)} of {len(hour)} were the same")
     for line in findings(day):
         print(line)
+    for record in broken_tests()[-1:]:
+        print(*blamed_tests(record), sep="\n", end="\n" if record["failures"] else "")
     unsteady = {}
     for note in replayed(time.time() - 7 * 24 * 3600):
         if note["result"] == "flaky":

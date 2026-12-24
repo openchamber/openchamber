@@ -393,6 +393,40 @@ class Queue(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stdout)
         self.assertIn("packages/nsh/src/a.ts. Why: only renames", self.git("log", "-1", "--format=%B", "port/nsh", cwd=self.hub))
 
+    def test_replays_go_on_with_the_newest_version_of_the_tool(self):
+        self.pairs()
+        self.assertEqual([code for _, code in self.queue({"a": "new"}).values()], [0])
+        seed = self.top / "seed"
+        self.git("pull", "-q", str(self.hub), "port/nsh", cwd=seed)
+        with (seed / "tools/nsh-lab/land/land.py").open("a") as tool:
+            tool.write("# newer\n")
+        self.git("commit", "-qam", "tool", cwd=seed)
+        self.git("push", "-q", str(self.hub), "port/nsh", cwd=seed)
+        self.prepare_the_tip()
+        self.assertEqual(self.results(1)["a"]["result"], "same")
+        self.assertIn("A newer version is on the branch", (self.home / "replays.log").read_text())
+
+    def test_news_name_the_broken_tests_and_their_authors_once(self):
+        self.pairs()
+        self.assertEqual([code for _, code in self.queue({"a": "new"}).values()], [0])
+        commit = self.git("rev-parse", "port/nsh", cwd=self.hub).strip()
+        self.prepare_the_tip()
+        self.results(1)
+        folder = self.top / "nsh-loop/test-results"
+        folder.mkdir()
+        record = dict(commit=commit, previous="0" * 40, failures=[dict(file="a.test.ts", name="draws", cause="expected 1", commits=[commit])])
+        (folder / f"{commit}.new.json").write_text(json.dumps(record))
+        (folder / f"{commit}.unsettled").touch()
+
+        def news():
+            return subprocess.run([str(self.home / "land"), "news"], env=self.env, check=True, stdout=subprocess.PIPE).stdout.decode()
+        self.assertEqual(news(), "")
+        (folder / f"{commit}.unsettled").unlink()
+        said = news()
+        self.assertIn("a.test.ts, 1 cases\n  draws: expected 1\n  by ", said)
+        self.assertIn("fix: a (session ", said)
+        self.assertEqual(news(), "")
+
     def test_a_receipt_ends_with_its_landing(self):
         self.pairs()
         self.assertEqual(self.edited_after_its_pair("a", {}).returncode, 0)
