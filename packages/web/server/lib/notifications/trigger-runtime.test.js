@@ -179,6 +179,46 @@ describe('ready notification on v2 step events', () => {
   });
 });
 
+describe('goal notification', () => {
+  const settled = (status, statusReason) => ({ sessionId: 'ses_goal', directory: '/repo', status, goal: { objective: 'Ship it', statusReason } });
+
+  it('announces how a goal ended in the interface language, on the desktop and the phone', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ data: { id: 'ses_goal', title: 'Release' } })));
+    try {
+      const made = makeRuntime({ settings: { locale: 'uk', notificationMode: 'hidden-only' }, isAnyInteractiveClientVisible: () => false });
+      await made.runtime.notifyGoalSettled(settled('complete', 'verified by audit'));
+      await made.runtime.notifyGoalSettled(settled('blocked', 'No access'));
+      expect(made.emitDesktopNotification.mock.calls.map(([payload]) => payload)).toMatchObject([
+        { kind: 'goal', title: 'Ціль завершена', body: 'Ship it', tag: 'goal-ses_goal', requireHidden: true },
+        { kind: 'goal', title: 'Ціль заблокована', body: 'Ship it — No access' },
+      ]);
+      expect(made.sendApnsToAllUiSessions).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('follows the switches and focus like a finished turn', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ data: {} })));
+    try {
+      for (const [settings, focused, pushes] of [
+        [{ notifyOnCompletion: false }, false, 0],
+        [{ nativeNotificationsEnabled: false }, false, 1],
+        [{ notificationMode: 'hidden-only' }, true, 0],
+      ]) {
+        const made = makeRuntime({ settings, isAnyInteractiveClientVisible: () => false });
+        made.runtime.setGetIsWindowFocused(() => focused);
+        await made.runtime.notifyGoalSettled(settled('complete'));
+        expect(made.emitDesktopNotification).not.toHaveBeenCalled();
+        expect(made.broadcastUiNotification).not.toHaveBeenCalled();
+        expect(made.sendApnsToAllUiSessions).toHaveBeenCalledTimes(pushes);
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
 describe('error notification on v2 step failures', () => {
   const stepFailed = (sessionID, id, error) => translateWireEvent({
     type: 'session.step.failed',

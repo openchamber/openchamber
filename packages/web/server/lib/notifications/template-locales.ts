@@ -17,6 +17,9 @@ const en = {
   reviewLimitTitle: 'Review stopped after five rounds',
   reviewLimitBody: 'Findings are still open',
   reviewFailedTitle: 'Review failed',
+  goalCompleteTitle: 'Goal complete',
+  goalBudgetTitle: 'Goal budget reached',
+  goalBlockedTitle: 'Goal blocked',
   shareAnswerTitle: '{label} answered “{title}”',
   shareAnswersTitle: '{count} answers to shared pages',
 };
@@ -39,6 +42,9 @@ const de = {
   reviewLimitTitle: 'Review nach fünf Runden beendet',
   reviewLimitBody: 'Es sind noch Befunde offen',
   reviewFailedTitle: 'Review fehlgeschlagen',
+  goalCompleteTitle: 'Ziel abgeschlossen',
+  goalBudgetTitle: 'Budget des Ziels erreicht',
+  goalBlockedTitle: 'Ziel blockiert',
   shareAnswerTitle: '{label} hat auf „{title}“ geantwortet',
   shareAnswersTitle: '{count} Antworten auf geteilte Seiten',
 };
@@ -61,6 +67,9 @@ const fr = {
   reviewLimitTitle: 'Revue arrêtée après cinq tours',
   reviewLimitBody: 'Des points restent ouverts',
   reviewFailedTitle: 'La revue a échoué',
+  goalCompleteTitle: 'Objectif terminé',
+  goalBudgetTitle: "Budget de l'objectif atteint",
+  goalBlockedTitle: 'Objectif bloqué',
   shareAnswerTitle: '{label} a répondu à « {title} »',
   shareAnswersTitle: '{count} réponses aux pages partagées',
 };
@@ -83,6 +92,9 @@ const nl = {
   reviewLimitTitle: 'Review gestopt na vijf rondes',
   reviewLimitBody: 'Er staan nog bevindingen open',
   reviewFailedTitle: 'Review mislukt',
+  goalCompleteTitle: 'Goal voltooid',
+  goalBudgetTitle: 'Budget van goal bereikt',
+  goalBlockedTitle: 'Goal geblokkeerd',
   shareAnswerTitle: '{label} heeft “{title}” beantwoord',
   shareAnswersTitle: '{count} antwoorden op gedeelde pagina’s',
 };
@@ -105,6 +117,9 @@ const zhCN = {
   reviewLimitTitle: '审查在五轮后停止',
   reviewLimitBody: '仍有未解决的问题',
   reviewFailedTitle: '审查失败',
+  goalCompleteTitle: '目标已完成',
+  goalBudgetTitle: '目标已达预算',
+  goalBlockedTitle: '目标已阻塞',
   shareAnswerTitle: '{label} 回复了“{title}”',
   shareAnswersTitle: '共享页面收到 {count} 条回复',
 };
@@ -127,6 +142,9 @@ const zhTW = {
   reviewLimitTitle: '審查在五輪後停止',
   reviewLimitBody: '仍有未解決的問題',
   reviewFailedTitle: '審查失敗',
+  goalCompleteTitle: '目標已完成',
+  goalBudgetTitle: '目標已達預算',
+  goalBlockedTitle: '目標已受阻',
   shareAnswerTitle: '{label} 回覆了「{title}」',
   shareAnswersTitle: '分享頁面收到 {count} 則回覆',
 };
@@ -149,6 +167,9 @@ const uk = {
   reviewLimitTitle: 'Ревʼю зупинено після пʼяти кіл',
   reviewLimitBody: 'Зауваження ще відкриті',
   reviewFailedTitle: 'Ревʼю не вдалося',
+  goalCompleteTitle: 'Ціль завершена',
+  goalBudgetTitle: 'Бюджет цілі вичерпано',
+  goalBlockedTitle: 'Ціль заблокована',
   shareAnswerTitle: '{label} відповідає на «{title}»',
   shareAnswersTitle: 'Відповідей на поширені сторінки: {count}',
 };
@@ -171,6 +192,9 @@ const es = {
   reviewLimitTitle: 'Revisión detenida tras cinco rondas',
   reviewLimitBody: 'Todavía hay hallazgos abiertos',
   reviewFailedTitle: 'La revisión falló',
+  goalCompleteTitle: 'Objetivo completado',
+  goalBudgetTitle: 'Presupuesto del objetivo alcanzado',
+  goalBlockedTitle: 'Objetivo bloqueado',
   shareAnswerTitle: '{label} respondió a «{title}»',
   shareAnswersTitle: '{count} respuestas a páginas compartidas',
 };
@@ -193,6 +217,9 @@ const ptBR = {
   reviewLimitTitle: 'Revisão parada após cinco rodadas',
   reviewLimitBody: 'Ainda há apontamentos em aberto',
   reviewFailedTitle: 'A revisão falhou',
+  goalCompleteTitle: 'Objetivo concluído',
+  goalBudgetTitle: 'Orçamento do objetivo atingido',
+  goalBlockedTitle: 'Objetivo bloqueado',
   shareAnswerTitle: '{label} respondeu a “{title}”',
   shareAnswersTitle: '{count} respostas a páginas compartilhadas',
 };
@@ -215,6 +242,9 @@ const ko = {
   reviewLimitTitle: '5회 반복 후 리뷰 중단',
   reviewLimitBody: '아직 열린 지적 사항이 있습니다',
   reviewFailedTitle: '리뷰 실패',
+  goalCompleteTitle: '목표 완료됨',
+  goalBudgetTitle: '목표 예산 도달',
+  goalBlockedTitle: '목표 차단됨',
   shareAnswerTitle: '{label}님이 “{title}”에 답했습니다',
   shareAnswersTitle: '공유한 페이지에 답변 {count}개',
 };
@@ -237,6 +267,9 @@ const pl = {
   reviewLimitTitle: 'Przegląd zatrzymany po pięciu rundach',
   reviewLimitBody: 'Nadal są otwarte uwagi',
   reviewFailedTitle: 'Przegląd się nie powiódł',
+  goalCompleteTitle: 'Cel ukończony',
+  goalBudgetTitle: 'Budżet celu wyczerpany',
+  goalBlockedTitle: 'Cel zablokowany',
   shareAnswerTitle: '{label} odpowiada na „{title}”',
   shareAnswersTitle: 'Odpowiedzi na udostępnione strony: {count}',
 };
@@ -259,6 +292,9 @@ const ja = {
   reviewLimitTitle: '5 回でレビューを停止しました',
   reviewLimitBody: '未解決の指摘があります',
   reviewFailedTitle: 'レビューに失敗しました',
+  goalCompleteTitle: 'ゴール完了',
+  goalBudgetTitle: 'ゴールの予算上限に到達',
+  goalBlockedTitle: 'ゴールがブロック中',
   shareAnswerTitle: '{label} さんが「{title}」に回答しました',
   shareAnswersTitle: '共有ページへの回答 {count} 件',
 };
@@ -281,6 +317,9 @@ const tr = {
   reviewLimitTitle: 'İnceleme beş turdan sonra durdu',
   reviewLimitBody: 'Hâlâ açık bulgular var',
   reviewFailedTitle: 'İnceleme başarısız oldu',
+  goalCompleteTitle: 'Hedef tamamlandı',
+  goalBudgetTitle: 'Hedef bütçesine ulaşıldı',
+  goalBlockedTitle: 'Hedef engellendi',
   shareAnswerTitle: '{label}, “{title}” sayfasını yanıtladı',
   shareAnswersTitle: 'Paylaşılan sayfalara {count} yanıt',
 };
@@ -303,6 +342,9 @@ const ar = {
   reviewLimitTitle: 'توقفت المراجعة بعد خمس جولات',
   reviewLimitBody: 'ما زالت هناك ملاحظات مفتوحة',
   reviewFailedTitle: 'فشلت المراجعة',
+  goalCompleteTitle: 'الهدف مكتمل',
+  goalBudgetTitle: 'بلغ الهدف ميزانيته',
+  goalBlockedTitle: 'الهدف محظور',
   shareAnswerTitle: 'أجاب {label} على «{title}»',
   shareAnswersTitle: '{count} إجابات على الصفحات المشتركة',
 };
@@ -325,6 +367,9 @@ const he = {
   reviewLimitTitle: 'הסקירה נעצרה אחרי חמישה סבבים',
   reviewLimitBody: 'עדיין יש ממצאים פתוחים',
   reviewFailedTitle: 'הסקירה נכשלה',
+  goalCompleteTitle: 'היעד הושלם',
+  goalBudgetTitle: 'תקציב היעד נוצל',
+  goalBlockedTitle: 'היעד חסום',
   shareAnswerTitle: '{label} ענה/תה על „{title}”',
   shareAnswersTitle: '{count} תשובות לדפים ששותפו',
 };
@@ -347,6 +392,9 @@ const it = {
   reviewLimitTitle: 'Revisione interrotta dopo cinque cicli',
   reviewLimitBody: 'Ci sono ancora rilievi aperti',
   reviewFailedTitle: 'Revisione non riuscita',
+  goalCompleteTitle: 'Obiettivo completato',
+  goalBudgetTitle: "Budget dell'obiettivo raggiunto",
+  goalBlockedTitle: 'Obiettivo bloccato',
   shareAnswerTitle: '{label} ha risposto a “{title}”',
   shareAnswersTitle: '{count} risposte alle pagine condivise',
 };
@@ -369,6 +417,9 @@ const gl = {
   reviewLimitTitle: 'Revisión detida tras cinco roldas',
   reviewLimitBody: 'Aínda hai achados abertos',
   reviewFailedTitle: 'A revisión fallou',
+  goalCompleteTitle: 'Obxectivo completado',
+  goalBudgetTitle: 'Orzamento do obxectivo alcanzado',
+  goalBlockedTitle: 'Obxectivo bloqueado',
   shareAnswerTitle: '{label} respondeu a «{title}»',
   shareAnswersTitle: '{count} respostas a páxinas compartidas',
 };

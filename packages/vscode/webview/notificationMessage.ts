@@ -69,7 +69,17 @@ export const createTurnReplyTracker = () => {
 
 export const terminalNotificationOf = (event: SyncEvent) => {
   const finish = event.type === 'message.updated' && event.properties.info.role === 'assistant' ? event.properties.info.finish : undefined;
-  return { isCompletion: event.type === 'session.idle' || finish === 'stop', isError: event.type === 'session.error' || finish === 'error' };
+  return { isCompletion: (event.type === 'session.idle' && event.properties.outcome !== 'interrupted') || finish === 'stop', isError: event.type === 'session.error' || finish === 'error' };
+};
+
+export const createNotificationCooldown = (durationMs: number) => {
+  const shownAt = new Map<string, number>();
+  return (sessionId: string): boolean => {
+    const now = Date.now();
+    if (now - (shownAt.get(sessionId) ?? 0) < durationMs) return false;
+    shownAt.set(sessionId, now);
+    return true;
+  };
 };
 
 export const observeTurnReply = createTurnReplyTracker().observe;

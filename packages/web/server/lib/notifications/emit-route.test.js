@@ -191,7 +191,7 @@ describe('plugin notifications on devices away from OpenChamber', () => {
   it('stacks a session\'s notifications and clears the newest 10 everywhere when the session is opened', async () => {
     const { runtime, clearApns, apnsMock, webPushMock } = await pushThroughRuntime({ title: 'Note 0', sessionId: 'ses_1' });
     for (let n = 1; n <= 10; n += 1) await runtime.pushPluginNotification({ title: `Note ${n}`, sessionId: 'ses_1' });
-    await runtime.sendGoalSettlePush({ sessionId: 'ses_1', status: 'complete', title: 'Goal', body: 'done' });
+    await runtime.notifyGoalSettled({ sessionId: 'ses_1', status: 'complete', goal: { objective: 'done' } });
     const sent = apnsMock.mock.calls.map(clearEntryOf);
     expect(new Set(sent.map((entry) => entry.split('@')[0])).size).toBe(12);
     await runtime.clearSessionPushNotifications('ses_1');
@@ -348,7 +348,7 @@ describe('plugin notifications on devices away from OpenChamber', () => {
         return Response.json({ id, title: 'Child', parentID: id === 'ses_a' || id === 'ses_b' ? 'ses_parent' : undefined });
       },
     });
-    await runtime.sendGoalSettlePush({ sessionId: 'ses_a', status: 'complete', title: 'Goal', body: 'done' });
+    await runtime.notifyGoalSettled({ sessionId: 'ses_a', status: 'complete', goal: { objective: 'done' } });
     const goalEntry = `${webPushMock.mock.calls[0][0].tag}@${webPushMock.mock.calls[0][0].data.nid}`;
     for (const child of ['ses_a', 'ses_b']) {
       for (let n = 0; n < 10; n += 1) await runtime.pushPluginNotification({ title: `Note ${n}`, sessionId: child });

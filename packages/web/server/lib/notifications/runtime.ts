@@ -4,6 +4,7 @@ import { createSessionActivityProbe } from '../opencode/session-activity.js';
 import { sessionParentId } from '../session-lineage.js';
 import { isEnterpriseMode } from '../enterprise-mode.js';
 import { genericNotificationTitle, truncateNotificationText } from './message.js';
+import { createGoalNotifier } from './goal-notice.js';
 import { createPullRequestNotifier } from './pull-request-notice.js';
 import { createWorkDoneQueue, readyNoticeDefaults } from './ready-notice.js';
 import { hasErrorMessage, isJsonObject, isString } from './inputs.js';
@@ -99,10 +100,6 @@ interface SettleNotice {
   directory?: string | undefined;
   title: string;
   body: string;
-}
-
-export interface GoalSettleNotice extends SettleNotice {
-  status: 'complete' | 'budgetLimited' | 'blocked';
 }
 
 interface NotificationTriggerSettings extends NotificationMessageSettings {
@@ -1028,13 +1025,8 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
     }
   };
 
-  const sendGoalSettlePush = ({ sessionId, directory, status, title, body }: GoalSettleNotice) => sendSettlePush({
-    sessionId,
-    directory,
-    type: status === 'complete' ? 'goal_complete' : (status === 'budgetLimited' ? 'goal_budget' : 'goal_blocked'),
-    tag: `goal-${sessionId}`,
-    title,
-    body,
+  const notifyGoalSettled = createGoalNotifier({
+    readSettings: readSettingsFromDisk, isWindowFocused: () => getIsWindowFocused?.() === true, showInOpenClients, sendSettlePush,
   });
 
   const notifyAutoReviewEnded = async ({ sessionId, directory, status, error }: Parameters<NonNullable<AutoReviewOptions['onRunEnded']>>[0]) => {
@@ -1145,7 +1137,7 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
     setGetIsWindowFocused,
     clearPendingPushBadge,
     clearSessionPushNotifications,
-    sendGoalSettlePush,
+    notifyGoalSettled,
     notifyAutoReviewEnded,
     notifyPullRequest,
     pushPluginNotification,

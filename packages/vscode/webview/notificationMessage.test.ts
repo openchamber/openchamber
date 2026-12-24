@@ -121,6 +121,8 @@ describe('terminalNotificationOf', () => {
     expect(terminalNotificationOf(retryScheduled('a_fail'))).toEqual(none);
     expect(terminalNotificationOf(sessionError)).toEqual({ isCompletion: false, isError: true });
     expect(terminalNotificationOf({ type: 'session.idle', properties: { sessionID: 'ses_1' } })).toEqual({ isCompletion: true, isError: false });
+    expect(terminalNotificationOf(idle('succeeded'))).toEqual({ isCompletion: true, isError: false });
+    expect(terminalNotificationOf(idle('interrupted'))).toEqual(none);
   });
 });
 
