@@ -23,7 +23,7 @@ import type { PendingPairingRecord, RemoteClientRecord } from "@/lib/api/types";
 import { useI18n } from "@/lib/i18n/useI18n";
 import { locationOf, machinePathOf } from "@/lib/locations/location";
 import { matchSidebarHubProject } from "@/lib/locations/matchSidebarHubProject";
-import { MachineRequestError, removeMachine, retryMachine, updateMachine } from "@/lib/locations/nodes-api";
+import { addMachine, MachineRequestError, removeMachine, retryMachine, updateMachine } from "@/lib/locations/nodes-api";
 import type { Machine } from "@/lib/locations/nodes-api";
 import { useNodesStore } from "@/lib/locations/nodes-store";
 import { pageWindow } from "@/lib/pageWindow";
@@ -221,55 +221,53 @@ export function RemoteInstancesPageHost(props: { testID?: string; runtimeKey: Ac
   const devices = remoteDevices(props.runtimeKey);
   const rowsFor = rowProps(() => i18n().t);
 
-  return () => {
-    const policy = { known: policyKnown(), remoteMachines: remoteMachines() };
-    const list = machineList();
-    const failure = list.error;
-    const deviceAuth = devices.auth().deviceAuth;
-    const clientAuth = devices.auth().clientAuth;
-    const dialog = devices.pairing();
-    return (
-      <RemoteInstancesPage
-        testID={props.testID}
-        runtimeKey={props.runtimeKey()}
-        isDesktopShell={false}
-        remoteMachines={remoteMachines()}
-        machines={{
-          policy,
-          accountsAvailable: accountsAvailable(),
-          accounts: accounts(),
-          accountLists: lists(),
-          accountKeys: storage().keys,
-          machineList: {
-            machines: list.machines,
-            hubOff: hubOff(),
-            failureText: failure && !hubOff() ? machineRequestErrorText(i18n().t, failure, "settings.machines.loadFailed") : null,
-            applyChange: list.applyChange,
-          },
-          accountSource: accountSource(),
-          accountWindowFor: accountWindowFor(),
-          rowProps: rowsFor,
-        }}
-        thisComputer={{
-          policy,
-          agentSlots: agentSlots(),
-          autoLocal: autoLocal(),
-          projectsFolder: projectsFolder(),
-          previewDomain: { previewDomain: previewDomain() },
-        }}
-        devices={deviceAuth && clientAuth ? {
-          auth: deviceAuth,
-          clients: devices.clients(),
-          pending: devices.pending(),
-          loading: devices.loading(),
-          error: devices.error() ?? undefined,
-          onRevoke: (client) => void devices.revoke(client),
-          onCancelPending: (id) => void devices.cancelPending(id),
-          access: { onChange: () => void devices.load(true), policy, accountsAvailable: accountsAvailable(), access: access() },
-          openPairing: (startWithPhone) => void devices.openPairing(startWithPhone),
-          pairing: dialog ? { options: dialog.options, startWithPhone: dialog.startWithPhone, onClose: devices.closePairing, onCreated: devices.created } : undefined,
-        } : undefined}
-      />
-    );
-  };
+  const policy = computed(() => ({ known: policyKnown(), remoteMachines: remoteMachines() }));
+  const failure = () => machineList().error;
+  const addErrorText = (error: Error) => machineRequestErrorText(untracked(i18n).t, error, "settings.machines.requestFailed");
+
+  return (
+    <RemoteInstancesPage
+      testID={props.testID}
+      runtimeKey={props.runtimeKey()}
+      isDesktopShell={false}
+      remoteMachines={remoteMachines()}
+      machines={{
+        policy: policy(),
+        accountsAvailable: accountsAvailable(),
+        accounts: accounts(),
+        accountLists: lists(),
+        accountKeys: storage().keys,
+        machineList: {
+          machines: machineList().machines,
+          hubOff: hubOff(),
+          failureText: failure() && !hubOff() ? machineRequestErrorText(i18n().t, failure(), "settings.machines.loadFailed") : null,
+          applyChange: machineList().applyChange,
+        },
+        accountSource: accountSource(),
+        accountWindowFor: accountWindowFor(),
+        rowProps: rowsFor,
+        addMachine,
+        addErrorText,
+      }}
+      thisComputer={{
+        policy: policy(),
+        agentSlots: agentSlots(),
+        autoLocal: autoLocal(),
+        projectsFolder: projectsFolder(),
+        previewDomain: { previewDomain: previewDomain() },
+      }}
+      devices={devices.auth().deviceAuth && devices.auth().clientAuth ? {
+        auth: devices.auth().deviceAuth!,
+        clients: devices.clients(),
+        pending: devices.pending(),
+        loading: devices.loading(),
+        error: devices.error() ?? undefined,
+        onRevoke: (client) => void devices.revoke(client),
+        onCancelPending: (id) => void devices.cancelPending(id),
+        access: { onChange: () => void devices.load(true), policy: policy(), accountsAvailable: accountsAvailable(), access: access() },
+        openPairing: (startWithPhone) => void devices.openPairing(startWithPhone),
+        pairing: devices.pairing() ? { options: devices.pairing()!.options, startWithPhone: devices.pairing()!.startWithPhone, onClose: devices.closePairing, onCreated: devices.created } : undefined,
+      } : undefined}
+    />
+  );
 }

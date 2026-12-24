@@ -20,6 +20,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { dialogTextField } from "./dialog/focus-scope";
 import { Icon } from "./icon";
 import { Input } from "./input/input";
+import { liveProps } from "./live-props";
 import { MachineAccessField, MachinesSection, ThisComputerSection } from "./machines-section";
 import type { MachineAccessFieldProps, MachinesSectionProps, ThisComputerSectionProps } from "./machines-section";
 import { NumberInput } from "./number-input/number-input";
@@ -425,57 +426,73 @@ export function RemoteInstancesPage(props: RemoteInstancesPageProps) {
     </Dialog>;
   };
 
-  return () => {
+  const editor = () => {
     const id = selected();
-    const editor = id && props.isDesktopShell ? props.ssh?.editorOf(id) : null;
-    if (editor) return <><SshEditor testID={part("ssh-editor")} model={editor} close={() => selectSsh(null)} confirmation={props.ssh?.confirmation} />{patternDialog()}</>;
-    const devices = props.devices;
-    const host = editing();
-    const canManage = props.isDesktopShell && props.hosts !== undefined;
-    return (
-      <View testID={props.testID} class="h-full min-h-0 w-full">
-        <SettingsPageLayout title={t("settings.page.remoteInstances.title")} namedBySidebar>
-          <MachinesSection
-            {...props.machines}
-            windows={props.isDesktopShell ? props.hosts?.windows(edit, selectSsh) : undefined}
-            onAdd={() => { error.set(null); hostInput.set(emptyHost()); if (canManage) choose("pairing"); else if (props.remoteMachines) webAdding.set(true); }}
-            canAdd={Boolean(canManage || props.remoteMachines)}
-            onConnectPhone={devices ? () => devices.openPairing(true) : undefined}
-            webAdding={webAdding()}
-            onWebAddingDone={() => webAdding.set(false)}
-          />
-          {!add() && !host ? notice() : null}
-          <ThisComputerSection {...(props.thisComputer ?? {})} />
-          {devices ? <SettingsSection
-            title={t("settings.machines.devices.title")}
-            info={t("settings.remoteInstances.clientAuth.description")}
-            settingsItem="remote-instances.client-auth"
-            contentClass="gap-4"
-            headerAction={<Button testID={part("pair")} variant="outline" size="sm" onPress={() => devices.openPairing()}><Icon name="add" /><Text>{t("settings.machines.devices.connectShort")}</Text></Button>}
-          >
-            <MachineAccessField {...devices.access} />
-            <RelayConflictNotice clientAuth={devices.auth} />
-            <ConnectedDevicesList clients={devices.clients} pending={devices.pending} loading={devices.loading} onRevoke={devices.onRevoke} onCancelPending={devices.onCancelPending} />
-            {devices.error ? <Text class={`${META} text-status-error`}>{devices.error}</Text> : null}
-          </SettingsSection> : null}
-          {canManage ? <>
-            <DesktopMachineConnectionDialog testID={part("add-dialog")} method={add()} onClose={closeAdd} importing={importing()} saving={saving()} onSelect={choose}>{renderAdd}</DesktopMachineConnectionDialog>
-            <Dialog open={host !== null} onOpenChange={(open) => { if (!open && !saving()) closeEdit(); }}>
-              <DialogContent testID={part("edit-dialog")} class="sm:max-w-lg">
-                <DialogHeader><DialogTitle>{t("desktopHostSwitcher.actions.edit")}</DialogTitle><DialogDescription>{t("settings.remoteInstances.direct.description")}</DialogDescription></DialogHeader>
-                <View class="gap-3">
-                  <AddressFields testID={part("edit")} input={hostInput()} change={hostInput.set} relayOnly={host?.relayOnly ?? false} busy={saving()} submit={saveAddress} />
-                  <Actions testID={part("edit")} close={closeEdit} submit={saveAddress} busy={saving()} title={t("settings.common.actions.saveChanges")} />
-                  {notice()}
-                </View>
-              </DialogContent>
-            </Dialog>
-          </> : null}
-          {devices?.pairing ? <ConnectComputerDialog clientAuth={devices.auth} {...devices.pairing} /> : null}
-          {patternDialog()}
-          {props.confirmHeaders}
-        </SettingsPageLayout>
-      </View>
-    );
+    return id && props.isDesktopShell ? props.ssh?.editorOf(id) : null;
   };
+  const canManage = () => props.isDesktopShell === true && props.hosts !== undefined;
+  const openAdd = () => {
+    error.set(null);
+    hostInput.set(emptyHost());
+    if (canManage()) choose("pairing");
+    else if (props.remoteMachines) webAdding.set(true);
+  };
+
+  return (
+    <>
+      <If when={editor()}>{(model) => <>
+        <SshEditor testID={part("ssh-editor")} model={model()} close={() => selectSsh(null)} confirmation={props.ssh?.confirmation} />
+        {patternDialog()}
+      </>}</If>
+      <If when={!editor()}>
+        <View testID={props.testID} class="h-full min-h-0 w-full">
+          <SettingsPageLayout title={t("settings.page.remoteInstances.title")} namedBySidebar>
+            <MachinesSection
+              {...liveProps(() => props.machines ?? {})}
+              windows={props.isDesktopShell ? props.hosts?.windows(edit, selectSsh) : undefined}
+              onAdd={openAdd}
+              canAdd={Boolean(canManage() || props.remoteMachines)}
+              onConnectPhone={props.devices ? () => props.devices?.openPairing(true) : undefined}
+              webAdding={webAdding()}
+              onWebAddingDone={() => webAdding.set(false)}
+            />
+            {!add() && !editing() ? notice() : null}
+            <ThisComputerSection {...liveProps(() => props.thisComputer ?? {})} />
+            <If when={props.devices}>{(devices) => (
+              <SettingsSection
+                title={t("settings.machines.devices.title")}
+                info={t("settings.remoteInstances.clientAuth.description")}
+                settingsItem="remote-instances.client-auth"
+                contentClass="gap-4"
+                headerAction={<Button testID={part("pair")} variant="outline" size="sm" onPress={() => devices().openPairing()}><Icon name="add" /><Text>{t("settings.machines.devices.connectShort")}</Text></Button>}
+              >
+                <MachineAccessField {...liveProps(() => devices().access)} />
+                <RelayConflictNotice clientAuth={devices().auth} />
+                <ConnectedDevicesList clients={devices().clients} pending={devices().pending} loading={devices().loading} onRevoke={(client) => devices().onRevoke(client)} onCancelPending={(id) => devices().onCancelPending(id)} />
+                {devices().error ? <Text class={`${META} text-status-error`}>{devices().error}</Text> : null}
+              </SettingsSection>
+            )}</If>
+            <If when={canManage()}>
+              <DesktopMachineConnectionDialog testID={part("add-dialog")} method={add()} onClose={closeAdd} importing={importing()} saving={saving()} onSelect={choose}>{renderAdd}</DesktopMachineConnectionDialog>
+              <Dialog open={editing() !== null} onOpenChange={(open) => { if (!open && !saving()) closeEdit(); }}>
+                <DialogContent testID={part("edit-dialog")} class="sm:max-w-lg">
+                  <DialogHeader><DialogTitle>{t("desktopHostSwitcher.actions.edit")}</DialogTitle><DialogDescription>{t("settings.remoteInstances.direct.description")}</DialogDescription></DialogHeader>
+                  <View class="gap-3">
+                    <AddressFields testID={part("edit")} input={hostInput()} change={hostInput.set} relayOnly={editing()?.relayOnly ?? false} busy={saving()} submit={saveAddress} />
+                    <Actions testID={part("edit")} close={closeEdit} submit={saveAddress} busy={saving()} title={t("settings.common.actions.saveChanges")} />
+                    {notice()}
+                  </View>
+                </DialogContent>
+              </Dialog>
+            </If>
+            <If when={props.devices?.pairing}>{(pairing) => (
+              <If when={props.devices?.auth}>{(auth) => <ConnectComputerDialog clientAuth={auth()} {...liveProps(pairing)} />}</If>
+            )}</If>
+            {patternDialog()}
+            {props.confirmHeaders}
+          </SettingsPageLayout>
+        </View>
+      </If>
+    </>
+  );
 }
