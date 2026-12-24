@@ -320,7 +320,7 @@ export function SortableTabsStrip(props: SortableTabsStripProps) {
             {!iconOnly() ? (
               <>
                 <Text
-                  class={`min-w-0 shrink ${pill() ? "text-sm font-medium" : "text-[12.5px] leading-[18px]"} ${selected() || hovered() ? "text-foreground" : "text-muted-foreground"} ${item().preview ? "italic" : ""}`}
+                  class={`min-w-0 shrink ${pill() ? "text-sm font-medium" : "text-[12px] leading-[20px]"} ${selected() || hovered() ? "text-foreground" : "text-muted-foreground"} ${item().preview ? "italic" : ""}`}
                   style={{ numberOfLines: 1, writingDirection: item().labelFolder ? "ltr" : undefined }}
                 >{label()}</Text>
                 {item().accessory}
