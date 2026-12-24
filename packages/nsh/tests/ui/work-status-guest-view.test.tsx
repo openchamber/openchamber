@@ -7,7 +7,7 @@ import { workStatusGuestViewStates } from "../../src/ui/work-status-guest-view.s
 import reactDark from "../../units/work-status-guest-view/react.dark.layout.json";
 import reactLight from "../../units/work-status-guest-view/react.light.layout.json";
 import { expectHeightsAndFills } from "../helpers/reference-a";
-import { openUnit, probeCount } from "../helpers/open-unit";
+import { openUnit, pressDisabled, probeCount } from "../helpers/open-unit";
 
 const UNIT = "work-status-guest-view";
 const states = [...workStatusGuestViewStates];
@@ -131,9 +131,9 @@ describe("GuestStatusViewBody", () => {
     for (const id of ["web-action-start-web", "web-action-watch", "db-action-db-env", "mode-content-option-dev"]) {
       expect({ id, disabled: app.accessibility(`id:guest-view-disabled-${id}`)?.disabled }).toEqual({ id, disabled: true });
     }
-    await app.press("id:guest-view-disabled-web-action-start-web");
-    await app.press("id:guest-view-disabled-mode-content-option-dev");
-    await app.press("id:guest-view-disabled-web-action-watch");
+    await pressDisabled(app, "id:guest-view-disabled-web-action-start-web");
+    await pressDisabled(app, "id:guest-view-disabled-mode-content-option-dev");
+    await pressDisabled(app, "id:guest-view-disabled-web-action-watch");
     expect(probeCount(app, "guest-view-disabled:post:start-web")).toBe(0);
     expect(probeCount(app, "guest-view-disabled:post:mode=dev")).toBe(0);
     expect(probeCount(app, "guest-view-disabled:post:watch=on")).toBe(0);

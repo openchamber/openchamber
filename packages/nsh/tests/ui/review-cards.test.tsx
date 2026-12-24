@@ -5,7 +5,7 @@ import { t } from "../../src/lib/i18n";
 import { cardTestID, reviewAvatarStates, reviewDraftCardStates, reviewThreadCardStates } from "../../src/ui/review-cards.states";
 import reactDark from "../../units/review-cards/react.dark.layout.json";
 import reactLight from "../../units/review-cards/react.light.layout.json";
-import { openUnit, probeCount } from "../helpers/open-unit";
+import { openUnit, pressDisabled, probeCount } from "../helpers/open-unit";
 
 const states = [...reviewAvatarStates, ...reviewDraftCardStates, ...reviewThreadCardStates];
 const card = (state: string, part?: string) => `id:${cardTestID(state)}${part ? `-${part}` : ""}`;
@@ -97,8 +97,8 @@ describe("ReviewDraftCard", () => {
     expect(probeCount(app, "review-cards-draft-hanging:delete")).toBe(1);
     expect(app.accessibility(card("review-cards-draft-hanging", "delete"))?.disabled).toBe(true);
     expect(app.accessibility(card("review-cards-draft-hanging", "edit"))?.disabled).toBe(true);
-    await app.press(card("review-cards-draft-hanging", "delete"));
-    await app.press(card("review-cards-draft-hanging", "edit"));
+    await pressDisabled(app, card("review-cards-draft-hanging", "delete"));
+    await pressDisabled(app, card("review-cards-draft-hanging", "edit"));
     expect(probeCount(app, "review-cards-draft-hanging:delete")).toBe(1);
     expect(app.count(card("review-cards-draft-hanging", "edit"))).toBe(1);
   });
@@ -159,7 +159,7 @@ describe("ReviewThreadCard", () => {
     const app = await openUnit("review-cards");
     await app.press(card("review-cards-thread-hanging", "resolve"));
     expect(app.accessibility(card("review-cards-thread-hanging", "resolve"))?.disabled).toBe(true);
-    await app.press(card("review-cards-thread-hanging", "resolve"));
+    await pressDisabled(app, card("review-cards-thread-hanging", "resolve"));
     expect(probeCount(app, "review-cards-thread-hanging:resolve")).toBe(1);
   });
 
@@ -191,7 +191,7 @@ describe("ReviewThreadCard", () => {
     await app.press(card("review-cards-thread-base", "reply-open"));
     await app.waitFor(card("review-cards-thread-base", "reply-form"));
     expect(app.accessibility(card("review-cards-thread-base", "reply-send"))?.disabled).toBe(true);
-    await app.press(card("review-cards-thread-base", "reply-send"));
+    await pressDisabled(app, card("review-cards-thread-base", "reply-send"));
     expect(probeCount(app, "review-cards-thread-base:reply")).toBe(0);
     await app.type(card("review-cards-thread-base", "reply-input-field"), "Added the test");
     expect(app.accessibility(card("review-cards-thread-base", "reply-send"))?.disabled).toBe(false);
@@ -206,7 +206,7 @@ describe("ReviewThreadCard", () => {
     await app.press(card("review-cards-thread-base", "reply-open"));
     await app.type(card("review-cards-thread-base", "reply-input-field"), "   ");
     expect(app.accessibility(card("review-cards-thread-base", "reply-send"))?.disabled).toBe(true);
-    await app.press(card("review-cards-thread-base", "reply-send"));
+    await pressDisabled(app, card("review-cards-thread-base", "reply-send"));
     expect(probeCount(app, "review-cards-thread-base:reply")).toBe(0);
   });
 
@@ -244,7 +244,7 @@ describe("ReviewThreadCard", () => {
     expect(probeCount(app, "review-cards-thread-hanging:reply")).toBe(1);
     expect(app.accessibility(card("review-cards-thread-hanging", "reply-send"))?.disabled).toBe(true);
     expect(app.accessibility(card("review-cards-thread-hanging", "reply-cancel"))?.disabled).toBe(true);
-    await app.press(card("review-cards-thread-hanging", "reply-send"));
+    await pressDisabled(app, card("review-cards-thread-hanging", "reply-send"));
     expect(probeCount(app, "review-cards-thread-hanging:reply")).toBe(1);
   });
 });

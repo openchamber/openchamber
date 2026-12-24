@@ -4,7 +4,7 @@ import { describe, expect, test } from "nsh/test";
 import { commitSectionStates } from "../../src/ui/commit-section.states";
 import reactDark from "../../units/commit-section/react.dark.layout.json";
 import reactLight from "../../units/commit-section/react.light.layout.json";
-import { openUnit, probeCount } from "../helpers/open-unit";
+import { openUnit, pressDisabled, probeCount } from "../helpers/open-unit";
 
 const parts = ["title", "summary", "collapse", "generate", "commit", "push", "gitmoji", "actions"];
 const ids = commitSectionStates.flatMap(({ id }) => [id, ...parts.map((part) => `${id}-${part}`)]);
@@ -59,7 +59,7 @@ describe("CommitSection", () => {
     expect(app.enabled("id:commit-section-pending-index-commit")).toBe(false);
     expect(app.enabled("id:commit-section-network-blocked-push")).toBe(false);
     expect(app.enabled("id:commit-section-network-blocked-commit")).toBe(true);
-    await app.press("id:commit-section-empty-commit");
+    await pressDisabled(app, "id:commit-section-empty-commit");
     expect(probeCount(app, "commit-section-empty:onCommit")).toBe(0);
   });
 

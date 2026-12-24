@@ -5,7 +5,7 @@ import { expectReactText } from "../helpers/react-text";
 import { sourceBoardReplyStates, sourceBoardTrackerReplyStates } from "../../src/ui/source-board-reply.states";
 import reactDark from "../../units/source-board-reply/react.dark.layout.json";
 import reactLight from "../../units/source-board-reply/react.light.layout.json";
-import { openUnit, probeCount } from "../helpers/open-unit";
+import { openUnit, pressDisabled, probeCount } from "../helpers/open-unit";
 
 const states = [...sourceBoardReplyStates, ...sourceBoardTrackerReplyStates];
 const id = (name: string) => `source-board-reply-${name}`;
@@ -40,7 +40,7 @@ describe("SourceBoardReply", () => {
     const app = await openUnit("source-board-reply");
     expect(app.accessibility(`id:${id("issue")}-comment`)?.disabled).toBe(true);
     expect(app.count(`id:${id("issue")}-approve`)).toBe(0);
-    await app.press(`id:${id("issue")}-comment`);
+    await pressDisabled(app, `id:${id("issue")}-comment`);
     expect(probeCount(app, `comment:${id("issue")}:issue`)).toBe(0);
   });
 
@@ -80,7 +80,7 @@ describe("SourceBoardReply", () => {
     await app.press(`id:${id("discussion")}-comment`);
     expect(probeCount(app, `comment:${id("discussion")}:discussion:11:Drafts sync through the server:key-${id("discussion")}`)).toBe(1);
     expect(app.accessibility(`id:${id("discussion")}-comment`)?.disabled).toBe(true);
-    await app.press(`id:${id("discussion")}-comment`);
+    await pressDisabled(app, `id:${id("discussion")}-comment`);
     expect(probeCount(app, `comment:${id("discussion")}:discussion:11:Drafts sync through the server:key-${id("discussion")}`)).toBe(1);
 
     await app.type(`id:${id("issue")}-editor`, "Repro on 1.4");

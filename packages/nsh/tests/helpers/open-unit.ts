@@ -1,4 +1,4 @@
-import { open } from "nsh/test";
+import { expect, open } from "nsh/test";
 import type { App, OpenOptions } from "nsh/test";
 
 import { PROBE_KEY } from "../../harness/probe";
@@ -33,4 +33,10 @@ export function headless(app: App): boolean {
   } catch {
     return false;
   }
+}
+
+/** Presses a control that is disabled, which the test host refuses. */
+export async function pressDisabled(app: App, selector: string): Promise<void> {
+  expect(app.enabled(selector)).toBe(false);
+  await expect(app.press(selector)).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
 }

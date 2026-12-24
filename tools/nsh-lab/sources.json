@@ -1316,9 +1316,17 @@
       "executable": false,
       "sha256": "0bd7d2aeb4e79638d128bfad33d0953088cb463bc06f0c86ed77fd728a78d91f"
     },
+    "loop/scenarios/lead-chat.mjs": {
+      "executable": false,
+      "sha256": "88b6ace6194bfc1446280f132baa81e304c70a1cfbe115c65ade016ff21d9c84"
+    },
     "loop/scenarios/movement.mjs": {
       "executable": false,
       "sha256": "76ed17f7036e39e2096b0734b9d2f7018a6329ac60c501f044a29b4771f8ceb5"
+    },
+    "loop/scenarios/press-disabled.mjs": {
+      "executable": false,
+      "sha256": "9a4c530a21d5a6e43716b504630ea9fba208ef83bffd8c29fb8f0f14cbe56434"
     },
     "loop/scenarios/recovery.mjs": {
       "executable": false,

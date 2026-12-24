@@ -10,7 +10,7 @@ import {
 } from "../../src/ui/project-actions-dialog.states";
 import reactDark from "../../units/project-actions-dialog/react.dark.layout.json";
 import reactLight from "../../units/project-actions-dialog/react.light.layout.json";
-import { openUnit, probeCount } from "../helpers/open-unit";
+import { openUnit, pressDisabled, probeCount } from "../helpers/open-unit";
 
 const ID = PROJECT_ACTIONS_DIALOG_ID;
 const row = (value: string) => `id:${ID}-command-${value}`;
@@ -76,7 +76,7 @@ describe("ProjectActionsDialog", () => {
     const app = await openUnit("project-actions-dialog");
     await app.waitFor(row("build"));
     expect(app.enabled(row("build"))).toBe(false);
-    await app.press(row("build"));
+    await pressDisabled(app, row("build"));
     expect(probeCount(app, "toggle:build")).toBe(0);
   });
 

@@ -4,7 +4,7 @@ import { expect, test } from "nsh/test";
 import { commit, paths, reviewScopeError } from "../../src/ui/unified-review-scope-view.states";
 import reactDark from "../../units/unified-review-scope-view/react.dark.layout.json";
 import reactLight from "../../units/unified-review-scope-view/react.light.layout.json";
-import { openUnit, probeCount } from "../helpers/open-unit";
+import { openUnit, pressDisabled, probeCount } from "../helpers/open-unit";
 
 const unit = "unified-review-scope-view";
 const open = (state: string) => openUnit(unit, {}, { state });
@@ -44,7 +44,7 @@ test("the review button is disabled while submitting", async () => {
   const app = await open("branch-submitting");
   expect(app.accessibility("id:review-scope-review")?.role).toBe("button");
   expect(app.enabled("id:review-scope-review")).toBe(false);
-  await app.press("id:review-scope-review");
+  await pressDisabled(app, "id:review-scope-review");
   expect(probeCount(app, "start-review")).toBe(0);
 });
 

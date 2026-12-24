@@ -7,7 +7,7 @@ import { t } from "../../src/lib/i18n";
 import { mcpGridCases } from "../../src/ui/mcp-grid.states";
 import reactDark from "../../units/mcp-grid/react.dark.layout.json";
 import reactLight from "../../units/mcp-grid/react.light.layout.json";
-import { openUnit, probeCount } from "../helpers/open-unit";
+import { openUnit, pressDisabled, probeCount } from "../helpers/open-unit";
 
 const unit = "mcp-grid";
 const target = (part: string) => `id:${unit}-${part}`;
@@ -96,7 +96,7 @@ describe("MCP settings grid", () => {
     expect(app.accessibility(refresh)?.role).toBe("button");
     await app.press(refresh);
     expect(app.accessibility(refresh)?.disabled).toBe(true);
-    await app.press(refresh);
+    await pressDisabled(app, refresh);
     expect(probeCount(app, `${unit}-refresh-error:refresh:/workspace/refresh-error:true`)).toBe(1);
     await app.waitUntil(() => app.enabled(refresh));
   });

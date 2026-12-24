@@ -6,7 +6,7 @@ import { joinStorageJoinStorageStates, joinStorageStates } from "../../src/ui/jo
 import reactDark from "../../units/join-storage/react.dark.layout.json";
 import reactLight from "../../units/join-storage/react.light.layout.json";
 import { expectHeightsAndFills } from "../helpers/reference-a";
-import { openUnit, probeCount } from "../helpers/open-unit";
+import { openUnit, pressDisabled, probeCount } from "../helpers/open-unit";
 
 const UNIT = "join-storage";
 const states = [...joinStorageStates, ...joinStorageJoinStorageStates];
@@ -47,8 +47,8 @@ describe("EnrolmentCodePanel and JoinStorage", () => {
     expect(app.count("id:join-storage-code-match-confirmed-match-seen")).toBe(0);
     expect(app.accessibility("id:join-storage-code-busy-match-seen")?.disabled).toBe(true);
     expect(app.accessibility("id:join-storage-code-busy-cancel")?.disabled).toBe(true);
-    await app.press("id:join-storage-code-busy-match-seen");
-    await app.press("id:join-storage-code-busy-cancel");
+    await pressDisabled(app, "id:join-storage-code-busy-match-seen");
+    await pressDisabled(app, "id:join-storage-code-busy-cancel");
     expect(probeCount(app, "join-storage-code-busy:onMatchSeen")).toBe(0);
     expect(probeCount(app, "join-storage-code-busy:onCancel")).toBe(0);
   });
@@ -89,7 +89,7 @@ describe("EnrolmentCodePanel and JoinStorage", () => {
     const app = await openUnit(UNIT);
     for (const name of ["with-code", "scan", "with-kit"]) {
       expect({ name, disabled: app.accessibility(`id:join-storage-busy-${name}`)?.disabled }).toEqual({ name, disabled: true });
-      await app.press(`id:join-storage-busy-${name}`);
+      await pressDisabled(app, `id:join-storage-busy-${name}`);
     }
     expect(probeCount(app, "join-storage-busy:onStartEnrolment") + probeCount(app, "join-storage-busy:onScan")).toBe(0);
     expect(app.count("id:join-storage-busy-kit")).toBe(0);
@@ -104,7 +104,7 @@ describe("EnrolmentCodePanel and JoinStorage", () => {
     expect(app.accessibility(toggle)?.pressed).toBe("true");
     expect(app.accessibility("id:join-storage-base-restore")?.disabled).toBe(true);
     await app.type("id:join-storage-base-kit", "OCRK1-SHORT");
-    await app.press("id:join-storage-base-restore");
+    await pressDisabled(app, "id:join-storage-base-restore");
     expect(probeCount(app, "join-storage-base:onRestore:OCRK1-SHORT")).toBe(0);
     await app.clear("id:join-storage-base-kit");
     await app.type("id:join-storage-base-kit", `  ${JOIN_STORAGE_KIT}  `);

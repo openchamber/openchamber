@@ -4,7 +4,7 @@ import { describe, expect, test } from "nsh/test";
 import { extensionFoldersFieldStates } from "../../src/ui/extension-folders-field.states";
 import reactDark from "../../units/extension-folders-field/react.dark.layout.json";
 import reactLight from "../../units/extension-folders-field/react.light.layout.json";
-import { openUnit, probeCount } from "../helpers/open-unit";
+import { openUnit, pressDisabled, probeCount } from "../helpers/open-unit";
 
 const states = [...extensionFoldersFieldStates];
 
@@ -55,7 +55,7 @@ describe("ExtensionFoldersField", () => {
     const app = await openUnit("extension-folders-field");
     expect(app.accessibility("id:extension-folders-field-busy-field-folder-0-remove")?.disabled).toBe(true);
     expect(app.accessibility("id:extension-folders-field-busy-field-add")?.disabled).toBe(true);
-    await app.press("id:extension-folders-field-busy-field-folder-0-remove");
+    await pressDisabled(app, "id:extension-folders-field-busy-field-folder-0-remove");
     expect((app.storage()["__probe__"] ?? "")).not.toContain("save:extension-folders-field-busy");
   });
 
@@ -77,7 +77,7 @@ describe("ExtensionFoldersField", () => {
 
   test("an invalid draft is not added", async () => {
     const app = await openUnit("extension-folders-field");
-    await app.press("id:extension-folders-field-install-invalid-field-add");
+    await pressDisabled(app, "id:extension-folders-field-install-invalid-field-add");
     await app.submit("id:extension-folders-field-install-invalid-field-input");
     expect((app.storage()["__probe__"] ?? "")).not.toContain("change:extension-folders-field-install-invalid");
   });

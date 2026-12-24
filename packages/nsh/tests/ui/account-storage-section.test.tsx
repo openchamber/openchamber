@@ -4,7 +4,7 @@ import { describe, expect, test } from "nsh/test";
 import { accountStorageSectionStates, waitingSetupID } from "../../src/ui/account-storage-section.states";
 import reactDark from "../../units/account-storage-section/react.dark.layout.json";
 import reactLight from "../../units/account-storage-section/react.light.layout.json";
-import { openUnit, probeCount } from "../helpers/open-unit";
+import { openUnit, pressDisabled, probeCount } from "../helpers/open-unit";
 
 const states = [...accountStorageSectionStates];
 
@@ -58,7 +58,7 @@ describe("AccountStorageSection", () => {
     await app.press(control);
     await app.waitUntil(() => probeCount(app, probe) === 1);
     expect(app.accessibility(control)?.disabled).toBe(true);
-    await app.press(control);
+    await pressDisabled(app, control);
     expect(probeCount(app, probe)).toBe(1);
   });
 });

@@ -5,7 +5,7 @@ import { t } from "../../src/lib/i18n";
 import { USAGE_STATS_VIEW_FAILURE } from "../../src/ui/usage-stats-view.states";
 import reactDark from "../../units/usage-stats-view/react.dark.layout.json";
 import reactLight from "../../units/usage-stats-view/react.light.layout.json";
-import { openUnit, probeCount } from "../helpers/open-unit";
+import { openUnit, pressDisabled, probeCount } from "../helpers/open-unit";
 
 describe("UsageStatsView", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
@@ -112,7 +112,7 @@ describe("UsageStatsView", () => {
     const app = await openUnit("usage-stats-view");
     await app.press("id:usage-fixture-tools-loading");
     expect(app.accessibility("id:usage-view-tools-load")?.disabled).toBe(true);
-    await app.press("id:usage-view-tools-load");
+    await pressDisabled(app, "id:usage-view-tools-load");
     expect(probeCount(app, "load-tools")).toBe(0);
     await app.press("id:usage-fixture-tools-error");
     expect(app.texts()).toContain(t("usageStats.tools.loadFailed"));

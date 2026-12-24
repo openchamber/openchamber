@@ -6,7 +6,7 @@ import { queuedMessagesStripStates } from "../../src/ui/queued-messages-strip.st
 import reactDark from "../../units/queued-messages-strip/react.dark.layout.json";
 import reactLight from "../../units/queued-messages-strip/react.light.layout.json";
 import { expectHeightsAndFills } from "../helpers/reference-a";
-import { openUnit, probeCount } from "../helpers/open-unit";
+import { openUnit, pressDisabled, probeCount } from "../helpers/open-unit";
 
 const UNIT = "queued-messages-strip";
 const states = [...queuedMessagesStripStates];
@@ -103,7 +103,7 @@ describe("QueuedMessagesStrip", () => {
     const send = "id:queued-strip-single-row-q1-send";
     await app.waitUntil(() => app.accessibility(send)?.disabled === true);
     expect(app.accessibility(send)?.name).toBe(t("connection.unavailable.reconnectToSend"));
-    await app.press(send);
+    await pressDisabled(app, send);
     expect(probeCount(app, "queued-strip-single:send:q1")).toBe(0);
     await app.press("id:queued-strip-single-row-q1-edit");
     expect(probeCount(app, "queued-strip-single:edit:q1")).toBe(1);

@@ -4,7 +4,7 @@ import { describe, expect, test } from "nsh/test";
 import { checksStates, pillStates, referencePreviewStates } from "../../src/ui/reference-preview.states";
 import reactDark from "../../units/reference-preview/react.dark.layout.json";
 import reactLight from "../../units/reference-preview/react.light.layout.json";
-import { openUnit, probeCount } from "../helpers/open-unit";
+import { openUnit, pressDisabled, probeCount } from "../helpers/open-unit";
 
 const states = [...referencePreviewStates, ...checksStates, ...pillStates];
 const target = (state: string, part?: string) => `id:reference-preview-${state}${part ? `-${part}` : ""}`;
@@ -147,7 +147,7 @@ describe("ReferencePreview", () => {
       if (state === "edit-saving") {
         expect(app.accessibility(save)?.disabled).toBe(true);
         expect(app.accessibility(target(state, "cancel"))?.disabled).toBe(true);
-        await app.press(save);
+        await pressDisabled(app, save);
         expect(probeCount(app, call)).toBe(1);
       }
     }

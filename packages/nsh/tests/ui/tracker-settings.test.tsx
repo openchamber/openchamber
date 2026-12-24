@@ -6,7 +6,7 @@ import { t } from "../../src/lib/i18n";
 import { trackerSettingsStates } from "../../src/ui/tracker-settings.states";
 import reactDark from "../../units/tracker-settings/react.dark.layout.json";
 import reactLight from "../../units/tracker-settings/react.light.layout.json";
-import { openUnit, probeCount } from "../helpers/open-unit";
+import { openUnit, pressDisabled, probeCount } from "../helpers/open-unit";
 
 const ids = trackerSettingsStates.flatMap((state) => [state.id, `${state.id}-frame`]);
 
@@ -59,8 +59,13 @@ describe("TrackerSettings", () => {
     expect(texts).toContain("Side Project");
     await app.press("id:tracker-connected-other-0-switch");
     expect(probeCount(app, "authActivate")).toBe(1);
-    await app.press("id:tracker-connected-disconnect");
-    expect(probeCount(app, "authDisconnect")).toBe(1);
+    await pressDisabled(app, "id:tracker-connected-disconnect");
+    expect(probeCount(app, "authDisconnect")).toBe(0);
+    const fresh = await openUnit("tracker-settings");
+    await fresh.press("id:tracker-connected-trigger");
+    await fresh.waitFor("id:tracker-connected-account");
+    await fresh.press("id:tracker-connected-disconnect");
+    expect(probeCount(fresh, "authDisconnect")).toBe(1);
   });
 
   test("an account that needs attention says why and offers to reconnect", async () => {

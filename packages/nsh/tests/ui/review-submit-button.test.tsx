@@ -8,7 +8,7 @@ import reactDark from "../../units/review-submit-button/react.dark.layout.json";
 import reactLight from "../../units/review-submit-button/react.light.layout.json";
 import { t } from "../../src/lib/i18n";
 import { expectHeightsAndFills } from "../helpers/reference-a";
-import { openUnit, probeCount } from "../helpers/open-unit";
+import { openUnit, pressDisabled, probeCount } from "../helpers/open-unit";
 
 const UNIT = "review-submit-button";
 const states = [...reviewSubmitStates];
@@ -54,7 +54,7 @@ describe("ReviewSubmitForm and ReviewSubmitButton", () => {
     await app.press(send);
     expect(probeCount(app, `${REVIEW_PENDING_STATE}:submit:comment:`)).toBe(1);
     expect(app.accessibility(send)?.disabled).toBe(true);
-    await app.press(send);
+    await pressDisabled(app, send);
     expect(probeCount(app, `${REVIEW_PENDING_STATE}:submit:comment:`)).toBe(1);
     expect(app.accessibility(`id:${REVIEW_PENDING_STATE}-approve`)?.disabled).toBe(true);
   });

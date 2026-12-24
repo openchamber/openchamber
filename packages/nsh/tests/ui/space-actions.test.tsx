@@ -4,7 +4,7 @@ import { describe, expect, test } from "nsh/test";
 import { spaceActionsStates } from "../../src/ui/space-actions.states";
 import reactDark from "../../units/space-actions/react.dark.layout.json";
 import reactLight from "../../units/space-actions/react.light.layout.json";
-import { openUnit, probeCount } from "../helpers/open-unit";
+import { openUnit, pressDisabled, probeCount } from "../helpers/open-unit";
 
 const states = [...spaceActionsStates];
 const id = (name: string) => `space-actions-${name}`;
@@ -51,7 +51,7 @@ describe("SpaceActions", () => {
     expect(probeCount(app, `apply:${id("running")}`)).toBe(1);
     expect(probeCount(app, `access:${id("running")}`)).toBe(1);
     expect(probeCount(app, `pick:${id("running")}:remove`)).toBe(1);
-    await app.press(`id:${id("busy")}-stop`);
+    await pressDisabled(app, `id:${id("busy")}-stop`);
     expect(probeCount(app, `pick:${id("busy")}:stop`)).toBe(0);
     expect(app.accessibility(`id:${id("busy")}-access`)?.disabled).toBe(false);
   });

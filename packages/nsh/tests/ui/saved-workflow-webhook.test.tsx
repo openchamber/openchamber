@@ -8,7 +8,7 @@ import {
 } from "../../src/ui/saved-workflow-webhook.states";
 import reactDark from "../../units/saved-workflow-webhook/react.dark.layout.json";
 import reactLight from "../../units/saved-workflow-webhook/react.light.layout.json";
-import { openUnit, probeCount } from "../helpers/open-unit";
+import { openUnit, pressDisabled, probeCount } from "../helpers/open-unit";
 
 const webhookParts = [
   "address", "address-copy", "direct", "direct-copy", "hint", "secret", "secret-value", "secret-toggle", "secret-copy",
@@ -102,7 +102,7 @@ describe("SavedWorkflowWebhook", () => {
     expect(app.texts()).toContain("Register on GitHub");
     expect(app.texts()).toContain("Update on openchamber/openchamber");
     expect(app.enabled("id:saved-workflow-webhook-no-relay-github")).toBe(false);
-    await app.press("id:saved-workflow-webhook-no-relay-github");
+    await pressDisabled(app, "id:saved-workflow-webhook-no-relay-github");
     expect(probeCount(app, "saved-workflow-webhook-no-relay:github")).toBe(0);
     expect(app.count("id:saved-workflow-webhook-relay-error-github")).toBe(0);
     await app.press(`id:${RELAY}-github`);

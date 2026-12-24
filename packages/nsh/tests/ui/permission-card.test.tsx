@@ -5,7 +5,7 @@ import { expectReactText } from "../helpers/react-text";
 import { permissionCardStates } from "../../src/ui/permission-card.states";
 import reactDark from "../../units/permission-card/react.dark.layout.json";
 import reactLight from "../../units/permission-card/react.light.layout.json";
-import { openUnit, probeCount } from "../helpers/open-unit";
+import { openUnit, pressDisabled, probeCount } from "../helpers/open-unit";
 
 const states = [...permissionCardStates];
 
@@ -116,7 +116,7 @@ describe("PermissionActions", () => {
     for (const id of ["permission-card-inline-responding", "permission-card-dock-responding"]) {
       for (const name of ["once", "always", "deny"]) {
         expect(app.enabled(`id:${id}-${name}`)).toBe(false);
-        await app.press(`id:${id}-${name}`);
+        await pressDisabled(app, `id:${id}-${name}`);
       }
       expect(probeCount(app, `respond:${id}:once`) + probeCount(app, `respond:${id}:always`) + probeCount(app, `respond:${id}:reject`)).toBe(0);
     }
@@ -127,7 +127,7 @@ describe("PermissionActions", () => {
     const app = await openUnit("permission-card-offline");
     expect(app.shows("id:permission-card-offline-inline-offline")).toBe(true);
     expect(app.shows("id:permission-card-offline-dock-offline")).toBe(true);
-    await app.press("id:permission-card-offline-inline-once");
+    await pressDisabled(app, "id:permission-card-offline-inline-once");
     expect(app.enabled("id:permission-card-offline-dock-deny")).toBe(false);
     expect(probeCount(app, "respond:permission-card-offline-inline:once")).toBe(0);
   });

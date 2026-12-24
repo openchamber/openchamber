@@ -5,7 +5,7 @@ import { t } from "../../src/lib/i18n";
 import { newWorkflowFormStates } from "../../src/ui/new-workflow-form.states";
 import reactDark from "../../units/new-workflow-form/react.dark.layout.json";
 import reactLight from "../../units/new-workflow-form/react.light.layout.json";
-import { openUnit, probeCount } from "../helpers/open-unit";
+import { openUnit, pressDisabled, probeCount } from "../helpers/open-unit";
 
 const states = [...newWorkflowFormStates];
 
@@ -120,7 +120,7 @@ describe("NewWorkflowForm", () => {
   test("without a model create stays disabled and takes no press", async () => {
     const app = await openUnit("new-workflow-form");
     expect(app.enabled("id:new-workflow-form-no-model-create")).toBe(false);
-    await app.press("id:new-workflow-form-no-model-create");
+    await pressDisabled(app, "id:new-workflow-form-no-model-create");
     expect(probeCount(app, "new-workflow-form-no-model:start:manual:new")).toBe(0);
   });
 

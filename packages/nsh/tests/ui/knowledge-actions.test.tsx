@@ -4,7 +4,7 @@ import { describe, expect, test } from "nsh/test";
 import { knowledgeActionsStates } from "../../src/ui/knowledge-actions.states";
 import reactDark from "../../units/knowledge-actions/react.dark.layout.json";
 import reactLight from "../../units/knowledge-actions/react.light.layout.json";
-import { openUnit, probeCount } from "../helpers/open-unit";
+import { openUnit, pressDisabled, probeCount } from "../helpers/open-unit";
 
 const states = [...knowledgeActionsStates];
 
@@ -62,7 +62,7 @@ describe("KnowledgeActions", () => {
     const app = await openUnit("knowledge-actions");
     await app.press("id:knowledge-actions-menu");
     await app.waitFor("id:knowledge-actions-menu-item-archive");
-    await app.press("id:knowledge-actions-menu-item-archive");
+    await pressDisabled(app, "id:knowledge-actions-menu-item-archive");
     expect(probeCount(app, "select:knowledge-actions-menu:archive")).toBe(0);
   });
 
@@ -77,7 +77,7 @@ describe("KnowledgeActions", () => {
   test("a disabled more button opens nothing", async () => {
     const app = await openUnit("knowledge-actions");
     expect(app.accessibility("id:knowledge-actions-menu-disabled")?.disabled).toBe(true);
-    await app.press("id:knowledge-actions-menu-disabled");
+    await pressDisabled(app, "id:knowledge-actions-menu-disabled");
     await app.wait(50);
     expect(app.count("id:knowledge-actions-menu-disabled-item-open")).toBe(0);
   });

@@ -4,7 +4,7 @@ import { describe, expect, test } from "nsh/test";
 import { modelSelectorStates } from "../../src/ui/model-selector.states";
 import reactDark from "../../units/model-selector/react.dark.layout.json";
 import reactLight from "../../units/model-selector/react.light.layout.json";
-import { openUnit, probeCount } from "../helpers/open-unit";
+import { openUnit, pressDisabled, probeCount } from "../helpers/open-unit";
 
 const states = [...modelSelectorStates];
 const trigger = (id: string) => `id:${id}-trigger`;
@@ -76,7 +76,7 @@ describe("ModelSelector", () => {
     expect(app.accessibility(trigger("model-selector-disabled"))?.disabled).toBe(true);
     expect(app.enabled("id:model-selector-disabled-variant")).toBe(false);
     expect(app.viewStyle(trigger("model-selector-disabled"))?.opacity).toBe(0.6);
-    await app.press(trigger("model-selector-disabled"));
+    await pressDisabled(app, trigger("model-selector-disabled"));
     expect(app.count("id:model-selector-disabled-picker")).toBe(0);
   });
 
@@ -137,7 +137,7 @@ describe("ModelSelector on a phone", () => {
   test("disabled: the trigger opens nothing", async () => {
     const app = await openUnit("model-selector-mobile");
     expect(app.enabled(trigger("model-selector-mobile-disabled"))).toBe(false);
-    await app.press(trigger("model-selector-mobile-disabled"));
+    await pressDisabled(app, trigger("model-selector-mobile-disabled"));
     expect(app.count("id:model-selector-mobile-disabled-panel")).toBe(0);
   });
 

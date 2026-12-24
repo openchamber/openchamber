@@ -6,7 +6,7 @@ import { mobileRowPartsStates } from "../../src/ui/mobile-row-parts.states";
 import reactDark from "../../units/mobile-row-parts/react.dark.layout.json";
 import reactLight from "../../units/mobile-row-parts/react.light.layout.json";
 import { expectHeightsAndFills } from "../helpers/reference-a";
-import { openUnit, probeCount } from "../helpers/open-unit";
+import { openUnit, pressDisabled, probeCount } from "../helpers/open-unit";
 
 const UNIT = "mobile-row-parts";
 const states = [...mobileRowPartsStates];
@@ -57,7 +57,7 @@ describe("mobileRowParts", () => {
     expect(app.accessibility("id:mobile-swipe-destructive")?.name).toBe("Delete");
     expect(app.viewStyle("id:mobile-swipe-armed")?.backgroundColor ?? null).not.toBeNull();
     expect(app.viewStyle("id:mobile-swipe-destructive")?.backgroundColor ?? null).toBeNull();
-    await app.press("id:mobile-swipe-disabled");
+    await pressDisabled(app, "id:mobile-swipe-disabled");
     expect(probeCount(app, "mobile-swipe-disabled:click")).toBe(0);
     await app.press("id:mobile-swipe-success");
     expect(probeCount(app, "mobile-swipe-success:click")).toBe(1);
