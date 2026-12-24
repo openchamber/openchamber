@@ -139,6 +139,7 @@ The test-build line imports these packages/ui modules before the admission sweep
 | `hooks/useAccountMachines.ts`, `hooks/useAccountMachineSource.ts`, `components/sections/machines/useAccountWindows.ts`, `stores/useOpenChamberAccountStore.ts` | Remote instances | Account machines and computers |
 | `hooks/useAccountStorage.ts` | Remote instances | Which account devices hold keys. It reaches `sync/optimistic.ts` through `lib/account/storage.ts` → `lib/openchamberEvents.ts` → the message queue store; nothing per-event runs from Settings, but the reach needs a `hot-allowances.json` entry with a proof |
 | `hooks/useAgentSlots.ts`, `hooks/useAutoIncludesLocal.ts`, `hooks/useProjectsFolderSetting.ts`, `hooks/usePreviewDomain.ts` | Remote instances | "This computer" fields |
+| `hooks/useMachineUpdate.ts`, `lib/locations/machine-update.ts` | Remote instances | A machine row's update state and request. `app/shell/app-questions.tsx` asks before interrupting busy agents, for every page |
 | `hooks/useMachineAccess.ts` | Remote instances | Whether account hubs may reach this machine |
 | `components/sections/remote-instances/useDeviceClientAuth.ts` | Remote instances | Connected devices and pairing |
 | `components/sections/machines/machine-error.ts`, `machine-row-text.ts` | Remote instances | Machine row texts, notices and errors |

@@ -29,14 +29,24 @@ describe("MachineRow", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("machine-row");
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    const pieces = [...new Set(app.texts())].filter(Boolean).sort((a, b) => b.length - a.length);
+    for (const node of reactLight.nodes) {
+      if (!node.text) continue;
+      const row = states.map(({ id }) => id).filter((id) => node.testID === id || node.testID?.startsWith(`${id}-`)).sort((a, b) => b.length - a.length)[0];
+      let rest = node.text;
+      while (rest) {
+        const piece = pieces.find((text) => rest.startsWith(text) && app.count(`id:${row} >> text:${text}`) > 0);
+        if (!piece) break;
+        rest = rest.slice(piece.length);
+      }
+      expect({ id: node.testID, missing: rest }).toEqual({ id: node.testID, missing: "" });
+    }
   });
 
   test("an online machine shows its route words, its idle slots and its kept projects", async () => {
     const app = await openUnit("machine-row");
-    expect(app.count("id:machine-row-base-details >> text:Over SSH · 2.9.0")).toBe(1);
-    expect(app.count("id:machine-row-base-slots-meter >> text:Idle · up to 4 agents")).toBe(1);
+    expect(app.count("id:machine-row-base >> text:Over SSH · 2.9.0")).toBe(1);
+    expect(app.count("id:machine-row-base >> text:Idle · up to 4 agents")).toBe(1);
     expect(app.count("id:machine-row-base-project-site")).toBe(1);
     expect(app.count("id:machine-row-base-project-app")).toBe(0);
     expect(app.accessibility("id:machine-row-base-reach")?.name).toBe("Online");
@@ -117,7 +127,7 @@ describe("MachineRow", () => {
 
   test("a saved window without a machine shows its addresses and its default mark", async () => {
     const app = await openUnit("machine-row");
-    expect(app.count("id:machine-row-window-details >> text:relay://server-test · https://workshop.example:3000")).toBe(1);
+    expect(app.count("id:machine-row-window >> text:relay://server-test · https://workshop.example:3000")).toBe(1);
     expect(app.count("id:machine-row-window >> text:Default")).toBe(1);
     expect(app.count("id:machine-row-window-notice")).toBe(0);
   });

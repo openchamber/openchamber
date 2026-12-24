@@ -55,8 +55,9 @@ No lines: `server`, `more` and `folder` are already registered.
 | `canOpenHere?: boolean` | `browserCanOpen(openUrl, location.hostname)` of `machines/machine-row-text`. Absent: `false` (the item is shown disabled) |
 | `machineError?: { text: string \| null; diagnostic?: string }` | `machineErrorText(t, machine.errorCode, machine.error)` of `machines/machine-error`. Absent: its fallback, the machine's raw `error` without a diagnostic |
 | `requestErrorText?: (failure: Error) => MachineErrorText` | `machineRequestErrorText(t, failure, 'settings.machines.requestFailed')` of `machines/machine-error`. Absent: the `requestFailed` text |
+| `machineUpdate?: (hub, onMachineChange) => { state, request }` | `useMachineUpdate(hub)` and `useRequestMachineUpdate(onMachineChange)` of `hooks/useMachineUpdate`. A function the row calls once, so its checks live as long as the row and a new result redraws only the row. Absent: no update line or button |
 | `retryMachine?`, `removeMachine?`, `updateMachine?` | The same functions of `lib/locations/nodes-api` (they fetch). Absent: the request fails and the row shows the request error toast |
-| `revealMachineCheckout?: (projectId: string) => void` | `revealMachineCheckout` of `hooks/useMachineCheckoutNavigation`. Absent: nothing |
+| `revealMachineCheckout?: (project: { id: string }, checkout: string) => void` | `revealMachineCheckout` of `hooks/useMachineCheckoutNavigation`. Absent: nothing |
 | `openMachineWorkDialog?: (request: MachineWorkRequest) => void` | `openMachineWorkDialog` of `machine-work/machineWorkDialogState`. Absent: nothing |
 | `openExternalUrl?: (url: string) => void` | `openExternalUrl` of `lib/url`. Absent: nothing |
 
@@ -67,7 +68,7 @@ No lines: `server`, `more` and `folder` are already registered.
 - `dropdown-menu`: `DropdownMenuCheckboxItem` with children, for the Auto item's second line.
 - `settings-section` (`./settings-section`, not written yet): `SETTINGS_NUMBER_INPUT_CLASS`.
 - `satellite-projects` (`./satellite-projects`): `SatelliteProjects` with `machine` and `onChange`.
-- `machine-update-action` (`./machine-update-action`): `MachineUpdateStatus` with `machine`; `MachineUpdateAction` with `machine`, `variant`, `class` and `onMachineChange`.
+- `machine-update-action` (`./machine-update-action`): `MachineUpdateStatus` with `machine`; `MachineUpdateAction` with `machine`, `variant`, `className`, `updateState` and `requestUpdate`.
 - `machine-account-facts` (`./machine-account-facts`): `MachineAccountMenuItems` with `account` (items inside the NSH dropdown menu), `MachineAccountNotice` with `account`, `pending`, `onSetUp`, and the `MachineAccount` type.
 
 ## Fixture notes

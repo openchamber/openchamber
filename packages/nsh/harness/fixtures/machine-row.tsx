@@ -1,5 +1,6 @@
 import { View } from "nsh";
 
+import { machineUpdateSupport } from "@/lib/locations/machine-update";
 import type { Machine } from "@/lib/locations/nodes-api";
 
 import { t } from "../../src/lib/i18n";
@@ -68,10 +69,17 @@ export function MachineRowFixture() {
               localProjects={localProjects}
               nodeProjects={state.checkout ? [{ path: machineRowNodeProject.path, identity: machineRowNodeProject.identity }] : undefined}
               checkouts={state.checkout ? checkouts : undefined}
-              revealMachineCheckout={(projectId) => probe(`${state.id}:reveal:${projectId}`)()}
+              revealMachineCheckout={(project) => probe(`${state.id}:reveal:${project.id}`)()}
               openMachineWorkDialog={(request) => probe(`${state.id}:addProject:${request.machineId}`)()}
               projects={machine?.linked ? visibleProjectsOf(machine) : []}
               machineError={state.errorKey && machine ? { text: t(state.errorKey), diagnostic: machine.error ?? undefined } : undefined}
+              machineUpdate={(hub) => ({
+                state: () => {
+                  const linked = hub();
+                  return linked ? { support: machineUpdateSupport(linked) } : {};
+                },
+                request: (target) => probe(`${state.id}:requestUpdate:${target.id}`)(),
+              })}
               retryMachine={async (machineId) => {
                 probe(`${state.id}:retry:${machineId}`)();
                 return { node: machine ?? machineOf({}) };

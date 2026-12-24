@@ -16,6 +16,7 @@ import { useAutoIncludesLocal } from "@/hooks/useAutoIncludesLocal";
 import { revealMachineCheckout } from "@/hooks/useMachineCheckoutNavigation";
 import { useMachineAccess } from "@/hooks/useMachineAccess";
 import { useMachineList } from "@/hooks/useMachineList";
+import { useMachineUpdate, useRequestMachineUpdate } from "@/hooks/useMachineUpdate";
 import { usePreviewDomain } from "@/hooks/usePreviewDomain";
 import { useProjectsFolderSetting } from "@/hooks/useProjectsFolderSetting";
 import type { PendingPairingRecord, RemoteClientRecord } from "@/lib/api/types";
@@ -35,7 +36,7 @@ import { useProjectsStore } from "@/stores/useProjectsStore";
 import { select } from "../../state/bind";
 import { useHook } from "../../state/hooks/use-hook";
 import { toast } from "../../ui/toast";
-import type { MachineLocalProject, MachineRowProps } from "../../ui/machine-row";
+import type { MachineLocalProject, MachineRowProps, MachineRowUpdate } from "../../ui/machine-row";
 import { RemoteInstancesPage } from "../../ui/remote-instances-page";
 
 type PairingDialog = { options: PairingTransportOptions | null; startWithPhone: boolean };
@@ -145,6 +146,12 @@ function remoteDevices(runtimeKey: Accessor<string>) {
     created: (id: string) => { open = { id, seen: false, isCurrent: captureRuntimeInstance() }; void load(true); } };
 }
 
+function machineUpdate(hub: Accessor<Machine | null>, onMachineChange: (machine: Machine) => void): MachineRowUpdate {
+  const state = useHook(() => useMachineUpdate(hub()));
+  const request = useHook(() => useRequestMachineUpdate(onMachineChange));
+  return { state, request: (machine) => untracked(request)(machine) };
+}
+
 function rowProps(t: Accessor<ReturnType<typeof useI18n>["t"]>): (machine: Machine | null) => Partial<MachineRowProps> {
   const nodes = select(useNodesStore, (state) => state.nodes);
   const projects = select(useProjectsStore, (state) => state.projects);
@@ -178,6 +185,7 @@ function rowProps(t: Accessor<ReturnType<typeof useI18n>["t"]>): (machine: Machi
       canOpenHere: direct?.url ? browserCanOpen(direct.url, pageWindow().location?.hostname ?? "") : false,
       machineError: machineErrorText(translate, machine?.errorCode, machine?.error ?? null),
       requestErrorText: (failure) => machineRequestErrorText(translate, failure, "settings.machines.requestFailed"),
+      machineUpdate,
       retryMachine,
       removeMachine,
       updateMachine,

@@ -1,4 +1,5 @@
 import { computed, signal, Text, View } from "nsh";
+import type { Accessor } from "nsh";
 
 import { satelliteSummaryOf } from "@/components/sections/machines/satellite-readiness";
 import type { SatelliteSummary } from "@/components/sections/machines/satellite-readiness";
@@ -27,6 +28,7 @@ import { Input } from "./input/input";
 import { MachineAccountMenuItems, MachineAccountNotice } from "./machine-account-facts";
 import type { MachineAccount } from "./machine-account-facts";
 import { MachineUpdateAction, MachineUpdateStatus } from "./machine-update-action";
+import type { MachineUpdateRequest, MachineUpdateState } from "./machine-update-action";
 import { NumberInput } from "./number-input/number-input";
 import { SatelliteProjects } from "./satellite-projects";
 import { SETTINGS_NUMBER_INPUT_CLASS } from "./settings-section";
@@ -94,6 +96,8 @@ type NoticeKey = "machineWork.accountMachines.refused" | "settings.machines.revo
 
 type MachineChange = (previous: Machine | undefined) => Machine | null | undefined;
 
+export type MachineRowUpdate = { state: Accessor<MachineUpdateState>; request: MachineUpdateRequest };
+
 export type MachineRowProps = {
   machine: Machine | null;
   controls?: MachineWindowControls[];
@@ -112,6 +116,7 @@ export type MachineRowProps = {
   projects?: NonNullable<Machine["projects"]>;
   canOpenHere?: boolean;
   machineError?: MachineErrorText;
+  machineUpdate?: (hub: Accessor<Machine | null>, onMachineChange: (machine: Machine) => void) => MachineRowUpdate;
   requestErrorText?: (failure: Error) => MachineErrorText;
   retryMachine?: (id: string) => Promise<{ node: Machine }>;
   removeMachine?: (id: string) => Promise<{ revoked: boolean }>;
@@ -138,6 +143,7 @@ export function MachineRow(props: MachineRowProps) {
   const machine = () => props.machine;
   const hub = () => (props.machine?.linked ? props.machine : null);
   const primary = () => controls()[0];
+  const update = props.machineUpdate?.(hub, (next) => props.onChange(next.id, () => next));
   const displayName = () => props.machine?.name ?? primary()?.label ?? "";
 
   const run = async (work: () => Promise<MachineChange>) => {
@@ -262,14 +268,14 @@ export function MachineRow(props: MachineRowProps) {
       firstCheckout, canOfferAddProject, openLabel, addLabel, visibleLinkedCheckouts, visibleUnlinkedProjects, hasVisibleProjects, slots,
     } = derived();
     return (
-      <View testID={props.testID} class="min-w-0 gap-3 rounded-xl bg-oc-tile p-3.5">
+      <View testID={props.testID} class="grow min-w-0 gap-3 rounded-xl bg-oc-tile p-3.5">
         <View class="flex-row items-start gap-2">
           <View class="min-w-0 flex-1 gap-0.5">
             <View class="min-h-7 min-w-0 flex-row items-center gap-1.5">
               <Icon name="server" class="size-4 shrink-0 text-muted-foreground" />
               <Text
                 testID={id("name")}
-                class="min-w-0 shrink truncate text-[14px] leading-[20px] font-medium"
+                class="min-w-0 shrink truncate text-[13.5px] leading-[20px] font-medium"
                 tooltip={name0 ? <TooltipContent><Text>{name0}</Text></TooltipContent> : undefined}
               >
                 {name0}
@@ -313,7 +319,7 @@ export function MachineRow(props: MachineRowProps) {
             {needsUpdate ? (
               <Text class="text-[12.5px] leading-[18px] text-status-warning-text">{t("settings.machines.updateForSessions", { name: name0 })}</Text>
             ) : null}
-            {linked ? <MachineUpdateStatus machine={linked} /> : null}
+            {linked ? <MachineUpdateStatus machine={linked} updateState={update?.state()} /> : null}
             {error?.diagnostic ? (
               <Text
                 class="truncate text-[12px] leading-[17px] text-muted-foreground"
@@ -326,7 +332,7 @@ export function MachineRow(props: MachineRowProps) {
             <AccountWindowNotice action={props.accountWindow} name={name0} />
           </View>
           {linked ? (
-            <MachineUpdateAction machine={linked} variant="row" className="mt-0.5" onMachineChange={(next: Machine) => props.onChange(linked.id, () => next)} />
+            <MachineUpdateAction machine={linked} variant="row" className="mt-0.5" updateState={update?.state()} requestUpdate={update?.request} />
           ) : null}
           <DropdownMenu
             align="end"
@@ -432,7 +438,7 @@ export function MachineRow(props: MachineRowProps) {
         </View>
         {notice ? (
           <View testID={id("notice")} class="flex-row flex-wrap items-center gap-x-2 gap-y-1">
-            <Text class="text-[12.5px] leading-[18px] text-status-error-text">
+            <Text class="min-w-0 max-w-full shrink text-[12.5px] leading-[18px] text-status-error-text">
               {notice === "account-access-revoked"
                 ? t("settings.machines.error.account_access_revoked", { machine: name0 })
                 : t(noticeKey, { name: name0 })}
