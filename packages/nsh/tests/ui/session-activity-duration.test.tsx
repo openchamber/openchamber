@@ -36,7 +36,7 @@ describe("SessionActivityDuration", () => {
         });
         expect(expected.text).toBeTruthy();
         expect(app.shows(`${frame} >> text:${expected.text}`)).toBe(true);
-        expect(app.spanStyle(selector).color).toBe(expected.color);
+        expect(app.spanStyle(`${selector} >> text:${expected.text}`).color).toBe(expected.color);
       }
     });
   }

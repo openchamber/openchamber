@@ -93,6 +93,7 @@ describe("SidebarRefLinks", () => {
     expect(app.openedUrls()).toEqual([url]);
   });
 
+  const labels = new Map([[issue, "#118826"], [tracker, "ENG-1"], [disabled, "#42"]]);
   for (const interaction of interactions) {
     test(interaction.id, async () => {
       const app = await openUnit(unit);
@@ -106,12 +107,12 @@ describe("SidebarRefLinks", () => {
         }
         if ("hover" in step && step.hover) {
           await app.hover(`id:${step.hover}`);
-          expect(app.spanStyle(`id:${step.hover}-label`).underline).toBe(step.hover !== disabled);
-          if (step.hover === issue) expect(app.spanStyle(`id:${issue}-title`).underline).toBe(false);
+          expect(app.spanStyle(`id:${step.hover}-label >> text:${labels.get(step.hover)}`).underline).toBe(step.hover !== disabled);
+          if (step.hover === issue) expect(app.spanStyle(`id:${issue}-title >> text:Measured allocations randomly zero`).underline).toBe(false);
         }
         if ("key" in step && step.key) await app.keyboard.press(step.key === "Enter" ? "return" : step.key.toLowerCase());
       }
-      if (interaction.id === `${unit}-disabled-hover`) expect(app.spanStyle(`id:${issue}-label`).underline).toBe(false);
+      if (interaction.id === `${unit}-disabled-hover`) expect(app.spanStyle(`id:${issue}-label >> text:${labels.get(issue)}`).underline).toBe(false);
       checkCalls(app, Number(interaction.id === `${unit}-press` || interaction.id === `${unit}-keyboard-enter`),
         Number(interaction.id === `${unit}-keyboard-space`));
     });
