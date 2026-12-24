@@ -7,11 +7,19 @@ import reactDark from "../../units/mobile-project-icon/react.dark.layout.json";
 import reactLight from "../../units/mobile-project-icon/react.light.layout.json";
 import { openUnit } from "../helpers/open-unit";
 
+/** The engine names an inline image by a digest of its bytes. */
+const inlineImageKey = (url: string) =>
+  `data:image/png;nsh-key=${crypto.createHash("sha256").update(Uint8Array.fromBase64(url.split(",")[1])).digest("hex").slice(0, 32)}`;
+
 describe("MobileProjectIcon", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
     test(`every state is drawn where React draws one, with React's height and fill, ${scheme}`, async () => {
       const app = await openUnit("mobile-project-icon", { colorScheme: scheme });
       await app.waitFor("id:mobile-project-icon-rtl-label");
+      // The test host decodes no images, so it has to be told which one cannot be read.
+      for (const { props, imageResponse } of mobileProjectIconStates) {
+        if (imageResponse === "invalid" && props.iconImageUrl) await app.failImages(inlineImageKey(props.iconImageUrl));
+      }
       for (const { id, props, imageResponse } of mobileProjectIconStates) {
         const art = imageResponse === "ready" ? "image" : "glyph";
         const parts = [id, `${id}-${art}`];

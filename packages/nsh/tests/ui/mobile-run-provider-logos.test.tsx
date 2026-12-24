@@ -13,8 +13,10 @@ describe("MobileRunProviderLogos", () => {
       for (const { id, props } of mobileRunProviderLogosStates) {
         const children = props.providerIDs.slice(0, 4).map((_, index) => `${id}-cell-${index}`);
         for (const nodeID of [`${id}-frame`, id, ...children]) {
-          expect(react.nodes.some((node: { testID: string | null }) => node.testID === nodeID)).toBe(true);
-          expect(app.count(`id:${nodeID}`)).toBe(1);
+          const expected = react.nodes.find((node: { testID: string | null }) => node.testID === nodeID);
+          expect(expected?.testID).toBe(nodeID);
+          // Without logos the row takes no height in React, and the test host lists no view of that size.
+          expect(app.count(`id:${nodeID}`)).toBe(expected?.bounds.height === 0 ? 0 : 1);
         }
       }
       expectReferenceBoxes(app, react);

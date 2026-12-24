@@ -8,9 +8,12 @@ import reactDark from "../../units/mobile-workspace-tabs-settings/react.dark.lay
 import reactLight from "../../units/mobile-workspace-tabs-settings/react.light.layout.json";
 import { infoHintID } from "../helpers/info-hint";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import type { ReferenceNode as ReactNode } from "../helpers/reference-a";
+import { expectReactHeightAroundLines } from "../helpers/wrapped-text";
 
 const unit = "mobile-workspace-tabs-settings";
 const base = initialWorkspaceTabPreset.id;
+const LABEL_LINE = 16.2;
 const tabLabels = {
   status: "Work status",
   "plugin:field-notes": "Field Notes and Observations from the Workspace",
@@ -70,21 +73,32 @@ describe("MobileWorkspaceTabsSettings", () => {
     test(`frames and rows match React's heights, fills, and texts in ${scheme}`, async () => {
       const app = await openUnit(unit, { colorScheme: scheme });
       const texts = app.texts();
+      const nodes = react.nodes.map((node: ReactNode) => ({ ...node, testID: node.testID === null ? null : nativeID(node.testID) }));
+      const heightAround = (reactID: string, lines: number[], inside: number[]) =>
+        expectReactHeightAroundLines(app, nodes, nativeID(reactID), { lines, inside });
       for (const { id } of workspaceTabFrames(initialWorkspaceTabPreset)) {
-        const parts = [id, `${id}-frame`, `${id}-title`, `${id}-info`, `${id}-list`];
-        for (const tab of tabIds) {
-          for (const part of ["row", "reorder", "toggle", "checkbox", "label"]) {
-            parts.push(`${id}-list-${tab}-${part}`);
-          }
-        }
+        // The test host has no fonts, so a long name wraps into another number of lines than in React, and only that may
+        // change the height of the boxes around it.
+        const wrapped = tabIds.map((tab) => {
+          const row = `${id}-list-${tab}`;
+          const label = heightAround(`${row}-label`, [LABEL_LINE], []);
+          for (const part of ["toggle", "row"]) heightAround(`${row}-${part}`, [], [label]);
+          return Math.round(label / LABEL_LINE) * LABEL_LINE;
+        });
+        const boxes = [`${id}-list`, id, `${id}-frame`];
+        for (const part of boxes) heightAround(part, [], wrapped);
+
+        const wholeHeights = [`${id}-title`, `${id}-info`, ...tabIds.flatMap((tab) => [`${id}-list-${tab}-reorder`, `${id}-list-${tab}-checkbox`])];
+        const parts = [...boxes, ...wholeHeights, ...tabIds.flatMap((tab) => ["row", "toggle", "label"].map((part) => `${id}-list-${tab}-${part}`))];
         for (const part of parts) {
-          const expected = react.nodes.find((node: { testID: string | null }) => node.testID === part);
+          const native = nativeID(part);
+          const expected = nodes.find((node: ReactNode) => node.testID === native);
           expect(expected).toBeDefined();
-          expect(app.count(`id:${nativeID(part)}`)).toBe(1);
-          expectReactBox({ id: part, height: app.layout(`id:${nativeID(part)}`)?.height }, { id: part, height: expected?.bounds.height });
-          expectReactBox({ id: part, fill: app.viewStyle(`id:${nativeID(part)}`)?.backgroundColor ?? null }, {
-            id: part, fill: expected?.background,
-          });
+          expect(app.count(`id:${native}`)).toBe(1);
+          if (wholeHeights.includes(part)) {
+            expectReactBox({ id: part, height: app.layout(`id:${native}`)?.height }, { id: part, height: expected?.bounds.height });
+          }
+          expectReactBox({ id: part, fill: app.viewStyle(`id:${native}`)?.backgroundColor ?? null }, { id: part, fill: expected?.background });
           if (expected?.text) expect(texts).toContain(expected.text);
         }
       }
