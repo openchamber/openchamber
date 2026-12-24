@@ -18,7 +18,7 @@ function tag(root: HTMLElement) {
     group?.setAttribute("data-testid", `${id}-options`);
     [...(group?.children ?? [])].forEach((option, index) => {
       option.setAttribute("data-testid", `${id}-option-${index}`);
-      option.querySelector('[role="radio"], [role="checkbox"]')?.setAttribute("data-testid", `${id}-option-${index}-control`);
+      option.querySelector('.oc-choice-radio, [role="checkbox"]')?.setAttribute("data-testid", `${id}-option-${index}-control`);
       option.querySelector(":scope > div.ps-\\[22px\\]")?.setAttribute("data-testid", `${id}-option-${index}-description`);
     });
     const header = unit.firstElementChild?.getAttribute("role") ? null : unit.firstElementChild;

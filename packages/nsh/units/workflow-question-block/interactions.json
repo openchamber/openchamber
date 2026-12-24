@@ -18,8 +18,7 @@
     "from": "workflow-question-block-choices",
     "steps": [
       { "press": "workflow-question-block-choices-release-choice-0" },
-      { "press": "workflow-question-block-choices-release-radio-0" },
-      { "press": "workflow-question-block-choices-release-choice-0" }
+      { "press": "workflow-question-block-choices-release-radio-0" }
     ]
   },
   {

@@ -20,7 +20,7 @@ function tag(root: HTMLElement) {
       group?.setAttribute("data-testid", `${key}-choices`);
       group?.querySelectorAll(':scope > button').forEach((row, index) => {
         row.setAttribute("data-testid", `${key}-choice-${index}`);
-        row.querySelector('[role="radio"]')?.setAttribute("data-testid", `${key}-radio-${index}`);
+        row.querySelector(".oc-choice-radio")?.setAttribute("data-testid", `${key}-radio-${index}`);
       });
       card.querySelector("input")?.setAttribute("data-testid", `${key}-input`);
       card.querySelector('button[data-slot="button"]')?.setAttribute("data-testid", `${key}-send`);

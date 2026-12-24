@@ -31,7 +31,7 @@ async function play(app: App, name: string) {
   }
 }
 
-const checked = (app: App, id: string) => app.accessibility(`id:${id}`)?.checked;
+const checked = (app: App, id: string) => app.accessibility(`id:${id}`)?.pressed;
 
 describe("WorkflowQuestionBlock", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
@@ -78,10 +78,10 @@ describe("WorkflowQuestionBlock", () => {
         }
         const choices = question.choices ?? [];
         if (choices.length > 0) {
-          expect(app.accessibility(`id:${card}-choices`)).toMatchObject({ role: "radiogroup", name: question.question });
+          expect(app.accessibility(`id:${card}-choices`)).toMatchObject({ role: "group", name: question.question });
           for (const [index, option] of choices.entries()) {
             for (const kind of ["choice", "radio"]) {
-              expect(app.accessibility(`id:${card}-${kind}-${index}`)).toMatchObject({ role: "radio", name: option, checked: "false" });
+              expect(app.accessibility(`id:${card}-${kind}-${index}`)).toMatchObject({ role: "button", name: option, pressed: "false" });
             }
           }
         }
@@ -93,13 +93,15 @@ describe("WorkflowQuestionBlock", () => {
     }
   });
 
-  test("pressing the row selects it; pressing its selected radio leaves it on; the row clears it", async () => {
+  test("a picked option is cleared by its circle and by its row", async () => {
     const app = await openUnit("workflow-question-block");
     await play(app, "selected");
     expect(checked(app, `${release}-choice-0`)).toBe("true");
     expect(checked(app, `${release}-radio-0`)).toBe("true");
     expect(app.enabled(`id:${release}-send`)).toBe(true);
     await app.press(`id:${release}-radio-0`);
+    expect(checked(app, `${release}-choice-0`)).toBe("false");
+    await app.press(`id:${release}-choice-0`);
     expect(checked(app, `${release}-choice-0`)).toBe("true");
     await app.press(`id:${release}-choice-0`);
     expect(checked(app, `${release}-choice-0`)).toBe("false");

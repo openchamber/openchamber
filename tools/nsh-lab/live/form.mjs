@@ -7,7 +7,7 @@ const input='[data-testid="composer-live-form-q1"] textarea[aria-label="Your ans
 const choice='[data-testid="composer-live-form-q0-option-0"]'
 const next='[data-testid="composer-live-form-step-1"]'
 const other='[data-testid="composer-live-form-q1-other"]'
-const selected = sel => `document.querySelector('${sel}')?.getAttribute('aria-checked')==='true'`
+const selected = sel => `document.querySelector('${sel}')?.getAttribute('aria-pressed')==='true'`
 const realm=`[...document.querySelectorAll("iframe")].map(f=>f.contentWindow).find(w=>w.__nsh_browser_realm)`
 const draw='new Promise(ok=>requestAnimationFrame(()=>requestAnimationFrame(()=>ok(true))))'
 const textarea=`document.querySelector('${input}')`
@@ -36,8 +36,11 @@ export async function fill(p,i) {
     await until(async()=>{
       if (await p.eval(selected(choice))) return true
       await p.click(choice)
-      await delay(200)
-      return p.eval(selected(choice))
+      for (let waited=0; waited<2000; waited+=200) {
+        await delay(200)
+        if (await p.eval(selected(choice))) return true
+      }
+      return false
     },'select the first option',10000)
   }
   await until(async()=>{

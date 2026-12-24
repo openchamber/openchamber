@@ -57,5 +57,5 @@ import icon_edit from "./edit.svg";
 
 ## Behavior notes
 
-- Keyboard: every choice row, the boolean row, Other and the link are pressables with React's roles (`radio`, `checkbox`, `link`) and a keyboard-visible focus ring; Enter or Space activates the focused one. The headless test API cannot read focus, so the focus path is in `interactions.json` (`form-field-control-options-key`, `form-field-control-options-focus`) rather than in the behavior test.
+- Keyboard: every choice row, the boolean row, Other and the link are pressables (choice rows and Other are buttons with a pressed state, as React's choice rows are; the boolean row is a `checkbox`, the link a `link`) and a keyboard-visible focus ring; Enter or Space activates the focused one. The headless test API cannot read focus, so the focus path is in `interactions.json` (`form-field-control-options-key`, `form-field-control-options-focus`) rather than in the behavior test.
 - React's `FormFieldControl.test.tsx` cases map to the two "a long answer grows to ten lines…" tests (200 px cap with scrolling, 40 px after clearing, the answer passed through `updateValue`).

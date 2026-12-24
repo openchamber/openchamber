@@ -105,9 +105,9 @@ function OptionRow(props: {
   return (
     <View
       testID={props.testID}
-      role={props.multiple ? "checkbox" : "radio"}
+      role="button"
       accessibilityLabel={stripRecommendedMarker(props.option.label)}
-      accessibilityState={{ checked: props.selected, disabled: props.disabled }}
+      accessibilityState={{ pressed: props.selected, disabled: props.disabled }}
       disabled={props.disabled}
       onPress={props.onToggle}
       class={cx(
@@ -120,7 +120,7 @@ function OptionRow(props: {
       <View class="flex-row items-center gap-2">
         {props.multiple
           ? <Checkbox checked={props.selected} onChange={props.onToggle} disabled={props.disabled} />
-          : <Radio checked={props.selected} onChange={props.onToggle} disabled={props.disabled} />}
+          : <Radio checked={props.selected} onChange={props.onToggle} disabled={props.disabled} deselectable />}
         <Text class={cx("min-w-0 shrink break-all", META, props.selected ? "font-medium text-foreground" : "text-foreground/80")}>
           {stripRecommendedMarker(props.option.label)}
         </Text>
@@ -176,7 +176,7 @@ export function FormFieldControl(props: FormFieldControlProps) {
   };
   const isSelected = (option: FieldOption) => (!value().custom || multiple()) && value().selected.includes(option.value);
   const toggle = (option: FieldOption) => {
-    if (!multiple()) return update({ selected: [option.value], custom: false });
+    if (!multiple()) return update(isSelected(option) ? { selected: [] } : { selected: [option.value], custom: false });
     const selected = value().selected;
     update({ selected: selected.includes(option.value) ? selected.filter((entry) => entry !== option.value) : [...selected, option.value] });
   };
@@ -271,9 +271,9 @@ export function FormFieldControl(props: FormFieldControlProps) {
           <If when={custom()}>
             <View
               testID={part("other")}
-              role="radio"
+              role="button"
               accessibilityLabel={t("chat.formCard.other")}
-              accessibilityState={{ checked: value().custom, disabled: props.isResponding }}
+              accessibilityState={{ pressed: value().custom, disabled: props.isResponding }}
               disabled={props.isResponding}
               onPress={() => update({ custom: true, selected: multiple() ? value().selected : [] })}
               class={cx("w-full rounded px-1.5 py-1 max-[1025px]:pointer-coarse:min-h-9 justify-center transition-colors hover:bg-interactive-hover/30", FOCUS, value().custom && "bg-interactive-selection/20")}

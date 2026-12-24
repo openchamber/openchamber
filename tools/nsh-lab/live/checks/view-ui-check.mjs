@@ -15,7 +15,7 @@ export async function exercise(p,view){
   const value=await fill(p,info.runId.slice(0,6))
   verify(await state(p),{id:info.session},value)
   await p.click(prefix+'step-0"]')
-  await p.wait(`document.querySelector('${prefix}q0-option-0"]')?.getAttribute('aria-checked')==='true'`,3000)
+  await p.wait(`document.querySelector('${prefix}q0-option-0"]')?.getAttribute('aria-pressed')==='true'`,3000)
   await p.click(prefix+'step-1"]')
   await p.wait(`document.querySelector('${prefix}q1"] textarea')?.value===${JSON.stringify(value)}`,3000)
   await p.click('[data-testid="context-panel"] [role="button"][aria-label="Choose sections"]')

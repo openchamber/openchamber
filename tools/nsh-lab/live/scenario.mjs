@@ -192,7 +192,7 @@ export async function single(engine,v,count,baseline) {
   json('timings',await p.eval(`performance.getEntriesByType('resource').map(({name,startTime,duration,transferSize})=>({path:new URL(name).pathname,startTime,duration,transferSize}))`))
   // The edited tab now switches to the opposite step. Both answers must survive this round trip.
   await p.click('[data-testid="composer-live-form-step-1"]')
-  await p.wait(`document.querySelector('[data-testid="composer-live-form-q0-option-0"]')?.getAttribute('aria-checked')==='true'`,5000)
+  await p.wait(`document.querySelector('[data-testid="composer-live-form-q0-option-0"]')?.getAttribute('aria-pressed')==='true'`,5000)
   await p.click('[data-testid="composer-live-form-step-0"]')
   await p.wait(`document.querySelector('textarea')?.value===${JSON.stringify(v.value)}`,5000)
   await select(p)

@@ -57,8 +57,17 @@ describe("FormFieldControl", () => {
     const app = await openUnit("form-field-control");
     await app.press("id:form-field-control-options-option-1");
     expect(calls(app, "form-field-control-options:updateValue:")).toEqual(['form-field-control-options:updateValue:runtime:{"selected":["node"],"custom":false}']);
-    expect(app.accessibility("id:form-field-control-options-option-1")?.checked).toBe("true");
-    expect(app.accessibility("id:form-field-control-options-option-0")?.checked).toBe("false");
+    expect(app.accessibility("id:form-field-control-options-option-1")?.pressed).toBe("true");
+    expect(app.accessibility("id:form-field-control-options-option-0")?.pressed).toBe("false");
+  });
+
+  test("a picked option is cleared by pressing it again", async () => {
+    const app = await openUnit("form-field-control");
+    const option = "id:form-field-control-options-option-1";
+    await app.press(option);
+    await app.press(option);
+    expect(app.accessibility(option)?.pressed).toBe("false");
+    expect(calls(app, "form-field-control-options:updateValue:").at(-1)).toBe('form-field-control-options:updateValue:runtime:{"selected":[]}');
   });
 
   test("a multiselect option toggles in and out of the selection", async () => {
@@ -69,7 +78,7 @@ describe("FormFieldControl", () => {
       'form-field-control-multiselect:updateValue:targets:{"selected":["web","mobile","desktop"]}',
       'form-field-control-multiselect:updateValue:targets:{"selected":["mobile","desktop"]}',
     ]);
-    expect(app.accessibility("id:form-field-control-multiselect-option-0")?.role).toBe("checkbox");
+    expect(app.accessibility("id:form-field-control-multiselect-option-0")).toMatchObject({ role: "button", pressed: "false" });
   });
 
   test("Other keeps a multiselect's picks and opens a focused answer field", async () => {
@@ -83,8 +92,8 @@ describe("FormFieldControl", () => {
   test("a custom single answer shows its text and no option selected", async () => {
     const app = await openUnit("form-field-control");
     expect(app.value("id:form-field-control-custom-text")).toBe("Deno with the node compatibility flag");
-    expect(app.accessibility("id:form-field-control-custom-option-0")?.checked).toBe("false");
-    expect(app.accessibility("id:form-field-control-custom-other")?.checked).toBe("true");
+    expect(app.accessibility("id:form-field-control-custom-option-0")?.pressed).toBe("false");
+    expect(app.accessibility("id:form-field-control-custom-other")?.pressed).toBe("true");
   });
 
   test("the boolean row toggles its value", async () => {

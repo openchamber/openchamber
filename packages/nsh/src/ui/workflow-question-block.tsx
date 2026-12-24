@@ -74,16 +74,16 @@ function QuestionForm(props: QuestionFormProps) {
         </Text>
       </View>
       {choices().length > 0 ? (
-        <View role="radiogroup" accessibilityLabel={props.question.question} testID={id("choices")} class="flex-col gap-0.5">
+        <View role="group" accessibilityLabel={props.question.question} testID={id("choices")} class="flex-col gap-0.5">
           <Each of={choices()} key={(option) => option}>
             {(option, index) => {
               const selected = () => choice() === option();
               return (
                 <View
                   testID={id(`choice-${index()}`)}
-                  role="radio"
+                  role="button"
                   accessibilityLabel={option()}
-                  accessibilityState={{ checked: selected(), disabled: sending() }}
+                  accessibilityState={{ pressed: selected(), disabled: sending() }}
                   disabled={sending()}
                   onPress={() => select(selected() ? null : option())}
                   class={cx(
@@ -97,7 +97,8 @@ function QuestionForm(props: QuestionFormProps) {
                     accessibilityLabel={option()}
                     checked={selected()}
                     disabled={sending()}
-                    onChange={() => select(option())}
+                    deselectable
+                    onChange={() => select(selected() ? null : option())}
                   />
                   <Text
                     class={cx(`${META} min-w-0 shrink break-words`, selected() ? "font-medium text-foreground" : "text-foreground/80")}
