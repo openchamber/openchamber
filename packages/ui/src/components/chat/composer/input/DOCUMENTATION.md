@@ -34,6 +34,17 @@ preferences are inputs to these owners.
   until the transport reports bytes sent. Cancel and changing servers abort
   the write. A failed write leaves the draft intact, and a 413 points to the
   upload limits on the server and reverse proxy.
+- `useComposerFileIntake` queues video choices by composer. `AttachmentDownscaleRow`
+  shows one choice at a time. Send and Queue check for outstanding choices
+  and conversions, including when they resume after a file read or upload, and
+  the button that sends or queues stays disabled until the last one settles.
+  Canceling an earlier upload leaves the video choice in place. Only Compress
+  starts the worker. The usual intake path attaches the result or the original
+  the user chose. On the local desktop a file with a native path skips the
+  choice above the upload limit and attaches as a path. Video citations append at the end to preserve text selected
+  during compression. Changing drafts or servers and unmounting the composer
+  cancel the queue. Moving one draft to another folder keeps it, by the same
+  rule `useComposerDraft` uses to move attachments. See `lib/video/DOCUMENTATION.md` for the limits.
 - A send or queue that resumes through a handler ref after a wait (files still
   being read, held files being saved, a space starting, open permissions or
   forms being dismissed before a send turns into a queue) passes the draft key
@@ -53,7 +64,10 @@ preferences are inputs to these owners.
 - A preset that arrives while its draft is being prepared, from a starter or a
   ready Start and Send, goes into the composer text. The waiting send takes it
   along if it has not read the draft yet; otherwise it stays for the user.
-  Repeating the preset already in preparation does nothing.
+  Repeating the preset already in preparation does nothing. A preset blocked by
+  an open choice, such as a large video, goes into the composer text the same way.
+  A dictated message is already there when its send starts, so it is never added
+  again, even if a citation landed in it during the wait.
 - Abort prompt ownership follows the session being left. Abort acknowledgement
   and shortcut reach belong to controls; file-drop eligibility belongs to drop.
 
@@ -120,6 +134,8 @@ preferences are inputs to these owners.
   to an unchanged draft on the same model stays quiet. The main composer waits
   for the shown session to match the live selection because the model can
   switch before the draft. Pinned chats and BTW have their own selections.
+  A video over the direct limit on a model that takes video names the size as
+  the reason, never the model.
 - A click on a video chip plays the held `File`, which works before the upload
   has a data URL. The preview drops that file once its close finishes.
 - Mentioned documents and images convert at send or queue time because later
@@ -258,6 +274,13 @@ preferences are inputs to these owners.
   run's hold so working feedback can resume for the next run.
 
 ## Decisions
+
+### Why the composer owns video choices across editor swaps
+
+On phones, the pill and the editor can replace each other during compression.
+The queue follows the stable composer ref and `videoDraftKey` so the worker
+survives that swap and cannot attach its result to a different draft.
+Only the row subscribes to progress.
 
 ### Why the file picker keeps one node and not one per composer variant
 

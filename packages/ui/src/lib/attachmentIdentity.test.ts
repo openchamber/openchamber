@@ -14,6 +14,10 @@ describe('attachmentWireName', () => {
   });
 });
 
+test('a file renamed for its citation is sent under the cited name', () => {
+  expect(attachmentWireName({ filename: 'Talk (1080p).mp4', agentPath: '/Users/me/Talk [1080p].mp4' })).toBe('Talk (1080p).mp4');
+});
+
 describe('attachmentBasename', () => {
   test('keeps a plain basename unchanged', () => {
     expect(attachmentBasename('report.xlsx')).toBe('report.xlsx');

@@ -192,7 +192,11 @@ test('a cited clip is rechecked when its size or the provider changes', () => {
     expect(warnings).toEqual([]);
     resize(MAX_DIRECT_VIDEO_BYTES + 1);
     expect(warnings.length).toBe(1);
-    expect(warnings[0]).toContain('clip.mp4');
+    expect(warnings[0]).toBe("Video over 20 MB can't go to video directly. The message will give the agent a file path for clip.mp4.");
+    show(a, 'notes');
+    expect(warnings[1]).toBe("notes can't read Video input in clip.mp4. When you send, the agent will receive paths to the saved files.");
+    show(a, 'video');
+    warnings.length = 1;
     resize(MAX_DIRECT_VIDEO_BYTES);
     show(a, 'github-copilot');
     show(a, 'github-copilot');

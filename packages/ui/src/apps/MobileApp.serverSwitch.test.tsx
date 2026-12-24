@@ -35,10 +35,10 @@ const answer = async (input: RequestInfo | URL): Promise<Response> => {
 };
 
 const load = async () => {
-  const [{ MobileApp }, { I18nProvider }, { useDirectoryStore }, runtime] = await Promise.all([
-    import('./MobileApp'), import('@/lib/i18n'), import('@/stores/useDirectoryStore'), import('@/lib/runtime-switch'),
+  const [{ MobileApp }, { I18nProvider }, { ThemeSystemProvider }, { useDirectoryStore }, runtime] = await Promise.all([
+    import('./MobileApp'), import('@/lib/i18n'), import('@/contexts/ThemeSystemContext'), import('@/stores/useDirectoryStore'), import('@/lib/runtime-switch'),
   ]);
-  return { MobileApp, I18nProvider, useDirectoryStore, ...runtime };
+  return { MobileApp, I18nProvider, ThemeSystemProvider, useDirectoryStore, ...runtime };
 };
 let app: Awaited<ReturnType<typeof load>>;
 
@@ -46,6 +46,7 @@ beforeAll(async () => {
   // Capacitor's own hook: a native platform that is neither iOS nor Android runs the plugins' web code.
   Object.assign(dom, { Capacitor: {}, CapacitorCustomPlatform: { name: 'test', plugins: {} } });
   dom.localStorage.setItem('lastDirectory', SHARED_DIRECTORY);
+  dom.localStorage.setItem('lastDirectoryOwner', 'server:a');
   dom.localStorage.setItem('homeDirectory', '/home/a');
   const missing = Object.entries(Object.getOwnPropertyDescriptors(dom))
     .filter(([name]) => !(name in globalThis) && /^[A-Za-z]/.test(name))
@@ -81,7 +82,7 @@ const shown = (container: HTMLElement, matches: (button: HTMLButtonElement) => b
 });
 
 test('a server left from the compatibility page keeps its directory to itself', async () => {
-  const { MobileApp, I18nProvider, useDirectoryStore, getRuntimeKey, MOBILE_DISCONNECTED_RUNTIME_KEY, subscribeRuntimeEndpointChanged, switchRuntimeEndpoint } = app;
+  const { MobileApp, I18nProvider, ThemeSystemProvider, useDirectoryStore, getRuntimeKey, MOBILE_DISCONNECTED_RUNTIME_KEY, subscribeRuntimeEndpointChanged, switchRuntimeEndpoint } = app;
   const directory = () => useDirectoryStore.getState().currentDirectory;
   const homeKnown = () => new Promise<void>((resolve) => {
     if (useDirectoryStore.getState().isHomeReady) return resolve();
@@ -93,10 +94,10 @@ test('a server left from the compatibility page keeps its directory to itself', 
   // SAFETY: the start, server list and compatibility screens call no runtime API.
   const apis = {} as RuntimeAPIs;
   const serverList = shown(container, () => true);
-  root.render(<I18nProvider><MobileApp apis={apis} /></I18nProvider>);
+  root.render(<I18nProvider><ThemeSystemProvider><MobileApp apis={apis} /></ThemeSystemProvider></I18nProvider>);
   await serverList;
 
-  // Cold launch: the first connection keeps the directory this phone saved.
+  // Cold launch: the first connection keeps the directory this phone saved on that server.
   const compatibilityPage = shown(container, (button) => button.textContent === 'Use another server');
   switchRuntimeEndpoint({ apiBaseUrl: SERVER_A, clientToken: null, runtimeKey: 'server:a' });
   const leave = await compatibilityPage;

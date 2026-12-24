@@ -3,14 +3,14 @@ type AttachmentIdentity = {
   agentPath?: string;
 };
 
-export const attachmentWireName = (attachment: AttachmentIdentity): string =>
-  attachment.agentPath ?? attachment.filename;
-
 export const attachmentBasename = (value: string): string => {
   const normalized = /^(?:[A-Za-z]:\\|\\\\)/.test(value) ? value.replace(/\\/g, '/') : value;
   const segments = normalized.split('/');
   return segments[segments.length - 1] || value;
 };
+
+export const attachmentWireName = ({ filename, agentPath }: AttachmentIdentity): string =>
+  agentPath && attachmentBasename(agentPath) === filename ? agentPath : filename;
 
 const citationKey = (filename: string): string => filename.trim().toLowerCase();
 

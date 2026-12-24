@@ -96,6 +96,16 @@ describe('getRuntimeKey caching', () => {
     expect(isTransientRuntimeKey('')).toBe(true);
   });
 
+  test('the Android app page is not a server, though its origin is https', () => {
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: { location: { origin: 'https://localhost' }, Capacitor: { isNativePlatform: () => true } },
+    });
+    initializeRuntimeEndpoint();
+    expect(getRuntimeKey()).toBe('url:default');
+    expect(isTransientRuntimeKey(getRuntimeKey())).toBe(true);
+  });
+
   test('initializes a hosted HTTP page without an injected API base', () => {
     Object.defineProperty(globalThis, 'window', {
       configurable: true,

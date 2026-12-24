@@ -78,6 +78,12 @@ const sameOrigin = (left: string, right: string): boolean => {
   }
 };
 
+export const isBundledAppPage = (): boolean => {
+  // SAFETY: Capacitor's native bridge sets this global before the page runs, and each member is still checked.
+  const page = globalThis.window as (typeof window & { Capacitor?: { isNativePlatform?: () => boolean } }) | undefined;
+  return page?.Capacitor?.isNativePlatform?.() === true;
+};
+
 export const getRuntimeApiBaseUrl = (): string => (activeApiBaseUrl || activeRuntimeKey ? activeApiBaseUrl : readInjectedApiBaseUrl());
 
 export const isSshForwardedRuntime = (): boolean => {
@@ -138,7 +144,7 @@ export const initializeRuntimeEndpoint = (options: { apiBaseUrl?: string | null;
   const hasExplicitEmptyBase = options.apiBaseUrl === '' && Boolean(explicitRuntimeKey);
   const apiBaseUrl = hasExplicitEmptyBase ? '' : (options.apiBaseUrl?.trim() || readInjectedApiBaseUrl());
   const pageOrigin = globalThis.window?.location?.origin ?? '';
-  const sameOriginBaseUrl = /^https?:\/\//.test(pageOrigin) ? pageOrigin : '';
+  const sameOriginBaseUrl = /^https?:\/\//.test(pageOrigin) && !isBundledAppPage() ? pageOrigin : '';
   if (!apiBaseUrl && !sameOriginBaseUrl && !explicitRuntimeKey) {
     return;
   }

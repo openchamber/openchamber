@@ -196,3 +196,7 @@ export function getOrderedListContinuationEdit(
         selectionEnd: selectionStart + insert.length,
     };
 }
+
+export const withPresetText = (draft: string, presetText: string): string => (
+    presetText.includes(draft.trim()) ? presetText : appendWithLineBreaks(draft, presetText)
+);
