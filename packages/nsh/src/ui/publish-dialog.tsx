@@ -1,4 +1,4 @@
-import { effect, keymap, Overlay, signal, Text, View, windowSize } from "nsh";
+import { effect, keymap, Overlay, platform, signal, Text, View, windowSize } from "nsh";
 import type { ViewRef } from "nsh";
 
 import { trackedRemote } from "@/components/views/git/gitPublishTargets";
@@ -21,18 +21,20 @@ export type PublishDialogProps = {
 };
 
 const CONTROL_CLASS = "max-w-none";
+const TRIGGER_CLASS = "w-full max-[1025px]:pointer-coarse:h-9";
 
 const sub = (testID: string | undefined, part: string) => (testID ? `${testID}-${part}` : undefined);
 
 function RawValue(props: { value: string; placeholder: string }) {
   return (
-    <Text class={`min-w-0 shrink whitespace-nowrap ${props.value ? "text-foreground" : "text-muted-foreground"}`}>
+    <Text class={`min-w-0 shrink whitespace-nowrap max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] ${props.value ? "text-foreground" : "text-muted-foreground"}`}>
       {props.value || props.placeholder}
     </Text>
   );
 }
 
 export function PublishDialog(props: PublishDialogProps) {
+  const sheet = platform.idiom === "phone";
   const remotes = () => effectiveRepositoryBinding(props.context.bindingRead).remotes;
   const initialRemotes = remotes();
   const tracked = trackedRemote(initialRemotes, props.context.status.tracking ?? "");
@@ -99,8 +101,8 @@ export function PublishDialog(props: PublishDialogProps) {
         if (!open) props.onSelect(null);
       }}
     >
-      <DialogContent testID={sub(props.testID, "popup")} class={`max-w-lg max-h-[${Math.round(windowSize().height * 0.85)}px] p-0`} closeOnEscape={!listOpen()}>
-        <ScrollableOverlay testID={sub(props.testID, "scroll")} outerClass="min-h-0 shrink" class="min-h-0 shrink" contentClass="gap-4 p-5" reserveScrollbar={false} fillContainer={false} disableHorizontal>
+      <DialogContent testID={sub(props.testID, "popup")} class={`max-w-lg max-h-[${Math.round(windowSize().height * 0.85)}px] p-0`} sheet={sheet} closeOnEscape={!listOpen()}>
+        <ScrollableOverlay testID={sub(props.testID, "scroll")} outerClass="min-h-0 shrink" class="min-h-0 shrink" contentClass={sheet ? "gap-4 p-4" : "gap-4 p-5"} reserveScrollbar={false} fillContainer={false} disableHorizontal>
           <DialogHeader testID={sub(props.testID, "header")}>
             <DialogTitle testID={sub(props.testID, "title")}>{t(isSync() ? "gitView.publish.syncTitle" : "gitView.publish.title")}</DialogTitle>
             <DialogDescription testID={sub(props.testID, "description")}>
@@ -126,7 +128,7 @@ export function PublishDialog(props: PublishDialogProps) {
                       fetchRemote.set(value);
                       fetchBranch.set("");
                     }}
-                    triggerClass="w-full"
+                    triggerClass={TRIGGER_CLASS}
                     renderValue={() => <RawValue value={fetchRemote()} placeholder={t("gitView.publish.selectRemote")} />}
                   />
                 </SettingsStackedField>
@@ -144,7 +146,7 @@ export function PublishDialog(props: PublishDialogProps) {
                     placeholder={t("gitView.publish.sourceBranch")}
                     onValueChange={(value) => fetchBranch.set(value)}
                     disabled={!fetchBranches().length}
-                    triggerClass="w-full"
+                    triggerClass={TRIGGER_CLASS}
                     renderValue={() => <RawValue value={fetchBranch()} placeholder={t("gitView.publish.sourceBranch")} />}
                   />
                 </SettingsStackedField>
@@ -173,7 +175,7 @@ export function PublishDialog(props: PublishDialogProps) {
                   value={pushRemote()}
                   placeholder={t("gitView.publish.selectRemote")}
                   onValueChange={(value) => pushRemote.set(value)}
-                  triggerClass="w-full"
+                  triggerClass={TRIGGER_CLASS}
                   renderValue={() => <RawValue value={pushRemote()} placeholder={t("gitView.publish.selectRemote")} />}
                 />
               </SettingsStackedField>
@@ -186,7 +188,8 @@ export function PublishDialog(props: PublishDialogProps) {
                   <Input
                     testID={sub(props.testID, "push-branch")}
                     label={t("gitView.publish.destinationBranch")}
-                    class="h-8 rounded-md"
+                    class="h-8 rounded-md max-[1025px]:pointer-coarse:h-9"
+                    inputClass="max-[1025px]:pointer-coarse:h-6 max-[1025px]:pointer-coarse:text-[16px]"
                     value={pushBranch()}
                     onChange={(next) => {
                       pushBranch.set(next);
