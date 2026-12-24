@@ -85,6 +85,7 @@ export function useLineNumberDragSelection({
     const stop = () => {
       window.removeEventListener('pointermove', handleMove);
       window.removeEventListener('pointerup', handleUp);
+      window.removeEventListener('mouseup', handleMouseUp);
       if (frame) cancelAnimationFrame(frame);
       stopDragRef.current = null;
       setIsDragging(false);
@@ -105,9 +106,13 @@ export function useLineNumberDragSelection({
         releaseClickRef.current = false;
       }, 0);
     }
+    function handleMouseUp(event: MouseEvent) {
+      if (event.button === 0) handleUp();
+    }
 
     window.addEventListener('pointermove', handleMove);
     window.addEventListener('pointerup', handleUp);
+    window.addEventListener('mouseup', handleMouseUp);
     stopDragRef.current = stop;
     setIsDragging(true);
   }, []);

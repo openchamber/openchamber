@@ -257,6 +257,9 @@ wherever the pointer is, and while it is held at the editor's top or bottom
 edge, or past it, the editor scrolls and the range follows. The click that
 ends a drag lands on whatever the pointer ended over, so each view's
 click-outside handler skips it (`isDragReleaseClick`) and the range stays.
+The drag ends on `pointerup` or the left button's `mouseup`, whichever comes first after the
+press: a touch tap sends its `mousedown` only after `pointerup`, and the
+comment field stays closed until the drag ends.
 
 `FilesView` keeps unfinished line, whole-file and selected-code comments per
 file until Attach or Cancel, also after the view closes. Lifetime and chat
