@@ -6,6 +6,8 @@
     "lib/opencode/conversation-revert.ts": "ConversationRevertRefused, whose reason src/app/chat/ChatColumn.tsx turns into its message; already in the graph of sync/revert-stage.ts, which src/app/chat/rewind.ts runs. Covered by tests/app/rewind.test.ts",
     "components/chat/message/rewindModes.ts": "The two rewind choices as data: their labels and whether files go back too. No imports",
     "components/chat/message/parts/toolDiffUtils.ts": "getDiffPatchEntries splits a reply's diff fence into the files src/ui/markdown-diff-preview.tsx draws. Pure: it reads only the patch parser of @pierre/diffs, which the diff view already bundles. Covered by tests/ui/markdown-diff-preview.test.tsx",
+    "components/chat/engine/native/rows/foldLabel.ts": "diffFoldLabel and countIn compare two fold labels clause by clause for src/chat/fold-label-motion.ts. Pure, no imports. Covered by tests/chat/fold-label.test.ts",
+    "lib/motion/springLoop.ts": "stepCriticalSpring, springOmega and springAtRest are the spring React's fold labels and rows move on; src/chat/fold-label-motion.ts steps it from its own frame. Covered by tests/chat/fold-label.test.ts",
     "lib/updateChannel.ts": "parseCanaryVersion is pure; formatCanaryBuild formats with the global Intl, which in NSH writes some locales (uk, ar, he) in English. Imported by src/ui/update-dialog before the sweep existed",
     "lib/i18n/messages/en.ts": "The English catalog as data, for the update dialog fixture's release notes",
     "lib/i18n/react-context.ts": "packages/ui's I18nContext object, which src/state/i18n-bridge.ts provides to every hook useHook runs so useI18n sees NSH's locale",

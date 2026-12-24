@@ -50,13 +50,13 @@ test("a report that woke the session after its answer is drawn as Subagent finis
 test("an answered question shows its answers, and a call without output says so", async () => {
   const app = await openChat(2400);
   expect(await opened(app, "Questions asked: 1")).toEqual(["Which branch?", "dev"]);
-  await opened(app, "Ran 1 command >> nth=1");
+  await opened(app, "Ran 1 command");
   expect(await opened(app, "Custom report")).toContain("No output produced");
 });
 
 test("a failed write shows what it was given in a box of limited height, above its error", async () => {
   const app = await openChat(900);
-  await opened(app, "Ran 1 command >> nth=1");
+  await opened(app, "Ran 1 command");
   expect(app.texts()).toContain("+80");
   await app.press("text:Write File");
   await app.waitUntil(() => app.texts().includes("Permission denied"), { timeout: 3000 });

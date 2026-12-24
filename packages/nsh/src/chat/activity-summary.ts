@@ -17,7 +17,7 @@ import {
 import type { TurnChangedFile } from "@/components/chat/lib/turns/types";
 import { getRelativeFilePath, normalizeFilePath, toAbsoluteFilePath } from "@/lib/path-utils";
 
-import { t } from "../lib/i18n";
+import { translate, type I18nKey } from "../lib/i18n";
 
 // The work a turn or a group did, as packages/ui's activityDescription reads it from the same parts:
 // countActivityGroup (lib/turns/activityGroups.ts), pendingFileCount (components/activityDescription.ts)
@@ -266,16 +266,24 @@ export function summarizeActivity(parts: readonly PartShell[], states: ToolState
   };
 }
 
+export type ActivityPhrase = { id: "commands" | "subagents" | "explored" | "researched" | "steps"; key: I18nKey; count: number | null; text: string };
+
 // React's activityDescription labels, in its order: commands, subagents, explored, web; steps when nothing else names the work.
-export function activityLabels(summary: ActivityCounts): string[] {
-  const labels: string[] = [];
-  if (summary.commands > 0) labels.push(summary.commands === 1 ? t("chat.liveActivity.ranCommand", { count: 1 }) : t("chat.liveActivity.ranCommands", { count: summary.commands }));
-  if (summary.subagents > 0) labels.push(summary.subagents === 1 ? t("chat.liveActivity.usedSubagent", { count: 1 }) : t("chat.liveActivity.usedSubagents", { count: summary.subagents }));
-  if (summary.explored) labels.push(t("chat.liveActivity.explored"));
-  if (summary.searchedWeb) labels.push(t("chat.liveActivity.researched"));
-  if (labels.length === 0 && summary.steps > 0 && summary.files === 0) labels.push(summary.steps === 1 ? t("chat.activityGroup.step", { count: 1 }) : t("chat.activityGroup.steps", { count: summary.steps }));
-  return labels;
+export function activityPhrases(summary: ActivityCounts): ActivityPhrase[] {
+  const { commands, subagents, steps } = summary;
+  const phrases: ActivityPhrase[] = [];
+  const add = (id: ActivityPhrase["id"], key: I18nKey, count: number | null) => {
+    phrases.push({ id, key, count, text: translate(key, count === null ? undefined : { count }) });
+  };
+  if (commands > 0) add("commands", commands === 1 ? "chat.liveActivity.ranCommand" : "chat.liveActivity.ranCommands", commands);
+  if (subagents > 0) add("subagents", subagents === 1 ? "chat.liveActivity.usedSubagent" : "chat.liveActivity.usedSubagents", subagents);
+  if (summary.explored) add("explored", "chat.liveActivity.explored", null);
+  if (summary.searchedWeb) add("researched", "chat.liveActivity.researched", null);
+  if (phrases.length === 0 && steps > 0 && summary.files === 0) add("steps", steps === 1 ? "chat.activityGroup.step" : "chat.activityGroup.steps", steps);
+  return phrases;
 }
+
+export const activityLabels = (summary: ActivityCounts): string[] => activityPhrases(summary).map((phrase) => phrase.text);
 
 // React's TurnFoldView: "Working…" while live, "Worked ·" with the description once settled, "Thinking" when nothing describes the work.
 export function foldTitle(summary: ActivityCounts, live: boolean): "working" | "worked" | "thinking" {

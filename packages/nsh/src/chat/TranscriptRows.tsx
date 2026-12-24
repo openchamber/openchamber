@@ -1,4 +1,4 @@
-import { computed, effect, signal, Text, untracked, View } from "nsh";
+import { cleanup, computed, effect, signal, Text, untracked, View } from "nsh";
 import type { JSX, PressEvent, ViewRef } from "nsh";
 import { Transcript as NativeTranscript } from "openchamber-native";
 
@@ -28,6 +28,7 @@ import type { PartSearchStore } from "../stores/transcript-search";
 import { GeneratedJsonResultCard } from "../ui/generated-json-result-card";
 import { ErrorContent } from "../ui/assistant-message-body";
 import { AssistantTurnFooterFactsRow } from "../ui/assistant-turn-footer";
+import { BusyDots } from "../ui/busy-dots";
 import { Checkbox } from "../ui/checkbox";
 import { DiffCount } from "../ui/diff-count/diff-count";
 import { OpenSubtaskButton } from "../ui/open-subtask-button";
@@ -54,7 +55,9 @@ import { ChatPartText, type TranscriptTableExpansion } from "./part-text";
 import { withCards, type PromptContext } from "./message-contexts";
 import type { PromptLinkChips } from "./prompt-link-chips";
 import { pendingPromptText } from "./pending-prompts";
-import { activityLabels, foldTitle, readToolState } from "./activity-summary";
+import { readToolState } from "./activity-summary";
+import { countText, FoldLabel, foldClauses, groupClauses } from "./FoldLabel";
+import { createGrowingText } from "./growing-text";
 import { SEARCH_TOOLS, FETCH_TOOLS, shortDescription, ToolDetail, inputText, useBusyTitle, type ToolRowDetail } from "./tool-row-detail";
 import { toolPart } from "./rows";
 import { createSubagentCall } from "./subagent-call";
@@ -67,7 +70,7 @@ import { TranscriptToolDetails } from "./TranscriptToolDetails";
 import { patchedFiles, PatchedFilesLine, patchedPath } from "./patched-files";
 import { useToolDiffMode, ToolDiffActions, ApplyPatchBody, ToolDiffBody, toolDiffEntries } from "./tool-diff-rows";
 import { Disclosure } from "../ui/motion/disclosure";
-import { prefersReducedMotion } from "../ui/motion/height-motion";
+import { prefersReducedMotion, type MotionPlace } from "../ui/motion/height-motion";
 import { BlockBody } from "../ui/tool-block-line";
 import { REASONING_BODY_MS } from "../ui/reasoning-body";
 import { ToolScrollableSection } from "../ui/tool-scrollable-section";
@@ -117,7 +120,6 @@ function SelectionTint(props: { class: string; group: "prompt" | "answer"; selec
 }
 
 const META = "text-[12.5px] leading-[18px]";
-const countText = () => phoneSurface() ? toolRowText() : META;
 const foldLine = () => `group/fold w-full min-w-0 flex-row items-center gap-1.5 rounded-xl py-1.5 pe-2 ps-px sm:py-1 text-tools-description ${toolRowText()}`;
 
 type ActivityKind = "edit" | "run" | "explore" | "other";
@@ -163,17 +165,6 @@ function Guides(props: { depth: () => number }) {
     <If when={props.depth() > 0}>
       <View class="absolute top-0 bottom-0 left-0 flex-row" style={{ width: props.depth() * 20 }}>
         <View class="ml-2 w-px bg-tools-border" />
-      </View>
-    </If>
-  );
-}
-
-function Counts(props: { additions: () => number; deletions: () => number }) {
-  return (
-    <If when={props.additions() + props.deletions() > 0}>
-      <View class="shrink-0 flex-row items-baseline gap-1 whitespace-nowrap">
-        <Text class={`${countText()} text-status-success`}>{`+${props.additions()}`}</Text>
-        <Text class={`${countText()} text-status-error`}>{`−${props.deletions()}`}</Text>
       </View>
     </If>
   );
@@ -349,52 +340,12 @@ export function UserRow(props: {
   );
 }
 
-// React's activityDescriptionNodes: "Changed N files" with its counts once every diff is known, then the
-// rest, truncated, with all the labels in its tooltip; with no file changed the first label leads in title color.
-function ActivityDescription(props: { summary: () => Summary }) {
-  const files = () => props.summary().files;
-  const labels = computed(() => activityLabels(props.summary()));
-  const others = () => (files() > 0 ? labels() : labels().slice(1));
-  return (
-    <>
-      <If when={files() > 0}>
-        <View class="shrink-0 flex-row items-center gap-1">
-          <Text class={`${toolRowText()} text-tools-title`}>
-            {files() === 1 ? t("chat.liveActivity.changedFile", { count: 1 }) : t("chat.liveActivity.changedFiles", { count: files() })}
-          </Text>
-          <If when={props.summary().countsComplete}>
-            <Counts additions={() => props.summary().additions} deletions={() => props.summary().deletions} />
-          </If>
-        </View>
-      </If>
-      <View testID="activity-description-rest" tooltip={labels().length > 0 ? <Text>{labels().join(" · ")}</Text> : undefined} class="min-w-0 shrink flex-row items-center gap-1.5">
-        <If when={files() === 0 && labels().length > 0}>
-          <Text class={`${toolRowText()} shrink-0 text-tools-title`}>{labels()[0]}</Text>
-        </If>
-        <If when={others().length > 0}>
-          <Text class={`${toolRowText()} min-w-0 shrink truncate text-tools-description`}>{others().map((label) => `· ${label}`).join(" ")}</Text>
-        </If>
-      </View>
-    </>
-  );
-}
-
 // React's TurnFoldView: "Working…" while live, "Worked ·" and the description once settled, "Thinking" when no tool ran.
 export function FoldRow(props: { row: () => Of<"fold">; onToggle: () => void }) {
   return (
     <View role="button" accessibilityState={{ expanded: props.row().open }} onPress={props.onToggle} class={foldLine()}>
       <FoldIcon icon={() => "stack"} open={() => props.row().open} />
-      <If when={foldTitle(props.row().summary, props.row().live) === "worked"} else={
-        <Text class={`${toolRowText()} text-tools-title`}>
-          {foldTitle(props.row().summary, props.row().live) === "working" ? t("chat.liveActivity.working") : t("chat.reasoningTrace.thinking")}
-        </Text>
-      }>
-        <Text class={`${toolRowText()} text-tools-title`}>{`${t("chat.exchange.worked")} ·`}</Text>
-        <ActivityDescription summary={() => props.row().summary} />
-      </If>
-      <If when={props.row().hidden > 0}>
-        <Text class={`${toolRowText()} text-tools-description opacity-70`}>{`· ${t("chat.exchange.hiddenSteps", { count: props.row().hidden })}`}</Text>
-      </If>
+      <FoldLabel rowKey={props.row().key} clauses={() => foldClauses(props.row().summary, props.row().live, props.row().hidden)} />
     </View>
   );
 }
@@ -407,7 +358,7 @@ export function GroupRow(props: { row: () => Of<"group">; onToggle: () => void; 
       <View class="w-full min-w-0 flex-row items-center gap-1.5">
         <View role="button" accessibilityState={{ expanded: props.row().open }} onPress={props.onToggle} class={`${foldLine()} ${props.row().more ? "shrink" : "flex-1"}`}>
           <FoldIcon icon={() => GROUP_ICON[activityKind(props.row().summary)]} open={() => props.row().open} />
-          <ActivityDescription summary={() => props.row().summary} />
+          <FoldLabel rowKey={props.row().key} clauses={() => groupClauses(props.row().summary)} />
         </View>
         <If when={props.row().more}>{(more) => (
           <Text role="button" onPress={() => props.onMore?.()} class={`${toolRowText()} shrink-0 whitespace-nowrap rounded-md px-1 py-1.5 opacity-60 hover:opacity-100 focus-visible:opacity-100 sm:py-1 text-tools-description`}>
@@ -671,7 +622,10 @@ export function ReasoningRow(props: { row: () => Of<"reasoning">; onToggle: () =
         class={`group/tool w-full min-w-0 flex-row items-center gap-1.5 rounded-xl py-1.5 pe-2 ps-px sm:py-1 ${toolRowText()}`}
       >
         <RowGlyph icon="brain-ai-3" open={row().open} expandable class="h-3.5 text-tools-icon" />
-        <Text class={`${toolRowText()} text-tools-description`}>{row().live ? `${t("chat.reasoningTrace.thinking")}…` : t("chat.reasoningTrace.thinking")}</Text>
+        <View class="shrink-0 flex-row items-center">
+          <Text class={`${toolRowText()} text-tools-description`}>{t("chat.reasoningTrace.thinking")}</Text>
+          <If when={row().live}><BusyDots class={`${toolRowText()} text-tools-description`} /></If>
+        </View>
         <If when={!row().open && !row().live && row().preview}>
           <Text class={`${toolRowText()} min-w-0 flex-1 truncate whitespace-nowrap text-tools-description`}>{row().preview}</Text>
         </If>
@@ -708,8 +662,18 @@ export function TextRow(props: {
   /** The gutter checkbox on the answer's opening text while the transcript selects messages. */
   selection?: () => RowSelection | null;
   selected?: TranscriptSelection;
+  place?: (key: string) => Promise<MotionPlace | null>;
 }) {
   const view = signal<ViewRef | null>(null);
+  const growing = createGrowingText({
+    still: () => (props.tableExpansion?.keys(props.row().partId).length ?? 0) > 0,
+    place: props.place ? () => props.place?.(untracked(() => props.row().key)) ?? Promise.resolve(null) : undefined,
+  });
+  effect(() => {
+    const { key, live } = props.row();
+    untracked(() => growing.row(key, live));
+  });
+  cleanup(growing.dispose);
   effect(() => {
     const node = view();
     const key = props.row().key;
@@ -725,16 +689,20 @@ export function TextRow(props: {
       <SelectionTint group="answer" class="-inset-x-2.5 -bottom-1.5 -top-1 rounded-xl" selection={props.selection} />
       <SelectionMark kind="answer" selection={props.selection} showCheckbox={() => props.row().opensAnswer === true} />
       <If when={result()} else={
-        <ChatPartText
-          partId={props.row().partId}
-          variant="assistant"
-          phone={props.phone === true}
-          peek={props.peek}
-          tableExpansion={props.row().depth === 0 ? props.tableExpansion : undefined}
-          search={props.search}
-          uiBlocks={props.uiBlocks ? { blocks: props.uiBlocks, settled: () => !props.row().live } : undefined}
-          onSelect={props.onSelect}
-        />
+        <View style={growing.style()}>
+          <View class="shrink-0" onLayout={({ bounds }) => growing.laidOut(bounds.size)}>
+            <ChatPartText
+              partId={props.row().partId}
+              variant="assistant"
+              phone={props.phone === true}
+              peek={props.peek}
+              tableExpansion={props.row().depth === 0 ? props.tableExpansion : undefined}
+              search={props.search}
+              uiBlocks={props.uiBlocks ? { blocks: props.uiBlocks, settled: () => !props.row().live } : undefined}
+              onSelect={props.onSelect}
+            />
+          </View>
+        </View>
       }>
         {(value) => <GeneratedJsonResultCard result={value()} testID="generated-json-result" />}
       </If>

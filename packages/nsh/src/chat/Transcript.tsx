@@ -1,4 +1,4 @@
-import { cleanup, computed, effect, List, reduceMotion, signal, untracked, View } from "nsh";
+import { cleanup, computed, effect, List, signal, untracked, View } from "nsh";
 import type { Accessor, JSX, ListRef, ScrollEvent, ViewRef, WheelEvent } from "nsh";
 import { Perf } from "openchamber-native";
 
@@ -43,6 +43,7 @@ const asPage = (row: Row) => (row.kind === "page" ? row : null);
 const asFooter = (row: Row) => (row.kind === "footer" ? row : null);
 
 const ANSWER_TOP = 4;
+const FOLLOW_ANY_DISTANCE = 1_000_000;
 export const TAIL_RESERVE = 208;
 /** The rows' width (`max-w-[720px]` below): the message column, whatever the chat width setting says. */
 export const MESSAGE_COLUMN_WIDTH = 720;
@@ -169,19 +170,20 @@ export function Transcript(props: {
   let contentEnd: ViewRef | undefined;
   const cells = new Set<{ view: ViewRef; row: () => Row }>();
   let viewportHeight = 0;
+  const placeOf = async (key: string) => {
+    const cell = [...cells].find((item) => untracked(item.row).key === key);
+    if (!cell || !list) return null;
+    const [box, view] = await Promise.all([cell.view.measure(), list.measure()]);
+    if (!box || !view) return null;
+    return {
+      top: box.pagePosition.y + box.bounds.size.height,
+      viewportTop: view.pagePosition.y,
+      viewportBottom: view.pagePosition.y + view.bounds.size.height,
+    };
+  };
   const motions = createRowMotions({
     viewportHeight: () => viewportHeight || 1000,
-    place: async (afterKey) => {
-      const cell = [...cells].find((item) => untracked(item.row).key === afterKey);
-      if (!cell || !list) return null;
-      const [box, view] = await Promise.all([cell.view.measure(), list.measure()]);
-      if (!box || !view) return null;
-      return {
-        top: box.pagePosition.y + box.bounds.size.height,
-        viewportTop: view.pagePosition.y,
-        viewportBottom: view.pagePosition.y + view.bounds.size.height,
-      };
-    },
+    place: placeOf,
   });
   let shownSession: string | null = null;
   cleanup(store.watchRows((previous, next, quiet) => {
@@ -238,13 +240,14 @@ export function Transcript(props: {
       });
     });
   };
+  const keepsEnd = signal(props.initialScrollAtEnd ?? true);
   const follow = createEndFollow({
     read: (replyKey) => readEnd(replyKey).catch(() => null),
     scrollTo: (offset) => list?.scrollToOffset({ offset, animated: false }),
     scrollToEnd: () => list?.scrollToEnd({ animated: false }),
     streamingReply: () => untracked(store.rows).findLast((row) => row.kind === "text" && row.live)?.key ?? null,
     running: () => untracked(store.running),
-    reducedMotion: () => untracked(reduceMotion),
+    keepEnd: keepsEnd.set,
     onAtEndChange: (next) => props.onAtEndChange?.(next),
     following: props.initialScrollAtEnd ?? true,
     pinned: props.pinEnd,
@@ -553,7 +556,7 @@ export function Transcript(props: {
           sessionID={() => store.session()?.id ?? ""} siblingCalls={() => store.siblingCalls(r().partId)} working={store.running} onToggle={() => toggle(r(), () => store.toggle(r()))} />
       )}</If>
       <If when={asReasoning(row())}>{(r) => <ReasoningRow row={r} onToggle={() => toggle(r(), () => store.toggle(r()))} />}</If>
-      <If when={asText(row())}>{(r) => <TextRow row={r} phone={props.phone} peek={props.peek} tableExpansion={props.expandTables ? tableExpansion : undefined} search={store.search} onSelect={selection ? undefined : store.select} selected={selection} uiBlocks={uiBlocks}
+      <If when={asText(row())}>{(r) => <TextRow row={r} place={placeOf} phone={props.phone} peek={props.peek} tableExpansion={props.expandTables ? tableExpansion : undefined} search={store.search} onSelect={selection ? undefined : store.select} selected={selection} uiBlocks={uiBlocks}
         selection={props.selectionOf ? () => (r().depth === 0 ? props.selectionOf?.({ kind: "answer", turnId: r().turnId }) ?? null : null) : undefined} />}</If>
       <If when={asNotice(row())}>{(r) => <NoticeRow row={r} openSession={openNoticeSession} sessionID={() => store.session()?.id ?? ""}
         directory={() => store.session()?.directory ?? ""} filePanelDirectory={props.filePanelDirectory} rewind={props.runRewind} />}</If>
@@ -612,6 +615,7 @@ export function Transcript(props: {
       stickyHeaderIndices={stickyPrompts() ? store.sticky() : []}
       estimatedItemSize={96}
       initialScrollAtEnd={initialScrollAtEnd}
+      maintainVisibleContentPosition={{ autoscrollToBottomThreshold: keepsEnd() ? FOLLOW_ANY_DISTANCE : undefined }}
       onScroll={onScroll}
       onLoadMoreAtStart={history ? () => nearStart.set(true) : undefined}
       loadMoreAtStartThreshold={HISTORY_REACH_VIEWPORTS}

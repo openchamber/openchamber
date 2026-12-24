@@ -98,7 +98,7 @@ function ComposerRiders(props: ComposerSlotProps) {
         testID={props.testID ? `${props.testID}-scroll` : undefined}
       />
       <View
-        class="absolute inset-x-0"
+        class="absolute inset-x-0 transition-opacity duration-100"
         style={{ bottom: shadowOffset(), opacity: props.userOwnsScroll ? 0 : 1, pointerEvents: props.userOwnsScroll ? "none" : "box-none" }}
         accessibilityElementsHidden={props.userOwnsScroll}
       >

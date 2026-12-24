@@ -7,7 +7,7 @@ function reader(options: { running?: boolean; reply?: { top: number; height: () 
   let frames: ((time: number) => void)[] = [];
   let running = options.running ?? true;
   let content = 1000;
-  let pinned = false;
+  let keeps = true;
   const list = { scroll: 400, viewport: 600, footer: 100 };
   const seen: number[] = [];
   const atEnd: boolean[] = [];
@@ -22,17 +22,15 @@ function reader(options: { running?: boolean; reply?: { top: number; height: () 
   const follow = createEndFollow({
     read: async (key) => geometry(key),
     scrollTo: (offset) => {
-      pinned = false;
       list.scroll = Math.max(0, Math.min(offset, content - list.viewport));
       seen.push(list.scroll);
     },
     scrollToEnd: () => {
-      pinned = true;
       list.scroll = content - list.viewport;
     },
     streamingReply: () => (options.reply && running ? "reply" : null),
     running: () => running,
-    reducedMotion: () => false,
+    keepEnd: (next) => { keeps = next; },
     pinned: options.pinned,
     onAtEndChange: (next) => atEnd.push(next),
     now: () => time,
@@ -58,7 +56,7 @@ function reader(options: { running?: boolean; reply?: { top: number; height: () 
     follow, list, seen, atEnd, settle, scrollBy,
     grow(by: number) {
       content += by;
-      if (pinned) list.scroll = content - list.viewport;
+      if (keeps) list.scroll = content - list.viewport;
       follow.grew();
     },
     stop() {
@@ -69,15 +67,59 @@ function reader(options: { running?: boolean; reply?: { top: number; height: () 
   };
 }
 
-test("a reader at the end glides after a growing reply", async () => {
-  const page = reader();
+test("a growing reply never leaves the end behind, and nothing scrolls step by step", async () => {
+  const page = reader({ reply: { top: 900, height: () => 100 } });
   page.follow.runningChanged();
-  await page.settle(3);
-  page.grow(120);
-  await page.settle();
-  expect(page.below()).toBe(0);
-  expect(page.seen.length).toBeGreaterThan(5);
+  for (let i = 0; i < 20; i += 1) {
+    page.grow(6);
+    expect(page.below()).toBe(0);
+    await page.settle(1);
+  }
+  expect(page.seen).toEqual([]);
   expect(page.atEnd).toEqual([]);
+});
+
+test("a reply growing frame by frame stops at its start without passing it", async () => {
+  let height = 100;
+  const page = reader({ reply: { top: 900, height: () => height } });
+  page.follow.runningChanged();
+  let furthest = 0;
+  for (let i = 0; i < 40; i += 1) {
+    height += 40;
+    page.grow(40);
+    furthest = Math.max(furthest, page.list.scroll);
+    await page.settle(1);
+    furthest = Math.max(furthest, page.list.scroll);
+  }
+  expect(furthest).toBe(884);
+  expect(page.atEnd).toEqual([false]);
+});
+
+test("a scroll report from before the last growth does not release the reader", async () => {
+  let height = 100;
+  const page = reader({ reply: { top: 900, height: () => height } });
+  page.follow.runningChanged();
+  for (let i = 0; i < 30; i += 1) {
+    const before = page.list.scroll;
+    height += 40;
+    page.grow(40);
+    await page.settle(1);
+    page.follow.scrolled({ offset: before, content: 900 + height, viewport: page.list.viewport });
+    await page.settle(1);
+  }
+  expect(page.list.scroll).toBe(884);
+  expect(page.atEnd).toEqual([false]);
+});
+
+test("a reply whose first block is taller than the screen still stops at its start", async () => {
+  let height = 0;
+  const page = reader({ reply: { top: 900, height: () => height } });
+  page.follow.runningChanged();
+  height = 1000;
+  page.grow(1000);
+  await page.settle(2);
+  expect(page.list.scroll).toBe(884);
+  expect(page.atEnd).toEqual([false]);
 });
 
 test("the follow stops at the start of a reply taller than the screen", async () => {
@@ -149,12 +191,11 @@ test("a message sent from further up brings the reader to the end", async () => 
   expect(page.below()).toBe(0);
   await page.settle(3);
   page.grow(120);
-  await page.settle();
   expect(page.below()).toBe(0);
-  expect(page.seen.length).toBeGreaterThan(5);
+  expect(page.seen).toEqual([]);
 });
 
-test("a pinned transcript keeps the end of a tall reply, without a glide", async () => {
+test("a pinned transcript keeps the end of a tall reply", async () => {
   let height = 100;
   const page = reader({ pinned: true, reply: { top: 900, height: () => height } });
   page.follow.runningChanged();
@@ -210,4 +251,33 @@ test("a chat shorter than its viewport is at the end", async () => {
   page.follow.scrolled({ offset: 0, content: 300, viewport: 600 });
   await page.settle();
   expect(page.atEnd).toEqual([false, true]);
+});
+
+test("a reply that nearly fills the screen still rises in the layout that grows it", async () => {
+  let height = 100;
+  const page = reader({ reply: { top: 900, height: () => height } });
+  page.follow.runningChanged();
+  while (page.list.scroll < 780) {
+    height += 20;
+    page.grow(20);
+    expect(page.below()).toBe(0);
+    await page.settle(1);
+  }
+  expect(page.seen).toEqual([]);
+});
+
+test("content that grows long after a turn ended close to the reply's start is still followed", async () => {
+  let height = 100;
+  const page = reader({ reply: { top: 900, height: () => height } });
+  page.follow.runningChanged();
+  while (page.list.scroll < 840) {
+    height += 20;
+    page.grow(20);
+    await page.settle(3);
+  }
+  page.stop();
+  await page.settle(120);
+  page.grow(60);
+  await page.settle();
+  expect(page.below()).toBe(0);
 });
