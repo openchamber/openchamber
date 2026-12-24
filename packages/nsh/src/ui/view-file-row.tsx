@@ -100,7 +100,6 @@ function MenuEntry(props: {
     <Item
       testID={part(props.base, `${props.slots.prefix}-${props.id}`)}
       accessibilityLabel={props.label}
-      variant={props.destructive ? "destructive" : "default"}
       class={props.destructive ? "text-destructive focus:text-destructive" : undefined}
       onSelect={props.onSelect}
     >
@@ -150,19 +149,19 @@ export function FileRow(props: FileRowProps) {
     );
     return (
       <>
-        {canRename ? entry("rename", <Icon name="edit" class="me-2 size-4" />, t("sidebarFilesTree.menu.rename"), () => props.onOpenDialog("rename", node)) : null}
-        {entry("copy-path", <Icon name="link" class="me-2 size-4" />, t("sidebarFilesTree.menu.copyPath"), () => copy(node.path, t("sidebarFilesTree.toast.pathCopied")))}
-        {entry("copy-relative-path", <Icon name="file-copy-2" class="me-2 size-4" />, t("filesView.tree.menu.copyRelativePath"), () =>
+        {canRename ? entry("rename", <Icon name="edit" class="me-2 size-4 text-muted-foreground" />, t("sidebarFilesTree.menu.rename"), () => props.onOpenDialog("rename", node)) : null}
+        {entry("copy-path", <Icon name="link" class="me-2 size-4 text-muted-foreground" />, t("sidebarFilesTree.menu.copyPath"), () => copy(node.path, t("sidebarFilesTree.toast.pathCopied")))}
+        {entry("copy-relative-path", <Icon name="file-copy-2" class="me-2 size-4 text-muted-foreground" />, t("filesView.tree.menu.copyRelativePath"), () =>
           copy(props.getDisplayPath?.(props.root, node.path) || node.path, t("filesView.toast.relativePathCopied")),
         )}
         {!isDir() && props.downloadFile
-          ? entry("download", <Icon name="download" class="me-2 size-4" />, t(props.isBrowserClient ? "sidebarFilesTree.menu.download" : "sidebarFilesTree.menu.save"), () => {
+          ? entry("download", <Icon name="download" class="me-2 size-4 text-muted-foreground" />, t(props.isBrowserClient ? "sidebarFilesTree.menu.download" : "sidebarFilesTree.menu.save"), () => {
               void startFileDownload(props.downloadFile, node.path, props.root ? { directory: props.root } : undefined, translate);
             })
           : null}
-        {canRevealPath() ? entry("reveal", <Icon name="folder-received" class="me-2 size-4" />, t(revealLabelKey()), () => props.onRevealPath(node.path)) : null}
+        {canRevealPath() ? entry("reveal", <Icon name="folder-received" class="me-2 size-4 text-muted-foreground" />, t(revealLabelKey()), () => props.onRevealPath(node.path)) : null}
         {!isDir() && canRevealPath() && props.desktopLocalOrigin === true
-          ? entry("open-default", <Icon name="external-link" class="me-2 size-4" />, t("sidebarFilesTree.menu.openInDefaultApp"), () => {
+          ? entry("open-default", <Icon name="external-link" class="me-2 size-4 text-muted-foreground" />, t("sidebarFilesTree.menu.openInDefaultApp"), () => {
               void props.openDesktopPath?.(node.path).then((opened) => {
                 if (!opened) toast.error(t("sidebarFilesTree.toast.operationFailed"));
               });
@@ -175,7 +174,7 @@ export function FileRow(props: FileRowProps) {
             id={`guest-${action.guest.id}-${action.action.id}`}
             base={props.testID}
             label={action.action.label}
-            leading={<GuestIcon icon={action.icon} iconSrc={action.iconSrc} class="me-2 size-4" />}
+            leading={<GuestIcon icon={action.icon} iconSrc={action.iconSrc} class={cx("me-2 size-4", !action.iconSrc && "text-muted-foreground")} />}
             onSelect={() =>
               props.runGuestAction?.(action, {
                 kind: "file",
@@ -190,9 +189,9 @@ export function FileRow(props: FileRowProps) {
         {isDir() && (canCreateFile || canCreateFolder || canUploadHere()) ? (
           <>
             <Separator />
-            {canCreateFile ? entry("new-file", <Icon name="file-add" class="me-2 size-4" />, t("sidebarFilesTree.menu.newFile"), () => props.onOpenDialog("createFile", node)) : null}
-            {canCreateFolder ? entry("new-folder", <Icon name="folder-add" class="me-2 size-4" />, t("sidebarFilesTree.menu.newFolder"), () => props.onOpenDialog("createFolder", node)) : null}
-            {canUploadHere() ? entry("upload", <Icon name="upload-2" class="me-2 size-4" />, t("sidebarFilesTree.menu.uploadFiles"), () => props.onPickFiles(node.path)) : null}
+            {canCreateFile ? entry("new-file", <Icon name="file-add" class="me-2 size-4 text-muted-foreground" />, t("sidebarFilesTree.menu.newFile"), () => props.onOpenDialog("createFile", node)) : null}
+            {canCreateFolder ? entry("new-folder", <Icon name="folder-add" class="me-2 size-4 text-muted-foreground" />, t("sidebarFilesTree.menu.newFolder"), () => props.onOpenDialog("createFolder", node)) : null}
+            {canUploadHere() ? entry("upload", <Icon name="upload-2" class="me-2 size-4 text-muted-foreground" />, t("sidebarFilesTree.menu.uploadFiles"), () => props.onPickFiles(node.path)) : null}
           </>
         ) : null}
         {canDelete ? (

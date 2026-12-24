@@ -3,7 +3,7 @@ import type { InputRef } from "nsh";
 import { Input } from "nsh/base";
 
 import { t } from "../lib/i18n";
-import { TopLight } from "./edge";
+import { HairlineLight, HairlineRing } from "./edge";
 
 export type PinFieldProps = {
   onComplete: (pin: string) => void;
@@ -104,12 +104,13 @@ export function PinField(props: PinFieldProps) {
               else if (text) inputs[index]?.insertText(text);
             }}
           />
-          <View
-            class={`pointer-events-none absolute inset-0 rounded-[7px] ${props.disabled ? "opacity-50" : ""} ${invalid()
-              ? "border border-status-error"
-              : "border-[0.5px] border-foreground/16 dark:border-foreground/14 group-focus-within:border group-focus-within:border-foreground/26 dark:group-focus-within:border-foreground/26"}`}
+          <HairlineRing
+            radius={7}
+            class={`${props.disabled ? "opacity-50" : ""} ${invalid()
+              ? "inset-ring-[1px] inset-ring-status-error"
+              : "inset-ring-foreground/16 dark:inset-ring-foreground/14 group-focus-within:inset-ring-[1px] group-focus-within:inset-ring-foreground/26 dark:group-focus-within:inset-ring-foreground/26"}`}
           />
-          <TopLight radius={7} class={`hidden dark:flex h-[0.5px] bg-foreground/8 ${props.disabled ? "opacity-50" : ""}`} />
+          <HairlineLight radius={7} class={props.disabled ? "opacity-50" : ""} />
         </View>
       ))}
     </View>

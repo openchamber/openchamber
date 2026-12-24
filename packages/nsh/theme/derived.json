@@ -282,12 +282,7 @@
     "match-mark": "color-mix(in oklab, var(--primary) 25%, transparent)",
     "dropdown-trigger-bg": {
       "light": "var(--surface-background)",
-      "dark": {
-        "over": [
-          "color-mix(in srgb, var(--foreground) 1%, transparent)",
-          "var(--surface-elevated)"
-        ]
-      }
+      "dark": "var(--surface-elevated)"
     },
     "dropdown-trigger-bg-hover": {
       "light": {

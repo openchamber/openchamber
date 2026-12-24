@@ -10,7 +10,7 @@ import { Command } from "./command";
 import type { CommandListItem } from "./command";
 import { DropdownMenu } from "./dropdown-menu/dropdown-menu";
 import { DROPDOWN_NAVIGATION_KEYS } from "./dropdown-menu/dropdown-navigation";
-import { DropdownTriggerEdges, dropdownTriggerVariants } from "./dropdown-trigger/dropdown-trigger";
+import { DropdownTriggerEdges, dropdownTriggerVariants, SHEET_TRIGGER_FILL } from "./dropdown-trigger/dropdown-trigger";
 import { Icon } from "./icon";
 import { MobileOverlayPanel } from "./mobile-overlay-panel/mobile-overlay-panel";
 import { rowTooltip } from "./row-tooltip";
@@ -181,7 +181,7 @@ export function BranchComparisonSelector(props: BranchComparisonSelectorProps) {
         <Text>{props.base ? t("contextTooltips.diff.branchCompared", { branch: label() }) : t("contextTooltips.diff.branchChoose")}</Text>,
         { side: "bottom" },
       ) : undefined}
-      class={`${dropdownTriggerVariants({ size: mobile() ? "mobile" : "default" })} self-start min-w-0 max-w-48 px-2.5 font-medium active:bg-dropdown-trigger-bg-open ${sheet() ? "aria-expanded:bg-dropdown-trigger-bg aria-expanded:hover:bg-dropdown-trigger-bg-hover aria-expanded:active:bg-dropdown-trigger-bg-open" : "aria-expanded:hover:bg-dropdown-trigger-bg-open"}`}
+      class={`${dropdownTriggerVariants({ size: mobile() ? "mobile" : "default" })} self-start min-w-0 max-w-48 px-2.5 font-medium active:bg-dropdown-trigger-bg-open active:from-transparent ${sheet() ? `${SHEET_TRIGGER_FILL} aria-expanded:hover:from-transparent aria-expanded:hover:bg-dropdown-trigger-bg-hover aria-expanded:active:bg-dropdown-trigger-bg-open` : "aria-expanded:hover:bg-dropdown-trigger-bg-open"}`}
     >
       <DropdownTriggerEdges />
       <Icon name="git-branch" class="size-3.5 text-muted-foreground" />

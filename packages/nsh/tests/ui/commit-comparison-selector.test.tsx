@@ -1,4 +1,4 @@
-import { expectReactBox } from "../helpers/react-box";
+import { expectReactBox, withoutTriggerSheen } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { comparisonCommits, commitComparisonSelectorStates } from "../../src/ui/commit-comparison-selector.states";
@@ -14,7 +14,7 @@ const trigger = (id: string) => `id:${id}`;
 const row = (id: string, hash: string) => `id:${id}-commits-${hash}`;
 
 describe("CommitComparisonSelector", () => {
-  for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
+  for (const [scheme, react] of [["light", reactLight], ["dark", withoutTriggerSheen(reactDark)]] as const) {
     test(`every state is drawn where React draws one, with React's height and fill, ${scheme}`, async () => {
       const app = await openUnit(unit, { colorScheme: scheme });
       for (const { testID, bounds, background } of react.nodes) {

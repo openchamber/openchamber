@@ -8,7 +8,8 @@ import type { ProjectEntry, RepositoryReferenceKind, TrackerDescriptor } from "@
 
 import { direction, t } from "../lib/i18n";
 import { Button } from "./button";
-import { Edge, TopLight } from "./edge";
+import { DROPDOWN_TRIGGER_FILL } from "./dropdown-trigger/dropdown-trigger";
+import { HairlineLight, HairlineRing } from "./edge";
 import { ErrorBoundary } from "./error-boundary/error-boundary";
 import { FOCUS_FILL } from "./focus";
 import { Icon } from "./icon";
@@ -533,10 +534,10 @@ function BoardBody(props: { board: SourceBoardProps; active: ActiveBoard; mobile
   const toggle = () => <View
     role="button" testID={id("toggle")} accessibilityLabel={t("sourceBoard.list.toggleAria", { item: label() })}
     accessibilityState={{ expanded: dropdown() }} onPress={() => listOpen.set(!listOpen())}
-    class={`relative ${props.mobile ? "h-9 px-3" : "h-7 px-2.5"} shrink-0 flex-row items-center gap-1.5 rounded-[7px] hover:bg-dropdown-trigger-bg-hover ${FOCUS_FILL} ${dropdown() ? "bg-dropdown-trigger-bg-open" : "bg-dropdown-trigger-bg"}`}
+    class={`relative ${props.mobile ? "h-9 px-3" : "h-7 px-2.5"} shrink-0 flex-row items-center gap-1.5 rounded-[7px] ${FOCUS_FILL} ${dropdown() ? "bg-dropdown-trigger-bg-open" : DROPDOWN_TRIGGER_FILL}`}
   >
-    <TopLight radius={7} class="hidden dark:flex h-[0.5px] bg-foreground/8" />
-    <Edge radius={7} class="border-foreground/16 dark:border-foreground/14" />
+    <HairlineLight radius={7} />
+    <HairlineRing radius={7} class="inset-ring-foreground/16 dark:inset-ring-foreground/14" />
     <Icon name={toggleIcon()} class="size-3.5 text-muted-foreground" />
     <Text class="text-[13.5px] leading-5 tabular-nums">{label()}</Text>
     <Icon name="arrow-down-s" class="size-4 text-muted-foreground opacity-70" />

@@ -5,7 +5,7 @@ import type { InputProps as BaseInputProps } from "nsh/base";
 
 import { reportFocus } from "../../host/focus";
 import { dialogTextField } from "../dialog/focus-scope";
-import { TopLight } from "../edge";
+import { HairlineLight } from "../edge";
 
 export type InputSize = "default" | "compact";
 export const InputEscapeAction = context<(() => void) | null>(null);
@@ -64,7 +64,7 @@ export function FieldEdges(props: { radius: number; invalid?: boolean; class?: s
         class={`pointer-events-none absolute ${fieldEdgeClass(props.invalid)} ${props.class ?? ""}`}
         style={{ top: 0, left: 0, right: 0, bottom: 0, borderRadius: props.radius }}
       />
-      <TopLight radius={props.radius} class="hidden dark:flex h-[0.5px] bg-foreground/8" />
+      <HairlineLight radius={props.radius} />
     </>
   );
 }

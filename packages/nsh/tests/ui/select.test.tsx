@@ -1,11 +1,12 @@
 import { describe, expect, test } from "nsh/test";
 
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { withoutTriggerSheen } from "../helpers/react-box";
 import { expectReferenceBoxes } from "../helpers/react-reference";
 import reactDark from "../../units/select/react.dark.layout.json";
 import reactLight from "../../units/select/react.light.layout.json";
 
-const reference = { light: reactLight, dark: reactDark };
+const reference = { light: reactLight, dark: withoutTriggerSheen(reactDark) };
 
 describe("Select", () => {
   test("the trigger is a combobox named by its label that shows the chosen option's title", async () => {

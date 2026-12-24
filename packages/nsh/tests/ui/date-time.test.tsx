@@ -1,4 +1,4 @@
-import { expectReactBox } from "../helpers/react-box";
+import { expectReactBox, withoutTriggerSheen } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App, OpenOptions } from "nsh/test";
 
@@ -10,8 +10,8 @@ import openDark from "../../units/date-time-open/react.dark.layout.json";
 import openLight from "../../units/date-time-open/react.light.layout.json";
 
 const reference = {
-  "date-time": { light: closedLight, dark: closedDark },
-  "date-time-open": { light: openLight, dark: openDark },
+  "date-time": { light: closedLight, dark: withoutTriggerSheen(closedDark) },
+  "date-time-open": { light: openLight, dark: withoutTriggerSheen(openDark) },
 };
 
 const TODAY = new Date(2026, 2, 18, 12);

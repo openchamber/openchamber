@@ -65,7 +65,7 @@ function EffortMenu(props: ModelEffortMenuProps & { entries: string }) {
           accessibilityLabel={t("chat.parallel.models.effortAria", { effort: label() })}
           accessibilityState={{ disabled: props.disabled === true, expanded: expanded() }}
           disabled={props.disabled}
-          class={`self-start w-fit max-w-full ${raised() ? `${dropdownTriggerVariants({ size: "default" })} focus-visible:bg-dropdown-trigger-bg-hover` : INLINE}`}
+          class={`self-start w-fit max-w-full ${raised() ? `${dropdownTriggerVariants({ size: "default" })} focus-visible:bg-dropdown-trigger-bg-hover focus-visible:from-transparent` : INLINE}`}
           tooltip={props.tooltip && !expanded() ? rowTooltip(props.tooltip, { testID: part("tooltip") }) : undefined}
         >
           {raised() ? <DropdownTriggerEdges /> : null}

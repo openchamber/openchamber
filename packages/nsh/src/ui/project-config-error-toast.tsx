@@ -6,7 +6,7 @@ import { useConfigStore } from "@/stores/useConfigStore";
 import { direction, locale, t } from "../lib/i18n";
 import { select } from "../state/bind";
 import { Button } from "./button";
-import { Edge } from "./edge";
+import { Edge, HairlineRing } from "./edge";
 import { ScrollableOverlay } from "./scrollable-overlay";
 import closeIcon from "./toast-icons/close.svg";
 import errorIcon from "./toast-icons/error.svg";
@@ -63,7 +63,7 @@ export function ProjectConfigErrorToast(props: ProjectConfigErrorToastProps = {}
             class="absolute -top-1.5 -start-1.5 z-10 size-5 items-center justify-center rounded-full text-muted-foreground hover:text-foreground"
           >
             <View class="relative size-5 rounded-full bg-surface-background dark:bg-surface-elevated">
-              <Edge radius={10} class="border-foreground/16 dark:border-foreground/14" />
+              <HairlineRing radius={10} class="inset-ring-foreground/16 dark:inset-ring-foreground/14" />
               <Image src={closeIcon} class="size-5 tint-current" />
             </View>
           </View>

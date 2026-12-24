@@ -6,7 +6,7 @@ import { isValidSnippetName, normalizeSnippetNameInput } from "@/lib/snippetName
 
 import { t } from "../lib/i18n";
 import { cx } from "./class-names";
-import { TopLight } from "./edge";
+import { HairlineLight } from "./edge";
 import { Icon } from "./icon";
 
 type SnippetAliasesFieldProps = {
@@ -58,7 +58,7 @@ export function SnippetAliasesField(props: SnippetAliasesFieldProps) {
         input?.focus();
       }}
     >
-      <TopLight radius={7} class="hidden dark:flex h-[0.5px] bg-surface-elevated-foreground/8" />
+      <HairlineLight radius={7} />
       <Each of={props.aliases}>
         {(alias) => {
           let remove: ViewRef | null = null;

@@ -1,7 +1,7 @@
 import { Text, View } from "nsh";
 import type { JSX } from "nsh";
 
-import { Edge, TopLight } from "../edge";
+import { HairlineLight, HairlineRing } from "../edge";
 import { Icon } from "../icon";
 import type { DropdownTriggerSize } from "./dropdown-trigger.states";
 
@@ -24,8 +24,13 @@ export type DropdownTriggerProps = {
 
 const RADIUS = 7;
 
+export const DROPDOWN_TRIGGER_FILL =
+  "bg-dropdown-trigger-bg dark:bg-linear-to-b from-foreground/1 to-transparent to-50% hover:bg-dropdown-trigger-bg-hover hover:from-transparent";
+
+export const SHEET_TRIGGER_FILL = "aria-expanded:bg-dropdown-trigger-bg aria-expanded:from-foreground/1";
+
 const RAISED =
-  "relative flex-row items-center justify-between gap-1.5 rounded-[7px] bg-dropdown-trigger-bg text-surface-elevated-foreground text-[13.5px] leading-[20px] whitespace-nowrap shadow-[0_1px_1.5px_rgba(0,0,0,0.08)] dark:shadow-[0_1px_2px_rgba(0,0,0,0.4)] hover:bg-dropdown-trigger-bg-hover aria-expanded:bg-dropdown-trigger-bg-open disabled:opacity-50";
+  `relative flex-row items-center justify-between gap-1.5 rounded-[7px] ${DROPDOWN_TRIGGER_FILL} text-surface-elevated-foreground text-[13.5px] leading-[20px] whitespace-nowrap shadow-[0_1px_1.5px_rgba(0,0,0,0.08)] dark:shadow-[0_1px_2px_rgba(0,0,0,0.4)] aria-expanded:bg-dropdown-trigger-bg-open aria-expanded:from-transparent aria-expanded:focus-visible:from-interactive-hover aria-expanded:focus-visible:to-interactive-hover disabled:opacity-50`;
 
 export const dropdownTriggerSizeClass = {
   default: "h-7 min-h-7 px-2.5",
@@ -43,8 +48,8 @@ export function dropdownTriggerVariants(options: { size?: DropdownTriggerSize } 
 export function DropdownTriggerEdges(props: { invalid?: boolean }) {
   return (
     <>
-      <Edge radius={RADIUS} class={props.invalid ? "border-status-error" : "border-foreground/16 dark:border-foreground/14"} />
-      <TopLight radius={RADIUS} class="hidden dark:flex h-[0.5px] bg-foreground/8" />
+      <HairlineRing radius={RADIUS} class={props.invalid ? "inset-ring-status-error" : "inset-ring-foreground/16 dark:inset-ring-foreground/14"} />
+      <HairlineLight radius={RADIUS} />
     </>
   );
 }

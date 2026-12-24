@@ -132,7 +132,7 @@ export function DraftBranchPicker(props: DraftBranchPickerProps) {
             focusable
             accessibilityLabel={label()}
             accessibilityState={{ expanded: props.open }}
-            class={cx(dropdownTriggerVariants(), "h-7 shrink-0 overflow-hidden bg-transparent px-1.5 shadow-none hover:bg-transparent aria-expanded:bg-transparent")}
+            class={cx(dropdownTriggerVariants(), "h-7 shrink-0 overflow-hidden bg-transparent from-transparent px-1.5 shadow-none hover:bg-transparent aria-expanded:bg-transparent")}
           >
             {props.selectedIsSpace || props.labelFolded ? (
               <View

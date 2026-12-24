@@ -58,3 +58,12 @@ export function reactLineHeight(nodes: readonly ReactNode[], id: string, wraps =
   if (!node?.text || !wraps && node.bounds.height >= node.font.lineHeight) return node?.bounds.height;
   return nodes.find((candidate) => candidate.testID === `${id}-frame`)?.bounds.height;
 }
+
+const LIT = "#1d1b1aff";
+const PLAIN = "#1b1918ff";
+
+/** The dark reference with the dropdown triggers' sheen taken off.
+ * React lays 1% of the text colour over the trigger's upper half. The test host does not report that layer, a gradient. */
+export function withoutTriggerSheen<R extends { nodes: readonly { background?: string | null }[] }>(reference: R): R {
+  return { ...reference, nodes: reference.nodes.map((node) => (node.background === LIT ? { ...node, background: PLAIN } : node)) };
+}

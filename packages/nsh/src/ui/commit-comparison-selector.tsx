@@ -12,7 +12,7 @@ import { Button } from "./button";
 import { Command } from "./command";
 import { DropdownMenu } from "./dropdown-menu/dropdown-menu";
 import { DROPDOWN_NAVIGATION_KEYS } from "./dropdown-menu/dropdown-navigation";
-import { DropdownTriggerEdges, dropdownTriggerVariants } from "./dropdown-trigger/dropdown-trigger";
+import { DropdownTriggerEdges, dropdownTriggerVariants, SHEET_TRIGGER_FILL } from "./dropdown-trigger/dropdown-trigger";
 import { Icon } from "./icon";
 import { MobileOverlayPanel } from "./mobile-overlay-panel/mobile-overlay-panel";
 import { rowTooltip } from "./row-tooltip";
@@ -75,7 +75,7 @@ export function CommitComparisonSelector(props: CommitComparisonSelectorProps) {
         hasPopup
         expanded={open()}
         onPress={useSheet() ? () => changeOpen(true) : undefined}
-        class={`${dropdownTriggerVariants({ size: props.mobile ? "mobile" : "default" })} self-start min-w-0 max-w-48 shrink-0 font-medium ${useSheet() ? "aria-expanded:bg-dropdown-trigger-bg" : ""}`}
+        class={`${dropdownTriggerVariants({ size: props.mobile ? "mobile" : "default" })} self-start min-w-0 max-w-48 shrink-0 font-medium ${useSheet() ? SHEET_TRIGGER_FILL : ""}`}
         tooltip={useSheet() || open() ? undefined : rowTooltip(
           props.selectedHash ? t("contextTooltips.diff.commitShown", { hash: props.selectedHash }) : label(),
           { side: "bottom", testID: partID("tooltip") },

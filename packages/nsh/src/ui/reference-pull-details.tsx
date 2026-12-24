@@ -10,6 +10,7 @@ import { memo } from "../state/bind";
 import { Button } from "./button";
 import { DiffCount } from "./diff-count/diff-count";
 import { DropdownMenu, DropdownMenuRadioGroup, DropdownMenuRadioItem } from "./dropdown-menu/dropdown-menu";
+import { DropdownTriggerEdges, dropdownTriggerVariants } from "./dropdown-trigger/dropdown-trigger";
 import { Icon } from "./icon";
 import { LoadError, MetaRow } from "./reference-meta-editors";
 import { ChecksGlyph } from "./reference-picker-row";
@@ -79,8 +80,9 @@ function RevisionPicker(props: { choice: RevisionChoice; testID?: string }) {
               testID={props.testID}
               role="button"
               accessibilityLabel={t("references.picker.preview.revision.label")}
-              class="h-7 min-w-0 max-w-[14rem] flex-row items-center gap-1.5 rounded-[7px] bg-dropdown-trigger-bg px-2.5 hover:bg-dropdown-trigger-bg-hover"
+              class={`${dropdownTriggerVariants()} min-w-0 max-w-[14rem]`}
             >
+              <DropdownTriggerEdges />
               <Text class="truncate text-[13.5px] leading-[20px] text-foreground">{labelOf(current)}</Text>
               <Icon name="arrow-down-s" class="size-3.5" />
             </View>

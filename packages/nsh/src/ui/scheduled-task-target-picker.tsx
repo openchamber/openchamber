@@ -34,7 +34,7 @@ export type ScheduledTaskTargetPickerProps = {
 
 const NO_RESULTS: ScheduledTaskTargetResults = { selected: null, rows: [], more: false };
 const TRIGGER_CLASS = dropdownTriggerVariants({ size: "default" });
-const MOBILE_TRIGGER_CLASS = TRIGGER_CLASS.replace(" aria-expanded:bg-dropdown-trigger-bg-open", "");
+const MOBILE_TRIGGER_CLASS = TRIGGER_CLASS.replace(" aria-expanded:bg-dropdown-trigger-bg-open aria-expanded:from-transparent", "");
 const SEARCH_HEIGHT = 32;
 const EMPTY_HEIGHT = 68;
 const MORE_HEIGHT = 34;

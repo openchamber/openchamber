@@ -4,7 +4,7 @@ import { Toast, ToastStack } from "nsh/base";
 import type { ToastEntry } from "nsh/base";
 
 import { Button } from "./button";
-import { Edge } from "./edge";
+import { Edge, HairlineRing } from "./edge";
 import type { ToastPosition } from "./sonner.states";
 import { Spinner } from "./spinner";
 import { dismissToast, setToasterExpanded, toasterOf, toastTimeLeft } from "./toast";
@@ -90,7 +90,7 @@ function Countdown(props: { content: ToastContent; timeLeft: () => number; pause
 function CloseMark(props: { content: ToastContent; timeLeft: () => number; paused: boolean; large: boolean }) {
   return (
     <View class={`relative items-center justify-center rounded-full bg-surface-background text-foreground dark:bg-surface-elevated ${props.large ? "size-6" : "size-5"}`}>
-      <Edge radius={props.large ? 12 : 10} class="border-foreground/16 dark:border-foreground/14" />
+      <HairlineRing radius={props.large ? 12 : 10} class="inset-ring-foreground/16 dark:inset-ring-foreground/14" />
       {props.content.timed ? <Countdown content={props.content} timeLeft={props.timeLeft} paused={props.paused} large={props.large} /> : null}
       <Image src={closeGlyph} class={`tint-current ${props.large ? "size-6" : "size-5"}`} />
     </View>

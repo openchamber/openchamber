@@ -124,8 +124,11 @@ function FileRow(props: FileRowProps) {
   };
 
   const menuItems = ({ Item, Separator, prefix }: MenuParts): JSX.Element => {
-    const item = (part: string, icon: IconName, label: string, onSelect: () => void, variant?: "destructive") => (
-      <Item testID={sub(prefix, part)} icon={icon} label={label} variant={variant} onSelect={onSelect} />
+    const item = (part: string, icon: IconName, label: string, onSelect: () => void, tint?: string) => (
+      <Item testID={sub(prefix, part)} accessibilityLabel={label} class={tint} onSelect={onSelect}>
+        <Icon name={icon} class={`me-2 size-3.5 ${tint ?? "text-muted-foreground"}`} />
+        <Text>{label}</Text>
+      </Item>
     );
     const node = props.node;
     const download = props.downloadFile;
@@ -153,7 +156,7 @@ function FileRow(props: FileRowProps) {
             testID={sub(prefix, `guest-${entry.guest.id}-${entry.action.id}`)}
             onSelect={() => props.runGuestAction?.(entry, { kind: "file", action: entry.action.id, directory: props.root || null, path: node.path, isDirectory: isDir() })}
           >
-            <GuestIcon icon={entry.icon} iconSrc={entry.iconSrc} class="me-2 h-4 w-4" />
+            <GuestIcon icon={entry.icon} iconSrc={entry.iconSrc} class={`me-2 ${entry.iconSrc ? "size-4" : "size-3.5 text-muted-foreground"}`} />
             <Text>{entry.action.label}</Text>
           </Item>
         ))}
@@ -168,7 +171,7 @@ function FileRow(props: FileRowProps) {
         {props.permissions.canDelete ? (
           <>
             <Separator testID={sub(prefix, "delete-separator")} />
-            {item("delete", "delete-bin", t("sidebarFilesTree.menu.delete"), () => props.onOpenDialog("delete", node), "destructive")}
+            {item("delete", "delete-bin", t("sidebarFilesTree.menu.delete"), () => props.onOpenDialog("delete", node), "text-destructive")}
           </>
         ) : null}
       </>

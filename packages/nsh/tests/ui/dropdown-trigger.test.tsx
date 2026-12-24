@@ -1,11 +1,12 @@
-import { expectReactBox } from "../helpers/react-box";
+import { dropdownTriggerVariants } from "../../src/ui/dropdown-trigger/dropdown-trigger";
+import { expectReactBox, withoutTriggerSheen } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { openUnit, probeCount } from "../helpers/open-unit";
 import reactDark from "../../units/dropdown-trigger/react.dark.layout.json";
 import reactLight from "../../units/dropdown-trigger/react.light.layout.json";
 
-const reference = { light: reactLight, dark: reactDark };
+const reference = { light: reactLight, dark: withoutTriggerSheen(reactDark) };
 
 describe("DropdownTrigger", () => {
   test("is a button that presses and says when its menu is open", async () => {
@@ -23,6 +24,13 @@ describe("DropdownTrigger", () => {
     await expect(app.press("id:trigger-disabled")).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
     expect(probeCount(app, "press:trigger-disabled")).toBe(0);
     expect(app.viewStyle("id:trigger-disabled")?.opacity).toBe(0.5);
+  });
+
+  test("a dark trigger carries React's sheen over its upper half, and loses it under the pointer or while open", () => {
+    const classes = dropdownTriggerVariants().split(" ");
+    for (const name of [
+      "dark:bg-linear-to-b", "from-foreground/1", "to-transparent", "to-50%", "hover:from-transparent", "aria-expanded:from-transparent",
+    ]) expect(classes).toContain(name);
   });
 
   for (const scheme of ["light", "dark"] as const) {
