@@ -1,4 +1,4 @@
-import { signal, Text, View } from "nsh";
+import { computed, signal, Text, View } from "nsh";
 import type { JSX } from "nsh";
 
 import type { ProjectEntry } from "@/lib/api/types";
@@ -87,7 +87,8 @@ export function RunSidebarRow(props: RunSidebarRowProps) {
     return count === 1 ? t("sessions.sidebar.run.laneCountSingle", { count }) : t("sessions.sidebar.run.laneCountPlural", { count });
   };
   const activity = () => (props.activityState ? <CollapsedActivityIndicator state={props.activityState} /> : null);
-  const expandable = () => props.laneNodes.length > 0;
+  const expandable = computed(() => props.laneNodes.length > 0);
+  const detailed = computed(() => props.detailed);
   const renaming = signal(false);
   const renameDraft = signal("");
 
@@ -170,7 +171,7 @@ export function RunSidebarRow(props: RunSidebarRowProps) {
   const titleNode = (): JSX.Element => (renaming() ? renameForm() : props.run.title);
   const titleTone = () => (renaming() ? "text-foreground" : work().isActive ? "text-interactive-selection-foreground" : "text-oc-title-rest");
 
-  const body = () => (props.detailed ? (
+  const body = () => (detailed() ? (
     <SessionTimelineRowBody
       project={project()}
       projectLabel={props.projectLabel}

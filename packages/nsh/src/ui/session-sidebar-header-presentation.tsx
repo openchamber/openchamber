@@ -165,11 +165,11 @@ function HeaderToggle(props: HeaderProps & {
         </TooltipContent>
       ) : undefined}
     >
-      {props.label ? (
+      <If when={Boolean(props.label)} else={<View />}>
         <Text class="min-w-0 shrink truncate text-start text-[13.5px] leading-[20px] font-medium text-muted-foreground">
           {props.label}
         </Text>
-      ) : <View />}
+      </If>
       {props.preview ? (
         <Text testID={part(props.testID, "preview")} class="ms-1 shrink-0 rounded-full bg-interactive-selection px-1.5 text-[12px] leading-[17px] text-interactive-selection-foreground">
           {t("sessions.sidebar.sections.previewMark")}
@@ -263,7 +263,7 @@ export function SessionSidebarActivityHeader(props: SessionSidebarActivityHeader
       onMouseLeave={() => hovered.set(false)}
     >
       <HeaderToggle {...props} label={label()} pagesAction={pagesAction()} hasAction={chats() || timeline()} onFocused={toggleFocused.set} />
-      {chats() ? (
+      <If when={chats()}>
         <HeaderAction
           testID={props.testID}
           kind="chat"
@@ -271,8 +271,8 @@ export function SessionSidebarActivityHeader(props: SessionSidebarActivityHeader
           onPress={props.onNewChat}
           onFocused={actionFocused.set}
         />
-      ) : null}
-      {timeline() ? (
+      </If>
+      <If when={timeline()}>
         <HeaderAction
           testID={props.testID}
           kind="project"
@@ -280,7 +280,7 @@ export function SessionSidebarActivityHeader(props: SessionSidebarActivityHeader
           onPress={props.requestDirectoryDialog}
           addProjectShortcut={props.addProjectShortcut}
         />
-      ) : null}
+      </If>
     </View>
   );
 }
@@ -289,7 +289,7 @@ export function SessionSidebarCaption(props: SessionSidebarCaptionProps) {
   return (
     <View testID={props.testID} class="relative -ms-2.5 -me-2">
       <HeaderToggle {...props} label={props.label ?? t("sessions.sidebar.activity.projectsTitle")} hasAction={props.addsProjects} />
-      {props.addsProjects ? (
+      <If when={props.addsProjects}>
         <HeaderAction
           testID={props.testID}
           kind="project"
@@ -297,7 +297,7 @@ export function SessionSidebarCaption(props: SessionSidebarCaptionProps) {
           onPress={props.requestDirectoryDialog}
           addProjectShortcut={props.addProjectShortcut}
         />
-      ) : null}
+      </If>
     </View>
   );
 }

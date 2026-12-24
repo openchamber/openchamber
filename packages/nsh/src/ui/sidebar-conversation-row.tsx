@@ -1,4 +1,4 @@
-import { effect, signal, Text, View } from "nsh";
+import { computed, effect, signal, Text, View } from "nsh";
 
 import type { ConversationResultContext } from "@/components/search/conversationResultContext";
 import type { SearchResultSection } from "@/components/session/sidebar/sessionSidebarRowModel";
@@ -55,12 +55,14 @@ function SidebarMessageMatchesList(props: {
   // Read once: the list's matches live as long as the list, as React's keyed SidebarMessageMatches does.
   const matches = props.matches;
   const state = () => matches.state;
-  const hits = () => {
+  const excerptId = computed(() => props.result.excerpt?.messageId);
+  const role = computed(() => props.role);
+  const hits = computed(() => {
     const current = state();
-    return "hits" in current
-      ? current.hits.filter((hit) => hit.id !== props.result.excerpt?.messageId && (!props.role || hit.role === props.role))
-      : [];
-  };
+    const shownAbove = excerptId();
+    const only = role();
+    return "hits" in current ? current.hits.filter((hit) => hit.id !== shownAbove && (!only || hit.role === only)) : [];
+  });
   const statusText = () => {
     const current = state();
     if (current.status === "loading") return t("search.omni.status.searching");
@@ -197,7 +199,7 @@ export function SidebarConversationRow(props: SidebarConversationRowProps) {
   };
   const contentAvailable = () => messageSearchEnabled() && props.search?.searchIn !== "titles" && props.isVSCodeRuntime !== true;
   const expansionKey = () => JSON.stringify([props.result.sessionId, query(), role(), props.search?.searchIn, contentAvailable(), getRuntimeKey()]);
-  const showMatches = () => contentAvailable() && Boolean(query().trim()) && expandedKey() === expansionKey();
+  const showMatches = computed(() => contentAvailable() && Boolean(query().trim()) && expandedKey() === expansionKey());
   const excerptAllowed = () => contentAvailable() && (!props.result.excerpt || !role() || props.result.excerpt.role === role());
   const visibleResult = (): ConversationResult => (excerptAllowed() ? props.result : { ...props.result, excerpt: null, moreMatches: 0 });
   const part = (suffix: string) => (props.testID ? `${props.testID}-${suffix}` : undefined);

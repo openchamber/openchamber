@@ -364,6 +364,15 @@ export function SessionProjectScroller(props: SessionProjectListProps) {
       if (initial.kind === "group-header") return groupHeader(liveRow(item, "group-header", initial));
       if (initial.kind === "folder-header") return folderHeader(liveRow(item, "folder-header", initial));
       if (initial.kind === "draft") return draftRow(liveRow(item, "draft", initial));
+      if (initial.kind === "activity-header") return activityHeader(liveRow(item, "activity-header", initial));
+      if (initial.kind === "caption") return captionRow(liveRow(item, "caption", initial));
+      if (initial.kind === "search-result") return searchResult(liveRow(item, "search-result", initial));
+      if (initial.kind === "search-show-more") return searchShowMore(liveRow(item, "search-show-more", initial));
+      if (initial.kind === "search-more") return searchMore(liveRow(item, "search-more", initial));
+      if (initial.kind === "remote-session") return remoteSession(liveRow(item, "remote-session", initial));
+      if (initial.kind === "run") return runRow(liveRow(item, "run", initial));
+      if (initial.kind === "show-control") return showControl(liveRow(item, "show-control", initial));
+      if (initial.kind === "status") return statusRow(liveRow(item, "status", initial));
       return () => renderRow(item());
     };
   };
@@ -495,85 +504,126 @@ export function SessionProjectScroller(props: SessionProjectListProps) {
       />}
     </DroppableFolderWrapper>;
   };
-  const renderRow = (row: SessionSidebarRow, preview = false): JSX.Element => {
-    const { model, view, actions } = props;
-    const mobile = view.mobileVariant;
-    const rowId = id(row.key);
-    const sortableSection = (label: string, header: JSX.Element) => {
-      const sectionId = sectionIdOfRow(row);
-      if (sectionId === null || !model.savedSectionIds?.has(sectionId)) return header;
-      return <SortableSidebarSection sectionId={sectionId} rowKey={row.key} disabled={!sortable() || model.editingSection === true}
-        label={t("sessions.sidebar.sections.handle", { name: label })} sortable={preview ? undefined : sortableBlock(row.key)}
-      >{header}</SortableSidebarSection>;
+  const sticky = (child: JSX.Element) => <View class={props.view.mobileVariant ? "bg-background" : "bg-sidebar"}>{child}</View>;
+  const sortableSection = (row: () => SessionSidebarRow, label: () => string, header: () => JSX.Element, preview: boolean): JSX.Element => {
+    const savedId = computed(() => {
+      const sectionId = sectionIdOfRow(row());
+      return sectionId !== null && props.model.savedSectionIds?.has(sectionId) ? sectionId : null;
+    });
+    const { key } = untracked(row);
+    return () => {
+      const sectionId = savedId();
+      if (sectionId === null) return header();
+      return <SortableSidebarSection sectionId={sectionId} rowKey={key} disabled={!sortable() || props.model.editingSection === true}
+        label={t("sessions.sidebar.sections.handle", { name: label() })} sortable={preview ? undefined : sortableBlock(key)}
+      >{header()}</SortableSidebarSection>;
     };
-    const sticky = (child: JSX.Element) => <View class={mobile ? "bg-background" : "bg-sidebar"}>{child}</View>;
+  };
+  const activityHeader = (row: () => Row<"activity-header">, preview = false): JSX.Element => {
+    const label = () => {
+      const { label: named, activityKey } = row();
+      return named ?? (isBuiltinActivityKey(activityKey) ? t(ACTIVITY_TITLE_KEY[activityKey]) : "");
+    };
+    const newChat = () => {
+      props.actions.closeMainSurfaces?.();
+      if (props.view.mobileVariant) props.actions.setSessionSwitcherOpen(false);
+      props.actions.openNewSessionDraft({ selectedProjectId: props.actions.defaultChatProjectId, directoryOverride: null });
+    };
+    return sortableSection(row, label, () => sticky(
+      <SessionSidebarActivityHeader activityKey={row().activityKey} label={row().label} preview={row().preview === true}
+        loading={row().loading === true} collapsed={row().collapsed} alwaysShowActions={props.view.alwaysShowActions}
+        statusIndicator={row().collapsed ? indicator(row().collapsedNodes) : null} onToggle={() => props.actions.toggleActivity?.(row())} onNewChat={newChat}
+      />,
+    ), preview);
+  };
+  const captionRow = (row: () => Row<"caption">, preview = false): JSX.Element =>
+    sortableSection(row, () => row().label ?? t("sessions.sidebar.activity.projectsTitle"), () => (
+      <SessionSidebarCaption label={row().label} preview={row().preview === true}
+        collapsed={row().collapsed} alwaysShowActions={props.view.alwaysShowActions} addsProjects={row().caption === "projects"}
+        statusIndicator={row().collapsed ? indicator(row().collapsedNodes) : null} onToggle={() => props.actions.toggleCaption?.(row())}
+        requestDirectoryDialog={props.actions.openProjectPicker} />
+    ), preview);
+  const searchResult = (row: () => Row<"search-result">): JSX.Element => {
+    const extras = computed(() => props.model.searchRow?.(row().result));
+    return <SidebarConversationRow openSession={extras()?.openSession} messageMatches={extras()?.messageMatches} formatAge={extras()?.formatAge}
+      excerptSegments={extras()?.excerptSegments} result={row().result} context={row().context} search={props.model.search} />;
+  };
+  const searchShowMore = (row: () => Row<"search-show-more">): JSX.Element =>
+    <SidebarSearchShowMore section={row().section} hidden={row().hidden} onShow={(section) => props.model.search?.showMore(section)} />;
+  const searchMore = (row: () => Row<"search-more">): JSX.Element =>
+    <SidebarSearchMore onLoadMore={() => props.model.search?.loadMore(row().section)} />;
+  const remoteSession = (row: () => Row<"remote-session">): JSX.Element =>
+    <RemoteSessionRow row={row()} renderRow={renderRow} onOpened={() => { if (props.view.mobileVariant) props.actions.setSessionSwitcherOpen(false); }} />;
+  const runRow = (row: () => Row<"run">): JSX.Element =>
+    <RunSidebarRow run={row().run} depth={row().depth} laneNodes={row().laneNodes} blockingSessionIds={row().blockingSessionIds}
+      detailed={row().detailed} mixed={row().renderContext === "timeline-mixed" || row().renderContext === "mixed-compact"} projectId={row().projectId}
+      projectLabel={row().projectLabel} expansionKey={row().expansionKey} expanded={row().expanded} alwaysShowActions={props.view.alwaysShowActions}
+      toggleParent={props.model.groupProps.toggleParent} />;
+  const showControl = (row: () => Row<"show-control">): JSX.Element => {
+    const { key } = untracked(row);
+    const control = (kind: "more" | "fewer") => {
+      const label = () => t(kind === "more" ? "sessions.sidebar.group.showMore" : "sessions.sidebar.group.showFewer");
+      return <View role="button" focusable testID={id(`${key}-${kind}`)} accessibilityLabel={label()}
+        onFocus={tracing("sidebar") ? () => trace("sidebar", "focus", `${key}-${kind}`) : undefined}
+        class="group flex-row items-center gap-1.5 rounded-md py-0.5 text-[12px] leading-[15px] text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+        onPress={() => props.actions.changeVisibleCount?.(row(), kind)}>
+        <Text class="group-hover:underline">{label()}</Text>
+        {kind === "more" ? <CollapsedSessionActivityIndicator nodes={row().hiddenNodes} /> : null}
+      </View>;
+    };
+    return <View testID={id(key)} class="mt-0.5 flex-row items-center gap-1.5 pe-1.5" style={{ paddingStart: rowInset(row().depth, row().flat, row().detailed) }}>
+      <If when={Boolean(row().more)}>{control("more")}</If>
+      <If when={Boolean(row().more && row().fewer)}><Text accessible={false} class={`${MICRO} text-muted-foreground/50`}>·</Text></If>
+      <If when={Boolean(row().fewer)}>{control("fewer")}</If>
+    </View>;
+  };
+  const statusRow = (row: () => Row<"status">): JSX.Element => {
+    const { key } = untracked(row);
+    const state = () => row().status.state;
+    const label = () => {
+      const status = state();
+      const failed = status === "load-failed" || status === "initialization-failed";
+      return (failed ? props.model.failureText?.(row().status.directory) : null) || t(status === "trust-paused" ? "sessions.sidebar.group.empty.trustPaused"
+        : status === "permission-denied" ? "sessions.sidebar.group.empty.permissionDenied" : status === "load-failed" ? "sessions.sidebar.group.empty.loadFailed"
+          : status === "initialization-failed" ? "sessions.sidebar.group.empty.initializationFailed" : "sessions.sidebar.group.empty.loadingSessions");
+    };
+    const reviewTrust = () => {
+      const { directory } = row().status;
+      if (directory) props.actions.reviewTrust?.(directory);
+    };
+    return <View testID={id(key)} class={`py-1 ${MICRO} text-muted-foreground`} style={{ paddingStart: rowInset(row().depth, row().flat, row().detailed) }}>
+      <View class="flex-row flex-wrap items-center gap-1.5">
+        <If when={state() === "loading"}><Spinner class="size-3" /></If><Text>{label()}</Text>
+        <If when={Boolean(row().status.canGrantAccess)}><Button testID={id(`${key}-grant`)} size="xs" variant="link" class="h-auto px-0" onPress={() => props.actions.grantAccess?.(row())} label={t("sessions.sidebar.group.empty.grantAccess")} /></If>
+        <If when={state() === "trust-paused" && Boolean(row().status.directory)}><Button testID={id(`${key}-trust`)} size="xs" variant="link" class="h-auto px-0" onPress={reviewTrust} label={t("sessions.sidebar.group.empty.reviewTrust")} /></If>
+        <If when={state() !== "loading" && state() !== "trust-paused"}><Button testID={id(`${key}-retry`)} size="xs" variant="link" class="h-auto px-0" onPress={() => props.actions.retryStatus?.(row())} label={t("sessions.sidebar.group.empty.retry")} /></If>
+      </View>
+    </View>;
+  };
+  const renderRow = (row: SessionSidebarRow, preview = false): JSX.Element => {
+    const { model } = props;
+    const rowId = id(row.key);
     switch (row.kind) {
       case "page": {
         const page = model.pages?.get(row.pageId);
         return page ? <SidebarPageRow page={page} /> : null;
       }
-      case "activity-header": return sortableSection(row.label ?? (isBuiltinActivityKey(row.activityKey) ? t(ACTIVITY_TITLE_KEY[row.activityKey]) : ""), sticky(
-        <SessionSidebarActivityHeader activityKey={row.activityKey} label={row.label} preview={row.preview === true}
-          loading={row.loading === true} collapsed={row.collapsed} alwaysShowActions={view.alwaysShowActions}
-          statusIndicator={row.collapsed ? indicator(row.collapsedNodes) : null} onToggle={() => actions.toggleActivity?.(row)}
-          onNewChat={() => {
-            actions.closeMainSurfaces?.();
-            if (mobile) actions.setSessionSwitcherOpen(false);
-            actions.openNewSessionDraft({ selectedProjectId: actions.defaultChatProjectId, directoryOverride: null });
-          }}
-        />,
-      ));
+      case "activity-header": return activityHeader(() => row, preview);
       case "project-header": return projectHeader(() => row, preview);
       case "group-header": return groupHeader(() => row);
       case "folder-header": return folderHeader(() => row);
       case "session": return renderSession(() => row, model.groupProps);
-      case "search-result": return <SidebarConversationRow {...(model.searchRow?.(row.result) ?? {})} result={row.result} context={row.context} search={model.search} />;
+      case "search-result": return searchResult(() => row);
       case "search-archived-caption": return sticky(<SidebarSearchArchivedCaption />);
-      case "search-show-more": return <SidebarSearchShowMore section={row.section} hidden={row.hidden} onShow={model.search?.showMore} />;
-      case "search-more": return <SidebarSearchMore onLoadMore={() => model.search?.loadMore(row.section)} />;
-      case "remote-session": return <RemoteSessionRow row={row} renderRow={renderRow} onOpened={mobile ? () => actions.setSessionSwitcherOpen(false) : undefined} />;
+      case "search-show-more": return searchShowMore(() => row);
+      case "search-more": return searchMore(() => row);
+      case "remote-session": return remoteSession(() => row);
       case "draft": return draftRow(() => row);
-      case "run": return <RunSidebarRow run={row.run} depth={row.depth} laneNodes={row.laneNodes} blockingSessionIds={row.blockingSessionIds}
-        detailed={row.detailed} mixed={row.renderContext === "timeline-mixed" || row.renderContext === "mixed-compact"} projectId={row.projectId}
-        projectLabel={row.projectLabel} expansionKey={row.expansionKey} expanded={row.expanded} alwaysShowActions={view.alwaysShowActions} toggleParent={model.groupProps.toggleParent} />;
+      case "run": return runRow(() => row);
       case "date-header": return <SessionSidebarDateHeading day={row.day} inset={rowInset(0, false, row.detailed)} className="pt-1.5 pb-0.5" />;
-      case "caption": return sortableSection(row.label ?? t("sessions.sidebar.activity.projectsTitle"), <SessionSidebarCaption label={row.label} preview={row.preview === true}
-        collapsed={row.collapsed} alwaysShowActions={view.alwaysShowActions} addsProjects={row.caption === "projects"}
-        statusIndicator={row.collapsed ? indicator(row.collapsedNodes) : null} onToggle={() => actions.toggleCaption?.(row)}
-        requestDirectoryDialog={actions.openProjectPicker} />);
-      case "show-control": {
-        const control = (kind: "more" | "fewer") => {
-          const label = t(kind === "more" ? "sessions.sidebar.group.showMore" : "sessions.sidebar.group.showFewer");
-          return <View role="button" focusable testID={id(`${row.key}-${kind}`)} accessibilityLabel={label}
-            onFocus={tracing("sidebar") ? () => trace("sidebar", "focus", `${row.key}-${kind}`) : undefined}
-            class="group flex-row items-center gap-1.5 rounded-md py-0.5 text-[12px] leading-[15px] text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-            onPress={() => actions.changeVisibleCount?.(row, kind)}>
-            <Text class="group-hover:underline">{label}</Text>
-            {kind === "more" ? <CollapsedSessionActivityIndicator nodes={row.hiddenNodes} /> : null}
-          </View>;
-        };
-        return <View testID={rowId} class="mt-0.5 flex-row items-center gap-1.5 pe-1.5" style={{ paddingStart: rowInset(row.depth, row.flat, row.detailed) }}>
-          {row.more ? control("more") : null}
-          {row.more && row.fewer ? <Text accessible={false} class={`${MICRO} text-muted-foreground/50`}>·</Text> : null}
-          {row.fewer ? control("fewer") : null}
-        </View>;
-      }
-      case "status": {
-        const status = row.status.state;
-        const trust = status === "trust-paused" ? row.status.directory : null;
-        const failed = status === "load-failed" || status === "initialization-failed";
-        const error = failed ? model.failureText?.(row.status.directory) : null;
-        const label = error || t(status === "trust-paused" ? "sessions.sidebar.group.empty.trustPaused" : status === "permission-denied" ? "sessions.sidebar.group.empty.permissionDenied"
-          : status === "load-failed" ? "sessions.sidebar.group.empty.loadFailed" : status === "initialization-failed" ? "sessions.sidebar.group.empty.initializationFailed" : "sessions.sidebar.group.empty.loadingSessions");
-        return <View testID={rowId} class={`py-1 ${MICRO} text-muted-foreground`} style={{ paddingStart: rowInset(row.depth, row.flat, row.detailed) }}>
-          <View class="flex-row flex-wrap items-center gap-1.5">
-            {status === "loading" ? <Spinner class="size-3" /> : null}<Text>{label}</Text>
-            {row.status.canGrantAccess ? <Button testID={id(`${row.key}-grant`)} size="xs" variant="link" class="h-auto px-0" onPress={() => actions.grantAccess?.(row)} label={t("sessions.sidebar.group.empty.grantAccess")} /> : null}
-            {trust ? <Button testID={id(`${row.key}-trust`)} size="xs" variant="link" class="h-auto px-0" onPress={() => actions.reviewTrust?.(trust)} label={t("sessions.sidebar.group.empty.reviewTrust")} /> : null}
-            {status !== "loading" && status !== "trust-paused" ? <Button testID={id(`${row.key}-retry`)} size="xs" variant="link" class="h-auto px-0" onPress={() => actions.retryStatus?.(row)} label={t("sessions.sidebar.group.empty.retry")} /> : null}
-          </View>
-        </View>;
-      }
+      case "caption": return captionRow(() => row, preview);
+      case "show-control": return showControl(() => row);
+      case "status": return statusRow(() => row);
       case "empty": {
         if (row.emptyKind === "sidebar") return model.emptyState ?? null;
         if (row.emptyKind === "search") return model.searchEmptyState ?? null;
