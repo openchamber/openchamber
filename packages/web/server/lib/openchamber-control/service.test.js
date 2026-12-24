@@ -528,6 +528,7 @@ const createService = (overrides = {}) => {
     createClient: vi.fn(() => client),
     sessionService,
     scheduledTaskService,
+    listProjectWorktreeDirectories: vi.fn(async () => []),
     ...overrides,
   });
   return { service, client, sessionService, scheduledTaskService };
@@ -1162,6 +1163,63 @@ describe('OpenChamber control service', () => {
 
     await expect(service.execute('session.status', { projectId: 'project-1', sessionId: 'ses_repo' }, '/current-session'))
       .resolves.toEqual({ sessionId: 'ses_repo', directory: '/repo', sessionStatus: { type: 'idle' } });
+  });
+
+  it('includes linked worktree sessions when listing an explicit project', async () => {
+    const listProjectWorktreeDirectories = vi.fn(async (directory) => directory === '/repo' ? ['/worktrees/feature'] : []);
+    const { service, client, sessionService } = createService({ listProjectWorktreeDirectories });
+    const lead = { openchamber: { lead: { at: 1 } } };
+    client.session.list.mockImplementation(async ({ directory }) => ({
+      data: directory === '/worktrees/feature'
+        ? [{ id: 'ses_worktree_lead', title: 'Worktree lead', location: { directory }, time: { updated: 20 }, metadata: lead }]
+        : [
+          { id: 'ses_repo', title: 'Repo', location: { directory: '/repo' }, time: { updated: 10 } },
+          { id: 'ses_repo_lead', title: 'Repo lead', location: { directory: '/repo' }, time: { updated: 5 }, metadata: lead },
+        ],
+    }));
+
+    await expect(service.execute('session.list', { projectId: 'project-1', leads: true }, '/current-session')).resolves.toEqual(
+      expect.objectContaining({
+        directory: '/repo',
+        limit: null,
+        sessions: [
+          { id: 'ses_worktree_lead', title: 'Worktree lead', directory: '/worktrees/feature', updated: 20, lead: true, ...NOT_IN_WORK },
+          { id: 'ses_repo_lead', title: 'Repo lead', directory: '/repo', updated: 5, lead: true, ...NOT_IN_WORK },
+        ],
+      }),
+    );
+    expect(sessionService.resolveDirectory).toHaveBeenCalledWith({ projectId: 'project-1' });
+    expect(listProjectWorktreeDirectories).toHaveBeenCalledWith('/repo');
+    expect(client.session.list).toHaveBeenCalledWith({ directory: '/repo', parentID: null, limit: 200 });
+    expect(client.session.list).toHaveBeenCalledWith({ directory: '/worktrees/feature', parentID: null, limit: 200 });
+
+    const firstPage = await service.execute('session.list', { projectId: 'project-1', limit: 2 });
+    expect(firstPage.sessions.map(({ id }) => id)).toEqual(['ses_worktree_lead', 'ses_repo']);
+  });
+
+  it('keeps a scoped project list to its own worktree directories', async () => {
+    const listProjectWorktreeDirectories = vi.fn(async () => ['/worktrees/feature', '/worktrees/feature']);
+    const { service, client } = createService({ listProjectWorktreeDirectories });
+    client.session.list.mockImplementation(async ({ directory }) => ({
+      data: [{ id: directory === '/repo' ? 'ses_repo' : 'ses_worktree', title: directory, location: { directory }, time: { updated: directory === '/repo' ? 1 : 2 } }],
+    }));
+
+    const result = await service.execute('session.list', { projectId: 'project-1' });
+
+    expect(result.sessions.map(({ id }) => id)).toEqual(['ses_worktree', 'ses_repo']);
+    expect(client.session.list.mock.calls.map(([input]) => input.directory)).toEqual(['/repo', '/worktrees/feature']);
+  });
+
+  it('keeps directory-scoped lists out of linked worktrees', async () => {
+    const listProjectWorktreeDirectories = vi.fn(async () => ['/worktrees/feature']);
+    const { service, client } = createService({ listProjectWorktreeDirectories });
+    client.session.list.mockResolvedValue({ data: [{ id: 'ses_repo', title: 'Repo', location: { directory: '/repo' }, time: { updated: 1 } }] });
+
+    const result = await service.execute('session.list', { directory: '/repo' });
+
+    expect(result.sessions.map(({ id }) => id)).toEqual(['ses_repo']);
+    expect(listProjectWorktreeDirectories).not.toHaveBeenCalled();
+    expect(client.session.list.mock.calls.map(([input]) => input.directory)).toEqual(['/repo']);
   });
 
   it('reads an unscoped session where it lives instead of the tool context directory', async () => {

@@ -792,11 +792,18 @@ constructor retains its existing `Object.assign` behavior.
   stale copy under the directory the call came from, which the global list can
   return first. The list is the fallback. Every `session.*` action refuses
   `projectId` and `directory` together with a 400, so neither silently wins.
+  `session.list` scoped by `projectId` also reads the linked git worktrees of
+  that project's repository at the project's folder inside each worktree (or
+  the worktree root when that folder is missing), skipping the primary
+  checkout, prunable worktrees and temporary checkout integrations. Other
+  projects and their worktrees are never read.
 - One failed directory status lookup produces `unknown` for only that
   directory and does not erase other session results.
 - `session.list` returns top-level sessions newest first (no parent by
   `sessionParentId`: OpenCode's, a workflow agent's or an ownWork link);
-  `children` adds subagents and those. Each session is
+  `children` adds subagents and those. Each project-scoped read also includes
+  linked git worktree sessions of that project, deduplicated across directories
+  and ordered newest first; `limit` applies after the merge. Each session is
   trimmed to `id`, `title`, `directory`, `updated`, `archived`, `parentID`,
   `agent`, `model`, `outcome` (plus the In work fields and `status` below):
   the raw OpenCode record averaged about 1,100 characters on real sessions,

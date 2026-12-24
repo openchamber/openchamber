@@ -208,13 +208,17 @@ while an explicitly saved choice survives reload.
 
 Full-app active records remain in the collection when their directory is no
 longer in known topology, such as a deleted worktree. Grouping first uses
-configured project/worktree ownership, matching a directory inside a worktree to that worktree. It may then use authoritative OpenCode
-project metadata only when that project's canonical worktree maps to a
-configured project root. OpenCode's catch-all `global` project id is excluded
+configured project/worktree ownership, matching a directory inside a worktree to that worktree. Authoritative OpenCode
+project metadata overrides only a containing registered project (such as
+Home) when that project's canonical worktree maps to a deeper configured
+project root; an exact configured project or registered worktree still wins.
+With no configured owner, it uses the
+canonical project when its worktree maps to a configured project root.
+OpenCode's catch-all `global` project id is excluded
 from that bridge: it is shared by every session whose directory resolves to no
 configured root (non-git directories, `C:/`, subagent workspaces), so mapping it
-would file unrelated sessions under whichever project owns the id. This fallback
-changes display ownership, not the session's real directory used for routing.
+would file unrelated sessions under whichever project owns the id. Project
+metadata changes display ownership, not the session's real directory used for routing.
 Records with no resolved owner have no guaranteed project group; a subsession
 among them still nests under a parent the sidebar shows
 (`keepKnownSessionsWithDescendants` in `list/sessionCollection.ts`), so an
