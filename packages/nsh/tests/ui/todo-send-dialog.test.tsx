@@ -5,6 +5,7 @@ import { todoSendDialogStates } from "../../src/ui/todo-send-dialog.states";
 import reactDark from "../../units/todo-send-dialog/react.dark.layout.json";
 import reactLight from "../../units/todo-send-dialog/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 const open = (id: string, scheme: "light" | "dark" = "light") => openUnit("todo-send-dialog", { colorScheme: scheme }, { state: id });
 
@@ -26,8 +27,7 @@ describe("TodoSendDialog", () => {
 
   test("shows React's texts", async () => {
     const app = await open("todo-send-dialog-session");
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    expectReactTexts(app, reactLight.nodes);
   });
 
   test("names the target, and Send waits for a model", async () => {

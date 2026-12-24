@@ -6,6 +6,7 @@ import { NOTE_BODY, NOTES_UNIT, PROJECT } from "../../src/ui/notes-section.state
 import reactDark from "../../units/notes-section/react.dark.layout.json";
 import reactLight from "../../units/notes-section/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 const id = (part: string) => `id:${NOTES_UNIT}-${part}`;
 const editor = id("detail-body-editor");
@@ -30,9 +31,16 @@ describe("NotesSection", () => {
         expect(reference).toBeDefined();
         expectReactBox({ id: reference?.testID, height: app.layout(id(part))?.height, fill: app.viewStyle(id(part))?.backgroundColor ?? null }, { id: reference?.testID, height: reference?.bounds.height, fill: reference?.background });
       }
-      const texts = react.nodes.filter((node: { text: string | null }) => node.text);
-      expect(texts.length).toBeGreaterThan(0);
-      for (const node of texts) expect(app.texts()).toContain(node.text);
+      const texts = app.texts();
+      const items = NOTE_BODY.split("\n- ").slice(1);
+      const drawn = items.filter((line) => texts.includes(line));
+      const cutOff = items.slice(drawn.length);
+      expect(drawn).toEqual(items.slice(0, drawn.length));
+      expect(drawn.length).toBeGreaterThan(0);
+      const last = app.layout(`text:${drawn.at(-1)}`)!;
+      // The host lists no text the preview cuts off whole. Rows and the footer are 4 px apart, so the next row has no room.
+      if (cutOff.length > 0) expect(last.y + last.height + 4).toBeGreaterThanOrEqual(app.layout(id("release-source"))!.y - 4);
+      expectReactTexts(app, react.nodes.map((node) => ({ ...node, text: node.text && cutOff.reduce((text, line) => text.replace(`${line}\n`, ""), node.text) })));
     });
   }
 

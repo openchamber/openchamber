@@ -6,6 +6,7 @@ import { knowledgeComposerStates } from "../../src/ui/knowledge-composer.states"
 import reactDark from "../../units/knowledge-composer/react.dark.layout.json";
 import reactLight from "../../units/knowledge-composer/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactHeightAroundLines } from "../helpers/wrapped-text";
 
 const ids = knowledgeComposerStates.flatMap((state) => [state.id, `${state.id}-field`, `${state.id}-add`]);
 
@@ -19,9 +20,9 @@ describe("KnowledgeComposer", () => {
           expect({ id, shown: app.count(`id:${id}`) }).toEqual({ id, shown: 0 });
           continue;
         }
-        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
-          id, height: expected.bounds.height, fill: expected.background,
-        });
+        expectReactBox({ id, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id, fill: expected.background });
+        const wraps = id === "knowledge-plan" || id === "knowledge-plan-field";
+        expectReactHeightAroundLines(app, react.nodes, id, { lines: wraps ? [21] : [] });
       }
     });
   }

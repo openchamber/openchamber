@@ -4,6 +4,7 @@ import interactions from "../../units/note-field/interactions.json";
 import reactDark from "../../units/note-field/react.dark.layout.json";
 import reactLight from "../../units/note-field/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 import { expectReferenceBoxes } from "../helpers/react-reference";
 
 const reference = { light: reactLight, dark: reactDark };
@@ -18,8 +19,7 @@ describe("NoteField", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("note-field");
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    expectReactTexts(app, reactLight.nodes);
   });
 
   for (const { id, steps } of interactions) {
