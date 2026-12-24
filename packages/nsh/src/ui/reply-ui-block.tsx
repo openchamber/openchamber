@@ -5,6 +5,7 @@ import type { UiBlockReplyAnswerData, UiBlockReplyDraft } from "@/components/cha
 
 import { getRuntimeKey } from "../state/runtime-switch";
 import { sessionStorage } from "../state/storage";
+import { replyExtensionBlocks, replyExtensionPane } from "./reply-extension-blocks";
 import { UiBlock } from "./ui-block";
 import type { UiBlockHost } from "./ui-block";
 
@@ -16,6 +17,7 @@ export type ReplyUiBlockProps = {
   complete: boolean;
   reply: { sessionId: string; messageId: string } | null;
   directory: string;
+  sessionId?: string;
   answered?: UiBlockReplyAnswerData | null;
   marginClass?: string;
   sendUiBlockReplyAnswer?: (target: ReplyTarget, answer: UiBlockReplyAnswerData, text: string) => Promise<void>;
@@ -77,9 +79,26 @@ export function ReplyUiBlock(props: ReplyUiBlockProps) {
     };
   });
 
+  const extensions = replyExtensionBlocks(() => props.directory);
+  const renderBlockPane = replyExtensionPane({
+    get directory() { return props.directory; },
+    get sessionId() { return props.reply?.sessionId ?? props.sessionId; },
+  });
+
   return (
     <Each of={[shown()]}>
-      {() => <UiBlock source={props.code} complete={props.complete} host={host()} draft={draft()} marginClass={props.marginClass} />}
+      {() => (
+        <UiBlock
+          source={props.code}
+          complete={props.complete}
+          host={host()}
+          draft={draft()}
+          marginClass={props.marginClass}
+          extensionBlocks={extensions().blocks}
+          unreadExtensions={extensions().unread}
+          renderBlockPane={renderBlockPane}
+        />
+      )}
     </Each>
   );
 }

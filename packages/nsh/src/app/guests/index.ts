@@ -24,6 +24,7 @@ export function usePluginPaneConnection(props: PluginPaneProps): PluginPaneConne
       statusDirectory: props.statusDirectory,
       fileEditor: props.fileEditor,
       pinnedDirectory: props.pinnedDirectory,
+      pinnedSessionId: props.pinnedSessionId,
       popover: props.popover,
       isActive: props.isActive,
       onPopoverClosed: props.onPopoverClosed,

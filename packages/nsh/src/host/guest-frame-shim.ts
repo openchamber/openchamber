@@ -14,6 +14,6 @@ export type {
 } from "./guest-frame-shim-page";
 export { GUEST_FRAME_SHIM };
 
-export function guestFrameInjection(channelKey: string, url: string | undefined): string {
-  return `${GUEST_FRAME_SHIM.slice(0, -2)}, ${JSON.stringify(channelKey)}, ${JSON.stringify(url ?? "")});`;
+export function guestFrameInjection(channelKey: string, url: string | undefined, framed = false): string {
+  return `${GUEST_FRAME_SHIM.slice(0, -2)}, ${JSON.stringify(channelKey)}, ${JSON.stringify(url ?? "")}, ${framed});`;
 }

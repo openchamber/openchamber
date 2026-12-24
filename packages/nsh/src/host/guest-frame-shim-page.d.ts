@@ -24,6 +24,7 @@ export type ShimParent = { postMessage(message: ShimValue, targetOrigin?: string
 export type GuestShimWindow = {
   top: object | null;
   parent: object;
+  event?: ShimEvent;
   location?: { href: string };
   open: () => object | null;
   nsh?: { postMessage(text: string): void };
@@ -39,4 +40,4 @@ export type GuestShimEventTarget = {
   };
 };
 
-export declare function installGuestShim(window: GuestShimWindow, EventTarget: GuestShimEventTarget, btoa: (binary: string) => string, atob: (text: string) => string, channelKey?: string, url?: string): void;
+export declare function installGuestShim(window: GuestShimWindow, EventTarget: GuestShimEventTarget, btoa: (binary: string) => string, atob: (text: string) => string, channelKey?: string, url?: string, framed?: boolean): void;

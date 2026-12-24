@@ -12,6 +12,7 @@ import type { answerRenderedPage as AnswerRenderedPage } from "@/lib/renderPageA
 import { t } from "../lib/i18n";
 import { DeclinePageButton } from "./decline-page-button";
 import { PageAskStatus } from "./page-ask-status";
+import { replyExtensionBlocks, replyExtensionPane } from "./reply-extension-blocks";
 import { toast } from "./toast";
 import { UiBlock } from "./ui-block";
 
@@ -21,6 +22,7 @@ export type UiPageFrameProps = {
   part: ToolPart;
   source: string;
   ask: RenderedPageAsk;
+  directory?: string;
   answerRenderedPage?: (answer: RenderedPageAnswer) => Promise<void>;
   dispatchPageWaiting?: (pageId: string) => void;
   chatActionUnavailable?: () => boolean;
@@ -101,7 +103,12 @@ export function UiPageFrame(props: UiPageFrameProps) {
     return ask.kind === "answered" ? ask.summary : sentSummary() ?? undefined;
   });
 
-  const drawn = computed(() => parseUiBlock(props.source, true, false).kind === "ready");
+  const extensions = replyExtensionBlocks(() => props.directory ?? "");
+  const renderBlockPane = replyExtensionPane({
+    get directory() { return props.directory || undefined; },
+    get sessionId() { return props.part.sessionID; },
+  });
+  const drawn = computed(() => parseUiBlock(props.source, true, false, extensions().blocks).kind === "ready");
   const saysStatus = computed(() => answeredSummary() !== undefined || !["show", "later"].includes(shownAsk().kind));
 
   return (
@@ -114,6 +121,9 @@ export function UiPageFrame(props: UiPageFrameProps) {
         textClass="text-[16px] leading-[26px]"
         host={host()}
         onNotDrawn={reportNotDrawn()}
+        extensionBlocks={extensions().blocks}
+        unreadExtensions={extensions().unread}
+        renderBlockPane={renderBlockPane}
         actions={waiting() ? (
           <DeclinePageButton testID={id("decline")} onDecline={() => void sendDecline()} disabled={decline() === "sending"} />
         ) : null}

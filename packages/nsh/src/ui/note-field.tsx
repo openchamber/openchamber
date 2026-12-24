@@ -109,7 +109,7 @@ export function NoteToggle(props: NoteToggleProps) {
       accessibilityLabel={t("chat.uiBlock.note.add")}
       variant="ghost"
       size="xs"
-      class={cx("w-fit px-0", NOTE_BUTTON)}
+      class={cx("w-fit px-0!", NOTE_BUTTON)}
       onPress={() => props.onOpen()}
     >
       <Icon name="add" class="size-3.5" />

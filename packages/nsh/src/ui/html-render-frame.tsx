@@ -64,6 +64,7 @@ export type ShownPageProps = {
   revealNote?: (page: ViewRef) => void;
   chatActionUnavailable?: () => boolean;
   sharedPageProps?: Omit<SharedPageCardProps, "part" | "page" | "plainPage" | "testID">;
+  directory?: string;
   testID?: string;
 };
 
@@ -84,7 +85,7 @@ export function ShownPage(props: ShownPageProps) {
   const PlainPage = () => (
     <>
       <If when={ask() ? page()?.ui : undefined}>
-        {(source) => <UiPageFrame part={props.part} source={source()} ask={ask() ?? { kind: "show" }} answerRenderedPage={props.answerRenderedPage} dispatchPageWaiting={props.dispatchPageWaiting} chatActionUnavailable={props.chatActionUnavailable} testID={props.testID} />}
+        {(source) => <UiPageFrame part={props.part} source={source()} ask={ask() ?? { kind: "show" }} directory={props.directory} answerRenderedPage={props.answerRenderedPage} dispatchPageWaiting={props.dispatchPageWaiting} chatActionUnavailable={props.chatActionUnavailable} testID={props.testID} />}
       </If>
       <If when={ask() && !page()?.ui ? page()?.html : undefined}>
         {(html) => <HtmlPage {...props} html={html()} title={page()?.title || t("chat.htmlRender.untitled")} ask={ask() ?? { kind: "show" }} />}

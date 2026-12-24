@@ -1,8 +1,9 @@
-export function installGuestShim(window, EventTarget, btoa, atob, channelKey, url) {
+export function installGuestShim(window, EventTarget, btoa, atob, channelKey, url, framed) {
   "use strict";
   channelKey = channelKey || "";
   url = url || "";
-  if (window.top !== window || window.__openchamberGuestFrame || (url && window.location.href !== url))
+  const outer = framed ? window.parent : null;
+  if ((window.top !== window) !== Boolean(framed) || window.__openchamberGuestFrame || (url && window.location.href !== url))
     return;
   const CTORS = new Map([
     ["Int8Array", Int8Array],
@@ -208,7 +209,7 @@ export function installGuestShim(window, EventTarget, btoa, atob, channelKey, ur
   });
   try {
     Object.defineProperty(window, "parent", { configurable: false, enumerable: true, get: function() {
-      return parent;
+      return framed && window.event && window.event.source === outer ? outer : parent;
     } });
   } catch {
     return;
@@ -222,9 +223,10 @@ export function installGuestShim(window, EventTarget, btoa, atob, channelKey, ur
   };
   addListener.call(window, "message", function(event) {
     const text = event.data;
-    if (ours.has(event) || !isText(text) || event.source !== null)
+    if (ours.has(event) || !isText(text) || event.source !== outer)
       return;
-    event.stopImmediatePropagation();
+    if (!framed)
+      event.stopImmediatePropagation();
     let envelope;
     try {
       envelope = JSON.parse(text);
@@ -233,6 +235,8 @@ export function installGuestShim(window, EventTarget, btoa, atob, channelKey, ur
     }
     if (!isObject(envelope))
       return;
+    if (framed)
+      event.stopImmediatePropagation();
     const id = envelope.id;
     if (envelope.kind === "port" && isText(id)) {
       if (ports[id])

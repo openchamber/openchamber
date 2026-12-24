@@ -1,16 +1,19 @@
 import { GUEST_BLOCK_HEIGHT_DEFAULT, GUEST_BLOCK_HEIGHT_MAX } from "@openchamber/sdk";
 import type { GuestBlockCall } from "@openchamber/sdk";
-import { computed, effect, signal, Text, View } from "nsh";
+import { computed, effect, signal, Text, untracked, View } from "nsh";
 import type { JSX } from "nsh";
 
 import type { ExtensionBlock } from "@/components/chat/uiBlocks/catalog";
 import { pluginModeFromId } from "@/lib/surfaces/modes";
 import type { PluginContextPanelMode } from "@/lib/surfaces/modes";
 import { t } from "../lib/i18n";
+import { memo } from "../state/bind";
 import { ErrorBoundary } from "./error-boundary/error-boundary";
 
 export type ExtensionBlockPaneProps = {
   mode: PluginContextPanelMode;
+  guestId: string;
+  nodeId: string | null;
   surface: "block";
   block: { call: GuestBlockCall; entry: string; answer: (text: string) => Promise<void> };
   onResize: (height: number) => void;
@@ -51,7 +54,7 @@ function BlockUnavailable(props: { testID?: string }) {
 }
 
 export function ExtensionBlockFrame(props: ExtensionBlockFrameProps) {
-  const heightKey = computed(() => JSON.stringify([props.block.guestId, props.block.name, props.args]));
+  const heightKey = computed(() => JSON.stringify([props.block.nodeId, props.block.guestId, props.block.name, props.args]));
   const height = signal(rememberedHeights.get(heightKey()) ?? clampHeight(props.block.height ?? GUEST_BLOCK_HEIGHT_DEFAULT));
   const hasBeenOnScreen = signal(props.onScreen ?? true);
   effect(() => {
@@ -69,6 +72,8 @@ export function ExtensionBlockFrame(props: ExtensionBlockFrameProps) {
     entry: props.block.entry,
     answer: (text: string) => props.answer(props.block.name, text),
   }));
+  const shown = memo(() => props.complete && hasBeenOnScreen());
+  const renderer = memo(() => ({ Pane: props.renderBlockPane }), (a, b) => a.Pane === b.Pane);
   const unavailable = () => <BlockUnavailable testID={props.testID ? `${props.testID}-unavailable` : undefined} />;
 
   return (
@@ -77,11 +82,14 @@ export function ExtensionBlockFrame(props: ExtensionBlockFrameProps) {
       class={`w-full shrink-0 overflow-hidden rounded-xl ${props.nested ? "bg-tile-inset" : "bg-oc-tile"}`}
       style={{ height: height(), padding: 0 }}
     >
-      {props.complete && hasBeenOnScreen() ? (
+      {shown() ? (
         <ErrorBoundary fallback={unavailable()}>
           {() => {
-            const Pane = props.renderBlockPane;
-            return Pane ? <Pane mode={pluginModeFromId(props.block.guestId)} surface="block" block={pane()} onResize={onResize} /> : unavailable();
+            const { Pane } = renderer();
+            const { guestId, nodeId } = untracked(() => props.block);
+            return Pane
+              ? <Pane mode={pluginModeFromId(guestId)} guestId={guestId} nodeId={nodeId ?? null} surface="block" block={pane()} onResize={onResize} />
+              : unavailable();
           }}
         </ErrorBoundary>
       ) : null}

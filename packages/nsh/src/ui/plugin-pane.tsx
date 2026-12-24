@@ -16,6 +16,7 @@ import { useGuestsStore } from "@/lib/guests/store";
 import { getRuntimeKey } from "@/lib/runtime-switch";
 import { pluginIdFromMode, type PluginContextPanelMode } from "@/lib/surfaces/modes";
 
+import { guestPageDocument, isGuestPageWrapped } from "../host/guest-frame-page";
 import { t } from "../lib/i18n";
 import { select } from "../state/bind";
 import { Button } from "./button";
@@ -54,6 +55,7 @@ export type PluginPaneProps = {
   statusDirectory?: string | null;
   fileEditor?: { editorId: string; channel: GuestFileChannel };
   pinnedDirectory?: string;
+  pinnedSessionId?: string;
   popover?: GuestPopoverContext;
   isActive?: () => boolean;
   onPopoverClosed?: (event: GuestPopoverClosedEvent) => void;
@@ -70,20 +72,6 @@ export type PluginPaneConnection = {
   guestActive: Accessor<boolean>;
   bridge: PluginPaneBridge;
 };
-
-function sandboxRelayDocument(html: string): string {
-  const document = html.replaceAll("&", "&amp;").replaceAll('"', "&quot;");
-  return '<!doctype html><meta charset="utf-8">'
-    + '<meta http-equiv="Content-Security-Policy" content="frame-src \'none\'">'
-    + '<style>html,body,iframe{display:block;width:100%;height:100%;margin:0;border:0;overflow:hidden}</style>'
-    + `<iframe sandbox="allow-scripts" srcdoc="${document}"></iframe>`
-    + '<script>const frame = document.querySelector("iframe"); const relayPort = (port) => {'
-    + 'const {port1, port2} = new MessageChannel(); port.onmessage = (event) => port1.postMessage(event.data);'
-    + 'port1.onmessage = (event) => port.postMessage(event.data); return port2; }; addEventListener("message", (event) => {'
-    + 'if (event.source === frame.contentWindow) parent.postMessage(event.data, "*", event.ports);'
-    + 'else if (event.source === parent) frame.contentWindow.postMessage(event.data, "*", event.ports.map(relayPort));'
-    + '});</script>';
-}
 
 const NOT_LOADED: PluginPaneFrame = { src: "", status: "loading", retry: () => {} };
 
@@ -147,9 +135,9 @@ export function PluginPane(props: PluginPaneProps) {
       <Each of={[{ instanceKey, shown }]} key={(entry) => entry.instanceKey}>
         {(entry) => {
           const document = untracked(entry).shown;
-          const source: GuestFrameSource = document.srcDoc === undefined
-            ? { kind: "url", url: document.src }
-            : { kind: "document", html: props.bridge ? document.srcDoc : sandboxRelayDocument(document.srcDoc) };
+          const source: GuestFrameSource = !props.bridge && isGuestPageWrapped(document)
+            ? { kind: "document", html: guestPageDocument(document) }
+            : document.srcDoc === undefined ? { kind: "url", url: document.src } : { kind: "document", html: document.srcDoc };
           return <GuestFrameView
             testID={props.testID}
             source={source}

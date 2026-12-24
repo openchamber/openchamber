@@ -1,4 +1,4 @@
-import { cleanup, WebView } from "nsh";
+import { cleanup, platform, WebView } from "nsh";
 import type { WebViewRef } from "nsh";
 
 import { guestFrameInjection } from "../host/guest-frame-shim";
@@ -42,7 +42,7 @@ export function GuestFrameView(props: {
       allowNavigation={webViewProps.allowNavigation}
       incognito={webViewProps.incognito}
       javaScriptEnabled={webViewProps.javaScriptEnabled}
-      injectedJavaScriptBeforeContentLoaded={props.bridge?.injectedJavaScriptBeforeContentLoaded ?? guestFrameInjection(channelKey, url)}
+      injectedJavaScriptBeforeContentLoaded={props.bridge?.injectedJavaScriptBeforeContentLoaded ?? guestFrameInjection(channelKey, url, platform.os === "web")}
       scrollable={false}
       class={props.class}
       onLoadStart={({ url: next }) => {

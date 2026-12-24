@@ -112,6 +112,7 @@ export function PageRow(props: {
   return (
     <ShownPage
       part={part()}
+      directory={props.directory() ?? undefined}
       theme={theme()}
       downloadHtml={async (title, html, htmlTheme) => {
         const filename = htmlRenderFileName(title);

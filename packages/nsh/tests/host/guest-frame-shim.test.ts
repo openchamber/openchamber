@@ -122,6 +122,28 @@ describe("guest frame shim", () => {
     expect(fieldOf(back, "c")).toEqual({ $oc: "bytes", type: "Uint8Array", base64: "AQ==" });
   });
 
+  test("inside a browser's frame it hears only the document around it, and only a framed page starts it", () => {
+    const outer = new FakeWindow();
+    const framed = new FakeWindow();
+    framed.top = outer;
+    framed.parent = outer;
+    installGuestShim(framed, FakeEventTarget, btoa, atob);
+    expect(framed.parent).toBe(outer);
+    installGuestShim(framed, FakeEventTarget, btoa, atob, "", "", true);
+    expect(framed.parent === outer).toBe(false);
+    const seen: ShimValue[] = [];
+    framed.addEventListener("message", (event) => { if (event.source === framed.parent) seen.push(event.data); });
+    const deliver = (source: FakeWindow | null) => {
+      const event = new FakeMessageEvent("message", { data: JSON.stringify({ kind: "message", data: { type: "ready" }, ports: [] }) });
+      event.source = source;
+      framed.dispatchEvent(event);
+    };
+    deliver(framed);
+    expect(seen).toEqual([]);
+    deliver(outer);
+    expect(seen).toEqual([{ type: "ready" }]);
+  });
+
   test("an SDK-like listener hears only the fake parent, and nothing else reaches the page", () => {
     const page = loadPage();
     const accepted: ShimValue[] = [];
@@ -213,7 +235,7 @@ describe("guest frame shim", () => {
   });
 
   test("the injected script is the generated call of installGuestShim with the page's globals", () => {
-    expect(GUEST_FRAME_SHIM.startsWith('(function installGuestShim(window, EventTarget, btoa, atob, channelKey, url) {\n  "use strict";\n')).toBe(true);
+    expect(GUEST_FRAME_SHIM.startsWith('(function installGuestShim(window, EventTarget, btoa, atob, channelKey, url, framed) {\n  "use strict";\n')).toBe(true);
     expect(GUEST_FRAME_SHIM.endsWith("\n})(window, EventTarget, btoa, atob);")).toBe(true);
     expect(GUEST_FRAME_SHIM.includes("[native code]")).toBe(false);
     expect(GUEST_FRAME_SHIM.includes("stopImmediatePropagation")).toBe(true);

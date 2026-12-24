@@ -26,14 +26,13 @@ import {
 } from "@/components/chat/uiBlocks/answer";
 import type { Chosen, FormState, Notes } from "@/components/chat/uiBlocks/blockForm";
 import type { UiBlockAnswer, UiBlockAnswerData, UiBlockFieldValue, UiBlockReplyAnswerData } from "@/components/chat/uiBlocks/answer";
-import { localizedProblem } from "@/components/chat/uiBlocks/strayQuote";
 import type { ReplyDraftStorage } from "@/hooks/useReplyDraftPersistence";
 
 import { direction, t, translate } from "../lib/i18n";
 import { memo } from "../state/bind";
 import { Button as UiButton } from "./button";
 import { cx } from "./class-names";
-import { ExtensionBlockFrame } from "./extension-block-frame";
+import type { ExtensionBlockFrameProps } from "./extension-block-frame";
 import { Icon } from "./icon";
 import { MarkdownContent } from "./markdown-renderer";
 import { NoteField, NoteOnlyButton, NoteToggle } from "./note-field";
@@ -45,6 +44,9 @@ import { Box } from "./ui-block-frame";
 import { formatNumber, formatWithUnit, InCardContext, parseProps, plotColor } from "./ui-block-kit";
 import type { NodeProps } from "./ui-block-kit";
 import { LineChart } from "./ui-block-line";
+import { NotDrawn } from "./ui-block-not-drawn";
+import { ExtensionBlocksContext, ExtensionPage, extensionPage, withoutPageArgs } from "./ui-block-pages";
+import type { ExtensionContextValue } from "./ui-block-pages";
 import { Gantt, Heatmap, Waterfall } from "./ui-block-ranges";
 import { Sparkline } from "./ui-block-sparkline";
 import { BADGE, badgeSize, badgeTone, blockSurface, inlineBadgeTone, META, MICRO, SurfaceContext, surroundingText, toneFill, toneText } from "./ui-block-tones";
@@ -101,20 +103,6 @@ const StatsRowContext = context<boolean>(false);
 const CardTitleContext = context<string>("");
 type WaitingForm = { waits: () => boolean; endPath: () => BlockPath | null; end: () => JSX.Element };
 const WaitingFormContext = context<WaitingForm | null>(null);
-
-type ExtensionContextValue = {
-  blocks: ExtensionBlocks;
-  complete: boolean;
-  answered: (name: string) => string | null;
-  answer: (name: string, text: string) => Promise<void>;
-};
-
-const ExtensionBlocksContext = context<() => ExtensionContextValue>(() => ({
-  blocks: NO_EXTENSION_BLOCKS,
-  complete: false,
-  answered: () => null,
-  answer: () => Promise.reject(new Error("This block cannot take an answer.")),
-}));
 
 function Children(props: { nodes: BlockValue[]; skip?: number }) {
   const groups = () => {
@@ -850,66 +838,16 @@ const drawn = blockName.extract([
   "LineChart", "Heatmap", "Waterfall", "Gantt", "Choice", "Input", "DateInput", "Slider", "Button",
 ]);
 
-const stringEntry = zod.string();
-
-const extensionArgs = (props: Record<string, BlockValue>): Record<string, string> =>
-  Object.fromEntries(Object.entries(props).flatMap(([key, value]) => {
-    const text = stringEntry.safeParse(value);
-    return text.success ? [[key, text.data]] : [];
-  }));
-
 function Node(props: { value: BlockValue }) {
-  const extensions = ExtensionBlocksContext();
+  const page = extensionPage(() => props.value);
   return () => {
+    const extension = page();
+    if (extension) return <ExtensionPage block={extension} value={props.value} />;
     const node = blockNode.safeParse(props.value);
-    const current = extensions();
-    const extension = node.data ? current.blocks.get(node.data.typeName) : undefined;
-    const nodeProps = node.data?.props;
-    if (extension && nodeProps) {
-      return (
-        <ExtensionBlockFrame
-          block={extension}
-          args={extensionArgs(nodeProps)}
-          complete={current.complete}
-          answered={current.answered(extension.name)}
-          answer={current.answer}
-        />
-      );
-    }
     const name = drawn.safeParse(node.data?.typeName);
     if (!node.success || !name.success) return null;
     const Renderer = renderers[name.data];
     return <Renderer props={node.data.props} />;
-  };
-}
-
-function NotDrawn(props: { source: string; errors: string[]; partial?: boolean; testID?: string }) {
-  const open = signal(false);
-  return () => {
-    const shown = [...new Set(props.errors.map((error) => localizedProblem(error, translate)))];
-    return (
-      <View testID={props.testID} class={cx("gap-1", META)}>
-        <Text class={props.partial ? "text-muted-foreground" : "text-status-error"}>{t(props.partial ? "chat.uiBlock.partial" : "chat.uiBlock.invalid")}</Text>
-        {shown.map((error) => (
-          <Text class="text-muted-foreground">{error}</Text>
-        ))}
-        <View
-          testID={props.testID ? `${props.testID}-source` : undefined}
-          role="button"
-          accessibilityState={{ expanded: open() }}
-          onPress={() => open.set(!untracked(open))}
-          class="w-fit self-start flex-row items-center gap-1 text-muted-foreground hover:text-foreground"
-        >
-          <Icon name="arrow-right-s" class={cx("size-4 shrink-0", open() && "rotate-90 rtl:-rotate-90")} />
-          <Text>{t("chat.uiBlock.source")}</Text>
-        </View>
-        {open() ? (
-          <Text class="font-mono" style={{ direction: "ltr" }}>
-            {props.source}
-          </Text>
-        ) : null}
-      </View>
-    );
   };
 }
 
@@ -922,6 +860,8 @@ export type UiBlockProps = {
   onNotDrawn?: (errors: string[]) => void;
   offline?: boolean;
   extensionBlocks?: ExtensionBlocks;
+  unreadExtensions?: string | null;
+  renderBlockPane?: ExtensionBlockFrameProps["renderBlockPane"];
   directory?: string;
   marginClass?: string;
   textClass?: string;
@@ -972,7 +912,7 @@ export function UiBlock(props: UiBlockProps) {
 
   effect(() => {
     const parsedNow = parsed();
-    if (parsedNow.kind === "invalid") untracked(() => props.onNotDrawn?.(parsedNow.errors));
+    if (parsedNow.kind === "invalid" && !props.unreadExtensions) untracked(() => props.onNotDrawn?.(parsedNow.errors));
   });
 
   let draftRead = props.draft !== undefined;
@@ -1032,7 +972,8 @@ export function UiBlock(props: UiBlockProps) {
     const current = parsed();
     return current.kind === "ready" ? current.root : null;
   };
-  const drawnRoot = memo(root, (a, b) => JSON.stringify(a) === JSON.stringify(b));
+  const pages = computed(() => withoutPageArgs(root(), extensionBlocks()));
+  const drawnRoot = memo(() => pages().root, (a, b) => JSON.stringify(a) === JSON.stringify(b));
   const frameName = () => {
     const current = root();
     return current ? answeringFrame(current, extensionBlocks()) : null;
@@ -1130,6 +1071,8 @@ export function UiBlock(props: UiBlockProps) {
 
   const extensionContext = (): ExtensionContextValue => ({
     blocks: extensionBlocks(),
+    args: pages().args,
+    renderBlockPane: props.renderBlockPane,
     complete: props.complete,
     answered: (name: string) => chosen().get(name) ?? notes().get(name) ?? (sent() && trimmedNote() ? trimmedNote() : null),
     answer: answerFromFrame,
@@ -1264,7 +1207,7 @@ export function UiBlock(props: UiBlockProps) {
   return () => {
     if (kind() === "invalid") {
       const current = parsed();
-      return current.kind === "invalid" ? <NotDrawn testID={props.testID} source={props.source} errors={current.errors} /> : null;
+      return current.kind === "invalid" ? <NotDrawn testID={props.testID} source={props.source} errors={current.errors} unread={props.unreadExtensions} /> : null;
     }
     if (kind() === "empty") return null;
     return (
@@ -1325,7 +1268,7 @@ export function UiBlock(props: UiBlockProps) {
               </If>
               <If when={problems().dropped.length > 0}>
                 <View class="mt-2">
-                  <NotDrawn source={props.source} errors={problems().dropped} partial />
+                  <NotDrawn source={props.source} errors={problems().dropped} unread={props.unreadExtensions} partial />
                 </View>
               </If>
               <If when={problems().unused.length > 0}>

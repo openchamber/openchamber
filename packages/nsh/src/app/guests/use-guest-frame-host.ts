@@ -81,7 +81,9 @@ import { useInputStore } from "@/sync/input-store";
 import { useSessionMessagesSelector, useSessionSelector, useSessionStatus } from "@/sync/sync-context";
 
 import { createGuestFrameChannel, framePortsOf, type FramePort, type GuestFrameReceived } from "../../host/guest-frame-channel";
+import { openGuestPageMessage } from "../../host/guest-frame-page";
 import type { PluginPaneProps } from "../../ui/plugin-pane";
+import { answerGuestBlock } from "./block-answer";
 import { readGuestFrameMessage } from "./read-message";
 import { guestHostDevice, guestHostFeatures, guestHostTheme } from "./ready-context";
 import { showGuestToast } from "./toast";
@@ -118,7 +120,7 @@ export function useGuestFrameHost(input: GuestFrameHostInput): GuestFrameHost {
     onStatusControls,
     statusDirectory,
     fileEditor,
-    pinnedDirectory,
+    pinnedDirectory, pinnedSessionId,
     popover,
     isActive,
     onPopoverClosed,
@@ -133,7 +135,7 @@ export function useGuestFrameHost(input: GuestFrameHostInput): GuestFrameHost {
     : surface === "status" && statusDirectory !== undefined ? statusDirectory ?? "" : effectiveDirectory);
   const statusContextKey = surface === "status" ? directory : null;
   const actionItem = backgroundAction?.item;
-  const currentSessionId = actionItem && "sessionId" in actionItem ? actionItem.sessionId : selectedSessionId;
+  const currentSessionId = actionItem && "sessionId" in actionItem ? actionItem.sessionId : pinnedSessionId ?? selectedSessionId;
   const session = useSessionSelector(currentSessionId, directory || undefined, frameSessionFields, sameFrameSessionFields);
   const sessionStatus = useSessionStatus(currentSessionId ?? "", directory || undefined);
   const contextReading = useSessionMessagesSelector(currentSessionId ?? "", directory || undefined, selectFrameContextReading, sameFrameContextReading);
@@ -176,6 +178,7 @@ export function useGuestFrameHost(input: GuestFrameHostInput): GuestFrameHost {
       directory: directory || null,
       session: baseSessionSnapshot,
       surface: headless && guest?.backgroundEntry ? "background" : surface,
+      block: block?.call,
       connection,
       settings: oauthStatus?.settings ?? {},
       item,
@@ -184,7 +187,7 @@ export function useGuestFrameHost(input: GuestFrameHostInput): GuestFrameHost {
       device,
     };
     return context;
-  }, [connection, currentTheme, device, pageColors, directory, guest?.backgroundEntry, guest?.storageId, headless, item, locale, oauthStatus, onStatusControls, popover, baseSessionSnapshot, surface]);
+  }, [block, connection, currentTheme, device, pageColors, directory, guest?.backgroundEntry, guest?.storageId, headless, item, locale, oauthStatus, onStatusControls, popover, baseSessionSnapshot, surface]);
   const hostState = useMemo<HostReadyContext>(() => ({ ...ready, session: sessionSnapshot }), [ready, sessionSnapshot]);
 
   const fileEditorEntry = surface === "file" && fileEditor
@@ -209,7 +212,9 @@ export function useGuestFrameHost(input: GuestFrameHostInput): GuestFrameHost {
   const channel = useMemo(() => createGuestFrameChannel(), []);
   const [attachedFrame, setAttachedFrame] = useState<((data: string) => void) | null>(null);
   const attachedRef = useRef<((data: string) => void) | null>(null);
-  const onMessageRef = useRef<((received: GuestFrameReceived) => void) | null>(null);
+  const retiredFrameRef = useRef<((data: string) => void) | null>(null);
+  const onRetiredRef = useRef<(() => void) | null>(null);
+  const onMessageRef = useRef<((received: GuestFrameReceived & { clicked?: boolean }) => void) | null>(null);
   const recoverRef = useRef(recoverExpiredNavigation);
   recoverRef.current = recoverExpiredNavigation;
   const readyRef = useRef(hostState);
@@ -252,6 +257,8 @@ export function useGuestFrameHost(input: GuestFrameHostInput): GuestFrameHost {
   onDismissRef.current = onDismiss;
   const onSessionStartedRef = useRef(onSessionStarted);
   onSessionStartedRef.current = onSessionStarted;
+  const blockRef = useRef(block);
+  blockRef.current = block;
   const onResizeRef = useRef(onResize);
   onResizeRef.current = onResize;
   const onStatusControlsRef = useRef(onStatusControls);
@@ -373,7 +380,7 @@ export function useGuestFrameHost(input: GuestFrameHostInput): GuestFrameHost {
       return !disposed && getRuntimeKey() === runtimeKey && catalog.runtimeKey === runtimeKey
         && catalog.status === "ready" && Boolean(current && installation && isGuestActive(current)
           && authorizationSignature(current) === installationAuthorization)
-        && attachedRef.current === ownerFrame
+        && attachedRef.current === ownerFrame && (ownerFrame === null || ownerFrame !== retiredFrameRef.current)
         && (!isActiveRef.current || isActiveRef.current())
         && (!backgroundAction || backgroundAction.isActive());
     };
@@ -418,6 +425,20 @@ export function useGuestFrameHost(input: GuestFrameHostInput): GuestFrameHost {
       if (!guestMay(currentGuest(), "shells")) throw new HostRequestError("NOT_GRANTED", NOT_GRANTED_MESSAGE);
     };
     const disabled = { ok: false as const, code: "DISABLED" as const, message: "This extension is disabled in Settings → Extensions." };
+
+    onRetiredRef.current = () => {
+      retiredFrameRef.current = attachedRef.current;
+      disposed = true;
+      frameDocumentRef.current = Symbol();
+      clearSubscriptions();
+      stopLateGenerateListening();
+      stopOauthPoll();
+      fileChannelRef.current?.disconnect();
+      unregisterResolverRef.current?.();
+      unregisterResolverRef.current = null;
+      for (const waiter of resolveWaitersRef.current.values()) waiter({ ok: false, reason: "unavailable" });
+      statusControls.dispose();
+    };
 
     onMessageRef.current = (received) => {
       const frame = attachedRef.current;
@@ -670,7 +691,7 @@ export function useGuestFrameHost(input: GuestFrameHostInput): GuestFrameHost {
         resize: (height) => {
           onResizeRef.current?.(height);
         },
-        answerBlock: () => Promise.reject(unsupported("This app cannot answer a block from an extension's page yet.")),
+        answerBlock: (text) => answerGuestBlock(blockRef.current, received.clicked, text),
         resolveResult: (id, payload: ResolveResultPayload) => {
           const waiter = resolveWaitersRef.current.get(id);
           if (!waiter) return;
@@ -695,6 +716,7 @@ export function useGuestFrameHost(input: GuestFrameHostInput): GuestFrameHost {
     return () => {
       disposed = true;
       onMessageRef.current = null;
+      onRetiredRef.current = null;
       statusControls.dispose();
       if (statusControlsRef.current === statusControls) statusControlsRef.current = null;
       clearSubscriptions();
@@ -764,9 +786,10 @@ export function useGuestFrameHost(input: GuestFrameHostInput): GuestFrameHost {
   }, [connectFileChannel, pushHostState, registerResolver, sendBackgroundAction]);
 
   const onMessage = useCallback((data: string) => {
-    const received = channel.receive(data);
-    if (received) onMessageRef.current?.(received);
-  }, [channel]);
+    const opened = openGuestPageMessage(channel.receive(data), { srcDoc });
+    if (opened === "retired") onRetiredRef.current?.();
+    else if (opened) onMessageRef.current?.(opened);
+  }, [channel, srcDoc]);
 
   return useMemo(
     () => ({ src, srcDoc, instanceKey: frameKey, status: frameStatus, retry: retryFrame, guestActive: guestEnabled, attach, onLoad, onMessage }),

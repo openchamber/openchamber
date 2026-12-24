@@ -1,6 +1,5 @@
 import { cleanup, effect, signal, Text, untracked, View } from "nsh";
-import { EMPTY_GUEST_CONNECTION, type HostReadyContext } from "@openchamber/sdk";
-import { guestMessageSchema } from "@openchamber/sdk/schemas";
+import { EMPTY_GUEST_CONNECTION, OPENCHAMBER_SDK_API_VERSION, OPENCHAMBER_SDK_CHANNEL, type HostReadyContext } from "@openchamber/sdk";
 
 import { useChatSessionSelection } from "@/components/chat/chatColumnSession";
 import { useThemeSystem } from "@/contexts/useThemeSystem";
@@ -10,13 +9,14 @@ import { copyTextToClipboard } from "@/lib/clipboard";
 import { useTabletLayout } from "@/lib/device";
 import { guestMay, isGuestActive } from "@/lib/guests/capabilities";
 import { createGuestFrameSubscriptions } from "@/lib/guests/frame-subscriptions";
-import { guestSessionModelId, pushGuestHostState, toGuestSessionSnapshot } from "@/lib/guests/host-bridge";
+import { buildSessionMessage, guestSessionModelId, pushGuestHostState, toGuestSessionSnapshot } from "@/lib/guests/host-bridge";
 import { answerMachineGuest } from "@/lib/guests/machine-bridge";
-import { loadMachineGuestDocument } from "@/lib/guests/machine-client";
-import { machineGuestOfMode, useMachineGuest } from "@/lib/guests/machine-store";
+import { loadMachineGuestDocument, machineFrameMessageSchema } from "@/lib/guests/machine-client";
+import { machineGuestOfMode, machineGuestReads, useMachineGuest } from "@/lib/guests/machine-store";
 import { useI18n } from "@/lib/i18n/useI18n";
 import { machinePathOf, nodeDirectoryKey, nodeIdOfLocation } from "@/lib/locations/location";
 import { isNodeUnreachable, useNodeMark } from "@/lib/locations/nodes-store";
+import { subscribeOpenchamberEvents } from "@/lib/openchamberEvents";
 import { getRuntimeKey, subscribeRuntimeEndpointWillChange } from "@/lib/runtime-switch";
 import { isMobileSurfaceRuntime } from "@/lib/runtimeSurface";
 import { machinePluginMode } from "@/lib/surfaces/modes";
@@ -25,24 +25,35 @@ import { useSessionStatus } from "@/sync/sync-context";
 
 import { createGuestFrameChannel } from "../../host/guest-frame-channel";
 import { t } from "../../lib/i18n";
+import { memo } from "../../state/bind";
 import { useHook } from "../../state/hooks/use-hook";
 import { Button } from "../../ui/button";
 import { cx } from "../../ui/class-names";
 import { GuestFrameView } from "../../ui/guest-frame-view";
+import type { PluginPaneProps } from "../../ui/plugin-pane";
 import { guestHostDevice, guestHostTheme } from "./ready-context";
 import { showGuestToast } from "./toast";
 
-type MachineGuestPaneProps = { nodeId: string; guestId: string; active: boolean; testID?: string };
+type MachineGuestPaneProps = Pick<PluginPaneProps, "block" | "onResize" | "pinnedDirectory" | "pinnedSessionId" | "testID"> & {
+  nodeId: string;
+  guestId: string;
+  active: boolean;
+};
 
-function useMachineGuestContext(nodeId: string, guestId: string) {
+const sameExceptSession = (a: HostReadyContext, b: HostReadyContext) =>
+  JSON.stringify({ ...a, session: null }) === JSON.stringify({ ...b, session: null });
+
+function useMachineGuestContext({ nodeId, guestId, block, pinnedDirectory, pinnedSessionId }: MachineGuestPaneProps) {
   const guest = useMachineGuest(nodeId, guestId);
   const mark = useNodeMark(nodeId);
   const { currentTheme } = useThemeSystem();
   const colors = usePageColors();
   const tablet = useTabletLayout().enabled;
   const { locale } = useI18n();
-  const folder = useEffectiveDirectory() ?? null;
-  const { sessionId } = useChatSessionSelection();
+  const windowFolder = useEffectiveDirectory() ?? null;
+  const folder = pinnedDirectory ?? windowFolder;
+  const { sessionId: selectedSession } = useChatSessionSelection();
+  const sessionId = pinnedSessionId ?? selectedSession;
   const session = useGlobalSessionsStore((state) => sessionId ? state.entityById.get(sessionId) : undefined);
   const status = useSessionStatus(sessionId ?? "", session?.directory);
   const ready: HostReadyContext | null = folder && nodeIdOfLocation(folder) === nodeId ? {
@@ -59,7 +70,8 @@ function useMachineGuestContext(nodeId: string, guestId: string) {
         busy: status?.type === "busy" || status?.type === "retry",
       })
       : null,
-    surface: "panel",
+    surface: block ? "block" : "panel",
+    block: block?.call,
     connection: EMPTY_GUEST_CONNECTION,
     settings: {},
     item: null,
@@ -69,25 +81,32 @@ function useMachineGuestContext(nodeId: string, guestId: string) {
 }
 
 export function MachineGuestPane(props: MachineGuestPaneProps) {
-  const useContext = () => useMachineGuestContext(props.nodeId, props.guestId);
+  const useContext = () => useMachineGuestContext(props);
   const context = useHook(useContext);
   const attempt = signal(0);
   const retry = () => attempt.update((value) => value + 1);
+  const ready = memo(() => context().ready, (a, b) => JSON.stringify(a) === JSON.stringify(b));
+  const instance = () => {
+    const guest = context().guest;
+    const entry = guest ? props.block?.entry ?? guest.entry : undefined;
+    const key = JSON.stringify([getRuntimeKey(), props.nodeId, props.guestId, guest?.storageId, entry, guest?.version, guest?.revision, attempt()]);
+    return { key, name: guest?.name ?? "", entry: entry ?? null };
+  };
 
   return (
-    <Each of={[{
-      key: JSON.stringify([getRuntimeKey(), props.nodeId, props.guestId, context().guest?.entry, context().guest?.version, context().guest?.revision, attempt()]),
-      guest: context().guest,
-    }]} key={(instance) => instance.key}>
-      {(instance) => {
-        const { guest } = untracked(instance);
+    <Each of={[instance()]} key={(shown) => shown.key}>
+      {(shown) => {
+        const { key, name, entry } = untracked(shown);
         return <MachineFrame
           nodeId={props.nodeId}
           guestId={props.guestId}
-          name={guest?.name ?? ""}
-          entry={guest?.entry ?? null}
+          name={name}
+          entry={entry}
+          documentKey={key}
+          block={props.block}
+          onResize={props.onResize}
           active={props.active}
-          ready={context().ready}
+          ready={ready()}
           mark={context().mark}
           retry={retry}
           testID={props.testID}
@@ -100,11 +119,13 @@ export function MachineGuestPane(props: MachineGuestPaneProps) {
 function MachineFrame(props: MachineGuestPaneProps & {
   name: string;
   entry: string | null;
+  documentKey: string;
   mark: ReturnType<typeof useNodeMark>;
   ready: HostReadyContext | null;
   retry: () => void;
 }) {
   const { nodeId, guestId, entry } = props;
+  const inBlock = untracked(() => props.block !== undefined);
   const mode = machinePluginMode(nodeId, guestId);
   const page = signal<{ status: "ready"; html: string } | { status: "failed" } | null>(null);
   const abort = new AbortController();
@@ -113,6 +134,8 @@ function MachineFrame(props: MachineGuestPaneProps & {
   const offline = () => isNodeUnreachable(props.mark);
   let sender: ((data: string) => void) | null = null;
   let loaded = false;
+  let listening = false;
+  let pushed: HostReadyContext | null = null;
   let document = Symbol();
   let retriedAfterOffline = false;
   const close = () => {
@@ -129,22 +152,31 @@ function MachineFrame(props: MachineGuestPaneProps & {
     close();
   });
   if (entry) {
-    void loadMachineGuestDocument(nodeId, guestId, entry, abort.signal).then(
+    void loadMachineGuestDocument(nodeId, guestId, entry, abort.signal, inBlock ? JSON.stringify([machineGuestReads(nodeId), props.documentKey]) : undefined).then(
       (html) => { if (!abort.signal.aborted) page.set({ status: "ready", html }); },
       () => { if (!abort.signal.aborted) page.set({ status: "failed" }); },
     );
   }
   const currentGuest = () => machineGuestOfMode(mode);
-  const isOpen = () => {
-    if (abort.signal.aborted || sender === null || !props.active || props.ready === null) return false;
+  const isOpen = () => !abort.signal.aborted && sender !== null && props.active && props.ready !== null;
+  const isActive = () => {
     const guest = currentGuest();
     return guest !== null && isGuestActive(guest);
   };
   const pushState = () => {
     const ready = props.ready;
-    if (ready && isOpen()) pushGuestHostState(channel.post, ready, ready.directory);
+    if (!ready || !isOpen()) return;
+    const before = pushed;
+    pushed = listening ? ready : null;
+    if (before && listening && sameExceptSession(before, ready)) channel.post(buildSessionMessage(ready.session));
+    else pushGuestHostState(channel.post, ready, ready.directory);
   };
   effect(pushState);
+  const stopEvents = subscribeOpenchamberEvents((event) => {
+    if (event.type !== "node-guest-service-event" || event.nodeId !== nodeId || event.guestId !== guestId || !untracked(isOpen)) return;
+    channel.post({ channel: OPENCHAMBER_SDK_CHANNEL, v: OPENCHAMBER_SDK_API_VERSION, type: "service-event", payload: { topic: event.topic, data: event.data } });
+  });
+  cleanup(stopEvents);
   effect(() => {
     if (page()?.status !== "failed") return;
     if (offline()) retriedAfterOffline = true;
@@ -156,10 +188,12 @@ function MachineFrame(props: MachineGuestPaneProps & {
       {(() => {
         const current = page();
         if (current?.status !== "ready") {
-          const failed = current?.status === "failed";
+          const unreachable = inBlock && offline();
+          const failed = current?.status === "failed" && !unreachable;
+          const waiting = unreachable ? t("chat.chatInput.machines.unavailableShort", { machine: props.mark?.name ?? "" }) : t("common.loading");
           return (
             <View class="h-full flex-row items-center justify-center gap-3 px-6 text-muted-foreground">
-              <Text>{t(failed ? "contextPanel.plugin.loadFailed" : "common.loading")}</Text>
+              <Text>{failed ? t(inBlock ? "contextPanel.plugin.blockLoadFailed" : "contextPanel.plugin.loadFailed") : waiting}</Text>
               {failed ? <Button variant="outline" size="sm" label={t("terminalView.actions.tryAgain")} onPress={props.retry} /> : null}
             </View>
           );
@@ -169,7 +203,7 @@ function MachineFrame(props: MachineGuestPaneProps & {
             name={props.name}
             source={{ kind: "document", html: current.html }}
             testID={props.testID}
-            class={cx("h-full w-full min-h-0 min-w-0 overflow-hidden bg-surface-background", !props.active && "pointer-events-none opacity-0")}
+            class={cx("h-full w-full min-h-0 min-w-0 overflow-hidden", inBlock ? "bg-transparent" : "bg-surface-background", !props.active && "pointer-events-none opacity-0")}
             onError={() => page.set({ status: "failed" })}
             bridge={{
               attach: (next) => {
@@ -190,9 +224,12 @@ function MachineFrame(props: MachineGuestPaneProps & {
                 const received = channel.receive(data);
                 if (!received) return;
                 for (const port of received.ports) port.close();
-                const parsed = guestMessageSchema.safeParse(received.data);
+                const parsed = machineFrameMessageSchema.safeParse(received.data);
                 if (!parsed.success || !isOpen()) return;
-                if (parsed.data.type === "hello") {
+                const { message, clicked } = parsed.data;
+                if (message.type === "hello") {
+                  listening = true;
+                  pushed = null;
                   document = Symbol();
                   subscriptions.clearSubscriptions();
                   pushState();
@@ -201,20 +238,22 @@ function MachineFrame(props: MachineGuestPaneProps & {
                 const owner = document;
                 const isCurrent = () => owner === document && isOpen();
                 const post = (message: Parameters<typeof channel.post>[0]) => { if (isCurrent()) channel.post(message); };
-                void answerMachineGuest(parsed.data, {
+                void answerMachineGuest(message, {
                   nodeId,
                   guestId,
                   subscriptions,
                   post,
                   isOpen: isCurrent,
-                  isActive: isCurrent,
+                  isActive,
                   copy: copyTextToClipboard,
                   toast: (request, owner, from) => showGuestToast(request, owner, (key) => t(key), from),
                   directory: () => {
                     const directory = props.ready?.directory;
                     return directory ? nodeDirectoryKey(nodeId, directory) : null;
                   },
-                  clicked: false,
+                  clicked,
+                  answerBlock: props.block?.answer,
+                  resize: props.onResize,
                   maySeeSessions: () => guestMay(currentGuest(), "sessions"),
                 }).then((reply) => { if (reply) post(reply); });
               },
@@ -222,7 +261,7 @@ function MachineFrame(props: MachineGuestPaneProps & {
           />
         );
       })()}
-      {offline() && props.active ? (
+      {offline() && props.active && !inBlock ? (
         <View class="pointer-events-none absolute inset-0 items-center justify-end bg-surface-background/70 p-4">
           <Text class="rounded-md bg-surface-elevated px-3 py-2 text-foreground">
             {t("chat.chatInput.machines.unavailableShort", { machine: props.mark?.name ?? "" })}
