@@ -62,7 +62,7 @@ describe('label writes over a list', () => {
 
     test('a close or merge through the app ends the hold, so a filtered list drops the item', () => {
         const item = { ...reference(8, ['bug']), url: 'https://git.example.com/acme/app/issues/8-forget' };
-        recordLabelWrite(item, [{ name: 'bug' }, { name: 'docs' }], { listKey: 'list', index: 0 }, Date.now());
+        recordLabelWrite(item, [{ name: 'bug' }, { name: 'docs' }], { listKey: 'list', index: 0 });
         const options = { listKey: 'list', filterLabels: ['bug'], restore: keep, now: Date.now() + 1_000 };
         const before = readWrites();
         expect(reconcileLabelWrites([], before, options).map((entry) => entry.number)).toEqual([8]);

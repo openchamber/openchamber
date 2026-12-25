@@ -467,16 +467,13 @@ const RepositoryPreview: React.FC<{
             markSaving(key, false);
         }
     };
-    const onEditorKeyDown = (event: React.KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+    const onEditorKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
         event.stopPropagation();
         if (isIMECompositionEvent(event)) return;
         if (event.key === 'Escape') {
             event.preventDefault();
             cancelEditing();
-        } else if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
-            event.preventDefault();
-            void saveText();
-        } else if (event.key === 'Enter' && event.currentTarget instanceof HTMLInputElement) {
+        } else if (event.key === 'Enter') {
             event.preventDefault();
             void saveText();
         }
@@ -570,10 +567,7 @@ const RepositoryPreview: React.FC<{
                                 dir="auto"
                                 inputSize="compact"
                                 value={editing.title}
-                                onChange={(event) => {
-                                    if (!editing) return;
-                                    editDraft({ title: event.target.value, body: editing.body });
-                                }}
+                                onChange={(event) => editDraft({ title: event.target.value, body: editing.body })}
                                 onKeyDown={onEditorKeyDown}
                                 aria-label={t('sourceBoard.edit.title')}
                                 placeholder={t('sourceBoard.edit.title')}
@@ -689,10 +683,7 @@ const RepositoryPreview: React.FC<{
                     <>
                         <ReferenceMarkdownEditor
                             value={editing.body}
-                            onChange={(text) => {
-                                if (!editing) return;
-                                editDraft({ title: editing.title, body: text });
-                            }}
+                            onChange={(text) => editDraft({ title: editing.title, body: text })}
                             onSubmit={() => void saveText()}
                             onCancel={cancelEditing}
                             placeholder={t('sourceBoard.edit.body')}
@@ -800,7 +791,7 @@ const TrackerPreview: React.FC<{
                 context: null,
                 location: null,
             }));
-            return newestFirst ? sortCommentsByTime(items, true) : items;
+            return newestFirst ? sortCommentsByTime(items) : items;
         }),
         [detail, newestFirst],
     );

@@ -32,10 +32,9 @@ describe('reference timeline', () => {
     expect(newestFirstTimeline(buildReferenceTimeline(comments, commits)).map((entry) => entry.key)).toEqual(['note', 'commit:a', 'undated']);
   });
 
-  test('sorts comments by time in the asked direction, with undated ones last', () => {
+  test('sorts comments newest first, with undated ones last', () => {
     const comments = [comment('undated', null), comment('newest', '2026-10-03T09:00:00Z'), comment('oldest', '2026-10-01T09:00:00Z')];
-    expect(sortCommentsByTime(comments).map((entry) => entry.key)).toEqual(['oldest', 'newest', 'undated']);
-    expect(sortCommentsByTime(comments, true).map((entry) => entry.key)).toEqual(['newest', 'oldest', 'undated']);
+    expect(sortCommentsByTime(comments).map((entry) => entry.key)).toEqual(['newest', 'oldest', 'undated']);
   });
 
   test('newest first mirrors the grouped timeline, its commit groups newest first', () => {
