@@ -340,17 +340,11 @@ describe('gatekeeper program', () => {
       expect((await decisionFor('blocked.test')).decision).toMatch(/^deny:unresolved:/);
     });
 
-    it('resolves the name itself before it decides anything about the address', async () => {
+    it('allows port 443 only here too, so a space can attack nothing else from the user\'s address', async () => {
       // The two halves of the rebinding defence are covered apart: that a name passes the name
       // rules and is then resolved, and that the resolved address is judged. Both are below,
       // against the rules directly. The join, a public name that resolves to 127.0.0.1, needs a
       // resolver that answers, so it lives in the escape suite with `localtest.me`.
-      const at = await journalMark();
-      await tunnelTo('blocked.test:443');
-      expect(await decisionFor('blocked.test', at)).toMatchObject({ decision: expect.stringMatching(/^deny:unresolved:/) });
-    });
-
-    it('allows port 443 only here too, so a space can attack nothing else from the user\'s address', async () => {
       // `.test` never resolves, so 443 comes back as the decision after the name and port rules
       // have passed. Every other port is refused before any of that.
       const at = await journalMark();
@@ -982,18 +976,6 @@ describe('gatekeeper program', () => {
       expect((await control('POST', '/network')).status).toBe(400);
       expect((await control('GET', '/health')).status).toBe(200);
     });
-
-    it('records a connection that was allowed and did not happen, apart from a refusal', async () => {
-      // 198.51.100.0/24 is documentation space: allowed by every rule here, and nothing answers.
-      // The corridor's own connect timeout ends it, so this waits for the record, not the socket.
-      await control('POST', '/network', { mode: 'open', domains: [] });
-      const at = await journalMark();
-      connect('CONNECT one.example.test:443 HTTP/1.1', { keepOpen: true, wait: 500 });
-      const decision = await decisionFor('one.example.test', at);
-      // It never resolves here, so what is recorded is the refusal that follows the name rules.
-      // The failure record is covered where a host does resolve: the escape suite.
-      expect(decision.decision).toMatch(/^deny:unresolved:/);
-    }, 30_000);
 
     it('keeps the journal readable however long the space makes its request targets', async () => {
       // A plain proxy request carries its target in the request line, up to the 16 KiB header cap.

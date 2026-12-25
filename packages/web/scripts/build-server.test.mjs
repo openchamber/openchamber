@@ -135,7 +135,6 @@ test('settings helpers imports from the packed @openchamber/web tarball without 
     normalizeManagedRemoteTunnelHostname: (value) => value,
     normalizeManagedRemoteTunnelPresets: () => undefined,
     normalizeManagedRemoteTunnelPresetTokens: () => undefined,
-    sanitizeTypographySizesPartial: () => undefined,
     normalizeStringArray: (input) => input,
     sanitizeModelRefs: () => undefined,
     sanitizeSkillCatalogs: () => undefined,
