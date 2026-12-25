@@ -1,0 +1,355 @@
+--- a/crates/nsh-platform-macos/Cargo.toml
++++ b/crates/nsh-platform-macos/Cargo.toml
+@@ -226,6 +226,10 @@ features = [
+     "NSTextFieldCell",
+     "NSTextInputClient",
+     "NSTextInputContext",
++    "NSTextElement",
++    "NSTextLayoutFragment",
++    "NSTextLayoutManager",
++    "NSTextRange",
+     "NSTextStorage",
+     "NSTextView",
+     "NSToolbar",
+--- a/crates/nsh-platform-macos/src/text_decorations.rs
++++ b/crates/nsh-platform-macos/src/text_decorations.rs
+@@ -40,11 +40,11 @@ use nsh_core::{
+ };
+ use objc2::{
+     AnyThread, ClassType, msg_send,
+-    rc::Retained,
++    rc::{Retained, Weak},
+     runtime::{AnyClass, AnyObject, Bool},
+ };
+ use objc2_app_kit::{
+-    NSBezierPath, NSColor, NSFont, NSFontAttributeName, NSForegroundColorAttributeName, NSImage,
++    NSBezierPath, NSTextLayoutFragment, NSColor, NSFont, NSFontAttributeName, NSForegroundColorAttributeName, NSImage,
+     NSKernAttributeName,
+     NSStrikethroughStyleAttributeName, NSTextInputClient, NSTextView,
+     NSUnderlineStyleAttributeName,
+@@ -67,8 +67,9 @@ pub(crate) struct Decor {
+     /// The storage ranges given a font or a kern of a decoration's, reset
+     /// to the input's before the next list applies.
+     fonts: RefCell<Vec<NSRange>>,
+-    /// The validator is installed on the view's text layout manager.
+-    validating: Cell<bool>,
++    /// The text layout manager the validator is installed on. An input that
++    /// changes between one line and several gets a new view with its own.
++    validating: RefCell<Weak<AnyObject>>,
+     /// The width of the text its chips were last fitted to.
+     fitted: Cell<CGFloat>,
+     /// What the mouse is over, and went down on.
+@@ -142,6 +143,11 @@ pub(crate) fn apply(view: &NSTextView, decor: &Decor, base: &Base) {
+         unsafe {
+             let all: Retained<AnyObject> = msg_send![&*content, documentRange];
+             let _: () = msg_send![&*manager, invalidateRenderingAttributesForTextRange: &*all];
++            // The paragraphs are views of their own: displaying the text view
++            // draws its fills only, and a paragraph nobody edited keeps the
++            // colors of the list before until the viewport is laid out.
++            let viewport: Retained<AnyObject> = msg_send![&*manager, textViewportLayoutController];
++            let _: () = msg_send![&*viewport, layoutViewport];
+         }
+     }
+     view.setNeedsDisplay(true);
+@@ -216,15 +222,16 @@ unsafe fn text_range(content: &AnyObject, start: usize, end: usize) -> Option<Re
+     }
+ }
+ 
+-/// Installs, once per view, the validator that gives each fragment TextKit
++/// Installs, once per layout manager, the validator that gives each fragment TextKit
+ /// 2 lays out the rendering attributes of the decorations over it.
+ fn install_validator(view: &NSTextView, decor: &Decor) {
+-    if decor.validating.get() {
+-        return;
+-    }
+     let Some((manager, _)) = text_kit_2(view) else {
+         return;
+     };
++    let installed = decor.validating.borrow().load();
++    if installed.is_some_and(|on| std::ptr::eq(&*on, &*manager)) {
++        return;
++    }
+     let state = Rc::downgrade(&decor.state);
+     let block = RcBlock::new(move |manager: NonNull<AnyObject>, fragment: NonNull<AnyObject>| {
+         let Some(state) = state.upgrade() else {
+@@ -237,7 +244,7 @@ fn install_validator(view: &NSTextView, decor: &Decor) {
+     });
+     // SAFETY: the property copies the block; on the main thread.
+     let _: () = unsafe { msg_send![&*manager, setRenderingAttributesValidator: &*block] };
+-    decor.validating.set(true);
++    *decor.validating.borrow_mut() = Weak::from_retained(&manager);
+ }
+ 
+ /// Sets the rendering attributes of `fragment` from `list`.
+@@ -377,8 +384,28 @@ fn apply_fonts(view: &NSTextView, decor: &Decor, base: &Base) {
+             None => f64::from(d.space_after),
+         };
+         if room != 0.0 {
+-            let last = NSRange::new(range.location + range.length - 1, 1);
+-            kerns.push((last, base.kern.unwrap_or(0.0) + room));
++            let end = range.location + range.length;
++            let mut at = NSRange::new(end - 1, 1);
++            // The insertion point after a line's last letter leaves out that
++            // letter's kern, and one before another letter stands in its
++            // middle. Under a chip's label the letter before the last has it.
++            if d.label.is_some() {
++                let text = storage.string();
++                let mut next = text.rangeOfComposedCharacterSequenceAtIndex(end - 1);
++                // A space can hang past the line's edge with its kern, and
++                // then the chip does not wrap.
++                while next.location > range.location {
++                    next = text.rangeOfComposedCharacterSequenceAtIndex(next.location - 1);
++                    if next.location < range.location {
++                        break;
++                    }
++                    if !char::from_u32(u32::from(text.characterAtIndex(next.location))).is_some_and(char::is_whitespace) {
++                        at = next;
++                        break;
++                    }
++                }
++            }
++            kerns.push((at, base.kern.unwrap_or(0.0) + room));
+         }
+     }
+     let old: Vec<NSRange> = decor.fonts.borrow_mut().drain(..).collect();
+@@ -523,6 +550,13 @@ fn pieces<'a>(
+                 msg_send![&*manager, enumerateTextSegmentsInRange: &*range, type: 0isize, options: 0usize, usingBlock: &*block]
+             };
+         }
++        if d.label.is_some() {
++            // A chip is drawn once, where its room is. TextKit 2 can give a
++            // line's last range twice, and a range broken over two lines a
++            // frame without the room.
++            let room = frames.iter().copied().reduce(|a, b| if b.size.width > a.size.width { b } else { a });
++            frames = room.into_iter().collect();
++        }
+         for (i, frame) in frames.into_iter().enumerate() {
+             let first = i == 0;
+             let mut rect = NSRect::new(
+@@ -565,20 +599,51 @@ fn pieces<'a>(
+     out
+ }
+ 
+-/// Draws the fills of the decorations shown in `rect` under the text of
++/// What is drawn of an input's decorations at once. A text view's selection
++/// lies over its background and under its text.
++#[derive(Clone, Copy, PartialEq)]
++pub(crate) enum Fills {
++    /// Those under the selection: the fills behind the text.
++    Behind,
++    /// Those over it: the chips that stand in the text's place, in one
++    /// paragraph's UTF-16 offsets.
++    Chips(usize, usize),
++}
++
++/// The UTF-16 offsets of the paragraph `fragment` of `view` lays out.
++pub(crate) fn fragment_offsets(view: &NSTextView, fragment: &NSTextLayoutFragment) -> Option<(usize, usize)> {
++    let (_, content) = text_kit_2(view)?;
++    // SAFETY: a fragment of this view's text, on the main thread.
++    unsafe {
++        let range: Retained<AnyObject> = msg_send![fragment, rangeInElement];
++        let from: Retained<AnyObject> = msg_send![&*range, location];
++        let to: Retained<AnyObject> = msg_send![&*range, endLocation];
++        Some((offset_of(&content, &from), offset_of(&content, &to)))
++    }
++}
++
++/// Draws the `fills` of the decorations shown in `rect` under the text of
+ /// `view`.
+ pub(crate) fn draw_fills(
+     view: &NSTextView,
+     decor: &Decor,
++    fills: Fills,
+     rect: NSRect,
+     base_font: impl FnOnce() -> Retained<NSFont>,
+ ) {
+     let list = decor.list();
+-    if !list.iter().any(has_fill) {
++    let wanted = |d: &InputDecoration| {
++        has_fill(d)
++            && match fills {
++                Fills::Behind => d.label.is_none(),
++                Fills::Chips(from, to) => d.label.is_some() && (d.start as usize) < to && d.end as usize > from,
++            }
++    };
++    if !list.iter().any(wanted) {
+         return;
+     }
+     let base_font = base_font();
+-    for piece in pieces(view, &list, &base_font, has_fill) {
++    for piece in pieces(view, &list, &base_font, wanted) {
+         let (d, r) = (piece.decoration, piece.rect);
+         if r.origin.y > rect.origin.y + rect.size.height || r.origin.y + r.size.height < rect.origin.y {
+             continue;
+--- a/crates/nsh-platform-macos/src/text_input.rs
++++ b/crates/nsh-platform-macos/src/text_input.rs
+@@ -84,8 +84,9 @@ use objc2_app_kit::{
+     NSKernAttributeName, NSLineBreakMode, NSMutableParagraphStyle, NSParagraphStyle,
+     NSParagraphStyleAttributeName, NSPasteboard, NSResponder, NSScrollElasticity, NSScrollView,
+     NSSecureTextField, NSSecureTextFieldCell, NSSpellChecker, NSText, NSTextAlignment,
+-    NSTextDelegate, NSTextField, NSTextFieldCell, NSTextFieldDelegate, NSTextInputClient,
+-    NSTextStorage, NSTextStorageDelegate, NSTextStorageEditActions, NSTextView, NSTextViewDelegate,
++    NSTextDelegate, NSTextElement, NSTextField, NSTextFieldCell, NSTextFieldDelegate,
++    NSTextInputClient, NSTextLayoutFragment, NSTextLayoutManager, NSTextLayoutManagerDelegate,
++    NSTextLocation, NSTextStorage, NSTextStorageDelegate, NSTextStorageEditActions, NSTextView, NSTextViewDelegate,
+     NSValidatedUserInterfaceItem, NSView, NSWritingDirection,
+ };
+ use objc2_core_foundation::{CGAffineTransform, CGFloat, CGPoint, CGRect, CGSize};
+@@ -1818,23 +1819,19 @@ define_text_view!(
+     unsafe impl NSObjectProtocol for TextArea {}
+ 
+     impl TextArea {
+-        /// Its text drawn as a text of the input's style ([`draw_like_texts`]).
+-        #[unsafe(method(drawRect:))]
+-        fn draw_rect(&self, rect: NSRect) {
+-            let antialiased = self.ivars().get().is_some_and(draws_antialiased);
+-            draw_like_texts(antialiased, || {
+-                // SAFETY: NSTextView's own method.
+-                let _: () = unsafe { msg_send![super(self), drawRect: rect] };
+-            });
+-        }
+-
+         /// The fills of the text's decorations, under its text.
+         #[unsafe(method(drawViewBackgroundInRect:))]
+         fn draw_background(&self, rect: NSRect) {
+             // SAFETY: NSTextView's own method.
+             let _: () = unsafe { msg_send![super(self), drawViewBackgroundInRect: rect] };
+             if let Some(input) = self.ivars().get().and_then(|cx| cx.input.upgrade()) {
+-                crate::text_decorations::draw_fills(self, &input.decor, rect, || input.decor_base().font);
++                crate::text_decorations::draw_fills(
++                    self,
++                    &input.decor,
++                    crate::text_decorations::Fills::Behind,
++                    rect,
++                    || input.decor_base().font,
++                );
+             }
+         }
+ 
+@@ -2502,7 +2499,12 @@ fn draw_like_texts(antialiased: bool, draw: impl FnOnce()) {
+     let Some(cx) = objc2_app_kit::NSGraphicsContext::currentContext().map(|g| g.CGContext()) else {
+         return draw();
+     };
+-    let c = Some(&*cx);
++    draw_like_texts_in(&cx, antialiased, draw);
++}
++
++/// [`draw_like_texts`] for a drawing that goes into `cx`.
++fn draw_like_texts_in(cx: &CGContext, antialiased: bool, draw: impl FnOnce()) {
++    let c = Some(cx);
+     CGContext::save_g_state(c);
+     if antialiased {
+         CGContext::set_should_smooth_fonts(c, false);
+@@ -2515,6 +2517,77 @@ fn draw_like_texts(antialiased: bool, draw: impl FnOnce()) {
+     CGContext::restore_g_state(c);
+ }
+ 
++define_class!(
++    /// A paragraph of a multiline input: its text drawn as a text of the
++    /// input's style ([`draw_like_texts`]). The text view itself must not
++    /// override `drawRect:`: AppKit gives a view that does TextKit 1, which
++    /// has no decorations (`text_decorations`).
++    #[unsafe(super(NSTextLayoutFragment, NSObject))]
++    #[ivars = Ctx]
++    #[name = "NshInputTextFragment"]
++    struct TextFragment;
++
++    impl TextFragment {
++        #[unsafe(method(drawAtPoint:inContext:))]
++        fn draw_at_point(&self, point: CGPoint, context: &CGContext) {
++            draw_like_texts_in(context, draws_antialiased(self.ivars()), || {
++                self.draw_chips(point, context);
++                // SAFETY: NSTextLayoutFragment's own method.
++                let _: () = unsafe { msg_send![super(self), drawAtPoint: point, inContext: context] };
++            });
++        }
++
++        /// The whole paragraph: a chip stands over letters that leave no
++        /// marks, which AppKit makes no room to draw for.
++        #[unsafe(method(renderingSurfaceBounds))]
++        fn rendering_surface_bounds(&self) -> CGRect {
++            // SAFETY: NSTextLayoutFragment's own method.
++            let own: CGRect = unsafe { msg_send![super(self), renderingSurfaceBounds] };
++            let size = self.layoutFragmentFrame().size;
++            let left = own.origin.x.min(0.0);
++            let top = own.origin.y.min(0.0);
++            let right = (own.origin.x + own.size.width).max(size.width);
++            let bottom = (own.origin.y + own.size.height).max(size.height);
++            CGRect::new(CGPoint::new(left, top), CGSize::new(right - left, bottom - top))
++        }
++    }
++);
++
++impl TextFragment {
++    /// The chips of this paragraph, over the selection, which would cover
++    /// them in the text view's background.
++    fn draw_chips(&self, point: CGPoint, context: &CGContext) {
++        let Some(input) = self.ivars().input.upgrade() else {
++            return;
++        };
++        let view = match input.editor.try_borrow().as_deref() {
++            Ok(Editor::Area { view, .. }) => view.clone(),
++            _ => return,
++        };
++        let Some((from, to)) = crate::text_decorations::fragment_offsets(&view, self) else {
++            return;
++        };
++        let origin = view.textContainerOrigin();
++        let mut frame = self.layoutFragmentFrame();
++        frame.origin.x += origin.x;
++        frame.origin.y += origin.y;
++        let own = objc2_app_kit::NSGraphicsContext::currentContext();
++        let gc = objc2_app_kit::NSGraphicsContext::graphicsContextWithCGContext_flipped(context, true);
++        objc2_app_kit::NSGraphicsContext::setCurrentContext(Some(&gc));
++        CGContext::save_g_state(Some(context));
++        CGContext::translate_ctm(Some(context), point.x - frame.origin.x, point.y - frame.origin.y);
++        crate::text_decorations::draw_fills(
++            &view,
++            &input.decor,
++            crate::text_decorations::Fills::Chips(from, to),
++            frame,
++            || input.decor_base().font,
++        );
++        CGContext::restore_g_state(Some(context));
++        objc2_app_kit::NSGraphicsContext::setCurrentContext(own.as_deref());
++    }
++}
++
+ define_class!(
+     /// A multiline input's placeholder, a label under its text view in its
+     /// [`InputPad`]: its text drawn as a text of the input's style
+@@ -3150,6 +3223,24 @@ define_class!(
+         }
+     }
+ 
++    unsafe impl NSTextLayoutManagerDelegate for InputDelegate {
++        #[unsafe(method_id(textLayoutManager:textLayoutFragmentForLocation:inTextElement:))]
++        fn text_fragment(
++            &self,
++            _manager: &NSTextLayoutManager,
++            _location: &ProtocolObject<dyn NSTextLocation>,
++            element: &NSTextElement,
++        ) -> Retained<NSTextLayoutFragment> {
++            let this = TextFragment::alloc().set_ivars(self.ivars().clone());
++            let range = element.elementRange();
++            // SAFETY: NSTextLayoutFragment's designated initializer.
++            let fragment: Retained<TextFragment> = unsafe {
++                msg_send![super(this), initWithTextElement: element, range: range.as_deref()]
++            };
++            Retained::into_super(fragment)
++        }
++    }
++
+     unsafe impl NSControlTextEditingDelegate for InputDelegate {
+         #[unsafe(method(controlTextDidChange:))]
+         fn control_text_did_change(&self, _notification: &NSNotification) {
+@@ -3913,6 +4004,9 @@ fn new_editor(
+             container.setContainerSize(CGSize::new(size.width, CGFloat::MAX));
+         }
+         view.setDelegate(Some(ProtocolObject::from_ref(delegate)));
++        if let Some(manager) = view.textLayoutManager() {
++            manager.setDelegate(Some(ProtocolObject::from_ref(delegate)));
++        }
+         scroller.setDocumentView(Some(&view));
+         // Scrolling the text moves the caret (`onSelectionChange`).
+         // SAFETY: a scroll view's clip view (an `NSView`), always present.
