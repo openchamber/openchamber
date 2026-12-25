@@ -851,7 +851,7 @@ const normalizeStartRef = (value: string | null | undefined) => {
 };
 
 function isValidCommitHash(hash: unknown): hash is string {
-  return typeof hash === 'string' && /^[0-9a-fA-F]{7,40}$/.test(hash);
+  return typeof hash === 'string' && /^[0-9a-fA-F]{7,64}$/.test(hash);
 }
 
 const resolveRemoteBranchRef = async (primaryWorktree: string, value: string) => {
@@ -1452,7 +1452,7 @@ export async function computeIntegratePlan(input: IntegratePlanInput = {}) {
   const cherry = await runGitCommandOrThrow(repoRoot, ['cherry', targetBranch, sourceBranch], 'Failed to compute cherry commits');
   const plus = new Set<string>();
   for (const line of trimGitLines(cherry.stdout)) {
-    const match = line.match(/^\+\s+([0-9a-f]{7,40})\b/i);
+    const match = line.match(/^\+\s+([0-9a-f]{7,64})\b/i);
     if (match) {
       plus.add(match[1] ?? '');
     }
@@ -2576,7 +2576,7 @@ export async function getPathsWithoutChanges(directory: string, paths: string[])
 export async function isAncestorOfHead(directory: string, sha: string) {
   const normalizedDirectory = normalizeDirectoryPath(directory);
   const normalizedSha = isPrimitiveString(sha) ? sha.trim() : '';
-  if (!normalizedDirectory || !/^[0-9a-f]{7,40}$/i.test(normalizedSha)) {
+  if (!normalizedDirectory || !/^[0-9a-f]{7,64}$/i.test(normalizedSha)) {
     return false;
   }
   const result = await runGitCommand(normalizedDirectory, ['merge-base', '--is-ancestor', normalizedSha, 'HEAD']);
@@ -2588,7 +2588,7 @@ const PATCH_EQUIVALENCE_TIMEOUT_MS = 5_000;
 export async function isPatchEquivalentOfHead(directory: string, sha: string) {
   const normalizedDirectory = normalizeDirectoryPath(directory);
   const normalizedSha = String(sha ?? '').trim();
-  if (!normalizedDirectory || !/^[0-9a-f]{7,40}$/i.test(normalizedSha)) {
+  if (!normalizedDirectory || !/^[0-9a-f]{7,64}$/i.test(normalizedSha)) {
     return false;
   }
 
@@ -3136,7 +3136,7 @@ function readBranchCreation(reflogText: string) {
     const match = lines[index]?.match(BRANCH_CREATION_SOURCE_RE);
     if (!match) continue;
     const source = (match[1] ?? '').trim();
-    if (!source || /^HEAD(@|$)/.test(source) || /^[0-9a-f]{7,40}$/i.test(source)) {
+    if (!source || /^HEAD(@|$)/.test(source) || /^[0-9a-f]{7,64}$/i.test(source)) {
       return { source: null, rebased };
     }
     return { source, rebased };
@@ -6383,7 +6383,7 @@ export async function canonicalizeWorktreeState(directory: string) {
 }
 
 async function resolveCommitHash(git: SimpleGit, hash: CommitDiffOptions['hash']) {
-  if (!/^[0-9a-f]{7,40}$/i.test(String(hash))) throw new Error('A commit hash is required');
+  if (!/^[0-9a-f]{7,64}$/i.test(String(hash))) throw new Error('A commit hash is required');
   return (await git.raw(['rev-parse', '--verify', '--end-of-options', `${hash}^{commit}`])).trim();
 }
 

@@ -47,7 +47,7 @@ type InstanceDisposerDependencies = {
   getOpenCodeAuthHeaders: () => Record<string, string>;
 };
 type GitLibraries = typeof import('./index.js');
-const COMMIT_HASH = /^[0-9a-fA-F]{7,40}$/;
+const COMMIT_HASH = /^[0-9a-fA-F]{7,64}$/;
 type WorktreeCreationErrorBody = { error: unknown; code: unknown; remoteName?: unknown };
 type UncheckedFields = {
   readonly operation?: unknown; readonly passphrase?: unknown; readonly candidateId?: unknown;

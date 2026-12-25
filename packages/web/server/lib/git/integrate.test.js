@@ -175,6 +175,17 @@ describe('integrating into a branch another checkout holds', () => {
 });
 
 describe('integrating into a branch no checkout holds', () => {
+  it('finds the commits of a SHA-256 repository', async () => {
+    const sha256 = path.join(root, 'sha256');
+    fs.mkdirSync(sha256);
+    git(sha256, 'init', '-q', '-b', 'main', '--object-format=sha256');
+    commitFile(sha256, 'shared.txt', 'base\n');
+    git(sha256, 'switch', '-q', '-c', 'task');
+    const commit = commitFile(sha256, 'shared.txt', 'task\n');
+
+    expect((await computeIntegratePlan({ repoRoot: sha256, sourceBranch: 'task', targetBranch: 'main' })).commits).toEqual([commit]);
+  });
+
   it('moves the branch', async () => {
     git(repo, 'branch', '-q', 'free');
     commitFile(source, 'shared.txt', 'task\n');
