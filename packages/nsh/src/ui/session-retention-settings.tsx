@@ -1,10 +1,10 @@
-import { platform, Text, View } from "nsh";
+import { computed, platform, Text, View } from "nsh";
 
 import type { useSessionAutoCleanup } from "@/hooks/useSessionAutoCleanup";
 import { useUIStore } from "@/stores/useUIStore";
 
 import { t } from "../lib/i18n";
-import { track } from "../state/bind";
+import { snapshot, track } from "../state/bind";
 import { Button } from "./button";
 import { Icon } from "./icon";
 import { NumberInput } from "./number-input/number-input";
@@ -44,9 +44,16 @@ export type SessionRetentionSettingsProps = {
 const DEFAULT_RETENTION_DAYS = 30;
 
 export function SessionRetentionSettings(props: SessionRetentionSettingsProps) {
-  const settings = () => props.settings ?? track(useUIStore);
-  const onlyArchived = () => settings().sessionRetentionOnlyArchived;
-  const action = () => props.cleanup?.action ?? (onlyArchived() ? "delete" : settings().sessionRetentionAction);
+  const settings = () => props.settings ?? snapshot(useUIStore);
+  const shown = <Name extends keyof RetentionPreferences>(name: Name) => computed(() => (props.settings ?? track(useUIStore))[name]);
+  const onlyArchived = shown("sessionRetentionOnlyArchived");
+  const chosenAction = shown("sessionRetentionAction");
+  const showDeletionDialog = shown("showDeletionDialog");
+  const autoDeleteEnabled = shown("autoDeleteEnabled");
+  const autoDeleteAfterDays = shown("autoDeleteAfterDays");
+  const sessionWorkEnabled = shown("sessionWorkEnabled");
+  const includeInWork = shown("sessionRetentionIncludeInWork");
+  const action = () => props.cleanup?.action ?? (onlyArchived() ? "delete" : chosenAction());
   const isRunning = () => props.cleanup?.isRunning ?? false;
   const id = (part: string) => props.testID && `${props.testID}-${part}`;
 
@@ -115,7 +122,7 @@ export function SessionRetentionSettings(props: SessionRetentionSettingsProps) {
         <SettingsCheckboxRow
           testID={id("deletion-dialog")}
           settingsItem="sessions.deletion-dialog"
-          checked={settings().showDeletionDialog}
+          checked={showDeletionDialog()}
           onChange={(value: boolean) => settings().setShowDeletionDialog(value)}
           label={t("settings.openchamber.defaults.field.showDeletionDialog")}
           ariaLabel={t("settings.openchamber.defaults.field.showDeletionDialogAria")}
@@ -123,17 +130,17 @@ export function SessionRetentionSettings(props: SessionRetentionSettingsProps) {
         <SettingsCheckboxRow
           testID={id("auto-cleanup")}
           settingsItem="sessions.auto-cleanup"
-          checked={settings().autoDeleteEnabled}
+          checked={autoDeleteEnabled()}
           onChange={changeAutoCleanup}
           label={t("settings.openchamber.sessionRetention.field.enableAutoCleanup")}
           ariaLabel={t("settings.openchamber.sessionRetention.field.enableAutoCleanupAria")}
         />
-        {settings().sessionWorkEnabled ? (
+        {sessionWorkEnabled() ? (
           <SettingsCheckboxRow
             testID={id("include-in-work")}
             infoTestID={id("include-in-work-info")}
             settingsItem="sessions.retention-include-in-work"
-            checked={settings().sessionRetentionIncludeInWork}
+            checked={includeInWork()}
             disabled={onlyArchived()}
             onChange={(value: boolean) => settings().setSessionRetentionIncludeInWork(value)}
             label={includeInWorkLabel()}
@@ -176,7 +183,7 @@ export function SessionRetentionSettings(props: SessionRetentionSettingsProps) {
             <NumberInput
               testID={id("days")}
               class={isMobile() ? "w-[214px]" : "w-[190px]"}
-              value={settings().autoDeleteAfterDays}
+              value={autoDeleteAfterDays()}
               onValueChange={(value) => settings().setAutoDeleteAfterDays(value)}
               min={1}
               max={365}
@@ -196,7 +203,7 @@ export function SessionRetentionSettings(props: SessionRetentionSettingsProps) {
                 size="sm"
                 variant="ghost"
                 onPress={() => settings().setAutoDeleteAfterDays(DEFAULT_RETENTION_DAYS)}
-                disabled={settings().autoDeleteAfterDays === DEFAULT_RETENTION_DAYS}
+                disabled={autoDeleteAfterDays() === DEFAULT_RETENTION_DAYS}
                 class={SETTINGS_ICON_BUTTON_CLASS}
                 accessibilityLabel={t("settings.openchamber.sessionRetention.actions.resetRetentionAria")}
               >
