@@ -1338,9 +1338,12 @@ def runner(place, args, tip, native, choice=None, *more):
                      # The whole suite needs five hours of one place in the pool, so a run that shares it can take three. Each file
                      # has a limit of its own, and the runner stops when nobody waits for it any more.
                      longest="6h")
-    cut = [path for path in (ROOT / "test-reports" / place.name).glob("*/results.partial.jsonl") if path.stat().st_mtime >= started]
+    cut = sorted(path for path in (ROOT / "test-reports" / place.name).glob("*/results.partial.jsonl") if path.stat().st_mtime >= started)
     if code and cut:
-        print(f"INFRASTRUCTURE FAILURE: the test run was stopped before it finished. This says nothing about your edit. Run it again.\n"
+        mark = cut[-1].with_name("run.json")
+        kept = mark.exists() and mark.read_text() != "null"
+        print(f"INFRASTRUCTURE FAILURE: the test run was stopped before it finished. This says nothing about your edit. "
+              + ("The same command goes on from here if you edit nothing: files that passed do not run again.\n" if kept else "Run it again.\n") +
               f"Files finished until then: {cut[-1]}", flush=True)
     return code
 
@@ -1405,6 +1408,10 @@ def test(place, files):
                 else:
                     asked, silent = answers_so_far(place, report)
                 failed = runner(place, [*nsh, "--answered", str(report)], place.read()["tip"], False, None, *([] if sure else ["NSH_TEST_ONCE=1"]))
+            if failed == KILLED and spoiled(place):  # The next try takes over what passed. A run that lost files says so itself.
+                for report in (ROOT / "test-reports" / place.name).glob("*/run.json"):
+                    if int(report.parent.name) >= begun * 1e9:
+                        (report.parent / "broken").touch()
             if spoiled(place):  # What came out differently is no race then, and the next record would take it for one.
                 for note in (ROOT / "test-reports" / place.name).glob("*/racy.json"):
                     note.unlink(missing_ok=True)

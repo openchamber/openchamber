@@ -38,6 +38,8 @@ BUNDLING = 4
 ASKS = 6
 # Set for an author at work, who wants to know after one run what failed.
 ONCE = "NSH_TEST_ONCE"
+# In the report of a run whose verdict does not count: it lost files, or the worker says that the lab spoiled it.
+BROKEN = "broken"
 # More clean runs of a file that is known to race.
 CLEAN_ROUNDS = 4
 
@@ -406,6 +408,36 @@ def progress(tip):
     return f"Its record has finished {sum(1 for _ in journals[-1].open())} of {total[-1]} files"
 
 
+def same_run(args):
+    """What a later run must share with this one to take its passed files over: the files of the copy, and what the author asked for. None
+    if nobody can tell, because a shell may have changed the checkout, and for a record, which has to see each file's failures as they come."""
+    if args.record or os.environ.get("NSH_TEST_SHELL") != "0":  # Only the worker knows, so not in a run that a shell starts.
+        return None
+    with contextlib.suppress(KeyError, OSError, ValueError):
+        place = json.loads((Path(os.environ["LOOP_WORK"]) / "state.json").read_text())
+        bundler = COMPILER.stat() if COMPILER.exists() else None  # Installed for all copies at once, whatever their tree.
+        return [place["tip"], place["tree"], sorted(args.files), [bundler.st_size, bundler.st_mtime_ns] if bundler else None]
+
+
+def passed_before(folder, mark, selected):
+    """The files that passed when this same run was made last, if it came to no verdict then, and the names of those that failed. On 25 December the lab threw a
+    run of 1574 files away after 57 minutes, because it had stood still for three. A failure may come from that, so those run again."""
+    same = [path.parent for path in folder.glob("*/run.json") if mark and path.read_text() == json.dumps(mark)]
+    last, rows = max(same, key=lambda path: int(path.name), default=None), {}
+    if not last or (last / "labels.json").exists() and not (last / BROKEN).exists():
+        return {}, []
+    with contextlib.suppress(OSError, ValueError):
+        if (whole := last / "results.json.gz").exists():
+            rows = json.loads(gzip.open(whole).read())
+        else:
+            for line in (last / "results.partial.jsonl").read_text().split("\n"):  # The last one can be cut off.
+                file, row = json.loads(line)
+                rows[file] = row
+    rows = {file: row for file, row in rows.items() if file in selected and not lost(row)}
+    failed = red(rows)
+    return {file: row for file, row in rows.items() if file not in failed and not incomplete(row)}, sorted(failed)
+
+
 def red(report):
     return {file for file, row in report.items() if any(item["failure"] for item in row["results"])}
 
@@ -636,11 +668,22 @@ def main():
         save(directory / "repeats.json.gz", {file: results[1:] for file, results in runs.items() if len(results) > 1})
         older = remembered(report, unknown, recorded, nearest, changes, tip)
         return tell_verdict(directory, args, report, runs, baseline, recorded, unknown, answers, gone, killed, start, older=older, since=nearest)
+    mark = same_run(args)
+    kept, failed = passed_before(directory.parent, mark, selected)
     directory.mkdir(parents=True)
     print(f"Report: {directory}", flush=True)
+    if kept:
+        print(f"{len(kept)} of these files passed on exactly these sources before this run was broken off, and they count. The other {len(order) - len(kept)} run now", flush=True)
+    if failed:
+        print(f"{len(failed)} files failed there and run again. One that passes now fails sometimes: {' '.join(failed[:20])}{' and more' if len(failed) > 20 else ''}", flush=True)
     partial = directory / "results.partial.jsonl"
     with partial.open("w") as journal:
-        report = asyncio.run(suite(order, args.jobs, args.timeout, journal))
+        for file, row in kept.items():  # For the next run, if this one is broken off too.
+            journal.write(json.dumps([file, row], ensure_ascii=False) + "\n")
+        journal.flush()
+        write(directory / "run.json", mark)
+        rest = [file for file in order if file not in kept]
+        report = kept | (asyncio.run(suite(rest, args.jobs, args.timeout, journal)) if rest else {})
         if args.record and changes & RUNNER and baseline and (rest := sampled(report, baseline, changes, files, args, racy(folder, reports)[0])):
             print(f"Running {len(files)} of {len(files)} files after all, because the new runner changes results", flush=True)
             report.update(asyncio.run(suite(sorted(rest), args.jobs, args.timeout, journal)))
@@ -731,6 +774,8 @@ def tell_verdict(directory, args, report, runs, baseline, recorded, unknown, ans
     if not args.record:
         write(directory / "labels.json", dict(counts=counts, answered=sorted(answers)))
     if gone or killed:
+        if gone:  # A kill that no file explains may have hit any of them, so then none counts.
+            (directory / BROKEN).touch()
         print(f"INFRASTRUCTURE FAILURE: the worker killed or starved test processes ({kills()} killed for memory). "
               f"Don't read this run as a result of your edit. Run these {len(gone)} files again:\n"
               f"  loop test {' '.join(sorted(gone)) or '(the same files)'}", flush=True)

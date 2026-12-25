@@ -731,6 +731,58 @@ class RaceTests(unittest.TestCase):
         self.assertFalse(unsettled(self.folder, "f" * 40).exists())
         return played, read(self.folder, "f" * 40), json.loads((self.folder / f"{'f' * 40}.new.json").read_text())["failures"]
 
+    def test_a_run_without_a_verdict_goes_on_where_it_was(self):
+        files = [f"packages/nsh/{name}.test.ts" for name in "abcd"]
+        reports, work = self.folder / "reports", self.folder / "work"
+        work.mkdir()
+        (self.folder / "changes.json").write_text("[]")
+        def play(ends, *arguments, tree="t", shell="0", killed=0):
+            """The names of the files that ran. `ends`: how some of them end, where None stops the whole run."""
+            played = []
+            async def once(path, *_):
+                name = path.name[0]
+                if name in ends and ends[name] is None:
+                    raise KeyboardInterrupt
+                played.append(name)
+                row = self.row(ends.get(name))["results"]
+                return [dict(row[0], lost=True)] if ends.get(name) == "lost" else row, []
+            (work / "state.json").write_text(json.dumps(dict(tip="p", tree=tree)))
+            with patch.dict(os.environ, NSH_TEST_POOL=str(self.folder / "pool"), NSH_TEST_REPORTS=str(reports), NSH_TEST_TIP="a" * 40, LOOP_WORK=str(work), NSH_TEST_SHELL=shell,
+                            NSH_TEST_BASELINES=str(self.folder), NSH_TEST_CHANGES=str(self.folder / "changes.json"), NSH_TEST_ONCE="1"), \
+                    patch.multiple(run, run=once, read=lambda *_: {file: self.row() for file in files}, discover=lambda: files, restore_layouts=lambda _: None, kills=lambda: killed,
+                                   note_inputs=lambda *_: None, idle=lambda: True, queued=lambda: False), \
+                    patch.object(sys, "argv", ["run.py", "--jobs", "1", *(arguments or ["--all"])]), contextlib.redirect_stdout(io.StringIO()) as out:
+                try:
+                    code = run.main()
+                except KeyboardInterrupt:
+                    code = None
+            return "".join(sorted(played)), code, out.getvalue()
+        stopped = {"b": "late", "d": None}
+        self.assertEqual(play(stopped)[:2], ("abc", None))
+        ran, _, text = play({"d": None})
+        self.assertEqual((ran, f"run again. One that passes now fails sometimes: {files[1]}" in text), ("b", True), "what failed runs again")
+        ran, code, text = play({})
+        self.assertEqual((ran, code), ("d", 0), text)
+        self.assertIn("4 files in", text)
+        self.assertEqual(play({})[0], "abcd", "a verdict ends it")
+        newest = max(reports.glob("work/*"), key=lambda path: int(path.name))
+        (newest / "broken").touch()
+        self.assertEqual(play({})[:2], ("", 0), "the worker says that the lab spoiled the verdict")
+        for other in (dict(tree="edited"), dict(shell="1"), dict(shell="")):
+            play(stopped)
+            self.assertEqual(play({}, **other)[0], "abcd", other)
+        play(stopped)
+        self.assertEqual(play({}, "a.test.ts")[0], "a", "a file that somebody names runs")
+        self.assertEqual(play({"d": "lost"})[:2], ("bd", 3), "the named file came between")
+        self.assertEqual(play({})[:2], ("d", 0))
+        self.assertEqual(play({}, killed=1)[1], 3)
+        self.assertEqual(play({})[0], "abcd", "a kill that no file explains may have hit any")
+        journal = self.folder / "reports/work/9999999999999999999"
+        journal.mkdir()
+        (journal / "run.json").write_text(json.dumps(["p", "t", [], None]))
+        (journal / "results.partial.jsonl").write_text(json.dumps([files[0], dict(self.row(), seconds=1)]) + '\n["packages/nsh/b.te')
+        self.assertEqual(play({})[0], "bcd", "a line that was cut off")
+
     def test_a_whole_record_after_a_new_runner(self):
         played, stored, failures = self.record(None)
         self.assertEqual((len(played) < 60, len(stored), failures), (True, 200, []))
