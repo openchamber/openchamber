@@ -67,11 +67,11 @@ describe('ceremony building blocks', () => {
     const codeKey = await enrolmentCodeKey(code, enrolNonce);
     const tagInput = { keyspace, enrolmentId, deviceId: secondId, encPub: second.encPublicKey, signPub: second.signPublicKey };
     const tag = await enrolmentTag({ ...tagInput, codeKey });
-    const typedCode = formatEnrolmentCode(code).toLowerCase();
-    expect(await enrolmentTagMatches({ ...tagInput, codeKey: await enrolmentCodeKey(typedCode, enrolNonce) }, tag)).toBe(true);
+    const typedKey = await enrolmentCodeKey(formatEnrolmentCode(code).toLowerCase(), enrolNonce);
+    expect(await enrolmentTagMatches({ ...tagInput, codeKey: typedKey }, tag)).toBe(true);
     expect(await enrolmentTagMatches({ ...tagInput, encPub: (await newDevice()).encPublicKey, codeKey }, tag)).toBe(false);
     const shownOnNewDevice = await enrolmentCheckCode({ ...tagInput, codeKey });
-    expect(await enrolmentCheckCode({ ...tagInput, codeKey: await enrolmentCodeKey(typedCode, enrolNonce) })).toBe(shownOnNewDevice);
+    expect(await enrolmentCheckCode({ ...tagInput, codeKey: typedKey })).toBe(shownOnNewDevice);
     expect(await enrolmentCheckCode({ ...tagInput, signPub: (await newDevice()).signPublicKey, codeKey })).not.toBe(shownOnNewDevice);
 
     const next: Head = {

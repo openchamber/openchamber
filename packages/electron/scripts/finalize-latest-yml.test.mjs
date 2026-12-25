@@ -3,7 +3,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import test from 'node:test';
+import test, { after, before } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const script = fileURLToPath(new URL('./finalize-latest-yml.mjs', import.meta.url));
@@ -45,14 +45,17 @@ const environment = ({ artifacts, output }) => ({
   OPENCHAMBER_VERSION: '1.2.3',
 });
 
-test('writes separate x64 and ARM64 Windows update channels', (context) => {
-  const fixture = createFixture();
-  context.after(() => fs.rmSync(fixture.root, { recursive: true, force: true }));
+// One run writes every manifest that the three tests below read.
+let published;
+before(() => {
+  published = createFixture();
+  execFileSync(process.execPath, [script], { env: environment(published) });
+});
+after(() => fs.rmSync(published.root, { recursive: true, force: true }));
 
-  execFileSync(process.execPath, [script], { env: environment(fixture) });
-
-  const x64 = fs.readFileSync(path.join(fixture.output, 'latest.yml'), 'utf8');
-  const arm64 = fs.readFileSync(path.join(fixture.output, 'latest-arm64.yml'), 'utf8');
+test('writes separate x64 and ARM64 Windows update channels', () => {
+  const x64 = fs.readFileSync(path.join(published.output, 'latest.yml'), 'utf8');
+  const arm64 = fs.readFileSync(path.join(published.output, 'latest-arm64.yml'), 'utf8');
   assert.match(x64, /win-x64\.exe/);
   assert.doesNotMatch(x64, /win-arm64\.exe/);
   assert.match(arm64, /win-arm64\.exe/);
@@ -69,25 +72,15 @@ test('fails instead of publishing an incomplete Windows channel set', (context) 
   assert.match(result.stderr, /Both x64 and arm64 Windows update manifests are required/);
 });
 
-test('lists both Mac architectures in one manifest', (context) => {
-  const fixture = createFixture();
-  context.after(() => fs.rmSync(fixture.root, { recursive: true, force: true }));
-
-  execFileSync(process.execPath, [script], { env: environment(fixture) });
-
-  const mac = fs.readFileSync(path.join(fixture.output, 'latest-mac.yml'), 'utf8');
+test('lists both Mac architectures in one manifest', () => {
+  const mac = fs.readFileSync(path.join(published.output, 'latest-mac.yml'), 'utf8');
   assert.match(mac, /mac-arm64\.zip/);
   assert.match(mac, /mac-x64\.zip/);
 });
 
-test('keeps Macs older than macOS 13 off the update', (context) => {
-  const fixture = createFixture();
-  context.after(() => fs.rmSync(fixture.root, { recursive: true, force: true }));
-
-  execFileSync(process.execPath, [script], { env: environment(fixture) });
-
-  const mac = fs.readFileSync(path.join(fixture.output, 'latest-mac.yml'), 'utf8');
-  const windows = fs.readFileSync(path.join(fixture.output, 'latest.yml'), 'utf8');
+test('keeps Macs older than macOS 13 off the update', () => {
+  const mac = fs.readFileSync(path.join(published.output, 'latest-mac.yml'), 'utf8');
+  const windows = fs.readFileSync(path.join(published.output, 'latest.yml'), 'utf8');
   assert.match(mac, /^minimumSystemVersion: 22\.0\.0$/m);
   assert.doesNotMatch(windows, /minimumSystemVersion/);
 });
