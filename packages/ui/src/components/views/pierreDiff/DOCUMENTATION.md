@@ -83,3 +83,11 @@ Stacked diffs keep each row's height while hidden so the shared scroller keeps
 its position. Pierre's recyclable cleanup drops the rendered DOM while
 preserving expanded context. The React viewer keeps the line selection and
 restores it, along with the code scroll offset, when Pierre renders again.
+
+### Why a diff in a closed panel keeps its rows
+
+Pierre drops the rows of a diff that leaves its scroller, and a closed panel
+reports every diff as having left. `KeptFileDiff` ignores that report while the
+diff itself is not rendered (`checkVisibility`), so opening the panel does not
+build and tint the same rows again. The panel frees them 30 seconds after it
+closes. A diff scrolled away in an open panel is still dropped.
