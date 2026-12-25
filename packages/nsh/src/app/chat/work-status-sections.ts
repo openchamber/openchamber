@@ -89,6 +89,7 @@ const keptFiguresOf = (sources: WorkStatusSources) => {
   return kept;
 };
 
+const OWN_END_MS = 2000;
 const EMPTY_KNOWLEDGE: SessionKnowledgeSummary = { notes: [], plans: [], memory: { global: 0, project: 0 } };
 const QUOTA_FORMAT = {
   compactQuotaValueLabel,
@@ -113,6 +114,43 @@ export function shownCost(rollup: SubagentCostRollup, sessionHeld: boolean, ownC
   return sessionHeld ? rollup : { totalCost: ownCost, ownCost: ownCost ?? 0, subagentCost: 0, subagentCount: 0 };
 }
 
+function createMissedEnd(scope: WorkStatusSectionScope): Accessor<number | null> {
+  const lastEnd = select(useGlobalSessionsStore, (state) => {
+    const row = state.entityById.get(scope.sessionId() ?? "");
+    return row ? row.time.idle ?? null : undefined;
+  });
+  const missed = signal<number | null>(null);
+  let seen: { sessionId: string | null; end: number | null | undefined } | null = null;
+  let endAtStart: number | null | undefined | false = false;
+  let ownEndUntil = 0;
+  effect(() => {
+    const sessionId = scope.sessionId();
+    const working = scope.working();
+    const end = lastEnd();
+    const before = seen;
+    seen = { sessionId, end };
+    if (before?.sessionId !== sessionId) {
+      ownEndUntil = 0;
+      endAtStart = working ? end : false;
+      return;
+    }
+    if (working) {
+      if (endAtStart === false) endAtStart = before.end;
+      return;
+    }
+    if (endAtStart !== false) {
+      ownEndUntil = endAtStart === end ? performance.now() + OWN_END_MS : 0;
+      endAtStart = false;
+      return;
+    }
+    if (before.end === undefined || before.end === end) return;
+    const own = performance.now() < ownEndUntil;
+    ownEndUntil = 0;
+    if (!own) untracked(() => missed.set(end ?? null));
+  });
+  return missed;
+}
+
 export function createWorkStatusSections(scope: WorkStatusSectionScope, sources: WorkStatusSources = NATIVE_WORK_STATUS_SOURCES) {
   const records = signal<readonly SessionRecord[]>([]);
   const sessionCost = signal<number | null>(null);
@@ -134,10 +172,13 @@ export function createWorkStatusSections(scope: WorkStatusSectionScope, sources:
   let readSession: string | null = null;
   let readStamp: string | null = null;
   let workedSession: string | null = null;
+  const missedEnd = createMissedEnd(scope);
+  let readEnd = untracked(missedEnd);
   effect(() => {
     const sessionId = scope.sessionId();
     const directory = scope.directory();
     const working = scope.working();
+    const end = missedEnd();
     if (sessionId !== shownSession) {
       if (shownSession && readSession === shownSession) keep(shownSession);
       shownSession = sessionId;
@@ -159,7 +200,8 @@ export function createWorkStatusSections(scope: WorkStatusSectionScope, sources:
     }
     if (working) workedSession = sessionId;
     if (working || !sessionId || isSessionBeingCreated(sessionId)) return;
-    const worked = workedSession === sessionId;
+    const worked = workedSession === sessionId || end !== readEnd;
+    readEnd = end;
     if (worked) forgetHistoryWindow(sessionId, directory);
     workedSession = null;
     const stamp = untracked(() => sessionStamp(sessionId));

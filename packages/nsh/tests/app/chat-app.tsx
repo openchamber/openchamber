@@ -122,10 +122,23 @@ const arrive = <T,>(value: T): Promise<T> => lateData
   ? new Promise((resolve) => setTimeout(() => resolve(value), LATE_DATA_MS))
   : Promise.resolve(value);
 
+let turnRecords = twoTurnRecords;
+const listChild = (idle: number) => useGlobalSessionsStore.getState().upsertSession({
+  id: "child", projectID: "app", directory: DIRECTORY, title: "Child session", cost: 0.5,
+  tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+  time: { created: 1_700_000_000_000, updated: 1_700_000_050_100, idle },
+});
+if (scenario === "work-status-turns") listChild(1_700_000_050_100);
+const failTurnAtOnce = () => {
+  // SAFETY: a copy of the fixture's first prompt with another id and time.
+  turnRecords = [...twoTurnRecords, { ...twoTurnRecords[0], info: { ...twoTurnRecords[0].info, id: "c1", time: { created: 1_700_000_060_000 } } } as never];
+  listChild(1_700_000_060_100);
+};
+
 const workStatusSources: WorkStatusSources = {
   messages: (sessionId) => {
     probe(`workStatus.messages:${sessionId}`)();
-    return arrive(scenario === "work-status-turns" ? twoTurnRecords : sessionRecords);
+    return arrive(scenario === "work-status-turns" ? turnRecords : sessionRecords);
   },
   session: () => arrive({ cost: scenario === "work-status-turns" ? 0.5 : 0.0075 }),
   knowledge: () => Promise.resolve({ notes: [], plans: [], memory: { global: 0, project: 0 } }),
@@ -359,6 +372,14 @@ function ChatApp() {
             probe("transcript.busy")();
           }}
         />
+      ) : null}
+      {/* Out of the row, so it takes no width from the chat area that the card needs. */}
+      {scenario === "work-status-turns" ? (
+        <View class="absolute bottom-0 end-0">
+          <Button testID="fail-turn" label="Fail turn C" onPress={failTurnAtOnce} />
+          <Button testID="end-turn" label="End turn C" onPress={() => transcriptListener?.([{ kind: "busy", busy: false }])} />
+          <Button testID="end-row" label="End row C" onPress={() => { listChild(1_700_000_055_100); probe("row.ended")(); }} />
+        </View>
       ) : null}
     </View>
   );

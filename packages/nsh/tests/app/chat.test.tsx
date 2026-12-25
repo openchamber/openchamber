@@ -314,7 +314,7 @@ describe("the chat screen", () => {
   });
 
   test("while a third turn runs, Turn stats keeps the last completed turn, as React retains it", async () => {
-    const app = await openChat("work-status-turns");
+    const app = await openChat("work-status-turns", 1454);
     await app.waitUntil(() => app.texts().some((text) => text.includes("$0.022")));
     expect(app.texts().some((text) => text.includes("Previous turn"))).toBe(false);
     await app.press("id:start-turn");
