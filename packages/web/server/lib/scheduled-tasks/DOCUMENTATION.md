@@ -832,7 +832,7 @@ retain the journal when absence cannot be confirmed.
 - `packages/web/server/lib/scheduled-tasks/runtime.ts`
   - Next-run computation (daily/weekly/cron compatibility)
   - Timer scheduling and queueing
-  - Concurrency controls
+  - Concurrency controls: a queued run holds its slot from the moment it leaves the queue, since a one-time task checks its folder before it starts and several due together would otherwise all see the same free slot
   - Session create + prompt_async execution
   - Emits OpenChamber task-run events
 

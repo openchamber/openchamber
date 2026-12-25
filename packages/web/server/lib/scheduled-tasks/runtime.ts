@@ -703,15 +703,18 @@ export const createScheduledTasksRuntime = (deps: ScheduledTasksDependencies) =>
     }
   };
 
-  const releaseRunningSlot = (projectID: string, taskKey: string) => {
-    runningTaskKeys.delete(taskKey);
-    runningGlobalCount = Math.max(0, runningGlobalCount - 1);
-    const nextProjectCount = Math.max(0, (runningCountByProject.get(projectID) || 1) - 1);
-    if (nextProjectCount === 0) {
-      runningCountByProject.delete(projectID);
-    } else {
-      runningCountByProject.set(projectID, nextProjectCount);
-    }
+  const takeRunningSlot = (projectID: string) => {
+    runningGlobalCount += 1;
+    runningCountByProject.set(projectID, (runningCountByProject.get(projectID) || 0) + 1);
+    let held = true;
+    return () => {
+      if (!held) return;
+      held = false;
+      runningGlobalCount -= 1;
+      const projectCount = (runningCountByProject.get(projectID) || 1) - 1;
+      if (projectCount === 0) runningCountByProject.delete(projectID);
+      else runningCountByProject.set(projectID, projectCount);
+    };
   };
 
   const armFolderWait = (projectID: string, taskID: string, due: number, delayMs = folderWait.recheckMs) => {
@@ -739,7 +742,7 @@ export const createScheduledTasksRuntime = (deps: ScheduledTasksDependencies) =>
     return { ok: false, error: waited.task.state.lastError, statusCode: 503, task: waited.task };
   };
 
-  const runTask = async (projectID: string, taskID: string, reason: RunReason, scheduledFor?: number, mayStart?: MayStart, armedTask?: ScheduledTask, restoreArchived = false): Promise<ScheduledTaskRunResult> => {
+  const runTask = async (projectID: string, taskID: string, reason: RunReason, scheduledFor?: number, mayStart?: MayStart, armedTask?: ScheduledTask, restoreArchived = false, releaseQueuedSlot?: () => void): Promise<ScheduledTaskRunResult> => {
     const task = tasksByProject.get(projectID)?.get(taskID);
     if (armedTask && task && (!sameSchedule(armedTask, task) || onceDelivery.pendingFor(task) !== null)) {
       if (!timers.has(buildTaskKey(projectID, taskID))) followEdit(projectID, task, scheduledFor);
@@ -754,7 +757,7 @@ export const createScheduledTasksRuntime = (deps: ScheduledTasksDependencies) =>
     }
     const current = tasksByProject.get(projectID)?.get(taskID);
     if (task.schedule.kind === 'once' && (!current || !sameSchedule(current, task))) return { ok: false, skipped: true };
-    return dispatchTask(projectID, taskID, 'scheduled', due, undefined, restoreArchived);
+    return dispatchTask(projectID, taskID, 'scheduled', due, undefined, restoreArchived, releaseQueuedSlot);
   };
 
   const rescheduleAfterSlowAdmission = async (projectID: string, task: ScheduledTask) => {
@@ -790,7 +793,7 @@ export const createScheduledTasksRuntime = (deps: ScheduledTasksDependencies) =>
     scheduleTask(projectID, stored.id, schedulePatch(stored, sharedTime, Date.now()).nextRunAt, stored);
   };
 
-  const dispatchTask = async (projectID: string, taskID: string, reason: RunReason, scheduledFor?: number, mayStart?: MayStart, restoreArchived = false): Promise<ScheduledTaskRunResult> => {
+  const dispatchTask = async (projectID: string, taskID: string, reason: RunReason, scheduledFor?: number, mayStart?: MayStart, restoreArchived = false, releaseQueuedSlot?: () => void): Promise<ScheduledTaskRunResult> => {
     const task = tasksByProject.get(projectID)?.get(taskID);
     if (!task || (reason !== 'manual' && !task.enabled)) {
       return { ok: false, skipped: true };
@@ -829,8 +832,7 @@ export const createScheduledTasksRuntime = (deps: ScheduledTasksDependencies) =>
     }
 
     runningTaskKeys.add(taskKey);
-    runningGlobalCount += 1;
-    runningCountByProject.set(projectID, (runningCountByProject.get(projectID) || 0) + 1);
+    const releaseSlot = releaseQueuedSlot ?? takeRunningSlot(projectID);
 
     try {
       const runStartedAt = Date.now();
@@ -1159,7 +1161,8 @@ export const createScheduledTasksRuntime = (deps: ScheduledTasksDependencies) =>
       if (runIsolation) result.isolation = runIsolation;
       return result;
     } finally {
-      releaseRunningSlot(projectID, taskKey);
+      runningTaskKeys.delete(taskKey);
+      releaseSlot();
     }
   };
 
@@ -1181,7 +1184,10 @@ export const createScheduledTasksRuntime = (deps: ScheduledTasksDependencies) =>
       const taskKey = buildTaskKey(item.projectID, item.taskID);
       queuedTaskKeys.delete(taskKey);
 
-      void runTask(item.projectID, item.taskID, item.reason, item.scheduledFor, undefined, item.armedTask)
+      const targetsExistingSession = Boolean(tasksByProject.get(item.projectID)?.get(item.taskID)?.targetSessionId);
+      const releaseSlot = targetsExistingSession ? undefined : takeRunningSlot(item.projectID);
+
+      void runTask(item.projectID, item.taskID, item.reason, item.scheduledFor, undefined, item.armedTask, false, releaseSlot)
         .catch((error) => {
           logger.warn?.('[ScheduledTasks] queued run rejected', {
             projectID: item.projectID,
@@ -1191,6 +1197,7 @@ export const createScheduledTasksRuntime = (deps: ScheduledTasksDependencies) =>
           });
         })
         .finally(() => {
+          releaseSlot?.();
           pumpQueue();
         });
     }
