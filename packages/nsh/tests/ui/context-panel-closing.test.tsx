@@ -45,3 +45,17 @@ test("a closed panel keeps Project knowledge mounted, out of sight and reach", a
   expect(app.count("id:panel-close")).toBe(1);
   expect(app.texts()).toContain(built!);
 });
+
+test("the Expand button keeps the keyboard when the panel's tab is only visited again", async () => {
+  const app = await start(false);
+  const presses = () => Number(app.texts().find((text) => text.startsWith("visited "))?.split(" ").pop());
+  for (let index = 0; index < 6 && presses() === 0; index++) {
+    await app.keyboard.press("tab");
+    await app.keyboard.press("space");
+  }
+  expect(presses()).toBe(1);
+  await app.host.send("visit", null);
+  expect(app.texts()).toContain("visited 1 expand 1");
+  await app.keyboard.press("space");
+  expect(presses()).toBe(2);
+});

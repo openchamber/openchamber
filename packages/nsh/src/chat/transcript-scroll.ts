@@ -6,7 +6,7 @@ import { useUIStore } from "@/stores/useUIStore";
 import { useSessionUIStore } from "@/sync/session-ui-store";
 
 import { touchType } from "../host/touch-type";
-import { select } from "../state/bind";
+import { memo, select } from "../state/bind";
 import { subscribeRuntimeEndpointChanged } from "../state/runtime-switch";
 import type { PartMatch } from "../stores/transcript-search";
 import { browserFrame, createEndFollow, type EndGeometry } from "./follow-end";
@@ -461,18 +461,20 @@ export function createTranscriptScroll(props: TranscriptProps) {
   };
 
   const gutterClass = () => (props.gutterPx ? "" : props.gutter ?? "px-6");
+  const columnGutter = memo(() => props.gutterPx?.(viewportWidth() || Infinity) ?? null);
   const gutterStyle = () => {
-    if (!props.gutterPx) return undefined;
-    const width = viewportWidth();
-    const usual = props.gutterPx(width || Infinity);
-    if (!props.selecting?.() || width === 0) return { paddingHorizontal: usual };
+    const usual = columnGutter();
+    if (usual === null) return undefined;
+    const width = props.selecting?.() ? viewportWidth() : 0;
+    if (width === 0) return { paddingHorizontal: usual };
     const outside = Math.max(0, (width - chatColumnWidth()) / 2);
     const start = Math.max(usual, Math.min(SELECTION_GUTTER, SELECTION_GUTTER + chatColumnWidth() / 2 - width / 2));
     return { paddingStart: outside + start, paddingEnd: outside + usual };
   };
-  const rowWidth = () => ({
-    maxWidth: props.gutterPx && props.gutterInsideColumn ? chatColumnWidth() - props.gutterPx(viewportWidth() || Infinity) * 2 : messageColumnWidth(),
-  });
+  const rowWidth = () => {
+    const inset = columnGutter();
+    return { maxWidth: inset !== null && props.gutterInsideColumn ? chatColumnWidth() - inset * 2 : messageColumnWidth() };
+  };
   const leftOut = (row: Row) => props.selecting?.() === true && !(row.kind === "user" ? !row.blank : row.kind === "text" && row.depth === 0 && !row.turnId.startsWith("head:"));
   const linkChipsOf = createPromptLinkChips(linkDirectory, filePreview.open);
   const promptText = ({ messageId, partIds }: { messageId: string; partIds: readonly string[] }) =>

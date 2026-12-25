@@ -1,4 +1,4 @@
-import { signal, View } from "nsh";
+import { signal, untracked, View } from "nsh";
 import type { JSX, Point, ViewRef } from "nsh";
 
 import { RAISED_SHADOW, WorkspacePanelEdge } from "./elevation";
@@ -18,7 +18,9 @@ export function ChatFrame(props: ChatFrameProps) {
   let frame: ViewRef | undefined;
   const place = async () => {
     const box = await frame?.measure();
-    if (box) origin.set(box.pagePosition);
+    if (!box) return;
+    const { x, y } = untracked(origin);
+    if (box.pagePosition.x !== x || box.pagePosition.y !== y) origin.set(box.pagePosition);
   };
   return (
     <View

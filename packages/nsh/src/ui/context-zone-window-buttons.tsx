@@ -1,4 +1,4 @@
-import { effect, keymap, platform, signal, Text, View } from "nsh";
+import { computed, effect, keymap, platform, signal, Text, View } from "nsh";
 import type { JSX } from "nsh";
 
 import { t } from "../lib/i18n";
@@ -81,11 +81,13 @@ function WindowButton(props: {
 
 export function ContextZoneWindowButtons(props: ContextZoneWindowButtonsProps) {
   const id = (part: string) => props.testID ? `${props.testID}-${part}` : undefined;
+  const detachable = computed(() => props.onDetach !== undefined);
+  const expandable = computed(() => props.expandable);
   const detachLabel = () => t("contextPanel.window.open");
   const expandLabel = () => t(props.expanded ? "contextPanel.actions.collapsePanel" : "contextPanel.actions.expandPanel");
   return (
     <>
-      {props.onDetach ? (
+      {detachable() ? (
         <WindowButton
           id={id("detach")}
           label={detachLabel()}
@@ -94,7 +96,7 @@ export function ContextZoneWindowButtons(props: ContextZoneWindowButtonsProps) {
           hint={<Text>{detachLabel()}</Text>}
         />
       ) : null}
-      {props.expandable ? (
+      {expandable() ? (
         <WindowButton
           id={id("expand")}
           label={expandLabel()}
