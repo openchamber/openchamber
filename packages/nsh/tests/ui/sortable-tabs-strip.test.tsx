@@ -74,3 +74,17 @@ test("wheel maps only dominant unmodified vertical movement and scales line notc
     expect(verticalWheelDelta({ ...wheel, modifiers: { ...modifiers, [modifier]: true } })).toBe(0);
   }
 });
+
+test("the strip builds its tabs once, and again only when the list changes", async () => {
+  const app = await open("./tabs-strip-reads-app.tsx", { platform: "macos", width: 400, height: 200 });
+  await app.press("id:count");
+  expect(app.texts()).toContain("reads 1");
+  await app.press("id:strip-files");
+  expect(app.accessibility("id:strip-files")?.selected).toBe(true);
+  await app.press("id:count");
+  expect(app.texts()).toContain("reads 1");
+  await app.press("id:add");
+  expect(app.count("id:strip-pages")).toBe(1);
+  await app.press("id:count");
+  expect(app.texts()).toContain("reads 2");
+});

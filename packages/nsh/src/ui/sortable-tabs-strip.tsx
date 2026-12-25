@@ -96,6 +96,7 @@ function release(held: HeldTab | null) {
 }
 
 export function SortableTabsStrip(props: SortableTabsStripProps) {
+  const items = computed(() => props.items);
   const device = useHook(() => useDeviceInfo());
   const mobile = () => device().isMobile || phoneSurface();
   const closeAtRest = () => mobile() || device().isTablet;
@@ -108,7 +109,7 @@ export function SortableTabsStrip(props: SortableTabsStripProps) {
   const trackHeight = () => compact() ? 36 : undefined;
   const closeSize = () => Math.min(20, Math.max(16, height() * 0.65));
   const underlineReach = () => {
-    const active = props.items.find((item) => item.id === props.activeId);
+    const active = items().find((item) => item.id === props.activeId);
     return active && !pill() && !active.icon && active.closable !== false && props.onClose ? closeSize() + 4 : 0;
   };
   const boxes = signal(new Map<string, TabBox>());
@@ -134,7 +135,7 @@ export function SortableTabsStrip(props: SortableTabsStripProps) {
 
   let labelsKey = "";
   effect(() => {
-    const key = props.items.map((item) => `${item.id}\u0000${item.labelFolder ?? ""}/${item.label}`).join("\u0001");
+    const key = items().map((item) => `${item.id}\u0000${item.labelFolder ?? ""}/${item.label}`).join("\u0001");
     if (key === labelsKey) return;
     labelsKey = key;
     if (intrinsicWidths().size) intrinsicWidths.set(new Map());
@@ -170,7 +171,7 @@ export function SortableTabsStrip(props: SortableTabsStripProps) {
     const dropped = held;
     held = null;
     drag.set(null);
-    if (!commit || !moved || moved.id !== id || !props.items.some((item) => item.id === id)) {
+    if (!commit || !moved || moved.id !== id || !items().some((item) => item.id === id)) {
       release(dropped);
       return;
     }
@@ -190,7 +191,7 @@ export function SortableTabsStrip(props: SortableTabsStripProps) {
     const center = source.x + source.width / 2 + movedBy;
     let closest = id;
     let distance = Math.abs(movedBy);
-    for (const item of props.items) {
+    for (const item of items()) {
       const box = measured.get(item.id);
       if (!box) continue;
       const next = Math.abs(center - box.x - box.width / 2);
@@ -384,7 +385,7 @@ export function SortableTabsStrip(props: SortableTabsStripProps) {
       class={`relative flex-row items-center ${scrollable() ? "shrink-0" : "w-full"} ${pill() ? `rounded-lg bg-foreground/[0.04] p-0.5 gap-0.5 shadow-[inset_0_1px_2px_0_rgba(0,0,0,0.05)] dark:shadow-[inset_0_1px_2px_0_rgba(0,0,0,0.4)] ${props.activePillInsetClass ?? ""}` : ""}`}
       style={{ direction: props.direction, minWidth: props.intrinsicWidth ? undefined : viewport(), height: trackHeight() }}
     >
-      <Each of={props.items} key={(item) => item.id}>{(item) => <Item item={item()} />}</Each>
+      <Each of={items()} key={(item) => item.id}>{(item) => <Item item={item()} />}</Each>
     </Tabs>
   );
 

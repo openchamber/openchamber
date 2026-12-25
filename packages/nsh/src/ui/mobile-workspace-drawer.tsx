@@ -12,6 +12,8 @@ import { isPluginContextPanelMode, pluginIdFromMode } from "@/lib/surfaces/modes
 import type { PluginContextPanelMode } from "@/lib/surfaces/modes";
 
 import { direction, t } from "../lib/i18n";
+import { memo } from "../state/bind";
+import { shallow } from "../state/zustand-shallow";
 import { dialogOpen } from "./dialog/open-dialogs";
 import { ErrorBoundary } from "./error-boundary/error-boundary";
 import { GuestModePane } from "./guest-mode-pane";
@@ -141,12 +143,12 @@ export function MobileWorkspaceDrawer(props: MobileWorkspaceDrawerProps) {
     return () => clearTimeout(timer);
   });
 
-  const tabs = () => {
+  const tabs = memo(() => {
     const ordered = stripMobileWorkspaceTabs(props.tabOrder ?? [], props.hiddenTabs ?? [], props.tab, extensions());
     const pages = props.receivedPagesShown || props.tab === "pages" ? withReceivedPagesTab(ordered) : ordered;
     const workflows = props.workflowsShown || props.tab === "workflows" ? withWorkflowsTab(pages) : pages;
     return props.lead ? withLeadTab(workflows) : workflows;
-  };
+  }, shallow);
   const reorder = (active: string, over: string) => {
     const all = orderMobileWorkspaceTabs(props.tabOrder ?? [], extensions());
     const from = all.findIndex((tab) => tab === active);
@@ -162,18 +164,18 @@ export function MobileWorkspaceDrawer(props: MobileWorkspaceDrawerProps) {
     const count = props.waitingPagesCount ?? 0;
     const pagesLabel = t("contextPanel.mode.pages");
     const builtIns = {
-      status: { label: t("chat.workStatus.ariaLabel"), icon: icon("list-indefinite") },
-      changes: { label: t("mobile.menu.git"), icon: icon("git-branch") },
-      files: { label: t("mobile.menu.files"), icon: icon("file-text") },
-      terminal: { label: t("mobile.menu.terminal"), icon: icon("terminal") },
-      preview: { label: t("contextPanel.mode.browser"), icon: icon("global") },
-      notes: { label: t("contextRail.surface.notes"), icon: icon("sticky-note") },
-      pages: { label: pagesLabel, title: count > 0 ? `${pagesLabel} · ${t("chat.sharedPage.list.waitingCount", { count })}` : pagesLabel,
-        icon: <View class="relative">{icon("pages")}{count > 0 ? <WaitingReceivedPagesBadge testID={id("waiting")} count={count} class="-end-1.5 -top-1.5" /> : null}</View> },
-      lead: { label: t("overview.title"), icon: icon("lead") },
-      workflows: { label: t("contextPanel.mode.workflows"), icon: icon("flow-chart") },
+      status: () => ({ label: t("chat.workStatus.ariaLabel"), icon: icon("list-indefinite") }),
+      changes: () => ({ label: t("mobile.menu.git"), icon: icon("git-branch") }),
+      files: () => ({ label: t("mobile.menu.files"), icon: icon("file-text") }),
+      terminal: () => ({ label: t("mobile.menu.terminal"), icon: icon("terminal") }),
+      preview: () => ({ label: t("contextPanel.mode.browser"), icon: icon("global") }),
+      notes: () => ({ label: t("contextRail.surface.notes"), icon: icon("sticky-note") }),
+      pages: () => ({ label: pagesLabel, title: count > 0 ? `${pagesLabel} · ${t("chat.sharedPage.list.waitingCount", { count })}` : pagesLabel,
+        icon: <View class="relative">{icon("pages")}{count > 0 ? <WaitingReceivedPagesBadge testID={id("waiting")} count={count} class="-end-1.5 -top-1.5" /> : null}</View> }),
+      lead: () => ({ label: t("overview.title"), icon: icon("lead") }),
+      workflows: () => ({ label: t("contextPanel.mode.workflows"), icon: icon("flow-chart") }),
     };
-    if (!isPluginContextPanelMode(tab)) return { id: tab, ...builtIns[tab] };
+    if (!isPluginContextPanelMode(tab)) return { id: tab, ...builtIns[tab]() };
     const guest = props.guestTabs?.find((item) => item.mode === tab);
     const label = guest?.label ?? pluginIdFromMode(tab);
     const badge = guest?.count ?? 0;
@@ -213,14 +215,14 @@ export function MobileWorkspaceDrawer(props: MobileWorkspaceDrawerProps) {
   const body = () => <>
     <View testID={id("header")} class={MOBILE_HEADER_CLASS}>
       <View class="h-9 min-w-0 flex-1 flex-row items-center">
-        {items().length === 1 ? <View testID={id("single-tab")} class="min-w-0 flex-row items-center gap-2 px-1">
+        {tabs().length === 1 ? <View testID={id("single-tab")} class="min-w-0 flex-row items-center gap-2 px-1">
           <View class="shrink-0 text-muted-foreground">{items()[0]?.icon}</View>
           <Text role="header" class={`truncate ${MOBILE_HEADER_TITLE_CLASS}`}>{items()[0]?.label}</Text>
         </View> : panel() || visible() ? <SortableTabsStrip items={items()} activeId={props.tab} label={t("mobile.header.openWorkspaceAria")}
           closeLabel={() => t("mobile.surface.closeAria")} testID={id("tabs")} direction={rtl() ? "rtl" : "ltr"} variant="active-pill"
           onSelect={(next) => { const tab = tabs().find((item) => item === next); if (tab) props.onTabChange(tab); }}
-          onReorder={reorder} layoutMode={items().length > 5 ? "scrollable" : "fit"} animateActivePill={false}
-          inactiveTabsIconOnly={items().length > 3} compactPill class="h-full" /> : null}
+          onReorder={reorder} layoutMode={tabs().length > 5 ? "scrollable" : "fit"} animateActivePill={false}
+          inactiveTabsIconOnly={tabs().length > 3} compactPill class="h-full" /> : null}
       </View>
       {props.tab === "status" ? <View testID={id("sections")} role="button" accessibilityLabel={t("chat.workStatus.sections.open")}
         onPress={() => statusSections.set(true)} class={MOBILE_HEADER_BUTTON_CLASS}><Icon name="list-settings" class="size-5" /></View> : null}
