@@ -15,6 +15,7 @@ import { createPartFileLinks } from "./file-readers";
 import type { GrowingText } from "./growing-text";
 import { ChatReplyCommand } from "./reply-command-chat";
 import { LiveUiBlock, type LiveUiBlocks } from "./live-ui-block";
+import { createReplyPictures } from "./reply-pictures";
 
 const NO_TERMS: string[] = [];
 
@@ -44,6 +45,7 @@ export function ChatPartText(props: {
   const fileLinks = uiBlocks
     ? createPartFileLinks({ partId: () => props.partId, directory: uiBlocks.blocks.directory, settled: uiBlocks.settled })
     : null;
+  const pictures = createReplyPictures({ partId: () => props.partId, reply: props.variant === "assistant" ? uiBlocks : undefined });
   const search = computed(() => props.search?.partSearch(props.partId) ?? null);
   const replySlot = (slot: "actions" | "output") => (block: { key: string; language?: string | null; code: string }) => {
     const blocks = uiBlocks?.blocks;
@@ -82,55 +84,60 @@ export function ChatPartText(props: {
     });
   };
   return (
-    <Each of={[props.phone ?? touchType()]} key={(phone) => String(phone)}>
-      {(phone) => (
-        <PartText
-          ref={(node: ViewRef) => {
-            view = node;
-          }}
-          partId={props.partId}
-          variant={props.variant}
-          phone={phone()}
-          searchTerms={search()?.terms ?? NO_TERMS}
-          searchCurrent={search()?.current ?? undefined}
-          onSearchMatchLayout={({ top, height }) => reportLayout(top, height)}
-          codeWrap={codeBlockLineWrap()}
-          codeCopyLabel={t("markdownRenderer.code.actions.copyTitle")}
-          codeCopiedLabel={t("markdownRenderer.code.actions.copiedTitle")}
-          tableCellWrap={tableCellWrap()}
-          tableExpand={props.tableExpansion !== undefined}
-          tableExpandWidth={props.tableExpansion?.width() ?? 0}
-          expandedTableKeys={props.tableExpansion?.keys(props.partId) ?? NO_TERMS}
-          tableExpandLabel={t("markdownRenderer.table.actions.expandTitle")}
-          tableFitLabel={t("markdownRenderer.table.actions.fitMessageWidthTitle")}
-          onTableExpansionChange={({ key, expanded }) => props.tableExpansion?.set(props.partId, key, expanded)}
-          onCodeWrapChange={({ wrap }) => setCodeBlockLineWrap(wrap)}
-          onTableCellWrapChange={({ wrap }) => setTableCellWrap(wrap)}
-          onSelectionChange={({ text, left, top, width, height }) => props.onSelect?.(text, { left, top, width, height })}
-          pressableCodes={fileLinks?.pressable() ?? NO_TERMS}
-          onCodePress={(event) => fileLinks?.press(event)}
-          renderUiBlock={uiBlocks
-            ? (block: { code: string; complete: boolean }) => (
-              <LiveUiBlock code={block.code} complete={block.complete} partId={props.partId} settled={uiBlocks.settled()} blocks={uiBlocks.blocks} />
-            )
-            : undefined}
-          renderCodeBlockBeforeActions={props.variant === "assistant" && uiBlocks ? replySlot("actions") : undefined}
-          renderCodeBlockBelow={props.variant === "assistant" && uiBlocks ? replySlot("output") : undefined}
-          sessionLinks={props.linkChips?.sessionLinks ?? NO_TERMS}
-          referenceLinks={props.linkChips?.referenceLinks ?? NO_TERMS}
-          skillNames={props.variant === "user" ? promptSkillNames() : NO_TERMS}
-          growingBlock={props.growing?.block()?.index}
-          growingHeight={props.growing?.block()?.height ?? 0}
-          growingFeather={props.growing?.block()?.feather ?? 0}
-          onLastBlockLayout={(block) => props.growing?.blockLaidOut(block)}
-          pending={props.pending ?? undefined}
-          folded={props.folded}
-          renderLinkChip={props.variant === "user" ? (link: { href: string }) => <>{props.linkChips?.chip(link.href)}</> : undefined}
-          renderDiff={(block: { code: string; complete: boolean }) => (
-            <MarkdownProposal code={block.code} language="diff" isIncomplete={!block.complete} />
-          )}
-        />
-      )}
-    </Each>
+    <>
+      <Each of={[props.phone ?? touchType()]} key={(phone) => String(phone)}>
+        {(phone) => (
+          <PartText
+            ref={(node: ViewRef) => {
+              view = node;
+            }}
+            partId={props.partId}
+            variant={props.variant}
+            phone={phone()}
+            searchTerms={search()?.terms ?? NO_TERMS}
+            searchCurrent={search()?.current ?? undefined}
+            onSearchMatchLayout={({ top, height }) => reportLayout(top, height)}
+            codeWrap={codeBlockLineWrap()}
+            codeCopyLabel={t("markdownRenderer.code.actions.copyTitle")}
+            codeCopiedLabel={t("markdownRenderer.code.actions.copiedTitle")}
+            tableCellWrap={tableCellWrap()}
+            tableExpand={props.tableExpansion !== undefined}
+            tableExpandWidth={props.tableExpansion?.width() ?? 0}
+            expandedTableKeys={props.tableExpansion?.keys(props.partId) ?? NO_TERMS}
+            tableExpandLabel={t("markdownRenderer.table.actions.expandTitle")}
+            tableFitLabel={t("markdownRenderer.table.actions.fitMessageWidthTitle")}
+            onTableExpansionChange={({ key, expanded }) => props.tableExpansion?.set(props.partId, key, expanded)}
+            onCodeWrapChange={({ wrap }) => setCodeBlockLineWrap(wrap)}
+            onTableCellWrapChange={({ wrap }) => setTableCellWrap(wrap)}
+            onSelectionChange={({ text, left, top, width, height }) => props.onSelect?.(text, { left, top, width, height })}
+            pressableCodes={fileLinks?.pressable() ?? NO_TERMS}
+            onCodePress={(event) => fileLinks?.press(event)}
+            renderUiBlock={uiBlocks
+              ? (block: { code: string; complete: boolean }) => (
+                <LiveUiBlock code={block.code} complete={block.complete} partId={props.partId} settled={uiBlocks.settled()} blocks={uiBlocks.blocks} />
+              )
+              : undefined}
+            renderCodeBlockBeforeActions={props.variant === "assistant" && uiBlocks ? replySlot("actions") : undefined}
+            renderCodeBlockBelow={props.variant === "assistant" && uiBlocks ? replySlot("output") : undefined}
+            sessionLinks={props.linkChips?.sessionLinks ?? NO_TERMS}
+            referenceLinks={props.linkChips?.referenceLinks ?? NO_TERMS}
+            skillNames={props.variant === "user" ? promptSkillNames() : NO_TERMS}
+            growingBlock={props.growing?.block()?.index}
+            growingHeight={props.growing?.block()?.height ?? 0}
+            growingFeather={props.growing?.block()?.feather ?? 0}
+            onLastBlockLayout={(block) => props.growing?.blockLaidOut(block)}
+            pending={props.pending ?? undefined}
+            folded={props.folded}
+            renderLinkChip={props.variant === "user" ? (link: { href: string }) => <>{props.linkChips?.chip(link.href)}</> : undefined}
+            renderImage={pictures.image}
+            renderImageRow={props.variant === "assistant" ? pictures.row : undefined}
+            renderDiff={(block: { code: string; complete: boolean }) => (
+              <MarkdownProposal code={block.code} language="diff" isIncomplete={!block.complete} />
+            )}
+          />
+        )}
+      </Each>
+      {pictures.viewer}
+    </>
   );
 }

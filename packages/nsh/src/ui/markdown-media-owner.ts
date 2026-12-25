@@ -21,7 +21,7 @@ type Options = {
     scope: Extract<Scope, { mode: "assistant" }>,
     sources: readonly string[],
     signal: AbortSignal,
-  ) => Promise<ReadonlyMap<string, MediaAsset>>;
+  ) => Promise<ReadonlyMap<string, MediaAsset | Promise<MediaAsset | null>>>;
   readDocumentImage: (
     scope: Extract<Scope, { mode: "document" }>,
     source: string,
@@ -58,8 +58,8 @@ const assistantFile = (source: string) => !REMOTE_IMAGE.test(source) && !/^data:
 // `<picture>` candidate for the screen and registers that one (with `patches/nsh-text-view-image-sources.patch`;
 // without it TextView drops those attributes and `src` loads), and retries a failed video as React does
 // (`resolveVideo` with `refresh`, `refreshVideo` for a runtime-owned remote URL). A document without
-// `documentAssets` (`page`) reads a project upload route through `readProjectUpload`. Not carried over: the
-// `file-image` label icon (`image` here), and an HTML `<video>` element, which TextView drops.
+// `documentAssets` (`page`) reads a project upload route through `readProjectUpload`. Not carried over: an
+// HTML `<video>` element, which TextView drops. The chat's text (src/chat/reply-pictures.tsx) has an owner too.
 export function createMarkdownMediaOwner(options: Options) {
   const { scope } = options;
   const sameRuntime = captureRuntimeInstance();

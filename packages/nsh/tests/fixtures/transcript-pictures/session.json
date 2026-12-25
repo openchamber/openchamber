@@ -1,0 +1,100 @@
+{
+ "session": {
+  "id": "ses_da2e33aa4ffevYX4FFof4Qg4sb",
+  "title": "pictures in a reply",
+  "directory": "/project"
+ },
+ "messages": [
+  {
+   "info": {
+    "id": "msg_25d1dff2a00185IIPL5wglGYdG",
+    "sessionID": "ses_da2e33aa4ffevYX4FFof4Qg4sb",
+    "role": "user",
+    "time": {
+     "created": 1796858576689
+    }
+   },
+   "parts": [
+    {
+     "id": "msg_25d1dff2a00185IIPL5wglGYdG:text:0",
+     "sessionID": "ses_da2e33aa4ffevYX4FFof4Qg4sb",
+     "messageID": "msg_25d1dff2a00185IIPL5wglGYdG",
+     "type": "text",
+     "text": "Turn 100: explain the next part.",
+     "time": {
+      "start": 1796858576689,
+      "end": 1796858576689
+     }
+    }
+   ]
+  },
+  {
+   "info": {
+    "id": "msg_25d1dff43001yG6Hpdze31jWzf",
+    "sessionID": "ses_da2e33aa4ffevYX4FFof4Qg4sb",
+    "role": "assistant",
+    "time": {
+     "created": 1796858576714,
+     "firstToken": 1796858576739,
+     "streamed": 1796858577185,
+     "completed": 1796858577198
+    },
+    "agent": "build",
+    "providerID": "perf",
+    "modelID": "unicode-20000cps",
+    "variant": "default",
+    "finish": "stop",
+    "cost": 0,
+    "tokens": {
+     "input": 1,
+     "output": 2263,
+     "reasoning": 0,
+     "cache": {
+      "read": 0,
+      "write": 0
+     }
+    },
+    "snapshot": {
+     "start": "d49a7f87ea89b1b738bf4143b2917f97e276e711",
+     "end": "d49a7f87ea89b1b738bf4143b2917f97e276e711",
+     "files": []
+    }
+   },
+   "parts": [
+    {
+     "id": "part-pictures",
+     "sessionID": "ses_da2e33aa4ffevYX4FFof4Qg4sb",
+     "messageID": "msg_25d1dff43001yG6Hpdze31jWzf",
+     "type": "text",
+     "text": "![](https://example.test/plan.png)\n\n![Named](https://example.test/named.png)\n\nBefore ![](https://example.test/inline.png) after\n\n![Red square](red.png)\n\n![First](red.png) ![Second](green.png)\n\n![](missing.png)\n\n![](https://example.test/twice.png)\n\n![](https://example.test/twice.png)",
+     "time": {
+      "start": 1796858576714,
+      "end": 1796858577198
+     }
+    },
+    {
+     "id": "part-first",
+     "sessionID": "ses_da2e33aa4ffevYX4FFof4Qg4sb",
+     "messageID": "msg_25d1dff43001yG6Hpdze31jWzf",
+     "type": "text",
+     "text": "![Red square](red.png)",
+     "time": {
+      "start": 1796858576714,
+      "end": 1796858577198
+     }
+    },
+    {
+     "id": "part-next",
+     "sessionID": "ses_da2e33aa4ffevYX4FFof4Qg4sb",
+     "messageID": "msg_25d1dff43001yG6Hpdze31jWzf",
+     "type": "text",
+     "text": "![Red square](red.png)",
+     "time": {
+      "start": 1796858576714,
+      "end": 1796858577198
+     }
+    }
+   ]
+  }
+ ]
+}

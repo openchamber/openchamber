@@ -4,13 +4,14 @@
 //! the row and the id changes, they follow it.
 
 use nsh_base::{
-    MarkdownOptions, TextViewClasses, TextViewCodeBlockSlot, TextViewCodePressEvent, TextViewCodeAction, TextViewCodeActionEvent, TextViewPart,
-    TextViewBlockWindow, TextViewGrowth, TextViewParts, TextViewSearch, TextViewSearchMatch, TextViewSelectionEvent,
+    MarkdownExtension, MarkdownOptions, TextViewClasses, TextViewCodeBlockSlot, TextViewCodePressEvent, TextViewCodeAction, TextViewCodeActionEvent, TextViewPart,
+    TextViewBlockWindow, TextViewGrowth, TextViewImageContext, TextViewParts, TextViewSearch, TextViewSearchMatch, TextViewSelectionEvent,
     text_view, theme,
 };
 use nsh_core::element::ImageSrc;
 use nsh_core::prelude::*;
 
+use super::image_rows::{self, ImageKeys, fence_image_rows};
 use super::link_chips::{self, LinkChips, PartLinkChip};
 use super::prompt_text::{self, PendingText, PromptNames};
 use super::store::{PartSignals, part, part_signals, prompt_names};
@@ -57,7 +58,7 @@ fn file_url(part_id: &str) -> String {
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use nsh_base::text_view::{CustomNode, Inline, MarkdownPlugins, Parser, Table as MarkdownTable};
+use nsh_base::text_view::{CustomNode, Image, Inline, MarkdownPlugins, Parser, Table as MarkdownTable};
 use nsh_base::{MenuPresentation, menu, menu_item};
 use nsh_core::Checked;
 use nsh_core::file_dialog::{FileFilter, SaveDialog};
@@ -154,6 +155,10 @@ pub struct PartTextProps {
     pub growing_feather: Prop<f32>,
     /// Draws a chip in place of its link.
     pub render_link_chip: Prop<Option<Renderer<PartLinkChip>>>,
+    /// Draws an image. Without it an image is its alt text.
+    pub render_image: Prop<Option<Renderer<InContext<Image, TextViewImageContext>>>>,
+    /// Draws a settled reply's paragraph of several images from its Markdown.
+    pub render_image_row: Prop<Option<Renderer<PartUiBlock>>>,
 }
 
 /// The chat's Markdown typography, as `packages/ui`'s `.markdown-content`
@@ -483,19 +488,39 @@ pub fn PartText(props: PartTextProps, cx: Scope<PartTextEvent>) -> impl IntoElem
                 std::borrow::Cow::Owned(prepared) => SharedString::from(prepared),
             });
         }
-        Some(match fence_blocks(&text, live, drawn()) {
+        let text = match fence_blocks(&text, live, drawn()) {
+            std::borrow::Cow::Borrowed(_) => text,
+            std::borrow::Cow::Owned(fenced) => SharedString::from(fenced),
+        };
+        if live || props.render_image_row.with(Option::is_none) {
+            return Some(text);
+        }
+        Some(match fence_image_rows(&text) {
             std::borrow::Cow::Borrowed(_) => text,
             std::borrow::Cow::Owned(fenced) => SharedString::from(fenced),
         })
     });
     let wrap = move || props.code_wrap.get();
+    let image_keys = ImageKeys::default();
+    let row_keys = image_keys.clone();
     text_view()
         .classes(move || chat_classes(phone, props.folded.get()))
         .markdown(move || shown.get())
-        .extensions(move || drawn().extensions())
+        .extensions(move || {
+            let mut extensions = drawn().extensions();
+            if props.render_image_row.with(Option::is_some) {
+                extensions.push(MarkdownExtension::language(image_rows::LANGUAGE, image_rows::LANGUAGE));
+            }
+            extensions
+        })
         .render_custom(move |node: &CustomNode| {
             link_chips::render_chip(node, props.render_link_chip.get())
+                .or_else(|| image_rows::render_row(node, &row_keys, props.render_image_row.get()))
                 .unwrap_or_else(|| ui_blocks::render_fence(node, props.render_ui_block.get(), props.render_diff.get(), BLOCK_GAP))
+        })
+        .render_image(move |image: &InContext<Image, TextViewImageContext>| match props.render_image.get() {
+            Some(render) => render.render(image_keys.take(&format!("image:{}", image.0.src)), image.clone()).into_element(),
+            None => text(image.0.alt.clone()).into_element(),
         })
         .code_block_header(move || !props.folded.get())
         .code_block_line_numbers(move || !props.folded.get())

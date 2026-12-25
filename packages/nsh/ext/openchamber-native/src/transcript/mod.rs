@@ -2,6 +2,7 @@
 //! source it reads (recorded fixtures now, the live data layer later), and
 //! the views of part bodies that bind to it.
 
+pub mod image_rows;
 pub mod link_chips;
 pub mod model;
 pub mod prompt_text;

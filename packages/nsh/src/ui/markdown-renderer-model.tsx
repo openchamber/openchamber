@@ -35,7 +35,7 @@ export function MediaLabel(props: { source: string; name: string; title?: string
     >
       {props.state === "loading"
         ? <Spinner class="size-3.5" />
-        : <Icon name={props.state === "failed" ? "error-warning" : "image"} class="size-3.5 shrink-0" />}
+        : <Icon name={props.state === "failed" ? "error-warning" : "file-image"} class="size-3.5 shrink-0" />}
       <Text class="min-w-0 shrink">{props.name}</Text>
     </View>
   );

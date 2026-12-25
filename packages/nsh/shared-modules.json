@@ -38,6 +38,7 @@
     "contexts/theme-system-context.ts": "packages/ui's ThemeSystemContext, which src/state/theme-bridge.ts provides to every hook",
     "lib/theme/themes/index.ts": "packages/ui's built-in theme definitions and defaults, listed by src/state/theme-bridge.ts",
     "lib/theme/cssGenerator.ts": "NSH calls generate() for its runtime theme tokens; apply() is only called in the browser. tests/state/theme-tokens.test.ts compares generate() and native color evaluation with the Chromium fixtures",
+    "components/chat/markdown/markdownImageAssets.ts": "src/chat/reply-pictures.tsx asks for the read grants of a reply's pictures and reads and validates them as React's chat does; it goes through lib/runtime-fetch.ts and has no DOM beyond Blob and FileReader, which src/host/file-reader.ts provides. Pictures arrive as data URLs, since the engine refuses an image address nsh.json's network capabilities do not list",
     "lib/runtime-fetch.ts": "Shared runtime HTTP entry point; NSH's src/host/fetch.ts carries same-runtime requests through the native Routes bridge",
     "lib/goalObjectiveFiles.ts": "NSH goal actions and the composer read and write the same objective files as React through the runtime HTTP bridge",
     "lib/smallModelRequest.ts": "NSH goal objective distillation uses the shared small-model request and error handling through the runtime fetch and Sonner host seams",

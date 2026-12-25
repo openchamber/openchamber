@@ -153,8 +153,8 @@ function MarkdownMediaSource(props: MediaProps & { source: string }) {
         }}
       />
     );
-    if (!gallery) return image;
-    return (
+    if (mode === "document") return image;
+    const shown = !gallery ? image : (
       <View
         role="button"
         accessibilityLabel={name}
@@ -162,6 +162,11 @@ function MarkdownMediaSource(props: MediaProps & { source: string }) {
         onPress={openGallery}
       >
         {image}
+      </View>
+    );
+    return (
+      <View class={props.fill ? "w-full" : "max-w-full"}>
+        <View class={props.fill ? "w-full" : "my-1 me-1 max-w-[480px]"}>{shown}</View>
       </View>
     );
   };
@@ -193,7 +198,7 @@ export function MarkdownImageRow(props: { media: MediaDocument; images: readonly
     return { flexGrow: ratio, flexShrink: 1, flexBasis: 0, minWidth: 128 * ratio, maxWidth: Math.min(size.width, 480 * ratio) };
   };
   return (
-    <View class={cx(props.class, "flex-row flex-wrap items-start gap-2")} style={rowStyle()}>
+    <View class={cx(props.class, "flex-row flex-wrap items-start", ready() ? "gap-2" : "gap-x-[3px]")} style={rowStyle()}>
       {props.images.map((image, index) => (
         <View class={ready() ? undefined : "max-w-full"} style={itemStyle(index)}>
           <MarkdownMedia media={props.media} image={image} linked={false} fill={ready()} onSize={(size) => report(index, size)} />
