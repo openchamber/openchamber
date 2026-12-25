@@ -51,7 +51,7 @@ describe("TranscriptCorrectionRow", () => {
       const row = app.accessibility(`id:${state.id}${on ? "-row" : ""}`);
       expect(row).toMatchObject({ role: "button", pressed: String(on), disabled: false });
       expect(row?.name).toContain(state.locale === "ar" ? "تصحيح الكلمات المسموعة خطأً" : LABEL);
-      expect(app.accessibility(`id:${state.id}-checkbox`)).toMatchObject({ role: "checkbox", name: "", checked: String(on), disabled: false });
+      expect(app.accessibility(`id:${state.id}-checkbox`)).toMatchObject({ role: "checkbox", name: state.locale === "ar" ? "تصحيح الكلمات المسموعة خطأً" : LABEL, checked: String(on), disabled: false });
       expect(app.accessibility(`id:${state.id}-info-trigger`)).toMatchObject({
         role: "button",
         name: state.locale === "ar" ? "مزيد من المعلومات" : INFO,

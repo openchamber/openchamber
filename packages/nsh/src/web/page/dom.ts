@@ -6,6 +6,10 @@ export type PageEvent = {
   currentTarget: PageElement;
   timeStamp: number;
   detail: number;
+  button: number;
+  pointerId: number;
+  clientX: number;
+  clientY: number;
   key: string;
   code: string;
   repeat: boolean;
@@ -30,7 +34,7 @@ export type PageNode = {
 
 export type EngineNode = ViewRef;
 
-export type Value = string | number | bigint | boolean | null | undefined | PageNode | EngineNode | Handler | (() => Value) | readonly Value[] | Values;
+export type Value = string | number | bigint | boolean | null | undefined | File | Uint8Array | PageNode | EngineNode | Handler | (() => Value) | readonly Value[] | Values;
 
 export type Values = { [name: string]: Value };
 
@@ -89,6 +93,7 @@ export type PageElement = PageNode & {
   addEventListener(type: string, listener: (event: PageEvent) => void, options?: { passive?: boolean; capture?: boolean }): void;
   removeEventListener(type: string, listener: (event: PageEvent) => void): void;
   getBoundingClientRect(): PageRect;
+  setPointerCapture(pointerId: number): void;
   focus(options?: { preventScroll?: boolean }): void;
   blur(): void;
   select?(): void;
@@ -110,6 +115,7 @@ export type PageDocument = {
 export type PageWindow = {
   readonly location: { search: string; origin: string };
   readonly CSSStyleSheet: new () => PageSheet;
+  readonly MutationObserver: new (changed: () => void) => { observe(target: PageElement, options: { childList: boolean }): void; disconnect(): void };
   readonly DOMParser: new () => { parseFromString(text: string, type: string): { documentElement: PageElement } };
   readonly ResizeObserver: new (changed: (entries: readonly { target: PageElement }[]) => void) => { observe(element: PageElement): void; unobserve(element: PageElement): void };
   getComputedStyle(element: PageElement): { fontFamily: string };

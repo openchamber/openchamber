@@ -33,6 +33,7 @@ export function TranscriptCorrectionRow(props: TranscriptCorrectionRowProps = {}
       checked={enabled()}
       onChange={(checked: boolean) => useConfigStore.getState().setSttCorrectTranscript(checked)}
       class="min-h-7 py-0"
+      ariaLabel={t("settings.voice.page.field.correctTranscript")}
       label={
         <Text testID={props.testID && `${props.testID}-label`} class="me-0.5 shrink text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-normal text-foreground">
           {t("settings.voice.page.field.correctTranscript")}

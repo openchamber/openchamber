@@ -15,6 +15,12 @@ In the browser NSH's engine (Wasm) owns every element and lays it out, and each 
 9. `inPage()` tells app code whether what renders now is on the page. Use it only to leave out work that the engine needs and the browser does not, such as building rows over several frames.
 10. **Looks.** `loop compare --native UNIT` draws a unit's fixture here and in the app's Linux window and names every box, line break, color and picture that differs ([how to read it](../../../../../tools/nsh-lab/loop/README.md#compare-page-dom-with-the-native-window)).
 
+## Controls
+
+`components/controls.ts` registers Checkbox, Radio, Button, Link, Collapsible, Slider, Tabs, the color picker's parts and FileDropZone. A part inside a control, such as a checkbox's indicator, has no ARIA state of its own. It carries `data-checked`, `data-indeterminate`, `data-selected` or `data-off`, which the variants `checked:`, `indeterminate:`, `selected:` and `disabled:` read beside the ARIA attributes. Keys and drags go through `keys` and `drags` of `components/kit.ts`. `Link` is an `a` with the `href` of a web, mail or phone address, so the browser opens it for a middle click or a click with a modifier key, and its press handler leaves those to it.
+
+Noted by `lacks()` instead of drawn: vertical, logarithmic and range sliders, a slider's `renderThumb`, color formats other than hex, color channels other than hue, and a collapsible's `reveal`.
+
 ## Rules of the stylesheet
 
 `utilities.generated.json` has a rule for each class word in `src`. After you add a class, run `~/.openchamber-nsh/loop sh 'cd packages/nsh && node tools/page-css/generate.mjs --print'` in your landing copy and save the output there. A class without a rule draws nothing on a surface that is on.

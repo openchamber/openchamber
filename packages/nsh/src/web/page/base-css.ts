@@ -1,7 +1,9 @@
 export const BASE_CSS = `
 .pg{position:absolute;inset:0;white-space:pre-wrap;overflow-wrap:break-word;}
-:where(.pg,.pg div){display:flex;flex-direction:column;box-sizing:border-box;border:0 solid;outline:none;}
-:where(.pg div){position:relative;flex-shrink:0;}
+:where(.pg,.pg div,.pg .pg-a){display:flex;flex-direction:column;box-sizing:border-box;border:0 solid;outline:none;}
+:where(.pg div,.pg .pg-a){position:relative;flex-shrink:0;}
+:where(.pg .flex,.pg .inline-flex){flex-direction:row;}
+:where(.pg .pg-a){color:inherit;text-decoration:none;}
 :where(.pg .pg-t){display:block;}
 :where(.pg .pg-t .pg-t){display:inline;}
 :where(.pg .pg-s){display:block;overflow:auto;overscroll-behavior:contain;scrollbar-width:none;touch-action:pan-x pan-y;}

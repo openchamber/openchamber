@@ -20,10 +20,13 @@ const { build } = await compile(`@layer theme;
 ${theme}
 @theme inline { ${names.map((name) => `--color-${name.replace(/^color-/, "")}: var(--p-${name});`).join("\n")} }
 @custom-variant dark (&:where(.nsh-dark, .nsh-dark *));
-@custom-variant disabled (&[aria-disabled="true"]);
+@custom-variant disabled (&:is([aria-disabled="true"], [data-off]));
+@custom-variant checked (&:is([aria-checked="true"], [data-checked]));
+@custom-variant indeterminate (&:is([aria-checked="mixed"], [data-indeterminate]));
+@custom-variant selected (&:is([aria-selected="true"], [data-selected]));
 @utility tint-current { --pg: 0; }
 @tailwind utilities;`, { loadStylesheet: async () => { throw new Error("no stylesheet to load"); } });
-const css = build([...words].sort()).replaceAll(':where(.group)[aria-disabled="true"] *', ":where(.group.pg-off *)");
+const css = build([...words].sort()).replaceAll(':where(.group):is([aria-disabled="true"], [data-off]) *', ":where(.group.pg-off *)");
 const output = JSON.stringify({ tokens: names.filter((name) => css.includes(`var(--p-${name})`)), css: css.split("\n") }, null, 0).replaceAll('","', '",\n"') + "\n";
 if (process.argv.includes("--print")) process.stdout.write(output);
 else writeFileSync(target, output);

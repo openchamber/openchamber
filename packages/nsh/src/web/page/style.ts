@@ -23,6 +23,7 @@ function setKey(element: PageElement, key: string, value: Value): void {
   if (!isWords(value) && !isNothing(value)) return lacks(`style ${key}`);
   if (key === "pointerEvents" && element.$page!.class?.startsWith("absolute inset-0")) {
     element.style.zIndex = value === "none" ? "-1" : "";
+    element.style.pointerEvents = "";
     return;
   }
   element.style[key] = value === null ? "" : isNumber(value) && !UNITLESS.has(key) ? `${value}px` : String(value);

@@ -1,6 +1,7 @@
 import { colorScheme, context } from "nsh";
 
 import { definePageComponent, pageComponent } from "./components";
+import { defineControls } from "./components/controls";
 import { createContent } from "./content";
 import type { EngineNode, PageElement, Value } from "./dom";
 import { createEvents, type PageEvents } from "./events";
@@ -15,7 +16,8 @@ import { viewRef } from "./view-ref";
 
 const SYSTEM_FONT = '-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, Roboto, "Helvetica Neue", Arial, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif';
 
-const BASE_CLASS = new Map([["text", "pg-t"], ["image", "pg-i"], ["scroll", "pg-s"], ["input", "pg-in"]]);
+const BASE_CLASS = new Map([["text", "pg-t"], ["image", "pg-i"], ["scroll", "pg-s"], ["input", "pg-in"], ["link", "pg-a"]]);
+const HTML_NAME = new Map([["input", "input"], ["link", "a"]]);
 
 export const PageHost = context<EngineNode | null>(null);
 
@@ -52,7 +54,7 @@ function createLayer(seam: PageSeam): InstalledLayer {
     return element;
   };
   const element = (tag: string): PageElement => {
-    const made = make(tag, tag === "input" ? "input" : "div");
+    const made = make(tag, HTML_NAME.get(tag));
     const base = BASE_CLASS.get(tag);
     if (base) made.className = made.$page!.base = base;
     else if (tag !== "view") lacks(`element ${tag}`);
@@ -103,6 +105,7 @@ function createLayer(seam: PageSeam): InstalledLayer {
     return foreign(seam, () => drawnByEngine(props));
   };
   definePageComponent("Scrollbar", createScrollbar(seam, element, prop, observe));
+  defineControls({ seam, element, prop, spread, insert: content.insert, observe, run: events.run });
   return {
     owns, element, ref: refOf, prop, spread, component, events,
     text: (value) => document.createTextNode(String(value)),
