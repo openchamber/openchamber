@@ -126,19 +126,19 @@ impl SessionMetadataChanges {
 
 /// Where a session read began among the announced changes: what came later is newer than its answer.
 #[derive(Clone, Copy, Default)]
-struct ReadMark {
+pub(super) struct ReadMark {
     metadata: f64,
     events: u64,
 }
 
-fn read_mark() -> ReadMark {
+pub(super) fn read_mark() -> ReadMark {
     ReadMark {
         metadata: global::<SessionMetadataChanges>().with_untracked(|changes| changes.revision),
         events: SESSION_EVENTS.with_borrow(Log::mark),
     }
 }
 
-fn reconcile_metadata(rows: &mut [SessionRow], started: ReadMark) {
+pub(super) fn reconcile_metadata(rows: &mut [SessionRow], started: ReadMark) {
     global::<SessionMetadataChanges>().with_untracked(|changes| changes.reconcile(rows, started.metadata));
 }
 
@@ -1253,30 +1253,36 @@ fn known_parent(session: &str) -> Option<String> {
 
 /// Records the server's announced metadata (`openchamber:session-metadata`,
 /// sent after every stored write) and writes it into every loaded row of
-/// those sessions. Each value is the session's whole metadata as compact JSON.
+/// those sessions, the selected project's list included. Each value is the session's whole metadata as compact JSON.
 pub(super) fn apply_session_metadata(updates: &HashMap<String, String>) {
     if updates.is_empty() {
         return;
     }
     let mut changes = global::<SessionMetadataChanges>().get_untracked();
     changes.record(updates);
+    let patch_rows = |rows: &mut [SessionRow]| {
+        for row in rows {
+            if let Some(metadata) = updates.get(&row.id) {
+                row.metadata = Some(metadata.clone());
+            }
+        }
+    };
     let patch = |entries: &mut Vec<DirectorySessions>| {
         for entry in entries {
-            for row in &mut entry.items {
-                if let Some(metadata) = updates.get(&row.id) {
-                    row.metadata = Some(metadata.clone());
-                }
-            }
+            patch_rows(&mut entry.items);
         }
     };
     let mut sessions = global::<SessionsByDirectory>().get_untracked();
     patch(&mut sessions.entries);
     let mut archived = global::<ArchivedSessions>().get_untracked();
     patch(&mut archived.entries);
+    let mut selected = global::<Sessions>().get_untracked();
+    patch_rows(&mut selected.items);
     batch(|| {
         publish(changes);
         publish(sessions);
         publish(archived);
+        publish(selected);
     });
 }
 

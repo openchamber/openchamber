@@ -1094,6 +1094,7 @@ fn list_sessions() {
     .flatten() else {
         return;
     };
+    let started = workspace::read_mark();
     spawn(async move {
         let mut path = format!("/api/session?parentID=null&archived=false&order=desc&limit={SESSION_LIMIT}");
         if !project.is_empty() {
@@ -1101,13 +1102,13 @@ fn list_sessions() {
             path.push_str(&encode(&project));
         }
         let read = read_project_sessions(server, path).await;
-        if finish_project_sessions(revision, read) {
+        if finish_project_sessions(revision, started, read) {
             list_sessions();
         }
     });
 }
 
-fn finish_project_sessions(revision: u64, read: Result<Vec<SessionInfo>, String>) -> bool {
+fn finish_project_sessions(revision: u64, started: workspace::ReadMark, read: Result<Vec<SessionInfo>, String>) -> bool {
     let Some((current, again)) = with_store(|store| {
         store.listing = false;
         (store.project_revision == revision, std::mem::take(&mut store.relist))
@@ -1130,7 +1131,8 @@ fn finish_project_sessions(revision: u64, read: Result<Vec<SessionInfo>, String>
             });
             // A global notifies on every write, and each write converts the whole list for TSX:
             // a read that changed nothing (a relist on a session's step) writes nothing.
-            let next = Sessions { items: list.iter().map(session_row).collect(), loaded: true };
+            let mut next = Sessions { items: list.iter().map(session_row).collect(), loaded: true };
+            workspace::reconcile_metadata(&mut next.items, started);
             let sessions = global::<Sessions>();
             if sessions.with_untracked(|current| *current != next) {
                 sessions.set(next);
@@ -1924,6 +1926,7 @@ mod tests {
         set_open_transcript, visible_end, with_store,
     };
     use super::streamed_text::{admit_materialization_read, apply_event};
+    use std::collections::HashMap;
     use crate::transcript::source::SideSource;
     use crate::transcript::store::{Slot, store_of};
     use nsh_core::prelude::*;
@@ -1943,12 +1946,41 @@ mod tests {
         super::list_sessions();
         assert!(super::select_list_project("/p".into()));
         super::list_sessions();
-        assert!(super::finish_project_sessions(first_revision, Ok(vec![])));
+        assert!(super::finish_project_sessions(first_revision, Default::default(), Ok(vec![])));
         assert!(!global::<super::Sessions>().get_untracked().loaded);
 
         let current_revision = with_store(|store| store.project_revision).unwrap();
-        assert!(!super::finish_project_sessions(current_revision, Ok(vec![])));
+        assert!(!super::finish_project_sessions(current_revision, Default::default(), Ok(vec![])));
         assert!(global::<super::Sessions>().get_untracked().loaded);
+        STORE.with(|slot| *slot.borrow_mut() = None);
+    }
+
+    #[test]
+    fn announced_metadata_reaches_the_project_list_and_outlives_an_older_read() {
+        let runtime = nsh_core::element::Runtime::default();
+        let _entered = runtime.enter();
+        STORE.with(|slot| *slot.borrow_mut() = Some(store_with_open("open")));
+        let read = |mode: &str| {
+            super::parse_project_sessions(json!({ "data": [{
+                "id": "open", "title": "Open", "location": { "directory": "/p" },
+                "time": { "created": 1, "updated": 1 }, "metadata": { "permissions": { "mode": mode } },
+            }] }))
+        };
+        let shown = || global::<super::Sessions>().get_untracked().items[0].metadata.clone().unwrap();
+        let revision = with_store(|store| store.project_revision).unwrap();
+        super::finish_project_sessions(revision, super::workspace::read_mark(), read("ask"));
+        assert!(shown().contains("ask"));
+
+        let started = super::workspace::read_mark();
+        let change = json!({ "permissions": { "mode": "auto" } }).to_string();
+        super::workspace::apply_session_metadata(&HashMap::from([("open".to_owned(), change.clone())]));
+        assert_eq!(shown(), change);
+
+        super::finish_project_sessions(revision, started, read("ask"));
+        assert_eq!(shown(), change);
+
+        super::finish_project_sessions(revision, super::workspace::read_mark(), read("ask"));
+        assert!(shown().contains("ask"));
         STORE.with(|slot| *slot.borrow_mut() = None);
     }
 

@@ -1,11 +1,12 @@
-import { cleanup, signal, untracked } from "nsh";
+import { cleanup, effect, signal, untracked } from "nsh";
 import { cyclePermissionMode, handleLockedPermissionModeClick } from "@/components/chat/permissionAutoAccept";
 import { usePermissionModesLock } from "@/hooks/usePermissionModesLock";
 import { getChatsRoot } from "@/lib/chatDirectoryRoots";
-import type { Metadata } from "@/lib/opencode/model";
+import type { Metadata, Session } from "@/lib/opencode/model";
 import { shortcutRegistry } from "@/lib/shortcuts/registry";
 import { patchSessionMetadata } from "@/sync/session-actions";
 import { useEnterprisePolicyStore } from "@/stores/useEnterprisePolicyStore";
+import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 import { permissionModesLockLabelKey, selectPermissionModesLock, usePermissionHookStore } from "@/stores/usePermissionHookStore";
 import { selectSafetyNetAvailable, useRoutingStore } from "@/stores/useRoutingStore";
 import { useUIStore } from "@/stores/useUIStore";
@@ -44,18 +45,27 @@ export type PermissionControlInput = {
 
 const LINEAGE_LIMIT = 32;
 
+type SavedMode = { mode: PermissionMode; over: string | null };
+
+const listedMetadata = (rows: readonly ListedRow[], sessionId: string): string | null | undefined => {
+  const row = rows.find((item) => item.id === sessionId);
+  return row && (row.metadata ?? null);
+};
+
 /**
  * A session's mode as React's permission store reads it outside VS Code (`metadataModeOf`): its own
- * metadata's mode, else its parent's (the `parentID` or OpenChamber's linked parent), on the listed rows.
+ * metadata's mode, else its parent's (the `parentID` or OpenChamber's linked parent). The native list
+ * holds root sessions only, so a subagent's or a fork's record comes from the sessions store.
  */
-const sessionModeOf = (rows: readonly ListedRow[], sessionId: string, pending: Record<string, PermissionMode> = {}): PermissionMode => {
+const sessionModeOf = (rows: readonly ListedRow[], records: ReadonlyMap<string, Session>, sessionId: string, chosen: Record<string, PermissionMode>): PermissionMode => {
   let current: string | undefined = sessionId;
   for (let depth = 0; current && depth < LINEAGE_LIMIT; depth += 1) {
     const row = rows.find((item) => item.id === current);
-    const metadata = parseRowMetadata(row?.metadata);
-    const mode = pending[current] ?? sessionPermissionModeOf(metadata);
+    const record: Session | undefined = row ? undefined : records.get(current);
+    const metadata: Metadata | undefined = row ? parseRowMetadata(row.metadata) : record?.metadata;
+    const mode = chosen[current] ?? sessionPermissionModeOf(metadata);
     if (mode) return mode;
-    current = row?.parentId ?? linkedParentOf(metadata) ?? undefined;
+    current = row?.parentId ?? record?.parentID ?? linkedParentOf(metadata) ?? undefined;
   }
   return "ask";
 };
@@ -72,6 +82,7 @@ export function createPermissionControl(input: PermissionControlInput) {
   const defaultMode = select(useUIStore, (state) => state.permissionDefaultMode);
   const safetyAvailable = select(useRoutingStore, selectSafetyNetAvailable);
   const allowedModes = select(useEnterprisePolicyStore, (state) => state.permissionModes);
+  const records = select(useGlobalSessionsStore, (state) => state.entityById);
   const btwPanels = select(useBtwStore, (state) => state.byParent);
 
   // The composer already resolves the draft's session directory. The bootstrap root can differ.
@@ -86,14 +97,26 @@ export function createPermissionControl(input: PermissionControlInput) {
   // React's permission store keeps `pending[sessionId]` over the metadata until the write settles
   // (permissionStore.setSessionMode), so the mode a press picks shows at once.
   const pending = signal<Record<string, PermissionMode>>({});
+  const saved = signal<Record<string, SavedMode>>({});
+  effect(() => {
+    const rows = input.rows();
+    const entries = Object.entries(saved());
+    const waiting = entries.filter(([id, { over }]) => listedMetadata(rows, id) === over);
+    if (waiting.length < entries.length) untracked(() => saved.set(Object.fromEntries(waiting)));
+  });
+  const chosen = () => {
+    const rows = input.rows();
+    const accepted = Object.entries(saved()).flatMap(([id, { mode, over }]) => (listedMetadata(rows, id) === over ? [[id, mode] as const] : []));
+    return { ...Object.fromEntries(accepted), ...pending() };
+  };
 
   const mode = (): PermissionMode => {
     // React's useComposerControls: the btw composer shows its fork's mode, or, before the fork
     // exists, the mode the question will start it in (`pendingPermissionMode`, else the default).
     const btw = input.btw?.();
-    if (btw) return btw.forkId ? sessionModeOf(input.rows(), btw.forkId, pending()) : btwPanels()[btw.parentId]?.pendingPermissionMode ?? defaultMode();
+    if (btw) return btw.forkId ? sessionModeOf(input.rows(), records(), btw.forkId, chosen()) : btwPanels()[btw.parentId]?.pendingPermissionMode ?? defaultMode();
     const sessionId = input.sessionId();
-    return sessionId ? sessionModeOf(input.rows(), sessionId, pending()) : draftState().permissionMode ?? defaultMode();
+    return sessionId ? sessionModeOf(input.rows(), records(), sessionId, chosen()) : draftState().permissionMode ?? defaultMode();
   };
   const shown = (): PermissionMode => (lock() ? "ask" : displayedPermissionMode(mode(), safetyAvailable(), allowedModes()));
   const scopeSession = () => input.btw?.()?.forkId ?? input.sessionId();
@@ -108,6 +131,8 @@ export function createPermissionControl(input: PermissionControlInput) {
     pending.set({ ...pending(), [sessionId]: next });
     try {
       await patchSessionMetadata(sessionId, directory, (metadata) => withSessionPermissionMode(metadata, next), runtimeKey);
+      const over = listedMetadata(input.rows(), sessionId);
+      if (over !== undefined && pending()[sessionId] === next) saved.set({ ...saved(), [sessionId]: { mode: next, over } });
     } finally {
       const settled = { ...pending() };
       if (settled[sessionId] === next) delete settled[sessionId];
