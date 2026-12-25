@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
+import { createKeysApi } from '../src/keys/keys-api.ts';
 import { createAccountKeysRuntime, type AccountKeysChangedEvent } from '../src/keys/runtime.ts';
 import type { AccountKeyStore } from '../src/keys/contracts.ts';
 
@@ -41,4 +42,17 @@ describe('account keys runtime', () => {
     expect(requests).toBe(1);
     expect(events.at(-1)?.properties.accounts[0]?.keys).toBe('offline');
   });
+});
+
+test('a connection lost inside a good answer is offline, and a broken error body keeps its status', async () => {
+  let status = 200;
+  const lost = () => new ReadableStream({ start: (controller) => controller.error(new TypeError('terminated')) });
+  const api = createKeysApi({
+    baseUrl: 'https://api.invalid',
+    token: async () => 'token',
+    fetchImpl: Object.assign(async () => new Response(lost(), { status }), { preconnect: fetch.preconnect }),
+  });
+  await expect(api.status()).rejects.toMatchObject({ code: 'offline' });
+  status = 401;
+  await expect(api.status()).rejects.toMatchObject({ code: 'unauthorized', status: 401 });
 });
