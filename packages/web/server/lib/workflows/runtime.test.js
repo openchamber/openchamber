@@ -1,10 +1,11 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { WorkflowAgentStopped } from './agent-session.js';
 import { createWorkflowRuntime } from './runtime.js';
+import { shortenTimer } from '../../../test/short-deadlines.js';
 import { createWorkflowRunStore } from './store.js';
 
 const directories = [];
@@ -1425,7 +1426,12 @@ describe('workflow runtime', () => {
   });
 });
 
-const questionSetup = async (agents = fakeAgentSessions()) => {
+/** With `parkSoon`, a run that waits for an answer is put down after 20 ms instead of a second. */
+const questionSetup = async (agents = fakeAgentSessions(), { parkSoon = false } = {}) => {
+  if (parkSoon) {
+    const delay = shortenTimer(1_000, 20);
+    onTestFinished(() => delay.mockRestore());
+  }
   const pages = [];
   const context = await setup(agents, { onQuestionChange: (change) => pages.push(change) });
   const parked = (runId) => waitFor(async () => (await context.store.get(runId)).state === 'waiting' && !context.runtime.hasLiveRun());
@@ -1475,7 +1481,7 @@ describe('durable workflow runs', () => {
 
   it('parks on a question, shows it as waiting for the user, and finishes once it is answered', async () => {
     const agents = fakeAgentSessions();
-    const { runtime, act, pages, parked, finished, dataDir } = await questionSetup(agents);
+    const { runtime, act, pages, parked, finished, dataDir } = await questionSetup(agents, { parkSoon: true });
     const { runId } = await act('workflow.run', { script: askScript });
     await runtime.approve({ runId });
     await parked(runId);
@@ -1505,7 +1511,7 @@ describe('durable workflow runs', () => {
 
   it('keeps the question across a restart and wakes the run on an answer in the new server', async () => {
     const agents = fakeAgentSessions();
-    const first = await questionSetup(agents);
+    const first = await questionSetup(agents, { parkSoon: true });
     const { runId } = await first.act('workflow.run', { script: askScript });
     await first.runtime.approve({ runId });
     await first.parked(runId);
@@ -1535,7 +1541,7 @@ describe('durable workflow runs', () => {
 
   it('marks the question of a run started from the panel, so Needs you opens the panel', async () => {
     const agents = fakeAgentSessions();
-    const { runtime, act, pages, parked, dataDir } = await questionSetup(agents);
+    const { runtime, act, pages, parked, dataDir } = await questionSetup(agents, { parkSoon: true });
     await act('workflow.save', { script: askScript });
     const { runId } = await runtime.startSaved({ directory: dataDir, sessionId: 'ses_parent', name: 'test-flow' });
     await parked(runId);
@@ -1547,7 +1553,7 @@ describe('durable workflow runs', () => {
 
   it('continues a parked run whose answer was saved but whose wake was lost', async () => {
     const agents = fakeAgentSessions();
-    const first = await questionSetup(agents);
+    const first = await questionSetup(agents, { parkSoon: true });
     const { runId } = await first.act('workflow.run', { script: askScript });
     await first.runtime.approve({ runId });
     await first.parked(runId);
@@ -1597,7 +1603,7 @@ describe('durable workflow runs', () => {
 
   it('stops a parked run without waking it', async () => {
     const agents = fakeAgentSessions();
-    const { runtime, act, pages, parked, finished } = await questionSetup(agents);
+    const { runtime, act, pages, parked, finished } = await questionSetup(agents, { parkSoon: true });
     const { runId } = await act('workflow.run', { script: askScript });
     await runtime.approve({ runId });
     await parked(runId);
