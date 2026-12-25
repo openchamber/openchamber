@@ -57,6 +57,10 @@ export function backdropStrips(layout, [width, height], zoom) {
 
 export function attachMacVibrancy(win, directory, isLocalSender, log, enabled = true) {
   if (process.platform !== 'darwin') return;
+  return createMacVibrancy(win, () => loadAddon(path.join(directory, 'mac-vibrancy.node')), isLocalSender, log, enabled);
+}
+
+export function createMacVibrancy(win, load, isLocalSender, log, enabled = true) {
   const contents = win.webContents;
   let update;
   let split = false;
@@ -72,11 +76,11 @@ export function attachMacVibrancy(win, directory, isLocalSender, log, enabled = 
   };
   const settle = () => {
     if (!layout || failed || win.isDestroyed() || !win.isVisible() || win.isMinimized() ||
-        win.isFullScreen() || contents.isDestroyed() || !isLocalSender(contents)) return;
+        contents.isDestroyed() || !isLocalSender(contents)) return;
     const strips = backdropStrips(layout, win.getContentSize(), contents.getZoomFactor());
     if (!strips) return;
     try {
-      update ??= loadAddon(path.join(directory, 'mac-vibrancy.node'));
+      update ??= load();
       if (!update(win.getNativeWindowHandle(), strips)) return;
       split = true;
       win.setVibrancy(null);
@@ -103,8 +107,8 @@ export function attachMacVibrancy(win, directory, isLocalSender, log, enabled = 
     if (details.isMainFrame && !details.isSameDocument) invalidate();
   });
   contents.on('render-process-gone', invalidate);
-  for (const event of ['hide', 'minimize', 'enter-full-screen', 'will-resize']) win.on(event, reset);
-  for (const event of ['show', 'restore', 'resize', 'leave-full-screen']) win.on(event, schedule);
+  for (const event of ['hide', 'minimize', 'will-resize']) win.on(event, reset);
+  for (const event of ['show', 'restore', 'resize', 'enter-full-screen', 'leave-full-screen']) win.on(event, schedule);
   win.once('closed', () => clearTimeout(timer));
   return (next) => {
     if (enabled === next) return;
