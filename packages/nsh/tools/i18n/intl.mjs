@@ -38,6 +38,7 @@ const BASE_SKELETONS = [
   { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' },
   { weekday: 'short', hour: 'numeric', minute: '2-digit' },
   { weekday: 'short', hour: '2-digit', minute: '2-digit' },
+  { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' },
   { dateStyle: 'medium' },
   { timeStyle: 'short' },
   { dateStyle: 'medium', timeStyle: 'short' },
