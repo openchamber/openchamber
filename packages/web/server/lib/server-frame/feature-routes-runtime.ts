@@ -28,7 +28,7 @@ import { createExtensionProviders } from '../source-control/extension-providers.
 import { SOURCE_CONTROL_OUTBOUND_PATH, TRACKER_OUTBOUND_PATH } from '@openchamber/sdk';
 import { extensionsPersistPath } from '../guests/persist.js';
 import { createWorktreeInstanceDisposer, registerGitRoutes } from '../git/routes.js';
-import { registerMachineActivityRoutes } from './machine-activity.js';
+import { registerDevServerRoutes } from '../dev-servers/routes.js';
 import { registerMagicPromptRoutes } from '../magic-prompts/routes.js';
 import { registerSessionFoldersRoutes } from '../session-folders/routes.js';
 import type { SessionFoldersStore } from '../session-folders/store.js';
@@ -190,9 +190,9 @@ type RouteDependencies =
     getOpenCodePluginDelivery?: NonNullable<NonNullable<GuestOptions['opencodePlugins']>['delivery']>; getOpenCodePluginSecretSupport?: () => boolean | null; refreshManagedConfig?: NonNullable<GuestOptions['opencodePlugins']>['refreshManagedConfig'];
     builtInExtensionsDir?: string | undefined;
     customThemesDir?: string | null;
-    getOwnPorts: Parameters<typeof registerMachineActivityRoutes>[1]['getOwnPorts'];
+    getOwnPorts: Parameters<typeof registerDevServerRoutes>[1]['getOwnPorts'];
     getActivePort?: () => number | null; getActiveHost?: () => string | null; getActiveTunnel?: ActiveTunnelReader;
-    devServerScanner: Parameters<typeof registerMachineActivityRoutes>[1]['scanner'];
+    devServerScanner: Parameters<typeof registerDevServerRoutes>[1]['scanner'];
     environmentStore: Parameters<typeof registerEnvironmentRoutes>[1]['store']; isManagedOpenCode: () => boolean;
     environmentRuntime: NonNullable<FsOptions['environmentRuntime']>;
     listConfiguredProjects: Parameters<typeof registerEnvironmentRoutes>[1]['listProjects'];
@@ -916,7 +916,7 @@ export const createFeatureRoutesRuntime = (dependencies: FeatureRuntimeDependenc
       getOpenCodeAuthHeaders,
       bootstrapStore: worktreeBootstrapStore,
     });
-    registerMachineActivityRoutes(app, { scanner: devServerScanner, getOwnPorts });
+    registerDevServerRoutes(app, { scanner: devServerScanner, getOwnPorts });
     magicPrompts = registerMagicPromptRoutes(app, {
       fsPromises,
       path,

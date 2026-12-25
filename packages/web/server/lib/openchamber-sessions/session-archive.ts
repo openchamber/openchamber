@@ -7,6 +7,7 @@ import { hasMessage, hasTag } from './contracts.js';
 import type { createArchiveStore } from './archive-store.js';
 import type { SessionClient } from './opencode-client-contract.js';
 import { createArchivedSessionShellStop } from './archived-session-shells.js';
+import { createKeyedSerializer } from '../shared/keyed-serializer.js';
 
 const CONCURRENCY = 6;
 
@@ -89,17 +90,7 @@ interface SessionArchiveOptions {
 }
 
 export const createSessionArchive = ({ store, openCode, announce = () => {} }: SessionArchiveOptions) => {
-  const sessionChains = new Map<string, Promise<void>>();
-  const runForSession = <Result>(id: string, work: () => Promise<Result>) => {
-    const previous = sessionChains.get(id) ?? Promise.resolve();
-    const next = previous.then(work, work);
-    const settled = next.then(() => undefined, () => undefined);
-    sessionChains.set(id, settled);
-    void settled.then(() => {
-      if (sessionChains.get(id) === settled) sessionChains.delete(id);
-    });
-    return next;
-  };
+  const runForSession = createKeyedSerializer();
 
   const pushToOpenCode = async (id: string, archived: boolean) => {
     try {

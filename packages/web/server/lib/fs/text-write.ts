@@ -1,6 +1,7 @@
 import type nodeFsPromises from 'node:fs/promises';
 
 import { decodeText, detectTextEncoding, encodeText, resolveWriteEncoding, type TextEncoding } from './text-encoding.js';
+import { createKeyedSerializer } from '../shared/keyed-serializer.js';
 
 type FsPromises = typeof nodeFsPromises;
 
@@ -58,21 +59,6 @@ const createNewFile = async (fsPromises: FsPromises, filePath: string) => {
     if (hasErrorCode(error) && error.code === 'EEXIST') throw new FileExistsError(filePath);
     throw error;
   }
-};
-
-export const createKeyedSerializer = () => {
-  const pending = new Map<string, Promise<void>>();
-
-  return <T>(key: string, task: () => Promise<T>): Promise<T> => {
-    const previous = pending.get(key) ?? Promise.resolve();
-    const run = previous.then(task);
-    const settled = run.then(() => {}, () => {});
-    pending.set(key, settled);
-    void settled.then(() => {
-      if (pending.get(key) === settled) pending.delete(key);
-    });
-    return run;
-  };
 };
 
 export const createTextFileWriter = (fsPromises: FsPromises) => {

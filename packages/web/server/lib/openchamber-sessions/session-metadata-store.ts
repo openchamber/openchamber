@@ -10,6 +10,7 @@ import { settleWorkClose } from '../session-work/state.js';
 import { hasCode, hasMessage, hasTag } from './contracts.js';
 import type { FileStoreOptions } from './contracts.js';
 import type { JsonValue } from '@opencode/client';
+import { createKeyedSerializer } from '../shared/keyed-serializer.js';
 
 const LEGACY_FILE_NAME = 'sessions-metadata.json';
 
@@ -121,17 +122,7 @@ export const createSessionMetadataStore = ({
   const unmigrated = new Map<string, SessionMetadata>();
   let legacyLoad: Promise<void> | null = null;
 
-  const sessionChains = new Map<string, Promise<void>>();
-  const runForSession = <Result>(id: string, work: () => Promise<Result>) => {
-    const previous = sessionChains.get(id) ?? Promise.resolve();
-    const next = previous.then(work, work);
-    const settled = next.then(() => undefined, () => undefined);
-    sessionChains.set(id, settled);
-    void settled.then(() => {
-      if (sessionChains.get(id) === settled) sessionChains.delete(id);
-    });
-    return next;
-  };
+  const runForSession = createKeyedSerializer();
 
   let fileChain = Promise.resolve();
   const runFileWrite = <Result>(work: () => Promise<Result>) => {

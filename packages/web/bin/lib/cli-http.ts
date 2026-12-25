@@ -27,7 +27,6 @@ export interface HealthWaitOptions {
 interface CookieHeaders {
   get?: (name: string) => string | null;
   getSetCookie?: () => string[];
-  raw?: () => { 'set-cookie'?: unknown };
 }
 
 interface ContentTypeHeader {
@@ -61,10 +60,6 @@ function extractUiSessionCookie(response: { headers: CookieHeaders }) {
     if (Array.isArray(setCookies)) {
       values.push(...setCookies.filter((value) => isHttpText(value) && value.length > 0));
     }
-  }
-  const raw = response?.headers?.raw?.();
-  if (Array.isArray(raw?.['set-cookie'])) {
-    values.push(...raw['set-cookie'].filter((value) => isHttpText(value) && value.length > 0));
   }
 
   for (const setCookie of values) {

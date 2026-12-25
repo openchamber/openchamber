@@ -66,14 +66,6 @@ function isReadyMessage(value: unknown): value is ServerReadyMessage {
     && typeof value.unauthenticatedLan === 'boolean';
 }
 
-function isNoticeObject(value: unknown): value is { message?: unknown } {
-  return Boolean(value) && typeof value === 'object';
-}
-
-function isCliNotice(value: unknown): value is { message: string } {
-  return isNoticeObject(value) && typeof value.message === 'string';
-}
-
 function isServePort(value: unknown): value is number {
   return Number.isFinite(value);
 }
@@ -92,7 +84,6 @@ async function serveCommand(options: ServeOptions) {
     const showOutput = shouldRenderHumanOutput(options);
     const jsonMessages = options.jsonMessages ?? [];
     const emitNotice = (notice: CliNotice) => {
-      if (!isCliNotice(notice)) return;
       const level = notice.level === 'error' ? 'error' : (notice.level === 'warning' ? 'warning' : 'info');
 
       if (isJsonMode(options)) {
@@ -109,15 +100,6 @@ async function serveCommand(options: ServeOptions) {
         return;
       }
 
-      if (!isQuietMode(options)) {
-        const prefix = level === 'warning' ? 'Warning' : level === 'error' ? 'Error' : 'Info';
-        const line = `${prefix}: ${notice.message}`;
-        if (level === 'error') {
-          console.error(line);
-        } else {
-          console.warn(line);
-        }
-      }
     };
     const explicitPort = options.explicitPort === true;
     const effectiveHost = resolveServeHost(isString(options.host) ? options.host : undefined);

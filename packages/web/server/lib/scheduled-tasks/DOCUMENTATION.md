@@ -669,8 +669,7 @@ directory wins.
   just "own worktree". Kept worktrees accumulate across runs.
 - `state.lastRunIsolated` records isolation, and `state.lastRunBranch` records
   the generated branch when cleanup is off. The session-creation callback
-  captures these before dispatch so timeout state and the task-run event retain
-  them. Successful dispatch still records `sent` as described above.
+  captures these before dispatch so timeout state retains them. Successful dispatch still records `sent` as described above.
 
 ### Why cleanup follows execution separately
 
@@ -778,8 +777,7 @@ lets `Error` coerce the message and stores the status unchanged. Guest service
 callbacks use the specific session actions' result contracts; general control
 execution can still return unchecked results from other actions.
 
-Status falls back to reading project configs when the injected runtime has no
-callable status reader. The worktree resolver normally reports the input
+The worktree resolver normally reports the input
 directory when Git cannot resolve a checkout. A resolver that throws also
 falls through to the directory-not-found response.
 

@@ -35,6 +35,7 @@ import {
   isQuietMode,
   printJson,
   logStatus,
+  displayTunnelQrCode,
 } from '../cli-output.js';
 
 const REMOTE_CLIENTS_FILE_NAME = 'remote-clients.json';
@@ -231,27 +232,6 @@ function getOpenChamberDataDir() {
   return process.env.OPENCHAMBER_DATA_DIR
     ? path.resolve(process.env.OPENCHAMBER_DATA_DIR)
     : path.join(os.homedir(), '.config', 'openchamber');
-}
-
-function assertQrFailure(error: unknown): asserts error is { message?: unknown } {
-  if (error === null || error === undefined) {
-    if ('Bun' in globalThis) {
-      throw new TypeError(`${error} is not an object (evaluating 'error.message')`);
-    }
-    throw new TypeError(`Cannot read properties of ${error} (reading 'message')`);
-  }
-}
-
-async function displayTunnelQrCode(url: string) {
-  try {
-    const qrcode = await import('qrcode-terminal');
-    console.log('\n📱 Scan this QR code to access the tunnel:\n');
-    qrcode.default.generate(url, { small: true });
-    console.log('');
-  } catch (error) {
-    assertQrFailure(error);
-    console.warn(`Warning: Could not generate QR code: ${error.message}`);
-  }
 }
 
 function createConnectUrlCommand({ serveCommand }: ConnectUrlDependencies) {

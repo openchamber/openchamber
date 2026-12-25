@@ -6,7 +6,6 @@ const createRuntime = (overrides = {}) => createNotificationEmitterRuntime({
   process: { stdout: { write: vi.fn() } },
   getDesktopNotifyEnabled: () => true,
   desktopNotifyPrefix: '[desktop-notify]',
-  getUiNotificationClients: () => new Set(),
   getBroadcastGlobalUiEvent: () => null,
   ...overrides,
 });
@@ -62,18 +61,5 @@ describe('shared control notification delivery', () => {
     const envelope = broadcastGlobalUiEvent.mock.calls[0][0];
     expect(control.write).toHaveBeenCalledWith(`data: ${JSON.stringify(envelope)}\n\n`);
     expect(envelope.properties.sessionId).toBe('s1');
-  });
-
-  it('preserves legacy notification SSE without a global broadcaster', () => {
-    const control = { write: vi.fn() };
-    const legacy = { write: vi.fn() };
-    const runtime = createRuntime({
-      getOpenChamberEventClients: () => new Set([control]),
-      getUiNotificationClients: () => new Set([legacy]),
-    });
-    runtime.broadcastUiNotification({ title: 'Done' });
-    expect(control.write).toHaveBeenCalledTimes(1);
-    expect(legacy.write).toHaveBeenCalledTimes(1);
-    expect(control.write.mock.calls).toEqual(legacy.write.mock.calls);
   });
 });

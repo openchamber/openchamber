@@ -3239,6 +3239,7 @@ describe('fs stat directory error handling', () => {
         fileURLToPath(new URL('../git/directory-entry.ts', import.meta.url)),
         fileURLToPath(new URL('../git-process/index.ts', import.meta.url)),
          fileURLToPath(new URL('../shared/object-guards.ts', import.meta.url)),
+        fileURLToPath(new URL('../shared/keyed-serializer.ts', import.meta.url)),
          fileURLToPath(new URL('../path-realpath-cache.ts', import.meta.url)),
         fileURLToPath(new URL('../process-title.ts', import.meta.url)),
         fileURLToPath(new URL('../tunnels/executable-search.ts', import.meta.url)),

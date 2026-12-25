@@ -355,7 +355,6 @@ export async function startNgrokQuickTunnel({ port }: { port?: number | null | u
     stop: () => {
       interruptTunnelProcess(child);
     },
-    process: child,
     getPublicUrl: () => publicUrl,
   };
 }

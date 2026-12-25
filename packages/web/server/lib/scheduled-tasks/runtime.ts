@@ -33,7 +33,7 @@ export interface ScheduledTasksDependencies extends Omit<ExistingSessionDependen
   messageQueueRuntime?: ExistingSessionDependencies['messageQueueRuntime'];
   buildOpenCodeUrl: (route: string, query: string) => string | URL;
   getOpenCodeAuthHeaders: () => Record<string, string>;
-  emitTaskRunEvent?: (event: ScheduledTaskRunEvent) => void;
+  emitTaskRunEvent?: (event: ExistingSessionTaskRunEvent) => void;
   setSessionAutoAccept?: ReturnType<typeof createPermissionAutoAcceptRuntime>['setSessionMode'] | null;
   sessionKnowledgeRuntime?: { sync: (sessionID: string, directory: string, prompt: string) => Promise<boolean> } | null;
   persistSessionGoal?: Parameters<typeof createSessionGoal>[0]['persistSessionGoal'];
@@ -55,11 +55,6 @@ export interface ScheduledTasksDependencies extends Omit<ExistingSessionDependen
   maxRunDurationMs?: number;
 }
 
-export interface ScheduledTaskRunEvent extends ExistingSessionTaskRunEvent {
-  isolated?: boolean;
-  branch?: string | null;
-}
-
 interface RunContext {
   client: ReturnType<typeof OpenCode.make>;
   projectPath: string;
@@ -75,9 +70,6 @@ interface DispatchResult {
   sessionID: string;
   directory: string;
   durationMs: number;
-  reason: RunReason;
-  startedAt: number;
-  finishedAt: number;
   isolation?: RunIsolation;
 }
 
@@ -526,7 +518,7 @@ export const createScheduledTasksRuntime = (deps: ScheduledTasksDependencies) =>
     })();
   };
 
-  const runTaskWithWatchdog = async (projectID: string, task: ScheduledTask, check: ReturnType<typeof createNewSessionCheck>, reason: RunReason, onSessionCreated?: (sessionID: string, isolation: ScheduledWorktree | null) => Promise<void>, mayStart?: MayStart) => {
+  const runTaskWithWatchdog = async (projectID: string, task: ScheduledTask, check: ReturnType<typeof createNewSessionCheck>, onSessionCreated?: (sessionID: string, isolation: ScheduledWorktree | null) => Promise<void>, mayStart?: MayStart) => {
     const startedAt = Date.now();
     const title = formatScheduledSessionTitle(task, startedAt);
     const projectPath = projectPathByID.get(projectID);
@@ -548,9 +540,6 @@ export const createScheduledTasksRuntime = (deps: ScheduledTasksDependencies) =>
 
     let isolation: ScheduledWorktree | null = null;
     if (!chatsRun && task.runInWorktree === true) {
-      if (task.cleanupWorktree !== false && !projectConfigRuntime.saveScheduledWorktreeCleanup) {
-        throw new Error('Durable worktree cleanup is unavailable');
-      }
       const create = createTaskWorktree;
       let gitLike = null;
       if (isGitRepository) {
@@ -702,14 +691,10 @@ export const createScheduledTasksRuntime = (deps: ScheduledTasksDependencies) =>
 
       await dispatchPrompt({ client, sessionID, projectPath: runDirectory, task, checkContext, mayStart });
 
-      const finishedAt = Date.now();
       const result: DispatchResult = {
         sessionID,
         directory: runDirectory,
-        durationMs: Math.max(0, finishedAt - startedAt),
-        reason,
-        startedAt,
-        finishedAt,
+        durationMs: Math.max(0, Date.now() - startedAt),
       };
       if (isolation) result.isolation = { directory: isolation.directory, branch: isolation.branch ?? null };
       return result;
@@ -888,17 +873,12 @@ export const createScheduledTasksRuntime = (deps: ScheduledTasksDependencies) =>
 
         let claimResult;
         try {
-          if (projectConfigRuntime.updateScheduledTaskStateIf) {
-            claimResult = await projectConfigRuntime.updateScheduledTaskStateIf(
-              projectID,
-              taskID,
-              canClaimOccurrence,
-              claimPatch,
-            );
-          } else {
-            claimResult = await projectConfigRuntime.updateScheduledTaskState(projectID, taskID, claimPatch);
-            claimResult = { ...claimResult, updated: Boolean(claimResult?.task) };
-          }
+          claimResult = await projectConfigRuntime.updateScheduledTaskStateIf(
+            projectID,
+            taskID,
+            canClaimOccurrence,
+            claimPatch,
+          );
         } catch (claimError) {
           const message = safeErrorMessage(claimError);
           logger.warn?.('[ScheduledTasks] occurrence claim failed', {
@@ -914,34 +894,23 @@ export const createScheduledTasksRuntime = (deps: ScheduledTasksDependencies) =>
             updatedAt: Date.now(),
           };
           try {
-            if (projectConfigRuntime.updateScheduledTaskStateIf) {
-              const recorded = await projectConfigRuntime.updateScheduledTaskStateIf(
-                projectID,
-                taskID,
-                (candidate) => {
-                  const lastScheduledFor = candidate.state?.lastScheduledFor;
-                  if (
-                    isFiniteNumber(lastScheduledFor)
-                    && Math.abs(lastScheduledFor - scheduledFor) <= TASK_DUE_SLACK_MS
-                  ) {
-                    return false;
-                  }
-                  return true;
-                },
-                claimFailurePatch,
-              );
-              if (recorded.task) {
-                updateInMemoryTask(projectID, recorded.task);
-              }
-            } else {
-              const recorded = await projectConfigRuntime.updateScheduledTaskState(
-                projectID,
-                taskID,
-                claimFailurePatch,
-              );
-              if (recorded.task) {
-                updateInMemoryTask(projectID, recorded.task);
-              }
+            const recorded = await projectConfigRuntime.updateScheduledTaskStateIf(
+              projectID,
+              taskID,
+              (candidate) => {
+                const lastScheduledFor = candidate.state?.lastScheduledFor;
+                if (
+                  isFiniteNumber(lastScheduledFor)
+                  && Math.abs(lastScheduledFor - scheduledFor) <= TASK_DUE_SLACK_MS
+                ) {
+                  return false;
+                }
+                return true;
+              },
+              claimFailurePatch,
+            );
+            if (recorded.task) {
+              updateInMemoryTask(projectID, recorded.task);
             }
           } catch {
             updateInMemoryTask(projectID, {
@@ -1023,7 +992,7 @@ export const createScheduledTasksRuntime = (deps: ScheduledTasksDependencies) =>
       };
 
       try {
-        const runPromise = runTaskWithWatchdog(projectID, tasksByProject.get(projectID)?.get(taskID) || task, check, reason, recordCreatedSession, mayStart);
+        const runPromise = runTaskWithWatchdog(projectID, tasksByProject.get(projectID)?.get(taskID) || task, check, recordCreatedSession, mayStart);
         let timeoutID: ReturnType<typeof setTimeout> | undefined;
         const timeoutPromise = new Promise<never>((_, reject) => {
           timeoutID = setTimeout(() => {
@@ -1166,17 +1135,13 @@ export const createScheduledTasksRuntime = (deps: ScheduledTasksDependencies) =>
       }
 
       try {
-        const event: ScheduledTaskRunEvent = {
+        const event: ExistingSessionTaskRunEvent = {
           projectID,
           taskID,
           ranAt: finishedAt,
           status,
         };
         if (sessionID) event.sessionID = sessionID;
-        if (runIsolation) {
-          event.isolated = true;
-          event.branch = runIsolation.branch ?? null;
-        }
         emitTaskRunEvent?.(event);
       } catch {
         void undefined;
@@ -1203,7 +1168,6 @@ export const createScheduledTasksRuntime = (deps: ScheduledTasksDependencies) =>
       return;
     }
 
-    let consumed = false;
     for (let index = 0; index < queue.length; index += 1) {
       const item = queue[index];
       if (!item) continue;
@@ -1216,7 +1180,6 @@ export const createScheduledTasksRuntime = (deps: ScheduledTasksDependencies) =>
 
       const taskKey = buildTaskKey(item.projectID, item.taskID);
       queuedTaskKeys.delete(taskKey);
-      consumed = true;
 
       void runTask(item.projectID, item.taskID, item.reason, item.scheduledFor, undefined, item.armedTask)
         .catch((error) => {
@@ -1230,10 +1193,6 @@ export const createScheduledTasksRuntime = (deps: ScheduledTasksDependencies) =>
         .finally(() => {
           pumpQueue();
         });
-    }
-
-    if (!consumed && queue.length > 0) {
-      return;
     }
   };
 

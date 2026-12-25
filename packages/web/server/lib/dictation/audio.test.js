@@ -83,8 +83,5 @@ describe('dictation audio', () => {
       streaming.processChunk(source.subarray(8)),
     ]);
     expect(split).toEqual(whole);
-    streaming.reset();
-    expect(streaming.carrySample).toBeNull();
-    expect(streaming.processChunk(source)).toEqual(whole);
   });
 });

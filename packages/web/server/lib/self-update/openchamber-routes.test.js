@@ -111,7 +111,6 @@ const createApp = ({
     modelsMetadataCacheTtl: 0,
     readSettingsFromDiskMigrated: vi.fn(),
     fetchFreeZenModels: vi.fn(),
-    getCachedZenModels: vi.fn(),
     desktopUpdater,
     getOpenCodeCompatibility: vi.fn(async () => ({ version: openCodeVersion })),
     isHubCaller,

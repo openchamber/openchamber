@@ -454,92 +454,31 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
     return uiAuthController.handlePasskeyAuthenticationVerify(req, res);
   });
 
-  app.post('/auth/passkey/register/options', async (req, res, next) => {
+  const sessionRoute = (tunnelError: string, handle: (req: Request, res: Response) => void | Promise<void>): RequestHandler => async (req, res, next) => {
     const requestScope = tunnelAuthController.classifyRequestScope(req);
     if (requestScope === 'tunnel' || requestScope === 'unknown-public') {
-      return res.status(403).json({ error: 'Passkey setup is disabled for tunnel scope', tunnelLocked: true });
+      return res.status(403).json({ error: tunnelError, tunnelLocked: true });
     }
     try {
-      await uiAuthController.requireSessionAuth(req, res, async () => {
-        await uiAuthController.handlePasskeyRegistrationOptions(req, res);
-      });
+      await uiAuthController.requireSessionAuth(req, res, async () => { await handle(req, res); });
     } catch (error) {
       next(error);
     }
-  });
+  };
+  const PASSKEY_SETUP = 'Passkey setup is disabled for tunnel scope';
+  const PASSKEY_MANAGEMENT = 'Passkey management is disabled for tunnel scope';
 
-  app.post('/auth/passkey/register/verify', async (req, res, next) => {
-    const requestScope = tunnelAuthController.classifyRequestScope(req);
-    if (requestScope === 'tunnel' || requestScope === 'unknown-public') {
-      return res.status(403).json({ error: 'Passkey setup is disabled for tunnel scope', tunnelLocked: true });
+  app.post('/auth/passkey/register/options', sessionRoute(PASSKEY_SETUP, (req, res) => uiAuthController.handlePasskeyRegistrationOptions(req, res)));
+  app.post('/auth/passkey/register/verify', sessionRoute(PASSKEY_SETUP, (req, res) => uiAuthController.handlePasskeyRegistrationVerify(req, res)));
+  app.get('/api/passkeys', sessionRoute(PASSKEY_MANAGEMENT, (req, res) => uiAuthController.handlePasskeyList(req, res)));
+  app.delete('/api/passkeys/:id', sessionRoute(PASSKEY_MANAGEMENT, (req, res) => uiAuthController.handlePasskeyRevoke(req, res)));
+  app.patch('/api/passkeys/:id', express.json({ limit: '8kb' }), sessionRoute(PASSKEY_MANAGEMENT, async (req, res) => {
+    if (!uiAuthController.handlePasskeyRename) {
+      throw new TypeError('uiAuthController.handlePasskeyRename is not a function');
     }
-    try {
-      await uiAuthController.requireSessionAuth(req, res, async () => {
-        await uiAuthController.handlePasskeyRegistrationVerify(req, res);
-      });
-    } catch (error) {
-      next(error);
-    }
-  });
-
-  app.get('/api/passkeys', async (req, res, next) => {
-    const requestScope = tunnelAuthController.classifyRequestScope(req);
-    if (requestScope === 'tunnel' || requestScope === 'unknown-public') {
-      return res.status(403).json({ error: 'Passkey management is disabled for tunnel scope', tunnelLocked: true });
-    }
-    try {
-      await uiAuthController.requireSessionAuth(req, res, async () => {
-        await uiAuthController.handlePasskeyList(req, res);
-      });
-    } catch (error) {
-      next(error);
-    }
-  });
-
-  app.delete('/api/passkeys/:id', async (req, res, next) => {
-    const requestScope = tunnelAuthController.classifyRequestScope(req);
-    if (requestScope === 'tunnel' || requestScope === 'unknown-public') {
-      return res.status(403).json({ error: 'Passkey management is disabled for tunnel scope', tunnelLocked: true });
-    }
-    try {
-      await uiAuthController.requireSessionAuth(req, res, async () => {
-        await uiAuthController.handlePasskeyRevoke(req, res);
-      });
-    } catch (error) {
-      next(error);
-    }
-  });
-
-  app.patch('/api/passkeys/:id', express.json({ limit: '8kb' }), async (req, res, next) => {
-    const requestScope = tunnelAuthController.classifyRequestScope(req);
-    if (requestScope === 'tunnel' || requestScope === 'unknown-public') {
-      return res.status(403).json({ error: 'Passkey management is disabled for tunnel scope', tunnelLocked: true });
-    }
-    try {
-      await uiAuthController.requireSessionAuth(req, res, async () => {
-        if (!uiAuthController.handlePasskeyRename) {
-          throw new TypeError('uiAuthController.handlePasskeyRename is not a function');
-        }
-        await uiAuthController.handlePasskeyRename(req, res);
-      });
-    } catch (error) {
-      next(error);
-    }
-  });
-
-  app.post('/api/auth/reset', async (req, res, next) => {
-    const requestScope = tunnelAuthController.classifyRequestScope(req);
-    if (requestScope === 'tunnel' || requestScope === 'unknown-public') {
-      return res.status(403).json({ error: 'Global sign-out is disabled for tunnel scope', tunnelLocked: true });
-    }
-    try {
-      await uiAuthController.requireSessionAuth(req, res, async () => {
-        await uiAuthController.handleResetAuth(req, res);
-      });
-    } catch (error) {
-      next(error);
-    }
-  });
+    await uiAuthController.handlePasskeyRename(req, res);
+  }));
+  app.post('/api/auth/reset', sessionRoute('Global sign-out is disabled for tunnel scope', (req, res) => uiAuthController.handleResetAuth(req, res)));
 
   app.get('/api/client-auth/clients', async (req, res, next) => {
     await runWithClientManagementAuth(req, res, next, async (authContext) => {

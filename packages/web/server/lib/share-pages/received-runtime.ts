@@ -18,6 +18,7 @@ import { parseShareLink, ShareLinkError } from './received-link.js';
 import { readReceivedDocument, receivedPageId } from './received-store.js';
 import { isAccountPage, type AccountInbox } from './account-inbox.js';
 import { accountEnterpriseRefusal } from './account-client.js';
+import { createKeyedSerializer } from '../shared/keyed-serializer.js';
 
 const RECEIVED_ID_PATTERN = /^r[pa]_[0-9a-f]{32}$/;
 const PIN_PATTERN = /^\d{6}$/;
@@ -60,17 +61,7 @@ export const createReceivedPagesRuntime = ({
   now = Date.now,
   logger = console,
 }: ReceivedPagesOptions) => {
-  const locks = new Map<string | undefined, Promise<unknown>>();
-  const withLock = <Result>(id: string | undefined, task: () => Promise<Result>) => {
-    const previous = locks.get(id) ?? Promise.resolve();
-    const run = previous.then(task);
-    const settled = run.catch(() => undefined);
-    locks.set(id, settled);
-    void settled.then(() => {
-      if (locks.get(id) === settled) locks.delete(id);
-    });
-    return run;
-  };
+  const withLock = createKeyedSerializer<string | undefined>();
 
   const announce = (record: ReceivedPage) => {
     try {

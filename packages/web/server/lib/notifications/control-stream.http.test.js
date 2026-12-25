@@ -20,7 +20,6 @@ describe('notifications over the authenticated control stream', () => {
       process,
       getDesktopNotifyEnabled: () => false,
       desktopNotifyPrefix: '',
-      getUiNotificationClients: () => new Set(),
       getOpenChamberEventClients: () => clients,
     });
     const app = express();
