@@ -7,6 +7,9 @@ import type { RelayTunnelClient, RelayTunnelWebSocket } from "@/lib/relay/tunnel
 import { clearRuntimeUrlAuthToken, refreshRuntimeUrlAuthToken, setRuntimeUrlAuthToken } from "@/lib/runtime-auth"
 import { useAuthSessionStore } from "@/lib/runtime-auth-expiry"
 import { classifyStreamPayload, createEventPipeline } from "./event-pipeline"
+import { ChildStoreManager } from "./child-store"
+import { subscribeDirectorySessionMessages } from "./session-message-subscribers"
+import { isSessionTextShown, setActiveSession, setExternallyViewedSession } from "./viewed-sessions"
 import type { UpstreamStream } from "./upstream-stream"
 
 const failAfter = (ms: number) => new Promise<never>((_, reject) => {
@@ -61,6 +64,14 @@ function createSdk(events: StreamPayload[], streamFinished: () => void, keepaliv
   // SAFETY: the pipeline only touches `event.subscribe` on the client.
   return { event: { subscribe } } as unknown as OpenCodeClient
 }
+
+const messageStore = new ChildStoreManager().ensureChild("/repo", { bootstrap: false })
+let stopReading = () => {}
+const SURFACES: Array<[string, () => void, () => void]> = [
+  ["main chat", () => setActiveSession("/repo", "ses_1"), () => setActiveSession("", "")],
+  ["side chat", () => setExternallyViewedSession("/repo", "ses_1", true), () => setExternallyViewedSession("/repo", "ses_1", false)],
+  ["another panel", () => { stopReading = subscribeDirectorySessionMessages(messageStore, "ses_1", () => undefined) }, () => stopReading()],
+]
 
 const describeEvent = (event: SyncEvent): string => {
   if (event.type === "message.part.delta") return `delta:${event.properties.delta}`
@@ -128,6 +139,67 @@ describe("createEventPipeline", () => {
       else Reflect.deleteProperty(globalThis, "window")
     }
   })
+  for (const [surface, show, hide] of SURFACES) test(`text already waiting is published by the first frame after its session opens: ${surface}`, async () => {
+    const original = Object.getOwnPropertyDescriptor(globalThis, "window")
+    const paints: FrameRequestCallback[] = []
+    Object.defineProperty(globalThis, "window", { configurable: true, value: Object.assign(new EventTarget(), {
+      location: new URL("http://runtime.test"),
+      requestAnimationFrame: (run: FrameRequestCallback) => paints.push(run),
+      cancelAnimationFrame: (id: number) => { paints[id - 1] = () => undefined },
+    }) })
+    const received: string[] = []
+    let queued!: () => void
+    const ready = new Promise<void>(resolve => { queued = resolve })
+    const pipeline = createEventPipeline({
+      sdk: createSdk([textDelta("a"), textDelta("b"), statusEvent("busy")], queued),
+      isTextShown: (directory, sessionID) => isSessionTextShown(messageStore, directory, sessionID),
+      onEvents: (_dir, events) => { received.push(...events.map(describeEvent)) },
+      transport: "sse",
+    })
+    try {
+      await ready
+      expect(paints).toHaveLength(0)
+      show()
+      for (const paint of paints.splice(0)) paint(16)
+      expect(received).toEqual(["delta:ab", "session.status"])
+    } finally {
+      hide()
+      pipeline.cleanup()
+      if (original) Object.defineProperty(globalThis, "window", original)
+      else Reflect.deleteProperty(globalThis, "window")
+    }
+  })
+
+  test("the next piece of a waiting part brings it to the frame once its session is shown", async () => {
+    const original = Object.getOwnPropertyDescriptor(globalThis, "window")
+    const paints: FrameRequestCallback[] = []
+    Object.defineProperty(globalThis, "window", { configurable: true, value: Object.assign(new EventTarget(), {
+      location: new URL("http://runtime.test"),
+      requestAnimationFrame: (run: FrameRequestCallback) => paints.push(run),
+      cancelAnimationFrame: () => undefined,
+    }) })
+    const received: string[] = []
+    let asked = 0
+    let queued!: () => void
+    const ready = new Promise<void>(resolve => { queued = resolve })
+    const pipeline = createEventPipeline({
+      sdk: createSdk([textDelta("a"), textDelta("b")], queued),
+      isTextShown: () => (asked += 1) > 1,
+      onEvents: (_dir, events) => { received.push(...events.map(describeEvent)) },
+      transport: "sse",
+    })
+    try {
+      await ready
+      expect(paints).toHaveLength(1)
+      paints[0](16)
+      expect(received).toEqual(["delta:ab"])
+    } finally {
+      pipeline.cleanup()
+      if (original) Object.defineProperty(globalThis, "window", original)
+      else Reflect.deleteProperty(globalThis, "window")
+    }
+  })
+
   test("translates wire events, routes them by location, and delivers one ordered batch", async () => {
     const { directory, events } = await collect([textEnded("a"), textDelta("b"), textEnded("ab")], 3)
     expect(directory).toBe("/repo")

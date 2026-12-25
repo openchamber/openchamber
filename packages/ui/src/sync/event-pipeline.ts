@@ -18,7 +18,8 @@ import { workflowRunSchema } from "@/lib/workflows/model"
 import { syncDebug } from "./debug"
 import { readUpstreamStream, type UpstreamStream } from "./upstream-stream"
 import { countSyncPerformance } from "./performance-diagnostics"
-import { createEventFlushClock, type FlushUrgency } from "./event-flush-clock"
+import { createEventFlushClock } from "./event-flush-clock"
+import { publishTextOnceShown, urgencyOf } from "./text-urgency"
 import { wsFrameSchema } from "./ws-frame-schema"
 import { coalesceKey, mergeCoalesced } from "./event-coalescing"
 import { globalEventWsQuery, messageStreamHeartbeatIntervalMs } from "./message-stream-heartbeat"
@@ -299,6 +300,7 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
   let wsOpenFailuresSinceReady = 0
 
   const directories = new Map<string, DirectoryQueue>()
+  const stopShownText = publishTextOnceShown(directories, isTextShown)
   const isStaleTurnBoundary = createTurnBoundaryOrder(syncDebug.pipeline.staleTurnBoundary)
 
   const getOrCreateDir = (directory: string): DirectoryQueue => {
@@ -446,12 +448,6 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
     onReconnect?.({ replayReset, replayed })
   }
 
-  const urgencyOf = (directory: string, event: SyncEvent): FlushUrgency => {
-    if (event.type !== "message.part.delta") return "window"
-    const namesFileInSidebar = event.properties.field === "raw"
-    return namesFileInSidebar || isTextShown(directory, event.properties.sessionID) ? "frame" : "background"
-  }
-
   const enqueueEvent = (directory: string, event: SyncEvent) => {
     countSyncPerformance("pipelineRawEvents")
     const routedDirectory = routeDirectory?.(directory, event) || directory
@@ -490,6 +486,7 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
         d.queue[index] = mergeCoalesced(d.queue[index], event)
         countSyncPerformance("pipelineCoalescedEvents")
         syncDebug.pipeline.coalesced(event.type, key)
+        if (event.type === "message.part.delta") d.clock.schedule(urgencyOf(isTextShown, routedDirectory, event), Date.now() < backpressureUntil)
         return
       }
       d.coalesced.set(key, d.queue.length)
@@ -502,7 +499,7 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
     }
 
     d.queue.push(event)
-    d.clock.schedule(urgencyOf(routedDirectory, event), Date.now() < backpressureUntil)
+    d.clock.schedule(urgencyOf(isTextShown, routedDirectory, event), Date.now() < backpressureUntil)
   }
 
   const enqueuePayload = (payload: unknown, frameDirectory: string | undefined) => {
@@ -877,6 +874,7 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
       globalThis.window.removeEventListener("online", onOnline)
       globalThis.window.removeEventListener("offline", onOffline)
     }
+    stopShownText()
     abort.abort()
     flushAll()
   }

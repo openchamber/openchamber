@@ -10,6 +10,17 @@ export type SessionMessageChange = {
 type SessionMessageSubscriber = (change: SessionMessageChange) => void
 const messageSubscribersByStore = new WeakMap<StoreApi<DirectoryStore>, Map<string, Set<SessionMessageSubscriber>>>()
 
+const textShownListeners = new Set<() => void>()
+
+export const onSessionTextShown = (listener: () => void): (() => void) => {
+  textShownListeners.add(listener)
+  return () => { textShownListeners.delete(listener) }
+}
+
+export const noteSessionTextShown = (): void => {
+  for (const listener of textShownListeners) listener()
+}
+
 export function subscribeDirectorySessionMessages(
   store: StoreApi<DirectoryStore>,
   sessionID: string,
@@ -26,6 +37,7 @@ export function subscribeDirectorySessionMessages(
     bySession.set(sessionID, listeners)
   }
   listeners.add(listener)
+  if (listeners.size === 1) noteSessionTextShown()
   return () => {
     listeners?.delete(listener)
     if (listeners?.size === 0) bySession?.delete(sessionID)

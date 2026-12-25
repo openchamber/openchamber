@@ -5,7 +5,7 @@ import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore"
 import { markSessionViewed } from "./notification-store"
 import { isSessionUnread } from "./session-unread"
 import type { DirectoryStore } from "./child-store"
-import { sessionMessageSubscribers } from "./session-message-subscribers"
+import { noteSessionTextShown, sessionMessageSubscribers } from "./session-message-subscribers"
 import { getIndexedParentId } from "./session-children-window"
 import { getImperativeSessionMessageLoader } from "./session-message-loader"
 
@@ -58,6 +58,7 @@ export function setActiveSession(directory: string, sessionId: string) {
   const previousDirectory = _activeDirectory
   _activeDirectory = directory
   _activeSession = sessionId
+  if (sessionId) noteSessionTextShown()
   getImperativeSessionMessageLoader()?.scheduleCacheRetention(previousDirectory)
   getImperativeSessionMessageLoader()?.touchSessionCache({ directory, sessionID: sessionId })
 }
@@ -71,6 +72,7 @@ export function setExternallyViewedSession(directory: string, sessionId: string,
     return
   }
   externallyViewedSessions.set(key, Date.now() + EXTERNAL_VIEW_TTL_MS)
+  noteSessionTextShown()
   ensureViewedSessionWatcher()
 }
 
