@@ -25,6 +25,7 @@ import { readChildLinks } from "./session-child-index"
 import { createLoadRetry } from "./session-load-retry"
 import { acquireChildWindowHold, whileChildWindowHeld } from "./session-children-hold"
 import { collectDirectSubtree } from "./session-children-fallback"
+import { createChildDemand, type SidebarChildrenRequest } from "./session-children-demand"
 import { hasKnownCost } from "@/components/chat/work-status/subagentCost"
 
 const LINK_RETRY_MS = [1_000, 2_000, 4_000, 8_000, 15_000, 30_000]
@@ -104,6 +105,8 @@ const current = (): WindowState => {
 }
 
 const heldSession = (sessionId: string): Session | undefined => useGlobalSessionsStore.getState().entityById.get(sessionId)
+
+const { shownHeldChild, sidebarChildIdsAmong } = createChildDemand({ childIds: (id) => getIndexedChildIds(id), parentOf: (id) => getIndexedParentId(id), held: heldSession })
 
 const isLoaded = (sessionId: string): boolean => hasKnownCost(heldSession(sessionId))
 
@@ -435,20 +438,8 @@ export async function ensureLineageLoaded(rootIds: Iterable<string>): Promise<bo
   return false
 }
 
-export type SidebarChildrenRequest = {
-  expanded: readonly string[]
-  collapsed: readonly { id: string; archived: boolean }[]
-  listed: (session: Session) => boolean
-  filterKey: string
-}
-
 let lastSidebarRequest: SidebarChildrenRequest | null = null
 let sidebarRequestScheduled = false
-
-const shownHeldChild = (parentId: string, archived: boolean, listed: (session: Session) => boolean): string | undefined => getIndexedChildIds(parentId).find((id) => {
-  const session = heldSession(id)
-  return session !== undefined && Boolean(session.time?.archived) === archived && listed(session)
-})
 
 const probeFirstChild = async (target: WindowState, parentId: string, archived: boolean, listed: (session: Session) => boolean, filterKey: string) => {
   if (target.probing.has(parentId) || shownHeldChild(parentId, archived, listed)) return
@@ -548,21 +539,7 @@ const liveSessionIds = (): string[] => [
 ]
 
 const neededAmong = (loaded: ReadonlySet<string>): Set<string> => {
-  const needed = new Set<string>()
-  const parentIds = new Set<string>()
-  for (const id of loaded) {
-    const parentId = getIndexedParentId(id)
-    if (parentId) parentIds.add(parentId)
-  }
-  for (const id of lastSidebarRequest?.expanded ?? []) {
-    needed.add(id)
-    if (parentIds.has(id)) for (const childId of getIndexedChildIds(id)) needed.add(childId)
-  }
-  for (const { id, archived } of lastSidebarRequest?.collapsed ?? []) {
-    if (loaded.has(id)) needed.add(id)
-    const shown = parentIds.has(id) && lastSidebarRequest ? shownHeldChild(id, archived, lastSidebarRequest.listed) : undefined
-    if (shown) needed.add(shown)
-  }
+  const needed = sidebarChildIdsAmong(loaded, lastSidebarRequest)
   const currentSessionId = useSessionUIStore.getState().currentSessionId
   if (currentSessionId) for (const id of [currentSessionId, ...ancestorsOf(currentSessionId), ...subtreeOf(currentSessionId)]) needed.add(id)
   for (const id of liveSessionIds()) for (const candidate of [id, ...ancestorsOf(id)]) needed.add(candidate)

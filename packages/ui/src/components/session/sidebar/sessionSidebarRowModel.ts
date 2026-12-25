@@ -13,7 +13,7 @@ import { collectUnfiledRoots, compareNodes, orderRootNodes, splitSessionWorktree
 import { isPinnedWorktreePlacement, worktreeForSection, projectTimelineSessionFolders, registerSessionRowWorks } from './sessionRowFolders';
 import { buildGroupRenderDescriptors } from './projects/sessionProjectRender';
 import { normalizeFolderRoots, selectFolderIdsForProjection, selectFolderRootNodes, type BlockingBadgeSessionScope } from './sessions/sessionNodeItemUtils';
-import { getAuthoritativeSessionFolderOwnerKey, getGroupFolderOwnerKey, getSessionFolderIdentityKey, getSessionFolderScopes, isArchivedFolderScope, resolveSessionFolderOwnerKey } from './sessions/sessionFolderIdentity';
+import { getAuthoritativeSessionFolderOwnerKey, getGroupFolderOwnerKey, getSessionFolderIdentityKey, getSessionFolderScopes, isArchivedFolderScope, createFolderOwnerKeys } from './sessions/sessionFolderIdentity';
 import type { SessionRowOrderEntry, SessionRowOrderWork } from './sessions/sessionRowOrder';
 import { computeSessionTreeGuides, type SessionTreeGuide } from './sessions/sessionTreeGeometry';
 import { sessionTreeLevelOf } from './sessions/sessionTreeLevel';
@@ -266,18 +266,7 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
   const movedFolderMembers = new Set<string>();
   const runIndex = args.runIndex ?? EMPTY_MULTI_RUN_INDEX;
   const listBatchSize = args.sessionBatchSize ?? (args.hideDirectoryControls ? 10 : SESSIONS_INITIAL_LIMIT);
-  const folderOwnerKeys = new Map<Session, string | null>();
-  const folderOwnerKeyOf = (session: Session): string | null => {
-    const known = folderOwnerKeys.get(session);
-    if (known !== undefined) return known;
-    const ownerKey = resolveSessionFolderOwnerKey(
-      session,
-      args.sessionOwnerById.get(session.id),
-      runIndex.runKeyBySessionId.has(session.id),
-    );
-    folderOwnerKeys.set(session, ownerKey);
-    return ownerKey;
-  };
+  const folderOwnerKeyOf = createFolderOwnerKeys(args.sessionOwnerById, runIndex.runKeyBySessionId);
 
   const authoritativeRoots = [
     ...args.authoritativeSections.flatMap((section) => section.groups.flatMap((group) => group.sessions)),
