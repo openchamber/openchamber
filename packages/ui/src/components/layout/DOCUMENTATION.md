@@ -241,10 +241,12 @@ so it survives the sidebar closing and reopening. A folder change remounts the t
   repository, because the chat keeps only its root warm. Git activity does not
   leak to other surfaces.
 - During a width animation of the sidebar or a context zone, the chat takes
-  its end width on the click (`usePinWidthThroughLayoutAnimation` on the chat's
-  wrapper in `MainLayout`): the transcript re-wraps once, at the start, both
-  when a panel opens and when it closes, and the panel or sidebar finishes its
-  own animation around the settled text. While a closing panel or sidebar
+  its end width one frame after the click (`usePinWidthThroughLayoutAnimation`
+  on the chat's wrapper in `MainLayout`): the transcript re-wraps once, at the
+  start, both when a panel opens and when it closes, and the panel or sidebar
+  finishes its own animation around the settled text. The click's own frame keeps
+  the old width, because re-wrapping a long chat costs 30 ms or more there and
+  held back the first paint. While a closing panel or sidebar
   slides away, the wider chat runs under the edge that is still moving and is
   clipped there. The end width is the chat area's live width minus the growth
   of every animating sibling (its declared width against its rendered width),

@@ -69,14 +69,20 @@ export function usePinWidthThroughLayoutAnimation(): React.RefCallback<HTMLEleme
     let siblingWatch: MutationObserver | null = null;
     let watchedSiblings: HTMLElement[] = [];
     let lastTargetsKey: string | null = null;
+    let wrapFrame: number | null = null;
 
+    const cancelWrap = () => {
+      if (wrapFrame !== null) cancelAnimationFrame(wrapFrame);
+      wrapFrame = null;
+    };
     const unpin = () => {
+      cancelWrap();
       if (pinnedWidth === null) return;
       pinnedWidth = null;
       for (const property of ['width', 'left', 'right']) node.style.removeProperty(property);
     };
-    const repin = (force = false) => {
-      if (!animating || dragging) return;
+    const repin = (force = false, holdStartWidth = false) => {
+      if (!animating || dragging || wrapFrame !== null) return;
       const nextTargetsKey = siblingTargetsKey(watchedSiblings);
       if (!force && nextTargetsKey === lastTargetsKey) return;
       lastTargetsKey = nextTargetsKey;
@@ -89,7 +95,7 @@ export function usePinWidthThroughLayoutAnimation(): React.RefCallback<HTMLEleme
         if (columnCap !== null && end >= columnCap - 0.5) return;
       }
       const nextAnchor = growth.beforeArea !== 0 && growth.afterArea === 0 ? 'right' : 'left';
-      const width = Math.round(Math.max(0, end));
+      const width = holdStartWidth ? startWidth : Math.round(Math.max(0, end));
       if (pinnedWidth === width && anchor === nextAnchor) return;
       pinnedWidth = width;
       anchor = nextAnchor;
@@ -97,6 +103,14 @@ export function usePinWidthThroughLayoutAnimation(): React.RefCallback<HTMLEleme
       node.style.setProperty(anchor === 'left' ? 'right' : 'left', 'auto');
       node.style.setProperty(anchor, '0px');
       node.style.width = `${width}px`;
+      if (!holdStartWidth) return;
+      // The first callback still runs before the click's own paint.
+      wrapFrame = requestAnimationFrame(() => {
+        wrapFrame = requestAnimationFrame(() => {
+          wrapFrame = null;
+          repin(true);
+        });
+      });
     };
     const settle = () => {
       animating = false;
@@ -123,7 +137,7 @@ export function usePinWidthThroughLayoutAnimation(): React.RefCallback<HTMLEleme
           attributeFilter: hasTargetAttr ? ['data-target-width'] : ['data-target-width', 'style'],
         });
       }
-      repin(true);
+      repin(true, true);
       runWhenLayoutSettled(settle);
     }, { phase: 'write' });
     const stopDrag = onWidthDragStart(() => {
