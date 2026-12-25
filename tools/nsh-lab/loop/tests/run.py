@@ -689,18 +689,22 @@ def main():
             report.update(asyncio.run(suite(sorted(rest), args.jobs, args.timeout, journal)))
             selected = files
             order += sorted(rest)
+    gone, explained = {file for file in order if lost(report[file])}, 0
+    if gone and (args.record or len(gone) <= REPEATED):
+        # Without its record nobody can select affected tests, so that one is published even if a file is lost twice. An author would have
+        # to give the whole command again: on 25 December 3 of 40 files gave up waiting for their bundle on a busy machine.
+        print(f"Running {len(gone)} lost files again: the machine was too busy or short of memory for them", flush=True)
+        if failed := sorted(file for file in gone if any(item["failure"] and not item.get("lost") for item in report[file]["results"])):
+            print(f"A test had failed in {len(failed)} of them before. One that passes now fails sometimes: {' '.join(failed)}", flush=True)
+        explained = kills()  # By these files. Only a kill from now on may have hit another one.
+        report.update(asyncio.run(suite(sorted(gone), args.jobs, args.timeout)))
+        gone = {file for file in gone if lost(report[file])}
     for file, row in report.items():
         if file in baseline:
             check_coverage(row["results"], baseline[file]["results"], file in changes)
-    gone = {file for file in order if lost(report[file])}
-    if gone and args.record:
-        # Without this record nobody can select affected tests, so it is published even if a file is lost twice.
-        print(f"Running {len(gone)} lost files again", flush=True)
-        report.update(asyncio.run(suite(sorted(gone), args.jobs, args.timeout)))
-        gone = {file for file in gone if lost(report[file])}
     save(directory / "results.json.gz", report)
     partial.unlink()
-    killed = kills()
+    killed = kills() - explained
     runs = {file: [row["results"]] for file, row in report.items()}
     if baseline and not args.record:
         again, more = repeat({file: row for file, row in report.items() if file not in unknown and ONCE not in os.environ}, baseline, args)
@@ -776,7 +780,7 @@ def tell_verdict(directory, args, report, runs, baseline, recorded, unknown, ans
     if gone or killed:
         if gone:  # A kill that no file explains may have hit any of them, so then none counts.
             (directory / BROKEN).touch()
-        print(f"INFRASTRUCTURE FAILURE: the worker killed or starved test processes ({kills()} killed for memory). "
+        print(f"INFRASTRUCTURE FAILURE: the worker killed or starved test processes ({killed} killed for memory). "
               f"Don't read this run as a result of your edit. Run these {len(gone)} files again:\n"
               f"  loop test {' '.join(sorted(gone)) or '(the same files)'}", flush=True)
         if not args.record:

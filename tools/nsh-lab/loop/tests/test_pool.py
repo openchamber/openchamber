@@ -242,16 +242,19 @@ class LostTests(unittest.TestCase):
         for code in (0, 1, -signal.SIGABRT, -signal.SIGSEGV):
             check_killed(SimpleNamespace(returncode=code), "test host")
 
-    def play(self, *rounds, arguments=("a.test.ts",), baseline=True, tip="a" * 40, landed=None, state="skipped", changes=(), ask=False, answers=None, races=(), earlier=None):
+    def play(self, *rounds, kills=(0,), arguments=("a.test.ts",), baseline=True, tip="a" * 40, landed=None, state="skipped", changes=(), ask=False, answers=None, races=(), earlier=None):
         """Runs main() with one test file that ends as `rounds` say. With `landed` the tip has no record, and those paths changed
-        since the record of commit b. `state` says whether its own was skipped or is still to come."""
+        since the record of commit b. `kills` is the count of the kernel after each round. `state` says whether its own was skipped or is still to come."""
         passed = dict(name="press", status="Passed", failure=None)
         bad = dict(name="press", status="Failed", failure=dict(message="broken"))
         gone = dict(name="[file]", status="Failed", failure=dict(message="INFRASTRUCTURE: killed"), lost=True)
-        left = [dict(passed=passed, bad=bad, gone=gone, other=dict(bad, failure=dict(message="late")))[name] for name in rounds]
+        left = [dict(passed=passed, bad=bad, gone=gone, other=dict(bad, failure=dict(message="late")), both=[bad, gone])[name] for name in rounds]
 
+        ran = []
         async def once(*_):
-            return [dict(left.pop(0))], []
+            ran.append(1)
+            end = left.pop(0)
+            return [dict(item) for item in end] if isinstance(end, list) else [dict(end)], []
 
         with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()) as out:
             before = {"packages/nsh/a.test.ts": dict(results=[passed], deps=[])} if baseline is True else baseline or {}
@@ -277,16 +280,27 @@ class LostTests(unittest.TestCase):
                 nearest, before = dict(nearest, NSH_TEST_NEAREST=folder + "/nearest.json"), {"b" * 40: before, tip: {}}
             with patch.dict(os.environ, NSH_TEST_POOL=folder + "/pool", NSH_TEST_REPORTS=folder, NSH_TEST_TIP=tip, NSH_TEST_CHANGES=folder + "/changes.json", **nearest), \
                     patch.multiple(run, TOOLS=run.TOOLS if landed is None else Path(folder) / "tools", run=once, read=lambda _, commit: before.get(commit, before), discover=lambda: ["packages/nsh/a.test.ts"],
-                                   restore_layouts=lambda _: None, kills=lambda: 0, idle=lambda: True, queued=lambda: False, **racing), patch.object(sys, "argv", ["run.py", *arguments]):
+                                   restore_layouts=lambda _: None, kills=lambda: kills[min(len(ran), len(kills)) - 1] if ran else 0, idle=lambda: True, queued=lambda: False, **racing), patch.object(sys, "argv", ["run.py", *arguments]):
                 code = run.main()
                 self.asked = next((json.loads(path.read_text()) for path in Path(folder).glob("*/*/ask.json")), None)
                 return code, out.getvalue()
 
     def test_a_lost_file_is_never_an_ordinary_failure(self):
-        code, text = self.play("gone")
+        code, text = self.play("gone", "passed")
+        self.assertEqual((code, "Running 1 lost files again" in text, "LOST" in text), (0, True, False), text)
+        code, text = self.play("gone", "gone")
         self.assertEqual(code, 3)
         self.assertIn("LOST packages/nsh/a.test.ts", text)
         self.assertIn("INFRASTRUCTURE FAILURE", text)
+
+    def test_a_second_try_explains_only_the_kills_before_it(self):
+        self.assertEqual(self.play("gone", "passed", kills=(1, 1))[0], 0)
+        code, text = self.play("gone", "passed", kills=(1, 2))
+        self.assertEqual((code, "(1 killed for memory)" in text), (3, True), text)
+        code, text = self.play("both", "passed")
+        self.assertEqual((code, "A test had failed in 1 of them before. One that passes now fails sometimes: packages/nsh/a.test.ts" in text), (0, True), text)
+        code, text = self.play("gone", "other", baseline={"packages/nsh/a.test.ts": dict(results=[dict(name="another", status="Passed", failure=None)], deps=[])}, arguments=("a.test.ts",))
+        self.assertIn("Test did not run", text)
 
     def test_a_record_retries_a_lost_file_and_stores_a_second_loss_as_not_run(self):
         file, tip = "packages/nsh/a.test.ts", "a" * 40
@@ -304,7 +318,7 @@ class LostTests(unittest.TestCase):
         self.assertIn("UNKNOWN packages/nsh/a.test.ts ›", text)
         self.assertNotIn("NEW packages", text)
         self.assertNotIn("KNOWN packages", text.replace("UNKNOWN", ""))
-        self.assertEqual(self.play("gone", baseline=stored)[0], 3)
+        self.assertEqual(self.play("gone", "gone", baseline=stored)[0], 3)
 
     def test_a_skipped_tip_compares_with_the_last_record_before_it(self):
         file = "packages/nsh/a.test.ts"
@@ -375,8 +389,8 @@ class LostTests(unittest.TestCase):
         self.assertEqual((self.asked[file]["flaky"], self.asked[file]["rare"]), (True, False))
         self.play("bad", ask=True, landed=known["landed"], baseline={file: flaky})
         self.assertEqual((self.asked[file]["flaky"], self.asked[file]["rare"]), (True, True))
-        for ending, code in (("passed", 0), ("gone", 3)):
-            self.assertEqual((self.play(ending, ask=True, **known)[0], self.asked), (code, None))
+        for endings, code in ((["passed"], 0), (["gone", "gone"], 3)):
+            self.assertEqual((self.play(*endings, ask=True, **known)[0], self.asked), (code, None))
         # The record shows the same failure, so nobody has to ask.
         same = {file: dict(results=[bad], deps=["packages/nsh/read.ts"])}
         self.assertEqual((self.play("bad", ask=True, landed=known["landed"], baseline=same)[0], self.asked), (0, None))
@@ -773,7 +787,7 @@ class RaceTests(unittest.TestCase):
             self.assertEqual(play({}, **other)[0], "abcd", other)
         play(stopped)
         self.assertEqual(play({}, "a.test.ts")[0], "a", "a file that somebody names runs")
-        self.assertEqual(play({"d": "lost"})[:2], ("bd", 3), "the named file came between")
+        self.assertEqual(play({"d": "lost"})[:2], ("bdd", 3), "the named file came between")
         self.assertEqual(play({})[:2], ("d", 0))
         self.assertEqual(play({}, killed=1)[1], 3)
         self.assertEqual(play({})[0], "abcd", "a kill that no file explains may have hit any")
