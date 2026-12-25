@@ -403,28 +403,6 @@ export const createVSCodeGitAPI = (): GitAPI => ({
     }>('api:git/validate-directory', { directory, worktreeRoot });
   },
 
-  canonicalizeWorktreeState: async (directory: string): Promise<{
-    worktreeRoot: string | null;
-    cwd: string | null;
-    branch: string | null;
-    headState: 'branch' | 'detached' | 'unborn';
-    worktreeStatus: 'ready' | 'missing' | 'invalid' | 'not-a-repo';
-    legacy: boolean;
-    degraded: boolean;
-    attentionReason?: 'merge' | 'rebase' | 'cherry-pick' | 'revert' | 'bisect' | null;
-  }> => {
-    return sendBridgeMessage<{
-      worktreeRoot: string | null;
-      cwd: string | null;
-      branch: string | null;
-      headState: 'branch' | 'detached' | 'unborn';
-      worktreeStatus: 'ready' | 'missing' | 'invalid' | 'not-a-repo';
-      legacy: boolean;
-      degraded: boolean;
-      attentionReason?: 'merge' | 'rebase' | 'cherry-pick' | 'revert' | 'bisect' | null;
-    }>('api:git/canonicalize-worktree-state', { directory });
-  },
-
   worktree: {
     list: async (directory: string): Promise<GitWorktreeInfo[]> => {
       return sendBridgeMessage<GitWorktreeInfo[]>('api:git/worktrees', { directory, method: 'GET' });

@@ -3,7 +3,6 @@ import React from 'react';
 import { z } from 'zod';
 
 import { toast } from '@/components/ui';
-import { useThemeSystem } from '@/contexts/useThemeSystem';
 import { invokeDesktopCommand } from '@/lib/desktopNative';
 import { useI18n } from '@/lib/i18n';
 import { cn, isMacOS } from '@/lib/utils';
@@ -118,7 +117,6 @@ const annotateReplySchema = z.object({ value: z.json().nullable() });
 
 const WebviewBrowser: React.FC<BrowserPaneProps> = ({ initialUrl, directory: tabsDirectory, siteDirectory: directory, tabID, ownerSessionId, usesUserLogins = false, visible, panelOpen = visible }) => {
   const { t } = useI18n();
-  const { currentTheme } = useThemeSystem();
   const webviewRef = React.useRef<WebviewElement | null>(null);
   const activeCaptureRef = React.useRef<ActiveCapture | null>(null);
   useCancelCaptureOnVisibilityChange(visible, activeCaptureRef);
@@ -368,9 +366,7 @@ const WebviewBrowser: React.FC<BrowserPaneProps> = ({ initialUrl, directory: tab
       return;
     }
 
-    const theme = resolveAnnotationOverlayTheme(
-      currentTheme.metadata.variant === 'light' ? 'light' : 'dark',
-    );
+    const theme = resolveAnnotationOverlayTheme();
 
     annotationRunsRef.current += 1;
     const run: AnnotationRun = { id: annotationRunsRef.current, done: false, cancelled: false };
@@ -419,7 +415,7 @@ const WebviewBrowser: React.FC<BrowserPaneProps> = ({ initialUrl, directory: tab
         settleAttached(false);
         if (!run.cancelled) toast.error(t('contextPanel.browser.annotate.failed'));
       });
-  }, [annotationHost, annotationVoice, attachAnnotation, cancelAnnotation, closeVoice, currentTheme, discardVoice, isAnnotating, navigation.url, openVoice, overlayLabels, runOverlayIsolated, t]);
+  }, [annotationHost, annotationVoice, attachAnnotation, cancelAnnotation, closeVoice, discardVoice, isAnnotating, navigation.url, openVoice, overlayLabels, runOverlayIsolated, t]);
 
   React.useEffect(() => {
     if (!isAnnotating) return;

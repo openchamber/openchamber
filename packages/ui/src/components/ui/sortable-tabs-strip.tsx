@@ -627,7 +627,7 @@ export const SortableTabsStrip: React.FC<SortableTabsStripProps> = ({
                   onPointerCancel={usesIndicator ? () => setPressedId(null) : undefined}
                   className={cn(
                     usesActivePillIndicator
-                      ? 'animated-tabs__button pill-tabs__button relative z-10 flex flex-1 min-w-0 flex-nowrap items-center justify-center rounded-md text-sm font-medium transition-colors duration-150 !min-h-0'
+                      ? 'pill-tabs__button relative z-10 flex flex-1 min-w-0 flex-nowrap items-center justify-center rounded-md text-sm font-medium transition-colors duration-150 !min-h-0'
                       : 'flex h-full min-w-0 flex-nowrap items-center typography-micro',
                     usesActivePillIndicator && (showInactiveIconOnly ? 'gap-0' : 'gap-1.5'),
                     usesActivePillIndicator
@@ -665,7 +665,7 @@ export const SortableTabsStrip: React.FC<SortableTabsStripProps> = ({
                           {closeReplacesIcon ? closeInsideTab : null}
                         </span>
                       ) : null}
-                      {shouldShowLabel ? <span className={cn('animated-tabs__label truncate', item.preview && 'italic')}><TabLabelText item={item} /></span> : null}
+                      {shouldShowLabel ? <span className={cn('truncate', item.preview && 'italic')}><TabLabelText item={item} /></span> : null}
                       {shouldShowLabel ? item.accessory : null}
                     </>
                   ) : (

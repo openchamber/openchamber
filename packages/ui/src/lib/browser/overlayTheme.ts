@@ -1,13 +1,10 @@
 import type { BrowserAnnotationOverlayTheme } from './annotationOverlay';
 
 const FALLBACK: BrowserAnnotationOverlayTheme = {
-  colorScheme: 'dark',
   primary: 'rgb(59, 130, 246)',
   primarySoft: 'rgba(59, 130, 246, 0.16)',
   primaryFaint: 'rgba(59, 130, 246, 0.10)',
   primaryContrast: 'rgb(255, 255, 255)',
-  surface: 'rgb(24, 24, 27)',
-  surfaceElevated: 'rgb(32, 32, 36)',
   glassSurface: 'rgba(32, 32, 36, 0.64)',
   glassFilter: 'blur(26px) saturate(1.16)',
   border: 'rgba(255, 255, 255, 0.14)',
@@ -42,9 +39,9 @@ const createProbe = (): Probe | null => {
   };
 };
 
-export const resolveAnnotationOverlayTheme = (colorScheme: 'light' | 'dark'): BrowserAnnotationOverlayTheme => {
+export const resolveAnnotationOverlayTheme = (): BrowserAnnotationOverlayTheme => {
   const probe = createProbe();
-  if (!probe) return { ...FALLBACK, colorScheme };
+  if (!probe) return FALLBACK;
 
   try {
     const read = (token: string, fallback: string): string => probe.read(`var(${token})`) || fallback;
@@ -57,7 +54,6 @@ export const resolveAnnotationOverlayTheme = (colorScheme: 'light' | 'dark'): Br
     const saturation = probe.readVariable('--oc-glass-saturation') || '1.16';
 
     return {
-      colorScheme,
       glassSurface: probe.read(`color-mix(in srgb, var(--surface-elevated) ${glassOpacity}, transparent)`)
         || FALLBACK.glassSurface,
       glassFilter: `blur(${blur}) saturate(${saturation})`,
@@ -65,15 +61,13 @@ export const resolveAnnotationOverlayTheme = (colorScheme: 'light' | 'dark'): Br
       primarySoft: mix('--primary', 16, FALLBACK.primarySoft),
       primaryFaint: mix('--primary', 10, FALLBACK.primaryFaint),
       primaryContrast: read('--primary-foreground', FALLBACK.primaryContrast),
-      surface: read('--surface-background', FALLBACK.surface),
-      surfaceElevated: read('--surface-elevated', FALLBACK.surfaceElevated),
       border: read('--border', FALLBACK.border),
       text: read('--foreground', FALLBACK.text),
       mutedText: read('--muted-foreground', FALLBACK.mutedText),
       danger: read('--status-error', FALLBACK.danger),
     };
   } catch {
-    return { ...FALLBACK, colorScheme };
+    return FALLBACK;
   } finally {
     probe.dispose();
   }

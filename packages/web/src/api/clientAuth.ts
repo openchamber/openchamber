@@ -2,7 +2,6 @@ import type {
   ClientAuthAPI,
   PairingSessionCreateResult,
   PendingPairingRecord,
-  RemoteClientCreateResult,
   RemoteClientRecord,
   RelayHostStatus,
   RemoteClientRevokeResult,
@@ -37,19 +36,6 @@ export const createWebClientAuthAPI = (): ClientAuthAPI => ({
       throw new Error(payload?.error || response.statusText || 'Failed to load remote clients');
     }
     return Array.isArray(payload.clients) ? payload.clients : [];
-  },
-
-  async createClient(input = {}): Promise<RemoteClientCreateResult> {
-    const response = await runtimeFetch('/api/client-auth/clients', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({ label: input.label ?? '' }),
-    });
-    const payload = await jsonOrNull<RemoteClientCreateResult & { error?: string }>(response);
-    if (!response.ok || !payload?.client || typeof payload.token !== 'string') {
-      throw new Error(payload?.error || response.statusText || 'Failed to create remote client token');
-    }
-    return payload;
   },
 
   async createPairingSession(input = {}): Promise<PairingSessionCreateResult> {

@@ -1199,7 +1199,7 @@ export const ModelPickerList: React.FC<ModelPickerListProps> = ({
             useScrollShadow
             scrollShadowSize={12}
             outerClassName={sectionRail ? 'min-h-0 flex-1' : maxHeightClassName}
-            className="oc-sticky-fade-scroller overlay-scrollbar-target--no-gutter"
+            className="oc-sticky-fade-scroller"
             style={sectionRail ? undefined : maxHeightStyle}
             onScroll={stickyHeaders ? (event) => syncStickyFade(event.currentTarget) : undefined}
           >

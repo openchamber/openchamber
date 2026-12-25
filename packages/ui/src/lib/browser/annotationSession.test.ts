@@ -4,13 +4,10 @@ import { cancelAnnotationSession, runAnnotationSession, type AnnotationHost, typ
 import { ANNOTATION_TEARDOWN_SCRIPT, type BrowserAnnotationOverlayLabels, type BrowserAnnotationOverlayTheme } from './annotationOverlay';
 
 const theme: BrowserAnnotationOverlayTheme = {
-  colorScheme: 'dark',
   primary: 'rgb(1, 2, 3)',
   primarySoft: 'rgba(1, 2, 3, 0.16)',
   primaryFaint: 'rgba(1, 2, 3, 0.1)',
   primaryContrast: 'rgb(255, 255, 255)',
-  surface: 'rgb(10, 10, 10)',
-  surfaceElevated: 'rgb(20, 20, 20)',
   glassSurface: 'rgba(20, 20, 20, 0.64)',
   glassFilter: 'blur(26px) saturate(1.16)',
   border: 'rgb(30, 30, 30)',

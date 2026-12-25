@@ -13,7 +13,7 @@ import { traitsOf } from '@/lib/locations/traits';
 import { DEV_TUNNEL_HOSTNAME, framableUrl, isLoopbackUrl } from './url';
 import { isCapacitorApp } from '@/lib/platform';
 import { openMobileDevTunnel, closeMobileDevTunnels } from './mobileDevTunnel';
-import { fetchDevServers } from './devServers';
+import { fetchDevServers, portOf } from './devServers';
 
 type TunnelResult = { localPort: number };
 
@@ -138,15 +138,7 @@ export const reachesDevServersThroughTunnel = (): boolean => (
   isDesktopRuntime() && isRemoteRuntime(getRuntimeApiBaseUrl())
 );
 
-const loopbackPort = (url: string): number => {
-  try {
-    const parsed = new URL(url);
-    const port = Number.parseInt(parsed.port || (parsed.protocol === 'https:' ? '443' : '80'), 10);
-    return Number.isInteger(port) && port > 0 ? port : 0;
-  } catch {
-    return 0;
-  }
-};
+const loopbackPort = (url: string): number => portOf(url) ?? 0;
 
 const rewriteToLocalPort = (url: string, localPort: number, mobile = false): string => {
   try {

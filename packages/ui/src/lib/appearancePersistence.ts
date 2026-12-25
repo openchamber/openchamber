@@ -28,20 +28,6 @@ const sanitizePreferences = (payload?: RawAppearancePayload | null): AppearanceP
   return Object.keys(result).length > 0 ? result : null;
 };
 
-const extractRawAppearance = (data: unknown): RawAppearancePayload | null => {
-  if (!data || typeof data !== 'object') {
-    return null;
-  }
-
-  const candidate = data as Record<string, unknown>;
-  const payload: RawAppearancePayload = {
-    showReasoningTraces: candidate.showReasoningTraces,
-    collapsibleThinkingBlocks: candidate.collapsibleThinkingBlocks,
-  };
-
-  return payload;
-};
-
 export const applyAppearancePreferences = (preferences: AppearancePreferences): void => {
   const store = useUIStore.getState();
 
@@ -65,9 +51,7 @@ export const loadAppearancePreferences = async (): Promise<AppearancePreferences
   }
 
   try {
-    const data = JSON.parse(stored) as unknown;
-    const payload = extractRawAppearance(data);
-    return sanitizePreferences(payload);
+    return sanitizePreferences(JSON.parse(stored) as RawAppearancePayload | null);
   } catch (error) {
     console.warn('Failed to parse stored appearance preferences:', error);
     return null;
