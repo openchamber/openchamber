@@ -308,7 +308,7 @@ const SourceBoard: React.FC<{ layout: SourceBoardLayout; onLeave?: () => void; o
                 mapping={mapping}
                 projects={projects}
                 scopePicker={scopePicker}
-                kinds={{ repository: hasRepository ? { provider: allRepositories || hostProvider === 'none' ? null : hostProvider } : null, trackers: trackerTabs }}
+                kinds={{ repository: hasRepository ? { provider: allRepositories ? null : hostProvider } : null, trackers: trackerTabs }}
                 initialRepositoryKind={repositoryKind}
                 onSelectKind={selectKind}
                 layout={layout}
@@ -570,7 +570,7 @@ const SourceBoardBody: React.FC<{
         await refreshRepositoryItem();
     } : undefined;
     const threadActions = useThreadActions(previewItem?.source === 'repository' ? previewItem.reference : null, context, refreshRepositoryItem);
-    const commentActions: ReferenceCommentActions | undefined = writableReference && previewItem?.source === 'repository' && previewItem.reference.linked !== true ? {
+    const commentActions: ReferenceCommentActions | undefined = writableReference ? {
         update: async (comment, body) => {
             if (!comment.id) return;
             await updateRepositoryComment(sourceControl, writableReference.context, writableReference.reference, { id: comment.id }, body);
@@ -671,7 +671,7 @@ const SourceBoardBody: React.FC<{
                     onChanged={refreshRepositoryItem}
                 />
             ) : undefined}
-            assigneesControl={previewItem?.source === 'repository' && previewItem.reference.kind === 'issue' && previewItem.reference.linked !== true && context ? <SourceBoardAssignees key={referencePickerItemKey(previewItem)} issue={previewItem.reference} detail={browser.repositoryDetail} writeAccess={readyValue(browser.repositoryDetail)?.writeAccess} context={context} onChanged={refreshRepositoryItem} sheet={isMobile} /> : undefined}
+            assigneesControl={previewItem?.source === 'repository' && previewItem.reference.kind === 'issue' && context ? <SourceBoardAssignees key={referencePickerItemKey(previewItem)} issue={previewItem.reference} detail={browser.repositoryDetail} writeAccess={readyValue(browser.repositoryDetail)?.writeAccess} context={context} onChanged={refreshRepositoryItem} sheet={isMobile} /> : undefined}
             reviewersControl={previewItem?.source === 'repository' && previewItem.reference.kind === 'pull' && context ? (
                 <span className="inline-flex flex-wrap items-center gap-2">
                     <SourceBoardReviewerPicker
