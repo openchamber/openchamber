@@ -1,0 +1,181 @@
+diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/nsh.js
+index a6ed916..8a887ba 100644
+--- a/crates/nsh-platform-web/web/nsh.js
++++ b/crates/nsh-platform-web/web/nsh.js
+@@ -4874,17 +4874,28 @@ class Player {
+     }
+   }
+ 
+-  /** The runs of a text made again: its spans and their backgrounds. */
++  /**
++   * The runs of a text with backgrounds, links or runs of parts: its spans
++   * and their backgrounds. A box and a span of plain text take their new
++   * place and text (an answer streamed in, a code that becomes a link);
++   * the spans of links are made again.
++   */
+   replaceRuns(el, cx, cy, runs, styles, backgrounds, links) {
+-    const frag = document.createDocumentFragment();
++    const boxes = [], old = [];
++    for (const child of el.children) {
++      if (child.classList.contains("nsh-run-bg")) boxes.push(child);
++      else if (child.classList.contains("nsh-run")) old.push(child);
++    }
++    const nodes = [];
+     // Span backgrounds, behind the runs: one box per span and line.
+-    for (const [x, y, w, h, r, color] of backgrounds ?? []) {
+-      const box = document.createElement("div");
+-      box.className = "nsh-run-bg";
+-      box.style.cssText = `left:${cx + x}px;top:${cy + y}px;width:${w}px;height:${h}px;` +
++    (backgrounds ?? []).forEach(([x, y, w, h, r, color], i) => {
++      const box = boxes[i] ?? document.createElement("div");
++      const look = `left:${cx + x}px;top:${cy + y}px;width:${w}px;height:${h}px;` +
+         `border-radius:${r}px;background:${color}`;
+-      frag.append(box);
+-    }
++      if (!boxes[i]) box.className = "nsh-run-bg";
++      if (box._look !== look) box.style.cssText = box._look = look;
++      nodes.push(box);
++    });
+     // Nested texts that take presses: `[node, events, stop, href?]`, which
+     // runs name (`stop`: a stop of Tab, `TextLink::focus_stop`); one that
+     // goes somewhere a browser opens is drawn as an `a`.
+@@ -4899,24 +4910,40 @@ class Player {
+     const active = document.activeElement;
+     const focused = active?._link && el.contains(active) ? active._link.node : null;
+     runs.forEach(([x, y, text, style, start, parts, after, height, rtl], i) => {
+-      const span = document.createElement("span");
++      const node = old[i]?.firstChild;
++      const kept = !parts && node?.nodeType === 3 && !node.nextSibling;
++      const span = kept ? old[i] : document.createElement("span");
+       const name = this.styleClass(styles[style]);
+-      span.className = (name ? `nsh-run ${name}` : "nsh-run") + (rtl ? " nsh-rtl" : "");
++      const className = (name ? `nsh-run ${name}` : "nsh-run") + (rtl ? " nsh-rtl" : "");
++      if (span.className !== className) span.className = className;
+       this.placeRun(span, name, cx + x, cy + y, height);
+-      fillRun(span, text, parts, spans);
++      if (!kept) fillRun(span, text, parts, spans);
++      else if (node.data !== text) node.data = text;
+       // Where its characters are in the text (UTF-16, as JS strings).
+       span._start = start;
+       // Which run it is (attachments' copy texts name it).
+       span._run = i;
+       // The line's break, for copying (`copy`).
+       if (after) span._after = after;
++      else delete span._after;
+       if (el._animation.color) span.style.color = el._animation.color;
+-      frag.append(span);
++      nodes.push(span);
+     });
+     el._relinking = true;
+     try {
+-      for (const span of [...el.querySelectorAll(":scope > .nsh-run, :scope > .nsh-run-bg")]) span.remove();
+-      el.insertBefore(frag, el.firstChild);
++      const stays = new Set(nodes);
++      for (const gone of [...boxes, ...old]) if (!stays.has(gone)) gone.remove();
++      let at = el.firstChild;
++      if (!boxes.length && !old.length) {
++        const frag = document.createDocumentFragment();
++        frag.append(...nodes);
++        el.insertBefore(frag, at);
++      } else for (const node of nodes) {
++        // Past the lines' breaks, which `lineBreaks` puts right below.
++        while (at?.nodeType === 3) at = at.nextSibling;
++        if (at === node) at = node.nextSibling;
++        else el.insertBefore(node, at);
++      }
+       el._links = spans.length ? spans : null;
+       this.linkStops(el);
+       const part = focused === null ? null : spans.find((l) => l.node === focused && l.parts?.[0]?.tabIndex === 0)?.parts[0];
+diff --git a/crates/nsh-platform-web/web/nsh.test.mjs b/crates/nsh-platform-web/web/nsh.test.mjs
+index e1bfe6b..43346b3 100644
+--- a/crates/nsh-platform-web/web/nsh.test.mjs
++++ b/crates/nsh-platform-web/web/nsh.test.mjs
+@@ -8483,7 +8483,7 @@ test("a link of text that goes somewhere a browser opens is an a, any other a sp
+     let hover = 0;
+     player.installLinkHover = () => hover++;
+     let inserted = null;
+-    const el = { _animation: {}, querySelectorAll: () => [], insertBefore: (frag) => { inserted = frag; }, addEventListener() {} };
++    const el = { _animation: {}, children: [], querySelectorAll: () => [], insertBefore: (frag) => { inserted = frag; }, addEventListener() {} };
+     // One run, five links (`[node, events, stop, href?]`): to a page, to
+     // nowhere, to an app's own route, watched for a hint only, and to a path.
+     const text = "the guide this 42 hint about";
+@@ -8528,6 +8528,7 @@ function runText(props = {}) {
+     listeners: {},
+     inserted: null,
+     // The runs it had go as the new ones come (`inserted`).
++    children: [],
+     querySelectorAll: () => [],
+     insertBefore(frag) { text.inserted = frag; },
+     contains: (node) => (text.inserted?.childNodes ?? []).some((run) => run.childNodes.includes(node)),
+diff --git a/crates/nsh-platform-web/web/text-browser.test.mjs b/crates/nsh-platform-web/web/text-browser.test.mjs
+index 0767ef8..1f133d6 100644
+--- a/crates/nsh-platform-web/web/text-browser.test.mjs
++++ b/crates/nsh-platform-web/web/text-browser.test.mjs
+@@ -499,6 +499,67 @@ test('a text streamed in keeps the spans and breaks of the lines it already had'
+   } finally { await rm(dir, { recursive: true, force: true }); }
+ });
+ 
++test('a text with backgrounds and links keeps the spans and boxes that stay', { skip: !chromium }, async () => {
++  const dir = await mkdtemp(join(tmpdir(), 'nsh-text-keep-'));
++  try {
++    const source = await readFile(new URL('./nsh.js', import.meta.url), 'utf8');
++    const module = 'data:text/javascript;base64,' + Buffer.from(source + '\nexport { Player };').toString('base64');
++    await writeFile(join(dir, 'index.html'), `<!doctype html><meta charset="utf-8">
++    <body><script type="module">
++      import { Player } from '${module}';
++      try {
++        const player = Object.create(Player.prototype);
++        player.styleClass = () => '';
++        const el = document.createElement('div');
++        el._animation = {};
++        el.style.cssText = 'position:absolute;left:0;top:0;font:400 20px Arial';
++        document.body.append(el);
++        const mono = [8, 0, 40, 20, 4, 'rgb(1, 2, 3)'];
++        const draw = (runs, boxes, links) => {
++          if (!player.updateRuns(el, 0, 0, runs, [{}], boxes, links)) player.replaceRuns(el, 0, 0, runs, [{}], boxes, links);
++        };
++        const code = [48, 0, 'retry.ts', 0, 4];
++        const [say, rest] = [[0, 0, 'See ', 0, 0], [96, 0, ' and', 0, 12, null, ' ']];
++        // A paragraph with a code on a background, streamed in.
++        draw([say, code, rest], [mono], null);
++        const [box, first, name, after] = el.children;
++        let added = 0, removed = 0;
++        new MutationObserver((records) => {
++          for (const r of records) { added += r.addedNodes.length; removed += r.removedNodes.length; }
++        }).observe(el, { childList: true });
++        const settle = () => new Promise((resolve) => setTimeout(resolve));
++        const last = [0, 24, 'more', 0, 17];
++        draw([say, code, rest, last], [mono], null);
++        await settle();
++        if (el.textContent !== 'See retry.ts and more') throw Error('textContent: ' + JSON.stringify(el.textContent));
++        if (added !== 1 || removed !== 0) throw Error('streaming added ' + added + ', removed ' + removed);
++        // The code becomes a link, moved a little: only its span is new.
++        added = removed = 0;
++        const linked = [...code.slice(0, 5), [[0, 8, 0]]];
++        draw([say, linked, rest, last], [[9, ...mono.slice(1)]], [[7, ['onPress'], 0]]);
++        await settle();
++        if (added !== 1 || removed !== 1) throw Error('a link added ' + added + ', removed ' + removed);
++        const now = [...el.children];
++        if (now[0] !== box || now[1] !== first || now[3] !== after || now[2] === name) throw Error('order: ' + el.innerHTML);
++        if (box.style.left !== '9px' || box.style.borderRadius !== '4px') throw Error('box: ' + box.outerHTML);
++        if (now[2].firstChild._link?.node !== 7 || el._links?.length !== 1) throw Error('no link: ' + now[2].outerHTML);
++        if (el.textContent !== 'See retry.ts and more') throw Error('with a link: ' + JSON.stringify(el.textContent));
++        // Plain again, and shorter: nothing of the link, the box or the line stays.
++        draw([say, code], null, null);
++        await settle();
++        if (el.children.length !== 2 || el.querySelector('.nsh-link') || el._links) throw Error('left: ' + el.innerHTML);
++        if (el.textContent !== 'See retry.ts') throw Error('shrunk: ' + JSON.stringify(el.textContent));
++        document.body.dataset.result = 'passed';
++      } catch (e) { document.body.dataset.result = 'failed: ' + e.message; }
++    </script>`);
++    const html = execFileSync(chromium, ['--headless', '--no-sandbox', '--disable-dev-shm-usage',
++      '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--virtual-time-budget=1000',
++      '--user-data-dir=' + join(dir, 'profile'), '--dump-dom', pathToFileURL(join(dir, 'index.html')).href],
++      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 20000, maxBuffer: 1024 * 1024 });
++    assert.equal(html.match(/data-result="([^"]*)"/)?.[1], 'passed');
++  } finally { await rm(dir, { recursive: true, force: true }); }
++});
++
+ test('a run in a taller line gets a line box that tall around the same baseline', { skip: !chromium }, async () => {
+   const dir = await mkdtemp(join(tmpdir(), 'nsh-text-line-box-'));
+   try {

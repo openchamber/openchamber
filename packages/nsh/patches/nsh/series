@@ -154,3 +154,4 @@ macos-window-layout-engine.patch
 touch-classes-only-where-needed.patch
 text-view-fewer-joiners-in-browser.patch
 test-heap-at-once.patch
+web-text-keeps-its-runs.patch
