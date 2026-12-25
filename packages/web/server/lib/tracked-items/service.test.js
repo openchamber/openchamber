@@ -152,6 +152,26 @@ describe('tracked items service', () => {
     expect(calls.github).toHaveLength(3);
   });
 
+  it('tells server listeners the other changes when one item was trimmed during its read', async () => {
+    let release;
+    const held = new Promise((resolve) => { release = resolve; });
+    const { service } = setup({ readers: { github: async (input) => {
+      await held;
+      return { status: 'ok', pulls: input.pulls.map((ref) => pullSummary(ref)), issues: [], discussions: [] };
+    } } });
+    const heard = [];
+    service.subscribe((states) => heard.push(...states.map((state) => state.item.number)));
+    service.setInterest('c1', itemsOf(githubPull(1)));
+    service.setServerInterest('pr-watch', itemsOf(githubPull(5)));
+    await vi.advanceTimersByTimeAsync(0);
+
+    service.setInterest('c1', parseTrackedItems(Array.from({ length: 501 }, (_, index) => githubIssue(index + 10)), 600));
+    release();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(heard).toContain(5);
+    expect(heard).not.toContain(1);
+  });
+
   it('asks for the merge queue removal only of the pull requests a PR wait follows', async () => {
     const { service, calls } = setup();
     service.setInterest('c1', itemsOf(githubPull(1)));

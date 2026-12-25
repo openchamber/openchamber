@@ -58,7 +58,7 @@ The persisted cache accepts any plain state object, including a provider's newer
 
 ### Why batch accessors enforce invariants
 
-Refresh groups contain one provider, instance and account, and work-item providers cannot also be source-control providers. Every sliced batch is nonempty and homogeneous. The accessors check these invariants without casting a work item to a thread or asserting that an array slot is occupied. Changed keys still belong to retained entries when broadcasting and notifying listeners.
+Refresh groups contain one provider, instance and account, and work-item providers cannot also be source-control providers. Every sliced batch is nonempty and homogeneous. The accessors check these invariants without casting a work item to a thread or asserting that an array slot is occupied. A key a connection shows is never trimmed, so broadcasting reads retained entries. A key nobody shows can be trimmed while its read is under way, and the notice to server listeners leaves it out.
 
 ### Route conversion contracts
 
