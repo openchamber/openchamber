@@ -52,3 +52,22 @@ test("a refresh starts at once when no page is waiting, and never when its view 
   await app.press("id:alone");
   await app.waitFor("text:refreshed alone");
 });
+
+test("a page waits until an answer is read to its end, also through a copy", async () => {
+  const app = await openApp();
+  await app.press("id:body");
+  await app.wait(100);
+  expect(app.texts()).toContain("waiting");
+  await app.press("id:send");
+  await app.wait(100);
+  expect(app.texts()).toContain("waiting");
+  await app.press("id:second");
+  await app.waitFor("text:whole body");
+});
+
+test("a page waits for the plugins of a folder that OpenCode is still loading", async () => {
+  const app = await openApp();
+  await app.press("id:plugins");
+  await app.waitFor("text:whole plugins");
+  expect(app.texts()).toContain("asked again when waiting");
+});
