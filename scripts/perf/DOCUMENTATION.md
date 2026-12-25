@@ -32,6 +32,7 @@ releasing the lock. An existing fixture reused by port stays with its owner.
 | `bun run profile:soak` | What the installed desktop app, with the user's own profile, costs over many idle minutes: CPU, memory and bytes per process, spawned processes, every request, lined up per second. |
 | `bun run profile:session` | What receiving and rendering a live assistant response costs. |
 | `bun run profile:load` | What dozens of working agents cost one window: long main-thread tasks by cause, on a recorded load or in an open window. |
+| `bun run profile:chat-motion` | How smooth the chat's own animations are: a tool alone or in a burst, a group forming, growing, rolling and closing, a sent message, a reply starting, a turn ending. |
 | `bun run profile:animation` | What a CSS animation costs, isolated from the app. |
 | `bun run profile:switch` | How long switching sessions from the sidebar takes, cold and warm. |
 | `bun run profile:open` | Whether a long session opened first after a page load moves after it is shown. |
@@ -646,6 +647,23 @@ bun run profile:load -- --attach <port> --seconds 60
   sessions, allow about 110 seconds before the window (`--settle`).
 - Look at `screen.png`. The page has to pass the start-up cover before the
   window starts, because a covered page paints far less.
+
+## profile:chat-motion
+
+Sends real prompts from the composer to `perf/motion-wait900ms-300cps`, a fixture model that brings one kind of change per step, and reports the frames of each change apart. A case passes when 95% of its frames come within 17.5 ms and no gap is over 34 ms in any repeat.
+
+```sh
+bun run profile:chat-motion -- --url http://127.0.0.1:4799 --dir <project> --desktop --turns 20
+bun run profile:chat-motion -- --dir <project> --desktop --parallel 5 --step-ms 2500
+bun run profile:chat-motion -- --attach <debugging port> --watch 120
+```
+
+- One turn is one repeat of every case, and two of a burst. The "nothing moving" row is the control: when it fails, the machine was busy and the run says nothing about the page.
+- With other sessions streaming a step can reach the page later than the next one starts. Use `--step-ms 2500` there, or cases go missing from the table.
+- `--geometry` also follows the last prompt's position. It reads layout after each paint, so compare its frame times only with other geometry runs.
+- `--trace` slows the page. Use it to find the cost, never as the result.
+- Look at `page.png` in the output. A page that fakes the desktop shell without a boot outcome stays under the opaque start-up overlay and paints nothing.
+- `--attach` sends nothing. It reports the animations that happen in the open app while it watches.
 
 ## profile:animation
 
@@ -1773,6 +1791,7 @@ The measurement rules are in `.agents/skills/performance-engineering/SKILL.md`, 
 | `cpu-profile.mjs` | Aggregates `Profiler.stop()` output into self time per function. |
 | `idle-probe.mjs` | Page-side instrumentation installed before application code runs; attributes scheduled work to the call site that scheduled it. Must never change observable behaviour. |
 | `scenario.mjs` | Shared scenario setup: sidebar expansion and waiting until the app is ready and quiet. Setup always runs before the measured window. |
+| `motion-probe.mjs` | The page-side recorder of `profile:chat-motion` and its analysis. |
 | `animation-fixture.html` | Isolated animation variants for `profile:animation`. |
 | `isolated-server.mjs` | `profile:serve`, and the server, fixture, seed-restore and bundle-check functions `profile:compare` uses. Strips `OPENCHAMBER_*`, `OPENCODE_*` and `ELECTRON_*` from every child it starts. |
 | `render-probe.mjs` | Page-side render attribution: React commit hook, store probe, DOM mutations per region; its summary and report. Must never change observable behaviour. |
