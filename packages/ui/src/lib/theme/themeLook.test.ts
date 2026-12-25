@@ -3,6 +3,7 @@ import { Window } from 'happy-dom';
 import { requireTheme } from './definition';
 import { CSSVariableGenerator } from './cssGenerator';
 import { themeLookCss } from './themeLook';
+import { themes } from './themes';
 import type { ThemeDefinition } from './definition';
 
 const minimal = {
@@ -20,6 +21,17 @@ const generator = new CSSVariableGenerator();
 const look = (extra: Partial<ThemeDefinition>) => themeLookCss(requireTheme({ ...minimal, ...extra }), (theme) => generator.generate(theme));
 
 describe('theme look', () => {
+  test('built-in themes select active tabs in either orientation', () => {
+    const view = new Window();
+    const css = themeLookCss(themes[0], () => '');
+    view.document.body.innerHTML = `<style>${css}</style>` + ['scroll', 'vertical'].map((layout) =>
+      `<div class="session-tabs-${layout}"><div role="tab" aria-selected="true"></div><div role="tab" aria-selected="false"></div></div>`).join('');
+    const [horizontal, inactive, vertical, other] = [...view.document.querySelectorAll('[role="tab"]')].map((node) => view.getComputedStyle(node).backgroundImage);
+    expect(horizontal).toBe('none');
+    expect(vertical).toBe(horizontal);
+    expect(other).toBe(inactive);
+    expect(other).not.toBe(vertical);
+  });
   test('keeps the artwork visible between docked Work Status cards while filling the popover', () => {
     const window = new Window();
     const css = look({ background: { image: 'forest.jpg' }, parts: { workStatus: { background: '#19242a' } } });

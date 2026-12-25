@@ -82,7 +82,7 @@ the panel; in the panel window the rail's control sends it back.
 
 ## Header session tabs
 
-`SessionTabsStrip.tsx` is the header's horizontal working set of sessions, in
+`SessionTabsStrip.tsx` shows the working set of sessions, in
 the web and desktop header while `sessionTabsEnabled` is on. VS Code and the
 setting turned off keep the plain session title (`Header.tsx`). The VS Code
 chat header (`VSCodeHeader` in `VSCodeLayout.tsx`) keeps the title as the
@@ -92,6 +92,17 @@ shortcut opens the same field there; only the chat header on screen takes it,
 so the compact layout's chat header, mounted behind the sessions list, and a
 new-session draft decline it.
 
+On Web and Electron the local Vertical preference places the same strip above
+the workspace at the `lg` breakpoint and wider. Narrow windows and full pages
+keep the existing header layout. The rail uses the same session ids, live
+activity indicators, draft row and new-session action as the horizontal strip.
+The title stays in the header. Renaming opens the sidebar so the field fits.
+
+The 48px rail and expanded sidebar share a portal host so the scroll position
+and drag targets survive toggles. With edge peek enabled, a 300ms hover shows
+the tab list over chat. The sidebar button opens the workspace. Only the tab
+group folds; its saved height leaves room for the workspace below.
+
 - A click in the session list opens a preview tab that the next click
   replaces. The session menu's "Open in → New tab" opens the session as a kept
   tab, the same as a double-click on the preview tab or a sent message; the
@@ -100,7 +111,7 @@ new-session draft decline it.
 - The store keeps ids and order only. An id whose session is not in the
   loaded list stays stored and does not render, so a partial session list
   never destroys the working set.
-- Every tab has the same fixed width (`w-44`); tabs that shrink as more open
+- Horizontal tabs have a fixed width (`w-44`); tabs that shrink as more open
   were considered and rejected by the maintainer. Overflow scrolls, with an
   edge fade while tabs hide behind it.
 - A long title fades out at its end (`.session-tab-title` in `index.css`)

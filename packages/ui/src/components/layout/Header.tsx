@@ -30,7 +30,7 @@ import { streamPerfCount } from '@/stores/utils/streamDebug';
 import { useDesktopWindowControlsLayout } from '@/hooks/useDesktopWindowControlsLayout';
 import { WindowsWindowControls } from '@/components/desktop/WindowsWindowControls';
 import { useDeviceInfo, useTabletStandalonePwaRuntime } from '@/lib/device';
-import { cn } from '@/lib/utils';
+import { cn, isWindows } from '@/lib/utils';
 import { useKeybinds } from '@/hooks/useKeybind';
 import { useWorkStatusToggle } from './useWorkStatusToggle';
 
@@ -78,7 +78,7 @@ type HeaderSessionSnapshot = {
   slug: string | null;
 };
 
-export const Header: React.FC = () => {
+export const Header: React.FC<{ tabsHost?: HTMLDivElement | 'mounting' | null; railWidth?: number }> = ({ tabsHost, railWidth = 0 }) => {
   streamPerfCount('ui.header.render');
   const { t, direction } = useI18n();
   const isSidebarOpen = useUIStore((state) => state.isSidebarOpen);
@@ -350,12 +350,18 @@ export const Header: React.FC = () => {
 
   const beginHeaderSessionRename = React.useCallback(() => {
     if (!currentSessionId) return;
+    if (tabsHost) useUIStore.getState().setSidebarOpen(true);
     headerRenameOpenRef.current = true;
     setHeaderSessionTitleDraft(currentSession?.title?.trim() || currentSessionTitle);
     setIsRenamingHeaderSession(true);
-  }, [currentSession?.title, currentSessionId, currentSessionTitle]);
+  }, [currentSession?.title, currentSessionId, currentSessionTitle, tabsHost]);
 
   const beginHeaderSessionRenameRef = React.useRef(beginHeaderSessionRename);
+  const renameAfterMenuClose = (open: boolean) => {
+    if (open || !currentSessionId || pendingHeaderRenameRef.current !== currentSessionId) return;
+    pendingHeaderRenameRef.current = null;
+    beginHeaderSessionRename();
+  };
   beginHeaderSessionRenameRef.current = beginHeaderSessionRename;
 
   const focusHeaderRenameInput = React.useCallback((node: HTMLInputElement | null) => {
@@ -509,14 +515,14 @@ export const Header: React.FC = () => {
     if (isDesktopApp && isMacPlatform && !isDesktopWindowFullscreen) {
       return '88px';
     }
-    if (isTabletStandalonePwa) {
+    if (isTabletStandalonePwa && !(railWidth && isWindows())) {
       return 'max(calc(0.75rem + var(--oc-wco-left-inset, 0px)), 5.5rem)';
     }
     if ((!isDesktopApp || usesFramelessChrome) && !isVSCode) {
       return 'calc(0.75rem + var(--oc-wco-left-inset, 0px))';
     }
     return '0.75rem';
-  }, [isDesktopApp, isDesktopWindowFullscreen, isMacPlatform, isTabletStandalonePwa, isVSCode, usesFramelessChrome]);
+  }, [isDesktopApp, isDesktopWindowFullscreen, isMacPlatform, isTabletStandalonePwa, isVSCode, usesFramelessChrome, railWidth]);
   const titlebarRightInset = (!isDesktopApp || usesFramelessChrome) && !isVSCode
     ? 'calc(0.625rem + var(--oc-wco-right-inset, 0px))'
     : '0.625rem';
@@ -536,7 +542,7 @@ export const Header: React.FC = () => {
   const headerInsetSpacerWidth = isSidebarOpen ? '0.75rem' : 'var(--oc-titlebar-start-inset, 0.75rem)';
   const headerControlsSpacerWidth = isSidebarOpen
     ? '0px'
-    : 'calc(var(--oc-titlebar-controls-width, 5.5rem) + 0.5rem)';
+    : `max(0px, var(--oc-titlebar-controls-width, 5.5rem) + 0.5rem - ${railWidth}px)`;
 
   useEffect(() => {
     if (!isDesktopApp || !isMacPlatform) {
@@ -869,12 +875,7 @@ export const Header: React.FC = () => {
                 <DropdownMenu
                   open={isHeaderSessionMenuOpen}
                   onOpenChange={setIsHeaderSessionMenuOpen}
-                  onOpenChangeComplete={(open) => {
-                    if (!open && pendingHeaderRenameRef.current && pendingHeaderRenameRef.current === currentSessionId) {
-                      pendingHeaderRenameRef.current = null;
-                      beginHeaderSessionRename();
-                    }
-                  }}
+                  onOpenChangeComplete={renameAfterMenuClose}
                 >
                   <DropdownMenuTrigger asChild>
                     <Button variant="ghost" size="xs" className="h-[1.125rem] w-6 px-0 text-muted-foreground hover:bg-transparent hover:text-foreground" aria-label={t('header.sessionActions.openAria')}>
@@ -900,15 +901,12 @@ export const Header: React.FC = () => {
         ) : (
           <div className="flex h-full min-w-0 flex-1 items-center gap-0.5 text-start">
             <SessionTabsStrip
+              host={tabsHost}
+              title={isNewSessionDraftOpen ? t('sessions.switcher.draftTitle') : currentSessionTitle}
               renderMenu={renderSessionTabMenu}
               suppressActiveTabControls={isRenamingHeaderSession}
               menuReturnsFocus={() => !headerRenameOpenRef.current}
-              onMenuOpenChangeComplete={(open) => {
-                if (!open && pendingHeaderRenameRef.current && pendingHeaderRenameRef.current === currentSessionId) {
-                  pendingHeaderRenameRef.current = null;
-                  beginHeaderSessionRename();
-                }
-              }}
+              onMenuOpenChangeComplete={renameAfterMenuClose}
             >
             <div className="flex min-w-0 flex-col justify-center">
               {isRenamingHeaderSession ? (

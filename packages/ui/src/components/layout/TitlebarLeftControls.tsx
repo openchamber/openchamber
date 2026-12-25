@@ -19,10 +19,11 @@ const ICON_BUTTON_CLASS =
 
 const hasHeaderPublishedHeight = () => document.documentElement.style.getPropertyValue('--oc-header-height') !== '';
 
-export const TitlebarLeftControls: React.FC = () => {
+export const TitlebarLeftControls: React.FC<{ railWidth?: number }> = ({ railWidth = 0 }) => {
   const { t, locale, direction } = useI18n();
   const toggleSidebar = useUIStore((state) => state.toggleSidebar);
   const isSidebarOpen = useUIStore((state) => state.isSidebarOpen);
+  const onRail = !isSidebarOpen && railWidth > 0;
   const shortcutOverrides = useUIStore((state) => state.shortcutOverrides);
   const rootRef = React.useRef<HTMLDivElement | null>(null);
   const clusterRef = React.useRef<HTMLDivElement | null>(null);
@@ -82,6 +83,8 @@ export const TitlebarLeftControls: React.FC = () => {
       className="app-region-no-drag absolute inset-s-0 top-0 z-30 flex select-none items-center pe-2"
       style={{
         height: 'var(--oc-header-height, 3rem)',
+        width: onRail ? railWidth : undefined,
+        minWidth: onRail && usesFramelessChrome ? 'max-content' : undefined,
         paddingInlineStart: 'var(--oc-titlebar-start-inset, 0.75rem)',
         maxWidth: isSidebarOpen ? 'var(--oc-left-sidebar-width, 100%)' : undefined,
       }}

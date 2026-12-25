@@ -41,6 +41,7 @@ type Props = {
   headerActionIconClass: string;
   headerActionButtonClass: string;
   listControlsSlot?: HTMLElement | null;
+  sectionsAnchor?: React.RefObject<HTMLElement | null>;
   closeSessionSearch: () => void;
   sessionSearchInputRef: React.RefObject<HTMLInputElement | null>;
   sessionSearchQuery: string;
@@ -293,7 +294,7 @@ export function SidebarHeader(props: Props): React.ReactNode {
               <TooltipContent side="bottom" sideOffset={4}><p>{t('sessions.sidebar.sections.customize')}</p></TooltipContent>
             </Tooltip>
           ) : null}
-          {showSectionControls && SectionsManager ? <SectionsManager anchor={headerRef} trigger={sectionsTriggerRef} pages={showPagesSection} /> : null}
+          {showSectionControls && SectionsManager ? <SectionsManager anchor={props.sectionsAnchor ?? headerRef} trigger={sectionsTriggerRef} pages={showPagesSection} /> : null}
 
           <DropdownMenu>
             <Tooltip>

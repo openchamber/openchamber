@@ -12,7 +12,8 @@ let root: Root;
 let host: HTMLDivElement;
 let restoreGlobals: () => void;
 let restoreIndicators: () => void;
-let renderStrip: (renaming?: boolean) => Promise<void>;
+let renderStrip: (renaming?: boolean, layout?: 'horizontal' | 'vertical') => Promise<void>;
+let renderDock: (compact: boolean) => Promise<void>;
 let setPending: (entries: Array<[string, Partial<PendingBlockingRequests>]>) => Promise<void>;
 let motion: ReturnType<Window['matchMedia']>;
 
@@ -25,7 +26,7 @@ beforeEach(async () => {
   const globals = {
     window: dom, document: dom.document, navigator: dom.navigator, localStorage: dom.localStorage,
     matchMedia: (query: string) => query === motion.media ? motion : dom.matchMedia(query),
-    Node: dom.Node, Element: dom.Element, HTMLElement: dom.HTMLElement,
+    Node: dom.Node, Element: dom.Element, HTMLElement: dom.HTMLElement, DOMRect: dom.DOMRect,
     Event: dom.Event, CustomEvent: dom.CustomEvent, MouseEvent: dom.MouseEvent, KeyboardEvent: dom.KeyboardEvent,
     MutationObserver: dom.MutationObserver, ResizeObserver: dom.ResizeObserver,
     getComputedStyle: dom.getComputedStyle.bind(dom),
@@ -56,6 +57,7 @@ beforeEach(async () => {
   // Base UI reads the DOM globals when its modules load.
   const { I18nProvider } = await import('@/lib/i18n');
   const { SessionTabsStrip } = await import('./SessionTabsStrip');
+  const { SessionTabDock } = await import('./SessionTabDock');
   const { useSessionTabsStore } = await import('@/stores/useSessionTabsStore');
   const { useSessionDisplayStore } = await import('@/stores/useSessionDisplayStore');
   const { animatedActivityIndicators } = useSessionDisplayStore.getState();
@@ -92,12 +94,13 @@ beforeEach(async () => {
   setPending = (entries) => act(async () => useGlobalBlockingRequestsStore.setState({
     bySession: new Map(entries.map(([id, entry]) => [id, { directory: '/repo', permissions: [], forms: [], pages: [], ...entry }])),
   }));
-  renderStrip = async (renaming = false) => {
+  renderStrip = async (renaming = false, layout = 'horizontal') => {
     await act(async () => root.render(
       <I18nProvider>
         <ThemeSystemContext.Provider value={themeSystem}>
           <SyncRuntimeContext.Provider value={sync}>
-            <SessionTabsStrip renderMenu={() => null} suppressActiveTabControls={renaming}>
+            <SessionTabsStrip renderMenu={() => null} suppressActiveTabControls={renaming}
+              orientation={layout}>
               <span>Active title</span>
             </SessionTabsStrip>
           </SyncRuntimeContext.Provider>
@@ -105,6 +108,20 @@ beforeEach(async () => {
       </I18nProvider>,
     ));
     await act(async () => useSessionTabsStore.setState({ tabIds: ['waiting', 'other'] }));
+  };
+  function Dock({ compact }: { compact: boolean }) {
+    const [target, setTarget] = React.useState<HTMLDivElement | null>(null);
+    return <>
+      <SessionTabDock compact={compact} setHost={setTarget} />
+      <SessionTabsStrip host={target ?? 'mounting'} title="Active" renderMenu={() => null}>Active</SessionTabsStrip>
+    </>;
+  }
+  renderDock = async (compact) => {
+    await act(async () => root.render(
+      <I18nProvider><ThemeSystemContext.Provider value={themeSystem}>
+        <SyncRuntimeContext.Provider value={sync}><Dock compact={compact} /></SyncRuntimeContext.Provider>
+      </ThemeSystemContext.Provider></I18nProvider>,
+    ));
   };
   jest.useFakeTimers();
 });
@@ -125,6 +142,175 @@ const tab = (id: string) => {
   return element;
 };
 const dimmed = (id: string) => [...tab(id).querySelectorAll('.waiting-dim')];
+
+test('opening and closing the workspace retains the tab nodes and scroll container', async () => {
+  await renderStrip(false, 'vertical');
+  await renderDock(true);
+  const active = tab('other');
+  const scroll = active.closest('.session-tabs-vertical');
+  expect(scroll).not.toBeNull();
+  for (const compact of [false, true]) {
+    await renderDock(compact);
+    expect(tab('other') === active).toBe(true);
+    expect(active.closest('.session-tabs-vertical') === scroll).toBe(true);
+    expect(!!active.closest('[data-rail-tabs]')).toBe(compact);
+    expect(!!active.closest('[data-tabs-section]')).toBe(!compact);
+    if (!compact && scroll) {
+      scroll.scrollTop = 360;
+      scroll.dispatchEvent(new Event('scroll'));
+    }
+  }
+  expect(scroll?.scrollTop).toBe(360);
+});
+
+test('a shorter viewport reveals a previously visible selection without undoing manual scrolling', async () => {
+  let resized = () => {};
+  Object.defineProperty(globalThis, 'ResizeObserver', { configurable: true, value: class {
+    constructor(private callback: () => void) {}
+    observe(node: Element) { if (node.classList.contains('session-tabs-vertical')) resized = this.callback; }
+    disconnect() {}
+  } });
+  await renderStrip(false, 'vertical');
+  await renderDock(true);
+  const selected = tab('other');
+  const view = selected.closest<HTMLElement>('.session-tabs-vertical')!;
+  let height = 600;
+  Object.defineProperty(view, 'clientHeight', { get: () => height });
+  view.getBoundingClientRect = () => new DOMRect(0, 72, 48, height);
+  selected.getBoundingClientRect = () => new DOMRect(0, 72 + 500 - view.scrollTop, 48, 32);
+  view.scrollTop = 100;
+  resized();
+  await renderDock(false);
+  height = 450;
+  resized();
+  expect(view.scrollTop).toBe(100);
+  height = 240;
+  resized();
+  expect(view.scrollTop).toBe(292);
+  view.scrollTop = 10;
+  height = 200;
+  resized();
+  expect(view.scrollTop).toBe(10);
+});
+
+test('vertical tabs retain selection and use a stable glyph across orientation changes', async () => {
+  const glyphs = [];
+  for (const layout of ['vertical', 'horizontal', 'vertical'] as const) {
+    await renderStrip(false, layout);
+    expect(host.querySelector('[role="tablist"]')?.getAttribute('aria-orientation')).toBe(layout);
+    expect([...host.querySelectorAll('[data-session-tab]')].map((item) => item.getAttribute('data-session-tab'))).toEqual(['waiting', 'other']);
+    expect(tab('other').querySelector('[role="tab"]')?.getAttribute('aria-selected')).toBe('true');
+    expect(tab('waiting').querySelector('button[aria-label="Close tab"]')).not.toBeNull();
+    if (layout === 'vertical') {
+      expect(tab('waiting').querySelector('[role="tab"]')?.getAttribute('aria-label')).toBe('Title waiting');
+      const glyph = tab('waiting').querySelector('[data-session-glyph]');
+      expect(glyph?.querySelector('svg')).toBeTruthy();
+      glyphs.push(glyph?.outerHTML);
+    }
+  }
+  expect(glyphs[0]).toEqual(glyphs[1]);
+});
+
+test('both layouts append the existing draft without changing the saved tab order', async () => {
+  const { useSessionUIStore } = await import('@/sync/session-ui-store');
+  const { useSessionTabsStore } = await import('@/stores/useSessionTabsStore');
+  const previous = useSessionUIStore.getState();
+  try {
+    useSessionUIStore.setState({ currentSessionId: null,
+      newSessionDraft: { ...previous.newSessionDraft, open: true, target: 'project', directoryOverride: '/repo' } });
+    for (const layout of ['vertical', 'horizontal'] as const) {
+      await renderStrip(false, layout);
+      expect(host.querySelectorAll('[role="tab"]')).toHaveLength(3);
+      expect(host.querySelector('[data-active-session-tab]')?.hasAttribute('data-session-tab')).toBe(false);
+      expect(useSessionTabsStore.getState().tabIds).toEqual(['waiting', 'other']);
+    }
+  } finally {
+    await act(async () => useSessionUIStore.setState(previous));
+  }
+});
+
+test('AI rename feedback coexists with the running ring and a pending request', async () => {
+  const { runSessionTitleGeneration } = await import('@/sync/session-title-generation');
+  const { switchRuntimeEndpoint, getRuntimeKey, getRuntimeApiBaseUrl } = await import('@/lib/runtime-switch');
+  const { replaceGlobalSessionStatusById } = await import('@/sync/global-session-status');
+  const previous = { runtimeKey: getRuntimeKey(), apiBaseUrl: getRuntimeApiBaseUrl() };
+  const target = { runtimeKey: 'test', directory: '/repo', sessionID: 'other' };
+  let finish!: () => void;
+  const gate = new Promise<void>((resolve) => { finish = resolve; });
+  let task: Promise<void> | undefined;
+  try {
+    switchRuntimeEndpoint({ runtimeKey: 'test', apiBaseUrl: 'https://test.invalid' });
+    await renderStrip(false, 'vertical');
+    await renderDock(true);
+    await act(async () => {
+      replaceGlobalSessionStatusById(new Map([['other', { directory: '/repo', status: { type: 'busy' } }]]));
+      task = runSessionTitleGeneration(target, () => gate);
+    });
+    const item = tab('other');
+    const spinner = () => item.querySelector('.session-tab-state [aria-label="Generating session title..."]');
+    const description = () => item.querySelector('[role="tab"]')?.getAttribute('aria-description');
+    expect(spinner()).not.toBeNull();
+    expect(item.querySelector('[data-session-glyph][data-session-activity-indicator="running"]')).not.toBeNull();
+    expect(description()).toContain('Session active');
+    expect(description()).toContain('Generating session title...');
+    await setPending([['other', { permissions: [{ ...permission, sessionID: 'other' }] }]]);
+    await renderDock(false);
+    expect(spinner()).not.toBeNull();
+    expect(item.querySelector('[data-session-glyph][aria-label="Permission required"]')).not.toBeNull();
+    expect(description()).toContain('Permission required');
+    expect(description()).toContain('Generating session title...');
+    await act(async () => { finish(); await task; });
+    expect(spinner()).toBeNull();
+    expect(description()).toBe('Permission required');
+  } finally {
+    await act(async () => { finish(); await task; replaceGlobalSessionStatusById(new Map()); });
+    switchRuntimeEndpoint(previous);
+  }
+});
+
+for (const compact of [true, false]) {
+  test(`live status on selected and background tabs survives ${compact ? 'collapsed' : 'expanded'} layout`, async () => {
+    const { replaceGlobalSessionStatusById } = await import('@/sync/global-session-status');
+    const ids = ['other', 'waiting'];
+    await renderStrip(false, 'vertical');
+    await renderDock(compact);
+    const glyphs = ids.map(id => tab(id).querySelector<HTMLElement>('[data-session-glyph]')!);
+    const original = glyphs.map(glyph => glyph.querySelector('use')?.getAttribute('href'));
+    expect(glyphs[0].style.color).toContain('var(--syntax-');
+    expect(glyphs[1].style.color).toBe('');
+    const running = (id: string) => tab(id).querySelector('[data-session-activity-indicator="running"]');
+    try {
+      await act(async () => replaceGlobalSessionStatusById(new Map(ids.map(id => [id, { status: { type: 'busy' }, directory: '/repo' }]))));
+      ids.forEach((id, i) => {
+        expect(running(id) === glyphs[i]).toBe(true);
+        expect(glyphs[i].style.color).toContain('var(--syntax-');
+        expect(glyphs[i].querySelector('use')?.getAttribute('href')).toBe(original[i]);
+        expect(tab(id).querySelector('[role="tab"]')?.getAttribute('aria-description')).toBe('Session active');
+      });
+      await setPending([['other', { permissions: [{ ...permission, sessionID: 'other' }] }], ['waiting', { forms: [form] }]]);
+      expect(tab('other').querySelector('[aria-label="Permission required"]')).not.toBeNull();
+      expect(tab('waiting').querySelector('[aria-label="Pending question"]')).not.toBeNull();
+      expect(glyphs[0].querySelector('[data-progress-glyph="permission"]')).not.toBeNull();
+      expect(glyphs[1].querySelector('[data-progress-glyph="question"]')).not.toBeNull();
+      for (const id of ids) expect(tab(id).querySelector('.session-tab-state')?.childElementCount).toBe(0);
+      Object.defineProperty(motion, 'matches', { value: true, configurable: true });
+      await act(async () => { motion.dispatchEvent(new dom.Event('change')); });
+      expect(glyphs.map(glyph => glyph.querySelector('use')?.getAttribute('href'))).toEqual(['#oc-shield', '#oc-question']);
+      for (const id of ids) expect(running(id)).toBeNull();
+      await setPending([]);
+      for (const id of ids) expect(running(id)).not.toBeNull();
+      expect(glyphs.map(glyph => glyph.querySelector('use')?.getAttribute('href'))).toEqual(original);
+    } finally {
+      await act(async () => replaceGlobalSessionStatusById(new Map()));
+    }
+    expect(glyphs[0].style.color).toContain('var(--syntax-');
+    expect(glyphs[1].style.color).toBe('');
+    ids.forEach((id, i) => {
+      expect(running(id)).toBeNull();
+      expect(tab(id).querySelector('[data-session-glyph]') === glyphs[i]).toBe(true);
+    });
+  });
+}
 
 for (const [name, pending, label] of [
   ['permission', { permissions: [permission] }, 'Permission required'],

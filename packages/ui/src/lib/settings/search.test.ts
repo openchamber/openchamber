@@ -32,6 +32,13 @@ const runtimeCtx = {
 };
 
 describe('settings search', () => {
+  test('vertical tabs finds the existing session tabs control on desktop and web', () => {
+    for (const ctx of [runtimeCtx, { ...runtimeCtx, isDesktop: true }, { ...runtimeCtx, isMobile: true }, { ...runtimeCtx, isVSCode: true }]) {
+      const results = buildSettingsSearchResults({ query: 'vertical tabs', runtimeCtx: ctx, t, getPageTitle: (page) => page });
+      expect(results.some((item) => item.id === 'appearance.session-tabs')).toBe(!ctx.isMobile && !ctx.isVSCode);
+    }
+  });
+
   test('finds the desktop activity switch on every Notifications page that has it', () => {
     for (const [context, expected] of [
       [runtimeCtx, true],

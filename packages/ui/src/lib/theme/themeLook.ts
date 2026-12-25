@@ -158,7 +158,7 @@ const attribute = (name: string, value: string) => `[${name}=${JSON.stringify(va
 export function themeLookCss(theme: Theme, generate: (theme: Theme) => string): string {
   const blocks: string[] = [];
   if (themes.includes(theme)) {
-    const activeTab = '.session-tabs-scroll [role="tab"][aria-selected="true"]';
+    const activeTab = ':is(.session-tabs-scroll, .session-tabs-vertical) [role="tab"][aria-selected="true"]';
     blocks.push(`:root [data-left-sidebar] [data-session-row-box].oc-selected,
 :root ${activeTab} {
   background-color: color-mix(in srgb, var(--surface-foreground) ${theme.metadata.variant === 'light' ? '7%' : '13%'}, transparent);

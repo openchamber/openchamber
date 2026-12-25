@@ -48,10 +48,10 @@ afterEach(async () => {
 
 const passDwell = () => act(() => { jest.advanceTimersByTime(80); });
 
-const renderPeek = async (enabled: boolean) => {
+const renderPeek = async (enabled: boolean, railWidth = 0) => {
   const { useSidebarPeek } = await import('./useSidebarPeek');
   const Probe = ({ on }: { on: boolean }) => {
-    seen = useSidebarPeek({ enabled: on, layoutAnimationMs: 0 }).state;
+    seen = useSidebarPeek({ enabled: on, layoutAnimationMs: 0, railWidth }).state;
     return null;
   };
   await act(async () => root.render(<Probe on={enabled} />));
@@ -63,11 +63,45 @@ const restMouseOnStartEdge = async () => {
   });
 };
 
+test('the tab rail waits for a sustained hover and cancels a pass across it', async () => {
+  await renderPeek(true, 40);
+  const move = (clientX: number) => act(() => {
+    document.dispatchEvent(new PointerEvent('pointermove', { pointerType: 'mouse', buttons: 0, clientX, clientY: 300 }));
+  });
+  move(30);
+  act(() => { jest.advanceTimersByTime(220); });
+  expect(seen).toBe(false);
+  move(60);
+  act(() => { jest.advanceTimersByTime(300); });
+  expect(seen).toBe(false);
+  move(30);
+  act(() => { jest.advanceTimersByTime(300); });
+  expect(seen).toBe('in');
+});
+
 test('a mouse resting on the start edge reveals the collapsed sidebar while edge peek is on', async () => {
   await renderPeek(true);
   await restMouseOnStartEdge();
   passDwell();
   expect(seen).toBe('in');
+});
+
+test('the rail includes the separate titlebar controls and excludes the drag edge', async () => {
+  await renderPeek(true, 48);
+  const controls = document.createElement('div');
+  controls.dataset.titlebarLeftControls = '';
+  const icon = document.createElement('button');
+  controls.append(icon);
+  document.body.append(controls);
+  const move = (target: Element) => act(() => {
+    target.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse', buttons: 0, clientX: 24, clientY: 20 }));
+    jest.advanceTimersByTime(300);
+  });
+  move(document.body);
+  expect(seen).toBe(false);
+  move(icon);
+  expect(seen).toBe('in');
+  controls.remove();
 });
 
 test('turning edge peek off cancels a reveal that is still waiting on the dwell', async () => {

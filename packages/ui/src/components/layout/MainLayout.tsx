@@ -38,6 +38,8 @@ import { useUpdatePolling } from '@/hooks/useUpdatePolling';
 import { useGuestUpdateNotice } from '@/hooks/useGuestUpdateNotice';
 import { useTerminalSessionKeepalive } from '@/hooks/useTerminalSessionKeepalive';
 import { useDeviceInfo } from '@/lib/device';
+import { useSessionTabLayout } from './useSessionTabLayout';
+import { SessionTabDock } from './SessionTabDock';
 import { WorkspaceFrame } from './WorkspaceFrame';
 import { cn } from '@/lib/utils';
 import { useOnDemandComponent } from '@/hooks/useOnDemandComponent';
@@ -82,19 +84,28 @@ const OnDemand: React.FC<{
     return Component ? <Component /> : null;
 };
 
-const LeftSidebar = React.memo<{ isMobile: boolean }>(({ isMobile }) => {
+const LeftSidebar = React.memo<{ isMobile: boolean; railWidth: number; setHost: React.RefCallback<HTMLDivElement> }>(({ isMobile, railWidth, setHost }) => {
     const isSidebarOpen = useUIStore((state) => state.isSidebarOpen);
     const sidebarEdgePeekEnabled = useUIStore((state) => state.sidebarEdgePeekEnabled);
-    const peek = useSidebarPeek({ enabled: sidebarEdgePeekEnabled && !isSidebarOpen && !isMobile, layoutAnimationMs: useLayoutAnimationMs() });
+    const peek = useSidebarPeek({ enabled: sidebarEdgePeekEnabled && !isSidebarOpen && !isMobile, layoutAnimationMs: useLayoutAnimationMs(), railWidth });
+    const compact = railWidth > 0 && !isSidebarOpen;
+    const sectionsAnchor = React.useRef<HTMLDivElement | null>(null);
     const [listControlsSlot, setListControlsSlot] = React.useState<HTMLDivElement | null>(null);
+    const headerSlots = React.useMemo(() => ({ listControlsSlot, sectionsAnchor: railWidth ? sectionsAnchor : undefined }), [listControlsSlot, railWidth]);
     return (
         <Sidebar
             isOpen={isSidebarOpen}
             isMobile={isMobile}
-            topBar={<SidebarTopBar actionsSlotRef={setListControlsSlot} />}
+            railWidth={railWidth}
+            hideContent={compact}
+            topBar={<>
+                <SidebarTopBar actionsSlotRef={setListControlsSlot} hideActions={compact} />
+                {railWidth > 0 && <div ref={sectionsAnchor} aria-hidden className="pointer-events-none h-0 w-[var(--oc-left-sidebar-width)] shrink-0" />}
+                {railWidth > 0 && <SessionTabDock compact={compact} setHost={setHost} />}
+            </>}
             peek={peek}
         >
-            <SessionSidebar isVisible={isSidebarOpen || peek.state !== false} listControlsSlot={listControlsSlot} />
+            <SessionSidebar isVisible={isSidebarOpen || (!compact && peek.state !== false)} headerSlots={headerSlots} />
         </Sidebar>
     );
 });
@@ -162,7 +173,12 @@ export const MainLayout: React.FC = () => {
             unsubscribeSession();
         };
     }, []);
-    const { isMobile } = useDeviceInfo();
+    const { isMobile, breakpoint } = useDeviceInfo();
+    const tabs = useSessionTabLayout();
+    const [tabsHost, setTabsHost] = React.useState<HTMLDivElement | null>(null);
+    const wide = breakpoint === 'lg' || breakpoint === 'xl' || breakpoint === '2xl';
+    const vertical = tabs.available && tabs.value === 'vertical' && wide && !isMobile && !isSurfacePageOpen;
+    const railWidth = vertical ? 48 : 0;
 
     useUpdatePolling();
     useGuestUpdateNotice();
@@ -197,11 +213,11 @@ export const MainLayout: React.FC = () => {
                     </>
                 ) : null}
 
-                <TitlebarLeftControls />
-                <div className="oc-workspace flex flex-1 overflow-hidden" data-page-scroll-lock="true">
-                    <LeftSidebar isMobile={isMobile} />
-                    <div className="relative flex flex-1 min-w-0 flex-col overflow-y-clip" data-page-scroll-lock="true">
-                        <Header />
+                <TitlebarLeftControls railWidth={railWidth} />
+                <div className="oc-workspace flex flex-1 overflow-hidden" data-vertical-tabs={vertical || undefined} data-page-scroll-lock="true">
+                    <LeftSidebar isMobile={isMobile} railWidth={railWidth} setHost={setTabsHost} />
+                    <div className="relative flex flex-1 min-w-0 flex-col overflow-y-clip" data-chat-column="" data-page-scroll-lock="true">
+                        <Header tabsHost={vertical ? tabsHost ?? 'mounting' : null} railWidth={railWidth} />
                         <div className={cn('relative flex flex-1 min-h-0 overflow-y-clip', railAtBottom && 'flex-col')} data-page-scroll-lock="true">
                             <div className="relative flex flex-1 min-h-0 min-w-0 flex-col overflow-y-clip" data-page-scroll-lock="true">
                                 <div className="relative flex flex-1 min-h-0 overflow-y-clip" data-page-scroll-lock="true" data-workspace-row="true">
