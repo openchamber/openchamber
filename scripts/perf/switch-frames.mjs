@@ -96,6 +96,11 @@ const PAGE_PROBE = `(() => {
     const first = painted()[0] ?? null
     return { fromEnd: Math.round(node.scrollHeight - node.scrollTop - node.clientHeight), anchor: first && { id: first.id, slice: first.slice, top: Math.round(first.top) }, height: node.scrollHeight }
   }
+  const emptyBecause = () => {
+    const transcripts = [...(main()?.querySelectorAll('[data-transcript]') ?? [])]
+    const node = scroller()
+    return { transcripts: transcripts.length, visible: transcripts.filter((el) => el.checkVisibility()).length, opacity: node && visibleOpacity(node), height: node?.scrollHeight ?? null, top: node?.scrollTop ?? null, rows: node?.querySelectorAll('[data-message-id]').length ?? null, reveal: document.querySelector('[data-timeline-reveal]')?.getAttribute('data-timeline-reveal') ?? null }
+  }
   const current = () => document.querySelector('[data-session-row][aria-current="page"]')?.getAttribute('data-session-row') ?? null
   const state = { run: null, foreign: 0, expected: false }
   addEventListener('pointerdown', (event) => {
@@ -134,6 +139,7 @@ const PAGE_PROBE = `(() => {
     const moved = last?.place?.anchor?.top !== at?.anchor?.top || last?.place?.anchor?.slice !== at?.anchor?.slice
     if (!last || last.key !== key || last.active !== active || moved) {
       const view = { drawn, seen: Infinity, active, key, ids, place: at }
+      if (ids.length === 0) view.empty = emptyBecause()
       run.views.push(view)
       afterPaint.push((now) => { view.seen = now })
       channel.port2.postMessage(0)
