@@ -6,7 +6,8 @@ import type { BrowserAuthRequest, BrowserCredentials } from "@/hooks/useBrowserA
 import { spaceIdOfLocation } from "@/lib/locations/location";
 import { useUIStore } from "@/stores/useUIStore";
 
-import { desktopBridgeFor } from "../../desktop";
+import { desktopBridge } from "../../desktop";
+import { instanceId } from "../../desktop/window-request";
 import { browserAuthRequestSchema, browserOpenTabSchema, registerBrowserPage } from "../../desktop/browser";
 
 const BROWSER_PARTITION = "persist:openchamber-browser";
@@ -24,7 +25,7 @@ export function browserPartitionOf(directory: string, agentProfile: boolean): st
   return agentProfile ? AGENT_BROWSER_PARTITION : BROWSER_PARTITION;
 }
 
-let nextPageId = 1;
+let nextPageId = instanceId * 1_000_000 + 1;
 
 export type DesktopBrowserPage = {
   onWebView: (page: { ref: WebViewRef; url: () => string }) => void;
@@ -42,7 +43,7 @@ export type DesktopBrowserPageOptions = {
 };
 
 export function desktopBrowserPage(options: DesktopBrowserPageOptions): DesktopBrowserPage | null {
-  const bridge = desktopBridgeFor("main");
+  const bridge = desktopBridge();
   if (!bridge) return null;
   const id = nextPageId;
   nextPageId += 1;

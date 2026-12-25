@@ -1,13 +1,12 @@
 //! The open session's prompts and notices the server holds and has not delivered: its
 //! inbox, read when the session opens and kept current by `session.inbox.*`.
 
-use std::cell::Cell;
-
 use nsh_core::prelude::*;
 use opencode_kit::model::{Delivery, parse_inbox_item, sent_by_schedule};
 use serde_json::Value;
 
 use super::{encode, folder_route, hub_get, with_store};
+use crate::app_window::window_global;
 
 /// A file sent with a waiting prompt.
 #[derive(Clone, Debug, Default, PartialEq, JsObject)]
@@ -39,11 +38,6 @@ pub struct InboxPrompt {
 pub struct InboxPrompts {
     pub session: String,
     pub items: Vec<InboxPrompt>,
-}
-
-thread_local! {
-    static READ: Cell<u64> = const { Cell::new(0) };
-    static CHANGED: Cell<bool> = const { Cell::new(false) };
 }
 
 /// The id and the item of a listed row or of an `enqueued` event.
@@ -119,35 +113,36 @@ fn keep_gone(items: &mut Vec<InboxPrompt>, old: &[InboxPrompt]) {
 
 /// Reads the open session's inbox; `reset` empties it first (a new session).
 pub(super) fn refresh(reset: bool) {
-    let read = READ.with(|last| {
-        last.set(last.get() + 1);
-        last.get()
+    let read = with_store(|store| {
+        store.chat.inbox_reads += 1;
+        store.chat.inbox_changed = false;
+        store.chat.inbox_reads
     });
-    CHANGED.with(|changed| changed.set(false));
     let followed = with_store(|s| {
-        let session = s.transcript.as_ref()?.session.clone();
-        let directory = s.directories.get(&session).unwrap_or(&s.project).clone();
+        let session = s.chat.transcript.as_ref()?.session.clone();
+        let directory = s.directories.get(&session).unwrap_or(&s.chat.project).clone();
         Some((session, s.server.clone(), directory))
     })
     .flatten();
     if reset {
         let session = followed.as_ref().map(|(session, _, _)| session.clone()).unwrap_or_default();
-        global::<InboxPrompts>().set(InboxPrompts { session, items: Vec::new() });
+        window_global::<InboxPrompts>().set(InboxPrompts { session, items: Vec::new() });
     }
     let Some((session, server, directory)) = followed else { return };
     if with_store(|store| store.uncreated.contains(&session)) == Some(true) { return; }
     spawn(async move {
         let route = folder_route(&format!("/api/session/{}/inbox", encode(&session)), &directory);
         let answer = hub_get(&server, &route).await;
-        if READ.with(Cell::get) != read {
+        let (latest, changed) = with_store(|store| (store.chat.inbox_reads, store.chat.inbox_changed)).unzip();
+        if latest != read {
             return;
         }
-        if CHANGED.with(|changed| changed.get()) {
+        if changed == Some(true) {
             refresh(false);
             return;
         }
         if let Some(mut items) = answer.ok().as_ref().and_then(listed) {
-            let state = global::<InboxPrompts>();
+            let state = window_global::<InboxPrompts>();
             state.with_untracked(|old| keep_gone(&mut items, &old.items));
             let next = InboxPrompts { session, items };
             if state.with_untracked(|old| *old != next) {
@@ -161,12 +156,12 @@ pub(super) fn event(ty: &str, data: &Value) {
     if !ty.starts_with("session.inbox.") {
         return;
     }
-    let state = global::<InboxPrompts>();
+    let state = window_global::<InboxPrompts>();
     let mut next = state.get_untracked();
     if data["sessionID"].as_str() != Some(next.session.as_str()) {
         return;
     }
-    CHANGED.with(|changed| changed.set(true));
+    with_store(|store| store.chat.inbox_changed = true);
     if apply(&mut next.items, ty, data) {
         state.set(next);
     }

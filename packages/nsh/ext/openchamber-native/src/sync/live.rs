@@ -16,14 +16,14 @@ use super::with_store;
 /// The open session's history in the transcript store's model.
 pub(crate) fn snapshot() -> Result<Snapshot, String> {
     let (id, title, directory, messages, revert, revert_cut) = with_store(|store| {
-        let transcript = store.transcript.as_ref()?;
+        let transcript = store.chat.transcript.as_ref()?;
         Some((
             transcript.session.clone(),
             store.titles.get(&transcript.session).cloned().unwrap_or_default(),
-            store.directories.get(&transcript.session).cloned().unwrap_or_else(|| store.project.clone()),
+            store.directories.get(&transcript.session).cloned().unwrap_or_else(|| store.chat.project.clone()),
             transcript.messages.iter().map(message).collect(),
-            store.revert.clone(),
-            store.revert_cut.clone(),
+            store.chat.revert.clone(),
+            store.chat.revert_cut.clone(),
         ))
     })
     .flatten()
@@ -38,12 +38,12 @@ pub(crate) fn snapshot() -> Result<Snapshot, String> {
 /// store's model.
 pub(crate) fn side_snapshot() -> Result<Snapshot, String> {
     let (id, title, directory, messages) = with_store(|store| {
-        let side = store.side.as_ref()?;
+        let side = store.chat.side.as_ref()?;
         let id = side.transcript.session.clone();
         Some((
             id.clone(),
             store.titles.get(&id).cloned().unwrap_or_default(),
-            store.directories.get(&id).cloned().unwrap_or_else(|| store.project.clone()),
+            store.directories.get(&id).cloned().unwrap_or_else(|| store.chat.project.clone()),
             side.transcript.messages.iter().map(message).collect(),
         ))
     })
@@ -56,10 +56,10 @@ pub(crate) fn side_snapshot() -> Result<Snapshot, String> {
 /// state, after the engine applied a drain.
 pub(super) fn mirror(from: usize, prepended: bool, streamed: bool) {
     let mirrored = with_store(|store| {
-        let transcript = store.transcript.as_ref()?;
+        let transcript = store.chat.transcript.as_ref()?;
         if !mirrors_live_session(Slot::Main, &transcript.session) { return None; }
-        let from = if store.revert.is_some() { 0 } else { from.min(transcript.messages.len()) };
-        Some((from, transcript.messages[from..].iter().map(message).collect::<Vec<_>>(), working(transcript), store.revert.clone(), store.revert_cut.clone()))
+        let from = if store.chat.revert.is_some() { 0 } else { from.min(transcript.messages.len()) };
+        Some((from, transcript.messages[from..].iter().map(message).collect::<Vec<_>>(), working(transcript), store.chat.revert.clone(), store.chat.revert_cut.clone()))
     })
     .flatten();
     if let Some((from, messages, busy, revert, revert_cut)) = mirrored {
@@ -97,7 +97,7 @@ fn finish(step: &model::Assistant) -> Option<&str> {
 /// [`mirror`] for the side session, into the side store.
 pub(super) fn mirror_side(from: usize) {
     let mirrored = with_store(|store| {
-        let transcript = &store.side.as_ref()?.transcript;
+        let transcript = &store.chat.side.as_ref()?.transcript;
         if !mirrors_live_session(Slot::Side, &transcript.session) { return None; }
         let from = from.min(transcript.messages.len());
         Some((from, transcript.messages[from..].iter().map(message).collect::<Vec<_>>(), working(transcript)))

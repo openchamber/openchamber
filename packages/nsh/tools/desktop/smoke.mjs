@@ -32,6 +32,7 @@ const launch = {
 };
 const speechModels = option("--speech-models");
 await borrowModels(launch.profile, speechModels);
+const model = !args.includes("--no-model");
 const verdicts = [];
 const started = performance.now();
 let app = null;
@@ -67,7 +68,7 @@ if (app && args.includes("--microphone")) {
     for (const chat of [CHATS[0], CHATS[1], CHATS[2], CHATS[0]]) await open(chat);
   });
   await path("scroll", scroll);
-  if (!args.includes("--no-model")) await path("send and reply with a tool", send);
+  if (model) await path("send and reply with a tool", send);
   await path("settings", async () => {
     let shown = new Set((await app.elements()).map(words));
     await app.key(",", ["cmd"]);
@@ -90,13 +91,35 @@ if (app && args.includes("--microphone")) {
     await until(async () => !(await app.elements()).some((element) => element.label === SECTIONS[0] && element.role !== "AXStaticText"), "Settings did not close on Escape");
     await app.find(composer, { what: "The chat after Settings" });
   });
-  await path("mini chat", async () => {
-    await app.ask({ do: "menu", path: ["File", "New Mini Chat"] });
-    const mini = await window((candidate) => candidate.title.includes("Mini Chat"));
-    await app.find((element) => element.window === mini.number && says(element, lastMessage), { what: "The chat in the mini window" });
-    await app.picture(join(out, "mini-chat-window.jpg"), mini.number);
+  await path("second window", async () => {
+    const [main] = await windows();
+    const second = await opened(["File", "New Window"]);
+    await app.find((element) => element.window === second && composer(element), { timeout: 20_000, what: "The composer of the new window" });
+    await open(CHATS[1], second);
+    if (model) await ask("Reply with only the word pineapple", /pineapple/i, second);
+    await app.picture(join(out, "second-window-chat.jpg"), second);
+    await showsLastMessage(main);
+    if (model) {
+      await app.click(await app.find((element) => element.window === main && composer(element)));
+      await ask("Reply with only the word blueberry", /blueberry/i, main);
+      lastMessage = "only the word blueberry";
+      if ((await app.elements()).some((element) => element.window === second && says(element, lastMessage))) throw new Error("A message of the first window's chat shows in the second");
+    }
+    await app.click(await app.find((element) => element.window === second && composer(element)));
     await app.key("w", ["cmd"]);
-    await window((candidate) => candidate.title.includes("Mini Chat"), false);
+    await until(async () => !(await windows()).includes(second), "The second window did not close");
+    await showsLastMessage(main);
+  });
+  await path("mini chat", async () => {
+    const [main] = await windows();
+    const mini = await opened(["File", "New Mini Chat"]);
+    await app.click(await app.find((element) => element.window === mini && composer(element), { timeout: 20_000, what: "The composer of the Mini Chat" }));
+    if ((await app.elements()).some((element) => element.window === mini && says(element, lastMessage))) throw new Error("A new Mini Chat shows the main window's chat");
+    if (model) await ask("Reply with only the word tangerine", /tangerine/i, mini);
+    await app.picture(join(out, "mini-chat-window.jpg"), mini);
+    await showsLastMessage(main);
+    await app.key("w", ["cmd"]);
+    await until(async () => !(await windows()).includes(mini), "The Mini Chat did not close");
   });
   await path("quit and start again", async () => {
     await app.quit();
@@ -142,9 +165,32 @@ async function path(name, work, picture = true) {
   console.log(`${error ? "FAIL" : "ok  "} ${name} (${seconds} s)${error ? `: ${error}` : ""}`);
 }
 
-async function open(chat) {
-  await app.click(await app.find(named(chat), { what: `The chat "${chat}"` }));
-  await app.find((element) => says(element, `: ${chat.toLowerCase()}`), { what: `The messages of "${chat}"` });
+async function open(chat, window) {
+  const here = (element) => window === undefined || element.window === window;
+  await app.click(await app.find((element) => here(element) && named(chat)(element), { what: `The chat "${chat}"` }));
+  await app.find((element) => here(element) && says(element, `: ${chat.toLowerCase()}`), { what: `The messages of "${chat}"` });
+}
+
+async function windows() {
+  return (await app.ask({ do: "state" })).windows.map((window) => window.number);
+}
+
+async function opened(menu) {
+  const before = await windows();
+  await app.ask({ do: "menu", path: menu });
+  let added;
+  await until(async () => (added = (await windows()).find((number) => !before.includes(number))) !== undefined, `${menu.join(" > ")} opened no window`);
+  return added;
+}
+
+async function ask(text, reply, window) {
+  await app.ask({ do: "type", text });
+  await app.key("Return");
+  await app.find((element) => element.window === window && element.role === "AXStaticText" && !says(element, text) && reply.test(element.value ?? element.label ?? ""), { timeout: 90_000, what: `The reply to "${text}"` });
+}
+
+async function showsLastMessage(window) {
+  await app.find((element) => element.window === window && says(element, lastMessage), { what: "The chat in the main window" });
 }
 
 async function scroll() {
@@ -192,16 +238,6 @@ async function send() {
   await app.picture(join(out, "reply-streaming.jpg"));
   lastMessage = "of its output: shasum smoke.txt";
   await app.find((element) => element.role === "AXStaticText" && says(element, expected), { timeout: 150_000, what: "The reply with the command's output" });
-}
-
-async function window(matches, expected = true) {
-  const until = Date.now() + 10_000;
-  for (;;) {
-    const found = (await app.ask({ do: "state" })).windows.find(matches);
-    if (Boolean(found) === expected) return found;
-    if (Date.now() > until) throw new Error(expected ? "The window did not open" : "The window did not close");
-    await pause(100);
-  }
 }
 
 async function pageOf(section, before) {

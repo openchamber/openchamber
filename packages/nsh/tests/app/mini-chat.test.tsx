@@ -69,8 +69,30 @@ describe("the mini chat screen", () => {
     await app.press("id:mini-layout-switcher-other");
     await app.waitUntil(() => probeCount(app, "data.openSession:other") === 1);
     await app.waitFor("id:mini-layout-switcher-other", { state: "gone" });
-    expect(probeCount(app, "store.setCurrentSession:other")).toBe(0);
     await app.waitUntil(() => app.texts().includes("Other session"));
+  });
+
+  test("without a chat it opens a new one in Chats, and the chat that starts takes its place", async () => {
+    const app = await openMiniChat("draft");
+    await app.waitFor("id:fake-draft-composer");
+    expect(app.texts()).toContain("Draft in chat");
+    expect(app.texts()).not.toContain("Seeded project");
+    expect(app.count("id:mini-chat")).toBe(0);
+    await app.press("id:mini-layout-main");
+    await app.waitUntil(() => probeCount(app, "window.focusMain:draft::null") === 1);
+    await app.press("id:fake-draft-composer");
+    await app.waitFor("id:mini-chat");
+    expect(probeCount(app, "data.openSession:child")).toBe(1);
+    expect(app.texts()).toContain("Child session");
+    expect(app.count("id:fake-draft-composer")).toBe(0);
+  });
+
+  test("a new chat for a project names it and goes to the main window with it", async () => {
+    const app = await openMiniChat("project-draft");
+    await app.waitFor("id:fake-draft-composer");
+    expect(app.texts()).toContain("Seeded project");
+    await app.press("id:mini-layout-main");
+    await app.waitUntil(() => probeCount(app, "window.focusMain:draft:/work/app:p1") === 1);
   });
 
   test("a session nothing lists turns unavailable after five seconds", async () => {

@@ -38,12 +38,12 @@ function memoryStorage(entries: Map<string, string>, write?: { set(key: string, 
 // Mirror writes synchronously. Replay native operations in order, removing each only on acknowledgement.
 const entries = new Map<string, string>();
 
-type NativeOp =
+export type StorageOp =
   | { kind: "set"; key: string; value: string }
   | { kind: "remove"; key: string }
   | { kind: "clear" };
 
-const queue: NativeOp[] = [];
+const queue: StorageOp[] = [];
 const pendingKeys = new Set<string>();
 const keyVersions = new Map<string, number>();
 let mutationSeq = 0;
@@ -64,7 +64,7 @@ const degrade = (reason: unknown): void => {
   if (announce) notifyState();
 };
 
-const writeNative = (op: NativeOp): Promise<void> => {
+const writeNative = (op: StorageOp): Promise<void> => {
   if (op.kind === "set") return NativeStorage.setItem(op.key, op.value);
   if (op.kind === "remove") return NativeStorage.removeItem(op.key);
   return NativeStorage.clear();
@@ -141,7 +141,14 @@ const recover = async (): Promise<MirrorState> => {
 
 let recovering: Promise<MirrorState> | undefined;
 
-const enqueue = (op: NativeOp): void => {
+let sharing: { keeps: boolean; send(op: StorageOp): void } | undefined;
+
+const enqueue = (op: StorageOp): void => {
+  sharing?.send(op);
+  if (sharing?.keeps !== false) enqueueNative(op);
+};
+
+const enqueueNative = (op: StorageOp): void => {
   const before = queue.length;
   if (op.kind === "clear") clearVersion++;
   else {
@@ -159,6 +166,23 @@ export const localStorage: SyncStorage = memoryStorage(entries, {
   remove: (key) => enqueue({ kind: "remove", key }),
   clear: () => enqueue({ kind: "clear" }),
 });
+
+export const shareStorage = (next: { keeps: boolean; send(op: StorageOp): void }): void => {
+  sharing = next;
+};
+
+export const storageEntries = (): [string, string][] => [...entries];
+
+export const replaceStorageEntries = (next: readonly (readonly [string, string])[]): void => {
+  entries.clear();
+  for (const [key, value] of next) entries.set(key, value);
+};
+
+export const adoptStorageWrite = (key: string, value: string | null): void => {
+  if (value === null) entries.delete(key);
+  else entries.set(key, value);
+  if (sharing?.keeps) enqueueNative(value === null ? { kind: "remove", key } : { kind: "set", key, value });
+};
 
 export const localStorageState = (): MirrorState => state;
 

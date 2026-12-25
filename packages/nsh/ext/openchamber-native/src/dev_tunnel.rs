@@ -165,16 +165,20 @@ impl DevTunnel {
             })
             .unwrap_or_default();
         let ports: Vec<u16> = keys.iter().filter_map(|key| close_listener(key)).collect();
+        if let Ok(mut t) = tunnels().lock() {
+            t.events.retain(|event| event.window != window);
+            t.queued_bytes = t.events.iter().map(|event| event.data.len()).sum();
+        }
         json!(ports).to_string()
     }
 
     /// The next relay event for the UI.
-    pub async fn next_relay_event() -> RelayEvent {
+    pub async fn next_relay_event(window: String) -> RelayEvent {
         loop {
             let mut notified = std::pin::pin!(relay_notify().notified());
             notified.as_mut().enable();
             if let Some(event) = tunnels().lock().ok().and_then(|mut t| {
-                let event = t.events.pop_front()?;
+                let event = t.events.iter().position(|event| event.window == window).and_then(|at| t.events.remove(at))?;
                 t.queued_bytes = t.queued_bytes.saturating_sub(event.data.len());
                 Some(event)
             }) {

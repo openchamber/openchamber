@@ -213,19 +213,17 @@ impl Side {
 
 impl Store {
     pub(super) fn mark_main_gap(&mut self) {
-        if let Some(transcript) = &self.transcript {
-            self.paging.coverage.mark_gap(transcript, &mut self.gapped);
+        if let Some(transcript) = &self.chat.transcript {
+            self.chat.paging.coverage.mark_gap(transcript, &mut self.chat.gapped);
         }
-        self.paging.streamed.restart();
+        self.chat.paging.streamed.restart();
     }
 
     pub(super) fn stream_opened(&mut self) -> (bool, bool) {
-        // Histories read before the first handshake missed what happened until now.
-        self.mark_parked_gap(None);
         let running = |ready: bool, transcript: &KitTranscript| ready && transcript.messages.iter().any(|message| open_step(message).is_some());
-        let open = self.transcript.as_ref().is_some_and(|transcript| running(self.history_ready, transcript));
-        if open { self.mark_main_gap(); } else { self.paging.streamed.restart(); }
-        let side = self.side.as_mut().is_some_and(|side| {
+        let open = self.chat.transcript.as_ref().is_some_and(|transcript| running(self.chat.history_ready, transcript));
+        if open { self.mark_main_gap(); } else { self.chat.paging.streamed.restart(); }
+        let side = self.chat.side.as_mut().is_some_and(|side| {
             let open = running(side.history_ready, &side.transcript);
             if open { side.mark_gap(); } else { side.streamed.restart(); }
             open

@@ -1,12 +1,11 @@
 //! Outstanding permission requests of the open session and of the side
 //! session followed beside it (the /btw fork), each in a signal of its own.
 
-use std::cell::Cell;
-
 use nsh_core::prelude::*;
 use serde_json::Value;
 
 use super::{Status, encode, folder_route, hub_get, with_store};
+use crate::app_window::{self, window_global};
 
 /// A permission request as the cards read it.
 #[derive(Clone, Debug, Default, PartialEq, JsObject)]
@@ -85,38 +84,41 @@ pub(super) enum Slot {
 }
 
 thread_local! {
-    static REVISION: [Cell<u64>; 2] = const { [Cell::new(0), Cell::new(0)] };
     static SIDE_ASKS: Signal<PermissionAsks> = Owner::detached().run(|| signal(PermissionAsks::default()));
 }
 
 /// The signal holding `slot`'s requests.
 pub(super) fn asks(slot: Slot) -> Signal<PermissionAsks> {
     match slot {
-        Slot::Open => global::<PermissionAsks>(),
-        Slot::Side => SIDE_ASKS.with(|asks| *asks),
+        Slot::Open => window_global::<PermissionAsks>(),
+        Slot::Side => {
+            #[derive(Clone)]
+            struct Asks(Signal<PermissionAsks>);
+            app_window::own(|| Asks(SIDE_ASKS.with(|asks| *asks)), || Asks(app_window::owned(|| signal(PermissionAsks::default())))).0
+        }
     }
 }
 
 fn revision(slot: Slot) -> u64 {
-    REVISION.with(|all| all[slot as usize].get())
+    with_store(|store| store.chat.permission_reads[slot as usize]).unwrap_or_default()
 }
 
 fn advance(slot: Slot) -> u64 {
-    REVISION.with(|all| {
-        let cell = &all[slot as usize];
-        cell.set(cell.get() + 1);
-        cell.get()
-    })
+    with_store(|store| {
+        let latest = &mut store.chat.permission_reads[slot as usize];
+        *latest += 1;
+        *latest
+    }).unwrap_or_default()
 }
 
 /// The session `slot` follows, with the server and its directory.
 fn followed(slot: Slot) -> Option<(String, opencode_kit::client::Server, String)> {
     with_store(|s| {
         let session = match slot {
-            Slot::Open => &s.transcript.as_ref()?.session,
-            Slot::Side => &s.side.as_ref()?.transcript.session,
+            Slot::Open => &s.chat.transcript.as_ref()?.session,
+            Slot::Side => &s.chat.side.as_ref()?.transcript.session,
         };
-        Some((session.clone(), s.server.clone(), s.directories.get(session).unwrap_or(&s.project).clone()))
+        Some((session.clone(), s.server.clone(), s.directories.get(session).unwrap_or(&s.chat.project).clone()))
     })
     .flatten()
 }

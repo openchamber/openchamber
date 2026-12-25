@@ -21,7 +21,7 @@ use crate::routes::ControlEvents;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::routes::{Client, Query};
 
-use super::{Workspace, list_sessions, with_store, workspace};
+use super::{Workspace, each_window, list_sessions, with_store, workspace};
 
 /// Ends the follower's wait before its next attempt (`Data.reconnect`). `notify_one` keeps the wake
 /// for a follower whose attempt is still being refused when the sign-in lands.
@@ -116,11 +116,12 @@ impl Dirty {
         workspace::apply_session_metadata(&self.metadata);
         workspace::tell_waiting_pages(&self.pages);
         let (sessions, git) = workspace::loaded_directories();
-        let selected = with_store(|store| store.project.clone());
         let all_sessions = self.ready || self.sessions_without_directory;
-        if all_sessions || selected.as_ref().is_some_and(|path| self.sessions.contains(path)) {
-            list_sessions();
-        }
+        each_window(|| {
+            if all_sessions || with_store(|store| self.sessions.contains(&store.chat.project)) == Some(true) {
+                list_sessions();
+            }
+        });
         let sessions = sessions.into_iter()
             .filter(|directory| all_sessions || self.sessions.contains(directory))
             .filter(|directory| !workspace::invalidate_session_read(directory))

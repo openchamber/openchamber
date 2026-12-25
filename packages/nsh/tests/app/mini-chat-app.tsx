@@ -5,6 +5,7 @@ import type { GitByDirectory, MessageShell, PartShell, SessionShell, TranscriptC
 
 import type { Session } from "@/lib/opencode/model";
 import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
+import { markMiniChatWindow } from "@/lib/miniChatWindow";
 import { useProjectsStore } from "@/stores/useProjectsStore";
 import { useUIStore } from "@/stores/useUIStore";
 import { useSessionUIStore } from "@/sync/session-ui-store";
@@ -66,10 +67,12 @@ useGlobalSessionsStore.setState({
 });
 useSessionUIStore.setState({
   currentSessionId: null,
-  setCurrentSession: async (id: string | null) => {
+  setCurrentSession: async (id: string | null, directory?: string | null) => {
     probe(`store.setCurrentSession:${id}`)();
+    useSessionUIStore.setState((state) => ({ currentSessionId: id, currentSessionDirectory: directory ?? null, newSessionDraft: { ...state.newSessionDraft, open: false } }));
   },
 });
+markMiniChatWindow();
 const switcherNative: SwitcherNative = {
   sessions: signal<SidebarSessions>({ entries: [] }),
   git: signal<GitByDirectory>({ entries: [{ directory: DIRECTORY, branch: "feature/mini", clean: true, worktrees: [] }] }),
@@ -110,8 +113,9 @@ function MiniChatApp() {
       <MiniChatView
         data={data}
         testID="mini"
-        sessionId={scenario === "missing" ? "missing" : "child"}
-        directory={DIRECTORY}
+        request={scenario === "draft" ? { sessionId: null, directory: null, projectId: null }
+          : scenario === "project-draft" ? { sessionId: null, directory: DIRECTORY, projectId: "p1" }
+            : { sessionId: scenario === "missing" ? "missing" : "child", directory: DIRECTORY, projectId: null }}
         switcherNative={switcherNative}
         windowActions={{
           setPinned: (pinned) => {
@@ -119,11 +123,15 @@ function MiniChatApp() {
             return Promise.resolve();
           },
           focusMain: (request) => {
-            probe(`window.focusMain:${"sessionId" in request ? `${request.sessionId}:${request.directory}` : "draft"}`)();
+            probe(`window.focusMain:${"sessionId" in request ? `${request.sessionId}:${request.directory}` : `draft:${request.directory}:${request.projectId}`}`)();
             return Promise.resolve(true);
           },
           closeCurrentWindow: probe("window.close"),
         }}
+        renderDraftComposer={() => (
+          <Button testID="fake-draft-composer" label={`Draft in ${useSessionUIStore.getState().newSessionDraft.target}`}
+            onPress={() => void useSessionUIStore.getState().setCurrentSession("child", DIRECTORY)} />
+        )}
         renderComposer={(input) => (
           <Button
             testID="fake-composer"

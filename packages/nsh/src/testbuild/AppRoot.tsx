@@ -31,7 +31,7 @@ import { isLinkIdentifier, requestMessageFocus } from "../chat/message-focus";
 import { sessions as listed, status, transcript as live } from "../sources/desktop-data";
 import { readableServer } from "../state/connection-bridge";
 import { followFilesystemHome } from "../sources/filesystem-home";
-import { desktopBridgeFor } from "../desktop";
+import { desktopBridge } from "../desktop";
 import { linkRuntimeKey } from "../desktop/links";
 import { locale } from "../lib/i18n";
 import { bridgePackagesUi } from "../state/app-bridges";
@@ -299,7 +299,7 @@ export function AppRoot(props: { onShowWired: () => void }) {
       return { id, title: listed().items.find((item) => item.id === id)?.title ?? "" };
     }),
   });
-  void desktopBridgeFor("main")?.invoke("desktop_take_pending_session_links").then((links) => {
+  void desktopBridge()?.invoke("desktop_take_pending_session_links").then((links) => {
     for (const link of z.array(z.unknown()).catch([]).parse(links)) {
       const target = shellSessionSchema.safeParse(link);
       if (target.success) openShellSession(target.data);
@@ -375,7 +375,7 @@ export function AppRoot(props: { onShowWired: () => void }) {
       <AppShell
         testID="shell"
         chromeReady={chromeReady}
-        onOpenAppMenu={(point) => void desktopBridgeFor("main")?.invoke("desktop_show_app_menu", { ...point, locale: locale() })}
+        onOpenAppMenu={(point) => void desktopBridge()?.invoke("desktop_show_app_menu", { ...point, locale: locale() })}
         renderSidebar={(slot) => sidebarReady() && sidebarNative() !== null ? (
           <SidebarScreen
             testID="sidebar"

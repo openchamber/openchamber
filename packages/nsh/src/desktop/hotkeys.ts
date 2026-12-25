@@ -1,4 +1,4 @@
-import { GlobalShortcut, displays, focusedWindow, windows } from "nsh/desktop";
+import { GlobalShortcut, displays } from "nsh/desktop";
 import type { WindowPlacement, WindowRef } from "nsh/desktop";
 import { z } from "zod";
 
@@ -14,6 +14,7 @@ export type MiniChatTarget = { sessionId?: string; directory: string; projectId?
 export type HotkeyHost = {
   mainWindow(): WindowRef | null;
   openMiniChat: ((target: MiniChatTarget) => void) | null;
+  toggleMiniChat(): boolean;
 };
 
 const storedCombo = (value: string | null) => {
@@ -113,18 +114,7 @@ export class DesktopHotkeys {
   }
 
   private toggleMiniChat(): void {
-    const miniChats = windows().filter((window) => window.id.startsWith("mini-chat"));
-    const focused = focusedWindow();
-    if (focused && miniChats.includes(focused)) {
-      focused.hide();
-      return;
-    }
-    const last = miniChats.at(-1);
-    if (last) {
-      last.focus();
-      return;
-    }
-    this.host.openMiniChat?.({ directory: "" });
+    if (!this.host.toggleMiniChat()) this.host.openMiniChat?.({ directory: "" });
   }
 
   private async toggleQuake(): Promise<void> {

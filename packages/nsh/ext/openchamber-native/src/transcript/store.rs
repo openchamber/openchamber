@@ -15,6 +15,8 @@ use std::{
 
 use nsh_core::prelude::*;
 
+use crate::app_window;
+
 use super::{
     model::{Event, Message, Part, PartKind, Role, ToolStatus},
     prompt_text::PromptNames,
@@ -229,12 +231,31 @@ pub fn store() -> Rc<RefCell<Store>> {
     store_of(Slot::Main)
 }
 
-/// The store of `slot`.
+/// The store of `slot` in this window.
 pub fn store_of(slot: Slot) -> Rc<RefCell<Store>> {
+    let all = app_window::own(
+        || Stores { main: STORE.with(Rc::clone), side: SIDE.with(Rc::clone) },
+        || Stores { main: Rc::default(), side: Rc::default() },
+    );
     match slot {
-        Slot::Main => STORE.with(Rc::clone),
-        Slot::Side => SIDE.with(Rc::clone),
+        Slot::Main => all.main,
+        Slot::Side => all.side,
     }
+}
+
+#[derive(Clone)]
+struct Stores {
+    main: Rc<RefCell<Store>>,
+    side: Rc<RefCell<Store>>,
+}
+
+/// Empties the stores of a window that closed.
+pub(crate) fn close_window(window: u32) {
+    app_window::run_for(window, || {
+        for slot in [Slot::Main, Slot::Side] {
+            store_of(slot).borrow_mut().close();
+        }
+    });
 }
 
 /// The live values of `part_id`, once a store has the part: made the

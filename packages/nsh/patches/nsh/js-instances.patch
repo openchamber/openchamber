@@ -1,0 +1,2497 @@
+diff --git a/crates/nsh-core/src/core/components.rs b/crates/nsh-core/src/core/components.rs
+index b523604..2191e4e 100644
+--- a/crates/nsh-core/src/core/components.rs
++++ b/crates/nsh-core/src/core/components.rs
+@@ -1541,8 +1541,13 @@ pub(super) struct Components {
+     /// JS's keyboard shortcuts (`nsh/keymap`: the root's `Prop::Keymap`),
+     /// which the root's table joins with the views'.
+     js_keymap: Arc<crate::keymap::Keymap>,
++    /// The table of each instance of the app, once a second one has any
++    /// ([`crate::element::app_instance`]); `js_keymap` joins them.
++    js_keymaps: std::collections::BTreeMap<u32, Arc<crate::keymap::Keymap>>,
+     /// JS listens to the root's `KeyCommand`.
+     js_keys: bool,
++    /// The other instances that listen as well.
++    other_js_keys: std::collections::BTreeSet<u32>,
+     /// The touches the components hear and their responder.
+     pub(super) touch: super::touch::TouchState,
+     /// Display frames and the layout direction.
+@@ -1693,7 +1698,9 @@ impl Default for Components {
+             js_back_progress: false,
+             back_gesture: false,
+             js_keymap: Arc::new(crate::keymap::Keymap::default()),
++            js_keymaps: Default::default(),
+             js_keys: false,
++            other_js_keys: Default::default(),
+             touch: super::touch::TouchState::default(),
+             services: Default::default(),
+             // Odd: JS allocates the even ids (1 is the root).
+@@ -2838,7 +2845,7 @@ impl<M: TextEngine> Core<M> {
+                 id: crate::ROOT_ID,
+                 prop: Prop::Keymap(keymap),
+             } => {
+-                self.components.js_keymap = keymap;
++                self.set_js_keymap(crate::element::instance::current(), keymap);
+                 Ok(Some(Op::SetProp {
+                     id: crate::ROOT_ID,
+                     prop: Prop::Keymap(self.keymap()),
+@@ -2849,7 +2856,16 @@ impl<M: TextEngine> Core<M> {
+                 event: EventKind::KeyCommand,
+                 enabled,
+             } => {
+-                self.components.js_keys = enabled;
++                match crate::element::instance::current() {
++                    0 => self.components.js_keys = enabled,
++                    id if enabled => {
++                        self.components.other_js_keys.insert(id);
++                    }
++                    id => {
++                        self.components.other_js_keys.remove(&id);
++                    }
++                }
++                let enabled = self.js_keys();
+                 let rust = !self.components.executor.keys.borrow().list.is_empty();
+                 Ok(Some(Op::Listen {
+                     id: crate::ROOT_ID,
+@@ -3142,6 +3158,22 @@ impl<M: TextEngine> Core<M> {
+             }
+             // Its place, released: the call runs there.
+             RustCall::Post(place) => drop(place),
++            RustCall::Instance(id) => crate::element::instance::set_current(id),
++            RustCall::InstanceStopped(id) => {
++                let listened = self.components.other_js_keys.remove(&id);
++                if self.components.js_keymaps.remove(&id).is_some() || listened {
++                    if self.components.js_keymaps.len() > 1 {
++                        self.join_js_keymaps();
++                    } else if let Some((_, first)) = self.components.js_keymaps.pop_first() {
++                        self.components.js_keymap = first;
++                    }
++                    self.components.executor.keys.borrow_mut().changed = true;
++                }
++                let _entered = self.components.runtime.enter();
++                if let Err(message) = caught(|| crate::element::instance::stopped(id)) {
++                    log::error!(target: "js", "a listener of a stopped instance failed: {message}");
++                }
++            }
+         }
+     }
+ 
+@@ -9747,10 +9779,66 @@ impl<M: TextEngine> Core<M> {
+         let _ = self.apply_op(Op::Listen {
+             id: crate::ROOT_ID,
+             event: EventKind::KeyCommand,
+-            enabled: rust || self.components.js_keys || self.overlay_state.cancel,
++            enabled: rust || self.js_keys() || self.overlay_state.cancel,
+         });
+     }
+ 
++    /// Whether an instance of the app listens to its shortcuts.
++    fn js_keys(&self) -> bool {
++        self.components.js_keys || !self.components.other_js_keys.is_empty()
++    }
++
++    /// Takes instance `id`'s table. The surface has one for all of them.
++    fn set_js_keymap(&mut self, id: u32, keymap: Arc<crate::keymap::Keymap>) {
++        let c = &mut self.components;
++        if c.js_keymaps.is_empty() {
++            if id == 0 {
++                c.js_keymap = keymap;
++                return;
++            }
++            c.js_keymaps.insert(0, c.js_keymap.clone());
++        }
++        c.js_keymaps.insert(id, keymap);
++        self.join_js_keymaps();
++    }
++
++    /// The current instance opened a window: once there is a second one,
++    /// its shortcuts of no window fire there, the others' do not.
++    pub(super) fn window_joins_keymap(&mut self) {
++        let id = crate::element::instance::current();
++        let c = &mut self.components;
++        if id == 0 && c.js_keymaps.is_empty() {
++            return;
++        }
++        c.js_keymaps.entry(0).or_insert_with(|| c.js_keymap.clone());
++        c.js_keymaps.entry(id).or_default();
++        self.join_js_keymaps();
++        self.components.executor.keys.borrow_mut().changed = true;
++    }
++
++    /// Joins the instances' tables. A binding of no window fires in every
++    /// window of its own instance.
++    fn join_js_keymaps(&mut self) {
++        let mut all = Vec::new();
++        for (instance, keymap) in &self.components.js_keymaps {
++            let mut windows: Vec<NodeId> = self
++                .windows
++                .iter()
++                .filter(|(_, w)| w.instance == *instance)
++                .map(|(id, _)| *id)
++                .collect();
++            windows.sort_unstable();
++            for binding in keymap.bindings() {
++                if binding.window.is_some() {
++                    all.push(*binding);
++                } else {
++                    all.extend(windows.iter().map(|w| binding.in_window(*w)));
++                }
++            }
++        }
++        self.components.js_keymap = Arc::new(crate::keymap::Keymap::new(all));
++    }
++
+     /// The surface's table: JS's bindings, then the views' (the newest that
+     /// may fire wins, so a view's wins over JS's of the same keystroke).
+     fn keymap(&self) -> Arc<crate::keymap::Keymap> {
+diff --git a/crates/nsh-core/src/core/mod.rs b/crates/nsh-core/src/core/mod.rs
+index c05c518..e42c3cf 100644
+--- a/crates/nsh-core/src/core/mod.rs
++++ b/crates/nsh-core/src/core/mod.rs
+@@ -4277,6 +4277,7 @@ impl<M: TextEngine> Core<M> {
+                 );
+                 self.window_ids
+                     .insert(options.id.clone(), (id, options.restore_bounds));
++                self.window_joins_keymap();
+                 self.key_ancestry_dirty = true;
+                 self.commands.push((
+                     id,
+diff --git a/crates/nsh-core/src/desktop/window.rs b/crates/nsh-core/src/desktop/window.rs
+index 91abf29..f832ed3 100644
+--- a/crates/nsh-core/src/desktop/window.rs
++++ b/crates/nsh-core/src/desktop/window.rs
+@@ -1143,6 +1143,8 @@ pub(crate) struct WindowRecord {
+     /// Whether this is one of NSH's own windows
+     /// ([`WindowOptions::builtin`]).
+     pub(crate) builtin: bool,
++    /// The instance of the app that opened it.
++    pub(crate) instance: u32,
+ }
+ 
+ impl WindowRecord {
+@@ -1160,6 +1162,7 @@ impl WindowRecord {
+             size,
+             implicit,
+             builtin,
++            instance: crate::element::instance::current(),
+         }
+     }
+ 
+diff --git a/crates/nsh-core/src/element/call.rs b/crates/nsh-core/src/element/call.rs
+index 246b501..d341b01 100644
+--- a/crates/nsh-core/src/element/call.rs
++++ b/crates/nsh-core/src/element/call.rs
+@@ -103,6 +103,11 @@ pub enum RustCall {
+     /// ([`Posts::park`]): applied (dropped), the call runs after what the
+     /// ops before it post.
+     Post(ParkedPost),
++    /// The ops that follow are this instance's of the app
++    /// ([`super::app_instance`]).
++    Instance(u32),
++    /// This instance of the app stopped, its own ops applied.
++    InstanceStopped(u32),
+ }
+ 
+ /// A call JS made into Rust ([`crate::Op::Rust`]): what it does, and the
+@@ -121,6 +126,8 @@ impl fmt::Debug for RustOp {
+             RustCall::Task(_) => "Task",
+             RustCall::Method(..) => "Method",
+             RustCall::Post(_) => "Post",
++            RustCall::Instance(_) => "Instance",
++            RustCall::InstanceStopped(_) => "InstanceStopped",
+         };
+         write!(f, "RustOp({kind}, call {})", self.call)
+     }
+@@ -279,7 +286,7 @@ struct PostsInner {
+     queue: RefCell<VecDeque<Entry>>,
+     next_parked: Cell<u64>,
+     /// The core is applying an op JS sent ([`Posts::in_op`]).
+-    in_op: Cell<u32>,
++    in_op: Rc<Cell<u32>>,
+     notify: RefCell<Option<Arc<dyn Fn() + Send + Sync>>>,
+     /// JS stopped for good: calls are dropped (their replies say so).
+     closed: Cell<bool>,
+@@ -309,6 +316,16 @@ impl Posts {
+         Self::default()
+     }
+ 
++    /// An empty queue of another VM of the same engine: the core's ops
++    /// order both ([`Posts::in_op`]), and closing one leaves the other.
++    pub fn sibling(&self) -> Self {
++        Posts(Rc::new(PostsInner {
++            in_op: self.0.in_op.clone(),
++            notify: RefCell::new(self.0.notify.borrow().clone()),
++            ..PostsInner::default()
++        }))
++    }
++
+     /// Calls `notify` when a call becomes runnable (it wakes the engine).
+     pub fn set_notify(&self, notify: Arc<dyn Fn() + Send + Sync>) {
+         *self.0.notify.borrow_mut() = Some(notify);
+diff --git a/crates/nsh-core/src/element/instance.rs b/crates/nsh-core/src/element/instance.rs
+new file mode 100644
+index 0000000..bb0dedf
+--- /dev/null
++++ b/crates/nsh-core/src/element/instance.rs
+@@ -0,0 +1,75 @@
++//! Which instance of a JS app Rust code runs for. An app that starts
++//! several (`nsh/desktop`'s `Instances`) keeps in Rust what each has of its
++//! own by [`app_instance`], and lets it go in [`on_app_instance_stopped`].
++
++use std::{
++    cell::{Cell, RefCell},
++    rc::Rc,
++};
++
++/// What a stopped instance's id is given to.
++type Listener = Rc<dyn Fn(u32)>;
++
++thread_local! {
++    static CURRENT: Cell<u32> = const { Cell::new(0) };
++    static STOPPED: RefCell<Vec<Listener>> = const { RefCell::new(Vec::new()) };
++}
++
++/// The instance a component was made for, in its context.
++#[derive(Clone, Copy)]
++struct Of(u32);
++
++/// The instance of the app the running code belongs to: the one that
++/// called (a module's function or a task it started) or that shows the
++/// component (its view, bindings, effects, listeners and tasks). 0: the one
++/// the app started with, and the only one where an app starts no other.
++pub fn app_instance() -> u32 {
++    super::reactive::entered()
++        .then(super::use_context::<Of>)
++        .flatten()
++        .map_or_else(|| CURRENT.get(), |of| of.0)
++}
++
++/// Runs `f` once an instance stopped, with its id, for the engine's life:
++/// its components are gone by then, or go in the same commit.
++pub fn on_app_instance_stopped(f: impl Fn(u32) + 'static) {
++    STOPPED.with_borrow_mut(|all| all.push(Rc::new(f)));
++}
++
++/// Runs `f` for instance `id`.
++#[doc(hidden)]
++pub fn for_app_instance<R>(id: u32, f: impl FnOnce() -> R) -> R {
++    struct Restore(u32);
++    impl Drop for Restore {
++        fn drop(&mut self) {
++            CURRENT.set(self.0);
++        }
++    }
++    let _restore = Restore(CURRENT.replace(id));
++    f()
++}
++
++/// The instance whose ops the core applies.
++pub(crate) fn current() -> u32 {
++    CURRENT.get()
++}
++
++/// The ops that follow are instance `id`'s.
++pub(crate) fn set_current(id: u32) {
++    CURRENT.set(id);
++}
++
++/// What the current owner makes is instance `id`'s. The first instance's
++/// too: another one's write may draw its component again.
++pub(crate) fn provide(id: u32) {
++    if super::use_context::<Of>().is_none_or(|of| of.0 != id) {
++        super::provide_context(Of(id));
++    }
++}
++
++pub(crate) fn stopped(id: u32) {
++    let all = STOPPED.with_borrow(Clone::clone);
++    for f in all {
++        f(id);
++    }
++}
+diff --git a/crates/nsh-core/src/element/mod.rs b/crates/nsh-core/src/element/mod.rs
+index 0023932..7a3883e 100644
+--- a/crates/nsh-core/src/element/mod.rs
++++ b/crates/nsh-core/src/element/mod.rs
+@@ -51,6 +51,7 @@ pub(crate) mod flow;
+ pub mod header;
+ pub(crate) mod host;
+ pub(crate) mod host_events;
++pub(crate) mod instance;
+ mod js;
+ pub(crate) mod json_host;
+ mod keyboard;
+@@ -110,6 +111,7 @@ pub use nsh_macros::{
+ // The core's parts of `nsh_base`'s navigation and dialogs.
+ #[doc(hidden)]
+ pub use self::host::{modal, screen, stack};
++pub use self::instance::{app_instance, for_app_instance, on_app_instance_stopped};
+ #[cfg(test)]
+ pub(crate) use self::system::{listener_task, started_task};
+ #[doc(hidden)]
+diff --git a/crates/nsh-core/src/element/once.rs b/crates/nsh-core/src/element/once.rs
+index 8dc3d71..9c27e83 100644
+--- a/crates/nsh-core/src/element/once.rs
++++ b/crates/nsh-core/src/element/once.rs
+@@ -94,6 +94,8 @@ struct OnceState {
+     /// view cannot outlive ([`Self::adopt`]).
+     keeper: Owner,
+     host: NodeId,
++    /// The app's instance it was made for.
++    instance: u32,
+ }
+ 
+ impl<C: Component> OnceInstance<C> {
+@@ -108,6 +110,7 @@ impl<C: Component> OnceInstance<C> {
+                 lifetime: Owner::detached(),
+                 keeper: Owner::detached(),
+                 host: 0,
++                instance: 0,
+             },
+             _component: PhantomData,
+         }
+@@ -133,7 +136,10 @@ impl OnceState {
+             return ElNode::empty_view();
+         }
+         let host = self.host;
+-        let (owner, node) = self.parent.run(|| super::create_root(|| make(host)));
++        let (owner, node) = self.parent.run(|| super::create_root(|| {
++            super::instance::provide(self.instance);
++            make(host)
++        }));
+         // Placement can adopt another context, but the creating run owns its
+         // lifetime: the view goes with the run, before what the run made
+         // (state its view may read), as a component a run makes goes in
+@@ -185,6 +191,7 @@ impl OnceState {
+ 
+     fn place(&mut self, host: NodeId, parent: Owner) {
+         self.host = host;
++        self.instance = super::app_instance();
+         self.parent = parent;
+         self.lifetime = parent;
+     }
+diff --git a/crates/nsh-core/src/element/reactive.rs b/crates/nsh-core/src/element/reactive.rs
+index 465d4f8..418a708 100644
+--- a/crates/nsh-core/src/element/reactive.rs
++++ b/crates/nsh-core/src/element/reactive.rs
+@@ -1196,6 +1196,11 @@ fn provide_context_any(ty: TypeId, value: Rc<dyn Any>) {
+     drop(replaced);
+ }
+ 
++/// Whether code runs in a graph now.
++pub(crate) fn entered() -> bool {
++    !CURRENT.with(Cell::get).is_null()
++}
++
+ /// The nearest value of type `T` provided above the current owner.
+ pub fn use_context<T: Clone + 'static>() -> Option<T> {
+     let found = use_context_any(TypeId::of::<T>())?;
+diff --git a/crates/nsh-core/src/element/task.rs b/crates/nsh-core/src/element/task.rs
+index e788dc0..30792d1 100644
+--- a/crates/nsh-core/src/element/task.rs
++++ b/crates/nsh-core/src/element/task.rs
+@@ -504,6 +504,8 @@ pub(crate) fn status_bar(patch: StatusBarSetting) -> Action {
+ 
+ struct Entry {
+     host: NodeId,
++    /// The app's instance it was started for.
++    instance: u32,
+     /// Out while it is polled.
+     future: Option<LocalFuture>,
+ }
+@@ -771,6 +773,7 @@ impl Executor {
+     }
+ 
+     fn spawn(&self, host: NodeId, future: LocalFuture) -> u64 {
++        let instance = super::app_instance();
+         let id = {
+             let mut inner = self.inner.borrow_mut();
+             inner.next_task += 1;
+@@ -779,6 +782,7 @@ impl Executor {
+                 id,
+                 Entry {
+                     host,
++                    instance,
+                     future: Some(future),
+                 },
+             );
+@@ -811,21 +815,27 @@ impl Executor {
+         let runtime = self.runtime();
+         let _context = runtime.as_ref().map(Handle::enter);
+         for id in ids {
+-            let future = match self.inner.borrow_mut().tasks.get_mut(&id) {
+-                Some(entry) => entry.future.take(),
+-                None => None,
++            let taken = self
++                .inner
++                .borrow_mut()
++                .tasks
++                .get_mut(&id)
++                .and_then(|entry| Some((entry.instance, entry.future.take()?)));
++            let Some((instance, mut future)) = taken else {
++                continue;
+             };
+-            let Some(mut future) = future else { continue };
+             let waker = Waker::from(Arc::new(TaskWaker {
+                 id,
+                 ready: self.ready.clone(),
+             }));
+             let outer = self.current.replace(Some(id));
+             let polled = super::component::caught(|| {
+-                future
+-                    .as_mut()
+-                    .poll(&mut TaskContext::from_waker(&waker))
+-                    .is_ready()
++                super::for_app_instance(instance, || {
++                    future
++                        .as_mut()
++                        .poll(&mut TaskContext::from_waker(&waker))
++                        .is_ready()
++                })
+             });
+             self.current.set(outer);
+             let done = match polled {
+diff --git a/crates/nsh-engine/src/lib.rs b/crates/nsh-engine/src/lib.rs
+index 5354418..94a3b16 100644
+--- a/crates/nsh-engine/src/lib.rs
++++ b/crates/nsh-engine/src/lib.rs
+@@ -257,6 +257,9 @@ pub struct Bundle {
+     /// Path to a sibling `bundle.js.map` recorded by [`Bundle::read_trusted`]
+     /// and read lazily only if stack trace symbolication needs it.
+     pub(crate) source_map_path: Option<std::path::PathBuf>,
++    /// The file [`Bundle::read_trusted`] read it from, which an instance
++    /// started later (`nsh/desktop`'s `Instances`) reads again.
++    pub(crate) path: Option<std::path::PathBuf>,
+     /// What the code may do.
+     pub policy: Policy,
+     /// What relative request URLs resolve against (the page's URL on the
+@@ -475,6 +478,7 @@ impl Bundle {
+             code: BundleCode::Bytecode(bytes),
+             source_map: None,
+             source_map_path: None,
++            path: None,
+             #[cfg(feature = "js-core")]
+             coverage: None,
+             policy: Policy::default(),
+@@ -497,6 +501,7 @@ impl Bundle {
+             code: BundleCode::Source(code),
+             source_map: None,
+             source_map_path: None,
++            path: None,
+             #[cfg(feature = "js-core")]
+             coverage: None,
+             policy: Policy::default(),
+@@ -635,6 +640,7 @@ impl Bundle {
+         } else {
+             Bundle::source(String::from_utf8(bytes).map_err(io::Error::other)?)
+         };
++        bundle.path = std::path::absolute(path).ok();
+         // Defer reading `bundle.js.map` (often several megabytes) until an
+         // exception actually needs stack-trace symbolication.
+         let map_path = path.with_file_name("bundle.js.map");
+diff --git a/crates/nsh-engine/src/script.rs b/crates/nsh-engine/src/script.rs
+index 66553bd..b8ea73b 100644
+--- a/crates/nsh-engine/src/script.rs
++++ b/crates/nsh-engine/src/script.rs
+@@ -5,6 +5,7 @@
+ 
+ /// Host-owned permissions, data root and event wakeup for native system modules.
+ #[cfg(any(feature = "js-core", all(feature = "browser", target_arch = "wasm32")))]
++#[derive(Clone)]
+ pub(crate) struct SystemConfig {
+     pub(crate) access: nsh_core::access::Access,
+     pub(crate) websocket: Option<std::sync::Arc<dyn nsh_core::websocket::WebSocketTransport>>,
+@@ -50,6 +51,7 @@ pub(crate) use crate::browser::Script;
+ mod imp {
+     use std::{
+         cell::{Cell, RefCell},
++        collections::HashSet,
+         rc::Rc,
+         sync::{
+             Arc,
+@@ -57,19 +59,24 @@ mod imp {
+         },
+     };
+ 
+-    use nsh_core::{EventKind, EventPayload, NodeId, Op, TextEngine, time::Instant};
+-    use nsh_js::{Host, HostOptions, JsError, NetworkQueue, RequestId};
++    use nsh_core::{
++        EventKind, EventPayload, NodeId, Op, TextEngine,
++        element::{RustCall, RustOp},
++        time::Instant,
++    };
++    use nsh_js::{
++        Host, HostOptions, Ids, Instance, InstanceRequest, JsError, NetworkQueue, RequestId,
++    };
+ 
+     use crate::{
+         AppError, AppErrorKind, Bundle, BundleCode, Chunk, Environment, FetchEvent, HotUpdate,
+         Limits, MountSink, PackageInfo, symbolicate::Symbolicator,
+     };
+ 
+-    /// A JS app's VM.
+-    pub(crate) struct Script {
++    /// A VM running the app: one of its instances.
++    struct Vm {
+         host: Host,
+-        /// An explicit app exit is delivered through the normal platform command path.
+-        exit_requested: Rc<Cell<bool>>,
++        instance: u32,
+         symbolicator: Rc<RefCell<Symbolicator>>,
+         /// Set when the engine stops: what JS was running is interrupted
+         /// on purpose, which is not the app's error.
+@@ -80,7 +87,7 @@ mod imp {
+         trial: Option<Arc<dyn crate::Trial>>,
+     }
+ 
+-    impl Script {
++    impl Vm {
+         /// Starts a VM for `bundle` and evaluates it (errors go to `sink`);
+         /// also the time evaluation took. `None`: the VM did not start.
+         /// The JS calls Rust posts queue in `posts` (the core's too).
+@@ -88,7 +95,7 @@ mod imp {
+             clippy::too_many_arguments,
+             reason = "the VM's setup, from the engine's"
+         )]
+-        pub(crate) fn start<M: TextEngine + 'static>(
++        fn start<M: TextEngine + 'static>(
+             bundle: &Bundle,
+             limits: Limits,
+             ui_sets: &[nsh_core::element::Registry],
+@@ -101,13 +108,19 @@ mod imp {
+             stop: Arc<AtomicBool>,
+             sink: Rc<dyn MountSink>,
+             system: super::SystemConfig,
+-        ) -> Option<(Script, u128)> {
++            ids: Ids,
++            instance: Instance,
++            exit_requested: Rc<Cell<bool>>,
++        ) -> Option<(Vm, u128)> {
+             let options = HostOptions {
+                 limits,
+                 harden: bundle.policy.harden,
+                 ui_sets: ui_sets.to_vec(),
+                 posts,
+                 base_url: bundle.base_url.as_deref().map(str::to_owned),
++                ids,
++                instance: instance.clone(),
++                instances: true,
+             };
+             let mut host = match Host::with_options(options) {
+                 Ok(host) => host,
+@@ -134,8 +147,9 @@ mod imp {
+             host.set_host_bridge(system.host);
+             host.set_lazy_rows(system.lazy_rows);
+             host.set_stop_flag(stop.clone());
+-            host.set_coverage_sink(bundle.coverage.clone());
+-            let exit_requested = Rc::new(Cell::new(false));
++            if instance.id == 0 {
++                host.set_coverage_sink(bundle.coverage.clone());
++            }
+             let request = exit_requested.clone();
+             host.set_exit_handler(Rc::new(move |_code| request.set(true)));
+             let symbolicator = Rc::new(RefCell::new(Symbolicator::from_bundle(bundle)));
+@@ -185,13 +199,14 @@ mod imp {
+                 info.build = Some(package.build);
+                 host.set_package_app_info(info);
+             }
+-            let script = Script {
++            let script = Vm {
+                 host,
+-                exit_requested,
++                instance: instance.id,
+                 symbolicator,
+                 stop,
+                 package: bundle.package.clone(),
+-                trial: bundle.trial.clone(),
++                // The app is on trial, not a window it opens later.
++                trial: bundle.trial.clone().filter(|_| instance.id == 0),
+             };
+             // The chunks that come with the bundle: the entry may import
+             // them statically, `import()` without waiting.
+@@ -223,7 +238,7 @@ mod imp {
+         }
+ 
+         /// Reports an error of the app, its stack mapped to the sources.
+-        pub(crate) fn report(
++        fn report(
+             &self,
+             sink: &dyn MountSink,
+             kind: AppErrorKind,
+@@ -246,7 +261,7 @@ mod imp {
+ 
+         /// Gives the VM a chunk it imports, or tells it the chunk could not
+         /// be loaded.
+-        pub(crate) fn chunk(&self, chunk: Result<Chunk, (String, String)>) {
++        fn chunk(&self, chunk: Result<Chunk, (String, String)>) {
+             match chunk {
+                 Ok(chunk) => {
+                     if let Some(map) = chunk.source_map {
+@@ -268,13 +283,9 @@ mod imp {
+             }
+         }
+ 
+-        pub(crate) fn take_chunk_requests(&self, out: &mut Vec<String>) {
+-            self.host.take_chunk_requests(out);
+-        }
+-
+         /// Applies a development update in place.
+-        pub(crate) fn hot_update(&self, update: HotUpdate, sink: &dyn MountSink) {
+-            if let Some(map) = update.source_map {
++        fn hot_update(&self, update: &HotUpdate, sink: &dyn MountSink) {
++            if let Some(map) = update.source_map.clone() {
+                 self.symbolicator.borrow_mut().add(&update.name, map);
+             }
+             let start = Instant::now();
+@@ -291,17 +302,364 @@ mod imp {
+                 ),
+             }
+         }
++    }
++
++    /// Where an instance started later gets the app's code. Kept only as
++    /// far as the app asks for instances: the code of an app that runs one
++    /// is not held.
++    enum Code {
++        /// Read again from the app's own resources, as they were at the
++        /// start: an update installed over the running app has code for
++        /// another runner.
++        File(std::path::PathBuf, FileStamp),
++        Held(Box<Bundle>),
++        /// The app did not import `Instances` as it started.
++        None,
++    }
++
++    type FileStamp = Option<(u64, std::time::SystemTime)>;
++
++    fn file_stamp(path: &std::path::Path) -> FileStamp {
++        let meta = std::fs::metadata(path).ok()?;
++        Some((meta.len(), meta.modified().ok()?))
++    }
++
++    /// What the VMs were last told, for one that starts later.
++    struct Told {
++        environment: Environment,
++        displays: Vec<nsh_core::desktop::Display>,
++        tokens: Arc<nsh_core::element::Tokens>,
++        theme: nsh_core::element::ThemeTokens,
++        lazy_rows: bool,
++    }
++
++    type StartInstance = dyn Fn(&Bundle, &Told, Instance) -> Option<(Vm, u128)>;
++
++    /// A JS app: the VM it started with and those of the instances it
++    /// started since ([`nsh_js::InstanceRequest`]). What the core, the
++    /// network and the platform report goes to the VM whose it is, and what
++    /// belongs to none (the root's events, the environment) to each.
++    pub(crate) struct Script {
++        main: Vm,
++        /// The other instances, oldest first. Taken as a copy to call into
++        /// one: what it runs may not change them (they start and stop in
++        /// [`Self::take_ops`]).
++        others: RefCell<Vec<Rc<Vm>>>,
++        /// The stopped ones' last requests to the network (cancellations).
++        cancelled: RefCell<NetworkQueue>,
++        /// The fonts taken so far: an instance imports the same ones again.
++        fonts: RefCell<HashSet<String>>,
++        code: Code,
++        told: RefCell<Told>,
++        start_instance: Box<StartInstance>,
++        sink: Rc<dyn MountSink>,
++        /// An explicit app exit is delivered through the normal platform command path.
++        exit_requested: Rc<Cell<bool>>,
++    }
++
++    /// What the engine tells the core among an app's ops.
++    fn told(run: RustCall) -> Op {
++        Op::Rust(RustOp { call: 0, run })
++    }
++
++    impl Script {
++        /// Starts the app's VM ([`Vm::start`]).
++        #[allow(
++            clippy::too_many_arguments,
++            reason = "the VM's setup, from the engine's"
++        )]
++        pub(crate) fn start<M: TextEngine + 'static>(
++            bundle: &Bundle,
++            limits: Limits,
++            ui_sets: &[nsh_core::element::Registry],
++            posts: nsh_core::element::Posts,
++            environment: &Environment,
++            displays: &[nsh_core::desktop::Display],
++            tokens: Arc<nsh_core::element::Tokens>,
++            theme: nsh_core::element::ThemeTokens,
++            text_engine: Rc<M>,
++            stop: Arc<AtomicBool>,
++            sink: Rc<dyn MountSink>,
++            system: super::SystemConfig,
++        ) -> Option<(Script, u128)> {
++            let told = Told {
++                environment: *environment,
++                displays: displays.to_vec(),
++                tokens,
++                theme,
++                lazy_rows: system.lazy_rows,
++            };
++            let exit_requested = Rc::new(Cell::new(false));
++            let ids = Ids::default();
++            let start_instance = {
++                let (ui_sets, sink, exit) = (ui_sets.to_vec(), sink.clone(), exit_requested.clone());
++                move |bundle: &Bundle, told: &Told, instance: Instance| {
++                    // Each VM's queue is its own: one that stops closes it.
++                    let posts = if instance.id == 0 {
++                        posts.clone()
++                    } else {
++                        posts.sibling()
++                    };
++                    let mut system = system.clone();
++                    system.lazy_rows = told.lazy_rows;
++                    Vm::start(
++                        bundle,
++                        limits,
++                        &ui_sets,
++                        posts,
++                        &told.environment,
++                        &told.displays,
++                        told.tokens.clone(),
++                        told.theme.clone(),
++                        text_engine.clone(),
++                        stop.clone(),
++                        sink.clone(),
++                        system,
++                        ids.clone(),
++                        instance,
++                        exit.clone(),
++                    )
++                }
++            };
++            let (main, eval_us) = start_instance(bundle, &told, Instance::default())?;
++            let code = match &bundle.path {
++                Some(path) => Code::File(path.clone(), file_stamp(path)),
++                None if main.host.uses_instances() => Code::Held(Box::new(bundle.clone())),
++                None => Code::None,
++            };
++            let script = Script {
++                main,
++                others: RefCell::default(),
++                cancelled: RefCell::default(),
++                fonts: RefCell::default(),
++                code,
++                told: RefCell::new(told),
++                start_instance: Box::new(start_instance),
++                sink,
++                exit_requested,
++            };
++            Some((script, eval_us))
++        }
++
++        /// Whether the app runs one instance.
++        #[inline]
++        fn alone(&self) -> bool {
++            self.others.borrow().is_empty()
++        }
++
++        /// Runs `f` on every VM, the app's first one first.
++        fn each(&self, mut f: impl FnMut(&Vm)) {
++            f(&self.main);
++            if !self.alone() {
++                let others = self.others.borrow().clone();
++                for vm in &others {
++                    f(vm);
++                }
++            }
++        }
++
++        /// Runs `f` on the VM `owns` picks, else on the app's first one.
++        fn owner<R>(&self, owns: impl Fn(&Vm) -> bool, f: impl FnOnce(&Vm) -> R) -> R {
++            if self.alone() || owns(&self.main) {
++                return f(&self.main);
++            }
++            let found = self.others.borrow().iter().find(|vm| owns(vm)).cloned();
++            f(found.as_deref().unwrap_or(&self.main))
++        }
++
++        /// Starts and stops the instances the app asked for: no JS runs.
++        fn run_instance_requests(&self, out: &mut Vec<Op>) {
++            // One that starts may ask for more: a bound keeps the turn's.
++            for _ in 0..8 {
++                let mut requests = Vec::new();
++                self.each(|vm| vm.host.take_instance_requests(&mut requests));
++                if requests.is_empty() {
++                    return;
++                }
++                for request in requests {
++                    match request {
++                        InstanceRequest::Start(instance) => {
++                            let id = instance.id;
++                            self.open(instance, out);
++                            // Who asked for one that did not start hears
++                            // that it is gone.
++                            if !self.others.borrow().iter().any(|vm| vm.instance == id) {
++                                out.push(told(RustCall::InstanceStopped(id)));
++                            }
++                        }
++                        InstanceRequest::Stop(id) => self.close(id, out),
++                    }
++                }
++            }
++        }
++
++        fn open(&self, instance: Instance, out: &mut Vec<Op>) {
++            let id = instance.id;
++            let started = Instant::now();
++            let failed = |message: &str| {
++                self.main.report(
++                    &*self.sink,
++                    AppErrorKind::Load,
++                    "instance failed",
++                    message,
++                );
++            };
++            let read;
++            let bundle = match &self.code {
++                Code::Held(bundle) => &**bundle,
++                Code::File(path, stamp) => {
++                    if file_stamp(path) != *stamp {
++                        return failed(
++                            "the app's code changed since it started (an update): restart it",
++                        );
++                    }
++                    // SAFETY: the file the running app's code was read from
++                    // as trusted (`Bundle::read_trusted`), unchanged since.
++                    match unsafe { Bundle::read_trusted(path) } {
++                        Ok(bundle) => {
++                            read = bundle;
++                            &read
++                        }
++                        Err(err) => return failed(&err.to_string()),
++                    }
++                }
++                Code::None => {
++                    return failed("the app's entry has to import `Instances` as it starts");
++                }
++            };
++            let vm = (self.start_instance)(bundle, &self.told.borrow(), instance);
++            if let Some((vm, eval_us)) = vm {
++                self.take_own(&vm, out);
++                out.push(told(RustCall::Instance(0)));
++                log::info!(
++                    target: "nsh::perf",
++                    "instance {id} started: eval {eval_us}µs, total {}µs",
++                    started.elapsed().as_micros()
++                );
++                self.others.borrow_mut().push(Rc::new(vm));
++            }
++        }
++
++        fn close(&self, id: u32, out: &mut Vec<Op>) {
++            let vm = {
++                let mut others = self.others.borrow_mut();
++                let Some(at) = others.iter().position(|vm| vm.instance == id) else {
++                    return;
++                };
++                others.remove(at)
++            };
++            vm.host.retire();
++            self.retired(&vm, out);
++        }
++
++        /// Takes what a VM that went leaves to do.
++        fn retired(&self, vm: &Vm, out: &mut Vec<Op>) {
++            self.take_own(vm, out);
++            out.push(told(RustCall::Instance(0)));
++            out.push(told(RustCall::InstanceStopped(vm.host.instance())));
++            vm.host.take_network(&mut self.cancelled.borrow_mut());
++        }
++
++        /// The ops of `vm`, told to be its instance's.
++        fn take_own(&self, vm: &Vm, out: &mut Vec<Op>) {
++            out.push(told(RustCall::Instance(vm.host.instance())));
++            vm.host.take_ops(out);
++        }
++
++        /// Drops the instances whose VM was stopped for good (out of
++        /// memory, over a quota): the app goes on without them.
++        fn drop_stopped(&self, out: &mut Vec<Op>) {
++            if self.alone() {
++                return;
++            }
++            let mut stopped = Vec::new();
++            self.others.borrow_mut().retain(|vm| {
++                let reason = vm.host.fatal();
++                let keep = reason.is_none();
++                stopped.extend(reason.map(|reason| (vm.clone(), reason)));
++                keep
++            });
++            for (vm, reason) in stopped {
++                self.retired(&vm, out);
++                vm.report(&*self.sink, AppErrorKind::Uncaught, "instance stopped", &reason);
++            }
++        }
++
++        /// Reports an error of the app, its stack mapped to the sources.
++        pub(crate) fn report(
++            &self,
++            sink: &dyn MountSink,
++            kind: AppErrorKind,
++            what: &str,
++            message: &str,
++        ) {
++            self.main.report(sink, kind, what, message);
++        }
++
++        /// Gives the VMs that import it a chunk, or tells them it could not
++        /// be loaded.
++        pub(crate) fn chunk(&self, chunk: Result<Chunk, (String, String)>) {
++            if self.alone() {
++                return self.main.chunk(chunk);
++            }
++            let id = match &chunk {
++                Ok(chunk) => chunk.id.clone(),
++                Err((id, _)) => id.clone(),
++            };
++            self.each(|vm| {
++                if vm.host.wants_chunk(&id) {
++                    vm.chunk(chunk.clone());
++                }
++            });
++        }
++
++        /// Applies a development update in place.
++        pub(crate) fn hot_update(&self, update: HotUpdate, sink: &dyn MountSink) {
++            self.each(|vm| vm.hot_update(&update, sink));
++        }
++
++        pub(crate) fn take_chunk_requests(&self, out: &mut Vec<String>) {
++            self.each(|vm| vm.host.take_chunk_requests(out));
++        }
+ 
+         pub(crate) fn dispatch_event(&self, id: NodeId, event: EventKind, payload: &EventPayload) {
+-            self.host.dispatch_event(id, event, payload);
++            if id == nsh_core::ROOT_ID {
++                self.each(|vm| vm.host.dispatch_event(id, event, payload));
++            } else {
++                self.owner(
++                    |vm| vm.host.owns(id),
++                    |vm| vm.host.dispatch_event(id, event, payload),
++                );
++            }
+         }
+ 
+         pub(crate) fn deliver(&self, event: nsh_core::element::JsEvent) {
+-            self.host.deliver(event);
++            use nsh_core::element::JsEvent;
++            if self.alone() {
++                return self.main.host.deliver(event);
++            }
++            match event {
++                JsEvent::Event(id, kind, payload) => self.dispatch_event(id, kind, &payload),
++                JsEvent::Rows(mut ids) => self.each(|vm| {
++                    let (own, rest) = ids.iter().partition(|&&id| vm.host.owns(id));
++                    ids = rest;
++                    if !Vec::is_empty(&own) {
++                        vm.host.deliver(JsEvent::Rows(own));
++                    }
++                }),
++                event => {
++                    let main = self.main.host.owns_event(&event);
++                    let others = self.others.borrow().clone();
++                    let vm = (!main)
++                        .then(|| others.iter().find(|vm| vm.host.owns_event(&event)))
++                        .flatten();
++                    vm.map_or(&self.main, |vm| &**vm).host.deliver(event);
++                }
++            }
+         }
+ 
+         pub(crate) fn bind_list(&self, list: NodeId, binds: &[(u32, u32)]) {
+-            self.host.bind_list(list, binds);
++            self.owner(|vm| vm.host.owns(list), |vm| vm.host.bind_list(list, binds));
+         }
+ 
+         pub(crate) fn list_item_key(
+@@ -309,27 +667,44 @@ mod imp {
+             list: NodeId,
+             index: u32,
+         ) -> nsh_core::selection::ListItemKey {
+-            self.host.list_item_key(list, index)
++            self.owner(
++                |vm| vm.host.owns(list),
++                |vm| vm.host.list_item_key(list, index),
++            )
+         }
+ 
+         pub(crate) fn set_lazy_rows(&self, lazy: bool) {
+-            self.host.set_lazy_rows(lazy);
++            self.told.borrow_mut().lazy_rows = lazy;
++            self.each(|vm| vm.host.set_lazy_rows(lazy));
+         }
+ 
+         pub(crate) fn host_event(&self, name: &str, data: nsh_core::JsonValue) {
+-            self.host.host_event(name, data);
++            if self.alone() {
++                return self.main.host.host_event(name, data);
++            }
++            self.each(|vm| vm.host.host_event(name, data.clone()));
+         }
+ 
+         pub(crate) fn host_reply(&self, id: u64, result: Result<nsh_core::JsonValue, String>) {
+-            self.host.host_reply(id, result);
++            self.owner(
++                |vm| vm.host.owns_host_call(id),
++                |vm| vm.host.host_reply(id, result),
++            );
+         }
+ 
+         pub(crate) fn animations_finished(&self, finished: &[nsh_core::animation::Finished]) {
+-            self.host.animations_finished(finished);
++            self.each(|vm| vm.host.animations_finished(finished));
+         }
+ 
+         pub(crate) fn take_ops(&self, out: &mut Vec<Op>) {
+-            self.host.take_ops(out);
++            if self.alone() {
++                self.main.host.take_ops(out);
++            } else {
++                self.each(|vm| self.take_own(vm, out));
++                out.push(told(RustCall::Instance(0)));
++            }
++            self.run_instance_requests(out);
++            self.drop_stopped(out);
+             if self.exit_requested.replace(false) {
+                 out.push(Op::Command {
+                     id: nsh_core::ROOT_ID,
+@@ -339,91 +714,121 @@ mod imp {
+         }
+ 
+         pub(crate) fn run_posted(&self) {
+-            self.host.run_posted();
++            self.each(|vm| vm.host.run_posted());
+         }
+ 
+         pub(crate) fn has_posted(&self) -> bool {
+-            self.host.has_posted()
++            self.any(|vm| vm.host.has_posted())
++        }
++
++        /// Whether `f` holds for a VM.
++        fn any(&self, f: impl Fn(&Vm) -> bool) -> bool {
++            f(&self.main) || self.others.borrow().iter().any(|vm| f(vm))
+         }
+ 
+         pub(crate) fn next_timer(&self) -> Option<Instant> {
+-            self.host.next_timer()
++            let mut next = None;
++            self.each(|vm| next = next.into_iter().chain(vm.host.next_timer()).min());
++            next
+         }
+ 
+         pub(crate) fn run_timers(&self, now: Instant) {
+-            self.host.run_timers(now);
++            self.each(|vm| vm.host.run_timers(now));
+         }
+ 
+         pub(crate) fn run_system(&self) {
+-            self.host.run_system();
++            self.each(|vm| vm.host.run_system());
+         }
+ 
+         pub(crate) fn wants_frame(&self) -> bool {
+-            self.host.wants_frame()
++            self.any(|vm| vm.host.wants_frame())
+         }
+ 
+         pub(crate) fn run_frame(&self) {
+-            self.host.run_frame();
++            self.each(|vm| vm.host.run_frame());
+         }
+ 
+         pub(crate) fn set_environment(&self, environment: &Environment) {
+-            self.host.set_environment(environment);
++            self.told.borrow_mut().environment = *environment;
++            self.each(|vm| vm.host.set_environment(environment));
+         }
+ 
+         pub(crate) fn set_displays(&self, displays: &[nsh_core::desktop::Display]) {
+-            self.host.set_displays(displays);
++            self.told.borrow_mut().displays = displays.to_vec();
++            self.each(|vm| vm.host.set_displays(displays));
+         }
+ 
+         pub(crate) fn set_fps_enabled(&self, enabled: bool) {
+-            self.host.set_fps_enabled(enabled);
++            self.each(|vm| vm.host.set_fps_enabled(enabled));
+         }
+ 
+         pub(crate) fn set_perf_stats(&self, stats: Option<&nsh_core::platform::PerfStats>) {
+-            self.host.set_perf_stats(stats);
++            self.each(|vm| vm.host.set_perf_stats(stats));
+         }
+ 
+         pub(crate) fn set_input_modality(&self, modality: nsh_core::platform::InputModality) {
+-            self.host.set_input_modality(modality);
++            self.each(|vm| vm.host.set_input_modality(modality));
+         }
+ 
+         pub(crate) fn set_tokens(&self, tokens: Arc<nsh_core::element::Tokens>) {
+-            self.host.set_tokens(tokens);
++            self.told.borrow_mut().tokens = tokens.clone();
++            self.each(|vm| vm.host.set_tokens(tokens.clone()));
+         }
+ 
+         pub(crate) fn set_theme_tokens(&self, theme: nsh_core::element::ThemeTokens) {
+-            self.host.set_theme_tokens(theme);
++            self.told.borrow_mut().theme = theme.clone();
++            self.each(|vm| vm.host.set_theme_tokens(theme.clone()));
+         }
+ 
+         pub(crate) fn take_fonts(&self, out: &mut Vec<String>) {
+-            self.host.take_fonts(out);
++            let from = out.len();
++            self.each(|vm| vm.host.take_fonts(out));
++            if out.len() > from {
++                let mut taken = self.fonts.borrow_mut();
++                let new = out.split_off(from);
++                out.extend(new.into_iter().filter(|uri| taken.insert(uri.clone())));
++            }
+         }
+ 
+         pub(crate) fn take_network(&self, out: &mut NetworkQueue) {
+-            self.host.take_network(out);
++            out.ops.append(&mut self.cancelled.borrow_mut().ops);
++            self.each(|vm| vm.host.take_network(out));
+         }
+ 
+         pub(crate) fn fetch_event(&self, id: RequestId, event: FetchEvent) {
+-            self.host.fetch_event(id, event);
++            self.owner(
++                |vm| vm.host.owns_request(id),
++                |vm| vm.host.fetch_event(id, event),
++            );
+         }
+ 
+         pub(crate) fn fetch_refused(&self, id: RequestId, message: &str, url: &str) {
+-            self.host.fetch_refused(id, message, url);
++            self.owner(
++                |vm| vm.host.owns_request(id),
++                |vm| vm.host.fetch_refused(id, message, url),
++            );
+         }
+ 
+         pub(crate) fn collect_garbage(&self) {
+-            self.host.collect_garbage();
++            self.each(|vm| vm.host.collect_garbage());
+         }
+ 
+         pub(crate) fn heap_usage(&self) -> (u64, u64) {
+-            self.host.heap_usage()
++            let mut sum = (0, 0);
++            self.each(|vm| {
++                let (bytes, objects) = vm.host.heap_usage();
++                sum = (sum.0 + bytes, sum.1 + objects);
++            });
++            sum
+         }
+ 
+         pub(crate) fn fatal(&self) -> Option<String> {
+-            self.host.fatal()
++            self.main.host.fatal()
+         }
+ 
++        /// The core refused an op, or the app went over a quota.
+         pub(crate) fn stop(&self, reason: String) {
+-            self.host.stop(reason);
++            self.each(|vm| vm.host.stop(reason.clone()));
+         }
+     }
+ }
+diff --git a/crates/nsh-engine/tests/engine/instances.rs b/crates/nsh-engine/tests/engine/instances.rs
+new file mode 100644
+index 0000000..f0af820
+--- /dev/null
++++ b/crates/nsh-engine/tests/engine/instances.rs
+@@ -0,0 +1,374 @@
++//! `nsh/desktop`'s `Instances`: a second VM of the app in the same engine,
++//! with a window and state of its own, that goes without a trace.
++
++use std::{
++    collections::HashMap,
++    sync::Arc,
++    time::{Duration, Instant},
++};
++
++use crossbeam_channel::Receiver;
++use nsh_core::{
++    ApproxTextEngine, Command, EventKind, EventPayload, MountBatch, MountItem, NodeId, PayloadValue, ROOT_ID,
++    desktop::DesktopCommand,
++    element::{ModuleCx, app_instance, module, on_app_instance_stopped, timer},
++    platform::{Environment, Idiom, Os},
++    prelude::*,
++};
++use nsh_engine::{Bundle, Engine, EngineConfig, perf::PerfMonitor};
++
++use crate::ChannelSink;
++
++const APP: &str = r#"import { cleanup, keymap, mount, signal } from "nsh";
++import { Instances, Window } from "nsh/desktop";
++import { append, bindProp, component, element, insert, prop } from "nsh:rt";
++
++const me = Instances.data ?? "first";
++const count = signal(0);
++const ticks = signal(0);
++const kept = [];
++
++function text(value) {
++  const t = element("text");
++  insert(t, value);
++  return t;
++}
++function button(name, press) {
++  const v = element("view");
++  prop(v, "accessibilityLabel", me + " " + name);
++  prop(v, "onPress", press);
++  return v;
++}
++
++mount(() => {
++  // Quiet after a few: the engine measures and collects when idle.
++  const timer = setInterval(() => {
++    ticks.set(ticks() + 1);
++    if (ticks() > 3) clearInterval(timer);
++  }, 20);
++  cleanup(() => clearInterval(timer));
++  // Held by a module, so only the VM's end releases it.
++  const spare = element("view");
++  append(spare, text("spare"));
++  kept.push(spare);
++  return component(Window, {
++    id: "window-" + Instances.id,
++    get children() {
++      const v = element("view");
++      // Without an owner, so it belongs to no window.
++      queueMicrotask(() => keymap.bind("mod+k", () => count.set(count() + 1)));
++      append(v, text(() => me + " counts " + count()));
++      append(v, text(() => ticks() > 2 ? me + " ticks" : ""));
++      append(v, button("add", () => count.set(count() + 1)));
++      append(v, button("open", () => Instances.start("second")));
++      append(v, button("stop", () => Instances.stop()));
++      append(v, button("hog", () => {
++        const all = [];
++        for (;;) all.push(new Array(100000).fill("x"));
++      }));
++      for (let i = 0; i < 50; i++) append(v, text(me + " row " + i));
++      return v;
++    },
++  });
++});
++"#;
++
++/// What the platform holds of the app.
++struct Screen {
++    engine: Engine,
++    rx: Receiver<MountBatch>,
++    monitor: Arc<PerfMonitor>,
++    texts: Vec<String>,
++    labels: HashMap<String, NodeId>,
++    windows: HashMap<String, NodeId>,
++    deleted: Vec<NodeId>,
++    /// The shortcuts the platform matches: each one's id and window.
++    keys: Vec<(u32, Option<NodeId>)>,
++    hears_keys: bool,
++}
++
++impl Screen {
++    fn start(limit: Option<usize>) -> Screen {
++        Self::run(APP, limit, Vec::new())
++    }
++
++    fn run(app: &str, limit: Option<usize>, ui_sets: Vec<Registry>) -> Screen {
++        let (tx, rx) = crossbeam_channel::unbounded();
++        let mut config = EngineConfig {
++            environment: Environment {
++                os: Os::MacOs,
++                idiom: Idiom::Desktop,
++                ..Environment::default()
++            },
++            ui_sets,
++            ..EngineConfig::new(nsh_engine::App::Js(Bundle::source(app.to_owned())))
++        };
++        if let Some(bytes) = limit {
++            config.limits.memory_bytes = bytes;
++        }
++        let engine = Engine::start(config, || ApproxTextEngine, ChannelSink(tx)).unwrap();
++        let monitor = Arc::new(PerfMonitor::new());
++        engine.control().set_perf_monitor(Some(monitor.clone()));
++        Screen {
++            engine,
++            rx,
++            monitor,
++            texts: Vec::new(),
++            labels: HashMap::new(),
++            windows: HashMap::new(),
++            deleted: Vec::new(),
++            keys: Vec::new(),
++            hears_keys: false,
++        }
++    }
++
++    fn take(&mut self, wait: Duration) {
++        let end = Instant::now() + wait;
++        while let Ok(batch) = self.rx.recv_deadline(end) {
++            for item in batch.items {
++                if let MountItem::Command {
++                    id,
++                    command: Command::Desktop(command),
++                } = &item
++                    && let DesktopCommand::OpenWindow(open) = &**command
++                {
++                    self.windows.insert(open.options.id.clone(), *id);
++                }
++                match item {
++                    MountItem::Text { text, .. } => self.texts.push(text.text.to_string()),
++                    MountItem::ViewProps { id, props } => {
++                        if let Some(label) = &props.accessibility.label {
++                            self.labels.insert(label.to_string(), id);
++                        }
++                    }
++                    MountItem::Delete { id } => self.deleted.push(id),
++                    MountItem::Keymap(keymap) => {
++                        self.keys = keymap.bindings().iter().map(|b| (b.id, b.window)).collect();
++                    }
++                    MountItem::Events { id: ROOT_ID, events, .. } => {
++                        self.hears_keys = events.contains(EventKind::KeyCommand);
++                    }
++                    _ => {}
++                }
++            }
++        }
++    }
++
++    fn until(&mut self, what: &str, done: impl Fn(&Screen) -> bool) {
++        let end = Instant::now() + Duration::from_secs(20);
++        while !done(self) {
++            assert!(Instant::now() < end, "{what}: {:?}", self.texts);
++            self.take(Duration::from_millis(20));
++        }
++    }
++
++    fn text(&mut self, text: &str) {
++        self.until(text, |s| s.texts.iter().any(|t| t == text));
++    }
++
++    fn press(&mut self, label: &str) {
++        self.until(label, |s| s.labels.contains_key(label));
++        self.engine
++            .control()
++            .dispatch_event(self.labels[label], EventKind::Press, EventPayload::None);
++    }
++
++    /// Presses the shortcut in window `id`: the newest binding there runs.
++    fn key(&mut self, id: &str) {
++        self.until(id, |s| s.windows.contains_key(id));
++        let window = Some(self.windows[id]);
++        self.until(id, |s| s.hears_keys && s.keys.iter().any(|(_, w)| w.is_none() || *w == window));
++        let binding = self.keys.iter().rfind(|(_, w)| w.is_none() || *w == window).unwrap().0;
++        self.engine.control().dispatch_event(
++            ROOT_ID,
++            EventKind::KeyCommand,
++            EventPayload::Value(PayloadValue::Number(binding.into())),
++        );
++    }
++
++    /// The nodes in the core and the JS heaps, once an idle collection
++    /// measured them again.
++    fn settled(&mut self) -> (u64, u64) {
++        self.take(Duration::from_millis(3500));
++        let memory = self.monitor.snapshot().memory.expect("measured");
++        (memory.nodes, memory.js_heap)
++    }
++}
++
++#[test]
++fn an_instance_has_its_own_state_and_window_and_leaves_nothing() {
++    let mut s = Screen::start(None);
++    s.text("first counts 0");
++    s.press("first add");
++    s.text("first counts 1");
++    // The first round fills what is made once (fonts, class ids, caches).
++    let mut before = (0, 0);
++    for round in 0..4 {
++        s.texts.clear();
++        s.labels.retain(|label, _| label.starts_with("first"));
++        s.press("first open");
++        s.text("second counts 0");
++        s.text("second ticks");
++        let window = s.windows[&format!("window-{}", round + 1)];
++        // Each hears its own presses, on its own signal.
++        s.press("second add");
++        s.press("second add");
++        s.text("second counts 2");
++        assert!(!s.texts.iter().any(|t| t == "first counts 2"));
++        s.press("second stop");
++        s.until("the window closes", |s| s.deleted.contains(&window));
++        s.press("first add");
++        s.press("first add");
++        s.text(&format!("first counts {}", 3 + round * 2));
++        let after = s.settled();
++        if round == 0 {
++            before = after;
++        } else {
++            assert_eq!(after.0, before.0, "nodes stay in the core");
++        }
++        eprintln!("round {round}: {} nodes, {} bytes of JS", after.0, after.1);
++        assert!(after.1 < before.1 + 64 * 1024, "{after:?} {before:?}");
++    }
++}
++
++#[test]
++fn an_instance_out_of_memory_goes_and_the_app_stays() {
++    let mut s = Screen::start(Some(48 << 20));
++    s.press("first open");
++    s.press("second hog");
++    let window = s.windows["window-1"];
++    s.until("its window closes", |s| s.deleted.contains(&window));
++    s.press("first add");
++    s.text("first counts 1");
++}
++
++#[test]
++fn each_instance_keeps_its_shortcuts() {
++    let mut s = Screen::start(None);
++    s.key("window-0");
++    s.text("first counts 1");
++    s.press("first open");
++    s.text("second counts 0");
++    s.key("window-0");
++    s.text("first counts 2");
++    s.key("window-1");
++    s.text("second counts 1");
++    assert_eq!(s.keys.len(), 2);
++    s.press("second stop");
++    s.until("its shortcut goes", |s| s.keys.len() == 1);
++    s.key("window-0");
++    s.text("first counts 3");
++}
++
++/// What Rust is asked in every way an app reaches it.
++#[module]
++pub(crate) struct Asks;
++
++#[module]
++impl Asks {
++    pub(crate) fn now() -> u32 {
++        app_instance()
++    }
++
++    pub(crate) fn op(_cx: &mut ModuleCx) -> u32 {
++        app_instance()
++    }
++
++    pub(crate) async fn later() -> u32 {
++        let before = app_instance();
++        timer(Duration::from_millis(20)).await;
++        assert_eq!(before, app_instance());
++        before
++    }
++
++    /// Written by one instance, read by the views of all.
++    pub(crate) fn poke(_cx: &mut ModuleCx) {
++        global::<u32>().update(|n| *n += 1);
++    }
++
++    /// The instances that stopped, for all to read.
++    pub(crate) fn watch(_cx: &mut ModuleCx) {
++        on_app_instance_stopped(|id| global::<Vec<u32>>().update(|all| all.push(id)));
++    }
++}
++
++#[component]
++fn Shows() -> impl IntoElement {
++    let made = app_instance();
++    let pressed = signal(String::new());
++    view()
++        .optional_label(Some(SharedString::from(format!("rust {made}"))))
++        .on_press(move || {
++            let heard = app_instance();
++            spawn(async move {
++                timer(Duration::from_millis(5)).await;
++                pressed.set(format!("heard {heard} then {}", app_instance()));
++            });
++        })
++        .child(text(move || {
++            let pokes = global::<u32>().get();
++            format!("made {made} poke {pokes} drawn {}", app_instance())
++        }))
++        .child(text(move || pressed.get()))
++        .child(text(move || format!("stopped {:?}", global::<Vec<u32>>().get())))
++}
++
++const ASKING: &str = r#"import { mount, nativeModule, signal } from "nsh";
++import { Instances, Window } from "nsh/desktop";
++import { append, component, element, insert, prop } from "nsh:rt";
++
++const { Asks, Shows } = nativeModule("test/instances");
++const me = Instances.id;
++const answers = signal("");
++if (me === 0) Asks.watch();
++Promise.all([Asks.op(), Asks.later()]).then(([op, later]) =>
++  answers.set(`${me} asked ${Asks.now()} ${op} ${later}`));
++
++function button(name, press) {
++  const v = element("view");
++  prop(v, "accessibilityLabel", me + " " + name);
++  prop(v, "onPress", press);
++  return v;
++}
++mount(() => component(Window, {
++  id: "window-" + me,
++  get children() {
++    const v = element("view");
++    const t = element("text");
++    insert(t, () => answers());
++    append(v, t);
++    append(v, button("open", () => Instances.start()));
++    append(v, button("poke", () => Asks.poke()));
++    append(v, button("stop", () => Instances.stop()));
++    append(v, component(Shows, {}));
++    return v;
++  },
++}));
++"#;
++
++#[test]
++fn rust_knows_which_instance_it_runs_for() {
++    let mut set = Registry::ui_set("test/instances");
++    set.module::<Asks>();
++    set.register::<Shows>();
++    let mut s = Screen::run(ASKING, None, vec![set]);
++    s.text("0 asked 0 0 0");
++    s.text("made 0 poke 0 drawn 0");
++    s.press("0 open");
++    s.text("1 asked 1 1 1");
++    s.text("made 1 poke 0 drawn 1");
++    // One instance's write draws both again, each as itself.
++    for (press, poke) in [("0 poke", 1), ("1 poke", 2)] {
++        s.press(press);
++        s.text(&format!("made 0 poke {poke} drawn 0"));
++        s.text(&format!("made 1 poke {poke} drawn 1"));
++    }
++    s.press("rust 1");
++    s.text("heard 1 then 1");
++    s.press("rust 0");
++    s.text("heard 0 then 0");
++    s.press("1 stop");
++    s.text("stopped [1]");
++    s.press("0 poke");
++    s.text("made 0 poke 3 drawn 0");
++}
+diff --git a/crates/nsh-engine/tests/engine/main.rs b/crates/nsh-engine/tests/engine/main.rs
+index ca8fd96..c23faa1 100644
+--- a/crates/nsh-engine/tests/engine/main.rs
++++ b/crates/nsh-engine/tests/engine/main.rs
+@@ -35,6 +35,7 @@ mod hot;
+ mod hover;
+ mod idle_gc;
+ mod images;
++mod instances;
+ mod js_touch;
+ mod keyboard;
+ mod keymap;
+diff --git a/crates/nsh-js/src/animated.rs b/crates/nsh-js/src/animated.rs
+index cc5e90f..e14dc11 100644
+--- a/crates/nsh-js/src/animated.rs
++++ b/crates/nsh-js/src/animated.rs
+@@ -47,9 +47,9 @@ pub(crate) struct Animations {
+     protos: Cell<[JsValue; 3]>,
+     /// Even ids: the core gives Rust components' nodes, animations and
+     /// composites odd ones.
+-    next_node: Cell<u32>,
+-    next_animation: Cell<u32>,
+-    next_composite: Cell<u32>,
++    next_node: Rc<Cell<u32>>,
++    next_animation: Rc<Cell<u32>>,
++    next_composite: Rc<Cell<u32>>,
+     /// Promises of started animations and value reads, by id.
+     ends: RefCell<FxHashMap<u32, End>>,
+     /// Live composites by key (their finalizers take them out): a run going
+@@ -98,14 +98,14 @@ struct Classes {
+     composite: qjs::JSClassID,
+ }
+ 
+-impl Default for Animations {
+-    fn default() -> Self {
++impl Animations {
++    pub(crate) fn new(ids: &crate::instances::Ids) -> Self {
+         Animations {
+             classes: Cell::new(None),
+             protos: Cell::new([UNDEFINED; 3]),
+-            next_node: Cell::new(2),
+-            next_animation: Cell::new(2),
+-            next_composite: Cell::new(2),
++            next_node: ids.animated_node.clone(),
++            next_animation: ids.animation.clone(),
++            next_composite: ids.composite.clone(),
+             ends: RefCell::new(FxHashMap::default()),
+             composites: RefCell::new(FxHashMap::default()),
+             derived: RefCell::new(FxHashMap::default()),
+@@ -186,6 +186,11 @@ unsafe extern "C" fn node_finalize(rt: *mut qjs::JSRuntime, obj: JsValue) {
+                 }
+             }
+         }
++    } else if data.rust_node.is_none() {
++        crate::state::retiring(rt, |shared| {
++            let op = AnimationOp::Release { node: data.id };
++            shared.animation_releases.borrow_mut().push(op);
++        });
+     }
+     for v in data.inputs {
+         unsafe { qjs::JS_FreeValueRT(rt, v) };
+@@ -216,6 +221,11 @@ unsafe extern "C" fn composite_finalize(rt: *mut qjs::JSRuntime, obj: JsValue) {
+         if let Ok(mut map) = unsafe { &(*state).animations }.composites.try_borrow_mut() {
+             map.remove(&data.key);
+         }
++    } else {
++        crate::state::retiring(rt, |shared| {
++            let op = AnimationOp::ReleaseComposite { key: data.key };
++            shared.animation_releases.borrow_mut().push(op);
++        });
+     }
+     unsafe { qjs::JS_FreeValueRT(rt, data.spec) };
+     for v in data.values {
+diff --git a/crates/nsh-js/src/chunks.rs b/crates/nsh-js/src/chunks.rs
+index a1fc22e..91c7c71 100644
+--- a/crates/nsh-js/src/chunks.rs
++++ b/crates/nsh-js/src/chunks.rs
+@@ -46,6 +46,11 @@ struct Pending {
+ }
+ 
+ impl Chunks {
++    /// Whether it waits for chunk `id`.
++    pub(crate) fn waits(&self, id: &str) -> bool {
++        self.0.borrow().requested.contains(id)
++    }
++
+     /// Frees every JS value it holds (before the context goes).
+     pub(crate) fn free_all(&self) {
+         drop(std::mem::take(&mut *self.0.borrow_mut()));
+diff --git a/crates/nsh-js/src/components.rs b/crates/nsh-js/src/components.rs
+index 5b68abc..43be428 100644
+--- a/crates/nsh-js/src/components.rs
++++ b/crates/nsh-js/src/components.rs
+@@ -54,7 +54,7 @@ pub(crate) struct Components {
+     specs: RefCell<Vec<Arc<ComponentSpec>>>,
+     /// Calls waiting for a result: call number -> (resolve, reject), owned.
+     pending: RefCell<FxHashMap<u32, (JsValue, JsValue)>>,
+-    calls: Cell<u32>,
++    pub(crate) calls: Rc<Cell<u32>>,
+     /// The events each component host has an `on<Event>` handler for, so
+     /// an event nobody handles is not converted to JS (a component may
+     /// report on every scroll frame).
+@@ -233,6 +233,20 @@ pub(crate) fn next_call(cx: *mut JsContext) -> u32 {
+     n
+ }
+ 
++/// Whether `event` is the runtime's: of a node it has, or the result of a
++/// call it made.
++pub(crate) fn owns(cx: *mut JsContext, event: &JsEvent) -> bool {
++    match event {
++        JsEvent::Event(id, ..) | JsEvent::LayoutListener { id, .. } => dom::owns(cx, *id),
++        JsEvent::Component { host, .. }
++        | JsEvent::Children { host, .. }
++        | JsEvent::Render { host, .. }
++        | JsEvent::Unrender { host, .. } => dom::owns(cx, *host),
++        JsEvent::Rows(ids) => ids.iter().any(|&id| dom::owns(cx, id)),
++        JsEvent::Reply { call, .. } => components(cx).pending.borrow().contains_key(call),
++    }
++}
++
+ /// The promise of call `call`'s result, settled when the core's events
+ /// bring it ([`deliver`]).
+ pub(crate) fn promise(cx: *mut JsContext, call: u32) -> JsValue {
+diff --git a/crates/nsh-js/src/desktop.rs b/crates/nsh-js/src/desktop.rs
+index 88a762d..32048e9 100644
+--- a/crates/nsh-js/src/desktop.rs
++++ b/crates/nsh-js/src/desktop.rs
+@@ -11,6 +11,7 @@ use std::{
+     cell::{Cell, RefCell},
+     ffi::{CStr, c_int},
+     ptr,
++    rc::Rc,
+     sync::Arc,
+ };
+ 
+@@ -80,7 +81,7 @@ pub(crate) struct Menus {
+     globals: RefCell<Vec<Global>>,
+     /// The root's `onMenu` handler is set.
+     listening: Cell<bool>,
+-    next: Cell<u32>,
++    pub(crate) next: Rc<Cell<u32>>,
+ }
+ 
+ impl Default for Menus {
+@@ -97,7 +98,7 @@ impl Default for Menus {
+             globals: RefCell::default(),
+             closed: Cell::new(UNDEFINED),
+             listening: Cell::new(false),
+-            next: Cell::new(0),
++            next: Rc::default(),
+         }
+     }
+ }
+@@ -1445,10 +1446,33 @@ pub(crate) const EXPORTS: &[Item] = &[
+             "GlobalShortcutModule",
+         ),
+     ),
++    (
++        "Instances",
++        Export::Value(crate::instances::instances),
++        Ts::value(
++            "The instances of the app: each runs the app's code in a VM of its own, with\nits own modules, signals, timers and requests, and declares its own windows\n(`<Window>`, by ids no other instance uses). They share what Rust keeps, the\napp's storage and its theme. Not on the web.",
++            "InstancesModule",
++        ),
++    ),
+ ];
+ 
+ /// `nsh/desktop`'s types (with the registry's).
+-pub(crate) const TYPES: &str = r#"/** `<Window>`'s props: the window's options and attributes, whether it is
++pub(crate) const TYPES: &str = r#"/** The app's instances. */
++export interface InstancesModule {
++  /** This one: 0 for the one the app started with. */
++  readonly id: number;
++  /** What the instance that started this one gave it. */
++  readonly data: string | undefined;
++  /** Starts one that gets `data`, after the code running now; returns its
++   * id. */
++  start(data?: string): number;
++  /** Stops instance `id` (this one without an id), after the code running
++   * now: its cleanups run, its windows close, and its timers, requests and
++   * memory go. The first one goes on until the app quits. */
++  stop(id?: number): void;
++}
++
++/** `<Window>`'s props: the window's options and attributes, whether it is
+  * open, its content and its events. */
+ export interface WindowProps extends WindowOptions {
+   /** Whether it is open (controlled). Without it, open from the start
+diff --git a/crates/nsh-js/src/dom.rs b/crates/nsh-js/src/dom.rs
+index b4ff764..f3ff936 100644
+--- a/crates/nsh-js/src/dom.rs
++++ b/crates/nsh-js/src/dom.rs
+@@ -70,7 +70,7 @@ pub(crate) struct Dom {
+     shared: Rc<Shared>,
+     classes: Classes,
+     /// The next id JS gives a node (even: the core gives odd ones).
+-    next_id: Cell<NodeId>,
++    next_id: Rc<Cell<NodeId>>,
+     /// Live nodes by `id >> 1` (the root is 0); weak: a node's object owns
+     /// its data.
+     nodes: RefCell<nsh_core::id_table::IdTable<*mut NodeData>>,
+@@ -108,6 +108,8 @@ pub(crate) struct Dom {
+     /// open or not (reset by `mount`): one that starts closed is still the
+     /// app's window, not a plain root.
+     declared_windows: Cell<u32>,
++    /// The reactive roots of what is mounted (`mount`), oldest first.
++    mounts: RefCell<Vec<u32>>,
+ }
+ 
+ #[derive(Clone, Copy)]
+@@ -311,7 +313,7 @@ fn with_atom_str<R>(cx: *mut JsContext, atom: qjs::JSAtom, f: impl FnOnce(&str)
+ }
+ 
+ impl Dom {
+-    pub(crate) fn new(raw: *mut JsContext, shared: Rc<Shared>) -> Dom {
++    pub(crate) fn new(raw: *mut JsContext, shared: Rc<Shared>, ids: &crate::instances::Ids) -> Dom {
+         // SAFETY: registering classes on the context's runtime.
+         let classes = unsafe {
+             let rt = qjs::JS_GetRuntime(raw);
+@@ -377,7 +379,7 @@ impl Dom {
+         Dom {
+             shared,
+             classes,
+-            next_id: Cell::new(2),
++            next_id: ids.node.clone(),
+             nodes: RefCell::new(nsh_core::id_table::IdTable::new()),
+             root: Cell::new(UNDEFINED),
+             inline_root: nsh_core::element::engine_context::<InlineRoot>().is_some(),
+@@ -391,6 +393,7 @@ impl Dom {
+             lazy_rows: Cell::new(false),
+             pending_rows: RefCell::new(FxHashMap::default()),
+             declared_windows: Cell::new(0),
++            mounts: RefCell::default(),
+         }
+     }
+ 
+@@ -1252,6 +1255,8 @@ unsafe extern "C" fn node_finalize(rt: *mut qjs::JSRuntime, obj: JsValue) {
+         if data.tag == Some(Tag::Modal) {
+             d.dialogs.set(d.dialogs.get().saturating_sub(1));
+         }
++    } else if data.id != ROOT {
++        crate::state::retiring(rt, |shared| shared.releases.borrow_mut().push(data.id));
+     }
+     for v in data
+         .handlers
+@@ -5259,6 +5264,7 @@ pub(crate) unsafe extern "C" fn mount(
+             crate::window::finish_implicit(cx, implicit, owner);
+         }
+     }
++    dom(cx).mounts.borrow_mut().push(owner);
+     let mut data = [qjs::JS_NewFloat64(owner as f64), new_array(cx, before)];
+     // SAFETY: the function keeps dups of `data`.
+     let dispose =
+@@ -5280,6 +5286,7 @@ unsafe extern "C" fn unmount(
+     let (owner, before) = unsafe { (*data, *data.add(1)) };
+     let mut id = 0f64;
+     unsafe { qjs::JS_ToFloat64(cx, &mut id, owner) };
++    dom(cx).mounts.borrow_mut().retain(|&m| m != id as u32);
+     reactive::dispose_owner(cx, id as u32);
+     let before = own_items(cx, before);
+     let root = dom(cx).root.get();
+@@ -5298,6 +5305,49 @@ unsafe extern "C" fn unmount(
+     result
+ }
+ 
++/// Unmounts everything (the instance stops while the app goes on): the
++/// cleanups run, and the root's children go.
++pub(crate) fn unmount_all(cx: *mut JsContext) -> Result<(), JsValue> {
++    let d = dom(cx);
++    let mounts = d.mounts.take();
++    for owner in mounts.into_iter().rev() {
++        reactive::dispose_owner(cx, owner);
++    }
++    let v = reactive::finish_value(cx, UNDEFINED);
++    // SAFETY: an inline tag check.
++    if unsafe { qjs::JS_IsException(v) } {
++        return Err(v);
++    }
++    Ok(())
++}
++
++/// Queues the ops that take the root's children off it, without JS.
++pub(crate) fn detach_root(cx: *mut JsContext) {
++    let d = dom(cx);
++    let p = node_ptr(cx, d.root.get());
++    if p.is_null() {
++        return;
++    }
++    let mut ops = d.shared.ops.borrow_mut();
++    // SAFETY: every linked child is live; only read.
++    let mut child = unsafe { (*p).first_child };
++    while !child.is_null() {
++        let (id, next) = unsafe { ((*child).id, (*child).next_sibling) };
++        ops.push(Op::Remove {
++            parent: ROOT,
++            child: id,
++        });
++        child = next;
++    }
++}
++
++/// Whether node `id` is the runtime's: one it holds, or a dialog removed
++/// that has not reported its dismissal.
++pub(crate) fn owns(cx: *mut JsContext, id: NodeId) -> bool {
++    let d = dom(cx);
++    id != ROOT && (!d.by_id(id).is_null() || d.dismissed.borrow().iter().any(|&(n, _)| n == id))
++}
++
+ /// `setup(tailwind, theme, appearance, statusBar, app)`: the app's Tailwind
+ /// theme and the theme of the Rust components (JSON strings, or null), its
+ /// appearance (`"light"` / `"dark"`, or null), the status bar's default
+diff --git a/crates/nsh-js/src/host.rs b/crates/nsh-js/src/host.rs
+index b8eeb9d..f09893e 100644
+--- a/crates/nsh-js/src/host.rs
++++ b/crates/nsh-js/src/host.rs
+@@ -21,6 +21,7 @@ use rquickjs::{
+ use crate::{
+     console,
+     error::JsError,
++    instances::{Ids, Instance, InstanceRequest},
+     net::{FetchEvent, NetworkQueue, RequestId},
+     protocol::Warnings,
+     rejections::Rejections,
+@@ -106,6 +107,13 @@ pub(crate) struct Shared {
+     pub(crate) fatal: RefCell<Option<String>>,
+     /// Rejected promises without a handler, until the end of the turn.
+     rejections: RefCell<Rejections>,
++    /// Which instance of the app this is.
++    pub(crate) instance: Instance,
++    /// The engine's counters, where it runs several instances.
++    pub(crate) instance_ids: Option<Ids>,
++    pub(crate) instance_requests: RefCell<Vec<InstanceRequest>>,
++    /// The app imported `Instances`.
++    pub(crate) instances_used: Cell<bool>,
+ }
+ 
+ impl Shared {
+@@ -168,6 +176,13 @@ pub struct HostOptions {
+     /// resolve against: the page's on the web. `None` (native hosts):
+     /// they are invalid, as there is no document they belong to.
+     pub base_url: Option<String>,
++    /// The ids the VM gives. The VMs of one engine share them.
++    pub ids: Ids,
++    /// Which instance of the app the VM runs.
++    pub instance: Instance,
++    /// The host starts and stops instances
++    /// ([`Host::take_instance_requests`]).
++    pub instances: bool,
+ }
+ 
+ impl Host {
+@@ -201,6 +216,8 @@ impl Host {
+         let shared = Rc::new(Shared {
+             limits,
+             scheduler: Rc::downgrade(&scheduler),
++            instance: options.instance,
++            instance_ids: options.instances.then(|| options.ids.clone()),
+             ..Shared::default()
+         });
+         let tracked = shared.clone();
+@@ -213,7 +230,13 @@ impl Host {
+             },
+         ))));
+         cx.with(|cx| {
+-            crate::state::install(&cx, shared.clone(), &options.ui_sets, options.posts.clone());
++            crate::state::install(
++                &cx,
++                shared.clone(),
++                &options.ui_sets,
++                options.posts.clone(),
++                &options.ids,
++            );
+             web::web(cx.as_raw().as_ptr()).base_url = options
+                 .base_url
+                 .as_deref()
+@@ -284,7 +307,7 @@ impl Host {
+         }
+         self.entry_depth.set(self.entry_depth.get() + 1);
+         let running = self.budget.run(phase);
+-        let result = f();
++        let result = nsh_core::element::for_app_instance(self.shared.instance.id, f);
+         drop(running);
+         // The app may have caught running out (it is an `InternalError`):
+         // the VM stops all the same.
+@@ -307,6 +330,14 @@ impl Host {
+     /// Retire native work and JS together while retaining the core's rendered
+     /// snapshot and already queued operations. Never called under a JS entry.
+     fn stop_work(&self) {
++        if self.shared.instance.id != 0 && self.cx.is_live() {
++            self.free_instance(|| self.free_vm());
++        } else {
++            self.free_vm();
++        }
++    }
++
++    fn free_vm(&self) {
+         self.scheduler.disable();
+         self.shared.system_wake.borrow_mut().take();
+         self.shared.system_exit_handler.borrow_mut().take();
+@@ -332,6 +363,7 @@ impl Host {
+                 .ready(rt.set_host_promise_rejection_tracker(None));
+         }
+         self.shared.rejections.borrow_mut().clear();
++        self.shared.instance_requests.borrow_mut().clear();
+         #[cfg(not(target_arch = "wasm32"))]
+         if let Some(heap) = self.test_heap.take() {
+             // The runtime's own drop would visit every object to free it.
+@@ -343,6 +375,87 @@ impl Host {
+         self.rt.borrow_mut().take();
+     }
+ 
++    /// Stops the VM while the engine goes on: unmounts what it renders (its
++    /// cleanups run), then frees it. What the core, the network and the
++    /// animations held for it is released in the ops and requests taken
++    /// next ([`Host::take_ops`], [`Host::take_network`]). Never under a JS
++    /// entry.
++    pub fn retire(&self) {
++        self.guarded(Phase::Call, || {
++            self.cx.with(|cx| {
++                let unmounted = crate::dom::unmount_all(cx.as_raw().as_ptr());
++                self.report(&cx, unmounted.map_err(|_| rquickjs::Error::Exception));
++            });
++            self.run_jobs();
++        });
++        self.stop_work();
++    }
++
++    /// What `free` frees of an instance other than the first: with its
++    /// views taken off the root, its requests cancelled and what its
++    /// finalizers release queued.
++    fn free_instance(&self, free: impl FnOnce()) {
++        let rt = self.cx.with(|cx| {
++            let raw = cx.as_raw().as_ptr();
++            crate::dom::detach_root(raw);
++            let mut net = self.shared.net.borrow_mut();
++            for (id, _) in web::web(raw).fetches.iter() {
++                net.ops.push((*id, crate::net::FetchOp::Cancel));
++            }
++            // SAFETY: a live context.
++            unsafe { qjs::JS_GetRuntime(raw) }
++        });
++        crate::state::retire(rt, self.shared.clone(), free);
++    }
++
++    /// The id of the app's instance the VM runs.
++    pub fn instance(&self) -> u32 {
++        self.shared.instance.id
++    }
++
++    /// Moves what the app asked of its instances into `out`.
++    pub fn take_instance_requests(&self, out: &mut Vec<InstanceRequest>) {
++        out.append(&mut self.shared.instance_requests.borrow_mut());
++    }
++
++    /// Whether the app may ask for instances (it imported `Instances`).
++    pub fn uses_instances(&self) -> bool {
++        self.shared.instances_used.get()
++    }
++
++    /// Whether node `id` is this VM's.
++    pub fn owns(&self, id: NodeId) -> bool {
++        self.asks(|raw| crate::dom::owns(raw, id))
++    }
++
++    /// Whether `event` is for this VM: of a node of its, or the result of a
++    /// call it made.
++    pub fn owns_event(&self, event: &nsh_core::element::JsEvent) -> bool {
++        self.asks(|raw| crate::components::owns(raw, event))
++    }
++
++    /// Whether request `id` is this VM's.
++    pub fn owns_request(&self, id: RequestId) -> bool {
++        self.asks(|raw| web::web(raw).fetches.contains_key(&id))
++    }
++
++    /// Whether call `id` to the embedding app is this VM's.
++    pub fn owns_host_call(&self, id: u64) -> bool {
++        // SAFETY: the state of this host's context.
++        self.asks(|raw| unsafe { &(*crate::state::state(raw)).host_channel }.waits(id))
++    }
++
++    /// Whether an `import()` waits for chunk `id`.
++    pub fn wants_chunk(&self, id: &str) -> bool {
++        // SAFETY: the state of this host's context.
++        self.asks(|raw| unsafe { &(*crate::state::state(raw)).chunks }.waits(id))
++    }
++
++    /// `f` of the live context; false once the VM is gone.
++    fn asks(&self, f: impl FnOnce(*mut qjs::JSContext) -> bool) -> bool {
++        self.cx.is_live() && self.cx.with(|cx| f(cx.as_raw().as_ptr()))
++    }
++
+     /// What an error from a call means: an overrun budget or exhausted
+     /// memory get a message saying so (exhausted memory also stops the VM).
+     fn classify(&self, mut err: JsError) -> JsError {
+diff --git a/crates/nsh-js/src/host_channel.rs b/crates/nsh-js/src/host_channel.rs
+index 316e8ba..4f1bbe5 100644
+--- a/crates/nsh-js/src/host_channel.rs
++++ b/crates/nsh-js/src/host_channel.rs
+@@ -69,10 +69,15 @@ pub(crate) struct HostChannel {
+     inbox: RefCell<HostInbox>,
+     /// The calls waiting for the embedding app's answers, by id.
+     calls: RefCell<FxHashMap<u64, PendingCall>>,
+-    next_call: Cell<u64>,
++    pub(crate) next_call: Rc<Cell<u64>>,
+ }
+ 
+ impl HostChannel {
++    /// Whether call `id` waits here.
++    pub(crate) fn waits(&self, id: u64) -> bool {
++        self.calls.borrow().contains_key(&id)
++    }
++
+     /// Frees the listeners and the calls' promises (the state is
+     /// unregistered).
+     pub(crate) fn free_all(&self) {
+diff --git a/crates/nsh-js/src/instances.rs b/crates/nsh-js/src/instances.rs
+new file mode 100644
+index 0000000..fcc6df9
+--- /dev/null
++++ b/crates/nsh-js/src/instances.rs
+@@ -0,0 +1,159 @@
++//! Several instances of an app in one engine: each a VM ([`crate::Host`])
++//! of its own running the same bundle, with its own globals, modules,
++//! signals, timers and requests, all rendering into the one core. A desktop
++//! app gives a second main window its own state so, where `<Window>`
++//! shares the app's.
++//!
++//! The engine drives them (`nsh_engine`'s `Script`): JS only asks
++//! ([`InstanceRequest`], through `nsh/desktop`'s `Instances`), and the
++//! engine starts or stops the instance when no JS runs. What the VMs name
++//! to the core and the network (nodes, animations, calls, requests) is
++//! numbered by counters they share ([`Ids`]), so an id names one thing in
++//! the engine and tells whose it is.
++
++use std::{cell::Cell, ffi::c_int, rc::Rc};
++
++use rquickjs::qjs;
++
++use crate::{
++    dom,
++    reactive::{self, arg},
++};
++
++type JsValue = qjs::JSValue;
++type JsContext = qjs::JSContext;
++
++/// The ids the VMs of one engine give, each from one counter. A clone
++/// counts on with the same counters.
++#[derive(Clone, Debug)]
++pub struct Ids {
++    /// Even: the core gives odd ones.
++    pub(crate) node: Rc<Cell<u32>>,
++    pub(crate) animated_node: Rc<Cell<u32>>,
++    pub(crate) animation: Rc<Cell<u32>>,
++    pub(crate) composite: Rc<Cell<u32>>,
++    /// Calls of Rust functions and components' methods.
++    pub(crate) call: Rc<Cell<u32>>,
++    /// Menu items, tray items and global shortcuts.
++    pub(crate) menu: Rc<Cell<u32>>,
++    pub(crate) binding: Rc<Cell<u32>>,
++    pub(crate) platform: Rc<Cell<u32>>,
++    pub(crate) host_call: Rc<Cell<u64>>,
++    pub(crate) fetch: Rc<Cell<crate::net::RequestId>>,
++    /// Instances: the first is 0.
++    instance: Rc<Cell<u32>>,
++}
++
++impl Default for Ids {
++    fn default() -> Self {
++        let even = || Rc::new(Cell::new(2));
++        Ids {
++            node: even(),
++            animated_node: even(),
++            animation: even(),
++            composite: even(),
++            call: Rc::default(),
++            menu: Rc::default(),
++            binding: Rc::default(),
++            platform: Rc::default(),
++            host_call: Rc::default(),
++            fetch: Rc::default(),
++            instance: Rc::default(),
++        }
++    }
++}
++
++/// Which instance of the app a VM runs ([`crate::HostOptions::instance`]).
++#[derive(Clone, Debug, Default)]
++pub struct Instance {
++    /// Its id: 0 for the one the app started with.
++    pub id: u32,
++    /// What the instance that started it gave it.
++    pub data: Option<String>,
++}
++
++/// What an app asks of its instances, for the engine to do once no JS runs
++/// ([`crate::Host::take_instance_requests`]).
++#[derive(Clone, Debug)]
++pub enum InstanceRequest {
++    /// Start one.
++    Start(Instance),
++    /// Stop the one with this id.
++    Stop(u32),
++}
++
++/// `Instances`: this instance's `id` and `data`, and functions.
++pub(crate) fn instances(cx: *mut JsContext) -> JsValue {
++    let shared = dom::shared(cx);
++    shared.instances_used.set(true);
++    let instance = &shared.instance;
++    // SAFETY: a new object taking the values.
++    unsafe {
++        let o = qjs::JS_NewObject(cx);
++        qjs::JS_SetPropertyStr(cx, o, c"id".as_ptr(), qjs::JS_NewFloat64(instance.id as f64));
++        let data = match &instance.data {
++            Some(s) => qjs::JS_NewStringLen(cx, s.as_ptr().cast(), s.len() as _),
++            None => qjs::JS_UNDEFINED,
++        };
++        qjs::JS_SetPropertyStr(cx, o, c"data".as_ptr(), data);
++        let f = reactive::new_function(cx, c"start", start, 1);
++        qjs::JS_SetPropertyStr(cx, o, c"start".as_ptr(), f);
++        let f = reactive::new_function(cx, c"stop", stop, 1);
++        qjs::JS_SetPropertyStr(cx, o, c"stop".as_ptr(), f);
++        o
++    }
++}
++
++/// `Instances.start(data?)`.
++unsafe extern "C" fn start(
++    cx: *mut JsContext,
++    _this: JsValue,
++    argc: c_int,
++    argv: *mut JsValue,
++) -> JsValue {
++    let shared = dom::shared(cx);
++    let Some(ids) = shared.instance_ids.as_ref() else {
++        let _ = crate::web::js::type_error(
++            cx,
++            "Instances.start: this platform runs one instance of the app",
++        );
++        return qjs::JS_EXCEPTION;
++    };
++    let id = ids.instance.get() + 1;
++    ids.instance.set(id);
++    let data = dom::string_arg(cx, arg(argc, argv, 0));
++    shared
++        .instance_requests
++        .borrow_mut()
++        .push(InstanceRequest::Start(Instance { id, data }));
++    qjs::JS_NewFloat64(id as f64)
++}
++
++/// `Instances.stop(id?)`: this one without an id. The first instance is
++/// the app: it does not stop before the app.
++unsafe extern "C" fn stop(
++    cx: *mut JsContext,
++    _this: JsValue,
++    argc: c_int,
++    argv: *mut JsValue,
++) -> JsValue {
++    let shared = dom::shared(cx);
++    let v = arg(argc, argv, 0);
++    // SAFETY: an inline tag check, then a conversion of a number.
++    let id = unsafe {
++        if qjs::JS_IsNumber(v) {
++            let mut n = 0f64;
++            qjs::JS_ToFloat64(cx, &mut n, v);
++            n as u32
++        } else {
++            shared.instance.id
++        }
++    };
++    if id != 0 {
++        shared
++            .instance_requests
++            .borrow_mut()
++            .push(InstanceRequest::Stop(id));
++    }
++    qjs::JS_UNDEFINED
++}
+diff --git a/crates/nsh-js/src/keymap.rs b/crates/nsh-js/src/keymap.rs
+index eaa4a24..893f675 100644
+--- a/crates/nsh-js/src/keymap.rs
++++ b/crates/nsh-js/src/keymap.rs
+@@ -13,6 +13,7 @@
+ 
+ use std::{
+     cell::{Cell, RefCell},
++    rc::Rc,
+     sync::Arc,
+ };
+ 
+@@ -66,7 +67,7 @@ enum Scope {
+ #[derive(Default)]
+ pub(crate) struct Keymap {
+     bindings: RefCell<Vec<Binding>>,
+-    next: Cell<u32>,
++    pub(crate) next: Rc<Cell<u32>>,
+     /// The action keymap: the platform's defaults and the app's tables
+     /// (made on first use).
+     actions: RefCell<Option<ActionKeymap>>,
+@@ -87,6 +88,12 @@ struct ActionHandler {
+ /// stay below it).
+ const ACTION_IDS: u32 = 1 << 30;
+ 
++/// The first id of the actions this instance of the app sends: every
++/// instance hears the root's events, and knows its own by them.
++fn action_ids(cx: Ctx) -> u32 {
++    ACTION_IDS + ((crate::dom::shared(cx).instance.id % (1 << 10)) << 20)
++}
++
+ impl Keymap {
+     /// Frees the handlers (the state is unregistered).
+     pub(crate) fn free_all(&self) {
+@@ -468,10 +475,11 @@ fn send(cx: Ctx) -> R<()> {
+                 .collect()
+         })
+     };
++    let first = action_ids(cx);
+     let mut table: Vec<KeyBinding> = action_keys
+         .iter()
+         .enumerate()
+-        .map(|(i, key)| KeyBinding::new(ACTION_IDS + i as u32, *key, When::Auto, false))
++        .map(|(i, key)| KeyBinding::new(first + i as u32, *key, When::Auto, false))
+         .collect();
+     *k.action_keys.borrow_mut() = action_keys;
+     let bindings = keymap(cx).bindings.borrow();
+@@ -507,7 +515,8 @@ unsafe extern "C" fn on_key_command(
+     let run = || -> R<V> {
+         let id = js::to_number(cx, args.get(0))? as u32;
+         if id >= ACTION_IDS {
+-            return run_action(cx, id - ACTION_IDS);
++            // Another instance's is past the end of this one's keystrokes.
++            return run_action(cx, id.wrapping_sub(action_ids(cx)));
+         }
+         let found = keymap(cx)
+             .bindings
+diff --git a/crates/nsh-js/src/lib.rs b/crates/nsh-js/src/lib.rs
+index 283fa30..28c0d50 100644
+--- a/crates/nsh-js/src/lib.rs
++++ b/crates/nsh-js/src/lib.rs
+@@ -28,6 +28,7 @@ mod host;
+ mod host_channel;
+ mod hot;
+ mod i18n;
++mod instances;
+ mod keymap;
+ mod list;
+ mod modules;
+@@ -79,6 +80,7 @@ pub use crate::{
+     env::Release,
+     error::JsError,
+     host::{ErrorHandler, Host, HostOptions, LineExtentMeasurer, TextMeasurer},
++    instances::{Ids, Instance, InstanceRequest},
+     net::{FetchEvent, FetchOp, HttpBody, HttpHead, HttpRequest, NetworkQueue, RequestId},
+ };
+ 
+diff --git a/crates/nsh-js/src/platform_modules.rs b/crates/nsh-js/src/platform_modules.rs
+index ad690ee..6497ea9 100644
+--- a/crates/nsh-js/src/platform_modules.rs
++++ b/crates/nsh-js/src/platform_modules.rs
+@@ -41,7 +41,7 @@ pub(crate) struct PlatformModules {
+     back_progress: RefCell<Vec<(u32, JsValue)>>,
+     /// `host.on` listeners, in order (id, event, owned function).
+     host_listeners: RefCell<Vec<(u32, String, JsValue)>>,
+-    next: std::cell::Cell<u32>,
++    pub(crate) next: std::rc::Rc<std::cell::Cell<u32>>,
+     /// `nativeModule`'s objects, made once per specifier (owned).
+     host_modules: RefCell<Vec<(String, JsValue)>>,
+ }
+diff --git a/crates/nsh-js/src/reactive.rs b/crates/nsh-js/src/reactive.rs
+index a9d426a..417b7f3 100644
+--- a/crates/nsh-js/src/reactive.rs
++++ b/crates/nsh-js/src/reactive.rs
+@@ -1496,7 +1496,7 @@ mod tests {
+         let rt = Runtime::new().unwrap();
+         let cx = Context::full(&rt).unwrap();
+         cx.with(|cx| {
+-            crate::state::install(&cx, std::rc::Rc::default(), &[], Default::default());
++            crate::state::install(&cx, std::rc::Rc::default(), &[], Default::default(), &Default::default());
+             super::install_globals(&cx);
+             let out: String = cx
+                 .eval(format!(
+@@ -1980,7 +1980,7 @@ mod tests {
+             g.slots()
+         };
+         let before = cx.with(|cx| {
+-            crate::state::install(&cx, std::rc::Rc::default(), &[], Default::default());
++            crate::state::install(&cx, std::rc::Rc::default(), &[], Default::default(), &Default::default());
+             super::install_globals(&cx);
+             let before = live(cx.as_raw().as_ptr()).0;
+             let _: () = cx
+@@ -2007,7 +2007,7 @@ mod tests {
+         let rt = rquickjs::Runtime::new().unwrap();
+         let cx = rquickjs::Context::full(&rt).unwrap();
+         cx.with(|cx| {
+-            crate::state::install(&cx, std::rc::Rc::default(), &[], Default::default());
++            crate::state::install(&cx, std::rc::Rc::default(), &[], Default::default(), &Default::default());
+             super::install_globals(&cx);
+             let _: () = cx
+                 .eval(
+diff --git a/crates/nsh-js/src/state.rs b/crates/nsh-js/src/state.rs
+index c601463..d740a6f 100644
+--- a/crates/nsh-js/src/state.rs
++++ b/crates/nsh-js/src/state.rs
+@@ -48,6 +48,29 @@ thread_local! {
+     static STATES: RefCell<FxHashMap<usize, usize>> = RefCell::default();
+ }
+ 
++thread_local! {
++    /// Runtimes whose instance stops while the engine goes on: what their
++    /// finalizers release after [`uninstall`] still goes to the core.
++    static RETIRING: RefCell<Vec<(usize, Rc<Shared>)>> = const { RefCell::new(Vec::new()) };
++}
++
++/// Hands `f` the queues of runtime `rt` if it is retiring ([`retire`]).
++pub(crate) fn retiring(rt: *mut qjs::JSRuntime, f: impl FnOnce(&Shared)) {
++    RETIRING.with(|r| {
++        if let Some((_, shared)) = r.borrow().iter().find(|(p, _)| *p == rt as usize) {
++            f(shared);
++        }
++    });
++}
++
++/// Runs `free`, which frees `cx`'s state and runtime `rt`, with what the
++/// finalizers release queued in `shared`.
++pub(crate) fn retire(rt: *mut qjs::JSRuntime, shared: Rc<Shared>, free: impl FnOnce()) {
++    RETIRING.with(|r| r.borrow_mut().push((rt as usize, shared)));
++    free();
++    RETIRING.with(|r| r.borrow_mut().retain(|(p, _)| *p != rt as usize));
++}
++
+ /// The state of `cx`, set by [`install`] (callers project the part they
+ /// use, never a reference to the whole).
+ #[inline]
+@@ -70,6 +93,7 @@ pub(crate) fn install(
+     shared: Rc<Shared>,
+     ui_sets: &[Registry],
+     posts: nsh_core::element::Posts,
++    ids: &crate::instances::Ids,
+ ) {
+     let raw = cx.as_raw().as_ptr();
+     // SAFETY: registering classes on the context's runtime; the state is
+@@ -77,8 +101,8 @@ pub(crate) fn install(
+     unsafe {
+         let rt = qjs::JS_GetRuntime(raw);
+         let graph = crate::reactive::new_graph(raw);
+-        let dom = Dom::new(raw, shared);
+-        let state = Box::into_raw(Box::new(State {
++        let dom = Dom::new(raw, shared, ids);
++        let mut state = State {
+             graph,
+             dom,
+             env: Env::default(),
+@@ -89,7 +113,7 @@ pub(crate) fn install(
+             menus: Default::default(),
+             windows: Default::default(),
+             touches: Default::default(),
+-            animations: Default::default(),
++            animations: crate::animated::Animations::new(ids),
+             canvases: Default::default(),
+             web: Default::default(),
+             classes: crate::classes::Classes::new(posts),
+@@ -98,7 +122,14 @@ pub(crate) fn install(
+             host_channel: Default::default(),
+             chunks: Default::default(),
+             modules: ModuleTable::new(ui_sets),
+-        }));
++        };
++        state.components.calls = ids.call.clone();
++        state.menus.next = ids.menu.clone();
++        state.keymap.next = ids.binding.clone();
++        state.platform.next = ids.platform.clone();
++        state.host_channel.next_call = ids.host_call.clone();
++        state.web.next_fetch = ids.fetch.clone();
++        let state = Box::into_raw(Box::new(state));
+         qjs::JS_SetContextOpaque(raw, state as *mut c_void);
+         STATES.with(|m| m.borrow_mut().insert(rt as usize, state as usize));
+         crate::dom::init(raw);
+diff --git a/crates/nsh-js/src/web/fetch.rs b/crates/nsh-js/src/web/fetch.rs
+index 12397a2..acaa4e6 100644
+--- a/crates/nsh-js/src/web/fetch.rs
++++ b/crates/nsh-js/src/web/fetch.rs
+@@ -1334,8 +1334,9 @@ fn push_op(cx: Ctx, id: RequestId, op: FetchOp) {
+ 
+ fn next_id(cx: Ctx) -> RequestId {
+     let w = web(cx);
+-    w.next_fetch += 1;
+-    w.next_fetch
++    let id = w.next_fetch.get() + 1;
++    w.next_fetch.set(id);
++    id
+ }
+ 
+ /// Cancels and forgets the requests whose bodies were collected unread.
+diff --git a/crates/nsh-js/src/web/mod.rs b/crates/nsh-js/src/web/mod.rs
+index 3e6284a..dae4bf6 100644
+--- a/crates/nsh-js/src/web/mod.rs
++++ b/crates/nsh-js/src/web/mod.rs
+@@ -249,7 +249,7 @@ pub(crate) struct Web {
+     cached: Vec<V>,
+     /// The requests in flight.
+     pub(crate) fetches: rustc_hash::FxHashMap<crate::net::RequestId, fetch::Inflight>,
+-    pub(crate) next_fetch: crate::net::RequestId,
++    pub(crate) next_fetch: std::rc::Rc<std::cell::Cell<crate::net::RequestId>>,
+     /// What relative request URLs resolve against ([`crate::HostOptions`]
+     /// `base_url`).
+     pub(crate) base_url: Option<::url::Url>,

@@ -18,6 +18,7 @@ import { useContext } from "react";
 
 import { focusChatInput } from "@/components/chat/composer/editor/dom";
 
+import { desktopBridge } from "../../desktop";
 import { TYPING_KEYS } from "../../lib/typing-keys";
 import { redirectKeyToComposer } from "../composer/composer-key-redirect";
 import { ThemeSystemContext } from "@/contexts/theme-system-context";
@@ -122,7 +123,8 @@ const draftHere = () => {
   return sessionId && directory ? { directoryOverride: directory } : undefined;
 };
 
-type GlobalShortcutHandlers = Readonly<Record<(typeof GLOBAL_SHORTCUT_IDS)[number], ShortcutHandler>>;
+type GlobalShortcutId = (typeof GLOBAL_SHORTCUT_IDS)[number];
+type GlobalShortcutHandlers = Readonly<Record<GlobalShortcutId, ShortcutHandler>>;
 
 function globalShortcutHandlers(cycleTheme: ShortcutHandler): GlobalShortcutHandlers {
   return {
@@ -207,6 +209,11 @@ function globalShortcutHandlers(cycleTheme: ShortcutHandler): GlobalShortcutHand
         openOrToggleLeadDraft(draftHere());
       });
     },
+    new_mini_chat: () => {
+      const bridge = desktopBridge();
+      if (!bridge?.commands.has("desktop_open_draft_mini_chat_window")) return false;
+      void bridge.invoke("desktop_open_draft_mini_chat_window", { directory: "", projectId: "" });
+    },
     cycle_theme: cycleTheme,
     // React's handleSettingsShortcut without its VS Code exception.
     open_settings: () => {
@@ -278,6 +285,7 @@ export const GLOBAL_SHORTCUT_IDS = [
   "new_chat",
   "new_chat_worktree",
   "new_lead",
+  "new_mini_chat",
   "cycle_theme",
   "open_settings",
   "toggle_sidebar",
@@ -300,8 +308,13 @@ const typedKey = (character: string, shift: boolean): KeyEvent => ({
   modifiers: { control: false, alt: false, shift, platform: false, altGraph: false },
 });
 
+export const MINI_CHAT_SHORTCUT_IDS: readonly GlobalShortcutId[] = [
+  "focus_input", "new_mini_chat", "new_chat", "open_model_selector", "cycle_thinking_variant", "cycle_favorite_model_forward",
+  "cycle_favorite_model_backward", "toggle_dictation",
+];
+
 /** Registers the global shortcuts for the app window's lifetime: mount it once, off phones. */
-export function GlobalShortcuts() {
+export function GlobalShortcuts(props: { ids?: readonly GlobalShortcutId[] }) {
   const themeSystem = useHook(() => useContext(ThemeSystemContext));
   const cycleTheme: ShortcutHandler = () => {
     const theme = untracked(themeSystem);
@@ -310,7 +323,7 @@ export function GlobalShortcuts() {
   };
   const handlers = globalShortcutHandlers(cycleTheme);
   const stops: (() => void)[] = [];
-  for (const id of GLOBAL_SHORTCUT_IDS) stops.push(shortcutRegistry.register(id, handlers[id]));
+  for (const id of props.ids ?? GLOBAL_SHORTCUT_IDS) stops.push(shortcutRegistry.register(id, handlers[id]));
   // React's input redirect (hooks/useKeyboardShortcuts → inputRedirect.redirectKey): a printable character
   // typed while no text field holds the keyboard belongs to the composer, wherever the press landed. The
   // keymap has no wildcard binding, so the characters that type are bound one by one; `notEditing` keeps

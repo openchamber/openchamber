@@ -5,6 +5,7 @@
 
 use nsh_core::prelude::*;
 
+mod app_window;
 mod code_fence;
  mod collation;
 mod composer_language;
@@ -38,6 +39,7 @@ mod text_probe;
 pub mod transcript;
 mod web_file_download;
 
+pub use app_window::{AppWindows, WindowMessage};
 pub use collation::Collation;
 pub use composer_language::{Chip, ComposerLanguage, LanguageContext, Reading, Segment, SessionLink};
 pub use compression::{Compression, CompressionCodec};
@@ -81,6 +83,7 @@ fn native(registry: &mut Registry) {
         .module::<Native>()
         .module::<Collation>()
         .module::<DesktopNative>()
+        .module::<AppWindows>()
         .module::<KeepAwake>()
         .module::<Microphone>()
         .module::<SystemIdle>()

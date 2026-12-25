@@ -1,6 +1,7 @@
 import { computed, effect, platform, signal, Text, View } from "nsh";
 import type { JSX } from "nsh";
 
+import { isMiniChatWindow } from "@/lib/miniChatWindow";
 import { REWIND_MODES } from "@/components/chat/message/rewindModes";
 import type { Session } from "@/lib/opencode/model";
 import type { PendingSteerAction } from "@/sync/pending-steer-actions";
@@ -229,7 +230,7 @@ export function TranscriptRowActions(props: {
   timestamp?: string;
   answerTimestamp?: () => string;
   selected: boolean | null;
-  onSelect: () => void;
+  onSelect?: () => void;
   copyIdentity: string;
   onCopy?: (inline: boolean) => Promise<boolean>;
   onCopyLink?: () => void;
@@ -291,7 +292,7 @@ export function TranscriptRowActions(props: {
     isFooterTTSPlaying: props.readAloud?.playing ?? false,
     playFooterTTS: () => undefined,
     stopFooterTTS: () => undefined,
-    isMiniChatSurface: false,
+    isMiniChatSurface: isMiniChatWindow(),
     isReviewSessionView: false,
     onCopyLink: props.onCopyLink,
     shareTurnAsImage: props.image?.share,
@@ -333,7 +334,7 @@ export function TranscriptRowActions(props: {
         {props.prompt ? (
           <>
             {props.onSnippet ? sheetRow("hashtag", t("snippets.quickCreate.action"), props.onSnippet) : null}
-            {sheetRow("checkbox-multiple", t("chat.messageSelection.action"), props.onSelect)}
+            {props.onSelect ? sheetRow("checkbox-multiple", t("chat.messageSelection.action"), props.onSelect) : null}
           </>
         ) : answerMoreItems().filter(({ id }) => id !== "pin-context" && id !== "fork-from-here" && id !== "fork").map((action) => (
           <MobileSheetRow
@@ -414,7 +415,7 @@ export function TranscriptRowActions(props: {
                   <DropdownMenuItem class={MENU_ITEM} icon={icon} label={t(label)} disabled={props.steer?.pending} onSelect={() => void props.steer?.run(action)} />
                 )) : null}
                 {props.onSnippet ? <DropdownMenuItem class={MENU_ITEM} icon="hashtag" label={t("snippets.quickCreate.action")} onSelect={props.onSnippet} /> : null}
-                <DropdownMenuItem class={MENU_ITEM} icon="checkbox-multiple" label={t("chat.messageSelection.action")} onSelect={props.onSelect} />
+                {props.onSelect ? <DropdownMenuItem class={MENU_ITEM} icon="checkbox-multiple" label={t("chat.messageSelection.action")} onSelect={props.onSelect} /> : null}
                 {props.onPin ? <DropdownMenuItem class={MENU_ITEM} icon={pinIcon()} label={pinLabel()} disabled={pinPending()} onSelect={() => void pin()} /> : null}
                 {props.onFork ? <DropdownMenuItem class={MENU_ITEM} icon="git-branch" label={t("chat.messageBody.actions.fork")} onSelect={() => void props.onFork?.()} /> : null}
                 {props.onRevert && touch ? REWIND_MODES.map(({ label, files }) => (

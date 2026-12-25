@@ -1,11 +1,15 @@
 import { appInfo, Notifications, UrlScheme, openUrl } from "nsh";
 import { AlertDialog } from "nsh/base";
-import { BrowserNative, DesktopHosts, DesktopNative, DesktopOpenIn, DesktopSsh } from "openchamber-native";
+import { BrowserNative, DesktopHosts, DesktopNative, DesktopSsh } from "openchamber-native";
 import { Application, Menu, focusedWindow, windows } from "nsh/desktop";
 import type { MenuItem, WindowRef } from "nsh/desktop";
 import { z } from "zod";
 
 import { externalUrl } from "./external-url";
+import { NativeEvents } from "./native-events";
+import { DesktopNotifications, notificationInputSchema, trackerItemTarget, type NotificationInput, type TrackerItemTarget } from "./notifications";
+import type { OtherWindows } from "./other-windows";
+import type { WindowLink } from "./window-link";
 import {
   INSTALL_LINK_TYPES,
   NOTIFICATION_LINK_TYPE,
@@ -20,7 +24,6 @@ import {
   sessionLinkForNotification,
   type SessionLinkTarget,
   type WorkflowRunTarget,
-  workflowRunLink,
   workflowRunLinkTarget,
   deepLinkScheme,
   setDeepLinkScheme,
@@ -28,7 +31,6 @@ import {
 import { applicationMenu, normalizeMenuLocale, type MenuShortcuts } from "./menu";
 import type { MenuLocale } from "./menu-labels.generated";
 import { TrayController, type TrayAction, type TraySnapshot } from "./tray";
-import { browserAuthRequestSchema, browserOpenTabSchema } from "./browser";
 import { pairingPrompt, parsePairingLink } from "./pairing-link";
 import { DesktopHotkeys, type MiniChatTarget } from "./hotkeys";
 import { IdleUpdateQueue, type UpdateIdleState } from "./idle-update";
@@ -57,10 +59,14 @@ export type DesktopShellOptions = {
   sessionLinkFallbackMs?: number | null;
   tray?: boolean;
   trayMiniChat?: boolean;
-  companionWindows?: readonly string[];
+  link?: WindowLink;
   deepLinkScheme?: string;
   deferAutoUpdates?: boolean;
 };
+
+type WindowSummary = { snapshot: TraySnapshot; badge: number };
+
+export type WindowAction = "focus" | "hide" | "close" | "minimize" | "toggleMaximized" | "toggleFullScreen";
 
 type Listener = (event: DesktopEvent) => void;
 
@@ -70,16 +76,6 @@ export type HostAction = { type: "pairing"; link: string } | { type: "host"; hos
 
 const hostsSchema = z.looseObject({ hosts: z.array(z.looseObject({ id: z.string() })).catch([]) });
 const REMOTE_MACHINES_REFUSAL = "Your organization's policy turns off other machines on this computer. An administrator can allow them with \"remoteMachines\": true in the policy file.";
-
-export type TrackerItemTarget = { url: string; directory: string | null; runtimeKey: string };
-
-function trackerItemTarget(itemUrl: string, directory: string | null, runtimeKey: string): TrackerItemTarget | null {
-  const parsed = z.url({ protocol: /^https?$/ }).safeParse(itemUrl.trim());
-  if (!parsed.success) return null;
-  const url = new URL(parsed.data);
-  if (url.username || url.password) return null;
-  return { url: url.href, directory: directory?.trim() || null, runtimeKey };
-}
 
 export type HostWindowTarget = {
   hostId?: string;
@@ -93,33 +89,7 @@ export type HostWindowTarget = {
 export type SupportedSetting = { supported: boolean; enabled: boolean };
 
 const MAIN = "main";
-const BROWSER_SIGN_IN_TIMEOUT_MS = 5 * 60_000;
-const jsonValue = z.json();
-const NOTIFICATION_DEDUPE_MS = 5000;
-
-const optionalText = z.string().trim().optional().catch(undefined);
-
-const notificationSchema = z.object({
-  title: optionalText,
-  body: z.string().optional().catch(undefined),
-  sessionId: optionalText,
-  runtimeKey: optionalText,
-  messageId: optionalText,
-  tag: optionalText,
-  kind: optionalText,
-  workflowRunId: optionalText,
-  directory: optionalText,
-  itemUrl: optionalText,
-  requireHidden: z.boolean().optional().catch(undefined),
-  require_hidden: z.boolean().optional().catch(undefined),
-});
-
-export const notificationInputSchema = z.looseObject({ payload: z.unknown().optional() }).catch({}).transform((input) => {
-  const nested = z.looseObject({}).safeParse(input.payload);
-  return notificationSchema.parse(nested.success ? { ...input, ...nested.data } : input);
-});
-
-export type NotificationInput = z.infer<typeof notificationInputSchema>;
+const MINI_CHAT_ACTIONS = new Set(["new-session", "copy"]);
 
 export class DesktopShell {
   readonly platform: DesktopPlatform;
@@ -129,10 +99,6 @@ export class DesktopShell {
   private readonly pendingLinks: DeepLink[] = [];
   private sessionLinksAsked = false;
   private sessionLinkTimer: ReturnType<typeof setTimeout> | null = null;
-  private readonly notificationClaims = new Map<string, number>();
-  private readonly notificationsBySession = new Map<string, string[]>();
-  private notificationSerial = 0;
-  private badge = 0;
   private menuLocale: MenuLocale = "en";
   private menuShortcuts: MenuShortcuts = {};
   private menuOffer: { offered: ReadonlySet<string>; appItems: readonly MenuItem[] } | null = null;
@@ -141,7 +107,8 @@ export class DesktopShell {
   private pendingWorkflowRun: { target: WorkflowRunTarget; at: number } | null = null;
   private pendingTrackerItem: { target: TrackerItemTarget; at: number } | null = null;
   private readonly pendingHostActions: HostAction[] = [];
-  private readonly trackerByNotification = new Map<string, TrackerItemTarget>();
+  private readonly notifications = new DesktopNotifications();
+  readonly nativeEvents = new NativeEvents((event, detail) => this.emitAll(event, detail));
   private readonly closeTabTargets = new Set<string>();
   private readonly modesBeforeFullScreen = new Map<string, "normal" | "maximized">();
   readonly hotkeys: DesktopHotkeys;
@@ -154,7 +121,12 @@ export class DesktopShell {
     progress: (detail) => this.emitAll("openchamber:update-progress", detail),
     downloaded: (version) => this.emitAll("openchamber:update-downloaded", { version }),
   });
-  private trayListening = false;
+  private others: OtherWindows | null = null;
+  private readonly uiReady = new Set<string>();
+  private readonly summaries = new Map<string, WindowSummary>();
+  private readonly waitingForWindow: { event: string; detail: DesktopValue | undefined }[] = [];
+  private mainClosed = false;
+  private lastFocused = MAIN;
   private minimizeToTray: boolean | undefined;
   private traySetting: Promise<boolean> | null = null;
   private readonly closingWindows = new Map<string, Promise<void>>();
@@ -174,6 +146,7 @@ export class DesktopShell {
       () => void this.restart(),
       (payload) => void this.notify(MAIN, notificationInputSchema.parse({ payload })),
       (method) => this.answerServer(method),
+      () => this.focusedId() !== null,
     );
     this.idleUpdate = new IdleUpdateQueue({
       readIdle: options.readUpdateIdle ?? (() => this.server.updateIdle()),
@@ -184,7 +157,15 @@ export class DesktopShell {
         await this.updater.installAndRestart();
       },
     });
-    this.hotkeys = new DesktopHotkeys({ mainWindow: () => this.mainWindow(), openMiniChat: options.openMiniChat ?? null });
+    this.hotkeys = new DesktopHotkeys({
+      mainWindow: () => this.mainWindow(),
+      openMiniChat: options.openMiniChat ?? null,
+      toggleMiniChat: () => this.others?.toggleMiniChat() ?? false,
+    });
+  }
+
+  get link(): WindowLink | null {
+    return this.options.link ?? null;
   }
 
   get openMiniChat() {
@@ -199,7 +180,6 @@ export class DesktopShell {
     return this.options.openHostWindow ?? null;
   }
 
-
   start(): () => void {
     this.stops.push(UrlScheme.on("open", ({ url }) => this.openLinks([url])));
     this.stops.push(Notifications.on("press", ({ id }) => this.pressNotification(id)));
@@ -207,7 +187,7 @@ export class DesktopShell {
       if (linksFromLaunchArgs(args).length === 0) this.revealMainWindow();
     }));
     this.stops.push(Application.on("reopen", () => {
-      this.revealMainWindow();
+      if (!this.others?.act(this.lastFocused, "focus")) this.revealMainWindow();
     }));
     if (!this.options.deferAutoUpdates) this.startAutoUpdates();
     if (this.platform !== "macos" && !appInfo().development) {
@@ -220,8 +200,7 @@ export class DesktopShell {
       this.stops.push(Application.on("lastWindowClosed", () => { void this.requestQuit(false, false); }));
     }
     if (BrowserNative.engineDrafts()) {
-      void this.relayBrowserSignIns();
-      void this.relayBrowserTabs();
+      this.nativeEvents.relayBrowser();
       void BrowserNative.restrictSpacePreviews().catch((error: Error) => console.warn(`[desktop] space previews: ${error.message}`));
     }
     void this.hotkeys.apply();
@@ -250,6 +229,7 @@ export class DesktopShell {
   }
 
   emit(windowId: string, event: string, detail?: DesktopValue): void {
+    if (this.others?.emit(windowId, event, detail)) return;
     for (const listener of [...(this.listeners.get(windowId)?.get(event) ?? [])]) {
       try {
         listener({ payload: detail });
@@ -262,17 +242,76 @@ export class DesktopShell {
 
   emitAll(event: string, detail?: DesktopValue): void {
     for (const window of windows()) this.emit(window.id, event, detail);
+    for (const id of this.others?.ids() ?? []) this.emit(id, event, detail);
+  }
+
+  otherWindows(create: () => OtherWindows): OtherWindows {
+    this.others ??= create();
+    return this.others;
+  }
+
+  focusedId(): string | null {
+    return focusedWindow()?.id ?? this.others?.focusedId() ?? null;
+  }
+
+  focusChanged(windowId: string, focused: boolean): void {
+    if (focused) this.lastFocused = windowId;
+    if (this.link) this.link.focusChanged(focused);
+    else void this.server.pushFocus();
+  }
+
+  private primaryId(): string | null {
+    return this.mainWindow() && !this.mainClosed ? MAIN : this.others?.appWindowId() ?? null;
+  }
+
+  isPrimary(windowId: string): boolean {
+    return windowId === this.primaryId();
+  }
+
+  private toPrimary(event: string, detail?: DesktopValue): void {
+    const target = this.primaryId();
+    if (target === MAIN || (target && this.uiReady.has(target))) this.emit(target, event, detail);
+    else if (this.mainClosed) this.waitingForWindow.push({ event, detail });
+    else this.emit(MAIN, event, detail);
   }
 
   mainWindow(): WindowRef | null {
     return windows().find((window) => window.id === MAIN) ?? null;
   }
 
-  revealMainWindow(): WindowRef | null {
-    const target = this.mainWindow() ?? windows()[0] ?? null;
-    if (target) target.focus();
-    else this.openBackgroundWindow?.();
-    return target;
+  revealMainWindow(): boolean {
+    const target = this.primaryId() ?? windows()[0]?.id;
+    if (target) this.act(target, "focus");
+    else if (this.openBackgroundWindow) this.openBackgroundWindow();
+    else if (this.mainClosed && this.options.openAppWindow) this.options.openAppWindow();
+    else return false;
+    return true;
+  }
+
+  focusMainWindow(event: string | null, detail: DesktopValue): boolean {
+    if (event) this.toPrimary(event, detail);
+    return this.revealMainWindow();
+  }
+
+  act(windowId: string, action: WindowAction): void {
+    if (this.others?.act(windowId, action)) return;
+    const window = windows().find((entry) => entry.id === windowId);
+    if (!window) return;
+    const mode = window.state()?.mode;
+    switch (action) {
+      case "focus": window.focus(); return;
+      case "hide": window.hide(); return;
+      case "close": void this.closeWindow(window); return;
+      case "minimize": window.minimize(); return;
+      case "toggleMaximized": window.setMode(mode === "maximized" ? "normal" : "maximized"); return;
+      case "toggleFullScreen":
+        if (mode === "fullScreen") {
+          window.setMode(this.modesBeforeFullScreen.get(windowId) ?? "normal");
+        } else {
+          this.modesBeforeFullScreen.set(windowId, mode === "maximized" ? mode : "normal");
+          window.setMode("fullScreen");
+        }
+    }
   }
 
   keepBackgroundWindowAvailable(open: () => void): void {
@@ -303,6 +342,20 @@ export class DesktopShell {
     this.closeTabTargets.delete(windowId);
     this.modesBeforeFullScreen.delete(windowId);
     this.listeners.delete(windowId);
+    this.uiReady.delete(windowId);
+    if (windowId === MAIN) this.mainClosed = true;
+    this.summaries.delete(windowId);
+    const primary = this.primaryId();
+    if (primary === null) this.sessionLinksAsked = false;
+    const summary = primary === null ? undefined : this.summaries.get(primary);
+    if (primary && summary) void this.windowSummary(primary, summary);
+  }
+
+  async windowSummary(windowId: string, summary: WindowSummary): Promise<void> {
+    this.summaries.set(windowId, summary);
+    if (!this.isPrimary(windowId)) return;
+    this.updateTray(summary.snapshot);
+    await this.setBadge(summary.badge);
   }
 
   canOpenAppWindow(): boolean {
@@ -314,6 +367,7 @@ export class DesktopShell {
   }
 
   mainWindowLoaded(): void {
+    this.mainClosed = false;
     if (this.sessionLinksAsked || this.sessionLinkTimer || this.options.sessionLinkFallbackMs === null) return;
     this.sessionLinkTimer = setTimeout(() => {
       this.sessionLinkTimer = null;
@@ -327,10 +381,10 @@ export class DesktopShell {
       const link = parseDeepLink(raw);
       if (!link) continue;
       const waitsForUi = link.type === "session" || INSTALL_LINK_TYPES.has(link.type);
-      if (this.mainWindow() && (!waitsForUi || this.sessionLinksAsked)) this.dispatchLink(link);
+      if (this.primaryId() && (!waitsForUi || this.sessionLinksAsked)) this.dispatchLink(link);
       else this.pendingLinks.push(link);
     }
-    if (!this.mainWindow()) this.revealMainWindow();
+    if (!this.primaryId()) this.revealMainWindow();
   }
 
   takePendingSessionLinks(): SessionLinkTarget[] {
@@ -376,7 +430,7 @@ export class DesktopShell {
     }
     if (link.type === "session" && link.value) {
       this.revealMainWindow();
-      this.emit(MAIN, "openchamber:open-session", sessionDeepLinkTarget(link));
+      this.toPrimary("openchamber:open-session", sessionDeepLinkTarget(link));
       return;
     }
     if (link.type === NOTIFICATION_LINK_TYPE) {
@@ -410,58 +464,37 @@ export class DesktopShell {
       if (!target) return;
       this.pendingWorkflowRun = { target, at: Date.now() };
       this.revealMainWindow();
-      this.emit(MAIN, "openchamber:workflow-run-waiting");
+      this.toPrimary("openchamber:workflow-run-waiting");
       return;
     }
     if (INSTALL_LINK_TYPES.has(link.type)) {
       const url = installLinkUrl(link);
       if (!url) return;
       this.revealMainWindow();
-      this.emit(MAIN, installLinkEvent(link.type), { url });
+      this.toPrimary(installLinkEvent(link.type), { url });
       return;
     }
     console.warn(`[desktop] deep link not handled in this build: ${link.type}`);
   }
 
   async notify(windowId: string, payload: NotificationInput): Promise<void> {
-    if ((payload.requireHidden ?? payload.require_hidden) && focusedWindow() !== null) return;
-    if (!this.claimNotification(payload)) return;
-    const sessionId = payload.sessionId ?? "";
-    const runtimeKey = payload.runtimeKey || this.runtimeKeys.get(windowId) || "";
-    this.notificationSerial += 1;
-    const workflowRunId = payload.workflowRunId ?? "";
-    const directory = payload.directory ?? "";
-    const link = sessionId
-      ? sessionLinkForNotification({ sessionId, runtimeKey, messageId: payload.messageId })
-      : workflowRunId && directory ? workflowRunLink({ runId: workflowRunId, directory, runtimeKey }) : "";
-    const id = `${this.notificationSerial}|${link}`;
-    const tracker = sessionId ? null : trackerItemTarget(payload.itemUrl ?? "", directory || null, runtimeKey || "local");
-    if (tracker) {
-      this.trackerByNotification.set(id, tracker);
-      for (const key of [...this.trackerByNotification.keys()].slice(0, -50)) this.trackerByNotification.delete(key);
-    }
-    const shown = await Notifications.show({ id, title: payload.title || "OpenChamber", body: payload.body ?? "", silent: false });
-    if (shown && sessionId) this.notificationsBySession.set(sessionId, [...(this.notificationsBySession.get(sessionId) ?? []), id]);
+    if ((payload.requireHidden ?? payload.require_hidden) && this.focusedId() !== null) return;
+    await this.notifications.show(payload, payload.runtimeKey || this.runtimeKeys.get(windowId) || "");
   }
 
-  async setBadge(count: number): Promise<void> {
-    if (count === this.badge) return;
-    this.badge = count;
-    await Notifications.setBadge(count);
+  setBadge(count: number): Promise<void> {
+    return this.notifications.setBadge(count);
   }
 
   async clearSessionNotifications(sessionId: string): Promise<void> {
     this.server.removeHelperNotifications(sessionId);
-    const ids = this.notificationsBySession.get(sessionId);
-    if (!ids) return;
-    this.notificationsBySession.delete(sessionId);
-    await Promise.all(ids.map((id) => Notifications.close(id)));
+    await this.notifications.clear(sessionId);
   }
 
   private openTrackerItem(target: TrackerItemTarget): void {
     this.pendingTrackerItem = { target, at: Date.now() };
     this.revealMainWindow();
-    this.emit(MAIN, "openchamber:tracker-item-waiting");
+    this.toPrimary("openchamber:tracker-item-waiting");
   }
 
   private async answerServer(method: ServerRequestMethod): Promise<DesktopValue> {
@@ -516,7 +549,7 @@ export class DesktopShell {
   private queueHostAction(action: HostAction): void {
     this.pendingHostActions.push(action);
     if (this.pendingHostActions.length > 8) this.pendingHostActions.shift();
-    this.emit(MAIN, "openchamber:host-actions-ready");
+    this.toPrimary("openchamber:host-actions-ready");
   }
 
   windowRuntimeKey(windowId: string): string {
@@ -541,35 +574,22 @@ export class DesktopShell {
   }
 
   private pressNotification(id: string): void {
-    const tracker = this.trackerByNotification.get(id);
+    const tracker = this.notifications.takeTracker(id);
     if (tracker) {
-      this.trackerByNotification.delete(id);
       this.openTrackerItem(tracker);
       return;
     }
     const link = id.slice(id.indexOf("|") + 1);
-    for (const [sessionId, ids] of this.notificationsBySession) {
-      const left = ids.filter((entry) => entry !== id);
-      if (left.length) this.notificationsBySession.set(sessionId, left);
-      else this.notificationsBySession.delete(sessionId);
-    }
+    this.notifications.pressed(id);
     if (link) this.openLinks([link]);
     else this.revealMainWindow();
   }
 
-  private claimNotification(payload: NotificationInput): boolean {
-    const key = payload.tag || [payload.sessionId, payload.kind, payload.title, payload.body?.trim()].filter(Boolean).join("|");
-    if (!key) return true;
-    const now = Date.now();
-    for (const [claimKey, at] of this.notificationClaims) {
-      if (now - at > NOTIFICATION_DEDUPE_MS) this.notificationClaims.delete(claimKey);
-    }
-    if (now - (this.notificationClaims.get(key) ?? 0) < NOTIFICATION_DEDUPE_MS) return false;
-    this.notificationClaims.set(key, now);
-    return true;
-  }
-
   async restart(): Promise<void> {
+    if (this.link) {
+      await this.link.call("desktop_restart", {});
+      return;
+    }
     const update = this.updater.hasDownloaded();
     await this.prepareForQuit(update);
     if (update) {
@@ -586,6 +606,12 @@ export class DesktopShell {
     return download.finally(() => this.downloads.delete(download));
   }
 
+  async flushForQuit(): Promise<void> {
+    this.quitting.abort();
+    await flushDesktopState();
+    await desktopCleanupDeadline(Promise.allSettled(this.downloads));
+  }
+
   private prepareForQuit(updatePending: boolean): Promise<void> {
     this.quitPreparation ??= Promise.resolve().then(async () => {
       this.idleUpdate.stop();
@@ -596,6 +622,7 @@ export class DesktopShell {
       } catch (error) {
         console.warn("[desktop] could not release keep-awake:", error);
       }
+      await this.others?.flush();
       await flushDesktopState().catch((error) => console.warn("[desktop] could not flush desktop state:", error));
       await Promise.allSettled([
         desktopCleanupDeadline(Promise.allSettled(this.downloads)),
@@ -707,55 +734,6 @@ export class DesktopShell {
     window.close();
   }
 
-  private appsRefresh: Promise<void> | null = null;
-
-  refreshInstalledApps(apps: readonly string[]): void {
-    this.appsRefresh ??= DesktopOpenIn.refreshApps(JSON.stringify(apps))
-      .then((found) => this.emitAll("openchamber:installed-apps-updated", jsonValue.parse(JSON.parse(found))))
-      .catch((error: Error) => console.warn(`[desktop] app discovery failed: ${error.message}`))
-      .finally(() => {
-        this.appsRefresh = null;
-      });
-  }
-
-  private async relayBrowserTabs(): Promise<void> {
-    for (;;) {
-      const request = browserOpenTabSchema.safeParse(JSON.parse(await BrowserNative.nextOpenTabRequest()));
-      if (request.success) this.emitAll("openchamber:browser-panel-open-tab", request.data);
-    }
-  }
-
-  private async relayBrowserSignIns(): Promise<void> {
-    for (;;) {
-      const request = browserAuthRequestSchema.safeParse(JSON.parse(await BrowserNative.nextAuthRequest()));
-      if (!request.success) continue;
-      this.emitAll("openchamber:browser-panel-auth-request", request.data);
-      const { requestId } = request.data;
-      setTimeout(() => void BrowserNative.respondAuth(requestId, null, null).catch(() => false), BROWSER_SIGN_IN_TIMEOUT_MS);
-    }
-  }
-
-  watchSsh(id: string): void {
-    let last = "";
-    let polls = 0;
-    const statusSchema = z.array(z.looseObject({ phase: z.string() }));
-    const tick = () => {
-      polls += 1;
-      const list = statusSchema.safeParse(JSON.parse(DesktopSsh.status(id)));
-      const status = list.success ? list.data[0] : undefined;
-      if (status) {
-        const key = JSON.stringify({ ...status, updatedAtMs: 0 });
-        if (key !== last) {
-          last = key;
-          this.emitAll("openchamber:ssh-instance-status", jsonValue.parse(status));
-        }
-        if (status.phase === "error" || status.phase === "idle" || polls > 1200) return;
-      }
-      setTimeout(tick, status?.phase === "ready" ? 10_000 : 1_000);
-    };
-    tick();
-  }
-
   trayEnabled(): boolean {
     return this.options.tray !== false;
   }
@@ -774,14 +752,16 @@ export class DesktopShell {
     this.tray?.setLocale(locale);
   }
 
-  trayActionsReady(): void {
-    this.trayListening = true;
+  uiListens(windowId: string): void {
+    this.uiReady.add(windowId);
+    if (!this.isPrimary(windowId)) return;
+    for (const { event, detail } of this.waitingForWindow.splice(0)) this.emit(windowId, event, detail);
     for (const action of this.deferredTrayActions.splice(0)) this.runTrayAction(action);
   }
 
   runTrayAction(action: TrayAction): void {
     const needsUi = action.type === "respond-permission" || action.type === "new-session" || action.type === "new-mini-chat";
-    if (needsUi && !this.trayListening) {
+    if (needsUi && !this.uiReady.has(this.primaryId() ?? MAIN)) {
       this.deferredTrayActions.push(action);
       this.revealMainWindow();
       return;
@@ -805,18 +785,23 @@ export class DesktopShell {
         return;
       case "respond-permission":
         this.revealMainWindow();
-        this.emit(MAIN, "openchamber:tray-action", action);
+        this.toPrimary("openchamber:tray-action", action);
         return;
       case "new-mini-chat":
         this.showMiniChat();
         return;
       case "focus-session":
-        if (action.sessionId) this.emit(MAIN, "openchamber:open-session", { sessionId: action.sessionId, directory: action.directory });
+        if (action.sessionId && this.others?.isMiniChat(this.lastFocused)) {
+          this.act(this.lastFocused, "focus");
+          this.emit(this.lastFocused, "openchamber:open-session", { sessionId: action.sessionId, directory: action.directory });
+          return;
+        }
+        if (action.sessionId) this.toPrimary("openchamber:open-session", { sessionId: action.sessionId, directory: action.directory });
         this.revealMainWindow();
         return;
       case "new-session":
         this.revealMainWindow();
-        this.emit(MAIN, "openchamber:open-draft-session", { directory: "", projectId: "" });
+        this.toPrimary("openchamber:open-draft-session", { directory: "", projectId: "" });
     }
   }
 
@@ -850,26 +835,13 @@ export class DesktopShell {
         newWindow: () => this.openAppWindow(),
         closeTabOrWindow: () => {
           const target = this.menuTarget();
-          if (target && this.closeTabTargets.has(target.id)) this.emit(target.id, "openchamber:close-tab");
-          else if (target) void this.closeWindow(target);
+          if (target && this.closeTabTargets.has(target)) this.emit(target, "openchamber:close-tab");
+          else if (target) this.act(target, "close");
         },
         linuxWindow: this.platform === "linux" ? {
-          minimize: () => this.menuTarget()?.minimize(),
-          toggleMaximized: () => {
-            const target = this.menuTarget();
-            if (target) target.setMode(target.state()?.mode === "maximized" ? "normal" : "maximized");
-          },
-          toggleFullScreen: () => {
-            const target = this.menuTarget();
-            if (!target) return;
-            const mode = target.state()?.mode;
-            if (mode === "fullScreen") {
-              target.setMode(this.modesBeforeFullScreen.get(target.id) ?? "normal");
-            } else {
-              this.modesBeforeFullScreen.set(target.id, mode === "maximized" ? mode : "normal");
-              target.setMode("fullScreen");
-            }
-          },
+          minimize: () => this.actOnMenuTarget("minimize"),
+          toggleMaximized: () => this.actOnMenuTarget("toggleMaximized"),
+          toggleFullScreen: () => this.actOnMenuTarget("toggleFullScreen"),
         } : undefined,
         restart: () => void this.restart(),
         openExternal: (url) => void openUrl(externalUrl(url)),
@@ -878,27 +850,36 @@ export class DesktopShell {
   }
 
   private installMenu(): void {
+    if (this.link) return;
     this.menuInstalled = true;
     Menu.setApplicationMenu(this.menu());
   }
 
-  private menuTarget(): WindowRef | null {
-    return focusedWindow() ?? this.mainWindow() ?? windows()[0] ?? null;
+  private menuTarget(): string | null {
+    return this.focusedId() ?? this.primaryId() ?? windows()[0]?.id ?? null;
+  }
+
+  private actOnMenuTarget(action: WindowAction): void {
+    const target = this.menuTarget();
+    if (target) this.act(target, action);
   }
 
   private showMiniChat(): void {
     if (this.options.openMiniChat) this.options.openMiniChat({ directory: "" });
-    else this.emit(this.menuTarget()?.id ?? MAIN, "openchamber:open-mini-chat");
+    else this.emit(this.menuTarget() ?? MAIN, "openchamber:open-mini-chat");
   }
 
   private menuAction(action: string): void {
-    const focused = this.menuTarget()?.id ?? MAIN;
-    const target = this.options.companionWindows?.includes(focused) ? MAIN : focused;
+    const target = this.menuTarget() ?? MAIN;
     if (action === "zoom-in" || action === "zoom-out" || action === "zoom-reset") {
       this.emit(target, "openchamber:zoom", action);
       return;
     }
-    if (target !== focused) this.revealMainWindow();
+    if (this.others?.isMiniChat(target) && !MINI_CHAT_ACTIONS.has(action)) {
+      this.revealMainWindow();
+      this.toPrimary("openchamber:menu-action", action);
+      return;
+    }
     this.emit(target, "openchamber:menu-action", action);
   }
 }

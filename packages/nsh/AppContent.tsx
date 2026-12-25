@@ -4,9 +4,10 @@ import { Application } from "nsh/desktop";
 import { DesktopNative, DesktopServer, Perf } from "openchamber-native";
 
 import { ChatScreen } from "./src/chat/ChatScreen";
-import { startDesktopShell, useDesktopBridge } from "./src/desktop";
+import { desktopBridge, otherWindows, startDesktopShell, useDesktopBridge } from "./src/desktop";
 import { setDeepLinkScheme } from "./src/desktop/links";
 import { runUpdaterProbe } from "./src/desktop/updater-probe";
+import { appWindowId, opensWindows, windowRequest } from "./src/desktop/window-request";
 import { emitToPackagesUi } from "./src/host/window";
 import { direction, initializeLocale } from "./src/lib/i18n";
 import { MobileChat } from "./src/mobile/MobileChat";
@@ -28,7 +29,6 @@ import { status } from "./src/sources/desktop-data";
 import { fixtureSource } from "./src/sources/transcript-source";
 import { installRuntimeEndpointReset } from "@/apps/runtimeEndpointReset";
 import { useUIStore } from "@/stores/useUIStore";
-import { useSessionUIStore } from "@/sync/session-ui-store";
 import { phoneSurface } from "./src/host/phone-surface";
 
 const fixtures = host.params.fixtures ? String(host.params.fixtures) : undefined;
@@ -42,10 +42,10 @@ const onSelection = host.params.selectionProbe ? (text: string) => void Storage.
 // As React's main.tsx: a runtime switch (the native connection opening, Change server) rebuilds
 // the OpenCode client on the new base and resets the stores that belong to the old server.
 if (!replay) installRuntimeEndpointReset();
-export const backgroundLaunch = !replay && !phone && DesktopServer.backgroundLaunchRequested();
+export const backgroundLaunch = !replay && !phone && !windowRequest && DesktopServer.backgroundLaunchRequested();
 let connection: Promise<void> | null = null;
 export function startAppConnection(): Promise<void> {
-  connection ??= replay ? Promise.resolve() : connectTestBuild();
+  connection ??= replay || windowRequest ? Promise.resolve() : connectTestBuild();
   return connection;
 }
 const page = signal<"app" | "wired">("app");
@@ -54,27 +54,38 @@ void initializeLocale();
 followInterfaceScale();
 const deepLinkScheme = "openchamber-testbuild";
 setDeepLinkScheme(deepLinkScheme);
+const windowFailed = (error: Error) => console.warn(`[desktop] could not open a window: ${error.message}`);
 export const desktopShell = phone ? null : startDesktopShell({
   deferAutoUpdates: backgroundLaunch,
   sessionLinkFallbackMs: null,
-  openMiniChat: platform.os !== "macos" ? undefined : ({ sessionId }) => void import("./src/app/mini-chat/mini-chat-window")
-    .then(({ openMiniChatWindow }) => openMiniChatWindow(sessionId, (id) => void useSessionUIStore.getState().setCurrentSession(id)))
-    .catch((error: Error) => console.warn(`[desktop] could not open the mini chat: ${error.message}`)),
-  trayMiniChat: platform.os === "macos",
-  companionWindows: ["mini-chat"],
+  openAppWindow: !opensWindows ? undefined : () => {
+    if (windowRequest) void desktopBridge()?.invoke("desktop_new_window");
+    else void otherWindows().then((windows) => windows.start({ kind: "app" })).catch(windowFailed);
+  },
+  openMiniChat: !opensWindows ? undefined : ({ sessionId, directory, projectId }) => {
+    if (windowRequest) void desktopBridge()?.invoke("desktop_open_draft_mini_chat_window", { directory, projectId });
+    else void otherWindows().then((windows) => windows.openMiniChat({ sessionId, directory, projectId })).catch(windowFailed);
+  },
+  trayMiniChat: opensWindows,
   deepLinkScheme,
   dispatch: (windowId, event, detail) => {
-    if (windowId === "main") emitToPackagesUi(event, detail);
+    if (windowId === appWindowId) emitToPackagesUi(event, detail);
   },
 });
 // Start the owned server only after the desktop shell exists.
 if (!backgroundLaunch) void startAppConnection();
-if (desktopShell && DesktopNative.updaterProbe()) void runUpdaterProbe(desktopShell);
+if (desktopShell && !windowRequest && DesktopNative.updaterProbe()) void runUpdaterProbe(desktopShell);
 
 export function Shell() {
   useDesktopBridge();
   if (!replay) enterDesktopShell();
   void startAppConnection();
+  if (windowRequest) {
+    effect(() => {
+      if (status().state !== "idle") discovering.set(false);
+    });
+  }
+  const miniChat = loadSurface(() => windowRequest?.kind === "mini-chat", () => import("./src/app/mini-chat"));
   const mobileShell = loadSurface(() => !replay && phoneSurface(), () => import("./src/app/mobile-shell"));
   effect(() => {
     if (!phoneSurface() && useUIStore.getState().isMobile) useUIStore.getState().setIsMobile(false);
@@ -109,6 +120,11 @@ export function Shell() {
         (() => {
           const MobileShell = mobileShell()?.MobileShell;
           return MobileShell ? <ConnectedApp><MobileShell /></ConnectedApp> : <DiscoveringScreen />;
+        })()
+      ) : windowRequest?.kind === "mini-chat" ? (
+        (() => {
+          const MiniChatRoot = miniChat()?.MiniChatRoot;
+          return MiniChatRoot ? <ConnectedApp><MiniChatRoot request={windowRequest} /></ConnectedApp> : <DiscoveringScreen />;
         })()
       ) : (
         <ConnectedApp><AppRoot onShowWired={() => page.set("wired")} /></ConnectedApp>

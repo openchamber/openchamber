@@ -63,15 +63,15 @@ impl Store {
             self.release_detached_messages(id, Some(&window.messages));
             return false;
         };
-        if self.transcript.as_ref().is_some_and(|open| open.session == id) {
+        if self.chat.transcript.as_ref().is_some_and(|open| open.session == id) {
             // An event passed: it may have staged a revert. The opening's own read is still out.
-            if stale || self.history_ready || self.revert.is_some() || self.revert_reload.is_some() {
+            if stale || self.chat.history_ready || self.chat.revert.is_some() || self.chat.revert_reload.is_some() {
                 return false;
             }
             self.drop_persisted_preview();
             self.commit_open_window(plan, window);
             self.mark_main_gap();
-            self.revert_checked = true;
+            self.chat.revert_checked = true;
             return true;
         }
         let mut transcript = KitTranscript { session: id.to_owned(), ..KitTranscript::default() };

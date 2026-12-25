@@ -1,10 +1,16 @@
 import { effect, untracked, type Accessor } from "nsh";
+import { z } from "zod";
 
 import { markSessionViewed } from "@/sync/notification-store";
 import { useSessionUIStore } from "@/sync/session-ui-store";
 import { setExternallyViewedSession } from "@/sync/viewed-sessions";
 
+import { tellOtherWindows } from "../desktop";
+
 const RECHECK_MS = 10_000;
+
+const MINI_CHAT_VIEWED = "openchamber:mini-chat-viewed";
+const viewedSchema = z.object({ sessionId: z.string(), directory: z.string(), viewed: z.boolean() });
 
 export type ViewedChat = { sessionId: string; directory: string };
 
@@ -20,6 +26,37 @@ export function markOpenChatViewedOnFocus(): void {
 }
 
 const pageAttended = () => document.visibilityState !== "hidden" && document.hasFocus();
+
+export function tellViewedMiniChat(chat: Accessor<ViewedChat | null>): void {
+  effect(() => {
+    const shown = chat();
+    if (!shown) return;
+    const tell = (viewed: boolean) => tellOtherWindows(MINI_CHAT_VIEWED, { ...shown, viewed });
+    tell(true);
+    const interval = setInterval(() => tell(true), RECHECK_MS);
+    const leave = () => tell(false);
+    window.addEventListener("openchamber:flush-persisted-state", leave);
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener("openchamber:flush-persisted-state", leave);
+      leave();
+    };
+  });
+}
+
+export function followViewedMiniChats(): void {
+  effect(() => {
+    const onViewed = (event: Event) => {
+      const chat = viewedSchema.safeParse(event instanceof CustomEvent ? event.detail : null);
+      if (!chat.success) return;
+      const { directory, sessionId, viewed } = chat.data;
+      if (viewed) markSessionViewed(sessionId);
+      setExternallyViewedSession(directory, sessionId, viewed);
+    };
+    window.addEventListener(MINI_CHAT_VIEWED, onViewed);
+    return () => window.removeEventListener(MINI_CHAT_VIEWED, onViewed);
+  });
+}
 
 export function followViewedChat(chat: Accessor<ViewedChat | null>, attended: () => boolean = pageAttended): void {
   effect(() => {

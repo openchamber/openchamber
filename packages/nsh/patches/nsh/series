@@ -158,3 +158,4 @@ web-text-keeps-its-runs.patch
 macos-caret-blinks-by-timer.patch
 list-spare-cells-within-content.patch
 quickjs-functions-on-use.patch
+js-instances.patch

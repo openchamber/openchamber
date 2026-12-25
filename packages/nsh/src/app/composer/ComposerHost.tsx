@@ -6,6 +6,7 @@ import { useContext, useMemo } from "react";
 
 import { useDraftHeading } from "@/components/chat/useDraftHeading";
 import { getCycledPrimaryAgentName, type MobileControlsPanel } from "@/components/chat/mobileControlsUtils";
+import { isMiniChatWindow } from "@/lib/miniChatWindow";
 import { cycleThinkingVariant } from "@/lib/cycleThinkingVariant";
 import { AUTO_PROVIDER_ID, isAutoModel } from "@/lib/routing/autoModel";
 import { useTabletLayout } from "@/lib/device";
@@ -36,7 +37,7 @@ import { runGuestCommand } from "@/lib/guests/run-command";
 import { useAuthSessionStore } from "@/lib/runtime-auth-expiry";
 import { selectCommandsForComposer, useCommandsStore } from "@/stores/useCommandsStore";
 
-import { bindComposerAddress, bindComposerFocus, TakesAppInput } from "./composer-focus";
+import { bindComposerAddress, bindComposerFocus } from "./composer-focus";
 import { useInlineCommentDraftStore, type InlineCommentDraft, type InlineCommentDraftTarget } from "@/stores/useInlineCommentDraftStore";
 import { shortcutRegistry } from "@/lib/shortcuts/registry";
 import { useInputStore } from "@/sync/input-store";
@@ -241,6 +242,7 @@ export function ComposerHost(props: ComposerHostProps) {
   const focusEditor = focusContextPanelOwner(() => composer?.focus());
 
   const desktopDraft = () => props.draft && !IS_MOBILE;
+  const draftCentered = () => desktopDraft() && !isMiniChatWindow();
 
   // React's composer input mode: a leading "!" makes the line a shell command
   // (createComposerKeyHandler) and its send goes through session.shell (routeMessage).
@@ -1045,14 +1047,12 @@ export function ComposerHost(props: ComposerHostProps) {
     const target = inlineTarget();
     return target ? useInlineCommentDraftStore.getState().getDrafts(target) : [];
   };
-  const takesAppInput = TakesAppInput();
-  if (takesAppInput) bindComposerAddress(inlineTarget, referenceTarget);
+  bindComposerAddress(inlineTarget, referenceTarget);
 
   const hasContext = computed(() => inlineDrafts().length > 0 || linkedPages().length > 0);
 
   bindComposerFocus({
     api,
-    takesAppInput,
     mobile: IS_MOBILE,
     chatOpen: () => !props.draft && Boolean(props.sessionId),
     draftOpen: () => props.draft === true && newDraft().open,
@@ -1482,7 +1482,7 @@ export function ComposerHost(props: ComposerHostProps) {
       return props.draft ? draftTargets() : undefined;
     },
     get draftPresentation() {
-      return desktopDraft()
+      return draftCentered()
         ? { heading: heading(), projectLabel: target().projectLabel }
         : undefined;
     },
@@ -1490,14 +1490,14 @@ export function ComposerHost(props: ComposerHostProps) {
       return completions.popups();
     },
     get presetChips() {
-      return desktopDraft()
+      return draftCentered()
         ? { onSubmit: startStarter, deviceIsMobile: false }
         : undefined;
     },
   });
 
   return (
-    <View testID={props.testID ?? "composer-host"} onLayout={phoneHeight?.onLayout} class={desktopDraft() ? "w-full flex-1 justify-center" : expandedComposer() ? "flex w-full min-h-0 flex-1 flex-col" : "w-full"}>
+    <View testID={props.testID ?? "composer-host"} onLayout={phoneHeight?.onLayout} class={draftCentered() ? "w-full flex-1 justify-center" : expandedComposer() ? "flex w-full min-h-0 flex-1 flex-col" : "w-full"}>
       {form}
       {attachmentPreview.view}
       {sessionCommands.view}

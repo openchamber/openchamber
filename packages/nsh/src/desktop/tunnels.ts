@@ -79,11 +79,11 @@ function closeRelayTunnels(windowId: string): number {
 }
 
 const relayHandlers = new Map<string, (event: RelayTunnelEvent) => void>();
-let relayPump: Promise<void> | null = null;
+const relayPumps = new Set<string>();
 
-async function pumpRelayEvents(): Promise<void> {
+async function pumpRelayEvents(windowId: string): Promise<void> {
   for (;;) {
-    const event = await DevTunnel.nextRelayEvent();
+    const event = await DevTunnel.nextRelayEvent(windowId);
     const kind = z.enum(["connect", "data", "close"]).safeParse(event.kind);
     if (!kind.success) continue;
     relayHandlers.get(event.window)?.({
@@ -104,7 +104,9 @@ export function relayTunnelBridge(windowId: string) {
   return {
     relayDevTunnelListen(handler: (event: RelayTunnelEvent) => void): void {
       relayHandlers.set(windowId, handler);
-      relayPump ??= pumpRelayEvents();
+      if (relayPumps.has(windowId)) return;
+      relayPumps.add(windowId);
+      void pumpRelayEvents(windowId);
     },
     relayDevTunnelPost(connectionId: string, message: RelayMessage): void {
       const parsed = relayMessageSchema.safeParse(message);

@@ -2,6 +2,7 @@ import { cleanup, effect, platform, signal, untracked } from "nsh";
 import type { Accessor, JSX } from "nsh";
 
 import { DEFAULT_CONTEXT_LIMIT } from "@/components/chat/work-status/contextUsage";
+import { isMiniChatWindow } from "@/lib/miniChatWindow";
 import { CONTEXT_ZONE_DEFAULT_WIDTH, isZoneShown, resolveZoneActiveTab, showsFileTreeOnly, sideZoneWidth } from "@/lib/workspace/zones";
 import { normalizeContextPanelDirectoryKey, useUIStore } from "@/stores/useUIStore";
 import { findLatestContextFill } from "@/stores/utils/tokenUtils";
@@ -77,7 +78,7 @@ export function createWorkStatusCard(input: WorkStatusCardInput): WorkStatusCard
     isMobile: platform.idiom === "phone",
     isVSCode: false,
     pinned: false,
-    miniChat: false,
+    miniChat: isMiniChatWindow(),
     enabled: enabled(),
     overlayOpen: overlayOpen(),
     contextOpen: contextZone().open,

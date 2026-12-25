@@ -81,8 +81,9 @@ impl Transcript {
 
     /// `subscribe` for the side session's store.
     pub fn subscribe_side(#[args(changes)] listener: Callback<Vec<TranscriptChange>>) -> Stop {
-        let id = store_of(Slot::Side).borrow_mut().listen(listener);
-        Stop::new(move || store_of(Slot::Side).borrow_mut().unlisten(id))
+        let store = store_of(Slot::Side);
+        let id = store.borrow_mut().listen(listener);
+        Stop::new(move || store.borrow_mut().unlisten(id))
     }
 
     /// Empties the side store.
@@ -201,8 +202,9 @@ impl Transcript {
     /// parts that appear or move, the session starting or stopping. Text
     /// deltas are not among them.
     pub fn subscribe(#[args(changes)] listener: Callback<Vec<TranscriptChange>>) -> Stop {
-        let id = store().borrow_mut().listen(listener);
-        Stop::new(move || store().borrow_mut().unlisten(id))
+        let store = store();
+        let id = store.borrow_mut().listen(listener);
+        Stop::new(move || store.borrow_mut().unlisten(id))
     }
 
     /// Replays the recorded stream into the open session, at `speed` (1, as

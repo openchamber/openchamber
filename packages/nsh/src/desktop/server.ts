@@ -1,5 +1,5 @@
 import { appInfo } from "nsh";
-import { Application, windows } from "nsh/desktop";
+import { Application } from "nsh/desktop";
 import { DesktopServer } from "openchamber-native";
 import { z } from "zod";
 
@@ -32,15 +32,18 @@ export class DesktopServerLink {
   private readonly onPortChanged: () => void;
   private readonly onNotification: (payload: ServerNotification) => void;
   private readonly onRequest: (method: ServerRequestMethod) => Promise<DesktopValue>;
+  private readonly focused: () => boolean;
 
   constructor(
     onPortChanged: () => void,
     onNotification: (payload: ServerNotification) => void,
     onRequest: (method: ServerRequestMethod) => Promise<DesktopValue>,
+    focused: () => boolean,
   ) {
     this.onPortChanged = onPortChanged;
     this.onNotification = onNotification;
     this.onRequest = onRequest;
+    this.focused = focused;
   }
 
   supported(): boolean {
@@ -145,8 +148,7 @@ export class DesktopServerLink {
 
   async pushFocus(): Promise<void> {
     if (!this.local) return;
-    const focused = windows().some((window) => window.state()?.focused === true);
-    await DesktopServer.setHostState(focused).catch(() => undefined);
+    await DesktopServer.setHostState(this.focused()).catch(() => undefined);
   }
 
   private async watch(): Promise<void> {

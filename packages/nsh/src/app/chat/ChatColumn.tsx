@@ -3,6 +3,7 @@ import type { Accessor, JSX, ViewRef } from "nsh";
 
 import { resolveChatPromptReadOnly } from "@/components/chat/chatPromptReadOnly";
 import { getRegisteredRuntimeAPIs } from "@/contexts/runtimeAPIRegistry";
+import { isMiniChatWindow } from "@/lib/miniChatWindow";
 import { MULTIRUN_EXECUTION_FORK_PROMPT_META_TEXT } from "@/lib/messages/executionMeta";
 import { suggestPlanTitleFromText } from "@/lib/messages/messageText";
 import { getMultiRunIdentity } from "@/lib/multirun/identity";
@@ -120,7 +121,6 @@ export type ChatColumnProps = {
   onFirstTranscriptFrame?: () => void;
   registerParentSessionBack?: (handler: (() => void) | null) => void;
   renderComposer?: (input: ChatComposerInput) => JSX.Element;
-  standalone?: boolean;
   testID?: string;
 };
 
@@ -479,7 +479,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
     turnId: string;
   } | null>(null);
   const comparisonFirstPrompt = signal<{ messageId: string } | { error: unknown } | null | undefined>(undefined);
-  const canUseProjectPlanActions = platform.desktop && host.params.layout !== "phone";
+  const canUseProjectPlanActions = platform.desktop && host.params.layout !== "phone" && !isMiniChatWindow();
   const planActions = useHook(() => {
     const target = answerPlan();
     return useAssistantPlanActions({
@@ -604,7 +604,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
       answerTimestamp={!prompt && message.timestamp > 0 ? () => formatMessageTimestamp(message.timestamp, timeFormat()) : undefined}
       visible={visible()}
       selected={chat.selecting() ? false : null}
-      onSelect={() => selection.begin(prompt ? { kind: "prompt", messageId: row().messageId } : { kind: "answer", turnId: row().turnId })}
+      onSelect={isMiniChatWindow() ? undefined : () => selection.begin(prompt ? { kind: "prompt", messageId: row().messageId } : { kind: "answer", turnId: row().turnId })}
       copyIdentity={JSON.stringify([chat.sessionId(), chat.directory(), row().messageId])}
       onCopy={hasActionText(message) ? async (inline) => {
         const scope = actionScope();
@@ -626,7 +626,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
         const scope = actionScope();
         if (scope) void copyMessageLink(scope.sessionId, row().messageId);
       } : undefined}
-      image={prompt ? undefined : answerImage(row)}
+      image={prompt || isMiniChatWindow() ? undefined : answerImage(row)}
       planProjectAvailable={Boolean(planProject())}
       onSaveAsPlan={!prompt && canUseProjectPlanActions && !review() ? () => {
         const scope = actionScope();
@@ -643,13 +643,13 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
       ) : undefined}
       onSnippet={prompt && hasActionText(message) ? () => void withText(row(), (content) => { useSnippetsStore.getState().openQuickCreate({ content }); },
         () => t("settings.snippets.page.toast.saveFailed")) : undefined}
-      pinned={pinned()} readAloud={message.kind === "footer" ? readAloud(message) : undefined}
+      pinned={pinned()} readAloud={message.kind === "footer" && !isMiniChatWindow() ? readAloud(message) : undefined}
       onPin={row().created > 0 && !locked() && (prompt || hasActionText(message)) ? () => pinAt(row(), !pinned()) : undefined}
-      steer={waiting && !props.standalone ? pendingSteerOf(chat.sessionId(), chat.directory(), message.messageId) : undefined}
+      steer={waiting && !isMiniChatWindow() ? pendingSteerOf(chat.sessionId(), chat.directory(), message.messageId) : undefined}
       onRevert={prompt && !locked() && !review() && data.messageActions?.revert
         ? (files) => void revertTo(row().messageId, files) : undefined}
-      onFork={!locked() && !review() ? () => forkAt(row().messageId, !prompt) : undefined}
-      onStartFromAnswer={!prompt && !chat.promptReadOnly() && !review() && data.messageActions?.startFromAnswer
+      onFork={!locked() && !review() && !(prompt && isMiniChatWindow()) ? () => forkAt(row().messageId, !prompt) : undefined}
+      onStartFromAnswer={!prompt && !isMiniChatWindow() && !chat.promptReadOnly() && !review() && data.messageActions?.startFromAnswer
         ? () => {
           const scope = actionScope();
           if (!scope || answerForkPending()) return;
@@ -722,7 +722,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
               openSession={props.openSession}
               registerParentSessionBack={props.registerParentSessionBack}
             />
-            <LeadStrip testID={part("lead-overview")} sessionId={props.sessionId} directory={props.directory} standalone={props.standalone} />
+            <LeadStrip testID={part("lead-overview")} sessionId={props.sessionId} directory={props.directory} standalone={isMiniChatWindow()} />
             {showsPlaceholder() && !expandedInput() ? placeholder() : null}
             <View
               testID={part("timeline")}

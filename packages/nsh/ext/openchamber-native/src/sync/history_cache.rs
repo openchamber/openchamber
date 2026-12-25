@@ -7,7 +7,7 @@ use std::time::Duration;
 use nsh_core::prelude::*;
 use nsh_core::time::Instant;
 
-use super::{HistoryPaging, KitTranscript, Message, Side, Store, model, with_store};
+use super::{Chat, HistoryPaging, KitTranscript, Message, Side, Store, model, with_store};
 use super::history_tail::Coverage;
 
 const IDLE_TTL: Duration = Duration::from_secs(5 * 60);
@@ -110,12 +110,11 @@ impl HistoryCache {
     fn prune(
         &mut self,
         now: Instant,
-        main: Option<&str>,
-        side: Option<&str>,
+        shown: &HashSet<&str>,
         directories: &HashMap<String, String>,
         limit: usize,
     ) -> HashSet<String> {
-        let visible = |id: &str| main == Some(id) || side == Some(id);
+        let visible = |id: &str| shown.contains(id);
         let mut dropped = HashSet::new();
         let kept: HashSet<String> = self.entries.iter().rev()
             .filter(|entry| entry.main.is_some() && !visible(&entry.id))
@@ -139,7 +138,7 @@ impl HistoryCache {
         let directory = |id: &str| directories.get(id).map(String::as_str).filter(|path| !path.is_empty());
         let mut occupied = HashMap::<Option<&str>, usize>::new();
         let parked = self.entries.iter().map(|entry| entry.id.as_str()).filter(|id| !visible(id));
-        for id in main.into_iter().chain(side.filter(|_| side != main)).chain(parked) {
+        for id in shown.iter().copied().chain(parked) {
             *occupied.entry(directory(id)).or_default() += 1;
         }
         self.entries.retain(|entry| {
@@ -166,9 +165,9 @@ impl HistoryCache {
 impl Store {
     /// The open session as it stands, or one just left, as it was parked.
     pub(super) fn cacheable_history(&self, session: &str) -> CacheableHistory {
-        let held = match &self.transcript {
+        let held = match &self.chat.transcript {
             Some(open) if open.session == session => {
-                let settled = self.history_ready && self.revert_checked && self.revert.is_none() && self.revert_reload.is_none();
+                let settled = self.chat.history_ready && self.chat.revert_checked && self.chat.revert.is_none() && self.chat.revert_reload.is_none();
                 settled.then_some(open)
             }
             _ => self.history_cache.entries.iter().find(|entry| entry.id == session)
@@ -180,39 +179,22 @@ impl Store {
     }
 
     pub(super) fn select_main_history(&mut self, id: String) -> bool {
-        if self.transcript.as_ref().is_some_and(|t| t.session == id) {
-            return self.history_ready;
+        if self.chat.transcript.as_ref().is_some_and(|t| t.session == id) {
+            return self.chat.history_ready;
         }
         self.prune_history_cache(Instant::now());
-        if let Some(transcript) = self.transcript.take()
-            && self.history_ready && self.revert_checked
-        {
-            let id = transcript.session.clone();
-            if self.paging.tail_requested > self.paging.tail_applied || self.paging.revert_pending {
-                self.paging.coverage.mark_gap(&transcript, &mut self.gapped);
-            }
-            self.history_cache.touch(&id).main = Some(MainHistory {
-                transcript,
-                revert: self.revert.take(),
-                revert_cut: self.revert_cut.take(),
-                discarded_messages: std::mem::take(&mut self.discarded_messages),
-                revert_reload: self.revert_reload.take(),
-                older_cursor: self.paging.older_cursor.take(),
-                coverage: std::mem::take(&mut self.paging.coverage),
-                gapped: self.gapped.take(),
-            });
-        }
+        self.park_main_history();
         let cached = self.history_cache.remove(&id).and_then(|mut entry| {
             let main = entry.main.take();
             if entry.side.is_some() {
                 self.history_cache.entries.push_back(entry);
             }
             main
-        });
-        self.history_revision += 1;
-        self.revert_revision += 1;
-        self.history_ready = cached.is_some();
-        self.revert_checked = cached.is_some();
+        }).or_else(|| self.shown_elsewhere(&id));
+        self.chat.history_revision += 1;
+        self.chat.revert_revision += 1;
+        self.chat.history_ready = cached.is_some();
+        self.chat.revert_checked = cached.is_some();
         let history = cached.unwrap_or_else(|| MainHistory {
             transcript: KitTranscript { session: id, ..KitTranscript::default() },
             revert: None,
@@ -223,34 +205,77 @@ impl Store {
             coverage: Coverage::Fresh,
             gapped: None,
         });
-        self.transcript = Some(history.transcript);
-        self.revert = history.revert;
-        self.revert_cut = history.revert_cut;
-        self.discarded_messages = history.discarded_messages;
-        self.revert_reload = history.revert_reload;
-        self.paging = HistoryPaging { older_cursor: history.older_cursor, coverage: history.coverage, ..HistoryPaging::default() };
-        self.gapped = history.gapped;
+        self.chat.transcript = Some(history.transcript);
+        self.chat.revert = history.revert;
+        self.chat.revert_cut = history.revert_cut;
+        self.chat.discarded_messages = history.discarded_messages;
+        self.chat.revert_reload = history.revert_reload;
+        self.chat.paging = HistoryPaging { older_cursor: history.older_cursor, coverage: history.coverage, ..HistoryPaging::default() };
+        self.chat.gapped = history.gapped;
         self.prune_history_cache(Instant::now());
-        self.history_ready
+        self.chat.history_ready
+    }
+
+    /// Keeps the open session's history for the next visit, and leaves none open.
+    pub(super) fn park_main_history(&mut self) {
+        if let Some(transcript) = self.chat.transcript.take()
+            && self.chat.history_ready && self.chat.revert_checked
+        {
+            let id = transcript.session.clone();
+            if self.chat.paging.tail_requested > self.chat.paging.tail_applied || self.chat.paging.revert_pending {
+                self.chat.paging.coverage.mark_gap(&transcript, &mut self.chat.gapped);
+            }
+            self.history_cache.touch(&id).main = Some(MainHistory {
+                transcript,
+                revert: self.chat.revert.take(),
+                revert_cut: self.chat.revert_cut.take(),
+                discarded_messages: std::mem::take(&mut self.chat.discarded_messages),
+                revert_reload: self.chat.revert_reload.take(),
+                older_cursor: self.chat.paging.older_cursor.take(),
+                coverage: std::mem::take(&mut self.chat.paging.coverage),
+                gapped: self.chat.gapped.take(),
+            });
+        }
+    }
+
+    /// The history of a session another window shows, as this one would find it parked.
+    fn shown_elsewhere(&self, id: &str) -> Option<MainHistory> {
+        let chat = self.others.values().find(|chat| {
+            chat.history_ready && chat.revert_checked && chat.transcript.as_ref().is_some_and(|t| t.session == id)
+        })?;
+        let mut history = MainHistory {
+            transcript: chat.transcript.clone()?,
+            revert: chat.revert.clone(),
+            revert_cut: chat.revert_cut.clone(),
+            discarded_messages: chat.discarded_messages.clone(),
+            revert_reload: chat.revert_reload.clone(),
+            older_cursor: chat.paging.older_cursor.clone(),
+            coverage: chat.paging.coverage.clone(),
+            gapped: chat.gapped.clone(),
+        };
+        if chat.paging.tail_requested > chat.paging.tail_applied || chat.paging.revert_pending {
+            history.coverage.mark_gap(&history.transcript, &mut history.gapped);
+        }
+        Some(history)
     }
 
     pub(super) fn select_side_history(&mut self, id: Option<String>) {
-        if self.side.as_ref().map(|side| side.transcript.session.as_str()) == id.as_deref() {
+        if self.chat.side.as_ref().map(|side| side.transcript.session.as_str()) == id.as_deref() {
             return;
         }
         self.prune_history_cache(Instant::now());
-        if let Some(mut side) = self.side.take()
+        if let Some(mut side) = self.chat.side.take()
             && side.history_ready
         {
-            if self.side_requested > side.tail_applied {
+            if self.chat.side_requested > side.tail_applied {
                 side.coverage.mark_gap(&side.transcript, &mut side.gapped);
             }
             let previous = side.transcript.session.clone();
             self.history_cache.touch(&previous).side = Some(side);
         }
-        self.side_revision += 1;
-        self.side_requested = 0;
-        self.side = id.map(|id| {
+        self.chat.side_revision += 1;
+        self.chat.side_requested = 0;
+        self.chat.side = id.map(|id| {
             self.history_cache.remove(&id).and_then(|mut entry| {
                 let side = entry.side.take();
                 if entry.main.is_some() {
@@ -262,7 +287,7 @@ impl Store {
                 ..Side::default()
             })
         });
-        if let Some(side) = &mut self.side {
+        if let Some(side) = &mut self.chat.side {
             side.tail_applied = 0;
             side.streamed.restart();
         }
@@ -270,9 +295,8 @@ impl Store {
     }
 
     pub(super) fn prune_history_cache(&mut self, now: Instant) {
-        let main = self.transcript.as_ref().map(|t| t.session.as_str());
-        let side = self.side.as_ref().map(|s| s.transcript.session.as_str());
-        let dropped = self.history_cache.prune(now, main, side, &self.directories, LIMIT);
+        let shown = self.chat.transcripts().chain(self.others.values().flat_map(Chat::transcripts)).map(|t| t.session.as_str()).collect();
+        let dropped = self.history_cache.prune(now, &shown, &self.directories, LIMIT);
         self.release_user_extras(dropped);
     }
 
@@ -302,8 +326,7 @@ impl Store {
     pub(super) fn has_room_ahead(&self, id: &str) -> bool {
         let directory = |id: &str| self.directories.get(id).filter(|path| !path.is_empty());
         let wanted = directory(id);
-        let held: HashSet<&str> = self.transcript.iter().map(|open| open.session.as_str())
-            .chain(self.side.iter().map(|side| side.transcript.session.as_str()))
+        let held: HashSet<&str> = self.shown().map(|open| open.session.as_str())
             .chain(self.history_cache.entries.iter().map(|entry| entry.id.as_str()))
             .chain(self.reading_ahead.keys().map(String::as_str))
             .filter(|held| *held != id && directory(held) == wanted).collect();
@@ -311,7 +334,7 @@ impl Store {
     }
 
     pub(super) fn holds_history(&self, id: &str) -> bool {
-        self.transcript.as_ref().is_some_and(|open| open.session == id)
+        self.chat.transcript.as_ref().is_some_and(|open| open.session == id)
             || self.history_cache.entries.iter().any(|entry| entry.id == id && entry.main.is_some())
     }
 
@@ -347,9 +370,7 @@ impl Store {
     }
 
     pub(super) fn release_detached_messages(&self, session: &str, messages: Option<&[Message]>) {
-        if self.transcript.as_ref().is_some_and(|t| t.session == session)
-            || self.side.as_ref().is_some_and(|side| side.transcript.session == session)
-        {
+        if self.shown().any(|t| t.session == session) {
             return;
         }
         if let Some(messages) = messages {
@@ -361,8 +382,7 @@ impl Store {
         if dropped.is_empty() {
             return;
         }
-        let retained = self.transcript.iter()
-            .chain(self.side.iter().map(|side| &side.transcript))
+        let retained = self.shown()
             .chain(self.history_cache.entries.iter().flat_map(Entry::transcripts));
         for id in retained.flat_map(|t| user_ids(&t.messages)) {
             dropped.remove(id);
@@ -465,15 +485,15 @@ mod tests {
             ("b_new".into(), "/b".into()),
         ]);
         let now = Instant::now();
-        let dropped = cache.prune(now, Some("a_open"), Some("b_side"), &directories, 2);
+        let dropped = cache.prune(now, &HashSet::from(["a_open", "b_side"]), &directories, 2);
         assert_eq!(dropped, HashSet::from(["a_old".into(), "b_old".into()]));
         assert_eq!(cache.entries.len(), 4);
 
         directories.insert("unknown_new".into(), "/c".into());
         put(&mut cache, "unknown_latest");
-        assert!(cache.prune(now, Some("a_open"), Some("b_side"), &directories, 2).is_empty());
+        assert!(cache.prune(now, &HashSet::from(["a_open", "b_side"]), &directories, 2).is_empty());
         put(&mut cache, "unknown_extra");
-        let dropped = cache.prune(now, Some("a_open"), Some("b_side"), &directories, 2);
+        let dropped = cache.prune(now, &HashSet::from(["a_open", "b_side"]), &directories, 2);
         assert_eq!(dropped, HashSet::from(["unknown_old".into()]));
     }
 
@@ -484,13 +504,13 @@ mod tests {
         put(&mut cache, "b");
         let directories = HashMap::new();
         let start = Instant::now();
-        assert!(cache.prune(start, Some("a"), Some("a"), &directories, 2).is_empty());
+        assert!(cache.prune(start, &HashSet::from(["a"]), &directories, 2).is_empty());
         assert_eq!(cache.next_expiry(start), Some(IDLE_TTL));
         let later = start + IDLE_TTL;
-        assert_eq!(cache.prune(later, None, Some("a"), &directories, 2), HashSet::from(["b".into()]));
+        assert_eq!(cache.prune(later, &HashSet::from(["a"]), &directories, 2), HashSet::from(["b".into()]));
         assert_eq!(cache.next_expiry(later), None);
-        cache.prune(later, None, None, &directories, 2);
+        cache.prune(later, &HashSet::new(), &directories, 2);
         assert_eq!(cache.next_expiry(later), Some(IDLE_TTL));
-        assert_eq!(cache.prune(later + IDLE_TTL, None, None, &directories, 2), HashSet::from(["a".into()]));
+        assert_eq!(cache.prune(later + IDLE_TTL, &HashSet::new(), &directories, 2), HashSet::from(["a".into()]));
     }
 }

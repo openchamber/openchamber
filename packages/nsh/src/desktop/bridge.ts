@@ -14,7 +14,9 @@ import { QUAKE_UNASSIGNED, quakeHeight } from "./hotkeys";
 import { keepAwakeArgs } from "./keep-awake";
 import { menuShortcutsSchema } from "./menu";
 import { traySnapshotSchema } from "./tray";
-import { notificationInputSchema, type DesktopEvent, type DesktopPlatform, type DesktopShell, type DesktopValue } from "./shell";
+import { windowRequest } from "./window-request";
+import { notificationInputSchema } from "./notifications";
+import type { DesktopEvent, DesktopPlatform, DesktopShell, DesktopValue } from "./shell";
 
 export type DesktopArgs = { readonly [key: string]: DesktopValue | undefined };
 
@@ -83,15 +85,161 @@ function command<S extends z.ZodType>(schema: S, run: (args: z.infer<S>) => Desk
   return (args) => run(schema.parse(args));
 }
 
+export function shellCommands(shell: DesktopShell, windowId: string): Map<string, Handler> {
+  const launchAtLogin = !appInfo().development;
+  const handlers = new Map<string, Handler>([
+    ["desktop_focus_main_window", command(z.object({ sessionId: text, directory: text, mode: text, projectId: text }), (args) => {
+      if (args.sessionId) return { focused: shell.focusMainWindow("openchamber:open-session", { sessionId: args.sessionId, directory: args.directory }) };
+      const draft = args.mode === "draft" ? "openchamber:open-draft-session" : null;
+      return { focused: shell.focusMainWindow(draft, { directory: args.directory, projectId: args.projectId }) };
+    })],
+    ["desktop_set_window_runtime_key", command(z.object({ runtimeKey: text }), ({ runtimeKey }) => {
+      shell.setRuntimeKey(windowId, runtimeKey);
+      return null;
+    })],
+    ["desktop_set_menu_shortcuts", command(z.object({ shortcuts: menuShortcutsSchema }), ({ shortcuts }) => {
+      shell.setMenuShortcuts(shortcuts);
+      return null;
+    })],
+    ["desktop_set_locale", command(z.object({ locale: z.string().optional().catch(undefined) }), ({ locale }) => {
+      if (locale !== undefined) shell.setMenuLocale(locale);
+      return null;
+    })],
+    ["desktop_take_pending_host_actions", command(none, () => (shell.isPrimary(windowId) ? shell.takePendingHostActions() : []))],
+    ["desktop_take_pending_tracker_item", command(none, () => (shell.isPrimary(windowId) ? shell.takePendingTrackerItem() : null))],
+    ["desktop_take_pending_workflow_run", command(none, () => (shell.isPrimary(windowId) ? shell.takePendingWorkflowRun() : null))],
+    ["desktop_set_close_tab_target", command(z.object({ active: flag }), ({ active }) => {
+      shell.setCloseTabTarget(windowId, active);
+      return null;
+    })],
+    ["desktop_take_pending_session_links", command(none, () => (shell.isPrimary(windowId) ? shell.takePendingSessionLinks() : []))],
+    ["desktop_take_pending_extension_installs", command(none, () => (shell.isPrimary(windowId) ? shell.takePendingInstalls("extensions") : []))],
+    ["desktop_take_pending_theme_installs", command(none, () => (shell.isPrimary(windowId) ? shell.takePendingInstalls("themes") : []))],
+    ["desktop_notify", command(notificationInputSchema, async (payload) => {
+      await shell.notify(windowId, payload);
+      return null;
+    })],
+    ["desktop_clear_session_notifications", command(z.object({ sessionId: text }), async ({ sessionId }) => {
+      if (sessionId) await shell.clearSessionNotifications(sessionId);
+      return null;
+    })],
+    ["desktop_tray_update", command(traySnapshotSchema.extend({ dockBadgeCount: z.number().refine(Number.isFinite).catch(0) }), async ({ dockBadgeCount, ...snapshot }) => {
+      await shell.windowSummary(windowId, { snapshot, badge: Math.max(0, Math.floor(dockBadgeCount)) });
+      return null;
+    })],
+    ["desktop_tray_actions_ready", command(none, () => {
+      shell.uiListens(windowId);
+      return null;
+    })],
+    ["desktop_set_tray_locale", command(z.object({ locale: z.string().catch("en") }), ({ locale }) => {
+      shell.setTrayLocale(locale);
+      return null;
+    })],
+    ["desktop_get_keep_awake", command(none, () => shell.keepAwake.status())],
+    ["desktop_set_keep_awake", command(keepAwakeArgs, ({ mode }) => shell.keepAwake.set(mode))],
+    ["desktop_get_system_idle_state", command(none, async () => {
+      const state = await SystemIdle.state();
+      return { state, active: state === "active" };
+    })],
+    ["desktop_get_minimize_to_tray", command(none, () => shell.minimizeToTrayStatus())],
+    ["desktop_set_minimize_to_tray", command(z.object({ enabled: flag }), ({ enabled }) => shell.setMinimizeToTray(enabled))],
+    ["desktop_ssh_connect", command(z.object({ id: text }), ({ id }) => {
+      shell.quitSignal.throwIfAborted();
+      DesktopSsh.connect(id);
+      shell.nativeEvents.watchSsh(id);
+      return null;
+    })],
+    ["desktop_ssh_disconnect", command(z.object({ id: text }), ({ id }) => {
+      DesktopSsh.disconnect(id);
+      shell.nativeEvents.watchSsh(id);
+      return null;
+    })],
+    ["desktop_open_in_app_over_ssh", command(z.object({ projectPath: text, appId: text, runtimeKey: text }), async ({ projectPath, appId, runtimeKey }) => {
+      if (!runtimeKey.startsWith("url:") || runtimeKey !== shell.windowRuntimeKey(windowId)) {
+        return { opened: false, reason: "instance-changed", settings: [] };
+      }
+      const planned = editorPlanSchema.parse(JSON.parse(await DesktopSsh.editorLink(runtimeKey.slice(4), appId, projectPath)));
+      if (!("url" in planned)) return planned;
+      if (shell.windowRuntimeKey(windowId) !== runtimeKey) return { opened: false, reason: "instance-changed", settings: [] };
+      try {
+        await openUrl(planned.url);
+      } catch {
+        return { opened: false, reason: "launch-failed", settings: [] };
+      }
+      return { opened: true };
+    })],
+    ["desktop_get_mini_chat_global_shortcut", command(none, () => shell.hotkeys.miniChatStatus())],
+    ["desktop_set_mini_chat_global_shortcut", command(z.object({ combo: z.string().nullable().catch(null) }), ({ combo }) => shell.hotkeys.setMiniChat(combo))],
+    ["desktop_get_quake_mode", command(none, () => shell.hotkeys.quakeStatus())],
+    ["desktop_set_quake_mode_enabled", command(z.object({ enabled: flag }), ({ enabled }) => shell.hotkeys.setQuakeEnabled(enabled))],
+    ["desktop_set_quake_mode_shortcut", command(z.object({ combo: z.string().nullable().catch(null) }), ({ combo }) => shell.hotkeys.setQuakeShortcut(combo === QUAKE_UNASSIGNED ? QUAKE_UNASSIGNED : combo))],
+    ["desktop_set_quake_mode_height", command(z.object({ heightFraction: z.union([z.number(), z.string()]).catch(1) }), ({ heightFraction }) => shell.hotkeys.setQuakeHeight(quakeHeight(heightFraction)))],
+    ["desktop_server_service_status", command(none, () => shell.server.status())],
+    ["desktop_server_set_keep_running", command(z.object({ enabled: flag }), ({ enabled }) => shell.server.setKeepRunning(enabled))],
+    ["desktop_server_restart", command(none, () => shell.server.restart())],
+    ["desktop_server_quit_and_stop", command(none, () => shell.requestQuit(true))],
+    ["desktop_managed_opencode_compatible", command(z.object({ apiBaseUrl: text }), ({ apiBaseUrl }) => shell.server.managedOpenCodeCompatible(apiBaseUrl))],
+    ["desktop_restart", command(none, async () => {
+      await shell.restart();
+      return null;
+    })],
+    ["desktop_check_for_updates", command(none, () => shell.updater.check(null))],
+    ["desktop_download_and_install_update", command(none, async () => {
+      await shell.updater.download();
+      return null;
+    })],
+    ["desktop_get_idle_update", command(none, () => shell.idleUpdate.snapshot())],
+    ["desktop_queue_idle_update", command(none, async () => {
+      const version = shell.updater.downloadedRelease();
+      if (!version) throw new Error("No downloaded update");
+      return shell.idleUpdate.queue({ version, channel: await shell.updater.channel() });
+    })],
+    ["desktop_cancel_idle_update", command(none, () => shell.idleUpdate.cancel())],
+    ["desktop_get_update_channel", command(none, async () => ({ channel: await shell.updater.channel() }))],
+    ["desktop_set_update_channel", command(z.object({ channel: z.enum(["stable", "canary"]) }), async ({ channel }) => ({ channel: await shell.updater.setChannel(channel) }))],
+    ["desktop_get_auto_update", command(none, async () => ({ supported: shell.updater.supported(), enabled: await shell.updater.autoUpdate() }))],
+    ["desktop_set_auto_update", command(z.object({ enabled: flag }), async ({ enabled }) => ({ supported: shell.updater.supported(), enabled: await shell.updater.setAutoUpdate(enabled) }))],
+    ["desktop_get_launch_at_login", command(none, async () => (
+      launchAtLogin ? { supported: true, enabled: await shell.server.launchAtLogin() } : { supported: false, enabled: false }
+    ))],
+    ["desktop_set_launch_at_login", command(z.object({ enabled: flag }), async ({ enabled }) => {
+      if (!launchAtLogin) return { supported: false, enabled: false };
+      return { supported: true, enabled: await shell.server.setLaunchAtLogin(enabled) };
+    })],
+  ]);
+  if (DesktopNative.unproven()) {
+    for (const [name, run] of tunnelCommands(windowId)) handlers.set(name, run);
+  } else handlers.delete("desktop_open_in_app_over_ssh");
+  const openMiniChat = shell.openMiniChat;
+  if (openMiniChat) {
+    handlers.set("desktop_open_session_mini_chat_window", command(z.object({ sessionId: text, directory: text }), ({ sessionId, directory }) => {
+      if (!sessionId) throw new Error("sessionId is required");
+      openMiniChat({ sessionId, directory });
+      return null;
+    }));
+    handlers.set("desktop_open_draft_mini_chat_window", command(z.object({ directory: text, projectId: text }), ({ directory, projectId }) => {
+      openMiniChat({ directory, projectId });
+      return null;
+    }));
+  }
+  if (shell.canOpenAppWindow()) {
+    handlers.set("desktop_new_window", command(none, () => {
+      shell.openAppWindow();
+      return null;
+    }));
+  }
+  return handlers;
+}
+
 export function createDesktopBridge(shell: DesktopShell, window: WindowRef): DesktopBridge {
   const windowState = () => window.state();
-  const launchAtLogin = !appInfo().development;
   const native = DesktopNative.capabilities();
   const windowLifetime = new AbortController();
-  let pinned = false;
+  let pinned = windowRequest?.kind === "mini-chat";
   let lastMode = windowState()?.mode ?? "normal";
 
-  window.on("focusChange", () => void shell.server.pushFocus());
+  if (shell.link) shell.focusChanged(window.id, windowState()?.focused === true);
+  window.on("focusChange", ({ focused }) => shell.focusChanged(window.id, focused));
 
   window.on("modeChange", ({ mode, minimized }) => {
     if ((mode === "maximized") !== (lastMode === "maximized")) {
@@ -151,75 +299,14 @@ export function createDesktopBridge(shell: DesktopShell, window: WindowRef): Des
       return { pinned };
     })],
     ["desktop_get_window_pinned", command(none, () => ({ pinned }))],
-    ["desktop_focus_main_window", command(z.object({ sessionId: text, directory: text, mode: text, projectId: text }), (args) => {
-      if (args.sessionId) shell.emit("main", "openchamber:open-session", { sessionId: args.sessionId, directory: args.directory });
-      else if (args.mode === "draft") shell.emit("main", "openchamber:open-draft-session", { directory: args.directory, projectId: args.projectId });
-      return { focused: Boolean(shell.revealMainWindow()) };
-    })],
-    ["desktop_set_window_runtime_key", command(z.object({ runtimeKey: text }), ({ runtimeKey }) => {
-      shell.setRuntimeKey(window.id, runtimeKey);
-      return null;
-    })],
-
-    ["desktop_set_menu_shortcuts", command(z.object({ shortcuts: menuShortcutsSchema }), ({ shortcuts }) => {
-      shell.setMenuShortcuts(shortcuts);
-      return null;
-    })],
-    ["desktop_set_locale", command(z.object({ locale: z.string().optional().catch(undefined) }), ({ locale }) => {
-      if (locale !== undefined) shell.setMenuLocale(locale);
-      return null;
-    })],
     ["desktop_show_app_menu", command(z.object({ x: coordinate, y: coordinate, locale: z.string().catch("en") }), ({ x, y, locale }) => {
       const at = x !== undefined && y !== undefined ? { x: Math.max(0, Math.round(x)), y: Math.max(0, Math.round(y)) } : undefined;
       void Menu.popup(shell.menu(locale), at);
       return null;
     })],
-
-    ["desktop_take_pending_host_actions", command(none, () => (window.main ? shell.takePendingHostActions() : []))],
-    ["desktop_take_pending_tracker_item", command(none, () => (window.main ? shell.takePendingTrackerItem() : null))],
-    ["desktop_take_pending_workflow_run", command(none, () => (window.main ? shell.takePendingWorkflowRun() : null))],
-    ["desktop_set_close_tab_target", command(z.object({ active: flag }), ({ active }) => {
-      shell.setCloseTabTarget(window.id, active);
-      return null;
-    })],
     ["desktop_set_window_theme", command(none, () => null)],
     ["desktop_collect_local_diagnostics", command(none, () => ({ events: [], coverage: [{ source: "desktop shell", status: "unavailable" }] }))],
     ["desktop_get_lan_address", command(none, () => DesktopNative.lanAddress())],
-    ["desktop_take_pending_session_links", command(none, () => (window.main ? shell.takePendingSessionLinks() : []))],
-    ["desktop_take_pending_extension_installs", command(none, () => (window.main ? shell.takePendingInstalls("extensions") : []))],
-    ["desktop_take_pending_theme_installs", command(none, () => (window.main ? shell.takePendingInstalls("themes") : []))],
-
-    ["desktop_notify", command(notificationInputSchema, async (payload) => {
-      await shell.notify(window.id, payload);
-      return null;
-    })],
-    ["desktop_clear_session_notifications", command(z.object({ sessionId: text }), async ({ sessionId }) => {
-      if (sessionId) await shell.clearSessionNotifications(sessionId);
-      return null;
-    })],
-    ["desktop_tray_update", command(traySnapshotSchema.extend({ dockBadgeCount: z.number().refine(Number.isFinite).catch(0) }), async ({ dockBadgeCount, ...snapshot }) => {
-      if (window.main) shell.updateTray(snapshot);
-      await shell.setBadge(Math.max(0, Math.floor(dockBadgeCount)));
-      return null;
-    })],
-    ["desktop_tray_actions_ready", command(none, () => {
-      if (window.main) shell.trayActionsReady();
-      return null;
-    })],
-    ["desktop_set_tray_locale", command(z.object({ locale: z.string().catch("en") }), ({ locale }) => {
-      shell.setTrayLocale(locale);
-      return null;
-    })],
-
-    ["desktop_get_keep_awake", command(none, () => shell.keepAwake.status())],
-    ["desktop_set_keep_awake", command(keepAwakeArgs, ({ mode }) => shell.keepAwake.set(mode))],
-    ["desktop_get_system_idle_state", command(none, async () => {
-      const state = await SystemIdle.state();
-      return { state, active: state === "active" };
-    })],
-    ["desktop_get_minimize_to_tray", command(none, () => shell.minimizeToTrayStatus())],
-    ["desktop_set_minimize_to_tray", command(z.object({ enabled: flag }), ({ enabled }) => shell.setMinimizeToTray(enabled))],
-
     ["desktop_hosts_get", command(none, () => parseJson(DesktopHosts.get()))],
     ["desktop_hosts_set", command(z.object({ input: jsonValue.optional(), config: jsonValue.optional() }), ({ input, config }) => {
       DesktopHosts.set(JSON.stringify(input ?? config ?? {}));
@@ -237,87 +324,19 @@ export function createDesktopBridge(shell: DesktopShell, window: WindowRef): Des
     ))],
     ["desktop_host_update_server", command(z.object({ hostId: text }), async ({ hostId }) => parseJson(await DesktopHosts.updateServer(hostId)))],
     ["desktop_switch_to_local", command(none, () => false)],
-
     ["desktop_ssh_instances_get", command(none, () => parseJson(DesktopSsh.instances()))],
     ["desktop_ssh_instances_set", command(z.object({ config: jsonValue.optional(), input: jsonValue.optional() }), ({ config, input }) => {
       DesktopSsh.setInstances(JSON.stringify(config ?? input ?? { instances: [] }));
       return null;
     })],
     ["desktop_ssh_import_hosts", command(none, () => parseJson(DesktopSsh.importHosts()))],
-    ["desktop_ssh_connect", command(z.object({ id: text }), ({ id }) => {
-      shell.quitSignal.throwIfAborted();
-      DesktopSsh.connect(id);
-      shell.watchSsh(id);
-      return null;
-    })],
-    ["desktop_ssh_disconnect", command(z.object({ id: text }), ({ id }) => {
-      DesktopSsh.disconnect(id);
-      shell.watchSsh(id);
-      return null;
-    })],
     ["desktop_ssh_status", command(z.object({ id: text }), ({ id }) => parseJson(DesktopSsh.status(id || null)))],
     ["desktop_ssh_logs", command(z.object({ id: text, limit: z.number().int().positive().catch(200) }), ({ id, limit }) => DesktopSsh.logs(id, limit))],
-    ["desktop_open_in_app_over_ssh", command(z.object({ projectPath: text, appId: text, runtimeKey: text }), async ({ projectPath, appId, runtimeKey }) => {
-      if (!runtimeKey.startsWith("url:") || runtimeKey !== shell.windowRuntimeKey(window.id)) {
-        return { opened: false, reason: "instance-changed", settings: [] };
-      }
-      const planned = editorPlanSchema.parse(JSON.parse(await DesktopSsh.editorLink(runtimeKey.slice(4), appId, projectPath)));
-      if (!("url" in planned)) return planned;
-      if (shell.windowRuntimeKey(window.id) !== runtimeKey) return { opened: false, reason: "instance-changed", settings: [] };
-      try {
-        await openUrl(planned.url);
-      } catch {
-        return { opened: false, reason: "launch-failed", settings: [] };
-      }
-      return { opened: true };
-    })],
     ["desktop_ssh_logs_clear", command(z.object({ id: text }), ({ id }) => {
       DesktopSsh.clearLogs(id);
       return null;
     })],
-
-    ["desktop_get_mini_chat_global_shortcut", command(none, () => shell.hotkeys.miniChatStatus())],
-    ["desktop_set_mini_chat_global_shortcut", command(z.object({ combo: z.string().nullable().catch(null) }), ({ combo }) => shell.hotkeys.setMiniChat(combo))],
-    ["desktop_get_quake_mode", command(none, () => shell.hotkeys.quakeStatus())],
-    ["desktop_set_quake_mode_enabled", command(z.object({ enabled: flag }), ({ enabled }) => shell.hotkeys.setQuakeEnabled(enabled))],
-    ["desktop_set_quake_mode_shortcut", command(z.object({ combo: z.string().nullable().catch(null) }), ({ combo }) => shell.hotkeys.setQuakeShortcut(combo === QUAKE_UNASSIGNED ? QUAKE_UNASSIGNED : combo))],
-    ["desktop_set_quake_mode_height", command(z.object({ heightFraction: z.union([z.number(), z.string()]).catch(1) }), ({ heightFraction }) => shell.hotkeys.setQuakeHeight(quakeHeight(heightFraction)))],
-
-    ["desktop_server_service_status", command(none, () => shell.server.status())],
-    ["desktop_server_set_keep_running", command(z.object({ enabled: flag }), ({ enabled }) => shell.server.setKeepRunning(enabled))],
-    ["desktop_server_restart", command(none, () => shell.server.restart())],
-    ["desktop_server_quit_and_stop", command(none, () => shell.requestQuit(true))],
-    ["desktop_managed_opencode_compatible", command(z.object({ apiBaseUrl: text }), ({ apiBaseUrl }) => shell.server.managedOpenCodeCompatible(apiBaseUrl))],
-
     ["desktop_get_app_version", command(none, () => appInfo().version ?? "")],
-    ["desktop_restart", command(none, async () => {
-      await shell.restart();
-      return null;
-    })],
-    ["desktop_check_for_updates", command(none, () => shell.updater.check(null))],
-    ["desktop_download_and_install_update", command(none, async () => {
-      await shell.updater.download();
-      return null;
-    })],
-    ["desktop_get_idle_update", command(none, () => shell.idleUpdate.snapshot())],
-    ["desktop_queue_idle_update", command(none, async () => {
-      const version = shell.updater.downloadedRelease();
-      if (!version) throw new Error("No downloaded update");
-      return shell.idleUpdate.queue({ version, channel: await shell.updater.channel() });
-    })],
-    ["desktop_cancel_idle_update", command(none, () => shell.idleUpdate.cancel())],
-    ["desktop_get_update_channel", command(none, async () => ({ channel: await shell.updater.channel() }))],
-    ["desktop_set_update_channel", command(z.object({ channel: z.enum(["stable", "canary"]) }), async ({ channel }) => ({ channel: await shell.updater.setChannel(channel) }))],
-    ["desktop_get_auto_update", command(none, async () => ({ supported: shell.updater.supported(), enabled: await shell.updater.autoUpdate() }))],
-    ["desktop_set_auto_update", command(z.object({ enabled: flag }), async ({ enabled }) => ({ supported: shell.updater.supported(), enabled: await shell.updater.setAutoUpdate(enabled) }))],
-    ["desktop_get_launch_at_login", command(none, async () => (
-      launchAtLogin ? { supported: true, enabled: await shell.server.launchAtLogin() } : { supported: false, enabled: false }
-    ))],
-    ["desktop_set_launch_at_login", command(z.object({ enabled: flag }), async ({ enabled }) => {
-      if (!launchAtLogin) return { supported: false, enabled: false };
-      return { supported: true, enabled: await shell.server.setLaunchAtLogin(enabled) };
-    })],
-
     ["desktop_open_external_url", command(z.object({ url: text }), async ({ url }) => {
       if (!url) throw new Error("URL is required");
       await openUrl(externalUrl(url));
@@ -349,23 +368,10 @@ export function createDesktopBridge(shell: DesktopShell, window: WindowRef): Des
     )));
   }
   for (const [name, run] of browserCommands()) handlers.set(name, run);
-  if (DesktopNative.unproven()) {
-    for (const [name, run] of tunnelCommands(window.id)) handlers.set(name, run);
-  } else {
-    handlers.delete("desktop_open_in_app_over_ssh");
-    handlers.delete("desktop_browser_fetch_favicon");
-  }
-  const openMiniChat = shell.openMiniChat;
-  if (openMiniChat) {
-    handlers.set("desktop_open_session_mini_chat_window", command(z.object({ sessionId: text, directory: text }), ({ sessionId, directory }) => {
-      if (!sessionId) throw new Error("sessionId is required");
-      openMiniChat({ sessionId, directory });
-      return null;
-    }));
-    handlers.set("desktop_open_draft_mini_chat_window", command(z.object({ directory: text, projectId: text }), ({ directory, projectId }) => {
-      openMiniChat({ directory, projectId });
-      return null;
-    }));
+  if (!DesktopNative.unproven()) handlers.delete("desktop_browser_fetch_favicon");
+  const link = shell.link;
+  for (const [name, run] of shellCommands(shell, window.id)) {
+    handlers.set(name, link ? (args) => link.call(name, args) : run);
   }
   const openContextWindow = shell.openContextWindow;
   if (openContextWindow) {
@@ -429,17 +435,10 @@ export function createDesktopBridge(shell: DesktopShell, window: WindowRef): Des
     }));
     handlers.set("desktop_get_installed_apps", command(z.object({ apps: z.array(z.string()).catch([]), force: flag }), ({ apps, force }) => {
       const cached = z.looseObject({ isCacheStale: z.boolean() }).parse(JSON.parse(DesktopOpenIn.cachedApps()));
-      if (cached.isCacheStale || force) shell.refreshInstalledApps(apps);
+      if (cached.isCacheStale || force) shell.nativeEvents.refreshInstalledApps(apps);
       return parseJson(DesktopOpenIn.cachedApps());
     }));
   }
-  if (shell.canOpenAppWindow()) {
-    handlers.set("desktop_new_window", command(none, () => {
-      shell.openAppWindow();
-      return null;
-    }));
-  }
-
   if (window.main) shell.mainWindowLoaded();
 
   const invoke = async (name: string, args: DesktopArgs = {}): Promise<DesktopValue> => {

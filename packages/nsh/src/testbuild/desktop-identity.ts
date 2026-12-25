@@ -5,13 +5,13 @@ import { openExternalUrl } from "@/lib/url";
 import { useUIStore } from "@/stores/useUIStore";
 import { useUpdateStore } from "@/stores/useUpdateStore";
 
-import { desktopBridgeFor, desktopShellIdentity } from "../desktop";
+import { desktopBridge, desktopShellIdentity } from "../desktop";
 import { installDesktopShell } from "../host/window";
 import { browserPreviewAvailable } from "../lib/browser/preview-availability";
 
 export function enterDesktopShell(): void {
   if (platform.os !== "macos") return;
-  const bridge = desktopBridgeFor("main");
+  const bridge = desktopBridge();
   const identity = desktopShellIdentity();
   if (!bridge || !identity) return;
   installDesktopShell(bridge, identity);

@@ -8,7 +8,7 @@ use super::history_page::{PageError, read_page_retrying};
 const TURN_GOAL: usize = 10;
 const MAX_REFRESH_RECORDS: usize = if cfg!(any(target_os = "ios", target_os = "android")) { 200 } else { 300 };
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) enum Coverage {
     #[default]
     Fresh,

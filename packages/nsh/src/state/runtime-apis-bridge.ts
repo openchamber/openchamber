@@ -9,7 +9,7 @@ import { disposeTerminalInputTransport, setTerminalSocketOpener } from "@/lib/te
 import type { RelayTunnelWebSocket } from "@/lib/relay/tunnel-client";
 import { getActiveRelayTunnel } from "@/lib/relay/runtime-tunnel";
 import { openRuntimeWebSocket } from "@/lib/relay/runtime-socket";
-import { desktopBridgeFor } from "../desktop";
+import { desktopBridge } from "../desktop";
 import { linkRuntimeKey } from "../desktop/links";
 import { pickThemeFile } from "../desktop/theme-file";
 import { status } from "../sources/desktop-data";
@@ -21,7 +21,7 @@ import { terminalTrace, terminalTraceBytes, terminalTraceRuntime, terminalTraceU
 const notifications: NotificationsAPI = {
   async notifyAgentCompletion(payload?: NotificationPayload) {
     if ((await Notifications.permission()) !== "granted") return false;
-    const shell = desktopBridgeFor("main");
+    const shell = desktopBridge();
     if (shell) {
       await shell.invoke("desktop_notify", {
         title: payload?.title,
@@ -175,7 +175,7 @@ export function openGuestSurfaceSocket(url: string): RelayTunnelWebSocket {
 }
 
 export function bridgeRuntimeAPIs(): RuntimeAPIs {
-  const saveFileDownload = phone ? undefined : desktopBridgeFor("main")?.saveFileDownload;
+  const saveFileDownload = phone ? undefined : desktopBridge()?.saveFileDownload;
   const web = createWebAPIs({
     saveFileDownload,
     browserFileDownload: platform.os === "web" && WebFileDownload.available() ? {

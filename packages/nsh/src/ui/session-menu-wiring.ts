@@ -18,7 +18,7 @@ import { useSessionUIStore } from "@/sync/session-ui-store";
 import { useSessionMessageRecordsForExport } from "@/sync/use-sync";
 import type { WorktreeMetadata } from "@/types/worktree";
 
-import { desktopBridgeFor } from "../desktop";
+import { desktopBridge } from "../desktop";
 import { translateUi } from "../lib/i18n/ui-translate";
 import { memo, select, snapshot } from "../state/bind";
 import { useHook } from "../state/hooks/use-hook";
@@ -61,7 +61,7 @@ export function useSessionMenuWiring(target: SessionMenuTarget) {
   const openMiniChat = () => {
     const { session, directory } = target;
     if (!directory) return;
-    void desktopBridgeFor("main")?.invoke(MINI_CHAT_COMMAND, { sessionId: session.id, directory })
+    void desktopBridge()?.invoke(MINI_CHAT_COMMAND, { sessionId: session.id, directory })
       .catch((error: Error) => console.warn("[session-menu] failed to open mini chat window", error));
   };
 
@@ -108,6 +108,6 @@ export function useSessionMenuWiring(target: SessionMenuTarget) {
     })),
     canOpenInNewTab: () => !target.archived && tabsEnabled() && !hasKeptTab(),
     openInNewTab,
-    openMiniChat: desktopBridgeFor("main")?.commands.has(MINI_CHAT_COMMAND) ? openMiniChat : undefined,
+    openMiniChat: desktopBridge()?.commands.has(MINI_CHAT_COMMAND) ? openMiniChat : undefined,
   };
 }

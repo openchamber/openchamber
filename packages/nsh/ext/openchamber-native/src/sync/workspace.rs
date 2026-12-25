@@ -7,6 +7,7 @@ use opencode_kit::model;
 use serde_json::Value;
 use tokio::sync::Semaphore;
 
+use crate::app_window;
 use crate::routes::{ControlEvent, Query};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::routes::Client;
@@ -14,7 +15,7 @@ use crate::routes::Client;
 #[cfg(not(target_arch = "wasm32"))]
 use super::off_thread;
 use super::session_events::{Change, Lists, Log, SessionEvent, patch_row};
-use super::{SessionRow, Sessions, hub_get, hub_write, now_ms, session_row, with_store};
+use super::{SessionRow, hub_get, hub_write, now_ms, session_row, update_session_lists, with_store};
 
 #[derive(Clone, Debug, Default, PartialEq, JsObject)]
 pub struct Projects {
@@ -417,7 +418,7 @@ impl Workspace {
             listeners.push((*next, listener));
             *next
         });
-        Stop::new(move || EVENT_LISTENERS.with_borrow_mut(|(_, listeners)| listeners.retain(|(held, _)| *held != id)))
+        app_window::stop(move || EVENT_LISTENERS.with_borrow_mut(|(_, listeners)| listeners.retain(|(held, _)| *held != id)))
     }
 
     /// Tells `listener` the events that may change files on disk, in the order the server sent them: a watched file's
@@ -428,7 +429,7 @@ impl Workspace {
             listeners.push((*next, listener));
             *next
         });
-        Stop::new(move || FILE_LISTENERS.with_borrow_mut(|(_, listeners)| listeners.retain(|(held, _)| *held != id)))
+        app_window::stop(move || FILE_LISTENERS.with_borrow_mut(|(_, listeners)| listeners.retain(|(held, _)| *held != id)))
     }
 
     /// Tells `listener` the events that change a catalog, an isolated space or the installed OpenCode, in the order the server sent them.
@@ -438,7 +439,7 @@ impl Workspace {
             listeners.push((*next, listener));
             *next
         });
-        Stop::new(move || CATALOG_LISTENERS.with_borrow_mut(|(_, listeners)| listeners.retain(|(held, _)| *held != id)))
+        app_window::stop(move || CATALOG_LISTENERS.with_borrow_mut(|(_, listeners)| listeners.retain(|(held, _)| *held != id)))
     }
 
     /// Tells `listener` the events that start and end background commands and image jobs, in the order the server sent
@@ -449,7 +450,7 @@ impl Workspace {
             listeners.push((*next, listener));
             *next
         });
-        Stop::new(move || BACKGROUND_LISTENERS.with_borrow_mut(|(_, listeners)| listeners.retain(|(held, _)| *held != id)))
+        app_window::stop(move || BACKGROUND_LISTENERS.with_borrow_mut(|(_, listeners)| listeners.retain(|(held, _)| *held != id)))
     }
 
     /// Tells `listener` every event of session `id`, streamed text included, in the order the server sent them: those of one drain of the stream in one call.
@@ -459,7 +460,7 @@ impl Workspace {
             followers.push((*next, id, listener));
             *next
         });
-        Stop::new(move || SESSION_FOLLOWERS.with_borrow_mut(|(_, followers)| followers.retain(|(held, ..)| *held != follower)))
+        app_window::stop(move || SESSION_FOLLOWERS.with_borrow_mut(|(_, followers)| followers.retain(|(held, ..)| *held != follower)))
     }
 
     /// The sessions among `ids` that are known children, as `id` and `parent` pairs.
@@ -1112,7 +1113,7 @@ impl SessionEvents {
         } else {
             let mut sessions = global::<SessionsByDirectory>().get_untracked();
             let mut archived = global::<ArchivedSessions>().get_untracked();
-            let mut selected = global::<Sessions>().get_untracked();
+            let mut events = Vec::with_capacity(self.changes.len());
             for mut event in self.changes {
                 let mut lists = Lists { active: &mut sessions.entries, archived: &mut archived.entries };
                 if let Change::Moved { row, .. } = &mut event.change {
@@ -1120,12 +1121,12 @@ impl SessionEvents {
                 }
                 SESSION_EVENTS.with_borrow_mut(|log| log.record(&mut event));
                 lists.apply(&event);
-                apply_to_selected(&mut selected.items, &event);
+                events.push(event);
             }
             batch(|| {
                 publish(sessions);
                 publish(archived);
-                publish(selected);
+                update_session_lists(|rows| events.iter().for_each(|event| apply_to_selected(rows, event)));
             });
         }
         if !self.files.is_empty() {
@@ -1278,13 +1279,11 @@ pub(super) fn apply_session_metadata(updates: &HashMap<String, String>) {
     patch(&mut sessions.entries);
     let mut archived = global::<ArchivedSessions>().get_untracked();
     patch(&mut archived.entries);
-    let mut selected = global::<Sessions>().get_untracked();
-    patch_rows(&mut selected.items);
     batch(|| {
         publish(changes);
         publish(sessions);
         publish(archived);
-        publish(selected);
+        update_session_lists(|rows| patch_rows(rows));
     });
 }
 

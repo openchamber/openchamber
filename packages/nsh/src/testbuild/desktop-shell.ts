@@ -5,6 +5,7 @@ import { useContext } from "react";
 import { z } from "zod";
 
 import { ThemeSystemContext } from "@/contexts/theme-system-context";
+import { guardGuestPageLeave } from "@/lib/guests/page-dirty";
 import { sessionEvents } from "@/lib/sessionEvents";
 import { readOrderedActiveSessions, stepSession } from "@/lib/sessionListOrder";
 import { getNativeMenuShortcutCombos } from "@/lib/shortcuts";
@@ -19,7 +20,8 @@ import type { ThemeMode } from "@/types/theme";
 
 import { GLOBAL_SHORTCUT_IDS } from "../app/shell/global-shortcuts";
 import { invokeActiveSelectionAddToChat } from "../app/chat/selection-toolbar";
-import { configureDesktopMenu, desktopBridgeFor, localServerSupported } from "../desktop";
+import { followViewedMiniChats } from "../app/viewed-chats";
+import { configureDesktopMenu, desktopBridge, localServerSupported } from "../desktop";
 import { linkRuntimeKey } from "../desktop/links";
 import { watchCloseTabTargets } from "../host/close-tab-place";
 import { invokeShortcutAction } from "../host/shortcut-bridge";
@@ -48,6 +50,7 @@ const SHORTCUT_FOR_MENU_ACTION = {
 const shortcutForMenuAction = new Map<string, ShortcutActionId>(Object.entries(SHORTCUT_FOR_MENU_ACTION));
 
 const menuActionSchema = z.string().catch("");
+const draftTargetSchema = z.object({ directory: z.string().trim().catch(""), projectId: z.string().trim().catch("") }).catch({ directory: "", projectId: "" });
 const zoomSchema = z.enum(["zoom-in", "zoom-out", "zoom-reset"]);
 
 const THEME_FOR_MENU_ACTION = { "theme-light": "light", "theme-dark": "dark", "theme-system": "system" } as const satisfies Record<string, ThemeMode>;
@@ -104,7 +107,8 @@ function offeredMenuActions(): ReadonlySet<string> {
   const registered = new Set<ShortcutActionId>([...GLOBAL_SHORTCUT_IDS, ...registeredMenuShortcutIds()]);
   const byShortcut = Object.entries(SHORTCUT_FOR_MENU_ACTION).filter(([, id]) => registered.has(id)).map(([action]) => action);
   return new Set([...byShortcut, ...Object.keys(STORE_MENU_ACTIONS), ...(platform.os !== "macos" || shellInfo().version != null ? ["check-for-updates"] : []),
-    ...zoomSchema.options, ...(desktopBridgeFor("main")?.commands.has("desktop_open_draft_mini_chat_window") ? ["new-mini-chat"] : []),
+    ...zoomSchema.options, ...(desktopBridge()?.commands.has("desktop_open_draft_mini_chat_window") ? ["new-mini-chat"] : []),
+    ...(desktopBridge()?.commands.has("desktop_new_window") ? ["new-window"] : []),
     ...Object.keys(THEME_FOR_MENU_ACTION)]);
 }
 
@@ -126,8 +130,9 @@ export type TestBuildDesktopShell = {
 
 export function useTestBuildDesktopShell(props: TestBuildDesktopShell): void {
   const themeSystem = useHook(useThemeSystem);
-  const bridge = desktopBridgeFor("main");
+  const bridge = desktopBridge();
   if (!bridge) return;
+  followViewedMiniChats();
   const offered = offeredMenuActions();
 
   const openId = computed(() => props.openSession()?.id ?? "");
@@ -190,7 +195,19 @@ export function useTestBuildDesktopShell(props: TestBuildDesktopShell): void {
       const command = zoomSchema.safeParse(event instanceof CustomEvent ? event.detail : null);
       if (command.success) runZoomCommand(command.data);
     };
-    const onNewSession = () => invokeShortcutAction("new_chat");
+    const onNewSession = (event: Event) => {
+      const { directory, projectId } = draftTargetSchema.parse(event instanceof CustomEvent ? event.detail : null);
+      const inProject = Boolean(directory || projectId);
+      guardGuestPageLeave(() => {
+        useUIStore.getState().setSessionSwitcherOpen(false);
+        useSessionUIStore.getState().openNewSessionDraft({
+          target: inProject ? "project" : "chat",
+          selectedProjectId: projectId || null,
+          directoryOverride: directory || null,
+          preserveDirectoryOverride: Boolean(directory),
+        });
+      });
+    };
     const onCheckForUpdates = () => void checkForUpdatesFromMenu();
     window.addEventListener("openchamber:menu-action", onMenuAction);
     window.addEventListener("openchamber:zoom", onZoom);

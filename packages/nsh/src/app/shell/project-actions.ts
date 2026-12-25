@@ -22,7 +22,7 @@ import { getDefaultTheme } from "@/lib/theme/themes";
 import { ACTIVE_PROJECT_ACTION_LIFECYCLES, useTerminalStore } from "@/stores/useTerminalStore";
 import { useUIStore } from "@/stores/useUIStore";
 
-import { desktopBridgeFor } from "../../desktop";
+import { desktopBridge } from "../../desktop";
 import type { DesktopBridge } from "../../desktop";
 import { openExternal } from "../../host/open";
 import { t } from "../../lib/i18n";
@@ -411,7 +411,7 @@ function mountRunner(
         return "";
       }) : template;
       const manual = normalizeManualOpenUrl(resolved);
-      const desktop = desktopBridgeFor("main");
+      const desktop = desktopBridge();
       const forwardSelected = desktop && action.autoOpenUrl && Boolean(action.desktopOpenSshForward?.trim());
       const forward = desktop && forwardSelected
         ? await desktopForwardUrl(desktop, action.desktopOpenSshForward).catch(() => null)

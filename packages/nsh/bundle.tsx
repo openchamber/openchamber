@@ -1,7 +1,8 @@
 import { mount, platform, signal, Text, View } from "nsh";
-import { Application, isAvailable, Window } from "nsh/desktop";
+import { Application, currentWindow, isAvailable, Window } from "nsh/desktop";
 import { Data, DesktopNative, DesktopServer } from "openchamber-native";
 
+import { appWindowId, stopThisWindow, windowRequest } from "./src/desktop/window-request";
 import { macosMajorOf, macWindowTitleBar } from "./src/host/title-bar-layout";
 
 function safeModuleError(error: unknown): string {
@@ -17,13 +18,15 @@ function safeModuleError(error: unknown): string {
 async function afterSavedState<Module>(load: () => Promise<Module>): Promise<Module> {
   const { storageReady } = await import("./src/state/storage");
   await storageReady;
+  if (windowRequest) await (await import("./src/desktop")).joinFirstWindow();
   if (platform.os !== "web") await import("./src/host/install");
   return load();
 }
 
 const macos = platform.os === "macos";
 const earlyDesktop = platform.os === "windows" || platform.os === "linux";
-const background = earlyDesktop && DesktopServer.backgroundLaunchRequested();
+const miniChat = windowRequest?.kind === "mini-chat";
+const background = earlyDesktop && !windowRequest && DesktopServer.backgroundLaunchRequested();
 
 // App owns the background lifecycle and only mounts on a foreground request.
 if (macos || (earlyDesktop && !background)) {
@@ -64,30 +67,41 @@ if (macos || (earlyDesktop && !background)) {
       failure.set("Could not start OpenChamber.");
     }
   };
-  console.info("[startup] Mounting main window");
+  const content = () => {
+    const Shell = app()?.Shell;
+    return Shell ? <Shell /> : (
+      <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 24, backgroundColor: "#18181b" }}>
+        <Text style={{ color: "#fafafa", fontSize: 16 }} testID="desktop-startup-status">
+          {failure() || "Connecting to OpenChamber…"}
+        </Text>
+        {failure() ? (
+          <Text role="button" focusable style={{ marginTop: 16, color: "#bfdbfe" }} onPress={() => Application.restart()}>
+            Restart OpenChamber
+          </Text>
+        ) : null}
+      </View>
+    );
+  };
+  const stopIfNotLoaded = () => {
+    if (!app()) stopThisWindow();
+  };
+  const Content = () => {
+    if (windowRequest) currentWindow().on("close", stopIfNotLoaded);
+    return <>{content()}</>;
+  };
+  console.info(`[startup] Mounting window ${appWindowId}`);
   mount(() => (
     <Window
-      id="main"
-      title="OpenChamber NSH Test"
+      id={appWindowId}
+      title={miniChat ? "OpenChamber Mini Chat" : "OpenChamber NSH Test"}
       titleBar={macos ? macWindowTitleBar(macosMajorOf(platform.version)) : { style: "default" }}
       frame={macos || !isAvailable || (platform.os === "linux" && Data.localLinuxNativeFrame()) ? "default" : "none"}
-      restoreBounds
+      restoreBounds={!windowRequest}
+      defaultSize={miniChat ? { width: 520, height: 760 } : undefined}
+      minSize={miniChat ? { width: 360, height: 480 } : undefined}
+      level={miniChat ? "floating" : undefined}
     >
-      {() => {
-        const Shell = app()?.Shell;
-        return Shell ? <Shell /> : (
-          <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 24, backgroundColor: "#18181b" }}>
-            <Text style={{ color: "#fafafa", fontSize: 16 }} testID="desktop-startup-status">
-              {failure() || "Connecting to OpenChamber…"}
-            </Text>
-            {failure() ? (
-              <Text role="button" focusable style={{ marginTop: 16, color: "#bfdbfe" }} onPress={() => Application.restart()}>
-                Restart OpenChamber
-              </Text>
-            ) : null}
-          </View>
-        );
-      }}
+      {() => <Content />}
     </Window>
   ));
   if (macos) {
