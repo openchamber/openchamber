@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { act, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
+import { OpenCode } from '@opencode/client';
 import { Window } from 'happy-dom';
 
 const dom = new Window({ url: 'http://localhost/' });
@@ -9,8 +10,10 @@ Object.assign(globalThis, { window: dom, document: dom.document, HTMLElement: do
 const { KeepAlive } = await import('@/components/ui/KeepAlive');
 const { useSessionUIStore } = await import('@/sync/session-ui-store');
 const { selectSession } = await import('@/sync/session-select');
+const { SyncProvider } = await import('@/sync/sync-context');
 const { RetainedTranscriptBox } = await import('./RetainedTranscriptBox');
 
+const sdk = OpenCode.make({ baseUrl: 'http://box.test', fetch: () => new Promise<Response>(() => undefined) });
 let host: HTMLDivElement;
 let root: Root;
 
@@ -20,7 +23,7 @@ const Transcript = ({ id }: { id: string }) => {
 };
 
 const column = (sessionId: string | null) => act(async () => root.render(
-  <KeepAlive cacheKey={sessionId} capacity={4} retention={RetainedTranscriptBox}><Transcript id={sessionId ?? ''} /></KeepAlive>,
+  <SyncProvider sdk={sdk} directory="/project"><KeepAlive cacheKey={sessionId} capacity={4} retention={RetainedTranscriptBox}><Transcript id={sessionId ?? ''} /></KeepAlive></SyncProvider>,
 ));
 const open = (currentSessionId: string | null) => act(async () => useSessionUIStore.setState({ currentSessionId }));
 const press = (id: string) => act(async () => selectSession(id, '/project'));

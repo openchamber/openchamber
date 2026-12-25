@@ -14,46 +14,18 @@ import { useCommentEditorSave } from '@/hooks/useCommentEditorSave';
 import type { ChatQuoteHighlightStore } from '../hooks/chatQuoteHighlightStore';
 import { ChatColumnSessionContext } from '../chatColumnSession';
 import { ChatQuoteMarkPopover } from './ChatQuoteMarkPopover';
+import { FOCUS_HIGHLIGHT, MARK_HIGHLIGHT, paint, QUESTION_HIGHLIGHT, type PaintOwner } from './quoteHighlightPaint';
 import { quoteCapsulePlacer, type QuoteCapsuleAnchor, type QuoteCapsulePlacement } from './quoteCapsulePlacer';
 import type { HtmlRenderMark } from './parts/htmlRender';
 import { CHAT_QUOTE_CAPSULE_CLASS } from './parts/chatQuoteCapsule';
 import { onPageMarkClick, revealPageMark, setPageMarks } from './pageQuoteBridge';
 import { dispatchNavigationRelease } from '../lib/scroll/timelineScrollIntent';
 
-const MARK_HIGHLIGHT = 'oc-chat-quote';
-const FOCUS_HIGHLIGHT = 'oc-chat-quote-focus';
-const QUESTION_HIGHLIGHT = 'oc-chat-question';
 const FLASH_DURATION_MS = 1600;
 const POPOVER_OPEN_DELAY_MS = 400;
 const POPOVER_CLOSE_DELAY_MS = 250;
 const CORRIDOR_PADDING_PX = 6;
 const REVEAL_ATTEMPTS = 10;
-
-const supportsHighlights = (): boolean => 'Highlight' in window && 'highlights' in CSS;
-
-type PaintOwner = { readonly layer: 'marks' | 'focus' | 'flash' };
-
-const paintedRanges = new Map<string, Map<PaintOwner, Range[]>>();
-
-function paint(name: string, owner: PaintOwner, ranges: Range[]): void {
-    if (!supportsHighlights()) return;
-    const owners = paintedRanges.get(name) ?? new Map<PaintOwner, Range[]>();
-    if (ranges.length > 0) {
-        owners.set(owner, ranges);
-    } else {
-        owners.delete(owner);
-    }
-    paintedRanges.set(name, owners);
-
-    const all = [...owners.values()].flat();
-    if (all.length === 0) {
-        CSS.highlights.delete(name);
-        return;
-    }
-    const highlight = new Highlight(...all);
-    highlight.priority = name === FOCUS_HIGHLIGHT ? 1 : 0;
-    CSS.highlights.set(name, highlight);
-}
 
 const nextFrame = (): Promise<void> => new Promise((resolve) => {
     window.requestAnimationFrame(() => resolve());

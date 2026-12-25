@@ -8,6 +8,7 @@ import { useSessionAssistState } from '@/hooks/useSessionAssist';
 import { legacyChatQuoteAnchor } from '@/lib/chatQuoteAnchor';
 import { patchSessionMetadata } from '@/sync/session-actions';
 import { useI18n } from '@/lib/i18n';
+import { beginReplySend, endReplySend, useReplySends } from './replySends';
 import { useChatQuoteHighlightApi, type ChatQuoteMark } from './hooks/chatQuoteHighlightStore';
 
 interface SessionReplyOptionsProps {
@@ -27,8 +28,7 @@ export const SessionReplyOptions: React.FC<SessionReplyOptionsProps> = React.mem
   const { t } = useI18n();
   const offline = useChatActionUnavailable();
   const [dismissing, setDismissing] = React.useState(false);
-  const [sendingSessionId, setSendingSessionId] = React.useState<string | null>(null);
-  const sending = sendingSessionId !== null && sendingSessionId === sessionId;
+  const sending = useReplySends((state) => sessionId !== null && state.sessionIds.has(sessionId));
 
   const messageId = question?.messageId;
   const quote = question?.quote;
@@ -43,12 +43,11 @@ export const SessionReplyOptions: React.FC<SessionReplyOptionsProps> = React.mem
   usePublishedChatQuoteMarks(useChatQuoteHighlightApi(), marks);
 
   const handleSend = async (reply: string) => {
-    if (sending) return;
-    setSendingSessionId(sessionId);
+    if (!sessionId || !beginReplySend(sessionId)) return;
     try {
       await onSend(reply);
     } finally {
-      setSendingSessionId((current) => (current === sessionId ? null : current));
+      endReplySend(sessionId);
     }
   };
 

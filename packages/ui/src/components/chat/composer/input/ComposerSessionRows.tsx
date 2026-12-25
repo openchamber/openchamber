@@ -7,6 +7,7 @@ import { createChatDraftIdentity, getChatDraftIdentityKey, readChatDraft } from 
 import { useI18n } from '@/lib/i18n';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { createMessageQueueTarget, getMessageQueueKey, useMessageQueueStore } from '@/stores/messageQueueStore';
+import { useDraftAttachedFiles } from '@/sync/input-store';
 import { useScopedBlockingForms, useScopedBlockingPermissions, useSessionStatus } from '@/sync/sync-context';
 import { isBtwOpen, useBtwPanelState } from '../../btw/useBtwPanelState';
 import { AutoReviewStrip } from '../../AutoReviewStrip';
@@ -88,8 +89,10 @@ const useRepliesCovered = (sessionId: string | null, directory: string | undefin
     const queueKey = target ? getMessageQueueKey(target) : null;
     const queued = useMessageQueueStore((state) => queueKey !== null && (state.queuedMessages[queueKey]?.length ?? 0) > 0);
     const asks = useScopedBlockingForms(sessionId, directory).length + useScopedBlockingPermissions(sessionId, directory).length;
+    const identity = createChatDraftIdentity(getRuntimeKey(), directory, sessionId);
+    const attached = useDraftAttachedFiles(identity).length > 0;
     if (!early) return false;
-    return queued || asks > 0 || readChatDraft(createChatDraftIdentity(getRuntimeKey(), directory, sessionId)).text.trim().length > 0;
+    return queued || attached || asks > 0 || readChatDraft(identity).text.trim().length > 0;
 };
 
 export function ComposerSessionHints({ isMobile, draftKey, videoRow, repliesHidden, onSendReply, onAIReview, ...composer }: ComposerSession & {

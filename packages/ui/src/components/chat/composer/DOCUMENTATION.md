@@ -300,7 +300,8 @@ the "looks done" hint or the review offer, the ready replies
 (`SessionReplyOptions`), and the agent notice. BTW hides the other top rows.
 A click on a reply sends it at once, so its text wraps and is never cut.
 The replies stay disabled until that send settles, since a goal is saved before the
-message leaves and a second reply could contradict the first. A pending
+message leaves and a second reply could contradict the first. `replySends.ts` keeps
+that per session, so it holds through a switch away and back. A pending
 form, a nonempty queue, composer content, attached files, shell mode (the reply would
 run as a command) and a new-session draft hide the replies; a
 new-session draft also hides the queue.
@@ -2955,6 +2956,8 @@ Three publishers feed the store:
   answer, with `tone: 'question'`: an info-colored fill without an underline or a popover,
   because there is no comment to open. It stays while the replies are hidden and
   goes with the next turn or a dismissal.
+  In a chat shown before its column opens, `column/EarlyQuestionHighlight.tsx`
+  paints it until the column's layer does.
 
 Resting the mouse on a mark or a number opens `message/ChatQuoteMarkPopover.tsx`;
 a click or tap on a number or on a sent quote does it at once, as a tap on a

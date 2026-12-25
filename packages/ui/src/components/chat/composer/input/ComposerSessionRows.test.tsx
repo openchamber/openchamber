@@ -13,6 +13,8 @@ const { getMessageQueueKey, useMessageQueueStore } = await import('@/stores/mess
 const { useProjectsStore } = await import('@/stores/useProjectsStore');
 const { useGlobalSessionsStore } = await import('@/stores/useGlobalSessionsStore');
 const { applyBackgroundShellEvents, resetBackgroundShells } = await import('@/sync/background-shells');
+const { useInputStore } = await import('@/sync/input-store');
+const { createChatDraftIdentity, getChatDraftIdentityKey } = await import('@/lib/chatDraftPersistence');
 const { useExtensionWaitsStore } = await import('@/sync/extension-waits');
 const { usePrWatchStore } = await import('@/sync/pr-watch');
 const { selectSession, useReadyTranscript } = await import('@/sync/session-select');
@@ -32,7 +34,7 @@ const session = (id: string): Session => ({
   tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
   metadata: { openchamber: {
     goal: { id: `goal-${id}`, objective: `goal of ${id}`, status: 'active', tokensUsed: 0, turnsUsed: 1 },
-    assist: { recap: '', suggestion: `suggestion for ${id}`, forMessageID: 'msg_1', generatedAt: 9 },
+    assist: { recap: '', replies: [`reply for ${id}`], forMessageID: 'msg_1', generatedAt: 9 },
   } },
 });
 const sdk = OpenCode.make({ baseUrl: 'http://rows.test', fetch: () => new Promise<Response>(() => undefined) });
@@ -51,6 +53,8 @@ function Probe({ gone }: { gone: boolean }) {
   return null;
 }
 
+const sentReplies: string[][] = [];
+let replyGate: Promise<void> | undefined;
 let host: HTMLDivElement;
 let root: Root;
 const column = (id: string, own: { folderMissing?: boolean; agentStatus?: string; settled?: boolean } = {}) => act(async () => root.render(
@@ -58,7 +62,7 @@ const column = (id: string, own: { folderMissing?: boolean; agentStatus?: string
     <Transcript id="a" />
     <ComposerSessionRows sessionId={id} directory="/repo" draftOpen={false} folderMissing={own.folderMissing === true} busy={false} agentStatus={own.agentStatus} agentSettled={own.settled !== false}
       composerRows={<p>composer of {id}</p>} composerAgentName={undefined} onEditQueued={() => {}} onSendQueued={() => {}} />
-    <ComposerSessionHints sessionId={id} directory="/repo" draftOpen={false} isMobile={false} repliesHidden={false} onSendReply={async () => {}} onAIReview={() => {}} draftKey={null} videoRow={null} />
+    <ComposerSessionHints sessionId={id} directory="/repo" draftOpen={false} isMobile={false} repliesHidden={false} onSendReply={async (text) => { sentReplies.push([id, text]); await replyGate; }} onAIReview={() => {}} draftKey={null} videoRow={null} />
     <ComposerSessionContext target={null} className="context" isMobile={false} onOpenAttachment={() => {}} surfaceActive />
     <SessionDocks directory="/repo" hidden={false} />
   </ChatColumnSessionContext.Provider></I18nProvider></SyncProvider>,
@@ -109,7 +113,7 @@ test('every strip shows its last known state with the pressed chat, before the c
   expect(host.textContent).toContain('goal of b');
   await press('a');
   for (const text of OF_A) expect(host.textContent).toContain(text);
-  for (const text of ['goal of b', 'wait of b', '#72', 'suggestion for', 'composer of b']) expect(host.textContent).not.toContain(text);
+  for (const text of ['goal of b', 'wait of b', '#72', 'reply for b', 'composer of b']) expect(host.textContent).not.toContain(text);
   expect(host.textContent).toContain('Folder repo no longer exists');
 });
 
@@ -222,4 +226,55 @@ test('a request card leaves and shows with its chat, without motion', async () =
     if (own) Object.defineProperty(prototype, 'animate', own);
     else Reflect.deleteProperty(prototype, 'animate');
   }
+});
+
+test('the ready replies change with the pressed chat and send only to its session', async () => {
+  sentReplies.length = 0;
+  useMessageQueueStore.setState({ queuedMessages: {} });
+  expect(button('reply for b')).toBeDefined();
+  await press('a');
+  expect(button('reply for b')).toBeUndefined();
+  const shown = button('reply for a');
+  expect(shown?.closest('[inert]')).not.toBeNull();
+  await open('a');
+  await column('a');
+  expect(button('reply for a')).toBe(shown);
+  expect(shown?.closest('[inert]')).toBeNull();
+  await act(async () => shown?.click());
+  expect(sentReplies).toEqual([['a', 'reply for a']]);
+});
+
+test('files waiting in the pressed chat keep its ready replies away from the first frame', async () => {
+  useMessageQueueStore.setState({ queuedMessages: {} });
+  const identity = createChatDraftIdentity(getRuntimeKey(), '/repo', 'a');
+  await act(async () => useInputStore.setState({ attachmentDrafts: new Map([[identity ? getChatDraftIdentityKey(identity) : '', [{ id: 'f', file: new File([''], 'a.txt'), dataUrl: '', mimeType: 'text/plain', filename: 'a.txt', size: 0, source: 'local' }]]]) }));
+  await press('a');
+  expect(host.textContent).toContain('goal of a');
+  expect(button('reply for a')).toBeUndefined();
+  await act(async () => useInputStore.setState({ attachmentDrafts: new Map() }));
+});
+
+test('replies held by a send that is still running stay held in their own chat only', async () => {
+  sentReplies.length = 0;
+  useMessageQueueStore.setState({ queuedMessages: {} });
+  let release = () => {};
+  replyGate = new Promise((resolve) => { release = resolve; });
+  const disabled = (id: string) => button(`reply for ${id}`)?.hasAttribute('disabled');
+  await act(async () => button('reply for b')?.click());
+  expect(disabled('b')).toBe(true);
+  await open('a');
+  await column('a');
+  expect(disabled('a')).toBe(false);
+  await open('b');
+  await column('b');
+  expect(disabled('b')).toBe(true);
+  await act(async () => button('reply for b')?.click());
+  await open('a');
+  await column('a');
+  await act(async () => { release(); await replyGate; });
+  await open('b');
+  await column('b');
+  expect(disabled('b')).toBe(false);
+  expect(sentReplies).toEqual([['b', 'reply for b']]);
+  replyGate = undefined;
 });

@@ -46,7 +46,7 @@ export function useComposerSessionScope({
 
     const messageSelectionActive = useMessageSelecting(currentSessionId);
 
-    React.useEffect(() => {
+    React.useLayoutEffect(() => {
         if (inputModeParentRef.current !== null && inputModeParentRef.current !== currentSessionId) {
             setInputMode('normal');
         }

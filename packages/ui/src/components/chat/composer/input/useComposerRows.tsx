@@ -74,11 +74,12 @@ export function useComposerRows({
     const { handleCycleThinking, handleOpenThinkingPanel, handleCycleAgent } = editorActions;
     const { handleOpenAgentPanel } = referencePicker;
 
+    const draftKey = sessionScope.chatDraftIdentity ? getChatDraftIdentityKey(sessionScope.chatDraftIdentity) : null;
     const sendReply = React.useCallback(async (text: string) => {
         const dispatched: Promise<void>[] = [];
-        await handleSubmitRef.current({ presetText: text, onDispatched: (settled) => dispatched.push(settled) });
+        await handleSubmitRef.current({ presetText: text, startedInDraft: draftKey, onDispatched: (settled) => dispatched.push(settled) });
         await Promise.all(dispatched);
-    }, [handleSubmitRef]);
+    }, [draftKey, handleSubmitRef]);
 
     const context = { isMobile, onOpenAttachment: openAttachmentByName, surfaceActive: props.active ?? true };
     const contextRows = hasDrafts ? <ComposerContextRows {...context} draftTarget={inlineDraftTarget} /> : null;
@@ -123,7 +124,6 @@ export function useComposerRows({
     }
     const composerSession = { sessionId: currentSessionId, directory: currentSessionDirectoryForSync ?? currentDirectory, draftOpen: newSessionDraftOpen };
 
-    const draftKey = sessionScope.chatDraftIdentity ? getChatDraftIdentityKey(sessionScope.chatDraftIdentity) : null;
     const videoOffer = useComposerVideoOffer(composerRef, videoDraftKey(sessionScope.chatDraftIdentity, newSessionDraftOpen ? sessionScope.newSessionDraft.draftId : null));
     const composerTopRows = (
         <>

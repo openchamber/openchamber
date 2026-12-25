@@ -4,8 +4,8 @@ import type { ChatQuoteHighlightApi, ChatQuoteMark } from '@/components/chat/hoo
 
 export const usePublishedChatQuoteMarks = (highlights: ChatQuoteHighlightApi | null, marks: ChatQuoteMark[]): void => {
     const publisher = React.useId();
-    React.useEffect(() => {
+    React.useLayoutEffect(() => {
         highlights?.publishMarks(publisher, marks);
     }, [highlights, marks, publisher]);
-    React.useEffect(() => () => highlights?.publishMarks(publisher, []), [highlights, publisher]);
+    React.useLayoutEffect(() => () => highlights?.publishMarks(publisher, []), [highlights, publisher]);
 };
