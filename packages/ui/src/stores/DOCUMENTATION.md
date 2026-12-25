@@ -305,8 +305,9 @@ and the walkthrough depend on it, so their entry points read the store through
 `hooks/useSmallModelAvailability` and show a disabled control with the reason
 instead of failing after the click. Session renaming reads `titlesAvailable`
 (`useTitleModelAvailability`), because a title model picked in Settings can run
-while no small model exists. Cached per runtime + directory for a
-minute, refetched only while the control that asks is open; a config change
+while no small model exists, and names the model of the session's last reply,
+because the title falls back to it. Cached per runtime + directory + session
+model for a minute, refetched only while the control that asks is open; a config change
 (provider login, settings save) or a runtime switch drops every answer. A failed
 or malformed fetch keeps the previous answer: an unreachable server is not
 evidence that the model went away. Callers with a graceful fallback (a note kept
