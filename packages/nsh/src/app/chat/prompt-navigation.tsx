@@ -11,7 +11,7 @@ import { useUIStore } from "@/stores/useUIStore";
 
 import type { PromptContext } from "../../chat/message-contexts";
 import { filterPromptEntries, getMessagePreview } from "../../chat/prompt-preview-text";
-import { promptEntriesOf, promptRailOf, railActiveTurnId, timelinePromptOf } from "../../chat/prompt-previews";
+import { promptEntriesOf, promptRailOf, railActiveTurnId, timelinePromptOf, type PromptPreview } from "../../chat/prompt-previews";
 import { translateUi } from "../../lib/i18n/ui-translate";
 import { memo, select } from "../../state/bind";
 import type { TranscriptStore } from "../../stores/transcript";
@@ -42,9 +42,10 @@ export function createPromptNavigation(options: {
   // React's showPromptNavigator: not on phones, not in mini chat (another column), with the
   // setting on and at least two turns.
   const showPromptNavigator = memo(() => platform.idiom !== "phone" && enabled() && transcript.prompts().length >= 2);
-  const entries = () => promptEntriesOf(options.sessionId() ?? "", transcript.promptPreviews(), transcript.promptTexts(), options.contextsOf);
+  const entriesOf = (prompts: readonly PromptPreview[]) => promptEntriesOf(options.sessionId() ?? "", prompts, transcript.promptTexts(), options.contextsOf);
+  const shownEntries = () => entriesOf(transcript.shownPromptPreviews());
   // The whole texts are read only while the rail can show.
-  const rail = memo(() => promptRailOf(showPromptNavigator() ? entries() : [], promptsAreOwn()));
+  const rail = memo(() => promptRailOf(showPromptNavigator() ? shownEntries() : [], promptsAreOwn()));
   const activeTurn = memo(() => {
     const { promptPreviewsByTurnId } = rail();
     return railActiveTurnId(topTurn(), transcript.turnIds(), (turnId) => promptPreviewsByTurnId.has(turnId));
@@ -63,10 +64,10 @@ export function createPromptNavigation(options: {
 
   return {
     onTopTurn: (turnId: string | null) => topTurn.set(turnId),
-    timelinePrompts: () => entries().map(timelinePromptOf),
+    timelinePrompts: () => entriesOf(transcript.promptPreviews()).map(timelinePromptOf),
     /** React's scrollByTurnOffset over the prompts: from the active turn, or past the last one. */
     scrollByTurnOffset: (offset: number) => {
-      const ids = promptRailOf(entries(), promptsAreOwn()).promptTurnIds;
+      const ids = promptRailOf(shownEntries(), promptsAreOwn()).promptTurnIds;
       const active = activeTurn();
       const from = active === null ? ids.length : ids.indexOf(active);
       const target = ids[Math.max(0, Math.min(ids.length - 1, from + offset))];

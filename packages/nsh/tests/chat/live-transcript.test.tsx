@@ -623,3 +623,26 @@ test("a lead's Chat learns that hidden work ended although no row changed", () =
   expect(store.rows()).toBe(before);
   expect(open()).toBe(false);
 });
+
+test("a lead's Chat marks only the prompts it shows, while the Timeline keeps every prompt", () => {
+  leadRecord();
+  leadActivity.set(null);
+  const nightly = { ...user("nightly"), scheduled: true };
+  const live = source([user("u"), answered("reply"), nightly, answered("hidden"), user("u2"), answered("next")]);
+  const store = createTranscriptStore(live);
+  store.load();
+  const ids = (prompts: readonly { id: string }[]) => prompts.map((prompt) => prompt.id);
+  expect(ids(store.shownPromptPreviews())).toEqual(["u", "u2"]);
+  expect(ids(store.promptPreviews())).toEqual(["u", "nightly", "u2"]);
+
+  leadActivity.set(leadKeyOf("s"));
+  expect(ids(store.shownPromptPreviews())).toEqual(["u", "nightly", "u2"]);
+
+  leadActivity.set(null);
+  expect(ids(store.shownPromptPreviews())).toEqual(["u", "u2"]);
+  live.emit([{ kind: "message", message: { ...user("later"), scheduled: true } }]);
+  expect(ids(store.shownPromptPreviews())).toEqual(["u", "u2"]);
+  expect(ids(store.promptPreviews())).toEqual(["u", "nightly", "u2", "later"]);
+  live.emit([{ kind: "message", message: user("u3") }]);
+  expect(ids(store.shownPromptPreviews())).toEqual(["u", "u2", "u3"]);
+});

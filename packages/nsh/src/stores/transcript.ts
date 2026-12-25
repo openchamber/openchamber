@@ -85,6 +85,7 @@ export function createTranscriptStore(source: TranscriptSource) {
   const sticky = signal<number[]>([]);
   const prompts = signal<readonly string[]>([]);
   const promptPreviews = signal<readonly PromptPreview[]>([]);
+  const shownPromptPreviews = signal<readonly PromptPreview[]>([]);
   // The whole texts, read over the bridge once per prompt set (promptPreviews only changes with it).
   let textsFor: { prompts: readonly PromptPreview[]; pending: ReturnType<typeof pendingPrompts>; texts: ReadonlyMap<string, string> } | null = null;
   const sentPrompt = signal<string | null>(null);
@@ -246,6 +247,8 @@ export function createTranscriptStore(source: TranscriptSource) {
   const publishPromptPreviews = () => {
     const next = promptPreviewsOf(messages);
     if (!samePromptPreviews(next, promptPreviews())) promptPreviews.set(next);
+    const shown = projection ? promptPreviewsOf(projection.messages) : promptPreviews();
+    if (!samePromptPreviews(shown, shownPromptPreviews())) shownPromptPreviews.set(shown);
   };
 
   const publish = (next: Row[], span: Span | null) => {
@@ -658,6 +661,7 @@ export function createTranscriptStore(source: TranscriptSource) {
     prompts,
     /** The readable prompts with their preview text, oldest first; a new array only when they change. */
     promptPreviews,
+    shownPromptPreviews,
     /** The shown prompts' whole texts, read from the source when the prompts change and asked for. */
     promptTexts: (): ReadonlyMap<string, string> => {
       const current = promptPreviews();
