@@ -9,7 +9,7 @@ import { useSelectionStore } from '@/sync/selection-store';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
 import { runtimeFetch } from '@/lib/runtime-fetch';
-import { GitNetworkOperationRequestError } from './api/types';
+import { type GeneratedCommitMessage, type GeneratedPullRequestDescription, GitNetworkOperationRequestError } from './api/types';
 import { runtimeStatusMutation } from './git-status/mutation';
 import type { SourceControlProviderDescriptor } from '@/lib/source-control/providers/descriptor';
 
@@ -220,7 +220,7 @@ async function generateCommitMessageViaSession(
   directory: string,
   visiblePrompt: string,
   hiddenPrompt: string,
-): Promise<{ message: import('./api/types').GeneratedCommitMessage }> {
+): Promise<{ message: GeneratedCommitMessage }> {
   const generationSession = await resolveGenerationSessionContext();
   const structured = await runStructuredGenerationInActiveSession({
     directory,
@@ -235,7 +235,7 @@ async function generateCommitMessageViaSession(
 export async function generateCommitMessage(
   directory: string,
   files: string[],
-): Promise<{ message: import('./api/types').GeneratedCommitMessage }> {
+): Promise<{ message: GeneratedCommitMessage }> {
   const startedAt = Date.now();
 
   console.info('[git-generation][browser] request', {
@@ -374,7 +374,7 @@ type ChangeRequestProviderWords = Pick<SourceControlProviderDescriptor, 'label' 
 export async function generatePullRequestDescription(
   directory: string,
   payload: { base: string; head: string; context?: string; changeRequestProvider?: ChangeRequestProviderWords }
-): Promise<import('./api/types').GeneratedPullRequestDescription> {
+): Promise<GeneratedPullRequestDescription> {
   const startedAt = Date.now();
 
   const commitLog = await getGitLog(directory, {
