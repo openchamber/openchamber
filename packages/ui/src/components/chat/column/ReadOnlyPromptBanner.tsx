@@ -22,8 +22,10 @@ export const ReadOnlyPromptBanner: React.FC<{
             {topRows}
             <div className="flex items-center gap-2 px-4 py-3 typography-ui-label text-muted-foreground">
                 {leading ? <span className="flex min-w-0 shrink-0 items-center gap-1.5">{leading}</span> : null}
-                <span className="min-w-0 flex-1 text-center">{text}</span>
-                {action}
+                <div className="flex min-w-0 flex-1 flex-wrap items-center justify-center gap-2">
+                    <span className="min-w-0 flex-auto text-center">{text}</span>
+                    {action}
+                </div>
                 {onStop ? (
                     <>
                     {offline ? <span className="typography-meta">{t('connection.unavailable.reconnectToStop')}</span> : null}

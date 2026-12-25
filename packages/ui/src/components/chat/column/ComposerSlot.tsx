@@ -26,6 +26,7 @@ import { ShownSessionProvider } from './ShownSessionProvider';
 import { composerRadius } from '../composer/input/useComposerPreferences';
 import { MessageSelectionBar } from '../messageSelection/MessageSelectionBar';
 import { useChatColumnActions } from '../chatColumnSession';
+import { ContinueAsOwnSessionButton } from './ContinueAsOwnSessionButton';
 import { ReadOnlyPromptBanner } from './ReadOnlyPromptBanner';
 import { ReadOnlySessionRows } from './ReadOnlySessionRows';
 import { FolderGoneMoveButton } from '../SessionFolderMissingRow';
@@ -128,7 +129,7 @@ const ReadOnlyComposer: React.FC<{
                 stopLabel={t('chat.chatInput.actions.stopGeneratingAria')}
                 action={spaceArchiveName === null && outsideFolder && folderMissing
                     ? <FolderGoneMoveButton sessionId={sessionId} directory={outsideFolder} busy={sessionStatusType !== 'idle'} />
-                    : null}
+                    : outsideFolder || awaitsDelete ? null : <ContinueAsOwnSessionButton key={sessionId} />}
                 topRows={<ReadOnlySessionRows sessionId={sessionId} directory={directory} folderInBanner={outsideFolder !== null} archivedSpace={spaceArchiveName !== null} hideReturnToParent={hideReturnToParent} />}
                 leading={recording ? (
                     <DictationStatusControls

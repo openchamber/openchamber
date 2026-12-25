@@ -2399,7 +2399,7 @@ export async function refetchSessionMessages(sessionId: string): Promise<void> {
   })
 }
 
-async function openForkedSession(store: DirectoryStoreApi, sourceSessionId: string, forkedSession: Session, directory: string | null | undefined, expectedRuntimeKey: string, isCurrent: () => boolean): Promise<boolean> {
+async function openForkedSession(store: DirectoryStoreApi, sourceSessionId: string, forkedSession: Session, directory: string | null | undefined, expectedRuntimeKey: string, isCurrent: () => boolean, select = true): Promise<boolean> {
   const sessions = [...store.getState().session]
   const searchResult = Binary.search(sessions, forkedSession.id, (s) => s.id)
   if (!searchResult.found) {
@@ -2408,7 +2408,7 @@ async function openForkedSession(store: DirectoryStoreApi, sourceSessionId: stri
   }
   await inheritForkState(sourceSessionId, forkedSession, directory, expectedRuntimeKey, isCurrent)
   if (!isCurrent()) return false
-  useSessionUIStore.getState().setCurrentSession(forkedSession.id, directory)
+  if (select) useSessionUIStore.getState().setCurrentSession(forkedSession.id, directory)
   return true
 }
 
@@ -2439,11 +2439,11 @@ async function inheritForkState(sourceSessionId: string, forkedSession: Session,
   })
 }
 
-async function forkAndOpen(sessionId: string, before: string | undefined, store: DirectoryStoreApi, directory: string | undefined, expectedRuntimeKey: string, isCurrent: () => boolean): Promise<Session | null> {
+async function forkAndOpen(sessionId: string, before: string | undefined, store: DirectoryStoreApi, directory: string | undefined, expectedRuntimeKey: string, isCurrent: () => boolean, select?: boolean): Promise<Session | null> {
   const forkedSession = await forkAtTranscriptCut(sessionId, before, directory, isCurrent)
   if (!isCurrent()) return null
   const forkDirectory = resolveSessionOwnedDirectory(forkedSession) ?? directory
-  if (!await openForkedSession(store, sessionId, forkedSession, forkDirectory, expectedRuntimeKey, isCurrent)) return null
+  if (!await openForkedSession(store, sessionId, forkedSession, forkDirectory, expectedRuntimeKey, isCurrent, select)) return null
   return forkedSession
 }
 
@@ -2461,7 +2461,7 @@ export class NothingToForkError extends Error {
   }
 }
 
-export async function forkFromLastCompletedTurn(sessionId: string): Promise<Session | null> {
+export async function forkFromLastCompletedTurn(sessionId: string, { select = true } = {}): Promise<Session | null> {
   const expectedRuntimeKey = getRuntimeKey()
   const isCurrent = captureRuntimeInstance()
   const { store, directory } = dirStoreForSession(sessionId)
@@ -2476,7 +2476,7 @@ export async function forkFromLastCompletedTurn(sessionId: string): Promise<Sess
       : await readLastCompletedTurnCut(sessionId, directory, turnRunning, isCurrent)
     if (!isCurrent()) return null
     if (!cut) throw new NothingToForkError()
-    return await forkAndOpen(sessionId, cut.before, store, directory, expectedRuntimeKey, isCurrent)
+    return await forkAndOpen(sessionId, cut.before, store, directory, expectedRuntimeKey, isCurrent, select)
   } catch (error) {
     if (!isCurrent()) return null
     throw error

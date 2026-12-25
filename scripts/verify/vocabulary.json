@@ -84,6 +84,7 @@
   "chat.parent": {"selector": "button[aria-label=\"Return to parent session\"]", "means": "The Parent button at the top start corner of a subagent's chat."},
   "chat.readOnlyBanner": {"selector": "[data-composer-slot] [data-composer-transient]", "means": "The banner in the composer's place in a chat that takes no prompts: Subagent sessions cannot be prompted."},
   "chat.readOnlyStop": {"selector": "[data-composer-slot] [data-composer-transient] button[aria-label=\"Stop generating\"]", "means": "The Stop button on the read-only banner while that session works."},
+  "chat.continueAsOwn": {"selector": "[data-composer-slot] [data-composer-transient] button", "text": "Continue as its own session", "means": "The button on a subagent's read-only banner that opens a copy of its chat as a new session."},
   "chat.openSubtask": {"selector": "[data-message-id] button[aria-label^=\"Open \"][aria-label$=\" subtask\"]", "means": "The arrow on a subagent's tool row that opens its session."},
   "chat.loadError": {"selector": "[data-composer-bound] p", "text": "Session could not be loaded", "means": "The message a chat shows in place of the transcript when its messages failed to load."},
   "chat.loadRetry": {"selector": "[data-composer-bound] button", "text": "Try again", "means": "The Try again button under a chat's failed load."},

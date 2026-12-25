@@ -72,6 +72,8 @@ with the owner's runtime; the web opens a same-origin popup with
   (`open-session`), because the transcript is the owner's; the extension's
   call settles when the owner answers (`session-opened`), with the owner's
   error when it could not open the session.
+- The owner confirms an `open-session` request (`session-opening`) before it opens the session, because it may ask about unsaved changes first. The panel window then waits as long as the user takes, unless the owner closes or reloads. The answer has a channel of its own: if the login expires while the owner asks, the login screen replaces the main layout, which ends the question and closes the owner's channel. A request that isn't confirmed within `OWNER_REPLY_MS` fails. It expires shortly before that (`expiresAt`), so a main window that was frozen doesn't open the session after the panel gave up.
+- Continue as its own session asks the owner to open the copy and retries on `NO_SESSION` while the copy becomes available. If the owner can't open it, the copy opens as a chat tab in the panel window. In either case the panel's selection follows the owner. `/fork` and Fork from here select the copy in the panel window that made it.
 - Before the owner sends or queues a message with comments, it asks the panel
   window to save the comment edits open there (`save-comment-edits`) and takes
   the saved texts from the answer (`comment-edits-saved`), because the shared

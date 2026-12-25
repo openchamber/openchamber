@@ -5,6 +5,7 @@ import { ArrowsMerge } from '@/components/icons/ArrowsMerge';
 import { GuestIcon } from '@/components/layout/GuestRailIcon';
 import { SessionAiRenameMenuItem } from '@/components/session/SessionAiRenameMenuItem';
 import { SessionReadMenuItem } from '@/components/session/SessionReadMenuItem';
+import { continueAsOwnSession } from '@/components/session/continueAsOwnSession';
 import { openSessionInSidePanel } from '@/components/session/sessionSidePanel';
 import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
 import { useGuestActions } from '@/hooks/useGuestSurfaces';
@@ -28,6 +29,7 @@ import { useMultiRunMemberIds } from '@/lib/multirun/useMultiRuns';
 import type { Session } from '@/lib/opencode/model';
 import { getSessionPinList } from '@/lib/sessionPins';
 import { isOperatorChildSession } from '@/lib/sessionOperatorChild';
+import { canContinueAsOwnSession } from '@/lib/sessionWorkLineage';
 import { getLeadAvatar } from '@/lib/sessionLead';
 import { setSessionLead } from '@/sync/session-lead';
 import { takeOverSession } from '@/sync/session-take-over';
@@ -564,6 +566,14 @@ export function SessionActionsMenuItems({
           <Item onClick={takeOver} className="[&>svg]:me-1" data-session-take-over={session.id}>
             <Icon name="user" className="me-1 h-4 w-4" />
             {t('sessions.sidebar.session.menu.takeOver')}
+          </Item>
+        </SessionMenuItemHint>
+      ) : null}
+      {canContinueAsOwnSession(session) ? (
+        <SessionMenuItemHint hint={t('sessions.sidebar.session.menuHint.continueAsOwnSession')}>
+          <Item onClick={() => { void continueAsOwnSession(session, t); }} className="[&>svg]:me-1">
+            <Icon name="git-branch" className="me-1 h-4 w-4" />
+            {t('sessions.sidebar.session.menu.continueAsOwnSession')}
           </Item>
         </SessionMenuItemHint>
       ) : null}

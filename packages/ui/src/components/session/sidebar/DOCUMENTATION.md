@@ -527,6 +527,7 @@ one session the user may want to open.
   every metadata change, so the row moves at once), removes the session's
   rules that deny the `question` and `openchamber_secret` tools, and opens it
   in In work.
+- **Continue as its own session.** A native subagent can't be taken over: OpenCode never clears its `parentID` and wakes the parent each time it goes idle. Its menus and its read-only banner copy it through the `/fork` path instead (`continueAsOwnSession`), and the copy loses the same rules. VS Code leaves the kept `/btw` marker on subagents started in that chat. The action clears it from the copy so web and desktop list the copy as a top-level session. With VS Code session tabs the sidebar has no chat, so the copy opens in an editor tab and the sidebar selects nothing.
 - **Done while workers run.** Every Done the user starts (the row, its menu,
   the header, the composer's Mark done, a worktree's or space's Done, bulk
   Mark done, a run lane, the palette, the overview, the phone) first asks

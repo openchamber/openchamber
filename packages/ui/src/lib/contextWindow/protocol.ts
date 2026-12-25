@@ -126,7 +126,8 @@ export const contextWindowMessageSchema = z.discriminatedUnion('kind', [
     saved: z.array(z.object({ draftId: z.string(), text: z.string() })),
     refused: z.object({ reason: z.enum(['empty', 'no-room', 'image', 'reported']), file: z.string() }).nullable(),
   }),
-  z.object({ kind: z.literal('open-session'), ownerId: z.string(), requestId: z.string(), sessionId: z.string(), messageId: z.string().optional() }),
+  z.object({ kind: z.literal('open-session'), ownerId: z.string(), requestId: z.string(), expiresAt: z.number().default(Infinity), sessionId: z.string(), messageId: z.string().optional() }),
+  z.object({ kind: z.literal('session-opening'), ownerId: z.string(), requestId: z.string() }),
   z.object({
     kind: z.literal('session-opened'),
     ownerId: z.string(),
