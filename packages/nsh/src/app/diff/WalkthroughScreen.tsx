@@ -120,7 +120,7 @@ export function WalkthroughScreen(props: WalkthroughScreenProps) {
   return (
     <WalkthroughView
       testID={props.testID}
-      inPanelHeader={inPanelHeader}
+      inPanelHeader={inPanelHeader()}
       directory={props.directory()}
       visible={props.visible()}
       panelDirectory={d().panelDirectory}

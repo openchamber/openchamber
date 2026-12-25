@@ -189,7 +189,7 @@ export function TerminalScreenHost(props: TerminalScreenHostProps) {
       model={model()}
       actions={actions}
       device={device()}
-      inPanelHeader={inPanelHeader}
+      inPanelHeader={inPanelHeader()}
       viewportBackground={viewportBackground()}
       viewport={viewport}
       formatModifier={(modifier) => formatShortcutOnPlatform(modifier, modifier.toUpperCase(), platformLabels)}

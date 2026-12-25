@@ -56,7 +56,7 @@ export function ContextSurface(props: { visible: boolean }) {
       currentSessionId={sessionId()}
       sessions={displayedSessions()}
       sessionMessages={page()?.messages ?? null}
-      inPanelHeader={inPanelHeader}
+      inPanelHeader={inPanelHeader()}
       rawMessagePreview={preview}
       formatDateTime={formatDateTime}
     />

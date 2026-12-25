@@ -1,7 +1,8 @@
 import { computed, host, platform, signal, Storage, View } from "nsh";
 
 import { t } from "../../src/lib/i18n";
-import { normalizeNoteValue, NoteEditor } from "../../src/ui/note-editor";
+import { NoteEditor } from "../../src/ui/note-editor";
+import { normalizeNoteValue } from "../../src/ui/note-editor.marks";
 import { NOTE_EDITOR_LABEL_KEY, noteEditorColumns } from "../../src/ui/note-editor.states";
 import type { NoteEditorState } from "../../src/ui/note-editor.states";
 import { probe } from "../probe";

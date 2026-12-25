@@ -16,11 +16,14 @@ import { KnowledgeComposer } from "./knowledge-composer";
 import { KnowledgeEntryView } from "./knowledge-entry-view";
 import { KnowledgeSplit } from "./knowledge-split";
 import { SimpleMarkdownRenderer } from "./markdown-renderer";
-import { normalizeNoteValue, NoteEditor } from "./note-editor";
+import { lazyScreen } from "../app/lazy-screen";
+import { normalizeNoteValue } from "./note-editor.marks";
 import { createNoteSyntaxParser } from "./note-editor.syntax";
 import { INSTANT_TOOLTIP, rowTooltip } from "./row-tooltip";
 import { toast } from "./toast";
 import { TooltipView } from "./tooltip-hold";
+
+const NoteEditor = lazyScreen(() => import("./note-editor").then((module) => module.NoteEditor));
 
 export type NotesSectionProps = {
   projectRef: ProjectRef;

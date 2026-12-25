@@ -17,7 +17,7 @@ function FixtureButton(props: { id: string; label: string; disabled?: boolean; o
 
 function ToolbarContent(props: { state: ContextPanelHeaderSlotState }) {
   const { id, label, controls } = props.state;
-  const suffix = useInContextPanelHeader() ? "header" : "inline";
+  const suffix = useInContextPanelHeader()() ? "header" : "inline";
   return (
     <View testID={`${id}-content`} class="flex-row items-center min-w-0 shrink gap-1 ps-2">
       <Text testID={`${id}-label`} class="min-w-0 shrink truncate">{label}</Text>

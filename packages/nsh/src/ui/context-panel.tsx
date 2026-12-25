@@ -115,7 +115,8 @@ function HeaderButton(props: { label: string; icon: IconName; onPress?: () => vo
 }
 
 function HeaderAwareContextContent() {
-  return <ContextPanelContent inPanelHeader={useInContextPanelHeader()} />;
+  const inPanelHeader = useInContextPanelHeader();
+  return <ContextPanelContent inPanelHeader={inPanelHeader()} />;
 }
 
 function PanelBody(props: ContextPanelProps) {

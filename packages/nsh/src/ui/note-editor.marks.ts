@@ -95,3 +95,7 @@ export function noteDecorations(syntax: NoteMarkdownSyntax, active: ReadonlySet<
   }
   return [...lineDecorations.values(), ...marks];
 }
+
+export function normalizeNoteValue(value: string) {
+  return value.replace(/\r\n?/g, "\n");
+}

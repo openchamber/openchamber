@@ -22,8 +22,9 @@ export function ContextPanelHeaderSlotProvider(props: ContextPanelHeaderSlotProv
   return <HeaderSlot.Provider value={() => props.value}>{props.children}</HeaderSlot.Provider>;
 }
 
-export function useInContextPanelHeader(): boolean {
-  return HeaderSlot()() !== null;
+export function useInContextPanelHeader(): Accessor<boolean> {
+  const slot = HeaderSlot();
+  return () => slot() !== null;
 }
 
 export function ContextPanelHeaderToolbar(props: ContextPanelHeaderToolbarProps) {

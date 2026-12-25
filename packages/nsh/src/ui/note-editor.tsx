@@ -3,7 +3,7 @@ import type { ViewRef } from "nsh";
 import { Editor } from "nsh/base";
 import type { EditorRef, EditorSelection } from "nsh/base";
 
-import { activeNoteLines, NOTE_FONT_SIZE, noteDecorations } from "./note-editor.marks";
+import { activeNoteLines, normalizeNoteValue, NOTE_FONT_SIZE, noteDecorations } from "./note-editor.marks";
 import type { NoteMarkdownSyntax } from "./note-editor.marks";
 
 export type NoteEditorProps = {
@@ -116,8 +116,4 @@ export function NoteEditor(props: NoteEditorProps) {
       <View ref={(ref) => { after = ref; }} focusable={leaving()} onBlur={() => leaving.set(false)} class="absolute" />
     </View>
   );
-}
-
-export function normalizeNoteValue(value: string) {
-  return value.replace(/\r\n?/g, "\n");
 }

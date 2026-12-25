@@ -323,7 +323,7 @@ export function GitHeader(props: GitHeaderProps) {
   });
   const pullRequestDescriptor = computed(() => descriptorOf()(props.pullRequestProvider));
   const hasReviewItems = () => Boolean(props.onStartReview || props.onOpenWalkthrough);
-  const hasFoldedReviewItems = () => hasReviewItems() && (!inPanel || props.reviewInMenu === true || fit.step() >= 4);
+  const hasFoldedReviewItems = () => hasReviewItems() && (!inPanel() || props.reviewInMenu === true || fit.step() >= 4);
   const hasWorkflowItems = () => Boolean(props.onOpenStashes || props.onOpenUpdateBranch || props.onOpenReintegrateCommits);
   const reviewSubmitting = () => props.reviewSubmitting ?? false;
   const openRepository = () => {
@@ -582,7 +582,7 @@ export function GitHeader(props: GitHeaderProps) {
     const initial = hasStatus() ? untracked(() => props.status) : null;
     if (!initial) return null;
     const status = whileShown<GitStatus>(initial, () => props.status);
-    if (inPanel) {
+    if (inPanel()) {
       return (
         <>
           <ContextPanelHeaderToolbar>

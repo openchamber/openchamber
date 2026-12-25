@@ -11,6 +11,7 @@ import { matchesRankQuery } from "@/lib/search/fuzzySearch";
 import { useUIStore } from "@/stores/useUIStore";
 import type { TodoSendExecution } from "@/components/session/todoSendExecution";
 
+import { lazyScreen } from "../app/lazy-screen";
 import { Button } from "./button";
 import { ContextPanelHeaderSlotProvider, ContextPanelHeaderToolbar } from "./context-panel-header-slot";
 import { Icon } from "./icon";
@@ -25,7 +26,6 @@ import { NotesSection } from "./notes-section";
 import type { NotesSectionProps } from "./notes-section";
 import { isPlanPendingDelete, PlanActions } from "./plan-actions";
 import { planSendHost } from "./plan-send";
-import { SavedPlanView } from "./saved-plan-view";
 import { PlansSection } from "./plans-section";
 import type { PlansSectionProps } from "./plans-section";
 import { ScrollableOverlay } from "./scrollable-overlay";
@@ -39,6 +39,8 @@ import { t } from "../lib/i18n";
 import { NumberFormat } from "../lib/i18n/intl";
 import { select } from "../state/bind";
 import { phoneSurface } from "../host/phone-surface";
+
+const SavedPlanView = lazyScreen(() => import("./saved-plan-view").then((module) => module.SavedPlanView));
 
 const TABS = ["notes", "todos", "plans", "memory"] as const;
 export type KnowledgeTab = (typeof TABS)[number];

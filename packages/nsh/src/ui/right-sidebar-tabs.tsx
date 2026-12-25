@@ -142,7 +142,7 @@ export function ProjectContextPanel(props: ProjectContextPanelProps) {
           executionDirectory={executionDirectory()}
           visible={props.visible ?? true}
           projectLabel={label(props.projectRef ?? null)}
-          inPanelHeader={inPanelHeader}
+          inPanelHeader={inPanelHeader()}
           canCreateWorktree={canCreateWorktree()}
           send={send()}
           onActionComplete={props.onActionComplete}

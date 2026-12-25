@@ -60,7 +60,8 @@ export function useDiffToolbarFit(): () => DiffToolbarFit {
 }
 
 export function DiffViewToolbar(props: DiffViewToolbarProps) {
-  const inPanelHeader = props.inPanelHeader ?? useInContextPanelHeader();
+  const inContextPanelHeader = useInContextPanelHeader();
+  const inPanelHeader = () => props.inPanelHeader ?? inContextPanelHeader();
   const step = signal(0);
   let available = 0;
   const fitAvailable = (width: number) => {
@@ -83,11 +84,11 @@ export function DiffViewToolbar(props: DiffViewToolbarProps) {
       <View
         testID={props.testID}
         onLayout={(event) => fitAvailable(event.bounds.size.width)}
-        class={`min-w-0 flex-row overflow-hidden ${inPanelHeader ? "flex-1" : "w-full bg-background"}`}
+        class={`min-w-0 flex-row overflow-hidden ${inPanelHeader() ? "flex-1" : "w-full bg-background"}`}
       >
       <View
         onLayout={(event) => fitContent(event.bounds.size.width)}
-        class={`grow shrink-0 flex-row items-center gap-2 ${inPanelHeader ? "py-1 pe-1" : "px-3 py-2"}`}
+        class={`grow shrink-0 flex-row items-center gap-2 ${inPanelHeader() ? "py-1 pe-1" : "px-3 py-2"}`}
       >
         <DiffToolbarFitContext.Provider value={fit}>{props.children}</DiffToolbarFitContext.Provider>
         {props.hasFiles ? (
