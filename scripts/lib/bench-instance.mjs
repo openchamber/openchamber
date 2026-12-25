@@ -35,7 +35,9 @@ export const parseModel = (text) => {
   const [ref, variant] = text.split('#');
   const slash = ref.indexOf('/');
   if (slash < 1) throw new Error(`Model ${text} is not provider/model`);
-  return { providerID: ref.slice(0, slash), id: ref.slice(slash + 1), ...(variant ? { variant } : {}), label: text };
+  const model = { providerID: ref.slice(0, slash), id: ref.slice(slash + 1), label: text };
+  if (variant) model.variant = variant;
+  return model;
 };
 
 export const listFiles = (root, skip) => {
@@ -148,7 +150,7 @@ export const api = async (instance, method, route, body) => {
   const response = await fetch(`${instance.apiBase}${route}`, {
     method,
     headers: { 'content-type': 'application/json', 'x-opencode-directory': encodeURIComponent(instance.dirs.proj) },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    body: JSON.stringify(body),
   });
   const text = await response.text();
   if (!response.ok) throw new Error(`${method} ${route}: ${response.status} ${text.slice(0, 300)}`);

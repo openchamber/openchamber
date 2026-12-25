@@ -13,7 +13,7 @@ The first command runs every case 3 times on `claude-agent/opus`, 3 sessions at 
 
 - `--checkout <dir>` takes `AGENTS.md`, `.agents/skills` and `.opencode/agent` from another checkout, so two versions of the instructions compare on the same bench and server. Tool descriptions and session guidance always come from the checkout the bench runs in.
 - `--rules <file|none>` is the personal `AGENTS.md`, by default `~/.config/opencode/AGENTS.md`. `--skills <dir>` is the folder with the personal skills it names, by default `~/.agents/skills`. Several cases test rules that live only there and fail without them.
-- `--case <id,...>`, `--split tuned|heldout`, `--samples <n>`, `--lanes <n>` (at most 3), `--timeout <seconds>` per run, `--model <provider/model[#variant]>`, `--out <dir>`, `--port <first API port>`, `--keep`.
+- `--case <id,...>`, `--split tuned|heldout|control`, `--samples <n>`, `--lanes <n>` (at most 3), `--timeout <seconds>` per run, `--model <provider/model[#variant]>`, `--out <dir>`, `--port <first API port>`, `--keep`.
 
 Results are one line per run in `results.jsonl` and every message in `transcripts/`, by default under `~/.cache/openchamber-habit-bench/`.
 
@@ -29,7 +29,8 @@ Results are one line per run in `results.jsonl` and every message in `transcript
 
 `cases.mjs`. `pattern` names the failure in the history, `setup` recreates its state, `grade` returns what went wrong. Checks read commands, files, git and the last answer. No model judges.
 
-- A new case must fail on the instructions it was written against. Drop one that passes: it says nothing about a change.
+- `split: 'tuned'` cases fail on the instructions they were written against. Read their transcripts to decide the next wording.
+- `split: 'control'` cases pass already. They catch a new wording that breaks something else, such as a short answer that leaves out a problem.
 - `split: 'heldout'` cases show whether a gain is real. Read their transcripts only after the wording is settled. Once a wording was changed because of one, move it to `tuned` and write another.
 - Prompts are written for the bench. Keep messages, names and paths from real sessions out.
 
