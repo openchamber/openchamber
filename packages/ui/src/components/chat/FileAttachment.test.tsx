@@ -22,9 +22,13 @@ const { MessageFilesDisplay } = await import('./FileAttachment');
 const { cachedPoster, extractVideoPoster } = await import('@/lib/video/poster');
 const { SyncProvider } = await import('@/sync/sync-context');
 const { useUIStore } = await import('@/stores/useUIStore');
+const { ensureHomeDirectoryResolved } = await import('@/stores/useDirectoryStore');
 const { OpenCode } = await import('@opencode/client');
 import type { FilePart } from '@/lib/opencode/model';
 import type { ToolPopupContent } from './message/types';
+
+// The store looks the home directory up on import. An answer during a test changes the directory and restarts poster decoding.
+await ensureHomeDirectoryResolved();
 
 /** Build the same base64 data URL shape `fileAttachmentUrl` produces. */
 const textDataUrl = (text: string, mime = 'text/plain'): string => {
