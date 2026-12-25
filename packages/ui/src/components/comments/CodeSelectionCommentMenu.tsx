@@ -45,18 +45,6 @@ export function CodeSelectionCommentMenu({ comments, filePath }: { comments: Cod
 
   if (!shown || (!shown.anchor && !isMobile)) return null;
 
-  const highlightOverlay = shown.commentMode && shown.highlightRects && shown.highlightRects.length > 0 ? (
-    <div className="pointer-events-none fixed inset-0 z-40">
-      {shown.highlightRects.map((rect, index) => (
-        <div
-          key={index}
-          className="oc-chat-comment-rect absolute"
-          style={{ left: rect.left, top: rect.top, width: rect.width, height: rect.height }}
-        />
-      ))}
-    </div>
-  ) : null;
-
   return (
     <SelectionCommentPopup
       anchor={shown.anchor ?? { x: 0, y: 0 }}
@@ -74,7 +62,7 @@ export function CodeSelectionCommentMenu({ comments, filePath }: { comments: Cod
           floating
         />
       )}
-      highlightOverlay={highlightOverlay}
+      highlightRects={shown.highlightRects}
       menuRef={comments.setMenu}
       onComment={comments.openComment}
     />

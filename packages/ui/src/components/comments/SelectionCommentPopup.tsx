@@ -18,11 +18,11 @@ const subscribeViewport = (notify: () => void) => {
 };
 const viewportSize = () => `${window.innerWidth}x${window.innerHeight}`;
 
-export function SelectionCommentPopup({ anchor, commentMode, commentInput, highlightOverlay = null, menuRef, onComment }: {
+export function SelectionCommentPopup({ anchor, commentMode, commentInput, highlightRects, menuRef, onComment }: {
   anchor: { x: number; y: number };
   commentMode: boolean;
   commentInput: React.ReactNode;
-  highlightOverlay?: React.ReactNode;
+  highlightRects?: DOMRect[] | null;
   menuRef?: React.Ref<HTMLDivElement>;
   onComment: () => void;
 }) {
@@ -30,6 +30,18 @@ export function SelectionCommentPopup({ anchor, commentMode, commentInput, highl
   const { isMobile } = useDeviceInfo();
   const [fieldRef, fieldSize] = useElementSize<HTMLDivElement>();
   React.useSyncExternalStore(subscribeViewport, viewportSize);
+
+  const highlightOverlay = commentMode && highlightRects && highlightRects.length > 0 ? (
+    <div className="pointer-events-none fixed inset-0 z-40">
+      {highlightRects.map((rect, index) => (
+        <div
+          key={index}
+          className="oc-chat-comment-rect absolute"
+          style={{ left: rect.left, top: rect.top, width: rect.width, height: rect.height }}
+        />
+      ))}
+    </div>
+  ) : null;
 
   // external: #3894 Native mobile selection toolbars cover the desktop pill, so mobile comments dock at the bottom.
   if (isMobile) {
