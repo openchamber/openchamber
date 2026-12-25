@@ -1068,8 +1068,8 @@ rule where it stands, removed rows drop theirs, rules the view cannot show (an
 `*` action with a resource pattern) pass through untouched, and only new rules
 are inserted (agent wildcard first, a tool's wildcard before its patterns, a
 pattern last), so decisions for tools the user did not touch never change. The
-arrow is computed from OpenCode's built-in defaults
-(`OPENCODE_DEFAULT_RULES`), the global `opencode.json` rules and the agent's
+arrow starts from OpenCode's built-in default, allow, then applies the global
+`opencode.json` rules and the agent's
 own wildcard, in that order. v1-only keys (`LEGACY_ACTIONS`) are neither shown
 nor written back.
 

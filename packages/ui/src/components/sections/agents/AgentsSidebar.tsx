@@ -34,6 +34,19 @@ import { Icon } from "@/components/icon/Icon";
 import { useI18n } from '@/lib/i18n';
 import { SETTINGS_SECTION_TITLE_CLASS } from '@/components/sections/shared/SettingsSection';
 
+const getAgentModeIcon = (mode?: string) => {
+  switch (mode) {
+    case 'primary':
+      return <Icon name="ai-agent" className="h-3 w-3 text-primary" />;
+    case 'all':
+      return <Icon name="ai-agent-fill" className="h-3 w-3 text-primary" />;
+    case 'subagent':
+      return <Icon name="robot" className="h-3 w-3 text-primary" />;
+    default:
+      return null;
+  }
+};
+
 interface AgentsSidebarProps {
   onItemSelect?: () => void;
 }
@@ -126,15 +139,6 @@ export const AgentsSidebar: React.FC<AgentsSidebarProps> = ({ onItemSelect }) =>
     setSelectedAgent(newName);
     onItemSelect?.();
 
-  };
-
-  const handleDeleteAgent = async (agent: Agent) => {
-    if (isAgentBuiltIn(agent)) {
-      toast.error(t('settings.agents.sidebar.toast.builtInCannotDelete'));
-      return;
-    }
-
-    setConfirmDeleteAgent(agent);
   };
 
   const closeConfirmDeleteDialog = () => {
@@ -258,19 +262,6 @@ export const AgentsSidebar: React.FC<AgentsSidebarProps> = ({ onItemSelect }) =>
     setRenameDialogAgent(null);
   };
 
-  const getAgentModeIcon = (mode?: string) => {
-    switch (mode) {
-      case 'primary':
-        return <Icon name="ai-agent" className="h-3 w-3 text-primary" />;
-      case 'all':
-        return <Icon name="ai-agent-fill" className="h-3 w-3 text-primary" />;
-      case 'subagent':
-        return <Icon name="robot" className="h-3 w-3 text-primary" />;
-      default:
-        return null;
-    }
-  };
-
   const disabledNames = new Set(disabledAgents.map((agent) => agent.name));
   const manageableAgents = agents.filter((agent) => isAgentManageable(agent) && !disabledNames.has(agent.name));
   const shownAgents = manageableAgents.filter((agent) => matchesRankQuery([agent.name, agentLabel(agent, t), agent.description], query));
@@ -342,7 +333,6 @@ export const AgentsSidebar: React.FC<AgentsSidebarProps> = ({ onItemSelect }) =>
                     }}
                     onDuplicate={() => void handleDuplicateAgent(agent)}
                     onDisable={canDisable(agent) ? () => void setAgentDisabled(agent.name, true) : undefined}
-                    getAgentModeIcon={getAgentModeIcon}
                     isMenuOpen={openMenuAgent === agent.name}
                     onMenuOpenChange={(open) => setOpenMenuAgent(open ? agent.name : null)}
                   />
@@ -374,10 +364,9 @@ export const AgentsSidebar: React.FC<AgentsSidebarProps> = ({ onItemSelect }) =>
 
                         }}
                         onRename={() => handleOpenRenameDialog(agent)}
-                        onDelete={() => handleDeleteAgent(agent)}
+                        onDelete={() => setConfirmDeleteAgent(agent)}
                         onDuplicate={() => void handleDuplicateAgent(agent)}
                         onDisable={canDisable(agent) ? () => void setAgentDisabled(agent.name, true) : undefined}
-                        getAgentModeIcon={getAgentModeIcon}
                         isMenuOpen={openMenuAgent === agent.name}
                         onMenuOpenChange={(open) => setOpenMenuAgent(open ? agent.name : null)}
                       />
@@ -396,10 +385,9 @@ export const AgentsSidebar: React.FC<AgentsSidebarProps> = ({ onItemSelect }) =>
 
                     }}
                     onRename={() => handleOpenRenameDialog(agent)}
-                    onDelete={() => handleDeleteAgent(agent)}
+                    onDelete={() => setConfirmDeleteAgent(agent)}
                     onDuplicate={() => void handleDuplicateAgent(agent)}
                     onDisable={canDisable(agent) ? () => void setAgentDisabled(agent.name, true) : undefined}
-                    getAgentModeIcon={getAgentModeIcon}
                     isMenuOpen={openMenuAgent === agent.name}
                     onMenuOpenChange={(open) => setOpenMenuAgent(open ? agent.name : null)}
                   />
@@ -513,7 +501,6 @@ interface AgentListItemProps {
   onRename?: () => void;
   onDuplicate: () => void;
   onDisable?: () => void;
-  getAgentModeIcon: (mode?: string) => React.ReactNode;
   isMenuOpen: boolean;
   onMenuOpenChange: (open: boolean) => void;
 }
@@ -526,7 +513,6 @@ const AgentListItem: React.FC<AgentListItemProps> = ({
   onRename,
   onDuplicate,
   onDisable,
-  getAgentModeIcon,
   isMenuOpen,
   onMenuOpenChange,
 }) => {
