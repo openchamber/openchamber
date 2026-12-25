@@ -11,7 +11,8 @@ import {
   buildResult,
   toUsageWindow,
   toNumber,
-  toTimestamp
+  toTimestamp,
+  requestFailureMessage,
 } from '../utils/index.js';
 
 interface ClineFields {
@@ -130,20 +131,12 @@ export const fetchQuota = async ({ readAuth = readOpenCodeCredentials, fetchImpl
       usage: { windows }
     });
   } catch (error) {
-    const isTimeout = error instanceof DOMException && (
-      error.name === 'TimeoutError' || (error.name === 'AbortError' && timeoutSignal.aborted)
-    );
-    const isParseError = error instanceof SyntaxError;
     return buildResult({
       providerId,
       providerName,
       ok: false,
       configured: true,
-      error: isTimeout
-        ? 'Request timed out'
-        : isParseError
-          ? 'Invalid response from provider'
-          : (error instanceof Error ? error.message : 'Request failed')
+      error: requestFailureMessage(error, timeoutSignal)
     });
   }
 };

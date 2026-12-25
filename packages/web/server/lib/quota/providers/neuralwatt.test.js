@@ -40,6 +40,11 @@ const DOCUMENTED_SUBSCRIPTION_PAYLOAD = {
 };
 
 describe('NeuralWatt quota provider', () => {
+  it('names a request that ran out of time', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new DOMException('The operation timed out.', 'TimeoutError')));
+    expect((await fetchQuota()).error).toBe('Request timed out');
+  });
+
   it('builds subscription window from documented payload (keyed by plan name)', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(mockResponse(DOCUMENTED_SUBSCRIPTION_PAYLOAD)));
 
