@@ -1543,7 +1543,6 @@ describe('fs read', () => {
     };
     const grant = await mintOutsideFileGrant('/outside/plan.txt', {
       fsPromises,
-      path: path.posix,
       crypto: { randomUUID: () => 'grant-read' },
     });
     const handler = registerRead(fsPromises);
@@ -1566,7 +1565,6 @@ describe('fs read', () => {
     };
     const grant = await mintOutsideFileGrant('/outside/a.txt', {
       fsPromises,
-      path: path.posix,
       crypto: { randomUUID: () => 'grant-mismatch' },
     });
     const handler = registerRead(fsPromises);

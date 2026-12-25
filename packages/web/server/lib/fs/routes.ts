@@ -61,7 +61,6 @@ const isOptionalFileMiss = (value: unknown): value is { code: string } => {
 };
 const isErrorObject = (value: unknown): value is { code?: unknown; uploadTooLarge?: unknown } =>
   Boolean(value && typeof value === 'object');
-const isCallable = (value: unknown): value is (...args: never[]) => void => typeof value === 'function';
 
 interface DirectoryNormalizer {
   (value: string): string;
@@ -109,25 +108,7 @@ interface WorkspaceContextOptions extends Omit<WorkspacePathOptions, 'baseDirect
 
 interface PreviewRoot { base: string; readRoot: string }
 interface DirectoryStatResult { path: string; isDirectory: boolean; realPath?: string }
-interface OutsideFileGrant {
-  canonicalPath: string;
-  base: string;
-  scopes: Set<string>;
-  expiresAt: number;
-}
-
 const OUTSIDE_FILE_GRANT_TTL_MS = 10 * 60 * 1000;
-
-const outsideFileGrants = new Map<string, OutsideFileGrant>();
-
-const pruneOutsideFileGrants = () => {
-  const now = Date.now();
-  for (const [token, grant] of outsideFileGrants.entries()) {
-    if (!grant || grant.expiresAt <= now) {
-      outsideFileGrants.delete(token);
-    }
-  }
-};
 
 const PREVIEW_GRANT_IDLE_TTL_MS = 10 * 60 * 1000;
 const PREVIEW_GRANT_MAX_ENTRIES = 256;
@@ -182,17 +163,13 @@ const sendOsPermissionDenied = (res: Response, message: string) => (
 );
 
 export const mintOutsideFileGrant = async (targetPath: string, {
-  scopes = ['stat', 'read', 'raw'],
   fsPromises = nodeFsPromises,
-  path = nodePath,
   crypto = globalThis.crypto,
 }: {
-  scopes?: string[];
   fsPromises?: Pick<typeof nodeFsPromises, 'realpath' | 'stat'>;
-  path?: typeof nodePath;
   crypto?: Pick<Crypto, 'randomUUID'>;
 } = {}) => {
-  const raw = isStringInput(targetPath) ? targetPath.trim() : '';
+  const raw = targetPath.trim();
   if (!raw) {
     throw new Error('Path is required');
   }
@@ -201,29 +178,10 @@ export const mintOutsideFileGrant = async (targetPath: string, {
   if (!stats.isFile()) {
     throw new Error('Outside file grants require a file path');
   }
-  pruneOutsideFileGrants();
-  const token = isCallable(crypto?.randomUUID)
-    ? crypto.randomUUID()
-    : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-  const normalizedScopes = new Set(
-    (Array.isArray(scopes) ? scopes : [])
-      .filter((scope) => isStringInput(scope) && scope.trim())
-      .map((scope) => scope.trim())
-  );
-  if (normalizedScopes.size === 0) {
-    normalizedScopes.add('read');
-  }
-  const grant = {
-    canonicalPath,
-    base: path.dirname(canonicalPath),
-    scopes: normalizedScopes,
-    expiresAt: Date.now() + OUTSIDE_FILE_GRANT_TTL_MS,
-  };
-  outsideFileGrants.set(token, grant);
   return {
     path: canonicalPath,
-    outsideFileGrant: token,
-    expiresAt: grant.expiresAt,
+    outsideFileGrant: crypto.randomUUID(),
+    expiresAt: Date.now() + OUTSIDE_FILE_GRANT_TTL_MS,
   };
 };
 
