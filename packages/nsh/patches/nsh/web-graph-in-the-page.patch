@@ -848,18 +848,17 @@ index 8c4fd3e2dbcb1cb07e1effe7a71ef9603600a2e6..00000000000000000000000000000000
 -    }
 -}
 diff --git a/crates/nsh-platform-web/web/browser/bootstrap.js b/crates/nsh-platform-web/web/browser/bootstrap.js
-index 8b2e2b45a129e3d836d81b2a8eec6dac31ff0831..1f6794a06079c49f2a69706a51e4bd71e3cc6808 100644
 --- a/crates/nsh-platform-web/web/browser/bootstrap.js
 +++ b/crates/nsh-platform-web/web/browser/bootstrap.js
-@@ -2736,7 +2736,6 @@
- 	const COLLECT_LATEST_MS = 1e4;
- 	const INPUTS = ["pointerdown", "pointerup", "keydown", "wheel", "touchmove"];
- 	const INPUT_LISTENER = { capture: true, passive: true };
+@@ -2732,7 +2732,6 @@
+ 	const EXCEPTION = 4294967295;
+ 	const COLLECT_MS = 100;
+ 	const COLLECT_COST_RATIO = 20;
 -	const NUMBER_KEY_GENERATIONS = 2 ** 21;
  	const { setTimeout: collectLater, clearTimeout: cancelCollect } = globalThis;
  	const pageNow = globalThis.performance.now.bind(globalThis.performance);
  	// Wasm export arities are fixed. Keep common exports on fixed argument
-@@ -2866,7 +2865,6 @@
+@@ -2862,7 +2861,6 @@
  			this.wrap = null;
  			this.makeFunction = null;
  			this.classPeers = new Map();
@@ -867,8 +866,8 @@ index 8b2e2b45a129e3d836d81b2a8eec6dac31ff0831..1f6794a06079c49f2a69706a51e4bd71
  			this.signals = new WeakSet();
  			this.memos = new WeakSet();
  			this.mirrors = new WeakMap();
-@@ -2984,13 +2982,6 @@
- 			this.collectBy = now + wait + COLLECT_LATEST_MS;
+@@ -2971,13 +2969,6 @@
+ 			const wait = this.collectDelay(pageNow());
  			this.collectTimer = collectLater(this.collectDue, wait);
  		}
 -		// The key of accessor `owner` at `generation` in `accessors`: a number
@@ -881,7 +880,7 @@ index 8b2e2b45a129e3d836d81b2a8eec6dac31ff0831..1f6794a06079c49f2a69706a51e4bd71
  		collect(trace) {
  			if (this.closed || this.depth) return;
  			this.lastCollect = pageNow();
-@@ -3038,7 +3029,7 @@
+@@ -3025,7 +3016,7 @@
  						lastKind = kind;
  						lastOwner = owner;
  						lastGeneration = generation;
@@ -890,7 +889,7 @@ index 8b2e2b45a129e3d836d81b2a8eec6dac31ff0831..1f6794a06079c49f2a69706a51e4bd71
  						peer = peerRef?.deref();
  					}
  					if (!peer) continue;
-@@ -3103,11 +3094,6 @@
+@@ -3090,11 +3081,6 @@
  			this.edges[at + 3] = id;
  			this.edgeEnd = at + 4;
  		}
@@ -902,7 +901,7 @@ index 8b2e2b45a129e3d836d81b2a8eec6dac31ff0831..1f6794a06079c49f2a69706a51e4bd71
  		retain(id) {
  			id >>>= 0;
  			this.slot(id).refs++;
-@@ -3159,14 +3145,6 @@
+@@ -3146,14 +3132,6 @@
  				finally { this.leave(outer); }
  			}
  		}
@@ -917,7 +916,7 @@ index 8b2e2b45a129e3d836d81b2a8eec6dac31ff0831..1f6794a06079c49f2a69706a51e4bd71
  		result(id) {
  			if (id >>> 0 === 4294967295) {
  				const error = this.error, pending = this.hasError;
-@@ -3191,7 +3169,6 @@
+@@ -3177,7 +3155,6 @@
  			this.resting.length = 0;
  			this.nodes.clear();
  			this.classPeers.clear();
@@ -925,7 +924,7 @@ index 8b2e2b45a129e3d836d81b2a8eec6dac31ff0831..1f6794a06079c49f2a69706a51e4bd71
  			this.mirrors = new WeakMap();
  			this.mirrorRefs.length = 0;
  			this.nextMirrorRefs.length = 0;
-@@ -3203,7 +3180,7 @@
+@@ -3189,7 +3166,7 @@
  			this.wrap = null;
  			this.makeFunction = null;
  			this.settle = null;
@@ -934,7 +933,7 @@ index 8b2e2b45a129e3d836d81b2a8eec6dac31ff0831..1f6794a06079c49f2a69706a51e4bd71
  			this.identities = new WeakMap();
  			this.symbols = new Map();
  			this.error = null;
-@@ -3380,6 +3357,8 @@
+@@ -3366,6 +3343,8 @@
  						// A `Blob` of the bytes `a` of MIME type `b` (`OffscreenCanvas.convertToBlob`'s).
  						case 51: return this.put(new Blob([this.get(a)], { type: this.get(b) }));
  						case 52: return this.put(this.rustSignal(this.get(a)));
@@ -943,7 +942,7 @@ index 8b2e2b45a129e3d836d81b2a8eec6dac31ff0831..1f6794a06079c49f2a69706a51e4bd71
  						case 43: return this.put(String(this.get(a)));
  						case 46: this.traceEdge(a, b, c, number >>> 0); return 0;
  						// An object's keys as one string, apart by NUL (null when a key
-@@ -3431,158 +3410,430 @@
+@@ -3417,158 +3396,430 @@
  		const target = contextDefaults.get(kept), source = contextDefaults.get(from);
  		if (target && source && target !== source) target.value = source.value;
  	}
@@ -1480,7 +1479,7 @@ index 8b2e2b45a129e3d836d81b2a8eec6dac31ff0831..1f6794a06079c49f2a69706a51e4bd71
  	}
  
  //#endregion
-@@ -3810,6 +4061,7 @@
+@@ -3796,6 +4047,7 @@
  		"desktop",
  		"web"
  	]);
@@ -1488,7 +1487,7 @@ index 8b2e2b45a129e3d836d81b2a8eec6dac31ff0831..1f6794a06079c49f2a69706a51e4bd71
  	function createDom(invoke, values, reactive, live, wake) {
  		const handlers = /* @__PURE__ */ new WeakMap(), owners = /* @__PURE__ */ new WeakMap(), heldProps = /* @__PURE__ */ new WeakMap();
  		let touches, measure, hot, platform, base;
-@@ -3963,18 +4215,17 @@
+@@ -3949,18 +4201,17 @@
  			if (id !== 1) {
  				let scope;
  				if (owner) {
@@ -1512,7 +1511,7 @@ index 8b2e2b45a129e3d836d81b2a8eec6dac31ff0831..1f6794a06079c49f2a69706a51e4bd71
  					}
  				}
  				const record = { id, ref, scope };
-@@ -4139,32 +4390,54 @@
+@@ -4138,32 +4389,54 @@
  			});
  		};
  		const each = (source, render, key) => {
@@ -2679,20 +2678,19 @@ index 44f6403cfafbafd893e468ae8e0f436c31f1dcdc..bb3079460cbc00d130e69288aebafa18
          dom.setBase(player.baseURL);
          const hot = app.hot = createHot(reactive, report);
 diff --git a/crates/nsh-platform-web/web/browser/values.js b/crates/nsh-platform-web/web/browser/values.js
-index 681206dfb2a65157ba6c47492fded3dd956e786d..961e43501047a1fbe3549a76a42872378e075481 100644
 --- a/crates/nsh-platform-web/web/browser/values.js
 +++ b/crates/nsh-platform-web/web/browser/values.js
-@@ -25,9 +25,6 @@ const COLLECT_AFTER_INPUT_MS = 1000;
- const COLLECT_LATEST_MS = 10_000;
- const INPUTS = ["pointerdown", "pointerup", "keydown", "wheel", "touchmove"];
- const INPUT_LISTENER = { capture: true, passive: true };
+@@ -17,9 +17,6 @@ const COLLECT_MS = 100;
+ // it). Waiting longer only keeps values strong longer: nothing is released
+ // sooner.
+ const COLLECT_COST_RATIO = 20;
 -// Accessor generations below this make a number key (`accessorKey`) that is
 -// exact: an owner is a u32, so the key stays under 2^53.
 -const NUMBER_KEY_GENERATIONS = 2 ** 21;
  // The accounting runs on the page's own time, taken before a test's manual
  // clock replaces the realm's (`testing.js`): it is the runtime's work, not
  // the app's, and on the app's clock a collection put off while a call into
-@@ -162,7 +159,6 @@ export class Values {
+@@ -154,7 +151,6 @@ export class Values {
      this.wrap = null;
      this.makeFunction = null;
      this.classPeers = new Map();
@@ -2700,8 +2698,8 @@ index 681206dfb2a65157ba6c47492fded3dd956e786d..961e43501047a1fbe3549a76a4287237
      this.signals = new WeakSet();
      this.memos = new WeakSet();
      this.mirrors = new WeakMap();
-@@ -285,13 +281,6 @@ export class Values {
-     this.collectBy = now + wait + COLLECT_LATEST_MS;
+@@ -268,13 +264,6 @@ export class Values {
+     const wait = this.collectDelay(pageNow());
      this.collectTimer = collectLater(this.collectDue, wait);
    }
 -  // The key of accessor `owner` at `generation` in `accessors`: a number
@@ -2714,7 +2712,7 @@ index 681206dfb2a65157ba6c47492fded3dd956e786d..961e43501047a1fbe3549a76a4287237
    // Conservative reference accounting: a value only Rust's references from
    // collectable peers hold is held weakly, through those peers.
    collect(trace) {
-@@ -341,7 +330,7 @@ export class Values {
+@@ -324,7 +313,7 @@ export class Values {
            lastKind = kind;
            lastOwner = owner;
            lastGeneration = generation;
@@ -2723,7 +2721,7 @@ index 681206dfb2a65157ba6c47492fded3dd956e786d..961e43501047a1fbe3549a76a4287237
            peer = peerRef?.deref();
          }
          if (!peer) continue;
-@@ -406,7 +395,6 @@ export class Values {
+@@ -389,7 +378,6 @@ export class Values {
      this.edges[at + 3] = id;
      this.edgeEnd = at + 4;
    }
@@ -2731,7 +2729,7 @@ index 681206dfb2a65157ba6c47492fded3dd956e786d..961e43501047a1fbe3549a76a4287237
    bind(wasm) {
      this.trace = () => wasm.nsh_browser_trace();
      return bindBrowserExports(wasm, () => this);
-@@ -465,11 +453,6 @@ export class Values {
+@@ -448,11 +436,6 @@ export class Values {
        finally { this.leave(outer); }
      }
    }
@@ -2743,7 +2741,7 @@ index 681206dfb2a65157ba6c47492fded3dd956e786d..961e43501047a1fbe3549a76a4287237
    result(id) {
      if ((id >>> 0) === EXCEPTION) {
        const error = this.error, pending = this.hasError;
-@@ -490,7 +473,6 @@ export class Values {
+@@ -472,7 +455,6 @@ export class Values {
      this.resting.length = 0;
      this.nodes.clear();
      this.classPeers.clear();
@@ -2751,7 +2749,7 @@ index 681206dfb2a65157ba6c47492fded3dd956e786d..961e43501047a1fbe3549a76a4287237
      this.mirrors = new WeakMap();
      this.mirrorRefs.length = 0;
      this.nextMirrorRefs.length = 0;
-@@ -502,7 +484,7 @@ export class Values {
+@@ -484,7 +466,7 @@ export class Values {
      this.wrap = null;
      this.makeFunction = null;
      this.settle = null;
@@ -2760,7 +2758,7 @@ index 681206dfb2a65157ba6c47492fded3dd956e786d..961e43501047a1fbe3549a76a4287237
      this.identities = new WeakMap();
      this.symbols = new Map();
      this.error = null;
-@@ -678,6 +660,8 @@ export class Values {
+@@ -660,6 +642,8 @@ export class Values {
            // A `Blob` of the bytes `a` of MIME type `b` (`OffscreenCanvas.convertToBlob`'s).
            case 51: return this.put(new Blob([this.get(a)], { type: this.get(b) }));
            case 52: return this.put(this.rustSignal(this.get(a)));
@@ -2770,7 +2768,6 @@ index 681206dfb2a65157ba6c47492fded3dd956e786d..961e43501047a1fbe3549a76a4287237
            case 46: this.traceEdge(a, b, c, number >>> 0); return 0;
            // An object's keys as one string, apart by NUL (null when a key
 diff --git a/crates/nsh-platform-web/web/browser/values.test.mjs b/crates/nsh-platform-web/web/browser/values.test.mjs
-index 38d26ed7004525cac28e7df8cb51f74acb40e98a..e1f6d4d8271b0bdaa51d613a61597f7bf9069058 100644
 --- a/crates/nsh-platform-web/web/browser/values.test.mjs
 +++ b/crates/nsh-platform-web/web/browser/values.test.mjs
 @@ -223,22 +223,6 @@ test("every value operation has a code of its own", async () => {
@@ -2796,7 +2793,7 @@ index 38d26ed7004525cac28e7df8cb51f74acb40e98a..e1f6d4d8271b0bdaa51d613a61597f7b
  test("an accounting waits twenty times as long as the last one took, and at least 100 ms", () => {
    const values = new Values();
    values.lastCollect = 1000;
-@@ -332,7 +316,7 @@ test("signed wasm i32 handles and high-bit u32 IDs normalize to unsigned across
+@@ -283,7 +267,7 @@ test("signed wasm i32 handles and high-bit u32 IDs normalize to unsigned across
    assert.ok(lastSigned < 0, "expected generation >= 2048 handle to be negative as i32");
    assert.equal(values.retained, 0);
  
@@ -2805,7 +2802,7 @@ index 38d26ed7004525cac28e7df8cb51f74acb40e98a..e1f6d4d8271b0bdaa51d613a61597f7b
    const highNode = 0x80000005;
    const highPromise = 0x80000006;
    const highOwner = 0x80000007;
-@@ -349,13 +333,13 @@ test("signed wasm i32 handles and high-bit u32 IDs normalize to unsigned across
+@@ -300,13 +284,13 @@ test("signed wasm i32 handles and high-bit u32 IDs normalize to unsigned across
    value(35, nodeHandle | 0, highPromise | 0, 0, 0);
    const wrapped = value(28, highOwner | 0, highGen | 0, 0, 0);
    const fnHandle = value(48, highFn | 0, 0, 0, 0);

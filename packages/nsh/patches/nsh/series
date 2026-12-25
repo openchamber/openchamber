@@ -133,7 +133,6 @@ web-modal-fade-timing.patch
 text-view-code-block-slots.patch
 image-tint-inherits-color-transition.patch
 web-modal-fades-from-first-frame.patch
-web-bridge-accounting-after-input.patch
 text-view-nested-strong.patch
 tailwind-theme-at-runtime.patch
 web-tinted-image-without-img.patch
