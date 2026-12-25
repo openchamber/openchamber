@@ -483,12 +483,19 @@ export function OverviewPage({ layout, onLeave }: { layout: Layout; onLeave: () 
   const waitingRows: DrawnRow[] = [
     ...withOpenRow(sections.waiting, open).map((row): DrawnRow => {
       const area = open?.session.id === row.session.id ? open : null;
-      const reason = area ? 'question' : row.reason;
+      const now = area?.gone ? data.asks.get(row.session.id) : undefined;
+      const also = area && !area.gone ? data.waitingUnder(row.session.id) : undefined;
+      const reason = !area ? row.reason : now?.kind === 'permission' ? 'permission' : 'question';
       const asks = reason === 'permission' || reason === 'question';
-      const ask: OverviewAsk | undefined = area ? { kind: 'form', request: area.form } : asks ? data.asks.get(row.session.id) : undefined;
+      const ask: OverviewAsk | undefined = area ? now ?? { kind: 'form', request: area.form } : asks ? data.asks.get(row.session.id) : undefined;
       const sub = ask ? askedOf(ask) : reason === 'finished' || reason === 'waitingOnYou' ? recapOf(row.session) : null;
       const dismissible = guessedWaits.includes(row);
-      const answerable = ask?.kind === 'form' && answerableFields(ask.request) ? ask.request : null;
+      const answerable = area?.form ?? (ask?.kind === 'form' && answerableFields(ask.request) ? ask.request : null);
+      const named = NAMED_WAITING.has(reason) ? t(WAITING_KEY[reason]) : null;
+      const note = also ? [
+        also.permission ? t(WAITING_KEY.permission) : null,
+        also.forms > 1 ? t('overview.row.questions', { count: also.questions }) : named,
+      ].filter(Boolean).join(' · ') : named;
       return {
         key: row.session.id,
         props: {
@@ -498,7 +505,7 @@ export function OverviewPage({ layout, onLeave }: { layout: Layout; onLeave: () 
             : <RowMark mark={WAITING_MARK[reason]} label={t(WAITING_KEY[reason])} />,
           strong: true,
           title: titleOf(row.session),
-          note: NAMED_WAITING.has(reason) ? t(WAITING_KEY[reason]) : null,
+          note,
           noteColor: asks ? undefined : WAITING_MARK[reason].color,
           sub,
           ...endOf(row.session, undefined, manyProjects && !(mobile && reason === 'waitingOnYou')),

@@ -79,6 +79,7 @@ export type OverviewAsk =
 
 export type OverviewData = {
   asks: ReadonlyMap<string, OverviewAsk>;
+  waitingUnder: (rootId: string) => { forms: number; questions: number; permission: boolean };
   ready: boolean;
   failed: boolean;
   sections: OverviewSessionSections;
@@ -345,6 +346,19 @@ export function useOverviewData(): OverviewData {
     return map;
   }, [blockingBySession, entityById]);
 
+  const waitingUnder = React.useCallback((rootId: string) => {
+    let forms = 0;
+    let questions = 0;
+    let permission = false;
+    for (const [sessionId, entry] of blockingBySession) {
+      if (rootOf(sessionId, entityById) !== rootId) continue;
+      forms += entry.forms.length;
+      for (const form of entry.forms) questions += form.fields?.length ?? 1;
+      permission ||= entry.permissions.length > 0;
+    }
+    return { forms, questions, permission };
+  }, [blockingBySession, entityById]);
+
   const isFollowed = React.useCallback(
     (session: Session) => isOverviewFollowed(session, { workEnabled, now }),
     [now, workEnabled],
@@ -460,6 +474,7 @@ export function useOverviewData(): OverviewData {
 
   return {
     asks,
+    waitingUnder,
     ready: (hasLoaded || sessionsStatus === 'ready') && childrenHeld === 'ready',
     failed: childrenHeld === 'error',
     sections,

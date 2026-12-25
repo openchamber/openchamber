@@ -571,7 +571,7 @@ test('the permission shortcuts do nothing while the page shows, also where the a
   replied.mockRestore();
 });
 
-test('the open row keeps the line and label of the form being answered when another request arrives', async () => {
+test('the open row keeps the line and label of the form being answered, and adds a permission that arrives', async () => {
   await ask(form('a', 'f1'));
   await mount();
   await click(button('Answer'));
@@ -579,7 +579,7 @@ test('the open row keeps the line and label of the form being answered when anot
   await act(async () => applyGlobalBlockingRequestEvents('/repo', [
     { type: 'permission.asked', properties: { id: 'p', sessionID: 'a-child', action: 'shell', resources: ['rm -rf build'] } },
   ]));
-  expect(row('Alpha').textContent).toBe(drawn);
+  expect(row('Alpha').textContent).toBe(drawn!.replace('asks a question', 'asks for permission · asks a question'));
   expect(button('Answer').getAttribute('aria-expanded')).toBe('true');
   await click(button('Answer'));
   expect(Boolean(area())).toBe(false);
@@ -1128,4 +1128,48 @@ test('a held row moved into a closed project group stays until that group opens'
   expect(betas()).toEqual([true, false]);
   expect(container.textContent).toContain('1 needs you');
   expect(area() === open).toBe(true);
+});
+
+test('the open row counts another question of the same work, and the area and its draft stay', async () => {
+  await ask(form('a', 'f1', [ASKED[2]]));
+  await mount();
+  await click(button('Answer'));
+  await type('keep me');
+  const open = area();
+  const drawn = row('Alpha').textContent!;
+  await ask(form('a-child', 'f2'));
+  expect(row('Alpha').textContent).toBe(drawn.replace('asks a question', '2 questions'));
+  await act(async () => applyGlobalBlockingRequestEvents('/repo', [
+    { type: 'permission.asked', properties: { id: 'p', sessionID: 'a', action: 'shell', resources: ['rm -rf build'] } },
+  ]));
+  expect(row('Alpha').textContent).toBe(drawn.replace('asks a question', 'asks for permission · 2 questions'));
+  expect(area() === open).toBe(true);
+  expect(area()!.querySelector('textarea')!.value).toBe('keep me');
+  expect(button('Submit').disabled).toBe(false);
+});
+
+test('once the open question is gone, its row says what waits now', async () => {
+  await ask(form('a', 'f1'));
+  await mount();
+  await click(button('Answer'));
+  await ask(form('a', 'f2', [ASKED[2]]));
+  await settle('a', 'f1');
+  expect(row('Alpha').textContent).toContain('asks a question');
+  expect(row('Alpha').textContent).toContain('Anything to add?');
+  await act(async () => applyGlobalBlockingRequestEvents('/repo', [
+    { type: 'permission.asked', properties: { id: 'p', sessionID: 'a', action: 'shell', resources: ['rm -rf build'] } },
+  ]));
+  expect(row('Alpha').textContent).toContain('asks for permission');
+  expect(row('Alpha').textContent).toContain('Run a command: rm -rf build');
+  expect(area()!.textContent).toContain(gone);
+  expect(button('Answer', row('Alpha')).getAttribute('aria-expanded')).toBe('true');
+});
+
+test('the open row counts questions, not forms', async () => {
+  await ask(form('a', 'f1', ASKED));
+  await mount();
+  await click(button('Answer'));
+  expect(row('Alpha').textContent).toContain('asks a question');
+  await ask(form('a-child', 'f2'));
+  expect(row('Alpha').textContent).toContain('4 questions');
 });
