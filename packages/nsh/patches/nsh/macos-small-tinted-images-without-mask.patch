@@ -1,0 +1,338 @@
+diff --git a/crates/nsh-platform-macos/src/decor.rs b/crates/nsh-platform-macos/src/decor.rs
+index 7ad86b5..06f6229 100644
+--- a/crates/nsh-platform-macos/src/decor.rs
++++ b/crates/nsh-platform-macos/src/decor.rs
+@@ -140,9 +140,11 @@ struct ImageDecor {
+     mode: ResizeMode,
+     /// Where the fitted image sits.
+     position: ObjectPosition,
+-    /// `tintColor`: the image layer shows this color through a mask of the
+-    /// image.
+-    tint: Option<(Color, Retained<CALayer>)>,
++    /// `tintColor`: the image shows in this color.
++    tint: Option<Color>,
++    /// The layer of that color behind a mask of the image, for an image too
++    /// large to be drawn in it ([`crate::image::tinted`]).
++    veil: Option<Retained<CALayer>>,
+ }
+ 
+ /// The layers decoration added to a view, created on demand.
+@@ -249,27 +251,45 @@ impl Decor {
+         }
+     }
+ 
+-    /// Puts the image into the picture layer, or into the tint mask.
+-    fn show_contents(&self) {
+-        let Some(img) = self.image.as_deref() else {
++    /// Puts the image into the picture layer: as is, or drawn in the tint.
++    /// A large tinted image shows the tint through a mask of itself instead.
++    fn show_contents(&mut self) {
++        let Some(img) = self.image.as_deref_mut() else {
+             return;
+         };
+         let Some(layer) = &img.picture else { return };
+-        let target = match &img.tint {
+-            Some((_, tint)) => {
+-                // SAFETY: clearing the contents.
+-                unsafe { layer.setContents(None) };
+-                match tint.mask() {
+-                    Some(mask) => mask,
+-                    None => return,
+-                }
+-            }
+-            None => layer.clone(),
++        let picture = img.contents.as_ref().map(|(d, _)| d);
++        let drawn = match (img.tint, picture) {
++            (Some(color), Some(picture)) => crate::image::tinted(picture, color),
++            _ => None,
+         };
+-        // The mask shares the picture's own store too: no per-view copy.
+-        let contents = img.contents.as_ref().map(|(d, _)| d.contents_object());
++        if let (Some(color), Some(picture), None) = (img.tint, picture, &drawn) {
++            let veil = img.veil.get_or_insert_with(|| {
++                let veil = CALayer::new();
++                let mask = CALayer::new();
++                // SAFETY: an immutable Core Animation constant.
++                mask.setContentsGravity(unsafe { kCAGravityResize });
++                // SAFETY: a fresh mask layer owned by the veil.
++                unsafe { veil.setMask(Some(&mask)) };
++                layer.addSublayer(&veil);
++                veil
++            });
++            veil.setBackgroundColor(cg_color(color).as_deref());
++            // SAFETY: clearing the contents.
++            unsafe { layer.setContents(None) };
++            if let Some(mask) = veil.mask() {
++                // The mask shares the picture's own store: no per-view copy.
++                // SAFETY: a CGImage or IOSurface is a valid `contents` object.
++                unsafe { mask.setContents(Some(&picture.contents_object())) };
++            }
++            return;
++        }
++        if let Some(veil) = img.veil.take() {
++            veil.removeFromSuperlayer();
++        }
++        let contents = drawn.or_else(|| picture.map(Picture::contents_object));
+         // SAFETY: a CGImage or IOSurface is a valid `contents` object.
+-        unsafe { target.setContents(contents.as_deref()) };
++        unsafe { layer.setContents(contents.as_deref()) };
+     }
+ 
+     /// How an image view fits its image.
+@@ -291,7 +311,7 @@ impl Decor {
+         }
+     }
+ 
+-    /// Frames the picture layer (and the tint in it) where the resize mode
++    /// Frames the picture layer (and the veil in it) where the resize mode
+     /// and the position put the image in the image layer, which crops what
+     /// reaches outside: `center` shows the image at its natural size,
+     /// `scale-down` too unless it is larger than the view (then it is
+@@ -328,59 +348,32 @@ impl Decor {
+             }
+         });
+         picture.setContentsScale(scale.max(0.01));
+-        if let Some((_, tint)) = &img.tint {
++        if let Some(veil) = &img.veil {
+             let inner = CGRect::new(CGPoint::new(0.0, 0.0), frame.size);
+-            tint.setFrame(inner);
+-            if let Some(mask) = tint.mask() {
++            veil.setFrame(inner);
++            if let Some(mask) = veil.mask() {
+                 mask.setFrame(inner);
+                 mask.setContentsScale(scale.max(0.01));
+             }
+         }
+     }
+ 
+-    /// Shows the image in a single color (`tintColor`), or as is.
++    /// Shows the image in a single color (`tintColor`), or as is. The caller
++    /// frames it ([`Decor::fit_contents`]).
+     fn set_tint(&mut self, tint: Option<Color>) {
+-        let Some((layer, current_tint)) = self
+-            .image
+-            .as_deref()
+-            .and_then(|i| Some((i.picture.clone()?, i.tint.clone())))
+-        else {
++        let Some(img) = self.image.as_deref_mut() else {
+             return;
+         };
+-        match (tint, current_tint) {
+-            (Some(color), Some((current, t))) => {
+-                if color != current {
+-                    t.setBackgroundColor(cg_color(color).as_deref());
+-                    if let Some(img) = self.image.as_deref_mut() {
+-                        img.tint = Some((color, t));
+-                    }
+-                }
+-            }
+-            (Some(color), None) => {
+-                let t = CALayer::new();
+-                t.setBackgroundColor(cg_color(color).as_deref());
+-                let mask = CALayer::new();
+-                // SAFETY: an immutable Core Animation constant.
+-                mask.setContentsGravity(unsafe { kCAGravityResize });
+-                // SAFETY: a fresh mask layer owned by the tint layer.
+-                unsafe { t.setMask(Some(&mask)) };
+-                layer.addSublayer(&t);
+-                // A tinted image does not animate its frames.
+-                layer.removeAnimationForKey(ns_string!("frames"));
+-                if let Some(img) = self.image.as_deref_mut() {
+-                    img.tint = Some((color, t));
+-                }
+-                self.show_contents();
+-            }
+-            (None, Some((_, t))) => {
+-                t.removeFromSuperlayer();
+-                if let Some(img) = self.image.as_deref_mut() {
+-                    img.tint = None;
+-                }
+-                self.show_contents();
+-            }
+-            (None, None) => {}
++        let Some(layer) = &img.picture else { return };
++        if img.tint == tint {
++            return;
++        }
++        if tint.is_some() {
++            // A tinted image does not animate its frames.
++            layer.removeAnimationForKey(ns_string!("frames"));
+         }
++        img.tint = tint;
++        self.show_contents();
+     }
+ 
+     /// Sets the background color: the fill layer's if there is one.
+diff --git a/crates/nsh-platform-macos/src/image.rs b/crates/nsh-platform-macos/src/image.rs
+index 381d335..e22e852 100644
+--- a/crates/nsh-platform-macos/src/image.rs
++++ b/crates/nsh-platform-macos/src/image.rs
+@@ -684,6 +684,84 @@ impl Picture {
+     }
+ }
+ 
++/// The longest side, in pixels, of an image [`tinted`] draws.
++const TINTED_SIDE: usize = 96;
++/// How many tinted images are kept for other views.
++const TINTED_KEPT: usize = 256;
++
++/// The images [`tinted`] drew, by their source and color. An entry keeps its
++/// source, so that no other image takes its address.
++type Tinted = FxHashMap<(usize, u32), (Retained<AnyObject>, Retained<AnyObject>)>;
++
++thread_local! {
++    /// Main thread only, as the layers that show them.
++    static DRAWN: RefCell<Tinted> = RefCell::default();
++}
++
++/// Lets go of the tinted images kept for other views (main thread).
++pub(crate) fn forget_tinted() {
++    DRAWN.with_borrow_mut(FxHashMap::clear);
++}
++
++/// `picture` in `color`, as a `CALayer.contents` object: the color wherever
++/// the image is, as much as the image is opaque there.
++///
++/// A mask shows the same, but the window server draws every masked layer
++/// aside first, on every frame it composites: a chat full of icons paid for
++/// each of them while it scrolled. `None` for an image over
++/// [`TINTED_SIDE`], whose copy per color would cost more memory than its mask
++/// costs time.
++pub(crate) fn tinted(picture: &Picture, color: nsh_core::Color) -> Option<Retained<AnyObject>> {
++    if picture.pixel_longest() as usize > TINTED_SIDE {
++        return None;
++    }
++    let source = picture.contents_object();
++    let key = (Retained::as_ptr(&source) as usize, color.0);
++    if let Some(drawn) = DRAWN.with_borrow(|d| d.get(&key).map(|(_, drawn)| drawn.clone())) {
++        return Some(drawn);
++    }
++    let image = draw_tinted(&*picture.cg_image()?, color)?;
++    let drawn = crate::decor::image_object(&image);
++    DRAWN.with_borrow_mut(|d| {
++        // A color in transition asks for many images once.
++        if d.len() >= TINTED_KEPT {
++            d.clear();
++        }
++        d.insert(key, (source, drawn.clone()));
++    });
++    Some(drawn)
++}
++
++/// A copy of `image` in `color`, through the image's alpha.
++fn draw_tinted(image: &CGImage, color: nsh_core::Color) -> Option<CFRetained<CGImage>> {
++    use objc2_core_graphics::{CGBitmapContextCreateImage, CGColor};
++
++    let (width, height) = (CGImage::width(Some(image)), CGImage::height(Some(image)));
++    let rect = CGRect::new(CGPoint::ZERO, CGSize::new(width as f64, height as f64));
++    let (r, g, b, a) = color.to_f64();
++    // SAFETY: a constant of CoreGraphics.
++    let space = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceSRGB }))?;
++    // SAFETY: CoreGraphics allocates the pixels (null data) of a BGRA context
++    // of these dimensions.
++    let context = unsafe {
++        CGBitmapContextCreate(
++            std::ptr::null_mut(),
++            width,
++            height,
++            8,
++            width.checked_mul(4)?,
++            Some(&space),
++            CGImageAlphaInfo::PremultipliedFirst.0 | CGImageByteOrderInfo::Order32Little.0,
++        )?
++    };
++    let cx = Some(&*context);
++    CGContext::draw_image(cx, rect, Some(image));
++    CGContext::set_blend_mode(cx, CGBlendMode::SourceIn);
++    CGContext::set_fill_color_with_color(cx, Some(&CGColor::new_srgb(r, g, b, a)));
++    CGContext::fill_rect(cx, rect);
++    CGBitmapContextCreateImage(cx)
++}
++
+ /// Allocates a non-volatile `'BGRA'` `IOSurface` of `width` × `height` pixels
+ /// tagged with `color_space` (`kCGColorSpaceSRGB` or `kCGColorSpaceDisplayP3`).
+ fn new_iosurface(
+@@ -3153,7 +3231,7 @@ mod tests {
+         assert_eq!(CGImage::width(Some(&icon_img)), 16);
+ 
+         // Tint mask test (CALayer.mask.contents = the picture's own IOSurface, as
+-        // `Decor::show_contents` sets it): paints solid green where image
++        // `Decor::show_contents` sets it for a large image): paints solid green where image
+         // alpha=255 and clear where alpha=0.
+         let rect = CGRect::new(CGPoint::ZERO, CGSize::new(16.0, 16.0));
+         let tint_layer = CALayer::new();
+@@ -3175,6 +3253,49 @@ mod tests {
+         assert_eq!(&rendered[right..right + 4], &[0, 0, 0, 0]);
+     }
+ 
++    #[test]
++    fn a_small_tinted_image_is_drawn_without_a_mask() {
++        use nsh_core::Color;
++        use objc2_quartz_core::CALayer;
++
++        const CORNER: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M2 2h14L2 9z" fill="#f00" fill-opacity="0.6"/><circle cx="8" cy="16" r="5" fill="#000"/></svg>"##;
++        let shown = |contents: &AnyObject, tint: Option<Color>, side: usize| {
++            let rect = CGRect::new(CGPoint::ZERO, CGSize::new(side as f64, side as f64));
++            let layer = CALayer::new();
++            layer.setFrame(rect);
++            match tint {
++                // SAFETY: a CGImage is a valid contents object.
++                None => unsafe { layer.setContents(Some(contents)) },
++                Some(color) => {
++                    layer.setBackgroundColor(crate::decor::cg_color(color).as_deref());
++                    let mask = CALayer::new();
++                    mask.setFrame(rect);
++                    // SAFETY: an IOSurface is a valid contents object.
++                    unsafe { mask.setContents(Some(contents)) };
++                    // SAFETY: a fresh mask layer owned by the layer.
++                    unsafe { layer.setMask(Some(&mask)) };
++                }
++            }
++            render_layer(&layer, side, side)
++        };
++        let icon = decoded(CORNER, 48).unwrap();
++        for color in [Color(0x2060_a0ff), Color(0x2060_a080), Color(0xffff_ff00)] {
++            let drawn = tinted(&icon, color).expect("a small image is drawn");
++            let (drawn, masked) = (
++                shown(&drawn, None, 48),
++                shown(&icon.contents_object(), Some(color), 48),
++            );
++            for (i, (a, b)) in drawn.iter().zip(&masked).enumerate() {
++                assert!(a.abs_diff(*b) <= 2, "{color:?} byte {i}: {a} for {b}");
++            }
++        }
++        let again = |color| Retained::as_ptr(&tinted(&icon, color).unwrap());
++        assert_eq!(again(Color(0x2060_a0ff)), again(Color(0x2060_a0ff)));
++        assert_ne!(again(Color(0x2060_a0ff)), again(Color(0xa060_20ff)));
++        let large = decoded(CORNER, 200).unwrap();
++        assert!(tinted(&large, Color(0x2060_a0ff)).is_none());
++    }
++
+     #[test]
+     fn static_jpeg_uses_iosurface() {
+         use objc2_core_foundation::CFMutableData;
+diff --git a/crates/nsh-platform-macos/src/system.rs b/crates/nsh-platform-macos/src/system.rs
+index c570b0b..22f99fd 100644
+--- a/crates/nsh-platform-macos/src/system.rs
++++ b/crates/nsh-platform-macos/src/system.rs
+@@ -485,8 +485,10 @@ fn trim_background(background: bool) {
+ }
+ 
+ /// Releases caches kept only to draw faster when the app is hidden or fully
+-/// occluded: unleased decoded images (L4) and idle text-raster surfaces.
++/// occluded: tinted images, unleased decoded images (L4) and idle text-raster
++/// surfaces.
+ fn trim_background_caches() {
++    crate::image::forget_tinted();
+     nsh_core::image::budget().clear();
+     crate::text::trim_raster_pool();
+ }
+@@ -496,6 +498,8 @@ fn trim_background_caches() {
+ /// (L4), encoded image bytes and cached failures (L3), and idle text-raster
+ /// surfaces.
+ fn trim_on_memory_pressure() {
++    // The main thread keeps the tinted images.
++    DispatchQueue::main().exec_async(crate::image::forget_tinted);
+     nsh_core::image::budget().clear();
+     nsh_core::image::loader::loader().clear();
+     crate::text::trim_raster_pool();
