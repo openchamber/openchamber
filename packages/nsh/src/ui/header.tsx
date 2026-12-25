@@ -18,6 +18,7 @@ import { HeaderSessionActionsMenuItems, type HeaderSessionActionsMenuItemsProps 
 import { Icon } from "./icon";
 import { icons } from "./icons";
 import { MoveSessionDialog } from "./move-session-dialog";
+import { createPressFocus } from "./press-focus";
 import { SessionMenuItemHint } from "./session-menu-item-hint";
 import { dropdownSessionMenuSlots } from "./session-menu-slots";
 import { SessionSwitcherDropdown } from "./session-switcher-dropdown";
@@ -25,7 +26,7 @@ import type { SessionSwitcherSources } from "./session-switcher-dropdown";
 import { SessionTabsStrip } from "./session-tabs-strip";
 import type { SessionTabMenuArgs } from "./session-tabs-strip";
 import { toast } from "./toast";
-import { Tooltip } from "./tooltip";
+import { Tooltip, useKeyboardHint } from "./tooltip";
 import { TooltipPressable } from "./tooltip-hold";
 import { useSessionMarkdownExport } from "./use-session-markdown-export";
 import { WindowsWindowControls } from "./windows-window-controls";
@@ -123,19 +124,29 @@ function RenameControl(props: { label: string; icon: HeaderIcon; testID?: string
 }
 
 function HeaderControl(props: { label: string; hint?: string; shortcut?: string; icon: HeaderIcon; pressed?: boolean; quiet?: boolean; class?: string; testID?: string; viewRef?: (node: ViewRef) => void; onPress?: () => void }) {
+  const hint = useKeyboardHint();
+  const pressFocus = createPressFocus();
   return (
     <Tooltip
       side="bottom"
+      open={hint.open()}
       content={<Text>{props.hint ?? props.label}{props.shortcut ? ` ${props.shortcut}` : ""}</Text>}
     >
       <TooltipPressable
-        ref={props.viewRef}
+        ref={(node) => {
+          pressFocus.ref(node);
+          props.viewRef?.(node);
+        }}
         role="button"
         testID={props.testID}
         class={cx(props.quiet ? QUIET_ICON_BUTTON : ICON_BUTTON, props.pressed && "bg-oc-chat-background bg-linear-to-b from-interactive-selection to-interactive-selection text-interactive-selection-foreground", props.class)}
         accessibilityLabel={props.label}
         accessibilityState={{ pressed: props.pressed }}
+        onPressDown={pressFocus.onPressDown}
         onPress={props.onPress}
+        onFocus={pressFocus.onFocus}
+        onBlur={pressFocus.onBlur}
+        {...hint.events}
       >
         <Image src={icons[props.icon]} class="size-4 tint-current" accessibilityElementsHidden />
       </TooltipPressable>

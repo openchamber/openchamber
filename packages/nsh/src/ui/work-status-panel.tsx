@@ -12,7 +12,7 @@ import { FLOATING_SHADOW } from "./elevation";
 import { Icon } from "./icon";
 import { panelSpringLayout, panelSpringTiming } from "./motion/panel-spring";
 import { ScrollShadow } from "./scroll-shadow";
-import { Tooltip } from "./tooltip";
+import { Tooltip, useKeyboardHint } from "./tooltip";
 import { bindEscapeWithHint } from "./tooltip-escape";
 import { TooltipPressable } from "./tooltip-hold";
 import { unavailableWorkStatusSections } from "./unavailable-work-status-sections";
@@ -81,6 +81,7 @@ export function WorkStatusPanel(props: WorkStatusPanelProps) {
   const part = (name: string) => props.testID ? `${props.testID}-${name}` : undefined;
   const duration = () => ms() ? "duration-[180ms]" : "duration-0";
   const title = () => t("chat.workStatus.sections.open");
+  const chooseHint = useKeyboardHint();
   let opener: ViewRef | null = null;
   let chooseButton: ViewRef | null = null;
   let emptyButton: ViewRef | null = null;
@@ -200,10 +201,11 @@ export function WorkStatusPanel(props: WorkStatusPanelProps) {
       {/* Sized by its content and shrinking under the cap: NSH's flex-1 has a 0 basis, so in an
           auto-height card it gave the card no height and every section was clipped away. */}
       <View class={`relative min-h-0 shrink ${overlay() ? `rounded-xl bg-oc-glass-panel backdrop-blur-[22px] dark:backdrop-blur-[26px] transition-opacity ${duration()} ${present().interactive ? "" : "opacity-0"}` : "grow border-s border-edge-muted"}`} style={overlay() ? undefined : { width: WORK_STATUS_COLUMN_WIDTH }}>
-        <Tooltip side="bottom" sideOffset={6} triggerClass={`absolute z-10 ${overlay() ? "end-2 top-2" : "end-3 top-3"}`} disabled={!present().interactive} content={<Text>{title()}</Text>}>
+        <Tooltip side="bottom" sideOffset={6} triggerClass={`absolute z-10 ${overlay() ? "end-2 top-2" : "end-3 top-3"}`} open={chooseHint.open()} disabled={!present().interactive} content={<Text>{title()}</Text>}>
           <TooltipPressable
             ref={(node) => { chooseButton = node; }} testID={part("choose")} role="button" accessibilityLabel={title()}
             disabled={!present().interactive} onPress={() => openFrom(chooseButton)}
+            {...chooseHint.events}
             class="h-6 max-[1025px]:pointer-coarse:min-h-9 max-[1025px]:pointer-coarse:min-w-9 flex-row items-center rounded px-1 text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
           >
             <Icon name="list-settings" class="size-[0.8125rem]" />

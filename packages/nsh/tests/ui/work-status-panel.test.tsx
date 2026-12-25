@@ -41,10 +41,27 @@ describe("WorkStatusPanel", () => {
     expect(probeCount(app, "todos:work-panel-docked")).toBe(1);
     await app.keyboard.press("escape");
     await app.waitUntil(() => app.count("role:dialog[Panel sections]") === 0);
-    // The floating panel beside it leaves this Escape to the dialog and takes the next one.
+    // The floating panel beside it leaves this Escape to the dialog and the next one to the hint
+    // that the returned focus opens, as in React, and takes the third.
+    expect(probeCount(app, "overlay:dismiss")).toBe(0);
+    const hints = () => app.texts().filter((text) => text === "Choose sections").length;
+    await app.waitUntil(() => hints() === 1);
+    await app.keyboard.press("escape");
+    await app.waitUntil(() => hints() === 0);
     expect(probeCount(app, "overlay:dismiss")).toBe(0);
     await app.keyboard.press("escape");
     expect(probeCount(app, "overlay:dismiss")).toBe(1);
+  });
+
+  test("the hint of a focused Choose sections closes when the pointer leaves the button, as React's does", async () => {
+    const app = await open();
+    const hints = () => app.texts().filter((text) => text === "Choose sections").length;
+    for (let index = 0; index < 6; index++) await app.keyboard.press("tab");
+    await app.waitUntil(() => hints() === 1);
+    await app.hover("id:work-panel-docked-choose");
+    expect(hints()).toBe(1);
+    await app.hover("id:work-panel-hide");
+    await app.waitUntil(() => hints() === 0);
   });
 
   test("the all-hidden state keeps the column and offers a second named trigger", async () => {

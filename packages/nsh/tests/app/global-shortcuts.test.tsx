@@ -53,3 +53,16 @@ test("mod+k h opens the keyboard shortcuts dialog with the live bindings, and Es
   await shell.keyboard.press("Escape");
   await shell.waitFor("text:help:false");
 });
+
+test("Escape closes a panel after it closed a dialog over it, though the shortcut bridge bound the key again in between", async () => {
+  const shell = await app();
+  await shell.waitFor("text:help:false");
+  await shell.keyboard.press("mod+k");
+  await shell.keyboard.press("h");
+  await shell.waitFor("text:help:true");
+  await shell.keyboard.press("Escape");
+  await shell.waitFor("text:help:false");
+  await shell.waitFor("text:panel:true");
+  await shell.keyboard.press("Escape");
+  await shell.waitFor("text:panel:false");
+});

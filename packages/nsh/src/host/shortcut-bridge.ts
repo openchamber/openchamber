@@ -17,7 +17,7 @@ import { cleanup, effect, keymap } from "nsh";
 
 import { capturedShortcutKeys, focusedField, shortcutCaptureFocused } from "./focus";
 import { dialogOpen } from "../ui/dialog/open-dialogs";
-import { closeShownHint } from "../ui/tooltip-escape";
+import { closeShownHint, closeTopLayer } from "../ui/tooltip-escape";
 
 import { getEffectiveShortcutCombo } from "@/lib/shortcuts/effectiveCombo";
 import { shortcutRegistry } from "@/lib/shortcuts/registry";
@@ -197,6 +197,7 @@ export function installShortcutBridge(): () => void {
       if (chords.length === 1) singles.set(chords[0], [...(singles.get(chords[0]) ?? []), actionId]);
       else if (chords.length === 2) leaders.set(chords[0], [...(leaders.get(chords[0]) ?? []), { actionId, second: chords[1] }]);
     }
+    const field = focusedField();
     const bindings: Record<string, () => void> = {};
     for (const keystroke of new Set([...singles.keys(), ...leaders.keys()])) {
       // A chord the focused field owns never reaches its handler: the field takes it first.
@@ -207,9 +208,9 @@ export function installShortcutBridge(): () => void {
         for (const actionId of singles.get(keystroke) ?? []) if (invoke(actionId, keystroke)) return;
         const sequences = leaders.get(keystroke);
         if (sequences && !shortcutRegistry.isSuspended()) arm(keystroke, sequences);
+        else if (keystroke === "escape" && !field?.keepsEscape) closeTopLayer();
       };
     }
-    const field = focusedField();
     const passThrough = field !== null;
     if (field?.keepsEscape && !dialogOpen() && !captured?.has("escape")) bindings.escape ??= () => undefined;
     const consumed = (keystroke: string) => firesInTextField(keystroke) || (keystroke === "escape" && field?.keepsEscape === true);

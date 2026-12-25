@@ -7,7 +7,7 @@ import { FLOATING_SHADOW } from "./elevation";
 import { closeLingeringHints, createApartHint } from "./hint-reach";
 import type { ApartHint, HintReach } from "./hint-reach";
 import { InputEscapeAction } from "./input/input";
-import { closeHintOnEscape } from "./tooltip-escape";
+import { closeFocusedHintOnEscape, closeHintOnEscape } from "./tooltip-escape";
 import { AttachedHold, LONG_PRESS_CLOSE_DELAY, LONG_PRESS_DELAY, touchHold } from "./tooltip-hold";
 import type { TooltipSide } from "./tooltip.states";
 
@@ -147,7 +147,7 @@ export function useKeyboardHint() {
     if (open()) open.set(false);
   };
   effect(() => {
-    if (open()) return keymap.bind("escape", dismiss, { when: "always", overFocused: true, passThrough: true });
+    if (open()) return closeFocusedHintOnEscape(dismiss);
   });
   return {
     open,
@@ -160,6 +160,7 @@ export function useKeyboardHint() {
       onMouseEnter: () => {
         if (open() === false) open.set(undefined);
       },
+      onMouseLeave: dismiss,
     },
   };
 }

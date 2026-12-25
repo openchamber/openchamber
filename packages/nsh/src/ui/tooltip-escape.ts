@@ -10,6 +10,10 @@ export function closeShownHint(): boolean {
   return close !== undefined;
 }
 
+export function closeTopLayer(): void {
+  layers.at(-1)?.();
+}
+
 export function bindEscapeWithHint(close: () => void, options?: KeyBindingOptions): () => void {
   layers.push(close);
   const unbind = keymap.bind("escape", close, options);
@@ -20,15 +24,23 @@ export function bindEscapeWithHint(close: () => void, options?: KeyBindingOption
   };
 }
 
-export function closeHintOnEscape(close: () => void, closeDialog: (() => void) | null): () => void {
+function bindShownHint(close: () => void, escape: () => void, options: KeyBindingOptions): () => void {
   shown.push(close);
-  const unbind = keymap.bind("escape", () => {
-    close();
-    (closeDialog ?? layers.at(-1))?.();
-  }, { when: "notEditing", passThrough: closeDialog === null });
+  const unbind = keymap.bind("escape", escape, options);
   return () => {
     const at = shown.lastIndexOf(close);
     if (at >= 0) shown.splice(at, 1);
     unbind();
   };
+}
+
+export function closeHintOnEscape(close: () => void, closeDialog: (() => void) | null): () => void {
+  return bindShownHint(close, () => {
+    close();
+    (closeDialog ?? closeTopLayer)();
+  }, { when: "notEditing", passThrough: closeDialog === null });
+}
+
+export function closeFocusedHintOnEscape(close: () => void): () => void {
+  return bindShownHint(close, close, { when: "always", overFocused: true, passThrough: true });
 }

@@ -1,11 +1,13 @@
 import "../../src/host/install";
 
-import { mount, Text, View } from "nsh";
+import { effect, mount, signal, Text, View } from "nsh";
 
 import { useUIStore } from "@/stores/useUIStore";
 
 import { HelpDialogHost } from "../../src/app/help";
 import { shortcutRegistry } from "@/lib/shortcuts/registry";
+import { bindEscapeWithHint } from "../../src/ui/tooltip-escape";
+import { dialogOpen } from "../../src/ui/dialog/open-dialogs";
 import { GlobalShortcuts } from "../../src/app/shell/global-shortcuts";
 import { ShortcutBridge } from "../../src/host/shortcut-bridge";
 import { select } from "../../src/state/bind";
@@ -18,6 +20,10 @@ function App() {
   const board = select(useUIStore, (ui) => ui.isSourceBoardOpen);
   const navigator = select(useUIStore, (ui) => ui.isPromptNavigatorPanelOpen);
   const help = select(useUIStore, (ui) => ui.isHelpDialogOpen);
+  const panel = signal(true);
+  effect(() => {
+    if (panel() && !dialogOpen()) return bindEscapeWithHint(() => panel.set(false), { when: "always", overFocused: true });
+  });
   return (
     <View class="h-full w-full bg-background">
       <ShortcutBridge />
@@ -25,6 +31,7 @@ function App() {
       <Text testID="state">{`palette:${palette()} timeline:${timeline()} board:${board()}`}</Text>
       <Text testID="navigator">{`navigator:${navigator()}`}</Text>
       <Text testID="help">{`help:${help()}`}</Text>
+      <Text testID="panel">{`panel:${panel()}`}</Text>
       <HelpDialogHost />
     </View>
   );
