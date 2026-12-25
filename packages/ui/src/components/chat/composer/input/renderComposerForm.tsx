@@ -1,4 +1,4 @@
-import { isValidElement } from 'react';
+import { isValidElement, type RefObject } from 'react';
 import type { useI18n } from '@/lib/i18n';
 import type { useComposerSessionScope } from './useComposerSessionScope';
 import type { useComposerSessionLifecycle } from './useComposerSessionLifecycle';
@@ -101,6 +101,7 @@ type Dependencies = {
     paste: Pick<ReturnType<typeof useComposerPaste>, 'handlePaste'>;
     dictation: Pick<ReturnType<typeof useComposerDictation>, 'handleDictationInsert' | 'handleDictationInsertAndSend' | 'markDictationStart' | 'recordingActive'>;
     selection: Pick<ReturnType<typeof useComposerSelection>, 'effectiveBtwSelection' | 'btwModelSelectorOpen' | 'setBtwModelSelectorOpen' | 'pinnedComposerSelection'>;
+    btwScrollToBottomRef: RefObject<(() => void) | null>;
 };
 
 export function renderComposerForm({
@@ -109,6 +110,7 @@ export function renderComposerForm({
     sendActions, expansion, preferences, draftTarget, controls, props, mobileShell: mobile, language,
     sendAvailability, runtime, referenceActions, rows, filePicker, referencePicker, editorActions,
     completions, fileDrop, parallelRun: parallelControls, editorHandlers, paste, dictation, selection,
+    btwScrollToBottomRef,
 }: Dependencies) {
     const { setPromptHistorySearchForm, promptHistorySearch } = historySearchState;
     const { largeTextPasteGesture, largeTextPasteOffer } = largePasteState;
@@ -599,7 +601,7 @@ export function renderComposerForm({
                 directory={currentSessionDirectoryForSync ?? currentDirectory ?? undefined}
                 hidden={newSessionDraftOpen || isBtwActive || isBtwPanelVisible || hasPendingPermission || isPromptHistorySearchOpen}
             />
-            {currentSessionId ? <BtwPanel parentSessionId={currentSessionId} panel={btwPanel} hidden={!isBtwPanelVisible} onExit={handleExitBtw} /> : null}
+            {currentSessionId ? <BtwPanel parentSessionId={currentSessionId} panel={btwPanel} hidden={!isBtwPanelVisible} onExit={handleExitBtw} scrollToBottomRef={btwScrollToBottomRef} /> : null}
         </form>
     );
 }

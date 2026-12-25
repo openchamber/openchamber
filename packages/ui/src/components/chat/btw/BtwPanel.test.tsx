@@ -119,6 +119,27 @@ describe('BtwPanel', () => {
         expect(container.textContent).not.toContain('Plugin notice');
     });
 
+    test('registers its transcript send-scroll handler while the sheet is mounted', async () => {
+        const scrollToBottomRef: React.RefObject<(() => void) | null> = { current: null };
+        await act(async () => root.render(
+            <SyncProvider sdk={sdk} directory={directory}>
+                <RuntimeAPIContext.Provider value={createWebAPIs()}>
+                    <ThemeSystemProvider><I18nProvider>
+                        <BtwPanel parentSessionId="parent" panel={panel} hidden={false} onExit={() => {}} scrollToBottomRef={scrollToBottomRef} />
+                    </I18nProvider></ThemeSystemProvider>
+                </RuntimeAPIContext.Provider>
+            </SyncProvider>,
+        ));
+        const store = getSyncChildStores().getChild(directory);
+        if (!store) throw new Error('Expected mounted directory store');
+        await act(async () => store.setState({
+            session: [session],
+            message: { [sessionID]: [user] },
+            part: { [user.id]: [{ id: 'part', sessionID, messageID: user.id, type: 'text', text: 'Hello' }] },
+        }));
+        expect(scrollToBottomRef.current).toBeInstanceOf(Function);
+    });
+
     test('keeps inherited context outside the boundary and renders a late context echo', async () => {
         await act(async () => root.render(
             <SyncProvider sdk={sdk} directory={directory}>

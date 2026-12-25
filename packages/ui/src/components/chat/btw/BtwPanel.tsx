@@ -54,11 +54,18 @@ const BTW_SCROLL_CONTAINER_PROPS: TimelineScrollContainerProps = {
 const formCardKey = (form: FormRequest, directory: string, runtimeKey: string): string =>
     [runtimeKey, directory, form.sessionID, form.id].join('\u0000');
 
-const BtwPanelView: React.FC<{ parentSessionId: string; panel: BtwPanelState; hidden: boolean; onExit: () => void }> = ({
+const BtwPanelView: React.FC<{
+    parentSessionId: string;
+    panel: BtwPanelState;
+    hidden: boolean;
+    onExit: () => void;
+    scrollToBottomRef?: React.RefObject<(() => void) | null>;
+}> = ({
     parentSessionId,
     panel,
     hidden,
     onExit,
+    scrollToBottomRef,
 }) => {
     const { t } = useI18n();
     useEscapeToExit(onExit, !panel.collapsed && Boolean(panel.pending || panel.creating || panel.btwSessionId));
@@ -75,6 +82,7 @@ const BtwPanelView: React.FC<{ parentSessionId: string; panel: BtwPanelState; hi
                 }}
                 boundaryMessageID={panel.boundaryMessageID}
                 collapsed={panel.collapsed}
+                scrollToBottomRef={scrollToBottomRef}
             />
         );
     } else if (panel.creating) {
@@ -257,7 +265,8 @@ const BtwSheet: React.FC<{
     sessionRef: BtwSessionRef;
     boundaryMessageID: string | null;
     collapsed: boolean;
-}> = ({ sessionRef, boundaryMessageID, collapsed }) => {
+    scrollToBottomRef?: React.RefObject<(() => void) | null>;
+}> = ({ sessionRef, boundaryMessageID, collapsed, scrollToBottomRef }) => {
     const { t } = useI18n();
     const handleDestroy = useBtwDestroy(sessionRef);
     const setCollapsed = React.useCallback((next: boolean) => {
@@ -325,6 +334,7 @@ const BtwSheet: React.FC<{
                     actions={actions}
                     onTitleClick={handleToggleCollapsed}
                     titleClickLabel={toggleLabel}
+                    scrollToBottomRef={scrollToBottomRef}
                 />
             )}
         </AnimatePresence>
@@ -356,7 +366,8 @@ const BtwExpandedSheet: React.FC<{
     actions: React.ReactNode;
     onTitleClick: () => void;
     titleClickLabel: string;
-}> = ({ sessionRef, boundaryMessageID, actions, onTitleClick, titleClickLabel }) => {
+    scrollToBottomRef?: React.RefObject<(() => void) | null>;
+}> = ({ sessionRef, boundaryMessageID, actions, onTitleClick, titleClickLabel, scrollToBottomRef }) => {
     const data = useBtwSessionData(sessionRef.btwSessionId, sessionRef.directory, boundaryMessageID);
     const bodyRef = React.useRef<HTMLDivElement | null>(null);
     const BTW_FRAME_CHROME_PX = 48;
@@ -371,6 +382,7 @@ const BtwExpandedSheet: React.FC<{
                         sessionRef={sessionRef}
                         data={data}
                         bodyRef={bodyRef}
+                        scrollToBottomRef={scrollToBottomRef}
                     />
                 </ChatTranscriptDirectoryContext.Provider>
             </ChatSurfaceProvider>
@@ -382,10 +394,11 @@ const BtwMessages: React.FC<{
     sessionRef: BtwSessionRef;
     data: BtwSessionData;
     bodyRef: React.RefObject<HTMLDivElement | null>;
-}> = ({ sessionRef, data, bodyRef }) => {
+    scrollToBottomRef?: React.RefObject<(() => void) | null>;
+}> = ({ sessionRef, data, bodyRef, scrollToBottomRef }) => {
     const { t } = useI18n();
     const runtimeKey = React.useSyncExternalStore(subscribeRuntimeEndpointChanged, getRuntimeKey, getRuntimeKey);
-    const follow = useBtwTranscriptFollow();
+    const follow = useBtwTranscriptFollow(scrollToBottomRef);
     const scrollerRef = React.useMemo(() => ({ current: follow.scroller }), [follow.scroller]);
     useScrollShadow(scrollerRef);
     useDropSettledFormDrafts({ sessionId: sessionRef.btwSessionId, directory: sessionRef.directory }, data.sessionForms, data.sessionRecoveredQuestions, runtimeKey);

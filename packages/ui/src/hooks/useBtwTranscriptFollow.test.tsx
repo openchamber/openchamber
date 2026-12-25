@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { createRoot, type Root } from 'react-dom/client';
 import { Window } from 'happy-dom';
 import type { TimelineListHandle } from '@/hooks/useChatTimelineScroll';
-import { dispatchRowExpand } from '@/components/chat/lib/scroll/timelineScrollIntent';
+import { dispatchFrameScroll, dispatchRowExpand } from '@/components/chat/lib/scroll/timelineScrollIntent';
 import { useBtwTranscriptFollow } from './useBtwTranscriptFollow';
 
 const VIEWPORT = 200;
@@ -76,7 +76,7 @@ const createTranscript = () => {
         releaseEnd: () => { calls.push('release'); },
         resumeEnd: () => { calls.push('resume'); },
         scrollToEnd: () => { scroller.scrollTop = contentHeight; },
-        scrollToOffset: ({ offset }) => { scroller.scrollTop = offset; },
+        scrollToOffset: ({ offset }) => { calls.push(`offset:${offset}`); scroller.scrollTop = offset; },
         scrollToIndex: () => false,
     };
     return {
@@ -87,6 +87,10 @@ const createTranscript = () => {
         /** Content grows without a scroll event, as streamed text or a footer card does. */
         grow: (by: number) => {
             contentHeight += by;
+            for (const listener of listeners) listener(contentHeight);
+        },
+        shrink: (by: number) => {
+            contentHeight -= by;
             for (const listener of listeners) listener(contentHeight);
         },
         /** The reader scrolls; the browser fires the scroll event. */
@@ -172,7 +176,56 @@ test('opening a row in an overflowing panel keeps the reader where they opened i
     await act(async () => { dispatchRowExpand(transcript.row); });
     expect(current().endPinningReleased).toBe(true);
 
+    expect(transcript.calls).toContain('offset:600');
     const kept = transcript.scroller.scrollTop;
     await act(async () => { transcript.grow(300); });
     expect(transcript.scroller.scrollTop).toBe(kept);
+});
+
+test('closing an opened row at the end resumes following', async () => {
+    const transcript = createTranscript();
+    const current = await mount(transcript.list);
+    await act(async () => { transcript.grow(600); });
+
+    await act(async () => { dispatchRowExpand(transcript.row); });
+    await act(async () => { transcript.grow(200); });
+    await act(async () => { current().onTimelineDataChange(); });
+    await act(async () => { transcript.shrink(200); });
+    await act(async () => { current().onTimelineDataChange(); });
+    expect(current().endPinningReleased).toBe(false);
+
+    await act(async () => { transcript.grow(100); });
+    expect(transcript.scroller.scrollTop).toBe(transcript.end());
+});
+
+test('a page frame scrolled up releases following, and a downward frame scroll at the end keeps it', async () => {
+    const transcript = createTranscript();
+    const current = await mount(transcript.list);
+    await act(async () => { transcript.grow(600); });
+
+    await act(async () => { dispatchFrameScroll(transcript.row, 'down'); });
+    expect(current().endPinningReleased).toBe(false);
+
+    await act(async () => { dispatchFrameScroll(transcript.row, 'up'); });
+    expect(current().endPinningReleased).toBe(true);
+
+    const kept = transcript.scroller.scrollTop;
+    await act(async () => { transcript.grow(300); });
+    expect(transcript.scroller.scrollTop).toBe(kept);
+});
+
+test('sending a message brings a reader who scrolled away back to the end and resumes following', async () => {
+    const transcript = createTranscript();
+    const current = await mount(transcript.list);
+    await act(async () => { transcript.grow(600); });
+    await act(async () => { transcript.scrollTo(transcript.end() - 150); });
+    expect(current().endPinningReleased).toBe(true);
+
+    await act(async () => { current().scrollToBottomOnSend(); });
+    expect(transcript.scroller.scrollTop).toBe(transcript.end());
+    expect(current().endPinningReleased).toBe(false);
+    expect(transcript.calls).toEqual(['release', 'resume']);
+
+    await act(async () => { transcript.grow(120); });
+    expect(transcript.scroller.scrollTop).toBe(transcript.end());
 });

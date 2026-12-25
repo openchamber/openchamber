@@ -305,10 +305,12 @@ rebuilding an editor inside the expansion tap before the browser can paint.
 Queueing adds a row to `QueuedMessagesStrip` inside the floating composer slot,
 already visible at any scroll position, and inserts no transcript row. Direct
 sends keep `scrollToBottom` (`scrollToBottomOnSend`) to bring the sent prompt
-into view, while queueing and later queue delivery both preserve a scrolled-away
-or follow-stopped reader's position. Jumping to the live edge on queue was an
-artifact of the replaced user-row-anchor scroll design and pulled readers away
-from earlier turns or the start of a long streaming reply (#8469).
+into view; while the `/btw` panel owns the composer, the same send scroll goes
+to the panel's transcript instead of the parent chat. Queueing and later queue
+delivery both preserve a scrolled-away or follow-stopped reader's position.
+Jumping to the live edge on queue was an artifact of the replaced
+user-row-anchor scroll design and pulled readers away from earlier turns or the
+start of a long streaming reply (#8469).
 
 ### Why a pick edits the editor and not the draft text with a caret fix a frame later
 
