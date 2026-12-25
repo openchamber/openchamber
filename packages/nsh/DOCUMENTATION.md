@@ -392,7 +392,7 @@ A page asks the server for its data as it mounts, so shown at once it filled in 
 
 ### Focus and hints in Settings rows
 
-A disabled NSH view takes everything inside it out of the Tab order, while React keeps the info button of a disabled `SettingsCheckboxRow` reachable. The disabled button of such a row therefore lies under the row's content, and its checkbox is addressed by its own test id.
+A disabled NSH view takes everything inside it out of the Tab order and, through [`disabled-view-keeps-presses.patch`](patches/nsh/disabled-view-keeps-presses.md), keeps presses from it, like a `fieldset`. React keeps the info button of a disabled `SettingsCheckboxRow` reachable. The disabled button of such a row therefore lies under the row's content, and its checkbox is addressed by its own test id. A disabled `SettingsRadioOption` whose description is more than text does the same, because React keeps the link in it pressable, such as the one that opens the provider of a missing key.
 
 Escape on a focused info hint closes only the hint. On a hint opened by hover it also reaches Settings and closes it, as in React. A press focuses the hint's button first, as a browser does.
 

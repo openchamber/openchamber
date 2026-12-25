@@ -171,3 +171,4 @@ test-first-view.patch
 web-one-layout-per-turn.patch
 web-modal-parts-leave-as-they-came.patch
 web-wheel-waits-only-where-taken.patch
+disabled-view-keeps-presses.patch

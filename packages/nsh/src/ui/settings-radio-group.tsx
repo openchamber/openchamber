@@ -2,7 +2,7 @@ import { View, type JSX } from "nsh";
 
 import { cx } from "./class-names";
 import { Radio } from "./radio";
-import { Content, part, RADIO_LABEL_CLASS, SETTINGS_HELPER_CLASS, SETTINGS_OPTION_STACK_CLASS } from "./settings-section-classes";
+import { Content, isText, part, RADIO_LABEL_CLASS, SETTINGS_HELPER_CLASS, SETTINGS_OPTION_STACK_CLASS } from "./settings-section-classes";
 
 export type SettingsRadioOptionProps = {
   selected: boolean;
@@ -19,17 +19,28 @@ export type SettingsRadioOptionProps = {
 export function SettingsRadioOption(props: SettingsRadioOptionProps) {
   return () => {
     const { selected, onSelect, label, description, ariaLabel, disabled = false, testID } = props;
+    const keepsDescriptionPressable = disabled && description != null && !isText(description);
     return (
       <View
-        testID={testID}
-        role="button"
-        accessibilityState={{ pressed: selected, disabled }}
-        disabled={disabled}
-        onPress={() => {
+        testID={keepsDescriptionPressable ? undefined : testID}
+        role={keepsDescriptionPressable ? undefined : "button"}
+        accessibilityState={keepsDescriptionPressable ? undefined : { pressed: selected, disabled }}
+        disabled={disabled && !keepsDescriptionPressable}
+        onPress={keepsDescriptionPressable ? undefined : () => {
           if (!disabled) onSelect();
         }}
         class={cx("flex flex-row gap-2 py-0.5 max-[1025px]:pointer-coarse:min-h-9", description != null ? "items-start" : "items-center", disabled && "opacity-60", props.class)}
       >
+        {keepsDescriptionPressable ? (
+          <View
+            testID={testID}
+            role="button"
+            accessibilityLabel={ariaLabel ?? (isText(label) ? String(label) : undefined)}
+            accessibilityState={{ pressed: selected, disabled }}
+            disabled
+            class="absolute inset-0"
+          />
+        ) : null}
         <View class={description != null ? "mt-0.5 self-start" : "self-center"}>
           <Radio testID={props.controlTestID ?? part(testID, "radio")} checked={selected} onChange={onSelect} disabled={disabled} accessibilityLabel={ariaLabel} />
         </View>

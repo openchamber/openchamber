@@ -1,0 +1,467 @@
+diff --git a/crates/nsh-core/src/input.rs b/crates/nsh-core/src/input.rs
+--- a/crates/nsh-core/src/input.rs
++++ b/crates/nsh-core/src/input.rs
+@@ -531,18 +531,28 @@ pub fn has_tap(events: EventMask) -> bool {
+ /// press recognizer does not take the taps of the views around it: the
+ /// taps go to the nearest enabled view outside it with a tap listener,
+ /// and the long press stays with it.
++///
++/// A disabled view takes no press and lets none through to the views in
++/// it, as a disabled `fieldset`: only the views around the outermost
++/// disabled one can get it.
+ pub fn pick_press<V>(
+     views: impl IntoIterator<Item = (V, NodeId, EventMask, Option<f32>, bool)>,
+     generation: u64,
+ ) -> Option<Press<V>> {
+     let mut long: Option<Press<V>> = None;
++    let mut tap: Option<Press<V>> = None;
+     for (view, node, events, delay, disabled) in views {
+-        if disabled || !has_press(events) {
++        if disabled {
++            long = None;
++            tap = None;
++            continue;
++        }
++        if tap.is_some() || !has_press(events) {
+             continue;
+         }
+         match &long {
+             None if has_tap(events) => {
+-                return Some(Press::new(view, node, events, delay, generation));
++                tap = Some(Press::new(view, node, events, delay, generation));
+             }
+             None => long = Some(Press::new(view, node, events, delay, generation)),
+             Some(inner) if has_tap(events) => {
+@@ -550,12 +560,12 @@ pub fn pick_press<V>(
+                 events.set(EventKind::LongPress, true);
+                 let mut press = Press::new(view, node, events, Some(inner.long_delay), generation);
+                 press.long_node = Some(inner.node);
+-                return Some(press);
++                tap = Some(press);
+             }
+             Some(_) => {}
+         }
+     }
+-    long
++    tap.or(long)
+ }
+ 
+ /// A press in progress on a view `V`.
+@@ -1612,6 +1622,44 @@ mod tests {
+         assert_eq!(press.node, 2);
+     }
+ 
++    #[test]
++    fn a_disabled_view_keeps_presses_from_the_views_in_it() {
++        let mut tap = EventMask::default();
++        tap.set(EventKind::Press, true);
++        let mut long = EventMask::default();
++        long.set(EventKind::LongPress, true);
++        let none = EventMask::default();
++        // The button in it gets nothing, however deep it is.
++        let inside = [
++            (1, 1, tap, None, false),
++            (2, 2, none, None, false),
++            (3, 3, none, None, true),
++        ];
++        assert!(pick_press(inside, 0).is_none());
++        let held = [
++            (1, 1, long, None, false),
++            (2, 2, tap, None, false),
++            (3, 3, none, None, true),
++        ];
++        assert!(pick_press(held, 0).is_none());
++        // An enabled view around it does, without the long press inside.
++        let around = [
++            (1, 1, long, None, false),
++            (2, 2, none, None, true),
++            (3, 3, tap, None, false),
++        ];
++        let press = pick_press(around, 0).unwrap();
++        assert_eq!((press.node, press.long_node), (3, None));
++        // The outermost disabled view decides.
++        let nested = [
++            (1, 1, tap, None, true),
++            (2, 2, tap, None, false),
++            (3, 3, none, None, true),
++            (4, 4, tap, None, false),
++        ];
++        assert_eq!(pick_press(nested, 0).unwrap().node, 4);
++    }
++
+     #[test]
+     fn only_a_pan_or_a_responder_has_a_gate() {
+         let activation = Some(PanActivation::default().direction(crate::PanDirection::Right));
+diff --git a/crates/nsh-platform-linux/src/input.rs b/crates/nsh-platform-linux/src/input.rs
+--- a/crates/nsh-platform-linux/src/input.rs
++++ b/crates/nsh-platform-linux/src/input.rs
+@@ -2184,7 +2184,7 @@ fn down(surface: &Rc<Surface>, key: Key, x: f32, y: f32, time: f64, modifiers: g
+     // `Input` itself hears them as a press, after the focus GTK gives it
+     // (a combobox opens its list), but no view around it does.
+     let input_view = native && hit.view.state().kind == ViewKind::Input;
+-    let press = if native && !input_view {
++    let press = if native && (!input_view || in_disabled(&views)) {
+         None
+     } else {
+         let clicks = if touch {
+@@ -2596,6 +2596,14 @@ fn release_pressed(surface: &Surface, p: &mut Pointer) {
+ 
+ // --- Presses ------------------------------------------------------------------------
+ 
++/// Whether one of `views` (a view and those around it) is disabled: no link
++/// or field in a disabled view hears a press.
++fn in_disabled(views: &[NshView]) -> bool {
++    views
++        .iter()
++        .any(|v| v.state().props.accessibility.state.disabled)
++}
++
+ /// The press a pointer down at `(x, y)` on `target` starts: the pressable
+ /// text span under it, else the innermost enabled view listening to
+ /// presses.
+@@ -2617,6 +2625,7 @@ fn find_press(
+             let link = crate::text::char_at(&s, lx, ly).and_then(|i| text.text.link_at(i));
+             if let Some(link) = link
+                 && has_press(link.events)
++                && !in_disabled(views)
+             {
+                 return Some(Press::new(
+                     target.clone(),
+diff --git a/crates/nsh-platform-macos/src/input.rs b/crates/nsh-platform-macos/src/input.rs
+--- a/crates/nsh-platform-macos/src/input.rs
++++ b/crates/nsh-platform-macos/src/input.rs
+@@ -2480,7 +2480,7 @@ fn down(
+     // the focus AppKit gives it (a combobox opens its list), but no view
+     // around it does. The input's pad holds the field, its padding too.
+     let input_view = native && hit.view.kind() == ViewKind::Input;
+-    let press = if (native && !input_view) || caught {
++    let press = if (native && !input_view) || (input_view && in_disabled(&views)) || caught {
+         None
+     } else {
+         let pressable = if input_view {
+@@ -3131,6 +3131,14 @@ fn release_pressed(surface: &Surface, p: &mut Pointer) {
+ 
+ // --- Presses ------------------------------------------------------------------------
+ 
++/// Whether one of `views` (a view and those around it) is disabled: no link
++/// or field in a disabled view hears a press.
++fn in_disabled(views: &[NshView]) -> bool {
++    views
++        .iter()
++        .any(|v| v.state().props().accessibility.state.disabled)
++}
++
+ /// The press a pointer down at `(x, y)` on `target` starts: the pressable
+ /// text span under it, else the innermost enabled view listening to
+ /// presses.
+@@ -3148,6 +3156,7 @@ fn find_press(
+         let s = target.state();
+         if let Some(link) = crate::text::link_at(&s, lx, ly)
+             && has_press(link.events)
++            && !in_disabled(views)
+         {
+             return Some(Press::new(
+                 target.clone(),
+diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/nsh.js
+--- a/crates/nsh-platform-web/web/nsh.js
++++ b/crates/nsh-platform-web/web/nsh.js
+@@ -14004,7 +14004,7 @@ class Player {
+       // focus), on it or on the padding around it: its input hears them as
+       // a press when it listens, as on Linux and Windows, but no view
+       // around it does.
+-      ...(field ? this.pickPress([target]) : link ? { press: link } : this.pickPress(chain)),
++      ...(field ? this.pickPress(this.keysOff(target) ? [] : [target]) : link ? { press: link } : this.pickPress(chain)),
+       field,
+       // What presses report: the modifier keys at the press and its clicks.
+       modifiers: { control: e.ctrlKey, alt: e.altKey, shift: e.shiftKey, platform: e.metaKey },
+@@ -14018,7 +14018,7 @@ class Player {
+       // `panActivation`: decided here as the pointer moves (PanActivation::decide).
+       gate: chain.find((v) => v._props?.panActivation && admits(v)) ?? null,
+       gateState: 0,
+-      states: chain.filter((v) => v._tracked & PRESSED),
++      states: this.pastDisabled(chain).filter((v) => v._tracked & PRESSED),
+       mode: null,
+     };
+     this.pointers.set(e.pointerId, p);
+@@ -14041,12 +14041,12 @@ class Player {
+    * one that listens only to `onLongPress` leaves the taps to the nearest
+    * enabled view outwards that listens to them, as a long press recognizer
+    * takes no taps from the views around it, and keeps the long press
+-   * (`input::pick_press`). */
++   * (`input::pick_press`). Nothing in a disabled view gets one. */
+   pickPress(chain) {
+     const taps = (v) => TAP_EVENTS.some((n) => v._events.has(n));
+     let long = null;
+-    for (const v of chain) {
+-      if (v._props?.disabled || !PRESS_EVENTS.some((n) => v._events.has(n))) continue;
++    for (const v of this.pastDisabled(chain)) {
++      if (!PRESS_EVENTS.some((n) => v._events.has(n))) continue;
+       if (!long) {
+         if (taps(v)) return { press: v, longPress: null };
+         long = v;
+@@ -14057,12 +14057,20 @@ class Player {
+     return { press: long, longPress: null };
+   }
+ 
++  /** The views of `chain` (innermost first) around the outermost disabled
++   * one in it, all of them when none is disabled: a disabled view takes no
++   * press and lets none through to what it holds, as a disabled `fieldset`
++   * (`keysOff` for the keyboard). */
++  pastDisabled(chain) {
++    return chain.slice(chain.findLastIndex((v) => v._props?.disabled) + 1);
++  }
++
+   /** The press target of a press on a link's run in text view `view`: the
+    * link's node, its events, placed as the text (as on the other
+    * platforms, a link's press reports positions in its text). */
+   linkPress(target, view) {
+     const link = target?._link;
+-    if (!link || !PRESS_EVENTS.some((n) => link.events.has(n))) return null;
++    if (!link || !PRESS_EVENTS.some((n) => link.events.has(n)) || this.keysOff(view)) return null;
+     return {
+       _id: link.node,
+       _events: link.events,
+diff --git a/crates/nsh-platform-web/web/nsh.test.mjs b/crates/nsh-platform-web/web/nsh.test.mjs
+--- a/crates/nsh-platform-web/web/nsh.test.mjs
++++ b/crates/nsh-platform-web/web/nsh.test.mjs
+@@ -3566,6 +3566,30 @@ test("a click with no pointer presses the view it lands on, once", () => {
+     click(view(11, ["onPress"], { disabled: true }, card));
+     assert.deepEqual(sent.splice(0), [["onPress", null]]);
+     click(view(12, ["onPress"], { disabled: true }));
++    // Nor what a disabled view holds, pressed by a pointer or by a click:
++    // only a pressable around that view gets it.
++    const held = (around) => {
++      const inner = view(13, ["onPress", "onLongPress"], {}, view(14, [], { disabled: true }, around));
++      inner._tracked = 1;
++      return inner;
++    };
++    player.ancestors = (v) => {
++      const out = [];
++      for (let e = v; e; e = e.up) out.push(e);
++      return out;
++    };
++    const pressed = [];
++    const setState = player.setState;
++    player.setState = (v, state, on) => pressed.push([v._id, on]);
++    for (const around of [null, card]) {
++      const inner = held(around);
++      click(inner);
++      player.pointerDown({ ...pointer, target: inner });
++      player.pointerUp({ ...pointer, target: inner, buttons: 0 }, false);
++      assert.deepEqual(sent.splice(0).map(([name]) => name), around ? ["onPress", "onPress"] : []);
++    }
++    assert.deepEqual(pressed, []);
++    player.setState = setState;
+     click({ ...button, closest: (selector) => (selector === "[inert], .nsh-inert" ? {} : null) });
+     click({ ...button, _field: {} });
+     click(link, 0, { ctrlKey: true });
+diff --git a/crates/nsh-platform-windows/src/input.rs b/crates/nsh-platform-windows/src/input.rs
+--- a/crates/nsh-platform-windows/src/input.rs
++++ b/crates/nsh-platform-windows/src/input.rs
+@@ -2178,7 +2178,7 @@ fn down(
+     // the `Input` itself hears them as a press too (a combobox opens its
+     // list), but no view around it does.
+     let input_view = matches!(item, Some(Item::Input(_)));
+-    let press = if native && !input_view {
++    let press = if native && (!input_view || in_disabled(&views)) {
+         None
+     } else {
+         let pressable = if input_view {
+@@ -2545,6 +2545,14 @@ fn release_pressed(surface: &Surface, p: &mut Pointer) {
+ 
+ // --- Presses ------------------------------------------------------------------------
+ 
++/// Whether one of `views` (a view and those around it) is disabled: no link
++/// or field in a disabled view hears a press.
++fn in_disabled(views: &[NshView]) -> bool {
++    views
++        .iter()
++        .any(|v| v.state().props.accessibility.state.disabled)
++}
++
+ /// The press a pointer down at `(x, y)` on `target` starts: the pressable
+ /// text span under it, else the innermost enabled view listening to
+ /// presses.
+@@ -2569,6 +2577,7 @@ fn find_press(
+             let link = crate::text::char_at(&s, lx, ly).and_then(|i| text.text.link_at(i));
+             if let Some(link) = link
+                 && has_press(link.events)
++                && !in_disabled(views)
+             {
+                 return Some(Press::new(
+                     target.clone(),
+diff --git a/crates/nsh-testing/src/headless/mod.rs b/crates/nsh-testing/src/headless/mod.rs
+--- a/crates/nsh-testing/src/headless/mod.rs
++++ b/crates/nsh-testing/src/headless/mod.rs
+@@ -7910,6 +7910,83 @@ mod tests {
+         assert_eq!(app.screen().scroll(outer).unwrap().y, px(70.0));
+     }
+ 
++    /// Buttons in a view that `toggle` enables, in a pressable card and in
++    /// none, and a dialog `show` presents from inside a disabled view.
++    #[component]
++    fn PressesInADisabledView() -> impl IntoElement {
++        let off = signal(true);
++        let shown = signal(false);
++        let (inner, card, dialog) = (signal(0_u32), signal(0_u32), signal(0_u32));
++        let button = move |id: &'static str| {
++            view()
++                .test_id(id)
++                .h(px(40.0))
++                .on_press(move |_: &()| inner.update(|n| *n += 1))
++        };
++        view()
++            .flex_1()
++            .child(
++                view()
++                    .test_id("toggle")
++                    .h(px(40.0))
++                    .on_press(move |_: &()| off.update(|o| *o = !*o)),
++            )
++            .child(
++                view()
++                    .disabled(move || off.get())
++                    .child(view().child(button("alone"))),
++            )
++            .child(
++                view()
++                    .on_press(move |_: &()| card.update(|n| *n += 1))
++                    .child(view().disabled(move || off.get()).child(button("in-card")))
++                    .child(view().test_id("beside").h(px(40.0))),
++            )
++            .child(
++                view()
++                    .test_id("show")
++                    .h(px(40.0))
++                    .on_press(move |_: &()| shown.set(true)),
++            )
++            .child(view().disabled(true).child(dynamic(move || {
++                shown.get().then(|| {
++                    nsh_core::element::modal().child(
++                        view()
++                            .test_id("dialog-button")
++                            .h(px(40.0))
++                            .on_press(move |_: &()| dialog.update(|n| *n += 1)),
++                    )
++                })
++            })))
++            .child(text(move || {
++                format!(
++                    "inner {} card {} dialog {}",
++                    inner.get(),
++                    card.get(),
++                    dialog.get()
++                )
++            }))
++    }
++
++    #[test]
++    fn a_disabled_view_keeps_presses_from_everything_in_it() {
++        let mut app = start_linux(crate::windowed_root::<PressesInADisabledView>());
++        app.first_render().unwrap();
++        for id in ["id:alone", "id:in-card"] {
++            let error = app.press(id).unwrap_err();
++            assert!(error.contains("disabled"), "{error}");
++        }
++        app.press("id:beside").unwrap();
++        app.wait_for("inner 0 card 1 dialog 0").unwrap();
++        app.press("id:toggle").unwrap();
++        app.press("id:alone").unwrap();
++        app.press("id:in-card").unwrap();
++        app.wait_for("inner 2 card 1 dialog 0").unwrap();
++        app.press("id:show").unwrap();
++        app.press("id:dialog-button").unwrap();
++        app.wait_for("inner 2 card 1 dialog 1").unwrap();
++    }
++
+     /// A pad whose press reads whether its key is still down, and one whose
+     /// release it reads.
+     #[component]
+diff --git a/crates/nsh-testing/src/screen.rs b/crates/nsh-testing/src/screen.rs
+--- a/crates/nsh-testing/src/screen.rs
++++ b/crates/nsh-testing/src/screen.rs
+@@ -2903,18 +2903,13 @@ impl Screen {
+             }) else {
+                 return Pick::None;
+             };
+-            return if self.disabled_from(target, None) {
++            return if self.press_off(target) {
+                 Pick::Disabled
+             } else {
+                 Pick::One(target)
+             };
+         }
+-        if !matches.is_empty()
+-            && matches.iter().all(|id| {
+-                let target = self.up_to(*id, |v| v.events.contains(EventKind::Press));
+-                self.disabled_from(*id, target)
+-            })
+-        {
++        if !matches.is_empty() && matches.iter().all(|id| self.press_off(*id)) {
+             return Pick::Disabled;
+         }
+         self.pick(selector, |id| {
+@@ -2929,10 +2924,19 @@ impl Screen {
+                 })?,
+             };
+             let target = self.up_to(id, pressable)?;
+-            (!self.disabled_from(id, Some(target))).then_some(target)
++            (!self.press_off(id)).then_some(target)
+         })
+     }
+ 
++    /// Whether `id` or a view around it is disabled, up to the dialog it is
++    /// in: a disabled view keeps presses from everything in it, as a disabled
++    /// fieldset. A dialog is over its window wherever its node is in the
++    /// tree, so the views around that node do not count.
++    fn press_off(&self, id: NodeId) -> bool {
++        let dialog = self.up_to(id, |v| v.kind == Some(ViewKind::Modal));
++        self.disabled_from(id, dialog)
++    }
++
+     /// Whether `id` or a view around it in its own window is disabled: a
+     /// disabled view's subtree takes no focus, as a disabled fieldset's
+     /// controls.
+@@ -2996,7 +3000,12 @@ impl Screen {
+                     || v.events.contains(EventKind::Press)
+                     || v.events.contains(EventKind::Touch)
+             })?;
+-            (!self.disabled_from(id, Some(target))).then_some(target)
++            // One that hears only touches still hears the held finger.
++            let off = match self.nodes.get(&target)?.events {
++                events if nsh_core::input::has_press(events) => self.press_off(id),
++                _ => self.disabled_from(id, Some(target)),
++            };
++            (!off).then_some(target)
+         })
+     }
+ 
+@@ -3161,15 +3170,26 @@ impl Screen {
+ 
+     /// The press a finger on the views of `chain` starts: the innermost
+     /// enabled one hearing presses, with its events and `delayLongPress`.
++    /// The views around a dialog do not disable what it holds (`press_off`).
+     #[cfg(not(target_arch = "wasm32"))]
+     pub(crate) fn press_in_chain(
+         &self,
+         chain: &[NodeId],
+     ) -> Option<nsh_core::input::Press<NodeId>> {
++        let dialog = chain
++            .iter()
++            .position(|&id| self.kind(id) == Some(ViewKind::Modal))
++            .unwrap_or(chain.len());
+         nsh_core::input::pick_press(
+-            chain.iter().filter_map(|&id| {
++            chain.iter().enumerate().filter_map(|(at, &id)| {
+                 let view = self.nodes.get(&id)?;
+-                Some((id, id, view.events, view.long_press_delay, view.disabled))
++                (at <= dialog || !view.disabled).then_some((
++                    id,
++                    id,
++                    view.events,
++                    view.long_press_delay,
++                    view.disabled,
++                ))
+             }),
+             0,
+         )
