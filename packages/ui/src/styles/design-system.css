@@ -1001,9 +1001,9 @@ button:enabled:hover > .oc-action-disc:not([data-idle]) {
    redraw to the whole frame. Other frames keep redrawing in parts. It blurs
    only the page background, so it is invisible. It exists only while a glass
    popup is open (GlassRedrawGuard), so streaming with nothing open pays
-   nothing for it. */
-html[data-glass-redraw-guard] body::before {
-  content: '';
+   nothing for it. It is an element: as body::before it made Chromium
+   describe the whole page again to accessibility clients on every popup. */
+body > .oc-glass-redraw-guard {
   position: fixed;
   inset: 0;
   z-index: -1;
@@ -1047,8 +1047,8 @@ html[data-glass-redraw-guard] body::before {
   }
 
   /* Without glass there is nothing to repaint stale. */
-  html[data-glass-redraw-guard] body::before {
-    content: none;
+  body > .oc-glass-redraw-guard {
+    display: none;
   }
 
   .oc-glass-popover,
