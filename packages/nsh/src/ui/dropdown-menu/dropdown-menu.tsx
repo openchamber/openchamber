@@ -174,13 +174,11 @@ export function DropdownMenu(props: DropdownMenuProps) {
     if (props.open === undefined) own.set(open);
   };
   const registry = createRegistry();
-  const tooltipScope = useMenuWindowDismiss(isOpen, () => change(false, "windowBlur"));
-  effect(() => {
-    if (!isOpen()) return;
+  const tooltipScope = useMenuWindowDismiss(isOpen, () => change(false, "windowBlur"), () => {
     const bindings = Object.fromEntries(
       Object.entries(DROPDOWN_NAVIGATION_KEYS).map(([keystroke, key]) => [keystroke, () => registry.move(key)]),
     );
-    return keymap.bind(bindings, { when: "always" });
+    cleanup(keymap.bind(bindings, { when: "always" }));
   });
   const side = () => props.side ?? "bottom";
   const align = () => props.align ?? "start";
