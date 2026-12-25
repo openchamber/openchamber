@@ -6,10 +6,9 @@ import type { TranscriptView } from "../../chat/Transcript";
 import { phoneSurface } from "../../host/phone-surface";
 import { memo } from "../../state/bind";
 import { keptTranscript, whileShown, type ShownTranscript } from "../../stores/kept-transcript";
-import { KEPT_CHATS } from "../../stores/row-snapshot";
 import type { TranscriptStore } from "../../stores/transcript";
 import type { resolvePromptSession } from "./chat-data";
-import { chatLeftOnScreen, waitBeforeSkeleton } from "./chat-left-on-screen";
+import { chatLeftOnScreen, mountedChats, waitBeforeSkeleton } from "./chat-left-on-screen";
 
 type ContextsOf = ReturnType<typeof createMessageContexts>;
 type Place = { view: TranscriptView | null; atEnd: boolean; scrolled: boolean; topTurn: string | null };
@@ -52,14 +51,6 @@ export function createKeptChats(input: RowScope & {
 }) {
   const { transcript } = input;
   const places = new Map<string, Place>();
-  let recent: string[] = [];
-
-  const owners = memo(() => {
-    if (platform.os !== "web") return [NATIVE];
-    const sessionId = transcript.session()?.id;
-    if (sessionId) recent = [...recent.filter((id) => id !== sessionId), sessionId].slice(phoneSurface() ? -1 : -KEPT_CHATS);
-    return [...recent].sort();
-  }, (one, other) => one.join() === other.join());
 
   const hasRows = () => transcript.rows().length > 0;
   const waiting = platform.os === "web" && !phoneSurface()
@@ -70,6 +61,10 @@ export function createKeptChats(input: RowScope & {
     findingPlace: input.findingPlace,
     mayCover: () => waiting() || (hasRows() && !input.failed()),
   });
+  const owners = memo((): readonly string[] => {
+    if (platform.os !== "web") return [NATIVE];
+    return mountedChats(transcript.session()?.id ?? null, phoneSurface() ? null : covering());
+  }, (one, other) => one.join() === other.join());
   const holdsSkeleton = memo(() => {
     if (!waiting()) return false;
     if (transcript.session()?.id !== input.sessionId()) return hasRows() && !input.findingPlace();

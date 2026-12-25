@@ -31,7 +31,7 @@ import { selectWorkflowsShown } from "@/lib/workflows/availability";
 import { useWorkflowRunsStore } from "@/lib/workflows/store";
 import { useGlobalSessionStatusStore } from "@/sync/global-session-status";
 import { subscribeStreamGap } from "@/sync/stream-gap";
-import { KEPT_CHATS, snapshotOf, spanBetween, type RowSnapshot, type Span } from "./row-snapshot";
+import { KEPT_ROWS, snapshotOf, spanBetween, type RowSnapshot, type Span } from "./row-snapshot";
 
 export type TranscriptStore = ReturnType<typeof createTranscriptStore>;
 
@@ -559,7 +559,7 @@ export function createTranscriptStore(source: TranscriptSource) {
     }
     const kept = left.get(opened.id);
     left.delete(opened.id);
-    for (const id of left.keys()) if (left.size >= KEPT_CHATS) left.delete(id);
+    for (const id of left.keys()) if (left.size >= KEPT_ROWS) left.delete(id);
     scrollRequest.set(null);
     session.set(opened);
     revision.update((value) => value + 1);

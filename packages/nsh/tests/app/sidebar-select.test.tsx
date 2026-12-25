@@ -55,14 +55,15 @@ test("one confirmation archives a child chat that is loaded but not listed toget
   await app.waitUntil(() => line(app.texts(), "log:").includes("archive:m1,x0"));
 });
 
-test("a chat is read before it opens: on a press, after a rest of the pointer, and beside the open one", async () => {
+test("a press reads a chat ahead, and pressing the open one reads nothing", async () => {
   const app = await open("./sidebar-select-app.tsx", options);
   await app.waitFor("text:Chat three");
   await app.press("text:Chat three");
   await app.waitUntil(() => line(app.texts(), "ahead:") === "ahead:m2");
   await app.keyboard.press("f9");
-  await app.waitUntil(() => line(app.texts(), "ahead:").includes("m1") || line(app.texts(), "ahead:").includes("c0"));
-  expect(line(app.texts(), "ahead:").split(/[:,]/)).not.toContain("m0");
+  await app.press("text:Chat one");
+  await app.press("text:Chat two");
+  await app.waitUntil(() => line(app.texts(), "ahead:") === "ahead:m2,m1");
 });
 
 test("in selection mode a press reads no chat ahead", async () => {

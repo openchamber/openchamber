@@ -193,8 +193,8 @@ pub struct Store {
     revert_cut: Option<String>,
     index: HashMap<String, usize>,
     parts: HashMap<String, Entry>,
-    /// The parts of the sessions left last, oldest first. Chats kept mounted behind the open one still read
-    /// them, and their signals serve the part again when its session comes back.
+    /// The parts of the sessions left last, oldest first. The chat just left still reads them
+    /// while it covers the next one, and their signals serve the part again when its session comes back.
     left: VecDeque<(String, HashMap<String, Entry>)>,
     owner: Option<Owner>,
     busy: bool,
@@ -367,7 +367,9 @@ fn preview(text: &str) -> SharedString {
     cut.into()
 }
 
-/// Sessions besides the open one whose parts stay readable: `KEPT_CHATS` in `row-snapshot.ts`, less one.
+/// Sessions besides the open one whose parts stay readable: `KEPT_ROWS` in `row-snapshot.ts`, less one.
+/// The chat left behind while others are clicked through goes before its parts do (`CHATS_PASSED` in
+/// `chat-left-on-screen.ts`), or its rows would hold on to signals nobody writes.
 const LEFT_SESSIONS: usize = 3;
 
 impl Store {

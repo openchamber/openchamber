@@ -63,7 +63,7 @@ export function createEntryPosition(input: {
 
   const rememberPosition = () => {
     const view = input.view();
-    if (entry?.decided && view) rememberOutgoingSessionScrollPosition(entry.key, view.atEnd(), view.anchor());
+    if (entry?.decided && view && !findingPlace()) rememberOutgoingSessionScrollPosition(entry.key, view.atEnd(), view.anchor());
   };
   const leave = () => {
     if (!entry) return;

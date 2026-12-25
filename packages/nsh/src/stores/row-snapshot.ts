@@ -2,7 +2,7 @@ import type { ReadonlyListSource } from "nsh";
 
 import type { Row } from "../chat/rows";
 
-export const KEPT_CHATS = 4;
+export const KEPT_ROWS = 4;
 export const KEPT_READS = 20;
 
 export type Span = readonly [at: number, removed: number, inserted: number];

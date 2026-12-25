@@ -2,7 +2,7 @@ import { expect, test } from "nsh/test";
 import type { MessageShell } from "openchamber-native";
 
 import { createEntryPosition } from "../../src/app/chat/entry-position";
-import { rememberOutgoingSessionScrollPosition, sessionScrollKey } from "../../src/chat/open-position";
+import { readSessionScrollPosition, rememberOutgoingSessionScrollPosition, sessionScrollKey } from "../../src/chat/open-position";
 import { splitTurns, turnRows } from "../../src/chat/rows";
 
 const message = (id: string, role: "user" | "assistant"): MessageShell => ({
@@ -55,4 +55,42 @@ test("a chat stays hidden until its place is found when it was left scrolled, ha
   expect(staysHidden("ses_scrolled")).toBe(true);
   expect(staysHidden("ses_unread", { unread: true })).toBe(true);
   expect(staysHidden("ses_empty", { rows: [] })).toBe(true);
+});
+
+test("a chat left again before its place settled keeps the place it had", async () => {
+  const key = sessionScrollKey("ses_brief", "/one");
+  const place = { rowKey: "t:a1:text", messageId: "a1", offsetTop: 40 };
+  rememberOutgoingSessionScrollPosition(key, false, place);
+  const held: unknown[] = [];
+  const entry = createEntryPosition({
+    data: { sessions: () => [], opened: () => ({ session: "ses_brief", loaded: true }) },
+    transcript: {
+      rows: () => answer,
+      running: () => false,
+      unreadReply: () => null,
+      indexOfRowKey: () => 0,
+      indexOfAnchor: () => 0,
+      rowOfMessage: () => -1,
+      firstMessageId: () => undefined,
+      scrollToEnd: () => undefined,
+    },
+    sessionId: () => "ses_brief",
+    directory: () => "/one",
+    view: () => ({
+      atEnd: () => true,
+      anchor: () => null,
+      holdAnchor: (anchor) => { held.push(anchor); },
+      scrollToRow: () => undefined,
+      endPosition: async () => ({ index: 0, offset: 0 }),
+    }),
+    hasLayout: () => true,
+    hasOlder: () => false,
+    loaded: () => true,
+  });
+  entry.enter("ses_brief");
+  entry.show();
+  expect(held).toEqual([place]);
+  expect(entry.findingPlace()).toBe(true);
+  entry.rememberPosition();
+  expect(readSessionScrollPosition(key)).toEqual(place);
 });

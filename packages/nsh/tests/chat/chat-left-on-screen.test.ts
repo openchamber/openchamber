@@ -1,7 +1,7 @@
 import { signal } from "nsh";
 import { expect, test } from "nsh/test";
 
-import { chatLeftOnScreen, waitBeforeSkeleton } from "../../src/app/chat/chat-left-on-screen";
+import { chatLeftOnScreen, mountedChats, waitBeforeSkeleton } from "../../src/app/chat/chat-left-on-screen";
 
 const opened = () => {
   const session = signal<string | null>(null);
@@ -46,6 +46,27 @@ test("a chat passed through before it was placed never covers the next one", () 
   chat.place();
   expect(chat.open("b", true)).toBe("a");
   expect(chat.open("c", true)).toBe("a");
+});
+
+test("the chat left goes once its text is no longer kept, however fast the next ones are passed", () => {
+  const chat = opened();
+  chat.open("a", true);
+  chat.place();
+  expect(["b", "c", "d", "e"].map((id) => chat.open(id, true))).toEqual(["a", "a", "a", null]);
+  chat.place();
+  expect(chat.open("f", true)).toBe("e");
+});
+
+test("only the open chat and the one just left stay mounted, the left one until the next is placed", () => {
+  const chat = opened();
+  chat.open("a", true);
+  expect(mountedChats("a", chat.place())).toEqual(["a"]);
+  expect(mountedChats("b", chat.open("b", true))).toEqual(["a", "b"]);
+  expect(mountedChats("c", chat.open("c", true))).toEqual(["a", "c"]);
+  expect(mountedChats("a", chat.open("a", true))).toEqual(["a"]);
+  chat.open("b", true);
+  expect(mountedChats("b", chat.place())).toEqual(["b"]);
+  expect(mountedChats(null, null)).toEqual([]);
 });
 
 test("a skeleton waits for a quick read, but not for the first chat or once its rows came", async () => {

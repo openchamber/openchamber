@@ -75,7 +75,7 @@ export type SessionNodeItemProps = Omit<ReactProps, "children" | "startSessionWo
   selectionModeEnabled?: boolean;
   isRowSelected?: boolean;
   selectRow?: (event: PressEvent) => void;
-  readAhead?: (moment: "hover" | "leave" | "press") => void;
+  readAhead?: () => void;
   onOpenBlockingRequest?: (kind: "permission" | "form") => void;
   onOpenGuestMark?: (mark: RowGuestMark, sessionDirectory: string | null) => void;
   openTrackerItem?: (url: string, directory: string | null) => void;
@@ -270,8 +270,7 @@ export function SessionNodeItem(props: SessionNodeItemProps) {
                 recap={live()?.isStreaming ? null : props.recap ?? null} />}>
               <TooltipPressable ref={(node) => { titleButton = node; }} testID={`${testID()}-main`} role="button" accessibilityLabel={title()}
                 accessibilityState={props.selectionModeEnabled ? { pressed: !!props.isRowSelected } : undefined} onPress={select}
-                onMouseEnter={() => { if (!touch) props.readAhead?.("hover"); }} onMouseLeave={() => props.readAhead?.("leave")}
-                onFocusIn={() => props.readAhead?.("hover")} onFocusOut={() => props.readAhead?.("leave")} onTouchStart={() => props.readAhead?.("press")}
+                onTouchStart={() => props.readAhead?.()}
                 class={`min-w-0 flex-1 flex-col overflow-hidden text-start focus-visible:ring-2 focus-visible:ring-ring focus-visible:bg-interactive-hover text-foreground ${timeline() || !props.alwaysShowActions ? "" : (props.isVSCode ? layout().vscodeAlwaysActionPaddingClass : layout().alwaysActionPaddingClass) ?? ""}`}>
                 <RowPreviewMark.Provider value={preview.setOverMark}>
                   <SessionTimelineRowBody testID={`${testID()}-body`} compact={!twoLines()} project={meta()?.timelineProject ?? null} projectLabel={projectLabel()} projectNamesShown={zoneProjectNames()}

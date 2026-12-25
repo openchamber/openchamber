@@ -3,6 +3,7 @@ import { cleanup, effect, signal, type Accessor } from "nsh";
 import { memo } from "../../state/bind";
 
 const SKELETON_AFTER_MS = 300;
+const CHATS_PASSED = 2;
 
 export function chatLeftOnScreen(chat: {
   session: () => string | null;
@@ -12,10 +13,16 @@ export function chatLeftOnScreen(chat: {
   let session: string | null = null;
   let placed: string | null = null;
   let left: string | null = null;
+  let passed = 0;
   return memo(() => {
     const id = chat.session();
     if (id !== session) {
-      if (placed === session) left = session;
+      if (placed === session) {
+        left = session;
+        passed = 0;
+      } else if ((passed += 1) > CHATS_PASSED) {
+        left = null;
+      }
       session = id;
     }
     if (!chat.findingPlace()) {
@@ -27,6 +34,10 @@ export function chatLeftOnScreen(chat: {
     return left;
   });
 }
+
+export const mountedChats = (open: string | null, left: string | null): readonly string[] => (
+  [...new Set([open, left])].flatMap((id) => id ? [id] : []).sort()
+);
 
 const skeletonTimer = (done: () => void): (() => void) => {
   const timer = setTimeout(done, SKELETON_AFTER_MS);
