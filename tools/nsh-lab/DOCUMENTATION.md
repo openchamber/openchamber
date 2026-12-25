@@ -18,7 +18,7 @@ An archive also keeps its base tip. That costs what the tip does not share with 
 
 Cargo fingerprints include paths. [The build helper](land/build) presents a stable path inside each mount namespace. The sealed tip supplies compiled dependencies. Each overlay has its own writable outputs and Cargo locks, so two authors can compile against the same inputs concurrently.
 
-The worker tracks Rust, engine patch and opencode-kit inputs. A change triggers compilation inside the loop. `NSH_LOOP_PROFILE` must reach the build through the privilege boundary: it enables incremental compilation and disables web LTO, with 64 codegen units and optimization level zero. A profile mismatch defeats cache reuse. `loop types` refreshes declarations, `loop test` compiles a native test host first when native inputs differ from the tip, and `loop show` rebuilds the web runtime. A passing native test can therefore leave an already open page on older code.
+The worker tracks Rust, engine patch and opencode-kit inputs. A change triggers compilation inside the loop. `NSH_LOOP_PROFILE` must reach the build through the privilege boundary: it enables incremental compilation and disables web LTO, with 64 codegen units and optimization level zero. A profile mismatch defeats cache reuse. With debug information off, `scripts/nsh` puts a small cargo wrapper in front: it turns that information off for every crate, and lets the two programs of `nsh test` share one build of the app's crate. `loop types` refreshes declarations, `loop test` compiles a native test host first when native inputs differ from the tip, and `loop show` rebuilds the web runtime. A passing native test can therefore leave an already open page on older code.
 
 ## Landing and paired evidence
 

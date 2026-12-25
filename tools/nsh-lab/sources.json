@@ -6,7 +6,7 @@
     },
     "DOCUMENTATION.md": {
       "executable": false,
-      "sha256": "dbf9a77a806f03aa74d46a101ccfe33d0addc9a1d2ccbed56c98b8f3796ae8e8"
+      "sha256": "a1d3ad53793e5247098dfa8288b658a494c8a0b8a435cc63626367eba10046fe"
     },
     "README.md": {
       "executable": false,
@@ -1547,6 +1547,10 @@
     "loop/tests/test_host.py": {
       "executable": false,
       "sha256": "1fc72cbacc94fbd12e43ba09ac9c440b545c1630d7caca477ba594179e7c0059"
+    },
+    "loop/tests/test_lean_cargo.py": {
+      "executable": false,
+      "sha256": "e01407cc75c86d8cfd65668875c0ab1c002fb1fd57b988c227cf5b29edc91587"
     },
     "loop/tests/test_memory.py": {
       "executable": false,

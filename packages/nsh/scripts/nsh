@@ -98,6 +98,35 @@ if [ "${OPENCHAMBER_NSH_IN_PARTS:-}" = 1 ] && [ -z "${NSH_LOOP_PROFILE:-}" ]; th
   export CARGO_PROFILE_WEB_INCREMENTAL=true CARGO_PROFILE_WEB_LTO=off CARGO_PROFILE_WEB_CODEGEN_UNITS=64 CARGO_PROFILE_WEB_OPT_LEVEL=1
 fi
 
+# Whoever turns debug information off there means all of it, but the
+# workspace nsh generates turns it on again for each crate, which no
+# variable overrides: a quarter of what a compile writes. And `nsh test`
+# builds two programs one by one. Alone, the describing one asks for other
+# features of rand, sha1 and nsh-engine, so the app's crate and the Linux
+# platform compiled twice. Resolved together with the test program, though
+# still built alone, it shares them. This file is in the key of compiled
+# Rust, so the wrapper is written from here. It gives cargo the old PATH
+# back, because build scripts run again when that changes.
+if [ "${CARGO_PROFILE_DEV_DEBUG:-}" = 0 ] && [ -z "${NSH_PLAIN_CARGO:-}" ] && NSH_PLAIN_CARGO="$(command -v cargo)"; then
+  export NSH_PLAIN_CARGO NSH_PLAIN_PATH="$PATH"
+  mkdir -p "$package/.nsh/lean-cargo"
+  next="$(mktemp "$package/.nsh/lean-cargo/next.XXXXXX")"
+  cat > "$next" <<'CARGO'
+#!/bin/sh
+# Written by scripts/nsh.
+app=nsh-app-openchamber-native
+case " $* " in
+  *" --profile "*|*" --release "*) ;;
+  *" -p $app-describe "*) set -- "$@" -p "$app-test" --bin "$app-describe" ;;
+esac
+PATH="$NSH_PLAIN_PATH"
+exec "$NSH_PLAIN_CARGO" --config 'profile.dev.package."*".debug=false' --config 'profile.dev.package.openchamber-native.debug=false' "$@"
+CARGO
+  chmod +x "$next"
+  mv "$next" "$package/.nsh/lean-cargo/cargo"
+  PATH="$package/.nsh/lean-cargo:$PATH"
+fi
+
 # Nested NSH apps inherit the resolver config; keep their own project root.
 # From elsewhere, enter this package and preserve existing relative paths.
 caller="$(pwd -P)"
