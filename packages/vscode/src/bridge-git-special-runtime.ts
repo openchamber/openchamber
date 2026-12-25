@@ -3,7 +3,7 @@ import { OpenCode, type OpenCodeClient } from '@opencode/client';
 import { waitForLocationPlugins } from '../../web/server/lib/opencode/location-plugins.js';
 import * as gitService from './gitService';
 import { assertOpenCodeDirectoryTrusted, openCodeTrust, type OpenCodeTrustGuard } from './opencodeTrust';
-import { chooseBridgeGitGenerationModel, explicitBridgeGitGenerationModel, type BridgeGitGenerationPayloadModel, type BridgeGitGenerationModelChoice } from './bridge-git-generation-model';
+import { chooseBridgeGitGenerationModel, readSmallModelOverride, type BridgeGitGenerationModelChoice } from './bridge-git-generation-model';
 import {
   COMMIT_DIFF_FILE_LIMIT,
   COMMIT_DIFF_TOTAL_CHAR_LIMIT,
@@ -106,7 +106,6 @@ const fetchBridgeGitTitleModelRef = async (client: OpenCodeClient): Promise<Brid
 };
 
 const resolveBridgeGitGenerationModel = async (
-  payloadModel: BridgeGitGenerationPayloadModel,
   settings: Record<string, unknown>,
   apiUrl: string,
   authHeaders?: Record<string, string>,
@@ -118,7 +117,7 @@ const resolveBridgeGitGenerationModel = async (
   } catch {
     catalog = null;
   }
-  const titleModel = explicitBridgeGitGenerationModel(payloadModel, settings)
+  const titleModel = readSmallModelOverride(settings)
     ? null
     : await fetchBridgeGitTitleModelRef(createBridgeGitClient(apiUrl, authHeaders, directory));
 
@@ -130,7 +129,7 @@ const resolveBridgeGitGenerationModel = async (
     return variants ? variants.has(variant) : true;
   };
 
-  return chooseBridgeGitGenerationModel(payloadModel, settings, hasModel, titleModel, hasVariant);
+  return chooseBridgeGitGenerationModel(settings, hasModel, titleModel, hasVariant);
 };
 
 const generateBridgeGitText = async ({
@@ -233,7 +232,6 @@ export const generateBridgeCommitMessage = async ({
   authHeaders,
   settings,
   promptOverrides,
-  payloadModel,
   execGit,
   trust = openCodeTrust,
 }: {
@@ -243,7 +241,6 @@ export const generateBridgeCommitMessage = async ({
   authHeaders?: Record<string, string>;
   settings: Record<string, unknown>;
   promptOverrides: Record<string, string>;
-  payloadModel?: BridgeGitGenerationPayloadModel;
   execGit: (args: string[], cwd: string) => Promise<ExecGitResult>;
   trust?: OpenCodeTrustGuard;
 }): Promise<GeneratedCommitMessage> => {
@@ -273,7 +270,6 @@ export const generateBridgeCommitMessage = async ({
 
   const { system, prompt } = buildCommitGenerationPrompt(selectedFiles, recentCommits, diffs, promptOverrides);
   const { providerID, modelID, variant } = await resolveBridgeGitGenerationModel(
-    payloadModel ?? {},
     settings,
     apiUrl,
     authHeaders,

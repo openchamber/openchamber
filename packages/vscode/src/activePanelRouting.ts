@@ -3,5 +3,5 @@ export function pickActivePanelId(
   lastActivePanelId: string | null,
 ): string | null {
   const active = panels.find((panel) => panel.active);
-  return active?.id ?? lastActivePanelId ?? null;
+  return active?.id ?? lastActivePanelId;
 }

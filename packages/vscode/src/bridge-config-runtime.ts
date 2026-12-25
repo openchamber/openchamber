@@ -102,6 +102,10 @@ export const resolveWorkingDirectory = (ctx: BridgeContext | undefined, director
     : (ctx?.manager?.getWorkingDirectory() || vscode.workspace.workspaceFolders?.[0]?.uri.fsPath)
 );
 
+const normalizeMethod = (method: unknown): string => (
+  typeof method === 'string' && method.trim() ? method.trim().toUpperCase() : 'GET'
+);
+
 const pluginMutationPayload = (label: string) => buildAppliedResponse(
   `${label}.`,
 );
@@ -257,7 +261,7 @@ export async function handleConfigBridgeMessage(
       }
 
       const workingDirectory = resolveWorkingDirectory(ctx, directory);
-      const normalizedMethod = typeof method === 'string' && method.trim() ? method.trim().toUpperCase() : 'GET';
+      const normalizedMethod = normalizeMethod(method);
 
       if (normalizedMethod === 'GET') {
         if (resource === 'config') {
@@ -329,7 +333,7 @@ export async function handleConfigBridgeMessage(
       }
 
       const workingDirectory = resolveWorkingDirectory(ctx, directory);
-      const normalizedMethod = typeof method === 'string' && method.trim() ? method.trim().toUpperCase() : 'GET';
+      const normalizedMethod = normalizeMethod(method);
 
       if (normalizedMethod === 'GET') {
         if (resource === 'config') {
@@ -421,7 +425,7 @@ export async function handleConfigBridgeMessage(
         body?: Record<string, unknown>;
         directory?: string;
       };
-      const normalizedMethod = typeof method === 'string' && method.trim() ? method.trim().toUpperCase() : 'GET';
+      const normalizedMethod = normalizeMethod(method);
       const mcpName = typeof name === 'string' ? name.trim() : '';
       const workingDirectory = resolveWorkingDirectory(ctx, directory);
 
@@ -487,7 +491,7 @@ export async function handleConfigBridgeMessage(
         specs?: string[];
         refresh?: boolean;
       };
-      const normalizedMethod = typeof method === 'string' && method.trim() ? method.trim().toUpperCase() : 'GET';
+      const normalizedMethod = normalizeMethod(method);
       const workingDirectory = resolveWorkingDirectory(ctx, directory);
       const manager = ctx?.manager;
       const switchDirectory = ctx?.context ? normalizeWindowsDriveLetter(ctx.context.globalStorageUri.fsPath) : null;
@@ -617,7 +621,7 @@ export async function handleConfigBridgeMessage(
         body?: Record<string, unknown>;
         directory?: string;
       };
-      const normalizedMethod = typeof method === 'string' && method.trim() ? method.trim().toUpperCase() : 'GET';
+      const normalizedMethod = normalizeMethod(method);
       const snippetName = typeof name === 'string' ? name.trim() : '';
       const workingDirectory = resolveWorkingDirectory(ctx, directory);
 
@@ -663,8 +667,8 @@ export async function handleConfigBridgeMessage(
 
     case 'api:config/skills': {
       const { method, name, body } = (payload || {}) as { method?: string; name?: string; body?: Record<string, unknown> };
-      const workingDirectory = ctx?.manager?.getWorkingDirectory() || vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
-      const normalizedMethod = typeof method === 'string' && method.trim() ? method.trim().toUpperCase() : 'GET';
+      const workingDirectory = resolveWorkingDirectory(ctx);
+      const normalizedMethod = normalizeMethod(method);
 
       if (!name && normalizedMethod === 'GET') {
         const openCodeSkills = await deps.fetchOpenCodeSkillsFromApi(ctx, workingDirectory);
@@ -745,7 +749,7 @@ export async function handleConfigBridgeMessage(
 
     case 'api:config/skills:catalog/source': {
       const { sourceId, refresh } = (payload || {}) as { sourceId?: string; refresh?: boolean };
-      const workingDirectory = ctx?.manager?.getWorkingDirectory() || vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+      const workingDirectory = resolveWorkingDirectory(ctx);
       const data = await getSkillsCatalogSourceItems({
         sourceId: String(sourceId || ''),
         refresh: refresh === true,
@@ -776,7 +780,7 @@ export async function handleConfigBridgeMessage(
         conflictDecisions?: Record<string, 'skip' | 'overwrite'>;
       };
 
-      const workingDirectory = ctx?.manager?.getWorkingDirectory() || vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+      const workingDirectory = resolveWorkingDirectory(ctx);
 
       const data = await installSkillsFromGit({
         source: String(body.source || ''),
@@ -833,7 +837,7 @@ export async function handleConfigBridgeMessage(
         filePath?: string;
         content?: string;
       };
-      const workingDirectory = ctx?.manager?.getWorkingDirectory() || vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+      const workingDirectory = resolveWorkingDirectory(ctx);
 
       const skillName = typeof name === 'string' ? name.trim() : '';
       if (!skillName) {
@@ -853,7 +857,7 @@ export async function handleConfigBridgeMessage(
       }
 
       const skillDir = sources.md.dir;
-      const normalizedMethod = typeof method === 'string' && method.trim() ? method.trim().toUpperCase() : 'GET';
+      const normalizedMethod = normalizeMethod(method);
 
       if (normalizedMethod === 'GET') {
         const fileContent = readSkillSupportingFile(skillDir, relativePath);

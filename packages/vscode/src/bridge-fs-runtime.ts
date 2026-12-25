@@ -3,6 +3,7 @@ import * as os from 'os';
 import * as path from 'path';
 import * as fs from 'fs';
 import { z } from 'zod';
+import { GIT_CHECK_IGNORE_TIMEOUT_MS } from './bridge-fs-helpers-runtime';
 import type { OpenCodeManager } from './opencode';
 import type { BridgeResponse } from './bridge';
 import { checkRevertRestorePaths, readUntrackedFolders, removeRevertedFolders, revertRestorePathsSchema, revertedFoldersBodySchema } from '../../web/server/lib/fs/reverted-folders.js';
@@ -41,14 +42,6 @@ type DirectoryEntry = {
   path: string;
   isDirectory: boolean;
 };
-
-const createGitCheckIgnoreTimeoutMs = () => {
-  const raw = Number(process.env.OPENCHAMBER_GIT_CHECK_IGNORE_TIMEOUT_MS);
-  if (Number.isFinite(raw) && raw >= 0) return raw;
-  return 2500;
-};
-
-const GIT_CHECK_IGNORE_TIMEOUT_MS = createGitCheckIgnoreTimeoutMs();
 
 const searchAbortControllers = new Map<string, AbortController>();
 
@@ -106,42 +99,6 @@ export async function handleFsBridgeMessage(
   const { id, type, payload } = message;
 
   switch (type) {
-    case 'files:list': {
-      const { path: dirPath } = payload as { path: string };
-      const workspaceRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || os.homedir();
-      const resolvedPath = deps.resolveUserPath(dirPath, workspaceRoot);
-      const uri = vscode.Uri.file(resolvedPath);
-      const entries = await vscode.workspace.fs.readDirectory(uri);
-      const result = entries.map(([name, fileType]) => ({
-        name,
-        path: vscode.Uri.joinPath(uri, name).fsPath,
-        isDirectory: fileType === vscode.FileType.Directory,
-      }));
-      return { id, type, success: true, data: { directory: deps.normalizeFsPath(resolvedPath), entries: result } };
-    }
-
-    case 'files:search': {
-      const { query, maxResults = 50 } = payload as { query: string; maxResults?: number };
-      const pattern = `**/*${query}*`;
-      const files = await vscode.workspace.findFiles(pattern, '**/node_modules/**', maxResults);
-      const results = files.map((file) => ({
-        path: file.fsPath,
-      }));
-      return { id, type, success: true, data: results };
-    }
-
-    case 'workspace:folder': {
-      const folder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || '';
-      return { id, type, success: true, data: { folder } };
-    }
-
-    case 'config:get': {
-      const { key } = payload as { key: string };
-      const config = vscode.workspace.getConfiguration('openchamber');
-      const value = config.get(key);
-      return { id, type, success: true, data: { value } };
-    }
-
     case 'api:fs:list': {
       const workspaceRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || os.homedir();
       const { path: targetPath, respectGitignore } = (payload || {}) as { path?: string; respectGitignore?: boolean };
