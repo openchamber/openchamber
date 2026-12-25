@@ -1,4 +1,4 @@
-import { computed, effect, platform, signal, Text, View } from "nsh";
+import { computed, effect, signal, Text, View } from "nsh";
 
 import { contextSurfaceGroup, sortContextSurfaces } from "@/lib/surfaces/registry";
 import type { ContextSurfaceDescriptor } from "@/lib/surfaces/registry";
@@ -9,6 +9,7 @@ import { direction, t, template } from "../lib/i18n";
 import { select } from "../state/bind";
 import { Button } from "./button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "./dialog/dialog";
+import { dialogSheetSurface } from "./dialog/sheet-surface";
 import { OverlayScroll } from "./overlay-scrollbar/overlay-scrollbar";
 import { SettingsSortableVisibilityList } from "./settings-sortable-visibility-list";
 
@@ -35,7 +36,7 @@ export function ContextRailSurfacesDialog(props: ContextRailSurfacesDialogProps)
   })));
   const noneVisible = () => items().every((item) => !item.visible);
   const dragging = signal(false);
-  const sheet = () => props.sheet ?? platform.idiom === "phone";
+  const sheet = () => props.sheet ?? dialogSheetSurface();
   const id = (part: string) => props.testID ? `${props.testID}-${part}` : undefined;
 
   effect(() => {
@@ -62,7 +63,8 @@ export function ContextRailSurfacesDialog(props: ContextRailSurfacesDialogProps)
         backdropTestID={id("backdrop")}
         closeOnEscape={!dragging()}
         sheet={sheet()}
-        class={sheet() ? "overflow-hidden p-0" : "max-w-md overflow-hidden p-0"}
+        class="max-w-md overflow-hidden"
+        ownPadding
         backdropClass="bg-surface-overlay/60"
         layerStyle={{ direction: direction() }}
       >

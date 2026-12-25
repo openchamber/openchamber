@@ -1,4 +1,4 @@
-import { computed, effect, platform, signal, Text, untracked, View } from "nsh";
+import { computed, effect, signal, Text, untracked, View } from "nsh";
 import type { JSX } from "nsh";
 
 import { buildChangesTree, flattenChangesTree, TREE_INDENT_PX } from "@/components/views/git/changesTree";
@@ -505,7 +505,7 @@ export function ChangesPanel(props: ChangesPanelProps) {
     </View>,
     dialog,
     <Dialog open={revertAllOpen()} onOpenChange={(open) => { if (!props.isRevertingAll && !open) revertAllOpen.set(false); }}>
-      <DialogContent testID={id("revert-all-dialog")} sheet={platform.os === "web" && props.isMobile} class="max-w-md">
+      <DialogContent testID={id("revert-all-dialog")} class="max-w-md">
         <DialogHeader>
           <DialogTitle>{t("gitView.changes.revertAllDialogTitle")}</DialogTitle>
           <DialogDescription>

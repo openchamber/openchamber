@@ -13,7 +13,7 @@ import { MachineUpdateConfirmDialog } from "../../ui/machine-update-action";
 import { OpenCodeTrustDialog } from "../../ui/open-code-trust-dialog";
 import { OperatorChildrenDoneDialog } from "../../ui/operator-children-done-dialog";
 
-export function AppQuestions(props: { sheet?: boolean }) {
+export function AppQuestions() {
   const done = signal(getOperatorChildrenDoneQuestion());
   const trust = signal(getOpenCodeTrustSnapshot());
   const pendingUpdate = select(useMachineUpdateConfirm, (state) => state.pending);
@@ -21,7 +21,7 @@ export function AppQuestions(props: { sheet?: boolean }) {
   cleanup(subscribeOpenCodeTrust(() => trust.set(getOpenCodeTrustSnapshot())));
   return (
     <>
-      <OperatorChildrenDoneDialog sheet={props.sheet} question={done()} answerOperatorChildrenDoneQuestion={answerOperatorChildrenDoneQuestion} />
+      <OperatorChildrenDoneDialog question={done()} answerOperatorChildrenDoneQuestion={answerOperatorChildrenDoneQuestion} />
       <OpenCodeTrustDialog testID="open-code-trust" request={trust()} settleOpenCodeTrust={settleOpenCodeTrust} />
       <MachineUpdateConfirmDialog testID="machine-update-confirm" pending={pendingUpdate()} onClose={() => useMachineUpdateConfirm.setState({ pending: null })} />
     </>

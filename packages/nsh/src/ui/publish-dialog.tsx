@@ -1,4 +1,4 @@
-import { effect, keymap, Overlay, platform, signal, Text, View, windowSize } from "nsh";
+import { effect, keymap, Overlay, signal, Text, View, windowSize } from "nsh";
 import type { ViewRef } from "nsh";
 
 import { trackedRemote } from "@/components/views/git/gitPublishTargets";
@@ -9,6 +9,7 @@ import { t } from "../lib/i18n";
 import { Button } from "./button";
 import { cx } from "./class-names";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "./dialog/dialog";
+import { dialogSheetSurface } from "./dialog/sheet-surface";
 import { Input } from "./input/input";
 import { ScrollableOverlay } from "./scrollable-overlay";
 import { Select } from "./select";
@@ -34,7 +35,6 @@ function RawValue(props: { value: string; placeholder: string }) {
 }
 
 export function PublishDialog(props: PublishDialogProps) {
-  const sheet = platform.idiom === "phone";
   const remotes = () => effectiveRepositoryBinding(props.context.bindingRead).remotes;
   const initialRemotes = remotes();
   const tracked = trackedRemote(initialRemotes, props.context.status.tracking ?? "");
@@ -101,8 +101,8 @@ export function PublishDialog(props: PublishDialogProps) {
         if (!open) props.onSelect(null);
       }}
     >
-      <DialogContent testID={sub(props.testID, "popup")} class={`max-w-lg max-h-[${Math.round(windowSize().height * 0.85)}px] p-0`} sheet={sheet} closeOnEscape={!listOpen()}>
-        <ScrollableOverlay testID={sub(props.testID, "scroll")} outerClass="min-h-0 shrink" class="min-h-0 shrink" contentClass={sheet ? "gap-4 p-4" : "gap-4 p-5"} reserveScrollbar={false} fillContainer={false} disableHorizontal>
+      <DialogContent testID={sub(props.testID, "popup")} class={`max-w-lg max-h-[${Math.round(windowSize().height * 0.85)}px]`} ownPadding closeOnEscape={!listOpen()}>
+        <ScrollableOverlay testID={sub(props.testID, "scroll")} outerClass="min-h-0 shrink" class="min-h-0 shrink" contentClass={dialogSheetSurface() ? "gap-4 p-4" : "gap-4 p-5"} reserveScrollbar={false} fillContainer={false} disableHorizontal>
           <DialogHeader testID={sub(props.testID, "header")}>
             <DialogTitle testID={sub(props.testID, "title")}>{t(isSync() ? "gitView.publish.syncTitle" : "gitView.publish.title")}</DialogTitle>
             <DialogDescription testID={sub(props.testID, "description")}>

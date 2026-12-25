@@ -135,6 +135,21 @@ describe("Dialog", () => {
     expect((cancel?.x ?? 0) > (save?.x ?? 0)).toBe(true);
   });
 
+  for (const { name, options, sheet } of [
+    { name: "a phone", options: { platform: "ios", width: 390, height: 844 }, sheet: true },
+    { name: "a phone on its side", options: { platform: "ios", width: 844, height: 390 }, sheet: true },
+    { name: "a tablet", options: { platform: "ios", width: 820, height: 1180 }, sheet: false },
+    { name: "a narrow desktop window", options: { platform: "macos", width: 390, height: 844 }, sheet: false },
+  ] as const) {
+    test(`without a sheet flag ${name} shows a ${sheet ? "bottom sheet" : "centred dialog"}`, async () => {
+      const app = await openUnit("dialog", options);
+      const box = app.layout("id:dialog-popup");
+      const bottom = (box?.y ?? 0) + (box?.height ?? 0);
+      if (sheet) expect(bottom).toBe(options.height);
+      else expect(bottom).toBeLessThan(options.height - 16);
+    });
+  }
+
   test("on a phone the sheet form rests on the bottom edge, full width", async () => {
     const app = await openUnit("dialog-sheet", { width: 390, height: 844 });
     const popup = app.layout("id:dialog-popup");

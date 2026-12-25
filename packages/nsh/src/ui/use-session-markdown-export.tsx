@@ -272,7 +272,6 @@ export function useSessionMarkdownExport(options: SessionMarkdownExportOptions =
       : t("sessions.sidebar.session.export.dialog.descriptionMany", { count });
   };
   const label = () => t("sessions.sidebar.session.export.dialog.includeSubtasks");
-  const sheet = () => options.sheet ?? platform.idiom === "phone";
   const id = (part: string) => options.testID ? `${options.testID}-${part}` : undefined;
   const dialog = (
     <Dialog open={open()} onOpenChange={(next) => { if (!next) close(); }}>
@@ -280,17 +279,17 @@ export function useSessionMarkdownExport(options: SessionMarkdownExportOptions =
         testID={id("popup")}
         backdropTestID={id("backdrop")}
         showCloseButton={false}
-        sheet={sheet()}
+        sheet={options.sheet}
         accessibilityLabel={title()}
         accessibilityDescription={description()}
         closeOnEscape
         closeOnBackdropPress
-        class={sheet() ? "max-w-lg gap-5" : "max-w-sm gap-5"}
+        class="max-w-sm gap-5"
         layerStyle={{ direction: direction() }}
       >
         <DialogHeader testID={id("header")}>
           <DialogTitle testID={id("title")}>{title()}</DialogTitle>
-          <DialogDescription testID={id("description")} class={sheet() ? "text-start" : "text-center sm:text-start"}>{description()}</DialogDescription>
+          <DialogDescription testID={id("description")}>{description()}</DialogDescription>
         </DialogHeader>
         <View
           testID={id("label")}

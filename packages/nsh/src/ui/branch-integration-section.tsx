@@ -1,4 +1,4 @@
-import { batch, computed, effect, keymap, platform, Scroll, signal, Text, View, windowSize } from "nsh";
+import { batch, computed, effect, keymap, Scroll, signal, Text, View, windowSize } from "nsh";
 import type { ScrollRef, ViewRef } from "nsh";
 import type { CommandRef } from "nsh/base";
 
@@ -414,7 +414,7 @@ export function BranchIntegrationSection(props: BranchIntegrationSectionProps) {
           <DialogContent
             testID={id("dialog")}
             class="max-w-md"
-            sheet={props.sheet ?? platform.idiom === "phone"}
+            sheet={props.sheet}
             closeOnEscape={!locked() && !pickerOpen()}
             closeOnBackdropPress={!locked()}
             showCloseButton={false}

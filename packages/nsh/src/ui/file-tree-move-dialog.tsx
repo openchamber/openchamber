@@ -1,4 +1,4 @@
-import { platform, Scroll, Text, View, windowSize } from "nsh";
+import { Scroll, Text, View } from "nsh";
 
 import type { FileTreeEntry } from "@/components/layout/fileTreeMoveDrag";
 import { normalizeFilePath } from "@/lib/path-utils";
@@ -37,7 +37,6 @@ export function FileTreeMoveDialog(props: FileTreeMoveDialogProps) {
   const setConfirmFileTreeMove = (value: boolean) => useUIStore.getState().setConfirmFileTreeMove(value);
   const id = (part: string) => props.testID ? `${props.testID}-${part}` : undefined;
   const neverAsk = () => t("sidebarFilesTree.dialog.move.neverAsk");
-  const sheet = () => platform.idiom === "phone" && Math.min(windowSize().width, windowSize().height) < 600;
   const message = () => {
     const move = props.pendingMove;
     if (!move) return "";
@@ -54,8 +53,7 @@ export function FileTreeMoveDialog(props: FileTreeMoveDialogProps) {
         backdropTestID={id("backdrop")}
         layerStyle={{ direction: direction() }}
         showCloseButton={false}
-        sheet={sheet()}
-        class={sheet() ? "max-w-lg" : "max-w-sm"}
+        class="max-w-sm"
       >
         <Scroll class="min-h-0 shrink" contentClass="gap-5" focusable={false} zoomable={false}>
           <DialogHeader testID={id("header")}>

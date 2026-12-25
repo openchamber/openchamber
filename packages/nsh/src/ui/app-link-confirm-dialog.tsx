@@ -1,4 +1,4 @@
-import { effect, openUrl, platform, Scroll, signal, Text, View } from "nsh";
+import { effect, openUrl, Scroll, signal, Text, View } from "nsh";
 
 import type { AppLinkConfirmationChoice } from "@/components/chat/appLinkConfirmation";
 import { getUrlScheme, isAppLinkUrl } from "@/lib/url";
@@ -46,7 +46,6 @@ export function AppLinkConfirmDialog(props: AppLinkConfirmDialogProps) {
         testID={props.testID}
         backdropTestID={id("backdrop")}
         layerStyle={{ direction: direction() }}
-        sheet={platform.idiom === "phone"}
         showCloseButton={false}
       >
         <DialogHeader testID={id("header")}>

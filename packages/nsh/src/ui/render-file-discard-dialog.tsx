@@ -1,4 +1,4 @@
-import { computed, platform, Scroll, Text, View } from "nsh";
+import { computed, Scroll, Text, View } from "nsh";
 
 import type { renderFileDiscardDialog as reactRenderFileDiscardDialog } from "@/components/views/files/view/renderFileDiscardDialog";
 
@@ -31,7 +31,6 @@ export function renderFileDiscardDialog(props: FileDiscardDialogProps) {
   const title = () => translate()("filesView.unsaved.title");
   const description = () => translate()("filesView.unsaved.description");
   const id = (part: string) => props.testID && `${props.testID}-${part}`;
-  const sheet = platform.idiom === "phone";
 
   return (
     <Dialog open={confirmDiscardOpen() || closingDrafts()}>
@@ -49,8 +48,7 @@ export function renderFileDiscardDialog(props: FileDiscardDialogProps) {
             if (confirmDiscardOpen()) props.closeState?.setConfirmDiscardOpen?.(true);
           } else if (!saveDisabled()) cancel();
         }}
-        sheet={sheet}
-        class={sheet ? "max-w-lg" : "max-w-md"}
+        class="max-w-md"
       >
         <DialogHeader testID={id("header")}>
           <DialogTitle testID={id("title")}>{title()}</DialogTitle>

@@ -5,6 +5,7 @@ import { useUIStore } from "@/stores/useUIStore";
 import { direction, t } from "../lib/i18n";
 import { Button } from "./button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "./dialog/dialog";
+import { dialogSheetSurface } from "./dialog/sheet-surface";
 import { Icon } from "./icon";
 import { OverlayScroll } from "./overlay-scrollbar/overlay-scrollbar";
 import { AdditionalRemoteGrants, AuxiliaryBindingSettings } from "./repository-binding-editors";
@@ -28,7 +29,7 @@ export function RepositoryConfigurationDialog(props: RepositoryConfigurationDial
     setSettingsDialogOpen(true);
   };
   const part = (name: string) => props.testID ? `${props.testID}-${name}` : undefined;
-  const sheet = () => props.bottomSheet === true;
+  const sheet = () => props.bottomSheet ?? dialogSheetSurface();
   const insets = safeAreaInsets();
   const top = () => sheet() ? Math.max(12, insets().top) : 16;
   const maxHeight = () => Math.min(
@@ -85,7 +86,8 @@ export function RepositoryConfigurationDialog(props: RepositoryConfigurationDial
           showCloseButton={false}
           sheet={sheet()}
           layerStyle={{ direction: direction(), paddingTop: top() }}
-          class="min-w-0 min-h-0 p-0 gap-0 overflow-hidden"
+          class="min-w-0 min-h-0 gap-0 overflow-hidden"
+          ownPadding
         >
           <OverlayScroll
             userIntentOnly

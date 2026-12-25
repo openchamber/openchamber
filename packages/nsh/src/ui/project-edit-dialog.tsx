@@ -1,4 +1,4 @@
-import { computed, effect, platform, signal, untracked, View, windowSize } from "nsh";
+import { computed, effect, signal, untracked, View, windowSize } from "nsh";
 
 import type { ProjectSettingsTab } from "@/components/sections/projects/projectSettingsTabs";
 import type { ProjectIdentitySaveData } from "@/components/sections/projects/useProjectIdentityForm";
@@ -37,7 +37,6 @@ export function ProjectEditDialog(props: ProjectEditDialogProps) {
 
   const setupRef = computed(() => ({ id: props.project?.id ?? "", path: props.project?.path ?? "" }));
   const setup = useHook(() => useProjectSetup(setupRef()));
-  const sheet = platform.idiom === "phone";
   const showPanel = computed(() => props.open && props.project !== null);
   const panel = () => {
     if (!showPanel()) return null;
@@ -63,10 +62,9 @@ export function ProjectEditDialog(props: ProjectEditDialogProps) {
       <DialogContent
         testID={props.testID}
         backdropTestID={props.testID ? `${props.testID}-backdrop` : undefined}
-        sheet={sheet}
         showCloseButton={false}
         layerStyle={{ direction: direction() }}
-        class={`${sheet ? "max-w-lg p-4" : "max-w-2xl p-0"} h-[${Math.min(windowSize().height * 0.85, 640)}px] gap-0 overflow-hidden`}
+        class={`max-w-2xl p-0 h-[${Math.min(windowSize().height * 0.85, 640)}px] gap-0 overflow-hidden`}
       >
         {panel()}
         <View

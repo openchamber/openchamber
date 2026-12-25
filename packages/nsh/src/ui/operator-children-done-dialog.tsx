@@ -28,7 +28,7 @@ export function OperatorChildrenDoneDialog(props: OperatorChildrenDoneDialogProp
       <DialogContent
         testID={props.testID ?? "operator-children-done-dialog"}
         backdropTestID={id("backdrop")}
-        class={props.sheet ? "max-w-lg" : "max-w-md"}
+        class="max-w-md"
         sheet={props.sheet}
       >
         <DialogHeader testID={id("header")}>

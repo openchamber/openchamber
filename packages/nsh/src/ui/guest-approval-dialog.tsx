@@ -6,6 +6,7 @@ import type { InstalledGuest } from '@/lib/guests/types';
 import { direction, t, type I18nKey } from "../lib/i18n";
 import { Button } from "./button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "./dialog/dialog";
+import { dialogSheetSurface } from "./dialog/sheet-surface";
 import { Icon, type IconName } from "./icon";
 
 export type GuestApprovalDialogProps = {
@@ -210,14 +211,16 @@ export function GuestApprovalDialog(props: GuestApprovalDialogProps) {
   const dismiss = () => {
     if (props.guest && !props.busy) props.onDismiss();
   };
+  const sheet = () => props.sheet ?? dialogSheetSurface();
   return (
     <Dialog open={props.guest !== null}>
       <DialogContent
         testID={props.testID}
         backdropTestID={id("backdrop")}
-        class={props.sheet ? "max-w-lg gap-0 p-0" : "max-w-md gap-0 p-0"}
+        class="max-w-md gap-0"
+        ownPadding
         layerStyle={{ direction: direction() }}
-        sheet={props.sheet}
+        sheet={sheet()}
         showCloseButton={false}
         closeOnEscape={false}
         closeOnBackdropPress={false}
@@ -225,8 +228,8 @@ export function GuestApprovalDialog(props: GuestApprovalDialogProps) {
       >
         <Scroll
           class="min-h-0 shrink"
-          style={{ maxHeight: windowSize().height - (props.sheet ? 12 : 32) }}
-          contentClass={props.sheet ? "relative gap-4 p-4" : "relative gap-4 p-5"}
+          style={{ maxHeight: windowSize().height - (sheet() ? 12 : 32) }}
+          contentClass={sheet() ? "relative gap-4 p-4" : "relative gap-4 p-5"}
         >
           <DialogHeader testID={id("header")}>
             <DialogTitle testID={id("title")}>{t('settings.extensions.dialog.approveTitle', { name: props.guest?.name ?? '' })}</DialogTitle>

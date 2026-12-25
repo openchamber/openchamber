@@ -1,4 +1,4 @@
-import { computed, platform, signal, Text, View, windowSize } from "nsh";
+import { computed, signal, Text, View, windowSize } from "nsh";
 
 import type { getOpenCodeTrustSnapshot, OpenCodeTrustChoice, OpenCodeTrustItem, settleOpenCodeTrust } from "@/lib/opencodeTrust";
 
@@ -76,7 +76,6 @@ export function OpenCodeTrustDialog(props: OpenCodeTrustDialogProps) {
         layerClass="z-[70]"
         backdropClass="z-[70]"
         layerStyle={{ direction: direction() }}
-        sheet={platform.idiom === "phone"}
         showCloseButton={false}
         closeOnEscape={!saving()}
         closeOnBackdropPress={!saving()}

@@ -48,7 +48,7 @@ export function SharedPageCardDialog(props: SharedPageCardDialogProps) {
         layerStyle={{ direction: direction() }}
         sheet={props.bottomSheet}
         showCloseButton={false}
-        class={props.bottomSheet ? "max-w-lg gap-0" : "max-w-md gap-0 p-3"}
+        class="max-w-md gap-0 p-3"
       >
         {chip()}
         <View

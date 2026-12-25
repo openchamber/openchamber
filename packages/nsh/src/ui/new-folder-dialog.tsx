@@ -62,7 +62,7 @@ export function NewFolderDialog(props: NewFolderDialogProps) {
       <DialogContent
         testID={props.testID}
         backdropTestID={id("backdrop")}
-        class={props.sheet ? "max-w-lg" : "max-w-sm"}
+        class="max-w-sm"
         sheet={props.sheet}
         accessibilityLabel={t("sessions.sidebar.folders.newFolderTitle")}
         accessibilityDescription={projectLabel() || undefined}

@@ -230,7 +230,7 @@ export function MachineUpdateConfirmDialog(props: {
   };
   return (
     <Dialog open={props.pending != null} onOpenChange={(open) => { if (!open) close(); }}>
-      <DialogContent testID={props.testID} class="max-w-md" role="dialog" sheet={platform.idiom === "phone"}>
+      <DialogContent testID={props.testID} class="max-w-md" role="dialog">
         <DialogHeader>
           <DialogTitle>{title()}</DialogTitle>
           <DialogDescription>{description()}</DialogDescription>

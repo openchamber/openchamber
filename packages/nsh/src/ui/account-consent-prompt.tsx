@@ -1,10 +1,11 @@
-import { platform, Text, View, windowSize } from "nsh";
+import { Text, View } from "nsh";
 
 import type { useAccountConsentRequest } from "@/hooks/useAccountConsentRequest";
 
 import { direction, t } from "../lib/i18n";
 import { Button } from "./button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "./dialog/dialog";
+import { dialogSheetSurface } from "./dialog/sheet-surface";
 import { FOCUS_FILL } from "./focus";
 import { Spinner } from "./spinner";
 
@@ -15,11 +16,7 @@ export type AccountConsentPromptProps = Partial<ReturnType<typeof useAccountCons
 
 export function AccountConsentPrompt(props: AccountConsentPromptProps = {}) {
   const part = (name: string) => (props.testID ? `${props.testID}-${name}` : undefined);
-  const sheet = () => {
-    if (props.bottomSheet !== undefined) return props.bottomSheet;
-    const { width, height } = windowSize();
-    return (platform.os === "ios" || platform.os === "android") && Math.min(width, height) < 600;
-  };
+  const sheet = () => props.bottomSheet ?? dialogSheetSurface();
   const title = () => t("machineWork.consent.title");
   const description = () => {
     const current = props.current;
@@ -40,7 +37,7 @@ export function AccountConsentPrompt(props: AccountConsentPromptProps = {}) {
       <DialogContent
         testID={props.testID}
         backdropTestID={part("backdrop")}
-        class={sheet() ? "" : "sm:max-w-md"}
+        class="sm:max-w-md"
         layerStyle={{ direction: direction() }}
         sheet={sheet()}
         showCloseButton={false}

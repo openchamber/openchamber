@@ -9,6 +9,7 @@ import { DateTimeFormat } from "../lib/i18n/intl";
 import { select } from "../state/bind";
 import { Button } from "./button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "./dialog/dialog";
+import { dialogSheetSurface } from "./dialog/sheet-surface";
 import { Icon } from "./icon";
 import type { IconName } from "./icon";
 import { Input } from "./input/input";
@@ -86,7 +87,7 @@ export function TimelineDialog(props: TimelineDialogProps) {
   const selection = () => props.sessionSelection ?? { sessionId: sessionId(), directory: sessionDirectory() };
   const query = signal("");
   const mobile = () => props.deviceInfo?.isMobile ?? (platform.idiom === "phone" || platform.idiom === "pad");
-  const sheet = () => mobile() && !(props.deviceInfo?.isTablet ?? platform.idiom === "pad");
+  const sheet = () => (props.deviceInfo ? props.deviceInfo.isMobile && !props.deviceInfo.isTablet : dialogSheetSurface());
   return () => selection().sessionId ? (
     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
       <DialogContent
@@ -95,7 +96,7 @@ export function TimelineDialog(props: TimelineDialogProps) {
         accessibilityDescription={mobile() ? undefined : t("chat.timeline.description")}
         showCloseButton={false}
         sheet={sheet()}
-        class={`${sheet() ? "max-w-lg" : "max-w-2xl"} overflow-hidden`}
+        class="max-w-2xl overflow-hidden"
       >
         {props.open ? <TimelineBody props={props} selection={selection} query={query} mobile={mobile} sheet={sheet} /> : null}
       </DialogContent>

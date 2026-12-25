@@ -1,4 +1,4 @@
-import { batch, cleanup, computed, effect, platform, resource, Scroll, signal, Text, View } from "nsh";
+import { batch, cleanup, computed, effect, resource, Scroll, signal, Text, View } from "nsh";
 
 import { mergePlanText } from "@/lib/account/planMerge";
 import type { PlanSide } from "@/lib/account/planMerge";
@@ -7,6 +7,7 @@ import type { AccountStorageBackend, PlanConflict, StorageRequestError } from "@
 import { direction, t } from "../lib/i18n";
 import { Button } from "./button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "./dialog/dialog";
+import { dialogSheetSurface } from "./dialog/sheet-surface";
 import { FOCUS_FILL } from "./focus";
 import { Icon } from "./icon";
 import { rem } from "./root-size";
@@ -102,7 +103,7 @@ export function PlanConflictDialog(props: PlanConflictDialogProps) {
     return value.state === "ready" ? mergePlanText(value.conflict.chunks, choices()) : null;
   });
   const partID = (part: string) => props.testID ? `${props.testID}-${part}` : undefined;
-  const sheet = () => props.sheet ?? platform.idiom === "phone";
+  const sheet = () => props.sheet ?? dialogSheetSurface();
   const sideBySide = () => (props.containerWidth ?? 0) >= rem(28);
   const maxWidth = () => Math.min(672, (props.containerWidth ?? 704) - (sheet() ? 0 : 32));
   const title = () => t("settings.account.storage.conflict.title", { title: props.target?.title ?? "" });
@@ -161,7 +162,8 @@ export function PlanConflictDialog(props: PlanConflictDialogProps) {
         sheet={sheet()}
         showCloseButton={false}
         layerStyle={{ direction: direction() }}
-        class={`max-w-[${Math.max(0, maxWidth())}px] p-0`}
+        class={`max-w-[${Math.max(0, maxWidth())}px]`}
+        ownPadding
         accessibilityLabel={title()}
         accessibilityDescription={description()}
       >

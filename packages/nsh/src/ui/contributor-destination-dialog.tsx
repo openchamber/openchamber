@@ -1,4 +1,4 @@
-import { platform, Scroll, Text, View } from "nsh";
+import { Scroll, Text, View } from "nsh";
 import type {
   ContributorDestinationCandidate,
   getContributorDestinationLabelKey,
@@ -7,6 +7,7 @@ import type {
 import { direction, t } from "../lib/i18n";
 import { Button } from "./button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "./dialog/dialog";
+import { dialogSheetSurface } from "./dialog/sheet-surface";
 
 export type ContributorDestinationDialogProps = {
   candidates: ContributorDestinationCandidate[] | null;
@@ -16,7 +17,6 @@ export type ContributorDestinationDialogProps = {
 };
 
 export function ContributorDestinationDialog(props: ContributorDestinationDialogProps) {
-  const sheet = platform.idiom === "phone";
   const id = (part: string) => props.testID ? `${props.testID}-${part}` : undefined;
   const cancel = () => props.onSelect(null);
   const label = (classification: ContributorDestinationCandidate["classification"]) =>
@@ -27,11 +27,11 @@ export function ContributorDestinationDialog(props: ContributorDestinationDialog
       <DialogContent
         testID={props.testID}
         backdropTestID={id("backdrop")}
-        class="max-w-sm p-0"
+        class="max-w-sm"
+        ownPadding
         layerStyle={{ direction: direction() }}
-        sheet={sheet}
       >
-        <Scroll class="min-h-0 shrink" contentClass={sheet ? "gap-4 p-4" : "gap-4 p-5"}>
+        <Scroll class="min-h-0 shrink" contentClass={dialogSheetSurface() ? "gap-4 p-4" : "gap-4 p-5"}>
           <DialogHeader>
             <DialogTitle testID={id("title")}>{t("gitView.publish.title")}</DialogTitle>
             <DialogDescription testID={id("description")}>{t("gitView.contributor.chooseDestination")}</DialogDescription>

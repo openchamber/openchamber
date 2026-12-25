@@ -1,4 +1,4 @@
-import { cleanup, computed, Image, platform, resource, Scroll, Text, View } from "nsh";
+import { cleanup, computed, Image, resource, Scroll, Text, View } from "nsh";
 
 import type { MergeConflictDetails } from "@/lib/gitApi";
 import type { loadMagicPrompts } from "@/lib/magicPrompts";
@@ -143,7 +143,6 @@ export function ConflictDialog(props: ConflictDialogProps) {
         testID={props.testID}
         backdropTestID={id("backdrop")}
         class="max-w-md"
-        sheet={platform.idiom === "phone"}
         layerStyle={{ direction: direction() }}
       >
         <Scroll class="min-h-0 shrink" contentClass="gap-4" scrollbar={false}>

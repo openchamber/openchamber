@@ -222,14 +222,11 @@ function DraftPresetChipsContent(props: DraftPresetChipsProps) {
         }}>
           <DialogContent
             testID={part("add-dialog")}
-            sheet={mobile}
-            accessibilityLabel={mobile ? t("chat.draftStarters.add") : undefined}
-            class={cx("gap-0 overflow-hidden", mobile ? "p-4" : "max-w-sm p-0")}
+            sheet={props.deviceIsMobile}
+            class={cx("gap-0 overflow-hidden", !mobile && "max-w-sm", "p-0")}
           >
             <DialogHeader class="px-4 pb-2 pt-4 text-start">
-              {mobile ? (
-                <Text role="header" class="text-[16px] leading-[23px] font-semibold">{t("chat.draftStarters.add")}</Text>
-              ) : <DialogTitle>{t("chat.draftStarters.add")}</DialogTitle>}
+              <DialogTitle>{t("chat.draftStarters.add")}</DialogTitle>
             </DialogHeader>
             <StarterPickerList
               pinnable={starters.pinnable}

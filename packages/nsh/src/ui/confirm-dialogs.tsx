@@ -3,6 +3,7 @@ import type { Session } from "@/lib/opencode/model";
 
 import { direction, t } from "../lib/i18n";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "./dialog/dialog";
+import { dialogSheetSurface } from "./dialog/sheet-surface";
 import { FOCUS_FILL } from "./focus";
 import { icons } from "./icons";
 import { OverlayScroll } from "./overlay-scrollbar/overlay-scrollbar";
@@ -68,6 +69,7 @@ function ConfirmationDialog(props: {
   const cancel = () => t("sessions.sidebar.dialogs.cancel");
   const neverAsk = () => t("sessions.sidebar.dialogs.neverAsk");
   const pressed = () => props.preference?.showDeletionDialog === false;
+  const sheet = () => props.bottomSheet ?? dialogSheetSurface();
   const actions = () => (
     <>
       <View
@@ -97,19 +99,20 @@ function ConfirmationDialog(props: {
         testID={props.testID}
         backdropTestID={id("backdrop")}
         showCloseButton={false}
-        sheet={props.bottomSheet}
-        class={props.bottomSheet ? "max-w-[512px] p-0" : "max-w-[384px] p-0"}
+        sheet={sheet()}
+        class="max-w-[384px]"
+        ownPadding
         layerStyle={{ direction: direction() }}
       >
         <OverlayScroll fitContent class="shrink" scrollClass="w-full"
-          contentClass={props.bottomSheet ? "gap-5 p-4" : "gap-5 p-5"} rtl={direction() === "rtl"}>
+          contentClass={sheet() ? "gap-5 p-4" : "gap-5 p-5"} rtl={direction() === "rtl"}>
           <DialogHeader testID={id("header")}>
             <DialogTitle testID={id("title")}>{props.title}</DialogTitle>
-            <DialogDescription testID={id("description")} class={props.bottomSheet ? "text-start" : "text-center sm:text-start"}>{props.description}</DialogDescription>
+            <DialogDescription testID={id("description")}>{props.description}</DialogDescription>
           </DialogHeader>
           <DialogFooter
             testID={id("footer")}
-            class={props.preference ? (props.bottomSheet ? "w-full" : "w-full sm:items-center sm:justify-between") : undefined}
+            class={props.preference ? "w-full sm:items-center sm:justify-between" : undefined}
           >
             {props.preference ? (
               <>

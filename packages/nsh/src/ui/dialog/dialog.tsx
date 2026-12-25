@@ -7,6 +7,7 @@ import type { DialogFocusTarget } from "./focus-scope";
 import { dialogGrowth } from "./growth";
 import { holdDialogOpen } from "./open-dialogs";
 import { sheetBackdropClass, sheetSlideClass, sheetSlides } from "./sheet-slide";
+import { dialogSheetSurface } from "./sheet-surface";
 import { WINDOW_CORNERS, WINDOW_CORNERS_TOP, WINDOW_RADIUS } from "../window-corners";
 
 import { Button } from "../button";
@@ -90,6 +91,7 @@ export type DialogContentProps = {
   showCloseButton?: boolean;
   fullWindow?: boolean;
   sheet?: boolean;
+  ownPadding?: boolean;
   heldToTop?: boolean;
   role?: "dialog" | "alertdialog";
   /** Unset, the dialog focuses as React's does as it opens: `initialFocus`, else a
@@ -137,7 +139,8 @@ const LAYER_SHEET = "justify-end pt-3 px-0 pb-0";
 
 const POPUP =
   "relative w-full max-w-lg max-h-full gap-4 p-5 bg-background text-foreground antialiased shadow-[0_2px_6px_-1px_rgba(0,0,0,0.053),0_12px_28px_-6px_rgba(0,0,0,0.107),0_32px_72px_-12px_rgba(0,0,0,0.16)] dark:shadow-[0_2px_6px_-1px_rgba(0,0,0,0.3),0_12px_28px_-6px_rgba(0,0,0,0.45),0_32px_72px_-12px_rgba(0,0,0,0.6)]";
-const POPUP_SHEET = `p-4 pb-4 ${WINDOW_CORNERS_TOP}`;
+const POPUP_SHEET = `w-full sm:w-full max-w-lg sm:max-w-lg ${WINDOW_CORNERS_TOP}`;
+const SHEET_PADDING = "px-4 pt-4 pb-4";
 
 const CLOSE =
   "pointer-events-auto absolute top-2.5 end-2.5 z-10 size-7 max-[1025px]:pointer-coarse:size-9 items-center justify-center rounded-[7px] text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background";
@@ -146,7 +149,7 @@ export function DialogContent(props: DialogContentProps) {
   const root = DialogRootContext();
   const title = signal("");
   const description = signal("");
-  const sheet = () => props.sheet === true && props.heldToTop !== true;
+  const sheet = () => (props.sheet ?? dialogSheetSurface()) && props.heldToTop !== true;
   effect(() => {
     if (!(root?.open() ?? true)) return;
     return holdDialogOpen();
@@ -159,12 +162,12 @@ export function DialogContent(props: DialogContentProps) {
     setDescription: (next) => description.set(next),
   };
   const layerClass = () =>
-    [LAYER, props.heldToTop ? LAYER_TOP : "", sheet() ? LAYER_SHEET : "", props.layerClass].filter(Boolean).join(" ");
+    [LAYER, props.heldToTop ? LAYER_TOP : "", props.layerClass, sheet() ? LAYER_SHEET : ""].filter(Boolean).join(" ");
   const heldArea = Symbol("dialog");
   const corners = () => (sheet() ? WINDOW_CORNERS_TOP : props.fullWindow ? "" : WINDOW_CORNERS);
   const shadowRim = () => !sheet() && !props.fullWindow && props.rim === "shadow";
   const popupClass = () =>
-    [POPUP, areaHeldByMenu(heldArea) ? "pointer-events-none" : "pointer-events-auto", sheet() ? POPUP_SHEET : corners(), shadowRim() && "ring-[0.5px] ring-oc-elevation-ring", props.class].filter(Boolean).join(" ");
+    [POPUP, areaHeldByMenu(heldArea) ? "pointer-events-none" : "pointer-events-auto", !sheet() && corners(), shadowRim() && "ring-[0.5px] ring-oc-elevation-ring", props.class, sheet() && POPUP_SHEET, props.ownPadding ? "p-0" : sheet() && SHEET_PADDING].filter(Boolean).join(" ");
   // The focus as it opens, as React's DialogContent (Base UI's initial focus): a field
   // left focused under the dialog would otherwise keep the keys (macOS gives a focused
   // field Escape before the dialog hears it).
@@ -295,7 +298,7 @@ export type DialogSectionProps = {
 export function DialogHeader(props: DialogSectionProps) {
   const surface = SurfaceContext();
   const classes = () =>
-    ["shrink-0 gap-2", surface.sheet ? "text-start pe-8" : "text-center sm:text-start", props.class].filter(Boolean).join(" ");
+    ["shrink-0 gap-2", !surface.sheet && "text-center sm:text-start", props.class, surface.sheet && "text-start pe-8"].filter(Boolean).join(" ");
   return (
     <View testID={props.testID} class={classes()}>
       {props.children}
@@ -306,7 +309,7 @@ export function DialogHeader(props: DialogSectionProps) {
 export function DialogFooter(props: DialogSectionProps) {
   const surface = SurfaceContext();
   const classes = () =>
-    [surface.sheet ? "flex-row flex-wrap justify-end gap-2" : "flex-col-reverse gap-2 sm:flex-row sm:justify-end", props.class]
+    ["gap-2", !surface.sheet && "flex-col-reverse sm:flex-row sm:justify-end", props.class, surface.sheet && "flex-row flex-wrap justify-end sm:justify-end pb-0"]
       .filter(Boolean)
       .join(" ");
   return (

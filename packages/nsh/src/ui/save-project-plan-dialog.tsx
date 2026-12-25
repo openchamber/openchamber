@@ -1,4 +1,4 @@
-import { effect, platform, signal, Text, View } from "nsh";
+import { effect, signal, Text, View } from "nsh";
 
 import { touchType } from "../host/touch-type";
 import { t } from "../lib/i18n";
@@ -41,7 +41,6 @@ export function SaveProjectPlanDialog(props: SaveProjectPlanDialogProps) {
         testID={props.testID}
         backdropTestID={id("backdrop")}
         class="max-w-lg"
-        sheet={platform.idiom === "phone"}
         closeOnEscape={!props.saving}
         closeOnBackdropPress={!props.saving}
       >

@@ -46,7 +46,7 @@ export function NewPinListDialog(props: NewPinListDialogProps) {
       <DialogContent
         testID={props.testID}
         backdropTestID={id("backdrop")}
-        class={props.sheet ? "max-w-lg" : "max-w-sm"}
+        class="max-w-sm"
         sheet={props.sheet}
         layerStyle={{ direction: direction() }}
       >

@@ -1,4 +1,4 @@
-import { effect, platform, Scroll, signal, Text, View } from "nsh";
+import { effect, Scroll, signal, Text, View } from "nsh";
 
 import { captureRuntimeInstance } from "@/lib/runtime-switch";
 
@@ -6,6 +6,7 @@ import { direction, t } from "../lib/i18n";
 import { Button } from "./button";
 import { Checkbox } from "./checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "./dialog/dialog";
+import { dialogSheetSurface } from "./dialog/sheet-surface";
 import { Icon } from "./icon";
 import { FieldEdges, NativeInput } from "./input/input";
 import { toast } from "./toast";
@@ -35,7 +36,6 @@ export function DirtyBranchSwitchDialog(props: DirtyBranchSwitchDialogProps) {
   const pushLabel = () => t("gitView.dirtySwitch.pushAfterCommit");
   const revertLabel = () => t("gitView.dirtySwitch.revertAndSwitch");
   const commitLabel = () => t("gitView.dirtySwitch.commitAndSwitch");
-  const sheet = platform.idiom === "phone";
 
   effect(() => {
     if (!props.open) {
@@ -92,9 +92,8 @@ export function DirtyBranchSwitchDialog(props: DirtyBranchSwitchDialogProps) {
       <DialogContent
         testID={props.testID}
         backdropTestID={id("backdrop")}
-        class={sheet ? undefined : "max-w-md"}
+        class="max-w-md"
         layerStyle={{ direction: direction() }}
-        sheet={sheet}
         role="dialog"
         showCloseButton={false}
         closeOnEscape={!isProcessing()}
@@ -110,7 +109,6 @@ export function DirtyBranchSwitchDialog(props: DirtyBranchSwitchDialogProps) {
             </View>
             <DialogDescription
               testID={id("description")}
-              class={sheet ? "text-start" : "text-center sm:text-start"}
             >
               {props.changedFileCount === 1
                 ? t("gitView.dirtySwitch.descriptionSingle", { branch: props.targetBranch })
@@ -136,7 +134,7 @@ export function DirtyBranchSwitchDialog(props: DirtyBranchSwitchDialogProps) {
               onChange={({ value }) => commitMessage.set(value)}
               onSubmit={commit}
               submitBehavior="submit"
-              class={`min-w-0 flex-1 bg-transparent text-foreground placeholder:text-muted-foreground ${sheet ? "h-5 text-[14px] leading-5" : "h-[18px] text-[12.5px] leading-[18px]"}`}
+              class={`min-w-0 flex-1 bg-transparent text-foreground placeholder:text-muted-foreground ${dialogSheetSurface() ? "h-5 text-[14px] leading-5" : "h-[18px] text-[12.5px] leading-[18px]"}`}
             />
             <Tooltip
               testID={id("generate-tooltip")}
@@ -170,7 +168,7 @@ export function DirtyBranchSwitchDialog(props: DirtyBranchSwitchDialogProps) {
             />
             <Text
               testID={id("push-label")}
-              class={`shrink leading-5 text-foreground cursor-pointer select-none ${sheet ? "text-[14px]" : "text-[13.5px]"}`}
+              class={`shrink leading-5 text-foreground cursor-pointer select-none ${dialogSheetSurface() ? "text-[14px]" : "text-[13.5px]"}`}
               onPress={() => { if (!isProcessing()) pushAfter.set(!pushAfter()); }}
             >
               {pushLabel()}

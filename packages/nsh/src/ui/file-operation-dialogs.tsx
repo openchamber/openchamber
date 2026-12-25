@@ -1,4 +1,4 @@
-import { computed, effect, keymap, platform, signal, View } from "nsh";
+import { computed, effect, keymap, signal, View } from "nsh";
 import type { InputRef } from "nsh";
 import type { FormEvent } from "react";
 
@@ -60,7 +60,6 @@ export function Dialogs(props: DialogsProps) {
         backdropTestID={id("backdrop")}
         layerStyle={props.layerStyle}
         backdropClass={props.backdropClass}
-        sheet={platform.idiom === "phone"}
         autoFocus={deleting() ? true : undefined}
       >
         <DialogHeader testID={id("header")}>

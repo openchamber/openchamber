@@ -23,10 +23,10 @@ export type SharedTrustConfirmDialogProps = {
   testID?: string;
 };
 
-export function SharedTrustConfirmHost(props: { sheet?: boolean }) {
+export function SharedTrustConfirmHost() {
   const request = signal(getSharedTrustConfirmationSnapshot());
   cleanup(subscribeSharedTrustConfirmation(() => request.set(getSharedTrustConfirmationSnapshot())));
-  return <SharedTrustConfirmDialog request={request()} settleSharedTrustConfirmation={settleSharedTrustConfirmation} sheet={props.sheet} />;
+  return <SharedTrustConfirmDialog request={request()} settleSharedTrustConfirmation={settleSharedTrustConfirmation} />;
 }
 
 const LIST = "rounded-lg bg-surface-muted px-3 py-2 text-surface-foreground";

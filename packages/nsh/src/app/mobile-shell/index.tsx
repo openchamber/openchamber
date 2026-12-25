@@ -205,8 +205,8 @@ export function MobileShell(props: MobileShellProps) {
       />
       <SpaceAccessDialogHost />
       <SpaceDialogHosts />
-      <SharedTrustConfirmHost sheet />
-      <AppQuestions sheet />
+      <SharedTrustConfirmHost />
+      <AppQuestions />
       <MachineWorkHost />
       <MobileToaster />
       <OpenCodeUpdateToast {...OPENCODE_UPDATE_HOST} />

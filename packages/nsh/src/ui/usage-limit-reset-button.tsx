@@ -1,4 +1,4 @@
-import { batch, platform, signal, Text, View } from "nsh";
+import { batch, signal, Text, View } from "nsh";
 
 import type { QuotaProviderId, UsageLimitReset } from "@/types";
 import type { QuotaMachine } from "@/stores/useQuotaStore";
@@ -116,7 +116,7 @@ export function UsageLimitResetButton(props: UsageLimitResetButtonProps) {
       </Tooltip>
       {spendable() ? (
         <Dialog open={confirming()} onOpenChange={(open) => { if (!open) confirming.set(false); }}>
-          <DialogContent testID={id("dialog")} class="max-w-md" boxOverlay={<WorkStatusPopupRegion class="pointer-events-none absolute inset-0" />} sheet={platform.idiom === "phone"} layerStyle={{ direction: direction() }}>
+          <DialogContent testID={id("dialog")} class="max-w-md" boxOverlay={<WorkStatusPopupRegion class="pointer-events-none absolute inset-0" />} layerStyle={{ direction: direction() }}>
             <DialogHeader>
               <DialogTitle testID={id("title")}>{title()}</DialogTitle>
               <DialogDescription testID={id("description")}>{message()}</DialogDescription>

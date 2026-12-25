@@ -1,4 +1,4 @@
-import { computed, platform, Text, untracked, View } from "nsh";
+import { computed, Text, untracked, View } from "nsh";
 import type { Accessor, JSX } from "nsh";
 
 import { kindLabel } from "@/lib/account/syncKinds";
@@ -8,6 +8,7 @@ import type { Machine } from "@/lib/locations/nodes-api";
 import { t, translate } from "../lib/i18n";
 import { Button } from "./button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "./dialog/dialog";
+import { dialogSheetSurface } from "./dialog/sheet-surface";
 import type { DialogContentProps } from "./dialog/dialog";
 import { Icon } from "./icon";
 import { OverlayScroll } from "./overlay-scrollbar/overlay-scrollbar";
@@ -201,7 +202,7 @@ export function MachineAccountDialog(props: MachineAccountDialogProps) {
   const requestFailure = () => accountJob()?.requestErrorText;
   const startLabel = () => job() ? t("machineWork.account.retry") : t("machineWork.account.start");
   const close = () => props.onClose();
-  const sheet = () => props.presentation?.sheet ?? platform.idiom === "phone";
+  const sheet = () => props.presentation?.sheet ?? dialogSheetSurface();
   const cancel = async () => {
     try {
       if (running() && props.cancelMachineAccountJob) await props.cancelMachineAccountJob(props.machine.id);
@@ -215,7 +216,8 @@ export function MachineAccountDialog(props: MachineAccountDialogProps) {
       <DialogContent
         testID={props.testID}
         backdropTestID={id("backdrop")}
-        class="gap-0 p-0 sm:max-w-md"
+        class="gap-0 sm:max-w-md"
+        ownPadding
         showCloseButton={false}
         sheet={sheet()}
         layerStyle={props.presentation?.layerStyle}

@@ -199,7 +199,6 @@ export function StashesDialog(props: StashesDialogProps) {
   const id = (part: string) => props.testID ? `${props.testID}-${part}` : undefined;
   const createLabel = () => t("gitView.stashes.actions.stashCurrentWithCount", { count: props.uncommittedFileCount });
   const messageDisabled = () => operation() !== null || !props.hasUncommittedChanges;
-  const sheet = platform.idiom === "phone";
   const maxHeight = () => Math.floor(windowSize().height * 0.7);
   const emptyLabel = () => query() ? t("gitView.stashes.empty.search") : t("gitView.stashes.empty.list");
 
@@ -207,7 +206,6 @@ export function StashesDialog(props: StashesDialogProps) {
     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
       <DialogContent
         testID={props.testID}
-        sheet={sheet}
         layerStyle={{ direction: direction() }}
         class={`max-w-[672px] max-h-[${maxHeight()}px]`}
       >

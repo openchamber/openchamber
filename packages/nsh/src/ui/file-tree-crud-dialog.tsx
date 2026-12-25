@@ -1,4 +1,4 @@
-import { platform, View, windowSize } from "nsh";
+import { View } from "nsh";
 import type { FileTreeDialogData, FileTreeDialogType } from "@/components/layout/sidebarFilesTree/useFileTreeDialogs";
 
 import { direction, t } from "../lib/i18n";
@@ -36,17 +36,12 @@ export function FileTreeCrudDialog(props: FileTreeCrudDialogProps) {
   const deleting = () => props.activeDialog === "delete";
   const placeholder = () => t(props.activeDialog === "rename" ? "sidebarFilesTree.dialog.rename.placeholder" : "sidebarFilesTree.dialog.namePlaceholder");
   const close = () => props.onClose();
-  const sheet = () => {
-    if (platform.os !== "ios" && platform.os !== "android") return false;
-    const { width, height } = windowSize();
-    return Math.min(width, height) < 600;
-  };
 
   return (
     <Dialog open={props.activeDialog !== null} onOpenChange={(open) => {
       if (!open) close();
     }}>
-      <DialogContent testID={props.testID} backdropTestID={id("backdrop")} sheet={sheet()} layerStyle={{ direction: direction() }}>
+      <DialogContent testID={props.testID} backdropTestID={id("backdrop")} layerStyle={{ direction: direction() }}>
         <DialogHeader testID={id("header")}>
           <DialogTitle testID={id("title")}>
             {props.activeDialog === null ? "" : t(`sidebarFilesTree.dialog.${props.activeDialog}.title`)}

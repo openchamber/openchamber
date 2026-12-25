@@ -40,7 +40,7 @@ export function TerminalTabRenameDialog(props: TerminalTabRenameDialogProps) {
         testID={props.testID}
         backdropTestID={id("backdrop")}
         closeTestID={id("close")}
-        class={props.bottomSheet ? undefined : "max-w-sm"}
+        class="max-w-sm"
         sheet={props.bottomSheet}
       >
         <DialogHeader testID={id("header")}>

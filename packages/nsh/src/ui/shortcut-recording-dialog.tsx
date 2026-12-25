@@ -190,7 +190,6 @@ export function ShortcutRecordingDialog(props: ShortcutRecordingDialogProps) {
         backdropTestID={id("backdrop")}
         class="max-w-md"
         autoFocus
-        sheet={platform.idiom === "phone"}
         closeOnEscape={false}
         closeOnBackdropPress={false}
         showCloseButton={false}
