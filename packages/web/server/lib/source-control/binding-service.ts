@@ -679,7 +679,8 @@ export function createBindingService({
         || (transportMode === 'managed' && !credentialId)) throw bindingInputError('Clone transport authority is invalid');
       if (transportMode === 'managed') {
         try {
-          if (unverifiedConfirmed !== undefined || parseGitCredentialReference(credentialId).transport !== normalizeGitRemoteEndpoint(approvedEndpoint).protocol) {
+          const { protocol } = normalizeGitRemoteEndpoint(approvedEndpoint);
+          if (unverifiedConfirmed !== undefined || parseGitCredentialReference(credentialId).transport !== (protocol === 'http' ? 'https' : protocol)) {
             throw bindingInputError('Clone credential protocol does not match');
           }
         } catch { throw bindingInputError('Clone credential protocol does not match'); }

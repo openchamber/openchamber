@@ -8,7 +8,7 @@ import request from 'supertest';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createManagedSshInventory } from './credentials.js';
 import { createManagedSshCredentialStore } from './ssh-credential-storage.js';
-import { createGitCredentialResolver, createSshCredentialReference, inspectManagedSshCredential } from './credential-resolver.js';
+import { createGitCredentialResolver, createHttpsCredentialReference, createSshCredentialReference, inspectManagedSshCredential } from './credential-resolver.js';
 import { registerGitRoutes } from './routes.js';
 import { createBindingService } from '../source-control/binding-service.js';
 import { createBindingStore } from '../source-control/binding-storage.js';
@@ -157,6 +157,18 @@ describe('connected-server managed SSH inventory', () => {
     await expect(service.configureTransportBinding({ ...input, expectedRevision: 1, expectedPushFingerprint: remote.push.fingerprint }))
       .rejects.toThrow('require SSH endpoints');
     expect((await bindings.read('repo_one')).revision).toBe(1);
+  });
+
+  it('binds a clone from a host that serves plain HTTP with its account credential', async () => {
+    const { root } = await fixture();
+    const approvedEndpoint = 'http://192.168.1.5/team/repo.git';
+    const endpoint = { rawUrl: approvedEndpoint, displayUrl: approvedEndpoint, fingerprint: fingerprintRemoteUrl(approvedEndpoint) };
+    const service = createBindingService({
+      store: createBindingStore({ filePath: path.join(root, 'http-clone-bindings.json') }),
+      resolveTransportRepository: async () => ({ supported: true, repositoryId: 'repo_http', configRevision: 'config', bare: false, remotes: [{ name: 'origin', fetch: endpoint, push: endpoint }] }),
+    });
+    const credentialId = createHttpsCredentialReference({ provider: 'gitlab', instance: 'http://192.168.1.5', credentialId: 'account', providerUserId: '1', credentialRevision: 1 });
+    await expect(service.bindClonedRepository({ directory: '/fixture/clone', approvedEndpoint, transportMode: 'managed', credentialId })).resolves.toMatchObject({ revision: 1 });
   });
 
   it('persists the exact SSH clone grant at revision 1 and rejects endpoint or credential protocol mismatches', async () => {

@@ -142,8 +142,8 @@ async function withReclaimGuard(fsImpl: typeof fs, lockPath: string, deadline: n
       try {
         const stats = await fsImpl.lstat(guard);
         if (Date.now() - stats.mtimeMs > GUARD_STALE_MS) {
-          await fsImpl.unlink(guard).catch(() => {});
-          continue;
+          const cleared = await fsImpl.unlink(guard).then(() => true, () => false);
+          if (cleared) continue;
         }
       } catch {
         continue;
@@ -171,11 +171,11 @@ function withReclaimGuardSync(fsImpl: typeof fsSync, lockPath: string, deadline:
       try {
         const stats = fsImpl.lstatSync(guard);
         if (Date.now() - stats.mtimeMs > GUARD_STALE_MS) {
-          ignoreFailureSync(() => fsImpl.unlinkSync(guard));
+          fsImpl.unlinkSync(guard);
           continue;
         }
-      } catch {
-        continue;
+      } catch (failure) {
+        if (hasSourceControlErrorCode(failure) && failure.code === 'ENOENT') continue;
       }
       if (performance.now() >= deadline) return false;
       sleepSync(2);
