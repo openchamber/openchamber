@@ -25,7 +25,6 @@ export interface OpenChamberRouteDependencies {
   openchamberDataDir: string;
   modelsDevApiUrl: string;
   modelsMetadataCacheTtl: number;
-  readSettingsFromDiskMigrated: ReturnType<typeof import('../settings/settings-runtime.js').createSettingsRuntime>['readSettingsFromDiskMigrated'];
   fetchFreeZenModels: ReturnType<typeof createNotificationTemplateRuntime>['fetchFreeZenModels'];
   desktopUpdater?: DesktopUpdater | null | undefined;
   getOpenCodeCompatibility: () => Promise<{ version: string | null }>;
@@ -132,7 +131,6 @@ export const registerOpenChamberRoutes = (app: Application, dependencies: OpenCh
     openchamberDataDir,
     modelsDevApiUrl,
     modelsMetadataCacheTtl,
-    readSettingsFromDiskMigrated: _readSettingsFromDiskMigrated,
     fetchFreeZenModels,
     desktopUpdater,
     getOpenCodeCompatibility,

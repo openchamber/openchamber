@@ -1,11 +1,11 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
 import { hasSourceControlErrorCode, isSourceControlFiniteNumber, isSourceControlObject as isPlainObject, isSourceControlString as isString } from './input-guards.js';
 import { withSourceControlFileLock } from './file-lock.js';
 import { birthtimeHoldsStill } from '../git/directory-birthtime.js';
 import type { Stats } from 'node:fs';
+import { openChamberDataDir } from '../shared/data-dir.js';
 
 interface RepositoryFilesystemRecord {
   version: 1;
@@ -32,9 +32,7 @@ const isFilesystemRecord = (record: unknown): record is RepositoryFilesystemReco
 
 export async function resolveRepositoryFilesystemId(commonDirectory: string, { fsImpl = fs } = {}) {
   const stats = await fsImpl.stat(commonDirectory);
-  const dataDir = process.env.OPENCHAMBER_DATA_DIR
-    ? path.resolve(process.env.OPENCHAMBER_DATA_DIR)
-    : path.join(os.homedir(), '.config', 'openchamber');
+  const dataDir = openChamberDataDir();
   const filePath = path.join(dataDir, 'repository-identities', `${digest(commonDirectory)}.json`);
   const read = async () => {
     let encoded;

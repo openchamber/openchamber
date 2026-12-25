@@ -292,7 +292,6 @@ export const createBootstrapRuntime = (dependencies: BootstrapDependencies) => {
       openchamberDataDir,
       modelsDevApiUrl,
       modelsMetadataCacheTtl,
-      readSettingsFromDiskMigrated,
       fetchFreeZenModels,
       desktopUpdater,
       getOpenCodeCompatibility,

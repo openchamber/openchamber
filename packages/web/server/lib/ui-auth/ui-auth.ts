@@ -1,4 +1,5 @@
 import { getBearerTokenFromRequest } from './bearer-token.js';
+import { openChamberDataDir } from '../shared/data-dir.js';
 export { getBearerTokenFromRequest } from './bearer-token.js';
 import crypto from 'crypto';
 import type { IncomingMessage } from 'node:http';
@@ -75,7 +76,6 @@ const loadJose = () => {
 };
 import fs from 'fs';
 import path from 'path';
-import os from 'os';
 import { createUiPasskeys } from './ui-passkeys.js';
 import { createUrlAuthTokens } from './url-auth-tokens.js';
 import { sessionCookieNameForRequest } from './session-cookie.js';
@@ -194,9 +194,7 @@ const normalizePassword = (candidate: UiAuthOptions['password']) => {
 
 const isTrustedDeviceRequest = (value: AuthInput['trustDevice']) => value === true;
 
-const OPENCHAMBER_DATA_DIR = process.env.OPENCHAMBER_DATA_DIR
-  ? path.resolve(process.env.OPENCHAMBER_DATA_DIR)
-  : path.join(os.homedir(), '.config', 'openchamber');
+const OPENCHAMBER_DATA_DIR = openChamberDataDir();
 const JWT_SECRET_FILE = path.join(OPENCHAMBER_DATA_DIR, 'jwt-secret');
 
 function getOrCreateJwtSecret() {

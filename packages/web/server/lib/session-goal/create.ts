@@ -44,10 +44,9 @@ export const buildGoalIntroText = (tokenBudget: number | null | undefined) => {
     + '\n</system-reminder>';
 };
 
-const fitObjective = async ({ objective, directory, sessionID, providerID, modelID, warn }: {
+const fitObjective = async ({ objective, directory, providerID, modelID, warn }: {
   objective: string;
   directory: string;
-  sessionID: string;
   providerID: unknown;
   modelID: unknown;
   warn: (message: string, cause: unknown) => void;
@@ -68,7 +67,6 @@ const fitObjective = async ({ objective, directory, sessionID, providerID, model
         'Write in the same language as the task text.',
       ].join('\n'),
       directory,
-      sessionID,
       preferredProviderID: providerID,
       preferredModelID: modelID,
     });
@@ -102,7 +100,6 @@ export const createSessionGoal = async ({
   const objectiveText = await fitObjective({
     objective: String(objective ?? '').trim(),
     directory,
-    sessionID,
     providerID,
     modelID,
     warn,

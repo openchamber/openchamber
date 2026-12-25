@@ -37,6 +37,7 @@ import {
   logStatus,
   displayTunnelQrCode,
 } from '../cli-output.js';
+import { openChamberDataDir } from '../../server/lib/shared/data-dir.js';
 
 const REMOTE_CLIENTS_FILE_NAME = 'remote-clients.json';
 const PAIRING_SESSIONS_FILE_NAME = 'client-pairing-sessions.json';
@@ -229,9 +230,7 @@ function normalizeServerUrlForConnection(value: string) {
 }
 
 function getOpenChamberDataDir() {
-  return process.env.OPENCHAMBER_DATA_DIR
-    ? path.resolve(process.env.OPENCHAMBER_DATA_DIR)
-    : path.join(os.homedir(), '.config', 'openchamber');
+  return openChamberDataDir();
 }
 
 function createConnectUrlCommand({ serveCommand }: ConnectUrlDependencies) {

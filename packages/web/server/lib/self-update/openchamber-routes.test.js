@@ -109,7 +109,6 @@ const createApp = ({
     cliEntry: '/opt/openchamber/bin/cli.js',
     modelsDevApiUrl: 'https://models.example.test',
     modelsMetadataCacheTtl: 0,
-    readSettingsFromDiskMigrated: vi.fn(),
     fetchFreeZenModels: vi.fn(),
     desktopUpdater,
     getOpenCodeCompatibility: vi.fn(async () => ({ version: openCodeVersion })),

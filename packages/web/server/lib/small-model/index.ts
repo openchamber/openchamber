@@ -1,7 +1,6 @@
 import fs from 'fs';
 import net from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
-import os from 'os';
 import path from 'path';
 import type { JsonValue, ModelInfo } from '@opencode/client';
 import type { SmallModelRef } from './client.js';
@@ -19,6 +18,7 @@ import {
   listModelInfos,
   listProviderInfos,
 } from './client.js';
+import { openChamberDataDir } from '../shared/data-dir.js';
 
 const DEFAULT_TIMEOUT_MS = 60_000;
 
@@ -36,7 +36,6 @@ export interface GenerationOptions {
   timeoutMs?: unknown;
   signal?: AbortSignal | undefined;
   onOverflow?: 'truncate' | 'error';
-  sessionID?: string | undefined;
 }
 
 export interface ModelLimits {
@@ -113,12 +112,7 @@ export const setUnavailableRetryDelaysForTest = (delays = UNAVAILABLE_RETRY_DELA
   unavailableRetryDelaysMs = delays;
 };
 
-const OPENCHAMBER_SETTINGS_FILE = path.join(
-  process.env.OPENCHAMBER_DATA_DIR
-    ? path.resolve(process.env.OPENCHAMBER_DATA_DIR)
-    : path.join(os.homedir(), '.config', 'openchamber'),
-  'settings.json',
-);
+const OPENCHAMBER_SETTINGS_FILE = path.join(openChamberDataDir(), 'settings.json');
 
 const readSmallModelSettingsOverride = () => {
   const settings = readMergedSettingsSync({ fs, path, settingsFilePath: OPENCHAMBER_SETTINGS_FILE });
