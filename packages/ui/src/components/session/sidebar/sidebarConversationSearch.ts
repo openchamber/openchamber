@@ -84,7 +84,6 @@ function excludeChildSearchResults<T extends { sessionId: string }>(
   return results.filter((result) => !childIds.has(result.sessionId) && !getIndexedParentId(result.sessionId));
 }
 
-/** One list for every render: the sidebar's rows are built again whenever this value changes. */
 const NO_RESULTS: never[] = [];
 
 export function useExcludeChildSearchResults<T extends { sessionId: string }>(

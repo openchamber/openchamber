@@ -179,7 +179,6 @@ const parseNamespaces = (
   return Object.fromEntries(parsedEntries);
 };
 
-/** Every send reads the whole history, and parsing it again is only needed when another window changed it. */
 let known: { raw: string; snapshot: InputHistorySnapshot } | null = null;
 
 const readDurableSnapshot = (): InputHistorySnapshot => {

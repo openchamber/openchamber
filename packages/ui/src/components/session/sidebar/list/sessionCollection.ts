@@ -28,7 +28,7 @@ import { isSubagentSession, resolveSessionNestingParentId } from '@/lib/sessionW
 import type { GlobalSessionStructure } from '@/stores/globalSessionStructure';
 import { countSyncPerformance } from '@/sync/performance-diagnostics';
 import type { ProjectSortOrder } from '@/stores/useSessionDisplayStore';
-import { useAfterChatPaint } from './useAfterChatPaint';
+import { useAfterChatPaint } from '@/hooks/useAfterChatPaint';
 import { haveSameSidebarHierarchy, haveSameSidebarStructure } from './sidebarStructureKey';
 import { useSidebarReadsActivityTime } from './useSidebarReadsActivityTime';
 import type { SessionNode } from '../types';

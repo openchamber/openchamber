@@ -110,10 +110,6 @@ const collectWorkSessions = (ref: SidebarWorkRef, context: FactsContext): WorkSe
   return topOf(all);
 };
 
-/**
- * A section asks every work in the list, and most filters read one or two
- * facts, so each fact is worked out when it is first read.
- */
 class WorkFacts implements SidebarWorkFacts {
   readonly kind: SidebarWorkFacts['kind'];
   readonly projectId: string | null;

@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { Action } from 'sonner';
 
 import { OpenCode } from '@opencode/client';
+import { runNextTask } from '@/lib/timing/runNextTask';
 import { installHookTestDom } from '@/components/session/sidebar/test-utils/testDom';
 import { useConnectionRecoveryStore } from '@/components/connection/connectionRecovery';
 import { I18nProvider } from '@/lib/i18n';
@@ -319,7 +320,7 @@ const renderProbe = (props: ProbeProps) => act(() => {
 
 beforeEach(() => {
     dom = installHookTestDom();
-    Object.assign(window, { requestAnimationFrame: (run: () => void) => setTimeout(run, 0), cancelAnimationFrame: clearTimeout });
+    Object.assign(window, { requestAnimationFrame: (run: () => void) => { runNextTask(run); return 0; }, cancelAnimationFrame: () => undefined });
     root = createRoot(dom.container);
     sentCalls.length = 0;
     sendFailure = null;

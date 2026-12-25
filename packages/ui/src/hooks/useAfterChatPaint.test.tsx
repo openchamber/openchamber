@@ -3,7 +3,8 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { create } from 'zustand';
 import { noteServerEvents } from '@/sync/server-event-turn';
-import { installHookTestDom } from '../test-utils/testDom';
+import { installHookTestDom } from '@/components/session/sidebar/test-utils/testDom';
+import { runNextTask } from '@/lib/timing/runNextTask';
 import { useAfterChatPaint } from './useAfterChatPaint';
 
 const useList = create<{ order: string; title: string }>(() => ({ order: 'a', title: 'one' }));
@@ -22,7 +23,7 @@ const List = () => {
   return null;
 };
 
-const nextTask = () => new Promise((resolve) => setTimeout(resolve, 5));
+const nextTask = () => new Promise<void>((resolve) => { runNextTask(resolve); });
 const frames: FrameRequestCallback[] = [];
 const paint = async () => {
   for (const frame of frames.splice(0)) frame(0);

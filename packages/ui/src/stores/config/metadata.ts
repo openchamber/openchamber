@@ -120,7 +120,6 @@ const deriveModelMetadata = (providerId: string, model: ProviderModel): ModelMet
 
 const soleEntries = new WeakMap<ReadonlyMap<string, ModelMetadata>, ReadonlyMap<string, ModelMetadata | null>>();
 
-/** The entry of a model id only one provider lists, and null when several do. */
 const soleEntryByModelId = (metadata: ReadonlyMap<string, ModelMetadata>): ReadonlyMap<string, ModelMetadata | null> => {
     const known = soleEntries.get(metadata);
     if (known) return known;

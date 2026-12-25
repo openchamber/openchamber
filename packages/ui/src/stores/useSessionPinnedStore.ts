@@ -96,7 +96,6 @@ const publishPinnedIds = (): void => {
   if (!sameIds(next, useSessionPinnedStore.getState().ids)) useSessionPinnedStore.setState({ ids: next });
 };
 
-/** Newer records of the same sessions rarely touch a pin, and working the pins out reads every session. */
 const samePins = (left: readonly Session[], right: readonly Session[]): boolean => (
   left === right || (left.length === right.length && left.every((session, index) => {
     const other = right[index];

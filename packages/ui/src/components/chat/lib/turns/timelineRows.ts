@@ -267,10 +267,6 @@ type SettledRows = {
 
 const settledRows = new WeakMap<TurnEntry, SettledRows>();
 
-/**
- * Rows of a turn that is no longer worked on depend on nothing live, so a tool
- * arriving in the last turn does not walk the parts of every turn above it.
- */
 const turnRowsOnce = (entry: TurnEntry, options: TimelineRowsOptions, heldKeys: readonly string[]): TimelineRow[] => {
     if (heldKeys.length > 0 || isWorkInView(entry)) return turnRows(entry, options, heldKeys);
     const { expandedTurns, showReasoningTraces, keepNotes = false } = options;

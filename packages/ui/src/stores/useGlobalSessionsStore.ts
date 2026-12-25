@@ -7,8 +7,8 @@ import type { Session } from '@/lib/opencode/model';
 import { opencodeClient } from '@/lib/opencode/client';
 import { addUnlistedLiveSessions, applySpaceHeadMarks, filterManagedChatsForRuntime, listGlobalSessionPages, readClippedMachineHeads, readGlobalHead, reconcileGlobalList, sessionHeadMutations, splitGlobalSessionsByArchived, type SessionPageLister } from '@/stores/globalSessions';
 import type { NodeMark } from '@/lib/locations/nodes-store';
-import { getReviewTransferDirection, type ReviewTransferDirection } from '@/lib/reviewFlow';
-import { getOriginalSessionID, getReviewSessionID } from '@/lib/sessionReviewMetadata';
+import type { ReviewTransferDirection } from '@/lib/reviewFlow';
+import { buildReviewTransferMap, touchesReviewLinks } from './globalSessionReviewLinks';
 import { normalizePath } from '@/lib/pathNormalization';
 import { raiseSessionOrderingBaselines } from '@/sync/session-ordering';
 import { mapWithConcurrency } from '@/lib/concurrency';
@@ -515,8 +515,6 @@ const applySessionMutations = (
     mutation.type === 'upsert' ? mutation.session.id : mutation.sessionId
   )));
   let nextEntityById: Map<string, Session> | null = null;
-  // Most batches only bring newer records of listed sessions. Who is listed and
-  // in which order stays, so none of it is worked out again for every session.
   const membersKept = mutations.every((mutation) => {
     if (mutation.type === 'remove') return false;
     const listed = state.entityById.get(mutation.session.id);
@@ -593,9 +591,7 @@ const applySessionMutations = (
   );
   const nextActiveSessions = activeChanged ? listOf(state.activeSessions, activeIds, activeAdditions) : state.activeSessions;
   const nextArchivedSessions = archivedChanged ? listOf(state.archivedSessions, archivedIds, archivedAdditions) : state.archivedSessions;
-  const reviewLinksKept = nextActiveSessions === state.activeSessions || (membersKept && structureMutations.every(({ previous, next }) => (
-    !(previous && getReviewTransferDirection(previous)) && !(next && getReviewTransferDirection(next))
-  )));
+  const reviewLinksKept = nextActiveSessions === state.activeSessions || (membersKept && !touchesReviewLinks(structureMutations));
   const nextStructure = applyGlobalSessionStructureMutations(state.structure, structureMutations);
 
   return {
@@ -616,21 +612,6 @@ const applySessionMutations = (
     ...revisionPatch,
   };
 };
-
-const buildReviewTransferMap = (sessions: Session[]): Map<string, ReviewTransferDirection> => {
-  const next = new Map<string, ReviewTransferDirection>()
-  const activeIds = new Set(sessions.map((s) => s.id))
-  for (const session of sessions) {
-    const direction = getReviewTransferDirection(session)
-    if (!direction) continue
-    const targetSessionId = direction === 'review-to-original'
-      ? getOriginalSessionID(session)
-      : getReviewSessionID(session)
-    if (!targetSessionId || !activeIds.has(targetSessionId)) continue
-    next.set(session.id, direction)
-  }
-  return next
-}
 
 const buildManagedChatSessionsState = (sessions: Session[], archivedSessions: Session[] = []) => ({
   activeSessions: sessions,

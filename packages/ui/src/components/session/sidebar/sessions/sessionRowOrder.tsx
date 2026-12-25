@@ -50,7 +50,6 @@ export const SessionRowOrderProvider: React.FC<{
   sessionsByIdRef.current = sessionsById;
   const registryRef = React.useRef<SessionRowOrderRegistry | null>(null);
   if (registryRef.current === null) {
-    // Holds every session, and only a selection reads it, so it waits for the first read of each list.
     let lifecycle: { entries: typeof entries; sessions: typeof sessionsById; byId: ReadonlyMap<string, SessionRowLifecycle> } | null = null;
     registryRef.current = {
       getEntries: () => entriesRef.current,

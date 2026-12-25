@@ -314,10 +314,6 @@ export const createSessionOwnershipIndex = (
   };
 };
 
-/**
- * The same owners with each project's sessions in the given order. A project
- * whose sessions kept their order keeps its array, so what is built from it holds.
- */
 export const orderSessionOwnership = (
   ownership: SessionOwnershipIndex,
   orderedSessions: readonly Session[],

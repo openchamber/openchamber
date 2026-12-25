@@ -28,12 +28,12 @@ const assistant = (id: string, parts: Part[], finish?: AssistantMessage['finish'
     return { info, parts };
 };
 
-const turnEntry = (messages: ChatMessageEntry[]): TimelineEntry => {
+const turnEntry = (messages: ChatMessageEntry[], isLastTurn = true): TimelineEntry => {
     const turn = projectTurnRecords([
         { info: { id: 'user', sessionID: 'session', role: 'user', time: { created: 1 } }, parts: [textPart('prompt', 'Explain')] },
         ...messages,
     ]).turns[0]!;
-    return { kind: 'turn', key: `turn:${turn.turnId}`, turn, isLastTurn: true };
+    return { kind: 'turn', key: `turn:${turn.turnId}`, turn, isLastTurn };
 };
 
 const summary: TimelineRowsOptions = { expandedTurns: new Map(), showReasoningTraces: true };
@@ -150,7 +150,7 @@ describe('buildTimelineRows', () => {
         const step = assistant('step', [readPart], 'tool-calls');
         const parts = step.parts;
         Object.defineProperty(step, 'parts', { get: () => { reads += 1; return parts; } });
-        const entry = { ...turnEntry([step, assistant('final', [textPart('answer', 'Done')], 'stop')]), isLastTurn: false } as TimelineEntry;
+        const entry = turnEntry([step, assistant('final', [textPart('answer', 'Done')], 'stop')], false);
         const first = buildTimelineRows([entry], summary, []);
         reads = 0;
         expect(buildTimelineRows([entry], { ...summary, working: true }, first)).toBe(first);

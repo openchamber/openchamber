@@ -276,7 +276,6 @@ const buildLifecycleScopes = (sessions: readonly Session[], hierarchy: SessionHi
   return { hierarchy, roots, childrenByParent };
 };
 
-/** Who is whose child holds for a session set, and one set is ordered again with every rank. */
 const lifecycleScopesOf = (sessions: readonly Session[], hierarchy: SessionHierarchy | undefined): LifecycleScopes => {
   const known = scopesBySessions.get(sessions);
   if (known && known.hierarchy?.rootIds === hierarchy?.rootIds && known.hierarchy?.childrenByParentId === hierarchy?.childrenByParentId) return known;
