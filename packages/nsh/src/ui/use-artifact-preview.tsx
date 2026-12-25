@@ -6,6 +6,7 @@ import type { FileNode } from "@/components/views/files/view/fileViewTypes";
 import { MAX_OFFICE_PREVIEW_BYTES } from "@/lib/fileOpenLimits";
 import { isArchiveFile, isDataFile, isDelimitedTableFile, isOfficePreviewFile } from "@/lib/toolHelpers";
 
+import { openDataFileDocument } from "../host/data-documents";
 import { t } from "../lib/i18n";
 import { ArchiveArtifact } from "./archive-artifact";
 import { BinaryArtifact } from "./binary-artifact";
@@ -133,7 +134,7 @@ export function useArtifactPreview(args: ArtifactPreviewArgs) {
         return <ArchiveArtifact name={file.name} path={file.path} sizeBytes={artifactSize} loadBytes={loadOfficeBytes} actions={binaryFileActions} />;
       }
       if ((isDataFile(file.path) || isDelimitedTableFile(file.path)) && !(artifactSize !== null && artifactSize > maxDataBytes)) {
-        return previewBoundary(<DataFileArtifact name={file.name} path={file.path} sizeBytes={artifactSize} loadBytes={loadDataBytes} actions={binaryFileActions} />);
+        return previewBoundary(<DataFileArtifact name={file.name} path={file.path} sizeBytes={artifactSize} loadBytes={loadDataBytes} openDocument={openDataFileDocument} actions={binaryFileActions} />);
       }
       if (isOfficePreviewFile(file.path) && !officeTooLarge) {
         return previewBoundary(

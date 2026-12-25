@@ -20,6 +20,10 @@ The same script adds a small blocking `openchamber-splash` file to the page. Unt
 
 `scripts/web-package.mjs` bundles `packages/web/src/sw.ts` to `/sw.js` and copies the icons the server's install manifest and push payloads name. Background notifications (Settings, Notifications) register that worker when the user turns them on. React registers it when the page opens. The worker caches nothing.
 
+### Data files on the web
+
+`scripts/web-documents.mjs` bundles packages/ui's `document.worker.ts` and SQLite's WebAssembly beside the app, and `web-package.mjs` names the worker in the page's `openchamber-documents` meta tag. The workbook formula engine stays out of the bundle: workbooks open in the app itself (`src/lib/office-workbook-local.ts`). QuickJS has no WebAssembly and would hold the page while it parses a large file. `src/host/data-documents.ts` therefore reads SQLite, Parquet and CSV files over 10 MB through the `Documents` native module (`ext/openchamber-native/src/documents.rs`), which starts that worker with the first such file. The file and its rows still pass through QuickJS's 256 MB heap: a 30 MB CSV and a 38 MB database open, a 90 MB CSV and a 105 MB database show the "can't be read as data" message, where React opens them. Native builds have no worker: these files show the "can't be read as data" message, because parsing a 12 MB CSV in QuickJS exceeds that heap and stops the app. A page that forbids `'unsafe-eval'` behaves the same way.
+
 ## Layout
 
 | Path | What it holds |

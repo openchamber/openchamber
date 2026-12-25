@@ -55,9 +55,10 @@ const splash = `(() => {
 `;
 const splashFile = `openchamber-splash.${createHash("sha256").update(splash).digest("hex").slice(0, 10)}.js`;
 writeFileSync(join(site, splashFile), splash);
+const documents = execFileSync("bun", [join(dirname(fileURLToPath(import.meta.url)), "web-documents.mjs"), site], { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] }).trim();
 const output = html
   .replace(tag, () => match[1] + encoded + match[3])
-  .replace("</head>", `<script src="${splashFile}"></script>\n</head>`);
+  .replace("</head>", `<script src="${splashFile}"></script>\n<meta name="openchamber-documents" content="${documents}">\n</head>`);
 writeFileSync(index, output);
 if (existsSync(index + ".gz")) writeFileSync(index + ".gz", gzipSync(output));
 if (existsSync(index + ".br")) writeFileSync(index + ".br", brotliCompressSync(output));

@@ -14,6 +14,7 @@ mod desktop;
 mod download;
 mod web_context_window;
 mod dev_tunnel;
+mod documents;
 #[cfg(target_os = "macos")]
 mod drive;
 mod emoji;
@@ -109,6 +110,7 @@ fn native(registry: &mut Registry) {
     registry.module::<Compression>().class::<CompressionCodec>();
     registry.module::<IdbFiles>();
     registry.module::<web_context_window::WebContextWindow>();
+    registry.module::<documents::Documents>();
 }
 
 /// Facts about the native half of the app.

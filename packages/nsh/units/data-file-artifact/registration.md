@@ -33,7 +33,7 @@ import { DataFileArtifactFixture } from "./data-file-artifact";
 
 ## Lifted props
 
-- `openDocument` replaces the unadmitted `documentClient` and `dataFiles` modules. The owner reads the selected file via `loadBytes`, uses the format indicated by its path, and resolves to a delimited/Parquet table or an open SQLite document. The SQLite handle owns the WAL flag, identifier quoting for `selectAll`, sorted query construction, the row cap, and release. The view passes ordered columns, sort, query and an abort signal. The binary fallback remains available when there is no adapter.
+- `openDocument` (`src/host/data-documents.ts` in the app) replaces the unadmitted `documentClient` and `dataFiles` modules. The owner reads the selected file via `loadBytes`, uses the format indicated by its path, and resolves to a delimited/Parquet table or an open SQLite document. The SQLite handle owns the WAL flag, identifier quoting for `selectAll`, sorted query construction, the row cap, and release. The view passes ordered columns, sort, query and an abort signal. The binary fallback remains available when there is no adapter.
 - `defaultQueryOpen` opens the query editor as part of the panel's initial state. The default matches React.
 
 ## Needs from other units
