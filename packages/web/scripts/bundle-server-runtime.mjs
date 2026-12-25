@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseAst, transformWithEsbuild } from 'vite';
 
 export const RUNTIME = 'runtime.js';
@@ -73,14 +73,16 @@ async function findExternalModules(serverRoot, hostSources) {
 
 async function traceToSources(map, serverRoot) {
   const modules = new Map();
-  for (const source of map.sources) {
-    const file = path.resolve(serverRoot, source ?? '');
-    if (!file.startsWith(serverRoot + path.sep) || modules.has(file)) continue;
+  const sources = map.sources.map((source) => source && pathToFileURL(path.resolve(serverRoot, source)).href);
+  for (const source of sources) {
+    if (!source || modules.has(source)) continue;
+    const file = fileURLToPath(source);
+    if (!file.startsWith(serverRoot + path.sep)) continue;
     const text = await fs.readFile(`${file}.map`, 'utf8').catch((error) => (error?.code === 'ENOENT' ? null : Promise.reject(error)));
-    if (text !== null) modules.set(file, JSON.parse(text));
+    if (text !== null) modules.set(source, JSON.parse(text));
   }
-  const traced = remapping({ ...map, sourceRoot: `${serverRoot}/` }, (file) => modules.get(path.normalize(file)) ?? null, { excludeContent: true });
-  traced.sources = traced.sources.map((source) => source && path.relative(serverRoot, source).split(path.sep).join('/'));
+  const traced = remapping({ ...map, sources, sourceRoot: undefined }, (source) => modules.get(source) ?? null, { excludeContent: true });
+  traced.sources = traced.sources.map((source) => source && path.relative(serverRoot, fileURLToPath(source)).split(path.sep).join('/'));
   return traced;
 }
 
