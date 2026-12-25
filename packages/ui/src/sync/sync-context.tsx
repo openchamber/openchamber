@@ -67,7 +67,7 @@ import { type DirectoryReadBackoff, recordWatchdogReadFailure, CHILD_SESSION_DIS
 import { listSessionPage } from "./session-page-listing"
 import { enqueueSessionMaterialization } from "./session-materialization-recovery"
 import { statusPollingDirectories, resyncDirectorySessionStatuses, needsSnapshotAfterStatusPoll, getActiveSessionCandidateIds, getLiveSessionCandidateIds, pollMachineStatuses, retireStatusPolls } from "./session-status-recovery"
-import { isDirectoryExternallyViewed, isSessionCacheViewed } from "./viewed-sessions"
+import { isDirectoryExternallyViewed, isSessionCacheViewed, isSessionTextShown } from "./viewed-sessions"
 import { recoverDirectoriesAfterGap, resyncDirectoryAfterReconnect, createUpstreamStreamHandler } from "./session-reconnect-recovery"
 import { resyncBlockingRequestsForActiveDirectory, resyncDetachedChildRequests } from "./blocking-request-recovery"
 import { dormantLocations, wakeDormantLocations } from "./dormant-locations"
@@ -535,9 +535,8 @@ export function SyncProvider(props: {
     const pipeline = createEventPipeline({
       sdk: props.sdk,
       transport: messageStreamTransport,
-      routeDirectory: (directory, payload) => {
-        return resolveDirectoryFromRoutingIndex(routingIndex, directory, payload, childStores)
-      },
+      routeDirectory: (directory, payload) => resolveDirectoryFromRoutingIndex(routingIndex, directory, payload, childStores),
+      isTextShown: (directory, sessionID) => isSessionTextShown(childStores.getChild(directory), directory, sessionID),
       onStreamActivity: () => {
         lastStreamActivityAtRef.current = Date.now()
       },

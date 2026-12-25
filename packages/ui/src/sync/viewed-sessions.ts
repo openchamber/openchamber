@@ -1,8 +1,12 @@
+import type { StoreApi } from "zustand"
 import { isSurfaceAttended } from "@/lib/surfaceAttention"
 import { LOCATION_SCOPED_FORM_SESSION_ID } from "./location-scoped-forms"
 import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore"
 import { markSessionViewed } from "./notification-store"
 import { isSessionUnread } from "./session-unread"
+import type { DirectoryStore } from "./child-store"
+import { sessionMessageSubscribers } from "./session-message-subscribers"
+import { getIndexedParentId } from "./session-children-window"
 import { getImperativeSessionMessageLoader } from "./session-message-loader"
 
 let _activeDirectory = ""
@@ -24,6 +28,22 @@ export function isSessionCacheViewed(directory: string, sessionID: string): bool
     directory === _activeDirectory && sessionID === _activeSession
   ) || (externallyViewedSessions.get(viewedSessionKey(directory, sessionID)) ?? 0) > Date.now()
 }
+
+function isSessionOrAncestorViewed(directory: string, sessionID: string): boolean {
+  const seen = new Set<string>()
+  let current: string | null = sessionID
+  while (current && !seen.has(current)) {
+    if (current === _activeSession || isSessionCacheViewed(directory, current)) return true
+    seen.add(current)
+    current = getIndexedParentId(current)
+  }
+  return false
+}
+
+export const isSessionTextShown = (store: StoreApi<DirectoryStore> | undefined, directory: string, sessionID: string): boolean => (
+  isSessionOrAncestorViewed(directory, sessionID)
+  || (store !== undefined && sessionMessageSubscribers(store)?.has(sessionID) === true)
+)
 
 function pruneExternallyViewedSessions(now = Date.now()) {
   for (const [key, expiresAt] of externallyViewedSessions.entries()) {

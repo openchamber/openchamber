@@ -7,6 +7,7 @@ import type { SeedSessions } from "./session-records"
 import { normalizePath } from "@/lib/pathNormalization"
 import { startSessionLoadPerformanceEvent } from "./session-load-performance"
 import { countSyncPerformance } from "./performance-diagnostics"
+import { sessionMessageSubscribers, type SessionMessageChange } from "./session-message-subscribers"
 import { isFilesystemError } from "@/lib/api/files-errors"
 
 export type DirectoryStore = State & {
@@ -19,38 +20,7 @@ type BlockingRequestSubscribers = WeakMap<StoreApi<DirectoryStore>, Map<string, 
 const permissionSubscribersByStore: BlockingRequestSubscribers = new WeakMap()
 const formSubscribersByStore: BlockingRequestSubscribers = new WeakMap()
 
-type SessionMessageChange = {
-  messagesChanged: boolean
-  reset: boolean
-  partMessageIDs: readonly string[]
-}
-
-type SessionMessageSubscriber = (change: SessionMessageChange) => void
-const messageSubscribersByStore = new WeakMap<StoreApi<DirectoryStore>, Map<string, Set<SessionMessageSubscriber>>>()
 const pendingPartChangesByStore = new WeakMap<StoreApi<DirectoryStore>, Map<string, Set<string>>>()
-
-export function subscribeDirectorySessionMessages(
-  store: StoreApi<DirectoryStore>,
-  sessionID: string,
-  listener: SessionMessageSubscriber,
-): () => void {
-  let bySession = messageSubscribersByStore.get(store)
-  if (!bySession) {
-    bySession = new Map()
-    messageSubscribersByStore.set(store, bySession)
-  }
-  let listeners = bySession.get(sessionID)
-  if (!listeners) {
-    listeners = new Set()
-    bySession.set(sessionID, listeners)
-  }
-  listeners.add(listener)
-  return () => {
-    listeners?.delete(listener)
-    if (listeners?.size === 0) bySession?.delete(sessionID)
-    if (bySession?.size === 0) messageSubscribersByStore.delete(store)
-  }
-}
 
 export function markDirectorySessionPartChanged(
   store: StoreApi<DirectoryStore>,
@@ -180,7 +150,7 @@ const notifyChangedSessionMessages = (
   current: State,
   previous: State,
 ): void => {
-  const subscribers = messageSubscribersByStore.get(store)
+  const subscribers = sessionMessageSubscribers(store)
   const pendingParts = pendingPartChangesByStore.get(store)
   pendingPartChangesByStore.delete(store)
   if (!subscribers || subscribers.size === 0) return

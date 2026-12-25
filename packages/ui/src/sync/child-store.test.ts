@@ -8,8 +8,8 @@ import {
   subscribeDirectoryPermissions,
   subscribeDirectoryForm,
   subscribeDirectoryForms,
-  subscribeDirectorySessionMessages,
 } from './child-store';
+import { subscribeDirectorySessionMessages } from './session-message-subscribers';
 import {
   getSyncPerformanceDiagnostics,
   setSyncPerformanceDiagnosticsEnabled,

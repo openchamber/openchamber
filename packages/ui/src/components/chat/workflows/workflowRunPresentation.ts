@@ -10,7 +10,8 @@ import { sendWorkflowRunAction, type WorkflowRunAction } from '@/lib/workflows/a
 import type { WorkflowAgent, WorkflowAgentState, WorkflowRun, WorkflowRunState } from '@/lib/workflows/model';
 import { normalizePath } from '@/lib/pathNormalization';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
-import { subscribeDirectorySessionMessages, type ChildStoreManager } from '@/sync/child-store';
+import { type ChildStoreManager } from '@/sync/child-store';
+import { subscribeDirectorySessionMessages } from '@/sync/session-message-subscribers';
 import { useGlobalBlockingRequestsStore } from '@/sync/global-blocking-requests';
 import { useChildStoreManager } from '@/sync/sync-context';
 

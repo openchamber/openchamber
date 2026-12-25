@@ -99,7 +99,7 @@ async function collect(events: StreamPayload[], expected: number): Promise<{ dir
 }
 
 describe("createEventPipeline", () => {
-  test("publishes a delta burst on one paint without waiting for the ordinary flush timer", async () => {
+  for (const shown of [true, false]) test(`publishes a delta burst on one paint only when it is on screen: ${shown}`, async () => {
     const original = Object.getOwnPropertyDescriptor(globalThis, "window")
     const paints = new Map<number, FrameRequestCallback>()
     Object.defineProperty(globalThis, "window", { configurable: true, value: Object.assign(new EventTarget(), {
@@ -112,15 +112,16 @@ describe("createEventPipeline", () => {
     const ready = new Promise<void>(resolve => { queued = resolve })
     const pipeline = createEventPipeline({
       sdk: createSdk([textDelta("a"), textDelta("b")], queued),
+      isTextShown: () => shown,
       onEvents: (_dir, events) => { received.push(...events.map(describeEvent)) },
       transport: "sse",
     })
     try {
       await ready
       expect(received).toEqual([])
-      expect(paints.size).toBe(1)
+      expect(paints.size).toBe(shown ? 1 : 0)
       paints.get(1)?.(16)
-      expect(received).toEqual(["delta:ab"])
+      expect(received).toEqual(shown ? ["delta:ab"] : [])
     } finally {
       pipeline.cleanup()
       if (original) Object.defineProperty(globalThis, "window", original)
