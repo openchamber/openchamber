@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test"
 import type { Spy } from "bun:test"
 import { GitNetworkOperationRequestError } from "./api/types"
 import type { GitAPI, GitStatus } from "./api/types"
-import { generateCommitMessage, getGitStatus, resolveGitRepositoryPrefix, stageGitFile, stageGitFiles, unstageGitFile, unstageGitFiles } from "./gitApi"
+import { generateCommitMessage, getCommitFileDiff, getGitStatus, resolveGitRepositoryPrefix, stageGitFile, stageGitFiles, unstageGitFile, unstageGitFiles } from "./gitApi"
 import { switchRuntimeEndpoint } from "./runtime-switch"
 
 const status: GitStatus = {
@@ -33,6 +33,19 @@ const withRuntimeGit = async (git: Partial<GitAPI>, callback: () => Promise<void
     }
   }
 }
+
+test("a renamed file in a commit is asked for under its old path too", async () => {
+  let previous: string | undefined
+  await withRuntimeGit({
+    getCommitFileDiff: async (_directory, _hash, path, isBinary, previousPath) => {
+      previous = previousPath
+      return { original: "", modified: "", path, isBinary }
+    },
+  }, async () => {
+    await getCommitFileDiff("/repo", "abc123", "new/shot.png", true, "old/shot.png")
+  })
+  expect(previous).toBe("old/shot.png")
+})
 
 describe("resolveGitRepositoryPrefix", () => {
   test("asks the runtime git API when one is registered", async () => {

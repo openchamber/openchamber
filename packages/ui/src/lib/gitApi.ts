@@ -892,7 +892,7 @@ export async function getCommitFileDiff(
   previousPath?: string,
 ): Promise<import('./api/types').CommitFileDiffResponse> {
   const runtime = getRuntimeGit();
-  if (runtime) return runtime.getCommitFileDiff ? runtime.getCommitFileDiff(directory, hash, filePath, isBinary) : unsupportedByRuntime('getCommitFileDiff');
+  if (runtime) return runtime.getCommitFileDiff ? runtime.getCommitFileDiff(directory, hash, filePath, isBinary, previousPath) : unsupportedByRuntime('getCommitFileDiff');
   return gitHttp.getCommitFileDiff(directory, hash, filePath, isBinary, previousPath);
 }
 
