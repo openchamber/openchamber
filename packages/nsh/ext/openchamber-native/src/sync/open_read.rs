@@ -18,6 +18,15 @@ pub(super) async fn read_again(session: String) {
     }
 }
 
+/// The whole history takes several frames to lay out. When it arrives just before the saved rows are drawn,
+/// those frames show nothing, so it waits for them, but not for long: a hidden window draws no frame.
+async fn preview_frame(current: impl Fn() -> bool) {
+    for _ in 0..30 {
+        if !current() || with_store(|store| store.preview_awaits_frame()) != Some(true) { return; }
+        timer(std::time::Duration::from_millis(4)).await;
+    }
+}
+
 fn open_read() -> Option<impl Future<Output = ()>> {
     let Some((server, session, revision, ticket, plan)) = with_store(|store| {
         let session = store.chat.transcript.as_ref()?.session.clone();
@@ -46,6 +55,7 @@ fn open_read() -> Option<impl Future<Output = ()>> {
             if !current() { return; }
             result = history_tail::read_window(server.clone(), &session, &plan, current).await;
         }
+        if result.is_ok() { preview_frame(current).await; }
         let changed = with_store(|store| store.apply_open_window(&session, revision, ticket, plan, result));
         match changed {
             Some(Ok(true)) => Drain { changed_from: Some(0), ..Drain::default() }.publish(),

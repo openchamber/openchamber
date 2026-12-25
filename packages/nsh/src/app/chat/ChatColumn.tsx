@@ -215,7 +215,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
     transcript.dispose();
   });
 
-  keepSavedHistory({ data, transcript, opened, loaded, sessionId: () => props.sessionId, directory: () => props.directory });
+  keepSavedHistory({ data, transcript, opened, loaded, sessionId: () => props.sessionId, directory: () => props.directory, findingPlace: entry.findingPlace, needsHistory: entry.needsHistory });
   const load = createSessionLoadState({ data, loaded, spaceStopped, sessionId: () => props.sessionId });
   effect(() => {
     const current = opened();

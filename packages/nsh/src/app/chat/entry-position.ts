@@ -45,6 +45,7 @@ export function createEntryPosition(input: {
   let linkShowing: MessageLink | null = null;
   let olderRequest: { sessionId: string; result: Promise<void> } | null = null;
   const findingPlace = signal(false);
+  const needsHistory = signal(false);
   let waitTimer: ReturnType<typeof setTimeout> | undefined;
 
   const showRows = () => {
@@ -126,7 +127,11 @@ export function createEntryPosition(input: {
   };
 
   const openLink = (link: MessageLink, current: Entry, cacheOnly: boolean) => {
-    if (linkShowing === link || (cacheOnly && link.messageId !== null && transcript.rowOfMessage(link.messageId) < 0)) return;
+    if (linkShowing === link) return;
+    if (cacheOnly && link.messageId !== null && transcript.rowOfMessage(link.messageId) < 0) {
+      needsHistory.set(true);
+      return;
+    }
     linkShowing = link;
     current.taken = true;
     void showLinkedMessage(link, current).finally(() => {
@@ -186,6 +191,7 @@ export function createEntryPosition(input: {
     if (remembered && !found) {
       if (current.older === "reading") return;
       if (cacheOnly) {
+        needsHistory.set(true);
         void view.endPosition();
         return;
       }
@@ -203,12 +209,14 @@ export function createEntryPosition(input: {
   return {
     sessionId: () => entry?.sessionId ?? null,
     findingPlace,
+    needsHistory,
     enter(sessionId: string) {
       leave();
       showRows();
       beginSessionVisit(sessionId);
       entry = { sessionId, key: sessionScrollKey(sessionId, input.directory()), decided: false };
       findingPlace.set(true);
+      needsHistory.set(false);
     },
     keepPlace,
     showAtEnd,

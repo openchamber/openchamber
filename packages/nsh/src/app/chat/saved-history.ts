@@ -18,6 +18,8 @@ export function keepSavedHistory(input: {
   loaded: Accessor<boolean>;
   sessionId: () => string | null;
   directory: () => string | null;
+  findingPlace: Accessor<boolean>;
+  needsHistory: Accessor<boolean>;
 }): void {
   const { data, transcript, opened, loaded } = input;
   effect(() => {
@@ -45,6 +47,21 @@ export function keepSavedHistory(input: {
     pendingSave ??= { sessionId, timer: setTimeout(flushSave, CACHE_WRITE_DELAY_MS) };
   });
   cleanup(flushSave);
+  effect(() => {
+    const sessionId = input.sessionId();
+    if (!sessionId || !data.opened().cacheOnly || transcript.rows().length === 0) return;
+    if (input.needsHistory()) {
+      persisted.shown(sessionId);
+      return;
+    }
+    if (input.findingPlace()) return;
+    let drawn: ReturnType<typeof setTimeout> | undefined;
+    const frame = requestAnimationFrame(() => { drawn = setTimeout(() => persisted.shown(sessionId), 0); });
+    return () => {
+      cancelAnimationFrame(frame);
+      clearTimeout(drawn);
+    };
+  });
   effect(() => {
     const sessionId = input.sessionId();
     if (!sessionId || opened() !== sessionId) return;

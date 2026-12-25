@@ -302,6 +302,7 @@ struct HistoryPaging {
     revert_pending: bool,
     older_cursor: Option<String>,
     preview_ids: HashSet<String>,
+    preview_shown: bool,
     failure: Option<PageError>,
     loading_older: bool,
     tail_requested: u64,
@@ -503,10 +504,16 @@ impl Data {
         let Some(messages) = model::preview::decode(&bytes).filter(|messages| !messages.is_empty()) else { return false };
         with_store(|store| {
             store.chat.paging.preview_ids = messages.iter().map(|message| message.id().to_owned()).collect();
+            store.chat.paging.preview_shown = false;
             if let Some(transcript) = store.chat.transcript.as_mut() { transcript.merge(messages); }
         });
         Drain { changed_from: Some(0), ..Drain::default() }.publish();
         true
+    }
+
+    /// A frame with the rows of `seed_cached_history` is out, so the server's history may take their place.
+    pub fn cached_history_shown(session: String, _cx: &mut ModuleCx) {
+        with_store(|store| store.preview_shown(&session));
     }
 
     /// Reads the end of a session likely to be opened next, so that opening it shows its history at once.
@@ -1768,6 +1775,14 @@ impl Store {
         Some(ReadPlan::new(self.chat.transcript.as_ref()?, self.chat.history_ready, &self.chat.paging.coverage, self.chat.paging.streamed.epoch()))
     }
 
+    fn preview_shown(&mut self, session: &str) {
+        if self.chat.transcript.as_ref().is_some_and(|open| open.session == session) { self.chat.paging.preview_shown = true; }
+    }
+
+    fn preview_awaits_frame(&self) -> bool {
+        !self.chat.paging.preview_ids.is_empty() && !self.chat.paging.preview_shown
+    }
+
     fn drop_persisted_preview(&mut self) -> bool {
         let cached = std::mem::take(&mut self.chat.paging.preview_ids);
         if cached.is_empty() { return false; }
@@ -2115,6 +2130,20 @@ mod tests {
         assert!(!super::finish_project_sessions(current_revision, Default::default(), Ok(vec![])));
         assert!(global::<super::Sessions>().get_untracked().loaded);
         STORE.with(|slot| *slot.borrow_mut() = None);
+    }
+
+    #[test]
+    fn a_servers_history_waits_for_a_frame_only_while_saved_rows_have_had_none() {
+        let mut store = store_with_open("open");
+        assert!(!store.preview_awaits_frame(), "without saved rows there is nothing to wait for");
+        store.chat.paging.preview_ids.insert("saved".into());
+        store.preview_shown("left");
+        assert!(store.preview_awaits_frame(), "another chat's frame shows none of these rows");
+        store.preview_shown("open");
+        assert!(!store.preview_awaits_frame());
+        store.chat.paging.preview_shown = false;
+        store.drop_persisted_preview();
+        assert!(!store.preview_awaits_frame());
     }
 
     #[test]

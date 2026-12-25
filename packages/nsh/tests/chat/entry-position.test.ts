@@ -94,3 +94,39 @@ test("a chat left again before its place settled keeps the place it had", async 
   entry.rememberPosition();
   expect(readSessionScrollPosition(key)).toEqual(place);
 });
+
+test("only a chat left at a place its saved rows lack needs the server's history to show", () => {
+  const needs = (sessionId: string, savedAt: number) => {
+    rememberOutgoingSessionScrollPosition(sessionScrollKey(sessionId, "/one"), false, { rowKey: "t:a1:text", messageId: "a1", offsetTop: 40 });
+    const entry = createEntryPosition({
+      data: { sessions: () => [], opened: () => ({ session: sessionId, loaded: true, cacheOnly: true }) },
+      transcript: {
+        rows: () => answer,
+        running: () => false,
+        unreadReply: () => null,
+        indexOfRowKey: () => 0,
+        indexOfAnchor: () => savedAt,
+        rowOfMessage: () => -1,
+        firstMessageId: () => undefined,
+        scrollToEnd: () => undefined,
+      },
+      sessionId: () => sessionId,
+      directory: () => "/one",
+      view: () => ({
+        atEnd: () => true,
+        anchor: () => null,
+        holdAnchor: () => undefined,
+        scrollToRow: () => undefined,
+        endPosition: async () => ({ index: 0, offset: 0 }),
+      }),
+      hasLayout: () => true,
+      hasOlder: () => false,
+      loaded: () => true,
+    });
+    entry.enter(sessionId);
+    entry.show();
+    return entry.needsHistory();
+  };
+  expect(needs("ses_saved_place", 0)).toBe(false);
+  expect(needs("ses_older_place", -1)).toBe(true);
+});

@@ -68,6 +68,9 @@ export const persistedTranscript = {
       console.warn("[history] The saved transcript is unavailable:", error);
     }
   },
+  shown(sessionId: string): void {
+    Data.cachedHistoryShown(sessionId);
+  },
   async save(sessionId: string): Promise<void> {
     const key = keyOf(sessionId);
     try {
