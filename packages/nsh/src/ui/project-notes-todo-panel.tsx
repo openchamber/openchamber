@@ -100,7 +100,7 @@ export function ProjectNotesTodoPanel(props: ProjectNotesTodoPanelProps) {
   const searchFocus = signal(0);
   const openEntry = signal<OpenEntry | null>(null);
   const planGeneration = signal(0);
-  const contextId = () => createProjectIdFromPath(props.projectRef?.path.trim() ?? "");
+  const contextId = computed(() => createProjectIdFromPath(props.projectRef?.path.trim() ?? ""));
   const memoryVisible = () => memoryEnabled() && !props.memoryDisabledByServer;
   const activeTab = computed((): KnowledgeTab => {
     const tab = storedTab();
