@@ -125,6 +125,7 @@ const PULL_KEYS = {
 } as const;
 const NOOP = () => undefined;
 const META = "text-[12.5px] leading-[18px]";
+const DISCOVERY_TEXT = `${META} max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]`;
 const trackerOf = (tab: Tab | undefined) => tab?.startsWith("tracker:") ? tab.slice(8) : null;
 const part = (id: string | undefined, suffix: string) => id ? `${id}-${suffix}` : undefined;
 
@@ -191,8 +192,8 @@ function Discovery(props: { board: SourceBoardProps; banner?: boolean }) {
       testID={part(board.testID, props.banner ? "discovery-banner" : "discovery")}
       accessibilityLiveRegion="polite"
       class={props.banner
-        ? `shrink-0 flex-row items-center gap-2 px-3 py-2 text-muted-foreground ${META}`
-        : `flex-1 items-center justify-center gap-3 px-6 text-muted-foreground ${META}`}
+        ? `shrink-0 flex-row items-center gap-2 px-3 py-2 text-muted-foreground ${DISCOVERY_TEXT}`
+        : `flex-1 items-center justify-center gap-3 px-6 text-muted-foreground ${DISCOVERY_TEXT}`}
     >
       {missing ? <>
         <Text class="text-center">{t(board.projects?.length ? "sourceBoard.empty.noSource" : "sourceBoard.empty.noProjects")}</Text>
@@ -270,8 +271,8 @@ function boardSlot<T extends object>(read: () => T | null | undefined, render: (
 }
 
 function PinnedDiscoveryError(props: { retry?: () => void }) {
-  return <View accessibilityLiveRegion="polite" class={`items-center justify-center gap-3 p-4 text-muted-foreground ${META}`}>
-    <Text>{t("gitView.empty.discoverFailed")}</Text>
+  return <View accessibilityLiveRegion="polite" class={`items-center justify-center gap-3 p-4 text-muted-foreground ${DISCOVERY_TEXT}`}>
+    <Text class="text-center">{t("gitView.empty.discoverFailed")}</Text>
     <Button size="sm" variant="outline" label={t("gitView.empty.retryDiscovery")} onPress={props.retry} />
   </View>;
 }
