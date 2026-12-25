@@ -32,8 +32,7 @@ import type { OpenCodeTrust, OpenCodeTrustAnswer } from '../opencode-trust/index
 import type { createHiddenSessionRegistry } from './hidden-sessions.js';
 import type { createMcpOAuthSignIn } from './mcp-oauth.js';
 import type { createGlobalMessageStreamHub } from '../event-stream/global-hub.js';
-import { readStoredSessionState, withoutRetiredMetadataKeys, withStoredSessionState } from './stored-session-state.js';
-import type { StoredSessionState } from './stored-session-state.js';
+import { readStoredSessionState, withoutRetiredMetadataKeys, withStoredSessionState, type StoredSessionState } from './stored-session-state.js';
 import type { UnreadBaselineOverlay } from '../openchamber-sessions/unread-baseline.js';
 import type { MergedSessionList } from '../upstreams/session-index.js';
 import { isOwnOriginRequest, withoutOwnOriginQuery } from '../upstreams/own-origin.js';

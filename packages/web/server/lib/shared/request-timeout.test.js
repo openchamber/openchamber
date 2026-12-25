@@ -1,54 +1,52 @@
-import { createHook } from 'node:async_hooks';
 import http from 'node:http';
 import { afterEach, describe, expect, it } from 'vitest';
 import { withoutBodyTimeout } from './request-timeout.js';
 
 const cleanups = [];
-
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
-const openStream = async (init) => {
+const startStreamServer = async () => {
   const server = http.createServer((_req, res) => {
     res.writeHead(200, { 'content-type': 'text/event-stream' });
     res.write(':ready\n\n');
-    cleanups.push(() => res.end());
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   cleanups.push(() => new Promise((resolve) => { server.close(resolve); server.closeAllConnections(); }));
-  const controller = new AbortController();
-  const response = await fetch(`http://127.0.0.1:${server.address().port}/`, init({ signal: controller.signal }));
-  const reader = response.body.getReader();
-  cleanups.push(() => reader.cancel().catch(() => {}));
-  return { text: new TextDecoder().decode((await reader.read()).value) };
+  return `http://127.0.0.1:${server.address().port}/`;
 };
 
-const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-/** Timer callbacks Node ran while an open stream carried nothing. */
-const timersWhileIdle = async (init) => {
-  const timers = new Set();
-  let fired = 0;
-  const hook = createHook({
-    init: (id, type) => { if (type === 'Timeout') timers.add(id); },
-    before: (id) => { if (timers.has(id)) fired += 1; },
-  }).enable();
-  cleanups.push(() => hook.disable());
-  const { text } = await openStream(init);
-  expect(text).toBe(':ready\n\n');
-  await wait(1200);
-  fired = 0;
-  await wait(2600);
-  return fired - 1;
+const recordDispatches = () => {
+  const dispatcher = [Symbol.for('undici.globalDispatcher.2'), Symbol.for('undici.globalDispatcher.1')]
+    .map((key) => globalThis[key])
+    .find(Boolean);
+  const dispatch = dispatcher.dispatch;
+  const seen = [];
+  dispatcher.dispatch = function record(options, handler) {
+    seen.push(options);
+    return dispatch.call(this, options, handler);
+  };
+  cleanups.push(() => { dispatcher.dispatch = dispatch; });
+  return seen;
 };
 
 describe.skipIf(process.versions.bun)('withoutBodyTimeout', () => {
-  it('lets an open stream sit without waking the process', async () => {
-    expect(await timersWhileIdle(withoutBodyTimeout)).toBeLessThanOrEqual(0);
-  });
+  it('opens a real stream with no body timer and keeps the wait for headers bounded', async () => {
+    const url = await startStreamServer();
+    await (await fetch(url)).body.cancel();
+    const seen = recordDispatches();
+    const controller = new AbortController();
+    const headers = { accept: 'text/event-stream' };
 
-  it('saves the ticks a plain request keeps running', async () => {
-    expect(await timersWhileIdle((init) => init)).toBeGreaterThan(2);
+    const response = await fetch(url, withoutBodyTimeout({ headers, signal: controller.signal }));
+    const reader = response.body.getReader();
+    expect(new TextDecoder().decode((await reader.read()).value)).toBe(':ready\n\n');
+    expect(seen).toHaveLength(1);
+    expect(seen[0].bodyTimeout).toBe(0);
+    expect(seen[0].headersTimeout).not.toBe(0);
+
+    controller.abort();
+    await expect(reader.read()).rejects.toThrow();
   });
 });

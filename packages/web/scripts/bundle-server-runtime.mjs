@@ -8,7 +8,6 @@ export const RUNTIME = 'runtime.js';
 export const BUNDLED_RUNTIME = 'bundle.js';
 export const generatedChunk = /^bundle-[a-z0-9]+\.js(?:\.map)?$/i;
 
-// Babel's own source map chaining, reached through the declared dependency.
 const remapping = createRequire(createRequire(import.meta.url).resolve('@babel/core'))('@jridgewell/remapping');
 const WEB_SERVER_PREFIX = '@openchamber/web/server/';
 const nonAscii = /[^\x00-\x7f]/;
@@ -72,7 +71,6 @@ async function findExternalModules(serverRoot, hostSources) {
   return external;
 }
 
-/** The bundler sees emitted modules, so its map stops at them. Their own maps lead on to the TypeScript, and keep its text. */
 async function traceToSources(map, serverRoot) {
   const modules = new Map();
   for (const source of map.sources) {
@@ -86,11 +84,6 @@ async function traceToSources(map, serverRoot) {
   return traced;
 }
 
-/**
- * Joins the server's modules into a few files beside `runtime.js` and points `index.js` at them.
- * `hostSources` is the code of a process that imports server modules directly and runs the server
- * as well: those modules stay separate files, so both sides share one copy of their state.
- */
 export async function bundleServerRuntime(requestedRoot, hostSources = []) {
   const serverRoot = await fs.realpath(requestedRoot);
   const entry = path.join(serverRoot, 'index.js');
