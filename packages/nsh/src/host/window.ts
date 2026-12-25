@@ -7,6 +7,7 @@ import { Capacitor } from "./capacitor/core";
 import { namedNodeMap } from "./attributes";
 import { type FocusedField, focusedField } from "./focus";
 import { openExternal } from "./open";
+import { pageHasFocus } from "./page";
 import { desktopWindowsAvailable as desktopAvailable } from "./desktop-windows";
 
 export type HostListener = ((event: Event) => void) | { handleEvent(event: Event): void };
@@ -541,7 +542,7 @@ if (!installed && platform.os === "web") {
     inputModality();
     untracked(mediaChanged);
   });
-  Object.defineProperty(document, "hasFocus", { value: () => untracked(focused), configurable: true });
+  Object.defineProperty(document, "hasFocus", { value: () => pageHasFocus() ?? untracked(focused), configurable: true });
   let webFocused = untracked(focused);
   effect(() => {
     const next = focused();

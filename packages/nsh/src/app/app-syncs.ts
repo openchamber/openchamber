@@ -5,6 +5,7 @@ import { useGuestCatalogSync } from "@/hooks/useGuestCatalogSync";
 import { useGuestMarksSync } from "@/hooks/useGuestMarksSync";
 import { useIntegrationCatalogPrefetch } from "@/hooks/useIntegrationCatalogPrefetch";
 import { useLimitFailoverNotices } from "@/hooks/useLimitFailoverNotices";
+import { usePushVisibilityBeacon } from "@/hooks/usePushVisibilityBeacon";
 import { useQuotaProviderSync } from "@/hooks/useQuotaProviderSync";
 import { useRelayLimitToast } from "@/hooks/useRelayLimitToast";
 import { useConfigStore } from "@/stores/useConfigStore";
@@ -18,6 +19,7 @@ export function startAppSyncs(kind: AppSyncsKind, runtimeEpoch: () => number): v
     useHook(useQuotaProviderSync);
     useHook(useGuestCatalogSync);
     useHook(useGuestMarksSync);
+    useHook(() => usePushVisibilityBeacon());
     if (kind === "panel") return;
     useHook(useBrowserProviderSync);
     if (kind === "phone") return;

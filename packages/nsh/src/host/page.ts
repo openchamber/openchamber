@@ -37,6 +37,14 @@ declare global {
   var Notification: PageNotification | undefined;
 }
 
+type FocusedPage = { readonly document?: { hasFocus(): boolean } };
+
+export function pageHasFocus(): boolean | undefined {
+  // SAFETY: NSH declares no DOM; on the web the app's frame has the page's window as its parent, and the page's document is a real one.
+  const page = window.parent as FocusedPage | undefined;
+  return page?.document?.hasFocus();
+}
+
 export function appPage(): Pick<typeof globalThis, "location" | "navigator" | "Notification"> {
   return platform.os === "web" ? window.parent ?? globalThis : globalThis;
 }

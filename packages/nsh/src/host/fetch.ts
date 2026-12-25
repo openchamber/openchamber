@@ -59,6 +59,9 @@ async function bridged(route: ServerRoute, input: FetchInput, init: RequestInit 
   const initNamesSignal = init !== undefined && "signal" in init;
   const signal = initNamesSignal ? (init.signal ?? null) : input instanceof Request ? input.signal : null;
   if (signal?.aborted) throw aborted(signal);
+  if (init?.keepalive && platform.os === "web" && (!runtimeBase || sameOriginPath(runtimeBase, origin) !== null)) {
+    return hostFetch(input, init);
+  }
   const method = request.method.toUpperCase();
   const headers: Array<{ name: string; value: string }> = [];
   const explicitBase = runtimeBase || (origin && origin !== IN_APP_ORIGIN ? origin : "");
