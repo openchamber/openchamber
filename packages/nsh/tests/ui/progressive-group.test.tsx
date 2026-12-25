@@ -25,6 +25,11 @@ describe("StaticToolRow", () => {
     });
   }
 
+  test("a row is 36 px high on a touch phone, as in React", async () => {
+    const app = await openUnit("progressive-group", { platform: "ios", width: 390 });
+    expect(app.layout("id:progressive-group-read")?.height).toBe(36);
+  });
+
   test("a read group lists each file relative to the directory and opens it at its offset", async () => {
     const app = await openUnit("progressive-group");
     const file = app.accessibility("id:progressive-group-read-file-/Users/dev/app/README.md");

@@ -26,6 +26,14 @@ describe("Session notices and reports", () => {
     });
   }
 
+  test("on a touch screen a report's row and its Open session button are 36 px high, as in React", async () => {
+    const app = await openUnit("session-notice-block", { platform: "ios", width: 1000, height: 6000 });
+    expect(app.layout("id:report-completed-toggle")?.height).toBe(36);
+    await app.press("id:report-completed-toggle");
+    await app.waitFor("id:report-completed-open");
+    expect(app.layout("id:report-completed-open")?.height).toBe(36);
+  });
+
   test("a pull request notice has an exact destination, a link role and no disclosure", async () => {
     const app = await open();
     const row = "id:notice-pr";

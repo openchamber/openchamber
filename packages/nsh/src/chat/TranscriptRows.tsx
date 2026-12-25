@@ -37,7 +37,7 @@ import { useMobileAppActions } from "../ui/mobile-app-scope";
 import { Icon, type IconName } from "../ui/icon";
 import { PromptOriginLink } from "../ui/prompt-origin-link";
 import { ToolDuration } from "../ui/tool-duration";
-import { toolRowText } from "../ui/tool-row-text";
+import { ROW_ICON_BUTTON_CLASS, ROW_ICON_HIT_SLOP, toolRowText } from "../ui/tool-row-text";
 import { resolveToolIcon, TOOL_ICON_CLASS } from "../ui/tool-presentation";
 import type { ToolPart } from "@/lib/opencode/model";
 import { isExecuteTool, isFileChangeTool, isPatchTool, isShellTool, isSkillTool, isSubagentTool, isTodoWriteTool, subagentAgent, toolDescription } from "@/lib/opencode/tools";
@@ -121,7 +121,7 @@ function SelectionTint(props: { class: string; group: "prompt" | "answer"; selec
 }
 
 const META = "text-[12.5px] leading-[18px]";
-const foldLine = () => `group/fold w-full min-w-0 flex-row items-center gap-1.5 rounded-xl py-1.5 pe-2 ps-px sm:py-1 text-tools-description ${toolRowText()}`;
+const foldLine = () => `group/fold w-full min-w-0 flex-row items-center gap-1.5 rounded-xl py-1.5 pe-2 ps-px sm:py-1 max-[1025px]:pointer-coarse:min-h-9 text-tools-description ${toolRowText()}`;
 
 type ActivityKind = "edit" | "run" | "explore" | "other";
 const GROUP_ICON: Record<ActivityKind, IconName> = { edit: "group-edit", run: "group-run", explore: "group-explore", other: "group-other" };
@@ -367,9 +367,11 @@ export function GroupRow(props: { row: () => Of<"group">; onToggle: () => void; 
           <FoldLabel rowKey={props.row().key} clauses={() => groupClauses(props.row().summary)} />
         </View>
         <If when={props.row().more}>{(more) => (
-          <Text role="button" onPress={() => props.onMore?.()} class={`${toolRowText()} shrink-0 whitespace-nowrap rounded-md px-1 py-1.5 opacity-60 hover:opacity-100 focus-visible:opacity-100 sm:py-1 text-tools-description`}>
-            {more().open ? t("chat.activityGroup.showLess") : t("chat.activityGroup.showEarlier", { count: more().hidden })}
-          </Text>
+          <View role="button" onPress={() => props.onMore?.()} class="shrink-0 flex-row items-center rounded-md px-1 py-1.5 opacity-60 hover:opacity-100 focus-visible:opacity-100 sm:py-1 max-[1025px]:pointer-coarse:min-h-9">
+            <Text class={`${toolRowText()} whitespace-nowrap text-tools-description`}>
+              {more().open ? t("chat.activityGroup.showLess") : t("chat.activityGroup.showEarlier", { count: more().hidden })}
+            </Text>
+          </View>
         )}</If>
       </View>
     </View>
@@ -556,7 +558,7 @@ export function ToolRow(props: {
           props.onToggle();
         } : undefined}
         accessibilityState={row().expandable ? { expanded: row().open } : undefined}
-        class={`min-w-0 flex-1 flex-row items-center gap-1.5 rounded-xl py-1.5 ps-px sm:py-1 ${headerDiffActions() ? "" : "pe-2"} ${toolRowText()}`}
+        class={`min-w-0 flex-1 flex-row items-center gap-1.5 rounded-xl py-1.5 ps-px sm:py-1 max-[1025px]:pointer-coarse:min-h-9 ${headerDiffActions() ? "" : "pe-2"} ${toolRowText()}`}
       >
         <If when={patchEntries()} else={<>
         {glyph()}
@@ -564,7 +566,7 @@ export function ToolRow(props: {
         <If when={fileTarget() && props.directory()}>
           <View role="button" accessibilityLabel={t("chat.toolPart.openFile")}
             onPress={openChangedFile} tooltip={rowTooltip(t("chat.toolPart.openFile"))}
-            class="size-4 shrink-0 items-center justify-center text-tools-icon opacity-60 transition-opacity hover:opacity-100 focus-visible:opacity-100">
+            class={ROW_ICON_BUTTON_CLASS} hitSlop={ROW_ICON_HIT_SLOP}>
             <Icon name="external-link" class="size-3" />
           </View>
         </If>
@@ -625,7 +627,7 @@ export function ReasoningRow(props: { row: () => Of<"reasoning">; onToggle: () =
         accessibilityLabel={t(row().open ? "chat.reasoningTrace.collapseAria" : "chat.reasoningTrace.expandAria")}
         accessibilityState={{ expanded: row().open }}
         onPress={props.onToggle}
-        class={`group/tool w-full min-w-0 flex-row items-center gap-1.5 rounded-xl py-1.5 pe-2 ps-px sm:py-1 ${toolRowText()}`}
+        class={`group/tool w-full min-w-0 flex-row items-center gap-1.5 rounded-xl py-1.5 pe-2 ps-px sm:py-1 max-[1025px]:pointer-coarse:min-h-9 ${toolRowText()}`}
       >
         <RowGlyph icon="brain-ai-3" open={row().open} expandable class="h-3.5 text-tools-icon" />
         <View class="shrink-0 flex-row items-center">

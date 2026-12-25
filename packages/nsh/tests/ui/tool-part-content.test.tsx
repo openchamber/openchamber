@@ -22,6 +22,13 @@ describe("ToolPartContent", () => {
     });
   }
 
+  test("on a touch phone a row is 36 px high and its Open file button 36 px wide, as in React", async () => {
+    const app = await openUnit("tool-part-content", { platform: "ios", width: 390 });
+    expect(app.layout("id:tool-shell-header")?.height).toBe(36);
+    expect(app.layout("id:tool-edit-header")?.height).toBe(36);
+    expect(app.layout("id:tool-edit-quick-open")?.width).toBe(36);
+  });
+
   test("keyboard activation expands the shell and passes the part ID exactly once", async () => {
     const app = await open();
     expect(app.accessibility("id:tool-shell-header")?.role).toBe("button");

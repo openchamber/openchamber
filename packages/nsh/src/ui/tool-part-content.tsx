@@ -28,7 +28,7 @@ import { renderAnimatedPathWithIcon } from "./tool-path-rendering";
 import { getToolIcon } from "./tool-presentation";
 import { phoneSurface } from "../host/phone-surface";
 import { ToolRowBody } from "./tool-row-body";
-import { toolRowText } from "./tool-row-text";
+import { ROW_ICON_BUTTON_CLASS, ROW_ICON_HIT_SLOP, toolRowText } from "./tool-row-text";
 import { ToolDuration } from "./tool-duration";
 import { rowTooltip } from "./row-tooltip";
 import { t } from "../lib/i18n";
@@ -221,7 +221,7 @@ export function ToolPartContent(props: ToolPartContentProps) {
   return (
     <View testID={props.testID} ref={(node) => { row = node; }}>
       <View testID={part("header")} role="button" onPress={activate}
-        class={`group/tool flex-row gap-1.5 rounded-xl pe-2 ps-px py-1.5 sm:py-1 ${multi() ? "flex-wrap items-start" : "items-center"}`}>
+        class={`group/tool flex-row gap-1.5 rounded-xl pe-2 ps-px py-1.5 sm:py-1 max-[1025px]:pointer-coarse:min-h-9 ${multi() ? "flex-wrap items-start" : "items-center"}`}>
         {multi() ? (
           <View class="w-full min-w-0 flex-row flex-wrap items-center gap-x-2 gap-y-0.5">
             <View class="h-5 shrink-0 flex-row items-center gap-1.5">{glyph()}{heading()}</View>
@@ -238,7 +238,7 @@ export function ToolPartContent(props: ToolPartContentProps) {
                 {props.openQuickTarget ? (
                   <View testID={part("quick-open")} role="button" accessibilityLabel={t("chat.toolPart.openFile")}
                     onPress={props.openQuickTarget} tooltip={rowTooltip(<Text>{t("chat.toolPart.openFile")}</Text>)}
-                    class="size-4 shrink-0 items-center justify-center text-tools-icon opacity-60 transition-opacity hover:opacity-100 focus-visible:opacity-100">
+                    class={ROW_ICON_BUTTON_CLASS} hitSlop={ROW_ICON_HIT_SLOP}>
                     <Icon name="external-link" class="size-3" />
                   </View>
                 ) : null}

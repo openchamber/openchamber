@@ -20,7 +20,7 @@ import { MinDurationShineText } from "./min-duration-shine-text";
 import { rowTooltip } from "./row-tooltip";
 import { Text } from "./text";
 import { getToolIcon } from "./tool-presentation";
-import { toolRowText } from "./tool-row-text";
+import { ROW_ICON_BUTTON_CLASS, ROW_ICON_HIT_SLOP, toolRowText } from "./tool-row-text";
 import { Tooltip } from "./tooltip";
 import { TooltipPressable } from "./tooltip-hold";
 
@@ -155,7 +155,7 @@ export function StaticToolRow(props: StaticToolRowProps) {
   };
 
   return (
-    <View testID={props.testID} class="w-full min-w-0 flex-row items-center gap-x-1.5 rounded-xl py-1.5 pe-2 ps-px sm:py-1">
+    <View testID={props.testID} class="w-full min-w-0 flex-row items-center gap-x-1.5 rounded-xl py-1.5 pe-2 ps-px sm:py-1 max-[1025px]:pointer-coarse:min-h-9">
       <View class="h-5 shrink-0 flex-row items-center text-tools-icon">{getToolIcon(props.toolName, presentation())}</View>
       <MinDurationShineText
         active={running()}
@@ -174,7 +174,8 @@ export function StaticToolRow(props: StaticToolRowProps) {
                     testID={part(`image-${entry.path}`)}
                     role="button"
                     accessibilityLabel={t("chat.toolPart.openImageExpanded")}
-                    class="h-4 w-4 shrink-0 items-center justify-center rounded text-tools-icon opacity-60 transition-opacity hover:opacity-100 focus-visible:opacity-100"
+                    class={cx(ROW_ICON_BUTTON_CLASS, "rounded")}
+                    hitSlop={ROW_ICON_HIT_SLOP}
                     onPress={() => details()?.openImage(entry.path)}
                   >
                     <Icon name="fullscreen" class="h-3 w-3" />
