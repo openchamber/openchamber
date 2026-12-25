@@ -206,12 +206,9 @@ const postQuotaAction = async (
   path: string,
   body: QuotaActionBody,
   errors: { timedOut: string; failed: string },
-  { signal, timeoutMs, machine }: { signal?: AbortSignal; timeoutMs: number; machine: string | null },
+  { timeoutMs, machine }: { timeoutMs: number; machine: string | null },
 ): Promise<void> => {
   const controller = new AbortController();
-  const abort = () => controller.abort(new DOMException('The operation was aborted.', 'AbortError'));
-  if (signal?.aborted) abort();
-  else signal?.addEventListener('abort', abort, { once: true });
   const timer = setTimeout(() => controller.abort(new DOMException(errors.timedOut, 'TimeoutError')), timeoutMs);
   let rejectAborted: () => void = () => {};
   const aborted = new Promise<never>((_resolve, reject) => {
@@ -238,7 +235,6 @@ const postQuotaAction = async (
     await Promise.race([readResult(), aborted]);
   } finally {
     clearTimeout(timer);
-    signal?.removeEventListener('abort', abort);
     controller.signal.removeEventListener('abort', rejectAborted);
   }
 };
@@ -248,12 +244,12 @@ export const activateGiftReset = (
   recordId: number,
   resetType: QuotaGiftResetType,
   grantType?: string,
-  { signal, timeoutMs = 30_000, machine = null }: { signal?: AbortSignal; timeoutMs?: number; machine?: string | null } = {},
+  { machine = null }: { machine?: string | null } = {},
 ): Promise<void> => postQuotaAction(
   `/api/quota/${encodeURIComponent(providerId)}/gift-reset/use`,
   { recordId, resetType, grantType },
   { timedOut: 'Gift reset request timed out', failed: 'Failed to activate gift reset' },
-  { signal, timeoutMs, machine },
+  { timeoutMs: 30_000, machine },
 );
 
 export const spendLimitReset = (

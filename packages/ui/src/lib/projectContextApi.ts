@@ -174,14 +174,8 @@ const parseContext = (payload: unknown): ProjectContextData => {
   };
 };
 
-export const fetchProjectContext = async (
-  project: ProjectRef,
-  options: { signal?: AbortSignal } = {},
-): Promise<ProjectContextData> => {
-  const response = await runtimeFetch(basePath(requireProjectId(project)), {
-    cache: 'no-store',
-    signal: options.signal,
-  });
+export const fetchProjectContext = async (project: ProjectRef): Promise<ProjectContextData> => {
+  const response = await runtimeFetch(basePath(requireProjectId(project)), { cache: 'no-store' });
   if (!response.ok) {
     throw new Error(await readErrorMessage(response, 'Failed to load project context'));
   }
@@ -352,11 +346,7 @@ export const createProjectPlan = async (
   if (!response.ok) {
     throw new Error(await readErrorMessage(response, 'Failed to create plan'));
   }
-  const payload = await response.json() as { plan?: ProjectPlanLink; context?: unknown };
-  if (!payload?.plan) {
-    throw new Error('Malformed plan create response');
-  }
-  return { plan: toPlanLink(payload.plan), context: parseContext(payload.context) };
+  return readPlanWithContext(response, 'Malformed plan create response');
 };
 
 export const fetchProjectPlan = async (

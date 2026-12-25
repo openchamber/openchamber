@@ -72,7 +72,6 @@ const failClosed = (reason: string): HandshakeAction => ({
 interface ClientHandshake {
   helloText: string;
   handleText(raw: string): Promise<HandshakeAction>;
-  readonly established: boolean;
 }
 
 interface ClientHandshakeOptions {
@@ -99,9 +98,6 @@ export const createClientHandshake = async (
   let established = false;
   return {
     helloText: JSON.stringify(hello),
-    get established() {
-      return established;
-    },
     async handleText(raw: string): Promise<HandshakeAction> {
       if (established) {
         const message = parseHandshakeMessage(raw);
