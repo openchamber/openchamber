@@ -15,12 +15,13 @@ import { CollapsedSessionActivityIndicator } from "./collapsed-activity-indicato
 import { FolderDeleteConfirmDialog } from "./confirm-dialogs";
 import { DirectoryActionIndicator } from "./directory-action-indicator";
 import { FileTreeChevron } from "./file-tree-row-parts";
+import { createHintReach } from "./hint-reach";
 import { Icon } from "./icon";
 import type { IconName } from "./icons";
 import { DroppableFolderWrapper, SessionFolderDndScope } from "./session-folder-dnd";
 import { SessionFolderItem } from "./session-folder-item";
 import { SessionTreeItem } from "./session-tree-item";
-import { SidebarRefLinks } from "./sidebar-ref-links";
+import { SIDEBAR_REF_TOOLTIP_CLOSE_DELAY_MS, SidebarRefLinks } from "./sidebar-ref-links";
 import { Spinner } from "./spinner";
 import { StateIcon } from "./state-icon";
 import { Tooltip } from "./tooltip";
@@ -347,6 +348,7 @@ export function SessionGroupSection(props: SessionGroupSectionProps) {
     </View>;
   };
 
+  const reach = createHintReach({ closeDelay: SIDEBAR_REF_TOOLTIP_CLOSE_DELAY_MS });
   const header = () => {
     const chevron = <View class="size-3.5 shrink-0 items-center justify-center">{!props.isEmpty ? <FileTreeChevron expanded={!collapsed()} /> : null}</View>;
     const subtitle = () => !group().isMain ? (props.branchSubtitle === undefined ? group().branch !== group().label ? group().branch : null : props.branchSubtitle) : null;
@@ -378,7 +380,7 @@ export function SessionGroupSection(props: SessionGroupSectionProps) {
     );
     return (
       <View testID={part("header")} class="group relative min-w-0 flex-row items-start justify-between gap-1 rounded-md py-1" onMouseEnter={() => hovered.set(true)} onMouseLeave={() => hovered.set(false)} onFocusIn={() => focusWithin.set(true)} onFocusOut={() => focusWithin.set(false)}>
-        {links.length ? <Tooltip side="right" sideOffset={8} triggerClass="min-w-0 flex-1" content={<SidebarRefLinks items={links} directory={props.boardDirectory ?? directory()} openTrackerItem={props.openTrackerItem} />}>{groupHeader}</Tooltip> : groupHeader}
+        {links.length ? <Tooltip reach={reach} side="right" sideOffset={8} class="max-w-xs" triggerClass="min-w-0 flex-1" content={<SidebarRefLinks items={links} directory={props.boardDirectory ?? directory()} openTrackerItem={props.openTrackerItem} />}>{groupHeader}</Tooltip> : groupHeader}
         {archived() && allSessions().length > 0 ? (
           <Button testID={part("delete-archived")} variant="ghost" size="icon" class={`absolute inset-e-0.5 top-1/2 z-10 size-6 -translate-y-1/2 ${actionsVisible() ? "" : "opacity-0"}`} accessibilityLabel={t("sessions.sidebar.group.actions.deleteArchivedInGroupAria", { label: group().label })} onPress={() => props.requestDeleteSessions?.(allSessions())}>
             <Icon name="delete-bin" class="size-3.5" />

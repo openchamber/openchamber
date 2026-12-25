@@ -62,7 +62,8 @@ export function TooltipContent(props: TooltipContentProps & { readOpen?: () => b
   if (hold) cleanup(hold.attach(() => !blocked() && !props.disabled));
   const controlled = () => (hold?.open() ? true : props.readOpen?.() ?? props.open);
   const closeDialog = InputEscapeAction();
-  const reported = signal(false);
+  const redrawnWhileOpen = props.reach ? untracked(props.reach.open) : false;
+  const reported = signal(redrawnWhileOpen);
   const change = (open: boolean) => {
     if (open) {
       dismissed.set(false);
@@ -71,6 +72,7 @@ export function TooltipContent(props: TooltipContentProps & { readOpen?: () => b
     reported.set(open);
     props.onOpenChange?.(open);
   };
+  props.reach?.attach(change);
   effect(() => {
     if (controlled() === false) dismissed.set(false);
   });

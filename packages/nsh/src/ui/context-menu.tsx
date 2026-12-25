@@ -28,6 +28,7 @@ export type ContextMenuProps = {
   triggerClass?: string;
   triggerTestID?: string;
   triggerFocusable?: boolean;
+  onPointerOpen?: () => void;
   testID?: string;
 };
 
@@ -113,6 +114,7 @@ export function ContextMenu(props: ContextMenuProps) {
         if (next) {
           byPointer = inputModality() !== "keyboard";
           besidePointer.set(byPointer);
+          if (byPointer) props.onPointerOpen?.();
         }
         setOpen(next, reason);
       }}

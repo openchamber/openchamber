@@ -165,4 +165,62 @@ describe("WorktreeWorkRow", () => {
     expect(probeCount(app, `${alias}:toggleWork`)).toBe(0);
     expect(app.count(`id:${alias}-new-chat`)).toBe(0);
   });
+
+  test("the hint keeps its linked issues reachable and closes 750 ms after the pointer leaves", async () => {
+    const app = await openUnit(UNIT, { width: 900, clock: {} }, { refs: "true" });
+    const issue = "text:Linked issue 118826";
+    await app.hover(`id:${TREE}-open`);
+    await app.clock?.runFor(400);
+    expect(app.shows(issue)).toBe(true);
+    await app.hover(`id:${TREE}-new-chat`);
+    await app.clock?.runFor(100);
+    await app.hover(issue);
+    await app.clock?.runFor(1500);
+    expect(app.shows(issue)).toBe(true);
+    await app.hover(`id:${EXPANDABLE}-toggle`);
+    await app.clock?.runFor(600);
+    expect(app.shows(issue)).toBe(true);
+    await app.clock?.runFor(400);
+    expect(app.shows(issue)).toBe(false);
+  });
+
+  test("Escape in the row's menu brings the hint back until the pointer leaves", async () => {
+    const app = await openUnit(UNIT, { width: 900, clock: {} }, { refs: "true" });
+    const issue = "text:Linked issue 118826";
+    await app.hover(`id:${TREE}-open`);
+    await app.clock?.runFor(400);
+    await app.rightClick(`id:${TREE}-open`);
+    await app.clock?.runFor(400);
+    expect(app.shows(issue)).toBe(false);
+    await app.keyboard.press("escape");
+    await app.clock?.runFor(400);
+    expect(app.shows(issue)).toBe(true);
+    await app.hover(`id:${EXPANDABLE}-toggle`);
+    await app.clock?.runFor(1000);
+    expect(app.shows(issue)).toBe(false);
+  });
+
+  test("pressing the row closes its hint", async () => {
+    const app = await openUnit(UNIT, { width: 900, clock: {} }, { refs: "true" });
+    const issue = "text:Linked issue 118826";
+    await app.hover(`id:${TREE}-open`);
+    await app.clock?.runFor(400);
+    expect(app.shows(issue)).toBe(true);
+    await app.press(`id:${TREE}-open`);
+    await app.clock?.runFor(1500);
+    expect(app.shows(issue)).toBe(false);
+  });
+
+  test("Escape closes the hint after the row was drawn again under it", async () => {
+    const app = await openUnit(UNIT, { width: 900, clock: {} }, { refs: "true", redrawAfter: "2000" });
+    const issue = "text:Linked issue 118826";
+    await app.hover(`id:${TREE}-open`);
+    await app.clock?.runFor(400);
+    expect(app.shows(issue)).toBe(true);
+    await app.clock?.runFor(3000);
+    expect(app.shows(issue)).toBe(true);
+    await app.keyboard.press("escape");
+    await app.clock?.runFor(400);
+    expect(app.shows(issue)).toBe(false);
+  });
 });

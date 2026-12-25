@@ -1,4 +1,4 @@
-import { cleanup, keymap, signal, Text, View } from "nsh";
+import { cleanup, effect, inputModality, keymap, platform, signal, Text, View, type JSX, type MouseEvent, type Point, type ViewRef } from "nsh";
 import { Input } from "nsh/base";
 
 import type { useWorktreeWork } from "@/components/session/sidebar/works/useWorktreeWork";
@@ -8,6 +8,7 @@ import type { RowGuestMark } from "@/lib/guests/marks";
 import { pluginModeFromId, type ContextPanelMode } from "@/lib/surfaces/modes";
 
 import { t } from "../lib/i18n";
+import { dialogOpen } from "./dialog/open-dialogs";
 import { shiftKeyHeld } from "../state/shift-key-held";
 import { cx } from "./class-names";
 import { CollapsedActivityIndicator } from "./collapsed-activity-indicator";
@@ -15,10 +16,12 @@ import { ContextMenu, ContextMenuItem, ContextMenuSeparator, ContextMenuSub } fr
 import { DirectoryActionIndicator } from "./directory-action-indicator";
 import { DropdownMenu, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub } from "./dropdown-menu/dropdown-menu";
 import { MenuAvailability } from "./dropdown-menu/menu-availability";
+import { MenuTooltipScope, tooltipBlockedByMenu } from "./dropdown-menu/menu-window-dismiss";
 import { contextSessionMenuSlots, dropdownSessionMenuSlots } from "./session-menu-slots";
 import { FileTreeChevron } from "./file-tree-row-parts";
 import { GuestRowMarkLines, GuestRowMarks } from "./guest-row-marks";
 import { LeadAppearanceMenuItem } from "./hand-to-lead-menu";
+import { createApartHint, createHintReach } from "./hint-reach";
 import { Icon } from "./icon";
 import { icons, type IconName } from "./icons";
 import { LeadAvatarIcon } from "./lead-avatar-icon";
@@ -27,7 +30,7 @@ import { PinToMenu } from "./pin-to-menu";
 import { SessionActivityDuration } from "./session-activity-duration";
 import { SessionReadShortcut } from "./session-read-menu-item";
 import { TimelineProjectIcon, TimelineProjectName } from "./session-timeline-row-body";
-import { SidebarRefLinks } from "./sidebar-ref-links";
+import { SIDEBAR_REF_TOOLTIP_CLOSE_DELAY_MS, SidebarRefLinks } from "./sidebar-ref-links";
 import { SidebarRowMarkTooltip } from "./sidebar-row-mark-tooltip";
 import { SpaceMenuItems } from "./space-actions";
 import { SpaceStatusLines, SpaceStatusMark } from "./space-status";
@@ -92,6 +95,28 @@ function TintedIcon(props: { name: string; color?: string | null; class: string 
     : null;
 }
 
+const touch = platform.idiom === "phone" || platform.idiom === "pad";
+
+function WorkAction(props: { testID?: string; label: string; name?: string; disabled?: boolean; onPress: () => void; class: string; children: JSX.Element }) {
+  const hint = createApartHint();
+  return (
+    <TooltipView
+      testID={props.testID}
+      role="button"
+      focusable
+      accessibilityLabel={props.name ?? props.label}
+      disabled={props.disabled}
+      onPress={props.onPress}
+      onMouseLeave={hint.leave}
+      onTouchStartCapture={hint.leave}
+      class={props.class}
+      tooltip={<TooltipContent side="top" sideOffset={6} delay={400} apart={hint}><Text>{props.label}</Text></TooltipContent>}
+    >
+      {props.children}
+    </TooltipView>
+  );
+}
+
 export function WorktreeWorkRow(props: WorktreeWorkRowProps) {
   const renaming = signal(false);
   const renameDraft = signal("");
@@ -103,6 +128,29 @@ export function WorktreeWorkRow(props: WorktreeWorkRowProps) {
     unbind = undefined;
   };
   cleanup(release);
+
+  const menuScope = MenuTooltipScope();
+  let pressedAt: Point | null = null;
+  const hintDisabled = () => renaming() || dialogOpen() || tooltipBlockedByMenu(menuScope);
+  const reach = createHintReach({ closeDelay: SIDEBAR_REF_TOOLTIP_CLOSE_DELAY_MS, accepts: () => !pressedAt && !hintDisabled() });
+  const hover = (enter: boolean) => (event: MouseEvent) => {
+    const { x, y } = event.pagePosition;
+    if (pressedAt && Math.hypot(x - pressedAt.x, y - pressedAt.y) >= 1) pressedAt = null;
+    if (enter) reach.trigger.onMouseEnter();
+    else reach.trigger.onMouseLeave(event);
+  };
+  effect(() => {
+    if (hintDisabled()) reach.hide();
+  });
+  let openButton: ViewRef | null = null;
+  const focusPressed = () => {
+    if (!touch && reach.over()) openButton?.focus();
+  };
+  const menuChanged = (open: boolean) => {
+    if (open || inputModality() !== "keyboard") return;
+    pressedAt = null;
+    reach.menuClosed();
+  };
 
   return () => {
     const current = work();
@@ -366,7 +414,7 @@ export function WorktreeWorkRow(props: WorktreeWorkRowProps) {
     );
 
     const tooltip = () => (
-      <TooltipContent side="right" sideOffset={8} class="max-w-xs">
+      <TooltipContent side="right" sideOffset={8} class="max-w-xs" reach={reach} readOpen={touch ? undefined : reach.open}>
         <View class="min-w-44 flex-col gap-1.5 text-[12px] leading-[16px]">
           <Text class="min-w-0 truncate font-medium text-foreground">{title ?? label}</Text>
           {projectLabel ? (
@@ -412,44 +460,36 @@ export function WorktreeWorkRow(props: WorktreeWorkRowProps) {
         )}
       >
         {workAction ? (
-          <TooltipView
+          <WorkAction
             testID={sub(props.testID, "track")}
-            role="button"
-            focusable
-            accessibilityLabel={inWork ? t("sessions.sidebar.session.work.markDone") : t("sessions.sidebar.session.work.track")}
+            label={inWork ? t("sessions.sidebar.session.work.markDone") : t("sessions.sidebar.session.work.track")}
             disabled={Boolean(current.unavailable) || finishing || worktreeRemoving}
             onPress={() => current.toggleWork()}
             class={cx(actionButtonClass, inWork && "text-status-success hover:text-status-success")}
-            tooltip={<TooltipContent side="top" sideOffset={6} delay={400}><Text>{inWork ? t("sessions.sidebar.session.work.markDone") : t("sessions.sidebar.session.work.track")}</Text></TooltipContent>}
           >
             <Icon name={inWork ? "check" : "eye"} class={inWork ? (always ? "h-4 w-4" : "h-3 w-3") : actionIconClass} />
-          </TooltipView>
+          </WorkAction>
         ) : null}
         {shiftArchive() ? (
-          <TooltipView
+          <WorkAction
             testID={sub(props.testID, "archive")}
-            role="button"
-            focusable
-            accessibilityLabel={t("sessions.sidebar.work.menu.archive")}
+            label={t("sessions.sidebar.work.menu.archive")}
             disabled={Boolean(current.unavailable) || finishing}
             onPress={() => { void current.finish(true); }}
             class={actionButtonClass}
-            tooltip={<TooltipContent side="top" sideOffset={6} delay={400}><Text>{t("sessions.sidebar.work.menu.archive")}</Text></TooltipContent>}
           >
             <Icon name="archive" class={always ? "h-4 w-4" : "h-3 w-3"} />
-          </TooltipView>
+          </WorkAction>
         ) : canNewChat ? (
-          <TooltipView
+          <WorkAction
             testID={sub(props.testID, "new-chat")}
-            role="button"
-            focusable
-            accessibilityLabel={t("sessions.sidebar.group.actions.newDraftInGroupAria", { label })}
+            label={t("sessions.sidebar.project.actions.newDraftSession")}
+            name={t("sessions.sidebar.group.actions.newDraftInGroupAria", { label })}
             onPress={() => current.newChat()}
             class={actionButtonClass}
-            tooltip={<TooltipContent side="top" sideOffset={6} delay={400}><Text>{t("sessions.sidebar.project.actions.newDraftSession")}</Text></TooltipContent>}
           >
             <Icon name="add" class={always ? "h-4 w-4" : "h-3 w-3"} />
-          </TooltipView>
+          </WorkAction>
         ) : null}
         <DropdownMenu
           testID={sub(props.testID, "menu")}
@@ -476,6 +516,8 @@ export function WorktreeWorkRow(props: WorktreeWorkRowProps) {
       <ContextMenu
         disabled={renaming()}
         triggerFocusable={false}
+        onPointerOpen={focusPressed}
+        onOpenChange={menuChanged}
         triggerTestID={props.testID}
         triggerClass={cx("my-0.5", worktreeRemoving && "opacity-60")}
         popupClass="min-w-[180px]"
@@ -497,6 +539,7 @@ export function WorktreeWorkRow(props: WorktreeWorkRowProps) {
               {!props.detailed && markedMachine && expandable && always ? <View class="size-3.5 shrink-0 items-center justify-center">{machineMark("h-3.5 w-3.5")}</View> : null}
               {!props.detailed && markedMachine ? <View class="size-3.5 shrink-0 items-center justify-center">{workMark("h-3.5 w-3.5")}</View> : null}
               <TooltipView
+                ref={(node) => { openButton = node; }}
                 testID={sub(props.testID, "open")}
                 role="button"
                 focusable
@@ -504,6 +547,13 @@ export function WorktreeWorkRow(props: WorktreeWorkRowProps) {
                 onPress={(event) => {
                   openWork(event.modifiers.alt === true);
                   if (event.clickCount === 2) startRename();
+                }}
+                onMouseEnter={hover(true)}
+                onMouseLeave={hover(false)}
+                {...reach.focus}
+                onTouchStartCapture={(event) => {
+                  pressedAt = touch ? null : { x: event.pageX, y: event.pageY };
+                  reach.hide();
                 }}
                 tooltip={tooltip()}
                 class="relative h-5 min-w-0 flex-1 flex-row items-center gap-1"

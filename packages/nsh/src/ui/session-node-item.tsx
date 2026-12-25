@@ -1,5 +1,5 @@
 import { computed, effect, platform, signal, View } from "nsh";
-import type { JSX, PressEvent } from "nsh";
+import type { JSX, PressEvent, ViewRef } from "nsh";
 
 import { resolveSessionRowActionLayout } from "@/components/session/sidebar/sessions/sessionRowLayout";
 import type { SessionNodeItemProps as ReactProps } from "@/components/session/sidebar/sessions/sessionNodeItemProps";
@@ -113,6 +113,7 @@ export function SessionNodeItem(props: SessionNodeItemProps) {
   const focusWithin = signal(false);
   const preview = createHintReach({ accepts: () => !previewDisabled() && (hovered() || focusWithin()) });
   const tooltipScope = MenuTooltipScope();
+  let titleButton: ViewRef | null = null;
   const endBadgeCount = (): 0 | 1 | 2 => {
     const count = (live()?.hasPendingPermission ? 1 : 0) + (live()?.hasPendingForm ? 1 : 0);
     return badgesAtEnd() && (!props.alwaysShowActions || props.isVSCode === true) ? (count === 2 ? 2 : 1) : 0;
@@ -250,9 +251,11 @@ export function SessionNodeItem(props: SessionNodeItemProps) {
     <>
       <DraggableSessionRow sessionId={session().id} dragKey={props.dragKey ?? rowKey()} ownerKey={props.folderOwnerKey ?? props.place?.selectionScopeKey ?? props.selectionScopeKey}
         sessionDirectory={directory()} sessionTitle={title()} archivedBucket={props.archivedBucket}>
-        <ContextMenu triggerFocusable={false} open={menus.isContextMenuOpen} onOpenChange={(open) => {
+        <ContextMenu triggerFocusable={false} onPointerOpen={() => { if (!touch && preview.over()) titleButton?.focus(); }} open={menus.isContextMenuOpen} onOpenChange={(open) => {
           menus.handleContextMenuOpenChange(open);
-          if (!open) menus.handleMenuOpenChangeComplete(false, "context");
+          if (open) return;
+          menus.handleMenuOpenChangeComplete(false, "context");
+          preview.menuClosed();
         }} trigger={
           <View testID={testID()} style={{ paddingStart: props.rowPaddingStart ?? 6 + (props.depth ?? 0) * 12 + (twoLines() ? 4 : 0) }}
             onMouseEnter={() => hovered.set(true)} onMouseMove={preview.area.onMouseMove} onMouseLeave={() => { hovered.set(false); preview.area.onMouseLeave(); }}
@@ -267,7 +270,7 @@ export function SessionNodeItem(props: SessionNodeItemProps) {
                 projectLabel={projectLabel()} branchLabel={branchLabel()} branchPlace={branchPlace()} machineName={machineName()}
                 branchPrIconColor={meta()?.branchPrIconColor} refLines={refs()} trackerDirectory={trackerDirectory()} guestMarks={guestMarks()}
                 recap={live()?.isStreaming ? null : props.recap ?? null} />}>
-              <TooltipPressable testID={`${testID()}-main`} role="button" accessibilityLabel={title()}
+              <TooltipPressable ref={(node) => { titleButton = node; }} testID={`${testID()}-main`} {...preview.focus} role="button" accessibilityLabel={title()}
                 accessibilityState={props.selectionModeEnabled ? { pressed: !!props.isRowSelected } : undefined} onPress={select}
                 onTouchStart={() => props.readAhead?.()}
                 class={`min-w-0 flex-1 flex-col overflow-hidden text-start focus-visible:ring-2 focus-visible:ring-ring focus-visible:bg-interactive-hover text-foreground ${timeline() || !props.alwaysShowActions ? "" : (props.isVSCode ? layout().vscodeAlwaysActionPaddingClass : layout().alwaysActionPaddingClass) ?? ""}`}>

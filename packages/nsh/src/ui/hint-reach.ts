@@ -1,4 +1,4 @@
-import { cleanup, signal } from "nsh";
+import { cleanup, inputModality, signal } from "nsh";
 import type { MouseEvent, Point, ViewRef } from "nsh";
 
 import { hintPath } from "./hint-path";
@@ -30,6 +30,7 @@ export function createHintReach({ closeDelay = 0, accepts = () => true }: { clos
   let hint: ViewRef | null = null;
   let over = false;
   let byFocus = false;
+  let focused = false;
   let marks = 0;
   let onHint = false;
   let leaving: Leaving | null = null;
@@ -84,6 +85,26 @@ export function createHintReach({ closeDelay = 0, accepts = () => true }: { clos
   const reach = {
     open: () => shown() && (byFocus || !covered()),
     hide,
+    over: () => over,
+    attach: (tell: Change) => { change = tell; },
+    focus: {
+      onFocus: () => { focused = true; },
+      onBlur: () => {
+        focused = false;
+        if (byFocus && change) reach.ask(false, change);
+      },
+    },
+    menuClosed: () => {
+      if (!focused || inputModality() !== "keyboard") return;
+      clearTimeout(askTimer);
+      askTimer = setTimeout(() => {
+        if (!focused || !accepts()) return;
+        stay();
+        byFocus = true;
+        shown.set(true);
+        change?.(true);
+      }, 0);
+    },
     ask: (open: boolean, tell: Change) => {
       change = tell;
       clearTimeout(askTimer);

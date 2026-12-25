@@ -1,12 +1,16 @@
 import { cleanup, host, platform, signal, View } from "nsh";
 
 import { applyLocale, locale, showLocale, t } from "../../src/lib/i18n";
+import { bridgeRuntimeAPIs } from "../../src/state/runtime-apis-bridge";
 import { Button } from "../../src/ui/button";
 import { WorktreeWorkRow, type WorktreeWork } from "../../src/ui/worktree-work-row";
 import { machineBranch, machineTitle, project, rowMarks, worktreeWorkRowExtraStates, worktreeWorkRowStates, type WorktreeWorkRowFixtureState } from "../../src/ui/worktree-work-row.states";
 import { probe } from "../probe";
 
-const NO_ISSUES: WorktreeWork["refs"]["issueItems"] = [];
+const LINKED: WorktreeWork["refs"]["issueItems"] = [118826, 42].map((number) => ({
+  key: `acme/app#${number}`, icon: "record-circle", label: `#${number}`, text: `#${number}`, title: `Linked issue ${number}`, url: `https://github.com/acme/app/issues/${number}`,
+}));
+const issuesOf = (): WorktreeWork["refs"]["issueItems"] => host.params.refs === "true" ? LINKED : [];
 
 const workOf = (state: WorktreeWorkRowFixtureState): WorktreeWork => {
   const meta = state.group.worktree;
@@ -32,7 +36,7 @@ const workOf = (state: WorktreeWorkRowFixtureState): WorktreeWork => {
     sessions,
     project: state.variant ? project : null,
     projectLabel: state.variant ? project.label : null,
-    refs: { prSummary: null, prColor: undefined, prStatusLabel: "", prReference: "", prLabel: undefined, prLinks: [], issueItems: NO_ISSUES, primaryIssue: NO_ISSUES[0] ?? null },
+    refs: { prSummary: null, prColor: undefined, prStatusLabel: "", prReference: "", prLabel: undefined, prLinks: [], issueItems: issuesOf(), primaryIssue: issuesOf()[0] ?? null },
     sessionWorkEnabled: true,
     inWork: false,
     selected: state.variant === "selected",
@@ -71,10 +75,18 @@ const workOf = (state: WorktreeWorkRowFixtureState): WorktreeWork => {
   };
 };
 
+bridgeRuntimeAPIs();
+
 function Fixture({ states }: { states: readonly WorktreeWorkRowFixtureState[] }) {
   if (host.params.reportPlatform === "true") probe(`platform:${platform.os}`)();
   const ready = signal(!states.some((state) => state.direction === "rtl"));
   const inScope = signal(true);
+  const chats = signal(0);
+  const redrawAfter = Number(host.params.redrawAfter);
+  if (redrawAfter) {
+    const timer = setTimeout(() => chats.set(1), redrawAfter);
+    cleanup(() => clearTimeout(timer));
+  }
   const collapsed = signal(new Set(states.filter((state) => state.collapsed).map((state) => state.id)));
   if (!ready()) {
     const previousLocale = locale();
@@ -108,7 +120,7 @@ function Fixture({ states }: { states: readonly WorktreeWorkRowFixtureState[] })
               probe(`${state.id}:onToggle:${key}`)();
             }}
             setSessionSwitcherOpen={() => undefined}
-            work={workOf(state)}
+            work={{ ...workOf(state), hasUnread: chats() > 0 }}
             guestMarks={state.variant === "marks" ? rowMarks : state.variant === "scoped" && inScope() ? rowMarks.slice(1) : []}
             openGuestSurface={(request) => probe(`${state.id}:panel:${request.mode}:${request.directory}:${request.supported}`)()}
             openGuestUrl={(url) => probe(`${state.id}:url:${url}`)()}

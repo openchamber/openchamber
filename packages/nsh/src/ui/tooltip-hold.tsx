@@ -109,7 +109,7 @@ export function useAttachedHold(closeOnLift?: () => boolean) {
 export type TooltipViewProps = ViewProps & { closeOnLift?: boolean };
 
 export function TooltipView(props: TooltipViewProps) {
-  const [own, rest] = split(props, ["onPress", "tooltip", "children", "closeOnLift"]);
+  const [own, rest] = split(props, ["onPress", "onTouchStartCapture", "tooltip", "children", "closeOnLift"]);
   const hold = useAttachedHold(() => own.closeOnLift === true);
   return (
     <AttachedHold.Provider value={hold.slot}>
@@ -120,7 +120,10 @@ export function TooltipView(props: TooltipViewProps) {
             if (!takesTooltipPress()) own.onPress?.(event);
           } : undefined}
           delayLongPress={hold.delay()}
-          onTouchStartCapture={hold.events.onTouchStartCapture}
+          onTouchStartCapture={(event) => {
+            own.onTouchStartCapture?.(event);
+            hold.events.onTouchStartCapture(event);
+          }}
           onTouchMoveCapture={hold.events.onTouchMoveCapture}
           onTouchEndCapture={hold.events.onTouchEndCapture}
           onTouchCancelCapture={hold.events.onTouchCancelCapture}

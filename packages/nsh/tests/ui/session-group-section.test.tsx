@@ -84,4 +84,20 @@ describe("SessionGroupSection", () => {
     expect(probeCount(app, `${id}:fewer:${id}`)).toBe(1);
     expect(app.count(`id:${id}-session-sample-3`)).toBe(0);
   });
+
+  test("the group's hint keeps its linked issue reachable and closes 750 ms after the pointer leaves", async () => {
+    const app = await openUnit(unit, { width: 900, clock: {} }, { state: `${unit}-reference` });
+    const issue = "text:Worktree issue";
+    await app.hover(`id:${unit}-reference-toggle`);
+    await app.clock?.runFor(400);
+    expect(app.shows(issue)).toBe(true);
+    await app.hover(issue);
+    await app.clock?.runFor(1500);
+    expect(app.shows(issue)).toBe(true);
+    await app.hover(`id:${unit}-reference-body`);
+    await app.clock?.runFor(600);
+    expect(app.shows(issue)).toBe(true);
+    await app.clock?.runFor(400);
+    expect(app.shows(issue)).toBe(false);
+  });
 });
