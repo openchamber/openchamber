@@ -1,9 +1,9 @@
-import { platform, signal, type Accessor } from "nsh";
+import { cleanup, platform, signal, type Accessor } from "nsh";
 
 import { usePwaDetection } from "@/hooks/usePwaDetection";
 import { isDesktopShell, isWebRuntime } from "@/lib/desktop";
-import { loadDesktopSettings } from "@/lib/persistence";
 
+import { heldSettings, readSettings } from "../../../host/held-settings";
 import { readInstallManifestAgain } from "../../../host/page";
 import { useHook } from "../../../state/hooks/use-hook";
 import type { OpenChamberVisualSettingsProps } from "../../../ui/open-chamber-visual-settings";
@@ -19,11 +19,10 @@ export function webInstallData(): Accessor<WebInstall> {
   const detected = useHook(() => usePwaDetection());
   const name = signal("");
   const orientation = signal<WebInstall["pwaOrientation"]>("system");
-  void loadDesktopSettings().catch(() => null).then((settings) => {
-    name.set((settings?.pwaAppName ?? "").trim().replace(/\s+/g, " ").slice(0, 64) || SHOWN_DEFAULT_NAME);
-    const saved = settings?.pwaOrientation;
-    orientation.set(saved === "portrait" || saved === "landscape" ? saved : "system");
-  });
+  cleanup(heldSettings.follow(readSettings, ({ pwaAppName, pwaOrientation }) => {
+    name.set((pwaAppName ?? "").trim().replace(/\s+/g, " ").slice(0, 64) || SHOWN_DEFAULT_NAME);
+    orientation.set(pwaOrientation === "portrait" || pwaOrientation === "landscape" ? pwaOrientation : "system");
+  }, () => { if (!name()) name.set(SHOWN_DEFAULT_NAME); }));
   return () => ({
     showPwaInstallName: detected().browserTab,
     showPwaOrientation: true,

@@ -17,6 +17,7 @@ const ABSENT_WHEN_CLEARED = [
   "defaultModel", "defaultVariant", "defaultAgent", "chatsDefaultModel", "chatsDefaultVariant", "chatsDefaultAgent",
   "smallModelUseDefault", "smallModelOverride", "smallModelVariant", "walkthroughModelOverride", "walkthroughModelVariant",
   "fallbackModel", "fallbackVariant",
+  "pwaAppName", "pwaOrientation",
 ] as const;
 
 export function withSynced(settings: LoadedSettings, synced: Partial<LoadedSettings>): LoadedSettings {

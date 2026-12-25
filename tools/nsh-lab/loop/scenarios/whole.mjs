@@ -94,7 +94,9 @@ export const watch = async (side, left, ms, action) => {
 const samePlace = (a, b) => a === b || (!!a && !!b && a.split(",").every((n, i) => Math.abs(n - b.split(",")[i]) <= 1))
 
 const clock = /\d{1,2}:\d{2}(\s?[AP]M)?/g
-const timeless = (items) => Object.fromEntries(Object.entries(items).map(([name, place]) => [name.replace(clock, "time"), place]))
+// The line on top of Usage says that it refreshes, then when it last did, in the same place.
+const refreshing = "Refreshing usage..."
+const timeless = (items) => Object.fromEntries(Object.entries(items).map(([name, place]) => [name.replace(clock, "time").replace(refreshing, "Last updated: time"), place]))
 
 /** When the page came, and what of it came or moved later. A time of day that ticks on in place is no late part. */
 export const arrival = ({ frames: seen }) => {
