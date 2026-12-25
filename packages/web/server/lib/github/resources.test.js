@@ -279,6 +279,25 @@ test('issue search on an enterprise instance reads results from that instance AP
   await expect(resourcesOn('acme.ghe.com', 'https://api.other.ghe.com')).rejects.toThrow('invalid repository URL');
 });
 
+test('pull request search finds the repository of a remote spelled in another case', async () => {
+  const pull = { number: 4, title: 'Fix', html_url: 'https://github.com/acme/app/pull/4', state: 'open', draft: false,
+    user: { id: 1, login: 'octocat' }, labels: [], created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
+    head: { ref: 'fix', sha: 'a'.repeat(40), repo: null }, base: { ref: 'main', sha: 'b'.repeat(40) } };
+  const get = vi.fn(async () => ({ data: pull }));
+  await createGitHubResources({
+    load: async () => ({ rateLimit: { isGitHubRateLimited: () => false, noteIfGitHubRateLimit: () => false, isGitHubRateLimitError } }),
+    accountOf: () => ({ user: { login: 'octocat' }, octokit: { rest: { pulls: { get }, search: {
+      issuesAndPullRequests: async () => ({ data: { total_count: 1, items: [{ number: 4, repository_url: 'https://api.github.com/repos/acme/app' }] } }),
+    } } } }),
+    resolveRepo: async () => ({ repo: { owner: 'ACME', repo: 'App', host: 'github.com' } }),
+    resolveNetwork: async () => null,
+    resolvePrStatus: async () => ({ repo: null }),
+  }).listChangeRequests({ session, directory: '/repo', page: 1, query: 'fix', remote: 'origin' }).catch((error) => {
+    expect(error.message).not.toContain('outside the bound repository network');
+  });
+  expect(get).toHaveBeenCalledWith(expect.objectContaining({ pull_number: 4 }));
+});
+
 describe('listChangeRequests filters', () => {
   const makeListResources = (network = null) => {
     const list = vi.fn(async () => ({ data: [], headers: {} }));

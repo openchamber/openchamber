@@ -22,6 +22,7 @@ import {
   requireGitHubStatuses,
   requireGitHubWorkflowJobs,
   requireProviderArray,
+  sameRepositoryName,
 } from './mappers.js';
 import {
   fetchDiscussionDetail,
@@ -405,9 +406,7 @@ export function createGitHubResources({
           if (!isPlainObject(item) || !Number.isSafeInteger(item.number) || item.number <= 0) {
             throw invalidProviderPayload('GitHub returned an invalid pull request search item');
           }
-          const match = (isProviderString(item.repository_url) ? item.repository_url : '').match(/\/repos\/([^/]+)\/([^/]+)$/);
-          if (!match) throw invalidProviderPayload('GitHub returned invalid pull request repository metadata');
-          const repoRef = repos.find((entry) => entry.owner === match[1] && entry.repo === match[2]);
+          const repoRef = isProviderString(item.repository_url) ? repositoryOfApiUrl(repos, item.repository_url, identity.instance) : null;
           if (!repoRef) throw invalidProviderPayload('GitHub returned pull request outside the bound repository network');
           return { number: item.number, repoRef };
         });
@@ -556,7 +555,7 @@ export function createGitHubResources({
           }
         }));
         if (issueItems.length > 0 && failed.length === issueItems.length) throw retainedEntry(failed, 0).error;
-        const result: PageResult<ReturnType<typeof mapIssue>> = { items: results.filter((item): item is NonNullable<typeof item> => Boolean(item)), page, hasMore: (page - 1) * 50 + items.length < data.total_count };
+        const result: PageResult<ReturnType<typeof mapIssue>> = { items: results.filter((item): item is NonNullable<typeof item> => Boolean(item)), page, hasMore: (page - 1) * 50 + items.length < Math.min(data.total_count, PULL_SEARCH_RESULT_LIMIT) };
         if (failed.length > 0) result.incompleteProjectIds = [...new Set(failed.map(({ repoRef }) => `${repoRef.owner}/${repoRef.repo}`))];
         return result;
       }
@@ -620,7 +619,7 @@ export function createGitHubResources({
         for (const candidate of await git.getRemotes(directory)) {
           if (!candidate?.name) continue;
           const resolved = await resolveRepo(directory, candidate.name).catch(() => ({ repo: null }));
-          if (resolved.repo && resolved.repo.owner === upstream.owner && resolved.repo.repo === upstream.repo) {
+          if (resolved.repo && sameRepositoryName(resolved.repo, upstream)) {
             remoteName = candidate.name;
             break;
           }
