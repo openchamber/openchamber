@@ -42,7 +42,7 @@ export const MobileChangesState: React.FC<{
     <div className="flex max-w-sm flex-col items-center gap-2">
       {loading ? <Icon name="loader-4" className="size-5 animate-spin text-muted-foreground" /> : null}
       {icon ? <Icon name="git-branch" className="size-6 text-muted-foreground" /> : null}
-      <p className="typography-ui-label font-semibold text-foreground">{message}</p>
+      <p className="typography-ui-label font-medium text-foreground">{message}</p>
       {description ? <p className="typography-meta text-muted-foreground">{description}</p> : null}
     </div>
   </div>
@@ -146,7 +146,7 @@ export const MobileDiffDetail: React.FC<{
         ) : error ? (
           <div className="flex h-full items-center justify-center px-6 text-center">
             <div className="flex max-w-sm flex-col items-center gap-3">
-              <p className="typography-ui-label font-semibold text-foreground">{t('mobile.changes.diffDetail.loadFailed')}</p>
+              <p className="typography-ui-label font-medium text-foreground">{t('mobile.changes.diffDetail.loadFailed')}</p>
               <p className="typography-meta text-muted-foreground">{error}</p>
               <Button type="button" size="sm" variant="outline" onClick={() => onRetry?.()}>{t('diffView.actions.retry')}</Button>
             </div>

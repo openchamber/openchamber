@@ -129,7 +129,7 @@ export const BrowserDeviceBar: React.FC<{
       <div
         role="group"
         aria-label={t('contextPanel.browser.device.scheme')}
-        className="oc-recessed ms-auto inline-flex h-7 shrink-0 items-center gap-0.5 rounded-lg bg-[color-mix(in_srgb,var(--foreground)_4%,transparent)] p-0.5"
+        className="oc-recessed ms-auto inline-flex h-7 shrink-0 items-center gap-0.5 rounded-[var(--oc-radius-tile)] bg-[color-mix(in_srgb,var(--foreground)_4%,transparent)] p-0.5"
       >
         {SCHEMES.map(({ value, icon }) => {
           const selected = colorScheme === value;
@@ -150,10 +150,10 @@ export const BrowserDeviceBar: React.FC<{
                 aria-pressed={selected}
                 onClick={() => onColorSchemeChange(value)}
                 className={cn(
-                  'h-6 gap-1.5 rounded-md px-2 typography-meta !font-normal',
+                  'gap-1.5 rounded-md px-2 typography-meta font-normal',
                   selected
-                    ? 'oc-raised bg-[var(--surface-background)] text-foreground hover:bg-[var(--surface-background)] dark:bg-[var(--surface-elevated)] dark:hover:bg-[var(--surface-elevated)]'
-                    : 'text-muted-foreground hover:bg-transparent hover:text-foreground',
+                    ? 'oc-raised bg-[var(--surface-background)] text-foreground dark:bg-[var(--surface-elevated)]'
+                    : 'text-muted-foreground',
                 )}
               >
                 <Icon name={icon} className="size-3.5" aria-hidden="true" />

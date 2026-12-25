@@ -37,7 +37,7 @@ import { resolveProjectContextId, type ProjectPlanLink, type ProjectRef } from '
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useOutsideRepository } from '@/components/sourceBoard/useOutsideRepository';
 import { useOpenTrackerItem } from '@/components/sourceBoard/openTrackerItem';
-import { useCopyReferenceLink } from '@/components/references/useCopyReferenceLink';
+import { CopyLinkedReferenceButton } from './CopyLinkedReferenceButton';
 import { WorkStatusCollapsibleSection, WorkStatusRow, WorkStatusRowFold, WorkStatusValue } from './WorkStatusPrimitives';
 import { useReportWorkStatusPresence } from './presenceContext';
 import { resolveDraftPinnedKnowledge } from './draftKnowledge';
@@ -292,7 +292,6 @@ export const WorkStatusContextSection: React.FC<Props> = ({ sessionId, directory
     return looks;
   }, [branchPrSummary, changeSummaries, linkedTrackerEntries, linkedWorkItemStates, repositoryChanges, repositoryIssueRefs, repositoryIssueStates, t, urlMatcher]);
   const openTrackerItem = useOpenTrackerItem();
-  const copyLink = useCopyReferenceLink();
   const trackerDescriptors = useTrackerDescriptors();
   const mcpCount = React.useMemo(
     () => Object.values(mcpStatus ?? {}).filter((entry) => entry?.status.status === 'connected').length,
@@ -474,25 +473,10 @@ export const WorkStatusContextSection: React.FC<Props> = ({ sessionId, directory
               onClick={(event) => {
                 if (openTrackerItem(entry.url, directory, event) !== 'guest-panel') leaveWorkStatus?.();
               }}
-              className="group/linked"
+              className="group/linked hover:[&_.truncate]:[mask-image:linear-gradient(to_right,black_calc(100%-1.75rem),transparent_calc(100%-0.75rem))] has-[:focus-visible]:[&_.truncate]:[mask-image:linear-gradient(to_right,black_calc(100%-1.75rem),transparent_calc(100%-0.75rem))] rtl:hover:[&_.truncate]:[mask-image:linear-gradient(to_left,black_calc(100%-1.75rem),transparent_calc(100%-0.75rem))] rtl:has-[:focus-visible]:[&_.truncate]:[mask-image:linear-gradient(to_left,black_calc(100%-1.75rem),transparent_calc(100%-0.75rem))] pointer-coarse:[&_.truncate]:[mask-image:none]!"
               value={(
-                <>
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <button
-                        type="button"
-                        aria-label={t('references.link.copy')}
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          copyLink(entry.url);
-                        }}
-                        className="hidden shrink-0 rounded p-0.5 text-muted-foreground transition-colors hover:text-foreground group-focus-within/linked:block group-hover/linked:block pointer-coarse:block pointer-coarse:p-2"
-                      >
-                        <Icon name="link" className="size-[0.8125rem]" />
-                      </button>
-                    </TooltipTrigger>
-                    <TooltipContent side="top" sideOffset={4}>{t('references.link.copy')}</TooltipContent>
-                  </Tooltip>
+                <span className="relative flex shrink-0 items-center gap-1.5">
+                  <CopyLinkedReferenceButton url={entry.url} />
                   <Tooltip>
                     <TooltipTrigger asChild>
                       <span className="pointer-events-auto inline-flex shrink-0">
@@ -512,7 +496,7 @@ export const WorkStatusContextSection: React.FC<Props> = ({ sessionId, directory
                     </TooltipTrigger>
                     <TooltipContent side="top" sideOffset={4}>{t('chat.workStatus.linkedIssues.unlink')}</TooltipContent>
                   </Tooltip>
-                </>
+                </span>
               )}
               ariaLabel={entry.kind === 'tracker'
                 ? t('chat.workStatus.linkedIssues.openTrackerItem', { identifier: entry.identifier, provider: trackerNameOf(entry.provider) })

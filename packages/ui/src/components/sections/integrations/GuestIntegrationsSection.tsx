@@ -1,10 +1,10 @@
 import React from 'react';
 
-import { Icon } from '@/components/icon/Icon';
 import { GuestIcon } from '@/components/layout/GuestRailIcon';
 import { SettingsSection, SettingsStackedField } from '@/components/sections/shared/SettingsSection';
 import { toast } from '@/components/ui';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
+import { BusyButton } from '@/components/sections/BusyButton';
 import { Input } from '@/components/ui/input';
 import { IntegrationCatalogCard } from './IntegrationCatalogCard';
 import { NotificationChannelCard } from './NotificationChannelCard';
@@ -312,7 +312,7 @@ export const GuestIntegrationCard: React.FC<GuestIntegrationCardProps> = ({ gues
                     onChange={(event) => setClientId(event.target.value)}
                     autoComplete="off"
                     spellCheck={false}
-                    className="h-8 min-w-0 flex-1 rounded-md px-3"
+                    className="min-w-0 flex-1"
                     disabled={isBusy}
                   />
                 </SettingsStackedField>
@@ -326,7 +326,7 @@ export const GuestIntegrationCard: React.FC<GuestIntegrationCardProps> = ({ gues
                     onChange={(event) => setClientSecret(event.target.value)}
                     autoComplete="off"
                     spellCheck={false}
-                    className="h-8 min-w-0 flex-1 rounded-md px-3"
+                    className="min-w-0 flex-1"
                     disabled={isBusy}
                   />
                 </SettingsStackedField>
@@ -342,7 +342,7 @@ export const GuestIntegrationCard: React.FC<GuestIntegrationCardProps> = ({ gues
                   onChange={(event) => setUsername(event.target.value)}
                   autoComplete="off"
                   spellCheck={false}
-                  className="h-8 min-w-0 flex-1 rounded-md px-3"
+                  className="min-w-0 flex-1"
                   disabled={isBusy}
                 />
               </SettingsStackedField>
@@ -359,7 +359,7 @@ export const GuestIntegrationCard: React.FC<GuestIntegrationCardProps> = ({ gues
                   onChange={(event) => setToken(event.target.value)}
                   autoComplete="off"
                   spellCheck={false}
-                  className="h-8 min-w-0 flex-1 rounded-md px-3"
+                  className="min-w-0 flex-1"
                   disabled={isBusy}
                 />
               </SettingsStackedField>
@@ -380,7 +380,7 @@ export const GuestIntegrationCard: React.FC<GuestIntegrationCardProps> = ({ gues
                   onBlur={() => void saveDeclaredSettings()}
                   autoComplete="off"
                   spellCheck={false}
-                  className="h-8 min-w-0 flex-1 rounded-md px-3"
+                  className="min-w-0 flex-1"
                   disabled={isBusy}
                 />
               </SettingsStackedField>
@@ -394,7 +394,7 @@ export const GuestIntegrationCard: React.FC<GuestIntegrationCardProps> = ({ gues
                 <Input
                   value={status?.redirectUri ?? ''}
                   readOnly
-                  className="h-8 min-w-0 flex-1 rounded-md px-3"
+                  className="min-w-0 flex-1"
                 />
                 <Button
                   type="button"
@@ -403,33 +403,32 @@ export const GuestIntegrationCard: React.FC<GuestIntegrationCardProps> = ({ gues
                   disabled={!status?.redirectUri}
                   onClick={() => void copyRedirect()}
                 >
-                  {copied
-                    ? t('settings.integrations.guests.actions.copied')
-                    : t('settings.integrations.guests.actions.copyRedirect')}
+                  <ButtonFeedback state={copied ? 'success' : null}>{t('settings.integrations.guests.actions.copyRedirect')}</ButtonFeedback>
                 </Button>
+                <span role="status" className="sr-only">{copied ? t('settings.remoteInstances.clientAuth.actions.copied') : ''}</span>
               </SettingsStackedField>
             ) : null}
             <div className="flex flex-wrap items-center gap-2">
               {connected ? (
-                <Button
+                <BusyButton
                   type="button"
                   size="sm"
                   variant="destructive"
-                  disabled={isBusy}
+                  busy={isBusy}
                   onClick={() => void disconnect()}
                 >
                   {t('settings.integrations.guests.actions.disconnect')}
-                </Button>
+                </BusyButton>
               ) : (
-                <Button
+                <BusyButton
                   type="button"
                   size="sm"
-                  disabled={isBusy || isWaiting}
+                  busy={isBusy}
+                  disabled={isWaiting}
                   onClick={() => void startConnect()}
                 >
-                  {isBusy ? <Icon name="loader-4" className="size-3.5 animate-spin" /> : null}
                   {t('settings.integrations.guests.actions.connect')}
-                </Button>
+                </BusyButton>
               )}
             </div>
           </div>

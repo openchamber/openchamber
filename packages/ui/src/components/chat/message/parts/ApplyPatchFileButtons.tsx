@@ -59,7 +59,7 @@ export const ApplyPatchFileButtons = ({
                             size="xs"
                             className={cn(
                                 'min-w-0 max-w-full gap-1 normal-case font-normal tracking-normal',
-                                'text-[var(--tools-description)] hover:bg-transparent hover:text-foreground focus-visible:text-foreground',
+                                'text-[var(--tools-description)]',
                                 textClassName,
                             )}
                             aria-label={actionLabel}

@@ -80,9 +80,9 @@ const CategoryRow: React.FC<{
           type="button"
           onClick={onToggle}
           aria-expanded={expanded}
-          className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1 py-1.5 text-start hover:bg-interactive-hover/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1 py-1.5 text-start [&_svg]:hover:text-foreground oc-control-focus outline-none"
         >
-          <Icon name={expanded ? 'arrow-down-s' : 'arrow-right-s'} className="size-4 flex-shrink-0 text-muted-foreground" />
+          <Icon name="arrow-down-s" className={cn('size-4 flex-shrink-0 text-muted-foreground transition-[color,transform] duration-150 motion-reduce:transition-none', !expanded && '-rotate-90 rtl:rotate-90')} />
           <span className="typography-ui-label font-medium text-foreground truncate">{category.name || category.id}</span>
           <span className="typography-meta text-muted-foreground truncate">{summary}</span>
         </button>
@@ -100,7 +100,7 @@ const CategoryRow: React.FC<{
                 value={category.name}
                 onChange={(event) => onChange({ name: event.target.value })}
                 aria-label={t('settings.routing.category.name')}
-                className="h-8 w-full rounded-md px-3"
+                className="w-full"
                 maxLength={60}
               />
             </SettingsStackedField>
@@ -355,7 +355,7 @@ export const RoutingPage: React.FC = () => {
                     onKeyDown={(event) => { if (event.key === 'Enter') addCategory(); }}
                     placeholder={t('settings.routing.categories.addPlaceholder')}
                     aria-label={t('settings.routing.categories.addLabel')}
-                    className="h-8 rounded-md px-3 min-w-0 flex-1"
+                    className="min-w-0 flex-1"
                     maxLength={60}
                   />
                   <Button size="sm" variant="outline" onClick={addCategory} disabled={newCategoryName.trim().length === 0}>

@@ -23,7 +23,7 @@ host.onReady((ctx) => {
 });
 ```
 
-キットは、淡い色付きボタン、バッジ、通知の見出し、入力検証メッセージ、リンクに、ホストが計算した文字色を使います。コントラストを自分で計算する必要はありません。
+キットは、破壊的操作のボタン、バッジ、入力検証メッセージ、リンクに、ホストが計算した文字色を使います。コントラストを自分で計算する必要はありません。
 
 独自の CSS 向けに、`applyHostReady` は `--primary-text`、`--success-text`、`--warning-text`、`--error-text`、`--info-text` と、対応する `--oc-*-text` エイリアスを設定します。ニュートラルな背景や淡い色付き背景の文字に使ってください。塗りつぶしには基本色を使い、単色の `--oc-primary` 背景上の文字には `--oc-primary-fg` を使います。色を最新に保つため、すべての `onReady` スナップショットを適用してください。
 
@@ -70,7 +70,7 @@ const select = mountSelect(root, {
 
 | 関数 | 描画するもの |
 | --- | --- |
-| `mountButton` | ボタン。`variant` は `default`、`secondary`、`outline`、`ghost`、`destructive`。`size` は `default`、`sm`、`xs`。`loading` はスピナーを表示してクリックを止めます。 |
+| `mountButton` | ボタン。`variant` は `default`、`secondary`、`outline`、`ghost`、`destructive`、`destructive-confirm`。`size` は `default`、`sm`、`xs`。`loading` はスピナーを表示してクリックを止めます。`success` はチェックマークを表示します。 |
 | `mountTextField` | ラベル付きの入力欄。`multiline` で textarea になります。任意の `helper` や `error` テキスト、`password` マスク、トークンや ID 向けの `mono` があります。 |
 | `mountSearchField` | 虫眼鏡とクリアボタン付きの検索欄。Escape でクリアします。 |
 | `mountSelect` | ドロップダウン。`searchable` でリストの上に絞り込み欄が付きます。矢印キーで移動、Enter で選択、Escape で閉じます。 |
@@ -80,13 +80,37 @@ const select = mountSelect(root, {
 | `mountList` | キーボードで扱いやすいリスト。各行に先頭のキー、タイトル、サブタイトル、右寄せのメタテキスト、バッジを持てます。 |
 | `mountEmpty` | 中央寄せの空状態。タイトル、本文 1 行、任意のボタン。 |
 | `mountSpinner` | 任意のラベル付きのローディングリング。 |
-| `mountBanner` | トーン付きの通知。タイトル、本文、任意のアクション。 |
+| `mountBanner` | 淡い色付きの通知。色付きのアイコン、タイトル、本文、任意のアクション。 |
 | `mountSeparator` | 細い線。中央に任意のラベルを置けます。 |
 | `mountProgress` | 0 から 100 のプログレスバー。 |
-| `mountMenu` | アクション一覧を開くボタン。項目は destructive、disabled、または区切り線にできます。 |
+| `mountMenu` | アクション一覧を開くボタン。項目は destructive、disabled、または区切り線にできます。`variant` を指定しない場合、ボタンは `secondary` です。 |
 | `mountText` | プロバイダーから来たテキスト。Markdown 形式の画像と `http(s)` リンクは実際の画像とリンクになり、それ以外はプレーンテキストのままなので、信頼できない内容も安全に表示できます。 |
 
 コントロールの隣に、3 つのプレーンなヘルパーが同梱されています。`filterSelectOptions(options, query)` は `mountSelect` が使う絞り込みです。`splitTextMedia(text)` は `mountText` が描画前に行う処理です。`moveListSelection` はリスト、セレクト、メニューが共有するキーボード移動で、自分でリストを作る場合に使えます。
+
+## ボタンを選び、結果を伝える
+
+`default` は、ページで最も重要な 1 つのアクションに使う塗りつぶしボタンです。それ以外には `outline`、`secondary`、`ghost` を使ってください。`destructive` は確認画面を開くアクション用の赤い文字のボタン、`destructive-confirm` はそのアクションを確定する赤い塗りつぶしボタンです。
+
+`success` には `"Copied"` のように結果を表す言葉を渡します。ラベルの位置にチェックマークが表示され、スクリーンリーダーがその言葉を読み上げ、ボタンのサイズは変わりません。アクションが成功してから設定し、ラベルに戻すときは自分でクリアしてください。
+
+```ts
+import { mountButton } from "@openchamber/sdk/ui";
+
+let clearCheck: ReturnType<typeof setTimeout> | undefined;
+const copy = mountButton(root, {
+  label: "Copy",
+  variant: "outline",
+  onClick: async () => {
+    await host.writeClipboard(text);
+    clearTimeout(clearCheck);
+    copy.update({ success: "Copied" });
+    clearCheck = setTimeout(() => copy.update({ success: null }), 1500);
+  },
+});
+```
+
+`loading` の間は、チェックマークの代わりにスピナーが表示されます。`success` はクリックを止めません。
 
 ## 検索付きのリスト
 

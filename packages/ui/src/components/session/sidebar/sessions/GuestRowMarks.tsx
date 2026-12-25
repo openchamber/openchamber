@@ -35,7 +35,7 @@ export const GuestRowMarks: React.FC<Props> = ({ marks, onOpen }) => {
             <button
               type="button"
               data-guest-mark={mark.guestId}
-              className="inline-flex flex-shrink-0 items-center rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="inline-flex flex-shrink-0 items-center rounded oc-control-focus outline-none"
               aria-label={label}
               onPointerDown={(event) => {
                 event.preventDefault();

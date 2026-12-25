@@ -6,8 +6,6 @@ import type { ExternalToast } from "sonner"
 import { copyTextToClipboard } from '@/lib/clipboard'
 import { formatMessage, useI18nStore } from '@/lib/i18n/store'
 
-const copyLabel = () => formatMessage(useI18nStore.getState().dictionary, 'chat.generatedResult.actions.copy')
-
 const copyToClipboard = async (text: string) => {
   const result = await copyTextToClipboard(text)
   if (!result.ok) {
@@ -47,6 +45,11 @@ const getToastCopyText = (message: string | React.ReactNode, data?: ExternalToas
   return reactNodeToText(message)
 }
 
+const copyAction = (message: string | React.ReactNode, data?: ExternalToast) => ({
+  label: formatMessage(useI18nStore.getState().dictionary, 'errorBoundary.actions.copy'),
+  onClick: () => copyToClipboard(getToastCopyText(message, data)),
+})
+
 const DEFAULT_TOAST_DURATION_MS = 4000
 
 export const KEEP_TOAST_REACHABLE_CLASS = "oc-toast-keep-reachable"
@@ -81,19 +84,13 @@ export const toast: AppToast = {
   error: (message: string | React.ReactNode, data?: ExternalToast) => {
     return sonnerToast.error(message, {
       ...withCountdown(data),
-      action: data?.action || {
-        label: copyLabel(),
-        onClick: () => copyToClipboard(getToastCopyText(message, data)),
-      },
+      action: data?.action || copyAction(message, data),
     })
   },
   warning: (message: string | React.ReactNode, data?: ExternalToast) => {
     return sonnerToast.warning(message, {
       ...withCountdown(data),
-      action: data?.action || {
-        label: copyLabel(),
-        onClick: () => copyToClipboard(getToastCopyText(message, data)),
-      },
+      action: data?.action || copyAction(message, data),
     })
   },
 }

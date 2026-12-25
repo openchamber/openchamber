@@ -113,6 +113,7 @@ import { tooltipsFilesI18n } from './tooltips-files.i18n';
 import { tooltipsGitI18n } from './tooltips-git.i18n';
 import { tooltipsTrackerI18n } from './tooltips-tracker.i18n';
 import { tooltipsWalkthroughI18n } from './tooltips-walkthrough.i18n';
+import { walkthroughOutdatedI18n } from './walkthrough-outdated.i18n';
 import { tooltipsTerminalBrowserI18n } from './tooltips-terminal-browser.i18n';
 import { tooltipsWorkspaceI18n } from './tooltips-workspace.i18n';
 import { tooltipsPanelI18n } from './tooltips-panel.i18n';
@@ -357,6 +358,7 @@ export const dict: Record<I18nKey, string> = {
   ...tooltipsGitI18n['zh-CN'],
   ...tooltipsTrackerI18n['zh-CN'],
   ...tooltipsWalkthroughI18n['zh-CN'],
+  ...walkthroughOutdatedI18n['zh-CN'],
   ...tooltipsTerminalBrowserI18n['zh-CN'],
   ...tooltipsWorkspaceI18n['zh-CN'],
   ...tooltipsPanelI18n['zh-CN'],

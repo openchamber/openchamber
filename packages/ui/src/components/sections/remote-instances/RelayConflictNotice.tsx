@@ -1,8 +1,8 @@
 import React from 'react';
-import { Button } from '@/components/ui/button';
+import { BusyButton } from '@/components/sections/BusyButton';
 import { toast } from '@/components/ui';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog';
-import { Icon } from '@/components/icon/Icon';
+import { Banner } from '@/components/ui/banner';
 import { useI18n } from '@/lib/i18n';
 import type { ClientAuthAPI } from '@/lib/api/types';
 
@@ -51,16 +51,18 @@ export function RelayConflictNotice({ clientAuth }: { clientAuth: ClientAuthAPI 
   return (
     <>
       {conflict ? (
-        <div className="flex max-w-[40rem] items-start gap-3 rounded-lg bg-[var(--status-warning)]/10 p-3">
-          <Icon name="error-warning" className="mt-0.5 size-4 shrink-0 text-[var(--status-warning)]" />
-          <div className="min-w-0 flex-1 space-y-1">
-            <p className="typography-ui-label text-foreground">{t('settings.remoteInstances.clientAuth.relayConflict.title')}</p>
-            <p className="typography-meta text-muted-foreground">{t('settings.remoteInstances.clientAuth.relayConflict.description')}</p>
-            <Button type="button" size="xs" variant="outline" className="mt-1.5" disabled={busy} onClick={() => void separate()}>
+        <Banner
+          tone="warning"
+          className="max-w-[40rem]"
+          title={t('settings.remoteInstances.clientAuth.relayConflict.title')}
+          action={(
+            <BusyButton type="button" size="sm" variant="outline" busy={busy} onClick={separate}>
               {t('settings.remoteInstances.clientAuth.relayConflict.action')}
-            </Button>
-          </div>
-        </div>
+            </BusyButton>
+          )}
+        >
+          {t('settings.remoteInstances.clientAuth.relayConflict.description')}
+        </Banner>
       ) : null}
       {dialog}
     </>

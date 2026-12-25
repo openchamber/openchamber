@@ -62,8 +62,8 @@ export function SelectionCommentPopup({ anchor, commentMode, commentInput, highl
                 onClick={onComment}
                 className={cn(
                   'flex min-w-0 items-center gap-2 rounded-full px-4 py-2',
-                  'text-sm font-medium leading-tight text-foreground',
-                  'active:bg-[var(--interactive-hover)]',
+                  'text-sm font-medium leading-tight text-muted-foreground',
+                  'hover:text-foreground active:text-foreground focus-visible:text-foreground',
                   'transition-colors duration-150',
                 )}
                 title={t('chat.textSelection.title.commentOnSelection')}
@@ -99,8 +99,8 @@ export function SelectionCommentPopup({ anchor, commentMode, commentInput, highl
             className={cn(
               'px-3.5 py-1.5 rounded-full',
               'text-sm font-medium',
-              'text-foreground',
-              'hover:bg-[var(--interactive-hover)]',
+              'text-muted-foreground',
+              'hover:text-foreground focus-visible:text-foreground',
               'transition-colors duration-150',
             )}
             title={t('chat.textSelection.title.commentOnSelection')}

@@ -4,10 +4,10 @@ import { AuthShell } from '@/components/auth/SessionAuthGate';
 import { isCapacitorMobileApp } from '@/apps/mobileNativeChrome';
 import { DesktopHostSwitcherInline } from '@/components/desktop/DesktopHostSwitcherInline';
 import { toast } from '@/components/ui';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
+import { useTransientFlag } from '@/hooks/useTransientFlag';
 import { DisclosureSummary } from '@/components/ui/disclosure-summary';
 import { OverlayContainerContext } from '@/components/ui/overlay-container';
-import { Spinner } from '@/components/ui/spinner';
 import type { RuntimeAPIs } from '@/lib/api/types';
 import { copyTextToClipboard } from '@/lib/clipboard';
 import { isDesktopLocalOriginActive, isDesktopShell, isVSCodeRuntime, restartDesktopApp } from '@/lib/desktop';
@@ -76,6 +76,7 @@ const ServerUnavailableNotice: React.FC<{
   const { t } = useI18n();
   const checking = useServerAvailabilityStore((state) => state.checking);
   const [busy, setBusy] = React.useState<'restart' | 'logs' | 'retry' | null>(null);
+  const [logsCopied, confirmLogsCopied] = useTransientFlag();
   const restart = restartActionFor(unavailable);
   const remoteDesktop = isDesktopShell() && !isVSCodeRuntime() && !isDesktopLocalOriginActive();
   const warm = warmMessage !== '';
@@ -96,7 +97,7 @@ const ServerUnavailableNotice: React.FC<{
     setBusy('logs');
     try {
       const copied = await copyTextToClipboard(await buildDiagnosticLog());
-      if (copied.ok) toast.success(t('connection.unavailable.logsCopied'));
+      if (copied.ok) confirmLogsCopied();
       else toast.error(t('connection.unavailable.logsCopyFailed'));
     } finally {
       setBusy(null);
@@ -115,19 +116,18 @@ const ServerUnavailableNotice: React.FC<{
   const actions = (
     <div className={warm ? 'flex flex-wrap items-center gap-2 pb-2' : 'flex w-full flex-col gap-2'}>
       {restart ? (
-        <Button type="button" size={warm ? 'sm' : undefined} onClick={() => void runRestart()} disabled={busy !== null}>
-          {busy === 'restart' ? <Spinner className="size-4" aria-hidden /> : null}
-          {restart === 'app' ? t('connection.unavailable.restartApp') : t('connection.unavailable.restartOpenCode')}
+        <Button type="button" size={warm ? 'sm' : undefined} onClick={() => void runRestart()} disabled={busy !== null} aria-busy={busy === 'restart'}>
+          <ButtonFeedback state={busy === 'restart' ? 'pending' : null}>{restart === 'app' ? t('connection.unavailable.restartApp') : t('connection.unavailable.restartOpenCode')}</ButtonFeedback>
         </Button>
       ) : null}
-      <Button type="button" size={warm ? 'sm' : undefined} variant={warm || restart ? 'outline' : 'default'} onClick={() => void (warm ? retry() : checkServerAvailability())} disabled={warm ? busy !== null || (checking && !reprobe) : checking || busy === 'restart'}>
-        {checking || busy === 'retry' ? <Spinner className="size-4" aria-hidden /> : null}
-        {t('connection.unavailable.checkAgain')}
+      <Button type="button" size={warm ? 'sm' : undefined} variant={warm || restart ? 'outline' : 'default'} onClick={() => void (warm ? retry() : checkServerAvailability())} disabled={warm ? busy !== null || (checking && !reprobe) : checking || busy === 'restart'} aria-busy={checking || busy === 'retry'}>
+        <ButtonFeedback state={checking || busy === 'retry' ? 'pending' : null}>{t('connection.unavailable.checkAgain')}</ButtonFeedback>
       </Button>
       {unavailable === 'server' ? <ServerListButton size={warm ? 'sm' : undefined} /> : null}
       <Button type="button" size={warm ? 'sm' : undefined} variant="ghost" onClick={() => void copyLogs()} disabled={warm ? busy !== null : busy === 'logs'}>
-        {t('connection.unavailable.copyLogs')}
+        <ButtonFeedback state={busy === 'logs' ? 'pending' : logsCopied ? 'success' : null}>{t('connection.unavailable.copyLogs')}</ButtonFeedback>
       </Button>
+      <span aria-live="polite" className="sr-only">{logsCopied ? t('connection.unavailable.logsCopied') : null}</span>
       {warm && remoteDesktop ? <DesktopHostSwitcherInline /> : null}
     </div>
   );

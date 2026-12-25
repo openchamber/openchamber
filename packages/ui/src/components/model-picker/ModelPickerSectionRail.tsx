@@ -120,11 +120,11 @@ const SortableRailButton: React.FC<{
       }}
       onClick={onSelect}
       className={cn(
-        'group/rail relative flex w-8 shrink-0 flex-col items-center justify-center rounded-md cursor-pointer select-none touch-none transition-colors',
+        'oc-control-focus group/rail relative outline-none flex w-8 shrink-0 flex-col items-center justify-center rounded-md cursor-pointer select-none touch-none transition-colors',
         subLabel ? 'h-9 gap-0.5' : 'h-8',
         isActive
           ? 'bg-interactive-selection text-interactive-selection-foreground'
-          : 'text-muted-foreground hover:bg-interactive-hover/50 hover:text-foreground',
+          : 'text-muted-foreground hover:text-foreground',
         isDragging && 'z-10 bg-interactive-selection text-interactive-selection-foreground opacity-85 cursor-grabbing',
       )}
     >
@@ -204,10 +204,10 @@ export const ModelPickerSectionRail: React.FC<ModelPickerSectionRailProps> = ({
         onMouseDown={(event) => event.preventDefault()}
         onClick={() => onJump(section.sectionKey)}
         className={cn(
-          'group/rail flex h-8 w-8 shrink-0 flex-col items-center justify-center rounded-md cursor-pointer select-none transition-colors',
+          'oc-control-focus group/rail outline-none flex h-8 w-8 shrink-0 flex-col items-center justify-center rounded-md cursor-pointer select-none transition-colors',
           isActive
             ? 'bg-interactive-selection text-interactive-selection-foreground'
-            : 'text-muted-foreground hover:bg-interactive-hover/50 hover:text-foreground',
+            : 'text-muted-foreground hover:text-foreground',
         )}
       >
         <RailButtonGlyph section={section} isActive={isActive} />

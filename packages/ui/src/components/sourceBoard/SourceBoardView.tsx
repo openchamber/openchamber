@@ -915,7 +915,7 @@ const SourceBoardBody: React.FC<{
                     className={cn(
                         'relative w-px shrink-0 cursor-col-resize bg-edge',
                         "before:absolute before:inset-y-0 before:-inset-s-1.5 before:-inset-e-1.5 before:content-['']",
-                        'hover:bg-interactive-selection focus-visible:bg-interactive-selection focus-visible:outline-none',
+                        'hover:bg-interactive-selection focus-visible:bg-[var(--oc-focus-ring)] outline-none',
                         resizing && 'bg-interactive-selection',
                     )}
                 />

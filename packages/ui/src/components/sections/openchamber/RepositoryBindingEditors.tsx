@@ -9,7 +9,7 @@ import {
   selectableIdentities,
   type RemoteTraits,
 } from '@/lib/source-control/identity';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import {
   Select,
   SelectContent,
@@ -251,6 +251,8 @@ export const AuxiliaryBindingSettings: React.FC<SourceControlBindingSettingsProp
     && git.configureAuxiliaryBinding && !saving && identity && applicabilityOf(identity).applicable
     && (transport !== 'account' || identity?.account)
     && (transport !== 'ssh' || identity?.sshCredentialId));
+  const [pressed, setPressed] = React.useState<'configure' | 'remove' | null>(null);
+  const pendingFor = (operation: 'configure' | 'remove') => (saving && pressed === operation ? 'pending' as const : null);
   const canRemove = Boolean(binding.status === 'ready' && currentGrant && remote && git.configureAuxiliaryBinding && !saving);
 
   const retryHydration = async () => {
@@ -291,6 +293,7 @@ export const AuxiliaryBindingSettings: React.FC<SourceControlBindingSettingsProp
       : identity && auxiliaryGrantIntent(identity, authority);
     if (!intent) return;
     const mutationScope = repositoryBindingOwner.captureMutation(binding.scope, read);
+    setPressed(operation);
     setSaving(true);
     setError(false);
     try {
@@ -316,7 +319,7 @@ export const AuxiliaryBindingSettings: React.FC<SourceControlBindingSettingsProp
     <Collapsible open={open} onOpenChange={setOpen} className={cn('min-w-0', className)}>
       <CollapsibleTrigger className="w-auto justify-start gap-1.5">
         <SettingsGroupTitle>{t('gitView.hydration.title')}</SettingsGroupTitle>
-        <Icon name={open ? 'arrow-up-s' : 'arrow-down-s'} className="h-4 w-4 text-muted-foreground" />
+        <Icon name="arrow-down-s" className={cn('size-4 text-muted-foreground transition-transform duration-150 motion-reduce:transition-none', open && 'rotate-180')} />
       </CollapsibleTrigger>
       <CollapsibleContent>
     <SettingsControlGroup
@@ -361,7 +364,7 @@ export const AuxiliaryBindingSettings: React.FC<SourceControlBindingSettingsProp
             onSelect={(profile) => setIdentityChoice({ endpoint: selected.endpoint.fingerprint, id: profile.id })}
             isApplying={saving}
             applicability={applicabilityOf}
-            triggerClassName="w-full max-w-none border border-border"
+            triggerClassName="w-full max-w-none"
             menuAlign="start"
             onOpen={() => void refreshIdentityAccounts(sourceControl, gitIdentityProfiles.map((profile) => profile.account))}
           />
@@ -376,8 +379,8 @@ export const AuxiliaryBindingSettings: React.FC<SourceControlBindingSettingsProp
           {t('gitView.hydration.retry')}
         </Button>
         {selected ? <>
-          <Button size="sm" disabled={!canSave} onClick={() => void save('configure')}>{t('settings.common.actions.saveChanges')}</Button>
-          {currentGrant ? <Button size="sm" variant="ghost" disabled={!canRemove} onClick={() => void save('remove')}>{t('settings.common.actions.delete')}</Button> : null}
+          <Button size="sm" disabled={!canSave} onClick={() => void save('configure')} aria-busy={pendingFor('configure') === 'pending'}><ButtonFeedback state={pendingFor('configure')}>{t('settings.common.actions.saveChanges')}</ButtonFeedback></Button>
+          {currentGrant ? <Button size="sm" variant="destructive" disabled={!canRemove} onClick={() => void save('remove')} aria-busy={pendingFor('remove') === 'pending'}><ButtonFeedback state={pendingFor('remove')}>{t('settings.common.actions.delete')}</ButtonFeedback></Button> : null}
         </> : null}
       </div>
     </SettingsControlGroup>

@@ -3,7 +3,7 @@ import React from 'react';
 
 import { Icon } from '@/components/icon/Icon';
 import { Spinner } from '@/components/ui/spinner';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { SettingsInfoHint } from '@/components/sections/shared/SettingsInfoHint';
 import { SettingsRadioGroup, SettingsRadioOption } from '@/components/sections/shared/SettingsSection';
@@ -182,7 +182,7 @@ export const NewSpaceDialog: React.FC<NewSpaceDialogProps> = ({ onOpenChange, pr
 
   const block = (title: string, children: React.ReactNode, info?: string) => (
     <section className="flex min-w-0 flex-col gap-2">
-      <h3 className="flex items-center gap-1.5 typography-meta font-semibold text-foreground">
+      <h3 className="flex items-center gap-1.5 typography-meta font-medium text-foreground">
         {title}
         {info ? <SettingsInfoHint>{info}</SettingsInfoHint> : null}
       </h3>
@@ -260,7 +260,7 @@ export const NewSpaceDialog: React.FC<NewSpaceDialogProps> = ({ onOpenChange, pr
       </SettingsRadioGroup>
       {hasChanges && effectiveStart === 'uncommitted' ? (
         <div className="ps-6">
-          <button type="button" className="inline-flex items-center typography-meta text-muted-foreground hover:text-foreground hover:underline" onClick={() => setShowFiles((value) => !value)}>
+          <button type="button" className="inline-flex items-center rounded-md typography-meta text-muted-foreground oc-control-focus outline-none hover:text-foreground" onClick={() => setShowFiles((value) => !value)}>
             {showFiles ? t('spaces.create.start.hideFiles') : t('spaces.create.start.showFiles')}
             <Icon name={showFiles ? 'arrow-down-s' : 'arrow-right-s'} className="ms-0.5 h-3.5 w-3.5" />
           </button>
@@ -386,10 +386,9 @@ export const NewSpaceDialog: React.FC<NewSpaceDialogProps> = ({ onOpenChange, pr
         <span className={cn(!isMobile && 'truncate')}>{status?.text}</span>
       </p>
       <div className={cn('flex shrink-0 gap-2', isMobile && 'w-full')}>
-        <Button variant="outline" size="sm" onClick={() => onOpenChange(false)} disabled={submitting} className={cn(isMobile && 'flex-1')}>{t('spaces.create.cancel')}</Button>
-        <Button size="sm" onClick={() => void handleCreate()} disabled={!canCreate} className={cn('gap-1.5', isMobile && 'flex-1')}>
-          {submitting ? <Icon name="loader-4" className="h-3.5 w-3.5 animate-spin" /> : null}
-          {t('spaces.create.submit')}
+        <Button variant="ghost" size="sm" onClick={() => onOpenChange(false)} disabled={submitting} className={cn(isMobile && 'flex-1')}>{t('spaces.create.cancel')}</Button>
+        <Button size="sm" onClick={() => void handleCreate()} disabled={!canCreate} aria-busy={submitting} className={cn(isMobile && 'flex-1')}>
+          <ButtonFeedback state={submitting ? 'pending' : null}>{t('spaces.create.submit')}</ButtonFeedback>
         </Button>
       </div>
     </div>
@@ -407,10 +406,7 @@ export const NewSpaceDialog: React.FC<NewSpaceDialogProps> = ({ onOpenChange, pr
     <Dialog open onOpenChange={onOpenChange}>
       <DialogContent className="flex h-[min(30rem,85vh)] max-w-3xl flex-col">
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <Icon name="instance" className="h-5 w-5" />
-            {t('spaces.create.title')}
-          </DialogTitle>
+          <DialogTitle>{t('spaces.create.title')}</DialogTitle>
           <DialogDescription>{t('spaces.create.description')}</DialogDescription>
         </DialogHeader>
         <ScrollableOverlay outerClassName="mt-2 min-h-0 flex-1" disableHorizontal>

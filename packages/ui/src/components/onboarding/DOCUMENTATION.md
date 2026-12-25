@@ -49,6 +49,7 @@ the restart call.
   `remote-wrong-service` does not prefill the URL it already knows to be wrong.
 - "Use local" in recovery switches the stored default to local and then restarts
   or reloads.
+- Probe results sit below the form's buttons in reserved room, so a finished check never moves the button just clicked.
 - A successful probe renders its own success panel with latency. The probe
   message table covers only advisory and failure statuses, so `ok` returns null
   there.

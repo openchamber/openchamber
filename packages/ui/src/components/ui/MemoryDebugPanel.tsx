@@ -101,7 +101,7 @@ const PerfSection: React.FC<{ title: string; snapshot: StreamPerfSnapshot; empty
             {topEntries.map((entry) => (
               <div
                 key={entry.metric}
-                className="rounded-md border border-[var(--interactive-border)] p-2"
+                className="rounded-md p-2"
                 style={{ backgroundColor: 'color-mix(in srgb, var(--surface-elevated) 88%, transparent)' }}
               >
                 <div className="typography-meta font-medium text-[var(--surface-foreground)] break-all">{entry.metric}</div>
@@ -484,7 +484,7 @@ const DebugPanel: React.FC<DebugPanelProps> = ({ onClose }) => {
         </div>
       ) : activeTab === 'streaming' ? (
         <div className="space-y-3">
-          <div className="flex items-center justify-between gap-2 rounded-md border border-[var(--interactive-border)] px-3 py-2 typography-meta text-[var(--surface-muted-foreground)]">
+          <div className="flex items-center justify-between gap-2 oc-tile rounded-md px-3 py-2 typography-meta text-[var(--surface-muted-foreground)]">
             <span>
               {copyState === 'copied'
                 ? t('memoryDebugPanel.streaming.copy.copied')

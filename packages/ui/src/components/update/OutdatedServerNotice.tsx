@@ -1,5 +1,7 @@
 import React from 'react';
 import { Button } from '@/components/ui/button';
+import { Banner } from '@/components/ui/banner';
+import { StableLabel } from '@/components/ui/StableLabel';
 import { Icon } from '@/components/icon/Icon';
 import { UpdateDialog } from '@/components/ui/UpdateDialog';
 import { ContainerUpdateNotice } from '@/components/update/ContainerUpdateNotice';
@@ -40,23 +42,26 @@ export function OutdatedServerNotice({ version }: { version: string }) {
         <p className="typography-markdown text-muted-foreground">{t('startup.serverOutdated.description', { version })}</p>
       </div>
       <Button type="button" onClick={() => void checkServer()} disabled={offer.kind === 'checking'}>
-        <Icon name={offer.kind === 'checking' ? 'loader' : 'download'} className={offer.kind === 'checking' ? 'size-4 animate-spin' : 'size-4'} />
-        {offer.kind === 'checking' ? t('startup.serverOutdated.checking') : t('onboarding.desktopRecovery.remoteIncompatible.updateServer')}
+        <Icon name={offer.kind === 'checking' ? 'loader' : 'download'} className={offer.kind === 'checking' ? 'size-4 motion-safe:animate-spin' : 'size-4'} />
+        <StableLabel
+          value={t(offer.kind === 'checking' ? 'startup.serverOutdated.checking' : 'onboarding.desktopRecovery.remoteIncompatible.updateServer')}
+          variants={[t('startup.serverOutdated.checking'), t('onboarding.desktopRecovery.remoteIncompatible.updateServer')]}
+        />
       </Button>
       {manual && (
         <div className="w-full space-y-2 text-start">
           {!manual.info?.available && (
-            <p className="typography-meta text-[var(--status-error)]">{t('startup.serverOutdated.noUpdate')}</p>
+            <p className="typography-meta text-[var(--error-text)]">{t('startup.serverOutdated.noUpdate')}</p>
           )}
           {manual.error && <p dir="auto" className="typography-meta text-muted-foreground">{manual.error}</p>}
           {manual.info?.installBlocked === 'opencode-version' ? (
-            <p className="typography-meta text-[var(--status-warning)]">
+            <Banner tone="warning">
               {t('updateDialog.openCodeTooOld', {
                 version: manual.info.version || '',
                 required: manual.info.requiredOpenCodeVersion || '',
                 current: manual.info.openCodeVersion || '',
               })}
-            </p>
+            </Banner>
           ) : manual.info?.installBlocked === 'desktop-host' ? (
             <p className="typography-meta text-muted-foreground">
               {t('updateDialog.desktopHostInstall', { version: manual.info.version || '' })}
@@ -66,7 +71,7 @@ export function OutdatedServerNotice({ version }: { version: string }) {
           ) : (
             <>
               <p className="typography-meta text-muted-foreground">{t('onboarding.desktopRecovery.remoteIncompatible.manualUpdate')}</p>
-              <code dir="ltr" className="block select-text rounded-md bg-[var(--surface-muted)] px-3 py-2 font-mono text-sm text-foreground">{manualCommand}</code>
+              <code dir="ltr" className="oc-tile block select-text rounded-md px-3 py-2 font-mono text-sm text-foreground">{manualCommand}</code>
             </>
           )}
         </div>

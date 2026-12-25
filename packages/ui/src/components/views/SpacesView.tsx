@@ -35,7 +35,10 @@ export function SpacesView(): React.ReactNode {
             )}
           >
             {error ? (
-              <p className="typography-meta text-[var(--status-error)]">{t('spaces.page.loadFailed', { reason: spaceFailureText(t, failureOfError(error)) })}</p>
+              <p role="alert" className="flex items-start gap-1.5 typography-meta text-foreground">
+                <Icon name="error-warning" className="mt-0.5 size-3.5 shrink-0 text-[var(--status-error)]" />
+                {t('spaces.page.loadFailed', { reason: spaceFailureText(t, failureOfError(error)) })}
+              </p>
             ) : null}
             {journey === null && !error ? <p className="typography-meta text-muted-foreground">{t('spaces.page.loading')}</p> : null}
             {journey !== null && !error && spaces.length === 0 ? <p className="typography-meta text-muted-foreground">{t('spaces.page.empty')}</p> : null}

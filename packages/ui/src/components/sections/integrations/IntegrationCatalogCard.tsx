@@ -38,9 +38,9 @@ export const IntegrationCatalogCard: React.FC<IntegrationCatalogCardProps> = ({
   children,
 }) => (
   <Collapsible open={open} onOpenChange={onOpenChange}>
-    <div data-settings-item={settingsItem} className="oc-tile overflow-hidden rounded-xl">
+    <div data-settings-item={settingsItem} className="oc-tile overflow-hidden rounded-[var(--oc-radius-tile)]">
       <CollapsibleTrigger
-        className="oc-tile-hover flex w-full min-w-0 items-center gap-3 px-4 py-3 text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--interactive-focus-ring)]"
+        className="oc-tile-hover flex w-full min-w-0 items-center gap-3 px-4 py-3 text-start oc-control-focus rounded-[var(--oc-radius-tile)] outline-none focus-visible:ring-0"
       >
         <div className="oc-tile-inset flex size-10 shrink-0 items-center justify-center rounded-[10px]">
           {logo}

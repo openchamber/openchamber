@@ -71,6 +71,7 @@ export const SyncActions: React.FC<SyncActionsProps> = ({
   const isPullDisabled = !trackingRemote || hasUncommittedChanges;
   const isPushDisabled = detached || (hasTracking && aheadCount === 0);
   const hasKnownSyncWork = aheadCount > 0 || behindCount > 0;
+  const fetchesOrPulls = syncAction === 'fetch' || syncAction === 'pull';
   const publishLabel = t(choosesPushDestination ? 'gitView.publish.pushTo' : 'gitView.publish.title');
   const primaryWord = publish ? publishLabel : t('gitView.sync.sync');
   const primaryCounts = detached ? '' : [
@@ -95,18 +96,17 @@ export const SyncActions: React.FC<SyncActionsProps> = ({
   };
 
   return (
-    <div className="inline-flex items-center rounded-md border border-edge bg-[var(--surface-elevated)] overflow-hidden">
+    <div className="inline-flex items-center gap-px">
       <Tooltip>
         <TooltipTrigger asChild>
           <span className="inline-flex" tabIndex={blocksRebaseSync || detached ? 0 : undefined}>
-            <button
-              type="button"
+            <Button
+              variant="secondary"
+              size="sm"
               onClick={handleSync}
               disabled={isPrimaryDisabled}
-              className={cn(
-                'inline-flex h-7 items-center gap-1.5 px-2 typography-ui-label font-medium text-foreground',
-                'transition-colors hover:bg-interactive-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50'
-              )}
+              aria-busy={syncAction === 'sync' || syncAction === 'publish'}
+              className="rounded-e-none"
               aria-label={publish ? publishLabel : t('gitView.sync.syncChanges')}
             >
               {syncAction === 'sync' || syncAction === 'publish' ? (
@@ -121,7 +121,7 @@ export const SyncActions: React.FC<SyncActionsProps> = ({
               ) : (
                 <span className="sync-actions__text sync-actions__label whitespace-nowrap">{primaryWord}</span>
               )}
-            </button>
+            </Button>
           </span>
         </TooltipTrigger>
         <TooltipContent sideOffset={8}>{tooltipLabel}</TooltipContent>
@@ -130,17 +130,16 @@ export const SyncActions: React.FC<SyncActionsProps> = ({
       <DropdownMenu>
         <ButtonTooltip label={t('gitView.sync.moreActionsAria')} side="bottom">
           <DropdownMenuTrigger asChild>
-            <button
-              type="button"
-              className={cn(
-                'inline-flex h-7 w-6 items-center justify-center border-s border-[var(--interactive-border)] text-muted-foreground',
-                'transition-colors hover:bg-interactive-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50'
-              )}
+            <Button
+              variant="secondary"
+              size="sm"
+              className="w-6 rounded-s-none px-0 text-muted-foreground hover:text-foreground has-[>svg]:px-0"
               disabled={isDropdownDisabled}
+              aria-busy={fetchesOrPulls}
               aria-label={t('gitView.sync.moreActionsAria')}
             >
-              <Icon name="arrow-down-s" className="size-4" />
-            </button>
+              <Icon name={fetchesOrPulls ? 'loader-4' : 'arrow-down-s'} className={cn('size-4', fetchesOrPulls && 'animate-spin')} />
+            </Button>
           </DropdownMenuTrigger>
         </ButtonTooltip>
         <DropdownMenuContent align="end" className="w-[min(360px,calc(100vw-2rem))] max-h-[min(320px,var(--available-height))] overflow-y-auto">
@@ -183,7 +182,7 @@ export const SyncActions: React.FC<SyncActionsProps> = ({
                         type="button"
                         variant="destructive"
                         size="xs"
-                        className="h-6 w-6 px-0"
+                        className="w-6 px-0 has-[>svg]:px-0"
                         disabled={syncAction !== null || isRemovingRemote}
                         onPointerDown={(event) => {
                           event.preventDefault();

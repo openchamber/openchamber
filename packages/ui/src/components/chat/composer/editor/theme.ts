@@ -22,7 +22,7 @@ export const COMPOSER_EDITOR_THEME_SPEC = {
         minWidth: '0',
     },
     '&.cm-editor .cm-cursor, &.cm-editor .cm-dropCursor': {
-        borderLeftColor: 'var(--oc-composer-foreground, var(--surface-elevated-foreground))',
+        borderLeftColor: 'var(--primary-base, var(--primary))',
         borderLeftWidth: '2px',
         transform: `scaleY(${CARET_HEIGHT_SCALE})`,
         transformOrigin: 'center',
@@ -38,7 +38,6 @@ export const COMPOSER_EDITOR_THEME_SPEC = {
     '& .cm-content.cm-composer-empty .cm-line::before': {
         content: 'var(--composer-placeholder)',
         color: 'var(--surface-muted-foreground)',
-        opacity: '0.6',
         position: 'absolute',
         insetInlineStart: '0',
         top: '0',
@@ -75,7 +74,7 @@ export const NATIVE_SELECTION_THEME_SPEC = {
         color: 'var(--interactive-selection-foreground) !important',
     },
     '&.cm-editor.oc-native-range .cm-content, &.cm-editor.oc-native-range .cm-content .cm-line': {
-        caretColor: 'var(--oc-composer-foreground, var(--surface-elevated-foreground)) !important',
+        caretColor: 'var(--primary-base, var(--primary)) !important',
     },
     '&.oc-native-range .cm-scroller > .cm-cursorLayer': {
         display: 'none',

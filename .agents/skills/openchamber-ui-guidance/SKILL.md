@@ -1,27 +1,36 @@
 ---
 name: openchamber-ui-guidance
-description: "Design, build or review screen layout and interaction: panels, dialogs, rows, controls, visual hierarchy, density, state colours, popups, layout shifts and phone UI."
+description: "Design, implement, polish or review OpenChamber UI, from a single button to a whole screen. Use for visual bugs, hover, focus, loading and success feedback, layout shifts, clipping, spacing, hierarchy, chat cards, extension controls and phone UI."
 ---
 
-# Screen design
+# OpenChamber UI
 
-For new patterns or departures, follow the product decision rules in root `AGENTS.md`. Preserve the hand-tuned sheen, shadows and top lines when changing layout. A global adjustment changes unrelated screens.
+Start with the task someone is doing. In a busy chat they should be able to read the answer, spot a session waiting for them and get back to typing without searching for the cursor. Keep the warm tones and density. Spend contrast on the thing they need next.
+
+## How to work
+
+1. Look at the surrounding screen at its usual size. Where does the eye go first? Which value identifies the object? What will someone click next? Check the same action elsewhere in the app before designing a variation. Follow root `AGENTS.md` for changes to grouping, defaults and behavior.
+2. Read the [UI kit](references/surfaces.md) for controls, feedback and surfaces. Trace the rendered element through its caller, shared component and final styles. Check the actual winning rule in the browser when local overrides disagree. A fix to `Button` can miss a native chat row or an embedded page.
+3. Exercise the interaction at normal speed. Leave the pointer where you clicked. Watch the label, its neighbours, the caret and the row beneath. Repeat with the keyboard. If the result arrives too fast to inspect, hold the operation pending in a local fixture.
+4. Inspect the whole screen again with real component sizes and representative content. Fix visible defects in scope and replay the interaction that exposed them. For a visual review, report the exact state and what the user sees. Use [the detail review](references/detail-review.md) for transitions, shared components, cross-screen changes and final visual review.
+
+Use [phone UI](references/phone.md) for touch screens and drawers, `theme-system` for primitives, tokens, icons and animation, `rtl-layout` for direction, `settings-ui-patterns` for Settings and `locale-ui-patterns` for strings.
+
+## Design proposals
 
 For proposals showing grouping, order or active state, use the actual store and component rules. A screenshot alone can suggest a grouping the app doesn't have. Vary the app's closest precedent using real CSS values so issues like a checkmark shifting the label show up in the proposal.
 
 When presenting component choices to the maintainer, keep each question and each HTML page to one component so the answer identifies the choice. Use complete image paths as single strings because concatenated paths can fail to load. A live screenshot works if the whole component fits.
 
-See [surfaces](references/surfaces.md) for control styling and [phone UI](references/phone.md) for phone screens and drawers. Use `theme-system` for primitives, tokens, icons and animation, `rtl-layout` for direction, `settings-ui-patterns` for Settings and `locale-ui-patterns` for strings.
-
 ## Depth
 
-- **Controls stand up.** A lit top edge, a hairline and a short shadow tell you where to press or type. In dark themes buttons, pickers and fields share the same light. In light themes a field sits slightly inward to suggest a place to type. Focus brightens its edge. Other controls use the hover fill for focus.
+- **Emphasize the next action.** A solid button like Send marks the local primary action. Use soft tones for secondary buttons and pickers. Fields sit slightly inward. Keyboard focus uses a neutral outline. The composer keeps its edge still while typing.
 - **Layout lies flat.** Separate cards, list tiles and groups from the page by a change in tone. A border around every row gives the layout the same emphasis as its controls.
 - **Separate nested content by tone.** If a tile needs an inset block, take the next tone step. Keep a panel on its own page colour so the tiles inside still stand out.
 - **A line means something.** Start with space between sections. A line can mark a necessary division, a dashed empty slot or a drop target. Frame a large code canvas when it would otherwise merge with the page.
-- **Use the lift that matches the element.** A button has the shortest shadow. The composer and panels beside chat sit at the raised level. A menu opening over them takes the floating level. The fine edge and top light stay distinct at all three levels.
+- **Use the lift that matches the element.** The composer and panels beside chat sit at the raised level. A menu opening over them takes the floating level. Keep workspace panels separate. Apply tile styling only to existing groups; adding cards is a grouping decision.
 - **Floating is glass.** Temporary menus, popovers and comment fields blur the page behind them. Keep the same light on the composer and status pills over a moving transcript, but make them opaque. A blur there would redraw on every streamed frame.
-- **Status speaks through fill.** A tinted banner already marks a warning or an error. If it's hard to see, strengthen the tint and leave the border off.
+- **Keep the message readable.** Use a coloured status icon and neutral text. A panel-wide warning can carry a faint tint. Put a local error beside the field or action that can resolve it.
 
 ## Quiet at rest
 
@@ -29,7 +38,7 @@ See [surfaces](references/surfaces.md) for control styling and [phone UI](refere
 - **Rare actions stay discoverable.** Put them in a final More menu with the `more` icon. A command palette entry alone requires people to know what to search for.
 - **Colour carries state.** Blue means working, green finished and unread, yellow waiting for input, red an error. Keep the signal visible at rest so people can scan for what needs them. To quiet it, reduce the coloured area to a glyph.
 - **One spot shows one state.** A question or permission replaces the running mark and timer because the next move belongs to the user.
-- **Keep identity distinct from status.** Pins, effort, mode chips and agent names stay neutral. Agent icons keep their identity colour in pickers and menus where people choose between them. Mute the composer icon at rest with `restingAgentColor`.
+- **Keep identity distinct from status.** Pins, mode chips and agent names stay neutral. Keep the composer's effort hue readable at reduced saturation: people use it to spot the current level. Agent icons keep their identity colour in pickers and menus where people choose between them. Mute the composer icon at rest with `restingAgentColor`.
 - **Keep the two deliberate tints.** The warm bubble and faint ring mark the user's own words. A neutral bubble makes the conversation look washed out and the turns harder to tell apart. Inline code needs its own hue so it stands out in prose without looking like success or another state.
 - **Brighten only the hovered icon.** Plain end icons in the header and icons on the context rail use `oc-quiet-icon`. They stay visible a step below muted and turn foreground individually. Active, badge, run and reading colours keep their meaning.
 - **Show what people scan.** A message footer gives model, agent and duration. Put effort and date in the relevant tooltips. Reveal actions after the facts on hover. A tooltip adds what the visible text does not say or reveals truncated text. Skip one that would repeat the label. Open dense-row tooltips above the row so they leave neighbouring actions clear.
@@ -56,8 +65,8 @@ See [surfaces](references/surfaces.md) for control styling and [phone UI](refere
 - **Match adjacent glyphs.** Use 16px in desktop composer footers, 17px on the context rail, 13px in message footers and 12px for sidebar marks. Provider logos may need 1px extra because they fill less of their box.
 - **Prefer one line.** Start with the title alone. Join necessary metadata with ` · ` where it fits. Truncate with full text in a tooltip on desktop. Keep explanations behind info hints, warnings and status visible. Keep rows compact within the typography scale.
 - **Keep secondary text readable.** Use full `text-muted-foreground`. Extra opacity can break 4.5:1 contrast. Avoid muted on muted and all-grey lists. Between body and muted use `oc-title-rest` for titles and `oc-group-label` for group labels. Only incidental separators, disabled controls, out-of-month days and large empty illustrations may fade.
-- **Use colour for hover.** Text-like actions and list rows brighten from 80% foreground on hover. Sidebar sessions keep a faint hover fill.
-- **Emphasize actionable arguments.** In transcript activity people scan for the path, command or query. Give it foreground `--tools-title`. Keep names and icons regular and muted across tools, Thinking, groups, notices and subagents with `--tools-description` and `--tools-icon`. Mute prose, Thinking previews, counts and durations. Keep diff counts green/red and let status colours win.
+- **Use colour for hover.** Text actions, standalone icons and section headings brighten without a fill. Use an intermediate text tone for a heading at rest and brighten its chevron with it. Menu items and session rows keep a faint hover fill.
+- **Keep answers prominent.** Give chat prose full contrast. Tool group headings use medium weight and an intermediate tone. In expanded activity, emphasize the path, command or query via `--tools-title`. Use smaller monospace for shell commands, quieter `--tools-description` and `--tools-icon` for the action, and readable muted counts and durations. Preserve diff and status colours.
 
 ## Interaction moves only what it touches
 
@@ -67,8 +76,8 @@ Keep unrelated content still. Check the text itself during transitions. A statio
 - **Reserve a status line.** Where feedback would shift nearby controls, reserve one line under the control even while empty. Show the highest-priority message there. Keep persistent status visible and provide the full text in a tooltip on truncation.
 - **Grow away from focus.** Add composer rows above the input so it stays put while someone types. A disclosure moves content below the clicked header, keeping the header under the pointer.
 - **Keep states the same size.** Preserve padding, border footprint and text metrics through selection, hover and loading. A spinner keeps the button's width. Match skeletons to content and fade actions over reserved space.
-- **Ease changes to content size.** Follow `theme-system` for value-driven picker widths and open popup height changes. Keep the edge facing the trigger fixed. Append late marks after the label so they don't shift it.
+- **Ease changes to content size.** Follow `theme-system` for value-driven picker widths and open popup height changes. Keep the edge facing the trigger fixed. Reserve space for late marks. A completion check changes feedback only, so it should never resize the control.
 - **Reserve the scrollbar gutter.** Keep 6px even without overflow so the first extra row doesn't shift the entire list. Only wrappers framing other scrollers use `overlay-scrollbar-wrapper--no-gutter`.
 - **Open toward space.** Check popups in the smallest supported window. Let Base UI flip toward the roomier side. If filtering would move the search field, choose the side once with `usePopupSideOnOpen` in `components/ui/popup-side.ts` and disable further flips. Anchor search on the trigger edge. Composer model and agent search stays at the top even when opening upward.
 
-Compare affected styling in light and dark themes. Contrast or elevation can fail in just one.
+Check the changed UI in light and dark themes. For handoff, say which interaction you tried and where. Distinguish an isolated control check from the complete flow in the app. Name any affected runtime or state you could not verify and why.

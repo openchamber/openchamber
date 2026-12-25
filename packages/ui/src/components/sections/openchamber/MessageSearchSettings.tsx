@@ -1,6 +1,6 @@
 import React from 'react';
 
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import {
   SETTINGS_HELPER_CLASS,
   SettingsCheckboxRow,
@@ -125,23 +125,21 @@ export const MessageSearchSettings: React.FC = () => {
             <Button
               type="button"
               variant="outline"
-              size="xs"
-              className="!font-normal"
               onClick={handleDelete}
+              aria-busy={working}
               disabled={working || (status?.state !== 'on' && status?.state !== 'failed')}
             >
-              {working ? t('settings.openchamber.messageSearch.actions.working') : t('settings.openchamber.messageSearch.actions.rebuild')}
+              <ButtonFeedback state={working ? 'pending' : null}>{t('settings.openchamber.messageSearch.actions.rebuild')}</ButtonFeedback>
             </Button>
           ) : (
             <Button
               type="button"
-              variant="outline"
-              size="xs"
-              className="!font-normal"
+              variant="destructive"
               onClick={handleDelete}
+              aria-busy={working}
               disabled={working || !status || status.state === 'on' || status.sizeBytes === 0}
             >
-              {working ? t('settings.openchamber.messageSearch.actions.working') : t('settings.openchamber.messageSearch.actions.delete')}
+              <ButtonFeedback state={working ? 'pending' : null}>{t('settings.openchamber.messageSearch.actions.delete')}</ButtonFeedback>
             </Button>
           )}
         </SettingsFieldRow>

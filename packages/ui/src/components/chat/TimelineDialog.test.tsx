@@ -8,6 +8,7 @@ import { I18nProvider } from '@/lib/i18n';
 import { opencodeClient } from '@/lib/opencode/client';
 import { getImperativeSessionMessageLoader } from '@/sync/session-message-loader';
 import { SyncProvider } from '@/sync/sync-context';
+import { useSessionUIStore } from '@/sync/session-ui-store';
 import { getSyncChildStores } from '@/sync/sync-refs';
 import { ChatColumnSessionContext } from './chatColumnSession';
 
@@ -127,6 +128,32 @@ describe('TimelineDialog', () => {
     expect(textReads).toBeGreaterThan(0);
     expect(document.body.textContent).toContain('First prompt');
     expect(document.body.textContent).toContain('Second prompt');
+  });
+
+  test('forking marks only its own row, and each fork keeps its own progress', async () => {
+    const finish = new Map<string, () => void>();
+    const previous = useSessionUIStore.getState().forkFromMessage;
+    useSessionUIStore.setState({ forkFromMessage: (_session, messageId) => new Promise<void>((resolve) => finish.set(messageId, resolve)) });
+    try {
+      await render(false);
+      await stage(['First prompt', 'Second prompt', 'Third prompt']);
+      await render(true);
+      const forks = () => [...document.querySelectorAll<HTMLButtonElement>('button[aria-label="Fork from here"]')];
+      const busy = () => forks().map((button) => button.disabled);
+      const revealed = () => forks().map((button) => !button.parentElement?.className.split(' ').includes('opacity-0'));
+      expect(forks()).toHaveLength(3);
+      await act(async () => forks()[0].click());
+      expect(busy()).toEqual([true, false, false]);
+      expect(revealed()).toEqual([true, false, false]);
+      await act(async () => forks()[1].click());
+      expect(busy()).toEqual([true, true, false]);
+      await act(async () => finish.get('u0')?.());
+      expect(busy()).toEqual([false, true, false]);
+      await act(async () => finish.get('u1')?.());
+      expect(busy()).toEqual([false, false, false]);
+    } finally {
+      useSessionUIStore.setState({ forkFromMessage: previous });
+    }
   });
 
   test('an open timeline holds the loaded transcript against the history trim', async () => {

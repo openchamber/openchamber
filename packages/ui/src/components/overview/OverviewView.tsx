@@ -11,7 +11,7 @@ import { RowMarkTooltip } from '@/components/session/sidebar/sessions/RowMarkToo
 import { formatSessionCompactDateLabel } from '@/components/session/sidebar/utils';
 import { useOpenTrackerItem } from '@/components/sourceBoard/openTrackerItem';
 import { toast } from '@/components/ui';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
@@ -214,7 +214,7 @@ const BulkConfirmDialog: React.FC<{
               type="button"
               onClick={() => setShowLeftOut((value) => !value)}
               aria-expanded={showLeftOut}
-              className="flex items-center gap-1 self-start typography-micro text-muted-foreground hover:text-foreground"
+              className="flex items-center gap-1 self-start typography-micro text-muted-foreground transition-colors hover:text-foreground"
             >
               <Icon name="arrow-right-s" className={cn('size-3.5 transition-transform', showLeftOut && 'rotate-90 rtl:-rotate-90')} />
               {t('overview.bulk.leftOut', { count: request.leftOut.length })}
@@ -223,7 +223,7 @@ const BulkConfirmDialog: React.FC<{
           </div>
         ) : null}
         <DialogFooter>
-          <Button size="sm" variant="outline" autoFocus onClick={() => onSettle(false)}>{t('dialog.common.actions.cancel')}</Button>
+          <Button size="sm" variant="ghost" autoFocus onClick={() => onSettle(false)}>{t('dialog.common.actions.cancel')}</Button>
           <Button size="sm" onClick={() => onSettle(true)}>{request?.action}</Button>
         </DialogFooter>
       </DialogContent>
@@ -407,16 +407,16 @@ export function OverviewPage({ layout, onLeave }: { layout: Layout; onLeave: () 
   );
 
   const doneButton = (session: Session) => (
-    <Button size="xs" variant="ghost" disabled={pending.has(session.id)} onClick={() => void markDone([session])}>
-      {t('overview.action.done')}
+    <Button size="xs" variant="ghost" disabled={pending.has(session.id)} aria-busy={pending.has(session.id) || undefined} onClick={() => void markDone([session])}>
+      <ButtonFeedback state={pending.has(session.id) ? 'pending' : null}>{t('overview.action.done')}</ButtonFeedback>
     </Button>
   );
 
   const removeButton = (target: OverviewWorktreeTarget, onClick: () => void, variant: 'outline' | 'ghost' = 'outline') => (
     <Tooltip>
       <TooltipTrigger asChild>
-        <Button size="xs" variant={variant} disabled={pending.has(target.worktree.path)} onClick={onClick}>
-          {t('overview.action.remove')}
+        <Button size="xs" variant={variant} disabled={pending.has(target.worktree.path)} aria-busy={pending.has(target.worktree.path) || undefined} onClick={onClick}>
+          <ButtonFeedback state={pending.has(target.worktree.path) ? 'pending' : null}>{t('overview.action.remove')}</ButtonFeedback>
         </Button>
       </TooltipTrigger>
       <TooltipContent side="top" className="max-w-72">{removalTooltip(target)}</TooltipContent>
@@ -749,7 +749,7 @@ export function OverviewPage({ layout, onLeave }: { layout: Layout; onLeave: () 
               key={entry.id}
               type="button"
               onClick={() => jumpTo(entry.id)}
-              className="inline-flex items-center gap-1.5 typography-ui-label text-foreground/80 hover:text-foreground"
+              className="inline-flex items-center gap-1.5 typography-ui-label text-foreground/80 transition-colors hover:text-foreground"
             >
               <span aria-hidden className="size-1.5 shrink-0 rounded-full" style={{ backgroundColor: entry.color }} />
               <span className="tabular-nums">{entry.count === 1 ? t(entry.one) : t(entry.many, { count: entry.count })}</span>

@@ -728,9 +728,8 @@
 /* Over the raised keyboard the overlay's sheet floats, so it takes the same
    rounded corners below as above. */
 :root.oc-capacitor-app.oc-keyboard-open .pwa-overlay-panel {
-  border-bottom-width: 1px;
-  border-bottom-left-radius: var(--radius-xl, 0.75rem);
-  border-bottom-right-radius: var(--radius-xl, 0.75rem);
+  border-bottom-left-radius: var(--oc-radius-window, 0.875rem);
+  border-bottom-right-radius: var(--oc-radius-window, 0.875rem);
 }
 
 /* A screen tall, since the keyboard inset does not inherit into it; below
@@ -1044,8 +1043,16 @@
 
 /* Over the raised keyboard the sheet floats, as MobileOverlayPanel's does. */
 :root.oc-capacitor-app.oc-keyboard-open [data-slot="dialog-layer"][data-sheet] > [data-slot="dialog-content"] {
-  border-end-start-radius: var(--radius-xl, 0.75rem);
-  border-end-end-radius: var(--radius-xl, 0.75rem);
+  border-end-start-radius: var(--oc-radius-window, 0.875rem);
+  border-end-end-radius: var(--oc-radius-window, 0.875rem);
+}
+
+/* The same squircle size .oc-window-corners gives the top corners. */
+@supports (corner-shape: squircle) {
+  :root.oc-capacitor-app.oc-keyboard-open [data-slot="dialog-layer"][data-sheet] > [data-slot="dialog-content"] {
+    border-end-start-radius: calc(1.4375rem * var(--oc-corners, 1));
+    border-end-end-radius: calc(1.4375rem * var(--oc-corners, 1));
+  }
 }
 
 /* Settings pack small actions beside their fields; under a finger the smallest

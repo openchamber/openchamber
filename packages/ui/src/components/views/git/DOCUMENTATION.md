@@ -128,6 +128,8 @@ operation contracts belong to the runtime APIs and source-control modules.
   A list of 1,000 rows or more is virtualized: the virtualizer reads its first
   offset while rendering, before the scroller mounts, and writes it to the
   scroller when it attaches, so its `initialOffset` is the saved offset.
+- Bare icon actions in Git and diff rows share `ROW_ACTION_CLASS`: hover brightens
+  only the icon. Callers add the size.
 
 ### Unified Git and Changes surface
 

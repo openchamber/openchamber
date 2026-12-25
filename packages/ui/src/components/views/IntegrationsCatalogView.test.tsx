@@ -19,6 +19,8 @@ for (const [key, value] of Object.entries({
   localStorage: browser.localStorage,
   Element: browser.Element,
   HTMLElement: browser.HTMLElement,
+  Node: browser.Node,
+  MutationObserver: browser.MutationObserver,
   IS_REACT_ACT_ENVIRONMENT: true,
   // happy-dom has no animation frame; base-ui's Collapsible mounts one per panel.
   requestAnimationFrame: (callback: FrameRequestCallback) => setTimeout(() => callback(0), 0),
@@ -391,4 +393,36 @@ test('a detail page opens at its top and going back restores the browse scroll',
   if (!back) throw new Error('Back button missing');
   await act(async () => back.click());
   expect(scroller.scrollTop).toBe(600);
+});
+
+test('uninstalling keeps its progress on the menu that started it after the server leaves the config', async () => {
+  let finish!: () => void;
+  const finished = new Promise<void>((resolve) => { finish = resolve; });
+  useMcpConfigStore.setState({
+    mcpServers: [{ name: 'redocly', type: 'remote', url: 'https://redocly.com/mcp', scope: 'user' }],
+    deleteMcp: async () => {
+      useMcpConfigStore.setState({ mcpServers: [] });
+      await finished;
+      return { ok: true };
+    },
+  });
+  await act(async () => root.render(<I18nProvider><IntegrationsCatalogView /></I18nProvider>));
+  const body = browser.document.body;
+  const button = (name: string) => [...body.querySelectorAll('button')]
+    .find((item) => item.getAttribute('aria-label') === name || item.textContent?.trim() === name);
+  const click = async (element: HappyElement | undefined, name: string) => {
+    if (!(element instanceof HTMLElement)) throw new Error(`${name} missing`);
+    await act(async () => element.click());
+  };
+  await click(findClickable([...body.querySelectorAll('main [role="button"]')], 'Redocly'), 'Redocly card');
+  await click(button('More actions'), 'More');
+  await click(findClickable([...body.querySelectorAll('[role="menuitem"]')], 'Uninstall'), 'Uninstall');
+  await click(button('Remove'), 'Remove');
+
+  expect(button('More actions')?.getAttribute('aria-busy')).toBe('true');
+  expect(button('Install')).toBeUndefined();
+
+  await act(async () => finish());
+  expect(button('More actions')).toBeUndefined();
+  expect(button('Install')?.getAttribute('aria-busy')).toBe('false');
 });

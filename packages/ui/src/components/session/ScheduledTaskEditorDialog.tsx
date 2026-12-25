@@ -6,7 +6,7 @@ import { ProseInput, ProseTextarea } from '@/components/ui/prose-field';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Checkbox } from '@/components/ui/checkbox';
 import { NumberInput } from '@/components/ui/number-input';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { MobileOverlayPanel } from '@/components/ui/MobileOverlayPanel';
 import { toast } from '@/components/ui';
 import { ModelSelector } from '@/components/sections/agents/ModelSelector';
@@ -16,6 +16,7 @@ import { CommandAutocomplete, type CommandAutocompleteHandle, type CommandInfo }
 import { FileMentionAutocomplete, type FileMentionHandle } from '@/components/chat/FileMentionAutocomplete';
 import { SnippetAutocomplete, type SnippetAutocompleteHandle } from '@/components/chat/SnippetAutocomplete';
 import { Icon } from "@/components/icon/Icon";
+import { CheckboxLabel } from './CheckboxLabel';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { selectCatalogLoadedForDirectory, selectProvidersForDirectory, useConfigStore } from '@/stores/useConfigStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
@@ -46,7 +47,7 @@ import { DatePicker, TimePill } from '@/components/ui/date-time';
 import { useCalendarPreferences } from '@/components/ui/useCalendarPreferences';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 
-const EDITOR_TOGGLE_BUTTON_CLASS = 'flex h-6 w-6 cursor-pointer items-center justify-center text-foreground transition-none outline-none focus:outline-none flex-shrink-0';
+const EDITOR_TOGGLE_BUTTON_CLASS = 'flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:text-foreground flex-shrink-0';
 
 const PROMPT_AUTOCOMPLETE_STYLE: React.CSSProperties = {
   left: 0,
@@ -140,9 +141,10 @@ const CronScheduleSection: React.FC<{
           }))}
           placeholder={t('sessions.scheduledTasks.editor.cronExpression.placeholder')}
           className="w-full max-w-xs font-mono"
+          aria-invalid={cronValidation?.valid === false || undefined}
         />
         {cronValidation && !cronValidation.valid ? (
-          <span className="typography-micro text-destructive">
+          <span className="typography-micro text-status-error">
             {t('sessions.scheduledTasks.editor.validation.cronInvalid')}
           </span>
         ) : null}
@@ -151,7 +153,7 @@ const CronScheduleSection: React.FC<{
       {nextRuns.length > 0 ? (
         <div className="flex flex-col gap-1">
           <span className="typography-meta text-muted-foreground">{t('sessions.scheduledTasks.editor.cronExpression.nextRuns')}</span>
-          <span className="typography-micro text-foreground">
+          <span className="typography-micro tabular-nums text-foreground">
             {nextRuns.map(formatNextRun).join(', ')}
           </span>
         </div>
@@ -164,7 +166,7 @@ const CronScheduleSection: React.FC<{
             <button
               key={example.expression}
               type="button"
-              className="inline-flex items-center gap-1.5 rounded-md border border-border px-2 py-1 typography-micro text-foreground hover:bg-interactive-hover"
+              className="oc-tile-inset inline-flex items-center gap-1.5 rounded-md px-2 py-1 typography-micro text-foreground"
               onClick={() => setDraft((prev) => ({
                 ...prev,
                 schedule: { ...prev.schedule, cronExpression: example.expression },
@@ -649,22 +651,14 @@ export function ScheduledTaskEditorDialog(props: {
                     {orderedWeekdays.map((weekday) => {
                       const checked = draft.schedule.weekdays.includes(weekday.value);
                       return (
-                        <div
+                        <CheckboxLabel
                           key={weekday.value}
-                          className={[
-                            'group inline-flex items-center gap-1.5 px-0.5 py-0.5 typography-meta',
-                            checked ? 'text-foreground' : 'text-muted-foreground',
-                          ].join(' ')}
+                          checked={checked}
+                          onChange={(next) => toggleWeekday(weekday.value, next)}
+                          className={cn('gap-1.5 px-0.5 py-0.5 typography-meta', checked && 'text-foreground')}
                         >
-                          <Checkbox checked={checked} onChange={(next) => toggleWeekday(weekday.value, next)} ariaLabel={weekday.label} />
-                          <button
-                            type="button"
-                            onClick={() => toggleWeekday(weekday.value, !checked)}
-                            className="group-hover:text-foreground"
-                          >
-                            {weekday.label}
-                          </button>
-                        </div>
+                          {weekday.label}
+                        </CheckboxLabel>
                       );
                     })}
                   </div>
@@ -992,8 +986,8 @@ export function ScheduledTaskEditorDialog(props: {
         <Button type="button" variant="ghost" size="sm" onClick={() => onOpenChange(false)} disabled={saving}>
           {t('sessions.scheduledTasks.editor.actions.cancel')}
         </Button>
-        <Button type="button" size="sm" onClick={handleSubmit} disabled={saving || defaultsPending || projectRemoved || choicesUnsettled}>
-          {saving ? t('sessions.scheduledTasks.editor.actions.saving') : t('sessions.scheduledTasks.editor.actions.save')}
+        <Button type="button" size="sm" onClick={handleSubmit} disabled={saving || defaultsPending || projectRemoved || choicesUnsettled} aria-busy={saving}>
+          <ButtonFeedback state={saving ? 'pending' : null}>{t('sessions.scheduledTasks.editor.actions.save')}</ButtonFeedback>
         </Button>
       </div>
     </div>
@@ -1042,7 +1036,7 @@ export function ScheduledTaskEditorDialog(props: {
 
         <header className="shrink-0 px-4 sm:px-6 pt-5 pb-3">
           <div className="mx-auto w-full max-w-2xl">
-            <DialogTitle className="typography-ui-label font-medium text-foreground">
+            <DialogTitle>
               {title}
             </DialogTitle>
             <p className="typography-meta mt-0.5 text-muted-foreground">{description}</p>

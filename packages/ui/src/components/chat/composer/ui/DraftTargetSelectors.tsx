@@ -297,7 +297,7 @@ function DraftTargetSelectorsView(props: DraftTargetProps) {
                             size="sm"
                             aria-haspopup="dialog"
                             aria-label={selectedProject.kind === 'chat' ? t('chat.chatInput.chooseProject') : getProjectDisplayLabel(selectedProject)}
-                            className="h-7 w-fit shrink-0 justify-start gap-1 overflow-hidden px-1.5 normal-case hover:bg-transparent data-[popup-open]:bg-transparent"
+                            className="h-7 w-fit shrink-0 justify-start gap-1 overflow-hidden px-1.5 normal-case text-[var(--oc-text-intermediate)]"
                             onPointerDownCapture={(event) => projectPopup.sync(event.currentTarget)}
                             onFocusCapture={(event) => projectPopup.sync(event.currentTarget)}
                         />
@@ -312,7 +312,7 @@ function DraftTargetSelectorsView(props: DraftTargetProps) {
                         ) : (
                             <ProjectLabel project={selectedProject} theme={theme} labelClassName={labelClass('project')} fitLabel="project" />
                         )}
-                        <Icon name="arrow-down-s" className="size-4 shrink-0 opacity-50" />
+                        <Icon name="arrow-down-s" className="size-4 shrink-0 text-muted-foreground" />
                     </span>}
                 </Popover.Trigger>
                 </TooltipTrigger>

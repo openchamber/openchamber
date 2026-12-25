@@ -186,7 +186,7 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
                     cycleEntryVariant(entry, 1, true);
                 }}
                 className={cn(
-                    'typography-micro whitespace-nowrap lowercase rounded px-1 -mx-1 transition-colors cursor-pointer hover:bg-interactive-hover',
+                    'typography-micro whitespace-nowrap lowercase rounded px-1 -mx-1 oc-control-focus outline-none transition-colors cursor-pointer',
                     isHighlighted
                         ? (hasPending ? 'text-interactive-selection-foreground' : 'text-interactive-selection-foreground/70 hover:text-interactive-selection-foreground')
                         : (hasPending ? 'text-foreground' : 'text-muted-foreground hover:text-foreground'),
@@ -340,7 +340,7 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
                     INLINE_DROPDOWN_TRIGGER_CLASS,
                     'gap-1.5 ps-1.5',
                     showVariantMenu ? 'pe-0.5' : '-ms-1.5 pe-1.5',
-                    canOpen ? 'cursor-pointer hover:bg-interactive-hover/50' : 'opacity-60 cursor-not-allowed',
+                    canOpen ? 'cursor-pointer' : 'opacity-60 cursor-not-allowed',
                 )}
             >
                 {!displayReady ? (
@@ -398,7 +398,7 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
                         className={cn(
                             INLINE_DROPDOWN_TRIGGER_CLASS,
                             'flex-shrink-0 gap-1 ps-1 pe-1.5',
-                            canOpen ? 'cursor-pointer hover:bg-interactive-hover/50' : 'opacity-60 cursor-not-allowed',
+                            canOpen ? 'cursor-pointer' : 'opacity-60 cursor-not-allowed',
                         )}
                     >
                         <span aria-hidden="true" className="typography-meta text-muted-foreground/60">/</span>

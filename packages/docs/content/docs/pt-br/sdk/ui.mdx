@@ -23,7 +23,7 @@ host.onReady((ctx) => {
 });
 ```
 
-O kit usa cores de texto calculadas pelo host em botões com tons suaves, badges, títulos de avisos, mensagens de validação e links. Não é necessário calcular o contraste.
+O kit usa cores de texto calculadas pelo host em botões destrutivos, badges, mensagens de validação e links. Não é necessário calcular o contraste.
 
 Para CSS próprio, `applyHostReady` fornece `--primary-text`, `--success-text`, `--warning-text`, `--error-text` e `--info-text`, além dos aliases correspondentes `--oc-*-text`. Use essas variáveis para texto sobre fundos neutros ou levemente coloridos. Mantenha as cores base nos preenchimentos e use `--oc-primary-fg` para texto sobre um preenchimento sólido `--oc-primary`. Aplique cada snapshot de `onReady` para manter as cores atualizadas.
 
@@ -70,7 +70,7 @@ Para inverter formatos, troque os dois valores no estado e chame `update({ value
 
 | Função | O que desenha |
 | --- | --- |
-| `mountButton` | Um botão. `variant` é `default`, `secondary`, `outline`, `ghost` ou `destructive`; `size` é `default`, `sm` ou `xs`. `loading` mostra um spinner e bloqueia cliques. |
+| `mountButton` | Um botão. `variant` é `default`, `secondary`, `outline`, `ghost`, `destructive` ou `destructive-confirm`; `size` é `default`, `sm` ou `xs`. `loading` mostra um spinner e bloqueia cliques. `success` mostra uma marca de seleção. |
 | `mountTextField` | Um campo com rótulo, ou um textarea com `multiline`. Texto opcional de `helper` ou `error`, mascaramento com `password`, e `mono` para tokens e ids. |
 | `mountSearchField` | Uma caixa de busca com lupa e botão de limpar. Escape limpa. |
 | `mountSelect` | Um dropdown. `searchable` adiciona uma caixa de filtro no topo da lista. Setas movem, Enter escolhe, Escape fecha. |
@@ -80,13 +80,37 @@ Para inverter formatos, troque os dois valores no estado e chame `update({ value
 | `mountList` | Uma lista navegável pelo teclado. Cada linha pode ter uma chave à esquerda, um título, um subtítulo, texto meta alinhado à direita e um badge. |
 | `mountEmpty` | Um estado vazio centralizado com título, uma linha de texto e um botão opcional. |
 | `mountSpinner` | Um anel de carregamento com rótulo opcional. |
-| `mountBanner` | Um aviso com tom, título, texto e uma ação opcional. |
+| `mountBanner` | Um aviso levemente colorido com ícone em cor, título, texto e uma ação opcional. |
 | `mountSeparator` | Uma linha fina, opcionalmente com um rótulo no meio. |
 | `mountProgress` | Uma barra de progresso de 0 a 100. |
-| `mountMenu` | Um botão que abre uma lista de ações. Os itens podem ser destrutivos, desabilitados ou um separador. |
+| `mountMenu` | Um botão que abre uma lista de ações. Os itens podem ser destrutivos, desabilitados ou um separador. O botão é `secondary` se você não definir `variant`. |
 | `mountText` | Texto vindo do seu provedor. Imagens e links `http(s)` no estilo Markdown viram imagens e links de verdade; todo o resto fica como texto puro, então é seguro mostrar conteúdo não confiável. |
 
 Três helpers simples acompanham os controles. `filterSelectOptions(options, query)` é a busca que `mountSelect` usa. `splitTextMedia(text)` é o que `mountText` faz antes de desenhar. `moveListSelection` é o passo de teclado que a lista, o select e o menu compartilham, caso você monte sua própria lista.
+
+## Escolha um botão e confirme o resultado
+
+`default` é um botão sólido para a única ação principal da página. Use `outline`, `secondary` ou `ghost` para as demais. `destructive` é texto vermelho para uma ação que abre uma confirmação, e `destructive-confirm` é o botão vermelho sólido que a conclui.
+
+`success` recebe o resultado em palavras, como `"Copied"`. Uma marca de seleção ocupa o lugar do rótulo, os leitores de tela leem o texto e o botão mantém o tamanho. Defina-o só depois que a ação der certo e limpe-o você mesmo para trazer o rótulo de volta:
+
+```ts
+import { mountButton } from "@openchamber/sdk/ui";
+
+let clearCheck: ReturnType<typeof setTimeout> | undefined;
+const copy = mountButton(root, {
+  label: "Copy",
+  variant: "outline",
+  onClick: async () => {
+    await host.writeClipboard(text);
+    clearTimeout(clearCheck);
+    copy.update({ success: "Copied" });
+    clearCheck = setTimeout(() => copy.update({ success: null }), 1500);
+  },
+});
+```
+
+Enquanto `loading` está ativo, o spinner aparece no lugar da marca. `success` não bloqueia cliques.
 
 ## Uma lista com busca
 

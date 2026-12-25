@@ -1,7 +1,7 @@
 import React from 'react';
 
 import { Icon } from '@/components/icon/Icon';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { copyTextToClipboard } from '@/lib/clipboard';
 import { useI18n } from '@/lib/i18n';
 
@@ -27,9 +27,12 @@ export const MobileConnectionDebugPanel: React.FC<{ onClose: () => void }> = ({ 
         <h2 className="min-w-0 truncate typography-ui-label text-foreground">{t('mobile.connectionDebug.title')}</h2>
         <div className="flex shrink-0 items-center gap-1.5">
           <Button type="button" variant="outline" size="sm" onClick={handleCopy} disabled={entries.length === 0}>
-            <Icon name={copied ? 'check' : 'file-copy'} className="size-4" />
-            {copied ? t('mobile.connectionDebug.copied') : t('mobile.connectionDebug.copy')}
+            <ButtonFeedback state={copied ? 'success' : null}>
+              <Icon name="file-copy" className="size-4" />
+              {t('mobile.connectionDebug.copy')}
+            </ButtonFeedback>
           </Button>
+          <span role="status" className="sr-only">{copied ? t('mobile.connectionDebug.copied') : ''}</span>
           <Button type="button" variant="ghost" size="icon" aria-label={t('mobile.connectionDebug.close')} onClick={onClose}>
             <Icon name="close" className="size-[18px]" />
           </Button>

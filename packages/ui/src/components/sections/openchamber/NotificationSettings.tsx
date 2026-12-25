@@ -19,6 +19,7 @@ import {
   SettingsSection,
   SettingsTwoColumn,
   SettingsCheckboxRow,
+  SETTINGS_SWITCH_INSET_CLASS,
   SettingsNewBadge,
   SettingsGroupTitle,
   SETTINGS_OPTION_STACK_CLASS,
@@ -627,7 +628,7 @@ export const NotificationSettings: React.FC = () => {
 
               <SettingsCheckboxRow
                 settingsItem="notifications.subagentErrors"
-                className="ps-6"
+                className={SETTINGS_SWITCH_INSET_CLASS}
                 checked={notifyOnSubagentErrors}
                 disabled={!notifyOnError}
                 onChange={setNotifyOnSubagentErrors}
@@ -659,6 +660,7 @@ export const NotificationSettings: React.FC = () => {
                   key={guest.id}
                   checked={guest.notifyEnabled === true}
                   disabled={busyGuestId === guest.id}
+                  loading={busyGuestId === guest.id}
                   onChange={(checked) => {
                     void toggleGuestNotify(guest.id, checked);
                   }}
@@ -678,6 +680,7 @@ export const NotificationSettings: React.FC = () => {
             <SettingsCheckboxRow
               checked={pushSupported ? pushSubscribed : false}
               disabled={!pushSupported || pushBusy}
+              loading={pushBusy}
               onChange={(checked) => {
                 if (checked) {
                   void handleEnableBackgroundNotifications();
@@ -731,7 +734,6 @@ export const NotificationSettings: React.FC = () => {
                     <ProseInput
                       value={notificationTemplates[event]?.title ?? ''}
                       onChange={(e) => updateTemplate(event, 'title', e.target.value)}
-                      className="h-7"
                       placeholder={t(DEFAULT_NOTIFICATION_TEMPLATES[event].titleKey)}
                     />
                   </div>
@@ -740,7 +742,6 @@ export const NotificationSettings: React.FC = () => {
                     <ProseInput
                       value={notificationTemplates[event]?.message ?? ''}
                       onChange={(e) => updateTemplate(event, 'message', e.target.value)}
-                      className="h-7"
                       placeholder={t(DEFAULT_NOTIFICATION_TEMPLATES[event].messageKey)}
                     />
                   </div>

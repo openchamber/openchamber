@@ -532,7 +532,7 @@ test("a reply's form without buttons gets one that sends its fields", async () =
   expect(answers[0][0].values).toEqual({ scope: 'API' });
   expect(answers[0][0].picks).toEqual([]);
   expect(host.textContent).toContain('Sent');
-  expect(buttons()).not.toContain('Send');
+  expect(send()?.disabled).toBe(true);
 });
 
 test("a reply's form with its own button gets no second one", async () => {
@@ -660,8 +660,6 @@ test('a page whose question is its buttons can be answered with the note alone',
   await press('Add a note');
   const only = () => [...host.querySelectorAll('button')].find((button) => button.textContent === 'Answer with the note only');
   expect(only()?.disabled).toBe(true);
-  expect(only()?.className).toContain('oc-raised');
-  expect(only()?.className).not.toContain('text-muted-foreground');
   const field = host.querySelector('textarea');
   if (!field) throw new Error('Expected the note field');
   // SAFETY: React keeps a textarea's props under this key, onChange among them.
@@ -672,12 +670,68 @@ test('a page whose question is its buttons can be answered with the note alone',
   expect(answers[0].summary).toBe('Note: neither, ask the author');
 });
 
+const held = () => {
+  let resolve = () => {};
+  let reject: (error: Error) => void = () => {};
+  const promise = new Promise<void>((done, fail) => {
+    resolve = done;
+    reject = fail;
+  });
+  return { promise, resolve: () => act(async () => resolve()), reject: () => act(async () => reject(new Error('offline'))) };
+};
+const busyButtons = () => [...host.querySelectorAll('button[aria-busy="true"]')].map((button) => button.textContent);
+
+test('Send shows progress and the confirmation over its own label, without a sibling that widens it', async () => {
+  const delivery = held();
+  await draw('root = Stack([scope])\nscope = Choice("scope", ["API"], "Scope")', () => delivery.promise);
+  await act(async () => option('API')?.click());
+  const label = send()?.firstElementChild;
+  await press('Send');
+  expect(busyButtons()).toEqual(['Send']);
+  expect(send()?.children).toHaveLength(1);
+  expect(send()?.querySelector('[data-spinner]')).not.toBeNull();
+  await delivery.resolve();
+  expect(busyButtons()).toEqual([]);
+  expect(send()?.firstElementChild).toBe(label);
+  expect(send()?.children).toHaveLength(1);
+  expect(send()?.disabled).toBe(true);
+  expect(send()?.querySelector('svg')).not.toBeNull();
+});
+
+test('a failed delivery gives Send back for another try', async () => {
+  const delivery = held();
+  await draw('root = Stack([scope])\nscope = Choice("scope", ["API"], "Scope")', () => delivery.promise);
+  await act(async () => option('API')?.click());
+  await press('Send');
+  await delivery.reject();
+  expect(busyButtons()).toEqual([]);
+  expect(send()?.disabled).toBe(false);
+  expect(send()?.querySelector('svg')).toBeNull();
+});
+
+test('the chosen answer keeps its readable label while it is sent, after it, and after a reload', async () => {
+  const source = 'root = Stack([a, b])\na = Button("Minimal", "primary", "fix")\nb = Button("Full", "secondary", "fix")';
+  const chosen = () => [...host.querySelectorAll('button[aria-pressed="true"]')].map((button) => button.textContent);
+  const delivery = held();
+  await draw(source, () => delivery.promise);
+  await press('Full');
+  expect(chosen()).toEqual(['Full']);
+  expect(busyButtons()).toEqual(['Full']);
+  expect(host.querySelector('button .opacity-0')).toBeNull();
+  await delivery.resolve();
+  expect(chosen()).toEqual(['Full']);
+  expect(host.querySelector('button .opacity-0')).toBeNull();
+
+  await render(source, { kind: 'page', submit: null, answered: { button: 'Full', value: 'fix', values: {} } });
+  expect(chosen()).toEqual(['Full']);
+  expect(host.querySelector('button .opacity-0')).toBeNull();
+});
+
 test('a shared page keeps the quiet note-only button', async () => {
   await draw('root = Stack([q, Row([a, b])])\nq = Text("Which fix?")\na = Button("Minimal", "primary", "minimal")\nb = Button("Full", "secondary", "full")', async () => {});
   await press('Add a note');
   const only = [...host.querySelectorAll('button')].find((button) => button.textContent === 'Answer with the note only');
   expect(only?.className).toContain('text-muted-foreground');
-  expect(only?.className).not.toContain('oc-raised');
 });
 
 test('passes note presence to page actions for both form notes and Choice notes', async () => {

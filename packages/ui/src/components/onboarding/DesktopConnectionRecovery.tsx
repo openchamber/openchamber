@@ -1,8 +1,9 @@
 import React from 'react';
 import { Button } from '@/components/ui/button';
+import { Spinner } from '@/components/ui/spinner';
+import { StableLabel } from '@/components/ui/StableLabel';
 import { Icon } from "@/components/icon/Icon";
 import { useI18n } from '@/lib/i18n';
-import { cn } from '@/lib/utils';
 import { redactSensitiveUrl } from '@/lib/desktopHosts';
 import {
   getDesktopRecoveryConfig,
@@ -40,12 +41,12 @@ function ServerUpdateFailure({ state }: { state: ServerUpdateState }) {
       : t('onboarding.desktopRecovery.remoteIncompatible.updateTimeout');
   return (
     <div className="space-y-2">
-      <p className="typography-meta text-[var(--status-error)]">{message}</p>
+      <p className="typography-meta text-[var(--error-text)]">{message}</p>
       {state.kind === 'refused' && state.error && (
         <p className="typography-meta text-muted-foreground">{state.error}</p>
       )}
       <p className="typography-meta text-muted-foreground">{t('onboarding.desktopRecovery.remoteIncompatible.manualUpdate')}</p>
-      <code className="block select-text rounded-md border border-border bg-background/50 px-3 py-2 font-mono text-sm text-foreground">
+      <code className="oc-tile block select-text rounded-md px-3 py-2 font-mono text-sm text-foreground">
         {MANUAL_SERVER_UPDATE_COMMAND}
       </code>
     </div>
@@ -91,17 +92,7 @@ export function DesktopConnectionRecovery({
     <div className="flex flex-col items-center justify-center h-full p-8">
       <div className="w-full max-w-md space-y-6">
         <div className="flex flex-col items-center space-y-3 text-center">
-          <div
-            className="p-3 rounded-full"
-            style={{
-              backgroundColor: 'var(--status-warning)',
-              opacity: 0.15,
-            }}
-          >
-            <div style={{ color: 'var(--status-warning)' }}>
-              {getRecoveryIcon(config.iconKey)}
-            </div>
-          </div>
+          <div className="text-[var(--status-warning)]">{getRecoveryIcon(config.iconKey)}</div>
           <h1 className="typography-ui-header text-xl font-semibold text-foreground">
             {t(config.titleKey)}
           </h1>
@@ -114,7 +105,7 @@ export function DesktopConnectionRecovery({
         </div>
 
         {hostUrl && (variant === 'remote-unreachable' || variant === 'remote-wrong-service' || variant === 'remote-incompatible') && (
-          <div className="rounded-lg border border-border bg-background/50 p-3">
+          <div className="oc-tile rounded-[var(--oc-radius-tile)] p-3">
             <div className="text-xs text-muted-foreground mb-1">{t('onboarding.remoteConnection.field.serverAddress')}</div>
             <div className="font-mono text-sm text-foreground truncate">{redactSensitiveUrl(hostUrl)}</div>
           </div>
@@ -122,24 +113,18 @@ export function DesktopConnectionRecovery({
 
         <div className="flex flex-col gap-2">
           {onUpdateServer && (
-            <>
               <Button
                 onClick={onUpdateServer}
                 disabled={updatingServer}
+                aria-busy={updatingServer}
                 className="w-full"
               >
-                <Icon name={updatingServer ? 'loader' : 'download'} className={cn('h-4 w-4', updatingServer && 'animate-spin')} />
-                {updatingServer
-                  ? t('onboarding.desktopRecovery.remoteIncompatible.updatingServer')
-                  : t('onboarding.desktopRecovery.remoteIncompatible.updateServer')}
+                {updatingServer ? <Spinner className="size-4" /> : <Icon name="download" className="size-4" />}
+                <StableLabel
+                  value={t(updatingServer ? 'onboarding.desktopRecovery.remoteIncompatible.updatingServer' : 'onboarding.desktopRecovery.remoteIncompatible.updateServer')}
+                  variants={[t('onboarding.desktopRecovery.remoteIncompatible.updatingServer'), t('onboarding.desktopRecovery.remoteIncompatible.updateServer')]}
+                />
               </Button>
-              {updatingServer && (
-                <p className="typography-meta text-center text-muted-foreground">
-                  {t('onboarding.desktopRecovery.remoteIncompatible.updatingHint')}
-                </p>
-              )}
-              <ServerUpdateFailure state={serverUpdate} />
-            </>
           )}
 
           {config.showRetry && onRetry && (
@@ -179,6 +164,16 @@ export function DesktopConnectionRecovery({
               </Button>
             )}
           </div>
+          {onUpdateServer && (
+            <div className="min-h-32 pt-2" aria-live="polite">
+              {updatingServer && (
+                <p className="typography-meta text-center text-muted-foreground">
+                  {t('onboarding.desktopRecovery.remoteIncompatible.updatingHint')}
+                </p>
+              )}
+              <ServerUpdateFailure state={serverUpdate} />
+            </div>
+          )}
         </div>
       </div>
     </div>

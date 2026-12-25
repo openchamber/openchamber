@@ -54,6 +54,7 @@ import { subscribeRuntimeEndpointChanged, switchRuntimeEndpoint } from '@/lib/ru
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { useHostSwitcherRechecks } from '@/hooks/useHostSwitcherRechecks';
 import { MachineUpdateAction } from '@/components/sections/machines/MachineUpdateAction';
+import { DesktopHostConnectButton } from './DesktopHostConnectButton';
 import { DesktopHostLabel } from './DesktopHostLabel';
 import {
   desktopSshConnect,
@@ -110,9 +111,9 @@ const statusDotClass = (status: HostDisplayStatus): string => {
 };
 
 const statusTextClass = (status: HostDisplayStatus): string => {
-  if (status === 'ok') return 'text-[var(--status-success)]';
-  if (status === 'auth' || status === 'update-recommended') return 'text-[var(--status-warning)]';
-  if (status === 'incompatible' || status === 'wrong-service' || status === 'unreachable' || status === 'relay-limit') return 'text-[var(--status-error)]';
+  if (status === 'ok') return 'text-[var(--success-text)]';
+  if (status === 'auth' || status === 'update-recommended') return 'text-[var(--warning-text)]';
+  if (status === 'incompatible' || status === 'wrong-service' || status === 'unreachable' || status === 'relay-limit') return 'text-[var(--error-text)]';
   return 'text-muted-foreground';
 };
 
@@ -563,6 +564,7 @@ export function DesktopHostSwitcherDialog({
               variant="ghost"
               onClick={() => void refresh()}
               disabled={isLoading || isProbing}
+              aria-busy={isProbing}
             >
               <Icon name="refresh" className={cn('h-4 w-4', isProbing && 'animate-spin')} />
               {t('desktopHostSwitcher.actions.refresh')}
@@ -627,12 +629,12 @@ export function DesktopHostSwitcherDialog({
                           <DesktopHostLabel active={isActive} label={displayLabel} runtimeKey={runtimeKeyForDesktopHost(host)} icon={hostMachine?.icon} />
                           {isActive && embedded && <Icon name="check" className="size-3.5 shrink-0" />}
                           {isActive && !embedded && (
-                            <span className="typography-micro flex-shrink-0 text-muted-foreground bg-muted px-1 rounded leading-none pb-px border border-edge">
+                            <span className="typography-micro flex-shrink-0 text-muted-foreground oc-tile-inset px-1 rounded leading-none pb-px">
                               {t('desktopHostSwitcher.header.current')}
                             </span>
                           )}
                           {isSsh && (
-                            <span className="typography-micro flex-shrink-0 px-1 rounded leading-none pb-px text-[var(--status-info)] bg-[var(--status-info)]/10">
+                            <span className="typography-micro flex-shrink-0 px-1 rounded leading-none pb-px text-muted-foreground oc-tile-inset">
                               SSH
                             </span>
                           )}
@@ -659,20 +661,7 @@ export function DesktopHostSwitcherDialog({
                       {!isLocal && hostMachine && <MachineUpdateAction machine={hostMachine} variant="icon" />}
                       {isSsh && !isLocal && (
                         (sshStatus?.phase === 'idle' || sshStatus?.phase === 'error' || !sshStatus?.phase) ? (
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            className="h-8 px-2.5"
-                            disabled={switchingHostId === host.id}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              void connectSshHostInPlace(host);
-                            }}
-                          >
-                            {switchingHostId === host.id ? <Icon name="loader-4" className="h-3.5 w-3.5 animate-spin" /> : <Icon name="plug-2" className="h-3.5 w-3.5" />}
-                            {t('desktopHostSwitcher.actions.connect')}
-                          </Button>
+                          <DesktopHostConnectButton pending={switchingHostId === host.id} onConnect={() => void connectSshHostInPlace(host)} />
                         ) : (
                           !embedded && <div
                             className="h-8 w-8 opacity-0 pointer-events-none"
@@ -686,11 +675,11 @@ export function DesktopHostSwitcherDialog({
                           <button
                             type="button"
                             className={cn(
-                              'h-8 w-8 rounded-md inline-flex items-center justify-center hover:bg-interactive-hover transition-colors',
+                              'h-8 w-8 rounded-md inline-flex items-center justify-center transition-colors',
                               embedded && 'size-7',
                               isDefault
-                                ? 'text-primary hover:text-primary/80'
-                                : 'text-muted-foreground hover:text-primary/80',
+                                ? 'text-foreground'
+                                : 'text-muted-foreground hover:text-foreground',
                             )}
                             onClick={() => void setDefault(host.id)}
                             aria-label={isDefault ? t('desktopHostSwitcher.actions.defaultInstanceAria') : t('desktopHostSwitcher.actions.setAsDefaultAria')}
@@ -709,7 +698,7 @@ export function DesktopHostSwitcherDialog({
                           <button
                             type="button"
                               className={cn(
-                                'h-8 w-8 rounded-md inline-flex items-center justify-center hover:bg-interactive-hover transition-colors',
+                                'h-8 w-8 rounded-md inline-flex items-center justify-center transition-colors',
                                 embedded && 'size-7',
                                 isBlockedDisplayStatus(statusKind)
                                   ? 'text-muted-foreground/30 cursor-not-allowed'
@@ -751,7 +740,7 @@ export function DesktopHostSwitcherDialog({
         <div className={cn('shrink-0 border-t border-[var(--interactive-border)]', embedded && 'px-1.5 py-1')}>
           <button
             type="button"
-            className={cn('w-full flex items-center gap-2 px-2 py-2 text-start text-muted-foreground hover:text-foreground transition-colors', embedded ? 'rounded-md hover:bg-interactive-hover' : 'hover:bg-interactive-hover/30')}
+            className={cn('w-full flex items-center gap-2 px-2 py-2 text-start text-muted-foreground hover:text-foreground transition-colors', embedded && 'rounded-md')}
             onClick={openRemoteInstancesSettings}
           >
             <Icon name="add" className="h-4 w-4" />
@@ -761,7 +750,7 @@ export function DesktopHostSwitcherDialog({
         )}
 
         {error && (
-          <div className={cn('shrink-0 typography-meta text-status-error', embedded && 'px-3 py-2')}>{error}</div>
+          <div className={cn('shrink-0 typography-meta text-[var(--error-text)]', embedded && 'px-3 py-2')}>{error}</div>
         )}
     </>
   );
@@ -784,7 +773,7 @@ export function DesktopHostSwitcherDialog({
       <DialogContent className="w-[min(28rem,calc(100vw-2rem))] max-w-none">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            {switchModal.error ? <Icon name="loader-4" className="h-4 w-4" /> : <Spinner className="h-4 w-4" />}
+            {switchModal.error ? <Icon name="error-warning" className="h-4 w-4 text-[var(--status-error)]" /> : <Spinner className="h-4 w-4" />}
             {t('desktopHostSwitcher.ssh.connectingTo', { host: switchModal.hostLabel || t('desktopHostSwitcher.ssh.instanceFallback') })}
           </DialogTitle>
           <DialogDescription>

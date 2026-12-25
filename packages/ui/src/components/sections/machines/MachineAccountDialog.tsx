@@ -1,6 +1,6 @@
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Spinner } from '@/components/ui/spinner';
 import { useMachineAccountJob } from '@/hooks/useMachineAccountJob';
@@ -134,11 +134,10 @@ export function MachineAccountDialog({ machine, autoStart, onClose }: MachineAcc
             <Button onClick={onClose}>{t('machineWork.done')}</Button>
           ) : (
             <>
-              <Button variant="outline" onClick={() => void cancel()}>{running ? t('settings.machines.cancel') : t('machineWork.close')}</Button>
+              <Button variant="ghost" onClick={() => void cancel()}>{running ? t('settings.machines.cancel') : t('machineWork.close')}</Button>
               {!running && (
-                <Button onClick={() => void start()} disabled={starting}>
-                  {starting ? <Spinner aria-hidden /> : null}
-                  {job ? t('machineWork.account.retry') : t('machineWork.account.start')}
+                <Button onClick={() => void start()} disabled={starting} aria-busy={starting}>
+                  <ButtonFeedback state={starting ? 'pending' : null}>{job ? t('machineWork.account.retry') : t('machineWork.account.start')}</ButtonFeedback>
                 </Button>
               )}
             </>

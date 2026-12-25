@@ -1,12 +1,13 @@
 import type { BrowserAnnotationOverlayTheme } from './annotationOverlay';
 
+const FALLBACK_OPAQUE_SURFACE = 'rgb(32, 32, 36)';
+
 const FALLBACK: BrowserAnnotationOverlayTheme = {
   primary: 'rgb(59, 130, 246)',
   primarySoft: 'rgba(59, 130, 246, 0.16)',
-  primaryFaint: 'rgba(59, 130, 246, 0.10)',
   primaryContrast: 'rgb(255, 255, 255)',
-  glassSurface: 'rgba(32, 32, 36, 0.64)',
-  glassFilter: 'blur(26px) saturate(1.16)',
+  glassSurface: 'rgba(32, 32, 36, 0.78)',
+  glassFilter: 'blur(26px) brightness(0.56) saturate(1.65)',
   border: 'rgba(255, 255, 255, 0.14)',
   text: 'rgb(244, 244, 245)',
   mutedText: 'rgba(244, 244, 245, 0.62)',
@@ -45,25 +46,29 @@ export const resolveAnnotationOverlayTheme = (): BrowserAnnotationOverlayTheme =
 
   try {
     const read = (token: string, fallback: string): string => probe.read(`var(${token})`) || fallback;
+    const glassColor = 'var(--oc-glass-surface, var(--surface-elevated))';
+    const opaqueGlass = window.matchMedia?.('(prefers-reduced-transparency: reduce)').matches ?? false;
     const mix = (token: string, percent: number, fallback: string): string => (
       probe.read(`color-mix(in srgb, var(${token}) ${percent}%, transparent)`) || fallback
     );
 
-    const glassOpacity = probe.readVariable('--oc-glass-tooltip-opacity') || '62%';
+    const glassOpacity = probe.readVariable('--oc-glass-popover-opacity') || '78%';
     const blur = probe.readVariable('--oc-glass-blur') || '26px';
-    const saturation = probe.readVariable('--oc-glass-saturation') || '1.16';
+    const brightness = probe.readVariable('--oc-glass-brightness') || '0.56';
+    const saturation = probe.readVariable('--oc-glass-saturation') || '1.65';
 
     return {
-      glassSurface: probe.read(`color-mix(in srgb, var(--surface-elevated) ${glassOpacity}, transparent)`)
-        || FALLBACK.glassSurface,
-      glassFilter: `blur(${blur}) saturate(${saturation})`,
+      glassSurface: opaqueGlass
+        ? probe.read(glassColor) || FALLBACK_OPAQUE_SURFACE
+        : probe.read(`color-mix(in srgb, ${glassColor} ${glassOpacity}, transparent)`) || FALLBACK.glassSurface,
+      glassFilter: opaqueGlass ? 'none' : `blur(${blur}) brightness(${brightness}) saturate(${saturation})`,
       primary: read('--primary', FALLBACK.primary),
       primarySoft: mix('--primary', 16, FALLBACK.primarySoft),
-      primaryFaint: mix('--primary', 10, FALLBACK.primaryFaint),
       primaryContrast: read('--primary-foreground', FALLBACK.primaryContrast),
       border: read('--border', FALLBACK.border),
-      text: read('--foreground', FALLBACK.text),
-      mutedText: read('--muted-foreground', FALLBACK.mutedText),
+      text: probe.read('var(--surface-elevated-foreground, var(--foreground))') || FALLBACK.text,
+      mutedText: probe.read('color-mix(in oklab, var(--surface-elevated-foreground) 25%, var(--surface-muted-foreground))')
+        || read('--muted-foreground', FALLBACK.mutedText),
       danger: read('--status-error', FALLBACK.danger),
     };
   } catch {

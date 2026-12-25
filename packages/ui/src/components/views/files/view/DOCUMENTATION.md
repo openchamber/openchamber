@@ -123,6 +123,8 @@ functions.
   the canvas frame and cannot wait in a store, so a switch away from an edited
   canvas still asks first; guarded save or discard permits one navigation
   without reopening the prompt.
+- Save, progress and the saved check share one toolbar slot. It stays reserved
+  while empty so the neighbouring actions do not move.
 - Hooks run unconditionally in the order shown in `FilesView`, including mode
   defaults before pending navigation.
 - State, refs, effect dependencies, editor keys and lazy preview lifetimes

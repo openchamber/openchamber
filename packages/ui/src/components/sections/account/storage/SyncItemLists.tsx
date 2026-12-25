@@ -38,7 +38,7 @@ export const SyncItemLists: React.FC<{ deferred: NamespaceSnapshot['deferred']; 
   ].filter(Boolean).join(' · ');
   return (
     <Collapsible>
-      <CollapsibleTrigger className="w-fit gap-1 px-0 py-0 typography-meta text-muted-foreground hover:bg-transparent hover:text-foreground">
+      <CollapsibleTrigger className="oc-control-focus focus-visible:ring-0 w-fit gap-1 px-0 py-0 typography-meta text-muted-foreground hover:bg-transparent hover:text-foreground">
         {summary}
       </CollapsibleTrigger>
       <CollapsibleContent>

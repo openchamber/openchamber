@@ -23,7 +23,7 @@ host.onReady((ctx) => {
 });
 ```
 
-O kit usa cores de texto calculadas polo host para os botóns tinguidos, as insignias, os títulos dos avisos, as mensaxes de validación e as ligazóns. Non tes que calcular o contraste ti.
+O kit usa cores de texto calculadas polo host para os botóns destrutivos, as insignias, as mensaxes de validación e as ligazóns. Non tes que calcular o contraste ti.
 
 Para CSS propio, `applyHostReady` ofrece `--primary-text`, `--success-text`, `--warning-text`, `--error-text` e `--info-text`, ademais dos alias `--oc-*-text` correspondentes. Úsaos para texto sobre fondos neutros ou lixeiramente tinguidos. Garda as cores base para os recheos e `--oc-primary-fg` para o texto sobre un recheo sólido de `--oc-primary`. Aplica cada instantánea de `onReady` para manter as cores ao día.
 
@@ -70,7 +70,7 @@ Para un botón que intercambie formatos, intercambia os dous valores no teu esta
 
 | Función | Que debuxa |
 | --- | --- |
-| `mountButton` | Un botón. `variant` é `default`, `secondary`, `outline`, `ghost` ou `destructive`; `size` é `default`, `sm` ou `xs`. `loading` amosa un indicador de carga e bloquea os clics. |
+| `mountButton` | Un botón. `variant` é `default`, `secondary`, `outline`, `ghost`, `destructive` ou `destructive-confirm`; `size` é `default`, `sm` ou `xs`. `loading` amosa un indicador de carga e bloquea os clics. `success` amosa unha marca de verificación. |
 | `mountTextField` | Unha entrada con etiqueta, ou unha área de texto con `multiline`. Texto opcional `helper` ou `error`, ocultación con `password` e `mono` para tokens e ids. |
 | `mountSearchField` | Unha caixa de busca cunha lupa e un botón para baleirala. Escape baleiraa. |
 | `mountSelect` | Un despregable. `searchable` engade unha caixa de filtro na parte superior da lista. As frechas moven a selección, Enter escolle e Escape pecha. |
@@ -80,13 +80,37 @@ Para un botón que intercambie formatos, intercambia os dous valores no teu esta
 | `mountList` | Unha lista cómoda de usar co teclado. Cada fila pode ter unha clave inicial, un título, un subtítulo, texto meta aliñado á dereita e unha insignia. |
 | `mountEmpty` | Un estado baleiro centrado cun título, unha liña de texto e un botón opcional. |
 | `mountSpinner` | Un anel de carga cunha etiqueta opcional. |
-| `mountBanner` | Un aviso con ton, cun título, un corpo e unha acción opcional. |
+| `mountBanner` | Un aviso lixeiramente tinguido cunha icona de cor, un título, un corpo e unha acción opcional. |
 | `mountSeparator` | Unha liña fina, opcionalmente cunha etiqueta no medio. |
 | `mountProgress` | Unha barra de progreso de 0 a 100. |
-| `mountMenu` | Un botón que abre unha lista de accións. Os elementos poden ser destrutivos, estar desactivados ou ser un separador. |
+| `mountMenu` | Un botón que abre unha lista de accións. Os elementos poden ser destrutivos, estar desactivados ou ser un separador. O botón é `secondary` se non indicas `variant`. |
 | `mountText` | Texto do teu provedor. As imaxes en estilo Markdown e as ligazóns `http(s)` convértense en imaxes e ligazóns reais; todo o demais queda como texto simple, así que se pode amosar contido que non é de confianza sen risco. |
 
 Xunto aos controis veñen tres funcións auxiliares simples. `filterSelectOptions(options, query)` é a coincidencia que usa `mountSelect`. `splitTextMedia(text)` é o que fai `mountText` antes de debuxar. `moveListSelection` é o paso de teclado que comparten a lista, o select e o menú, por se constrúes a túa propia lista.
+
+## Escolle un botón e confirma o resultado
+
+`default` é un botón sólido para a única acción principal da páxina. Usa `outline`, `secondary` ou `ghost` para as demais. `destructive` é texto vermello para unha acción que abre unha confirmación, e `destructive-confirm` é o botón vermello sólido que a completa.
+
+`success` recibe o resultado en palabras, como `"Copied"`. Unha marca de verificación ocupa o lugar da etiqueta, os lectores de pantalla len o texto e o botón conserva o seu tamaño. Defíneo só cando a acción saia ben e bórrao ti para recuperar a etiqueta:
+
+```ts
+import { mountButton } from "@openchamber/sdk/ui";
+
+let clearCheck: ReturnType<typeof setTimeout> | undefined;
+const copy = mountButton(root, {
+  label: "Copy",
+  variant: "outline",
+  onClick: async () => {
+    await host.writeClipboard(text);
+    clearTimeout(clearCheck);
+    copy.update({ success: "Copied" });
+    clearCheck = setTimeout(() => copy.update({ success: null }), 1500);
+  },
+});
+```
+
+Mentres `loading` está activo, amósase o indicador de carga en lugar da marca. `success` non bloquea os clics.
 
 ## Unha lista con busca
 

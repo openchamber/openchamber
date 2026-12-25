@@ -260,7 +260,7 @@ export const PlansSection: React.FC<{
                   type="button"
                   onClick={() => handleOpenPlan(plan)}
                   className={cn(
-                    'flex min-h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1 text-start transition-colors focus-visible:outline-none',
+                    'flex min-h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1 text-start transition-colors oc-control-focus outline-none',
                     selected ? 'text-foreground' : 'oc-title-rest hover:text-foreground',
                   )}
                 >

@@ -9,6 +9,9 @@ import {
   CommandList,
   CommandShortcut,
 } from '@/components/ui/command';
+import { commandPaletteSurfaceClass } from '@/components/ui/command.styles';
+import { CommandPaletteFooter } from '@/components/ui/commandPaletteFooter';
+import { GlassRedrawGuard } from '@/components/ui/glass-redraw-guard';
 import {
   Dialog,
   DialogContent,
@@ -957,14 +960,14 @@ export const CommandPalette: React.FC = () => {
         <DialogDescription>{t(inPanelWindow ? 'filesView.tree.search.placeholder' : 'commandPalette.description')}</DialogDescription>
       </DialogHeader>
       <DialogContent
-        className="gap-0 overflow-hidden p-0 max-w-[min(720px,calc(100vw-2rem))]"
+        className={cn(commandPaletteSurfaceClass, 'gap-0 overflow-hidden p-0 max-w-[min(720px,calc(100vw-2rem))]')}
         layerClassName="items-start pt-[12vh]"
         showCloseButton={false}
       >
         <Command
           loop
           shouldFilter={false}
-          className="[&_[cmdk-group-heading]]:text-muted-foreground [&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:pt-2 [&_[cmdk-group-heading]]:pb-1 [&_[cmdk-group-heading]]:!text-[0.6875rem] [&_[cmdk-group-heading]]:!leading-4 [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group]]:px-2 [&_[cmdk-input-wrapper]_svg]:h-4 [&_[cmdk-input-wrapper]_svg]:w-4 [&_[cmdk-item]]:px-2 [&_[cmdk-item]]:py-1.5 [&_[cmdk-item]_svg]:h-4 [&_[cmdk-item]_svg]:w-4 [&_[cmdk-item]]:typography-meta"
+          className="[&_[cmdk-group-heading]]:text-muted-foreground [&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:pt-2 [&_[cmdk-group-heading]]:pb-1 [&_[cmdk-group-heading]]:!text-[0.6875rem] [&_[cmdk-group-heading]]:!leading-4 [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group]]:px-2 [&_[cmdk-input-wrapper]_svg]:h-4 [&_[cmdk-input-wrapper]_svg]:w-4 [&_[cmdk-item]_svg]:h-4 [&_[cmdk-item]_svg]:w-4 [&_[cmdk-item]]:typography-meta"
         >
           <CommandInput
             ref={inputRef}
@@ -1135,14 +1138,9 @@ export const CommandPalette: React.FC = () => {
             )}
           </CommandList>
           </div>
-          {isMobile ? null : (
-          <div className="flex items-center gap-4 border-t border-border px-3 py-1.5 typography-micro text-muted-foreground" aria-hidden="true">
-            <span><kbd className="font-sans">↑↓</kbd> {t('commandPalette.footer.navigate')}</span>
-            <span><kbd className="font-sans">↵</kbd> {t('commandPalette.footer.open')}</span>
-            <span><kbd className="font-sans">esc</kbd> {t('commandPalette.footer.close')}</span>
-          </div>
-          )}
+          {isMobile ? null : <CommandPaletteFooter />}
         </Command>
+        <GlassRedrawGuard />
       </DialogContent>
     </Dialog>
   );

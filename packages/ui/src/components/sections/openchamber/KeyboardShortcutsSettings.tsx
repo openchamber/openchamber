@@ -246,7 +246,7 @@ export const KeyboardShortcutsSettings: React.FC = () => {
           />
           <div className="absolute inset-e-1 top-1/2 flex -translate-y-1/2 items-center gap-0.5">
             {recordingKey ? (
-              <span className="me-1 rounded-sm bg-muted px-1.5 py-0.5 typography-micro text-muted-foreground">
+              <span className="me-1 rounded-[calc(5px*var(--oc-corners,1))] bg-muted px-1.5 py-0.5 typography-micro text-muted-foreground">
                 {t('settings.openchamber.keyboardShortcuts.findByKey.recording')}
               </span>
             ) : null}
@@ -254,8 +254,7 @@ export const KeyboardShortcutsSettings: React.FC = () => {
               <Button
                 type="button"
                 variant="ghost"
-                size="xs"
-                className="!font-normal"
+                size="sm"
                 aria-label={t('settings.common.sidebar.clearSearch')}
                 onClick={() => {
                   setKeyFilterChords([]);
@@ -269,8 +268,8 @@ export const KeyboardShortcutsSettings: React.FC = () => {
             <Button
               type="button"
               variant="ghost"
-              size="xs"
-              className={cn('!font-normal', recordingKey && 'bg-[var(--interactive-selection)] text-[var(--primary-base)]')}
+              size="sm"
+              className={cn(recordingKey && 'bg-interactive-selection text-interactive-selection-foreground hover:text-interactive-selection-foreground')}
               aria-pressed={recordingKey}
               aria-label={t('settings.openchamber.keyboardShortcuts.findByKey.button')}
               title={t('settings.openchamber.keyboardShortcuts.findByKey.button')}
@@ -323,9 +322,8 @@ export const KeyboardShortcutsSettings: React.FC = () => {
                   </kbd>
                   <Button
                     type="button"
-                    variant="secondary"
-                    size="xs"
-                    className="!font-normal"
+                    variant="outline"
+                    size="sm"
                     onClick={() => {
                       refreshGlobalMiniChatCombo();
                       refreshGlobalQuakeCombo();
@@ -338,8 +336,7 @@ export const KeyboardShortcutsSettings: React.FC = () => {
                     <Button
                       type="button"
                       variant="ghost"
-                      size="xs"
-                      className="!font-normal"
+                      size="sm"
                       onClick={() => resetOne(action.id)}
                     >
                       {t('settings.common.actions.reset')}
@@ -348,8 +345,7 @@ export const KeyboardShortcutsSettings: React.FC = () => {
                     <Button
                       type="button"
                       variant="ghost"
-                      size="xs"
-                      className="!font-normal"
+                      size="sm"
                       disabled={!isAssigned(action)}
                       onClick={() => save(action.id, UNASSIGNED_SHORTCUT)}
                     >

@@ -1,12 +1,13 @@
 import React from 'react';
 import { Button } from '@/components/ui/button';
 import { Radio } from '@/components/ui/radio';
+import { Input } from '@/components/ui/input';
 import { Icon } from '@/components/icon/Icon';
 import { Spinner } from '@/components/ui/spinner';
-import { SettingsCheckboxRow, SETTINGS_HELPER_CLASS, SettingsGroupTitle, SETTINGS_ICON_BUTTON_CLASS } from '@/components/sections/shared/SettingsSection';
+import { SettingsCheckboxRow, SETTINGS_HELPER_CLASS, SettingsGroupTitle } from '@/components/sections/shared/SettingsSection';
 import type { DictationModelState, useLocalSttModels } from '@/hooks/useLocalSttModels';
 import { useI18n } from '@/lib/i18n';
-import { VOICE_TEXT_INPUT_CLASS } from './CompatibleVoiceField';
+import { cn } from '@/lib/utils';
 
 type Model = DictationModelState & { accuracy?: number; speed?: number; size?: string; recommendation?: string | undefined };
 type Actions = Pick<ReturnType<typeof useLocalSttModels>, 'request' | 'requestingId'> & {
@@ -30,6 +31,7 @@ function VoiceModelRow({ model, languages, request, requestingId, selected, onSe
     const size = model.size ?? (model.downloadBytes ? new Intl.NumberFormat(locale, {
         style: 'unit', unit: 'megabyte', maximumFractionDigits: 0,
     }).format(model.downloadBytes / 1e6) : null);
+    const progress = model.downloading && model.downloadProgress != null ? `${model.downloadProgress}%` : null;
     const recommendation = model.recommendation ?? (model.id === 'kokoro-v1_0' || model.id === 'holos-uk-v1'
         ? t('settings.providers.connect.recommended') : null);
     const download = t('settings.voice.page.stt.modelDownload');
@@ -45,11 +47,10 @@ function VoiceModelRow({ model, languages, request, requestingId, selected, onSe
         <div>
             <div className="flex items-center gap-2">
                 {onSelect && <Radio checked={selected === model.id} onChange={() => onSelect(model.id)} ariaLabel={name} />}
-                <Row className="flex min-h-8 min-w-0 flex-1 items-center gap-2 text-start" title={name}
+                <Row className="oc-control-focus flex rounded-md outline-none min-h-8 min-w-0 flex-1 items-center gap-2 text-start" title={name}
                     {...(hasDetails ? { type: 'button' as const, 'aria-expanded': expanded, 'aria-label': name, onClick: () => setExpanded(!expanded) } : {})}>
-                    {!hasDetails ? <span className="size-3.5 shrink-0" /> : expanded
-                        ? <Icon name="arrow-down-s" className="size-3.5 shrink-0 text-muted-foreground" />
-                        : <Icon name="arrow-right-s" className="size-3.5 shrink-0 text-muted-foreground rtl:rotate-180" />}
+                    {!hasDetails ? <span className="size-3.5 shrink-0" />
+                        : <Icon name="arrow-down-s" className={cn('size-3.5 shrink-0 text-muted-foreground transition-transform duration-150 motion-reduce:transition-none', !expanded && '-rotate-90 rtl:rotate-90')} />}
                     <span className="typography-ui-label truncate">
                         <span className="@xl:hidden">{shortName}</span>
                         <span className="hidden @xl:inline">{name}</span>
@@ -58,14 +59,14 @@ function VoiceModelRow({ model, languages, request, requestingId, selected, onSe
                         <span className="hidden @xl:inline">{summary}</span>
                         {!hasDetails && <span className="@xl:hidden">{languages.join(', ')}</span>}
                     </span>}
-                    {size && <span className="typography-meta ms-auto shrink-0 whitespace-nowrap tabular-nums text-muted-foreground">{size}</span>}
+                    {progress ?? size ? <span className="typography-meta ms-auto shrink-0 whitespace-nowrap tabular-nums text-muted-foreground">{progress ?? size}</span> : null}
                 </Row>
                 {model.downloading ? (
-                    <span className="typography-meta flex items-center gap-1 tabular-nums">
-                        <Spinner className="h-4 w-4" />{model.downloadProgress != null && `${model.downloadProgress}%`}
+                    <span className="flex size-8 shrink-0 items-center justify-center" role="img" aria-label={`${download}: ${name}`}>
+                        <Spinner className="size-4" />
                     </span>
                 ) : (
-                    <Button variant="ghost" size="sm" className={SETTINGS_ICON_BUTTON_CLASS}
+                    <Button variant={model.installed ? 'destructive' : 'ghost'} size="icon"
                         disabled={requestingId !== null || (consent && !accepted)}
                         title={model.installed ? remove : download} aria-label={`${model.installed ? remove : download}: ${name}`}
                         onClick={() => {
@@ -88,7 +89,7 @@ function VoiceModelRow({ model, languages, request, requestingId, selected, onSe
                 </p>}
             </div>}
             {model.downloadError && <p role="alert" className="typography-meta break-words text-[var(--status-error)]">{model.downloadError}</p>}
-            {consent && <SettingsCheckboxRow checked={accepted} onChange={setAccepted}
+            {consent && <SettingsCheckboxRow control="checkbox" checked={accepted} onChange={setAccepted}
                 label={t('settings.voice.page.localTts.acceptLicense')} ariaLabel={t('settings.voice.page.localTts.acceptLicense')}
                 footer={<a className="text-[var(--primary-text)] hover:underline" target="_blank" rel="noopener noreferrer"
                     href="https://huggingface.co/supertone/supertonic-3/blob/3cadd1ee6394adea1bd021217a0e650ede09a323/LICENSE">OpenRAIL-M · Supertonic 3</a>} />}
@@ -109,7 +110,7 @@ export function VoiceModelList({ models, ...actions }: Actions & { models: Model
     return (
         <div className="space-y-3">
             <div className="relative">
-                <input ref={input} type="text" role="searchbox" spellCheck={false} className={`${VOICE_TEXT_INPUT_CLASS} pe-9`}
+                <Input ref={input} type="text" role="searchbox" spellCheck={false} className="pe-9"
                     value={filter} onChange={event => setFilter(event.target.value)}
                     onKeyDown={event => {
                         if (event.key === 'Escape' && filter) {
@@ -118,11 +119,11 @@ export function VoiceModelList({ models, ...actions }: Actions & { models: Model
                         }
                     }}
                     placeholder={t('settings.voice.page.localTts.filterPlaceholder')} aria-label={t('settings.voice.page.localTts.filterPlaceholder')} />
-                {filter && <button type="button" aria-label={t('settings.view.search.clear')}
-                    className="absolute inset-e-1 top-1/2 inline-flex size-6 -translate-y-1/2 items-center justify-center rounded text-muted-foreground hover:bg-interactive-hover hover:text-foreground"
+                {filter && <Button variant="ghost" size="icon" aria-label={t('settings.view.search.clear')}
+                    className="absolute inset-y-0.5 inset-e-0.5 size-7"
                     onClick={() => { setFilter(''); input.current?.focus(); }}>
                     <Icon name="close" className="size-3.5" />
-                </button>}
+                </Button>}
             </div>
             {[true, false].map(installed => {
                 const group = rows.filter(row => row.model.installed === installed);

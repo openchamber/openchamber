@@ -363,7 +363,7 @@ export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
         aria-current={isActive ? 'page' : undefined}
         className={cn(
           'flex h-7 flex-shrink-0 items-center gap-1.5 rounded-md px-2 transition-colors',
-          'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+          'oc-control-focus outline-none',
           isActive
             ? 'bg-interactive-selection text-interactive-selection-foreground'
             : 'text-muted-foreground hover:text-foreground',
@@ -371,7 +371,7 @@ export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
       >
         <Icon name={section.icon} className="h-3.5 w-3.5 flex-shrink-0" />
         <span className={showLabel ? 'whitespace-nowrap typography-meta' : 'sr-only'}>{section.label}</span>
-        <span className="typography-micro opacity-70">{section.count}</span>
+        <span className="typography-micro tabular-nums opacity-70">{section.count}</span>
         {section.unseen > 0 ? (
           <span
             className="rounded-full bg-[var(--status-success)]/15 px-1 typography-micro font-medium leading-4 text-[var(--status-success-text)]"

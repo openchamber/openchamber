@@ -1,5 +1,5 @@
 import React from 'react';
-import { Button } from '@/components/ui/button';
+import { BusyButton } from '@/components/sections/BusyButton';
 import { Input } from '@/components/ui/input';
 import { SettingsPageLayout } from '@/components/sections/shared/SettingsPageLayout';
 import {
@@ -119,6 +119,7 @@ interface SecretFieldRowProps {
 const SecretFieldRow: React.FC<SecretFieldRowProps> = ({ label, info, present, field }) => {
   const { t } = useI18n();
   const { input, setInput, busy, save, clear } = field;
+  const saveRef = React.useRef<HTMLButtonElement>(null);
   return (
     <SettingsFieldRow label={label} info={info}>
       <div className="flex w-full min-w-0 items-center gap-2">
@@ -127,19 +128,19 @@ const SecretFieldRow: React.FC<SecretFieldRowProps> = ({ label, info, present, f
           autoComplete="off"
           value={input}
           onChange={(event) => setInput(event.target.value)}
-          onKeyDown={(event) => { if (event.key === 'Enter') save(); }}
+          onKeyDown={(event) => { if (event.key === 'Enter') saveRef.current?.click(); }}
           placeholder={present ? t('settings.routing.token.replacePlaceholder') : t('settings.routing.token.placeholder')}
           aria-label={label}
-          className="h-8 rounded-md px-3 min-w-0 flex-1"
+          className="min-w-0 flex-1"
           disabled={busy}
         />
-        <Button size="sm" variant="outline" onClick={save} disabled={busy || input.trim().length === 0}>
+        <BusyButton ref={saveRef} size="sm" variant="outline" onClick={save} busy={busy} disabled={input.trim().length === 0}>
           {t('settings.routing.token.save')}
-        </Button>
+        </BusyButton>
         {present ? (
-          <Button size="sm" variant="ghost" onClick={clear} disabled={busy}>
+          <BusyButton size="sm" variant="ghost" onClick={clear} busy={busy}>
             {t('settings.routing.token.remove')}
-          </Button>
+          </BusyButton>
         ) : null}
       </div>
     </SettingsFieldRow>

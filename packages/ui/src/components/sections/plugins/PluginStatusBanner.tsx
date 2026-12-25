@@ -1,8 +1,8 @@
 import React from 'react';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { toast } from '@/components/ui';
 import { Icon } from '@/components/icon/Icon';
-import { Spinner } from '@/components/ui/spinner';
+import { Banner } from '@/components/ui/banner';
 import { useI18n } from '@/lib/i18n';
 import { usePluginStore as usePluginsStore } from '@/hooks/usePluginPageStore';
 import type { PluginRuntimeTarget } from './pluginLoadState';
@@ -24,18 +24,17 @@ export const PluginStatusBanner: React.FC<PluginStatusBannerProps> = ({ target, 
 
   if (status.kind === 'unknown') {
     return (
-      <div className="oc-tile rounded-md p-3 flex items-start gap-3">
-        <Icon name="question" className="h-5 w-5 text-muted-foreground shrink-0 mt-0.5" />
-        <div className="flex-1 min-w-0">
-          <p className="typography-label text-foreground">{t('settings.plugins.status.unknown.title')}</p>
-          <p className="typography-micro text-muted-foreground mt-0.5">
-            {t('settings.plugins.status.unknown.description')}
-          </p>
-        </div>
-        <Button variant="outline" size="sm" onClick={() => void loadRuntime()}>
-          {t('settings.plugins.status.retry')}
-        </Button>
-      </div>
+      <Banner
+        icon="question"
+        title={t('settings.plugins.status.unknown.title')}
+        action={(
+          <Button variant="outline" size="sm" onClick={() => void loadRuntime()}>
+            {t('settings.plugins.status.retry')}
+          </Button>
+        )}
+      >
+        {t('settings.plugins.status.unknown.description')}
+      </Banner>
     );
   }
 
@@ -63,32 +62,16 @@ export const PluginStatusBanner: React.FC<PluginStatusBannerProps> = ({ target, 
         );
       case 'notReported':
         return (
-          <div className="oc-tile rounded-md p-3 flex items-start gap-3">
-            <Icon name="time" className="h-5 w-5 text-muted-foreground shrink-0 mt-0.5" />
-            <div className="flex-1 min-w-0">
-              <p className="typography-label text-foreground">{t('settings.plugins.status.notReported.title')}</p>
-              <p className="typography-micro text-muted-foreground mt-0.5">
-                {t('settings.plugins.status.notReported.description')}
-              </p>
-            </div>
-          </div>
+          <Banner icon="time" title={t('settings.plugins.status.notReported.title')}>
+            {t('settings.plugins.status.notReported.description')}
+          </Banner>
         );
       case 'failed':
         return (
-          <div className="oc-tile rounded-md p-3 flex items-start gap-3">
-            <Icon name="error-warning" className="h-5 w-5 text-[var(--status-error)] shrink-0 mt-0.5" />
-            <div className="flex-1 min-w-0">
-              <p className="typography-label text-[var(--status-error)]">{t('settings.plugins.status.failed.title')}</p>
-              <p dir="ltr" className="typography-micro font-mono text-foreground mt-1 whitespace-pre-wrap break-words">
-                {load.error}
-              </p>
-              {load.ref ? (
-                <p className="typography-micro text-muted-foreground mt-1">
-                  {t('settings.plugins.status.failed.ref', { ref: load.ref })}
-                </p>
-              ) : null}
-            </div>
-          </div>
+          <Banner tone="error" title={t('settings.plugins.status.failed.title')}>
+            <p dir="ltr" className="font-mono whitespace-pre-wrap text-foreground">{load.error}</p>
+            {load.ref ? <p className="mt-1">{t('settings.plugins.status.failed.ref', { ref: load.ref })}</p> : null}
+          </Banner>
         );
     }
   })();
@@ -99,37 +82,24 @@ export const PluginStatusBanner: React.FC<PluginStatusBannerProps> = ({ target, 
     <div className="flex flex-col gap-3">
       {loadBlock}
       {showUpdate ? (
-        <div className="oc-tile rounded-md p-3 flex items-start gap-3">
-          <Icon name="arrow-up" className="h-5 w-5 text-[var(--status-success)] shrink-0 mt-0.5" />
-          <div className="flex-1 min-w-0">
-            <p className="typography-label text-[var(--status-success)]">
-              {t('settings.plugins.update.available.title')}
-            </p>
-            <p className="typography-micro text-muted-foreground mt-0.5">
-              {t('settings.plugins.update.available.description')}
-            </p>
-            {packageUpdate?.kind === 'failed' ? (
-              <>
-                <p className="typography-micro text-[var(--status-error)] mt-2">
-                  {t('settings.plugins.update.failed.title')}
-                </p>
-                <p className="typography-micro font-mono text-foreground mt-0.5 whitespace-pre-wrap break-words">
-                  {packageUpdate.error}
-                </p>
-              </>
-            ) : null}
-          </div>
-          <Button variant="default" size="sm" onClick={() => void handleUpdate()} disabled={isUpdating}>
-            {isUpdating ? (
-              <>
-                <Spinner className="size-4" />
-                {t('settings.plugins.update.running')}
-              </>
-            ) : (
-              t('settings.plugins.update.action')
-            )}
-          </Button>
-        </div>
+        <Banner
+          tone="success"
+          icon="arrow-up"
+          title={t('settings.plugins.update.available.title')}
+          action={(
+            <Button variant="default" size="sm" onClick={() => void handleUpdate()} disabled={isUpdating} aria-busy={isUpdating}>
+              <ButtonFeedback state={isUpdating ? 'pending' : null}>{t('settings.plugins.update.action')}</ButtonFeedback>
+            </Button>
+          )}
+        >
+          <p>{t('settings.plugins.update.available.description')}</p>
+          {packageUpdate?.kind === 'failed' ? (
+            <>
+              <p className="mt-2 text-[var(--error-text)]">{t('settings.plugins.update.failed.title')}</p>
+              <p className="mt-0.5 font-mono whitespace-pre-wrap text-foreground">{packageUpdate.error}</p>
+            </>
+          ) : null}
+        </Banner>
       ) : null}
     </div>
   );

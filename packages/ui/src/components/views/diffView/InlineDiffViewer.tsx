@@ -15,7 +15,7 @@ import type { DiffData } from './types';
 const BinaryDiffPlaceholder = React.memo(() => {
     const { t } = useI18n();
     return (
-        <div className="rounded-lg border border-edge bg-background px-3 py-2">
+        <div className="rounded-xl oc-tile px-3 py-2">
             <div className="typography-meta text-muted-foreground">{t('diffView.binary.unavailable')}</div>
         </div>
     );

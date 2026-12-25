@@ -1,5 +1,6 @@
 import React from 'react';
 import { Button } from '@/components/ui/button';
+import { BusyButton } from '@/components/sections/BusyButton';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -190,7 +191,7 @@ export const ProjectActionEditorDialog: React.FC<{
 
                 <SettingsStackedField label={t('settings.projects.actionEditor.platforms')}>
                   <div role="group" aria-label={t('settings.projects.actionEditor.platforms')} className="flex flex-wrap items-center gap-1">
-                    <Button type="button" variant="chip" size="xs" className="!font-normal" aria-pressed={platforms.length === 0} onClick={() => update({ platforms: undefined })}>
+                    <Button type="button" variant="chip" size="sm" aria-pressed={platforms.length === 0} onClick={() => update({ platforms: undefined })}>
                       {t('settings.projects.actionEditor.platformsAll')}
                     </Button>
                     {PLATFORMS.map((platform) => (
@@ -198,8 +199,7 @@ export const ProjectActionEditorDialog: React.FC<{
                         key={platform.value}
                         type="button"
                         variant="chip"
-                        size="xs"
-                        className="!font-normal"
+                        size="sm"
                         aria-pressed={platforms.includes(platform.value)}
                         onClick={() => togglePlatform(platform.value)}
                       >
@@ -211,6 +211,7 @@ export const ProjectActionEditorDialog: React.FC<{
               </div>
               <div className="space-y-2">
                 <SettingsCheckboxRow
+                    control="checkbox"
                   checked={draft.autoOpenUrl === true}
                   onChange={(checked) => update({ autoOpenUrl: checked ? true : undefined })}
                   label={t('settings.projects.actionEditor.openUrl')}
@@ -254,13 +255,13 @@ export const ProjectActionEditorDialog: React.FC<{
 
         <DialogFooter className="sm:justify-between">
           {!isNew ? (
-            <Button type="button" size="sm" variant="ghost" className="text-[var(--status-error)]" disabled={busy} onClick={() => void run(onDelete)}>
+            <BusyButton type="button" variant="destructive" busy={busy} onClick={() => void run(onDelete)}>
               {target?.source === 'shared' ? t('settings.projects.actions.menu.deleteForEveryone') : t('settings.projects.actions.menu.delete')}
-            </Button>
+            </BusyButton>
           ) : <span />}
           <div className="flex flex-col-reverse gap-2 sm:flex-row">
-            <Button type="button" size="sm" variant="outline" onClick={() => onOpenChange(false)}>{t('dialog.common.actions.cancel')}</Button>
-            <Button type="button" size="sm" disabled={!canSave} onClick={() => void save()}>{t('settings.projects.actionEditor.save')}</Button>
+            <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>{t('dialog.common.actions.cancel')}</Button>
+            <Button type="button" disabled={!canSave} onClick={() => void save()}>{t('settings.projects.actionEditor.save')}</Button>
           </div>
         </DialogFooter>
       </DialogContent>

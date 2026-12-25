@@ -565,7 +565,6 @@ export const UnifiedReviewScopeView: React.FC<UnifiedReviewScopeViewProps> = ({
         setDrilledCommit(null);
         setFocusTarget('list');
       }}
-      onCopyHash={onCopyCommitHash}
     />
   ) : null;
 
@@ -731,12 +730,13 @@ export const UnifiedReviewScopeView: React.FC<UnifiedReviewScopeViewProps> = ({
                   size="sm"
                   onClick={onStartReview}
                   disabled={reviewSubmitting}
+                  aria-busy={reviewSubmitting}
                   className="git-header__review-button h-7 shrink-0 gap-1.5 px-2"
                   aria-label={t('diffView.actions.reviewAria')}
                 >
                   {reviewSubmitting
                     ? <Icon name="loader-4" className="size-4 animate-spin" />
-                    : <Icon name="search-eye" className="size-4 text-[var(--primary-text)]" />}
+                    : <Icon name="search-eye" className="size-4" />}
                   <span className="git-header__review-label typography-ui-label">{t('chat.work.reviewHint.aiReview')}</span>
                 </Button>
               </TooltipTrigger>

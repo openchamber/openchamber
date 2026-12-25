@@ -57,7 +57,7 @@ export const WorkStatusGoalRow: React.FC<Props> = ({ sessionId, directory }) => 
         value={canPause || canResume ? (
           <WorkStatusRowAction
             tone={canPause ? 'info' : 'warning'}
-            disabled={busy}
+            pending={busy}
             ariaLabel={canPause ? t('chat.workStatus.goal.pause') : t('chat.workStatus.goal.resume')}
             onClick={() => { void handleToggleStatus(canPause ? 'paused' : 'active'); }}
           >

@@ -9,7 +9,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { Button } from '@/components/ui/button';
+import { Banner } from '@/components/ui/banner';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import {
   Select,
   SelectContent,
@@ -240,23 +241,20 @@ export const InstallSkillDialog: React.FC<InstallSkillDialogProps> = ({ open, on
             )}
 
             {items.flatMap((item) => item.warnings ?? []).length ? (
-              <div className="typography-micro text-[var(--status-warning)] bg-[var(--status-warning)]/10 px-2 py-1.5 rounded">
-                {items.flatMap((item) => item.warnings ?? []).join(' · ')}
-              </div>
+              <Banner tone="warning">{items.flatMap((item) => item.warnings ?? []).join(' · ')}</Banner>
             ) : null}
           </div>
 
           <DialogFooter>
             <Button
-              size="sm"
               variant="ghost"
               onClick={() => onOpenChange(false)}
             >
               {t('settings.common.actions.cancel')}
             </Button>
             <Button
-              size="sm"
               disabled={isInstalling || items.some((item) => !item.installable) || (scope === 'project' && !directoryOverride)}
+              aria-busy={isInstalling}
               onClick={() =>
                 void doInstall({
                   source: items[0].repoSource,
@@ -268,7 +266,7 @@ export const InstallSkillDialog: React.FC<InstallSkillDialogProps> = ({ open, on
                 })
               }
             >
-              {isInstalling ? t('settings.skills.catalog.installSkill.actions.installing') : t('settings.skills.catalog.installSkill.actions.install')}
+              <ButtonFeedback state={isInstalling ? 'pending' : null}>{t('settings.skills.catalog.installSkill.actions.install')}</ButtonFeedback>
             </Button>
           </DialogFooter>
         </DialogContent>

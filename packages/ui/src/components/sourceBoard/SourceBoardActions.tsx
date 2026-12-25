@@ -365,7 +365,7 @@ export const SourceBoardActions: React.FC<{
                                     <Button
                                         size="sm"
                                         variant="outline"
-                                        className="rounded-s-none border-s-0 px-1.5"
+                                        className="ms-px rounded-s-none px-1.5"
                                         disabled={busy !== null}
                                         aria-label={t('sourceBoard.merge.methodAria')}
                                     >
@@ -481,7 +481,7 @@ export const SourceBoardActions: React.FC<{
 };
 
 const LINK_CLASS = cn(
-    'inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 typography-meta hover:bg-interactive-hover hover:text-foreground',
+    'inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 typography-meta transition-colors hover:text-foreground',
     REFERENCE_META_TEXT,
 );
 

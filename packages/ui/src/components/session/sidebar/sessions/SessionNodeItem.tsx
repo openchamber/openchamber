@@ -344,7 +344,9 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
       projectLabel={tooltipProjectLabel}
       title={sessionTitle}
       titleMark={isTwoLineRow ? leadFace : null}
-      titleClassName={isRowSelected || (isHighlighted && !repeat)
+      titleClassName={isHighlighted && !repeat
+        ? 'font-medium text-interactive-selection-foreground'
+        : isRowSelected
         ? 'text-interactive-selection-foreground'
         : isHighlighted
           ? 'text-foreground'
@@ -436,7 +438,7 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
                     handleSessionDoubleClick(session.id, sessionTitle);
                   }}
                   className={cn(
-                    'flex min-w-0 flex-1 cursor-pointer flex-col gap-0 overflow-hidden text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring text-foreground select-none',
+                    'flex min-w-0 flex-1 cursor-pointer flex-col gap-0 overflow-hidden text-start oc-control-focus outline-none text-foreground select-none',
                     interactions.isTouchPressed && 'bg-interactive-hover/70',
                     isTimelineRow || !alwaysShowActions
                       ? undefined

@@ -1,7 +1,8 @@
 import React from 'react';
 import { captureDraftGuard } from '@/lib/settings/draft-guard';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Switch } from '@/components/ui/switch';
 import { ProseTextarea } from '@/components/ui/prose-field';
 import { Textarea } from '@/components/ui/textarea';
@@ -281,7 +282,8 @@ export const CommandsPage: React.FC = () => {
                 value={draftName}
                 onChange={(e) => setDraftName(e.target.value)}
                 placeholder={t('settings.commands.page.field.commandNamePlaceholder')}
-                className="h-7 w-40 px-2"
+                className="w-40 px-2"
+                inputSize="compact"
               />
             </div>
             <Select value={draftScope} onValueChange={(v) => setDraftScope(v as CommandScope)}>
@@ -369,7 +371,7 @@ export const CommandsPage: React.FC = () => {
             onChange={(event) => setVariant(event.target.value)}
             placeholder={t('settings.agents.page.field.variantPlaceholder')}
             disabled={!model && !variant}
-            className="h-8 w-40 rounded-md px-3"
+            className="w-40"
           />
         </SettingsFieldRow>
 
@@ -378,14 +380,18 @@ export const CommandsPage: React.FC = () => {
           label={t('settings.commands.page.field.subagent')}
           info={t('settings.commands.page.field.subagentTooltip')}
         >
-          <Switch
-            checked={subagent}
-            onCheckedChange={(checked) => {
-              setSubagent(checked);
-              requestSave();
-            }}
-            aria-label={t('settings.commands.page.field.subagent')}
-          />
+          {isNewCommand ? (
+            <Checkbox checked={subagent} onChange={setSubagent} ariaLabel={t('settings.commands.page.field.subagent')} />
+          ) : (
+            <Switch
+              checked={subagent}
+              onCheckedChange={(checked) => {
+                setSubagent(checked);
+                requestSave();
+              }}
+              aria-label={t('settings.commands.page.field.subagent')}
+            />
+          )}
         </SettingsFieldRow>
       </SettingsSection>
 
@@ -410,17 +416,14 @@ export const CommandsPage: React.FC = () => {
             <Button
               onClick={() => void handleCreate()}
               disabled={isCreating || !draftName.trim() || !template.trim()}
-              size="xs"
-              className="!font-normal"
+              aria-busy={isCreating}
             >
-              {isCreating ? t('settings.common.actions.saving') : t('settings.common.actions.create')}
+              <ButtonFeedback state={isCreating ? 'pending' : null}>{t('settings.common.actions.create')}</ButtonFeedback>
             </Button>
             <Button
               variant="ghost"
               onClick={handleCancelCreate}
               disabled={isCreating}
-              size="xs"
-              className="!font-normal"
             >
               {t('settings.common.actions.cancel')}
             </Button>

@@ -1,6 +1,8 @@
 import React from 'react';
 import { createPortal } from 'react-dom';
+import { getEffortToneClass } from '@/components/chat/mobileControlsUtils';
 import { dropdownTriggerVariants } from '@/components/ui/dropdown-trigger';
+import { GlassRedrawGuard } from '@/components/ui/glass-redraw-guard';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { HoverTooltip } from '@/components/ui/row-tooltip';
 import { ProviderLogo } from '@/components/ui/ProviderLogo';
@@ -37,11 +39,12 @@ const ModelChip: React.FC<{
   totalSameModel: number;
   onRemove: () => void;
 }> = ({ model, instanceIndex, totalSameModel, onRemove }) => {
+  const { t } = useI18n();
   const displayName = model.displayName || `${model.providerID}/${model.modelID}`;
   const label = totalSameModel > 1 ? `${displayName} (${instanceIndex})` : displayName;
 
   return (
-    <div className={cn('flex items-center gap-1.5 px-2 rounded-md bg-interactive-selection/20 border border-edge-muted', CHIP_HEIGHT_CLASS)}>
+    <div className={cn('flex items-center gap-1.5 px-2 rounded-md bg-[color-mix(in_srgb,var(--foreground)_7%,transparent)]', CHIP_HEIGHT_CLASS)}>
       <ProviderLogo providerId={model.providerID} className="h-3.5 w-3.5" />
       <span className="typography-meta font-medium truncate max-w-[140px]">
         {label}
@@ -49,7 +52,9 @@ const ModelChip: React.FC<{
       <button
         type="button"
         onClick={onRemove}
-        className="text-muted-foreground hover:text-foreground ms-0.5"
+        className="oc-control-focus -me-1 ms-0.5 flex size-5 shrink-0 items-center justify-center rounded-sm text-muted-foreground outline-none hover:text-foreground"
+        aria-label={t('chat.parallel.models.decrement', { model: label })}
+        title={t('chat.parallel.models.decrement', { model: label })}
       >
         <Icon name="close" className="h-3.5 w-3.5" />
       </button>
@@ -248,8 +253,9 @@ export const ModelMultiSelect: React.FC<ModelMultiSelectProps> = ({
         setIsOpen(!isOpen);
       }}
     >
-      {triggerIcon ?? <Icon name="add" className="h-3.5 w-3.5 me-1" />}
+      {triggerIcon ?? <Icon name="add" className="h-3.5 w-3.5" />}
       {addButtonLabel ?? t('multirun.modelMultiSelect.actions.addModel')}
+      {isSingleSelect && onUpdate ? <Icon name="arrow-down-s" /> : null}
     </button>
   );
 
@@ -263,16 +269,14 @@ export const ModelMultiSelect: React.FC<ModelMultiSelectProps> = ({
             <div
               ref={popupRef}
               className={cn(
-                'flex flex-col overflow-hidden rounded-xl border border-edge shadow-lg',
+                'oc-glass-popover oc-glass-floating app-region-no-drag flex flex-col overflow-hidden rounded-xl',
                 portal
                   ? 'z-[60]'
                   : cn('absolute inset-s-0 z-50 w-[min(420px,calc(100vw-2rem))] max-w-[calc(100vw-2rem)]', dropdownSide === 'top' ? 'bottom-full mb-1' : 'top-full mt-1'),
               )}
-              style={{
-                ...(portal ? portalStyle : null),
-                background: 'linear-gradient(var(--surface-elevated),var(--surface-elevated)),linear-gradient(var(--surface-background),var(--surface-background))',
-              }}
+              style={portal ? portalStyle ?? undefined : undefined}
             >
+              <GlassRedrawGuard />
               <ModelPickerList
                 providers={providers}
                 providerOrder={providerOrder}
@@ -342,23 +346,20 @@ export const ModelMultiSelect: React.FC<ModelMultiSelectProps> = ({
                         className="gap-1.5"
                       >
                         <Icon name="brain-ai-3"
-                          className={cn(
-                            'h-3.5 w-3.5 flex-shrink-0',
-                            variantValue === DEFAULT_VARIANT_VALUE ? 'text-muted-foreground' : 'text-[color:var(--status-info)]'
-                          )}
+                          className="h-3.5 w-3.5 flex-shrink-0 text-muted-foreground"
                         />
                         <SelectValue placeholder={t('multirun.modelMultiSelect.variant.placeholder')}>
                           {(value) => value === DEFAULT_VARIANT_VALUE
                             ? t('multirun.modelMultiSelect.variant.default')
-                            : value}
+                            : <span className={getEffortToneClass(value)}>{value}</span>}
                         </SelectValue>
                       </SelectTrigger>
                       <SelectContent fitContent>
-                        <SelectItem value={DEFAULT_VARIANT_VALUE} className="pe-2 [&>span:first-child]:hidden">
+                        <SelectItem value={DEFAULT_VARIANT_VALUE}>
                           {t('multirun.modelMultiSelect.variant.default')}
                         </SelectItem>
                         {variantKeys.map((variant) => (
-                          <SelectItem key={variant} value={variant} className="pe-2 [&>span:first-child]:hidden">
+                          <SelectItem key={variant} value={variant}>
                             {variant}
                           </SelectItem>
                         ))}

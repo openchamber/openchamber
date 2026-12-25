@@ -10,6 +10,7 @@ export type HostTypography = {
   font: string;
   mono: string;
   fontSize: string;
+  rem: number;
 };
 
 const readHostTypography = (): HostTypography => {
@@ -20,11 +21,12 @@ const readHostTypography = (): HostTypography => {
     font: style.getPropertyValue('--font-sans').trim() || HOST_FONT_FALLBACK,
     mono: style.getPropertyValue('--font-mono').trim() || HOST_MONO_FALLBACK,
     fontSize: `${Math.round(text * 100) / 100}px`,
+    rem,
   };
 };
 
 const sameTypography = (a: HostTypography, b: HostTypography) => (
-  a.font === b.font && a.mono === b.mono && a.fontSize === b.fontSize
+  a.font === b.font && a.mono === b.mono && a.fontSize === b.fontSize && a.rem === b.rem
 );
 
 export function useHostTypography(): HostTypography {

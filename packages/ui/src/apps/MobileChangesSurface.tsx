@@ -1050,7 +1050,7 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
     }
     if (comparison.error) {
       return <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
-        <p className="typography-ui-label font-semibold">{t('diffView.state.failedToLoadDiff')}</p>
+        <p className="typography-ui-label font-medium">{t('diffView.state.failedToLoadDiff')}</p>
         <p className="typography-meta text-muted-foreground">{comparison.error}</p>
         <Button variant="outline" size="lg" onClick={() => void comparison.refresh()}>{t('diffView.actions.retry')}</Button>
       </div>;
@@ -1071,7 +1071,7 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
   const renderTurn = () => {
     if (turnDiffError) {
       return <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
-        <p className="typography-ui-label font-semibold">{t('diffView.state.failedToLoadDiff')}</p>
+        <p className="typography-ui-label font-medium">{t('diffView.state.failedToLoadDiff')}</p>
         <p className="typography-meta text-muted-foreground">{turnDiffError}</p>
         <Button variant="outline" size="lg" onClick={retryTurnDiff}>{t('diffView.actions.retry')}</Button>
       </div>;
@@ -1139,8 +1139,8 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
         )}
         {visible && mode === 'pr' && <>
           <PullRequestComparisonSelector mobile key={JSON.stringify([ownerKey, currentDirectory, currentBranch])} comparison={prComparison} />
-          {selectedPr && <Button variant="ghost" size="sm" disabled={comparison.loading} aria-label={t('session.githubIssuePicker.actions.refresh')}
-            onClick={() => void comparison.refresh()}><Icon name="refresh" className="size-4" /></Button>}
+          {selectedPr && <Button variant="ghost" size="sm" disabled={comparison.loading} aria-busy={comparison.loading} aria-label={t('session.githubIssuePicker.actions.refresh')}
+            onClick={() => void comparison.refresh()}><Icon name="refresh" className={cn('size-4', comparison.loading && 'animate-spin')} /></Button>}
         </>}
         {walkthroughTarget && (
           <Button
@@ -1162,7 +1162,7 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
           <Button
             variant="outline"
             className={cn('shrink-0', !walkthroughTarget && 'ms-auto')}
-            disabled={reviewFlow.submitting}
+            disabled={reviewFlow.submitting} aria-busy={reviewFlow.submitting}
             onClick={() => setReviewDialogOpen(true)}
             aria-label={t('diffView.actions.reviewAria')}
             style={{ touchAction: 'manipulation' }}

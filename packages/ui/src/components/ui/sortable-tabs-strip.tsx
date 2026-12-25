@@ -29,6 +29,7 @@ import { TooltipLabelWithShortcut } from '@/components/ui/action-toolbar';
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from '@/components/ui/context-menu';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { scrollTabsWithWheel } from './tab-strip-wheel';
+import './control-states.css';
 
 export type SortableTabsStripItem = {
   id: string;
@@ -83,7 +84,7 @@ type SortableTabsStripProps = {
 
 const DRAG_OUT_SLACK_PX = 16;
 
-const PILL_SWITCH_ANIMATION_MS = 280;
+const PILL_SWITCH_ANIMATION_MS = 160;
 const PILL_NUDGE_PX = 4;
 const EDGE_FADE_PILL_PX = 32;
 const EDGE_FADE_PX = 24;
@@ -160,6 +161,7 @@ export const SortableTabsStrip: React.FC<SortableTabsStripProps> = ({
   const usesActivePillIndicator = isActivePillVariant || isAnimatedVariant;
   const useUnderlineIndicator = isDefaultVariant;
   const useIntrinsicPillSizing = isActivePillVariant && isScrollable;
+  const hugsContents = usesActivePillIndicator && intrinsicWidth;
   const shouldAnimateActivePill = animateActivePill ?? usesActivePillIndicator;
   const reorderEnabled = typeof onReorder === 'function';
   const Wrapper = reorderEnabled ? SortableTabWrapper : StaticTabWrapper;
@@ -427,7 +429,7 @@ export const SortableTabsStrip: React.FC<SortableTabsStripProps> = ({
   }, [onReorder]);
 
   const list = (
-    <div className={cn('relative flex h-full min-w-0 flex-1', className)}>
+    <div className={cn('relative flex h-full min-w-0 flex-1', hugsContents && 'w-fit max-w-full flex-initial', className)}>
       {isScrollable && overflow.start ? (
         <div
           className={cn(
@@ -457,7 +459,7 @@ export const SortableTabsStrip: React.FC<SortableTabsStripProps> = ({
           usesActivePillIndicator && !intrinsicWidth && '@container/pill-tabs',
           usesActivePillIndicator && 'pill-tabs__track',
           useUnderlineIndicator && 'items-center overflow-y-hidden',
-          usesActivePillIndicator && 'oc-recessed rounded-lg bg-[color-mix(in_srgb,var(--foreground)_4%,transparent)] p-0.5 gap-0.5',
+          usesActivePillIndicator && 'rounded-lg bg-[color-mix(in_srgb,var(--foreground)_4%,transparent)] p-0.5 gap-0.5',
           isScrollable
             ? 'overflow-x-auto scrollbar-none'
             : 'overflow-x-hidden',
@@ -470,9 +472,9 @@ export const SortableTabsStrip: React.FC<SortableTabsStripProps> = ({
           <div
             className={cn(
               // oxlint-disable-next-line openchamber/no-physical-sides -- positioned from offsetLeft, which is physical in either direction
-              'oc-raised pointer-events-none absolute left-0 top-0 z-0 rounded-md bg-[var(--surface-background)] dark:bg-[var(--surface-elevated)]',
+              'oc-control-tab-indicator oc-raised pointer-events-none absolute left-0 top-0 z-0 rounded-md bg-[var(--surface-background)] dark:bg-[var(--surface-elevated)]',
               shouldAnimateActivePill && pillTransitionEnabled
-                && (nonCompositedIndicator ? 'pill-tabs__indicator--is-animated-layout' : 'pill-tabs__indicator--is-animated')
+                && (nonCompositedIndicator ? 'pill-tabs__indicator--is-animated-layout duration-[160ms]!' : 'pill-tabs__indicator--is-animated duration-[160ms]!')
             )}
             style={nonCompositedIndicator
               ? {
@@ -492,8 +494,8 @@ export const SortableTabsStrip: React.FC<SortableTabsStripProps> = ({
           <div
             className={cn(
               // oxlint-disable-next-line openchamber/no-physical-sides -- positioned from offsetLeft, which is physical in either direction
-              'pointer-events-none absolute left-0 -bottom-px z-10 h-[3px] rounded-t-[2px] bg-foreground',
-              pillTransitionEnabled && 'underline-tabs__indicator--is-animated'
+              'pointer-events-none absolute left-0 -bottom-px z-10 h-[3px] rounded-t-[2px] bg-foreground oc-control-underline',
+              pillTransitionEnabled && 'underline-tabs__indicator--is-animated duration-[160ms]!'
             )}
             style={{
               transform: `translate3d(${pillRect.left + pillNudge}px, 0, 0)`,
@@ -603,7 +605,7 @@ export const SortableTabsStrip: React.FC<SortableTabsStripProps> = ({
                   onPointerCancel={() => setPressedId(null)}
                   className={cn(
                     usesActivePillIndicator
-                      ? 'pill-tabs__button relative z-10 flex flex-1 min-w-0 flex-nowrap items-center justify-center rounded-md text-sm font-medium transition-colors duration-150 !min-h-0'
+                      ? 'pill-tabs__button relative z-10 flex flex-1 min-w-0 flex-nowrap items-center justify-center rounded-md text-sm font-medium transition-colors duration-150 !min-h-0 active:[transform:none]!'
                       : 'flex h-full min-w-0 flex-nowrap items-center typography-micro',
                     usesActivePillIndicator && (showInactiveIconOnly ? 'gap-0' : 'gap-1.5'),
                     usesActivePillIndicator
@@ -627,9 +629,7 @@ export const SortableTabsStrip: React.FC<SortableTabsStripProps> = ({
                         ? 'text-foreground'
                         : 'text-muted-foreground hover:text-foreground'
                       : null,
-                    usesActivePillIndicator
-                      ? 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--interactive-focus-ring)] focus-visible:ring-offset-1 focus-visible:ring-offset-background'
-                      : null
+                    'oc-control-focus',
                   )}
                   title={item.title ?? item.label}
                 >
@@ -673,7 +673,7 @@ export const SortableTabsStrip: React.FC<SortableTabsStripProps> = ({
                       onClose?.(item.id);
                     }}
                     className={cn(
-                      'relative z-20 inline-flex !min-h-0 !min-w-0 items-center justify-center transition-opacity',
+                      'oc-control-focus relative z-20 inline-flex !min-h-0 !min-w-0 items-center justify-center transition-opacity focus-visible:opacity-100',
                       usesActivePillIndicator
                         ? '-ms-2.5 me-1 h-[88%] w-5 self-center !aspect-auto rounded-md'
                         : 'aspect-square h-[65%] min-h-4 max-h-5 rounded-sm me-1',
@@ -682,8 +682,8 @@ export const SortableTabsStrip: React.FC<SortableTabsStripProps> = ({
                           ? 'text-muted-foreground hover:bg-transparent hover:text-foreground'
                           : 'text-muted-foreground opacity-0 hover:bg-transparent hover:text-foreground group-hover:opacity-100')
                         : (isActive
-                          ? 'text-muted-foreground hover:bg-interactive-hover/60 hover:text-foreground'
-                          : 'text-muted-foreground opacity-0 hover:bg-interactive-hover/80 hover:text-foreground group-hover:opacity-100')
+                          ? 'text-muted-foreground hover:text-foreground'
+                          : 'text-muted-foreground opacity-0 hover:text-foreground group-hover:opacity-100')
                     )}
                     aria-label={closeLabel}
                   >

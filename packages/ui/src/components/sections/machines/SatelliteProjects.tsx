@@ -1,6 +1,6 @@
 import React from 'react';
 import { SettingsInfoHint } from '@/components/sections/shared/SettingsInfoHint';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { toast } from '@/components/ui';
 import { useI18n } from '@/lib/i18n';
 import { unbindSatelliteProject, type Machine, type SatelliteProject } from '@/lib/locations/nodes-api';
@@ -80,14 +80,15 @@ export function SatelliteProjects({ machine, onChange }: SatelliteProjectsProps)
             </div>
             <Button
               type="button"
-              size="xs"
+              size="sm"
               variant="ghost"
-              className="shrink-0 !font-normal"
+              className="shrink-0"
+              aria-busy={removing === project.identity || state === 'removing'}
               disabled={removing !== null || state === 'removing'}
               aria-label={t('settings.machines.satellite.unbind', { project: project.identity })}
               onClick={() => void unbind(project.identity)}
             >
-              {t('settings.machines.satellite.stop')}
+              <ButtonFeedback state={(removing === project.identity || state === 'removing') ? 'pending' : null}>{t('settings.machines.satellite.stop')}</ButtonFeedback>
             </Button>
           </div>
         );

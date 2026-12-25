@@ -77,7 +77,7 @@ export function CanonicalProviderPicker({
   if (isMobile) {
     return (
       <>
-        <Button variant="outline" size="sm" aria-label={label} onClick={() => changeOpen(true)} disabled={disabled} className="h-9 w-full justify-between">
+        <Button variant="outline" aria-label={label} onClick={() => changeOpen(true)} disabled={disabled} className="w-full justify-between">
           {triggerLabel}
           <Icon name="arrow-down-s" className="h-4 w-4 text-muted-foreground" />
         </Button>

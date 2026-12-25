@@ -37,7 +37,7 @@ export const PlanTodos: React.FC<{ projectRef: ProjectRef; planId: string }> = (
         type="button"
         onClick={() => setOpen((value) => !value)}
         aria-expanded={open}
-        className="flex items-center gap-1 typography-meta text-muted-foreground hover:text-foreground focus-visible:outline-none"
+        className="flex items-center gap-1 rounded-md typography-meta text-muted-foreground hover:text-foreground oc-control-focus outline-none"
       >
         <Icon name={open ? 'arrow-down-s' : 'arrow-right-s'} className={cn('size-3.5', !open && 'rtl:rotate-180')} />
         <span>{t('planView.todos.title')}</span>

@@ -16,7 +16,7 @@ import {
 import { REFERENCE_META_TEXT } from './referencePickerItems';
 
 const TRIGGER_CLASS = cn(
-    'inline-flex size-6 shrink-0 items-center justify-center rounded-md hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+    'inline-flex size-6 shrink-0 items-center justify-center rounded-md hover:text-foreground',
     REFERENCE_META_TEXT,
 );
 const ITEM_CLASS = 'flex items-center gap-2';

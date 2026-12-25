@@ -348,7 +348,7 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
   const hasNoProjects = projects.length === 0;
   const emptyState = React.useMemo(() => (hasNoProjects ? (
     <div className="flex flex-col items-center py-6 text-center text-muted-foreground">
-      <p className="typography-ui-label font-semibold">{t('sessions.sidebar.empty.noProjects.title')}</p>
+      <p className="typography-ui-label font-medium">{t('sessions.sidebar.empty.noProjects.title')}</p>
       <p className="typography-meta mt-1">{t('sessions.sidebar.empty.noProjects.description')}</p>
       <Button variant="outline" size="sm" className="mt-3" onClick={() => sessionEvents.requestDirectoryDialog()}>
         <Icon name="folder-add" className="size-4" />
@@ -357,7 +357,7 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
     </div>
   ) : (
     <div className="py-6 text-center text-muted-foreground">
-      <p className="typography-ui-label font-semibold">{t('sessions.sidebar.empty.noSessions.title')}</p>
+      <p className="typography-ui-label font-medium">{t('sessions.sidebar.empty.noSessions.title')}</p>
       <p className="typography-meta mt-1">{t('sessions.sidebar.empty.noSessions.description')}</p>
     </div>
   )), [t, hasNoProjects]);
@@ -593,9 +593,9 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
   const showInlineArchived = isVSCode && showArchivedSessions;
   const useGroupedSections = !isVSCode;
   const desktopHeaderActionButtonClass =
-    'inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md leading-none text-foreground hover:bg-interactive-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed';
+    'inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md leading-none text-muted-foreground hover:text-foreground oc-control-focus outline-none disabled:cursor-not-allowed';
   const mobileHeaderActionButtonClass =
-    'inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md leading-none text-muted-foreground hover:text-foreground hover:bg-interactive-hover/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed';
+    'inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md leading-none text-muted-foreground hover:text-foreground oc-control-focus outline-none disabled:cursor-not-allowed';
   const headerActionButtonClass = mobileVariant ? mobileHeaderActionButtonClass : desktopHeaderActionButtonClass;
   const headerActionIconClass = 'h-4 w-4';
 

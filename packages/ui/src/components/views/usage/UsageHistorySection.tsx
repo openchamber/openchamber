@@ -148,7 +148,7 @@ export function UsageHistorySection({
     >
       {view && !view.empty ? (
         <>
-          <div className="flex flex-col gap-3 rounded-lg border border-edge bg-[var(--surface-elevated)] px-3 pb-2 pt-3">
+          <div className="flex flex-col gap-3 oc-tile rounded-xl px-3 pb-2 pt-3">
             <HistoryTotalsRow totals={view.totals} formats={formats} />
             <HistoryChart
               bars={view.series.bars}
@@ -185,8 +185,9 @@ export function UsageHistorySection({
             <span className="truncate">{t('usageStats.history.syncing')}</span>
           </span>
         ) : entry.error ? (
-          <span className="truncate text-[var(--status-error)]" role="alert" title={entry.error}>
-            {t('usageStats.history.syncFailed', { error: entry.error })}
+          <span className="flex min-w-0 items-center gap-1.5 text-foreground" role="alert" title={entry.error}>
+            <Icon name="error-warning" className="size-3.5 shrink-0 text-[var(--status-error)]" />
+            <span className="truncate">{t('usageStats.history.syncFailed', { error: entry.error })}</span>
           </span>
         ) : history?.syncedAt ? (
           <span className="truncate">
@@ -305,7 +306,7 @@ function HistoryChart({
             ))}
           </div>
           <div
-            className="relative flex h-full items-end gap-px rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-[var(--interactive-focus-ring)]"
+            className="relative flex h-full items-end gap-px rounded-sm oc-control-focus outline-none"
             role="group"
             tabIndex={0}
             aria-label={title}
@@ -340,7 +341,7 @@ function HistoryChart({
             })}
             {activeBar && active !== null ? (
               <div
-                className="oc-glass-tooltip pointer-events-none absolute top-full z-10 mt-1.5 flex w-max max-w-64 flex-col gap-0.5 rounded-xl border border-edge px-3 py-1.5 typography-meta text-[var(--surface-elevated-foreground)]"
+                className="oc-glass-tooltip pointer-events-none absolute top-full z-10 mt-1.5 flex w-max max-w-64 flex-col gap-0.5 rounded-md px-[9px] py-[5px] typography-meta text-[var(--surface-elevated-foreground)]"
                 style={{
                   left: `${((active + 0.5) / count) * 100}%`,
                   transform: `translateX(${active < count / 3 ? '-15%' : active > (count * 2) / 3 ? '-85%' : '-50%'})`,

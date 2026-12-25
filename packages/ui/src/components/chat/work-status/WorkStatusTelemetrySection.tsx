@@ -29,7 +29,7 @@ const formatCost = (cost: number): string => `$${cost.toFixed(3).replace(/0+$/, 
 const TelemetryRow: React.FC<{ label: string; description: string; value: React.ReactNode }> = ({ label, description, value }) => (
   <Tooltip delayDuration={300}>
     <TooltipTrigger asChild>
-      <div tabIndex={0} className="min-w-0 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring">
+      <div tabIndex={0} className="oc-control-focus min-w-0 rounded-md">
         <WorkStatusRow label={label} value={value} />
       </div>
     </TooltipTrigger>

@@ -24,6 +24,12 @@ describe('subagent error notification toggle', () => {
     return element;
   };
 
+  const toggle = () => {
+    const element = row().querySelector<HTMLElement>('[role="switch"]');
+    if (!element) throw new Error('Expected the subagent error switch');
+    return element;
+  };
+
   beforeEach(() => {
     dom = new Window({ url: 'http://localhost/' });
     globals = new Map();
@@ -34,6 +40,8 @@ describe('subagent error notification toggle', () => {
       Element: dom.Element,
       Event: dom.Event,
       CustomEvent: dom.CustomEvent,
+      PointerEvent: dom.PointerEvent,
+      HTMLInputElement: dom.HTMLInputElement,
       IS_REACT_ACT_ENVIRONMENT: true,
     })) {
       globals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
@@ -61,28 +69,28 @@ describe('subagent error notification toggle', () => {
 
   test('sits under agent errors disabled while errors are off, keeping its remembered value', async () => {
     await render();
-    expect(row().getAttribute('aria-pressed')).toBe('true');
-    expect(row().getAttribute('aria-disabled')).toBe('true');
+    expect(toggle().getAttribute('aria-checked')).toBe('true');
+    expect(toggle().getAttribute('aria-disabled')).toBe('true');
 
     await act(async () => useUIStore.setState({ notifyOnSubagentErrors: false }));
-    expect(row().getAttribute('aria-pressed')).toBe('false');
-    expect(row().getAttribute('aria-disabled')).toBe('true');
+    expect(toggle().getAttribute('aria-checked')).toBe('false');
+    expect(toggle().getAttribute('aria-disabled')).toBe('true');
 
     await act(async () => useUIStore.setState({ notifyOnError: true }));
-    expect(row().getAttribute('aria-pressed')).toBe('false');
-    expect(row().getAttribute('aria-disabled')).toBeNull();
+    expect(toggle().getAttribute('aria-checked')).toBe('false');
+    expect(toggle().getAttribute('aria-disabled')).toBeNull();
   });
 
   test('stays editable with pop-ups off, since pushes still follow it, and leaves agent errors on', async () => {
     useUIStore.setState({ nativeNotificationsEnabled: false, notifyOnError: true, notifyOnSubagentErrors: false });
     await render();
-    expect(row().getAttribute('aria-pressed')).toBe('false');
+    expect(toggle().getAttribute('aria-checked')).toBe('false');
 
-    await act(async () => row().click());
-    expect(row().getAttribute('aria-pressed')).toBe('true');
+    await act(async () => toggle().click());
+    expect(toggle().getAttribute('aria-checked')).toBe('true');
     expect(useUIStore.getState().notifyOnSubagentErrors).toBe(true);
 
-    await act(async () => row().click());
+    await act(async () => toggle().click());
     expect(useUIStore.getState().notifyOnSubagentErrors).toBe(false);
     expect(useUIStore.getState().notifyOnError).toBe(true);
     expect(useUIStore.getState().nativeNotificationsEnabled).toBe(false);

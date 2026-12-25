@@ -12,7 +12,9 @@ import {
 } from '@/components/ui/dialog';
 import { MobileOverlayPanel } from '@/components/ui/MobileOverlayPanel';
 import { Icon } from "@/components/icon/Icon";
+import { CheckboxLabel } from './CheckboxLabel';
 import { DirectoryExplorerDialog } from './DirectoryExplorerDialog';
+import { StableLabel } from '@/components/ui/StableLabel';
 import { cn, formatPathForDisplay } from '@/lib/utils';
 import type { Session } from '@/lib/opencode/model';
 import type { WorktreeMetadata } from '@/types/worktree';
@@ -523,7 +525,7 @@ export const SessionDialogs: React.FC = () => {
                                     ? t('sessions.sidebar.sessionDialogs.linkedSessionSingle')
                                     : t('sessions.sidebar.sessionDialogs.linkedSessionPlural')}
                             </span>
-                            <span className="typography-micro text-muted-foreground">
+                            <span className="typography-micro tabular-nums text-muted-foreground">
                                 {deleteDialog.sessions.length}
                             </span>
                         </div>
@@ -534,7 +536,7 @@ export const SessionDialogs: React.FC = () => {
                                 key={session.id}
                                 className={cn(
                                     isWorktreeDelete
-                                        ? 'flex items-center gap-2 rounded-md px-2.5 py-1.5 text-sm text-muted-foreground'
+                                        ? 'flex items-center gap-2 rounded-md px-2.5 py-1.5 typography-ui-label text-muted-foreground'
                                         : 'typography-micro text-muted-foreground'
                                 )}
                             >
@@ -549,7 +551,7 @@ export const SessionDialogs: React.FC = () => {
                         {deleteDialog.sessions.length > 5 && (
                             <li className={cn(
                                 isWorktreeDelete
-                                    ? 'px-2.5 py-1 text-xs text-muted-foreground'
+                                    ? 'px-2.5 py-1 typography-meta text-muted-foreground'
                                     : 'typography-micro text-muted-foreground'
                             )}>
                                 {t('sessions.sidebar.dialogs.sessionList.more', { count: deleteDialog.sessions.length - 5 })}
@@ -563,9 +565,9 @@ export const SessionDialogs: React.FC = () => {
                 <div className="oc-tile space-y-2 rounded-lg p-3">
                     <div className="flex items-center gap-2">
                         <Icon name="worktree" className="h-4 w-4 text-muted-foreground" />
-                        <span className="typography-meta font-medium text-foreground">{t('sessions.sidebar.sessionDialogs.worktree.label')}</span>
+                        <span className="shrink-0 typography-meta text-muted-foreground">{t('sessions.sidebar.sessionDialogs.worktree.label')}</span>
                         {targetWorktree?.label ? (
-                            <span className="typography-micro text-muted-foreground">{targetWorktree.label}</span>
+                            <span dir="auto" className="min-w-0 truncate typography-meta font-medium text-foreground">{targetWorktree.label}</span>
                         ) : null}
                     </div>
                     <p className="typography-micro text-muted-foreground break-all">
@@ -577,104 +579,76 @@ export const SessionDialogs: React.FC = () => {
 
                 </div>
             ) : (
-                <div className="oc-tile rounded-lg p-3">
-                    <p className="typography-meta text-muted-foreground">
-                        {t('sessions.sidebar.sessionDialogs.delete.note')}
-                    </p>
-                </div>
+                <p className="typography-meta text-muted-foreground">
+                    {t('sessions.sidebar.sessionDialogs.delete.note')}
+                </p>
             )}
         </div>
     ) : null;
 
     const deleteRemoteBranchAction = isWorktreeDelete && canDeleteBranch ? (
         canRemoveRemoteBranches ? (
-            <button
-                type="button"
-                onClick={() => setDeleteDialogShouldRemoveRemote((prev) => !prev)}
-                aria-pressed={deleteDialogShouldRemoveRemote}
-                className="flex items-center gap-2 rounded-md px-2 py-1 text-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            <CheckboxLabel
+                checked={deleteDialogShouldRemoveRemote}
+                onChange={setDeleteDialogShouldRemoveRemote}
             >
-                {deleteDialogShouldRemoveRemote ? (
-                    <Icon name="checkbox" className="size-4 text-primary" />
-                ) : (
-                    <Icon name="checkbox-blank" className="size-4" />
-                )}
                 {t('sessions.sidebar.sessionDialogs.actions.deleteRemoteBranch')}
-            </button>
+            </CheckboxLabel>
         ) : (
-            <span className="text-xs text-muted-foreground">{t('sessions.sidebar.sessionDialogs.actions.remoteBranchInfoUnavailable')}</span>
+            <span className="typography-meta text-muted-foreground">{t('sessions.sidebar.sessionDialogs.actions.remoteBranchInfoUnavailable')}</span>
         )
     ) : null;
 
     const deleteLocalBranchAction = isWorktreeDelete && canDeleteBranch ? (
-        <button
-            type="button"
-            onClick={() => setDeleteDialogShouldDeleteLocalBranch((prev) => !prev)}
-            aria-pressed={deleteDialogShouldDeleteLocalBranch}
-            className="flex items-center gap-2 rounded-md px-2 py-1 text-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        <CheckboxLabel
+            checked={deleteDialogShouldDeleteLocalBranch}
+            onChange={setDeleteDialogShouldDeleteLocalBranch}
         >
-            {deleteDialogShouldDeleteLocalBranch ? (
-                <Icon name="checkbox" className="size-4 text-primary" />
-            ) : (
-                <Icon name="checkbox-blank" className="size-4" />
-            )}
             {t('sessions.sidebar.sessionDialogs.actions.deleteLocalBranch')}
-        </button>
+        </CheckboxLabel>
     ) : null;
 
     const keepSessionsAction = isWorktreeDelete && keepSessionCount > 0 ? (
-        <button
-            type="button"
-            onClick={() => setDeleteDialogShouldKeepSessions((prev) => !prev)}
-            aria-pressed={deleteDialogShouldKeepSessions}
-            className="flex items-center gap-2 rounded-md px-2 py-1 text-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        <CheckboxLabel
+            checked={deleteDialogShouldKeepSessions}
+            onChange={setDeleteDialogShouldKeepSessions}
         >
-            {deleteDialogShouldKeepSessions ? (
-                <Icon name="checkbox" className="size-4 text-primary" />
-            ) : (
-                <Icon name="checkbox-blank" className="size-4" />
-            )}
             {t('sessions.sidebar.sessionDialogs.actions.keepSessions')}
-        </button>
+        </CheckboxLabel>
     ) : null;
 
-    const deleteDialogActions = isWorktreeDelete ? (
-        <div className="flex w-full items-center justify-between gap-3">
-            <div className="flex flex-col items-start gap-1">
-                {keepSessionsAction}
-                {deleteLocalBranchAction}
-                {deleteRemoteBranchAction}
-            </div>
-            <div className="flex items-center gap-2">
+    const deleteWorktreeLabel = t('sessions.sidebar.sessionDialogs.actions.deleteWorktree');
+    const deleteAnywayLabel = t('sessions.sidebar.sessionDialogs.actions.deleteAnyway');
+    const deleteDialogActions = (
+        <div className="flex w-full flex-wrap items-center justify-between gap-3">
+            {isWorktreeDelete ? (
+                <div className="flex min-w-0 flex-col items-start gap-2">
+                    {keepSessionsAction}
+                    {deleteLocalBranchAction}
+                    {deleteRemoteBranchAction}
+                </div>
+            ) : (
+                <CheckboxLabel checked={!showDeletionDialog} onChange={(never) => setShowDeletionDialog(!never)}>
+                    {t('sessions.sidebar.dialogs.neverAsk')}
+                </CheckboxLabel>
+            )}
+            <div className="ms-auto flex items-center gap-2">
                 <Button variant="ghost" onClick={closeDeleteDialog}>
                     {t('sessions.sidebar.dialogs.cancel')}
                 </Button>
-                <Button variant="destructive" onClick={handleConfirmDelete} disabled={uncommittedCheck === 'checking'}>
-                    {uncommittedCheck === 'failed'
-                        ? t('sessions.sidebar.sessionDialogs.actions.deleteAnyway')
-                        : t('sessions.sidebar.sessionDialogs.actions.deleteWorktree')}
-                </Button>
-            </div>
-        </div>
-    ) : (
-        <div className="flex w-full items-center justify-between gap-3">
-            <button
-                type="button"
-                onClick={() => setShowDeletionDialog(!showDeletionDialog)}
-                className="inline-flex items-center gap-1.5 typography-meta text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                aria-pressed={!showDeletionDialog}
-            >
-                {!showDeletionDialog ? <Icon name="checkbox" className="size-4 text-primary" /> : <Icon name="checkbox-blank" className="size-4" />}
-                {t('sessions.sidebar.dialogs.neverAsk')}
-            </button>
-            <div className="flex items-center gap-2">
-                <Button variant="ghost" onClick={closeDeleteDialog}>
-                    {t('sessions.sidebar.dialogs.cancel')}
-                </Button>
-                <Button variant="destructive" onClick={handleConfirmDelete}>
-                    {deleteDialog?.sessions.length === 1
-                        ? t('sessions.sidebar.dialogs.deleteSession.titleAction')
-                        : t('sessions.sidebar.dialogs.deleteSessions.titleAction')}
+                <Button
+                    variant="destructive-confirm"
+                    onClick={handleConfirmDelete}
+                    disabled={isWorktreeDelete && uncommittedCheck === 'checking'}
+                >
+                        {isWorktreeDelete ? (
+                            <StableLabel
+                                value={uncommittedCheck === 'failed' ? deleteAnywayLabel : deleteWorktreeLabel}
+                                variants={[deleteWorktreeLabel, deleteAnywayLabel]}
+                            />
+                        ) : deleteDialog?.sessions.length === 1
+                            ? t('sessions.sidebar.dialogs.deleteSession.titleAction')
+                            : t('sessions.sidebar.dialogs.deleteSessions.titleAction')}
                 </Button>
             </div>
         </div>
@@ -719,10 +693,7 @@ export const SessionDialogs: React.FC = () => {
                         )}
                     >
                         <DialogHeader>
-                            <DialogTitle className={cn(isWorktreeDelete && 'flex items-center gap-2')}>
-                                {isWorktreeDelete && <Icon name="delete-bin" className="h-5 w-5" />}
-                                {deleteDialogTitle}
-                            </DialogTitle>
+                            <DialogTitle>{deleteDialogTitle}</DialogTitle>
                             {deleteDialogDescription && <DialogDescription>{deleteDialogDescription}</DialogDescription>}
                         </DialogHeader>
                         {isWorktreeDelete ? (

@@ -149,12 +149,12 @@ const JsonRow = React.memo(
             type="button"
             onClick={handleToggle}
             aria-expanded={isExpanded}
-            className="relative me-1 flex w-3.5 shrink-0 items-center justify-center self-stretch rounded-sm hover:bg-interactive-hover before:absolute before:-inset-y-0.5 before:-inset-s-2 before:-inset-e-1 before:content-['']"
+            className="relative me-1 flex w-3.5 shrink-0 items-center justify-center self-stretch rounded-sm text-muted-foreground transition-colors before:absolute before:-inset-y-0.5 before:-inset-s-2 before:-inset-e-1 before:content-[''] hover:text-foreground"
             style={{ minHeight: 0, minWidth: 0 }}
           >
             <Icon
               name="arrow-right-s"
-              className={cn('size-3.5 text-muted-foreground transition-transform', isExpanded && 'rotate-90')}
+              className={cn('size-3.5 transition-transform', isExpanded && 'rotate-90')}
             />
           </button>
         ) : spacer}

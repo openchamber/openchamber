@@ -4,6 +4,26 @@ import type { VariantProps } from "class-variance-authority"
 import { cn } from "@/lib/utils"
 import { Slot } from "@/components/ui/slot"
 import { buttonVariants } from "@/components/ui/button-variants"
+import { Icon } from "@/components/icon/Icon"
+import { Spinner } from "./spinner"
+
+function ButtonFeedback({ state, children }: {
+  state?: "pending" | "success" | null
+  children: React.ReactNode
+}) {
+  return (
+    <span className="relative inline-flex min-w-0 items-center justify-center gap-[inherit]">
+      <span data-slot="button-label" className={cn("inline-flex min-w-0 items-center justify-center gap-[inherit]", state && "opacity-0")}>
+        {children}
+      </span>
+      {state && (
+        <span aria-hidden="true" className="pointer-events-none absolute inset-0 flex items-center justify-center">
+          {state === "pending" ? <Spinner className="size-3.5" /> : <Icon name="check" className="size-4" />}
+        </span>
+      )}
+    </span>
+  )
+}
 
 function Button({
   className,
@@ -32,4 +52,4 @@ function Button({
   )
 }
 
-export { Button }
+export { Button, ButtonFeedback }

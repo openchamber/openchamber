@@ -6,6 +6,7 @@ import {
   SettingsSection,
   SettingsFieldRow,
   SettingsCheckboxRow,
+  SETTINGS_SWITCH_INSET_CLASS,
   SettingsChipGroup,
   SettingsControlGroup,
   SettingsRadioGroup,
@@ -90,7 +91,6 @@ const DOCUMENT_ATTACH_BEHAVIOR_OPTIONS: ChipOption<DocumentAttachBehavior>[] = [
   { id: 'convert', labelKey: 'settings.openchamber.visual.option.documentAttach.convert.label' },
 ];
 
-const NESTED_OPTION_CLASS = 'ps-6';
 
 const useChipOptions = <T extends string>(options: ChipOption<T>[]) => {
   const { t } = useI18n();
@@ -160,7 +160,7 @@ const MessagesTab: React.FC = () => {
               onChange={setCollapsibleThinkingBlocks}
               label={t('settings.openchamber.visual.field.collapsibleThinkingBlocks')}
               ariaLabel={t('settings.openchamber.visual.field.collapsibleThinkingBlocksAria')}
-              className={NESTED_OPTION_CLASS}
+              className={SETTINGS_SWITCH_INSET_CLASS}
             />
           ) : null}
           {showReasoningTraces && collapsibleThinkingBlocks ? (
@@ -170,7 +170,7 @@ const MessagesTab: React.FC = () => {
               label={t('settings.openchamber.visual.field.expandReasoningWhileStreaming')}
               ariaLabel={t('settings.openchamber.visual.field.expandReasoningWhileStreamingAria')}
               info={t('settings.openchamber.visual.field.expandReasoningWhileStreamingInfo')}
-              className={NESTED_OPTION_CLASS}
+              className={SETTINGS_SWITCH_INSET_CLASS}
             />
           ) : null}
           <SettingsCheckboxRow
@@ -738,9 +738,10 @@ export const ChatSettings: React.FC = () => {
             if (next) setTab(next.id);
           }}
           layoutMode="fit"
+          intrinsicWidth
           variant="active-pill"
           pillSize="form"
-          className="h-8 max-w-[28rem]"
+          className="h-8 max-w-full"
         />
       </div>
       {tab === 'messages' ? <MessagesTab /> : null}

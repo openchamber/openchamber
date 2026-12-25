@@ -9,7 +9,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
   Select,
@@ -376,21 +376,22 @@ export const AddCatalogDialog: React.FC<AddCatalogDialogProps> = ({ open, onOpen
         </div>
 
         <DialogFooter>
-          <Button size="sm" variant="ghost" onClick={() => onOpenChange(false)}>
+          <Button variant="ghost" onClick={() => onOpenChange(false)}>
             {t('settings.common.actions.cancel')}
           </Button>
           <Button
-            size="sm"
             className="gap-2"
             variant="ghost"
             onClick={() => void handleScan()}
             disabled={isScanning || !source.trim()}
+            aria-busy={isScanning}
           >
-            <Icon name="git-repository" className="h-4 w-4" />
-            {isScanning ? t('settings.skills.catalog.shared.actions.scanning') : t('settings.skills.catalog.shared.actions.scan')}
+            <ButtonFeedback state={isScanning ? 'pending' : null}>
+              <Icon name="git-repository" className="h-4 w-4" />
+              {t('settings.skills.catalog.shared.actions.scan')}
+            </ButtonFeedback>
           </Button>
           <Button
-            size="sm"
             onClick={() => void handleAdd()}
             disabled={isDuplicate || existingCatalogs === null || !label.trim() || !source.trim() || (
               (!catalogId || !existingCatalogs.some((catalog) => catalog.id === catalogId

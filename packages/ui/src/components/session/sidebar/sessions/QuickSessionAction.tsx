@@ -44,7 +44,7 @@ export const QuickSessionAction = React.memo(function QuickSessionAction({
       <button
         type="button"
         className={cn(
-          'inline-flex items-center justify-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+          'inline-flex items-center justify-center rounded-md oc-control-focus outline-none',
           shiftHeld
             ? 'text-destructive hover:text-destructive'
             : 'text-muted-foreground hover:text-foreground',

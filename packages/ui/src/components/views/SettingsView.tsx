@@ -762,7 +762,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile
                 type="button"
                 onClick={() => setSettingsSearchQuery('')}
                 aria-label={t('settings.view.search.clear')}
-                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-interactive-hover hover:text-foreground sm:h-5 sm:w-5"
+                className="oc-control-focus inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[calc(5px*var(--oc-corners,1))] text-muted-foreground outline-none hover:text-foreground focus-visible:text-foreground sm:h-5 sm:w-5"
               >
                 <Icon name="close" className="h-3.5 w-3.5" />
               </button>
@@ -798,7 +798,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile
                           }}
                           onClick={() => openSearchResult(result)}
                           className={cn(
-                            'flex w-full flex-col rounded-md px-2 text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                            'oc-control-focus flex w-full flex-col rounded-md px-2 text-start outline-none',
                             hasDescription ? 'min-h-11 py-1.5' : 'py-2',
                             active ? 'bg-interactive-selection' : 'hover:bg-interactive-hover'
                           )}
@@ -834,7 +834,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile
                 .filter((entry) => entry.pages.length > 0);
 
               return visibleGroups.map(({ group, pages }, groupIndex) => (
-                <SettingsNavGroup key={group} group={group} first={groupIndex === 0} mobile={isMobile}>
+                <SettingsNavGroup key={group} group={group} first={groupIndex === 0}>
                   {pages.map((page) => {
                     const selected = settingsSlug === page.slug && !(isMobile && mobileStage === 'nav');
                     const iconName = getSettingsNavIcon(page.slug);
@@ -848,7 +848,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile
                             onClick={() => openPage(page.slug)}
                             aria-current={selected ? 'page' : undefined}
                             className={cn(
-                              'flex h-11 w-full items-center gap-2.5 rounded-md px-3 overflow-hidden sm:h-8 sm:gap-2 sm:px-2',
+                              'oc-control-focus flex h-11 w-full items-center gap-2.5 rounded-md px-3 overflow-hidden outline-none sm:h-8 sm:gap-2 sm:px-2',
                               selected
                                 ? 'oc-selected text-foreground'
                                 : 'text-foreground hover:bg-interactive-hover'
@@ -1005,7 +1005,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile
                 type="button"
                 onClick={handleBack}
                 aria-label={t('settings.view.actions.back')}
-                className="inline-flex h-9 w-9 items-center justify-center rounded-lg p-2 text-muted-foreground hover:text-foreground hover:bg-interactive-hover/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="oc-control-focus inline-flex h-9 w-9 items-center justify-center rounded-md p-2 text-muted-foreground outline-none hover:text-foreground focus-visible:text-foreground"
               >
                 <Icon name="arrow-left-s" className="h-5 w-5" />
               </button>
@@ -1019,7 +1019,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile
             onClick={onClose}
             aria-label={t('settings.view.actions.closeSettings')}
             title={closeSettingsTitle}
-            className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:text-foreground hover:bg-interactive-hover/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="oc-control-focus inline-flex size-7 items-center justify-center rounded-md text-muted-foreground outline-none hover:text-foreground focus-visible:text-foreground"
           >
             <Icon name="close" className="size-4" />
           </button>

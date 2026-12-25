@@ -7,12 +7,11 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Radio } from '@/components/ui/radio';
 import { toast } from '@/components/ui';
-import { Icon } from '@/components/icon/Icon';
 import { SortableTabsStrip, type SortableTabsStripItem } from '@/components/ui/sortable-tabs-strip';
 import { cn } from '@/lib/utils';
 import { useI18n } from '@/lib/i18n';
@@ -150,7 +149,8 @@ export const AddPluginDialog: React.FC<AddPluginDialogProps> = ({
           items={tabs}
           activeId={tab}
           onSelect={(id) => handleTabChange(id as TabKey)}
-          layoutMode="fit"
+          layoutMode="scrollable"
+          intrinsicWidth
           variant="active-pill"
           pillSize="form"
           className="h-8"
@@ -288,7 +288,6 @@ export const AddPluginDialog: React.FC<AddPluginDialogProps> = ({
 
         <DialogFooter>
           <Button
-            size="sm"
             variant="ghost"
             onClick={() => onOpenChange(false)}
             disabled={submitting}
@@ -296,16 +295,13 @@ export const AddPluginDialog: React.FC<AddPluginDialogProps> = ({
             {t('settings.plugins.dialog.add.action.cancel')}
           </Button>
           <Button
-            size="sm"
             onClick={() => {
               void handleSubmit();
             }}
             disabled={submitDisabled}
+            aria-busy={submitting}
           >
-            {submitting ? (
-              <Icon name="loader-4" className="h-3.5 w-3.5 animate-spin" />
-            ) : null}
-            {t('settings.plugins.dialog.add.action.submit')}
+            <ButtonFeedback state={submitting ? 'pending' : null}>{t('settings.plugins.dialog.add.action.submit')}</ButtonFeedback>
           </Button>
         </DialogFooter>
       </DialogContent>

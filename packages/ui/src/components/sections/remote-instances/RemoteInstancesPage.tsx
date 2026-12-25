@@ -1,9 +1,11 @@
 import { rankByQuery } from '@/lib/search/fuzzySearch';
 import React from 'react';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
+import { BusyButton } from '@/components/sections/BusyButton';
+import { usePendingWork } from '@/components/sections/usePendingWork';
 import { Input } from '@/components/ui/input';
 import { NumberInput } from '@/components/ui/number-input';
-import { Switch } from '@/components/ui/switch';
+import { Checkbox } from '@/components/ui/checkbox';
 import {
   Select,
   SelectContent,
@@ -47,6 +49,7 @@ import { computerConnectLinkRefusalKey, confirmConnectLinkHeaders, invalidConnec
 import { useConfirmDialog } from '@/components/ui/confirm-dialog';
 import { RelayConflictNotice } from './RelayConflictNotice';
 import { ConnectComputerDialog } from './ConnectComputerDialog';
+import { ImportPatternDialog } from './ImportPatternDialog';
 import { DesktopMachineConnectionDialog, type DesktopConnectionMethod } from './DesktopMachineConnectionDialog';
 import {
   desktopSshLogsClear,
@@ -78,7 +81,6 @@ import { captureRuntimeInstance, getRuntimeApiBaseUrl, getRuntimeKey, subscribeR
 import type { PairingTransportOptions } from './pairingTransport';
 import { LOCAL_HOST_ID, resolveCurrentDesktopHost, runtimeKeyForDesktopHost } from '@/lib/desktopCurrentHost';
 import { useDurationTickerNow, useWaitingBlink } from '@/hooks/useDurationTicker';
-import { Spinner } from '@/components/ui/spinner';
 import { useSshConfirmation } from './useSshConfirmation';
 import { ConnectedDevicesList } from './ConnectedDevicesList';
 import { desktopWindowControls } from './desktopWindowControls';
@@ -441,6 +443,7 @@ export const RemoteInstancesPage: React.FC = () => {
   const [patternHost, setPatternHost] = React.useState<string | null>(null);
   const [patternDestination, setPatternDestination] = React.useState('');
   const [patternCreating, setPatternCreating] = React.useState(false);
+  const [sshCreating, trackSshCreate] = usePendingWork();
   const [expandedForwards, setExpandedForwards] = React.useState<Record<string, boolean>>({});
   const [isPrimaryActionPending, setIsPrimaryActionPending] = React.useState(false);
   const [isRetryPending, setIsRetryPending] = React.useState(false);
@@ -1273,10 +1276,12 @@ export const RemoteInstancesPage: React.FC = () => {
     });
   }, [logLinesText, t]);
 
+  const [clearingLogs, setClearingLogs] = React.useState(false);
   const handleClearLogs = React.useCallback(async () => {
     if (!draft) {
       return;
     }
+    setClearingLogs(true);
     try {
       await desktopSshLogsClear(draft.id);
       setLogDialogLines([]);
@@ -1285,6 +1290,8 @@ export const RemoteInstancesPage: React.FC = () => {
       toast.error(t('settings.remoteInstances.page.toast.clearLogsFailed'), {
         description: error instanceof Error ? error.message : String(error),
       });
+    } finally {
+      setClearingLogs(false);
     }
   }, [draft, t]);
 
@@ -1408,25 +1415,25 @@ export const RemoteInstancesPage: React.FC = () => {
                 setDirectImporting(false);
               }
             }}>
-              <Input className="h-8" value={directConnectLink} onChange={(event) => { setDirectConnectLink(event.target.value); setDirectError(null); }} placeholder={t('settings.remoteInstances.direct.import.placeholder')} disabled={directSaving || directImporting} aria-describedby={directError ? 'direct-import-error' : undefined} autoFocus />
+              <Input value={directConnectLink} onChange={(event) => { setDirectConnectLink(event.target.value); setDirectError(null); }} placeholder={t('settings.remoteInstances.direct.import.placeholder')} disabled={directSaving || directImporting} aria-describedby={directError ? 'direct-import-error' : undefined} autoFocus />
               {directError ? <p id="direct-import-error" role="alert" className="typography-meta text-[var(--status-error)]">{directError}</p> : null}
               <div className="flex justify-end gap-2">
-                <Button type="button" variant="outline" size="xs" className="!font-normal" onClick={closeAddMachine} disabled={directSaving || directImporting}>{t('settings.common.actions.cancel')}</Button>
-                <Button type="submit" size="xs" className="!font-normal" disabled={directSaving || directImporting || !directConnectLink.trim()}>{t('settings.remoteInstances.direct.import.action')}</Button>
+                <Button type="button" variant="ghost" onClick={closeAddMachine} disabled={directSaving || directImporting}>{t('settings.common.actions.cancel')}</Button>
+                <BusyButton type="submit" busy={directSaving || directImporting} pending={directImporting} disabled={!directConnectLink.trim()}>{t('settings.remoteInstances.direct.import.action')}</BusyButton>
               </div>
             </form>
             ) : method === 'address' ? (
               <form className="space-y-3" onSubmit={(event) => { event.preventDefault(); void handleAddDirectHost(); }}>
-              <Input className="h-8" value={directLabel} onChange={(event) => setDirectLabel(event.target.value)} placeholder={t('settings.remoteInstances.direct.field.labelPlaceholder')} disabled={directSaving} />
-              <Input className="h-8" value={directUrl} onChange={(event) => setDirectUrl(event.target.value)} placeholder={t('settings.remoteInstances.direct.field.urlPlaceholder')} disabled={directSaving} autoFocus />
+              <Input value={directLabel} onChange={(event) => setDirectLabel(event.target.value)} placeholder={t('settings.remoteInstances.direct.field.labelPlaceholder')} disabled={directSaving} />
+              <Input value={directUrl} onChange={(event) => setDirectUrl(event.target.value)} placeholder={t('settings.remoteInstances.direct.field.urlPlaceholder')} disabled={directSaving} autoFocus />
               <div className="space-y-1">
-                <Input className="h-8" value={directToken} onChange={(event) => setDirectToken(event.target.value)} placeholder={t('settings.remoteInstances.direct.field.tokenPlaceholder')} type="password" disabled={directSaving} />
+                <Input value={directToken} onChange={(event) => setDirectToken(event.target.value)} placeholder={t('settings.remoteInstances.direct.field.tokenPlaceholder')} type="password" disabled={directSaving} />
                 <p className="px-1 typography-micro text-muted-foreground">{t('settings.remoteInstances.direct.note')}</p>
               </div>
               <RequestHeadersFields headers={directHeaders} saving={directSaving} onHeadersChange={setDirectHeaders} onAddHeader={() => setDirectHeaders((headers) => [...headers, createHeaderDraft()])} />
               <div className="flex justify-end gap-2">
-                <Button type="button" variant="outline" size="xs" className="!font-normal" onClick={closeAddMachine} disabled={directSaving}>{t('settings.common.actions.cancel')}</Button>
-                <Button type="submit" size="xs" className="!font-normal" disabled={directSaving || !directUrl.trim()}>{t('settings.remoteInstances.direct.actions.add')}</Button>
+                <Button type="button" variant="ghost" onClick={closeAddMachine} disabled={directSaving}>{t('settings.common.actions.cancel')}</Button>
+                <BusyButton type="submit" busy={directSaving} pending={directSaving} disabled={!directUrl.trim()}>{t('settings.remoteInstances.direct.actions.add')}</BusyButton>
               </div>
               {directError ? <p role="alert" className="typography-meta text-[var(--status-error)]">{directError}</p> : null}
             </form>
@@ -1444,7 +1451,6 @@ export const RemoteInstancesPage: React.FC = () => {
             <SettingsStackedPanels focusOnShow active={sshAddMode} panels={[['saved', (
               <div className="space-y-2">
                 <Input
-                  className="h-8"
                   value={sshHostSearch}
                   onChange={(event) => setSshHostSearch(event.target.value)}
                   placeholder={t('settings.remoteInstances.page.addDialog.searchPlaceholder')}
@@ -1470,8 +1476,7 @@ export const RemoteInstancesPage: React.FC = () => {
                         <Button
                           type="button"
                           variant="outline"
-                          size="xs"
-                          className="!font-normal"
+                          size="sm"
                           onClick={() => void handleImportCandidate(candidate.host, candidate.pattern)}
                         >
                           {t('settings.remoteInstances.page.addDialog.use')}
@@ -1482,12 +1487,12 @@ export const RemoteInstancesPage: React.FC = () => {
                 )}</div>
               </div>
             )], ['manual', (
-              <form className="space-y-3" onSubmit={(event) => { event.preventDefault(); void createSshInstanceFromDialog(); }}>
-                <Input className="h-8" value={sshNameDraft} onChange={(event) => setSshNameDraft(event.target.value)} placeholder={t('settings.remoteInstances.page.field.nicknamePlaceholder')} disabled={isSaving} />
-                <Input className="h-8" value={sshCommandDraft} onChange={(event) => setSshCommandDraft(event.target.value)} placeholder={t('settings.remoteInstances.page.field.sshCommandPlaceholder')} disabled={isSaving} autoFocus />
+              <form className="space-y-3" onSubmit={(event) => { event.preventDefault(); trackSshCreate(createSshInstanceFromDialog()); }}>
+                <Input value={sshNameDraft} onChange={(event) => setSshNameDraft(event.target.value)} placeholder={t('settings.remoteInstances.page.field.nicknamePlaceholder')} disabled={isSaving} />
+                <Input value={sshCommandDraft} onChange={(event) => setSshCommandDraft(event.target.value)} placeholder={t('settings.remoteInstances.page.field.sshCommandPlaceholder')} disabled={isSaving} autoFocus />
                 <div className="flex justify-end gap-2">
-                  <Button type="button" variant="outline" size="xs" className="!font-normal" onClick={closeAddMachine} disabled={isSaving}>{t('settings.common.actions.cancel')}</Button>
-                  <Button type="submit" size="xs" className="!font-normal" disabled={isSaving || !sshCommandDraft.trim()}>{t('settings.common.actions.create')}</Button>
+                  <Button type="button" variant="ghost" onClick={closeAddMachine} disabled={isSaving}>{t('settings.common.actions.cancel')}</Button>
+                  <BusyButton type="submit" busy={isSaving} pending={sshCreating} disabled={!sshCommandDraft.trim()}>{t('settings.common.actions.create')}</BusyButton>
                 </div>
               </form>
             )]]} />
@@ -1514,7 +1519,7 @@ export const RemoteInstancesPage: React.FC = () => {
           onHeadersChange={setDirectEditHeaders}
           onAddHeader={() => setDirectEditHeaders((headers) => [...headers, createHeaderDraft()])}
           onClose={() => setDirectEditingId(null)}
-          onSave={() => void saveDirectHostEdit()}
+          onSave={saveDirectHostEdit}
           onRemove={() => handleRemoveDirectHost(directEditingHost.id)}
         /> : null}
 
@@ -1529,45 +1534,15 @@ export const RemoteInstancesPage: React.FC = () => {
 
 
 
-        <Dialog
-          open={Boolean(patternHost)}
-          onOpenChange={(open) => {
-            if (!open) {
-              closePatternDialog();
-            }
-          }}
-        >
-          <DialogContent className="sm:max-w-md">
-            <DialogHeader>
-              <DialogTitle>{t('settings.remoteInstances.page.patternDialog.title')}</DialogTitle>
-              <DialogDescription>
-                {patternHost ? t('settings.remoteInstances.page.patternDialog.descriptionWithHost', { host: patternHost }) : t('settings.remoteInstances.page.patternDialog.description')}
-              </DialogDescription>
-            </DialogHeader>
-            <form
-              className="space-y-3"
-              onSubmit={(event) => {
-                event.preventDefault();
-                handlePatternCreate();
-              }}
-            >
-              <Input
-                value={patternDestination}
-                onChange={(event) => setPatternDestination(event.target.value)}
-                placeholder={t('settings.remoteInstances.page.patternDialog.destinationPlaceholder')}
-                autoFocus
-              />
-              <div className="flex items-center justify-end gap-2">
-                <Button type="button" variant="outline" size="xs" className="!font-normal" onClick={closePatternDialog} disabled={patternCreating}>
-                  {t('settings.common.actions.cancel')}
-                </Button>
-                <Button type="submit" size="xs" className="!font-normal" disabled={patternCreating}>
-                  {t('settings.remoteInstances.page.actions.create')}
-                </Button>
-              </div>
-            </form>
-          </DialogContent>
-        </Dialog>
+        <ImportPatternDialog
+          host={patternHost}
+          destination={patternDestination}
+          onDestinationChange={setPatternDestination}
+          creating={patternCreating}
+          createLabel={t('settings.remoteInstances.page.actions.create')}
+          onCreate={() => void handlePatternCreate()}
+          onClose={closePatternDialog}
+        />
         {headersConfirm.dialog}
       </SettingsPageLayout>
     );
@@ -1601,30 +1576,33 @@ export const RemoteInstancesPage: React.FC = () => {
             <Button
               type="button"
               variant={canDisconnect ? 'outline' : 'default'}
-              size="xs"
-              className="!font-normal"
+              size="sm"
               onClick={handlePrimaryConnectionAction}
+              aria-busy={isPrimaryActionPending}
               disabled={isPrimaryActionPending || isRetryPending}
             >
-              {canDisconnect ? <Icon name="stop" className="h-3.5 w-3.5" /> : <Icon name="plug-2" className="h-3.5 w-3.5" />}
-              {primaryButtonLabel}
+              <ButtonFeedback state={isPrimaryActionPending ? 'pending' : null}>
+                {canDisconnect ? <Icon name="stop" className="h-3.5 w-3.5" /> : <Icon name="plug-2" className="h-3.5 w-3.5" />}
+                {primaryButtonLabel}
+              </ButtonFeedback>
             </Button>
             <Button
               type="button"
               variant="ghost"
-              size="xs"
-              className="!font-normal text-foreground/80 hover:bg-transparent hover:text-foreground"
+              size="sm"
               onClick={handleRetryAction}
               disabled={!canRetry}
+              aria-busy={retrySpinning}
             >
-              {retrySpinning ? <Spinner className="h-3.5 w-3.5" /> : <Icon name="refresh" className="h-3.5 w-3.5" />}
-              {retryButtonLabel}
+              <ButtonFeedback state={retrySpinning ? 'pending' : null}>
+                <Icon name="refresh" className="h-3.5 w-3.5" />
+                {retryButtonLabel}
+              </ButtonFeedback>
             </Button>
             <Button
               type="button"
               variant="ghost"
-              size="xs"
-              className="!font-normal text-foreground/80 hover:bg-transparent hover:text-foreground"
+              size="sm"
               onClick={() => {
                 void handleOpenLogs();
               }}
@@ -1634,12 +1612,14 @@ export const RemoteInstancesPage: React.FC = () => {
             </Button>
             <Button
               type="button"
-              variant="ghost"
-              size="xs"
-              className="!font-normal text-status-error/80 hover:bg-transparent hover:text-status-error"
-              onClick={() => {
-                const ok = window.confirm(t('settings.remoteInstances.page.confirm.removeInstance'));
-                if (!ok) return;
+              variant="destructive"
+              size="sm"
+              onClick={async () => {
+                if (!await confirmSsh(
+                  'settings.remoteInstances.page.confirm.removeInstance',
+                  'settings.remoteInstances.sidebar.actions.remove',
+                  true,
+                )) return;
                 void removeInstance(draft.id)
                   .then(() => {
                     setSelectedId(null);
@@ -1658,8 +1638,8 @@ export const RemoteInstancesPage: React.FC = () => {
             </Button>
           </div>
           {currentState === 'error' && status?.detail ? (
-            <div className="space-y-2 rounded-md bg-[var(--status-error-background)] p-3">
-              <p dir="auto" className="typography-meta text-[var(--status-error)] break-words">{status.detail}</p>
+            <div className="space-y-2 rounded-lg bg-[color-mix(in_srgb,var(--status-error)_8%,transparent)] p-3">
+              <p dir="auto" className="typography-meta text-foreground break-words">{status.detail}</p>
               {currentRemedyHintKey ? (
                 <p className="typography-micro text-muted-foreground">{t(currentRemedyHintKey)}</p>
               ) : null}
@@ -1667,8 +1647,7 @@ export const RemoteInstancesPage: React.FC = () => {
                 <Button
                   type="button"
                   variant="outline"
-                  size="xs"
-                  className="!font-normal"
+                  size="sm"
                   onClick={() => void applyErrorRemedy(currentRemedy)}
                 >
                   {currentRemedy === 'uiPassword'
@@ -1696,7 +1675,8 @@ export const RemoteInstancesPage: React.FC = () => {
           <div className="flex flex-col gap-1.5 py-1.5 md:flex-row md:items-center md:gap-8">
             <span className="typography-ui-label text-foreground w-56 shrink-0">{t('settings.remoteInstances.page.field.sshCommand')}</span>
             <Input
-              className="h-7 md:max-w-xl"
+              className="md:max-w-xl"
+              inputSize="compact"
               value={draft.sshCommand}
               onChange={(event) =>
                 updateDraft((current) => ({
@@ -1710,7 +1690,8 @@ export const RemoteInstancesPage: React.FC = () => {
           <div className="flex flex-col gap-1.5 py-1.5 md:flex-row md:items-center md:gap-8">
             <span className="typography-ui-label text-foreground w-56 shrink-0">{t('settings.remoteInstances.page.field.nickname')}</span>
             <Input
-              className="h-7 md:max-w-sm"
+              className="md:max-w-sm"
+              inputSize="compact"
               value={draft.nickname || ''}
               onChange={(event) =>
                 updateDraft((current) => ({
@@ -1757,9 +1738,9 @@ export const RemoteInstancesPage: React.FC = () => {
       </SettingsSection>
 
       <Collapsible open={advancedOpen} onOpenChange={setAdvancedOpen}>
-        <CollapsibleTrigger className="mt-6 w-auto justify-start gap-1.5">
+        <CollapsibleTrigger className="oc-control-focus focus-visible:ring-0 hover:bg-transparent [&_svg]:hover:text-foreground mt-6 w-auto justify-start gap-1.5">
           <span className={SETTINGS_SECTION_TITLE_CLASS}>{t('settings.remoteInstances.page.section.advanced')}</span>
-          <Icon name={advancedOpen ? 'arrow-up-s' : 'arrow-down-s'} className="h-4 w-4 text-muted-foreground" />
+          <Icon name="arrow-down-s" className={cn('size-4 text-muted-foreground transition-transform duration-150 motion-reduce:transition-none', !advancedOpen && '-rotate-90 rtl:rotate-90')} />
         </CollapsibleTrigger>
         <CollapsibleContent>
           <p className="px-2 pb-2 typography-micro text-muted-foreground">{t('settings.remoteInstances.page.section.advancedHint')}</p>
@@ -1867,9 +1848,9 @@ export const RemoteInstancesPage: React.FC = () => {
                     hint={t('settings.remoteInstances.page.field.remoteLanAccessHint')}
                   />
                 </div>
-                <Switch
+                <Checkbox
                   checked={remoteLanExposed}
-                  onCheckedChange={(checked) =>
+                  onChange={(checked) =>
                     updateDraft((current) => ({
                       ...current,
                       remoteOpenchamber: {
@@ -1878,7 +1859,7 @@ export const RemoteInstancesPage: React.FC = () => {
                       },
                     }))
                   }
-                  aria-label={t('settings.remoteInstances.page.field.remoteLanAccess')}
+                  ariaLabel={t('settings.remoteInstances.page.field.remoteLanAccess')}
                 />
               </div>
               {remoteLanExposed ? (
@@ -1898,9 +1879,9 @@ export const RemoteInstancesPage: React.FC = () => {
                 />
               </div>
               <div className="flex w-full items-center gap-2 md:max-w-xs">
-                <Switch
+                <Checkbox
                   checked={draft.remoteOpenchamber.keepRunning}
-                  onCheckedChange={(checked) =>
+                  onChange={(checked) =>
                     updateDraft((current) => ({
                       ...current,
                       remoteOpenchamber: {
@@ -1909,6 +1890,7 @@ export const RemoteInstancesPage: React.FC = () => {
                       },
                     }))
                   }
+                  ariaLabel={t('settings.remoteInstances.page.field.keepServerRunning')}
                 />
               </div>
             </div>
@@ -1929,13 +1911,11 @@ export const RemoteInstancesPage: React.FC = () => {
             </div>
             <Select
               value={draft.localForward.bindHost}
-              onValueChange={(value) => {
-                if (value === '0.0.0.0') {
-                  const allow = window.confirm(
-                    t('settings.remoteInstances.page.confirm.bindAllInterfaces'),
-                  );
-                  if (!allow) return;
-                }
+              onValueChange={async (value) => {
+                if (value === '0.0.0.0' && !await confirmSsh(
+                  'settings.remoteInstances.page.confirm.bindAllInterfaces',
+                  'settings.providers.page.actions.continue',
+                )) return;
                 updateDraft((current) => ({
                   ...current,
                   localForward: {
@@ -2000,8 +1980,8 @@ export const RemoteInstancesPage: React.FC = () => {
               <Button
                 type="button"
                 variant="outline"
-                size="xs"
-                className="!font-normal h-7 w-7 px-0"
+                size="icon"
+                className="size-7"
                 title={t('settings.remoteInstances.page.actions.pickRandomPort')}
                 onClick={() =>
                   updateDraft((current) => ({
@@ -2039,7 +2019,8 @@ export const RemoteInstancesPage: React.FC = () => {
               />
             </div>
             <Input
-              className="h-7 md:max-w-sm"
+              className="md:max-w-sm"
+              inputSize="compact"
               type="password"
               value={draft.auth.sshPassword?.value || ''}
               onChange={(event) =>
@@ -2153,19 +2134,19 @@ export const RemoteInstancesPage: React.FC = () => {
               >
                 <div className="flex items-center justify-between gap-2">
                   <div className="min-w-0 flex items-center gap-2">
-                    <CollapsibleTrigger className="flex items-center gap-2 group">
-                      <Icon name="arrow-down-s" className={`h-4 w-4 text-muted-foreground transition-transform ${isForwardOpen ? 'rotate-180' : ''}`} />
+                    <CollapsibleTrigger className="oc-control-focus focus-visible:ring-0 hover:bg-transparent [&_svg]:hover:text-foreground flex items-center gap-2 group">
+                      <Icon name="arrow-down-s" className={cn('size-4 text-muted-foreground transition-transform duration-150 motion-reduce:transition-none', !isForwardOpen && '-rotate-90 rtl:rotate-90')} />
                       <span className="typography-ui-label text-foreground truncate">{buildForwardLabel(forward)}</span>
                       <span className="typography-micro text-muted-foreground shrink-0">{typeLabel}</span>
                     </CollapsibleTrigger>
                   </div>
                   <div className="flex items-center gap-2">
-                    <Switch checked={forward.enabled} onCheckedChange={(checked) => updateForward((item) => ({ ...item, enabled: checked }))} aria-label={t('settings.remoteInstances.page.actions.enableForwardAria')} />
+                    <Checkbox checked={forward.enabled} onChange={(checked) => updateForward((item) => ({ ...item, enabled: checked }))} ariaLabel={t('settings.remoteInstances.page.actions.enableForwardAria')} />
                     <Button
                       type="button"
-                      variant="ghost"
-                      size="xs"
-                      className="!font-normal h-6 w-6 px-0 text-[var(--status-error)] hover:text-[var(--status-error)]"
+                      variant="destructive"
+                      size="icon"
+                      className="size-6"
                       onClick={() =>
                         updateDraft((current) => ({
                           ...current,
@@ -2223,7 +2204,8 @@ export const RemoteInstancesPage: React.FC = () => {
                       </div>
                       <div className="flex items-center gap-1.5">
                         <Input
-                          className="h-7 w-32"
+                          className="w-32"
+                          inputSize="compact"
                           value={forward.localHost || '127.0.0.1'}
                           onChange={(event) =>
                             updateForward((item) => ({
@@ -2265,7 +2247,8 @@ export const RemoteInstancesPage: React.FC = () => {
                         </div>
                         <div className="flex items-center gap-1.5">
                           <Input
-                            className="h-7 w-32"
+                            className="w-32"
+                            inputSize="compact"
                             value={forward.remoteHost || ''}
                             onChange={(event) =>
                               updateForward((item) => ({
@@ -2336,8 +2319,7 @@ export const RemoteInstancesPage: React.FC = () => {
                         <Button
                           type="button"
                           variant="outline"
-                          size="xs"
-                          className="!font-normal"
+                          size="sm"
                           onClick={() => {
                             void openExternalUrl(localEndpointUrl).then((opened) => {
                               if (!opened) {
@@ -2360,8 +2342,8 @@ export const RemoteInstancesPage: React.FC = () => {
           <Button
             type="button"
             variant="outline"
-            size="xs"
-            className="!font-normal mt-1"
+            size="sm"
+            className="mt-1"
             onClick={() => {
               const nextForward = makeForward();
               updateDraft((current) => ({
@@ -2384,16 +2366,15 @@ export const RemoteInstancesPage: React.FC = () => {
 
       <div className="mt-8 border-t border-[var(--interactive-border)] pt-3">
         <div className="flex items-center gap-2">
-          <Button type="button" size="xs" className="!font-normal" onClick={() => void handleSave()} disabled={!hasChanges || isSaving}>
+          <BusyButton type="button" onClick={handleSave} busy={isSaving} disabled={!hasChanges}>
             {t('settings.common.actions.saveChanges')}
-          </Button>
+          </BusyButton>
           {status?.localUrl ? (
             <>
               <Button
                 type="button"
                 variant="outline"
-                size="xs"
-                className="!font-normal"
+                size="sm"
                 onClick={() => {
                   void copyTextToClipboard(status.localUrl || '').then((result) => {
                     if (result.ok) {
@@ -2408,8 +2389,7 @@ export const RemoteInstancesPage: React.FC = () => {
               <Button
                 type="button"
                 variant="outline"
-                size="xs"
-                className="!font-normal"
+                size="sm"
                 onClick={() => {
                   if (draft) void openInstance(draft.id);
                 }}
@@ -2434,13 +2414,15 @@ export const RemoteInstancesPage: React.FC = () => {
             </DialogDescription>
           </DialogHeader>
           <div className="flex items-center justify-end gap-2">
-            <Button type="button" variant="outline" size="xs" className="!font-normal" onClick={handleCopyAllLogs} disabled={logDialogLoading || !logLinesText.trim()}>
+            <Button type="button" variant="outline" size="sm" onClick={handleCopyAllLogs} disabled={logDialogLoading || !logLinesText.trim()}>
               <Icon name="file-copy" className="h-3.5 w-3.5" />
               {t('settings.common.actions.copyAll')}
             </Button>
-            <Button type="button" variant="outline" size="xs" className="!font-normal" onClick={() => void handleClearLogs()} disabled={logDialogLoading}>
-              <Icon name="delete-bin" className="h-3.5 w-3.5" />
-              {t('settings.common.actions.clear')}
+            <Button type="button" variant="outline" size="sm" onClick={() => void handleClearLogs()} disabled={logDialogLoading || clearingLogs} aria-busy={clearingLogs}>
+              <ButtonFeedback state={clearingLogs ? 'pending' : null}>
+                <Icon name="delete-bin" className="h-3.5 w-3.5" />
+                {t('settings.common.actions.clear')}
+              </ButtonFeedback>
             </Button>
           </div>
           {logDialogLoading ? (

@@ -30,10 +30,15 @@ export function Heatmap({ props }: NodeProps) {
     const value = row.values[column];
     return `${row.name} · ${data.labels[column]} · ${value == null ? '–' : formatWithUnit(value, data.unit)}`;
   };
+  const longest = rows.flatMap((_, i) => data.labels.map((__, j) => describe(i * columns + j)))
+    .reduce((left, right) => (right.length > left.length ? right : left), '');
   return (
     <ChartFrame className="flex flex-col gap-2 typography-meta tabular-nums">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <span className="min-w-0 break-words">{describe(active)}</span>
+        <span className="grid min-w-0 break-words">
+          <span className="invisible [grid-area:1/1]" aria-hidden="true">{longest}</span>
+          <span className="[grid-area:1/1]">{describe(active)}</span>
+        </span>
         {low < high && <span className="inline-flex items-center gap-2 text-muted-foreground" dir="ltr">
           {formatWithUnit(low, data.unit)}
           <span className="h-2 w-16 rounded-sm" style={{ background: `linear-gradient(90deg,color-mix(in srgb,${plotColor(0)} 12%,transparent),${plotColor(0)})` }} />

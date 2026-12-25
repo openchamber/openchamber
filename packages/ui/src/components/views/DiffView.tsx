@@ -404,15 +404,15 @@ export const DiffView: React.FC<DiffViewProps> = ({
                             className={cn(
                                 'relative w-px shrink-0 cursor-col-resize bg-[var(--interactive-border)]/40',
                                 'before:absolute before:inset-y-0 before:-inset-s-1 before:-inset-e-1 before:content-[\'\']',
-                                'hover:bg-interactive-selection focus-visible:bg-interactive-selection focus-visible:outline-none',
+                                'hover:bg-interactive-selection focus-visible:bg-[var(--oc-focus-ring)] focus-visible:outline-none',
                                 draggingFileTree && 'bg-interactive-selection'
                             )}
                         />
                     </>
                 )}
                 {showFileSidebar && !isTreeMode && (
-                    <section className="hidden lg:flex w-72 flex-col rounded-xl border border-edge bg-background/70 overflow-hidden">
-                        <div className="flex items-center justify-between px-3 py-1.5 border-b border-edge-muted">
+                    <section className="hidden lg:flex w-72 flex-col rounded-xl oc-tile overflow-hidden">
+                        <div className="flex items-center justify-between px-3 py-1.5">
                             <span className="typography-ui-header font-semibold text-foreground">{t('diffView.section.files')}</span>
                             <span className="flex items-center gap-1 typography-meta tabular-nums text-muted-foreground">
                                 {reviewedPaths.size > 0 && (
@@ -555,7 +555,7 @@ export const DiffView: React.FC<DiffViewProps> = ({
             return <div className="flex flex-1 flex-col items-center justify-center gap-2 px-4 text-sm text-muted-foreground">
                 <div className="typography-ui-label font-semibold text-foreground">{t('diffView.state.failedToLoadDiff')}</div>
                 <div className="typography-meta max-w-[32rem] text-center">{turnDiffError}</div>
-                <button type="button" className="typography-ui-label text-primary hover:underline" onClick={retryTurnDiff}>{t('diffView.actions.retry')}</button>
+                <Button variant="outline" size="sm" onClick={retryTurnDiff}>{t('diffView.actions.retry')}</Button>
             </div>;
         }
         if (activeDiffScope === 'turn' && (!turnDiffLoaded || pendingTurnDiffFile) && turnSessionId) {
@@ -691,9 +691,9 @@ export const DiffView: React.FC<DiffViewProps> = ({
                         {selectedPr && <Tooltip>
                             <TooltipTrigger asChild>
                                 <span className="inline-flex flex-shrink-0">
-                                    <Button variant="ghost" size="sm" disabled={comparison.loading}
+                                    <Button variant="ghost" size="sm" disabled={comparison.loading} aria-busy={comparison.loading}
                                         aria-label={t('session.githubIssuePicker.actions.refresh')}
-                                        onClick={() => void comparison.refresh()}><Icon name="refresh" className="size-4" /></Button>
+                                        onClick={() => void comparison.refresh()}><Icon name={comparison.loading ? 'loader-4' : 'refresh'} className={cn('size-4', comparison.loading && 'animate-spin')} /></Button>
                                 </span>
                             </TooltipTrigger>
                             <TooltipContent side="bottom" sideOffset={6}>{t('session.githubIssuePicker.actions.refresh')}</TooltipContent>
@@ -740,12 +740,13 @@ export const DiffView: React.FC<DiffViewProps> = ({
                                         size="sm"
                                         onClick={() => setReviewDialogOpen(true)}
                                         disabled={reviewFlowSubmitting}
+                                        aria-busy={reviewFlowSubmitting}
                                         className="diff-toolbar__review-button h-7 flex-shrink-0 gap-1.5 px-2"
                                         aria-label={t('diffView.actions.reviewAria')}
                                     >
                                         {reviewFlowSubmitting
                                             ? <Icon name="loader-4" className="size-4 animate-spin" />
-                                            : <Icon name="search-eye" className="size-4 text-[var(--primary-text)]" />}
+                                            : <Icon name="search-eye" className="size-4" />}
                                         <span className="diff-toolbar__review-label typography-ui-label">{t('chat.work.reviewHint.aiReview')}</span>
                                     </Button>
                                 </span>

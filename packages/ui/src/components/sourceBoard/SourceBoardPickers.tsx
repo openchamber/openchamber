@@ -78,7 +78,7 @@ export const SourceBoardProjectPicker: React.FC<{
                     aria-label={ariaLabel}
                     aria-haspopup="dialog"
                     onClick={() => setOpen(true)}
-                    className={cn('min-w-0 w-fit shrink-0 justify-start gap-1 normal-case', TRIGGER_CLASS[size])}
+                    className={cn('min-w-0 w-fit shrink-0 justify-start gap-1', TRIGGER_CLASS[size])}
                 >
                     <span className="flex min-w-0 items-center gap-1.5">
                         <ProjectLabel project={selected} theme={currentTheme} />
@@ -116,7 +116,7 @@ export const SourceBoardProjectPicker: React.FC<{
                         size="sm"
                         aria-label={ariaLabel}
                         aria-haspopup="dialog"
-                        className={cn('min-w-0 w-fit shrink-0 justify-start gap-1 normal-case data-[popup-open]:bg-interactive-hover', TRIGGER_CLASS[size])}
+                        className={cn('min-w-0 w-fit shrink-0 justify-start gap-1 data-[popup-open]:bg-interactive-hover', TRIGGER_CLASS[size])}
                     />
                 }
             >
@@ -200,7 +200,7 @@ export const SourceBoardRepositoryPicker: React.FC<{
         setOpen(false);
         setQuery('');
     };
-    const triggerClass = cn('min-w-0 w-fit justify-start gap-1 normal-case data-[popup-open]:bg-interactive-hover', TRIGGER_CLASS.toolbar);
+    const triggerClass = cn('min-w-0 w-fit justify-start gap-1 data-[popup-open]:bg-interactive-hover', TRIGGER_CLASS.toolbar);
     const triggerContent = (
         <span className="flex min-w-0 items-center gap-1.5">
             <Icon name="folder-3" className="size-3.5 shrink-0 text-muted-foreground" />
@@ -334,7 +334,7 @@ export const SourceBoardContainerPicker: React.FC<{
                     size="sm"
                     aria-label={t(copy.containerLabel)}
                     disabled={switching}
-                    className={cn('min-w-0 w-fit shrink-0 justify-start gap-1 normal-case data-[popup-open]:bg-interactive-hover', TRIGGER_CLASS.toolbar)}
+                    className={cn('min-w-0 w-fit shrink-0 justify-start gap-1 data-[popup-open]:bg-interactive-hover', TRIGGER_CLASS.toolbar)}
                 >
                     <span className="flex min-w-0 items-center gap-1.5">
                         <Icon name={icon} className="size-3.5 shrink-0" />

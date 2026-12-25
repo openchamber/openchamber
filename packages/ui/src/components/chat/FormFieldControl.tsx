@@ -2,6 +2,7 @@ import React from 'react';
 import type { FormField } from '@/lib/opencode/model';
 import { useEmojiPicker } from '@/components/emoji/useEmojiPicker';
 import { Checkbox } from '@/components/ui/checkbox';
+import { Input } from '@/components/ui/input';
 import { Radio } from '@/components/ui/radio';
 import { Icon } from '@/components/icon/Icon';
 import { cn } from '@/lib/utils';
@@ -71,9 +72,8 @@ const AutoGrowTextarea = React.memo(function AutoGrowTextarea({
                 }}
                 onKeyDown={onKeyDown}
                 className={cn(
-                    'w-full resize-none rounded border border-edge-muted bg-background/50 px-2 py-1',
-                    'typography-meta text-foreground placeholder:text-muted-foreground',
-                    'focus:outline-none focus:border-edge',
+                    'oc-surface-elevated oc-raised oc-field w-full resize-none rounded-md bg-[var(--surface-elevated)] px-2 py-1',
+                    'typography-meta text-foreground outline-none placeholder:text-muted-foreground caret-[var(--primary-base)]',
                     disabled ? 'opacity-60' : null,
                 )}
             />
@@ -130,24 +130,20 @@ return (
             ) : null}
 
             {field.type === 'boolean' ? (
-                <button
-                    type="button"
-                    onClick={() => updateValue(field.key, { boolean: !value.boolean })}
-                    disabled={isResponding}
-                    className="flex items-center gap-2 rounded px-1 py-1 hover:bg-interactive-hover/30 transition-colors"
-                >
+                <label className="flex w-fit items-center gap-2 px-1 py-1 text-muted-foreground transition-colors hover:text-foreground">
                     <Checkbox
                         checked={value.boolean}
                         onChange={() => updateValue(field.key, { boolean: !value.boolean })}
                         disabled={isResponding}
                     />
-                    <span className="typography-meta text-foreground/80">{t('chat.formCard.yes')}</span>
-                </button>
+                    <span className="typography-meta">{t('chat.formCard.yes')}</span>
+                </label>
             ) : null}
 
             {field.type === 'number' || field.type === 'integer' ? (
-                <input
+                <Input
                     type="number"
+                    inputSize="compact"
                     inputMode={field.type === 'integer' ? 'numeric' : 'decimal'}
                     step={field.type === 'integer' ? 1 : 'any'}
                     min={toFiniteNumber(field.minimum) ?? undefined}
@@ -158,10 +154,6 @@ return (
                         const parsed = event.target.value === '' ? null : Number(event.target.value);
                         updateValue(field.key, { number: parsed !== null && Number.isFinite(parsed) ? parsed : null });
                     }}
-                    className={cn(
-                        'w-full rounded border border-edge-muted bg-background/50 px-2 py-1',
-                        'typography-meta text-foreground focus:outline-none focus:border-edge',
-                    )}
                 />
             ) : null}
 
@@ -194,15 +186,17 @@ return (
                                 )}
                             >
                                 <div className="flex items-center gap-2">
-                                    {multiple ? (
-                                        <Checkbox checked={selected} onChange={toggle} disabled={isResponding} />
-                                    ) : (
-                                        <Radio checked={selected} onChange={toggle} disabled={isResponding} deselectable />
-                                    )}
+                                    <span inert className="contents">
+                                        {multiple ? (
+                                            <Checkbox checked={selected} onChange={toggle} disabled={isResponding} />
+                                        ) : (
+                                            <Radio checked={selected} onChange={toggle} disabled={isResponding} deselectable />
+                                        )}
+                                    </span>
                                     <span
                                         className={cn(
                                             'typography-meta min-w-0 [overflow-wrap:anywhere]',
-                                            selected ? 'text-foreground font-medium' : 'text-foreground/80',
+                                            selected ? 'text-foreground' : 'text-foreground/80',
                                         )}
                                     >
                                         {stripRecommendedMarker(option.label)}
@@ -236,12 +230,12 @@ return (
                                 <div className="flex items-center gap-2">
                                     <Icon
                                         name="edit"
-                                        className={cn('h-3.5 w-3.5', value.custom ? 'text-primary' : 'text-muted-foreground')}
+                                        className={cn('h-3.5 w-3.5', value.custom ? 'text-foreground' : 'text-muted-foreground')}
                                     />
                                     <span
                                         className={cn(
                                             'typography-meta',
-                                            value.custom ? 'text-foreground font-medium' : 'text-muted-foreground',
+                                            value.custom ? 'text-foreground' : 'text-muted-foreground',
                                         )}
                                     >
                                         {t('chat.formCard.other')}

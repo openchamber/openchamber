@@ -150,7 +150,7 @@ export const BranchSelector: React.FC<BranchSelectorProps> = ({
             <>
               {localBranches.length > 0 && (
                 <SelectGroup>
-                  <SelectLabel className="font-semibold text-foreground">{t('multiRun.branchSelector.groups.localBranches')}</SelectLabel>
+                  <SelectLabel>{t('multiRun.branchSelector.groups.localBranches')}</SelectLabel>
                   {localBranches.map((branch) => (
                     <SelectItem key={branch} value={branch} className="whitespace-normal break-all">
                       {branch}
@@ -163,7 +163,7 @@ export const BranchSelector: React.FC<BranchSelectorProps> = ({
               )}
               {remoteBranches.length > 0 && (
                 <SelectGroup>
-                  <SelectLabel className="font-semibold text-foreground">{t('multiRun.branchSelector.groups.remoteBranches')}</SelectLabel>
+                  <SelectLabel>{t('multiRun.branchSelector.groups.remoteBranches')}</SelectLabel>
                   {remoteBranches.map((branch) => (
                     <SelectItem key={`remotes/${branch}`} value={`remotes/${branch}`} className="whitespace-normal break-all">
                       {branch}

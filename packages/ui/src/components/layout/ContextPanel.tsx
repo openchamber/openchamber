@@ -309,14 +309,14 @@ const CONTEXT_CHAT_MIN_HEIGHT = 200;
 const ZONE_GEOMETRY = {
   right: {
     axis: 'x',
-    gutter: 'mb-2 ms-2 me-1.5',
-    gutterSize: '0.875rem',
+    gutter: 'mb-2 ms-2 me-2',
+    gutterSize: '1rem',
     handle: 'absolute bottom-2 inset-s-1 top-0 z-50 w-2 cursor-col-resize',
   },
   left: {
     axis: 'x',
-    gutter: 'mb-2 ms-[var(--oc-sidebar-gap,0.375rem)] me-2',
-    gutterSize: 'calc(0.5rem + var(--oc-sidebar-gap, 0.375rem))',
+    gutter: 'mb-2 ms-[var(--oc-sidebar-gap,0.5rem)] me-2',
+    gutterSize: 'calc(0.5rem + var(--oc-sidebar-gap, 0.5rem))',
     handle: 'absolute bottom-2 inset-e-1 top-0 z-50 w-2 cursor-col-resize',
   },
   bottom: {
@@ -901,7 +901,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
               variant="ghost"
               size="sm"
               onClick={isTree ? toggleContextEditorTree : toggleContextEditor}
-              className="h-7 w-7 p-0"
+              className="h-7 w-7 p-0 aria-pressed:text-foreground"
               aria-label={label}
               aria-pressed={shown}
             >

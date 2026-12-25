@@ -11,7 +11,6 @@ import {
 const theme: BrowserAnnotationOverlayTheme = {
   primary: 'rgb(214, 93, 42)',
   primarySoft: 'rgba(214, 93, 42, 0.16)',
-  primaryFaint: 'rgba(214, 93, 42, 0.1)',
   primaryContrast: 'rgb(255, 255, 255)',
   glassSurface: 'rgba(20, 20, 20, 0.64)',
   glassFilter: 'blur(26px) saturate(1.16)',

@@ -4,7 +4,7 @@ import { Input } from '@/components/ui/input';
 import { COLOR_PRESETS, isHexColor } from '@/lib/colorPresets';
 import { cn } from '@/lib/utils';
 
-const SWATCH_CLASS = 'flex h-6 w-6 shrink-0 items-center justify-center rounded-full transition-shadow focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
+const SWATCH_CLASS = 'flex h-6 w-6 shrink-0 items-center justify-center rounded-full transition-shadow outline-none oc-control-focus oc-control-focus-outside';
 const SELECTED_CLASS = 'ring-2 ring-foreground ring-offset-2 ring-offset-background';
 
 type SettingsColorFieldLabels = {
@@ -101,7 +101,8 @@ export const SettingsColorField: React.FC<{
           placeholder="#RRGGBB"
           aria-invalid={draftInvalid}
           aria-label={labels.hex}
-          className="h-7 w-24 rounded-md px-2 font-mono typography-meta"
+          inputSize="compact"
+          className="w-24 font-mono typography-meta"
         />
       ) : null}
     </div>

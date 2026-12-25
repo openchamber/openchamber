@@ -163,7 +163,7 @@ export const AgentSelector: React.FC<AgentSelectorProps> = ({
                     <DropdownMenuTrigger asChild>
                         <button type="button" className={cn(
                             INLINE_DROPDOWN_TRIGGER_CLASS,
-                            'gap-1.5 px-1.5 -ms-1.5 cursor-pointer hover:bg-interactive-hover/50',
+                            'gap-1.5 px-1.5 -ms-1.5 cursor-pointer',
                         )}>
                             <Icon
                                 name="ai-agent"

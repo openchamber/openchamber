@@ -4,7 +4,7 @@ import { isVSCodeRuntime } from '@/lib/desktop';
 import { resolveSyntaxTokens } from './syntax';
 import { withOpacity } from './color';
 import { getReadableThemeColors } from './readableColors';
-import { translucentWindowCSS } from './transparency';
+import { chromeSurface, glassSurface, translucentWindowCSS } from './transparency';
 
 export class CSSVariableGenerator {
   generate(theme: Theme): string {
@@ -14,6 +14,7 @@ export class CSSVariableGenerator {
 
     cssVars.push(...this.generatePrimaryColors(theme.colors.primary));
     cssVars.push(...this.generateSurfaceColors(theme.colors.surface));
+    cssVars.push(`  --oc-glass-surface: ${glassSurface(theme)};`, `  --oc-chrome-fill: ${chromeSurface(theme)};`);
     cssVars.push(...this.generateInteractiveColors(theme.colors.interactive));
     cssVars.push(...this.generateStatusColors(theme.colors.status));
     cssVars.push(...this.generatePullRequestColors(theme));
@@ -60,7 +61,7 @@ export class CSSVariableGenerator {
     vars.push(`  --destructive: ${theme.colors.status.error} !important;`);
     vars.push(`  --destructive-foreground: ${theme.colors.status.errorForeground} !important;`);
 
-    vars.push(`  --ring: ${theme.colors.interactive.focusRing} !important;`);
+    vars.push('  --ring: var(--oc-focus-ring) !important;');
 
     vars.push(`  --sidebar-base: ${theme.colors.surface.muted} !important;`);
     vars.push(`  --sidebar: var(--sidebar-base) !important;`);
@@ -71,7 +72,7 @@ export class CSSVariableGenerator {
     vars.push(`  --sidebar-accent: var(--sidebar-accent-base) !important;`);
     vars.push(`  --sidebar-accent-foreground: ${theme.colors.surface.foreground} !important;`);
     vars.push(`  --sidebar-border: ${theme.colors.interactive.border} !important;`);
-    vars.push(`  --sidebar-ring: ${theme.colors.interactive.focusRing} !important;`);
+    vars.push('  --sidebar-ring: var(--oc-focus-ring) !important;');
 
     return vars;
   }
@@ -254,7 +255,7 @@ export class CSSVariableGenerator {
     vars.push(`  --tools-border: ${tools?.border || withOpacity(theme.colors.interactive.border, 0.3)};`);
     vars.push(`  --tools-icon: ${tools?.icon || theme.colors.surface.mutedForeground};`);
     vars.push(`  --tools-title: ${tools?.title || theme.colors.surface.foreground};`);
-    vars.push(`  --tools-description: ${tools?.description || withOpacity(theme.colors.surface.mutedForeground, 0.6)};`);
+    vars.push(`  --tools-description: ${tools?.description || theme.colors.surface.mutedForeground};`);
 
     vars.push(`  --tools-edit-added-bg: ${tools?.edit?.addedBackground || theme.colors.status.successBackground};`);
     vars.push(`  --tools-edit-removed-bg: ${tools?.edit?.removedBackground || theme.colors.status.errorBackground};`);

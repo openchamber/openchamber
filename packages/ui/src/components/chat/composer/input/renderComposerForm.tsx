@@ -287,7 +287,6 @@ export function renderComposerForm({
                     <MobileCommentComposer
                         key={mobileComment.draft.generation}
                         draft={mobileComment.draft}
-                        theme={currentTheme}
                         handlers={mobileComment.handlers}
                     />
                 ) : isMobile && !mobileComposerExpanded && !isBtwActive ? (
@@ -399,7 +398,7 @@ export function renderComposerForm({
                     onDragEnd={handleDragEnd}
                 >
                     {isDragging && (
-                        <div className="absolute inset-0 z-50 flex items-center justify-center bg-background/90 rounded-xl">
+                        <div className="absolute inset-0 z-50 flex items-center justify-center bg-background/90 rounded-[inherit]">
                             <div className="text-center">
                                 <div className="inline-flex justify-center">
                                     <button
@@ -485,13 +484,14 @@ export function renderComposerForm({
                                 boundGapPx={MOBILE_COMPOSER_BOUND_GAP_PX}
                                 className={cn(
                                     // oxlint-disable-next-line openchamber/no-physical-sides -- OverlayScrollbar anchors to physical right; .cm-content reserves the 12px right gutter inside the scroller
-                                    'min-h-[52px] pl-3 pr-0 relative z-10',
+                                    isMobile ? 'pl-3 pr-0' : 'pl-[13px] pr-0',
+                                    'min-h-[52px] relative z-10',
                                     isComposerExpanded
-                                        ? cn('h-full min-h-0', isMobile ? 'py-2.5' : 'py-4')
+                                        ? cn('h-full min-h-0', isMobile ? 'py-2.5' : 'pt-3.5 pb-4')
                                         : isMobile
                                             ? 'pt-4 pb-2.5'
-                                            : 'pt-4 pb-2',
-                                    inputMode === 'shell' ? 'font-mono' : 'typography-markdown md:typography-ui-label',
+                                            : 'pt-3.5 pb-2',
+                                    inputMode === 'shell' ? 'font-mono' : 'typography-markdown',
                                 )}
                             />
                         </div>

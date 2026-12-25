@@ -1,8 +1,9 @@
 import React from 'react';
 import { cn } from '@/lib/utils';
 import { toast } from '@/components/ui';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import { Button } from '@/components/ui/button';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { Banner } from '@/components/ui/banner';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -48,6 +49,7 @@ import {
   hasUnknownMutationOutcomeCode,
   reconcileUnknownMutationOutcome,
 } from './sourceControlMutationOutcome';
+import { CreateChangeRequestActions } from './CreateChangeRequestActions';
 import { BranchPullRequestPreview } from './BranchPullRequestPreview';
 import { useChangeIdPreflight } from './changeIdPreflight';
 import { ReviewPushFields } from './ReviewPushFields';
@@ -928,9 +930,11 @@ export const PullRequestSection: React.FC<{
           <Icon name="arrow-up" className="size-3.5 shrink-0 text-[var(--status-warning)]" />
           <span className="min-w-0 flex-1 truncate typography-micro text-muted-foreground">{t('gitView.change.push.notUploaded')}</span>
           <ButtonTooltip sideOffset={8} label={t('contextTooltips.git.uploadPatchset')} className="shrink-0">
-            <Button size="sm" className="shrink-0" onClick={() => void uploadPatchset(liveChangeRequest)} disabled={isCreating}>
-              {isCreating ? <Icon name="loader-4" className="size-4 animate-spin" /> : <Icon name="upload-2" className="size-4" />}
-              {nextPatchset !== null ? t('gitView.change.push.uploadPatchset', { number: nextPatchset }) : t('gitView.change.push.uploadNew')}
+            <Button size="sm" className="shrink-0" onClick={() => void uploadPatchset(liveChangeRequest)} disabled={isCreating} aria-busy={isCreating}>
+              <ButtonFeedback state={isCreating ? 'pending' : null}>
+                <Icon name="upload-2" className="size-4" />
+                {nextPatchset !== null ? t('gitView.change.push.uploadPatchset', { number: nextPatchset }) : t('gitView.change.push.uploadNew')}
+              </ButtonFeedback>
             </Button>
           </ButtonTooltip>
           {branchPush.dialogs}
@@ -992,10 +996,11 @@ export const PullRequestSection: React.FC<{
           size="sm"
           className="h-7 w-7 px-0"
           disabled={isLoading || isManualRefreshing}
+          aria-busy={isLoading || isManualRefreshing}
           onClick={() => void refreshManually()}
           aria-label={t('gitView.pr.actions.refreshAria')}
         >
-          <Icon name={isLoading || isManualRefreshing ? 'loader-4' : 'refresh'} className={cn('size-4 text-muted-foreground', (isLoading || isManualRefreshing) && 'animate-spin')} />
+          <Icon name={isLoading || isManualRefreshing ? 'loader-4' : 'refresh'} className={cn('size-4', (isLoading || isManualRefreshing) && 'animate-spin')} />
         </Button>
       </TooltipTrigger>
       <TooltipContent><p>{t('gitView.pr.actions.refresh')}</p></TooltipContent>
@@ -1095,12 +1100,16 @@ export const PullRequestSection: React.FC<{
 
       <div className={bodyClassName}>
         {capabilitiesUnavailable ? (
-          <div className="space-y-2 rounded-md bg-[var(--status-error-background)] p-3">
-            <div className="typography-ui-label text-[var(--status-error)]">{t('gitView.pr.capabilitiesUnavailable')}</div>
-            <Button variant="outline" size="sm" onClick={() => setCapabilityReload((value) => value + 1)}>
-              {t('settings.sourceControl.transport.retry')}
-            </Button>
-          </div>
+          <Banner
+            tone="error"
+            action={(
+              <Button variant="outline" size="sm" onClick={() => setCapabilityReload((value) => value + 1)}>
+                {t('settings.sourceControl.transport.retry')}
+              </Button>
+            )}
+          >
+            {t('gitView.pr.capabilitiesUnavailable')}
+          </Banner>
         ) : null}
         {shouldShowConnectionNotice && providerName ? (
           <div className="space-y-2">
@@ -1117,8 +1126,8 @@ export const PullRequestSection: React.FC<{
               <div className="space-y-2">
                 <div className="typography-ui-label text-foreground">{t('gitView.pr.statusUnavailable')}</div>
                 <div dir="auto" className="typography-meta text-muted-foreground break-words">{error}</div>
-                {binding.error ? <Button variant="outline" size="sm" onClick={() => void binding.retry()} disabled={binding.status === 'loading'}>
-                  {t('settings.sourceControl.transport.retry')}
+                {binding.error ? <Button variant="outline" size="sm" onClick={() => void binding.retry()} disabled={binding.status === 'loading'} aria-busy={binding.status === 'loading'}>
+                  <ButtonFeedback state={binding.status === 'loading' ? 'pending' : null}>{t('settings.sourceControl.transport.retry')}</ButtonFeedback>
                 </Button> : null}
                 {repoUrl ? (
                   <Button variant="outline" size="sm" asChild className="w-fit">
@@ -1202,7 +1211,7 @@ export const PullRequestSection: React.FC<{
                         <TooltipTrigger asChild>
                           <Button variant="ghost" size="sm" className="h-7 w-7 px-0" asChild>
                             <a href={repoUrl} target="_blank" rel="noopener noreferrer" aria-label={t('gitView.pr.actions.repo')}>
-                              <Icon name="external-link" className="size-4 text-muted-foreground" />
+                              <Icon name="external-link" className="size-4" />
                             </a>
                           </Button>
                         </TooltipTrigger>
@@ -1258,9 +1267,12 @@ export const PullRequestSection: React.FC<{
                               className="rounded-e-none"
                               onClick={generateDescription}
                               disabled={isGenerating || isCreating}
+                              aria-busy={isGenerating}
                             >
-                              {isGenerating ? <Icon name="loader-4" className="size-3.5 animate-spin" /> : <Icon name="ai-generate-2" className="size-3.5 text-primary" />}
-                              {t('gitView.commit.generate')}
+                              <ButtonFeedback state={isGenerating ? 'pending' : null}>
+                                <Icon name="ai-generate-2" className="size-3.5" />
+                                {t('gitView.commit.generate')}
+                              </ButtonFeedback>
                             </Button>
                           </ButtonTooltip>
                           <DropdownMenu>
@@ -1269,7 +1281,7 @@ export const PullRequestSection: React.FC<{
                                 <Button
                                   variant="ghost"
                                   size="xs"
-                                  className="rounded-s-none border-s-0 px-1"
+                                  className="rounded-s-none px-1"
                                   disabled={isGenerating || isCreating}
                                   aria-label={t('gitView.pr.generate.optionsAria')}
                                 >
@@ -1330,53 +1342,30 @@ export const PullRequestSection: React.FC<{
                 )}
 
                 {unpushedNotice && !createByPush ? (
-                  <div className="flex items-center gap-1.5 typography-micro text-[var(--status-warning)]">
-                    <Icon name="arrow-up" className="size-3.5 shrink-0" />
+                  <div className="flex items-center gap-1.5 typography-micro text-foreground">
+                    <Icon name="arrow-up" className="size-3.5 shrink-0 text-[var(--status-warning)]" />
                     {unpushedNotice}
                   </div>
                 ) : null}
                 <div className="flex justify-end">
                   {createByPush ? (
                     <ButtonTooltip sideOffset={8} label={t('contextTooltips.git.pushForReview')}>
-                      <Button size="sm" className="justify-center gap-2" onClick={() => void pushForReview()} disabled={pushForReviewDisabled}>
-                        {isCreating ? <Icon name="loader-4" className="size-4 animate-spin" /> : <Icon name="upload-2" className="size-4" />}
-                        <span>{t('gitView.change.push.forReview')}</span>
+                      <Button size="sm" onClick={() => void pushForReview()} disabled={pushForReviewDisabled} aria-busy={isCreating}>
+                        <ButtonFeedback state={isCreating ? 'pending' : null}>
+                          <Icon name="upload-2" className="size-4" />
+                          <span>{t('gitView.change.push.forReview')}</span>
+                        </ButtonFeedback>
                       </Button>
                     </ButtonTooltip>
                   ) : (
-                    <div className="flex items-center">
-                      <ButtonTooltip sideOffset={8} label={t('contextTooltips.git.createChangeRequest')}>
-                        <Button
-                          size="sm"
-                          className="justify-center gap-2 rounded-e-none"
-                          onClick={createPr}
-                          disabled={createDisabled}
-                        >
-                          {isCreating ? <Icon name="loader-4" className="size-4 animate-spin" /> : <Icon name={draft ? 'git-pr-draft' : 'git-pull-request'} className="size-4" />}
-                          <span>{createLabel}</span>
-                        </Button>
-                      </ButtonTooltip>
-                      <DropdownMenu>
-                        <ButtonTooltip sideOffset={8} label={t('gitView.pr.createKindAria')}>
-                          <DropdownMenuTrigger asChild>
-                            <Button
-                              size="sm"
-                              className="rounded-s-none border-s-0 px-1.5"
-                              disabled={isCreating}
-                              aria-label={t('gitView.pr.createKindAria')}
-                            >
-                              <Icon name="arrow-down-s" className="size-4" />
-                            </Button>
-                          </DropdownMenuTrigger>
-                        </ButtonTooltip>
-                        <DropdownMenuContent align="end" className="w-56">
-                          <DropdownMenuRadioGroup value={draft ? 'draft' : 'ready'} onValueChange={(value) => chooseDraft(value === 'draft')}>
-                            <DropdownMenuRadioItem value="ready">{t('gitView.pr.actions.createPr')}</DropdownMenuRadioItem>
-                            <DropdownMenuRadioItem value="draft">{t('gitView.pr.actions.createDraftPr')}</DropdownMenuRadioItem>
-                          </DropdownMenuRadioGroup>
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                    </div>
+                    <CreateChangeRequestActions
+                      label={createLabel}
+                      draft={draft}
+                      creating={isCreating}
+                      disabled={createDisabled}
+                      onCreate={createPr}
+                      onChooseDraft={chooseDraft}
+                    />
                   )}
                 </div>
                 {branchPush.dialogs}

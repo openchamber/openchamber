@@ -1,7 +1,7 @@
 import React from 'react';
 import { SettingsProjectSelector } from '@/components/sections/shared/SettingsProjectSelector';
 import { useShallow } from 'zustand/react/shallow';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import {
   Dialog,
   DialogContent,
@@ -159,8 +159,8 @@ export const McpGrid: React.FC = () => {
           <>
             <Button
               variant="ghost"
-              size="sm"
-              className="w-7 shrink-0 px-0 text-muted-foreground"
+              size="icon"
+              className="size-7 shrink-0"
               disabled={isRefreshing}
               onClick={handleRefresh}
               aria-label={t('settings.mcp.sidebar.actions.refreshStatusAria')}
@@ -265,11 +265,11 @@ export const McpGrid: React.FC = () => {
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button variant="outline" size="sm" onClick={() => setDeleteTarget(null)} disabled={isDeleting}>
+            <Button variant="ghost" onClick={() => setDeleteTarget(null)} disabled={isDeleting}>
               {t('settings.common.actions.cancel')}
             </Button>
-            <Button variant="destructive" size="sm" onClick={() => void handleDelete()} disabled={isDeleting}>
-              {isDeleting ? t('settings.mcp.page.actions.deleting') : t('settings.common.actions.delete')}
+            <Button variant="destructive-confirm" onClick={() => void handleDelete()} disabled={isDeleting} aria-busy={isDeleting}>
+              <ButtonFeedback state={isDeleting ? 'pending' : null}>{t('settings.common.actions.delete')}</ButtonFeedback>
             </Button>
           </DialogFooter>
         </DialogContent>

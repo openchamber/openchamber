@@ -1,7 +1,9 @@
 import React from 'react';
 import { captureDraftGuard } from '@/lib/settings/draft-guard';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
+import { BusyButton } from '@/components/sections/BusyButton';
+import { usePendingWork } from '@/components/sections/usePendingWork';
 import { Input } from '@/components/ui/input';
 import { ProseTextarea } from '@/components/ui/prose-field';
 import { CodeMirrorEditor } from '@/components/ui/CodeMirrorEditor';
@@ -419,6 +421,7 @@ const SkillsInstalledPage: React.FC = () => {
     fileDialog.dismiss();
   };
 
+  const [writingFile, trackFileWrite] = usePendingWork();
   const handleSaveFile = async () => {
     if (!fileDialog.fileName.trim()) {
       toast.error(t('settings.skills.page.toast.fileNameRequired'));
@@ -452,7 +455,9 @@ const SkillsInstalledPage: React.FC = () => {
     }
 
     const { writeSupportingFile } = useSkillsStore.getState();
-    const success = await writeSupportingFile(selectedSkillName, filePath, fileDialog.getContentToSave(), settingsDirectory);
+    const write = writeSupportingFile(selectedSkillName, filePath, fileDialog.getContentToSave(), settingsDirectory);
+    trackFileWrite(write);
+    const success = await write;
     
     if (success) {
       toast.success(isEditing ? t('settings.skills.page.toast.fileUpdated', { path: filePath }) : t('settings.skills.page.toast.fileCreated', { path: filePath }));
@@ -554,7 +559,8 @@ const SkillsInstalledPage: React.FC = () => {
                   value={draftName}
                   onChange={(e) => setDraftName(e.target.value.toLowerCase().replace(/\s+/g, '-'))}
                   placeholder={t('settings.skills.page.field.skillNamePlaceholder')}
-                  className="h-7 w-40 px-2"
+                  className="w-40 px-2"
+                  inputSize="compact"
                 />
                 <Select
                   value={locationValueFrom(draftScope, draftSource)}
@@ -672,7 +678,7 @@ const SkillsInstalledPage: React.FC = () => {
         <SettingsSection
           title={t('settings.skills.page.section.supportingFiles')}
           headerAction={(
-            <Button variant="outline" size="xs" className="!font-normal gap-1" onClick={() => fileDialog.show(null, '')} disabled={isReadOnlySkill}>
+            <Button variant="outline" size="sm" onClick={() => fileDialog.show(null, '')} disabled={isReadOnlySkill}>
               <Icon name="add" className="h-3.5 w-3.5" /> {t('settings.skills.page.actions.addFile')}
             </Button>
           )}
@@ -705,9 +711,9 @@ const SkillsInstalledPage: React.FC = () => {
                         </span>
                       )}
                       {!isReadOnlySkill && (
-                        <Button size="sm"
-                          variant="ghost"
-                          className="h-5 w-5 px-0 flex-shrink-0 text-muted-foreground hover:text-[var(--status-error)] opacity-0 group-hover:opacity-100 transition-opacity"
+                        <Button size="icon"
+                          variant="destructive"
+                          className="size-5 flex-shrink-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100 transition-opacity"
                           onClick={(e) => {
                             e.stopPropagation();
                             handleDeleteFile(file.path);
@@ -729,17 +735,14 @@ const SkillsInstalledPage: React.FC = () => {
               <Button
                 onClick={() => void handleCreate()}
                 disabled={isCreating || !draftName.trim() || !description.trim()}
-                size="xs"
-                className="!font-normal"
+                aria-busy={isCreating}
               >
-                {isCreating ? t('settings.common.actions.saving') : t('settings.skills.page.actions.createSkill')}
+                <ButtonFeedback state={isCreating ? 'pending' : null}>{t('settings.skills.page.actions.createSkill')}</ButtonFeedback>
               </Button>
               <Button
                 variant="ghost"
                 onClick={handleCancelCreate}
                 disabled={isCreating}
-                size="xs"
-                className="!font-normal"
               >
                 {t('settings.common.actions.cancel')}
               </Button>
@@ -766,15 +769,14 @@ const SkillsInstalledPage: React.FC = () => {
           </DialogHeader>
           <DialogFooter>
             <Button
-              size="sm"
               variant="ghost"
               onClick={() => setDeleteFilePath(null)}
               disabled={isDeletingFile}
             >
               {t('settings.common.actions.cancel')}
             </Button>
-            <Button size="sm" variant="destructive" onClick={handleConfirmDeleteFile} disabled={isDeletingFile}>
-              {t('settings.common.actions.delete')}
+            <Button variant="destructive-confirm" onClick={handleConfirmDeleteFile} aria-busy={isDeletingFile} disabled={isDeletingFile}>
+              <ButtonFeedback state={isDeletingFile ? 'pending' : null}>{t('settings.common.actions.delete')}</ButtonFeedback>
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -809,7 +811,6 @@ const SkillsInstalledPage: React.FC = () => {
                   value={fileDialog.fileName}
                   onChange={(e) => fileDialog.setFileName(e.target.value)}
                   placeholder={t('settings.skills.page.fileDialog.field.filePathPlaceholder')}
-                  className="text-foreground placeholder:text-muted-foreground focus-visible:ring-ring"
                   disabled={editingFilePath !== null}
                 />
               </div>
@@ -832,7 +833,6 @@ const SkillsInstalledPage: React.FC = () => {
           <DialogFooter className="mt-4">
             {editingFilePath ? (
               <Button
-                size="sm"
                 onClick={closeFileDialog}
                 disabled={fileDialog.isLoading}
               >
@@ -841,15 +841,14 @@ const SkillsInstalledPage: React.FC = () => {
             ) : (
               <>
                 <Button
-                  size="sm"
                   variant="ghost"
                   onClick={fileDialog.dismiss}
                 >
                   {t('settings.common.actions.cancel')}
                 </Button>
-                <Button size="sm" onClick={() => void handleSaveFile()} disabled={fileDialog.isLoading || !fileDialog.hasChanges}>
+                <BusyButton onClick={() => void handleSaveFile()} busy={writingFile} pending={writingFile} disabled={fileDialog.isLoading || !fileDialog.hasChanges}>
                   {t('settings.skills.page.actions.createFile')}
-                </Button>
+                </BusyButton>
               </>
             )}
           </DialogFooter>

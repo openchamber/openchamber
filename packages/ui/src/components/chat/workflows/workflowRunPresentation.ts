@@ -112,21 +112,30 @@ export const useWorkflowAgentModel = (agent: WorkflowAgent, runDirectory: string
 };
 
 type WorkflowRunActions = {
-  pending: string | null;
+  pendingOf: (runId: string) => WorkflowRunAction | null;
   act: (run: WorkflowRun, action: WorkflowRunAction) => void;
 };
 
 export const useWorkflowRunAction = (): WorkflowRunActions => {
   const { t } = useI18n();
-  const [pending, setPending] = React.useState<string | null>(null);
+  const [pending, setPending] = React.useState<ReadonlyMap<string, WorkflowRunAction>>(() => new Map());
+  const inFlight = React.useRef(new Set<string>());
   const act = React.useCallback((run: WorkflowRun, action: WorkflowRunAction) => {
-    const runId = run.id;
-    setPending(runId);
+    if (inFlight.current.has(run.id)) return;
+    inFlight.current.add(run.id);
+    setPending((current) => new Map(current).set(run.id, action));
     void sendWorkflowRunAction(run, action)
       .catch((error: Error) => {
         toast.error(t('chat.workflow.actionFailed'), { description: error.message });
       })
-      .finally(() => setPending((current) => (current === runId ? null : current)));
+      .finally(() => {
+        inFlight.current.delete(run.id);
+        setPending((current) => {
+          const next = new Map(current);
+          next.delete(run.id);
+          return next;
+        });
+      });
   }, [t]);
-  return { pending, act };
+  return { pendingOf: (runId) => pending.get(runId) ?? null, act };
 };

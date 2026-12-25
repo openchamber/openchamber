@@ -1,5 +1,5 @@
 import React from 'react';
-import { Button } from '@/components/ui/button';
+import { BusyButton } from '@/components/sections/BusyButton';
 import { Input } from '@/components/ui/input';
 import { toast } from '@/components/ui';
 import { EnvironmentVariablesEditor } from '@/components/sections/shared/EnvironmentVariablesEditor';
@@ -184,23 +184,23 @@ const ProjectEnvironmentSettings: React.FC<{ projectRef: ProjectRef }> = ({ proj
                 placeholder="direnv export json"
                 aria-label={t('settings.projects.environment.command.label')}
                 disabled={disabled}
-                className="h-8 min-w-0 flex-1 font-mono text-xs"
+                className="min-w-0 flex-1 font-mono text-xs"
               />
               {commandChanged ? (
-                <Button type="submit" size="xs" disabled={disabled} className="shrink-0 !font-normal">
+                <BusyButton type="submit" size="sm" busy={disabled} pending={busy} className="shrink-0">
                   {t('settings.environment.editor.save')}
-                </Button>
+                </BusyButton>
               ) : storedCommand ? (
-                <Button
+                <BusyButton
                   type="button"
                   variant="outline"
-                  size="xs"
+                  size="sm"
                   onClick={() => void handleRunAgain()}
-                  disabled={disabled}
-                  className="shrink-0 !font-normal"
+                  busy={disabled}
+                  className="shrink-0"
                 >
                   {t('settings.projects.environment.command.runAgain')}
-                </Button>
+                </BusyButton>
               ) : null}
             </form>
             {storedCommand && statusText ? (

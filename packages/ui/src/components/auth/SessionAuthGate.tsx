@@ -1,6 +1,7 @@
 import React from 'react';
 import { browserSupportsWebAuthn } from '@simplewebauthn/browser';
 import { Button } from '@/components/ui/button';
+import { StableLabel } from '@/components/ui/StableLabel';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { toast } from '@/components/ui';
@@ -90,7 +91,7 @@ const ErrorScreen: React.FC<ErrorScreenProps> = ({ onRetry, errorType = 'network
     <AuthShell>
       <div className="flex flex-col items-center gap-6 text-center">
         <div className="space-y-2">
-          <h1 className="typography-ui-header font-semibold text-destructive">
+          <h1 className="typography-ui-header font-semibold text-foreground">
             {isRateLimit ? t('sessionAuth.error.rateLimitTitle') : t('sessionAuth.error.networkTitle')}
           </h1>
           <p className="typography-meta text-muted-foreground max-w-xs">
@@ -649,7 +650,7 @@ export const SessionAuthGate: React.FC<SessionAuthGateProps> = ({
                   onClick={() => void handlePasskeyUnlock()}
                   disabled={isSubmitting || (isPasskeyBusy && activePasskeyAction !== 'auth')}
                 >
-                  {isPasskeyBusy ? (
+                  {isPasskeyBusy && activePasskeyAction === 'auth' ? (
                     <Icon name="loader-4" className="h-4 w-4 animate-spin" />
                   ) : (
                     <Icon name="lock-unlock" className="h-4 w-4" />
@@ -702,8 +703,6 @@ export const SessionAuthGate: React.FC<SessionAuthGateProps> = ({
                       onChange={setTrustDevice}
                       disabled={isSubmitting}
                       ariaLabel={t('sessionAuth.actions.trustDeviceAria')}
-                      className="size-4"
-                      iconClassName="size-4"
                     />
                     <span>{t('sessionAuth.actions.trustDevice')}</span>
                   </label>
@@ -711,13 +710,13 @@ export const SessionAuthGate: React.FC<SessionAuthGateProps> = ({
                     type="button"
                     variant="ghost"
                     size="sm"
-                    className="text-muted-foreground hover:text-foreground"
                     onClick={() => void handlePasskeySetupOnly()}
                     disabled={isSubmitting && activePasskeyAction !== 'register'}
                   >
-                    {isPasskeyBusy && activePasskeyAction === 'register'
-                      ? t('sessionAuth.actions.cancelPasskeySetup')
-                      : t('sessionAuth.actions.addPasskey')}
+                    <StableLabel
+                      value={t(isPasskeyBusy && activePasskeyAction === 'register' ? 'sessionAuth.actions.cancelPasskeySetup' : 'sessionAuth.actions.addPasskey')}
+                      variants={[t('sessionAuth.actions.cancelPasskeySetup'), t('sessionAuth.actions.addPasskey')]}
+                    />
                   </Button>
                 </div>
               ) : (
@@ -727,17 +726,13 @@ export const SessionAuthGate: React.FC<SessionAuthGateProps> = ({
                     onChange={setTrustDevice}
                     disabled={isSubmitting}
                     ariaLabel={t('sessionAuth.actions.trustDeviceAria')}
-                    className="size-4"
-                    iconClassName="size-4"
                   />
                   <span>{t('sessionAuth.actions.trustDevice')}</span>
                 </label>
               )}
-              {errorMessage && (
-                <p id="oc-ui-auth-error" className="typography-meta text-destructive">
-                  {errorMessage}
-                </p>
-              )}
+              <p id="oc-ui-auth-error" role="alert" className="min-h-[1lh] typography-meta text-[var(--error-text)]">
+                {errorMessage}
+              </p>
             </form>
           )}
 

@@ -1,6 +1,6 @@
 import React, { useMemo } from 'react';
 import { SettingsProjectSelector } from '@/components/sections/shared/SettingsProjectSelector';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { toast } from '@/components/ui';
 import { isMobileDeviceViaCSS } from '@/lib/device';
@@ -245,10 +245,10 @@ export const SkillsSidebar: React.FC<SkillsSidebarProps> = ({ onItemSelect }) =>
         <SettingsProjectSelector className="mb-3" />
         <div className="flex items-center justify-between gap-2">
           <span className="typography-meta text-muted-foreground">{t('settings.skills.sidebar.total', { count: skills.length })}</span>
-          <Button size="sm"
+          <Button size="icon"
             data-settings-item="skills.create"
             variant="ghost"
-            className="h-7 w-7 px-0 -my-1 text-muted-foreground"
+            className="size-7 -my-1"
             onClick={handleCreateNew}
           >
             <Icon name="add" className="h-3.5 w-3.5" />
@@ -329,16 +329,14 @@ export const SkillsSidebar: React.FC<SkillsSidebarProps> = ({ onItemSelect }) =>
           </DialogHeader>
           <DialogFooter>
             <Button
-              size="sm"
-              className="text-foreground hover:bg-interactive-hover hover:text-foreground"
               variant="ghost"
               onClick={() => setDeleteDialogSkill(null)}
               disabled={isDeletePending}
             >
               {t('settings.common.actions.cancel')}
             </Button>
-            <Button size="sm" onClick={handleConfirmDeleteSkill} disabled={isDeletePending}>
-              {t('settings.common.actions.delete')}
+            <Button variant="destructive-confirm" onClick={handleConfirmDeleteSkill} aria-busy={isDeletePending} disabled={isDeletePending}>
+              <ButtonFeedback state={isDeletePending ? 'pending' : null}>{t('settings.common.actions.delete')}</ButtonFeedback>
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -356,7 +354,6 @@ export const SkillsSidebar: React.FC<SkillsSidebarProps> = ({ onItemSelect }) =>
             value={renameNewName}
             onChange={(e) => setRenameNewName(e.target.value)}
             placeholder={t('settings.skills.sidebar.renameDialog.placeholder')}
-            className="text-foreground placeholder:text-muted-foreground"
             onKeyDown={(e) => {
               if (e.key === 'Enter') {
                 handleRenameSkill();
@@ -365,14 +362,12 @@ export const SkillsSidebar: React.FC<SkillsSidebarProps> = ({ onItemSelect }) =>
           />
           <DialogFooter>
             <Button
-              size="sm"
-              className="text-foreground hover:bg-interactive-hover hover:text-foreground"
               variant="ghost"
               onClick={() => setRenameDialogSkill(null)}
             >
               {t('settings.common.actions.cancel')}
             </Button>
-            <Button size="sm" onClick={handleRenameSkill}>
+            <Button onClick={handleRenameSkill}>
               {t('settings.common.actions.rename')}
             </Button>
           </DialogFooter>
@@ -436,7 +431,7 @@ const SkillListItem: React.FC<SkillListItemProps> = ({
       <div className="flex min-w-0 flex-1 items-center">
         <button
           onClick={onSelect}
-          className="flex min-w-0 flex-1 flex-col gap-0 rounded-sm text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="flex min-w-0 flex-1 flex-col gap-0 rounded-sm text-start oc-control-focus outline-none"
           tabIndex={0}
         >
           <div className="flex items-center gap-1.5">
@@ -461,9 +456,9 @@ const SkillListItem: React.FC<SkillListItemProps> = ({
 
         {!isBuiltIn ? <DropdownMenu open={isMenuOpen} onOpenChange={(open) => { if (open) setIsContextMenuOpen(false); onMenuOpenChange(open); }}>
           <DropdownMenuTrigger asChild>
-            <Button size="sm"
+            <Button size="icon"
               variant="ghost"
-              className="h-6 w-6 px-0 flex-shrink-0 -me-1 opacity-100 transition-opacity md:opacity-0 md:group-hover:opacity-100 pointer-fine:hidden"
+              className="size-6 flex-shrink-0 -me-1 opacity-100 transition-opacity md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100 pointer-fine:hidden"
             >
               <Icon name="more" className="h-3.5 w-3.5" />
             </Button>

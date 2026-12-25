@@ -129,7 +129,7 @@ const rowName = (row: Element) => (row.getAttribute('aria-labelledby') ?? '')
   .filter(Boolean)
   .join(' ');
 
-const highlightedRow = () => document.querySelector('[role="option"].oc-selected');
+const highlightedRow = () => document.querySelector('[role="option"][data-highlighted]');
 
 test('the search field is a combobox that points at the highlighted row as arrows move', async () => {
   await renderPicker();

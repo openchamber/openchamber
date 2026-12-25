@@ -141,8 +141,8 @@ export const ProviderAuthMethodCards: React.FC<ProviderAuthMethodCardsProps> = (
             {methods.length > 1 && !replaceFlowActive ? (
               <Button
                 variant="ghost"
-                size="xs"
-                className="!font-normal shrink-0"
+                size="sm"
+                className="shrink-0"
                 onClick={() => setReplacingAccount(null)}
               >
                 {t('settings.providers.page.actions.cancel')}
@@ -181,8 +181,7 @@ export const ProviderAuthMethodCards: React.FC<ProviderAuthMethodCardsProps> = (
       return (
         <Button
           variant="outline"
-          size="xs"
-          className="!font-normal"
+          size="sm"
           onClick={() => {
             if (kind === 'oauth') setReplacingAccount(null);
             setAddingKinds((previous) => new Set(previous).add(kind));

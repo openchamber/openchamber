@@ -12,6 +12,7 @@ import { changedPathName } from './changesTree';
 import { ChangedPathLabel } from './ChangedPathLabel';
 import { DiffCount } from '@/components/ui/diff-count';
 import { FileReviewedButton } from '../FileReviewedButton';
+import { ROW_ACTION_CLASS } from './rowAction';
 
 export const ChangeStats: React.FC<{ insertions: number; deletions: number; hideZero?: boolean }> = ({ insertions, deletions, hideZero = false }) => (
   <DiffCount added={insertions} removed={deletions} hideZero={hideZero} className="typography-micro" />
@@ -94,7 +95,7 @@ export const ChangeRow = React.memo<ChangeRowProps>(function ChangeRow({
     <button
       type="button"
       onClick={handleActionClick}
-      className="flex size-5 shrink-0 items-center justify-center rounded typography-micro font-semibold text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--interactive-focus-ring)]"
+      className={cn(ROW_ACTION_CLASS, 'size-5 typography-micro font-semibold')}
       aria-label={actionLabel}
       data-row-tooltip={t(actionSymbol === '+' ? 'contextTooltips.git.stageFile' : 'contextTooltips.git.unstageFile')}
     >
@@ -112,8 +113,9 @@ export const ChangeRow = React.memo<ChangeRowProps>(function ChangeRow({
           onClick={handleRevertClick}
           disabled={isReverting}
           className={cn(
-            isMobile ? 'sr-only' : 'flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50',
+            isMobile ? 'sr-only' : [ROW_ACTION_CLASS, 'size-5'],
           )}
+          aria-busy={isReverting}
           aria-label={t('gitView.changes.revertFileAria', { path: file.path })}
         >
           {isReverting ? (
@@ -130,10 +132,10 @@ export const ChangeRow = React.memo<ChangeRowProps>(function ChangeRow({
   return (
     <div
       className={cn(
-        'group flex items-center gap-2 cursor-pointer',
+        'oc-control-focus group flex items-center gap-2 cursor-pointer rounded-md outline-none',
         rowPaddingClassName ?? 'px-3',
-        isMobile ? 'min-h-11 select-none rounded-md active:bg-interactive-hover' : 'py-1.5',
-        isSelected && 'rounded-md bg-[var(--interactive-selection)]/45',
+        isMobile ? 'min-h-11 select-none active:bg-interactive-hover' : 'py-1.5',
+        isSelected && 'bg-[var(--interactive-selection)]/45',
       )}
       role="button"
       aria-current={isSelected ? 'true' : undefined}

@@ -1,10 +1,9 @@
 import React from 'react';
 import { SettingsCheckboxRow, SettingsChipGroup, SettingsStackedField } from '@/components/sections/shared/SettingsSection';
 import { SettingsStackedPanels } from '@/components/sections/shared/SettingsStackedPanels';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
-import { Spinner } from '@/components/ui/spinner';
 import { Textarea } from '@/components/ui/textarea';
 import { useI18n } from '@/lib/i18n';
 import { addMachine, type AddMachineRequest, type Machine } from '@/lib/locations/nodes-api';
@@ -122,6 +121,7 @@ export function AddMachineDialog({ onClose, onAdded }: AddMachineDialogProps) {
                       </SettingsStackedField>
                     </div>
                     <SettingsCheckboxRow
+                        control="checkbox"
                       checked={install}
                       onChange={setInstall}
                       disabled={adding}
@@ -139,10 +139,9 @@ export function AddMachineDialog({ onClose, onAdded }: AddMachineDialogProps) {
               <p dir="auto">{failureText?.text}</p>
               {failureText?.diagnostic && <p className="whitespace-pre-wrap break-words text-muted-foreground" dir="ltr">{failureText.diagnostic}</p>}
             </div>
-            <Button type="button" variant="outline" onClick={onClose} disabled={adding}>{t('settings.machines.cancel')}</Button>
-            <Button type="submit" disabled={adding}>
-              {adding ? <Spinner aria-hidden /> : null}
-              {t('settings.machines.add.submit')}
+            <Button type="button" variant="ghost" onClick={onClose} disabled={adding}>{t('settings.machines.cancel')}</Button>
+            <Button type="submit" disabled={adding} aria-busy={adding}>
+              <ButtonFeedback state={adding ? 'pending' : null}>{t('settings.machines.add.submit')}</ButtonFeedback>
             </Button>
           </DialogFooter>
         </form>

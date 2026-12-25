@@ -1,7 +1,7 @@
 import React from 'react';
 import { toast } from '@/components/ui';
 import { NumberInput } from '@/components/ui/number-input';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Icon } from "@/components/icon/Icon";
 import {
   SettingsSection,
@@ -201,12 +201,11 @@ export const SessionRetentionSettings: React.FC = () => {
           <Button
             type="button"
             variant="outline"
-            size="sm"
             onClick={handleRunCleanup}
             disabled={isRunning}
-            className="!font-normal"
+            aria-busy={isRunning}
           >
-            {isRunning ? t('settings.openchamber.sessionRetention.actions.cleaningUp') : t('settings.openchamber.sessionRetention.actions.runCleanupNow')}
+            <ButtonFeedback state={isRunning ? 'pending' : null}>{t('settings.openchamber.sessionRetention.actions.runCleanupNow')}</ButtonFeedback>
           </Button>
           <span className="typography-meta truncate text-muted-foreground" aria-live="polite" title={eligibleText}>
             {eligibleText}

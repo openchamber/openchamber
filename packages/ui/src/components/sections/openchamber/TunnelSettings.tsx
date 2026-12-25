@@ -2,7 +2,8 @@ import React from 'react';
 import QRCode from 'qrcode';
 import { toast } from '@/components/ui';
 import { runtimeFetch } from '@/lib/runtime-fetch';
-import { Button } from '@/components/ui/button';
+import { Banner } from '@/components/ui/banner';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -17,7 +18,7 @@ import { getRuntimeApiBaseUrl } from '@/lib/runtime-switch';
 import { formatTimeForPreference } from '@/lib/timeFormat';
 import { useUIStore, type TimeFormatPreference } from '@/stores/useUIStore';
 import { useDurationTickerNow, useWaitingBlink } from '@/hooks/useDurationTicker';
-import { SettingsChipGroup, SettingsFieldRow, SettingsSection, SettingsStackedField, SettingsGroupTitle, SETTINGS_FIELD_LABEL_CLASS, SETTINGS_CALLOUT_TITLE_CLASS, SETTINGS_DESCRIPTION_CLASS, SETTINGS_HELPER_CLASS, SETTINGS_SELECT_ROW_TRIGGER_CLASS } from '@/components/sections/shared/SettingsSection';
+import { SettingsChipGroup, SettingsFieldRow, SettingsSection, SettingsStackedField, SettingsGroupTitle, SETTINGS_FIELD_LABEL_CLASS, SETTINGS_DESCRIPTION_CLASS, SETTINGS_HELPER_CLASS, SETTINGS_SELECT_ROW_TRIGGER_CLASS } from '@/components/sections/shared/SettingsSection';
 import { SettingsInfoHint } from '@/components/sections/shared/SettingsInfoHint';
 import { SETTINGS_LINK_CLASS } from '@/components/sections/classification/JevAccessNote';
 import { requireOkTunnelStatus, useSavedTunnelLoad } from './useSavedTunnelLoad';
@@ -93,15 +94,15 @@ const FALLBACK_TUNNEL_MODES: TunnelMode[] = ['quick', 'managed-remote', 'managed
 
 const BADGE_TONE_CLASSES = {
   warning: {
-    badge: 'border-[var(--status-warning-border)] bg-[var(--status-warning-background)] text-[var(--status-warning)]',
+    badge: 'bg-[var(--status-warning-background)] text-[var(--status-warning)]',
     dot: 'text-[var(--status-warning)]',
   },
   info: {
-    badge: 'border-[var(--status-info-border)] bg-[var(--status-info-background)] text-[var(--status-info)]',
+    badge: 'bg-[var(--status-info-background)] text-[var(--status-info)]',
     dot: 'text-[var(--status-info)]',
   },
   success: {
-    badge: 'border-[var(--status-success-border)] bg-[var(--status-success-background)] text-[var(--status-success)]',
+    badge: 'bg-[var(--status-success-background)] text-[var(--status-success)]',
     dot: 'text-[var(--status-success)]',
   },
 };
@@ -394,6 +395,7 @@ export const TunnelSettings: React.FC = () => {
   const [retryAction, setRetryAction] = React.useState<'load' | 'start' | 'stop'>('load');
   const [managedRemoteValidationError, setManagedRemoteValidationError] = React.useState<string | null>(null);
   const [copied, setCopied] = React.useState(false);
+  const [renewingLink, setRenewingLink] = React.useState(false);
   const [isSavingTtl, setIsSavingTtl] = React.useState(false);
   const [isSavingMode, setIsSavingMode] = React.useState(false);
   const [tunnelProvider, setTunnelProvider] = React.useState<string>('cloudflare');
@@ -504,7 +506,8 @@ export const TunnelSettings: React.FC = () => {
   const runningTunnelMatchesSelection = Boolean(tunnelInfo)
     && activeTunnelMode === tunnelMode
     && (selectedHttpsPort === null || httpsPortOfUrl(tunnelInfo?.url) === selectedHttpsPort);
-  const isSelectedModeTunnelReady = (state === 'active' || state === 'stopping') && runningTunnelMatchesSelection;
+  const isRenewingLink = state === 'starting' && renewingLink;
+  const isSelectedModeTunnelReady = (state === 'active' || state === 'stopping' || isRenewingLink) && runningTunnelMatchesSelection;
   const willReplaceActiveTunnel = state === 'active' && Boolean(tunnelInfo) && Boolean(activeTunnelMode) && !runningTunnelMatchesSelection;
   const providerSupportsManagedModes = React.useMemo(
     () => tunnelModeOptions.some((option) => option.value === 'managed-remote' || option.value === 'managed-local'),
@@ -972,6 +975,15 @@ export const TunnelSettings: React.FC = () => {
     selectedHttpsPort,
   ]);
 
+  const handleNewLink = React.useCallback(async () => {
+    setRenewingLink(true);
+    try {
+      await handleStart();
+    } finally {
+      setRenewingLink(false);
+    }
+  }, [handleStart]);
+
   const handleStop = React.useCallback(async () => {
     setRetryAction('stop');
     setState('stopping');
@@ -1198,18 +1210,15 @@ export const TunnelSettings: React.FC = () => {
         contentClassName="space-y-4"
       >
         {state === 'not-available' && (
-          <div className="flex items-start gap-2 rounded-lg bg-[var(--status-warning)]/10 p-3">
-            <Icon name="error-warning" className="mt-0.5 size-4 shrink-0 text-[var(--status-warning)]" />
-            <div className="min-w-0 space-y-1">
-              <p className={SETTINGS_CALLOUT_TITLE_CLASS}>
-                {t('settings.openchamber.tunnel.notAvailable.dependencyNotFound', { dependency: displayedDependencyInstallInfo.dependency })}
-              </p>
-              <p className="typography-meta text-muted-foreground">{t('settings.openchamber.tunnel.notAvailable.installHint')}</p>
-              <code className="typography-code block rounded bg-muted/50 px-2 py-1 text-xs text-foreground">
-                {displayedDependencyInstallInfo.installCommand}
-              </code>
-            </div>
-          </div>
+          <Banner
+            tone="warning"
+            title={t('settings.openchamber.tunnel.notAvailable.dependencyNotFound', { dependency: displayedDependencyInstallInfo.dependency })}
+          >
+            <p>{t('settings.openchamber.tunnel.notAvailable.installHint')}</p>
+            <code dir="ltr" className="typography-code oc-tile-inset mt-1.5 block rounded-md px-2 py-1 text-xs text-foreground">
+              {displayedDependencyInstallInfo.installCommand}
+            </code>
+          </Banner>
         )}
 
         <div>
@@ -1285,28 +1294,16 @@ export const TunnelSettings: React.FC = () => {
         </div>
 
         {tunnelMode === 'funnel' && (
-          <div className="flex items-start gap-2 rounded-lg bg-[var(--status-warning)]/10 p-3">
-            <Icon name="error-warning" className="mt-0.5 size-4 shrink-0 text-[var(--status-warning)]" />
-            <p className="typography-meta text-[var(--status-warning)]">
-              {t('settings.openchamber.tunnel.warning.funnelPublic')}
-            </p>
-          </div>
+          <Banner tone="warning">{t('settings.openchamber.tunnel.warning.funnelPublic')}</Banner>
         )}
 
         {tunnelMode === 'quick' && (
-          <div className="flex items-start gap-2 rounded-lg bg-[var(--status-warning)]/10 p-3">
-            <Icon name="error-warning" className="mt-0.5 size-4 shrink-0 text-[var(--status-warning)]" />
-            <div className="space-y-1">
-              <p className="typography-meta text-[var(--status-warning)]">
-                {t('settings.openchamber.tunnel.option.mode.quick.tooltip')}
-              </p>
-              {providerSupportsManagedModes && (
-                <p className="typography-meta text-[var(--status-warning)]">
-                  {t('settings.openchamber.tunnel.warning.quickModeReliability')}
-                </p>
-              )}
-            </div>
-          </div>
+          <Banner tone="warning">
+            <p>{t('settings.openchamber.tunnel.option.mode.quick.tooltip')}</p>
+            {providerSupportsManagedModes && (
+              <p className="mt-1">{t('settings.openchamber.tunnel.warning.quickModeReliability')}</p>
+            )}
+          </Banner>
         )}
 
         {tunnelMode === 'managed-remote' && (
@@ -1344,21 +1341,18 @@ export const TunnelSettings: React.FC = () => {
         )}
 
         {tunnelMode === 'managed-remote' && hasLoaded && (
-          <div data-settings-item="tunnel.managed-remote" className="oc-tile space-y-2 rounded-lg p-3">
+          <div data-settings-item="tunnel.managed-remote" className="oc-tile space-y-2 rounded-[var(--oc-radius-tile)] p-3">
             {typeof suggestedConnectorPort === 'number' && (
-              <div className="rounded-md bg-[var(--status-info-background)]/60 px-2 py-1.5">
-                <p className="typography-meta text-[var(--status-info)]">
-                  {t('settings.openchamber.tunnel.note.cloudflareConnectorTarget')} <code>http://localhost:{suggestedConnectorPort}</code>
-                </p>
-              </div>
+              <Banner tone="info">
+                {t('settings.openchamber.tunnel.note.cloudflareConnectorTarget')} <code dir="ltr">http://localhost:{suggestedConnectorPort}</code>
+              </Banner>
             )}
 
             <div className="mb-1 flex items-center justify-between gap-3">
               <SettingsGroupTitle>{t('settings.openchamber.tunnel.section.savedManagedRemoteTunnels')}</SettingsGroupTitle>
               <Button
                 variant="ghost"
-                size="xs"
-                className="!font-normal"
+                size="sm"
                 onClick={() => setIsAddingPreset((prev) => !prev)}
                 disabled={state === 'starting' || state === 'stopping' || isSavingMode}
               >
@@ -1392,19 +1386,17 @@ export const TunnelSettings: React.FC = () => {
                         <div className="flex items-start gap-2 px-3">
                           <CollapsibleTrigger
                             type="button"
-                            className="group flex-1 justify-start gap-2 rounded-md px-0 py-1 pe-1 text-start hover:bg-[var(--interactive-hover)]"
+                            className="group flex-1 justify-start gap-2 rounded-md px-0 py-1 pe-1 text-start"
                             disabled={state === 'starting' || state === 'stopping' || isSavingMode}
                           >
-                            {isOpen
-                              ? <Icon name="arrow-down-s" className="h-4 w-4 text-muted-foreground" />
-                              : <Icon name="arrow-right-s" className="h-4 w-4 text-muted-foreground" />}
+                            <Icon name="arrow-down-s" className={cn('size-4 text-muted-foreground transition-transform duration-150 motion-reduce:transition-none', !isOpen && '-rotate-90 rtl:rotate-90')} />
                             <span className="typography-ui-label min-w-0 flex-1 truncate text-foreground">{preset.name}</span>
                           </CollapsibleTrigger>
 
                           <Button
-                            variant="ghost"
-                            size="xs"
-                            className="h-7 w-7 p-0 text-muted-foreground hover:text-[var(--status-error)]"
+                            variant="destructive"
+                            size="icon"
+                            className="size-7"
                             aria-label={t('settings.openchamber.tunnel.actions.removePresetAria', { name: preset.name })}
                             onClick={() => {
                               void handleRemovePreset(preset.id);
@@ -1443,8 +1435,7 @@ export const TunnelSettings: React.FC = () => {
                             <div className="flex items-center justify-end">
                               <Button
                                 variant="ghost"
-                                size="xs"
-                                className="!font-normal"
+                                size="sm"
                                 disabled={state === 'starting' || state === 'stopping' || rowToken.trim().length === 0}
                                 onClick={() => {
                                   void persistManagedRemoteTunnelToken({
@@ -1498,9 +1489,7 @@ export const TunnelSettings: React.FC = () => {
                 )}
                 <div className="flex items-center gap-2">
                   <Button
-                    variant="ghost"
-                    size="xs"
-                    className="!font-normal"
+                    size="sm"
                     onClick={() => {
                       void handleSaveNewPreset();
                     }}
@@ -1510,8 +1499,7 @@ export const TunnelSettings: React.FC = () => {
                   </Button>
                   <Button
                     variant="ghost"
-                    size="xs"
-                    className="!font-normal"
+                    size="sm"
                     onClick={() => {
                       setIsAddingPreset(false);
                       setNewPresetName('');
@@ -1540,7 +1528,7 @@ export const TunnelSettings: React.FC = () => {
         )}
 
         {tunnelMode === 'managed-local' && (
-          <div data-settings-item="tunnel.managed-local-config" className="oc-tile space-y-2 rounded-lg p-3">
+          <div data-settings-item="tunnel.managed-local-config" className="oc-tile space-y-2 rounded-[var(--oc-radius-tile)] p-3">
             <div className="space-y-1.5">
               <p className={SETTINGS_FIELD_LABEL_CLASS}>{t('settings.openchamber.tunnel.field.configurationFile')}</p>
               <input
@@ -1567,8 +1555,8 @@ export const TunnelSettings: React.FC = () => {
                 />
                 <Button
                   variant="outline"
-                  size="xs"
-                  className="h-7 w-7 p-0"
+                  size="icon"
+                  className="size-7"
                   aria-label={t('settings.openchamber.tunnel.actions.browseConfigFileAria')}
                   onClick={() => {
                     void handleBrowseManagedLocalConfig();
@@ -1580,8 +1568,8 @@ export const TunnelSettings: React.FC = () => {
                 {managedLocalConfigPath && (
                   <Button
                     variant="ghost"
-                    size="xs"
-                    className="h-7 w-7 p-0"
+                    size="icon"
+                    className="size-7"
                     aria-label={t('settings.openchamber.tunnel.actions.clearConfigFileAria')}
                     onClick={() => {
                       void handleManagedLocalConfigClear();
@@ -1641,17 +1629,12 @@ export const TunnelSettings: React.FC = () => {
             )}
 
             {willReplaceActiveTunnel && (
-              <div className="flex items-start gap-2 rounded-lg bg-[var(--status-warning-background)] p-3">
-                <Icon name="error-warning" className="mt-0.5 size-4 shrink-0 text-[var(--status-warning)]" />
-                <p className="typography-meta text-[var(--status-warning)]">
-                  {t('settings.openchamber.tunnel.warning.replacesActiveTunnel')}
-                </p>
-              </div>
+              <Banner tone="warning">{t('settings.openchamber.tunnel.warning.replacesActiveTunnel')}</Banner>
             )}
 
             <Button
-              size="sm"
-              onClick={handleStart}
+              onClick={() => void handleStart()}
+              aria-busy={state === 'starting'}
               disabled={
                 state === 'starting'
                 || isSavingMode || isReloading
@@ -1659,9 +1642,9 @@ export const TunnelSettings: React.FC = () => {
                 || (tunnelMode === 'managed-local' && isManagedLocalConfigPathInvalid)
               }
             >
-              {state === 'starting'
-                ? <><Icon name="loader-4" className="size-3.5 animate-spin" /> {t('settings.openchamber.tunnel.actions.startingTunnel')}</>
-                : t('settings.openchamber.tunnel.actions.startTunnel')}
+              <ButtonFeedback state={state === 'starting' ? 'pending' : null}>
+                {t('settings.openchamber.tunnel.actions.startTunnel')}
+              </ButtonFeedback>
             </Button>
           </>
         )}
@@ -1696,15 +1679,15 @@ export const TunnelSettings: React.FC = () => {
                   <code className="typography-code block min-w-0 flex-1 truncate rounded-md oc-tile-inset px-2 py-1.5 text-xs text-foreground" title={tunnelInfo.connectUrl}>
                     {tunnelInfo.connectUrl}
                   </code>
-                  <Button size="sm" variant="ghost" onClick={handleCopyUrl} className="shrink-0 gap-1.5">
-                    {copied
-                      ? <Icon name="check" className="size-3.5 text-[var(--status-success)]" />
-                      : <Icon name="file-copy" className="size-3.5" />}
-                    {copied ? t('settings.openchamber.tunnel.actions.copied') : t('settings.common.actions.copyAll')}
+                  <Button size="sm" variant="ghost" onClick={handleCopyUrl} disabled={isRenewingLink}>
+                    <ButtonFeedback state={copied ? 'success' : null}>
+                      <Icon name="file-copy" className="size-3.5" />
+                      {t('settings.common.actions.copyAll')}
+                    </ButtonFeedback>
                   </Button>
                 </SettingsStackedField>
 
-                <div className="flex shrink-0 flex-col items-center gap-2 oc-tile rounded-lg p-3">
+                <div className="flex shrink-0 flex-col items-center gap-2 oc-tile rounded-[var(--oc-radius-tile)] p-3">
                   {qrDataUrl
                     ? <img src={qrDataUrl} alt={t('settings.openchamber.tunnel.field.connectQrAlt')} className="size-40" />
                     : <div className="size-40 rounded bg-muted/30" />}
@@ -1715,24 +1698,26 @@ export const TunnelSettings: React.FC = () => {
 
             <div className="flex flex-wrap items-center gap-2">
               <Button
-                size="sm"
-                onClick={handleStart}
-                disabled={state === 'stopping' || isSavingMode || (tunnelMode === 'managed-local' && isManagedLocalConfigPathInvalid)}
+                variant="outline"
+                onClick={() => void handleNewLink()}
+                aria-busy={isRenewingLink}
+                disabled={state === 'stopping' || isRenewingLink || isSavingMode || (tunnelMode === 'managed-local' && isManagedLocalConfigPathInvalid)}
               >
-                <Icon name="restart" className="size-3.5" />
-                {t('settings.openchamber.tunnel.actions.newConnectLink')}
+                <ButtonFeedback state={isRenewingLink ? 'pending' : null}>
+                  <Icon name="restart" className="size-3.5" />
+                  {t('settings.openchamber.tunnel.actions.newConnectLink')}
+                </ButtonFeedback>
               </Button>
 
               <Button
-                size="sm"
-                variant="ghost"
+                variant="destructive"
                 onClick={handleStop}
-                disabled={state === 'stopping' || isSavingMode}
-                className="text-[var(--status-error)]"
+                aria-busy={state === 'stopping'}
+                disabled={state === 'stopping' || isRenewingLink || isSavingMode}
               >
-                {state === 'stopping'
-                  ? <><Icon name="loader-4" className="size-3.5 animate-spin" /> {t('settings.openchamber.tunnel.actions.stopping')}</>
-                  : t('settings.openchamber.tunnel.actions.stopTunnel')}
+                <ButtonFeedback state={state === 'stopping' ? 'pending' : null}>
+                  {t('settings.openchamber.tunnel.actions.stopTunnel')}
+                </ButtonFeedback>
               </Button>
             </div>
           </>
@@ -1740,7 +1725,8 @@ export const TunnelSettings: React.FC = () => {
 
         {state === 'error' && errorMessage && (
           <div className="flex flex-wrap items-center gap-2">
-            <p className="typography-meta text-[var(--status-error)]">{errorMessage}</p>
+            <Icon name="error-warning" className="size-4 shrink-0 text-[var(--status-error)]" />
+            <p role="alert" className="typography-meta text-foreground">{errorMessage}</p>
             {approvalUrl && (
               <Button
                 size="sm"

@@ -1,8 +1,7 @@
 
 import React from 'react';
 
-import { Icon } from '@/components/icon/Icon';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { MobileOverlayPanel } from '@/components/ui/MobileOverlayPanel';
 import { useI18n } from '@/lib/i18n';
@@ -26,7 +25,7 @@ const SetupBlockedDomains: React.FC<{ entry: SpaceEntry; span: { startedAt: stri
   if (blocked.length === 0) return null;
   const allowed = entry.network?.mode === 'allowlist' ? entry.network.domains : [];
   return (
-    <div className="flex flex-col gap-1.5 rounded-md border border-edge px-2.5 py-2">
+    <div className="flex flex-col gap-1.5 oc-tile rounded-md px-2.5 py-2">
       <p className="typography-meta text-muted-foreground">{t('spaces.setup.output.blocked')}</p>
       <ul className="flex flex-col gap-1.5">
         {blocked.map((domain) => (
@@ -38,9 +37,8 @@ const SetupBlockedDomains: React.FC<{ entry: SpaceEntry; span: { startedAt: stri
             {allowed.includes(domain)
               ? <span className="shrink-0 typography-micro text-muted-foreground">{t('spaces.access.blocked.opened')}</span>
               : (
-                <Button variant="outline" size="xs" className="shrink-0 gap-1" disabled={domains.opening !== null} onClick={() => void domains.open(domain)}>
-                  {domains.opening === domain ? <Icon name="loader-4" className="h-3 w-3 animate-spin" /> : null}
-                  {t('spaces.access.openDomain')}
+                <Button variant="outline" size="xs" className="shrink-0" disabled={domains.opening !== null} aria-busy={domains.opening === domain} onClick={() => void domains.open(domain)}>
+                  <ButtonFeedback state={domains.opening === domain ? 'pending' : null}>{t('spaces.access.openDomain')}</ButtonFeedback>
                 </Button>
               )}
           </li>

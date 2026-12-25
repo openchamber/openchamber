@@ -318,7 +318,7 @@ export const TodosSection: React.FC<{
                               type="button"
                               onClick={() => setEditingTodoId(todo.id)}
                               className={cn(
-                                'min-w-0 shrink cursor-text truncate bg-transparent p-0 text-start typography-ui-label leading-normal focus-visible:outline-none',
+                                'min-w-0 shrink cursor-text truncate bg-transparent p-0 text-start typography-ui-label leading-normal oc-control-focus outline-none',
                                 todo.completed ? 'text-muted-foreground line-through' : 'text-foreground',
                               )}
                               title={todo.text}
@@ -342,7 +342,7 @@ export const TodosSection: React.FC<{
                               <button
                                 type="button"
                                 onClick={() => onOpenPlan(planId)}
-                                className="ms-auto min-w-12 max-w-[40%] shrink-[4] truncate typography-micro text-muted-foreground hover:text-foreground focus-visible:outline-none"
+                                className="ms-auto min-w-12 max-w-[40%] shrink-[4] truncate typography-micro text-muted-foreground hover:text-foreground oc-control-focus outline-none"
                                 data-row-tooltip={t('rightSidebar.contextNotesTodo.todo.openPlan')}
                                 dir="auto"
                               >

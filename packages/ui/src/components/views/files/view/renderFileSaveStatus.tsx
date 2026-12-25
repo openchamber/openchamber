@@ -1,5 +1,5 @@
 import { ToolbarTooltipButton } from '@/components/ui/action-toolbar';
-import { Icon } from '@/components/icon/Icon';
+import { cn } from '@/lib/utils';
 import { type useFileSaving, type useFileDraft } from './useFileSaving';
 import { type useFileKinds } from './useFileKinds';
 import { type useFileCanvasState } from './useFileCanvas';
@@ -25,27 +25,34 @@ export function renderFileSaveStatus({ canvasState, diagram, draft, fileKinds, f
   const { isDirty, saveDraft } = fileSaving;
   const { saveCanvas, saveDiagram } = saveButtons;
   const { canvasViewMode, drawioViewMode } = viewModes;
+  const justSaved = autoSaveEnabled && autoSaveStatus === 'saved' && !isDirty;
     const statusContent = hasCanvas && canvasViewMode === 'preview' ? (
       <ToolbarTooltipButton label={t('filesView.fileEditor.save')} icon="save-3" done={canvasSaved} onClick={() => void saveCanvas()} />
     ) : isDrawio && drawioViewMode === 'preview' ? (
       <ToolbarTooltipButton label={t('filesView.diagram.saveDiagram')} icon="save-3" done={diagramSaved} onClick={() => void saveDiagram()} />
-    ) : isSaving ? (
-      <span className="flex items-center gap-1 px-1 text-muted-foreground typography-meta">
-        <Icon name="loader-4" className="size-3.5 animate-spin" />
-        {t('filesView.editor.saving')}
-      </span>
-    ) : autoSaveEnabled && autoSaveStatus === 'saved' && !isDirty ? (
-      <span className="flex items-center gap-1 px-1 text-[color:var(--status-success)] typography-meta">
-        <Icon name="check" className="size-3.5" />
-        {t('filesView.editor.saved')}
-      </span>
-    ) : isDirty ? (
-      <ToolbarTooltipButton
-        label={t(autoSaveEnabled ? 'filesView.editor.saveNowTitle' : 'filesView.editor.saveNowManualTitle', { shortcut: saveShortcut })}
-        icon="save-3"
-        onClick={() => void saveDraft()}
-      />
-    ) : null;
+    ) : (
+      <>
+        <span className={cn('inline-flex', !isSaving && !isDirty && !justSaved && 'invisible')}>
+          <ToolbarTooltipButton
+            label={isSaving
+              ? t('filesView.editor.saving')
+              : justSaved
+                ? t('filesView.editor.saved')
+                : t(autoSaveEnabled ? 'filesView.editor.saveNowTitle' : 'filesView.editor.saveNowManualTitle', { shortcut: saveShortcut })}
+            icon={isSaving ? 'loader-4' : 'save-3'}
+            iconClassName={isSaving ? 'animate-spin' : undefined}
+            done={!isSaving && justSaved}
+            disabled={isSaving || justSaved}
+            aria-busy={isSaving}
+            className="disabled:opacity-100"
+            onClick={() => void saveDraft()}
+          />
+        </span>
+        <span role="status" className="sr-only">
+          {isSaving ? t('filesView.editor.saving') : justSaved ? t('filesView.editor.saved') : null}
+        </span>
+      </>
+    );
     const status = (canEdit && isTextFile) || hasCanvas || isDrawio ? statusContent : null;
 
   return { status };

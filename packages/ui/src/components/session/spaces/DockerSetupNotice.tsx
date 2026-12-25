@@ -3,7 +3,8 @@ import React from 'react';
 
 import { Icon } from '@/components/icon/Icon';
 import { Spinner } from '@/components/ui/spinner';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
+import { useTransientFlag } from '@/hooks/useTransientFlag';
 import { copyTextToClipboard } from '@/lib/clipboard';
 import { getCurrentIntlLocale, useI18n, type I18nKey } from '@/lib/i18n';
 import {
@@ -71,14 +72,9 @@ const formatMemory = (bytes: number): string => {
 
 const CommandLine: React.FC<{ command: string }> = ({ command }) => {
   const { t } = useI18n();
-  const [copied, setCopied] = React.useState(false);
-  React.useEffect(() => {
-    if (!copied) return;
-    const timer = setTimeout(() => setCopied(false), 2_000);
-    return () => clearTimeout(timer);
-  }, [copied]);
+  const [copied, confirmCopied] = useTransientFlag();
   return (
-    <div className="flex max-w-md items-center gap-1 rounded bg-muted/50 ps-2">
+    <div className="flex max-w-md items-center gap-1 oc-tile rounded-md ps-2 forced-colors:border">
       <ScrollableOverlay as="code" dir="ltr" outerClassName="overlay-scrollbar-wrapper--no-gutter min-w-0 flex-1" fillContainer={false} className="typography-code whitespace-nowrap py-1 text-xs text-foreground">{command}</ScrollableOverlay>
       <Button
         variant="ghost"
@@ -86,10 +82,11 @@ const CommandLine: React.FC<{ command: string }> = ({ command }) => {
         className="shrink-0"
         aria-label={t('spaces.setup.action.copy')}
         title={t('spaces.setup.action.copy')}
-        onClick={() => void copyTextToClipboard(command).then((result) => { if (result.ok) setCopied(true); })}
+        onClick={() => void copyTextToClipboard(command).then((result) => { if (result.ok) confirmCopied(); })}
       >
         <Icon name={copied ? 'check' : 'file-copy'} className="size-3.5" />
       </Button>
+      <span role="status" className="sr-only">{copied ? t('onboarding.common.status.copiedToClipboard') : null}</span>
     </div>
   );
 };
@@ -193,7 +190,7 @@ export const DockerSetupNotice: React.FC<DockerSetupNoticeProps> = ({ place, onR
           <p className="typography-meta text-[var(--status-error)]">{t(FAILED_TEXT[job.action])}</p>
           {job.failure.output ? (
             <>
-              <button type="button" className="typography-meta text-muted-foreground hover:text-foreground hover:underline" onClick={() => setShowOutput((value) => !value)}>
+              <button type="button" className="rounded-md typography-meta text-muted-foreground oc-control-focus outline-none hover:text-foreground" onClick={() => setShowOutput((value) => !value)}>
                 {t('spaces.setup.action.details')}
                 <Icon name={showOutput ? 'arrow-down-s' : 'arrow-right-s'} className="ms-0.5 inline h-3.5 w-3.5" />
               </button>
@@ -206,9 +203,8 @@ export const DockerSetupNotice: React.FC<DockerSetupNoticeProps> = ({ place, onR
       {remedy?.action || remedy?.link || withCheck ? (
         <div className="flex flex-wrap items-center gap-2">
           {remedy?.action ? (
-            <Button size="sm" variant="outline" disabled={starting} onClick={() => { if (remedy.action) void start(remedy.action.run); }}>
-              {starting ? <Icon name="loader-4" className="size-3.5 animate-spin" /> : null}
-              {t(remedy.action.label)}
+            <Button size="sm" variant="outline" disabled={starting} aria-busy={starting} onClick={() => { if (remedy.action) void start(remedy.action.run); }}>
+              <ButtonFeedback state={starting ? 'pending' : null}>{t(remedy.action.label)}</ButtonFeedback>
             </Button>
           ) : null}
           {remedy?.link ? (
@@ -218,7 +214,7 @@ export const DockerSetupNotice: React.FC<DockerSetupNoticeProps> = ({ place, onR
             </Button>
           ) : null}
           {withCheck ? (
-            <Button size="sm" variant="ghost" className="!font-normal" onClick={onRecheck}>{t('spaces.setup.action.check')}</Button>
+            <Button size="sm" variant="ghost" onClick={onRecheck}>{t('spaces.setup.action.check')}</Button>
           ) : null}
         </div>
       ) : null}

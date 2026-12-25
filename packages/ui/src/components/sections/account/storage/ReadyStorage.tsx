@@ -2,7 +2,7 @@ import React from 'react';
 
 import { SettingsInfoHint } from '@/components/sections/shared/SettingsInfoHint';
 import { SettingsControlGroup, SETTINGS_HELPER_CLASS } from '@/components/sections/shared/SettingsSection';
-import { Button } from '@/components/ui/button';
+import { BusyButton } from '@/components/sections/BusyButton';
 import { Spinner } from '@/components/ui/spinner';
 import type { AccountKeys, SyncStatus } from '@/lib/account/storage';
 import { useI18n } from '@/lib/i18n';
@@ -41,16 +41,16 @@ export const ReadyStorage: React.FC<{
           {keys.keys === 'rotating' || status.busy ? <Spinner className="size-3.5" /> : null}
           <span className="truncate" title={status.text}>{keys.keys === 'rotating' ? t('settings.account.storage.rotating') : status.text}</span>
         </p>
-        <Button size="sm" variant="ghost" disabled={busy || !sync?.configured} onClick={onSyncNow}>{t('settings.account.storage.syncNow')}</Button>
+        <BusyButton size="sm" variant="ghost" busy={busy} disabled={!sync?.configured} onClick={onSyncNow}>{t('settings.account.storage.syncNow')}</BusyButton>
       </div> : <p className="typography-ui-label text-foreground">{t('settings.account.storage.phone.role')}</p>}
 
       {withSync && needsChoice ? (
-        <div className="space-y-2 rounded-md bg-[var(--status-info-background)] p-3">
+        <div className="space-y-2 rounded-lg bg-[color-mix(in_srgb,var(--status-info)_8%,transparent)] p-3">
           <p className="typography-ui-label text-foreground">{t('settings.account.storage.firstSync.title')}</p>
           <p className={SETTINGS_HELPER_CLASS}>{t('settings.account.storage.firstSync.description')}</p>
           <div className="flex flex-wrap gap-2">
-            <Button size="sm" disabled={busy} onClick={() => onFirstSync('account')}>{t('settings.account.storage.firstSync.account')}</Button>
-            <Button size="sm" variant="outline" disabled={busy} onClick={() => onFirstSync('local')}>{t('settings.account.storage.firstSync.local')}</Button>
+            <BusyButton size="sm" busy={busy} onClick={() => onFirstSync('account')}>{t('settings.account.storage.firstSync.account')}</BusyButton>
+            <BusyButton size="sm" variant="outline" busy={busy} onClick={() => onFirstSync('local')}>{t('settings.account.storage.firstSync.local')}</BusyButton>
           </div>
         </div>
       ) : null}
@@ -76,7 +76,7 @@ export const ReadyStorage: React.FC<{
       <InvitePanel invitation={keys.invitation ?? null} busy={busy} onOpen={onOpenInvitation} onClose={onCloseInvitation} />
 
       {withSync ? <div className="flex items-center gap-1.5">
-        <Button size="sm" variant="ghost" disabled={busy || keys.keys !== 'ready'} onClick={onNewKit}>{t('settings.account.storage.newKit')}</Button>
+        <BusyButton size="sm" variant="ghost" busy={busy} disabled={keys.keys !== 'ready'} onClick={onNewKit}>{t('settings.account.storage.newKit')}</BusyButton>
         <SettingsInfoHint>{t('settings.account.storage.newKit.info')}</SettingsInfoHint>
       </div> : null}
     </div>

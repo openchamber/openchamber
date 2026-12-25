@@ -324,7 +324,7 @@ const LabelSection: React.FC<{ section: ReferenceFilterLabelSection; mobile: boo
         : <LocalLabelSection section={section} mobile={mobile} />
 );
 
-const SAVED_FILTER_ROW_HEIGHT = 32;
+const SAVED_FILTER_ROW_HEIGHT = 28;
 
 const useShownSavedFilters = (group: ReferenceFilterGroup) => {
     const [query, setQuery] = React.useState('');
@@ -382,22 +382,24 @@ const SavedFilterOption: React.FC<{
     option: ReferenceFilterGroup['options'][number];
     selected: boolean;
     active: boolean;
+    onPoint: () => void;
     onClick: () => void;
-}> = ({ id, option, selected, active, onClick }) => (
+}> = ({ id, option, selected, active, onPoint, onClick }) => (
     <button
         type="button"
         role="option"
         id={id}
         aria-selected={selected}
         data-active={active ? 'true' : undefined}
+        onMouseMove={onPoint}
         onClick={onClick}
         className={cn(
-            'relative flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-start typography-meta outline-hidden select-none hover:bg-interactive-hover',
+            'relative flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-start typography-meta outline-hidden select-none',
             active && 'bg-interactive-hover text-interactive-hover-foreground',
         )}
     >
-        <SavedFilterCheck selected={selected} />
         <span className="min-w-0 flex-1 truncate">{option.label}</span>
+        <SavedFilterCheck selected={selected} />
     </button>
 );
 
@@ -414,9 +416,12 @@ const DesktopSavedFilterGroup: React.FC<{
     });
     const [active, setActiveState] = React.useState(0);
     const activeRef = React.useRef(0);
-    const setActive = (index: number) => {
+    const pointAt = (index: number) => {
         activeRef.current = index;
         setActiveState(index);
+    };
+    const setActive = (index: number) => {
+        pointAt(index);
         scrollToIndex(index);
     };
     const choose = (option: ReferenceFilterGroup['options'][number] | undefined) => {
@@ -501,6 +506,7 @@ const DesktopSavedFilterGroup: React.FC<{
                                     option={option}
                                     selected={option.value === group.value}
                                     active={row.index === activeIndex}
+                                    onPoint={() => pointAt(row.index)}
                                     onClick={() => choose(option)}
                                 />
                             </div>
@@ -618,7 +624,7 @@ export const ReferenceFilterPanel: React.FC<ReferenceFilterPanelProps> = ({
                     aria-pressed={pressed}
                     className={cn(
                         'flex size-6 shrink-0 items-center justify-center rounded-md',
-                        pressed ? PRESSED_CLASS : 'text-muted-foreground hover:bg-interactive-hover hover:text-foreground',
+                        pressed ? PRESSED_CLASS : 'text-muted-foreground transition-colors hover:text-foreground',
                     )}
                 >
                     <Icon name="filter-3" className="size-4" />

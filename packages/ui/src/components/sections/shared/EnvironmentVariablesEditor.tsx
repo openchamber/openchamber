@@ -1,8 +1,9 @@
 import React from 'react';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Icon } from '@/components/icon/Icon';
 import { SETTINGS_HELPER_CLASS, SETTINGS_ICON_BUTTON_CLASS } from '@/components/sections/shared/SettingsSection';
+import { Spinner } from '@/components/ui/spinner';
 import { ENVIRONMENT_VARIABLE_NAME_PATTERN } from '@/lib/environmentApi';
 import { useI18n, type I18nKey } from '@/lib/i18n';
 import { formatCount } from '@/lib/i18n/intl';
@@ -55,7 +56,8 @@ export const EnvironmentVariablesEditor: React.FC<EnvironmentVariablesEditorProp
   const [newValue, setNewValue] = React.useState('');
   const [replacing, setReplacing] = React.useState<string | null>(null);
   const [replacementValue, setReplacementValue] = React.useState('');
-  const [busy, setBusy] = React.useState(false);
+  const [busyWith, setBusyWith] = React.useState<{ kind: 'add' | 'replace' | 'remove'; name: string } | null>(null);
+  const busy = busyWith !== null;
   const connection = React.useSyncExternalStore(subscribeRuntimeEndpointChanged, getRuntimeUrlResolver, getRuntimeUrlResolver);
   const [typedOn, setTypedOn] = React.useState(connection);
   if (typedOn !== connection) {
@@ -78,18 +80,18 @@ export const EnvironmentVariablesEditor: React.FC<EnvironmentVariablesEditorProp
   const lacksValue = (value: string) => valueTooLong(value) || (kind === 'secret' && (value.trim() === '' || value.includes('\u0000')));
   const valueLimitText = t('settings.environment.editor.valueTooLong', { max: formatCount(limits.value) });
 
-  const run = async (action: () => Promise<boolean>): Promise<boolean> => {
-    setBusy(true);
+  const run = async (kind: 'add' | 'replace' | 'remove', name: string, action: () => Promise<boolean>): Promise<boolean> => {
+    setBusyWith({ kind, name });
     try {
       return await action();
     } finally {
-      setBusy(false);
+      setBusyWith(null);
     }
   };
 
   const handleAdd = async () => {
     if (!trimmedName || nameInvalid || lacksValue(newValue)) return;
-    if (await run(() => onSet(trimmedName, newValue, 'add'))) {
+    if (await run('add', trimmedName, () => onSet(trimmedName, newValue, 'add'))) {
       setNewName('');
       setNewValue('');
     }
@@ -97,7 +99,7 @@ export const EnvironmentVariablesEditor: React.FC<EnvironmentVariablesEditorProp
 
   const handleReplace = async (name: string) => {
     if (lacksValue(replacementValue)) return;
-    if (await run(() => onSet(name, replacementValue, 'replace'))) {
+    if (await run('replace', name, () => onSet(name, replacementValue, 'replace'))) {
       setReplacing(null);
       setReplacementValue('');
     }
@@ -143,10 +145,10 @@ export const EnvironmentVariablesEditor: React.FC<EnvironmentVariablesEditorProp
                       disabled={controlsDisabled}
                       className="h-8 min-w-0 max-w-[16rem] flex-1 font-mono text-xs"
                     />
-                    <Button type="submit" size="xs" disabled={controlsDisabled || lacksValue(replacementValue)} className="shrink-0 !font-normal">
-                      {t('settings.environment.editor.save')}
+                    <Button type="submit" aria-busy={busyWith?.kind === 'replace'} disabled={controlsDisabled || lacksValue(replacementValue)}>
+                      <ButtonFeedback state={busyWith?.kind === 'replace' ? 'pending' : null}>{t('settings.environment.editor.save')}</ButtonFeedback>
                     </Button>
-                    <Button type="button" variant="ghost" size="xs" onClick={cancelReplace} disabled={busy} className="shrink-0 !font-normal">
+                    <Button type="button" variant="ghost" onClick={cancelReplace} disabled={busy}>
                       {t('settings.common.actions.cancel')}
                     </Button>
                     {valueTooLong(replacementValue) ? (
@@ -174,15 +176,17 @@ export const EnvironmentVariablesEditor: React.FC<EnvironmentVariablesEditorProp
                     )}
                     <Button
                       type="button"
-                      variant="ghost"
-                      size="xs"
-                      onClick={() => void run(() => onRemove(name))}
+                      variant="destructive"
+                      size="icon"
+                      aria-busy={busyWith?.kind === 'remove' && busyWith.name === name}
+                      onClick={() => void run('remove', name, () => onRemove(name))}
                       disabled={controlsDisabled}
-                      className={SETTINGS_ICON_BUTTON_CLASS}
                       aria-label={t('settings.environment.editor.removeAria', { name })}
                       title={t('settings.environment.editor.remove')}
                     >
-                      <Icon name="delete-bin" className="h-3.5 w-3.5" />
+                      {busyWith?.kind === 'remove' && busyWith.name === name
+                        ? <Spinner className="size-3.5" />
+                        : <Icon name="delete-bin" className="size-3.5" />}
                     </Button>
                   </div>
                 )}
@@ -232,12 +236,13 @@ export const EnvironmentVariablesEditor: React.FC<EnvironmentVariablesEditorProp
               <Button
                 type="submit"
                 variant="outline"
-                size="xs"
+                aria-busy={busyWith?.kind === 'add'}
                 disabled={controlsDisabled || !trimmedName || nameInvalid || lacksValue(newValue)}
-                className="shrink-0 !font-normal"
               >
-                <Icon name="add" className="h-3.5 w-3.5" />
-                {t('settings.environment.editor.add')}
+                <ButtonFeedback state={busyWith?.kind === 'add' ? 'pending' : null}>
+                  <Icon name="add" className="size-3.5" />
+                  {t('settings.environment.editor.add')}
+                </ButtonFeedback>
               </Button>
             </div>
             {nameProblem ? (

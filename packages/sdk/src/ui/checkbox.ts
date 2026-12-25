@@ -23,7 +23,7 @@ const mountToggle = (
   node.setAttribute('role', role);
   const control = el('span', role === 'switch' ? 'oc-sdk-check-thumb' : 'oc-sdk-check-box');
   if (role === 'checkbox') {
-    control.append(icon('check', 12));
+    control.append(icon('check', 10));
   }
   const text = el('span', 'oc-sdk-check-text');
   const label = el('span', 'oc-sdk-check-label');

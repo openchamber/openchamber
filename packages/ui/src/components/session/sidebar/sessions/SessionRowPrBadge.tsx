@@ -31,7 +31,7 @@ export function SessionRowPrBadge({
         <button
           type="button"
           className={cn(
-            'inline-flex flex-shrink-0 items-center gap-1 rounded typography-micro text-muted-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default disabled:no-underline',
+            'inline-flex flex-shrink-0 items-center gap-1 rounded typography-micro text-muted-foreground enabled:hover:text-foreground oc-control-focus outline-none disabled:cursor-default',
           )}
           disabled={!primaryRef.url}
           aria-label={refBadgeLabel}

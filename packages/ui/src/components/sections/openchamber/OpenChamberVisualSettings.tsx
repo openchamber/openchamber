@@ -369,7 +369,7 @@ export const OpenChamberVisualSettings: React.FC<OpenChamberVisualSettingsProps>
                                                 aria-label={t('settings.openchamber.visual.field.customFontAria')}
                                                 spellCheck={false}
                                                 autoComplete="off"
-                                                className="h-8 basis-full rounded-md px-3"
+                                                className="basis-full"
                                             />
                                         ) : null}
                                     </SettingsStackedField>
@@ -413,7 +413,7 @@ export const OpenChamberVisualSettings: React.FC<OpenChamberVisualSettingsProps>
                                                 aria-label={t('settings.openchamber.visual.field.customFontAria')}
                                                 spellCheck={false}
                                                 autoComplete="off"
-                                                className="h-8 basis-full rounded-md px-3"
+                                                className="basis-full"
                                             />
                                         ) : null}
                                     </SettingsStackedField>

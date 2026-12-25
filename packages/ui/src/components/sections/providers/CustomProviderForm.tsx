@@ -14,7 +14,8 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/component
 import { SettingsInfoHint } from '@/components/sections/shared/SettingsInfoHint';
 import { ProviderLogo } from '@/components/ui/ProviderLogo';
 import { providerLogoSources } from '@/hooks/useProviderLogo';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
+import { BusyButton } from '@/components/sections/BusyButton';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Icon } from '@/components/icon/Icon';
@@ -285,7 +286,7 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
       >
         <p className={SETTINGS_HELPER_CLASS}>{t('settings.providers.page.custom.description')}</p>
         {canOpenSaved && onOpenSavedProvider && (
-          <Button type="button" size="xs" variant="outline" onClick={() => onOpenSavedProvider(savedId)}>
+          <Button type="button" size="sm" variant="outline" onClick={() => onOpenSavedProvider(savedId)}>
             {t('settings.sourceControl.actions.openProvider', { provider: savedId })}
           </Button>
         )}
@@ -304,7 +305,7 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
             value={form.providerID}
             onChange={(event) => setField('providerID', event.target.value)}
             placeholder={t('settings.providers.page.custom.field.providerID.placeholder')}
-            className="h-8 rounded-md px-3 font-mono text-xs"
+            className="font-mono text-xs"
             autoFocus={!isEdit}
             disabled={isEdit || busy}
             aria-invalid={Boolean(err.providerID)}
@@ -347,7 +348,6 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
             value={form.name}
             onChange={(event) => setField('name', event.target.value)}
             placeholder={t('settings.providers.page.custom.field.name.placeholder')}
-            className="h-8 rounded-md px-3"
             aria-invalid={Boolean(err.name)}
             aria-label={t('settings.providers.page.custom.field.name.label')}
           />
@@ -361,10 +361,9 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
           <div className="flex flex-wrap gap-1.5" role="group" aria-label={t('settings.providers.page.custom.field.icon.label')}>
             <Button
               type="button"
-              variant={form.icon === null ? 'chip' : 'ghost'}
+              variant="chip"
               size="icon"
-              className={cn(SETTINGS_ICON_BUTTON_CLASS, form.icon === null && 'text-foreground')}
-              aria-label={t('settings.providers.page.custom.field.icon.option.default')}
+                            aria-label={t('settings.providers.page.custom.field.icon.option.default')}
               title={t('settings.providers.page.custom.field.icon.option.default')}
               aria-pressed={form.icon === null}
               onClick={() => setForm((previous) => ({ ...previous, icon: null }))}
@@ -377,10 +376,9 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
               <Button
                 key={entry.id}
                 type="button"
-                variant={form.icon === entry.id ? 'chip' : 'ghost'}
+                variant="chip"
                 size="icon"
-                className={cn(SETTINGS_ICON_BUTTON_CLASS, form.icon === entry.id && 'text-foreground')}
-                aria-label={t(`settings.providers.page.custom.field.icon.option.${entry.id}`)}
+                                aria-label={t(`settings.providers.page.custom.field.icon.option.${entry.id}`)}
                 title={t(`settings.providers.page.custom.field.icon.option.${entry.id}`)}
                 aria-pressed={form.icon === entry.id}
                 onClick={() => setForm((previous) => ({ ...previous, icon: entry.id }))}
@@ -416,7 +414,7 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
             value={form.baseURL}
             onChange={(event) => setField('baseURL', event.target.value)}
             placeholder={t('settings.providers.page.custom.field.baseURL.placeholder')}
-            className="h-8 rounded-md px-3 font-mono text-xs"
+            className="font-mono text-xs"
             aria-invalid={Boolean(err.baseURL)}
             aria-label={t('settings.providers.page.custom.field.baseURL.label')}
           />
@@ -440,7 +438,7 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
                 ? t('settings.providers.page.custom.field.apiKey.editPlaceholder')
                 : t('settings.providers.page.custom.field.apiKey.placeholder')
             }
-            className="h-8 rounded-md px-3 font-mono text-xs"
+            className="font-mono text-xs"
             aria-invalid={Boolean(err.apiKey)}
             aria-label={t('settings.providers.page.custom.field.apiKey.label')}
           />
@@ -493,15 +491,15 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
             <Button
               type="button"
               variant="outline"
-              size="xs"
-              className="!font-normal"
+              size="sm"
               onClick={() => void discoverModels()}
               disabled={busy || discovering || unsupportedReference || !form.baseURL.trim()}
+              aria-busy={discovering}
             >
-              <Icon name="search" className="size-3.5" />
-              {discovering
-                ? t('settings.providers.page.custom.discovery.fetching')
-                : t('settings.providers.page.custom.discovery.fetch')}
+              <ButtonFeedback state={discovering ? 'pending' : null}>
+                <Icon name="search" className="size-3.5" />
+                {t('settings.providers.page.custom.discovery.fetch')}
+              </ButtonFeedback>
             </Button>
             <SettingsInfoHint>{t('settings.providers.page.custom.discovery.info')}</SettingsInfoHint>
           </div>
@@ -547,8 +545,7 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
         <Button
           type="button"
           variant="outline"
-          size="xs"
-          className="!font-normal"
+          size="sm"
           onClick={() => {
             const row = createModelRow();
             setForm((prev) => ({ ...prev, models: automaticPlaceholder ? [row] : [...prev.models, row] }));
@@ -577,7 +574,7 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
                     value={header.key}
                     onChange={(event) => setHeader(index, 'key', event.target.value)}
                     placeholder={t('settings.providers.page.custom.headers.keyPlaceholder')}
-                    className="mt-1 h-8 rounded-md px-3 font-mono text-xs"
+                    className="mt-1 font-mono text-xs"
                     aria-label={t('settings.providers.page.custom.headers.keyLabel')}
                   />
                   {headerErrors[index]?.key ? (
@@ -592,7 +589,7 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
                     value={header.value}
                     onChange={(event) => setHeader(index, 'value', event.target.value)}
                     placeholder={t('settings.providers.page.custom.headers.valuePlaceholder')}
-                    className="mt-1 h-8 rounded-md px-3 font-mono text-xs"
+                    className="mt-1 font-mono text-xs"
                     aria-label={t('settings.providers.page.custom.headers.valueLabel')}
                   />
                   {headerErrors[index]?.value ? (
@@ -623,8 +620,7 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
         <Button
           type="button"
           variant="outline"
-          size="xs"
-          className="!font-normal"
+          size="sm"
           onClick={() => {
             setForm((prev) => ({ ...prev, headers: [...prev.headers, createHeaderRow()] }));
             setHeaderErrors((prev) => [...prev, {}]);
@@ -635,9 +631,9 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
       </SettingsSection>
 
       {!remote && <Collapsible open={certificateOpen} onOpenChange={setCertificateOpen}>
-        <CollapsibleTrigger className="-mx-2 mt-8 w-auto justify-start gap-1.5">
+        <CollapsibleTrigger className="oc-control-focus focus-visible:ring-0 hover:bg-transparent [&_svg]:hover:text-foreground -mx-2 mt-8 w-auto justify-start gap-1.5">
           <span className={SETTINGS_SECTION_TITLE_CLASS}>{t('settings.providers.page.custom.tls.title')}</span>
-          <Icon name={certificateOpen ? 'arrow-up-s' : 'arrow-down-s'} className="h-4 w-4 text-muted-foreground" />
+          <Icon name="arrow-down-s" className={cn('size-4 text-muted-foreground transition-transform duration-150 motion-reduce:transition-none', !certificateOpen && '-rotate-90 rtl:rotate-90')} />
         </CollapsibleTrigger>
         <CollapsibleContent className={`${SETTINGS_FIELDS_STACK_CLASS} pt-3`}>
           <p className={SETTINGS_HELPER_CLASS}>{t('settings.providers.page.custom.tls.description')}</p>
@@ -649,7 +645,7 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
               value={form.tls?.cert ?? ''}
               onChange={(event) => setTls('cert', event.target.value)}
               placeholder={t('settings.providers.page.custom.tls.cert.placeholder')}
-              className="h-8 rounded-md px-3 font-mono text-xs"
+              className="font-mono text-xs"
               aria-invalid={Boolean(err.tlsCert)}
               aria-label={t('settings.providers.page.custom.tls.cert.label')}
             />
@@ -663,7 +659,7 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
               value={form.tls?.key ?? ''}
               onChange={(event) => setTls('key', event.target.value)}
               placeholder={t('settings.providers.page.custom.tls.key.placeholder')}
-              className="h-8 rounded-md px-3 font-mono text-xs"
+              className="font-mono text-xs"
               aria-invalid={Boolean(err.tlsKey)}
               aria-label={t('settings.providers.page.custom.tls.key.label')}
             />
@@ -678,7 +674,7 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
               value={form.tls?.passphrase ?? ''}
               onChange={(event) => setTls('passphrase', event.target.value)}
               placeholder={t('settings.providers.page.custom.tls.passphrase.placeholder')}
-              className="h-8 rounded-md px-3 font-mono text-xs"
+              className="font-mono text-xs"
               aria-label={t('settings.providers.page.custom.tls.passphrase.label')}
             />
           </SettingsStackedField>
@@ -687,29 +683,25 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
 
       <div className="flex flex-wrap items-center gap-2 py-4">
         {onCancel ? (
-          <Button type="button" variant="outline" size="xs" className="!font-normal" onClick={onCancel} disabled={busy}>
+          <Button type="button" variant="ghost" onClick={onCancel} disabled={busy}>
             {t('settings.providers.page.custom.actions.back')}
           </Button>
         ) : null}
         {onDisconnect ? (
-          <Button
+          <BusyButton
             type="button"
             variant="destructive"
-            size="xs"
-            className="!font-normal"
             onClick={() => void onDisconnect()}
-            disabled={busy}
+            busy={busy}
           >
             {t('settings.providers.page.actions.disconnect')}
-          </Button>
+          </BusyButton>
         ) : null}
-        <Button type="submit" size="xs" className="!font-normal" disabled={busy || unsupportedReference}>
-          {busy
-            ? t('settings.providers.page.actions.saving')
-            : isEdit
+        <BusyButton type="submit" busy={busy} pending={busy} disabled={unsupportedReference}>
+          {isEdit
               ? t('settings.providers.page.custom.actions.update')
               : t('settings.providers.page.custom.actions.save')}
-        </Button>
+        </BusyButton>
       </div>
     </form>
   );

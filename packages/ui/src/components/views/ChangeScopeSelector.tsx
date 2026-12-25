@@ -62,13 +62,13 @@ export const ChangeScopeSelector = React.memo<ChangeScopeSelectorProps>(({
                 <DropdownMenuTrigger asChild>
                     <button
                         type="button"
-                        className="flex h-7 min-w-0 items-center gap-1.5 rounded-md px-2 typography-ui-label font-semibold text-foreground outline-none hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring"
+                        className="oc-control-focus group flex h-7 min-w-0 items-center gap-1.5 rounded-md px-2 typography-ui-label font-medium text-foreground outline-none"
                         aria-label={t('diffView.scope.selectorAria')}
                     >
                         <span className="change-scope__label min-w-0 truncate whitespace-nowrap">
                             {currentLabel}{currentCount !== null && <span className="diff-toolbar__scope-count">: {currentCount}</span>}
                         </span>
-                        <Icon name="arrow-down-s" className="size-4 flex-shrink-0 opacity-60" />
+                        <Icon name="arrow-down-s" className="size-4 flex-shrink-0 text-muted-foreground transition-colors group-hover:text-foreground group-data-[popup-open]:text-foreground" />
                     </button>
                 </DropdownMenuTrigger>
             </HoverTooltip>

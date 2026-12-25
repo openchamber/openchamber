@@ -382,7 +382,7 @@ function VideoLimit({ limit, source, owner }: { limit: VideoPreviewLimit; source
       <bdi className="truncate">{name}</bdi>
       {limit.reason === 'size' ? t('filesView.artifact.media.tooLarge', { limit: formatArtifactSize(MAX_OPEN_FILE_BYTES) }) : t('filesView.error.previewUnavailable')}
       <Button type="button" variant="outline" size="sm" onClick={download}>
-        <Icon name="download" className="me-2 size-4" />
+        <Icon name="download" className="size-4" />
         {t('sidebarFilesTree.menu.download')}
       </Button>
     </span>

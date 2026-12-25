@@ -445,6 +445,37 @@ test('the panel uses the decline endpoint and disables both buttons until it res
     }
 });
 
+test('each status row keeps its own progress on the action that started it', async () => {
+    seedRuns([runOf('one'), runOf('two')]);
+    const originalFetch = globalThis.fetch;
+    const finish = new Map<string, () => void>();
+    const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+        const id = /workflows\/(one|two)\/(?:approve|decline)$/.exec(String(input))?.[1];
+        if (!id) return originalFetch(input, init);
+        await new Promise<void>((resolve) => { finish.set(id, resolve); });
+        return Response.json({});
+    });
+    try {
+        await act(async () => root.render(<ParityProviders sessionId={sessionId} directory={directory}>
+            <WorkStatusWorkflowsSection sessionId={sessionId} directory={directory} />
+        </ParityProviders>));
+        const actions = (label: string) => Array.from(host.querySelectorAll('button')).filter((button) => button.textContent === label);
+        const busy = (label: string) => actions(label).map((button) => button.getAttribute('aria-busy'));
+        // The newest run, two, is listed first.
+        await act(async () => actions("Don't run")[0]?.click());
+        await act(async () => actions('Run workflow')[1]?.click());
+        expect(busy("Don't run")).toEqual(['true', 'false']);
+        expect(busy('Run workflow')).toEqual(['false', 'true']);
+        await act(async () => finish.get('one')?.());
+        expect(busy("Don't run")).toEqual(['true', 'false']);
+        expect(busy('Run workflow')).toEqual(['false', 'false']);
+        expect(actions('Run workflow').map((button) => button.disabled)).toEqual([true, false]);
+    } finally {
+        finish.forEach((resolve) => resolve());
+        fetchSpy.mockRestore();
+    }
+});
+
 test('an open workflow question renders its markdown and keeps its line breaks', async () => {
     const { loadMarkdownRendererModule } = await import('@/components/chat/markdownRendererLoader');
     await loadMarkdownRendererModule();

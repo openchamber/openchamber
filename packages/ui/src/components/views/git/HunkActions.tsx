@@ -32,7 +32,7 @@ export const HunkActions = React.memo<HunkActionsProps>(function HunkActions({
         'pointer-events-auto transition-opacity',
         !(revealed || busyHunk?.index === index) && 'opacity-0 hover:opacity-100 has-[:focus-visible]:opacity-100 [@media(hover:none)]:opacity-100',
       )}>
-      <div className="flex items-center gap-0.5 rounded-full border border-[var(--interactive-border)]/45 bg-[var(--surface-background)]/95 px-1 py-0.5 shadow-sm backdrop-blur-md">
+      <div className="oc-surface-floating oc-glass-floating flex items-center gap-0.5 rounded-md p-0.5">
         {actions.map((action) => {
           const label = t(action === 'stage' ? 'diffView.hunk.stageTitle'
             : action === 'unstage' ? 'diffView.hunk.unstageTitle' : 'diffView.hunk.discardTitle', { index: index + 1 });
@@ -47,11 +47,12 @@ export const HunkActions = React.memo<HunkActionsProps>(function HunkActions({
                     variant="ghost"
                     size="xs"
                     className={cn(
-                      'rounded-full bg-transparent text-muted-foreground hover:bg-transparent hover:text-foreground',
-                      action === 'discard' && 'text-[var(--status-error)] hover:text-[var(--status-error)]',
+                      'w-6 px-0 has-[>svg]:px-0',
+                      action === 'discard' && 'text-[var(--error-text)] hover:text-[var(--error-text)]',
                       action === 'stage' && 'text-[var(--status-success)] hover:text-[var(--status-success)]',
                     )}
                     disabled={disabled || busyHunk !== null}
+                    aria-busy={busy}
                     aria-label={label}
                     onPointerDown={(event) => event.stopPropagation()}
                     onClick={(event) => {
@@ -60,7 +61,7 @@ export const HunkActions = React.memo<HunkActionsProps>(function HunkActions({
                     }}
                   >
                     <Icon name={busy ? 'loader-4' : action === 'stage' ? 'add' : 'arrow-go-back'}
-                      className={cn(action === 'stage' ? 'size-4' : 'size-3.5', busy && 'animate-spin')} />
+                      className={cn('size-3.5', busy && 'animate-spin')} />
                   </Button>
                 </span>
               </TooltipTrigger>

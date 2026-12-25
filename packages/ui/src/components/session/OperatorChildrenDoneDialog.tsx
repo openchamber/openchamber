@@ -30,7 +30,7 @@ export const OperatorChildrenDoneDialog = () => {
               : t('sessions.operatorChildren.done.descriptionMany', { count })}
           </DialogDescription>
         </DialogHeader>
-        <ul className="max-h-40 space-y-1 overflow-y-auto rounded-lg bg-[var(--surface-muted)] px-3 py-2 typography-meta text-[var(--surface-foreground)]">
+        <ul className="max-h-40 space-y-1 oc-tile overflow-y-auto rounded-lg px-3 py-2 typography-meta text-[var(--surface-foreground)]">
           {question?.titles.map((title, index) => (
             <li key={`${index}-${title}`} dir="auto" className="truncate">{title || t('sessions.sidebar.session.untitled')}</li>
           ))}

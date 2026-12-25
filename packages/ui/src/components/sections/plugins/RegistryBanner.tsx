@@ -1,7 +1,7 @@
 import React from 'react';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { toast } from '@/components/ui';
-import { Icon } from '@/components/icon/Icon';
+import { Banner } from '@/components/ui/banner';
 import { useI18n } from '@/lib/i18n';
 import { usePluginStore as usePluginsStore } from '@/hooks/usePluginPageStore';
 
@@ -42,31 +42,18 @@ export const RegistryBanner: React.FC<RegistryBannerProps> = ({ entryId, registr
     };
 
     return (
-      <div className="oc-tile rounded-md p-3 flex items-start gap-3">
-        <Icon
-          name="arrow-up"
-          className="h-5 w-5 text-[var(--status-success)] shrink-0 mt-0.5"
-        />
-        <div className="flex-1 min-w-0">
-          <p className="typography-label text-[var(--status-success)]">
-            {t('settings.plugins.registry.banner.updateAvailable.title')}
-          </p>
-          <p className="typography-micro text-muted-foreground mt-0.5">
-            {t('settings.plugins.registry.banner.updateAvailable.description', {
-              current,
-              latest,
-            })}
-          </p>
-        </div>
-        <Button
-          variant="default"
-          size="sm"
-          onClick={() => void handleUpdate()}
-          disabled={isUpdating}
-        >
-          {t('settings.plugins.registry.banner.updateAvailable.action', { latest })}
-        </Button>
-      </div>
+      <Banner
+        tone="success"
+        icon="arrow-up"
+        title={t('settings.plugins.registry.banner.updateAvailable.title')}
+        action={(
+          <Button variant="default" size="sm" onClick={() => void handleUpdate()} aria-busy={isUpdating} disabled={isUpdating}>
+            <ButtonFeedback state={isUpdating ? 'pending' : null}>{t('settings.plugins.registry.banner.updateAvailable.action', { latest })}</ButtonFeedback>
+          </Button>
+        )}
+      >
+        {t('settings.plugins.registry.banner.updateAvailable.description', { current, latest })}
+      </Banner>
     );
   }
 
@@ -74,24 +61,10 @@ export const RegistryBanner: React.FC<RegistryBannerProps> = ({ entryId, registr
   if (info.kind === 'git-ok') return null;
 
   if (info.kind === 'npm-network') {
-    return (
-      <div className="oc-tile rounded-md p-3 flex items-start gap-3">
-        <Icon
-          name="cloud-off"
-          className="h-5 w-5 text-muted-foreground shrink-0 mt-0.5"
-        />
-        <div className="flex-1 min-w-0">
-          <p className="typography-micro text-muted-foreground">
-            {t('settings.plugins.registry.badge.network.tooltip')}
-          </p>
-        </div>
-      </div>
-    );
+    return <Banner icon="cloud-off">{t('settings.plugins.registry.badge.network.tooltip')}</Banner>;
   }
 
   const isWarning = info.kind === 'path-unreadable';
-  const colorVar = isWarning ? 'var(--status-warning)' : 'var(--status-error)';
-  const iconName = isWarning ? 'alert' : 'error-warning';
 
   const description = (() => {
     switch (info.kind) {
@@ -109,20 +82,8 @@ export const RegistryBanner: React.FC<RegistryBannerProps> = ({ entryId, registr
   })();
 
   return (
-    <div className="oc-tile rounded-md p-3 flex items-start gap-3">
-      <Icon
-        name={iconName}
-        className="h-5 w-5 shrink-0 mt-0.5"
-        style={{ color: colorVar }}
-      />
-      <div className="flex-1 min-w-0">
-        <p className="typography-label" style={{ color: colorVar }}>
-          {t('settings.plugins.registry.banner.invalid.title')}
-        </p>
-        <p className="typography-micro text-muted-foreground mt-0.5">
-          {description}
-        </p>
-      </div>
-    </div>
+    <Banner tone={isWarning ? 'warning' : 'error'} title={t('settings.plugins.registry.banner.invalid.title')}>
+      {description}
+    </Banner>
   );
 };

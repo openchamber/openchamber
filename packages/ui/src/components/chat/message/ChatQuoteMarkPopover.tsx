@@ -23,7 +23,7 @@ const POPOVER_GAP_PX = 8;
 const VIEWPORT_MARGIN_PX = 12;
 const PLACE_BELOW_THRESHOLD_PX = 140;
 
-const ACTION_CLASS = 'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-[var(--interactive-hover)] hover:text-foreground';
+const ACTION_CLASS = 'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-foreground focus-visible:text-foreground';
 
 export interface ChatQuoteMarkPopoverProps {
     ref?: React.Ref<HTMLDivElement>;
@@ -144,7 +144,7 @@ export function ChatQuoteMarkPopover({
                         panelKey={fieldKey}
                         showFailureToast={false}
                         onTranscript={(text) => setDraft((current) => appendInlineText(current, text))}
-                        buttonClassName={cn(buttonVariants({ variant: 'ghost', size: 'icon' }), 'rounded-full focus-visible:bg-interactive-hover')}
+                        buttonClassName={cn(buttonVariants({ variant: 'ghost', size: 'icon' }), 'rounded-full')}
                     />
                 </div>
                 <HoverTooltip label={t('chat.textSelection.comment.save')}>
@@ -153,7 +153,7 @@ export function ChatQuoteMarkPopover({
                         onClick={save}
                         disabled={dictating}
                         className={cn(
-                            'col-start-3 mb-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--primary-base)] text-[var(--primary-foreground)] transition-opacity duration-150 hover:opacity-90 disabled:opacity-50',
+                            'col-start-3 mb-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--primary-base)] text-[var(--primary-foreground)] transition-opacity duration-150 enabled:hover:opacity-90 disabled:opacity-50',
                             commentSendRow(dictating, stacked),
                         )}
                         aria-label={t('chat.textSelection.comment.save')}

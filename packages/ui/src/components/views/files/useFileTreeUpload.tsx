@@ -10,7 +10,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import { isFilesystemError } from '@/lib/api/files-errors';
 import { notifyFileContentInvalidated } from '@/lib/fileContentInvalidation';
@@ -220,7 +220,7 @@ export const useFileTreeUpload = ({ root, refreshDirectory }: FileTreeUploadOpti
             ))}
           </ScrollableOverlay>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setUploadConflicts(null)} disabled={uploadingDirectory !== null}>
+            <Button variant="ghost" onClick={() => setUploadConflicts(null)} disabled={uploadingDirectory !== null}>
               {t('sidebarFilesTree.dialog.cancel')}
             </Button>
             <Button
@@ -233,8 +233,9 @@ export const useFileTreeUpload = ({ root, refreshDirectory }: FileTreeUploadOpti
                 void uploadFiles(uploadConflicts.directory, uploadConflicts.files, true);
               }}
               disabled={uploadingDirectory !== null}
+              aria-busy={uploadingDirectory !== null}
             >
-              {t('sidebarFilesTree.dialog.uploadConflicts.replace')}
+              <ButtonFeedback state={uploadingDirectory !== null ? 'pending' : null}>{t('sidebarFilesTree.dialog.uploadConflicts.replace')}</ButtonFeedback>
             </Button>
           </DialogFooter>
         </DialogContent>

@@ -1,6 +1,7 @@
 import React from 'react';
 
-import { Button } from '@/components/ui/button';
+import { Banner } from '@/components/ui/banner';
+import { BusyButton } from '@/components/sections/BusyButton';
 import { toast } from '@/components/ui';
 import { useI18n } from '@/lib/i18n';
 import { loadGuestCatalog } from '@/lib/guests/load-catalog';
@@ -19,13 +20,13 @@ export const OpenCodePluginBanner: React.FC<OpenCodePluginBannerProps> = ({ gues
   const [adding, setAdding] = React.useState(false);
 
   if (notice.kind === 'added') {
-    return <p className="rounded-lg bg-[var(--status-info)]/10 p-3 typography-meta text-[var(--status-info)]">{t('settings.extensions.opencodePlugin.added', { path: notice.path })}</p>;
+    return <Banner tone="info">{t('settings.extensions.opencodePlugin.added', { path: notice.path })}</Banner>;
   }
   if (notice.kind === 'inGlobalConfig') {
-    return <p className="rounded-lg bg-[var(--status-info)]/10 p-3 typography-meta text-[var(--status-info)]">{t('settings.extensions.opencodePlugin.inGlobal', { path: notice.path })}</p>;
+    return <Banner tone="info">{t('settings.extensions.opencodePlugin.inGlobal', { path: notice.path })}</Banner>;
   }
   if (notice.kind === 'remote') {
-    return <p className="rounded-lg bg-[var(--status-info)]/10 p-3 typography-meta text-[var(--status-info)]">{t('settings.extensions.opencodePlugin.remote')}</p>;
+    return <Banner tone="info">{t('settings.extensions.opencodePlugin.remote')}</Banner>;
   }
 
   const add = async () => {
@@ -43,22 +44,24 @@ export const OpenCodePluginBanner: React.FC<OpenCodePluginBannerProps> = ({ gues
   };
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[var(--status-info)]/10 p-3">
-      <span className="typography-meta min-w-0 flex-1 basis-64 text-[var(--status-info)]">
-        {notice.delivery === 'none'
-          ? t('settings.extensions.opencodePlugin.external')
-          : t('settings.extensions.opencodePlugin.ownConfig')}
-      </span>
-      <Button
-        type="button"
-        size="sm"
-        className="ms-auto"
-        disabled={busy || adding}
-        aria-label={t('settings.extensions.opencodePlugin.addToGlobal.aria', { name: guest.name })}
-        onClick={() => void add()}
-      >
-        {t('settings.extensions.opencodePlugin.addToGlobal')}
-      </Button>
-    </div>
+    <Banner
+      tone="info"
+      action={(
+        <BusyButton
+          type="button"
+          size="sm"
+          busy={adding}
+          disabled={busy}
+          aria-label={t('settings.extensions.opencodePlugin.addToGlobal.aria', { name: guest.name })}
+          onClick={() => void add()}
+        >
+          {t('settings.extensions.opencodePlugin.addToGlobal')}
+        </BusyButton>
+      )}
+    >
+      {notice.delivery === 'none'
+        ? t('settings.extensions.opencodePlugin.external')
+        : t('settings.extensions.opencodePlugin.ownConfig')}
+    </Banner>
   );
 };

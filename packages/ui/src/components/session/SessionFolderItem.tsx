@@ -136,7 +136,7 @@ const SessionFolderItemBase = <TSessionNode,>({
         className={cn(
           'group/folder relative flex items-center justify-between gap-1.5 py-1 min-w-0 rounded-md',
           'cursor-pointer',
-          isDropTarget && 'bg-primary/10 ring-1 ring-inset ring-primary/30',
+          isDropTarget && 'bg-interactive-selection',
         )}
         onClick={!toggleable ? undefined : (event) => {
           // SAFETY: this handler is attached to the div rendered directly above.
@@ -160,15 +160,20 @@ const SessionFolderItemBase = <TSessionNode,>({
           : t('sessions.sidebar.folderItem.collapseAria', { folderName: folder.name })}
       >
         <div className={cn(
-          'min-w-0 flex items-center gap-0.5 flex-1',
-          archivedBucket
-            ? (alwaysShowActions ? 'pe-7' : 'group-hover/folder:pe-7 group-has-[:focus-visible]/folder:pe-7')
-            : (alwaysShowActions ? 'pe-20' : 'group-hover/folder:pe-20 group-has-[:focus-visible]/folder:pe-20'),
+          '@container min-w-0 flex-1',
+          alwaysShowActions
+            ? (archivedBucket ? 'pe-7' : 'pe-20')
+            : (archivedBucket ? '[--oc-actions-reserve:1.75rem]' : '[--oc-actions-reserve:5rem]'),
+        )}>
+        <div className={cn(
+          'min-w-0 flex items-center gap-0.5',
+          !alwaysShowActions && !renaming
+            && 'group-hover/folder:oc-actions-mask group-has-[:focus-visible]/folder:oc-actions-mask',
         )}>
           {canExpand
             ? <FileTreeChevron expanded={!isCollapsed} />
             : <span aria-hidden className="size-3.5 flex-shrink-0" />}
-          <Icon name={folderIconName} className={cn('mx-px h-3 w-3 flex-shrink-0', isDropTarget ? 'text-primary' : 'text-muted-foreground')} />
+          <Icon name={folderIconName} className={cn('mx-px h-3 w-3 flex-shrink-0', isDropTarget ? 'text-interactive-selection-foreground' : 'text-muted-foreground')} />
 
           {renaming ? (
             <form
@@ -228,7 +233,7 @@ const SessionFolderItemBase = <TSessionNode,>({
             <div className="min-w-0 flex items-center gap-1.5 flex-1">
               <Tooltip>
                 <TooltipTrigger asChild>
-                  <span className={cn('typography-ui-label font-medium truncate', isDropTarget ? 'text-primary' : 'oc-group-label')}>
+                  <span className={cn('typography-ui-label font-medium truncate', isDropTarget ? 'text-interactive-selection-foreground' : 'oc-group-label')}>
                     {displayName ?? folder.name}
                   </span>
                 </TooltipTrigger>
@@ -236,7 +241,7 @@ const SessionFolderItemBase = <TSessionNode,>({
                   {displayName ?? folder.name}
                 </TooltipContent>
               </Tooltip>
-              <span className="typography-micro text-muted-foreground flex-shrink-0">
+              <span className="typography-micro tabular-nums text-muted-foreground flex-shrink-0">
                 • {memberCount ?? sessions.length}
               </span>
               {projectLabel ? <span className="min-w-0 truncate typography-micro text-muted-foreground">{projectLabel}</span> : null}
@@ -245,7 +250,7 @@ const SessionFolderItemBase = <TSessionNode,>({
               ) : null}
             </div>
           )}
-
+        </div>
         </div>
 
         {!renaming ? (
@@ -265,7 +270,7 @@ const SessionFolderItemBase = <TSessionNode,>({
                     event.stopPropagation();
                     onNewSession();
                   }}
-                  className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:text-foreground hover:bg-interactive-hover/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:text-foreground oc-control-focus outline-none"
                   aria-label={t('sessions.sidebar.folderItem.newSessionAria', { folderName: folder.name })}
                   title={t('sessions.sidebar.project.actions.newSession')}
                 >
@@ -279,7 +284,7 @@ const SessionFolderItemBase = <TSessionNode,>({
                     event.stopPropagation();
                     handleStartRename();
                   }}
-                  className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:text-foreground hover:bg-interactive-hover/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:text-foreground oc-control-focus outline-none"
                   aria-label={t('sessions.sidebar.folderItem.renameAria', { folderName: folder.name })}
                 >
                   <Icon name="pencil-ai" className="h-3 w-3" />
@@ -291,7 +296,7 @@ const SessionFolderItemBase = <TSessionNode,>({
                   event.stopPropagation();
                   onDelete();
                 }}
-                className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:text-destructive hover:bg-interactive-hover/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:text-destructive oc-control-focus outline-none"
                 aria-label={archivedBucket
                   ? t('sessions.sidebar.folderItem.deleteArchivedInFolderAria', { folderName: folder.name })
                   : t('sessions.sidebar.folderItem.deleteFolderAria', { folderName: folder.name })}

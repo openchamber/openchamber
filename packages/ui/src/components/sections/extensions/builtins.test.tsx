@@ -222,19 +222,19 @@ describe('built-in extension settings', () => {
     };
     await open();
     expect(container.querySelector('input[aria-label="Token"]')?.getAttribute('type')).toBe('password');
-    const compact = () => container.querySelector<HTMLElement>('[role="button"][aria-pressed]');
+    const compact = () => container.querySelector<HTMLElement>('[role="switch"][aria-label="Compact cards"]');
     await act(async () => { compact()?.click(); });
     expect(requests).toContain('PATCH /api/guests/third-party/settings');
     await render(null);
     useGuestOauthStore.getState().resetForRuntimeSwitch();
     await open();
-    expect(compact()?.getAttribute('aria-pressed')).toBe('true');
+    expect(compact()?.getAttribute('aria-checked')).toBe('true');
     let finish: (() => void) | undefined;
     pendingSave = new Promise<void>((resolve) => { finish = resolve; });
     await act(async () => { compact()?.click(); });
     await act(async () => { compact()?.click(); });
     await act(async () => { finish?.(); });
-    expect(compact()?.getAttribute('aria-pressed')).toBe('true');
+    expect(compact()?.getAttribute('aria-checked')).toBe('true');
     expect(requests.filter((request) => request.startsWith('PATCH '))).toHaveLength(3);
   });
 
@@ -258,7 +258,7 @@ describe('built-in extension settings', () => {
     await act(async () => { [...container.querySelectorAll('button')].find((entry) => entry.textContent?.includes('Third-party'))?.click(); });
     let finish: (() => void) | undefined;
     pendingSave = new Promise<void>((resolve) => { finish = resolve; });
-    const compact = () => container.querySelector<HTMLElement>('[role="button"][aria-pressed]');
+    const compact = () => container.querySelector<HTMLElement>('[role="switch"][aria-label="Compact cards"]');
     await act(async () => { compact()?.click(); });
     await act(async () => { compact()?.click(); });
     const error = spyOn(toast, 'error').mockImplementation(() => '');

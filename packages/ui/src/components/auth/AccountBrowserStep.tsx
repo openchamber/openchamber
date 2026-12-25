@@ -30,7 +30,7 @@ const CodePanel: React.FC<{ view: Extract<BrowserStepView, { kind: 'code' }> }> 
       <p className="typography-meta text-muted-foreground">{t('sessionAuth.account.browser.description')}</p>
       {qr ? <img src={qr} alt={t('sessionAuth.account.browser.qrAlt')} className="size-44 rounded-md bg-white p-1" /> : null}
       <p className="typography-micro text-muted-foreground">{t('sessionAuth.account.browser.codeLabel')}</p>
-      <code className="select-all rounded-md border border-[var(--interactive-border)] bg-[var(--surface-elevated)] px-3 py-1.5 font-mono text-lg tracking-widest text-foreground">
+      <code className="select-all oc-tile rounded-md px-3 py-1.5 font-mono text-lg tracking-widest text-foreground">
         {view.code}
       </code>
       <p className="typography-micro text-muted-foreground">
@@ -54,7 +54,7 @@ export const AccountBrowserStep: React.FC<{ step: Step; tunnel: boolean }> = ({ 
       ) : null}
       {view.kind === 'code' ? <CodePanel view={view} /> : null}
       {view.kind === 'problem' ? (
-        <p role="alert" className="typography-meta text-center text-destructive">{t(problemKey(view.reason, tunnel))}</p>
+        <p role="alert" className="typography-meta text-center text-[var(--error-text)]">{t(problemKey(view.reason, tunnel))}</p>
       ) : null}
       <div className="flex gap-2">
         {view.kind === 'problem' ? (

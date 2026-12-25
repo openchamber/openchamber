@@ -2,7 +2,8 @@ import { rankByQuery } from '@/lib/search/fuzzySearch';
 import { SettingsProjectSelector } from '@/components/sections/shared/SettingsProjectSelector';
 import React from 'react';
 
-import { Button } from '@/components/ui/button';
+import { Banner } from '@/components/ui/banner';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { SettingsPageLayout } from '@/components/sections/shared/SettingsPageLayout';
@@ -60,8 +61,8 @@ const SourceCard: React.FC<{
       onClick={onSelect}
       aria-pressed={isActive}
       className={cn(
-        'oc-tile w-full min-h-24 text-start rounded-lg p-3.5 flex gap-3 items-start',
-        'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+        'oc-tile w-full min-h-24 text-start rounded-[var(--oc-radius-tile)] p-3.5 flex gap-3 items-start',
+        'oc-control-focus outline-none',
         isActive
           ? 'bg-interactive-selection text-interactive-selection-foreground'
           : 'oc-tile-hover'
@@ -409,14 +410,10 @@ const CatalogContent: React.FC = () => {
 
         {lastCatalogError && (
           <SettingsSection>
-            <div className="rounded-lg bg-[var(--status-error-background)] px-4 py-3">
-              <div className="typography-ui-label font-medium text-[var(--status-error)]">{t('settings.skills.catalog.page.error.catalogTitle')}</div>
-              <div className="typography-meta text-[var(--status-error)]/80 mt-1">{lastCatalogError.message}</div>
-              {lastCatalogError.kind === 'authRequired' && isCustomSource && (
+            <Banner tone="error" title={t('settings.skills.catalog.page.error.catalogTitle')} action={lastCatalogError.kind === 'authRequired' && isCustomSource ? (
                 <Button
                   variant="outline"
                   size="sm"
-                  className="mt-2"
                   onClick={() => {
                     setEditingCatalogId(selectedSourceId);
                     setCatalogDialogOpen(true);
@@ -424,8 +421,9 @@ const CatalogContent: React.FC = () => {
                 >
                   {t('settings.skills.catalog.page.actions.editCatalog')}
                 </Button>
-              )}
-            </div>
+              ) : null}>
+              {lastCatalogError.message}
+            </Banner>
           </SettingsSection>
         )}
 
@@ -442,8 +440,8 @@ const CatalogContent: React.FC = () => {
             <div className="flex items-center gap-1 shrink-0">
               <Button
                 variant="ghost"
-                size="xs"
-                className="!font-normal h-6 w-6 px-0"
+                size="icon"
+                className="size-6"
                 onClick={() => {
                   if (selectedSourceId && !isSearching) {
                     void loadSource(selectedSourceId, { refresh: true });
@@ -459,8 +457,8 @@ const CatalogContent: React.FC = () => {
               {isCustomSource && !isSearching && (
                 <Button
                   variant="ghost"
-                  size="xs"
-                  className="!font-normal h-6 w-6 px-0"
+                  size="icon"
+                  className="size-6"
                   onClick={() => {
                     setEditingCatalogId(selectedSourceId);
                     setCatalogDialogOpen(true);
@@ -472,9 +470,9 @@ const CatalogContent: React.FC = () => {
               )}
               {isCustomSource && !isSearching && (
                 <Button
-                  variant="ghost"
-                  size="xs"
-                  className="!font-normal h-6 w-6 px-0 text-[var(--status-error)] hover:text-[var(--status-error)]"
+                  variant="destructive"
+                  size="icon"
+                  className="size-6"
                   onClick={() => setIsRemoveCatalogDialogOpen(true)}
                   disabled={isRemovingCatalog}
                   title={t('settings.skills.catalog.page.actions.removeCatalogTitle')}
@@ -505,12 +503,12 @@ const CatalogContent: React.FC = () => {
                     {t('settings.skills.catalog.installFromRepo.selectedCount', { selected: selectedItems.length, total: selectableItems.length })}
                   </span>
                   {selectedToInstall.length > 0 && (
-                    <Button size="xs" onClick={() => openInstallDialog(selectedToInstall)}>
+                    <Button size="sm" onClick={() => openInstallDialog(selectedToInstall)}>
                       {t('settings.skills.catalog.installFromRepo.actions.installSelected')}
                     </Button>
                   )}
                   {selectedToUninstall.length > 0 && (
-                    <Button size="xs" variant="destructive" onClick={() => setUninstallItems(selectedToUninstall)}>
+                    <Button size="sm" variant="destructive" onClick={() => setUninstallItems(selectedToUninstall)}>
                       {t('settings.skills.catalog.page.actions.delete')}
                     </Button>
                   )}
@@ -602,8 +600,8 @@ const CatalogContent: React.FC = () => {
                           {skillUrl && (
                             <Button
                               variant="ghost"
-                              size="xs"
-                              className="!font-normal h-6 w-6 px-0"
+                              size="icon"
+                              className="size-6"
                               onClick={() => window.open(skillUrl, '_blank', 'noreferrer')}
                               title={t('settings.skills.catalog.page.skill.viewOnGithub')}
                             >
@@ -612,9 +610,9 @@ const CatalogContent: React.FC = () => {
                           )}
                           {installed ? (
                             <Button
-                              variant="ghost"
-                              size="xs"
-                              className="!font-normal h-7 w-7 px-0 text-[var(--status-success)] hover:text-[var(--status-error)]"
+                              variant="destructive"
+                              size="icon"
+                              className="size-7 text-[var(--status-success)]"
                               onClick={() => setUninstallItems([item])}
                               disabled={!installedScope || !item.installed?.source}
                               title={t('settings.skills.sidebar.deleteDialog.title')}
@@ -624,8 +622,7 @@ const CatalogContent: React.FC = () => {
                           ) : (
                             <Button
                               variant="outline"
-                              size="xs"
-                              className="!font-normal"
+                              size="sm"
                               disabled={!item.installable}
                               onClick={() => {
                                 openInstallDialog([item]);
@@ -658,11 +655,11 @@ const CatalogContent: React.FC = () => {
               </DialogDescription>
             </DialogHeader>
             <DialogFooter>
-              <Button size="sm" variant="ghost" onClick={() => setUninstallItems([])} disabled={isUninstalling}>
+              <Button variant="ghost" onClick={() => setUninstallItems([])} disabled={isUninstalling}>
                 {t('settings.common.actions.cancel')}
               </Button>
-              <Button size="sm" variant="destructive" onClick={() => void uninstallSelectedSkill()} disabled={isUninstalling}>
-                {t('settings.common.actions.delete')}
+              <Button variant="destructive-confirm" onClick={() => void uninstallSelectedSkill()} aria-busy={isUninstalling} disabled={isUninstalling}>
+                <ButtonFeedback state={isUninstalling ? 'pending' : null}>{t('settings.common.actions.delete')}</ButtonFeedback>
               </Button>
             </DialogFooter>
           </DialogContent>
@@ -683,15 +680,14 @@ const CatalogContent: React.FC = () => {
             </DialogHeader>
             <DialogFooter>
               <Button
-                size="sm"
                 variant="ghost"
                 onClick={() => setIsRemoveCatalogDialogOpen(false)}
                 disabled={isRemovingCatalog}
               >
                 {t('settings.common.actions.cancel')}
               </Button>
-              <Button size="sm" variant="destructive" onClick={() => void removeSelectedCatalog()} disabled={isRemovingCatalog}>
-                {t('settings.skills.catalog.page.actions.removeCatalog')}
+              <Button variant="destructive-confirm" onClick={() => void removeSelectedCatalog()} aria-busy={isRemovingCatalog} disabled={isRemovingCatalog}>
+                <ButtonFeedback state={isRemovingCatalog ? 'pending' : null}>{t('settings.skills.catalog.page.actions.removeCatalog')}</ButtonFeedback>
               </Button>
             </DialogFooter>
           </DialogContent>

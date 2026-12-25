@@ -29,7 +29,7 @@ host.onReady((context) => {
   });
   const go = mountButton(strip, {
     label: 'Go',
-    size: 'sm',
+    variant: 'outline',
     onClick: () => {
       if (!url.trim()) return;
       go.update({ loading: true });

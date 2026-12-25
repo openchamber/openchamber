@@ -1,5 +1,5 @@
 import React from 'react';
-import { Button } from './button';
+import { Button, ButtonFeedback } from './button';
 import { Card, CardContent, CardHeader, CardTitle } from './card';
 import { copyTextToClipboard } from '@/lib/clipboard';
 import { useI18n } from '@/lib/i18n';
@@ -34,6 +34,8 @@ interface InnerErrorBoundaryProps extends ErrorBoundaryProps {
 }
 
 class InnerErrorBoundary extends React.Component<InnerErrorBoundaryProps, ErrorBoundaryState> {
+  copiedTimer: number | undefined;
+
   constructor(props: InnerErrorBoundaryProps) {
     super(props);
     this.state = { hasError: false };
@@ -47,6 +49,10 @@ class InnerErrorBoundary extends React.Component<InnerErrorBoundaryProps, ErrorB
     this.setState({ error, errorInfo, copied: false });
 
     console.error('Error caught by boundary:', error, errorInfo);
+  }
+
+  componentWillUnmount() {
+    window.clearTimeout(this.copiedTimer);
   }
 
   handleReset = () => {
@@ -63,7 +69,8 @@ class InnerErrorBoundary extends React.Component<InnerErrorBoundaryProps, ErrorB
     const result = await copyTextToClipboard(payload);
     if (result.ok) {
       this.setState({ copied: true });
-      window.setTimeout(() => {
+      window.clearTimeout(this.copiedTimer);
+      this.copiedTimer = window.setTimeout(() => {
         this.setState((prev) => (prev.copied ? { copied: false } : null));
       }, 1500);
     }
@@ -81,8 +88,8 @@ class InnerErrorBoundary extends React.Component<InnerErrorBoundaryProps, ErrorB
         <div className="p-4 flex items-center justify-center min-h-screen">
           <Card className="w-full max-w-md">
             <CardHeader className="text-center">
-              <CardTitle className="flex items-center justify-center gap-2 text-destructive">
-                <Icon name="error-warning" className="h-5 w-5" />
+              <CardTitle className="flex items-center justify-center gap-2">
+                <Icon name="error-warning" className="h-5 w-5 text-[var(--status-error)]" />
                 {strings.title}
               </CardTitle>
             </CardHeader>
@@ -92,8 +99,8 @@ class InnerErrorBoundary extends React.Component<InnerErrorBoundaryProps, ErrorB
               </p>
 
               {this.state.error && (
-                <details className="text-xs font-mono bg-muted p-3 rounded">
-                  <DisclosureSummary className="hover:bg-interactive-hover/80">{strings.detailsSummary}</DisclosureSummary>
+                <details className="oc-tile rounded-md p-3 font-mono text-xs">
+                  <DisclosureSummary className="text-muted-foreground transition-colors hover:text-foreground">{strings.detailsSummary}</DisclosureSummary>
                   <pre dir="ltr" className="mt-2 max-h-48 overflow-auto">
                     {this.state.error.toString()}
                     {this.state.errorInfo?.componentStack ? `\n\n${strings.componentStackLabel}${this.state.errorInfo.componentStack}` : ''}
@@ -103,12 +110,13 @@ class InnerErrorBoundary extends React.Component<InnerErrorBoundaryProps, ErrorB
 
               <div className="flex gap-2">
                 <Button onClick={this.handleReset} variant="outline" className="flex-1">
-                  <Icon name="restart" className="h-4 w-4 me-2" />
+                  <Icon name="restart" className="size-4" />
                   {strings.tryAgain}
                 </Button>
                 <Button onClick={this.handleCopy} variant="outline" className="flex-1">
-                  {this.state.copied ? strings.copied : strings.copy}
+                  <ButtonFeedback state={this.state.copied ? 'success' : null}>{strings.copy}</ButtonFeedback>
                 </Button>
+                <span role="status" className="sr-only">{this.state.copied ? strings.copied : null}</span>
               </div>
             </CardContent>
           </Card>

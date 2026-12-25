@@ -1,7 +1,8 @@
 import React from 'react';
 import { toast } from '@/components/ui';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { StableLabel } from '@/components/ui/StableLabel';
 import { Icon } from '@/components/icon/Icon';
 import {
   cancelPasskeyCeremony,
@@ -227,23 +228,23 @@ export const PasskeySettings: React.FC = () => {
         <SettingsFieldRow label={t('settings.openchamber.passkeys.field.currentDevice')}>
           <Button
             type="button"
-            variant={isRegistering ? 'secondary' : 'outline'}
-            size="xs"
+            variant="outline"
             onClick={() => void handleRegisterPasskey()}
             disabled={isLoading || isResetting}
-            className="!font-normal"
           >
-            {isRegistering ? t('settings.openchamber.passkeys.actions.cancelSetup') : t('settings.openchamber.passkeys.actions.add')}
+            <StableLabel
+              value={t(isRegistering ? 'settings.openchamber.passkeys.actions.cancelSetup' : 'settings.openchamber.passkeys.actions.add')}
+              variants={[t('settings.openchamber.passkeys.actions.add'), t('settings.openchamber.passkeys.actions.cancelSetup')]}
+            />
           </Button>
           <Button
             type="button"
-            variant="ghost"
-            size="xs"
+            variant="destructive"
             onClick={() => void handleResetAllAuth()}
             disabled={isLoading || isRegistering || isResetting}
-            className="!font-normal text-muted-foreground hover:text-foreground"
+            aria-busy={isResetting}
           >
-            {isResetting ? t('settings.openchamber.passkeys.actions.signingOut') : t('settings.openchamber.passkeys.actions.signOutEverywhere')}
+            <ButtonFeedback state={isResetting ? 'pending' : null}>{t('settings.openchamber.passkeys.actions.signOutEverywhere')}</ButtonFeedback>
           </Button>
         </SettingsFieldRow>
 
@@ -311,25 +312,24 @@ export const PasskeySettings: React.FC = () => {
                       <Button
                         type="button"
                         variant="ghost"
-                        size="xs"
+                        size="sm"
                         onClick={() => startRenamePasskey(passkey)}
                         disabled={isRenaming}
                         aria-label={t('settings.openchamber.passkeys.actions.rename')}
                         title={t('settings.openchamber.passkeys.actions.rename')}
-                        className="!font-normal text-muted-foreground hover:text-foreground"
                       >
                         <Icon name="pencil" className="h-3.5 w-3.5" />
                       </Button>
                     )}
                     <Button
                       type="button"
-                      variant="ghost"
-                      size="xs"
+                      variant="destructive"
+                      size="sm"
                       onClick={() => void handleRevokePasskey(passkey.id)}
                       disabled={revokingId === passkey.id}
-                      className="!font-normal text-muted-foreground hover:text-foreground"
+                      aria-busy={revokingId === passkey.id}
                     >
-                      {revokingId === passkey.id ? t('settings.openchamber.passkeys.actions.removing') : t('settings.common.actions.delete')}
+                      <ButtonFeedback state={revokingId === passkey.id ? 'pending' : null}>{t('settings.common.actions.delete')}</ButtonFeedback>
                     </Button>
                   </div>
                 </SettingsFieldRow>

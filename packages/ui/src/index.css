@@ -2940,6 +2940,31 @@ html.desktop-runtime .markdown-content [data-openchamber-file-link="true"] {
   display: none;
 }
 
+/* The open tab: a neutral step above the header, lit along its top edge. The
+   scroller clips anything outside the tab, so the lift is drawn inside it.
+   Built-in themes set their own tone and title colour in lib/theme/themeLook.ts;
+   the title is read from the same variable, so theirs wins. */
+.session-tab-raised {
+  --interactive-selection-foreground: var(--surface-foreground);
+  color: var(--interactive-selection-foreground);
+  background-color: color-mix(in srgb, var(--surface-foreground) 7%, transparent);
+  box-shadow:
+    inset 0 0.5px 0 0 rgb(255 255 255 / 0.55),
+    inset 0 0 0 0.5px color-mix(in srgb, var(--surface-foreground) 7%, transparent);
+}
+.dark .session-tab-raised {
+  background-color: color-mix(in srgb, var(--surface-foreground) 12%, transparent);
+  box-shadow:
+    inset 0 0.5px 0 0 rgb(255 255 255 / 0.12),
+    inset 0 0 0 0.5px color-mix(in srgb, var(--surface-foreground) 5%, transparent);
+}
+@media (forced-colors: active) {
+  .session-tab-raised {
+    outline: 1px solid Highlight;
+    outline-offset: -1px;
+  }
+}
+
 /* Header session tabs scroller: never show a scrollbar (it shifts the header
    content vertically); overflow is communicated by the edge fades. */
 .session-tabs-scroll {

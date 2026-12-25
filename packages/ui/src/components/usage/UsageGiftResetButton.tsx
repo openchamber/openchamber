@@ -100,8 +100,8 @@ export const UsageGiftResetButton: React.FC<{
             className={cn(
               "size-6 shrink-0 p-0",
               urgent
-                ? "bg-(--status-warning)/15 text-status-warning hover:bg-(--status-warning)/25 hover:text-status-warning"
-                : "bg-(--status-success)/15 text-status-success hover:bg-(--status-success)/25 hover:text-status-success",
+                ? "text-status-warning hover:text-status-warning"
+                : "text-status-success hover:text-status-success",
             )}
             onClick={() => void handleActivate()}
             disabled={pending || noResetNeeded}
@@ -109,7 +109,7 @@ export const UsageGiftResetButton: React.FC<{
           >
             <Icon
               name={pending ? "loader-4" : "gift"}
-              className={pending ? "size-3.5 animate-spin" : "size-3.5"}
+              className={pending ? "size-3.5 motion-safe:animate-spin" : "size-3.5"}
             />
           </Button>
         </span>

@@ -99,7 +99,7 @@ export const SelectionCommentInput = ({ value, onChange, fieldKey, onSubmit, onC
                         panelKey={fieldKey}
                         showFailureToast={false}
                         onTranscript={(text) => deliverSelectionCommentText(fieldKey, text)}
-                        buttonClassName={cn(buttonVariants({ variant: 'ghost', size: 'icon' }), 'rounded-full focus-visible:bg-interactive-hover')}
+                        buttonClassName={cn(buttonVariants({ variant: 'ghost', size: 'icon' }), 'rounded-full')}
                     />
                 </div>
                 <HoverTooltip label={t('chat.textSelection.comment.attach')}>

@@ -52,7 +52,7 @@ export const ProjectsSidebar: React.FC<{ onItemSelect?: () => void }> = ({ onIte
                 type="button"
                 variant="ghost"
                 size="icon"
-                className="h-7 w-7 -my-1 text-muted-foreground"
+                className="size-7 -my-1"
                 onClick={handleAddProject}
                 aria-label={t('settings.projects.sidebar.actions.addProject')}
               >

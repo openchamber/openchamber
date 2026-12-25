@@ -259,7 +259,7 @@ export const BehaviorPage: React.FC = () => {
 
   const responseStylePreview = getResponseStylePreview(responseStylePreset, responseStyleCustomInstructions);
   if (failed) return <SettingsPageLayout title={t('settings.behavior.page.title')} namedBySidebar>
-    <p role="status">{t('common.unavailable')}</p><Button onClick={retry}>{t('settings.webSearch.actions.retry')}</Button>
+    <p role="status">{t('common.unavailable')}</p><Button variant="outline" onClick={retry}>{t('settings.webSearch.actions.retry')}</Button>
   </SettingsPageLayout>;
 
   return (
@@ -290,7 +290,7 @@ export const BehaviorPage: React.FC = () => {
           rows={12}
           disabled={isLoading}
           outerClassName="min-h-[160px] max-h-[70vh]"
-          className="w-full font-mono typography-meta bg-transparent"
+          className="w-full font-mono typography-meta"
         />
       </SettingsSection>
 
@@ -352,7 +352,7 @@ export const BehaviorPage: React.FC = () => {
           rows={5}
           disabled={isLoading || !responseStyleEnabled || responseStylePreset !== 'custom'}
           outerClassName="min-h-[120px]"
-          className="w-full font-mono typography-meta bg-transparent"
+          className="w-full font-mono typography-meta"
         />
       </SettingsSection>
     </SettingsPageLayout>

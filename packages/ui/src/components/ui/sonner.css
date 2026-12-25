@@ -1,0 +1,40 @@
+/* Toast rules that have to beat Sonner's own stylesheet, which is injected
+   outside every cascade layer. Look and layout live in sonner.tsx. */
+
+/* Sonner swaps the shadow of a focused toast; keep the shared glass one. */
+[data-sonner-toaster] [data-sonner-toast].oc-toast:focus-visible {
+  box-shadow: revert-layer;
+  outline: none;
+}
+
+[data-sonner-toaster] [data-sonner-toast].oc-toast:not([data-swiping='true']) {
+  transition:
+    transform var(--oc-motion-popup-duration) cubic-bezier(0.26, 0.2, 0.13, 1),
+    height var(--oc-motion-layout-duration) var(--oc-motion-layout-easing),
+    opacity var(--oc-motion-popup-duration) ease-out;
+}
+
+/* Sonner unmounts a toast 200ms after it is dismissed. */
+[data-sonner-toaster] [data-sonner-toast].oc-toast[data-removed='true']:not([data-swiping='true']) {
+  transition:
+    transform 180ms ease-out,
+    opacity var(--oc-motion-popup-exit-duration) ease-out;
+}
+
+[data-sonner-toaster] .oc-toast > * {
+  transition: opacity 150ms ease-out, color 150ms ease-out, background-color 150ms ease-out;
+}
+
+@media (forced-colors: active) {
+  [data-sonner-toaster] .oc-toast {
+    border: 1px solid CanvasText;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-sonner-toaster] [data-sonner-toast].oc-toast:not([data-swiping='true']),
+  [data-sonner-toaster] [data-sonner-toast].oc-toast[data-removed='true']:not([data-swiping='true']),
+  [data-sonner-toaster] .oc-toast > * {
+    transition: none;
+  }
+}

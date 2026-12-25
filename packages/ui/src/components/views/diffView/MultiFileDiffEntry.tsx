@@ -15,6 +15,7 @@ import { HunkActions, type HunkBusyState, type HunkDiffAction } from '../git/Hun
 import { ChangedPathLabel } from '../git/ChangedPathLabel';
 import { describeChange, isConflictedStatusFile } from '../git/changeStatus';
 import { FileTypeIcon } from '@/components/icons/FileTypeIcon';
+import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/icon/Icon';
 import { ToolbarTooltipButton } from '@/components/ui/action-toolbar';
 import { ReviewFileMark } from '@/components/review/ReviewFileMark';
@@ -409,6 +410,7 @@ export const MultiFileDiffEntry = React.memo<MultiFileDiffEntryProps>(({
         if (action === 'discard' && !await confirmDiscard({
             title: t('diffView.hunk.discardDialogTitle'),
             message: t('diffView.hunk.discardDescription', { path: file.path }),
+            object: file.path,
             action: t('diffView.hunk.discard'),
             destructive: true,
         })) return;
@@ -615,7 +617,7 @@ export const MultiFileDiffEntry = React.memo<MultiFileDiffEntryProps>(({
             {isExpanded && (
                 <div className="relative bg-background overflow-clip">
                     {!isMounted && !diffLoadFailure ? (
-                        <div className="h-40 border border-edge-muted bg-background/40" />
+                        <div className="h-40 bg-[color-mix(in_srgb,var(--foreground)_3%,transparent)]" />
                     ) : null}
                     {diffLoadFailure?.kind === 'unavailable' && diffLoadFailure.reason === 'nested_repository' ? (
                         <NestedRepositoryChanges
@@ -643,13 +645,13 @@ export const MultiFileDiffEntry = React.memo<MultiFileDiffEntryProps>(({
                                     : t('diffView.unavailable.missingDescription')}
                             </div>
                             {diffLoadFailure.reason === 'path_not_found' ? (
-                                <button
-                                    type="button"
-                                    className="typography-ui-label text-primary hover:underline"
+                                <Button
+                                    variant="outline"
+                                    size="sm"
                                     onClick={invalidatePatch}
                                 >
                                     {t('diffView.actions.retry')}
-                                </button>
+                                </Button>
                             ) : null}
                         </div>
                     ) : null}
@@ -661,13 +663,13 @@ export const MultiFileDiffEntry = React.memo<MultiFileDiffEntryProps>(({
                             <div className="typography-meta text-muted-foreground max-w-[32rem] text-center">
                                 {diffLoadFailure.message}
                             </div>
-                            <button
-                                type="button"
-                                className="typography-ui-label text-primary hover:underline"
+                            <Button
+                                variant="outline"
+                                size="sm"
                                 onClick={() => comparisonDiff ? onRetryComparisonDiff?.() : invalidatePatch()}
                             >
                                 {t('diffView.actions.retry')}
-                            </button>
+                            </Button>
                         </div>
                     ) : null}
                     {isMounted && isLoading && !diffData && !diffLoadFailure ? (
@@ -688,16 +690,16 @@ export const MultiFileDiffEntry = React.memo<MultiFileDiffEntryProps>(({
                             <div className="typography-meta text-muted-foreground">
                                 {t('diffView.state.largeDiffDescription')}
                             </div>
-                            <button
-                                type="button"
-                                className="typography-ui-label text-primary hover:underline"
+                            <Button
+                                variant="outline"
+                                size="sm"
                                 onClick={() => {
                                     setForcedLarge({ source: rangeComparisonDiff });
                                     if (comparisonDiff !== rangeComparisonDiff && comparisonDiff?.status === 'large') setApprovedFull(comparisonDiff);
                                 }}
                             >
                                 {t('diffView.actions.renderAnyway')}
-                            </button>
+                            </Button>
                         </div>
                     ) : null}
                     {isMounted && renameOnlyDiff ? (

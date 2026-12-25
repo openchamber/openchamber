@@ -1,5 +1,6 @@
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
+import { Spinner } from '@/components/ui/spinner';
 import { SessionMenuItemHint } from './SessionMenuItemHint';
 import { useI18n } from '@/lib/i18n';
 import { useSessionAiRenameAction } from './useSessionAiRenameAction';
@@ -22,7 +23,7 @@ export function SessionAiRenameMenuItem({ sessionID, directory, open, Item }: {
           className="w-full"
         >
           <span className="me-1 inline-flex size-3.5 shrink-0 items-center justify-center">
-            <Icon name={pending ? 'loader-4' : 'ai-generate-2'} className={pending ? 'size-3.5 animate-spin' : 'size-[0.8125rem]'} />
+            {pending ? <Spinner className="size-3.5" /> : <Icon name="ai-generate-2" className="size-[0.8125rem]" />}
           </span>
           {t('sessions.aiRename.action')}
         </Item>

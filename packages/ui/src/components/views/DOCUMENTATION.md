@@ -92,6 +92,21 @@ stores own durable state and shared caches.
   sent right after the write races the watcher and answers "not found", which
   the catalog used to show as a failed connection.
 
+- Parts of an integration install and uninstall one by one, so the installed state
+  changes midway. The control that started the operation keeps its progress until
+  the whole operation ends. An install with a null `componentKey` covers the
+  whole integration.
+
+### Controls that change in place
+
+- An archive row's date reserves the width of the two actions that replace it, and
+  a folder's delete button takes the place of its count, so titles do not move.
+  A row being restored keeps its spinner visible after the pointer leaves.
+- Find bars reserve the width of the "no matches" text, so the arrows stay under
+  the pointer while the count changes.
+- A plan's load or save error sits on the title's line, so a failed save does not
+  push the document down.
+
 ### Settings navigation and tracker reads
 
 - Mobile Settings seeds deep-link handling from the mount-time slug. Reopening

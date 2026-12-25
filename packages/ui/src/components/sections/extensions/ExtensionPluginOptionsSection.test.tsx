@@ -212,9 +212,9 @@ describe('ExtensionPluginOptionsSection', () => {
     });
     expect(putBodies.at(-1)).toEqual({ options: { endpoint: 'https://live.example.com' } });
 
-    const checkboxButton = [...container.querySelectorAll<HTMLElement>('[role="button"]')].find((el) => el.textContent?.includes('Verbose logs'));
-    expect(checkboxButton?.getAttribute('aria-pressed')).toBe('false');
-    await act(async () => { checkboxButton?.click(); });
+    const verbose = [...container.querySelectorAll<HTMLElement>('[role="switch"]')].find((el) => el.parentElement?.textContent?.includes('Verbose logs'));
+    expect(verbose?.getAttribute('aria-checked')).toBe('false');
+    await act(async () => { verbose?.click(); });
     expect(putBodies.at(-1)).toEqual({ options: { verbose: true } });
 
     serverOptions.endpoint = 'https://from-service.example.com';

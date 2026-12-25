@@ -63,7 +63,7 @@ function contextCard(
     caption.append(iconElement(data.icon, 'h-3.5 w-3.5 shrink-0'), summary);
 
     const openSource = data.openSource;
-    const openButton = openSource && el('button', 'inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-interactive-hover hover:text-foreground', {
+    const openButton = openSource && el('button', 'inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:text-foreground focus-visible:text-foreground', {
         type: 'button', 'aria-label': openSource.label, title: openSource.label,
     });
     if (openButton && openSource) {

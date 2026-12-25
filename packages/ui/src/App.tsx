@@ -10,7 +10,7 @@ import { OpenCodeTrustDialog } from '@/components/projects/OpenCodeTrustDialog';
 import { FireworksProvider } from '@/contexts/FireworksContext';
 import { Toaster } from '@/components/ui/sonner';
 import { toast } from '@/components/ui';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { setStreamPerfMemoryDebugEnabled } from '@/stores/utils/streamDebug';
 import { setRequestsInFlightTrackingEnabled } from '@/stores/utils/requestsInFlight';
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary';
@@ -119,6 +119,8 @@ const StartupInitializationRecovery: React.FC<{
 }> = ({ onRetry, isRetrying }) => {
   const { t } = useI18n();
   const [diagnostics, setDiagnostics] = React.useState<StartupDiagnostics | null>(null);
+  const retryLabel = <ButtonFeedback state={isRetrying ? 'pending' : null}>{t('startup.initRecovery.retry')}</ButtonFeedback>;
+  const retryStatus = <span role="status" className="sr-only">{isRetrying ? t('startup.initRecovery.retrying') : ''}</span>;
 
   React.useEffect(() => {
     const controller = new AbortController();
@@ -163,9 +165,8 @@ const StartupInitializationRecovery: React.FC<{
       <div className="flex h-full flex-col items-center overflow-y-auto bg-background px-6 py-6 text-foreground">
         <div className="my-auto flex w-full max-w-xl shrink-0 flex-col items-center gap-4 text-center">
           <OutdatedServerNotice version={outdatedServerVersion} />
-          <Button type="button" variant="outline" onClick={onRetry} disabled={isRetrying}>
-            {isRetrying ? t('startup.initRecovery.retrying') : t('startup.initRecovery.retry')}
-          </Button>
+          <Button variant="outline" onClick={onRetry} disabled={isRetrying} aria-busy={isRetrying}>{retryLabel}</Button>
+          {retryStatus}
         </div>
       </div>
     );
@@ -181,7 +182,7 @@ const StartupInitializationRecovery: React.FC<{
         {failureMessage && (
           <dl className="w-full min-w-0 text-start" aria-live="polite">
             <dt className="typography-meta text-muted-foreground">{t('startup.initRecovery.lastError')}</dt>
-            <dd className="max-h-56 overflow-y-auto whitespace-pre-wrap break-words rounded-md bg-[var(--surface-muted)] px-3 py-2 font-mono typography-meta text-muted-foreground">{failureMessage}</dd>
+            <dd className="max-h-56 overflow-y-auto whitespace-pre-wrap break-words oc-tile rounded-lg px-3 py-2 font-mono typography-meta text-muted-foreground">{failureMessage}</dd>
           </dl>
         )}
         {diagnostics && (
@@ -200,9 +201,8 @@ const StartupInitializationRecovery: React.FC<{
             )}
           </dl>
         )}
-        <Button type="button" onClick={onRetry} disabled={isRetrying}>
-          {isRetrying ? t('startup.initRecovery.retrying') : t('startup.initRecovery.retry')}
-        </Button>
+        <Button onClick={onRetry} disabled={isRetrying} aria-busy={isRetrying}>{retryLabel}</Button>
+        {retryStatus}
       </div>
     </div>
   );
@@ -828,7 +828,7 @@ function App({ apis }: AppProps) {
       <SyncProvider key={runtimeEndpointEpoch} sdk={opencodeClient.getSdkClient()} directory={currentDirectory || ''}>
         <RuntimeAPIProvider apis={apis}>
           <FireworksProvider>
-              <TooltipProvider delayDuration={300} skipDelayDuration={150}>
+              <TooltipProvider skipDelayDuration={150}>
                 <div className={isDesktopRuntime ? 'h-full text-foreground bg-transparent' : 'h-full text-foreground bg-background'}>
                   <SyncAppEffects backgroundWorkEnabled />
                   <OpenCodeUpdateToast />

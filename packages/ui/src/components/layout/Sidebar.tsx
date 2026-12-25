@@ -219,7 +219,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, isMobile, children, to
                 className={cn(
                     'flex h-full shrink-0 flex-col',
                     peeking
-                        ? 'absolute inset-s-0 top-0 z-[25] bg-sidebar shadow-xl'
+                        ? 'absolute inset-s-0 top-0 z-[25] bg-sidebar shadow-[var(--oc-elevation-floating)]'
                         : 'relative z-10',
                     isResizing && 'pointer-events-none',
                     contentSkipped && !peeking && 'pointer-events-none select-none'

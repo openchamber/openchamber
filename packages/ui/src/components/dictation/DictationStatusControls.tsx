@@ -4,6 +4,7 @@ import { Icon } from '@/components/icon/Icon';
 import type { IconName } from '@/components/icon/icons';
 import { DictationWaveform } from '@/components/dictation/DictationWaveform';
 import { ButtonTooltip } from '@/components/ui/action-toolbar';
+import { Spinner } from '@/components/ui/spinner';
 import { useWaitingBlink } from '@/hooks/useDurationTicker';
 import type { DictationStatusActions, FieldRecordingView } from '@/lib/dictation/fieldDictation';
 import { useI18n } from '@/lib/i18n';
@@ -27,7 +28,7 @@ export const DictationStatusControls: React.FC<DictationStatusControlsProps> = (
   if (status === 'uploading') {
     return (
       <span role="status" className="inline-flex min-w-0 items-center gap-1.5 typography-meta text-muted-foreground">
-        <Icon name="loader-4" className="h-4 w-4 shrink-0 animate-spin" />
+        <Spinner className="h-4 w-4" aria-hidden />
         <span className="truncate">{t('chat.dictation.processing')}</span>
       </span>
     );
@@ -64,7 +65,7 @@ export const DictationStatusControls: React.FC<DictationStatusControlsProps> = (
           <button
             type="button"
             onClick={() => actions?.finish()}
-            className={cn(buttonClassName, 'text-primary hover:text-primary')}
+            className={cn(buttonClassName, 'text-foreground')}
             aria-label={t('chat.dictation.insert')}
           >
             <Icon name="check" className="h-4 w-4" />

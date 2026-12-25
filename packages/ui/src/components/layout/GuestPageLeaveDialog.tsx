@@ -55,10 +55,10 @@ export const GuestPageLeaveDialog: React.FC = () => {
           </p>
         ) : null}
         <DialogFooter>
-          <Button ref={stayButtonRef} type="button" variant="outline" onClick={cancelGuestPageLeave}>
+          <Button ref={stayButtonRef} type="button" variant="ghost" onClick={cancelGuestPageLeave}>
             {t('guestPage.unsaved.stay')}
           </Button>
-          <Button type="button" variant="destructive" onClick={confirmGuestPageLeave}>
+          <Button type="button" variant="destructive-confirm" onClick={confirmGuestPageLeave}>
             {t('guestPage.unsaved.leave')}
           </Button>
         </DialogFooter>

@@ -51,6 +51,7 @@ export const WalkthroughBlocker = ({
         else toast.error(t('settings.common.status.saveFailed'));
       } catch (error) {
         console.warn('Failed to save small model override:', error);
+        toast.error(t('settings.common.status.saveFailed'));
       } finally {
         setSaving(false);
       }

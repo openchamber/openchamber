@@ -1,5 +1,5 @@
 import React from 'react';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import {
   Dialog,
   DialogContent,
@@ -7,7 +7,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { ProseTextarea } from '@/components/ui/prose-field';
-import { Checkbox } from '@/components/ui/checkbox';
+import { CheckboxLabel } from '@/components/session/CheckboxLabel';
 import { ModelSelector } from '@/components/sections/agents/ModelSelector';
 import { AgentSelector } from '@/components/sections/commands/AgentSelector';
 import { ThinkingPill } from '@/components/session/ThinkingPill';
@@ -217,50 +217,22 @@ export function ForkSessionDialog(props: ForkSessionDialogProps) {
         <div className={`flex items-center gap-3 ${showCreateWorktree || showRunAsGoal ? 'justify-between' : 'justify-end'}`}>
           <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
             {showCreateWorktree ? (
-              <div className="flex min-w-0 items-center gap-2">
-                <Checkbox
-                  checked={createWorktree}
-                  onChange={setCreateWorktree}
-                  disabled={submitting}
-                  ariaLabel={t('chat.messageBody.forkDialog.createWorktree')}
-                />
-                <button
-                  type="button"
-                  className="truncate typography-ui-label text-muted-foreground transition-colors hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
-                  disabled={submitting}
-                  onClick={() => setCreateWorktree((value) => !value)}
-                >
-                  {t('chat.messageBody.forkDialog.createWorktree')}
-                </button>
-              </div>
+              <CheckboxLabel checked={createWorktree} onChange={setCreateWorktree} disabled={submitting}>
+                {t('chat.messageBody.forkDialog.createWorktree')}
+              </CheckboxLabel>
             ) : null}
             {showRunAsGoal ? (
-              <div className="flex min-w-0 items-center gap-2">
-                <Checkbox
-                  checked={runAsGoal}
-                  onChange={handleToggleRunAsGoal}
-                  disabled={submitting}
-                  ariaLabel={t('sessions.scheduledTasks.editor.goal.aria')}
-                />
-                <button
-                  type="button"
-                  className="truncate typography-ui-label text-muted-foreground transition-colors hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
-                  disabled={submitting}
-                  onClick={() => handleToggleRunAsGoal(!runAsGoal)}
-                >
-                  {t('sessions.scheduledTasks.editor.goal.label')}
-                </button>
-              </div>
+              <CheckboxLabel checked={runAsGoal} onChange={handleToggleRunAsGoal} disabled={submitting} ariaLabel={t('sessions.scheduledTasks.editor.goal.aria')}>
+                {t('sessions.scheduledTasks.editor.goal.label')}
+              </CheckboxLabel>
             ) : null}
           </div>
           <div className="flex items-center justify-end gap-2">
             <Button variant="ghost" size="sm" onClick={() => onOpenChange(false)} disabled={submitting}>
               {t('rightSidebar.contextNotesTodo.sendDialog.actions.cancel')}
             </Button>
-            <Button size="sm" onClick={handleSubmit} disabled={!canConfirm || submitting}>
-              {submitting
-                ? t('rightSidebar.contextNotesTodo.sendDialog.actions.sending')
-                : t('rightSidebar.contextNotesTodo.sendDialog.actions.send')}
+            <Button size="sm" onClick={handleSubmit} disabled={!canConfirm || submitting} aria-busy={submitting}>
+              <ButtonFeedback state={submitting ? 'pending' : null}>{t('rightSidebar.contextNotesTodo.sendDialog.actions.send')}</ButtonFeedback>
             </Button>
           </div>
         </div>

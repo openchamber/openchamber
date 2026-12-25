@@ -271,7 +271,7 @@ const BtwSheet: React.FC<{
     }, [sessionRef, t]);
 
     const toggleLabel = collapsed ? t('chat.btw.expandAria') : t('chat.btw.collapseAria');
-    const headerButtonClass = 'size-7 rounded-lg text-muted-foreground transition-colors hover:text-foreground hover:!bg-transparent active:!bg-transparent';
+    const headerButtonClass = 'size-7';
     const actions = (
         <div className="flex shrink-0 items-center gap-0.5">
             <Tooltip>

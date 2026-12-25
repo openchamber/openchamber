@@ -382,6 +382,19 @@ per row.
 
 ## Decisions
 
+### Why a fold line's title is mixed from the tool title colour
+
+`FOLD_TITLE_CLASS` sits a step below the answer's text and takes full strength
+while the line is pointed at or focused. It is mixed from the theme's own
+`--tools-title`, so a custom colour keeps its hue.
+
+### Why recorded buttons name a variant and not their classes
+
+Recorded markup writes `[Button ghost icon] h-6 w-6`: the variant, the size and
+the row's own classes. `withLiveButtons` fills in the rest from the React `Button`
+as it is now, so a native button is compared with the live control and a restyled
+`Button` needs no new recording.
+
 ### Why rows stay in the DOM and not a virtualizer's recycled containers
 
 LegendList unmounted rows as they left a small window and placed them

@@ -2,6 +2,7 @@ import { Fragment, useCallback, useState } from 'react';
 import { Icon } from '@/components/icon/Icon';
 import type { IconName } from '@/components/icon/icons';
 import { toast } from '@/components/ui';
+import { Banner } from '@/components/ui/banner';
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
@@ -23,6 +24,7 @@ import { requestOpenCodeTrust } from '@/lib/opencodeTrust';
 import { type WalkthroughExportFormat, walkthroughExportFile } from '@/lib/walkthrough/export';
 import type { WalkthroughView } from '@/lib/walkthrough/model';
 import { cn } from '@/lib/utils';
+import type { WalkthroughReviewView } from './fullyOutdatedView';
 import type { WalkthroughReview } from './useWalkthroughReview';
 import { useWalkthroughBlockedText } from './useWalkthroughBlockedText';
 import { MENU_GROUP_LABEL_CLASS, openWalkthroughGuide } from './walkthroughAction';
@@ -30,6 +32,8 @@ import { MENU_GROUP_LABEL_CLASS, openWalkthroughGuide } from './walkthroughActio
 const OVER_SHEET_POSITIONER_CLASS = 'z-[70]';
 
 type ControlSize = 'default' | 'mobile';
+
+const STRIP_CLASS = 'shrink-0 rounded-none py-2';
 
 export const WalkthroughLanguagePicker = ({
   review,
@@ -111,6 +115,7 @@ export const WalkthroughGenerateButton = ({
   review,
   hasView,
   size = 'sm',
+  variant = 'outline',
   className,
   labelClassName,
   onActed,
@@ -118,59 +123,46 @@ export const WalkthroughGenerateButton = ({
   review: WalkthroughReview;
   hasView: boolean;
   size?: 'sm' | 'default' | 'lg';
+  variant?: 'default' | 'outline';
   className?: string;
   labelClassName?: string;
   onActed?: () => void;
 }) => {
   const { t } = useI18n();
-  if (review.isGenerating) {
-    return (
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <Button
-            type="button"
-            variant="outline"
-            size={size}
-            className={className}
-            aria-label={t('walkthrough.action.cancel')}
-            onClick={() => {
-              review.cancel();
-              onActed?.();
-            }}
-          >
-            <Icon name="stop" className="size-3.5" />
-            <span className={labelClassName}>{t('walkthrough.action.cancel')}</span>
-          </Button>
-        </TooltipTrigger>
-        <TooltipContent side="bottom" sideOffset={6}>{t('contextTooltips.walkthrough.stop')}</TooltipContent>
-      </Tooltip>
-    );
-  }
-  const text = hasView ? t('walkthrough.action.regenerate') : t('walkthrough.action.generate');
+  const generating = review.isGenerating;
+  const idleText = hasView ? t('walkthrough.action.regenerate') : t('walkthrough.action.generate');
+  const cancelText = t('walkthrough.action.cancel');
+  const tooltip = generating
+    ? t('contextTooltips.walkthrough.stop')
+    : hasView ? t('contextTooltips.walkthrough.regenerate') : t('contextTooltips.walkthrough.generate');
   return (
     <Tooltip>
       <TooltipTrigger asChild>
         <span className={cn('inline-flex', className)}>
           <Button
             type="button"
-            variant="outline"
+            variant={generating ? 'outline' : variant}
             size={size}
-            className={cn(review.generateDisabled && 'border-border text-muted-foreground', 'w-full')}
-            disabled={review.generateDisabled}
-            aria-label={text}
+            className="w-full"
+            disabled={!generating && review.generateDisabled}
+            aria-label={generating ? cancelText : idleText}
             onClick={() => {
-              review.handleGenerate(hasView);
+              if (generating) review.cancel();
+              else review.handleGenerate(hasView);
               onActed?.();
             }}
           >
-            <Icon name={hasView ? 'refresh' : 'route'} className="size-3.5" />
-            <span className={labelClassName}>{text}</span>
+            <Icon name={generating ? 'stop' : hasView ? 'refresh' : 'route'} className="size-3.5" />
+            <span className={labelClassName}>
+              <span className="grid justify-items-center">
+                <span className={cn('[grid-area:1/1]', generating && 'invisible')}>{idleText}</span>
+                <span className={cn('[grid-area:1/1]', !generating && 'invisible')}>{cancelText}</span>
+              </span>
+            </span>
           </Button>
         </span>
       </TooltipTrigger>
-      <TooltipContent side="bottom" sideOffset={6}>
-        {hasView ? t('contextTooltips.walkthrough.regenerate') : t('contextTooltips.walkthrough.generate')}
-      </TooltipContent>
+      <TooltipContent side="bottom" sideOffset={6}>{tooltip}</TooltipContent>
     </Tooltip>
   );
 };
@@ -235,31 +227,35 @@ const WalkthroughRegenerateBlockedBanner = ({ blocked, onRetry }: { blocked: Non
     if (await requestOpenCodeTrust(blocked.directory, { deliberate: true })) onRetry();
   }, [blocked.directory, onRetry]);
   return (
-    <div className="flex shrink-0 items-start gap-2 bg-status-warning/10 px-3 py-2">
-      <Icon name="error-warning" className="mt-0.5 size-4 shrink-0 text-status-warning" />
-      <span className="typography-meta min-w-0 text-foreground">
-        <span className="font-semibold">{text.title}</span>
-        {' '}
-        <span className="text-muted-foreground">{text.description}</span>
-      </span>
-      {blocked.reason === 'trust-required' && blocked.directory && (
-        <Button type="button" variant="outline" size="xs" className="ms-auto shrink-0" onClick={() => void handleTrustReview()}>
+    <Banner
+      tone="warning"
+      className={STRIP_CLASS}
+      title={text.title}
+      action={blocked.reason === 'trust-required' && blocked.directory ? (
+        <Button type="button" variant="outline" size="xs" onClick={() => void handleTrustReview()}>
           {t('chat.trustPaused.action')}
         </Button>
-      )}
-    </div>
+      ) : undefined}
+    >
+      {text.description}
+    </Banner>
   );
 };
 
-export const WalkthroughBanners = ({ review, view }: { review: WalkthroughReview; view: WalkthroughView | null }) => {
+type BannerReview = Pick<WalkthroughReview,
+  'entry' | 'isGenerating' | 'languageMissing' | 'modelMissing' | 'generateDisabled' | 'handleGenerate' | 'activeLanguage'
+  | 'shownLocale' | 'activeModelId' | 'regenerateBlocked' | 'retry' | 'errorMessage'>;
+
+export const WalkthroughBanners = ({ review, view }: { review: BannerReview; view: WalkthroughReviewView | null }) => {
   const { t, label } = useI18n();
   const { entry } = review;
+  const fullyOutdated = Boolean(view?.isFullyOutdated) && !review.isGenerating;
   return (
     <>
       {review.isGenerating && view && (
-        <div className="flex shrink-0 items-center gap-2 bg-[var(--status-info-background)] px-3 py-2">
+        <div role="status" className="flex shrink-0 items-center gap-2.5 bg-[color-mix(in_srgb,var(--status-info)_8%,transparent)] px-3 py-2 forced-colors:border">
           <Spinner className="size-4 shrink-0 text-[var(--status-info)]" />
-          <span className="typography-meta text-foreground">
+          <span className="typography-meta min-w-0 text-foreground">
             {entry.stage === 'collecting'
               ? t('walkthrough.stage.collecting')
               : entry.stage === 'assembling'
@@ -269,71 +265,71 @@ export const WalkthroughBanners = ({ review, view }: { review: WalkthroughReview
         </div>
       )}
 
-      {(review.languageMissing || review.modelMissing) && (
-        <div className="flex shrink-0 items-center gap-2 bg-[var(--status-info-background)] px-3 py-2">
-          <Icon name="information" className="size-4 shrink-0 text-[var(--status-info)]" />
-          <span className="typography-meta min-w-0 text-foreground">
-            {review.languageMissing && review.modelMissing
-              ? t('walkthrough.missing.languageAndModel')
-              : review.languageMissing
-                ? t('walkthrough.missing.language', {
-                  requested: label(review.activeLanguage),
-                  shown: label(review.shownLocale as Locale),
-                })
-                : t('walkthrough.missing.model', { model: review.activeModelId })}
-          </span>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <span className="ms-auto inline-flex shrink-0">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="xs"
-                  disabled={review.generateDisabled}
-                  onClick={() => review.handleGenerate(false)}
-                >
-                  {t('walkthrough.action.generate')}
-                </Button>
-              </span>
-            </TooltipTrigger>
-            <TooltipContent sideOffset={6}>{t('contextTooltips.walkthrough.generateRequested')}</TooltipContent>
-          </Tooltip>
-        </div>
+      {fullyOutdated && view && (
+        <Banner tone="warning" className={STRIP_CLASS} title={t('walkthrough.outdated.title')}>
+          {t('walkthrough.outdated.description', { count: view.staleStopCount })}
+        </Banner>
       )}
 
-      {review.regenerateBlocked && <WalkthroughRegenerateBlockedBanner blocked={review.regenerateBlocked} onRetry={review.retry} />}
+      {!fullyOutdated && (review.languageMissing || review.modelMissing) && (
+        <Banner
+          tone="info"
+          className={STRIP_CLASS}
+          action={(
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <span className="inline-flex">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="xs"
+                    disabled={review.generateDisabled}
+                    onClick={() => review.handleGenerate(false)}
+                  >
+                    {t('walkthrough.action.generate')}
+                  </Button>
+                </span>
+              </TooltipTrigger>
+              <TooltipContent sideOffset={6}>{t('contextTooltips.walkthrough.generateRequested')}</TooltipContent>
+            </Tooltip>
+          )}
+        >
+          {review.languageMissing && review.modelMissing
+            ? t('walkthrough.missing.languageAndModel')
+            : review.languageMissing
+              ? t('walkthrough.missing.language', {
+                requested: label(review.activeLanguage),
+                shown: label(review.shownLocale as Locale),
+              })
+              : t('walkthrough.missing.model', { model: review.activeModelId })}
+        </Banner>
+      )}
 
-      {view?.isStale && !review.isGenerating && (
-        <div className="flex shrink-0 items-center gap-2 bg-status-warning/10 px-3 py-2">
-          <Icon name="error-warning" className="size-4 shrink-0 text-status-warning" />
-          <span className="typography-meta min-w-0 text-foreground">
-            {t('walkthrough.stale.banner', { count: view.staleStopCount })}
-          </span>
-          {!review.generateDisabled && <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                type="button"
-                variant="ghost"
-                size="xs"
-                className="ms-auto shrink-0"
-                disabled={review.isGenerating}
-                onClick={() => review.handleGenerate(true)}
-              >
-                {t('walkthrough.action.regenerate')}
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent sideOffset={6}>{t('contextTooltips.walkthrough.regenerateStale')}</TooltipContent>
-          </Tooltip>}
-        </div>
+      {!fullyOutdated && review.regenerateBlocked && <WalkthroughRegenerateBlockedBanner blocked={review.regenerateBlocked} onRetry={review.retry} />}
+
+      {!fullyOutdated && view?.isStale && !review.isGenerating && (
+        <Banner
+          tone="warning"
+          className={STRIP_CLASS}
+          action={review.generateDisabled ? undefined : (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button type="button" variant="outline" size="xs" onClick={() => review.handleGenerate(true)}>
+                  {t('walkthrough.action.regenerate')}
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent sideOffset={6}>{t('contextTooltips.walkthrough.regenerateStale')}</TooltipContent>
+            </Tooltip>
+          )}
+        >
+          {t('walkthrough.stale.banner', { count: view.staleStopCount })}
+        </Banner>
       )}
 
       {review.errorMessage && (
-        <div className="flex shrink-0 items-start gap-2 bg-status-error/10 px-3 py-2">
-          <Icon name="error-warning" className="mt-0.5 size-4 shrink-0 text-status-error" />
-          <span className="typography-meta line-clamp-2 text-foreground" title={review.errorMessage}>
-            {review.errorMessage}
-          </span>
-        </div>
+        <Banner tone="error" className={STRIP_CLASS}>
+          <span className="line-clamp-2" title={review.errorMessage}>{review.errorMessage}</span>
+        </Banner>
       )}
     </>
   );
@@ -344,7 +340,7 @@ export const WalkthroughEmptyState = ({ review, size = 'default' }: { review: Wa
   if (review.entry.status === 'loading') {
     return (
       <div className="flex flex-1 items-center justify-center p-8">
-        <Icon name="loader-4" className="size-6 animate-spin text-muted-foreground" />
+        <Spinner className="size-5 text-muted-foreground" />
       </div>
     );
   }
@@ -357,7 +353,7 @@ export const WalkthroughEmptyState = ({ review, size = 'default' }: { review: Wa
         <WalkthroughModelPicker review={review} className={size === 'mobile' ? 'min-w-0 flex-1' : 'max-w-48'} />
         <WalkthroughLanguagePicker review={review} size={size} className={size === 'mobile' ? 'min-w-0 flex-1' : 'max-w-40'} />
       </div>
-      <WalkthroughGenerateButton review={review} hasView={false} size={size === 'mobile' ? 'default' : 'sm'} />
+      <WalkthroughGenerateButton review={review} hasView={false} variant="default" size={size === 'mobile' ? 'default' : 'sm'} />
       {size === 'mobile' ? (
         <Button type="button" variant="ghost" size="sm" onClick={() => openWalkthroughGuide()}>
           <Icon name="question" className="size-4" />
@@ -381,9 +377,10 @@ const useWalkthroughExport = (review: ExportableReview) => {
   const { t } = useI18n();
   const result = review.view && !review.blocked && !review.showStages ? review.entry.result : null;
   if (!result) return null;
+  const fullyOutdated = Boolean(review.view?.isFullyOutdated);
   return async (format: WalkthroughExportFormat) => {
     try {
-      const file = walkthroughExportFile(result, format, t);
+      const file = walkthroughExportFile(result, format, t, fullyOutdated);
       if (!file) return;
       await saveFile(file);
     } catch (error) {

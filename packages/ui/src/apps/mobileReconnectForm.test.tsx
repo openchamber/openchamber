@@ -131,6 +131,22 @@ test('manual reconnect preserves secure headers through success and password can
     const retainedRelay = (await loadMobileConnections()).find((connection) => connection.id === relaySaved.id);
     expect(retainedRelay?.label).toBe('Relay only');
     expect(retainedRelay?.candidates).toEqual([{ kind: 'relay', relay }]);
+
+    const isSaved = async () => (await loadMobileConnections()).some((connection) => connection.id === relaySaved.id);
+    const actions = `[aria-label="Actions for ${retainedRelay?.label}"]`;
+    await click(actions);
+    await clickText('Delete');
+    expect(document.body.textContent).toContain('Delete "Relay only"?');
+    expect(await isSaved()).toBe(true);
+    // Leaving the sheet disarms the second tap.
+    await click('[aria-label="Close"]');
+    await click(actions);
+    expect(document.body.textContent).not.toContain('Delete "Relay only"?');
+    await clickText('Delete');
+    expect(await isSaved()).toBe(true);
+    await clickText('Delete "Relay only"?');
+    await settle(() => !document.querySelector(actions));
+    expect(await isSaved()).toBe(false);
   } finally {
     await act(async () => root.unmount());
     switchRuntimeEndpoint({ apiBaseUrl: '', clientToken: null });

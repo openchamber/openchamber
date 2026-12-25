@@ -5,6 +5,7 @@ import { ErrorBoundary } from '@/components/ui/ErrorBoundary';
 import { OverlayScrollbar } from '@/components/ui/OverlayScrollbar';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { ActionToolbar, type ToolbarAction } from '@/components/ui/action-toolbar';
+import { Banner } from '@/components/ui/banner';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Icon } from '@/components/icon/Icon';
@@ -754,17 +755,13 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProject
               <div className="flex min-w-0 items-center gap-2">
                 <span className="min-w-0 truncate typography-ui-label font-medium" dir="auto">{parsedTitle}</span>
                 {planLink?.progress ? <PlanProgressLabel progress={planLink.progress} /> : null}
+                {loadError || saveError ? (
+                  <span role="alert" className="flex min-w-0 shrink-[2] items-center gap-1 typography-micro text-foreground" title={[loadError, saveError].filter(Boolean).join('\n')}>
+                    <Icon name="error-warning" className="size-3.5 shrink-0 text-[var(--status-error)]" />
+                    <span className="truncate">{t(saveError ? 'planView.error.saveFailed' : 'planView.error.loadFailed')}</span>
+                  </span>
+                ) : null}
               </div>
-              {loadError ? (
-                <div className="typography-micro text-[color:var(--status-error)] truncate" title={loadError}>
-                  {t('planView.error.loadFailed')}
-                </div>
-              ) : null}
-              {saveError ? (
-                <div className="typography-micro text-[color:var(--status-error)] truncate" title={saveError}>
-                  {t('planView.error.saveFailed')}
-                </div>
-              ) : null}
             </div>
           )}
           status={hasDocument ? (
@@ -848,12 +845,9 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProject
                     />
                     <ErrorBoundary
                       fallback={
-                        <div className="rounded-md border border-destructive/20 bg-destructive/10 px-3 py-2">
-                          <div className="mb-1 font-medium text-destructive">{t('planView.error.previewUnavailable')}</div>
-                          <div className="text-sm text-muted-foreground">
-                            {t('planView.error.switchToEditMode')}
-                          </div>
-                        </div>
+                        <Banner tone="error" title={t('planView.error.previewUnavailable')}>
+                          {t('planView.error.switchToEditMode')}
+                        </Banner>
                       }
                     >
                       <SimpleMarkdownRenderer content={previewContent} documentAssets={markdownDocumentAssets} className="typography-markdown-body" frontmatter="properties" enableFileReferences={false} hostsDiagramPreview />

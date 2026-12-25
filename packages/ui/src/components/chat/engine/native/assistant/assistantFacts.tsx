@@ -18,7 +18,7 @@ const logoClass = 'size-[0.8125rem] flex-shrink-0 text-muted-foreground [&:is(im
 export function createAssistantFacts(root: HTMLElement) {
     const model = el('span', 'flex min-w-0 shrink items-center gap-1.5');
     const modelLabel = el('span', 'truncate', { 'data-fact-model': 'true' });
-    const effort = el('span', '-ms-0.5 shrink-0 opacity-60', { 'data-fact-priority': '0' });
+    const effort = el('span', '-ms-0.5 shrink-0', { 'data-fact-priority': '0' });
     const agent = el('span', 'message-footer__fact', { 'data-fact-priority': '1' });
     const duration = el('span', 'message-footer__fact tabular-nums', { 'data-slot': 'tooltip-trigger' });
     const separator = () => {

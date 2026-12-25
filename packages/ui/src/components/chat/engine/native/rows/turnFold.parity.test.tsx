@@ -24,7 +24,7 @@ import { createLiveTailStore } from '../../../timeline/liveTailStore';
 import type { TimelineRowContextValue } from '../../../timeline/timelineRowContext';
 import type { RenderRow, TurnEntry } from '../../../timeline/types';
 import { canonicalChildren } from '../canonicalHtml';
-import { dropTooltipWiring } from '../testing/parity';
+import { dropTooltipWiring, withLiveButtons } from '../testing/parity';
 import { IslandHost } from '../IslandHost';
 import { TranscriptSelectionMenu } from '../TranscriptSelectionMenu';
 import { IslandHub } from '../islandHub';
@@ -238,7 +238,7 @@ function compareMarkup(slug: string) {
     const expected = fixture.slice(fixture.indexOf('\n') + 1, -1);
     const actual = document.createElement('div');
     for (const row of native.children) actual.append(...[...row.childNodes].map((node) => node.cloneNode(true)));
-    expect(normalized(actual).replaceAll('><', '>\n<')).toBe(expected);
+    expect(normalized(actual).replaceAll('><', '>\n<')).toBe(withLiveButtons(expected));
 }
 
 for (const callCount of [1, 4]) test(`a script keeps its summary with ${callCount} nested calls`, async () => {

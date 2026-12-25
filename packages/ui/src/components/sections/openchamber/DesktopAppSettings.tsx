@@ -1,6 +1,6 @@
 import * as React from 'react';
 
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import {
   getDesktopKeepAwake,
   getDesktopLaunchAtLogin,
@@ -306,6 +306,7 @@ export const DesktopAppSettings: React.FC = () => {
       checked={launchAtLoginEnabled}
       onChange={() => void handleLaunchAtLoginToggle()}
       disabled={isSavingLaunchAtLogin}
+      loading={isSavingLaunchAtLogin}
       label={t('settings.openchamber.desktopNetwork.field.launchAtLogin')}
       info={t(loginStartsOnlyServer ? 'settings.openchamber.desktopNetwork.field.launchAtLoginServerDescription' : 'settings.openchamber.desktopNetwork.field.launchAtLoginDescription')}
       ariaLabel={t('settings.openchamber.desktopNetwork.field.launchAtLoginAria')}
@@ -317,12 +318,12 @@ export const DesktopAppSettings: React.FC = () => {
       <span className={SETTINGS_HELPER_CLASS}>{t('settings.desktopApp.restartPending')}</span>
       <Button
         type="button"
-        size="xs"
+        size="sm"
         onClick={handleSaveAndRestart}
         disabled={isSaving || restartBlocked}
-        className="!font-normal"
+        aria-busy={isSaving}
       >
-        {isSaving ? t('settings.common.actions.saving') : t('settings.desktopApp.restartNow')}
+        <ButtonFeedback state={isSaving ? 'pending' : null}>{t('settings.desktopApp.restartNow')}</ButtonFeedback>
       </Button>
     </div>
   );
@@ -375,6 +376,7 @@ export const DesktopAppSettings: React.FC = () => {
                   checked={minimizeToTrayEnabled}
                   onChange={() => void handleMinimizeToTrayToggle()}
                   disabled={isSavingMinimizeToTray}
+                  loading={isSavingMinimizeToTray}
                   label={t('settings.openchamber.desktopNetwork.field.minimizeToTray')}
                   info={t('settings.openchamber.desktopNetwork.field.minimizeToTrayDescription')}
                   ariaLabel={t('settings.openchamber.desktopNetwork.field.minimizeToTrayAria')}
@@ -395,6 +397,7 @@ export const DesktopAppSettings: React.FC = () => {
               {isMacDesktop ? (
                 <SettingsCheckboxRow
                   settingsItem="sessions.desktop-mac-menu-bar"
+                  control="checkbox"
                   checked={draftMacMenuBarEnabled}
                   onChange={setDraftMacMenuBarEnabled}
                   disabled={isLoading || isSaving}
@@ -408,6 +411,7 @@ export const DesktopAppSettings: React.FC = () => {
               {isLinuxDesktop ? (
                 <SettingsCheckboxRow
                   settingsItem="sessions.desktop-linux-native-frame"
+                  control="checkbox"
                   checked={draftLinuxNativeFrame}
                   onChange={setDraftLinuxNativeFrame}
                   disabled={isLoading || isSaving}
@@ -551,9 +555,8 @@ export const DesktopQuickAccessSettings: React.FC = () => {
           </kbd>
           <Button
             type="button"
-            variant="secondary"
-            size="xs"
-            className="!font-normal"
+            variant="outline"
+            size="sm"
             disabled={isSavingMiniChatGlobalShortcut}
             onClick={() => setEditingMiniChatGlobalShortcut(true)}
           >
@@ -563,8 +566,7 @@ export const DesktopQuickAccessSettings: React.FC = () => {
             <Button
               type="button"
               variant="ghost"
-              size="xs"
-              className="!font-normal"
+              size="sm"
               disabled={isSavingMiniChatGlobalShortcut}
               onClick={() => void handleMiniChatGlobalShortcutSave(null)}
             >

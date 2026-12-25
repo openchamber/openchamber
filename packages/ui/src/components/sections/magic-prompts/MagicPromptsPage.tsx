@@ -1,5 +1,6 @@
 import React from 'react';
-import { Button } from '@/components/ui/button';
+import { Banner } from '@/components/ui/banner';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { ProseTextarea } from '@/components/ui/prose-field';
 import { toast } from '@/components/ui';
 import {
@@ -469,14 +470,18 @@ export const MagicPromptsPage: React.FC = () => {
       );
 
   const renderError = (target: EditorContext, message: string, path?: string) => (
-    <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-[var(--status-error-background)] px-4 py-3">
-      <div className="min-w-0 flex-1 basis-64 space-y-1 typography-meta text-[var(--status-error)]">
+    <div role="alert">
+      <Banner
+        tone="error"
+        action={(
+          <Button variant="outline" size="sm" onClick={() => { void load(target); }}>
+            {t('settings.magicPrompts.page.actions.retry')}
+          </Button>
+        )}
+      >
         <p dir="auto">{message}</p>
         {path ? <p dir="ltr" className="break-all" data-magic-prompt-path>{path}</p> : null}
-      </div>
-      <Button variant="outline" size="sm" onClick={() => { void load(target); }}>
-        {t('settings.magicPrompts.page.actions.retry')}
-      </Button>
+      </Banner>
     </div>
   );
 
@@ -554,19 +559,21 @@ export const MagicPromptsPage: React.FC = () => {
                 size="sm"
                 onClick={() => resetPrompt(context, block.id)}
                 disabled={!isOverridden || busy}
+                aria-busy={resetting}
               >
-                {resetting
-                  ? t('settings.magicPrompts.page.actions.resetting')
-                  : t(context.scope === 'project'
-                    ? 'settings.magicPrompts.page.actions.removeProjectOverride'
-                    : 'settings.magicPrompts.page.actions.resetToDefault')}
+                <ButtonFeedback state={resetting ? 'pending' : null}>
+                  {t(context.scope === 'project'
+                      ? 'settings.magicPrompts.page.actions.removeProjectOverride'
+                      : 'settings.magicPrompts.page.actions.resetToDefault')}
+                </ButtonFeedback>
               </Button>
               <Button
                 size="sm"
                 onClick={() => savePrompt(context, block.id, draft)}
                 disabled={!isDirty || busy || isInvalidEmptyVisiblePrompt}
+                aria-busy={saving}
               >
-                {saving ? t('settings.common.actions.saving') : t('settings.magicPrompts.page.actions.save')}
+                <ButtonFeedback state={saving ? 'pending' : null}>{t('settings.magicPrompts.page.actions.save')}</ButtonFeedback>
               </Button>
             </div>
           </div>
@@ -590,12 +597,13 @@ export const MagicPromptsPage: React.FC = () => {
             if (context) resetAll(context);
           }}
           disabled={!canResetAll}
+          aria-busy={isResettingAll}
         >
-          {isResettingAll
-            ? t('settings.magicPrompts.page.actions.resetting')
-            : t(scope === 'project'
-              ? 'settings.magicPrompts.page.actions.resetAllProjectOverrides'
-              : 'settings.magicPrompts.page.actions.resetAllOverrides')}
+          <ButtonFeedback state={isResettingAll ? 'pending' : null}>
+            {t(scope === 'project'
+                ? 'settings.magicPrompts.page.actions.resetAllProjectOverrides'
+                : 'settings.magicPrompts.page.actions.resetAllOverrides')}
+          </ButtonFeedback>
         </Button>
       )}
       showSaveStatus={false}

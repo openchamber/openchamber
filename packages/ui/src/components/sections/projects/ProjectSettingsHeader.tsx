@@ -1,6 +1,6 @@
 import React from 'react';
 import { Popover } from '@base-ui/react/popover';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Icon } from '@/components/icon/Icon';
 import { dropdownMenuPopupClass } from '@/components/ui/dropdown-menu.styles';
@@ -71,7 +71,7 @@ const ProjectIconPreview: React.FC<{ form: ProjectIdentityFormState; className?:
   );
 };
 
-const ICON_CELL_CLASS = 'flex h-8 w-8 items-center justify-center rounded-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--interactive-focus-ring)]';
+const ICON_CELL_CLASS = 'flex h-8 w-8 items-center justify-center rounded-md transition-colors oc-control-focus outline-none';
 
 const ProjectAppearancePicker: React.FC<{
   form: ProjectIdentityFormState;
@@ -150,7 +150,7 @@ const ProjectAppearancePicker: React.FC<{
           <div className="space-y-3">
             {form.effectiveHasImageIcon ? (
               <div className="flex items-center gap-3">
-                <span className="flex h-12 w-12 shrink-0 items-center justify-center oc-tile-inset rounded-xl">
+                <span className="flex h-12 w-12 shrink-0 items-center justify-center oc-tile-inset rounded-[var(--oc-radius-tile)]">
                   <ProjectIconPreview form={form} className="h-7 w-7" />
                 </span>
                 <p className={SETTINGS_HELPER_CLASS}>{t('settings.projects.appearance.imageColorHint')}</p>
@@ -161,17 +161,17 @@ const ProjectAppearancePicker: React.FC<{
             <div className="flex flex-wrap items-center gap-2">
               {!form.hasCustomIcon ? (
                 <>
-                  <Button type="button" size="sm" variant="outline" onClick={onUploadClick} disabled={form.isUploadingIcon}>
-                    {form.isUploadingIcon ? t('settings.projects.page.actions.uploading') : t('settings.projects.page.actions.uploadIcon')}
+                  <Button type="button" size="sm" variant="outline" onClick={onUploadClick} disabled={form.isUploadingIcon} aria-busy={form.isUploadingIcon}>
+                    <ButtonFeedback state={form.isUploadingIcon ? 'pending' : null}>{t('settings.projects.page.actions.uploadIcon')}</ButtonFeedback>
                   </Button>
-                  <Button type="button" size="sm" variant="outline" onClick={() => void form.handleDiscoverIcon()} disabled={form.isDiscoveringIcon}>
-                    {form.isDiscoveringIcon ? t('settings.projects.page.actions.discovering') : t('settings.projects.page.actions.discoverFavicon')}
+                  <Button type="button" size="sm" variant="outline" onClick={() => void form.handleDiscoverIcon()} disabled={form.isDiscoveringIcon} aria-busy={form.isDiscoveringIcon}>
+                    <ButtonFeedback state={form.isDiscoveringIcon ? 'pending' : null}>{t('settings.projects.page.actions.discoverFavicon')}</ButtonFeedback>
                   </Button>
                 </>
               ) : null}
               {form.hasRemovableImageIcon ? (
-                <Button type="button" size="sm" variant="ghost" className="text-[var(--status-error)]" onClick={form.handleRemoveImageIcon} disabled={form.isRemovingCustomIcon}>
-                  {form.isRemovingCustomIcon ? t('settings.projects.page.actions.removing') : t('settings.projects.page.actions.removeProjectIcon')}
+                <Button type="button" size="sm" variant="destructive" onClick={form.handleRemoveImageIcon} disabled={form.isRemovingCustomIcon} aria-busy={form.isRemovingCustomIcon}>
+                  <ButtonFeedback state={form.isRemovingCustomIcon ? 'pending' : null}>{t('settings.projects.page.actions.removeProjectIcon')}</ButtonFeedback>
                 </Button>
               ) : null}
             </div>
@@ -211,7 +211,7 @@ export const ProjectSettingsHeader: React.FC<{ form: ProjectIdentityFormState }>
           title={t('settings.projects.header.appearanceAria')}
           onPointerDownCapture={(event) => syncPortal(event.currentTarget)}
           onFocusCapture={(event) => syncPortal(event.currentTarget)}
-          className="relative flex h-12 w-12 shrink-0 items-center justify-center oc-tile-inset rounded-xl hover:bg-[var(--interactive-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--interactive-focus-ring)] data-[popup-open]:bg-interactive-selection"
+          className="relative flex h-12 w-12 shrink-0 items-center justify-center oc-tile-inset rounded-[var(--oc-radius-tile)] hover:bg-[var(--interactive-hover)] oc-control-focus outline-none data-[popup-open]:bg-interactive-selection"
         >
           <ProjectIconPreview form={form} className="h-6 w-6" />
           <span

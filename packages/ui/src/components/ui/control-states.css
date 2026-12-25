@@ -1,0 +1,111 @@
+/* What the control primitives cannot say in utilities: colours computed from
+   the theme, keyboard focus and forced colours. Resting, hover and pressed
+   fills stay utilities so a call site can still override them. Nothing here
+   goes in a cascade layer: this file can load before index.css, and naming a
+   layer first would put it below Tailwind's reset. */
+
+/* Transparent themes blank --surface-background inside the app, so ink on a
+   solid control takes the opaque canvas they publish instead. */
+.oc-control-ink {
+  --oc-control-solid: var(--surface-foreground);
+  --oc-control-ink: var(--oc-text-backdrop, var(--surface-background));
+}
+
+/* Black or white ink, whichever contrasts more with the theme's red. The
+   0.179 luminance split keeps at least 4.5:1 on any red, and hover moves the
+   fill away from the ink, so contrast only grows. */
+.oc-control-danger {
+  --oc-control-danger-ink: var(--status-error-foreground);
+  --oc-control-danger-away: var(--status-error);
+}
+
+@supports (color: color(from red xyz-d65 calc(x * 1) y z)) {
+  .oc-control-danger {
+    --oc-control-danger-ink: color(from var(--status-error) xyz-d65
+      calc(clamp(0, (0.179 - y) * 99999, 1) * 0.9505)
+      clamp(0, (0.179 - y) * 99999, 1)
+      calc(clamp(0, (0.179 - y) * 99999, 1) * 1.089));
+    --oc-control-danger-away: color(from var(--status-error) xyz-d65
+      calc(clamp(0, (y - 0.179) * 99999, 1) * 0.9505)
+      clamp(0, (y - 0.179) * 99999, 1)
+      calc(clamp(0, (y - 0.179) * 99999, 1) * 1.089));
+  }
+}
+
+/* Keyboard focus. An outline takes no layout space; it sits inside the box so
+   a clipping toolbar or tab strip cannot cut it, and outside only on solid
+   fills, where an inner line would vanish. */
+.oc-control-focus:focus-visible {
+  outline: 1.5px solid color-mix(in srgb, var(--foreground) 60%, transparent);
+  outline-offset: -1.5px;
+  background-image: none;
+}
+
+.oc-control-focus:is([aria-pressed="true"], .bg-interactive-selection):focus-visible {
+  outline-color: color-mix(in srgb, currentColor 60%, transparent);
+}
+
+.oc-control-focus.oc-control-focus-outside:focus-visible {
+  outline-offset: 1.5px;
+}
+
+.oc-control-focus[aria-invalid="true"]:focus-visible {
+  outline-color: var(--status-error);
+}
+
+/* The dot and box controls are 14 to 28px wide. Under a finger the hit area
+   grows to at least 36px each way without changing the row. */
+@media (pointer: coarse) {
+  .oc-control-touch:not(label *)::before {
+    content: '';
+    position: absolute;
+    inset-inline: min(0px, calc((100% - 36px) / 2));
+    inset-block: min(0px, calc((100% - 36px) / 2));
+  }
+}
+
+/* Forced colours drop fills and shadows, which carry these states. */
+@media (forced-colors: active) {
+  .oc-control-focus:focus-visible {
+    outline: 2px solid Highlight;
+  }
+
+  .oc-control-solid,
+  .oc-control-danger {
+    border: 1px solid ButtonText;
+  }
+
+  .oc-control-choice {
+    border: 1px solid ButtonText;
+  }
+
+  .oc-control-choice:is([data-checked], [data-indeterminate], [aria-checked="true"], [aria-pressed="true"]) {
+    forced-color-adjust: none;
+    border-color: Highlight;
+    background-color: Highlight;
+    color: HighlightText;
+  }
+
+  .oc-control-knob {
+    forced-color-adjust: none;
+    background-color: ButtonText;
+  }
+
+  .oc-control-choice:is([data-checked], [aria-checked="true"], [aria-pressed="true"]) .oc-control-knob {
+    background-color: HighlightText;
+  }
+
+  .oc-control-choice[data-disabled],
+  .oc-control-choice:disabled {
+    border-color: GrayText;
+  }
+
+  .oc-control-tab-indicator {
+    border: 1px solid Highlight;
+  }
+
+  .oc-control-underline {
+    forced-color-adjust: none;
+    background-color: Highlight;
+  }
+}

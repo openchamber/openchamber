@@ -14,6 +14,7 @@ import { GuestIcon } from '@/components/layout/GuestRailIcon';
 import { useGuestAttachItems } from '@/hooks/useGuestSurfaces';
 import { guestWorktreeBranch } from '@/lib/guests/start-session';
 import { LinkedItemOpenControl } from './LinkedItemOpenControl';
+import { NewWorktreeFooter } from './NewWorktreeFooter';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { toast } from '@/components/ui';
@@ -50,6 +51,7 @@ import { usePendingComposerReferences } from '@/components/chat/composer/pending
 import { useInputStore } from '@/sync/input-store';
 import { MobileOverlayPanel } from '@/components/ui/MobileOverlayPanel';
 import { Icon } from "@/components/icon/Icon";
+import { Spinner } from '@/components/ui/spinner';
 import type { SourceControlReadContext } from '@/lib/api/types';
 import { resolvePrWorktreeConfig, type PrWorktreeSource } from './prWorktreeConfig';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog';
@@ -590,7 +592,7 @@ export function NewWorktreeDialog({
 
   const fieldBlock = (title: string, control: React.ReactNode) => (
     <section className="flex flex-col gap-2">
-      <h3 className="typography-meta font-semibold text-foreground">{title}</h3>
+      <h3 className="typography-meta font-medium text-foreground">{title}</h3>
       {control}
     </section>
   );
@@ -637,7 +639,7 @@ export function NewWorktreeDialog({
     : null;
 
   const itemPicker = linkedView ? (
-    <div className={cn('flex h-8 min-w-0 items-center gap-2 rounded-lg border border-edge px-2.5', itemPickerDisabled && 'opacity-50')}>
+    <div className={cn('flex h-8 min-w-0 items-center gap-2 rounded-md bg-[color-mix(in_srgb,var(--foreground)_4%,transparent)] px-2.5', itemPickerDisabled && 'opacity-50')}>
       {linkedView.icon}
       <span className="shrink-0 typography-micro text-muted-foreground">{linkedView.id}</span>
       <span className="min-w-0 flex-1 truncate typography-ui-label text-foreground">{linkedView.title}</span>
@@ -648,7 +650,7 @@ export function NewWorktreeDialog({
         disabled={itemPickerDisabled}
         aria-label={t('session.newWorktree.actions.unlink')}
         title={t('session.newWorktree.actions.unlink')}
-        className="shrink-0 rounded p-0.5 text-muted-foreground transition-colors hover:bg-interactive-hover hover:text-foreground"
+        className="shrink-0 rounded p-0.5 text-muted-foreground transition-colors hover:text-foreground"
       >
         <Icon name="close" className="h-3.5 w-3.5" />
       </button>
@@ -724,7 +726,7 @@ export function NewWorktreeDialog({
         title={t('session.newWorktree.fetchBranches')}
         aria-label={t('session.newWorktree.fetchBranches')}
       >
-        {isLoadingBranches ? <Icon name="loader-4" className="size-4 animate-spin" /> : <Icon name="refresh" className="size-4" />}
+        {isLoadingBranches ? <Spinner className="size-4" /> : <Icon name="refresh" className="size-4" />}
       </Button>
     </div>
   ) : (
@@ -735,7 +737,8 @@ export function NewWorktreeDialog({
       onKeyDown={handleCreateKeyDown}
       disabled={mode === 'from-item' && (!linked || Boolean(linkedPr))}
       placeholder={t('session.newWorktree.branchNamePlaceholder')}
-      className={cn('h-8', validation.touched && validation.branchError && 'border-destructive')}
+      aria-invalid={Boolean(validation.touched && validation.branchError) || undefined}
+      className="h-8"
     />
   );
 
@@ -769,7 +772,8 @@ export function NewWorktreeDialog({
         onKeyDown={handleCreateKeyDown}
         disabled={mode === 'from-item' && !linked}
         placeholder={t('session.newWorktree.worktreeDirectoryPlaceholder')}
-        className={cn('h-8 min-w-0 flex-1', validation.touched && validation.worktreeError && 'border-destructive')}
+        aria-invalid={Boolean(validation.touched && validation.worktreeError) || undefined}
+        className="h-8 min-w-0 flex-1"
       />
       <Button
         variant="ghost"
@@ -815,28 +819,15 @@ export function NewWorktreeDialog({
   const validationText = validation.touched ? (validation.branchError || validation.worktreeError) : null;
   const creatingText = !validationText && isCreating && usesCreateCommand ? t('session.newWorktree.creatingWithCommand') : null;
   const footer = (
-    <div className={cn('flex w-full gap-2', isMobile ? 'flex-col' : 'flex-row items-center')}>
-      <p
-        className={cn(
-          'flex min-h-4 min-w-0 items-center gap-1.5 typography-micro',
-          creatingText ? 'text-muted-foreground' : 'text-destructive',
-          isMobile ? 'order-first w-full' : 'flex-1',
-        )}
-        title={validationText ?? creatingText ?? undefined}
-      >
-        {validationText ? <Icon name="error-warning" className="h-3.5 w-3.5 shrink-0" /> : null}
-        <span className="truncate">{validationText ?? creatingText}</span>
-      </p>
-      <div className={cn('flex shrink-0 gap-2', isMobile && 'w-full')}>
-        <Button variant="outline" size="sm" onClick={() => onOpenChange(false)} disabled={isCreating} className={cn(isMobile && 'flex-1')}>
-          {t('session.newWorktree.actions.cancel')}
-        </Button>
-        <Button size="sm" onClick={handleCreate} disabled={!canCreate} className={cn('gap-1.5', isMobile && 'flex-1')}>
-          {isCreating && <Icon name="loader-4" className="h-3.5 w-3.5 animate-spin" />}
-          {isCreating ? t('session.newWorktree.actions.creating') : t('session.newWorktree.actions.createWorktree')}
-        </Button>
-      </div>
-    </div>
+    <NewWorktreeFooter
+      error={validationText}
+      progress={creatingText}
+      isMobile={isMobile}
+      isCreating={isCreating}
+      canCreate={canCreate}
+      onCancel={() => onOpenChange(false)}
+      onCreate={handleCreate}
+    />
   );
 
   return (

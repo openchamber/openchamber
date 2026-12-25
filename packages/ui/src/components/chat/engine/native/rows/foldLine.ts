@@ -7,7 +7,8 @@ import { FoldLabelMotion, type FoldLabelDom } from './foldLabelMotion';
 
 export type FoldLineState = { icon: IconName; failed: boolean; open: boolean; controls?: string };
 
-const BUTTON_CLASS = cn('group/fold flex w-full min-w-0 items-center gap-1.5 rounded-xl py-1.5 sm:py-1 ps-px pe-2 text-start focus-visible:outline-none', TOOL_ROW_DESCRIPTION_CLASS);
+const BUTTON_CLASS = cn('group/fold flex w-full min-w-0 items-center gap-1.5 rounded-xl py-1.5 sm:py-1 ps-px pe-2 text-start', TOOL_ROW_DESCRIPTION_CLASS);
+export const FOLD_TITLE_CLASS = 'font-medium text-[color-mix(in_oklab,var(--tools-title)_60%,var(--surface-muted-foreground))] transition-colors group-hover/fold:text-[var(--tools-title)] group-focus-visible/fold:text-[var(--tools-title)]';
 const CLOSED_CARET_CLASS = cn('absolute inset-0 size-3.5', 'opacity-0 group-hover/fold:opacity-100 group-focus-visible/fold:opacity-100');
 
 export class FoldLineView {

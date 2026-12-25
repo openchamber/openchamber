@@ -18,7 +18,7 @@ export const KnowledgeCard: React.FC<{
     <li
       data-knowledge-entry-id={entryId}
       className={cn(
-        'group/knowledge flex cursor-pointer flex-col gap-1 rounded-lg px-2.5 py-2 transition-colors focus-visible:outline-none',
+        'group/knowledge flex cursor-pointer flex-col gap-1 rounded-lg px-2.5 py-2 transition-colors oc-control-focus outline-none',
         selected ? 'bg-interactive-selection/40' : 'oc-tile oc-tile-hover focus-visible:bg-interactive-hover',
       )}
       aria-current={selected ? 'true' : undefined}

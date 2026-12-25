@@ -15,7 +15,7 @@ import { DirectoryExplorerDialog } from '@/components/session/DirectoryExplorerD
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { isVSCodeRuntime } from '@/lib/desktop';
 
-const ROW_CLASS = 'flex min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-start hover:bg-[var(--interactive-hover)] focus-visible:bg-[var(--interactive-hover)] focus-visible:outline-none disabled:pointer-events-none';
+const ROW_CLASS = 'flex min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-start hover:bg-[var(--interactive-hover)] focus-visible:bg-[var(--interactive-hover)] oc-control-focus outline-none disabled:pointer-events-none';
 
 export const MoveSessionDialog: React.FC<{
   open: boolean;
@@ -62,7 +62,7 @@ export const MoveSessionDialog: React.FC<{
             {projects.map((project) => {
               const isCurrent = normalizePath(project.path) === currentDirectory;
               return (
-                <button key={project.id} type="button" className={ROW_CLASS} disabled={isCurrent} onClick={() => moveTo(project.path)}>
+                <button key={project.id} type="button" className={ROW_CLASS} disabled={isCurrent} aria-current={isCurrent ? 'true' : undefined} onClick={() => moveTo(project.path)}>
                   <Icon name="folder" className="size-4 shrink-0 text-muted-foreground" />
                   <span className="min-w-0 flex-1 truncate typography-ui-label text-foreground">
                     {project.label?.trim() || formatDirectoryName(project.path)}
@@ -70,7 +70,7 @@ export const MoveSessionDialog: React.FC<{
                   <span className="min-w-0 max-w-[45%] truncate typography-micro text-muted-foreground">
                     {formatPathForDisplay(project.path, homeDirectory)}
                   </span>
-                  {isCurrent ? <Icon name="check" className="size-3.5 shrink-0 text-primary" aria-label={t('sessions.moveSession.current')} /> : null}
+                  {isCurrent ? <Icon name="check" className="size-3.5 shrink-0 text-foreground" aria-label={t('sessions.moveSession.current')} /> : null}
                 </button>
               );
             })}

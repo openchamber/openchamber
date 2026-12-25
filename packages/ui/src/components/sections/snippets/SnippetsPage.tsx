@@ -1,5 +1,5 @@
 import React from 'react';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { ProseInput, ProseTextarea } from '@/components/ui/prose-field';
 import { toast } from '@/components/ui';
@@ -298,8 +298,8 @@ const SnippetEditor: React.FC<{ snippet: Snippet | null; draft: SnippetDraft | n
           </ScrollableOverlay>
         )}
         <div className="pt-3">
-          <Button onClick={handleSave} disabled={!canSave} size="xs" className="!font-normal">
-            {isSaving ? t('settings.common.actions.saving') : t('settings.common.actions.saveChanges')}
+          <Button onClick={handleSave} disabled={!canSave} aria-busy={isSaving}>
+            <ButtonFeedback state={isSaving ? 'pending' : null}>{t('settings.common.actions.saveChanges')}</ButtonFeedback>
           </Button>
         </div>
       </SettingsSection>

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { SETTINGS_HELPER_CLASS, SettingsCheckboxRow, SettingsStackedField } from '../shared/SettingsSection';
@@ -109,6 +109,16 @@ export function ManagedSshCredentials({ selection }: {
       }
     }
   };
+  const [pressed, setPressed] = React.useState<string | null>(null);
+  const press = async (button: string, intent: GitManagedSshIntent) => {
+    setPressed(button);
+    try {
+      await send(intent);
+    } finally {
+      setPressed((current) => (current === button ? null : current));
+    }
+  };
+  const busyWith = state.status === 'loading' ? pressed : null;
   const sendRef = React.useRef(send);
   sendRef.current = send;
   React.useEffect(() => {
@@ -154,7 +164,7 @@ export function ManagedSshCredentials({ selection }: {
   return <div className="flex min-w-0 flex-1 flex-col gap-2">
     <SettingsStackedField label={t('settings.sourceControl.ssh.passphrase')}
       info={t('settings.sourceControl.ssh.passphraseHint')}>
-      <Input type="password" value={passphrase} autoComplete="off" maxLength={1024} className="h-8 rounded-md px-3"
+      <Input type="password" value={passphrase} autoComplete="off" maxLength={1024}
         aria-label={t('settings.sourceControl.ssh.passphrase')} disabled={controlsDisabled}
         onChange={(event) => {
           setPassphrase(event.target.value);
@@ -173,13 +183,13 @@ export function ManagedSshCredentials({ selection }: {
           {describeCredential(credential)}
         </SelectItem>)}</SelectContent>
       </Select>
-      {state.status === 'idle' || state.status === 'error' ? (
-        <Button size="sm" variant="outline" className="shrink-0" disabled={controlsDisabled} onClick={() => void send({ operation: 'inventory' })}>
-          {t('settings.sourceControl.ssh.load')}
+      {state.status === 'idle' || state.status === 'error' || busyWith === 'load' ? (
+        <Button variant="outline" disabled={controlsDisabled} aria-busy={busyWith === 'load'} onClick={() => void press('load', { operation: 'inventory' })}>
+          <ButtonFeedback state={busyWith === 'load' ? 'pending' : null}>{t('settings.sourceControl.ssh.load')}</ButtonFeedback>
         </Button>
       ) : null}
-      <Button size="sm" variant="outline" className="shrink-0" disabled={controlsDisabled} onClick={() => void send({ operation: 'discover', passphrase: passphrase || undefined })}>
-        {t('settings.sourceControl.ssh.discover')}
+      <Button variant="outline" disabled={controlsDisabled} aria-busy={busyWith === 'discover'} onClick={() => void press('discover', { operation: 'discover', passphrase: passphrase || undefined })}>
+        <ButtonFeedback state={busyWith === 'discover' ? 'pending' : null}>{t('settings.sourceControl.ssh.discover')}</ButtonFeedback>
       </Button>
     </div>
     {state.candidates.length ? <div className="space-y-4">
@@ -187,6 +197,7 @@ export function ManagedSshCredentials({ selection }: {
         <p className="typography-settings-field-label text-foreground">{candidate.label}</p>
         <p className={cn(SETTINGS_HELPER_CLASS, 'break-all')}>{candidate.fingerprint}</p>
         <SettingsCheckboxRow
+          control="checkbox"
           checked={confirmedCandidateId === candidate.candidateId}
           onChange={(checked) => setConfirmedCandidateId(checked ? candidate.candidateId : '')}
           disabled={state.status === 'loading'}
@@ -195,9 +206,10 @@ export function ManagedSshCredentials({ selection }: {
           ariaLabel={t('settings.sourceControl.ssh.confirmFingerprint', { fingerprint: candidate.fingerprint })}
         />
         <Button size="sm" variant="default" disabled={state.status === 'loading' || confirmedCandidateId !== candidate.candidateId}
-          onClick={() => void send({ operation: 'import', candidateId: candidate.candidateId, expectedFingerprint: candidate.fingerprint, confirmed: true,
+          aria-busy={busyWith === candidate.candidateId}
+          onClick={() => void press(candidate.candidateId, { operation: 'import', candidateId: candidate.candidateId, expectedFingerprint: candidate.fingerprint, confirmed: true,
             passphrase: passphrase || undefined })}>
-          {t('settings.sourceControl.ssh.import')}
+          <ButtonFeedback state={busyWith === candidate.candidateId ? 'pending' : null}>{t('settings.sourceControl.ssh.import')}</ButtonFeedback>
         </Button>
       </div> : <p key={`${candidate.label}-${index}`} className={SETTINGS_HELPER_CLASS}>
         {[candidate.label, candidateReason(candidate)].filter(Boolean).join(' · ')}

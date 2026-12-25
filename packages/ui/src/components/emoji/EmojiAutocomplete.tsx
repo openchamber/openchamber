@@ -89,7 +89,7 @@ export const EmojiAutocomplete = React.forwardRef<EmojiAutocompleteHandle, Emoji
           <div
             key={entry.emoji}
             ref={(el) => { itemRefs.current[index] = el; }}
-            className={cn('flex items-center gap-2 px-2 py-1.5 cursor-pointer rounded-lg typography-ui-label', index === selectedIndex && 'bg-interactive-selection')}
+            className={cn('flex items-center gap-2 px-2 py-1.5 cursor-pointer rounded-lg typography-ui-label', index === selectedIndex && 'bg-interactive-hover')}
             onClick={() => onEmojiSelect(entry.emoji)}
             onMouseMove={() => setSelectedIndex(index)}
           >

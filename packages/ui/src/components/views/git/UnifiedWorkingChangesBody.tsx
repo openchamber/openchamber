@@ -22,6 +22,7 @@ import type { DiffData, FileEntry } from '../diffView/types';
 import type { GitStatus } from '@/lib/api/types';
 import type { ProjectRepository } from '@/lib/projectRepositories';
 import type { HunkDiffAction } from './HunkActions';
+import { ROW_ACTION_CLASS } from './rowAction';
 import { ChangesPanel, type ChangesGroupConfig, type ChangesPanelExtraRow } from './ChangesPanel';
 import { entryOf, revertFileQuestion, type WorkingChangesGroup } from './workingChangeGroups';
 import { sectionEntryKey, workingEntryKey, type WorkingEntry } from './workingEntry';
@@ -213,6 +214,7 @@ export const UnifiedWorkingChangesBody: React.FC<UnifiedWorkingChangesBodyProps>
     const confirmed = await confirmDialog.confirm({
       title: t('gitView.changes.revertFileDialogTitle'),
       message: revertFileQuestion(group, path, t),
+      object: path,
       action: t('gitView.changes.revertFileConfirm'),
       destructive: true,
     });
@@ -247,6 +249,7 @@ export const UnifiedWorkingChangesBody: React.FC<UnifiedWorkingChangesBodyProps>
         : count === 1
           ? t('gitView.changes.revertAllDescriptionSingle', { count: 1 })
           : t('gitView.changes.revertAllDescriptionPlural', { count }),
+      object: revertIn?.label,
       action: t('gitView.changes.revertAll'),
       destructive: true,
     });
@@ -430,15 +433,16 @@ export const UnifiedWorkingChangesBody: React.FC<UnifiedWorkingChangesBodyProps>
         <button
           type="button"
           onClick={() => toggleGroup(group.id)}
-          className="flex min-w-0 items-center gap-1.5 rounded px-1 py-0.5 text-start hover:bg-interactive-hover"
+          aria-expanded={!isCollapsed}
+          className={cn('oc-control-focus group flex min-w-0 items-center gap-1.5 rounded-sm px-1 py-0.5 text-start outline-none transition-colors hover:text-foreground', nested ? 'text-muted-foreground' : 'text-[var(--oc-text-intermediate)]')}
         >
-          <span className={cn(nested ? 'typography-micro font-medium text-muted-foreground' : 'typography-ui-label font-semibold text-foreground')}>
+          <span className={cn('min-w-0 truncate font-medium', nested ? 'typography-micro' : 'typography-ui-label')}>
             {group.title}
           </span>
           <span className="typography-micro tabular-nums text-muted-foreground">{group.entries.length}</span>
           <Icon
-            name={isCollapsed ? 'arrow-right-s' : 'arrow-down-s'}
-            className="size-3.5 text-muted-foreground"
+            name="arrow-down-s"
+            className={cn('size-3.5 shrink-0 text-muted-foreground transition-[rotate,color] group-hover:text-foreground', isCollapsed && '-rotate-90 rtl:rotate-90')}
           />
         </button>
       </div>
@@ -452,11 +456,12 @@ export const UnifiedWorkingChangesBody: React.FC<UnifiedWorkingChangesBodyProps>
       <div className="flex justify-end px-3 pt-2 pb-1">
         <Button
           type="button"
-          variant="ghost"
+          variant="destructive"
           size="xs"
           disabled={isRevertingAll}
+          aria-busy={isRevertingAll}
           onClick={() => void requestRevertAll()}
-          className="max-w-full gap-1.5 text-[var(--status-error)] hover:bg-[var(--status-error-background)] hover:text-[var(--status-error)]"
+          className="max-w-full"
         >
           <Icon name={isRevertingAll ? 'loader-4' : 'arrow-go-back'} className={cn('size-3.5 shrink-0', isRevertingAll && 'animate-spin')} />
           <span className="min-w-0 truncate">
@@ -519,7 +524,8 @@ export const UnifiedWorkingChangesBody: React.FC<UnifiedWorkingChangesBodyProps>
                     void requestRevertFile(group, file.path);
                   }}
                   aria-label={t('gitView.changes.revertFileAria', { path: file.path })}
-                  className="flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-interactive-hover hover:text-[var(--status-error)]"
+                  aria-busy={isReverting}
+                  className={cn(ROW_ACTION_CLASS, 'size-6 hover:text-[var(--error-text)]')}
                 >
                   <Icon name={isReverting ? 'loader-4' : 'arrow-go-back'} className={cn('size-3.5', isReverting && 'animate-spin')} />
                 </button>

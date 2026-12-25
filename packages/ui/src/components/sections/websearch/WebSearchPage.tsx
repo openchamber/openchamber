@@ -1,6 +1,7 @@
 import React from 'react';
 import { SettingsProjectSelector } from '@/components/sections/shared/SettingsProjectSelector';
 import { Button } from '@/components/ui/button';
+import { BusyButton } from '@/components/sections/BusyButton';
 import { Input } from '@/components/ui/input';
 import { toast } from '@/components/ui';
 import { useI18n } from '@/lib/i18n';
@@ -202,10 +203,11 @@ const ProviderKeyRow: React.FC<{ provider: WebSearchProvider; access: WebSearchP
     if (!ok) toast.error(t('settings.webSearch.toast.keyRemoveFailed'));
   };
 
+  const saveRef = React.useRef<HTMLButtonElement>(null);
   const submitOnEnter = (event: React.KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === 'Enter') void handleSave();
+    if (event.key === 'Enter') saveRef.current?.click();
   };
-  const inputClassName = 'h-8 min-w-0 flex-1 rounded-md px-3 font-mono text-xs';
+  const inputClassName = 'min-w-0 flex-1 font-mono text-xs';
   const inputs: React.ReactNode[] = connect.fields.map((field) => (
     <Input
       key={field.key}
@@ -233,9 +235,9 @@ const ProviderKeyRow: React.FC<{ provider: WebSearchProvider; access: WebSearchP
     );
   }
   const saveButton = (
-    <Button size="xs" disabled={busy || !complete} onClick={() => void handleSave()}>
+    <BusyButton ref={saveRef} size="sm" busy={busy} disabled={!complete} onClick={() => void handleSave()}>
       {t('settings.webSearch.keys.save')}
-    </Button>
+    </BusyButton>
   );
 
   const status = access.key;
@@ -249,9 +251,9 @@ const ProviderKeyRow: React.FC<{ provider: WebSearchProvider; access: WebSearchP
           <span className="typography-meta text-muted-foreground">
             {takesKey ? t('settings.webSearch.keys.saved') : t('settings.webSearch.keys.connected')}
           </span>
-          <Button variant="outline" size="xs" disabled={busy} onClick={() => void handleRemove()}>
+          <BusyButton variant="outline" size="sm" busy={busy} onClick={() => void handleRemove()}>
             {t('settings.webSearch.keys.remove')}
-          </Button>
+          </BusyButton>
         </div>
       ) : status.kind === 'env' ? (
         <span className="typography-meta text-muted-foreground">
@@ -384,7 +386,7 @@ export const WebSearchPage: React.FC = () => {
         <SettingsSection>
           <div className="flex flex-wrap items-center gap-3">
             <p className="typography-meta text-[var(--status-error)]">{t(state.needsUpdate ? 'settings.machines.error.needs_update' : 'settings.webSearch.state.loadFailed')}</p>
-            <Button variant="outline" size="xs" onClick={() => void load()}>
+            <Button variant="outline" size="sm" onClick={() => void load()}>
               {t('settings.webSearch.actions.retry')}
             </Button>
           </div>

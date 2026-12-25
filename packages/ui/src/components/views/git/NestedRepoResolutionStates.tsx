@@ -32,7 +32,9 @@ export const NestedRepoResolutionStates: React.FC<NestedRepoResolutionStatesProp
   if (nestedRepos === undefined || nestedRepos === null) {
     return (
       <div className="flex h-full flex-col items-center justify-center px-4 text-center">
-        <Icon name="loader-4" className="mb-3 size-6 animate-spin text-muted-foreground" />
+        {nestedRepos === null
+          ? <Icon name="error-warning" className="mb-3 size-6 text-[var(--status-error)]" />
+          : <Icon name="loader-4" className="mb-3 size-6 animate-spin text-muted-foreground" />}
         <p className="typography-ui-label font-semibold text-foreground">
           {nestedRepos === null
             ? t('gitView.empty.discoverFailed')

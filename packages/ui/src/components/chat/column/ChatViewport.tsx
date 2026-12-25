@@ -5,7 +5,7 @@ import type { Message, Part } from '@/lib/opencode/model';
 import { ChatColumnSessionContext, type ChatColumnSession } from '../chatColumnSession';
 import { ChatGuestMachine } from './ChatGuestMachine';
 import { ChatTranscriptContext } from './ChatTranscriptContext';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { KeepAlive } from '@/components/ui/KeepAlive';
 import MessageList, { type MessageListHandle } from '../MessageList';
 import type { TimelineRevealGate } from '../timelineRevealGate';
@@ -17,7 +17,6 @@ import { SessionErrorNotice } from '@/components/chat/SessionErrorNotice';
 import { PromptNavigatorRail } from '../components/PromptNavigatorRail';
 import type { TimelineListHandle } from '@/hooks/useChatTimelineScroll';
 import { OverlayScrollbar } from '@/components/ui/OverlayScrollbar';
-import { Icon } from "@/components/icon/Icon";
 import { cn } from '@/lib/utils';
 import { TranscriptForms } from '../TranscriptForms';
 import { getRuntimeKey } from '@/lib/runtime-switch';
@@ -150,11 +149,9 @@ export const ChatViewport = React.memo(({
                     size="sm"
                     onClick={onLoadOlder}
                     disabled={isLoadingOlder}
+                    aria-busy={isLoadingOlder}
                 >
-                    {isLoadingOlder && (
-                        <Icon name="loader-4" className="size-4 animate-spin" />
-                    )}
-                    {t('chat.history.loadOlder')}
+                    <ButtonFeedback state={isLoadingOlder ? 'pending' : null}>{t('chat.history.loadOlder')}</ButtonFeedback>
                 </Button>
             ) : null}
         </div>

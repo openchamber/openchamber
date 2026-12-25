@@ -1,5 +1,5 @@
 import React from 'react';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { Icon } from '@/components/icon/Icon';
@@ -11,6 +11,7 @@ import { useSourceControlProvider } from '@/lib/source-control/providers/registr
 import { joinProjectPath } from '@/lib/source-control/projectPath';
 import { cn } from '@/lib/utils';
 import { PullRequestFilterButton } from './PullRequestFilterButton';
+import { ROW_ACTION_CLASS } from './rowAction';
 
 import { isSelectedPullRequest, type ChangeRequestEntry, type PullRequestComparison } from './pullRequestSelection';
 
@@ -77,7 +78,7 @@ export const PullRequestListPanel: React.FC<{
                   } : undefined}
                   aria-current={isSelected ? 'true' : undefined}
                   className={cn(
-                    'flex w-full min-w-0 flex-col gap-0.5 rounded-md px-2.5 py-2 text-start transition-colors',
+                    'oc-control-focus flex w-full min-w-0 flex-col gap-0.5 rounded-md px-2.5 py-2 text-start outline-none transition-colors',
                     isSelected
                       ? 'bg-[var(--interactive-selection)]/45 text-foreground'
                       : 'text-foreground/85 hover:bg-[var(--interactive-hover)]/60 hover:text-foreground',
@@ -85,7 +86,7 @@ export const PullRequestListPanel: React.FC<{
                 >
                   <div
                     dir="auto"
-                    className={cn('oc-ui-start-align truncate typography-ui-label', isSelected ? 'font-semibold text-foreground' : 'font-medium')}
+                    className={cn('oc-ui-start-align truncate typography-ui-label font-medium', isSelected && 'text-foreground')}
                     title={pr.title}
                   >
                     <span className="tabular-nums text-muted-foreground">{formatChangeRequestReference(descriptor, pr.number)}</span> {pr.title}
@@ -113,14 +114,12 @@ export const PullRequestListPanel: React.FC<{
               size="xs"
               disabled={comparison.loadingMore}
               onClick={() => void comparison.loadMore()}
-              className="px-3 text-muted-foreground hover:text-foreground"
+              aria-busy={comparison.loadingMore}
+              className="px-3"
             >
-              {comparison.loadingMore ? (
-                <span className="flex items-center gap-1">
-                  <Icon name="loader-4" className="size-3 animate-spin" />
-                  {translate('gitView.history.loadingMore')}
-                </span>
-              ) : comparison.error ? t('diffView.actions.retry') : t('session.githubPrPicker.actions.loadMore')}
+              <ButtonFeedback state={comparison.loadingMore ? 'pending' : null}>
+                {comparison.error ? t('diffView.actions.retry') : t('session.githubPrPicker.actions.loadMore')}
+              </ButtonFeedback>
             </Button>
           </div>
         ) : null}
@@ -147,7 +146,7 @@ export const PullRequestListPanel: React.FC<{
               type="button"
               onClick={() => comparison.setQuery('')}
               aria-label={translate('gitView.history.actions.cancelButton')}
-              className="absolute inset-e-7 flex size-5 items-center justify-center rounded text-muted-foreground hover:text-foreground"
+              className={cn(ROW_ACTION_CLASS, 'absolute inset-e-7 size-5')}
             >
               <Icon name="close" className="size-3.5" />
             </button>
@@ -165,9 +164,10 @@ export const PullRequestListPanel: React.FC<{
               className="h-7 w-7 shrink-0 p-0 text-muted-foreground hover:text-foreground"
               disabled={comparison.loading}
               onClick={() => void comparison.refresh()}
+              aria-busy={comparison.loading}
               aria-label={refreshLabel}
             >
-              <Icon name="refresh" className="size-4" />
+              <Icon name={comparison.loading ? 'loader-4' : 'refresh'} className={cn('size-4', comparison.loading && 'animate-spin')} />
             </Button>
           </TooltipTrigger>
           <TooltipContent side="bottom" sideOffset={6}>{refreshLabel}</TooltipContent>

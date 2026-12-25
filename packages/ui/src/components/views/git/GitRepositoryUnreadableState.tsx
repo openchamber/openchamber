@@ -1,6 +1,6 @@
 import React from 'react';
 
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Icon } from '@/components/icon/Icon';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
@@ -47,12 +47,15 @@ export const GitRepositoryUnreadableState: React.FC<GitRepositoryUnreadableState
         type="button"
         variant="outline"
         size="sm"
-        className="mt-3 gap-1.5"
+        className="mt-3"
         onClick={() => void retry()}
         disabled={retrying}
+        aria-busy={retrying}
       >
-        <Icon name="refresh" className="size-4" />
-        {t('gitView.empty.repositoryUnreadableRetry')}
+        <ButtonFeedback state={retrying ? 'pending' : null}>
+          <Icon name="refresh" className="size-4" />
+          {t('gitView.empty.repositoryUnreadableRetry')}
+        </ButtonFeedback>
       </Button>
     </div>
   );

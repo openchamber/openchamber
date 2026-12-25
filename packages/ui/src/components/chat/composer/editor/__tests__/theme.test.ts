@@ -31,7 +31,7 @@ describe('composerEditorTheme', () => {
      * text must follow the composer's own foreground. The elevated foreground
      * alone typed white on white in a light theme with dark elevated surfaces.
      */
-    test('text and caret take the composer foreground, not the elevated one alone', () => {
+    test('text takes the composer foreground, not the elevated one alone', () => {
         expect(declarations).toContain('var(--oc-composer-foreground, var(--surface-elevated-foreground))');
         expect(declarations.replaceAll('var(--oc-composer-foreground, var(--surface-elevated-foreground))', '')).not.toContain('--surface-elevated-foreground');
     });

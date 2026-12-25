@@ -67,6 +67,7 @@ mock.module('@/components/ui/input', () => ({
 }));
 
 mock.module('@/components/ui/button', () => ({
+  ButtonFeedback: ({ children }: { children: React.ReactNode }) => <>{children}</>,
   Button: ({ children, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement>) => (
     <button {...props}>{children}</button>
   ),
@@ -578,7 +579,7 @@ describe('NewWorktreeDialog behavior', () => {
           <NewWorktreeDialog open onOpenChange={() => undefined} />
         </I18nProvider>,
       ));
-      await clickButton(dom.container, (button) => button.getAttribute('role') === 'button' && Boolean(button.textContent?.startsWith('PR or issue')), 'PR or issue option');
+      await clickButton(dom.container, (button) => button.getAttribute('role') === 'radio' && Boolean(dom.container.querySelector(`[id="${button.getAttribute('aria-labelledby')}"]`)?.textContent?.startsWith('PR or issue')), 'PR or issue option');
       // The registry is empty here, so the provider reads by its id.
       const startFromGitHub = dom.container.querySelector<HTMLButtonElement>('button[aria-label="A github issue or pull request"]');
       if (!startFromGitHub) throw new Error('Missing start-from-GitHub button');
@@ -726,7 +727,7 @@ describe('NewWorktreeDialog behavior', () => {
     validatedNames = [];
     const chooseStart = (label: string) => clickButton(
       dom.container,
-      (button) => button.getAttribute('role') === 'button' && Boolean(button.textContent?.startsWith(label)),
+      (button) => button.getAttribute('role') === 'radio' && Boolean(dom.container.querySelector(`[id="${button.getAttribute('aria-labelledby')}"]`)?.textContent?.startsWith(label)),
       `${label} option`,
     );
     try {

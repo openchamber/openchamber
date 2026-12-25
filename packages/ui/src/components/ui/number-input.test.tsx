@@ -23,6 +23,7 @@ import { describe, expect, mock, test } from "bun:test";
 import React from "react";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { renderToStaticMarkup } from "react-dom/server";
 
 import { I18nProvider } from "@/lib/i18n";
 import { NumberInput } from "./number-input";
@@ -452,6 +453,20 @@ function withHandle<T>(props: ControlledProps, body: (h: ControlledHandle) => T)
 // --- Tests ---------------------------------------------------------------
 
 describe("NumberInput rapid-click stepper", () => {
+  test("an invalid value marks the visible field, not only the inner input", () => {
+    const render = (invalid: boolean | "false" | "true") => renderToStaticMarkup(
+      React.createElement(I18nProvider, null, React.createElement(NumberInput, {
+        value: 1,
+        onValueChange: () => {},
+        "aria-invalid": invalid,
+      })),
+    );
+    expect(render(true)).toContain("data-invalid");
+    expect(render("true")).toContain("data-invalid");
+    expect(render("false")).not.toContain("data-invalid");
+    expect(render(false)).not.toContain("data-invalid");
+  });
+
   test("rapid `-` then `+` settles to the start value (post-fix contract)", () => {
     withHandle({ initialValue: 100, min: 0, max: 200, step: 5 }, (handle) => {
       handle.clickDecrease();

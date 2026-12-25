@@ -6,7 +6,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { toast } from '@/components/ui';
 import { Icon } from '@/components/icon/Icon';
@@ -98,10 +98,7 @@ export const DirtyBranchSwitchDialog: React.FC<DirtyBranchSwitchDialogProps> = (
       <DialogContent className="max-w-md w-[calc(100vw-2rem)]">
         <div className="flex flex-col gap-4">
           <DialogHeader>
-            <div className="flex items-center gap-2">
-              <Icon name="alert" className="size-5 shrink-0 text-[var(--status-warning)]" />
-              <DialogTitle>{t('gitView.dirtySwitch.title')}</DialogTitle>
-            </div>
+            <DialogTitle>{t('gitView.dirtySwitch.title')}</DialogTitle>
             <DialogDescription>
               {changedFileCount === 1
                 ? t('gitView.dirtySwitch.descriptionSingle', { branch: targetBranch })
@@ -109,7 +106,7 @@ export const DirtyBranchSwitchDialog: React.FC<DirtyBranchSwitchDialogProps> = (
             </DialogDescription>
           </DialogHeader>
 
-          <div className="oc-raised oc-field flex items-center gap-2 rounded-lg px-3 py-2">
+          <div className="oc-raised oc-field flex h-8 items-center gap-1 rounded-md bg-surface-elevated ps-2.5 pe-1 caret-[var(--primary-base)]">
             <input
               value={commitMessage}
               onChange={(event) => setCommitMessage(event.target.value)}
@@ -121,64 +118,55 @@ export const DirtyBranchSwitchDialog: React.FC<DirtyBranchSwitchDialogProps> = (
                   void handleCommitAndSwitch();
                 }
               }}
-              className="min-w-0 flex-1 bg-transparent typography-meta text-foreground outline-none placeholder:text-muted-foreground"
+              className="min-w-0 flex-1 bg-transparent typography-ui-label text-foreground outline-none placeholder:text-muted-foreground"
             />
             <ButtonTooltip sideOffset={8} label={t('gitView.commit.generateAria')} className="shrink-0">
-              <button
-                type="button"
+              <Button
+                variant="ghost"
+                size="xs"
                 onClick={() => { void handleGenerate(); }}
                 disabled={isProcessing}
                 aria-label={t('gitView.commit.generate')}
-                className="shrink-0 text-muted-foreground hover:text-foreground disabled:opacity-50"
+                aria-busy={pendingAction === 'generate'}
+                className="w-6 px-0 has-[>svg]:px-0"
               >
                 {pendingAction === 'generate' ? (
                   <Icon name="loader-4" className="size-4 animate-spin" />
                 ) : (
-                  <Icon name="ai-generate-2" className="size-4 text-primary" />
+                  <Icon name="ai-generate-2" className="size-4" />
                 )}
-              </button>
+              </Button>
             </ButtonTooltip>
           </div>
 
-          <div className="flex items-center gap-2">
+          <label className="flex w-fit items-center gap-2 typography-ui-label text-foreground select-none">
             <Checkbox
               checked={pushAfter}
               onChange={setPushAfter}
               disabled={isProcessing}
               ariaLabel={t('gitView.dirtySwitch.pushAfterCommit')}
             />
-            <span
-              className="typography-ui-label text-foreground cursor-pointer select-none"
-              onClick={() => !isProcessing && setPushAfter(!pushAfter)}
-            >
-              {t('gitView.dirtySwitch.pushAfterCommit')}
-            </span>
-          </div>
+            {t('gitView.dirtySwitch.pushAfterCommit')}
+          </label>
 
-          <div className="flex items-center justify-between gap-2 pt-1">
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
             <Button
-              variant="destructive"
+              variant="destructive-confirm"
               size="sm"
               onClick={() => { void handleRevertAndSwitch(); }}
               disabled={isProcessing}
-              className="gap-2"
+              aria-busy={pendingAction === 'revert'}
             >
-              {pendingAction === 'revert' ? (
-                <Icon name="loader-4" className="size-4 animate-spin" />
-              ) : null}
-              {t('gitView.dirtySwitch.revertAndSwitch')}
+              <ButtonFeedback state={pendingAction === 'revert' ? 'pending' : null}>{t('gitView.dirtySwitch.revertAndSwitch')}</ButtonFeedback>
             </Button>
             <Button
               variant="default"
               size="sm"
               onClick={() => { void handleCommitAndSwitch(); }}
               disabled={isProcessing}
-              className="gap-2"
+              aria-busy={pendingAction === 'commit'}
             >
-              {pendingAction === 'commit' ? (
-                <Icon name="loader-4" className="size-4 animate-spin" />
-              ) : null}
-              {t('gitView.dirtySwitch.commitAndSwitch')}
+              <ButtonFeedback state={pendingAction === 'commit' ? 'pending' : null}>{t('gitView.dirtySwitch.commitAndSwitch')}</ButtonFeedback>
             </Button>
           </div>
         </div>

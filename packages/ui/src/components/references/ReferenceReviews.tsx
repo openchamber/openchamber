@@ -3,7 +3,8 @@ import * as React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { newMutationKey } from '@/components/sourceBoard/mutationKey';
 import { toast } from '@/components/ui';
-import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { HoverTooltip } from '@/components/ui/row-tooltip';
@@ -28,7 +29,7 @@ const REVIEW_DECISION_KEYS = {
     review_required: 'references.picker.preview.review.required',
 } as const;
 
-const REVIEW_ACTIONS_CLASS = 'inline-flex size-5 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-interactive-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
+const REVIEW_ACTIONS_CLASS = 'inline-flex size-5 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:text-foreground';
 
 const DismissReviewDialog: React.FC<{
     review: RepositoryReferenceReview;
@@ -65,12 +66,12 @@ const DismissReviewDialog: React.FC<{
                     rows={3}
                     autoFocus
                 />
-                {message.trim() ? null : (
-                    <p className="typography-micro text-muted-foreground">{t('references.picker.preview.review.dismissRequired')}</p>
-                )}
+                <p aria-hidden={message.trim() ? true : undefined} className={cn('typography-micro text-muted-foreground', message.trim() && 'invisible')}>{t('references.picker.preview.review.dismissRequired')}</p>
                 <DialogFooter>
-                    <Button size="sm" variant="outline" onClick={onCancel} disabled={busy}>{t('dialog.common.actions.cancel')}</Button>
-                    <Button size="sm" onClick={submit} disabled={!ready}>{t('references.picker.preview.review.dismiss')}</Button>
+                    <Button variant="ghost" onClick={onCancel} disabled={busy}>{t('dialog.common.actions.cancel')}</Button>
+                    <Button onClick={submit} disabled={!ready} aria-busy={busy}>
+                        <ButtonFeedback state={busy ? 'pending' : null}>{t('references.picker.preview.review.dismiss')}</ButtonFeedback>
+                    </Button>
                 </DialogFooter>
             </DialogContent>
         </Dialog>

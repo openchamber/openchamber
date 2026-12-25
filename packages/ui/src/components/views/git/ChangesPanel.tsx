@@ -1,7 +1,7 @@
 import React from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { shownRowsOf } from '@/lib/measure-shown-row';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import {
   Dialog,
   DialogContent,
@@ -16,6 +16,7 @@ import { OverlayScrollbar } from '@/components/ui/OverlayScrollbar';
 import { Icon } from '@/components/icon/Icon';
 import { ChangeRow } from './ChangeRow';
 import { ChangesGroupHeader } from './ChangesGroupHeader';
+import { ROW_ACTION_CLASS } from './rowAction';
 import { ChangesTreeDirectoryRow, ChangesTreeFileRow } from './ChangesTreeRows';
 import { ProgressiveRows } from './ProgressiveRows';
 import { ButtonTooltip } from '@/components/ui/action-toolbar';
@@ -451,7 +452,7 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
             type="button"
             onClick={() => toggleDirectoryExpanded(group.id, directory.path)}
             aria-expanded={isExpanded}
-            className="flex min-w-0 flex-1 items-center gap-1.5 rounded text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="oc-control-focus flex min-w-0 flex-1 items-center gap-1.5 rounded-sm text-start outline-none"
             aria-label={
               isExpanded
                 ? t('gitView.changes.collapseDirectoryAria', { path: directory.path })
@@ -479,7 +480,8 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
                 type="button"
                 onClick={() => setPendingDirectoryRevert({ group, path: directory.path, paths: directoryPaths, count: directoryPaths.length })}
                 disabled={isDirectoryReverting}
-                className={isMobile ? 'sr-only' : 'flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--interactive-focus-ring)] disabled:cursor-not-allowed disabled:opacity-50'}
+                aria-busy={isDirectoryReverting}
+                className={isMobile ? 'sr-only' : cn(ROW_ACTION_CLASS, 'size-5')}
                 aria-label={t('gitView.changes.revertDirectoryAria', { path: directory.path })}
                 data-row-tooltip={t('gitView.changes.revertDirectoryTooltip')}
               >
@@ -493,7 +495,7 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
             <button
               type="button"
               onClick={() => group.onActionAll(directory.files.map((file) => file.path))}
-              className="flex size-5 shrink-0 items-center justify-center rounded typography-micro font-semibold text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--interactive-focus-ring)]"
+              className={cn(ROW_ACTION_CLASS, 'size-5 typography-micro font-semibold')}
               aria-label={t(
                 group.actionSymbol === '+' ? 'gitView.changes.stageDirectoryAria' : 'gitView.changes.unstageDirectoryAria',
                 { path: directory.path }
@@ -519,13 +521,14 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
           <div className={cn('flex justify-end py-2', ROW_PADDING_CLASSNAME, alwaysTree && 'sticky start-0 w-[100cqw]')}>
             <ButtonTooltip sideOffset={8} label={t('contextTooltips.git.discardAll')}>
               <Button
-                variant="ghost"
+                variant="destructive"
                 size="sm"
                 onClick={() => setRevertAllOpen(true)}
                 disabled={isRevertingAll}
-                className="max-w-full gap-1.5 text-[var(--status-error)] hover:bg-[var(--status-error)]/10 hover:text-[var(--status-error)]"
+                aria-busy={isRevertingAll}
+                className="max-w-full"
               >
-                <Icon name="arrow-go-back" className="size-3.5 shrink-0" />
+                <Icon name={isRevertingAll ? 'loader-4' : 'arrow-go-back'} className={cn('size-3.5 shrink-0', isRevertingAll && 'animate-spin')} />
                 <span className="min-w-0 truncate">
                   {revertIn ? t('gitView.repositories.revertAllIn', { name: revertIn.label }) : t('gitView.changes.revertAll')}
                 </span>
@@ -713,16 +716,17 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button variant="outline" size="sm" onClick={() => setRevertAllOpen(false)} disabled={isRevertingAll}>
+            <Button variant="ghost" size="sm" onClick={() => setRevertAllOpen(false)} disabled={isRevertingAll}>
               {t('gitView.common.cancel')}
             </Button>
             <Button
-              variant="destructive"
+              variant="destructive-confirm"
               size="sm"
               onClick={() => void handleConfirmRevertAll()}
               disabled={isRevertingAll}
+              aria-busy={isRevertingAll}
             >
-              {isRevertingAll ? t('gitView.changes.reverting') : t('gitView.changes.revertAll')}
+              <ButtonFeedback state={isRevertingAll ? 'pending' : null}>{t('gitView.changes.revertAll')}</ButtonFeedback>
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -746,16 +750,17 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button variant="outline" size="sm" onClick={() => setPendingDirectoryRevert(null)} disabled={isPendingDirectoryReverting}>
+            <Button variant="ghost" size="sm" onClick={() => setPendingDirectoryRevert(null)} disabled={isPendingDirectoryReverting}>
               {t('gitView.common.cancel')}
             </Button>
             <Button
-              variant="destructive"
+              variant="destructive-confirm"
               size="sm"
               onClick={() => void handleConfirmRevertDirectory()}
               disabled={isPendingDirectoryReverting || !pendingDirectoryRevert}
+              aria-busy={isPendingDirectoryReverting}
             >
-              {isPendingDirectoryReverting ? t('gitView.changes.reverting') : t('gitView.changes.revertDirectory')}
+              <ButtonFeedback state={isPendingDirectoryReverting ? 'pending' : null}>{t('gitView.changes.revertDirectory')}</ButtonFeedback>
             </Button>
           </DialogFooter>
         </DialogContent>

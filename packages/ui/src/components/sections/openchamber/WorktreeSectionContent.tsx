@@ -10,8 +10,7 @@ import { useDeviceInfo } from '@/lib/device';
 import { canArchiveWorktrees, checkIsGitRepository } from '@/lib/gitApi';
 import { archivedWorktreeLabel, useProjectWorktreeArchives } from '@/lib/worktrees/worktreeArchive';
 import { useWorktreeArchiveActions } from '@/components/views/archive/useWorktreeArchiveActions';
-import { Button } from '@/components/ui/button';
-import { Spinner } from '@/components/ui/spinner';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { listProjectWorktrees } from '@/lib/worktrees/worktreeManager';
 import { checkoutHoldsDirectory } from '@/lib/worktrees/worktreePaths';
 import { sessionEvents } from '@/lib/sessionEvents';
@@ -122,6 +121,8 @@ export const WorktreeSectionContent: React.FC<WorktreeSectionContentProps> = ({ 
 
   const archives = useProjectWorktreeArchives(canArchiveWorktrees() && isGitRepoLocal ? projectPath : null).archives;
   const archiveActions = useWorktreeArchiveActions();
+  const [archiveAction, setArchiveAction] = React.useState<Readonly<Record<string, 'restore' | 'delete'>>>({});
+  const pressArchive = (id: string, action: 'restore' | 'delete') => setArchiveAction((current) => ({ ...current, [id]: action }));
 
   const listTooltip = (
     <SettingsInfoHint>
@@ -169,17 +170,18 @@ export const WorktreeSectionContent: React.FC<WorktreeSectionContentProps> = ({ 
                     {formatPathForDisplay(worktree.path, homeDirectory)}
                   </p>
                 </div>
-                <button
-                  type="button"
+                <Button
+                  variant="destructive"
+                  size="icon"
                   onClick={() => handleDeleteWorktree(worktree)}
                   className={cn(
-                    'flex h-7 w-7 shrink-0 items-center justify-center rounded text-muted-foreground transition-opacity hover:bg-destructive/10 hover:text-destructive focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                    'size-7 focus-visible:opacity-100',
                     alwaysShowActions ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
                   )}
                   aria-label={t('settings.openchamber.worktrees.list.deleteWorktreeAria', { name: worktree.branch || worktree.label || worktree.path })}
                 >
-                  <Icon name="delete-bin" className="h-4 w-4" />
-                </button>
+                  <Icon name="delete-bin" className="size-4" />
+                </Button>
               </div>
             ))}
           </div>
@@ -190,6 +192,8 @@ export const WorktreeSectionContent: React.FC<WorktreeSectionContentProps> = ({ 
             {archives.map((archive) => {
               const label = archivedWorktreeLabel(archive);
               const busy = archiveActions.busyIds.has(archive.id);
+              const restoring = busy && archiveAction[archive.id] === 'restore';
+              const deleting = busy && archiveAction[archive.id] === 'delete';
               return (
                 <div key={archive.id} className="group flex w-full items-center gap-2 py-1.5">
                   <div className="min-w-0 flex-1">
@@ -200,28 +204,35 @@ export const WorktreeSectionContent: React.FC<WorktreeSectionContentProps> = ({ 
                   </div>
                   <Button
                     type="button"
-                    size="xs"
+                    size="sm"
                     variant="outline"
                     className="shrink-0"
                     disabled={busy}
-                    onClick={() => { void archiveActions.restore(projectRef, archive); }}
+                    aria-busy={restoring}
+                    onClick={() => { pressArchive(archive.id, 'restore'); void archiveActions.restore(projectRef, archive); }}
                     aria-label={t('sessions.archive.worktree.restoreAria', { label })}
                   >
-                    {busy ? <Spinner className="size-3" /> : <Icon name="inbox-unarchive" className="size-3.5" />}
-                    {t('sessions.archive.worktree.restore')}
+                    <ButtonFeedback state={restoring ? 'pending' : null}>
+                      <Icon name="inbox-unarchive" className="size-3.5" />
+                      {t('sessions.archive.worktree.restore')}
+                    </ButtonFeedback>
                   </Button>
-                  <button
-                    type="button"
+                  <Button
+                    variant="destructive"
+                    size="icon"
                     disabled={busy}
-                    onClick={() => { void archiveActions.remove(projectRef, archive); }}
+                    aria-busy={deleting}
+                    onClick={() => { pressArchive(archive.id, 'delete'); void archiveActions.remove(projectRef, archive); }}
                     className={cn(
-                      'flex h-7 w-7 shrink-0 items-center justify-center rounded text-muted-foreground transition-opacity hover:bg-destructive/10 hover:text-destructive focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                      alwaysShowActions ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+                      'size-7 focus-visible:opacity-100',
+                      alwaysShowActions || deleting ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
                     )}
                     aria-label={t('sessions.archive.worktree.deleteAria', { label })}
                   >
-                    <Icon name="delete-bin" className="h-4 w-4" />
-                  </button>
+                    <ButtonFeedback state={deleting ? 'pending' : null}>
+                      <Icon name="delete-bin" className="size-4" />
+                    </ButtonFeedback>
+                  </Button>
                 </div>
               );
             })}

@@ -485,6 +485,10 @@ message link because its private OpenCode sessions may be absent from desktop.
 The sidebar's Copy session link follows the same rule through the same builder
 (`lib/sessionLinkForm.ts`, `buildSessionTargetLink`), and VS Code hides it.
 
+`useCopyMessageLink` returns whether the link was copied, and the pressed button
+confirms it. A menu closes on the press and cannot, so `copyMessageLinkAction`
+and the footer's sheet confirm with a toast.
+
 ### Why dynamic diff previews use unified and not split layout
 
 A chat preview's column is too narrow for side-by-side content. Dynamic layout

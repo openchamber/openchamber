@@ -81,7 +81,7 @@ export const CustomProviderModelRow: React.FC<Props> = ({
           onClick={onToggle}
           aria-expanded={expanded}
           aria-controls={editorId}
-          className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1 py-1.5 text-start hover:bg-[var(--interactive-hover)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--interactive-focus-ring)]"
+          className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1 py-1.5 oc-control-focus text-start outline-none [&_svg]:hover:text-foreground"
         >
           <Icon
             name="arrow-right-s"
@@ -121,7 +121,7 @@ export const CustomProviderModelRow: React.FC<Props> = ({
                 value={model.id}
                 onChange={(event) => onChange('id', event.target.value)}
                 placeholder={t('settings.providers.page.custom.models.idPlaceholder')}
-                className="mt-1 h-8 rounded-md px-3 font-mono text-xs"
+                className="mt-1 font-mono text-xs"
                 aria-invalid={Boolean(errors?.id)}
                 aria-label={t('settings.providers.page.custom.models.idLabel')}
               />
@@ -133,7 +133,7 @@ export const CustomProviderModelRow: React.FC<Props> = ({
                 value={model.name}
                 onChange={(event) => onChange('name', event.target.value)}
                 placeholder={t('settings.providers.page.custom.models.namePlaceholder')}
-                className="mt-1 h-8 rounded-md px-3"
+                className="mt-1"
                 aria-invalid={Boolean(errors?.name)}
                 aria-label={t('settings.providers.page.custom.models.nameLabel')}
               />
@@ -149,7 +149,7 @@ export const CustomProviderModelRow: React.FC<Props> = ({
                 value={model.contextWindow}
                 onChange={(event) => onChange('contextWindow', event.target.value)}
                 placeholder="128000"
-                className="mt-1 h-8 rounded-md px-3 font-mono text-xs"
+                className="mt-1 font-mono text-xs"
                 aria-invalid={Boolean(errors?.contextWindow)}
                 aria-label={t('settings.providers.page.custom.models.contextWindow')}
               />
@@ -162,7 +162,7 @@ export const CustomProviderModelRow: React.FC<Props> = ({
                 value={model.maxOutputTokens}
                 onChange={(event) => onChange('maxOutputTokens', event.target.value)}
                 placeholder="16384"
-                className="mt-1 h-8 rounded-md px-3 font-mono text-xs"
+                className="mt-1 font-mono text-xs"
                 aria-invalid={Boolean(errors?.maxOutputTokens)}
                 aria-label={t('settings.providers.page.custom.models.maxOutputTokens')}
               />
@@ -183,7 +183,7 @@ export const CustomProviderModelRow: React.FC<Props> = ({
                     inputMode="decimal"
                     value={model[field]}
                     onChange={(event) => onChange(field, event.target.value)}
-                    className="mt-1 h-8 rounded-md px-3 font-mono text-xs"
+                    className="mt-1 font-mono text-xs"
                     aria-invalid={Boolean(errors?.[field])}
                     aria-label={t(labelKey)}
                   />
@@ -202,7 +202,7 @@ export const CustomProviderModelRow: React.FC<Props> = ({
               value={model.variants}
               onChange={(event) => onChange('variants', event.target.value)}
               placeholder={t('settings.providers.page.custom.models.variantsPlaceholder')}
-              className="mt-1 h-8 rounded-md px-3 font-mono text-xs"
+              className="mt-1 font-mono text-xs"
               aria-label={t('settings.providers.page.custom.models.variantsLabel')}
             />
           </div>
@@ -217,6 +217,7 @@ export const CustomProviderModelRow: React.FC<Props> = ({
               <div className="flex flex-wrap gap-x-4 gap-y-1">
                 {MODEL_CAPABILITIES.map((capability) => (
                   <SettingsCheckboxRow
+              control="checkbox"
                     key={capability}
                     checked={model[target].includes(capability)}
                     onChange={() => onToggleCapability(target, capability)}
@@ -229,6 +230,7 @@ export const CustomProviderModelRow: React.FC<Props> = ({
           ))}
 
           <SettingsCheckboxRow
+              control="checkbox"
             checked={model.type === 'image'}
             onChange={onImageGenerationChange}
             label={t('settings.providers.page.custom.models.imageGeneration')}
@@ -236,6 +238,7 @@ export const CustomProviderModelRow: React.FC<Props> = ({
           />
 
           <SettingsCheckboxRow
+              control="checkbox"
             checked={model.tools}
             onChange={onToolsChange}
             label={t('settings.providers.page.custom.models.tools')}

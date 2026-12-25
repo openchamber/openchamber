@@ -32,7 +32,7 @@ export const SourceBoardAcrossNote: React.FC<{ leftOut: readonly AcrossExclusion
     return (
         <DropdownMenu>
             <DropdownMenuTrigger asChild>
-                <Button size="xs" variant="ghost" className="mx-1.5 mt-1 w-fit text-muted-foreground">
+                <Button size="xs" variant="ghost" className="mx-1.5 mt-1 w-fit">
                     {leftOut.length === 1 ? t('sourceBoard.across.note.one') : t('sourceBoard.across.note.other', { count: leftOut.length })}
                 </Button>
             </DropdownMenuTrigger>

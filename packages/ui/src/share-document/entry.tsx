@@ -1,6 +1,7 @@
 import { createRoot } from 'react-dom/client';
 
 import appCss from '@/index.css?inline';
+import controlCss from '@/components/ui/control-states.css?inline';
 import { normalizeLocale, type Locale } from '@/lib/i18n/runtime';
 import type { JsonValue } from '@/lib/opencode/model';
 import { CSSVariableGenerator } from '@/lib/theme/cssGenerator';
@@ -12,7 +13,7 @@ import { darkScheme, darkTheme, lightTheme } from './themes';
 function installStyles(expectAnswer: boolean) {
   const generator = new CSSVariableGenerator();
   const style = document.createElement('style');
-  style.textContent = `${appCss}\n:root{\n${generator.generate(lightTheme)}\n}\n@media (prefers-color-scheme: dark){:root{\n${generator.generate(darkTheme)}\n}}\n`
+  style.textContent = `${appCss}\n${controlCss}\n:root{\n${generator.generate(lightTheme)}\n}\n@media (prefers-color-scheme: dark){:root{\n${generator.generate(darkTheme)}\n}}\n`
     + 'html,body{height:auto;min-height:100%;background:var(--background);color:var(--foreground)}html{overflow:auto}body{overflow:visible}'
     + `#${SHARE_PAGE_ROOT_ID}{box-sizing:border-box;max-width:${expectAnswer ? '48rem' : '64rem'};margin:0 auto;padding:24px 16px 40px}`;
   document.head.appendChild(style);

@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import { dropdownTriggerVariants } from '@/components/ui/dropdown-trigger';
 import { dropdownMenuPopupClass } from '@/components/ui/dropdown-menu.styles';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { GlassRedrawGuard } from '@/components/ui/glass-redraw-guard';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { useCalendarPreferences } from '@/components/ui/useCalendarPreferences';
@@ -301,7 +302,7 @@ export const TimePill: React.FC<TimePillProps> = ({
         <Select value={parts.meridiem} onValueChange={(next) => setPeriod(next as 'AM' | 'PM')}>
           <SelectTrigger
             aria-label={periodAriaLabel}
-            className="ms-1 h-6 min-h-6 w-fit bg-transparent dark:bg-transparent ps-2 pe-1 shadow-none hover:bg-interactive-hover"
+            className="ms-1 h-6 min-h-6 w-fit bg-transparent dark:bg-transparent ps-2 pe-1 shadow-none hover:bg-transparent dark:hover:bg-transparent hover:[&_svg]:text-foreground"
           >
             <SelectValue>{parts.meridiem === 'PM' ? pmLabel : amLabel}</SelectValue>
           </SelectTrigger>
@@ -377,7 +378,7 @@ export function DatePicker({ value, onChange, placeholder, disablePast = false, 
             <div className="mb-2 flex items-center justify-between">
               <button
                 type="button"
-                className="inline-flex h-8 w-8 items-center justify-center rounded-md hover:bg-interactive-hover disabled:cursor-not-allowed disabled:opacity-40"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
                 onClick={() => setMonth((previous) => shiftMonth(previous, -1))}
                 aria-label={t('sessions.scheduledTasks.editor.date.previousMonth')}
                 disabled={atFirstMonth}
@@ -389,7 +390,7 @@ export function DatePicker({ value, onChange, placeholder, disablePast = false, 
               </div>
               <button
                 type="button"
-                className="inline-flex h-8 w-8 items-center justify-center rounded-md hover:bg-interactive-hover"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:text-foreground"
                 onClick={() => setMonth((previous) => shiftMonth(previous, 1))}
                 aria-label={t('sessions.scheduledTasks.editor.date.nextMonth')}
               >
@@ -430,7 +431,7 @@ export function DatePicker({ value, onChange, placeholder, disablePast = false, 
                     className={cn(
                       'h-8 rounded-md typography-ui-label',
                       dayClass,
-                      isToday && !isSelected && 'ring-1 ring-inset ring-ring bg-interactive-selection text-interactive-selection-foreground',
+                      isToday && !isSelected && 'font-semibold ring-1 ring-inset ring-[color-mix(in_srgb,var(--foreground)_30%,transparent)]',
                       isPast && 'cursor-not-allowed opacity-45',
                     )}
                   >
@@ -454,6 +455,7 @@ export function DatePicker({ value, onChange, placeholder, disablePast = false, 
                 {t('sessions.scheduledTasks.editor.date.jumpToToday')}
               </Button>
             </div>
+            <GlassRedrawGuard />
           </Popover.Popup>
         </Popover.Positioner>
       </Popover.Portal>

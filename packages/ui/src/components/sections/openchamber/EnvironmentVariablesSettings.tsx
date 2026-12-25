@@ -1,5 +1,5 @@
 import React from 'react';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { toast } from '@/components/ui';
 import { SettingsSection, SETTINGS_HELPER_CLASS } from '@/components/sections/shared/SettingsSection';
 import { EnvironmentVariablesEditor } from '@/components/sections/shared/EnvironmentVariablesEditor';
@@ -111,14 +111,12 @@ export const EnvironmentVariablesSettings: React.FC = () => {
             <Button
               type="button"
               variant="outline"
-              size="xs"
+              size="sm"
               onClick={() => void handleRestart()}
               disabled={restarting}
-              className="shrink-0 !font-normal"
+              aria-busy={restarting}
             >
-              {restarting
-                ? t('settings.openchamber.opencodeCli.actions.restartingOpenCode')
-                : t('settings.openchamber.opencodeCli.actions.restart')}
+              <ButtonFeedback state={restarting ? 'pending' : null}>{t('settings.openchamber.opencodeCli.actions.restart')}</ButtonFeedback>
             </Button>
           </div>
         ) : null}

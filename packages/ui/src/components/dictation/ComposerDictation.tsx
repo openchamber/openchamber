@@ -20,6 +20,7 @@ import { formatShortcutForDisplay, getEffectiveShortcutCombo } from '@/lib/short
 import { TooltipLabelWithShortcut } from '@/components/ui/action-toolbar';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
+import { Spinner } from '@/components/ui/spinner';
 
 let recordingOwner: HTMLSpanElement | null = null;
 
@@ -410,7 +411,7 @@ export const ComposerDictation: React.FC<ComposerDictationProps> = ({
                     ref={overlayRef}
                     className={cn(
                         'oc-dictation-overlay absolute inset-0 z-50 flex flex-col overflow-x-hidden overflow-y-hidden',
-                        isMobile && 'oc-surface-elevated border border-edge shadow-[0_4px_16px_-4px_rgb(0_0_0_/_0.12)]',
+                        isMobile && 'oc-composer-surface oc-glass-floating oc-composer-sheen',
                         isMobile && 'oc-composer-morph-content-fade',
                     )}
                     style={{ borderRadius: radius }}
@@ -424,8 +425,8 @@ export const ComposerDictation: React.FC<ComposerDictationProps> = ({
                         ref={transcriptAreaRef}
                         outerClassName="flex-1 min-h-0"
                         className={cn(
-                            'px-3',
-                            voice.detached ? 'pt-2 pb-1' : isMobile ? 'pt-3.5 pb-2.5' : 'pt-5 pb-2',
+                            isMobile ? 'px-3' : 'px-3.5',
+                            voice.detached ? 'pt-2 pb-1' : isMobile ? 'pt-3.5 pb-2.5' : 'pt-3.5 pb-2',
                         )}
                         disableHorizontal
                     >
@@ -445,12 +446,12 @@ export const ComposerDictation: React.FC<ComposerDictationProps> = ({
                                             : voice.phase === 'paused' ? 'voice.chat.paused' : 'voice.chat.listening') : placeholderText}
                                     </span>
                                     {conversation?.target.sessionId && voice.phase === 'working' ? (
-                                        <button type="button" {...keepKeyboardFocusProps} className="shrink-0 text-[var(--status-error-text)]"
+                                        <button type="button" {...keepKeyboardFocusProps} className="oc-control-focus shrink-0 rounded-sm text-[var(--status-error-text)] outline-none"
                                             onClick={() => conversation.stopAgent()}>
                                             {t('voice.chat.stop')}
                                         </button>
                                     ) : voice.allowed && !voice.detached ? (
-                                        <button type="button" {...keepKeyboardFocusProps} className="shrink-0 text-foreground hover:text-primary"
+                                        <button type="button" {...keepKeyboardFocusProps} className="oc-control-focus shrink-0 rounded-sm text-[var(--oc-text-intermediate)] outline-none hover:text-foreground"
                                             onClick={() => {
                                                 if (conversation) {
                                                     conversation.switchToDictation();
@@ -462,21 +463,21 @@ export const ComposerDictation: React.FC<ComposerDictationProps> = ({
                                     ) : null}
                                 </div>
                             ) : status === 'failed' && partialTranscript ? (
-                                <p className="typography-markdown md:typography-ui-label whitespace-pre-wrap" style={{ color: currentTheme.colors.surface.foreground }}>
+                                <p className="typography-markdown whitespace-pre-wrap" style={{ color: currentTheme.colors.surface.foreground }}>
                                     {partialTranscript}
                                 </p>
                             ) : (
-                                <p className="typography-markdown md:typography-ui-label" style={{ color: currentTheme.colors.surface.mutedForeground }}>
+                                <p className="typography-markdown" style={{ color: currentTheme.colors.surface.mutedForeground }}>
                                     {placeholderText}
                                 </p>
                             )}
                             {status === 'failed' ? (
-                                <p className="typography-meta mt-1" style={{ color: currentTheme.colors.status.error }}>
+                                <p className="typography-meta mt-1 text-[var(--status-error-text)]">
                                     {error || t('chat.dictation.failed')}
                                 </p>
                             ) : null}
                             {status === 'recording' && error && !isModelDownloading ? (
-                                <p className="typography-meta mt-1" style={{ color: currentTheme.colors.status.warning }}>
+                                <p className="typography-meta mt-1 text-[var(--status-warning-text)]">
                                     {error}
                                 </p>
                             ) : null}
@@ -500,7 +501,7 @@ export const ComposerDictation: React.FC<ComposerDictationProps> = ({
                                 </span>
                             </>
                         ) : status === 'uploading' ? (
-                            <Icon name="loader-4" className="ms-1 h-4 w-4 animate-spin" style={{ color: currentTheme.colors.surface.mutedForeground }} />
+                            <Spinner className="ms-1 text-muted-foreground" aria-hidden />
                         ) : null}
                         <div className={cn('ms-auto flex flex-shrink-0 items-center', isMobile ? 'gap-x-1' : 'gap-x-1.5 md:gap-x-3')}>
                             {conversation && status === 'recording' ? (
@@ -524,7 +525,7 @@ export const ComposerDictation: React.FC<ComposerDictationProps> = ({
                                     <button
                                         type="button"
                                         {...keepKeyboardFocusProps}
-                                        className={cn(footerIconButtonClass, 'text-muted-foreground hover:text-foreground')}
+                                        className={footerIconButtonClass}
                                         onClick={() => {
                                             void cancelDictation();
                                         }}
@@ -546,7 +547,7 @@ export const ComposerDictation: React.FC<ComposerDictationProps> = ({
                                     <button
                                         type="button"
                                         {...keepKeyboardFocusProps}
-                                        className={cn(footerIconButtonClass, 'text-primary hover:text-primary')}
+                                        className={cn(footerIconButtonClass, 'text-foreground')}
                                         onClick={() => confirmWith('send')}
                                         title={t('chat.dictation.insertAndSend')}
                                         aria-label={t('chat.dictation.insertAndSend')}
@@ -558,7 +559,7 @@ export const ComposerDictation: React.FC<ComposerDictationProps> = ({
                                 <button
                                     type="button"
                                     {...keepKeyboardFocusProps}
-                                    className={cn(footerIconButtonClass, 'text-muted-foreground hover:text-foreground')}
+                                    className={footerIconButtonClass}
                                     onClick={() => {
                                         void cancelDictation();
                                     }}
@@ -572,7 +573,7 @@ export const ComposerDictation: React.FC<ComposerDictationProps> = ({
                                     <button
                                         type="button"
                                         {...keepKeyboardFocusProps}
-                                        className={cn(footerIconButtonClass, 'text-muted-foreground hover:text-foreground')}
+                                        className={footerIconButtonClass}
                                         onClick={discard}
                                         title={t('chat.dictation.discard')}
                                         aria-label={t('chat.dictation.discard')}

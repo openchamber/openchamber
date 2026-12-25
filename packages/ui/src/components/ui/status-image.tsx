@@ -67,7 +67,7 @@ export const StatusImage: React.FC<{
           title={t('common.image.loadFailed')}
           actions={(
             <Button type="button" variant="outline" size="sm" onClick={retry}>
-              <Icon name="refresh" className="me-2 size-4" />
+              <Icon name="refresh" className="size-4" />
               {t('common.image.retry')}
             </Button>
           )}

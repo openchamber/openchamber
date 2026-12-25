@@ -82,7 +82,7 @@ export const MarkdownPreviewOutline: React.FC<MarkdownPreviewOutlineProps> = ({
     <div
       ref={panelRef}
       className={cn(
-        'absolute inset-s-3 top-3 z-40 w-[min(28rem,calc(100%-1.5rem))] overflow-hidden rounded-xl border border-[var(--interactive-border)] bg-[var(--surface-elevated)] shadow-lg',
+        'absolute inset-s-3 top-3 z-40 w-[min(28rem,calc(100%-1.5rem))] overflow-hidden oc-glass-popover oc-glass-floating rounded-[var(--oc-radius-panel)]',
         className,
       )}
       onKeyDown={(event) => {

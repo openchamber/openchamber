@@ -2,7 +2,7 @@ import * as React from 'react';
 
 import { Icon } from '@/components/icon/Icon';
 import { toast } from '@/components/ui';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { dropdownTriggerVariants } from '@/components/ui/dropdown-trigger';
@@ -41,7 +41,7 @@ import { ChecksGlyph, DiscussionCategory, ReferenceLabelChips } from './Referenc
 import { PullStackRows } from './PullStackRows';
 import { ReferenceBranchRow } from './ReferenceBranchRow';
 import { useReferenceImagePreview } from './useReferenceImagePreview';
-import { useCopyReferenceLink } from './useCopyReferenceLink';
+import { CopyReferenceLinkButton } from './CopyReferenceLinkButton';
 import { LoadError, MetaRow, ReferenceAssigneesRow } from './ReferenceMetaEditors';
 import {
     repositoryStateLook,
@@ -68,7 +68,7 @@ const PreviewFrame: React.FC<{ pinned: boolean; header: React.ReactNode; meta: R
                 <header className="flex flex-col gap-2">{header}</header>
                 <div className="border-b border-edge pb-4">{meta}</div>
                 {children}
-                <div className="rounded-lg border border-edge px-3 py-2.5">{footer}</div>
+                <div className="oc-tile rounded-[var(--oc-radius-tile)] px-3 py-2.5 forced-colors:border">{footer}</div>
                 {imagePreview.viewer}
             </article>
         );
@@ -97,10 +97,10 @@ export const StatePill: React.FC<{
     trailing?: React.ReactNode;
 }> = ({ icon, color, label, trailing }) => (
     <span
-        className="inline-flex h-6 shrink-0 items-center gap-1 rounded-full px-2 typography-meta font-medium"
-        style={{ color, backgroundColor: `color-mix(in srgb, ${color} 14%, transparent)` }}
+        className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-2 typography-meta font-medium text-foreground forced-colors:border"
+        style={{ backgroundColor: `color-mix(in srgb, ${color} 14%, transparent)` }}
     >
-        <Icon name={icon} className="size-3.5" />
+        <Icon name={icon} className="size-3.5" style={{ color }} />
         {label}
         {trailing}
     </span>
@@ -263,7 +263,7 @@ const PullDetailRows: React.FC<{
                                         variant="ghost"
                                         size="xs"
                                         onClick={onOpenChecks}
-                                        className="-ms-1.5 gap-1.5 px-1.5 typography-meta font-normal normal-case text-muted-foreground"
+                                        className="-ms-1.5 gap-1.5 px-1.5 typography-meta font-normal"
                                     >
                                         <ChecksSummaryLine checks={checks.value} />
                                         <Icon name="arrow-right-s" className="size-3.5 opacity-60" />
@@ -285,26 +285,6 @@ const PullDetailRows: React.FC<{
             )}
             {pull || reviewersControl ? <ReferenceReviews pull={pull} reference={reference} reviewersControl={reviewersControl} actions={reviewActions} /> : null}
         </>
-    );
-};
-
-const CopyReferenceLinkButton: React.FC<{ url: string; className?: string }> = ({ url, className }) => {
-    const { t } = useI18n();
-    const copyLink = useCopyReferenceLink();
-    return (
-        <Tooltip>
-            <TooltipTrigger asChild>
-                <button
-                    type="button"
-                    className={cn('inline-flex size-6 shrink-0 items-center justify-center rounded-md hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring', REFERENCE_META_TEXT, className)}
-                    aria-label={t('references.link.copy')}
-                    onClick={() => copyLink(url)}
-                >
-                    <Icon name="link" className="size-3.5" />
-                </button>
-            </TooltipTrigger>
-            <TooltipContent side="bottom" sideOffset={6}>{t('references.link.copy')}</TooltipContent>
-        </Tooltip>
     );
 };
 
@@ -508,7 +488,7 @@ const RepositoryPreview: React.FC<{
                                             <button
                                                 type="button"
                                                 aria-label={t('references.picker.preview.stateMenuAria', { state: t(look.labelKey) })}
-                                                className="shrink-0 rounded-full outline-none transition-opacity hover:opacity-85 focus-visible:ring-2 focus-visible:ring-ring"
+                                                className="shrink-0 rounded-md transition-opacity hover:opacity-85"
                                             >
                                                 <StatePill
                                                     icon={look.icon}
@@ -534,7 +514,7 @@ const RepositoryPreview: React.FC<{
                                 <button
                                     ref={editButton}
                                     type="button"
-                                    className={cn('inline-flex size-6 shrink-0 items-center justify-center rounded-md hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none', REFERENCE_META_TEXT)}
+                                    className={cn('inline-flex size-6 shrink-0 items-center justify-center rounded-md hover:text-foreground disabled:pointer-events-none', REFERENCE_META_TEXT)}
                                     aria-label={t('sourceBoard.edit.action')}
                                     onClick={() => setOpenEditor({ key: draftKey, ...(referenceTextDraft(draftKey) ?? { title: reference.title, body: storedBody }) })}
                                 >
@@ -550,7 +530,7 @@ const RepositoryPreview: React.FC<{
                                     href={reference.url}
                                     target="_blank"
                                     rel="noopener noreferrer"
-                                    className={cn('inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 typography-meta hover:bg-interactive-hover hover:text-foreground', REFERENCE_META_TEXT)}
+                                    className={cn('inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 typography-meta transition-colors hover:text-foreground', REFERENCE_META_TEXT)}
                                 >
                                     {descriptor.label}
                                     <Icon name="external-link" className="size-3.5" />
@@ -573,9 +553,8 @@ const RepositoryPreview: React.FC<{
                                 placeholder={t('sourceBoard.edit.title')}
                                 disabled={saving}
                             />
-                            <Button size="sm" onClick={() => void saveText()} disabled={!canSave}>
-                                {saving ? <Icon name="loader-4" className="size-3.5 animate-spin" /> : null}
-                                {t('sourceBoard.edit.save')}
+                            <Button size="sm" onClick={() => void saveText()} disabled={!canSave} aria-busy={saving}>
+                                <ButtonFeedback state={saving ? 'pending' : null}>{t('sourceBoard.edit.save')}</ButtonFeedback>
                             </Button>
                             <Button size="sm" variant="ghost" onClick={cancelEditing} disabled={saving}>
                                 {t('sourceBoard.edit.cancel')}
@@ -691,9 +670,8 @@ const RepositoryPreview: React.FC<{
                         />
                         {}
                         <div className="mt-2 hidden items-center gap-2 pointer-coarse:flex">
-                            <Button size="sm" onClick={() => void saveText()} disabled={!canSave}>
-                                {saving ? <Icon name="loader-4" className="size-3.5 animate-spin" /> : null}
-                                {t('sourceBoard.edit.save')}
+                            <Button size="sm" onClick={() => void saveText()} disabled={!canSave} aria-busy={saving}>
+                                <ButtonFeedback state={saving ? 'pending' : null}>{t('sourceBoard.edit.save')}</ButtonFeedback>
                             </Button>
                             <Button size="sm" variant="ghost" onClick={cancelEditing} disabled={saving}>
                                 {t('sourceBoard.edit.cancel')}
@@ -819,7 +797,7 @@ const TrackerPreview: React.FC<{
                                     href={issue.url}
                                     target="_blank"
                                     rel="noopener noreferrer"
-                                    className={cn('inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 typography-meta hover:bg-interactive-hover hover:text-foreground', REFERENCE_META_TEXT)}
+                                    className={cn('inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 typography-meta transition-colors hover:text-foreground', REFERENCE_META_TEXT)}
                                 >
                                     {descriptor.name}
                                     <Icon name="external-link" className="size-3.5" />

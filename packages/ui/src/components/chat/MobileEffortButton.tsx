@@ -60,7 +60,7 @@ export const MobileEffortButton: React.FC<MobileEffortButtonProps> = ({ onCycleT
             className={cn(
                 '-my-[5px] inline-flex h-9 min-w-0 flex-shrink-0 items-center gap-1 rounded-lg px-1.5',
                 'typography-micro font-medium lowercase text-muted-foreground',
-                'select-none touch-none focus:outline-none hover:bg-[var(--interactive-hover)]',
+                'select-none touch-none transition-colors hover:text-foreground focus-visible:text-foreground',
                 className,
             )}
         >

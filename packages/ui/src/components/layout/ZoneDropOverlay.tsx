@@ -70,7 +70,7 @@ export const ZoneDropOverlay: React.FC = () => {
           <div
             key={zone}
             className={cn(
-              'absolute flex flex-col items-center justify-center gap-2 rounded-[calc(10px*var(--oc-corners,1))] border border-dashed transition-colors duration-100 motion-reduce:transition-none',
+              'absolute flex flex-col items-center justify-center gap-2 rounded-[var(--oc-radius-panel)] border border-dashed transition-colors duration-100 motion-reduce:transition-none',
               active
                 ? 'border-solid border-primary bg-[color-mix(in_srgb,var(--primary)_8%,var(--background))] text-foreground'
                 : 'border-edge-strong bg-[color-mix(in_srgb,var(--foreground)_var(--oc-tile-tone),var(--background))] text-muted-foreground',
@@ -87,7 +87,7 @@ export const ZoneDropOverlay: React.FC = () => {
       <div
         ref={chipRef}
         // oxlint-disable-next-line openchamber/no-physical-sides -- follows the pointer through translate(clientX), which is physical
-        className="absolute left-0 top-0 flex items-center gap-1.5 rounded-md border border-border bg-background px-2 py-1 typography-meta text-foreground shadow-sm"
+        className="absolute left-0 top-0 flex items-center gap-1.5 rounded-md bg-background px-2 py-1 typography-meta text-foreground shadow-[var(--oc-elevation-tooltip)] forced-colors:border"
       >
         {chipIcon ? <GuestIcon icon={chipIcon} iconSrc={drag.iconSrc} className="size-3.5 shrink-0 text-muted-foreground" /> : null}
         <span>{drag.label}</span>

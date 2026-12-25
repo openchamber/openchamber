@@ -1,7 +1,7 @@
 import React from 'react';
 
 import { SettingsGroupTitle, SETTINGS_HELPER_CLASS } from '@/components/sections/shared/SettingsSection';
-import { Button } from '@/components/ui/button';
+import { BusyButton } from '@/components/sections/BusyButton';
 import { toast } from '@/components/ui';
 import { keepSyncedExtension, useSyncRemovals } from '@/hooks/useSyncRemovals';
 import { uninstallGuest } from '@/lib/guests/install';
@@ -31,12 +31,12 @@ export const ExtensionRemovals: React.FC<{ enabled: boolean }> = ({ enabled }) =
         {removals.map((removal) => (
           <li key={removal.id} className="flex min-w-0 flex-wrap items-center gap-2">
             <span className="min-w-0 flex-1 truncate typography-ui-label text-foreground">{removal.name}</span>
-            <Button size="xs" variant="outline" disabled={busy !== null} onClick={() => void act(removal.id, () => keepSyncedExtension(removal.id))}>
+            <BusyButton size="sm" variant="outline" busy={busy !== null} onClick={() => void act(removal.id, () => keepSyncedExtension(removal.id))}>
               {t('settings.account.storage.removals.keep')}
-            </Button>
-            <Button size="xs" variant="destructive" disabled={busy !== null} onClick={() => void act(removal.id, async () => (await uninstallGuest(removal.id)).ok)}>
+            </BusyButton>
+            <BusyButton size="sm" variant="destructive" busy={busy !== null} onClick={() => void act(removal.id, async () => (await uninstallGuest(removal.id)).ok)}>
               {t('settings.account.storage.removals.remove')}
-            </Button>
+            </BusyButton>
           </li>
         ))}
       </ul>

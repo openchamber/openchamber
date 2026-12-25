@@ -1,6 +1,6 @@
 import React from 'react';
 import { toast } from '@/components/ui';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useI18n } from '@/lib/i18n';
 import type { Session } from '@/lib/opencode/model';
@@ -82,13 +82,14 @@ export function AskOtherModelsDialog({
         ) : null}
         <DialogFooter>
           <Button variant="ghost" onClick={() => onOpenChange(false)}>{t('multirun.overview.cancel')}</Button>
-          <Button onClick={() => void handleStart()} disabled={eligibility !== 'eligible' || models.length === 0 || isStarting}>
-            {isStarting
-              ? t('multirun.fusion.actions.starting')
-              : models.length === 1
+          <Button onClick={() => void handleStart()} disabled={eligibility !== 'eligible' || models.length === 0 || isStarting} aria-busy={isStarting}>
+            <ButtonFeedback state={isStarting ? 'pending' : null}>
+              {models.length === 1
                 ? t('multirun.ask.startSingle', { count: models.length })
                 : t('multirun.ask.startPlural', { count: models.length })}
+            </ButtonFeedback>
           </Button>
+          <span role="status" className="sr-only">{isStarting ? t('multirun.fusion.actions.starting') : ''}</span>
         </DialogFooter>
       </DialogContent>
     </Dialog>

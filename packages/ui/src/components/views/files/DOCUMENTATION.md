@@ -677,6 +677,9 @@ widths and Markdown table widths live in `lib/columnWidthMemory.ts`, per browser
 profile: a sheet is named by its file and sheet, a Markdown table by its file and
 headings, so adding a table above it keeps the widths.
 
+The active cell marks keyboard focus. Before a cell is chosen the grid draws its
+own outline above the sticky header, which would otherwise cover it.
+
 An empty last column takes what is left of a wide pane. Without it the browser
 stretches every column past its width, and a drag starts from a width the column
 does not hold, so its edge jumps away from the pointer.

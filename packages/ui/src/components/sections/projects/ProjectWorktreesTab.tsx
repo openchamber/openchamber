@@ -118,7 +118,7 @@ const SetupCommands: React.FC<{ projectRef: ProjectRef; setup: ProjectSetup; set
                 )}
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
-                    <Button type="button" variant="ghost" size="icon" className="h-7 w-7 shrink-0 text-muted-foreground" aria-label={t('settings.projects.worktrees.commandMenuAria')} disabled={!editable}>
+                    <Button type="button" variant="ghost" size="icon" className="size-7 shrink-0" aria-label={t('settings.projects.worktrees.commandMenuAria')} disabled={!editable}>
                       <Icon name="more" className="size-4" />
                     </Button>
                   </DropdownMenuTrigger>
@@ -153,7 +153,7 @@ const SetupCommands: React.FC<{ projectRef: ProjectRef; setup: ProjectSetup; set
           />
         </div>
       ) : (
-        <Button type="button" variant="ghost" size="xs" className="!font-normal" onClick={() => setAdding(true)}>
+        <Button type="button" variant="ghost" size="sm" onClick={() => setAdding(true)}>
           <Icon name="add" className="h-3.5 w-3.5" />
           {t('settings.openchamber.worktrees.setup.addCommand')}
         </Button>

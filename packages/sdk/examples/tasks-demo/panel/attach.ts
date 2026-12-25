@@ -58,9 +58,10 @@ const renderDetails = (item: AttachIssueRequest): void => {
   actions.style.display = 'flex';
   actions.style.gap = '8px';
   page.append(actions);
-  mountButton(actions, {
+  const send = mountButton(actions, {
     label: 'Send to chat',
     onClick: () => {
+      send.update({ loading: true });
       void (async () => {
         try {
           await host.prompt({
@@ -71,6 +72,8 @@ const renderDetails = (item: AttachIssueRequest): void => {
         } catch (error) {
           const reason = error instanceof HostRequestError ? `${error.code}: ${error.message}` : String(error);
           await host.toast({ kind: 'error', message: `Send to chat failed. ${reason}` });
+        } finally {
+          send.update({ loading: false });
         }
       })();
     },
@@ -148,9 +151,10 @@ const renderMessageAction = (item: GuestMessageItem): void => {
   actions.style.display = 'flex';
   actions.style.gap = '8px';
   page.append(actions);
-  mountButton(actions, {
+  const create = mountButton(actions, {
     label: 'Create',
     onClick: () => {
+      create.update({ loading: true });
       const id = `TASK-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
       const title = item.text.split('\n').find((line) => line.trim())?.trim().slice(0, 80) ?? 'Task from message';
       void closeAfter(async () => {
@@ -158,7 +162,7 @@ const renderMessageAction = (item: GuestMessageItem): void => {
         await saveTask(host, task);
         await host.toast({ kind: 'success', message: `Created ${id}: ${title}` });
         await host.attach(attachPayload(task));
-      }, 'Create');
+      }, 'Create').finally(() => create.update({ loading: false }));
     },
   });
   mountButton(actions, { label: 'Close', variant: 'ghost', onClick: () => void host.close() });

@@ -3,8 +3,7 @@ import { cn } from '@/lib/utils';
 import { textareaCaretCoords } from '@/components/inline-picker/placement';
 import { isPastedInput } from '@/components/inline-picker/useTextareaInlinePicker';
 import { Icon } from '@/components/icon/Icon';
-import { Button } from '@/components/ui/button';
-import { Spinner } from '@/components/ui/spinner';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useLatestRef } from '@/hooks/useLatestRef';
 import { useFittedCommentField } from '@/hooks/useFittedCommentField';
@@ -335,9 +334,8 @@ export function InlineCommentInput({
               </Tooltip>
             ) : null}
             {review ? (
-              <Button type="button" variant="outline" size={isMobile ? 'sm' : 'xs'} className="shrink-0" onClick={() => void addToReview()} disabled={!text.trim() || addingToReview}>
-                {addingToReview ? <Spinner className="size-3.5" /> : null}
-                {t('review.action.addToReview')}
+              <Button type="button" variant="outline" size={isMobile ? 'sm' : 'xs'} className="shrink-0" onClick={() => void addToReview()} disabled={!text.trim() || addingToReview} aria-busy={addingToReview}>
+                <ButtonFeedback state={addingToReview ? 'pending' : null}>{t('review.action.addToReview')}</ButtonFeedback>
               </Button>
             ) : null}
             <Tooltip open={hasText && closeTooltipOpen} onOpenChange={(next) => setCloseTooltipOpen(hasText && next)}>
@@ -373,10 +371,13 @@ export function InlineCommentInput({
               onPointerDown={(e) => e.stopPropagation()}
               onTouchStart={(e) => e.stopPropagation()}
               disabled={!text.trim() || saving}
+              aria-busy={saving}
             >
-              {saving ? <Spinner className="size-3.5" /> : saveLabel ? null : <Icon name="attachment-2" className="size-3.5" />}
-              {compactAttach ? null : saveLabel ?? t('review.action.attach')}
-              {isMobile ? null : <span className="text-[0.6875rem] opacity-70">{saveShortcut}</span>}
+              <ButtonFeedback state={saving ? 'pending' : null}>
+                {saveLabel ? null : <Icon name="attachment-2" className="size-3.5" />}
+                {compactAttach ? null : saveLabel ?? t('review.action.attach')}
+                {isMobile ? null : <span className="text-[0.6875rem] opacity-70">{saveShortcut}</span>}
+              </ButtonFeedback>
             </Button>
             </div>
           </div>

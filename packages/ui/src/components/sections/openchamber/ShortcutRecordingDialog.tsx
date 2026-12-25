@@ -289,7 +289,7 @@ export const ShortcutRecordingDialog: React.FC<ShortcutRecordingDialogProps> = (
         </DialogHeader>
 
         <div
-          className="flex min-h-28 items-center justify-center rounded-lg border border-border bg-[var(--surface-elevated)] px-4 py-5 text-center outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="flex min-h-28 items-center justify-center oc-control-focus rounded-[var(--oc-radius-tile)] oc-tile-inset px-4 py-5 text-center outline-none"
           tabIndex={0}
           ref={recordingRef}
           onKeyDown={(event) => handleRecordingEvent(event, 'keydown')}
@@ -340,12 +340,11 @@ export const ShortcutRecordingDialog: React.FC<ShortcutRecordingDialogProps> = (
         ) : null}
 
         <DialogFooter>
-          <Button type="button" variant="ghost" size="sm" onClick={close}>
+          <Button type="button" variant="ghost" onClick={close}>
             {t('settings.common.actions.cancel')}
           </Button>
           <Button
             type="button"
-            size="sm"
             disabled={!combo || (recording.settled && (Boolean(protectedConflict) || Boolean(prefixConflict) || unsupportedMenuKey))}
             onClick={confirm}
           >

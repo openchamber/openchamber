@@ -2,11 +2,10 @@ import React from 'react';
 
 import { Icon } from '@/components/icon/Icon';
 import { ButtonTooltip } from '@/components/ui/action-toolbar';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Input } from '@/components/ui/input';
 import { toast } from '@/components/ui';
-import { copyTextToClipboard } from '@/lib/clipboard';
 import { useI18n } from '@/lib/i18n';
 import { getCurrentIntlLocale } from '@/lib/i18n/intl';
 import {
@@ -18,6 +17,7 @@ import {
 } from '@/lib/workflows/api';
 import { useSavedWorkflowsStore } from '@/lib/workflows/saved';
 import { useEnterprisePolicyStore } from '@/stores/useEnterprisePolicyStore';
+import { CopyValueButton } from './WorkflowResultView';
 
 
 const SERVICE_NAMES = new Map([
@@ -96,18 +96,7 @@ export const WebhookWarning: React.FC<{ trigger: WebhookTrigger }> = ({ trigger 
 
 const CopyButton: React.FC<{ value: string; label: string }> = ({ value, label }) => {
   const { t } = useI18n();
-  const copy = async () => {
-    const result = await copyTextToClipboard(value);
-    if (result.ok) toast.success(t('workflows.panel.webhook.copied'));
-    else toast.error(result.error);
-  };
-  return (
-    <ButtonTooltip label={label} className="shrink-0">
-      <Button type="button" size="xs" variant="ghost" onClick={() => void copy()} aria-label={label}>
-        <Icon name="file-copy" className="size-3.5" />
-      </Button>
-    </ButtonTooltip>
-  );
+  return <CopyValueButton size="xs" value={value} label={label} copiedLabel={t('workflows.panel.webhook.copied')} />;
 };
 
 const Field: React.FC<{ label: string; children: React.ReactNode }> = ({ label, children }) => (
@@ -151,8 +140,10 @@ const SecretField: React.FC<{ directory: string; name: string; webhook: WebhookV
             className="h-6 min-w-0 flex-1 font-mono typography-micro"
             autoComplete="off"
           />
-          <Button type="button" size="xs" variant="outline" disabled={saving || draft.trim().length < 8} onClick={() => void save()}>
-            {t('workflows.panel.webhook.secretSave')}
+          <Button type="button" size="xs" variant="outline" disabled={saving || draft.trim().length < 8} aria-busy={saving} onClick={() => void save()}>
+            <ButtonFeedback state={saving ? 'pending' : null}>
+              {t('workflows.panel.webhook.secretSave')}
+            </ButtonFeedback>
           </Button>
         </Field>
         <span className="ps-[4.5rem] typography-micro text-muted-foreground" dir="auto">{t('workflows.panel.webhook.secretFromService', { service })}</span>
@@ -213,7 +204,8 @@ export const SavedWorkflowWebhook: React.FC<{ directory: string; name: string; t
   const { t } = useI18n();
   const { confirm, dialog } = useConfirmDialog();
   const load = useSavedWorkflowsStore((state) => state.load);
-  const [busy, setBusy] = React.useState(false);
+  const [pending, setPending] = React.useState<'register' | 'rotate' | null>(null);
+  const busy = pending !== null;
   const service = serviceName(trigger.webhook);
 
   if (!webhook) return <span className="typography-micro text-muted-foreground" dir="auto">{t('workflows.panel.webhook.notYet')}</span>;
@@ -226,7 +218,7 @@ export const SavedWorkflowWebhook: React.FC<{ directory: string; name: string; t
       action: t('workflows.panel.webhook.rotateAction'),
     });
     if (!confirmed) return;
-    setBusy(true);
+    setPending('rotate');
     try {
       const result = await rotateWorkflowWebhook({ directory, name });
       if (result.githubError) toast.error(t('workflows.panel.webhook.githubFailed'), { description: result.githubError });
@@ -234,12 +226,12 @@ export const SavedWorkflowWebhook: React.FC<{ directory: string; name: string; t
     } catch (error) {
       toast.error(t('workflows.panel.webhook.rotateFailed'), { description: error instanceof Error ? error.message : undefined });
     } finally {
-      setBusy(false);
+      setPending(null);
     }
   };
 
   const register = async () => {
-    setBusy(true);
+    setPending('register');
     try {
       const { repository } = await registerWorkflowWebhookOnGitHub({ directory, name });
       toast.success(t('workflows.panel.webhook.githubDone', { repository }));
@@ -247,7 +239,7 @@ export const SavedWorkflowWebhook: React.FC<{ directory: string; name: string; t
     } catch (error) {
       toast.error(t('workflows.panel.webhook.githubFailed'), { description: error instanceof Error ? error.message : undefined });
     } finally {
-      setBusy(false);
+      setPending(null);
     }
   };
 
@@ -273,14 +265,18 @@ export const SavedWorkflowWebhook: React.FC<{ directory: string; name: string; t
       ) : null}
       <div className="flex flex-wrap items-center gap-1.5">
         {trigger.webhook === 'github' ? (
-          <Button type="button" size="xs" variant="outline" disabled={busy || !webhook.relayUrl} onClick={() => void register()}>
-            <Icon name="github" className="size-3.5" />
-            {webhook.github ? t('workflows.panel.webhook.githubUpdate', { repository: webhook.github }) : t('workflows.panel.webhook.github')}
+          <Button type="button" size="xs" variant="outline" disabled={busy || !webhook.relayUrl} aria-busy={pending === 'register'} onClick={() => void register()}>
+            <ButtonFeedback state={pending === 'register' ? 'pending' : null}>
+              <Icon name="github" className="size-3.5" />
+              {webhook.github ? t('workflows.panel.webhook.githubUpdate', { repository: webhook.github }) : t('workflows.panel.webhook.github')}
+            </ButtonFeedback>
           </Button>
         ) : null}
-        <Button type="button" size="xs" variant="ghost" disabled={busy} onClick={() => void rotate()}>
-          <Icon name="refresh" className="size-3.5" />
-          {t('workflows.panel.webhook.rotate')}
+        <Button type="button" size="xs" variant="ghost" disabled={busy} aria-busy={pending === 'rotate'} onClick={() => void rotate()}>
+          <ButtonFeedback state={pending === 'rotate' ? 'pending' : null}>
+            <Icon name="refresh" className="size-3.5" />
+            {t('workflows.panel.webhook.rotate')}
+          </ButtonFeedback>
         </Button>
       </div>
       <DeliveryLog log={webhook.log} />

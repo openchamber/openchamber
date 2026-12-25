@@ -159,7 +159,7 @@ function MessageDraft({ part, group, onGroup, onTurnedOff, children }: {
       />
       {children}
       <div className="mt-2.5 flex items-center gap-2">
-        <Button type="button" size="sm" disabled={busy || !text.trim()} onClick={() => { void send(); }}>
+        <Button type="button" size="sm" disabled={busy || !text.trim()} aria-busy={busy} onClick={() => { void send(); }}>
           {busy ? <Spinner className="size-3.5" aria-hidden /> : <Icon name="send-plane" className="size-3.5" />}
           {t('chat.sharePage.message.send')}
         </Button>
@@ -185,9 +185,9 @@ function PlanPreview({ steps }: { steps: SharePlanStep[] }) {
           <li key={step.id} className="min-w-0">
             {step.detail ? (
               <details className="group min-w-0">
-                <summary className="flex min-w-0 cursor-pointer list-none items-center gap-2 [&::-webkit-details-marker]:hidden">
+                <summary className="group/summary flex min-w-0 cursor-pointer list-none items-center gap-2 rounded-sm [&::-webkit-details-marker]:hidden">
                   {line}
-                  <Icon name="arrow-down-s" className="size-3.5 shrink-0 text-muted-foreground transition-transform group-open:rotate-180" />
+                  <Icon name="arrow-down-s" className="size-3.5 shrink-0 text-muted-foreground transition-[color,transform] group-open:rotate-180 group-hover/summary:text-foreground motion-reduce:transition-none" />
                 </summary>
                 <p dir="auto" className="ms-5 mt-0.5 line-clamp-6 whitespace-pre-wrap text-muted-foreground oc-ui-start-align">{step.detail}</p>
               </details>
@@ -371,7 +371,7 @@ function CardRecipientRow({ part, page, group, recipient, onGroup, reload, onTur
               }}
             />
           ) : null}
-          <Button type="button" size="sm" variant="outline" disabled={retrying} onClick={() => setRetrying(true)}>
+          <Button type="button" size="sm" variant="outline" disabled={retrying} aria-busy={retrying} onClick={() => setRetrying(true)}>
             {retrying ? <Spinner className="size-3.5" aria-hidden /> : <Icon name="restart" className="size-3.5" />}
             {t('chat.sharePage.retry')}
           </Button>

@@ -92,6 +92,9 @@ shortcut opens the same field there; only the chat header on screen takes it,
 so the compact layout's chat header, mounted behind the sessions list, and a
 new-session draft decline it.
 
+- The open tab is a neutral raised step (`session-tab-raised` in `index.css`),
+  not the theme's selection colour. The scroller clips anything outside a tab,
+  so its highlight and edge are inset.
 - A click in the session list opens a preview tab that the next click
   replaces. The session menu's "Open in → New tab" opens the session as a kept
   tab, the same as a double-click on the preview tab or a sent message; the

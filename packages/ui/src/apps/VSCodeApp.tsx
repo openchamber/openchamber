@@ -139,7 +139,7 @@ export function VSCodeApp({ apis }: VSCodeAppProps) {
       <SyncProvider sdk={opencodeClient.getSdkClient()} directory={isSettingsPanel ? '' : currentDirectory || ''}>
         <RuntimeAPIProvider apis={apis}>
           <FireworksProvider>
-            <TooltipProvider delayDuration={300} skipDelayDuration={150}>
+            <TooltipProvider skipDelayDuration={150}>
               <div className="h-full text-foreground bg-background">
                 {isSettingsPanel ? <VSCodeSettings /> : (
                   <>

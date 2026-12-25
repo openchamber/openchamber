@@ -30,7 +30,7 @@ import {
   DialogDescription,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
@@ -52,6 +52,7 @@ import { useDeviceInfo } from '@/lib/device';
 import { handleDropdownNavigationKey } from '@/components/ui/dropdown-navigation';
 import { MobileOverlayPanel } from '@/components/ui/MobileOverlayPanel';
 import { Icon } from "@/components/icon/Icon";
+import { Checkbox } from '@/components/ui/checkbox';
 import type { IconName } from "@/components/icon/icons";
 import { opencodeClient } from '@/lib/opencode/client';
 import { useI18n } from '@/lib/i18n';
@@ -508,20 +509,16 @@ export const DirectoryExplorerDialog: React.FC<DirectoryExplorerDialogProps> = (
   const submitActionLabel = selectionPaths.length > 0
     ? t('directoryExplorerDialog.actions.addSelected', { count: selectionPaths.length })
     : isCloneMode
-      ? isConfirming
-        ? t('directoryExplorerDialog.actions.cloning')
-        : isAlreadyAdded
-          ? t('directoryExplorerDialog.actions.alreadyAdded')
-          : t('directoryExplorerDialog.actions.cloneAndAdd')
+      ? isAlreadyAdded
+        ? t('directoryExplorerDialog.actions.alreadyAdded')
+        : t('directoryExplorerDialog.actions.cloneAndAdd')
       : isOpenCodeView
         ? t('directoryExplorerDialog.actions.addProject')
         : isAlreadyAdded
           ? t('directoryExplorerDialog.actions.alreadyAdded')
-          : isConfirming
-            ? t('directoryExplorerDialog.actions.adding')
-            : shouldCreateTarget
-              ? t('directoryExplorerDialog.actions.createNamed', { name: submitTargetName })
-              : t('directoryExplorerDialog.actions.addNamed', { name: submitTargetName });
+          : shouldCreateTarget
+            ? t('directoryExplorerDialog.actions.createNamed', { name: submitTargetName })
+            : t('directoryExplorerDialog.actions.addNamed', { name: submitTargetName });
 
   React.useLayoutEffect(() => {
     const input = inputRef.current;
@@ -830,17 +827,17 @@ export const DirectoryExplorerDialog: React.FC<DirectoryExplorerDialogProps> = (
   const renderSelectionBox = (path: string) => {
     const selected = selectedPaths.includes(path);
     return (
-      <button
-        type="button"
-        onMouseDown={(event) => event.stopPropagation()}
-        onClick={(event) => { event.stopPropagation(); togglePathSelection(path); }}
+      <span
+        className="flex size-4 flex-shrink-0 items-center justify-center"
         title={t('directoryExplorerDialog.browse.selectForAdd')}
-        aria-label={t('directoryExplorerDialog.browse.selectForAdd')}
-        aria-pressed={selected}
-        className={cn('flex flex-shrink-0 text-muted-foreground transition-colors hover:text-foreground', isMobile && '-my-3 -ms-2.5 px-2.5 py-3')}
+        onMouseDown={(event) => event.stopPropagation()}
       >
-        <Icon name={selected ? 'checkbox' : 'checkbox-blank'} className={cn('size-4', selected && 'text-primary')} />
-      </button>
+        <Checkbox
+          checked={selected}
+          onChange={() => togglePathSelection(path)}
+          ariaLabel={t('directoryExplorerDialog.browse.selectForAdd')}
+        />
+      </span>
     );
   };
 
@@ -969,8 +966,8 @@ export const DirectoryExplorerDialog: React.FC<DirectoryExplorerDialogProps> = (
         </div>
         <div className="flex items-center gap-2">
           {browseErrorReason === 'os-permission' && canRequestAccess ? (
-            <Button size="xs" onClick={() => void handleOpenInFinder()} disabled={isOpeningFinder}>
-              {t('directoryExplorerDialog.browse.grantAccess')}
+            <Button variant="secondary" size="xs" onClick={() => void handleOpenInFinder()} disabled={isOpeningFinder} aria-busy={isOpeningFinder}>
+              <ButtonFeedback state={isOpeningFinder ? 'pending' : null}>{t('directoryExplorerDialog.browse.grantAccess')}</ButtonFeedback>
             </Button>
           ) : null}
           <Button variant="outline" size="xs" onClick={() => setBrowseReloadKey((key) => key + 1)}>
@@ -1031,6 +1028,7 @@ export const DirectoryExplorerDialog: React.FC<DirectoryExplorerDialogProps> = (
     <Button
       size="sm"
       disabled={isCloneMode ? !canSubmitClone : !canAddProject}
+      aria-busy={isConfirming}
       onMouseDown={(event) => event.preventDefault()}
       onClick={() => void finalizeSelection(submitTarget)}
       title={selectionPaths.length > 0
@@ -1038,13 +1036,13 @@ export const DirectoryExplorerDialog: React.FC<DirectoryExplorerDialogProps> = (
         : submitActionLabel}
       className={isMobile ? 'min-w-0 flex-1' : 'min-w-0 max-w-72'}
     >
-      <span className="truncate">{submitActionLabel}</span>
+      <ButtonFeedback state={isConfirming ? 'pending' : null}><span className="truncate">{submitActionLabel}</span></ButtonFeedback>
     </Button>
   );
 
   const finderButton = canRequestAccess && view === 'folder' ? (
-    <Button variant="ghost" size="sm" onClick={handleOpenInFinder} disabled={isConfirming || isOpeningFinder} className="shrink-0">
-      {isOpeningFinder ? t('directoryExplorerDialog.actions.openingFinder') : t(getDirectoryPickerLabelKey())}
+    <Button variant="ghost" size="sm" onClick={handleOpenInFinder} disabled={isConfirming || isOpeningFinder} aria-busy={isOpeningFinder} className="shrink-0">
+      <ButtonFeedback state={isOpeningFinder ? 'pending' : null}>{t(getDirectoryPickerLabelKey())}</ButtonFeedback>
     </Button>
   ) : null;
 

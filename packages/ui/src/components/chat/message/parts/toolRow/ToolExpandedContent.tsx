@@ -360,7 +360,7 @@ export const ToolExpandedContent: React.FC<ToolExpandedContentProps> = React.mem
                         <Button
                             variant="ghost"
                             size="icon"
-                            className="h-6 w-6 shrink-0 text-muted-foreground hover:text-foreground"
+                            className="h-6 w-6 shrink-0"
                             onClick={onClick}
                             aria-label={label}
                             data-row-tooltip={delegateTooltips ? label : undefined}
