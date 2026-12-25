@@ -354,7 +354,7 @@ export const createWorkflowTriggers = ({
       if (armed.get(entry.key) !== current) return;
       if (Date.now() < due) return armCron(entry, current, index, trigger, from);
       void fire(entry, index, { kind: 'cron', cron: trigger.cron, timezone: trigger.timezone ?? null, scheduledFor: new Date(due).toISOString() }, String(due), current.fingerprint);
-      armCron(entry, current, index, trigger, due + 1_000);
+      armCron(entry, current, index, trigger, Math.max(Date.now(), due + 1_000));
     });
   };
 
