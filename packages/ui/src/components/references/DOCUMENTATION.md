@@ -87,7 +87,7 @@ The menu first appeared wherever the preview had a refresh handler and a signed-
 | `reviewDismissal.ts` | Which reviews the viewer may dismiss, by the host's dismissal mode, and which are the viewer's own approval to withdraw. |
 | `ReferenceMetaRow.tsx` | The preview's label/value row, shared by the detail rows and the review list. |
 | `resolveComposerReferences.ts`, `useAttachReferences.ts` | Turning confirmed items into composer chips with their full context. |
-| `referencePickerItems.ts` | Item union (`source: 'repository'`, or `source: 'tracker'` with its `provider`), sources (`'repository'` or `` `tracker:${id}` ``), keys, number labels, state looks, filters. |
+| `referencePickerItems.ts` | Item union (`source: 'repository'`, or `source: 'tracker'` with its `provider`), sources (`'repository'` or `` `tracker:${id}` ``), keys, number labels, relative time labels, state looks, filters. |
 
 ## Providers
 

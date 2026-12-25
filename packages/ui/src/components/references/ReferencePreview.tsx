@@ -48,7 +48,7 @@ import {
     labelColor,
     newerTrackerRead,
     REFERENCE_META_TEXT,
-    relativeTimeOf,
+    relativeLabel,
     type ReferencePickerItem,
     referenceNumberLabel,
 } from './referencePickerItems';
@@ -105,15 +105,6 @@ export const StatePill: React.FC<{
         {trailing}
     </span>
 );
-
-const useRelative = (now: number) => {
-    const { t } = useI18n();
-    return (iso: string | null | undefined) => {
-        const relative = relativeTimeOf(iso, now);
-        if (!relative) return null;
-        return relative.key === 'common.relative.justNow' ? t(relative.key) : t(relative.key, { count: relative.count });
-    };
-};
 
 const ChecksSummaryText: React.FC<{ checks: CISummary }> = ({ checks }) => {
     const { t } = useI18n();
@@ -398,7 +389,6 @@ const RepositoryPreview: React.FC<{
             value.references ?? [],
         ));
     }, [detail, t]);
-    const relative = useRelative(now);
     const descriptor = useSourceControlProvider(reference.provider);
     const look = repositoryStateLook(reference, pullStatus.status === 'ready' ? pullStatus.value : null);
     const labels = reference.labels.map((label) => ({ name: label.name, color: labelColor(label.color) }));
@@ -406,7 +396,7 @@ const RepositoryPreview: React.FC<{
     const showsAssignees = reference.kind === 'issue' && (detail.status === 'ready'
         ? assignees !== undefined && (Boolean(assigneesControl) || assignees.length > 0)
         : detail.status !== 'error' && Boolean(assigneesControl));
-    const updated = relative(reference.updatedAt);
+    const updated = relativeLabel(t, reference.updatedAt, now);
     const body = reference.body.trim() ? reference.body : '';
     const stack = reference.kind === 'pull' && detail.status === 'ready' ? detail.value.pull?.stack ?? null : null;
     const replyAllowed = canReplyToReference(reference, detail);
@@ -707,7 +697,6 @@ const RepositoryPreview: React.FC<{
                             onCancel={cancelEditing}
                             placeholder={t('sourceBoard.edit.body')}
                             disabled={saving}
-                            aria-label={t('sourceBoard.edit.body')}
                         />
                         {}
                         <div className="mt-2 hidden items-center gap-2 pointer-coarse:flex">
@@ -788,7 +777,6 @@ const TrackerPreview: React.FC<{
     const { t } = useI18n();
     const newestFirst = useReferencePreviewDisplayStore((state) => selectReferencePreviewDisplay(state).referencePreviewNewestFirst);
     const collapseDescription = useReferencePreviewDisplayStore((state) => selectReferencePreviewDisplay(state).referencePreviewCollapseDescription);
-    const relative = useRelative(now);
     const full = detail.status === 'ready' && detail.value.id === listed.id ? detail.value : null;
     const issue = newerTrackerRead(listed, full);
     const descriptor = useTrackerDescriptor(issue.provider);
@@ -798,7 +786,7 @@ const TrackerPreview: React.FC<{
         ? (issue.labels ?? full?.labels ?? listed.labels ?? []).map((label) => ({ name: label.name, color: labelColor(label.color) }))
         : [];
     const parent = capabilities.children ? issue.parent ?? full?.parent ?? listed.parent ?? null : null;
-    const updated = relative(issue.updatedAt);
+    const updated = relativeLabel(t, issue.updatedAt, now);
     const assignee = issue.assignee?.name;
     const comments = React.useMemo(
         () => mapDetail(detail, (value) => {

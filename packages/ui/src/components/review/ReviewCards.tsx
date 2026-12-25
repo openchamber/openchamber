@@ -4,7 +4,7 @@ import { MarkdownSuggestionContext } from '@/components/chat/markdown/markdownSu
 import { SimpleMarkdownRenderer } from '@/components/chat/MarkdownRenderer';
 import { InlineCommentInput } from '@/components/comments/InlineCommentInput';
 import { Icon } from '@/components/icon/Icon';
-import { relativeTimeOf } from '@/components/references/referencePickerItems';
+import { relativeLabel } from '@/components/references/referencePickerItems';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { ProseTextarea } from '@/components/ui/prose-field';
@@ -128,16 +128,12 @@ export const ReviewDraftCard: React.FC<{
 
 const CommentByline: React.FC<{ person: ReviewPerson | null; createdAt: string; now: number }> = ({ person, createdAt, now }) => {
     const { t } = useI18n();
-    const relative = relativeTimeOf(createdAt, now);
+    const relative = relativeLabel(t, createdAt, now);
     return (
         <>
             <ReviewAvatar person={person} />
             <span className="text-xs font-medium text-foreground">{person?.login ?? '—'}</span>
-            {relative ? (
-                <span className="truncate text-xs text-muted-foreground">
-                    {relative.key === 'common.relative.justNow' ? t(relative.key) : t(relative.key, { count: relative.count })}
-                </span>
-            ) : null}
+            {relative ? <span className="truncate text-xs text-muted-foreground">{relative}</span> : null}
         </>
     );
 };

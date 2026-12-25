@@ -19,7 +19,7 @@ import { useOpenChatLink } from '@/components/chat/useOpenChatLink';
 import { ReferenceMarkdownRewriteContext } from './projectUploads';
 import { ReferenceLinksContext } from './referenceLinks';
 import { commentDraft, commentDraftKey, forgetCommentDraft, rememberCommentDraft } from './referenceCommentDrafts';
-import { REFERENCE_META_TEXT, relativeTimeOf } from './referencePickerItems';
+import { REFERENCE_META_TEXT, relativeLabel } from './referencePickerItems';
 import type { ReferenceCommentItem, ReferenceCommentThread, ReferenceCommitGroup, ReferenceReferenceItem, ReferenceTimelineEntry } from './referenceTimeline';
 import type { ReviewActionsTarget } from './ReferenceReviews';
 
@@ -148,7 +148,6 @@ const useCommentMenu = (comment: ReferenceCommentItem, actions: ScopedCommentAct
                 placeholder={t('sourceBoard.comment.edit')}
                 disabled={busy !== null}
                 autoFocus
-                aria-label={t('sourceBoard.comment.edit')}
             />
             <div className="flex items-center justify-end gap-2">
                 <Button size="sm" variant="ghost" onClick={closeEditor} disabled={busy !== null}>
@@ -367,7 +366,6 @@ const ThreadRest: React.FC<{
                         placeholder={t('references.picker.thread.replyPlaceholder')}
                         disabled={busy !== null}
                         autoFocus
-                        aria-label={t('references.picker.thread.replyPlaceholder')}
                     />
                     <div className="flex items-center justify-end gap-2">
                         <Button size="sm" variant="ghost" onClick={() => setReplying(false)} disabled={busy !== null}>
@@ -519,12 +517,6 @@ const CommitAuthorAvatar: React.FC<{ name: string; avatarUrl: string }> = ({ nam
     ) : (
         <img src={avatarUrl} alt="" className="size-3.5 shrink-0 rounded-full" loading="lazy" onError={onError} />
     );
-};
-
-const relativeLabel = (t: ReturnType<typeof useI18n>['t'], iso: string | null, now: number) => {
-    const relative = relativeTimeOf(iso, now);
-    if (!relative) return null;
-    return relative.key === 'common.relative.justNow' ? t(relative.key) : t(relative.key, { count: relative.count });
 };
 
 const CommitGroup: React.FC<{ group: ReferenceCommitGroup; now: number }> = ({ group, now }) => {
