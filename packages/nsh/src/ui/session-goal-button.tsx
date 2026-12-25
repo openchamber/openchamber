@@ -8,6 +8,7 @@ import { useUIStore } from "@/stores/useUIStore";
 import { t } from "../lib/i18n";
 import { select, snapshot } from "../state/bind";
 import { Icon } from "./icon";
+import { KeepFieldFocus } from "./keep-field-focus";
 import { SessionGoalDialog, type SessionGoalDialogProps } from "./session-goal-dialog";
 import { Tooltip } from "./tooltip";
 import { TooltipPressable } from "./tooltip-hold";
@@ -84,20 +85,22 @@ export function SessionGoalButton(props: SessionGoalButtonProps) {
   };
 
   const button = () => (
-    <TooltipPressable
-      testID={props.testID}
-      role="button"
-      accessibilityLabel={label()}
-      accessibilityState={{ selected: isEngaged() }}
-      onPress={handlePress}
-      class={`${props.footerIconButtonClass} ${cannotCheck() ? "opacity-50" : ""} ${colorClass()}`}
-    >
-      {isEngaged() || goal() ? (
-        <Icon name="target-fill" class={`${props.iconSizeClass} text-current`} />
-      ) : (
-        <Icon name="target" class={`${props.iconSizeClass} text-current`} />
-      )}
-    </TooltipPressable>
+    <KeepFieldFocus off={Boolean(goal())}>
+      <TooltipPressable
+        testID={props.testID}
+        role="button"
+        accessibilityLabel={label()}
+        accessibilityState={{ selected: isEngaged() }}
+        onPress={handlePress}
+        class={`${props.footerIconButtonClass} ${cannotCheck() ? "opacity-50" : ""} ${colorClass()}`}
+      >
+        {isEngaged() || goal() ? (
+          <Icon name="target-fill" class={`${props.iconSizeClass} text-current`} />
+        ) : (
+          <Icon name="target" class={`${props.iconSizeClass} text-current`} />
+        )}
+      </TooltipPressable>
+    </KeepFieldFocus>
   );
 
   return (

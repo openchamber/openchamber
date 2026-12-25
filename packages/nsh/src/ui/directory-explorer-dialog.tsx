@@ -38,6 +38,7 @@ import { useSessionUIStore } from "@/sync/session-ui-store";
 import { t } from "../lib/i18n";
 import { select, snapshot } from "../state/bind";
 import { Button } from "./button";
+import { AddFolderButton, PathFieldButton } from "./directory-explorer-buttons";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./dialog/dialog";
 import { GitOperationStatus } from "./git-operation-status";
 import { IdentityDropdown } from "./git-header";
@@ -679,19 +680,15 @@ export function DirectoryExplorerDialog(props: DirectoryExplorerDialogProps) {
   });
 
   const showHiddenToggle = () => (
-    <Tooltip side="top" content={<Text>{t("directoryExplorerDialog.toggle.showHidden")}</Text>}>
-      <Button
-        testID={part(props.testID, "show-hidden")}
-        variant="ghost"
-        size="sm"
-        pressed={showHidden()}
-        onPress={() => showHidden.set(!showHidden())}
-        accessibilityLabel={t("directoryExplorerDialog.toggle.showHidden")}
-        class={`size-7 shrink-0 px-0 ${showHidden() ? "" : "text-muted-foreground"}`}
-      >
-        {showHidden() ? <Icon name="eye" class="size-4" /> : <Icon name="eye-off" class="size-4" />}
-      </Button>
-    </Tooltip>
+    <PathFieldButton
+      testID={part(props.testID, "show-hidden")}
+      label={t("directoryExplorerDialog.toggle.showHidden")}
+      pressed={showHidden()}
+      muted={!showHidden()}
+      onPress={() => showHidden.set(!showHidden())}
+    >
+      {showHidden() ? <Icon name="eye" class="size-4" /> : <Icon name="eye-off" class="size-4" />}
+    </PathFieldButton>
   );
 
   const renderIdentityPicker = (triggerClass: string, iconOnly = false) =>
@@ -744,19 +741,15 @@ export function DirectoryExplorerDialog(props: DirectoryExplorerDialogProps) {
           </>
         ) : null}
         <View class={`${FIELD_CLASS} ${isMobile() ? "border border-oc-edge" : ""}`} style={{ direction: "ltr" }}>
-          <Tooltip side="top" content={<Text>{t("directoryExplorerDialog.browse.parentDirectory")}</Text>}>
-            <Button
-              testID={part(props.testID, "parent")}
-              variant="ghost"
-              size="sm"
-              disabled={!parentDisplayPath() || isConfirming()}
-              onPress={browseUp}
-              accessibilityLabel={t("directoryExplorerDialog.browse.parentDirectory")}
-              class="size-7 shrink-0 px-0 text-muted-foreground"
-            >
-              <Icon name="arrow-up" class="size-4" />
-            </Button>
-          </Tooltip>
+          <PathFieldButton
+            testID={part(props.testID, "parent")}
+            label={t("directoryExplorerDialog.browse.parentDirectory")}
+            muted
+            disabled={!parentDisplayPath() || isConfirming()}
+            onPress={browseUp}
+          >
+            <Icon name="arrow-up" class="size-4" />
+          </PathFieldButton>
           <View class="relative min-w-0 flex-1">
             <NativeInput
               testID={part(props.testID, "path")}
@@ -1014,16 +1007,13 @@ export function DirectoryExplorerDialog(props: DirectoryExplorerDialogProps) {
   );
 
   const submitButton = () => (
-    <Button
+    <AddFolderButton
       testID={part(props.testID, "submit")}
-      size="sm"
+      label={submitActionLabel()}
+      mobile={isMobile()}
       disabled={isCloneMode() ? !canSubmitClone() : !canAddProject()}
       onPress={() => void finalizeSelection(submitTarget())}
-      accessibilityLabel={submitActionLabel()}
-      class={isMobile() ? "min-w-0 flex-1" : "min-w-0 max-w-72"}
-    >
-      <Text class="truncate">{submitActionLabel()}</Text>
-    </Button>
+    />
   );
 
   const finderButton = () =>

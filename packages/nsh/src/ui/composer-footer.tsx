@@ -14,6 +14,7 @@ import type { ComposerTrackerPicker } from "./composer-attachment-controls";
 import { ComposerDictation } from "./composer-dictation";
 import type { ComposerDictationProps } from "./composer-dictation";
 import { Icon } from "./icon";
+import { KeepFieldFocus } from "./keep-field-focus";
 import { ModelControls } from "./model-controls";
 import type { ModelControlsProps } from "./model-controls";
 import { PermissionAutoAcceptButton } from "./permission-auto-accept-button";
@@ -135,16 +136,18 @@ export function ComposerFooter(props: ComposerFooterProps) {
   );
 
   const permissionButton = (withTooltip: boolean) => (
-    <PermissionAutoAcceptButton
-      footerIconButtonClass={withTooltip ? props.footerIconButtonClass : mobileActionClass()}
-      iconSizeClass={props.iconSizeClass}
-      isInteractive={props.isPermissionAutoAcceptInteractive}
-      modesLock={props.permissionModesLock}
-      permissionMode={props.permissionMode}
-      handlePermissionModeCycle={props.onCyclePermissionMode}
-      withTooltip={withTooltip || undefined}
-      testID={partID("permission")}
-    />
+    <KeepFieldFocus>
+      <PermissionAutoAcceptButton
+        footerIconButtonClass={withTooltip ? props.footerIconButtonClass : mobileActionClass()}
+        iconSizeClass={props.iconSizeClass}
+        isInteractive={props.isPermissionAutoAcceptInteractive}
+        modesLock={props.permissionModesLock}
+        permissionMode={props.permissionMode}
+        handlePermissionModeCycle={props.onCyclePermissionMode}
+        withTooltip={withTooltip || undefined}
+        testID={partID("permission")}
+      />
+    </KeepFieldFocus>
   );
 
   const goal = (withTooltip: boolean) =>

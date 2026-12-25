@@ -408,6 +408,12 @@ Shift+F10 on the trigger itself sets `open`. On a control inside the trigger, an
 
 With a menu open, a press on another menu's button opens that menu at once. React needs two presses, a defect of its own: the first only closes the open menu. This is an accepted difference. A pair should close the first menu before it opens the next.
 
+### Focus after a mouse press
+
+The web engine prevents the browser's own focus change on a mouse press and only blurs a text field. `Button` therefore takes the focus itself (`src/ui/press-focus.ts`), and `AppRoot` and `DialogContent` release it on a press elsewhere. `DialogContent` remembers the focused button as it opens and gives it the focus back on close, unless the user has pressed elsewhere since. A focus change alone must not cancel this: the engine restores an older focus by itself as the dialog closes. Phone and pad skip this.
+
+Where React calls `preventDefault` on a button's mouse down, wrap the button in `KeepFieldFocus` (`src/ui/keep-field-focus.tsx`): the text field keeps the focus and the button stays a Tab stop. The rows above the composer and the folder dialog use it.
+
 ### Why a button and a select fill differently on focus
 
 React lays `--interactive-hover` over a button's own fill while the button has visible keyboard focus, and that overlay replaces the hover one. Neutral, outline and secondary buttons hover with the same overlay, so `src/ui/button.tsx` gives them their hover token on focus, also while pressed; the other variants, and a button whose caller sets its own background, take `FOCUS_FILL`. A caller's own `focus-visible:bg-*` wins.

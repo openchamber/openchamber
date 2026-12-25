@@ -51,6 +51,7 @@ import { memo, select, track } from "../state/bind";
 import { useHook } from "../state/hooks/use-hook";
 import { subscribeRuntimeEndpointChanged } from "../state/runtime-switch";
 import { leaveArrowKeyRegion } from "../ui/arrow-key-region";
+import { releaseButtonFocus } from "../ui/press-focus";
 import { FireworksProvider } from "../ui/fireworks-context";
 import { loadMarkdownRenderer } from "../ui/markdown-renderer";
 import { Toaster } from "../ui/sonner";
@@ -356,7 +357,7 @@ export function AppRoot(props: { onShowWired: () => void }) {
   return (
     <FireworksProvider>
     <CommentsProvider>
-    <View class="flex-1 bg-background" onTouchStartCapture={leaveArrowKeyRegion} onFocusIn={leaveArrowKeyRegion}>
+    <View class="flex-1 bg-background" onTouchStartCapture={() => { leaveArrowKeyRegion(); releaseButtonFocus(); }} onFocusIn={leaveArrowKeyRegion}>
       {() => checksUpdates() ? <UpdatePolling /> : null}
       <AppShell
         testID="shell"

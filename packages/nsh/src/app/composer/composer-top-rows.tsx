@@ -6,6 +6,7 @@ import type { SessionGoalPayload } from "@/lib/sessionGoalMetadata";
 import { ComposerPersistentRowsHeight } from "../../chat/composer-presentation";
 import { t } from "../../lib/i18n";
 import { ComposerStatusStrip } from "../../ui/composer-status-strip";
+import { KeepFieldFocus } from "../../ui/keep-field-focus";
 import { SessionGoalRow } from "../../ui/session-goal-row";
 import { setSessionGoalStatus } from "../goals/goal-actions";
 import { creatingRowShown, isSessionBeingCreated } from "./first-sends";
@@ -18,11 +19,11 @@ export function ComposerDraftRows(props: { targetDirectory: string; workDraftId?
   const pausedFolder = trustPaused(() => props.targetDirectory || null);
   const creatingShown = creatingRowShown(() => props.starting);
   return (
-    <>
+    <KeepFieldFocus>
       {pausedFolder() ? <TrustPausedRow directory={pausedFolder() ?? ""} /> : null}
       {creatingShown() ? <ComposerStatusStrip icon="loader-4" spin text={t("chat.draft.creatingSession")} /> : null}
       <DraftNotesRow draftId={props.workDraftId ?? null} />
-    </>
+    </KeepFieldFocus>
   );
 }
 
@@ -46,7 +47,7 @@ export function ComposerSessionRows(props: ComposerSessionRowsProps) {
   const onPersistentHeight = ComposerPersistentRowsHeight();
   cleanup(() => onPersistentHeight(0));
   return (
-    <>
+    <KeepFieldFocus>
       <View onLayout={({ bounds }) => onPersistentHeight(bounds.size.height)}>
         {props.folderRow}
         {pausedFolder() && !props.folderMissing ? <TrustPausedRow directory={pausedFolder() ?? ""} /> : null}
@@ -80,6 +81,6 @@ export function ComposerSessionRows(props: ComposerSessionRowsProps) {
           />
         )}
       </Each>
-    </>
+    </KeepFieldFocus>
   );
 }

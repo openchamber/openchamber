@@ -1,4 +1,4 @@
-import { Text, View } from "nsh";
+import { cleanup, Text, View } from "nsh";
 import type { JSX, ViewRef } from "nsh";
 
 import type { ButtonSize, ButtonVariant } from "./button.states";
@@ -6,6 +6,8 @@ import { ButtonIconSlotProvider, createButtonIconSlot } from "./button-icon-slot
 import { dialogPreferredFocus } from "./dialog/focus-scope";
 import { FOCUS_FILL } from "./focus";
 import { givenProps } from "./given-props";
+import { KeepsFieldFocus } from "./keep-field-focus";
+import { focusOnPress, noteButtonBlur, noteButtonFocus } from "./press-focus";
 import { takesTooltipPress } from "./tooltip-hold";
 
 export type ButtonProps = {
@@ -83,6 +85,9 @@ const ICON_PADDING = {
 } satisfies Record<ButtonSize, string>;
 
 export function Button(props: ButtonProps) {
+  let view: ViewRef | null = null;
+  cleanup(() => noteButtonBlur(view));
+  const keepsFieldFocus = KeepsFieldFocus();
   const preferFocus = dialogPreferredFocus();
   const icon = createButtonIconSlot();
   const size = () => props.size ?? "default";
@@ -92,24 +97,35 @@ export function Button(props: ButtonProps) {
   const press = () => {
     if (!takesTooltipPress()) props.onPress?.();
   };
+  const pressDown = () => focusOnPress(view);
+  const focus = () => {
+    noteButtonFocus(view);
+    props.onFocus?.();
+  };
+  const blur = () => {
+    noteButtonBlur(view);
+    props.onBlur?.();
+  };
   const given = givenProps({
     testID: () => props.testID,
     accessibilityLabel: () => props.accessibilityLabel ?? props.label,
     disabled: () => props.disabled,
     focusable: () => props.focusable,
+    onPressDown: () => (props.onPress && !keepsFieldFocus && props.focusable !== false ? pressDown : undefined),
     onPress: () => (props.onPress ? press : undefined),
-    onFocus: () => props.onFocus,
-    onBlur: () => props.onBlur,
     onMouseLeave: () => props.onMouseLeave,
   });
   return (
     <View
       ref={(node) => {
+        view = node;
         preferFocus(props.autoFocus ? { focus: () => node.focus(), available: () => props.disabled !== true } : null);
         props.ref?.(node);
       }}
       role="button"
       {...given}
+      onFocus={focus}
+      onBlur={blur}
       accessibilityState={{ disabled: props.disabled === true, pressed: props.pressed }}
       tooltip={props.tooltip}
       class={classes()}

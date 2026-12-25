@@ -15,6 +15,7 @@ import { Edge } from "../edge";
 import { Icon } from "../icon";
 import type { IconName } from "../icon";
 import { InputEscapeAction } from "../input/input";
+import { focusedButton, releaseButtonFocus, returnButtonFocus } from "../press-focus";
 
 type DialogRoot = {
   open: () => boolean;
@@ -22,7 +23,6 @@ type DialogRoot = {
   nested: boolean;
   nestedOpen: () => boolean;
   holdNested: () => () => void;
-  /** The trigger that opened it (DialogTrigger), which takes the focus back on close. */
   opener: ViewRef | null;
 };
 
@@ -212,10 +212,11 @@ export function DialogContent(props: DialogContentProps) {
   let wasOpen = untracked(open);
   effect(() => {
     const now = open();
+    if (root && !wasOpen && now) root.opener ??= focusedButton();
     if (wasOpen && !now && root?.opener) {
       const opener = root.opener;
       root.opener = null;
-      requestAnimationFrame(() => opener.focus());
+      returnButtonFocus(opener);
     }
     wasOpen = now;
   });
@@ -248,6 +249,7 @@ export function DialogContent(props: DialogContentProps) {
         class={`${popupClass()} ${growthClass()}`}
         onLayout={onLayout}
         focusable={boxFocusable()}
+        onTouchStartCapture={releaseButtonFocus}
         onFocusIn={() => { focusedInside = true; }}
         onFocusOut={() => { focusedInside = false; }}
         onBlur={() => boxFocusable.set(false)}

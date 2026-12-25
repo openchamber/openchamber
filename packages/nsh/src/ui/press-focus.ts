@@ -1,0 +1,49 @@
+import { platform } from "nsh";
+import type { ViewRef } from "nsh";
+
+const touch = platform.idiom === "phone" || platform.idiom === "pad";
+
+let focused: ViewRef | null = null;
+let returning: ViewRef | null = null;
+let releasing: ViewRef | null = null;
+
+export const focusedButton = (): ViewRef | null => focused;
+
+export function noteButtonFocus(node: ViewRef | null): void {
+  focused = node;
+}
+
+export function noteButtonBlur(node: ViewRef | null): void {
+  if (focused === node) focused = null;
+}
+
+function focusButton(node: ViewRef | null): void {
+  focused = node;
+  node?.focus();
+}
+
+export function focusOnPress(node: ViewRef | null): void {
+  if (touch) return;
+  releasing = null;
+  if (focused !== node) focusButton(node);
+}
+
+export function returnButtonFocus(node: ViewRef): void {
+  returning = node;
+  requestAnimationFrame(() => {
+    if (returning !== node) return;
+    returning = null;
+    focusButton(node);
+  });
+}
+
+export function releaseButtonFocus(): void {
+  returning = null;
+  if (!focused) return;
+  releasing = focused;
+  requestAnimationFrame(() => {
+    const node = releasing;
+    releasing = null;
+    if (node && node === focused) node.blur();
+  });
+}

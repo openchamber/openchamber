@@ -46,8 +46,8 @@ test("Browse integrations opens the catalog and closes settings exactly once", a
 test("keyboard activation on Browse performs the same navigation", async () => {
   const app = await openUnit("integrations-page");
   await state(app, "narrow-rtl");
-  for (const _ of integrationsPageStates) await app.keyboard.press("tab");
-  await app.keyboard.press("tab");
+  const pressed = integrationsPageStates.findIndex(({ id }) => id === "narrow-rtl");
+  for (const _ of integrationsPageStates.slice(pressed)) await app.keyboard.press("tab");
   await app.keyboard.press("enter");
   expect(app.count("id:integrations-catalog-open")).toBe(1);
   expect(probeCount(app, "browse")).toBe(1);
