@@ -25,6 +25,7 @@ interface NgrokLog {
 interface NgrokTunnel {
   proto?: unknown;
   public_url?: unknown;
+  config?: unknown;
 }
 
 const isText = (value: unknown): value is string => typeof value === 'string';
@@ -219,20 +220,23 @@ const appendNgrokOutputSummary = (message: string, lines: string[]) => {
   return summary ? `${message}: ${summary}` : message;
 };
 
-async function fetchNgrokPublicUrl() {
+const hasAddress = (value: unknown): value is { addr: string } => value !== null && typeof value === 'object'
+  && 'addr' in value && isText(value.addr);
+
+export const ngrokPublicUrlFor = (tunnels: NgrokTunnel[], port: number) => {
+  const own = tunnels.filter(({ config }) => hasAddress(config) && config.addr.endsWith(`:${port}`));
+  const urls = own.toSorted((left, right) => Number(right.proto === 'https') - Number(left.proto === 'https'))
+    .map(({ public_url: url }) => normalizeNgrokPublicUrl(isText(url) ? url : undefined));
+  return urls.find(Boolean) ?? null;
+};
+
+async function fetchNgrokPublicUrl(port: number) {
   try {
     const response = await fetch(NGROK_API_URL, { method: 'GET' });
-    if (!response.ok) {
-      return null;
-    }
+    if (!response.ok) return null;
     const payload: unknown = await response.json();
     const tunnels: unknown[] = hasTunnels(payload) && Array.isArray(payload.tunnels) ? payload.tunnels : [];
-    const httpsTunnel = tunnels.find((entry): entry is NgrokTunnel =>
-      isNgrokTunnel(entry) && entry.proto === 'https' && isText(entry.public_url) && Boolean(normalizeNgrokPublicUrl(entry.public_url)));
-    const fallbackTunnel = tunnels.find((entry): entry is NgrokTunnel =>
-      isNgrokTunnel(entry) && isText(entry.public_url) && Boolean(normalizeNgrokPublicUrl(entry.public_url)));
-    return normalizeNgrokPublicUrl(isText(httpsTunnel?.public_url) ? httpsTunnel.public_url : undefined)
-      || normalizeNgrokPublicUrl(isText(fallbackTunnel?.public_url) ? fallbackTunnel.public_url : undefined);
+    return ngrokPublicUrlFor(tunnels.filter(isNgrokTunnel), port);
   } catch {
     return null;
   }
@@ -249,7 +253,7 @@ export async function startNgrokQuickTunnel({ port }: { port?: number | null | u
     throw new Error(`ngrok authtoken is not configured. ${authtokenCheck.detail || NGROK_AUTHTOKEN_HELP}`);
   }
 
-  if (!Number.isFinite(port)) {
+  if (!port) {
     throw new Error('A local port is required to start an ngrok tunnel');
   }
 
@@ -306,7 +310,8 @@ export async function startNgrokQuickTunnel({ port }: { port?: number | null | u
     }, DEFAULT_STARTUP_TIMEOUT_MS);
 
     const checkReady = setInterval(async () => {
-      publicUrl = publicUrl || await fetchNgrokPublicUrl();
+      const found = publicUrl ?? await fetchNgrokPublicUrl(port);
+      publicUrl ??= found;
       if (publicUrl) {
         finish(resolve, null);
       }
