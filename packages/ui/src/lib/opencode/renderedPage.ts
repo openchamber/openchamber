@@ -1,6 +1,6 @@
 import { z } from "zod"
 
-import type { JsonValue, ToolState } from "./model"
+import type { JsonValue, Metadata, ToolState, ToolStateCompleted } from "./model"
 import { renderPageShareSchema, renderedShareIsAuthored, shareBesidePage, type RenderedPageShare } from "./renderPageShare"
 import type { ToolName } from "./tool-name"
 import { booleanish, optionalText } from "./toolInputSchemas"
@@ -57,6 +57,46 @@ const openChamberResultSchema = z
   })
   .catch({})
 
+const jsonTextSchema = z.string().transform((text, context) => {
+  try {
+    return z.json().parse(JSON.parse(text))
+  } catch {
+    context.addIssue({ code: "custom", message: "not JSON" })
+    return z.NEVER
+  }
+})
+
+const hostedResultEnvelopeSchema = z
+  .object({
+    schemaVersion: z.literal(1),
+    action: z.literal("render.page"),
+    ok: z.boolean(),
+    data: z.object({
+      answer: pageAnswerSchema.optional().catch(undefined),
+    }).optional().catch(undefined),
+  })
+  .catch({ schemaVersion: 1 as const, action: "render.page" as const, ok: false })
+
+const hasExplicitOpenChamberResult = (metadata: Metadata | undefined): boolean => (
+  metadata !== null
+  && typeof metadata === "object"
+  && Object.prototype.hasOwnProperty.call(metadata, "openchamber")
+)
+
+const completedRenderResult = (state: ToolStateCompleted) => {
+  if (hasExplicitOpenChamberResult(state.metadata)) {
+    return openChamberResultSchema.parse(state.metadata).openchamber ?? { ok: false }
+  }
+  const text = state.output?.trim()
+  if (!text) return undefined
+  const outer = jsonTextSchema.safeParse(text)
+  if (!outer.success) return undefined
+  const inner = jsonTextSchema.safeParse(outer.data)
+  const envelope = hostedResultEnvelopeSchema.parse(inner.success ? inner.data : outer.data)
+  const answer = envelope.data?.answer
+  return { ok: envelope.ok, ...(answer === undefined ? {} : { answer }) }
+}
+
 const acceptedCallSchema = z
   .object({ openchamber_render: z.object({ accepted: z.boolean().optional().catch(undefined) }).optional().catch(undefined) })
   .catch({})
@@ -102,7 +142,7 @@ export function renderedPage(
   const title = (parsed.parameters?.title ?? parsed.title ?? spilled.title)?.trim() || pageTitleFromHtml(html)
   if (share) {
     if (state.status !== "completed") return null
-    const result = openChamberResultSchema.parse(state.metadata ?? {}).openchamber
+    const result = completedRenderResult(state)
     return result?.ok === true ? { ...page, title, ask: { kind: "show" }, share } : null
   }
   if ((parsed.parameters?.awaitAnswer ?? parsed.awaitAnswer ?? spilled.awaitAnswer) === true) {
@@ -113,7 +153,7 @@ export function renderedPage(
     return { ...page, title, ask: { kind: "drawing" } }
   }
   if (state.status !== "completed") return null
-  const result = openChamberResultSchema.parse(state.metadata ?? {}).openchamber
+  const result = completedRenderResult(state)
   if (result?.ok !== true) return null
   const answer = result.answer
   if ((parsed.parameters?.answerLater ?? parsed.answerLater ?? spilled.answerLater) === true && !answer) return { ...page, title, ask: { kind: "later" } }

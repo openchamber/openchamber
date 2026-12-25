@@ -329,7 +329,7 @@ describe("execute call details", () => {
 
 describe("renderedPage", () => {
   const accepted = { openchamber: { ok: true } }
-  const completed = (input: ToolInput, metadata?: Metadata): ToolState => ({ status: "completed", input, output: "", metadata, time: { start: 1, end: 2 } })
+  const completed = (input: ToolInput, metadata?: Metadata, output = ""): ToolState => ({ status: "completed", input, output, metadata, time: { start: 1, end: 2 } })
   const running = (input: ToolInput, metadata?: Metadata): ToolState => ({ status: "running", input, metadata, time: { start: 1 } })
 
   test("reads the page from parameters, or beside the action, once OpenChamber accepted it", () => {
@@ -495,6 +495,41 @@ describe("renderedPage", () => {
     expect(renderedPage("openchamber_render", { status: "error", input, error: "refused", time: { start: 1, end: 2 } })).toBeNull()
     expect(renderedPage("openchamber_render", completed({ parameters: { html: "  ", title: "Chart" } }, accepted))).toBeNull()
     expect(renderedPage("openchamber", completed(input, accepted))).toBeNull()
+  })
+
+  test("draws a completed provider-hosted page from its output envelope when OpenChamber metadata is absent", () => {
+    const input = { action: "render.page", parameters: { html: "<p>a</p>", title: "Chart" } }
+    const envelope = (data: unknown = { shown: true, title: "Chart" }, ok = true) =>
+      JSON.stringify(JSON.stringify({ schemaVersion: 1, ok, action: "render.page", data }))
+    const encoded = (body: Record<string, unknown>, double = true) => {
+      const text = JSON.stringify(body)
+      return double ? JSON.stringify(text) : text
+    }
+    // Hosted calls such as agy's MCP bridge return the envelope as JSON text, without tool metadata.
+    expect(renderedPage("openchamber_render", completed(input, undefined, envelope())))
+      .toEqual({ html: "<p>a</p>", title: "Chart", ask: { kind: "show" } })
+    expect(renderedPage("openchamber_render", completed(input, undefined, JSON.stringify({ schemaVersion: 1, ok: true, action: "render.page", data: { shown: true } }))))
+      .toEqual({ html: "<p>a</p>", title: "Chart", ask: { kind: "show" } })
+    const waiting = { action: "render.page", parameters: { html: "<p>a</p>", title: "Pick", awaitAnswer: true } }
+    expect(renderedPage("openchamber_render", completed(waiting, undefined, envelope({ answer: { answered: true, summary: "Layout B", data: { layout: "b" } } })))?.ask)
+      .toEqual({ kind: "answered", summary: "Layout B", data: { layout: "b" } })
+    expect(renderedPage("openchamber_render", completed(waiting, undefined, envelope({ answer: { answered: false, reason: "chat-sent-earlier" } })))?.ask)
+      .toEqual({ kind: "chat-sent-earlier" })
+    const shared = { action: "render.page", parameters: { html: "<p>a</p>", title: "Pick", share: { recipients: ["Yulia"] } } }
+    expect(renderedPage("openchamber_render", completed(shared, undefined, envelope({ title: "Pick", shared: { recipients: ["Yulia"] } })))?.share)
+      .toEqual({ recipients: ["Yulia"] })
+    // Explicit metadata wins over the envelope, including when it is malformed.
+    expect(renderedPage("openchamber_render", completed(input, { openchamber: { ok: false } }, envelope()))).toBeNull()
+    expect(renderedPage("openchamber_render", completed(input, { openchamber: null }, envelope()))).toBeNull()
+    expect(renderedPage("openchamber_render", completed(input, { openchamber: "bad" }, envelope()))).toBeNull()
+    // Refused or malformed envelopes stay tool rows in both encodings.
+    for (const double of [false, true]) {
+      expect(renderedPage("openchamber_render", completed(input, undefined, encoded({ schemaVersion: 1, ok: false, action: "render.page", data: { shown: true } }, double)))).toBeNull()
+      expect(renderedPage("openchamber_render", completed(input, undefined, encoded({ schemaVersion: 1, ok: true, data: { shown: true } }, double)))).toBeNull()
+      expect(renderedPage("openchamber_render", completed(input, undefined, encoded({ schemaVersion: 2, ok: true, action: "render.page", data: { shown: true } }, double)))).toBeNull()
+      expect(renderedPage("openchamber_render", completed(input, undefined, encoded({ schemaVersion: 1, ok: true, action: "memory.save", data: { shown: true } }, double)))).toBeNull()
+    }
+    expect(renderedPage("openchamber_render", completed(input, undefined, "not json"))).toBeNull()
   })
 
   test("names a page sent without a title after its own title or first heading, as the server does", () => {
