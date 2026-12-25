@@ -52,6 +52,8 @@ const createLocalRepository = async () => {
   await git('config', 'user.name', 'Fixture');
   await git('config', 'user.email', 'fixture@example.invalid');
   await git('config', 'commit.gpgsign', 'false');
+  // Background maintenance after a large commit writes into the repository while cleanup deletes it.
+  await git('config', 'maintenance.auto', 'false');
   await fs.writeFile(path.join(directory, 'README.md'), 'ordinary content\n');
   await git('add', '.');
   await git('commit', '-m', 'base');
