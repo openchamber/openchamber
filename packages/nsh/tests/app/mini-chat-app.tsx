@@ -98,6 +98,11 @@ const data: MiniChatData = {
       return Promise.resolve();
     },
   },
+  messageActions: {
+    readText: async () => "Done",
+    setPin: async () => undefined,
+    fork: async () => null,
+  },
   branches: () => [{ directory: DIRECTORY, branch: "feature/mini" }],
   home: () => null,
 };

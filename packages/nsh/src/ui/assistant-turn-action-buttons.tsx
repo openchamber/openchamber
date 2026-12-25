@@ -1,5 +1,4 @@
 import { computed, effect, platform, signal, Text, View } from "nsh";
-import type { JSX } from "nsh";
 
 import { isMiniChatWindow } from "@/lib/miniChatWindow";
 import { REWIND_MODES } from "@/components/chat/message/rewindModes";
@@ -305,16 +304,14 @@ export function TranscriptRowActions(props: {
   }).filter(({ onPointerRow }) => !onPointerRow)
     .map((action) => (action.id === "tts" ? { ...action, onSelect: () => props.readAloud?.toggle() } : action));
   const sheet = signal(false);
-  const sheetAction = (icon: JSX.Element, label: string, run: () => void, disabled = false) => (
+  const sheetRow = (icon: IconName, label: string, run: () => void, disabled = false) => (
     <MobileSheetRow
-      leading={<View class="size-4 shrink-0 items-center justify-center text-muted-foreground">{icon}</View>}
+      leading={<View class="size-4 shrink-0 items-center justify-center text-muted-foreground"><Icon name={icon} class="size-4" /></View>}
       label={label}
       disabled={disabled}
       onPress={() => { sheet.set(false); run(); }}
     />
   );
-  const sheetRow = (icon: IconName, label: string, run: () => void, disabled = false) =>
-    sheetAction(<Icon name={icon} class="size-4" />, label, run, disabled);
   const inSheet = computed(() => touchType() || (!props.prompt && touch));
   return (
     <If when={inSheet()} else={
@@ -422,8 +419,6 @@ export function TranscriptRowActions(props: {
           {props.onPin ? sheetRow(pinIcon(), pinLabel(), () => void pin(), pinPending()) : null}
           {props.onFork ? sheetRow("git-branch", t("chat.messageBody.actions.fork"), () => void props.onFork?.()) : null}
           {props.onStartFromAnswer ? sheetRow("chat-new", t("chat.messageBody.actions.startNewSession"), props.onStartFromAnswer) : null}
-          {props.onAskOtherModels ? sheetAction(<ArrowsMerge class="size-4" />, t("chat.messageBody.actions.askOtherModels"), props.onAskOtherModels) : null}
-          {props.onMultiRun ? sheetAction(<ArrowsMerge class="size-4" />, t("chat.messageBody.actions.startNewMultiRun"), props.onMultiRun) : null}
           {props.onRevert ? REWIND_MODES.map(({ label, files }) => sheetRow("arrow-go-back", t(label), () => props.onRevert?.(files))) : null}
         </MobileOverlayPanel>
       </View>

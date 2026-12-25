@@ -1,4 +1,4 @@
-import { Clipboard, host, platform, signal, type Accessor } from "nsh";
+import { Clipboard, signal, type Accessor } from "nsh";
 
 import { getRegisteredRuntimeAPIs } from "@/contexts/runtimeAPIRegistry";
 import { getContextObligatoryMessages } from "@/lib/contextObligatoryMessages";
@@ -17,6 +17,7 @@ import { useUIStore } from "@/stores/useUIStore";
 
 import { isLinkIdentifier } from "../../chat/message-focus";
 import { useProjectContextStore } from "../../chat/project-context";
+import { phoneSurface } from "../../host/phone-surface";
 import { t } from "../../lib/i18n";
 import { formatMessageTimestamp } from "../../lib/timeFormat";
 import { useAssistantPlanActions } from "../../ported/components/chat/message/body/useAssistantPlanActions";
@@ -73,7 +74,7 @@ export function createAnswerActions(chat: ChatColumnState, props: ChatColumnProp
     turnId: string;
   } | null>(null);
   const comparisonFirstPrompt = signal<{ messageId: string } | { error: unknown } | null | undefined>(undefined);
-  const canUseProjectPlanActions = platform.desktop && host.params.layout !== "phone" && !isMiniChatWindow();
+  const canUseProjectPlanActions = () => !phoneSurface() && !isMiniChatWindow();
   const planActions = useHook(() => {
     const target = answerPlan();
     return useAssistantPlanActions({
@@ -187,8 +188,8 @@ export function createAnswerActions(chat: ChatColumnState, props: ChatColumnProp
     const waiting = prompt && message.steering;
     const locked = () => waiting || chat.promptReadOnly();
     const review = () => isReviewSession(chat.promptSession());
-    const showBranchExtras = () => !prompt && canUseProjectPlanActions && !review();
-    const planProject = () => !prompt && canUseProjectPlanActions && !review()
+    const showBranchExtras = () => !prompt && canUseProjectPlanActions() && !review();
+    const planProject = () => !prompt && canUseProjectPlanActions() && !review()
       ? answerForkProject(chat.sessionId() ?? "", chat.directory() ?? "")
       : null;
     const pinned = () => chat.pins().has(row().messageId);
@@ -222,7 +223,7 @@ export function createAnswerActions(chat: ChatColumnState, props: ChatColumnProp
       } : undefined}
       image={prompt || isMiniChatWindow() ? undefined : answerImage(row)}
       planProjectAvailable={Boolean(planProject())}
-      onSaveAsPlan={!prompt && canUseProjectPlanActions && !review() ? () => {
+      onSaveAsPlan={!prompt && canUseProjectPlanActions() && !review() ? () => {
         const scope = actionScope();
         const project = planProject();
         if (!scope || !project) return;

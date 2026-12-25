@@ -1,5 +1,6 @@
 import { effect, platform, signal, Text, View } from "nsh";
 
+import { touchType } from "../host/touch-type";
 import { t } from "../lib/i18n";
 import { Button } from "./button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "./dialog/dialog";
@@ -52,7 +53,7 @@ export function SaveProjectPlanDialog(props: SaveProjectPlanDialogProps) {
         <View class="gap-3">
           <View testID={id("title-field")}>
             <View class="h-6 justify-center">
-              <Text class="text-[13.5px] leading-[20px] font-medium text-foreground">
+              <Text class={`${touchType() ? "text-[16px] leading-[23px]" : "text-[13.5px] leading-[20px]"} font-medium text-foreground`}>
                 {t("saveProjectPlanDialog.field.title")}
               </Text>
             </View>
@@ -69,7 +70,7 @@ export function SaveProjectPlanDialog(props: SaveProjectPlanDialogProps) {
 
           <View testID={id("preview-field")}>
             <View class="h-6 justify-center">
-              <Text class="text-[13.5px] leading-[20px] font-medium text-foreground">
+              <Text class={`${touchType() ? "text-[16px] leading-[23px]" : "text-[13.5px] leading-[20px]"} font-medium text-foreground`}>
                 {t("saveProjectPlanDialog.field.contentPreview")}
               </Text>
             </View>
@@ -83,7 +84,7 @@ export function SaveProjectPlanDialog(props: SaveProjectPlanDialogProps) {
             >
               {preview() ? (
                 <View selectable>
-                  <Text class="select-text text-[12.5px] leading-[18px] text-foreground">{preview()}</Text>
+                  <Text class={`select-text text-foreground ${touchType() ? "text-[16px] leading-[23px]" : "text-[12.5px] leading-[18px]"}`}>{preview()}</Text>
                 </View>
               ) : null}
             </ScrollableOverlay>

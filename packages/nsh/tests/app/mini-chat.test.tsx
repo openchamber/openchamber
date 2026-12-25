@@ -27,6 +27,15 @@ describe("the mini chat screen", () => {
     await app.waitUntil(() => probeCount(app, "source.send:child:hello") === 1);
   });
 
+  test("an answer's More menu has no Save as plan", async () => {
+    const app = await openMiniChat("session");
+    await app.waitUntil(() => app.texts().includes("Fake Model"), { timeout: 5000 });
+    await app.hover("id:transcript-row-t:m2:text:0");
+    await app.press("id:transcript-row-f:m2 >> label:More actions");
+    await app.waitFor("text:Copy link");
+    expect(app.count("text:Save as plan")).toBe(0);
+  });
+
   test("a subagent session has no composer while prompting subagents is off", async () => {
     const app = await openMiniChat("read-only");
     await app.waitUntil(() => app.texts().includes("Subagent sessions cannot be prompted."));
