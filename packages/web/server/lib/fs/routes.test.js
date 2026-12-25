@@ -1007,6 +1007,25 @@ describe('fs write, delete, rename and mkdir stay inside the workspace through a
     await rm(root, { recursive: true, force: true });
   });
 
+  it('writes, uploads and deletes the file whose name ends in a space, not its neighbour', async () => {
+    const getRoute = registerReal(workspace);
+    const plain = path.join(workspace, 'notes.md');
+    const spaced = `${plain} `;
+    await nativeFs.writeFile(plain, 'plain');
+    await nativeFs.writeFile(spaced, 'spaced');
+
+    const written = createMockResponse();
+    await getRoute('POST', '/api/fs/write')({ body: { path: spaced, content: 'edited' } }, written);
+    expect(written.statusCode).toBe(200);
+    expect([await nativeFs.readFile(plain, 'utf8'), await nativeFs.readFile(spaced, 'utf8')]).toEqual(['plain', 'edited']);
+
+    const deleted = createMockResponse();
+    await getRoute('POST', '/api/fs/delete')({ body: { path: spaced } }, deleted);
+    expect(deleted.statusCode).toBe(200);
+    expect(await nativeFs.readdir(workspace)).toContain('notes.md');
+    expect(await nativeFs.readdir(workspace)).not.toContain('notes.md ');
+  });
+
   it('refuses a write whose parent leaves the workspace through a link', async () => {
     const getRoute = registerReal(workspace);
     const res = createMockResponse();

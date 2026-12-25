@@ -460,12 +460,14 @@ const deriveCloneDirectoryName = (remoteUrl: string) => {
   return match?.[1]?.trim() || '';
 };
 
+const keepTargetPath = (targetPath: WorkspaceContextOptions['targetPath'], path: WorkspaceContextOptions['path'], normalizeDirectoryPath: DirectoryNormalizer): DirectoryNormalizer => <Value>(value: Value) => (
+  value === targetPath && isStringInput(value) && path.isAbsolute(value)
+    ? value
+    : normalizeDirectoryPath(value)
+);
+
 const resolveReadPathFromContext = async ({ req, targetPath, resolveProjectDirectory, path, os, fsPromises, normalizeDirectoryPath, managedRoots, chatsRoots }: WorkspaceContextOptions): Promise<WorkspacePathResult> => {
-  const normalizeReadPath: DirectoryNormalizer = <Value>(value: Value) => (
-    value === targetPath && isStringInput(value) && path.isAbsolute(value)
-      ? value
-      : normalizeDirectoryPath(value)
-  );
+  const normalizeReadPath = keepTargetPath(targetPath, path, normalizeDirectoryPath);
   if (req.query?.allowOutsideWorkspace === 'true') {
     const normalized = normalizeReadPath(targetPath);
     if (!normalized || !isStringInput(normalized)) {
@@ -515,7 +517,7 @@ export const registerFsRoutes = (app: Application, dependencies: FsRouteDependen
   const chatsRoots = [...new Set([chatsRoot, path.join(openchamberUserConfigRoot, 'chats')])];
   const previewGrants = createPreviewGrants({ crypto });
   const realpathCache = createRealpathCache({ realpath: fsPromises.realpath.bind(fsPromises) });
-  const resolveWorkspaceTarget = (req: Request, targetPath: string) => resolveWorkspacePathFromContext({ fsPromises, req, targetPath, resolveProjectDirectory, path, os, normalizeDirectoryPath, managedRoots, chatsRoots });
+  const resolveWorkspaceTarget = (req: Request, targetPath: string) => resolveWorkspacePathFromContext({ fsPromises, req, targetPath, resolveProjectDirectory, path, os, normalizeDirectoryPath: keepTargetPath(targetPath, path, normalizeDirectoryPath), managedRoots, chatsRoots });
 
   const execJobs = createExecJobStore();
   const commandTimeoutMs = createCommandTimeoutMs();
@@ -1261,9 +1263,9 @@ export const registerFsRoutes = (app: Application, dependencies: FsRouteDependen
   registerRemovalRoutes(app, { fsPromises, path, os, chatsRoots, resolveWorkspaceTarget, resolveProjectDirectory, openCodeSharesFilesystem: dependencies.openCodeSharesFilesystem, isOsPermissionError, sendOsPermissionDenied, listUntrackedFolders: (directory) => listUntrackedFolders(startGit, resolveGitBinaryForSpawn(), directory, gitCheckIgnoreTimeoutMs) });
 
   app.post('/api/fs/upload', async (req, res) => {
-    const filePath = isStringInput(req.query?.path) ? req.query.path.trim() : '';
+    const filePath = isStringInput(req.query?.path) ? req.query.path : '';
     const overwrite = req.query?.overwrite === 'true';
-    if (!filePath) {
+    if (!filePath.trim()) {
       return res.status(400).json({ error: 'Path is required' });
     }
     if (!String(req.headers?.['content-type'] || '').toLowerCase().startsWith('application/octet-stream')) {
