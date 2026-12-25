@@ -187,7 +187,7 @@ Read-only banners, mobile comment composers, and morph-pinned inline heights can
 
 ### Why place the recap in the tail spacer and not an answer row
 
-Row paint containment clips content outside each row. The recap is absolutely positioned in the spacer so showing it never shifts the transcript, and it hides while work, composer growth, or a docked panel occupies that band.
+Row paint containment clips content outside each row. The recap is absolutely positioned in the spacer so showing it never shifts the transcript, and it hides while work, composer growth, or a docked panel occupies that band. It appears and leaves without motion.
 
 ### Why anchor composer riders together and not position them independently
 
