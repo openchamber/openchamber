@@ -2,6 +2,10 @@ import { cleanup, colorScheme, computed, effect, PanResponder, platform, Scroll,
 import type { JSX, Point, ScrollRef, ViewStyle, ViewRef, WheelEvent } from "nsh";
 import { Tab, Tabs } from "nsh/base";
 
+import { useDeviceInfo } from "@/lib/device";
+
+import { phoneSurface } from "../host/phone-surface";
+import { useHook } from "../state/hooks/use-hook";
 import { Icon } from "./icon";
 import type { TabDragOut } from "./zone-drag";
 
@@ -40,6 +44,7 @@ export type SortableTabsStripProps = {
   iconOnly?: boolean;
   animateActivePill?: boolean;
   intrinsicWidth?: boolean;
+  smallText?: boolean;
   tabHeight?: number;
   /** The phone drawer's pill strip: the track fills its 36px header row
       instead of growing from the tabs, and below the web strip's 23rem
@@ -91,11 +96,14 @@ function release(held: HeldTab | null) {
 }
 
 export function SortableTabsStrip(props: SortableTabsStripProps) {
+  const device = useHook(() => useDeviceInfo());
+  const mobile = () => device().isMobile || phoneSurface();
+  const closeAtRest = () => mobile() || device().isTablet;
   const pill = () => props.variant === "active-pill" || props.variant === "animated";
   const scrollable = () => props.layoutMode !== "fit";
   const rtl = () => props.direction === "rtl";
   const fade = () => pill() ? 32 : 24;
-  const height = () => !pill() ? props.tabHeight ?? 30 : props.variant === "animated" || props.pillSize === "form" ? 28 : touch ? 38 : 24;
+  const height = () => !pill() ? props.tabHeight ?? 30 : props.variant === "animated" || props.pillSize === "form" ? 28 : mobile() ? 38 : 24;
   const compact = () => Boolean(props.compactPill) && pill();
   const trackHeight = () => compact() ? 36 : undefined;
   const closeSize = () => Math.min(20, Math.max(16, height() * 0.65));
@@ -205,7 +213,7 @@ export function SortableTabsStrip(props: SortableTabsStripProps) {
     const closeLabel = () => item().closeLabel ?? props.closeLabel(item().label);
     const moving = () => drag()?.id === id() ? drag()?.offset : undefined;
     const intrinsic = () => scrollable() || (pill() && selected() && props.inactiveTabsIconOnly);
-    const minFit = () => !scrollable() && pill() && !intrinsic() && !touch;
+    const minFit = () => !scrollable() && pill() && !intrinsic() && !mobile();
     const fittedWidth = () => minFit() ? intrinsicWidths().get(id()) : undefined;
     const hovered = signal(false);
     let downAt = 0;
@@ -280,7 +288,7 @@ export function SortableTabsStrip(props: SortableTabsStripProps) {
         onMouseUp={(event) => {
           if (event.button === "middle" && closable()) close();
         }}
-        onContextMenu={props.onTabContextMenu && !touch ? (event) => props.onTabContextMenu?.(id(), event.pagePosition) : undefined}
+        onContextMenu={props.onTabContextMenu && !mobile() ? (event) => props.onTabContextMenu?.(id(), event.pagePosition) : undefined}
         style={{
           width: minFit() && fittedWidth() === undefined ? "max-content" : undefined,
           minWidth: fittedWidth(),
@@ -328,13 +336,13 @@ export function SortableTabsStrip(props: SortableTabsStripProps) {
             ) : null}
             {item().icon ? (
               <View accessibilityElementsHidden class={`size-4 shrink-0 items-center justify-center${compact() && !selected() ? " text-muted-foreground" : ""} transition-opacity`}
-                style={{ opacity: closable() && (touch || hovered()) ? 0 : 1 }}
+                style={{ opacity: closable() && (closeAtRest() || hovered()) ? 0 : 1 }}
               >{item().icon}</View>
             ) : null}
             {!iconOnly() ? (
               <>
                 <Text
-                  class={`min-w-0 shrink overflow-hidden transition-colors duration-150 ${pill() ? "text-sm font-medium" : "text-[12px] leading-[20px]"} ${selected() || hovered() ? "text-foreground" : "text-muted-foreground"} ${item().preview ? "italic" : ""}`}
+                  class={`min-w-0 shrink overflow-hidden transition-colors duration-150 ${pill() ? "text-sm font-medium" : `text-[12px] leading-[20px] ${props.smallText ? "" : "max-[1025px]:pointer-coarse:text-[16px]"}`} ${selected() || hovered() ? "text-foreground" : "text-muted-foreground"} ${item().preview ? "italic" : ""}`}
                   style={{ numberOfLines: 1, writingDirection: item().labelFolder ? "ltr" : undefined }}
                 >{label()}</Text>
                 {item().accessory}
@@ -348,15 +356,15 @@ export function SortableTabsStrip(props: SortableTabsStripProps) {
             role="button"
             accessibilityLabel={closeLabel()}
             tooltip={item().closeShortcut ? `${closeLabel()} (${item().closeShortcut})` : closeLabel()}
-            focusable={!item().icon || touch}
+            focusable={!item().icon || closeAtRest()}
             onPress={close}
             class={`shrink-0 items-center justify-center text-muted-foreground transition-opacity hover:text-foreground focus-visible:opacity-100 ${item().icon
               ? "absolute start-3 size-4 rounded-sm"
               : pill() ? "-ms-2.5 me-1 h-[88%] w-5 rounded-md" : "me-1 rounded-sm"}`}
-            style={{ opacity: hovered() || (item().icon ? touch : selected()) ? 1 : 0,
+            style={{ opacity: hovered() || (item().icon ? closeAtRest() : selected()) ? 1 : 0,
               width: !item().icon && !pill() ? closeSize() : undefined,
               height: !item().icon && !pill() ? closeSize() : undefined,
-              pointerEvents: item().icon && !touch && !hovered() ? "none" : undefined }}
+              pointerEvents: item().icon && !closeAtRest() && !hovered() ? "none" : undefined }}
           ><Icon name="close" class="size-3.5" /></View>
         ) : null}
       </View>

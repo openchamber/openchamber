@@ -1,4 +1,4 @@
-import { platform, Text, View } from "nsh";
+import { Text, View } from "nsh";
 
 import { t } from "../lib/i18n";
 import { Button } from "./button";
@@ -8,13 +8,11 @@ import { Icon } from "./icon";
 export type MobileSidebarFocusChipProps = {
   focus?: { filter: "attention" } | null;
   clearSidebarFocus?: () => void;
-  coarsePointer?: boolean;
   testID?: string;
 };
 
 export function MobileSidebarFocusChip(props: MobileSidebarFocusChipProps = {}) {
   const showAll = () => t("mobile.sessions.showAllAria");
-  const touch = () => props.coarsePointer ?? (platform.idiom === "phone" || platform.idiom === "pad");
 
   return () => props.focus ? (
     <View class="flex-row shrink-0 px-3 py-1">
@@ -23,7 +21,7 @@ export function MobileSidebarFocusChip(props: MobileSidebarFocusChipProps = {}) 
           testID={props.testID}
           variant="chip"
           size="sm"
-          class={`px-2 antialiased ${FOCUS_FILL} ${touch() ? "min-h-9 min-w-9" : ""}`}
+          class={`px-2 antialiased ${FOCUS_FILL}`}
           accessibilityLabel={showAll()}
           onPress={() => props.clearSidebarFocus?.()}
         >

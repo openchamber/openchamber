@@ -75,7 +75,7 @@ export type TerminalViewActions = {
   openPreview: (url: string) => void;
 };
 
-export type TerminalViewDevice = { isTouchTerminal: boolean; hasTouchOnlyPointer: boolean; touchInput: boolean };
+export type TerminalViewDevice = { isTouchTerminal: boolean; isTablet?: boolean; hasTouchOnlyPointer: boolean; touchInput: boolean };
 
 export type TerminalViewportSetup = Pick<TerminalViewportProps, "chunks" | "theme" | "monoFont" | "fontFamily" | "fontSize">
   & Partial<Omit<TerminalViewportProps, "chunks" | "theme" | "monoFont" | "fontFamily" | "fontSize">>;
@@ -149,8 +149,8 @@ export function TerminalView(props: TerminalViewProps) {
   const tabsDevice = () => {
     const { width, height } = windowSize();
     return {
-      isMobile: device().isTouchTerminal,
-      isTablet: false,
+      isMobile: device().isTouchTerminal && !device().isTablet,
+      isTablet: device().isTablet === true,
       screenWidth: width,
       tabletLayout: platform.idiom === "pad" || Math.min(width, height) >= TABLET_LAYOUT_MIN_SHORT_SIDE,
     };
@@ -385,7 +385,7 @@ export function TerminalView(props: TerminalViewProps) {
         class={options.class}
         onPress={options.onPress}
       >
-        {options.icon ? <Icon name={options.icon} class="h-4 w-4" /> : <Text class={`${touch && options.id === "esc" ? "text-[16px] leading-[23px]" : "text-[12px] leading-[16px]"} font-medium`}>{options.text ?? ""}</Text>}
+        {options.icon ? <Icon name={options.icon} class="h-4 w-4" /> : <Text class={`${touch && options.id === "esc" ? "text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]" : "text-[12px] leading-[16px]"} font-medium`}>{options.text ?? ""}</Text>}
       </Button>
     );
     return touch || device().hasTouchOnlyPointer ? button : (

@@ -202,6 +202,7 @@ export function WorkStatusTelemetrySection(props: WorkStatusTelemetrySectionProp
         title={t("chat.workStatus.section.telemetry")}
         icon="bar-chart-2"
         summary={summary()}
+        pressCoversBody
       >
         {rows()}
       </WorkStatusCollapsibleSection>

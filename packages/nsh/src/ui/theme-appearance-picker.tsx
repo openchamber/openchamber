@@ -1,4 +1,4 @@
-import { computed, effect, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
+import { computed, effect, platform, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
 import type { JSX, KeyEvent, ScrollRef, ViewRef } from "nsh";
 import { FileDropZone } from "openchamber-native";
 import { useContext } from "react";
@@ -33,6 +33,7 @@ declare module "nsh/types" {
   }
 }
 
+const overlayScrollbar = platform.idiom === "phone" || platform.idiom === "pad";
 const LABEL = "text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 
 const LIST_FADE = 12;
@@ -485,7 +486,7 @@ function ThemeList(props: ThemeListProps) {
       contentOffset={{ x: 0, y: startsAt }}
       ref={(ref) => { scroller = ref; }}
       class="relative max-h-[20.5rem] flex-col overflow-hidden rounded-xl bg-oc-tile px-1 py-3"
-      style={{ maskImage: mask(), paddingEnd: !props.touch && contentHeight() > viewport() && viewport() > 0 ? 15 : undefined }}
+      style={{ maskImage: mask(), paddingEnd: !overlayScrollbar && contentHeight() > viewport() && viewport() > 0 ? 15 : undefined }}
       onLayout={({ bounds }) => viewport.set(bounds.size.height)}
       onScroll={({ offset: at, contentSize, size }) => {
         offset.set(at.y);

@@ -12,6 +12,11 @@ import { terminalScreenWiring } from "../../src/testbuild/terminal-wiring";
 const DIRECTORY = "/repo";
 const directory = z.string().catch(DIRECTORY).parse(host.params.directory);
 
+if (host.params.coarse) {
+  const read = window.matchMedia;
+  window.matchMedia = (query) => ({ ...read(query), matches: query === "(pointer: coarse)" || read(query).matches });
+}
+
 const calls: string[] = [];
 const record = (entry: string) => {
   calls.push(entry);

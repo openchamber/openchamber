@@ -5,6 +5,7 @@ import { ThemeSystemContext } from "@/contexts/theme-system-context";
 import type { TerminalError, TerminalStreamEvent } from "@/lib/api/types";
 import { CODE_FONT_OPTION_MAP, DEFAULT_MONO_FONT } from "@/lib/fontOptions";
 import { observeTerminalSessions, refreshTerminalSessionObservation } from "@/lib/terminalSessionObserver";
+import { useDeviceInfo } from "@/lib/device";
 import { convertThemeToXterm } from "@/lib/terminalTheme";
 import { getDefaultTheme } from "@/lib/theme/themes";
 import { useTerminalStore } from "@/stores/useTerminalStore";
@@ -32,9 +33,16 @@ import {
 export function createTerminalScreen(props: TerminalScreenHostProps) {
   const registerCloseTab = RegisterCloseTabContext();
   const visible = () => props.visible ?? true;
+  const deviceInfo = useHook(() => useDeviceInfo());
   const device = (): TerminalViewDevice => {
-    const touch = props.mobile === true || nativeTouch;
-    return { isTouchTerminal: touch, hasTouchOnlyPointer: touch, touchInput: touch };
+    const { isMobile, isTablet, hasTouchOnlyPointer } = deviceInfo();
+    const phone = props.mobile === true || nativeTouch || isMobile;
+    return {
+      isTouchTerminal: phone || isTablet,
+      isTablet: isTablet && !phone,
+      hasTouchOnlyPointer: hasTouchOnlyPointer || nativeTouch,
+      touchInput: phone || isTablet || hasTouchOnlyPointer,
+    };
   };
   const inPanelHeader = useInContextPanelHeader();
   const themeContext = useHook(() => useContext(ThemeSystemContext));

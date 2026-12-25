@@ -21,8 +21,8 @@ export type ArchivedWorktreeRowProps = {
   testID?: string;
 };
 
-const TITLE = "min-w-0 truncate text-start text-[13.5px] leading-[20px] font-medium text-foreground";
-const META = "min-w-0 truncate text-[12px] leading-[17px] text-muted-foreground";
+const TITLE = "min-w-0 truncate text-start text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-medium text-foreground";
+const META = "min-w-0 truncate text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground";
 
 function defaultDateLabel(archivedAt: number) {
   const now = new Date();
@@ -65,7 +65,7 @@ function DesktopDelete(props: { busy: boolean; label: string; onPress: () => voi
       accessibilityDescription={reason() !== null ? t("sessions.archive.worktree.deleteTooltip") : undefined}
       accessibilityState={{ disabled: props.busy }}
       disabled={props.busy}
-      class="flex-row size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity hover:text-destructive group-hover:opacity-100 focus-visible:bg-interactive-hover focus-visible:opacity-100 disabled:opacity-50"
+      class="flex-row size-6 max-[1025px]:pointer-coarse:size-9 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity hover:text-destructive group-hover:opacity-100 focus-visible:bg-interactive-hover focus-visible:opacity-100 disabled:opacity-50"
       onMouseEnter={(event) => { mouseOver = event.pointerType === "mouse"; }}
       onMouseLeave={() => { mouseOver = false; }}
       onFocus={() => {
@@ -116,7 +116,7 @@ export function ArchivedWorktreeRow(props: ArchivedWorktreeRowProps) {
   const date = () => props.sessionDateLabel ?? defaultDateLabel(props.archive.archivedAt);
   const showBranch = () => Boolean(props.archive.branch) && props.archive.branch !== label();
   const metadata = (className: string) => (
-    <Text testID={partID("meta")} class={cx(META, showBranch() && "leading-[18px]", className)}>
+    <Text testID={partID("meta")} class={cx(META, showBranch() && "leading-[18px] max-[1025px]:pointer-coarse:leading-[23px]", className)}>
       {showBranch() ? <Text class="font-mono">{props.archive.branch}</Text> : null}
       {showBranch() ? " · " : null}{date()}
     </Text>

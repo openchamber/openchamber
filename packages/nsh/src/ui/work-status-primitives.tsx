@@ -6,8 +6,10 @@ import { memo } from "../state/bind";
 import { cx } from "./class-names";
 import { Icon } from "./icon";
 import type { IconName } from "./icon";
+import { rem } from "./root-size";
 import { Tooltip, useKeyboardHint } from "./tooltip";
 import { TooltipPressable } from "./tooltip-hold";
+import { PressOverhang, usePressArea, useSmallTouchScreen } from "./work-status-press-area";
 import { TOUCH_LABEL_TEXT, TOUCH_META_TEXT, TOUCH_MICRO_TEXT, WorkStatusTouch } from "./work-status-touch";
 
 export { WorkStatusMeter, WorkStatusValue } from "./work-status-value-meter";
@@ -122,6 +124,7 @@ export type WorkStatusCollapsibleSectionProps = {
   defaultExpanded?: boolean;
   collapsedContent?: JSX.Element;
   children: JSX.Element;
+  pressCoversBody?: boolean;
   touch?: boolean;
   testID?: string;
 };
@@ -134,6 +137,7 @@ export function WorkStatusCollapsibleSection(props: WorkStatusCollapsibleSection
   const hasSummary = memo(() => props.summary !== undefined && props.summary !== null);
   const summaryText = () => hasSummary() && isText(props.summary) ? String(props.summary) : undefined;
   const chevron = () => expanded() ? "arrow-down-s" : "arrow-right-s";
+  const press = usePressArea();
   const toggle = () => useUIStore.getState().setWorkStatusSectionExpanded(props.id, !untracked(expanded));
   return () => {
     const touch = isTouch();
@@ -153,6 +157,8 @@ export function WorkStatusCollapsibleSection(props: WorkStatusCollapsibleSection
             accessibilityDescription={summaryText()}
             accessibilityState={{ expanded: expanded() }}
             onPress={toggle}
+            onLayout={press.onLayout}
+            hitSlop={press.hitSlop()}
             class={cx(
               "group relative min-w-0 flex-1 flex-row items-center gap-2 rounded-md text-start focus-visible:ring-1 focus-visible:ring-interactive-focus-ring",
               touch ? "min-h-9" : "px-1",
@@ -205,6 +211,7 @@ export function WorkStatusCollapsibleSection(props: WorkStatusCollapsibleSection
           if (!touch) return body;
           return body ? <TouchCard testID={part(props.testID, "card")}>{body}</TouchCard> : null;
         }}
+        {() => props.pressCoversBody && !touch ? <PressOverhang testID={part(props.testID, "press-area")} class="top-6" height={press.overhang() - rem(0.125)} onPress={toggle} /> : null}
       </View>
     );
   };
@@ -233,6 +240,8 @@ export function WorkStatusRow(props: WorkStatusRowProps) {
   const inTouch = WorkStatusTouch();
   const isTouch = () => props.touch ?? inTouch;
   const hint = useKeyboardHint();
+  const press = usePressArea();
+  const smallTouch = useSmallTouchScreen();
   const label = computed(() => props.label);
   const value = computed(() => props.value);
   const hasValue = memo(() => value() !== undefined && value() !== null);
@@ -252,7 +261,11 @@ export function WorkStatusRow(props: WorkStatusRowProps) {
           {leadingNode}
         </View>
       ) : null;
-    const labelStyle: TextStyle | undefined = props.labelDir === "ltr" ? { writingDirection: "ltr" } : props.labelDir === "auto" ? AUTO : undefined;
+    const pressPassesThrough = !pressable() && !props.tooltip && smallTouch();
+    const labelStyle: TextStyle = {
+      writingDirection: props.labelDir,
+      pointerEvents: pressPassesThrough ? "none" : undefined,
+    };
     const firstLine = (
       <>
         <Slot
@@ -314,13 +327,15 @@ export function WorkStatusRow(props: WorkStatusRowProps) {
           if (inputModality() !== "keyboard") hint.dismiss();
           props.onClick?.();
         }}
+        onLayout={press.onLayout}
+        hitSlop={press.hitSlop()}
         {...(props.tooltip ? hint.events : {})}
         class={cx(shared, "hover:text-foreground focus-visible:ring-1 focus-visible:ring-interactive-focus-ring transition-colors")}
       >
         {body}
       </TooltipPressable>
     ) : (
-      <View testID={props.testID} focusable={props.tooltip ? true : undefined} {...(props.tooltip ? hint.events : {})} class={shared}>
+      <View testID={props.testID} style={pressPassesThrough ? { pointerEvents: "box-none" } : undefined} focusable={props.tooltip ? true : undefined} {...(props.tooltip ? hint.events : {})} class={shared}>
         {body}
       </View>
     );
@@ -359,7 +374,8 @@ export function WorkStatusRowAction(props: WorkStatusRowActionProps) {
         onPress={() => props.onClick()}
         class={cx(
           "shrink-0 rounded-full font-medium transition-opacity hover:opacity-80 disabled:opacity-50",
-          touch() ? `${PILL_TOUCH_CLASS} max-[1025px]:pointer-coarse:min-h-9 items-center justify-center` : PILL_CLASS,
+          "items-center justify-center max-[1025px]:pointer-coarse:min-h-9 max-[1025px]:pointer-coarse:min-w-9",
+          touch() ? PILL_TOUCH_CLASS : PILL_CLASS,
           token ? `bg-${token}/18 text-${token}` : "bg-interactive-hover text-muted-foreground",
         )}
       >

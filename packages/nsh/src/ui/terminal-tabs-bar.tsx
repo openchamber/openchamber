@@ -76,6 +76,7 @@ export function TerminalTabsBar(props: TerminalTabsBarProps) {
             onTabDragOut={props.onTabDragOut ?? (dragOut ? (_id: string, isOutside: (point: Point) => boolean) => dragOut(isOutside) : undefined)}
             layoutMode="scrollable"
             variant="default"
+            smallText
             tabHeight={props.inPanelHeader ? 40 : isTouch() ? 32 : 28}
             class="h-full bg-transparent"
           />

@@ -41,6 +41,10 @@ export type WorkflowsNavigatorProps = {
 const TouchContext = context(false);
 const TestIDContext = context<string | undefined>(undefined);
 
+const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
+const MICRO = "text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
+const ROW_BUTTON = "max-[1025px]:pointer-coarse:min-h-9";
+
 const rowClass = (selected: boolean, touch: boolean) => cx(
   "group/row w-full min-w-0 flex-row items-center gap-2 rounded-md px-2 py-1 transition-colors",
   touch ? "min-h-11" : "min-h-8",
@@ -54,9 +58,9 @@ const testIDFor = (name: string) => {
 
 function Caption(props: { label: string; count?: number; testID?: string }) {
   return (
-    <View testID={props.testID} class="flex-row items-center gap-1.5 px-2 pb-1 pt-4 text-[12.5px] leading-[18px] text-muted-foreground">
+    <View testID={props.testID} class={`flex-row items-center gap-1.5 px-2 pb-1 pt-4 ${META} text-muted-foreground`}>
       <Text class="min-w-0 truncate">{props.label}</Text>
-      {props.count !== undefined ? <Text class="ms-auto tabular-nums text-[12px] leading-[17px]">{String(props.count)}</Text> : null}
+      {props.count !== undefined ? <Text class={`ms-auto tabular-nums ${MICRO}`}>{String(props.count)}</Text> : null}
     </View>
   );
 }
@@ -73,15 +77,15 @@ function RunRow(props: { run: WorkflowRun; title: string; detail: string; select
       accessibilityState={{ current: props.selected ? true : undefined }}
       tooltip={`${props.title}\n${props.detail}`}
       onPress={props.onSelect}
-      class={cx(rowClass(props.selected, touch), "flex-col items-stretch gap-0", FOCUS_FILL)}
+      class={cx(rowClass(props.selected, touch), !touch && ROW_BUTTON, "flex-col items-stretch gap-0", FOCUS_FILL)}
     >
       <View class="min-w-0 flex-row items-center gap-1.5">
         <View accessibilityLabel={t(look().labelKey)} role="image">
           <Icon name={look().icon} class={cx("size-3 shrink-0", look().colorClass)} />
         </View>
-        <Text class="min-w-0 flex-1 truncate text-start text-[12.5px] leading-[18px]">{props.title}</Text>
+        <Text class={`min-w-0 flex-1 truncate text-start ${META}`}>{props.title}</Text>
       </View>
-      {props.detail ? <Text class="truncate text-start text-[12px] leading-[17px] text-muted-foreground">{props.detail}</Text> : null}
+      {props.detail ? <Text class={`truncate text-start ${MICRO} text-muted-foreground`}>{props.detail}</Text> : null}
     </View>
   );
 }
@@ -108,14 +112,14 @@ function HistoryGroup(props: {
         accessibilityLabel={`${props.group.name}${props.savedNames.has(props.group.name) ? "" : ` ${t("workflows.panel.nav.notSaved")}`} ${props.group.runs.length}`}
         accessibilityState={{ expanded: props.open }}
         onPress={props.onToggle}
-        class={cx(touch ? "h-11" : "h-7", "w-full min-w-0 flex-row items-center gap-1.5 rounded-md px-2 text-foreground hover:bg-interactive-hover/50", FOCUS_FILL)}
+        class={cx(touch ? "h-11" : "h-7 max-[1025px]:pointer-coarse:h-9", "w-full min-w-0 flex-row items-center gap-1.5 rounded-md px-2 text-foreground hover:bg-interactive-hover/50", FOCUS_FILL)}
       >
         <Icon name="arrow-right-s" class={cx("size-3.5 shrink-0 text-muted-foreground transition-transform", props.open && "rotate-90 rtl:-rotate-90")} />
-        <Text class="min-w-0 truncate text-[12.5px] leading-[18px]">{props.group.name}</Text>
+        <Text class={`min-w-0 truncate ${META}`}>{props.group.name}</Text>
         {props.savedNames.has(props.group.name) ? null : (
-          <Text class="shrink-0 text-[12px] leading-[17px] text-muted-foreground">{t("workflows.panel.nav.notSaved")}</Text>
+          <Text class={`shrink-0 ${MICRO} text-muted-foreground`}>{t("workflows.panel.nav.notSaved")}</Text>
         )}
-        <Text class="ms-auto shrink-0 tabular-nums text-[12px] leading-[17px] text-muted-foreground">{String(props.group.runs.length)}</Text>
+        <Text class={`ms-auto shrink-0 tabular-nums ${MICRO} text-muted-foreground`}>{String(props.group.runs.length)}</Text>
       </View>
       {props.open ? (
         <View class="flex-col ps-3.5">
@@ -134,9 +138,9 @@ function HistoryGroup(props: {
               role="button"
               accessibilityLabel={t("workflows.panel.nav.showMore", { count: hidden() })}
               onPress={() => showAll.set(true)}
-              class={cx("self-start px-2 text-muted-foreground hover:text-foreground", touch ? "min-h-11 justify-center" : "py-1")}
+              class={cx("self-start px-2 text-muted-foreground hover:text-foreground", touch ? "min-h-11 justify-center" : `justify-center py-1 ${ROW_BUTTON}`)}
             >
-              <Text class="text-[12px] leading-[17px]">{t("workflows.panel.nav.showMore", { count: hidden() })}</Text>
+              <Text class={MICRO}>{t("workflows.panel.nav.showMore", { count: hidden() })}</Text>
             </View>
           ) : null}
         </View>
@@ -158,16 +162,16 @@ function SavedRow(props: { workflow: SavedWorkflow; selected: boolean; actionsAt
         accessibilityState={{ current: props.selected ? true : undefined }}
         tooltip={secondary()}
         onPress={props.onSelect}
-        class={`min-w-0 flex-1 flex-col px-2 py-1 ${FOCUS_FILL}`}
+        class={`min-w-0 flex-1 flex-col px-2 py-1 ${ROW_BUTTON} ${FOCUS_FILL}`}
       >
         <View class="min-w-0 flex-row items-center gap-1.5">
           <Icon
             name={props.workflow.error ? "error-warning" : savedWorkflowIcon(props.workflow)}
             class={cx("size-3 shrink-0", props.workflow.error ? "text-status-warning" : "text-muted-foreground")}
           />
-          <Text class="min-w-0 flex-1 truncate text-start text-[12.5px] leading-[18px]">{props.workflow.name}</Text>
+          <Text class={`min-w-0 flex-1 truncate text-start ${META}`}>{props.workflow.name}</Text>
         </View>
-        {secondary() ? <Text class="truncate text-start text-[12px] leading-[17px] text-muted-foreground">{secondary() ?? ""}</Text> : null}
+        {secondary() ? <Text class={`truncate text-start ${MICRO} text-muted-foreground`}>{secondary() ?? ""}</Text> : null}
       </View>
       {props.workflow.error ? null : (
         <Tooltip side="bottom" sideOffset={6} content={<Text>{runLabel()}</Text>}>
@@ -232,7 +236,7 @@ export function WorkflowsNavigator(props: WorkflowsNavigatorProps) {
           placeholder={t("workflows.panel.nav.search")}
           label={t("workflows.panel.nav.searchAria")}
           class="ps-7"
-          inputClass="text-[12.5px]"
+          inputClass="text-[12.5px] max-[1025px]:pointer-coarse:text-[16px]"
         />
       </View>
       <Tooltip side="bottom" sideOffset={6} content={<Text>{t("workflows.panel.nav.newTooltip")}</Text>}>
@@ -251,7 +255,7 @@ export function WorkflowsNavigator(props: WorkflowsNavigatorProps) {
           {props.ownsHeader ? <ContextPanelHeaderToolbar>{searchRow()}</ContextPanelHeaderToolbar> : searchRow()}
           <ScrollableOverlay testID={part("list")} outerClass="min-h-0 flex-1" contentClass="px-1.5 pb-3" disableHorizontal>
             {empty() && searching() ? (
-              <Text testID={part("no-matches")} class="px-2 pt-4 text-[12.5px] leading-[18px] text-muted-foreground">
+              <Text testID={part("no-matches")} class={`px-2 pt-4 ${META} text-muted-foreground`}>
                 {t("workflows.panel.nav.noMatches", { query: query().trim() })}
               </Text>
             ) : null}

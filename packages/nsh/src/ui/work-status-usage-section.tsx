@@ -1,4 +1,4 @@
-import { effect, platform, signal, Text, View } from "nsh";
+import { effect, signal, Text, View } from "nsh";
 import type { JSX } from "nsh";
 
 import { placeLimitResets } from "@/components/chat/work-status/limitResetPlacement";
@@ -30,7 +30,10 @@ import { QuotaProviderLogo } from "./quota-provider-logo";
 import { Tooltip } from "./tooltip";
 import { UsageGiftResetButton } from "./usage-gift-reset-button";
 import { UsageLimitResetButton } from "./usage-limit-reset-button";
+import { rem } from "./root-size";
+import { PRESS_HEIGHT, PressOverhang, useSmallTouchScreen } from "./work-status-press-area";
 import { WorkStatusCollapsibleSection, WorkStatusRow, WorkStatusValue } from "./work-status-primitives";
+import { WorkStatusTouch } from "./work-status-touch";
 
 type DisplayMode = "usage" | "remaining";
 
@@ -82,7 +85,6 @@ const accountSourceNames = new Map([
 ]);
 
 const READING_MAX_AGE_MS = 3 * 60 * 1000;
-const touch = platform.idiom === "phone" || platform.idiom === "pad";
 const sub = (testID: string | undefined, part: string) => (testID ? `${testID}-${part}` : undefined);
 const Spacer = () => <View class="size-[0.8125rem] shrink-0" accessibilityElementsHidden />;
 
@@ -97,6 +99,9 @@ function UsageProviderFold(props: {
 }) {
   const sectionId = `usage:provider:${props.providerId}`;
   const expanded = select(useUIStore, (state) => state.workStatusExpandedSections[sectionId] ?? true);
+  const touch = WorkStatusTouch();
+  const smallTouch = useSmallTouchScreen();
+  const toggle = () => useUIStore.getState().setWorkStatusSectionExpanded(sectionId, !expanded());
   return (
     <>
       <WorkStatusRow
@@ -105,11 +110,16 @@ function UsageProviderFold(props: {
         leading={<QuotaProviderLogo providerId={props.providerId} class="size-[0.8125rem] shrink-0 text-muted-foreground" tint />}
         label={props.label}
         tooltip={props.tooltip}
-        onClick={props.foldable ? () => useUIStore.getState().setWorkStatusSectionExpanded(sectionId, !expanded()) : undefined}
+        onClick={props.foldable ? toggle : undefined}
         expanded={props.foldable ? expanded() : undefined}
         value={props.foldable ? <Icon name={expanded() ? "arrow-down-s" : "arrow-right-s"} class={cx(touch ? "size-3.5" : "size-[0.8125rem]", "text-muted-foreground rtl:-scale-x-100")} /> : undefined}
       />
-      {props.foldable && expanded() ? <View>{props.children}</View> : null}
+      {props.foldable && expanded() ? (
+        <View>
+          {props.children}
+          {!touch && smallTouch() ? <PressOverhang class="top-0" height={PRESS_HEIGHT - rem(1.625)} onPress={toggle} /> : null}
+        </View>
+      ) : null}
     </>
   );
 }

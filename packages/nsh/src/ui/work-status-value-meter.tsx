@@ -1,6 +1,7 @@
 import { Text, View } from "nsh";
 import type { JSX } from "nsh";
 
+import { useSmallTouchScreen } from "./work-status-press-area";
 import { WorkStatusTouch } from "./work-status-touch";
 
 const valueColors = {
@@ -38,6 +39,7 @@ export function WorkStatusMeter(props: {
   testID?: string;
 }) {
   const inTouch = WorkStatusTouch();
+  const smallTouch = useSmallTouchScreen();
   const token = () => props.colorToken ?? tokenOf(props.color);
   return (
     <View
@@ -45,6 +47,7 @@ export function WorkStatusMeter(props: {
       class={`h-1 shrink-0 flex-row overflow-hidden rounded-full bg-work-status-meter-track ${
         (props.touch ?? inTouch) ? "mx-2.5 mb-2" : "mx-1 mt-[3px] mb-[5px]"
       }`}
+      style={smallTouch() ? { pointerEvents: "none" } : undefined}
     >
       <View
         testID={props.testID ? `${props.testID}-fill` : undefined}

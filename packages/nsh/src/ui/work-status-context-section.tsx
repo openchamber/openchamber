@@ -238,6 +238,7 @@ export function WorkStatusContextSection(props: WorkStatusContextSectionProps) {
         title={t("chat.workStatus.section.contextBreakdown")}
         icon="stack"
         summary={summary()}
+        pressCoversBody={linkedPlans().length === 0 && linked().length === 0}
       >
         {linkedPlans().map((plan, index) => (
           <WorkStatusRow

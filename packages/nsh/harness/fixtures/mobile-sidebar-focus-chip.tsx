@@ -8,7 +8,7 @@ import { MobileSidebarFocusChip } from "../../src/ui/mobile-sidebar-focus-chip";
 import { attentionFocus, mobileSidebarFocusChipFixtureLocale, mobileSidebarFocusChipStates } from "../../src/ui/mobile-sidebar-focus-chip.states";
 import { probe } from "../probe";
 
-function InteractiveChip(props: { coarsePointer?: boolean }) {
+function InteractiveChip() {
   const focus = signal<typeof attentionFocus | null>(null);
   const recordClear = probe("interactive-clear");
 
@@ -19,7 +19,6 @@ function InteractiveChip(props: { coarsePointer?: boolean }) {
       <View class="w-80">
         <MobileSidebarFocusChip
           testID="mobile-sidebar-focus-chip-live"
-          coarsePointer={props.coarsePointer}
           focus={focus()}
           clearSidebarFocus={() => {
             recordClear();
@@ -35,7 +34,7 @@ export function MobileSidebarFocusChipFixture() {
   if (host.params.reportPlatform) probe(`platform:${platform.os}`)();
   if (host.params.interactive || host.params.case === "mobile-sidebar-focus-chip-live-empty" || host.params.case === "mobile-sidebar-focus-chip-touch") {
     setLocale("en");
-    return <InteractiveChip coarsePointer={host.params.case === "mobile-sidebar-focus-chip-touch" ? true : undefined} />;
+    return <InteractiveChip />;
   }
 
   addTranslations({ [mobileSidebarFocusChipFixtureLocale]: french });

@@ -35,6 +35,21 @@ test("quick keys and restart call the terminal API with the active session", asy
   expect(called(app, "detach:pty-1")).toBe(true);
 });
 
+test("a touch tablet in the browser gets the quick keys and Paste but keeps its tabs in a row", async () => {
+  const app = await open("./terminal-app.tsx", { platform: "macos", width: 1024, height: 800, host: { params: { coarse: true } } });
+  await app.waitFor("id:terminal-paste");
+  const header = app.layout("id:terminal-header");
+  const keys = app.layout("id:terminal-quick-keys");
+  expect((keys?.y ?? 0) > (header?.y ?? 0)).toBe(true);
+  expect(app.count("id:terminal-tabs-strip")).toBe(1);
+});
+
+test("a wide touch screen in the browser offers Paste without the bottom keys", async () => {
+  const app = await open("./terminal-app.tsx", { platform: "macos", width: 1454, height: 800, host: { params: { coarse: true } } });
+  await app.waitFor("id:terminal-paste");
+  expect(app.count("id:terminal-quick-keys")).toBe(0);
+});
+
 test("a fatal stream error shows the connection error and a hard restart on touch", async () => {
   const app = await open("./terminal-app.tsx", { platform: "ios" });
   await app.waitUntil(() => app.storage().buffer === "pty-1 ready\r\n");
