@@ -1,20 +1,19 @@
-import { computed, context, effect, inputModality, keymap, Overlay, platform, signal, Text, untracked, View } from "nsh";
+import { computed, context, Text, untracked, View } from "nsh";
 import type { JSX, ViewRef } from "nsh";
 import type { SettingsSearchAvailabilityContext } from "@/lib/settings/search";
 import { useUIStore } from "@/stores/useUIStore";
 
 import { t } from "../lib/i18n";
 import { select } from "../state/bind";
-import { Button } from "./button";
 import { Checkbox } from "./checkbox";
 import { cx } from "./class-names";
-import { Icon, type IconName } from "./icon";
-import { Radio } from "./radio";
 import { settingsAnchor } from "./settings-anchors";
 import { SettingsInfoHint } from "./settings-info-hint";
-import { Tooltip, TooltipContent } from "./tooltip";
+import { isText, part, SETTINGS_HELPER_CLASS, Content } from "./settings-section-classes";
 
-const touch = platform.idiom === "phone" || platform.idiom === "pad";
+export { SETTINGS_RAISED_CLASS, settingsChipClassName, SettingsChipGroup } from "./settings-chip-group";
+export { SETTINGS_OPTION_STACK_CLASS, SETTINGS_HELPER_CLASS } from "./settings-section-classes";
+export { SettingsRadioOption, SettingsRadioGroup } from "./settings-radio-group";
 const SETTINGS_TRIGGER_WIDTH_CLASS = "w-fit max-w-[216px]";
 
 export const SETTINGS_SELECT_TRIGGER_CLASS = SETTINGS_TRIGGER_WIDTH_CLASS;
@@ -33,8 +32,6 @@ export const SETTINGS_NUMBER_UNIT_CLASS = "text-[12.5px] leading-[18px] max-[102
 
 export const SETTINGS_FIELDS_STACK_CLASS = "flex flex-col gap-4";
 
-export const SETTINGS_OPTION_STACK_CLASS = "flex flex-col gap-1.5";
-
 export const SETTINGS_PAGE_TITLE_CLASS = "text-[17px] leading-[1.25] max-[1025px]:pointer-coarse:text-[18px] font-semibold tracking-[-0.01em] text-muted-foreground";
 
 export const SETTINGS_SECTION_TITLE_CLASS = "text-[14px] leading-[1.2] max-[1025px]:pointer-coarse:text-[15px] font-semibold text-foreground";
@@ -45,8 +42,6 @@ export const SETTINGS_FIELD_LABEL_CLASS = "text-[13.5px] leading-[1.2] max-[1025
 
 export const SETTINGS_DESCRIPTION_CLASS = "text-[12.5px] leading-[1.5] max-[1025px]:pointer-coarse:text-[14px] font-normal text-muted-foreground";
 
-export const SETTINGS_HELPER_CLASS = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground";
-
 export const SETTINGS_CALLOUT_TITLE_CLASS = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-medium text-foreground";
 
 export const SETTINGS_BRAND_TITLE_CLASS = "text-[14px] leading-[1.2] max-[1025px]:pointer-coarse:text-[15px] font-semibold text-foreground";
@@ -54,12 +49,6 @@ export const SETTINGS_BRAND_TITLE_CLASS = "text-[14px] leading-[1.2] max-[1025px
 const FIELD_LABEL_CLIP_ROOM_CLASS = "py-[3.375px] -my-[3.375px] max-[1025px]:pointer-coarse:py-[3.5px] max-[1025px]:pointer-coarse:-my-[3.5px]";
 
 const FIELD_ROW_LABEL_CLASS = "text-[13.5px] leading-[16.1875px] max-[1025px]:pointer-coarse:text-[14px] max-[1025px]:pointer-coarse:leading-[16.796875px] font-normal text-foreground";
-
-const RADIO_LABEL_CLASS = "text-[13.5px] leading-[1.2] max-[1025px]:pointer-coarse:text-[14px] font-normal text-foreground";
-
-const isText = (node: JSX.Element): node is JSX.Element & (string | number) => Object(node) instanceof String || Object(node) instanceof Number;
-
-const part = (testID: string | undefined, name: string) => (testID ? `${testID}-${name}` : undefined);
 
 const given = <Props extends object, Name extends keyof Props>(props: Props, name: Name) =>
   name in props ? computed(() => props[name]) : null;
@@ -81,19 +70,6 @@ function Info(props: InfoTestIDs & { testID: string | undefined; children: JSX.E
       {props.children}
     </SettingsInfoHint>
   );
-}
-
-function Content(props: { node: JSX.Element; class?: string; testID?: string }) {
-  return () =>
-    isText(props.node) ? (
-      <Text testID={props.testID} class={props.class}>
-        {String(props.node)}
-      </Text>
-    ) : (
-      <View testID={props.testID} class={props.class}>
-        {props.node}
-      </View>
-    );
 }
 
 export type SettingsBadgeProps = {
@@ -555,216 +531,4 @@ export function SettingsCheckboxRow(props: SettingsCheckboxRowProps) {
       </View>
     );
   };
-}
-
-export type SettingsRadioOptionProps = {
-  selected: boolean;
-  onSelect: () => void;
-  label: JSX.Element;
-  description?: JSX.Element;
-  ariaLabel?: string;
-  disabled?: boolean;
-  class?: string;
-  testID?: string;
-  controlTestID?: string;
-};
-
-export function SettingsRadioOption(props: SettingsRadioOptionProps) {
-  return () => {
-    const { selected, onSelect, label, description, ariaLabel, disabled = false, testID } = props;
-    return (
-      <View
-        testID={testID}
-        role="button"
-        accessibilityState={{ pressed: selected, disabled }}
-        disabled={disabled}
-        onPress={() => {
-          if (!disabled) onSelect();
-        }}
-        class={cx("flex flex-row gap-2 py-0.5 max-[1025px]:pointer-coarse:min-h-9", description != null ? "items-start" : "items-center", disabled && "opacity-60", props.class)}
-      >
-        <View class={description != null ? "mt-0.5 self-start" : "self-center"}>
-          <Radio testID={props.controlTestID ?? part(testID, "radio")} checked={selected} onChange={onSelect} disabled={disabled} accessibilityLabel={ariaLabel} />
-        </View>
-        <View class="flex min-w-0 shrink flex-col">
-          <Content node={label} class={RADIO_LABEL_CLASS} testID={part(testID, "label")} />
-          {description != null ? <Content node={description} class={SETTINGS_HELPER_CLASS} testID={part(testID, "description")} /> : null}
-        </View>
-      </View>
-    );
-  };
-}
-
-export type SettingsRadioGroupProps = {
-  accessibilityLabel: string;
-  children: JSX.Element;
-  class?: string;
-  testID?: string;
-};
-
-export function SettingsRadioGroup(props: SettingsRadioGroupProps) {
-  return () => (
-    <View testID={props.testID} role="radiogroup" accessibilityLabel={props.accessibilityLabel} class={cx(SETTINGS_OPTION_STACK_CLASS, props.class)}>
-      {props.children}
-    </View>
-  );
-}
-
-export type SettingsChipOption<T extends string> = {
-  value: T;
-  label: JSX.Element;
-  icon?: IconName;
-  disabled?: boolean;
-  selectedClass?: string;
-  tooltip?: JSX.Element;
-  testID?: string;
-};
-
-export type SettingsChipGroupProps<T extends string> = {
-  value: T;
-  options: Array<SettingsChipOption<T>>;
-  onChange: (value: T) => void;
-  class?: string;
-  accessibilityLabel?: string;
-  children?: JSX.Element;
-  testID?: string;
-};
-
-export const SETTINGS_RAISED_CLASS =
-  "inset-ring-[0.5px] inset-ring-foreground/16 shadow-[0_1px_1.5px_rgba(0,0,0,0.08)] dark:inset-ring-foreground/14 dark:shadow-[0_1px_2px_rgba(0,0,0,0.4)]";
-
-export const settingsChipClassName = (selected: boolean, selectedClass?: string): string =>
-  cx(
-    "rounded-md font-normal",
-    selected
-      ? (selectedClass ??
-          `${SETTINGS_RAISED_CLASS} bg-surface-background text-foreground hover:bg-surface-background dark:bg-btn-outline-bg dark:hover:bg-btn-outline-bg`)
-      : "text-muted-foreground hover:bg-transparent hover:text-foreground",
-  );
-
-function closesOnEscape(open: () => boolean, focused: () => boolean, close: () => void) {
-  effect(() => {
-    const alsoClosesSettings = !focused();
-    if (open()) return keymap.bind("escape", close, { when: "always", overFocused: true, passThrough: alsoClosesSettings });
-  });
-}
-
-function DisabledChipHint(props: { content: JSX.Element; children: JSX.Element; testID?: string }) {
-  const open = signal(false);
-  const focused = signal(false);
-  const anchor = signal<ViewRef | null>(null);
-  const close = () => open.set(false);
-  closesOnEscape(open, focused, close);
-  return (
-    <View
-      ref={(node) => anchor.set(node)}
-      testID={props.testID}
-      focusable
-      onPress={() => open.set(true)}
-      onFocus={() => {
-        focused.set(true);
-        if (inputModality() === "keyboard") open.set(true);
-      }}
-      onBlur={() => {
-        focused.set(false);
-        close();
-      }}
-      onMouseLeave={close}
-      tooltip={
-        <TooltipContent {...CHIP_HINT} open={open()} onOpenChange={(next) => open.set(next)}>
-          {props.content}
-        </TooltipContent>
-      }
-      class="flex flex-row"
-    >
-      {props.children}
-      {open() && anchor() ? <Overlay anchor={anchor()} onPressOutside={close} class="pointer-events-none size-0" /> : null}
-    </View>
-  );
-}
-
-function ChipContent(props: { icon?: IconName; label: JSX.Element }) {
-  return () => (
-    <>
-      {props.icon ? <Icon name={props.icon} class="size-3.5" /> : null}
-      {isText(props.label) ? <Text>{String(props.label)}</Text> : props.label}
-    </>
-  );
-}
-
-const CHIP_HINT = { side: "top", sideOffset: 6, delay: 0, class: "max-w-xs" } as const;
-
-export function SettingsChipGroup<T extends string>(props: SettingsChipGroupProps<T>) {
-  return (
-    <View
-      testID={props.testID}
-      role="group"
-      accessibilityLabel={props.accessibilityLabel}
-      class={cx("flex flex-row max-w-full flex-wrap items-center self-start gap-0.5 rounded-lg bg-foreground/4 p-0.5", props.class)}
-    >
-      <Each of={props.options} key={(option) => option.value}>{(option) => {
-        const selected = () => props.value === option().value;
-        const chipID = () => option().testID ?? part(props.testID, `chip-${option().value}`);
-        const plain = () => !option().icon && isText(option().label);
-        const hintOpen = signal(false);
-        const focused = signal(false);
-        let chipNode: ViewRef | null = null;
-        const closeHint = () => hintOpen.set(false);
-        closesOnEscape(hintOpen, focused, closeHint);
-        const hinted = () => Boolean(option().tooltip) && !option().disabled;
-        const chip = () => (
-          <Button
-            testID={chipID()}
-            variant="ghost"
-            size="sm"
-            ref={(node) => { chipNode = node; }}
-            disabled={option().disabled}
-            pressed={selected()}
-            class={settingsChipClassName(selected(), option().selectedClass)}
-            onPress={() => {
-              closeHint();
-              chipNode?.focus();
-              props.onChange(option().value);
-            }}
-            onFocus={hinted() ? () => {
-              focused.set(true);
-              if (inputModality() === "keyboard") hintOpen.set(true);
-            } : undefined}
-            onBlur={() => {
-              focused.set(false);
-              closeHint();
-            }}
-            onMouseLeave={closeHint}
-            label={plain() ? String(option().label) : undefined}
-          >
-            {plain() ? undefined : <ChipContent icon={option().icon} label={option().label} />}
-          </Button>
-        );
-        return (
-          <If when={option().tooltip} else={chip()}>
-            <If
-              when={option().disabled}
-              else={
-                <Tooltip
-                  {...CHIP_HINT}
-                  content={option().tooltip}
-                  open={touch ? undefined : hintOpen()}
-                  onOpenChange={(hovered) => {
-                    if (hovered) hintOpen.set(true);
-                  }}
-                >
-                  {chip()}
-                </Tooltip>
-              }
-            >
-              <DisabledChipHint content={option().tooltip} testID={part(chipID(), "trigger")}>
-                {chip()}
-              </DisabledChipHint>
-            </If>
-          </If>
-        );
-      }}</Each>
-      {props.children}
-    </View>
-  );
 }
