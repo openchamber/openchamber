@@ -459,11 +459,12 @@ export const createVSCodeGitAPI = (): GitAPI => ({
       });
     },
     create: async (directory: string, payload: CreateGitWorktreePayload): Promise<GitWorktreeCreateResult> => {
-      return sendBridgeMessage<GitWorktreeCreateResult>('api:git/worktrees', {
+      // The project's create command runs before the answer and may take minutes.
+      return sendBridgeMessageWithOptions<GitWorktreeCreateResult>('api:git/worktrees', {
         directory,
         method: 'POST',
         ...(payload || {}),
-      });
+      }, { timeoutMs: 0 });
     },
     remove: async (directory: string, payload: RemoveGitWorktreePayload): Promise<{ success: boolean }> => removeWorktreeThroughBridge(directory, payload),
     teardown: async (directory: string, payload: TeardownGitWorktreePayload): Promise<{ success: boolean }> => (
