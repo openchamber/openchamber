@@ -34,6 +34,10 @@ async function run(): Promise<void> {
   hear(1000, { type: "write", key: "language", value: "de" });
   hear(1002, { type: "write", key: "size", value: "30" });
 
+  localStorage.setItem("oc.lastSession.v1", "own chat");
+  hear(1002, { type: "write", key: "oc.lastSession.v1", value: "main window's chat" });
+  say(`chat:${localStorage.getItem("oc.lastSession.v1")}`);
+
   const shell = startDesktopShell({ dispatch: (windowId, event, detail) => say(`event:${windowId}:${event}:${String(detail)}`) });
   if (!shell) throw new Error("No desktop shell");
   link.serve(shell, "window-3");

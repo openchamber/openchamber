@@ -22,6 +22,8 @@ export type WindowMessage = z.infer<typeof messageSchema>;
 
 export const post = (to: number | null, message: WindowMessage): number => AppWindows.post(to, JSON.stringify(message));
 
+export const LAST_CHAT_KEY = "oc.lastSession.v1";
+
 const written = new Map<string, number>();
 let cleared = 0;
 
@@ -52,7 +54,7 @@ export type TakeMessage = (from: number, message: WindowMessage) => void;
 export function takeMessage(order: number, from: number, text: string, take: TakeMessage): void {
   try {
     const message: WindowMessage = text === "" ? { type: "closed" } : messageSchema.parse(JSON.parse(text));
-    if (message.type === "write") takeWrite(order, message.key, message.value);
+    if (message.type === "write" && message.key !== LAST_CHAT_KEY) takeWrite(order, message.key, message.value);
     else if (message.type === "clear") for (const [key] of storageEntries()) takeWrite(order, key, null);
     else take(from, message);
   } catch (error) {

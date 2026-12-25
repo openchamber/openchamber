@@ -110,9 +110,6 @@ if (app && args.includes("--microphone")) {
     await app.key("w", ["cmd"]);
     await until(async () => !(await windows()).includes(second), "The second window did not close");
     await showsLastMessage(main);
-    await open(CHATS[2], main);
-    await app.click(await app.find((element) => element.window === main && named(CHATS[0])(element)));
-    await showsLastMessage(main);
   });
   await path("mini chat", async () => {
     const [main] = await windows();

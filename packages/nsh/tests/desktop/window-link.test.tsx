@@ -11,6 +11,7 @@ test("a second window takes the first one's saved storage, follows its writes an
     "own:15",
     "storage:language:uk>null:null",
     "storage:size:15>30:30",
+    "chat:own chat",
     "event:window-3:openchamber:zoom:zoom-in",
     "answers:stable:Unknown desktop command: desktop_unknown",
     "done",

@@ -1,13 +1,13 @@
 import * as desktop from "nsh/desktop";
 import { z } from "zod";
 
-import { storageEntries } from "../state/storage";
+import { adoptStorageWrite, storageEntries } from "../state/storage";
 import { shellCommands } from "./bridge";
 import type { MiniChatTarget } from "./hotkeys";
 import { desktopCleanupDeadline } from "./persistence";
 import type { DesktopShell, DesktopValue, WindowAction } from "./shell";
 import { forgetRelayWindow } from "./tunnels";
-import { post, receive, shareSavedStorage, type WindowMessage } from "./window-messages";
+import { LAST_CHAT_KEY, post, receive, shareSavedStorage, type TakeMessage, type WindowMessage } from "./window-messages";
 import { windowIdOf, type WindowRequest } from "./window-request";
 
 type OtherWindow = {
@@ -16,6 +16,7 @@ type OtherWindow = {
   request: WindowRequest;
   focusedAt: number;
   loaded: boolean;
+  lastChat?: string | null;
   commands: ReturnType<typeof shellCommands>;
 };
 
@@ -23,19 +24,21 @@ const detailSchema = z.json().optional();
 
 export class OtherWindows {
   private readonly shell: DesktopShell;
+  private readonly instances: Pick<desktop.InstancesModule, "start" | "stop"> | undefined;
   private readonly open = new Map<string, OtherWindow>();
   private readonly flushed = new Map<number, () => void>();
   private lastFlush = 0;
   private focused: string | null = null;
 
-  constructor(shell: DesktopShell) {
+  constructor(shell: DesktopShell, instances: OtherWindows["instances"] = desktop.Instances, listen: (take: TakeMessage) => void | Promise<void> = receive) {
     this.shell = shell;
+    this.instances = instances;
     shareSavedStorage(true);
-    void receive((from, message) => this.take(from, message));
+    void listen((from, message) => this.take(from, message));
   }
 
   start(request: WindowRequest): void {
-    const instances = desktop.Instances;
+    const { instances } = this;
     if (!instances) throw new Error("This build cannot open another window");
     const instance = instances.start(JSON.stringify(request));
     const id = windowIdOf(instance, request);
@@ -79,7 +82,7 @@ export class OtherWindows {
   act(windowId: string, action: WindowAction): boolean {
     const window = this.open.get(windowId);
     if (window && !window.loaded && action === "close") {
-      desktop.Instances?.stop(window.instance);
+      this.instances?.stop(window.instance);
       return true;
     }
     return this.send(windowId, { type: "act", action });
@@ -92,6 +95,11 @@ export class OtherWindows {
       this.flushed.set(call, resolve);
       this.send(id, { type: "flush", call });
     }))));
+  }
+
+  keepLastChatOf(windowId: string): void {
+    const lastChat = this.open.get(windowId)?.lastChat;
+    if (lastChat !== undefined && !this.shell.quitSignal.aborted) adoptStorageWrite(LAST_CHAT_KEY, lastChat);
   }
 
   private send(windowId: string, message: WindowMessage): boolean {
@@ -114,6 +122,10 @@ export class OtherWindows {
           window.focusedAt = Date.now();
         } else if (this.focused === window.id) this.focused = null;
         this.shell.focusChanged(window.id, message.focused);
+        return;
+      case "write":
+        window.lastChat = message.value;
+        if (this.shell.isPrimary(window.id)) adoptStorageWrite(LAST_CHAT_KEY, message.value);
         return;
       case "event":
         this.shell.emit("main", message.event, message.detail);

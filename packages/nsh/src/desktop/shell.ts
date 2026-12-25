@@ -346,8 +346,8 @@ export class DesktopShell {
     if (windowId === MAIN) this.mainClosed = true;
     this.summaries.delete(windowId);
     const primary = this.primaryId();
-    if (primary === null) this.sessionLinksAsked = false;
-    const summary = primary === null ? undefined : this.summaries.get(primary);
+    if (primary) this.others?.keepLastChatOf(primary); else this.sessionLinksAsked = false;
+    const summary = this.summaries.get(primary ?? "");
     if (primary && summary) void this.windowSummary(primary, summary);
   }
 
