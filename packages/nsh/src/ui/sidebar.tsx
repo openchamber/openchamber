@@ -160,7 +160,7 @@ export function Sidebar(props: SidebarProps) {
     const width = panelWidth();
     const dragging = resizing();
     const growth = previousWidth - width;
-    untracked(() => expectChatGrowth(growth));
+    untracked(() => expectChatGrowth(growth, !dragging && slides() ? panelCloseMs(Math.abs(growth)) : 0));
     if (!dragging && untracked(slides) && Boolean(width) !== Boolean(previousWidth)) {
       panel?.animateLayout(panelFlight(width || previousWidth));
     }

@@ -7,7 +7,7 @@ import { useSessionUIStore } from "@/sync/session-ui-store";
 
 import { touchType } from "../host/touch-type";
 import { memo, select } from "../state/bind";
-import { comingChatWidth } from "../ui/motion/chat-width";
+import { chatStill, comingChatWidth } from "../ui/motion/chat-width";
 import { subscribeRuntimeEndpointChanged } from "../state/runtime-switch";
 import type { PartMatch } from "../stores/transcript-search";
 import { browserFrame, createEndFollow, type EndGeometry } from "./follow-end";
@@ -43,9 +43,15 @@ import { rem } from "../ui/root-size";
 export function createTranscriptScroll(props: TranscriptProps) {
   const viewportWidth = signal(0);
   const expandedTables = signal(new Map<string, string[]>());
+  let tableViewport = 0;
+  const settledViewport = memo(() => {
+    const width = comingChatWidth(viewportWidth());
+    if (chatStill() || width < tableViewport) tableViewport = width;
+    return tableViewport;
+  });
   const tableExpansion: TranscriptTableExpansion = {
     width: () => {
-      const width = comingChatWidth(viewportWidth());
+      const width = settledViewport();
       return Math.max(0, width - (props.gutterPx?.(width) ?? 24) * 2 - 2);
     },
     keys: (partId) => expandedTables().get(partId) ?? NO_EXPANDED_TABLES,

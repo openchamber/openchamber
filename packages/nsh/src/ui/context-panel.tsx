@@ -223,7 +223,9 @@ export function ContextPanel(props: ContextPanelProps) {
     const instant = dragging || next.covered !== previous.covered || (!toggled && next.available !== previous.available);
     const travel = Math.abs(next.size - previous.size);
     untracked(() => {
-      if (!props.variant && !vertical() && !next.covered) expectChatGrowth(previous.size - next.size);
+      if (!props.variant && !vertical() && !next.covered) {
+        expectChatGrowth(previous.size - next.size, !instant && slides() ? panelCloseMs(travel) : 0);
+      }
       if (!instant && slides()) {
         if (zone() === "right" && !vertical() && !rtl()) pinChatBeside(next.size - previous.size);
         zoneView?.animateLayout(panelFlight(travel));

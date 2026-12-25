@@ -132,7 +132,7 @@ export function WorkStatusPanel(props: WorkStatusPanelProps) {
     if (width === shownWidth) return;
     const growth = shownWidth - width;
     untracked(() => {
-      if (!overlay() && !useRightSlotStore.getState().chatCovered) expectChatGrowth(growth);
+      if (!overlay() && !useRightSlotStore.getState().chatCovered) expectChatGrowth(growth, moves() ? COLUMN_MS : 0);
     });
     shownWidth = width;
     if (untracked(() => !overlay() && moves())) columnMoves.set(untracked(columnMoves) + 1);
