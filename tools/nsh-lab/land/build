@@ -663,7 +663,10 @@ class Builder:
         elif step == "package":
             stage = self.slot / "stage"
             shutil.rmtree(stage, ignore_errors=True)
-            self.run("package", "./scripts/nsh", "package", "--target", "web", "--out", str(stage), cwd="packages/nsh")
+            # A base's site is served by the loop, which takes no compressed copies (loop/native.py). Not in the environment of all
+            # steps: that one is a place's too, and an author may want the package as it ships.
+            plain = ["env", "OPENCHAMBER_NSH_UNCOMPRESSED=1"] if os.environ.get("NSH_LOOP_PROFILE") else []
+            self.run("package", *plain, "./scripts/nsh", "package", "--target", "web", "--out", str(stage), cwd="packages/nsh")
             out.mkdir(parents=True, exist_ok=True)
             subprocess.run(["rsync", "-a", f"{stage}/", f"{out}/"], check=True)
             shutil.rmtree(stage)

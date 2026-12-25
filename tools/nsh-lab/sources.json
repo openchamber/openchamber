@@ -954,7 +954,7 @@
     },
     "land/build": {
       "executable": true,
-      "sha256": "9ef1580b2dde5eef3ed9283278977ec56facc8a93ccff938983e10927ffc64a3"
+      "sha256": "da2155704065ab69045d5238bd615fe45822ffed9d7a874aab345ca5b42251e2"
     },
     "land/build_test.py": {
       "executable": true,
@@ -1286,7 +1286,7 @@
     },
     "loop/native.py": {
       "executable": false,
-      "sha256": "310c7321ce060dc6521109eef36b56061f69a460bfd152e83c0562cce08556d2"
+      "sha256": "42fc87b8fa94cc2c90ce95c374c7025661a862ea3e26b97b7282baaf2dd8ef5a"
     },
     "loop/page-kit.js": {
       "executable": false,
@@ -1650,7 +1650,7 @@
     },
     "loop/tests/test_native.py": {
       "executable": false,
-      "sha256": "b0cc97319645e686ba8d9e7dc92f60746886b0a9757b5c4bb36def4a7ca846b7"
+      "sha256": "20547a7d990f19a5f343973867261e771331d9fd548a2a4c2c1e23ed18d17fc5"
     },
     "loop/tests/test_ownkit.py": {
       "executable": false,

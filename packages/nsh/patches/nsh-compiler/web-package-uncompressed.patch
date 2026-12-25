@@ -1,0 +1,16 @@
+diff --git a/crates/nsh-cli/src/web.rs b/crates/nsh-cli/src/web.rs
+index 4be7675..aea0c31 100644
+--- a/crates/nsh-cli/src/web.rs
++++ b/crates/nsh-cli/src/web.rs
+@@ -352,7 +352,10 @@ pub(crate) fn package(
+     });
+     fs::write(dir.join("index.html"), html)?;
+     // What static hosts send browsers that accept it (`.br`, `.gz`).
+-    compress::precompress(&dir)?;
++    // A lab that serves the site by itself asks for none: Brotli 11 takes most of a build.
++    if std::env::var_os("OPENCHAMBER_NSH_UNCOMPRESSED").is_none() {
++        compress::precompress(&dir)?;
++    }
+     step.done(format!(
+         "packaged {}{}",
+         ui::path(&dir),

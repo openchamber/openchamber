@@ -26,7 +26,8 @@ SITE = {WASM: "wasm", "app.0123456789.js": "run()", "chat-view.abcdef0123.js": "
         "index.html": f'<html><script type="application/json" id="nsh-app">{json.dumps(APP)}</script></html>\n'}
 # Stands for scripts/nsh: writes the files it is given, in that order, each after a pause.
 NSH = """#!/usr/bin/env python3
-import json, pathlib, sys, time
+import json, os, pathlib, sys, time
+pathlib.Path("asked").write_text(os.environ.get("OPENCHAMBER_NSH_UNCOMPRESSED", ""))
 steps = json.loads(pathlib.Path("steps.json").read_text())
 runs = pathlib.Path("runs"); runs.write_text(runs.read_text() + "x" if runs.exists() else "x")
 site = pathlib.Path(sys.argv[sys.argv.index("--out") + 1]) / "App"
@@ -71,6 +72,12 @@ class NativeTests(unittest.TestCase):
         self.assertIn("so NSH did not compress it", said)
         self.assertLess(seconds, 15)
         self.assertEqual((runs, (self.site / "app.0123456789.js.br").exists()), (1, False))
+
+    def test_nsh_is_asked_not_to_compress_and_then_runs_to_its_end(self):
+        said, _, runs = self.run_main([*[[0, *item] for item in SITE.items()], [1, "last.js", "end()"]])
+        self.assertIn("and NSH did not compress it", said)
+        self.assertNotIn(native.WHOLE, said)
+        self.assertEqual((runs, (self.root / "asked").read_text(), (self.site / "last.js").exists()), (1, "1", True))
 
     def test_a_file_written_after_the_first_compressed_one_is_waited_for(self):
         early = {name: text for name, text in SITE.items() if not name.startswith("facades")}

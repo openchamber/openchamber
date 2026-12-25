@@ -1,8 +1,9 @@
-"""NSH's own web package, stopped once the site is whole and before all of it is compressed.
+"""NSH's own web package, without the compressed copies.
     native.py OUT NAME SEALED-SITE
 
 `nsh package` spends most of its time compressing the site for a real web server. The loop serves its pages
-uncompressed. NSH does not promise in which order it writes, so the first compressed file only says that the end may
+uncompressed. Our patch of NSH (packages/nsh/patches/nsh-compiler/web-package-uncompressed.patch) leaves that out when asked.
+An NSH without the patch is stopped once the site is whole and before all of it is compressed. It does not promise in which order it writes, so the first compressed file only says that the end may
 be near. NSH is stopped when nothing is missing or cut short compared with the sealed tip's site, and nothing has
 changed for a moment. Until then it goes on, and if that never happens it finishes the whole package by itself.
 A landing verifies and opens a full package; its replay of the pair uses this one.
@@ -81,7 +82,7 @@ def problem(site, sealed, files):
 
 def package(command, site, sealed):
     """Runs NSH until the site is whole. Returns whether it was stopped, and what was missing last."""
-    process = subprocess.Popen(command, start_new_session=True)
+    process = subprocess.Popen(command, start_new_session=True, env=dict(os.environ, OPENCHAMBER_NSH_UNCOMPRESSED="1"))
 
     def kill():
         with contextlib.suppress(ProcessLookupError):
@@ -123,6 +124,9 @@ def main():
         shutil.rmtree(out)
     started = time.time()
     stopped, missing = package(["./scripts/nsh", *arguments], out / name, sealed)
+    if not stopped and not any(path.name.endswith(COMPRESSED) for path in (out / name).rglob("*")):
+        print(f"✓ the site was whole after {time.time() - started:.1f}s, and NSH did not compress it", flush=True)
+        return
     if not stopped:
         print(f"{WHOLE}, because {missing or 'it was done before the check'}", flush=True)
         return

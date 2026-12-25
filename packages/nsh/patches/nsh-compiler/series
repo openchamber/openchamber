@@ -1,3 +1,4 @@
 ../nsh/bind-props-together.patch crates/nsh-js/*
 jsx-grouped-bindings.patch
 closure-variables-by-name.patch
+web-package-uncompressed.patch
