@@ -27,6 +27,7 @@ export type ScrollableOverlayProps = {
   memoryKey?: string | null;
   memoryReady?: boolean;
   onScroll?: (event: ScrollEvent) => void;
+  onHoveredChange?: (hovered: boolean) => void;
   onScrollShadowChange?: (state: ScrollShadowVisibility) => void;
   ref?: (ref: ScrollRef) => void;
   testID?: string;
@@ -37,6 +38,10 @@ export type ScrollableOverlayProps = {
 export function ScrollableOverlay(props: ScrollableOverlayProps) {
   const scroller = signal<ViewRef | undefined>(undefined);
   const hovered = signal(false);
+  const setHovered = (next: boolean) => {
+    hovered.set(next);
+    props.onHoveredChange?.(next);
+  };
   let leaveTimer: number | undefined;
   const clearLeave = () => {
     if (leaveTimer !== undefined) clearTimeout(leaveTimer);
@@ -50,11 +55,11 @@ export function ScrollableOverlay(props: ScrollableOverlayProps) {
       class={`relative min-h-0 w-full flex-col overflow-hidden ${props.reserveScrollbar === false ? "pr-0" : "pr-[6px]"} ${props.outerClass ?? ""}`}
       onMouseEnter={() => {
         clearLeave();
-        hovered.set(true);
+        setHovered(true);
       }}
       onMouseLeave={() => {
         clearLeave();
-        leaveTimer = setTimeout(() => hovered.set(false), props.hideDelayMs ?? 1000);
+        leaveTimer = setTimeout(() => setHovered(false), props.hideDelayMs ?? 1000);
       }}
     >
       <ScrollShadow

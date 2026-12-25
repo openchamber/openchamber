@@ -386,6 +386,7 @@ function SidebarFilesTreeContent(props: SidebarFilesTreeProps & { scope: Sidebar
         <ScrollableOverlay
           outerClass="h-full min-h-0"
           onScroll={() => moveGesture.treeScrolled()}
+          onHoveredChange={sideways.onHoveredChange}
           class={cx("px-1.5 py-1.5", (tree().dropIndicatorTarget === tree().current || tree().drag?.moveDropTarget === tree().current) && "bg-interactive-selection/10")}
         >
           <FileTreeFallbackList

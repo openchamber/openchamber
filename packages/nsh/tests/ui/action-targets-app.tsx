@@ -5,7 +5,6 @@ import { cleanup, host, mount, signal, Text, View } from "nsh";
 import type { ChangeRequestReview } from "@/components/review/useChangeRequestReview";
 import type { GitLogEntry } from "@/lib/api/types";
 import type { ProviderWithModelList } from "@/stores/config/types";
-import * as changesTree from "@/components/views/git/changesTree";
 import { useConfigStore } from "@/stores/useConfigStore";
 
 import { bridgeI18n } from "../../src/state/i18n-bridge";
@@ -84,7 +83,7 @@ const FileComment = () => {
 
 const changed = (path: string) => ({ path, index: " ", working_dir: "M" });
 const Changes = () => (
-  <ChangesPanel testID="changes" alwaysTree changesTree={changesTree} diffStats={undefined} revertingPaths={new Set()} onRevertDirectory={async (paths) => { note(`revert ${paths.join(" ")}`); await wait(); note("reverted"); }}
+  <ChangesPanel testID="changes" alwaysTree diffStats={undefined} revertingPaths={new Set()} onRevertDirectory={async (paths) => { note(`revert ${paths.join(" ")}`); await wait(); note("reverted"); }}
     groups={[{
       id: "working", title: "Changes", entries: [changed("one/a.ts"), changed("one/b.ts"), changed("two/a.ts"), changed("two/b.ts")], statsScope: "working", actionSymbol: "+", actionAllLabel: "Stage all",
       getActionLabel: (path) => path, onActionFile: noop, onActionAll: noop, onViewDiff: noop, onRevertFile: noop,

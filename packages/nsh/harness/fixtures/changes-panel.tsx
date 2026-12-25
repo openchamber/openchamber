@@ -1,4 +1,4 @@
-import { View } from "nsh";
+import { host, View } from "nsh";
 
 import { useUIStore } from "@/stores/useUIStore";
 
@@ -21,7 +21,7 @@ const groupsOf = (state: ChangesPanelState): ChangesGroupConfig[] => state.group
 const NO_PATHS: ReadonlySet<string> = new Set();
 
 export function ChangesPanelFixture() {
-  useUIStore.setState({ gitChangesViewMode: "flat" });
+  useUIStore.setState({ gitChangesViewMode: host.params.view === "tree" ? "tree" : "flat" });
   return (
     <View testID="fixture" class="self-start items-start gap-3 bg-background p-4 text-foreground">
       {changesPanelStates.map((state) => (
@@ -34,6 +34,7 @@ export function ChangesPanelFixture() {
             revertIn={state.revertIn}
             selectedKey={state.selectedKey}
             onRevertAll={state.revertAll || state.revertIn ? (paths) => probe(`${state.id}:revertAll:${paths.length}`)() : undefined}
+            isMobile={host.params.phone === "true"}
             onVisiblePathsChange={(paths) => probe(`${state.id}:visible:${paths.length}`)()}
           />
         </View>

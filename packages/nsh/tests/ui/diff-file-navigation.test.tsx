@@ -94,3 +94,15 @@ for (const scheme of ["light", "dark"] as const) {
     }
   });
 }
+
+test("a long name widens its row and leaves the review mark at the pane's end", async () => {
+  const app = await openUnit("diff-file-navigation");
+  const long = "src/deep/assets/a-very-long-file-that-must-truncate-in-the-sidebar.ts";
+  const pane = app.layout("id:diff-nav-tree-frame");
+  const button = app.layout(mark(long));
+  if (!pane || !button) throw new Error("the tree is not on screen");
+  expect(app.layout(row(long))?.width).toBeGreaterThan(pane.width);
+  expect(app.layout(row(diffFileA))?.width).toBe(app.layout(row(long))?.width);
+  expect(button.x + button.width).toBeLessThanOrEqual(pane.x + pane.width);
+  expect(button.x).toBeGreaterThan(pane.x + pane.width - 48);
+});

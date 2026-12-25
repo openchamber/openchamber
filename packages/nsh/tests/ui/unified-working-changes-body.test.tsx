@@ -106,3 +106,14 @@ test("file stepping keys do nothing while a confirmation dialog is open, as Reac
   await app.keyboard.press("alt+down");
   expect(probeCount(app, first)).toBe(1);
 });
+
+test("the expanded panel lists its files in folders, and marking one there keeps the focus on its button", async () => {
+  const app = await open("wide");
+  expect(app.count("id:changes-body-sidebar >> label:Collapse directory docs")).toBe(1);
+  expect(app.count("id:changes-body-sidebar >> label:Collapse directory src")).toBe(2);
+  for (let stop = 0; stop < 11; stop++) await app.keyboard.press("tab");
+  for (const count of [1, 2, 3]) {
+    await app.keyboard.press("enter");
+    expect(probeCount(app, `review:${workingRoot}:docs/staged.md`)).toBe(count);
+  }
+});

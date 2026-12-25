@@ -210,7 +210,7 @@ function FileTreePanel(props: RenderFileTreePanelProps) {
         <TreeAction testID={id("refresh")} label={tr("filesView.tree.actions.refreshTitle")} icon="refresh" onPress={refresh} />
       </View>
       <View class="relative min-h-0 flex-1">
-        <ScrollableOverlay memoryKey={props.memoryKey} memoryReady={props.memoryReady} outerClass="min-h-0 flex-1" contentClass="px-3 py-2">
+        <ScrollableOverlay memoryKey={props.memoryKey} memoryReady={props.memoryReady} outerClass="min-h-0 flex-1" contentClass="px-3 py-2" onHoveredChange={sideways.onHoveredChange}>
           {content}
         </ScrollableOverlay>
         <sideways.Bar />

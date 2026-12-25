@@ -1,4 +1,4 @@
-import { effect, keymap, signal, Text, View } from "nsh";
+import { effect, keymap, signal, Text, untracked, View } from "nsh";
 import type { JSX } from "nsh";
 import { fileTreeRowPaddingLeft } from "@/components/views/files/fileTreeRow";
 import { describeChange } from "@/components/views/git/changeStatus";
@@ -8,7 +8,7 @@ import { direction, t, template } from "../lib/i18n";
 import type { LayoutDirection } from "../lib/i18n";
 import { cx } from "./class-names";
 import { FileReviewedButton } from "./file-reviewed-button";
-import { FileTreeChevron, FileTreeIndentGuides, FileTreeRowEnd, fileTreeRowEndFill, FileTreeStatusLetter } from "./file-tree-row-parts";
+import { FileTreeChevron, FileTreeIndentGuides, FileTreePaneEnd, FileTreeRowEnd, fileTreeRowEndFill, FileTreeStatusLetter, useFileTreePane } from "./file-tree-row-parts";
 import { FileTypeIcon } from "./file-type-icon";
 import { FOCUS_FILL } from "./focus";
 import { Icon } from "./icon";
@@ -59,16 +59,19 @@ function ActionLane(props: { actions: ChangesTreeRowActions; isActive: boolean; 
   const part = (name: string) => (props.testID ? `${props.testID}-${name}` : undefined);
   const revert = () => props.actions.revert;
   const review = () => props.actions.review;
-  return (
+  const inPane = untracked(useFileTreePane()) !== null;
+  const lane = (
     <View
       testID={props.testID}
       class={cx(
-        "absolute inset-y-0 flex-row items-center justify-end pe-1 transition-opacity duration-150",
+        inPane ? "relative h-full shrink-0" : "absolute inset-y-0",
+        "flex-row items-center justify-end pe-1 transition-opacity duration-150",
         review() ? "w-[5rem]" : "w-[3.125rem]",
         revert()?.reverting ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus-within:opacity-100",
       )}
-      style={{ end: props.laneEndInset ?? 0 }}
+      style={inPane ? { direction: direction() } : { end: props.laneEndInset ?? 0 }}
     >
+      <View class="pointer-events-none absolute inset-0 bg-background" />
       <View
         testID={part("fade")}
         class="pointer-events-none absolute inset-y-0 end-0 rounded-e-md bg-background"
@@ -82,7 +85,7 @@ function ActionLane(props: { actions: ChangesTreeRowActions; isActive: boolean; 
         />
       </View>
       <View class="flex-row items-center gap-0.5">
-        {revert() ? (
+        <If when={revert() !== null}>
           <LaneButton
             testID={part("revert")}
             label={revert()?.label ?? ""}
@@ -92,16 +95,17 @@ function ActionLane(props: { actions: ChangesTreeRowActions; isActive: boolean; 
           >
             <Icon name={revert()?.reverting ? "loader-4" : "arrow-go-back"} class={cx("size-3.5", revert()?.reverting && "animate-spin")} />
           </LaneButton>
-        ) : null}
+        </If>
         <LaneButton testID={part("stage")} label={props.actions.stageLabel} tooltip={props.actions.stageTooltip} onPress={props.actions.onStage}>
           <Icon name={props.actions.stageIcon} class="size-3.5" />
         </LaneButton>
-        {review() ? (
+        <If when={review() !== undefined}>
           <FileReviewedButton reviewed={review()?.reviewed ?? false} onToggle={() => review()?.onToggle()} compact rowTooltip />
-        ) : null}
+        </If>
       </View>
     </View>
   );
+  return inPane ? <FileTreePaneEnd>{lane}</FileTreePaneEnd> : lane;
 }
 
 export type ChangesTreeFileRowProps = {
@@ -138,7 +142,7 @@ export function ChangesTreeFileRow(props: ChangesTreeFileRowProps) {
         onFocus={() => focused.set(true)}
         onBlur={() => focused.set(false)}
         class={cx(
-          "group w-full flex-row items-center gap-1.5 rounded-s-md py-1",
+          "group w-max min-w-full shrink-0 flex-row items-center gap-1.5 rounded-s-md py-1",
           FOCUS_FILL,
           props.isSelected ? "bg-interactive-selection text-interactive-selection-foreground" : cx("text-foreground/90", GROUP_HOVER_ROW),
         )}
@@ -146,7 +150,7 @@ export function ChangesTreeFileRow(props: ChangesTreeFileRowProps) {
       >
         <FileTreeStatusLetter code={descriptor().code} color={descriptor().color} label={template(descriptor().descriptionKey)} />
         <FileTypeIcon filePath={props.file.path} class="size-3.5 shrink-0" />
-        <Text class={cx("flex-1 whitespace-nowrap text-[12.5px] leading-[18px]", reviewed() && !props.isSelected && "text-muted-foreground")}>{name()}</Text>
+        <Text class={cx("shrink-0 grow whitespace-nowrap text-[12.5px] leading-[18px]", reviewed() && !props.isSelected && "text-muted-foreground")} style={{ width: "max-content" }}>{name()}</Text>
         {reviewed() ? (
           <FileTreeRowEnd className={REVIEWED_ROW_END_CLASSNAME} fillClass={fileTreeRowEndFill(props.isSelected)}>
             <View class="size-6 items-center justify-center text-status-success">
@@ -189,11 +193,11 @@ export function ChangesTreeDirectoryRow(props: ChangesTreeDirectoryRowProps) {
         accessibilityState={{ expanded: props.expanded }}
         accessibilityHint={props.path}
         onPress={props.onToggle}
-        class={cx("w-full flex-row items-center gap-1 rounded-s-md py-1 text-muted-foreground group", GROUP_HOVER_ROW, FOCUS_FILL)}
+        class={cx("w-max min-w-full shrink-0 flex-row items-center gap-1 rounded-s-md py-1 text-muted-foreground group", GROUP_HOVER_ROW, FOCUS_FILL)}
         style={{ paddingStart: paddingStart(props.depth) }}
       >
         <FileTreeChevron expanded={props.expanded} />
-        <Text class="flex-1 whitespace-nowrap text-[12.5px] leading-[18px]">{props.label}</Text>
+        <Text class="shrink-0 grow whitespace-nowrap text-[12.5px] leading-[18px]" style={{ width: "max-content" }}>{props.label}</Text>
         <FileTreeRowEnd className={ROW_END_CLASSNAME} fillClass={fileTreeRowEndFill(false)}>
           {props.expanded ? null : (
             <Text testID={part("count")} class="text-[12px] leading-[17px] tabular-nums text-muted-foreground transition-opacity group-hover:opacity-0 group-focus-visible:opacity-0">

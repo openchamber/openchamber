@@ -3,6 +3,7 @@ import type { JSX, ScrollEvent, ScrollRef, ViewRef } from "nsh";
 import type { ComponentProps, RefObject } from "react";
 import type { ChangesGroupConfig } from "@/components/views/git/ChangesPanel";
 import type { UnifiedWorkingChangesBody as ReactWorkingChangesBody } from "@/components/views/git/UnifiedWorkingChangesBody";
+import { changesTreeFileOrder } from "@/components/views/git/changesTree";
 import { entryOf, revertFileQuestion } from "@/components/views/git/workingChangeGroups";
 import type { WorkingChangesGroup } from "@/components/views/git/workingChangeGroups";
 import { sectionEntryKey, workingEntryKey } from "@/components/views/git/workingEntry";
@@ -56,8 +57,6 @@ export type UnifiedWorkingChangesBodyProps = Omit<ComponentProps<typeof ReactWor
   onToggleReviewed?: (entry: WorkingEntry, diff: DiffData | null) => void;
   entryActions?: (entry: WorkingEntry) => FileActions;
   linesOwed?: ReadonlySet<string>;
-  changesTree?: Parameters<typeof ChangesPanel>[0]["changesTree"];
-  orderTreeFiles?: (files: StatusFile[]) => StatusFile[];
   rowLimit?: number;
   settledWide?: boolean;
   observeRow?: (node: ViewRef, onNear: (near: boolean) => void) => () => void;
@@ -108,7 +107,7 @@ export function UnifiedWorkingChangesBody(props: UnifiedWorkingChangesBodyProps)
   const staged = (group: WorkingChangesGroup) => group.statsScope === "staged";
   const visibleGroups = computed(() => props.groups.flatMap((group) => {
     const rows = props.unreviewedOnly ? group.entries.filter((file) => !isReviewed(entryOf(group, file.path))) : group.entries;
-    const entries = props.isWide ? props.orderTreeFiles?.(rows) ?? rows : rows;
+    const entries = props.isWide ? changesTreeFileOrder(rows) : rows;
     return entries.length ? [{ ...group, entries }] : [];
   }));
   const blocks = computed<Block[]>(() => {
@@ -306,7 +305,7 @@ export function UnifiedWorkingChangesBody(props: UnifiedWorkingChangesBodyProps)
     const next = entries[index === -1 ? (delta > 0 ? 0 : entries.length - 1) : index + delta];
     if (next) reveal(next, true);
   };
-  const mark = (entry: WorkingEntry, diff: DiffData | null) => {
+  const mark = (entry: WorkingEntry, diff: DiffData | null, fromTree = false) => {
     const toggleReviewed = props.onToggleReviewed;
     if (!toggleReviewed) return;
     const wasReviewed = isReviewed(entry);
@@ -317,7 +316,7 @@ export function UnifiedWorkingChangesBody(props: UnifiedWorkingChangesBodyProps)
     props.onToggleExpandedKey(workingEntryKey(entry), false);
     const next = entries.find((candidate, position) => position > index && !isReviewed(candidate));
     if (index >= 0 && next) {
-      root?.focus();
+      if (!fromTree) root?.focus();
       reveal(next, true);
     }
   };
@@ -485,7 +484,7 @@ export function UnifiedWorkingChangesBody(props: UnifiedWorkingChangesBodyProps)
   const wideGroups = computed<ChangesGroupConfig[]>(() => visibleGroups().map((group) => ({
     ...group,
     onViewDiff: (path: string) => props.onSelectEntry(entryOf(group, path)),
-    review: { isReviewed: (path: string) => isReviewed(entryOf(group, path)), onToggle: (path: string) => mark(entryOf(group, path), null) },
+    review: { isReviewed: (path: string) => isReviewed(entryOf(group, path)), onToggle: (path: string) => mark(entryOf(group, path), null, true) },
   })));
   const wideRepositoryRows = computed(() => {
     const listing = props.repositories;
@@ -533,7 +532,7 @@ export function UnifiedWorkingChangesBody(props: UnifiedWorkingChangesBodyProps)
             onRevertDirectory={(paths: string[], group: ChangesGroupConfig) => props.onRevertDirectory(group.repository ?? props.scopeDirectory, paths)}
             memoryKey={`changes:${props.runtimeKey ?? ""}:${props.scopeDirectory}`} memoryReady
             selectedKey={wideKey()} alwaysTree nestedInRepositories={hasListing()}
-            headerBackgroundClassName="bg-background" scrollSurface="var(--background)" changesTree={props.changesTree}
+            headerBackgroundClassName="bg-background" scrollSurface="var(--background)"
           />
         </View>
         <View class="shrink-0 border-t border-edge-muted bg-background px-3">{props.commitSlot}</View>

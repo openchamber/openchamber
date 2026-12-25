@@ -52,14 +52,13 @@ import icon_arrow_go_back from "./arrow-go-back.svg";
 ## packages/nsh/DOCUMENTATION.md
 
 ```md
-| Changes panel | `views/git/ChangesPanel.tsx` | `src/ui/changes-panel.tsx`: the git changes list (group headers that collapse, extra rows before groups and after, flat or tree rows with indent guides and dividers, directory rows with revert and stage-all, long press to revert a directory on mobile), selected-file reveal, the first 30 visible paths, the revert file confirmation, and the revert all and revert directory dialogs; the list scrolls in `ScrollableOverlay` with its scroll memory and no scrollbar reserve, so rows span the full width; the 4 px above a later group header sit on the list row, because React's header margin collapses out of its row | `changesTree.ts` and `lib/device` are props (Lifted props in `units/changes-panel/registration.md`); without the tree module the panel shows the flat list. Rows above 1000 are not virtualized and `ProgressiveRows` is not used: every row mounts. `scrollSurface` is an NSH surface class for the scroll shadow, not React's CSS color. `DelegatedTooltip` is a `rowTooltip` on each control. The `@container` width for always-tree extra rows is not ported |
+| Changes panel | `views/git/ChangesPanel.tsx` | `src/ui/changes-panel.tsx`: the git changes list (group headers that collapse, extra rows before groups and after, flat or tree rows with indent guides and dividers, directory rows with revert and stage-all, long press to revert a directory on mobile), selected-file reveal, the first 30 visible paths, the revert file confirmation, and the revert all and revert directory dialogs; the list scrolls in `ScrollableOverlay` with its scroll memory and no scrollbar reserve, so rows span the full width; the 4 px above a later group header sit on the list row, because React's header margin collapses out of its row | `lib/device` is a prop (Lifted props in `units/changes-panel/registration.md`). Rows above 1000 are not virtualized and `ProgressiveRows` is not used: every row mounts. `scrollSurface` is an NSH surface class for the scroll shadow, not React's CSS color. `DelegatedTooltip` is a `rowTooltip` on each control. With `alwaysTree` the rows scroll sideways through `createFileTreeSideways`, and `FileTreePaneLine` keeps group headers, extra rows and the revert-all row at the pane's width, as React's `100cqw` does |
 ```
 
 ## Lifted props
 
 | Prop | Stands for |
 |---|---|
-| `changesTree?: ChangesTreeModule` | `TREE_INDENT_PX`, `buildChangesTree` and `flattenChangesTree` of `views/git/changesTree` (not in shared-modules.json). Absent: no tree view (the flat list), indent 0 |
 | `isMobile?: boolean` | `useDeviceInfo().isMobile` of `lib/device`. Absent: `false` |
 
 `useUIStore` (admitted) gives `gitChangesViewMode`; `revertFileQuestion` comes from the admitted `workingChangeGroups`.
@@ -69,4 +68,3 @@ import icon_arrow_go_back from "./arrow-go-back.svg";
 - `change-row` (`./change-row`): `ChangeRow` with React's props.
 - `changes-group-header` (`./changes-group-header`): `ChangesGroupHeader` with React's props.
 - `changes-tree-rows` (`./changes-tree-rows`): `ChangesTreeDirectoryRow` and `ChangesTreeFileRow` with React's props.
-- A port or admission of `views/git/changesTree.ts` (pure tree building), so the tree view needs no prop.

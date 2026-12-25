@@ -11,7 +11,8 @@ import { cx, tokenTextClass } from "./class-names";
 import { formatDiffTotals } from "./diff-data";
 import { FileReviewedButton } from "./file-reviewed-button";
 import { createFileTreeDisclosure, FileTreeDisclosureBlock } from "./file-tree-disclosure";
-import { FileTreeChevron, FileTreeIndentGuides, FileTreeRowEnd, fileTreeRowEndFill, FileTreeStatusLetter } from "./file-tree-row-parts";
+import { FileTreeChevron, FileTreeIndentGuides, FileTreePaneEnd, FileTreeRowEnd, fileTreeRowEndFill, FileTreeStatusLetter } from "./file-tree-row-parts";
+import { createFileTreeSideways } from "./file-tree-sideways";
 import { FileTypeIcon } from "./file-type-icon";
 import { Icon } from "./icon";
 import { ReviewFileMark } from "./review-file-mark";
@@ -89,6 +90,7 @@ export function FileList(props: FileListProps) {
 
 export function FileTree(props: FileTreeProps) {
   const collapsed = signal<ReadonlySet<string>>(new Set());
+  const sideways = createFileTreeSideways();
   const disclosure = createFileTreeDisclosure<DiffNavigationRow>({
     pathOf: (row) => (row.kind === "directory" ? row.path : row.file.path),
   });
@@ -138,11 +140,11 @@ export function FileTree(props: FileTreeProps) {
             accessibilityLabel={t(expanded() ? "diffView.fileTree.collapseDirectoryAria" : "diffView.fileTree.expandDirectoryAria", { path: row.path })}
             onPress={() => toggle(row.path)}
             tooltip={rowTooltip(<Text>{row.path}</Text>)}
-            class={`group w-full flex-row items-center gap-1 rounded-md py-1 text-muted-foreground hover:bg-interactive-hover hover:text-foreground ${FOCUS}`}
+            class={`group w-max min-w-full shrink-0 flex-row items-center gap-1 rounded-md py-1 text-muted-foreground hover:bg-interactive-hover hover:text-foreground ${FOCUS}`}
             style={{ paddingStart: padding }}
           >
             <FileTreeChevron expanded={expanded()} />
-            <Text class={`min-w-0 flex-1 truncate ${META}`}>{row.label}</Text>
+            <Text class={`shrink-0 grow whitespace-nowrap ${META}`} style={{ width: "max-content" }}>{row.label}</Text>
             <FileTreeRowEnd className="pe-2" fillClass={fileTreeRowEndFill(false)} />
           </View>
         </View>
@@ -162,12 +164,12 @@ export function FileTree(props: FileTreeProps) {
           accessibilityDescription={reviewed() ? t("diffView.reviewed.label") : undefined}
           accessibilityState={{ selected: active() }}
           onPress={() => props.onSelectFile(file.path)}
-          class={cx("group w-full flex-row items-center gap-1.5 rounded-md py-1", FOCUS, active() ? ACTIVE : "text-foreground/90 group-hover:bg-interactive-hover group-hover:text-foreground")}
+          class={cx("group w-max min-w-full shrink-0 flex-row items-center gap-1.5 rounded-md py-1", FOCUS, active() ? ACTIVE : "text-foreground/90 group-hover:bg-interactive-hover group-hover:text-foreground")}
           style={{ paddingStart: padding }}
           tooltip={rowTooltip(<Text>{file.path}</Text>)}
         >
           <FileTypeIcon filePath={file.path} class="ms-0.5 size-3.5 shrink-0" />
-          <Text class={cx(`min-w-0 flex-1 truncate ${META}`, reviewed() && !active() && "text-muted-foreground")} style={{ writingDirection: direction() }}>
+          <Text class={cx(`shrink-0 grow whitespace-nowrap ${META}`, reviewed() && !active() && "text-muted-foreground")} style={{ width: "max-content", writingDirection: direction() }}>
             {row.name}
           </Text>
           <FileTreeRowEnd className="pe-2" fillClass={fileTreeRowEndFill(active())}>
@@ -176,33 +178,40 @@ export function FileTree(props: FileTreeProps) {
             <View class="w-6 shrink-0" />
           </FileTreeRowEnd>
         </View>
-        <View class="absolute inset-y-0 end-0 z-[2] w-8 items-end justify-center pe-2" style={{ pointerEvents: "box-none" }}>
-          <FileReviewedButton
-            testID={part(props.testID, "review", file.path)}
-            compact
-            rowTooltip
-            reviewed={reviewed()}
-            onToggle={() => props.onToggleReviewed(file.path, null)}
-            className={reviewed() ? undefined : "opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100"}
-          />
-        </View>
+        <FileTreePaneEnd>
+          <View class="z-[2] h-full w-8 shrink-0 items-end justify-center pe-2" style={{ direction: direction(), pointerEvents: "box-none" }}>
+            <FileReviewedButton
+              testID={part(props.testID, "review", file.path)}
+              compact
+              rowTooltip
+              reviewed={reviewed()}
+              onToggle={() => props.onToggleReviewed(file.path, null)}
+              className={reviewed() ? undefined : "opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100"}
+            />
+          </View>
+        </FileTreePaneEnd>
       </View>
     );
   };
 
   return (
-    <ScrollableOverlay frameTestID={props.testID} outerClass="min-h-0 flex-1" contentClass="px-1.5 py-1.5">
-      <View role="list" class="min-w-full">
-        <Each of={disclosure.segments(rows())} key={(segment) => (segment.kind === "row" ? segment.row : `block:${segment.id}`)}>{(item) => {
-          const segment = item();
-          if (segment.kind === "row") return renderRow(segment.row);
-          return (
-            <FileTreeDisclosureBlock phase={segment.phase} onSettled={() => disclosure.settled(segment.id)}>
-              {segment.rows.map(renderRow)}
-            </FileTreeDisclosureBlock>
-          );
-        }}</Each>
-      </View>
-    </ScrollableOverlay>
+    <View testID={props.testID} class="relative min-h-0 w-full flex-1 flex-col">
+      <ScrollableOverlay outerClass="min-h-0 flex-1" contentClass="px-1.5 py-1.5" onHoveredChange={sideways.onHoveredChange}>
+        <sideways.Tree>
+          <View role="list" class="relative w-full">
+            <Each of={disclosure.segments(rows())} key={(segment) => (segment.kind === "row" ? segment.row : `block:${segment.id}`)}>{(item) => {
+              const segment = item();
+              if (segment.kind === "row") return renderRow(segment.row);
+              return (
+                <FileTreeDisclosureBlock phase={segment.phase} onSettled={() => disclosure.settled(segment.id)}>
+                  {segment.rows.map(renderRow)}
+                </FileTreeDisclosureBlock>
+              );
+            }}</Each>
+          </View>
+        </sideways.Tree>
+      </ScrollableOverlay>
+      <sideways.Bar />
+    </View>
   );
 }

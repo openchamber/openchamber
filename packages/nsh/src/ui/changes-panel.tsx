@@ -1,7 +1,8 @@
 import { computed, effect, platform, signal, Text, untracked, View } from "nsh";
 import type { JSX } from "nsh";
 
-import type { ChangesTreeDirectoryNode, FlattenedTreeRow } from "@/components/views/git/changesTree";
+import { buildChangesTree, flattenChangesTree, TREE_INDENT_PX } from "@/components/views/git/changesTree";
+import type { ChangesTreeDirectoryNode } from "@/components/views/git/changesTree";
 import { revertFileQuestion } from "@/components/views/git/workingChangeGroups";
 import type { GitStatus } from "@/lib/api/types";
 import { useUIStore } from "@/stores/useUIStore";
@@ -16,6 +17,9 @@ import { cx } from "./class-names";
 import { useConfirmDialog } from "./confirm-dialog";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "./dialog/dialog";
 import { Icon } from "./icon";
+import { FileTreePaneLine } from "./file-tree-row-parts";
+import { createFileTreeSideways } from "./file-tree-sideways";
+import { whileShown } from "./live-props";
 import { rowTooltip } from "./row-tooltip";
 import { ScrollableOverlay } from "./scrollable-overlay";
 import { TooltipContent, TooltipView } from "./tooltip";
@@ -45,12 +49,6 @@ export interface ChangesGroupConfig {
 
 export type ChangesPanelExtraRow = { key: string; node: JSX.Element };
 
-export type ChangesTreeModule = {
-  TREE_INDENT_PX: number;
-  buildChangesTree: (entries: ChangedFile[]) => ChangesTreeDirectoryNode;
-  flattenChangesTree: (tree: ChangesTreeDirectoryNode, isExpanded: (path: string) => boolean) => FlattenedTreeRow[];
-};
-
 export type ChangesPanelProps = {
   groups: ChangesGroupConfig[];
   hiddenGroups?: ReadonlySet<string>;
@@ -71,7 +69,6 @@ export type ChangesPanelProps = {
   alwaysTree?: boolean;
   nestedInRepositories?: boolean;
   isMobile?: boolean;
-  changesTree?: ChangesTreeModule;
   testID?: string;
 };
 
@@ -84,6 +81,14 @@ type PanelRow =
   | { type: "file"; key: string; groupIndex: number; file: ChangedFile; depth: number }
   | { type: "directory"; key: string; groupIndex: number; directory: ChangesTreeDirectoryNode; label: string; depth: number }
   | { type: "revert-all"; key: string };
+
+type FileRow = Extract<PanelRow, { type: "file" }>;
+type DirectoryRow = Extract<PanelRow, { type: "directory" }>;
+
+const rowOfType = <T extends PanelRow["type"]>(row: PanelRow, type: T) => {
+  const matches = (candidate: PanelRow): candidate is Extract<PanelRow, { type: T }> => candidate.type === type;
+  return matches(row) ? row : null;
+};
 
 type PendingDirectoryRevert = { group: ChangesGroupConfig; path: string; paths: string[]; count: number };
 
@@ -99,11 +104,11 @@ const toggled = (set: ReadonlySet<string>, key: string) => {
 export function ChangesPanel(props: ChangesPanelProps) {
   const id = (part: string) => (props.testID ? `${props.testID}-${part}` : undefined);
   const gitChangesViewMode = select(useUIStore, (state) => state.gitChangesViewMode);
-  const tree = () => props.changesTree ?? null;
-  const indentPx = () => tree()?.TREE_INDENT_PX ?? 0;
-  const isTreeView = () => (props.alwaysTree === true || gitChangesViewMode() === "tree") && tree() !== null;
-  const alwaysTree = () => props.alwaysTree === true && tree() !== null;
+  const isTreeView = () => props.alwaysTree === true || gitChangesViewMode() === "tree";
+  const alwaysTree = () => props.alwaysTree === true;
   const nested = () => props.nestedInRepositories === true;
+  const sideways = createFileTreeSideways();
+  const inPane = (line: JSX.Element) => (untracked(alwaysTree) ? <FileTreePaneLine>{line}</FileTreePaneLine> : line);
 
   const visibleGroups = computed(() => props.groups.filter((group) => group.entries.length > 0));
   const collapsedGroups = signal<ReadonlySet<string>>(new Set());
@@ -148,10 +153,7 @@ export function ChangesPanel(props: ChangesPanelProps) {
     props.revertIn === undefined ? visibleGroups() : visibleGroups().filter((group) => group.repository === props.revertIn?.directory)
   ));
 
-  const trees = computed(() => {
-    const module = tree();
-    return module ? visibleGroups().map((group) => module.buildChangesTree(group.entries)) : [];
-  });
+  const trees = computed(() => isTreeView() ? visibleGroups().map((group) => buildChangesTree(group.entries)) : []);
 
   const rows = computed<PanelRow[]>(() => {
     const result: PanelRow[] = [];
@@ -161,7 +163,6 @@ export function ChangesPanel(props: ChangesPanelProps) {
       ? new Set(groups.filter((group) => group.statsScope === "staged" && group.repository).map((group) => group.repository))
       : null;
     const pushExtra = (extra: ChangesPanelExtraRow) => result.push({ type: "extra", key: `extra:${extra.key}`, node: extra.node });
-    const module = tree();
 
     groups.forEach((group, groupIndex) => {
       props.rowsBefore?.get(group.id)?.forEach(pushExtra);
@@ -172,8 +173,8 @@ export function ChangesPanel(props: ChangesPanelProps) {
         if (collapsedGroups().has(group.id)) return;
       }
       const groupTree = trees()[groupIndex];
-      if (isTreeView() && module && groupTree) {
-        module.flattenChangesTree(groupTree, (path) => !collapsedDirectories().has(directoryKey(group.id, path))).forEach((row) => {
+      if (groupTree) {
+        flattenChangesTree(groupTree, (path) => !collapsedDirectories().has(directoryKey(group.id, path))).forEach((row) => {
           if (row.kind === "file") {
             result.push({ type: "file", key: `${group.id}:${row.key}`, groupIndex, file: row.file, depth: row.depth + depthOffset });
           } else {
@@ -237,50 +238,59 @@ export function ChangesPanel(props: ChangesPanelProps) {
     pendingDirectoryRevert.set({ group, path: directory.path, paths, count: paths.length });
   };
 
-  const renderHeader = (group: ChangesGroupConfig, isFirst: boolean) => (
+  const groupOf = (read: () => { groupIndex: number }) => {
+    const initial = untracked(() => visibleGroups()[read().groupIndex]);
+    return initial ? whileShown(initial, () => visibleGroups()[read().groupIndex]) : null;
+  };
+
+  const renderHeader = (group: () => ChangesGroupConfig, isFirst: () => boolean) => (
     <ChangesGroupHeader
-      title={group.title}
-      count={group.entries.length}
-      actionSymbol={group.actionSymbol}
-      actionAllLabel={group.actionAllLabel}
-      collapsed={collapsedGroups().has(group.id)}
-      isFirst={isFirst}
+      title={group().title}
+      count={group().entries.length}
+      actionSymbol={group().actionSymbol}
+      actionAllLabel={group().actionAllLabel}
+      collapsed={collapsedGroups().has(group().id)}
+      isFirst={isFirst()}
       alwaysTree={alwaysTree()}
       nestedInRepositories={nested()}
       isMobile={props.isMobile}
       headerBackgroundClassName={props.headerBackgroundClassName ?? "bg-oc-shell"}
       rowPaddingClassName={ROW_PADDING_CLASSNAME}
-      onActionAll={() => group.onActionAll(group.entries.map((entry) => entry.path))}
-      onToggleCollapsed={() => collapsedGroups.set(toggled(collapsedGroups(), group.id))}
+      onActionAll={() => group().onActionAll(group().entries.map((entry) => entry.path))}
+      onToggleCollapsed={() => collapsedGroups.set(toggled(collapsedGroups(), group().id))}
     />
   );
 
-  const renderDirectory = (group: ChangesGroupConfig, directory: ChangesTreeDirectoryNode, label: string, depth: number, key: string) => {
-    const isExpanded = !collapsedDirectories().has(directoryKey(group.id, directory.path));
-    const directoryPaths = directory.files.map((file) => file.path);
-    const reverting = revertingOf(group);
-    const isDirectoryReverting = reverting.everything || directoryPaths.some((path) => reverting.paths.has(path));
-    const toggle = () => collapsedDirectories.set(toggled(collapsedDirectories(), directoryKey(group.id, directory.path)));
-    const canRevert = group.showRevertActions !== false && Boolean(props.onRevertDirectory);
-    if (alwaysTree()) {
+  const renderDirectory = (group: () => ChangesGroupConfig, row: () => DirectoryRow) => {
+    const directory = () => row().directory;
+    const isExpanded = () => !collapsedDirectories().has(directoryKey(group().id, directory().path));
+    const directoryPaths = computed(() => directory().files.map((file) => file.path));
+    const isDirectoryReverting = computed(() => {
+      const reverting = revertingOf(group());
+      return reverting.everything || directoryPaths().some((path) => reverting.paths.has(path));
+    });
+    const toggle = () => collapsedDirectories.set(toggled(collapsedDirectories(), directoryKey(group().id, directory().path)));
+    const canRevert = computed(() => group().showRevertActions !== false && Boolean(props.onRevertDirectory));
+    const askRevert = () => askRevertDirectory(group(), directory(), directoryPaths());
+    if (untracked(alwaysTree)) {
       return (
         <ChangesTreeDirectoryRow
-          path={directory.path}
-          label={label}
-          depth={depth}
-          fileCount={directory.files.length}
-          expanded={isExpanded}
+          path={directory().path}
+          label={row().label}
+          depth={row().depth}
+          fileCount={directory().files.length}
+          expanded={isExpanded()}
           onToggle={toggle}
           actions={{
-            stageLabel: t(group.actionSymbol === "+" ? "gitView.changes.stageDirectoryAria" : "gitView.changes.unstageDirectoryAria", { path: directory.path }),
-            stageTooltip: t(group.actionSymbol === "+" ? "contextTooltips.git.stageFolder" : "contextTooltips.git.unstageFolder"),
-            stageIcon: group.actionSymbol === "+" ? "add" : "subtract",
-            onStage: () => group.onActionAll(directoryPaths),
-            revert: canRevert ? {
-              label: t("gitView.changes.revertDirectoryAria", { path: directory.path }),
+            stageLabel: t(group().actionSymbol === "+" ? "gitView.changes.stageDirectoryAria" : "gitView.changes.unstageDirectoryAria", { path: directory().path }),
+            stageTooltip: t(group().actionSymbol === "+" ? "contextTooltips.git.stageFolder" : "contextTooltips.git.unstageFolder"),
+            stageIcon: group().actionSymbol === "+" ? "add" : "subtract",
+            onStage: () => group().onActionAll(directoryPaths()),
+            revert: canRevert() ? {
+              label: t("gitView.changes.revertDirectoryAria", { path: directory().path }),
               tooltip: t("gitView.changes.revertDirectoryTooltip"),
-              onRevert: () => askRevertDirectory(group, directory, directoryPaths),
-              reverting: isDirectoryReverting,
+              onRevert: askRevert,
+              reverting: isDirectoryReverting(),
             } : null,
           }}
         />
@@ -288,66 +298,122 @@ export function ChangesPanel(props: ChangesPanelProps) {
     }
     return (
       <View
-        testID={id(`row-${key}`)}
+        testID={id(`row-${untracked(row).key}`)}
         class={cx("group flex-row items-center gap-2 text-muted-foreground hover:text-foreground", props.isMobile ? "min-h-11" : "py-1.5", ROW_PADDING_CLASSNAME)}
-        style={{ paddingStart: depth * indentPx() }}
-        onLongPress={props.isMobile && canRevert && !isDirectoryReverting ? () => askRevertDirectory(group, directory, directoryPaths) : undefined}
+        style={{ paddingStart: row().depth * TREE_INDENT_PX }}
+        onLongPress={props.isMobile && canRevert() && !isDirectoryReverting() ? askRevert : undefined}
       >
         <View
           role="button"
-          accessibilityLabel={isExpanded
-            ? t("gitView.changes.collapseDirectoryAria", { path: directory.path })
-            : t("gitView.changes.expandDirectoryAria", { path: directory.path })}
-          accessibilityState={{ expanded: isExpanded }}
-          class="min-w-0 flex-1 flex-row items-center gap-1.5 rounded text-start focus-visible:ring-2 focus-visible:ring-ring"
+          accessibilityLabel={isExpanded()
+            ? t("gitView.changes.collapseDirectoryAria", { path: directory().path })
+            : t("gitView.changes.expandDirectoryAria", { path: directory().path })}
+          accessibilityState={{ expanded: isExpanded() }}
+          class={cx("min-w-0 flex-1 flex-row items-center gap-1.5 rounded text-start focus-visible:ring-2 focus-visible:ring-ring", props.isMobile && "min-h-9")}
           onPress={toggle}
         >
           <View class="w-4 shrink-0 items-center justify-center">
-            <Icon name="arrow-right-s" class={cx("size-3.5 transition-transform", isExpanded && "rotate-90 rtl:-rotate-90")} />
+            <Icon name="arrow-right-s" class={cx("size-3.5 transition-transform", isExpanded() && "rotate-90 rtl:-rotate-90")} />
           </View>
           <Text
             class="min-w-0 shrink truncate text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]"
-            tooltip={<TooltipContent><Text>{directory.path}</Text></TooltipContent>}
+            tooltip={<TooltipContent><Text>{directory().path}</Text></TooltipContent>}
           >
-            {label}
+            {row().label}
           </Text>
-          {isExpanded ? null : (
-            <Text class="shrink-0 text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] tabular-nums text-muted-foreground">{String(directory.files.length)}</Text>
+          {isExpanded() ? null : (
+            <Text class="shrink-0 text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] tabular-nums text-muted-foreground">{String(directory().files.length)}</Text>
           )}
         </View>
-        <View class={cx("shrink-0 flex-row items-center gap-2 transition-opacity", !isDirectoryReverting && !props.isMobile && "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100")}>
-          {canRevert && !props.isMobile ? (
+        <View class={cx("shrink-0 flex-row items-center gap-2 transition-opacity", !isDirectoryReverting() && !props.isMobile && "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100")}>
+          {canRevert() && !props.isMobile ? (
             <TooltipView
               closeOnLift
               role="button"
-              accessibilityLabel={t("gitView.changes.revertDirectoryAria", { path: directory.path })}
-              disabled={isDirectoryReverting}
+              accessibilityLabel={t("gitView.changes.revertDirectoryAria", { path: directory().path })}
+              disabled={isDirectoryReverting()}
               class="size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-interactive-focus-ring disabled:opacity-50"
               tooltip={rowTooltip(t("gitView.changes.revertDirectoryTooltip"))}
-              onPress={() => askRevertDirectory(group, directory, directoryPaths)}
+              onPress={askRevert}
             >
-              <Icon name={isDirectoryReverting ? "loader-4" : "arrow-go-back"} class={cx("size-3.5", isDirectoryReverting && "animate-spin")} />
+              <Icon name={isDirectoryReverting() ? "loader-4" : "arrow-go-back"} class={cx("size-3.5", isDirectoryReverting() && "animate-spin")} />
             </TooltipView>
           ) : null}
           <TooltipView
             closeOnLift
             role="button"
-            accessibilityLabel={t(group.actionSymbol === "+" ? "gitView.changes.stageDirectoryAria" : "gitView.changes.unstageDirectoryAria", { path: directory.path })}
-            class="size-5 shrink-0 items-center justify-center rounded text-[12px] leading-[17px] font-semibold text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-interactive-focus-ring"
-            tooltip={rowTooltip(t(group.actionSymbol === "+" ? "contextTooltips.git.stageFolder" : "contextTooltips.git.unstageFolder"))}
-            onPress={() => group.onActionAll(directoryPaths)}
+            accessibilityLabel={t(group().actionSymbol === "+" ? "gitView.changes.stageDirectoryAria" : "gitView.changes.unstageDirectoryAria", { path: directory().path })}
+            class={cx("shrink-0 items-center justify-center rounded font-semibold text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-interactive-focus-ring", props.isMobile ? "size-9 text-[16px] leading-[23px]" : "size-5 text-[12px] leading-[17px]")}
+            tooltip={rowTooltip(t(group().actionSymbol === "+" ? "contextTooltips.git.stageFolder" : "contextTooltips.git.unstageFolder"))}
+            onPress={() => group().onActionAll(directoryPaths())}
           >
-            <Text>{group.actionSymbol}</Text>
+            <Text>{group().actionSymbol}</Text>
           </TooltipView>
         </View>
       </View>
     );
   };
 
-  const renderRow = (row: PanelRow) => {
-    if (row.type === "extra") return <View class={ROW_PADDING_CLASSNAME}>{row.node}</View>;
-    if (row.type === "revert-all") {
+  const renderFile = (group: () => ChangesGroupConfig, row: () => FileRow) => {
+    const file = () => row().file;
+    const isReverting = () => {
+      const reverting = revertingOf(group());
+      return reverting.paths.has(file().path) || reverting.everything;
+    };
+    const isSelected = () => props.selectedKey === `${group().id}:${file().path}`;
+    if (untracked(alwaysTree)) {
+      const review = () => group().review;
       return (
+        <ChangesTreeFileRow
+          file={file()}
+          depth={row().depth}
+          isSelected={isSelected()}
+          onView={() => group().onViewDiff(file().path)}
+          actions={{
+            stageLabel: group().getActionLabel(file().path),
+            stageTooltip: t(group().actionSymbol === "+" ? "contextTooltips.git.stageFile" : "contextTooltips.git.unstageFile"),
+            stageIcon: group().actionSymbol === "+" ? "add" : "subtract",
+            onStage: () => group().onActionFile(file().path),
+            revert: group().showRevertActions !== false ? {
+              label: t("gitView.changes.revertFileAria", { path: file().path }),
+              tooltip: t("gitView.changes.revertFileTooltip"),
+              onRevert: () => void requestRevertFile(group(), file().path),
+              reverting: isReverting(),
+            } : null,
+            review: review() ? { reviewed: review()?.isReviewed(file().path) ?? false, onToggle: () => review()?.onToggle(file().path) } : undefined,
+          }}
+        />
+      );
+    }
+    return (
+      <ChangeRow
+        file={file()}
+        actionLabel={group().getActionLabel(file().path)}
+        actionSymbol={group().actionSymbol}
+        onAction={() => group().onActionFile(file().path)}
+        stats={(group().diffStats ?? props.diffStats)?.[group().statsScope]?.[file().path]}
+        onViewDiff={() => group().onViewDiff(file().path)}
+        onRevert={() => void requestRevertFile(group(), file().path)}
+        isReverting={isReverting()}
+        rowPaddingClassName={ROW_PADDING_CLASSNAME}
+        indentPx={row().depth * TREE_INDENT_PX}
+        actionAtStart={!isTreeView()}
+        nameOnly={isTreeView()}
+        showRevert={group().showRevertActions !== false}
+        isSelected={isSelected()}
+        isMobile={props.isMobile}
+      />
+    );
+  };
+
+  const renderRow = (read: () => PanelRow) => {
+    const initial = untracked(read);
+    if (initial.type === "extra") {
+      const extra = whileShown(initial, () => rowOfType(read(), "extra"));
+      return inPane(<View class={ROW_PADDING_CLASSNAME}>{extra().node}</View>);
+    }
+    if (initial.type === "revert-all") {
+      return inPane(
         <View class={cx("flex-row justify-end py-2", ROW_PADDING_CLASSNAME)}>
           <TooltipView tooltip={<TooltipContent sideOffset={8}><Text>{t("contextTooltips.git.discardAll")}</Text></TooltipContent>}>
             <Button
@@ -367,57 +433,19 @@ export function ChangesPanel(props: ChangesPanelProps) {
         </View>
       );
     }
-    const group = visibleGroups()[row.groupIndex];
-    if (!group) return null;
-    if (row.type === "header") return renderHeader(group, row.first);
-    if (row.type === "directory") return renderDirectory(group, row.directory, row.label, row.depth, row.key);
-    const file = row.file;
-    const reverting = revertingOf(group);
-    const isReverting = reverting.paths.has(file.path) || reverting.everything;
-    const isSelected = props.selectedKey === `${group.id}:${file.path}`;
-    if (alwaysTree()) {
-      const review = group.review;
-      return (
-        <ChangesTreeFileRow
-          file={file}
-          depth={row.depth}
-          isSelected={isSelected}
-          onView={() => group.onViewDiff(file.path)}
-          actions={{
-            stageLabel: group.getActionLabel(file.path),
-            stageTooltip: t(group.actionSymbol === "+" ? "contextTooltips.git.stageFile" : "contextTooltips.git.unstageFile"),
-            stageIcon: group.actionSymbol === "+" ? "add" : "subtract",
-            onStage: () => group.onActionFile(file.path),
-            revert: group.showRevertActions !== false ? {
-              label: t("gitView.changes.revertFileAria", { path: file.path }),
-              tooltip: t("gitView.changes.revertFileTooltip"),
-              onRevert: () => void requestRevertFile(group, file.path),
-              reverting: isReverting,
-            } : null,
-            review: review ? { reviewed: review.isReviewed(file.path), onToggle: () => review.onToggle(file.path) } : undefined,
-          }}
-        />
-      );
+    if (initial.type === "header") {
+      const row = whileShown(initial, () => rowOfType(read(), "header"));
+      const group = groupOf(row);
+      return group && inPane(renderHeader(group, () => row().first));
     }
-    return (
-      <ChangeRow
-        file={file}
-        actionLabel={group.getActionLabel(file.path)}
-        actionSymbol={group.actionSymbol}
-        onAction={() => group.onActionFile(file.path)}
-        stats={(group.diffStats ?? props.diffStats)?.[group.statsScope]?.[file.path]}
-        onViewDiff={() => group.onViewDiff(file.path)}
-        onRevert={() => void requestRevertFile(group, file.path)}
-        isReverting={isReverting}
-        rowPaddingClassName={ROW_PADDING_CLASSNAME}
-        indentPx={row.depth * indentPx()}
-        actionAtStart={!isTreeView()}
-        nameOnly={isTreeView()}
-        showRevert={group.showRevertActions !== false}
-        isSelected={isSelected}
-        isMobile={props.isMobile}
-      />
-    );
+    if (initial.type === "directory") {
+      const row = whileShown(initial, () => rowOfType(read(), "directory"));
+      const group = groupOf(row);
+      return group && renderDirectory(group, row);
+    }
+    const row = whileShown(initial, () => rowOfType(read(), "file"));
+    const group = groupOf(row);
+    return group && renderFile(group, row);
   };
 
   const indentGuides = (row: PanelRow) => {
@@ -426,7 +454,7 @@ export function ChangesPanel(props: ChangesPanelProps) {
       <View
         accessibilityElementsHidden
         class="pointer-events-none absolute inset-y-0 w-px bg-edge"
-        style={{ start: level * indentPx() + 8 }}
+        style={{ start: level * TREE_INDENT_PX + 8 }}
       />
     ));
   };
@@ -445,30 +473,35 @@ export function ChangesPanel(props: ChangesPanelProps) {
 
   const revertAllCount = () => allChangePaths().length;
 
+  const list = () => (
+    <View role="list" accessibilityLabel={t("gitView.changes.changedFilesAria")} class={alwaysTree() ? "w-full" : undefined}>
+      <Each of={rows()} key={(row) => row.key}>
+        {(row, index) => (
+          <View testID={id(`item-${index()}`)} class={cx("relative", isSpacedHeader(row()) && "mt-1")}>
+            {showDivider(rows(), index()) ? <View class="pointer-events-none absolute start-0 end-2 top-0 h-px bg-edge" /> : null}
+            {indentGuides(row())}
+            {untracked(row).type === "header" ? <View class={isSpacedHeader(row()) ? "-mt-1" : undefined}>{renderRow(row)}</View> : renderRow(row)}
+          </View>
+        )}
+      </Each>
+    </View>
+  );
+
   return [
     <View testID={props.testID} class="relative h-full min-h-0 w-full overflow-hidden">
       <ScrollableOverlay
         outerClass="min-h-0 w-full flex-1"
         memoryKey={props.memoryKey}
         memoryReady={props.memoryReady}
-        useScrollShadow={Boolean(props.scrollSurface)}
+        useScrollShadow
         scrollShadowSurfaceClass={props.scrollSurface}
         disableHorizontal={!alwaysTree()}
+        onHoveredChange={sideways.onHoveredChange}
         reserveScrollbar={false}
       >
-        <View role="list" accessibilityLabel={t("gitView.changes.changedFilesAria")} class={alwaysTree() ? "min-w-full" : undefined}>
-          {() => {
-            const list = rows();
-            return list.map((row, index) => (
-              <View testID={id(`item-${index}`)} class={cx("relative", isSpacedHeader(row) && "mt-1")}>
-                {showDivider(list, index) ? <View class="pointer-events-none absolute start-0 end-2 top-0 h-px bg-edge" /> : null}
-                {indentGuides(row)}
-                {isSpacedHeader(row) ? <View class="-mt-1">{renderRow(row)}</View> : renderRow(row)}
-              </View>
-            ));
-          }}
-        </View>
+        <If when={alwaysTree()} else={list()}><sideways.Tree>{list()}</sideways.Tree></If>
       </ScrollableOverlay>
+      <If when={alwaysTree()}><sideways.Bar fullWidth /></If>
     </View>,
     dialog,
     <Dialog open={revertAllOpen()} onOpenChange={(open) => { if (!props.isRevertingAll && !open) revertAllOpen.set(false); }}>

@@ -128,7 +128,7 @@ export function ChangeRow(props: ChangeRowProps) {
         testID={part("name")}
         tooltip={<TooltipContent><Text style={{ writingDirection: "ltr" }}>{props.file.previousPath ? `${props.file.previousPath} → ${props.file.path}` : props.file.path}</Text></TooltipContent>}
         class={`min-w-0 flex-1 truncate ${isMobile() ? PHONE_TEXT : "text-[13.5px] leading-[20px]"}`}
-        style={{ direction: "rtl", writingDirection: "auto", textAlign: getInlineStartSide(direction()) }}
+        style={{ writingDirection: "auto", textAlign: getInlineStartSide(direction()) }}
       >
         {props.file.previousPath ? <Text class="text-muted-foreground">{`${changedPathName(props.file.previousPath)} → `}</Text> : null}
         <Text class="text-foreground">{changedPathName(props.file.path)}</Text>

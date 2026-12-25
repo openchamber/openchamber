@@ -63,6 +63,29 @@ describe("ChangesPanel", () => {
     await app.waitUntil(() => probeCount(app, "changes-panel-revert-in:revertAll:5") === 1);
   });
 
+  test("the Tree view setting groups files by folder, and a folder keeps the keyboard focus as it folds and opens", async () => {
+    const flat = await openUnit("changes-panel");
+    expect(flat.count("label:Collapse directory packages/nsh/src/ui")).toBe(0);
+    const app = await openUnit("changes-panel", {}, { view: "tree" });
+    const base = "id:changes-panel-base";
+    const names = ["packages/nsh/src/ui", "dialog", "dialog.tsx", "button.tsx", "packages/ui/src/components/views/git", "ChangesPanel.tsx", "README.md"];
+    const shown = () => names.filter((name) => app.count(`${base} >> text:${name}`) > 0);
+    expect(shown()).toEqual(names);
+    for (let stop = 0; stop < 3; stop++) await app.keyboard.press("tab");
+    for (const rest of [names.filter((name) => !["dialog", "dialog.tsx", "button.tsx"].includes(name)), names]) {
+      await app.keyboard.press("enter");
+      expect(shown()).toEqual(rest);
+    }
+  });
+
+  test("a folder row on the phone has 36 pt buttons", async () => {
+    const app = await openUnit("changes-panel", {}, { view: "tree", phone: "true" });
+    const panel = "id:changes-panel-working-only";
+    const stage = app.layout(`${panel} >> label:Stage all changes in packages/ui/src/components/views/git`);
+    expect({ width: stage?.width, height: stage?.height }).toEqual({ width: 36, height: 36 });
+    expect(app.layout(`${panel} >> label:Collapse directory packages/ui/src/components/views/git`)?.height).toBe(36);
+  });
+
   test("the file list is a list named for screen readers", async () => {
     const app = await openUnit("changes-panel");
     expect(app.count("label:Changed files")).toBeGreaterThanOrEqual(1);

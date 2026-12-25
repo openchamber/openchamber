@@ -71,6 +71,7 @@ export function UnifiedWorkingChangesBodyFixture() {
           onOpenInEditor={(path, file, _data, staged) => probe(`editor:${path}:${file}:${String(staged)}`)()}
           commitSlot={commitSlot} emptySlot={emptySlot}
           isReviewed={(entry) => state.reviewed === "all" || (state.reviewed === "some" && entry.path !== firstPath && entry.path !== nestedPath) || (Boolean(focusRequest()) && entry.repository === nestedRoot)}
+          onToggleReviewed={state.wide ? (entry) => probe(`review:${entry.repository}:${entry.path}`)() : undefined}
           unreviewedOnly={unreviewedOnly()} onChangeUnreviewedOnly={(value) => { probe(`filter:${String(value)}`)(); unreviewedOnly.set(value); }}
           linesOwed={state.lineCountsPending ? new Set([workingRoot]) : undefined}
           entryActions={(entry) => ({ cachedDiff: { original: "before", modified: entry.path, contextMode: "full" as const } })}

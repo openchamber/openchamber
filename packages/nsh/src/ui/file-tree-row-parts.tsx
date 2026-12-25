@@ -128,6 +128,28 @@ export function FileTreePaneProvider(props: { value: FileTreePane | null; childr
 
 export const useFileTreePane = () => Pane();
 
+export function FileTreePaneEnd(props: { children: JSX.Element }) {
+  const pane = useFileTreePane();
+  return (
+    <View class="absolute inset-0" style={{ direction: "ltr", pointerEvents: "box-none" }}>
+      <View class={cx("sticky h-full flex-row", direction() === "rtl" ? "justify-start" : "justify-end")} style={{ left: 0, width: pane()?.width, pointerEvents: "box-none" }}>
+        {props.children}
+      </View>
+    </View>
+  );
+}
+
+export function FileTreePaneLine(props: { class?: string; children: JSX.Element }) {
+  const pane = useFileTreePane();
+  return (
+    <View class="w-full" style={{ direction: "ltr" }}>
+      <View class={cx("sticky", !pane()?.width && "w-full", props.class)} style={{ left: 0, width: pane()?.width || undefined, direction: direction() }}>
+        {props.children}
+      </View>
+    </View>
+  );
+}
+
 export function FileTreeRowEnd(props: FileTreeRowEndProps) {
   const pane = useFileTreePane();
   const rtl = () => direction() === "rtl";
@@ -163,11 +185,7 @@ export function FileTreeRowEnd(props: FileTreeRowEndProps) {
   return (
     <>
       <View class="shrink-0" style={{ width: laneWidth() }} />
-      <View class="absolute inset-0" style={{ direction: "ltr", pointerEvents: "box-none" }}>
-        <View class={cx("sticky h-full flex-row", rtl() ? "justify-start" : "justify-end")} style={{ left: 0, width: pane()?.width, pointerEvents: "box-none" }}>
-          {lane("relative", direction())}
-        </View>
-      </View>
+      <FileTreePaneEnd>{lane("relative", direction())}</FileTreePaneEnd>
     </>
   );
 }
