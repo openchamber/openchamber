@@ -69,8 +69,9 @@ const parseArgs = (argv) => {
   return options
 }
 
-// The two globals the desktop preload sets that decide the chat's own paths.
-const DESKTOP_SHELL = `window.__OPENCHAMBER_ELECTRON__ = { runtime: "electron" }; window.__OPENCHAMBER_PLATFORM__ = "darwin"`
+// What the desktop preload sets that decides the chat's own paths. Without the
+// boot outcome the opaque start-up overlay never leaves and hides every paint.
+const DESKTOP_SHELL = `window.__OPENCHAMBER_ELECTRON__ = { runtime: "electron" }; window.__OPENCHAMBER_PLATFORM__ = "darwin"; window.__OPENCHAMBER_DESKTOP_BOOT_OUTCOME__ = { target: "local", status: "ok" }`
 const modelOf = (options) => `perf/motion-wait${options.stepMs}ms-300cps`
 const GROW_MODEL = "perf/agent-20reads-20000cps"
 const LOAD_MODEL = "perf/agent-100tools-x5-300cps"
@@ -146,14 +147,19 @@ const waitForTurn = async (options, session, endsBefore) => {
 const TRACE_CATEGORIES = "devtools.timeline,disabled-by-default-devtools.timeline,disabled-by-default-v8.cpu_profiler,blink.user_timing"
 
 const startTrace = async (client) => {
-  const events = []
-  client.on("Tracing.dataCollected", ({ value }) => { for (const event of value ?? []) events.push(event) })
-  await client.send("Tracing.start", { transferMode: "ReportEvents", categories: TRACE_CATEGORIES })
+  await client.send("Tracing.start", { transferMode: "ReturnAsStream", categories: TRACE_CATEGORIES })
   return async () => {
     const done = client.once("Tracing.tracingComplete", 400_000)
     await client.send("Tracing.end")
-    await done
-    return events
+    const { stream } = await done
+    const chunks = []
+    for (let eof = false; !eof;) {
+      const chunk = await client.send("IO.read", { handle: stream, size: 8 * 1024 * 1024 })
+      chunks.push(chunk.base64Encoded ? Buffer.from(chunk.data, "base64").toString() : chunk.data)
+      eof = chunk.eof
+    }
+    await client.send("IO.close", { handle: stream })
+    return JSON.parse(chunks.join("")).traceEvents
   }
 }
 
@@ -210,6 +216,7 @@ const measureStand = async (options, output) => {
     }
     const recording = await readProbe(client)
     await writeFile(join(output, "recording.json"), JSON.stringify({ recording }))
+    await writeFile(join(output, "page.png"), Buffer.from((await client.send("Page.captureScreenshot", { format: "png" })).data, "base64"))
     await load?.stop()
     if (options.cpuThrottle > 1) await client.send("Emulation.setCPUThrottlingRate", { rate: 1 })
     const events = endTrace ? await endTrace() : null
