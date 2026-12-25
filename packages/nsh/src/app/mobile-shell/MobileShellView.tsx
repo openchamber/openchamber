@@ -223,7 +223,6 @@ export function MobileShellView(props: MobileShellViewProps) {
       case "usage": return <UsageStatsView />;
       case "scheduled": return <LiveScheduledTasksView layout="mobile" onLeave={(reason) => { leave(); if (reason === "file") openFiles(); }} />;
       case "board": return <SourceBoardHost open mobile={{
-        sessionDirectory: props.sessionId ? (props.workspaceDirectory === undefined ? props.directory : props.workspaceDirectory) : null,
         onLeave: leave,
         onClose: closeSurface,
         openChanges: () => openChanges(),

@@ -79,7 +79,7 @@ The detached window uses the same comment providers and composer address as the 
 
 The NSH desktop host keeps the board mounted after its first open and uses React's repository and tracker readers, project mapping, and reference and mutation helpers. The web test-build shell uses the same host. The NSH mobile shell mounts it in the phone layout while its full-screen board is open. The React web, Electron, VS Code, hosted mobile, and Capacitor entry points are unchanged.
 
-On phone, the board uses the session's owning project before the active-project fallback. The project picker still overrides that default. Within the session's project, absent an explicit repository choice, discovery starts at the same checkout as the phone workspace and falls back to the project root if that checkout is not Git. A separate checkout is treated as one repository so its nested paths cannot become saved choices for the project root. The project keeps its own ID and path for link lookup, actions, and stored choices. Phone omits the controls that open PR comparisons in the desktop panel because its workspace cannot display those requests.
+The board starts from the project chosen in its picker, then the active project, then the first one, on desktop and phone alike. Its repositories are searched from the project's folder, so a chat in a worktree or a nested repository does not narrow them. Opening a chat makes its project active. Phone omits the controls that open PR comparisons in the desktop panel because its workspace cannot display those requests.
 
 ### Why the body has its own keyed hook host
 

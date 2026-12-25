@@ -7,7 +7,7 @@ import { choiceForFocus, resolveBoardTab, shouldRememberAll, useBoardRepository 
 import { useBoardRevalidation } from "@/components/sourceBoard/useBoardRevalidation";
 import { useRuntimeAPIs } from "@/hooks/useRuntimeAPIs";
 import type { RepositoryReferenceKind, TrackerMappingResult } from "@/lib/api/types";
-import { normalizeProjectPath, resolveProjectForSessionDirectory } from "@/lib/projectResolution";
+import { normalizeProjectPath } from "@/lib/projectResolution";
 import { useSourceControlProvider, useSourceControlProviderRegistry } from "@/lib/source-control/providers/registry";
 import { trackerPresentation } from "@/lib/trackers/presentation";
 import { useTrackerDescriptor, useTrackerRegistry } from "@/lib/trackers/registry";
@@ -16,7 +16,6 @@ import { trackerOfSource, trackerReferenceSource, repositoryKindOfTab } from "@/
 import { currentTrackerAccountId, isTrackerConnected, refreshTrackers, useTrackerAuthEntry, useTrackerAuthStore } from "@/stores/useTrackerAuthStore";
 import { useSourceControlAuthStore } from "@/stores/useSourceControlAuthStore";
 import { useProjectsStore } from "@/stores/useProjectsStore";
-import { useIsGitRepo } from "@/stores/useGitStore";
 import { useSourceBoardChoice, useSourceBoardStore } from "@/stores/useSourceBoardStore";
 import { useUIStore } from "@/stores/useUIStore";
 import { useSessionUIStore } from "@/sync/session-ui-store";
@@ -53,7 +52,7 @@ function useTrackerMapping(provider: string | null, enabled: boolean): TrackerMa
   return loaded && loaded.scope === scope ? loaded.mapping : null;
 }
 
-function useSourceBoardScope(sessionDirectory: string | null, loadProviders: boolean) {
+function useSourceBoardScope(loadProviders: boolean) {
   const { sourceControl, trackers } = useRuntimeAPIs();
   React.useEffect(() => {
     if (!loadProviders) return;
@@ -69,27 +68,16 @@ function useSourceBoardScope(sessionDirectory: string | null, loadProviders: boo
   const activeProjectId = useProjectsStore((state) => state.activeProjectId);
   const choice = useSourceBoardChoice();
   const focusPending = useSourceBoardStore((state) => state.repositoryFocus !== null);
-  const worktrees = useSessionUIStore((state) => sessionDirectory ? state.availableWorktreesByProject : null);
-  const sessionProject = worktrees ? resolveProjectForSessionDirectory(projects, worktrees, sessionDirectory) : null;
   const project = projects.find((entry) => entry.id === choice.projectId)
-    ?? sessionProject
     ?? projects.find((entry) => entry.id === activeProjectId)
     ?? projects[0]
     ?? null;
   const projectRoot = project ? normalizeProjectPath(project.path) : null;
   const storedAll = project ? choice.allRepositoriesByProject[project.id] : undefined;
-  const storedPath = project ? choice.repositoryByProject[project.id] ?? null : null;
-  const sessionRoot = project && project.id === sessionProject?.id && !storedAll && !storedPath
-    ? normalizeProjectPath(sessionDirectory)
-    : null;
-  const sessionIsGitRepo = useIsGitRepo(sessionRoot);
-  const discoveryRoot = sessionRoot && sessionIsGitRepo !== false
-    ? sessionRoot
-    : projectRoot;
-  const repository = useBoardRepository(discoveryRoot, choiceForFocus({
-    path: storedPath,
+  const repository = useBoardRepository(projectRoot, choiceForFocus({
+    path: project ? choice.repositoryByProject[project.id] ?? null : null,
     all: storedAll,
-  }, focusPending), { underRepository: discoveryRoot === projectRoot });
+  }, focusPending));
   const rememberAll = shouldRememberAll(repository, storedAll, focusPending);
   const directory = repository.directory;
   const allRepositories = repository.all ? repository.repositories : null;
@@ -117,7 +105,7 @@ function useSourceBoardScope(sessionDirectory: string | null, loadProviders: boo
   const repositoryProvider = hasRepository ? (allRepositories || hostProvider === "none" ? null : hostProvider) : null;
   const kindDescriptor = useSourceControlProvider(repositoryProvider);
   return {
-    trackerTabs, trackersPending, projects, project, projectRoot, discoveryRoot, repository, rememberAll, directory, allRepositories,
+    trackerTabs, trackersPending, projects, project, projectRoot, repository, rememberAll, directory, allRepositories,
     hasRepository, tab, tracker, mapping, containers, containerId, repositoryProvider,
     repositoryTerm: kindDescriptor.terminology.changeRequest, repositoryDiscussions: kindDescriptor.features.discussions,
     trackerCapabilities, connectedTrackerAccounts: trackerStatus?.connected ? trackerStatus.accounts : undefined, activateTrackerAccount,
@@ -138,10 +126,10 @@ function SourceBoardActiveBinding(props: {
   return null;
 }
 
-export function SourceBoardHost(props: { open: boolean; mobile?: { sessionDirectory: string | null; onLeave: () => void; onClose: () => void; openChanges: () => void } }) {
+export function SourceBoardHost(props: { open: boolean; mobile?: { onLeave: () => void; onClose: () => void; openChanges: () => void } }) {
   const scope = useHook(() => {
     useBoardRevalidation(props.open);
-    return useSourceBoardScope(props.mobile?.sessionDirectory ?? null, Boolean(props.mobile && props.open));
+    return useSourceBoardScope(Boolean(props.mobile && props.open));
   });
   const listWidth = useHook(() => useSourceBoardStore((state) => state.listWidth));
   const repositoryKind = signal<RepositoryReferenceKind | undefined>(undefined);
@@ -203,7 +191,7 @@ export function SourceBoardHost(props: { open: boolean; mobile?: { sessionDirect
         }}
         repository={{
           status: scope().repository.status,
-          root: scope().discoveryRoot,
+          root: scope().projectRoot,
           directory: scope().directory,
           repositories: scope().repository.repositories,
           all: scope().allRepositories !== null,
