@@ -68,6 +68,7 @@ const NumberInput = React.forwardRef<HTMLInputElement, NumberInputProps>(
     const id = React.useId()
     const label = props['aria-label']
     const isFocusedRef = React.useRef(false)
+    const typedValueRef = React.useRef<number | null>(null)
     const ignoreNextClickRef = React.useRef(false)
     const swallowNextClickCleanupRef = React.useRef<(() => void) | null>(null)
 
@@ -103,9 +104,11 @@ const NumberInput = React.forwardRef<HTMLInputElement, NumberInputProps>(
     }, [])
 
     React.useEffect(() => {
-      if (deferExternalValueWhileFocused && isFocusedRef.current) {
+      // The clamped echo of what is being typed must not replace the digits typed so far.
+      if (isFocusedRef.current && (deferExternalValueWhileFocused || value === typedValueRef.current)) {
         return
       }
+      typedValueRef.current = null
       setDraft(value == null ? '' : String(value))
     }, [deferExternalValueWhileFocused, value])
 
@@ -123,10 +126,11 @@ const NumberInput = React.forwardRef<HTMLInputElement, NumberInputProps>(
     }, [baseValue])
 
     const commitValue = React.useCallback(
-      (rawValue: number) => {
+      (rawValue: number, typed = false) => {
         const clamped = clamp(rawValue, min, max)
         const normalized = normalizeToStep(clamped, step)
         committedValueRef.current = normalized
+        typedValueRef.current = typed ? normalized : null
         onValueChange(normalized)
       },
       [max, min, onValueChange, step]
@@ -173,7 +177,7 @@ const NumberInput = React.forwardRef<HTMLInputElement, NumberInputProps>(
           return
         }
 
-        commitValue(parsed)
+        commitValue(parsed, true)
       },
       [commitValue, deferExternalValueWhileFocused, onClear]
     )

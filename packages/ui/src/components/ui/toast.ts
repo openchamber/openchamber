@@ -4,6 +4,9 @@ import { isValidElement } from "react"
 import { toast as sonnerToast } from "sonner"
 import type { ExternalToast } from "sonner"
 import { copyTextToClipboard } from '@/lib/clipboard'
+import { formatMessage, useI18nStore } from '@/lib/i18n/store'
+
+const copyLabel = () => formatMessage(useI18nStore.getState().dictionary, 'chat.generatedResult.actions.copy')
 
 const copyToClipboard = async (text: string) => {
   const result = await copyTextToClipboard(text)
@@ -79,7 +82,7 @@ export const toast: AppToast = {
     return sonnerToast.error(message, {
       ...withCountdown(data),
       action: data?.action || {
-        label: 'Copy',
+        label: copyLabel(),
         onClick: () => copyToClipboard(getToastCopyText(message, data)),
       },
     })
@@ -88,7 +91,7 @@ export const toast: AppToast = {
     return sonnerToast.warning(message, {
       ...withCountdown(data),
       action: data?.action || {
-        label: 'Copy',
+        label: copyLabel(),
         onClick: () => copyToClipboard(getToastCopyText(message, data)),
       },
     })

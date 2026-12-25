@@ -140,6 +140,7 @@ export const useScrollShadow = (
       resizeObserver?.disconnect();
       mutationObserver?.disconnect();
       clearScrollShadowAttributes(el);
+      appliedRef.current = { initialized: false, before: false, after: false };
     };
   }, [checkOverflow, elementRef, observeMutations]);
 };

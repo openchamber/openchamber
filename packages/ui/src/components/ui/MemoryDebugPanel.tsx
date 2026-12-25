@@ -41,13 +41,12 @@ const formatDuration = (durationMs: number): string => {
   }
 
   const seconds = durationMs / 1000;
-  if (seconds < 60) {
+  if (seconds < 59.95) {
     return `${seconds.toFixed(1)}s`;
   }
 
-  const minutes = Math.floor(seconds / 60);
-  const remainderSeconds = Math.round(seconds % 60);
-  return `${minutes}m ${remainderSeconds}s`;
+  const wholeSeconds = Math.round(seconds);
+  return `${Math.floor(wholeSeconds / 60)}m ${wholeSeconds % 60}s`;
 };
 
 const formatSeconds = (durationMs: number): string => `${(durationMs / 1000).toFixed(2)} s`;

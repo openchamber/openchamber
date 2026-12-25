@@ -64,10 +64,6 @@ const JsonTreeView = React.memo(function JsonTreeView({
     );
   }
 
-  if (parsedData === null) {
-    return null;
-  }
-
   return (
     <div className={cn('flex min-h-0 flex-col', className)}>
       <div className="flex shrink-0 items-center gap-1 border-b border-[var(--interactive-border)] px-2 py-1">

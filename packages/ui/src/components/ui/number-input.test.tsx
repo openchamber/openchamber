@@ -517,6 +517,18 @@ describe("NumberInput rapid-click stepper", () => {
     });
   });
 
+  test("typing toward a value above the minimum keeps the digits typed so far", () => {
+    withHandle({ initialValue: 100, min: 50, max: 200, step: 1 }, (handle) => {
+      handle.focusInput();
+      for (const typed of ["1", "12", "120"]) {
+        handle.typeInput(typed);
+        handle.rerenderWith(lastCommit(handle));
+        expect(handle.getInputValue()).toBe(typed);
+      }
+      expect(lastCommit(handle)).toBe(120);
+    });
+  });
+
   test("typed-then-stepper uses the typed base (post-fix contract)", () => {
     // Regression: handleBlur used to call onValueChange directly without
     // updating committedValueRef, so a typed value followed by a stepper
