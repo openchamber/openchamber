@@ -5,7 +5,6 @@ import { toast } from '@/components/ui';
 import { BusyDots } from '@/components/ui/busy-dots';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
-import { Textarea } from '@/components/ui/textarea';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { useI18n } from '@/lib/i18n';
 import type { ToolPart } from '@/lib/opencode/model';
@@ -22,6 +21,7 @@ import {
 } from '@/lib/share-pages/api';
 import { useOpenSharedPage } from './pageRoute';
 import { useRenderPageHtml, useRenderPageHtmlInDirectory } from '../message/parts/renderPageImages';
+import { ProseTextarea } from '../uiBlocks/ProseField';
 import { readSentPageSource, type SentPageSource } from './sent/readSentPageSource';
 import { RecipientRow } from './RecipientRow';
 import { buildSharePageDocument, sharePageContent, type SharedPage } from './shareDocument';
@@ -148,7 +148,7 @@ function MessageDraft({ part, group, onGroup, onTurnedOff, children }: {
   };
   return (
     <>
-      <Textarea
+      <ProseTextarea
         className="mt-2"
         value={text}
         rows={4}

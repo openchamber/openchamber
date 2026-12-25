@@ -471,6 +471,33 @@ test('an open workflow question renders its markdown and keeps its line breaks',
     expect(host.textContent).not.toContain('| Verdict | Reason |');
 });
 
+test('the fields of a workflow question are corrected by the keyboard on a phone only', async () => {
+    const run: WorkflowRun = {
+        ...runOf('asking'),
+        state: 'waiting',
+        questions: [
+            { key: 'open', phase: null, askedAt: 1, question: 'Which files first?', choices: null },
+            { key: 'pick', phase: null, askedAt: 2, question: 'Run the report?', choices: ['Run it', 'Skip it'] },
+        ],
+    };
+    const keyboards = () => Array.from(host.querySelectorAll('input'), (field) => (
+        ['aria-label', 'autocorrect', 'autocapitalize', 'spellcheck'].map((name) => field.getAttribute(name))
+    ));
+    useUIStore.setState({ isMobile: false });
+    await act(async () => root.render(<ParityProviders sessionId={sessionId} directory={directory}>
+        <WorkflowQuestionBlock run={run} />
+    </ParityProviders>));
+    expect(keyboards()).toEqual([
+        ['Your answer', 'off', 'off', 'false'],
+        ['Add a note (optional)', 'off', 'off', 'false'],
+    ]);
+    await act(async () => useUIStore.setState({ isMobile: true }));
+    expect(keyboards()).toEqual([
+        ['Your answer', 'on', 'sentences', 'true'],
+        ['Add a note (optional)', 'on', 'sentences', 'true'],
+    ]);
+});
+
 test('opening a run brings the panel back to its question view, even on the run already shown', async () => {
     const { openWorkflowRunInPanel } = await import('@/lib/workflows/panel');
     seedRuns([{ ...runOf('asking'), state: 'waiting' }]);

@@ -1,10 +1,10 @@
 import React from 'react';
 
 import { MarkdownContent } from '@/components/chat/MarkdownRenderer';
+import { ProseTextarea } from '@/components/chat/uiBlocks/ProseField';
 import { Icon } from '@/components/icon/Icon';
 import type { IconName } from '@/components/icon/icons';
 import { Button } from '@/components/ui/button';
-import { Textarea } from '@/components/ui/textarea';
 import { useI18n } from '@/lib/i18n';
 import type { JsonValue } from '@/lib/opencode/model';
 import { MAX_REPLY_LENGTH, messageAnswer, messageAnswerSchema, planAnswer, planAnswerSchema, planSummaryText, type PlanComments } from './authoredAnswers';
@@ -84,7 +84,7 @@ export function MessageSharePage({ title, text, sent, send }: { title: string; t
         <section className="flex flex-col gap-2">
           <label className="flex flex-col gap-1.5">
             <span className="typography-ui-label text-foreground">{t('shareDocument.message.replyLabel')}</span>
-            <Textarea
+            <ProseTextarea
               value={reply}
               rows={4}
               maxLength={MAX_REPLY_LENGTH}
@@ -157,7 +157,7 @@ function PlanStep({ step, number, comment, editable, onComment }: {
       </div>
       {step.detail ? <MarkdownContent content={step.detail} mode="static" settled directory="" className="text-muted-foreground" /> : null}
       {editable && (open || comment) ? (
-        <Textarea
+        <ProseTextarea
           value={comment}
           rows={2}
           maxLength={2_000}
