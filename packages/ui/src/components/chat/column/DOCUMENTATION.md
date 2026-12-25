@@ -197,9 +197,16 @@ A shared zero-height anchor on the slot's top edge makes the status row and scro
 
 A fixed minimum reserve keeps the transcript end stationary when the status row appears a commit after opening. Measurement only extends that reserve and includes the external 8 px margin that the node's box omits.
 
-### Why a hidden desktop timeline is skipped and not taken out of layout
+### Why a hidden desktop timeline is only clipped
 
-A retained timeline returns in the frame of the press only if it is already laid out. `display: none`, which React puts on a hidden `Activity`, drops the layout of thousands of nodes. `RetainedTranscriptBox` (with `useKeptLayout`) therefore hides the entry with `content-visibility: hidden` and takes React's inline `display: none !important` off the entry and off every portal inside it. Leaving the portals hidden made the timeline shorter, and the text jumped by the height of its code blocks once the column caught up. The reveal gate does not hide a timeline the press already showed (`data-previewed`).
+A retained timeline returns in the frame of the press only if it is already laid out. `display: none`, which React puts on a hidden `Activity`, drops the layout of thousands of nodes. `RetainedTranscriptBox` (with `useKeptLayout`) therefore clips the entry away and takes React's inline `display: none !important` off the entry and off every portal inside it. It does so in an insertion effect, before any layout effect can read the page, and then keeps React from setting it on that node again: one read in between rebuilt the whole timeline and its accessibility nodes. Leaving the portals hidden made the timeline shorter, and the text jumped by the height of its code blocks once the column caught up. The reveal gate does not hide a timeline the press already showed (`data-previewed`).
+
+`content-visibility: hidden` would also skip style, layout and animations, but with an accessibility client attached (a screen reader, or launchers and window managers on macOS) changing it, `inert` or `aria-hidden` serializes the whole timeline again: 260 to 400 ms for 1300 elements at CPU throttle 4, against 3 ms for the clip or `aria-busy` on the box. `useWithdrawnChat` therefore depends on who pressed:
+
+- With the pointer or an app shortcut, the timeline being left is clipped and marked `aria-busy`, and stays in the tree, so going back changes nothing there. It gets `aria-hidden` after 30 seconds, once the reader has not touched the app for a second. A timeline that returns from that state loses `aria-hidden` in the first calm moment after 300 ms, within 3 seconds at most, or at once when focus enters it.
+- A press without the pointer (Enter on a row, or a screen reader's press, both a click with `detail` 0) changes `aria-hidden` of both timelines in the same frame.
+
+A hidden timeline is out of reach at once in either case: the clip takes no clicks, focus inside it is dropped, and it turns `inert` right before a key that would reach its text (Tab, select all, find in page). A drag or the Edit menu can still select across it, so a copy whose selection spans it first gives it `user-select: none`. Doing that when a selection starts would restyle every hidden timeline. `inert` is not set earlier because it also restyles every element. After three seconds a hidden timeline gets a fixed width, so resizing a panel does not lay it out, and its animations pause.
 
 A press shows a retained timeline before its column opens, in the place the column would give it. Three cases:
 
@@ -207,7 +214,7 @@ A press shows a retained timeline before its column opens, in the place the colu
 - The session wrote something. A hidden `Activity` runs no layout or passive effects, so `useTranscriptUpkeep` renders the latest messages into it every 1.5 s while its record is behind, for the four most recent timelines. An insertion effect, which still runs there, queues the rows for idle time (`useHiddenRows`), and `placeOnEntry` puts the timeline at an unread reply, the remembered place or the end, and builds the rows in view. The press then shows it as it is.
 - The timeline is behind, for example because the upkeep has not run yet, or a reply finished after the last upkeep (`idle` in `TranscriptVersion`), which moves the place the chat opens at. The row is highlighted first. In the next task the timeline becomes active outside its column (`ShownEarlyContext`), takes the missing rows and its place, and only then the column opens. Its list connects only after its scroller mounts, so `useEarlyPlacement` places it when the list registers.
 
-`SessionTranscript` reads the session itself in the last two cases and drops the column's callbacks and refs, since the column still belongs to another session. `placeOnEntry` must agree with the entry effect of `useChatTimelineScroll`; if they differ, the text jumps when the column opens.
+`SessionTranscript` reads the session itself in the last two cases and drops the column's callbacks and refs, since the column still belongs to another session. `placeOnEntry` must agree with the entry effect of `useChatTimelineScroll`; if they differ, the text jumps when the column opens. One difference is expected: a reply can end between the press and the entry, and the column would then open at its start. A timeline shown at its end is therefore marked (`markShownAtEnd`), and the entry leaves it there.
 
 ### Why settle geometry before reveal and not fade an unsettled timeline
 

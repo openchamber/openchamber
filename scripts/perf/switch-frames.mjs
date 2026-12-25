@@ -76,7 +76,9 @@ const PAGE_PROBE = `(() => {
     return value
   }
   const main = () => document.querySelector('[data-chat-column="main"]')
-  const scroller = () => [...(main()?.querySelectorAll('[data-transcript]') ?? [])].find((el) => el.checkVisibility()) ?? null
+  // A chat just left is only clipped until it leaves the accessibility tree.
+  const shows = (el) => el.checkVisibility() && !el.closest('[style*="clip-path"]')
+  const scroller = () => [...(main()?.querySelectorAll('[data-transcript]') ?? [])].find((el) => shows(el)) ?? null
   // Rows painted inside the chat viewport, top to bottom.
   const painted = () => {
     const node = scroller()
@@ -99,7 +101,7 @@ const PAGE_PROBE = `(() => {
   const emptyBecause = () => {
     const transcripts = [...(main()?.querySelectorAll('[data-transcript]') ?? [])]
     const node = scroller()
-    return { transcripts: transcripts.length, visible: transcripts.filter((el) => el.checkVisibility()).length, opacity: node && visibleOpacity(node), height: node?.scrollHeight ?? null, top: node?.scrollTop ?? null, rows: node?.querySelectorAll('[data-message-id]').length ?? null, reveal: document.querySelector('[data-timeline-reveal]')?.getAttribute('data-timeline-reveal') ?? null }
+    return { transcripts: transcripts.length, visible: transcripts.filter(shows).length, opacity: node && visibleOpacity(node), height: node?.scrollHeight ?? null, top: node?.scrollTop ?? null, rows: node?.querySelectorAll('[data-message-id]').length ?? null, reveal: document.querySelector('[data-timeline-reveal]')?.getAttribute('data-timeline-reveal') ?? null }
   }
   const current = () => document.querySelector('[data-session-row][aria-current="page"]')?.getAttribute('data-session-row') ?? null
   const state = { run: null, foreign: 0, expected: false }
