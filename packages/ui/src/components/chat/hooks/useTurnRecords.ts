@@ -41,13 +41,6 @@ export const useTurnRecords = (
         waitingTurnsRef.current = NO_TURNS;
     }
 
-    React.useEffect(() => {
-        previousProjectionRef.current = null;
-        staticTurnsRef.current = [];
-        streamingTurnRef.current = undefined;
-        waitingTurnsRef.current = NO_TURNS;
-    }, [options.sessionKey, options.showTurnChangedFiles]);
-
     const projection = React.useMemo(() => {
         const sessionKey = options.sessionKey ?? '';
         const cacheKey = buildProjectionCacheKey(

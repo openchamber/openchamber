@@ -75,6 +75,17 @@ const readCachedSessionMessageRecordsSnapshot = (
   return cached
 }
 
+const readLatestSessionMessageRecordsSnapshot = (
+  store: StoreApi<DirectoryStore>,
+  sessionID: string,
+): SessionMessageRecordsSnapshot | undefined => {
+  let latest: SessionMessageRecordsSnapshot | undefined
+  for (const snapshot of sessionMessageRecordsCache.get(store)?.values() ?? []) {
+    if (snapshot.sessionID === sessionID) latest = snapshot
+  }
+  return latest
+}
+
 const rememberSessionMessageRecordsSnapshot = (
   store: StoreApi<DirectoryStore>,
   snapshot: SessionMessageRecordsSnapshot,
@@ -295,13 +306,13 @@ export function readSessionMessageRecordsSnapshot(
   const previousSnapshot = sameSession
     ? current
     : readCachedSessionMessageRecordsSnapshot(store, sessionID, suspendPartUpdates, suspendedPartUpdatesMessageID)
-  const nextSnapshot = buildSessionMessageRecordsSnapshot(
-    state,
-    sessionID,
-    previousSnapshot,
-    suspendPartUpdates,
-    suspendedPartUpdatesMessageID,
-  )
+  const nextSnapshot = previousSnapshot
+    ? buildSessionMessageRecordsSnapshot(state, sessionID, previousSnapshot, suspendPartUpdates, suspendedPartUpdatesMessageID)
+    : {
+        ...buildSessionMessageRecordsSnapshot(state, sessionID, readLatestSessionMessageRecordsSnapshot(store, sessionID)),
+        suspendPartUpdates,
+        suspendedPartUpdatesMessageID,
+      }
   rememberSessionMessageRecordsSnapshot(store, nextSnapshot)
   return nextSnapshot
 }
