@@ -350,12 +350,6 @@ focused test command; the coordinator runs the two all-folder checks.
 
 Run these once on the combined wave, after workers stop editing.
 
-Knip 5.80 applies `.gitignore` patterns to absolute package-export globs.
-A checkout below a directory named `.local` can therefore lose TypeScript
-importers through the `*.local` ignore pattern and report live JavaScript
-exports as unused. Validate the identical diff in a checkout outside `.local`;
-keep those exports and the dead-code rules intact.
-
 ```sh
 bun run --cwd packages/web test
 bun run --cwd packages/vscode type-check
