@@ -1,0 +1,322 @@
+diff --git a/crates/nsh-engine/src/lib.rs b/crates/nsh-engine/src/lib.rs
+index 403255e..54bd8ba 100644
+--- a/crates/nsh-engine/src/lib.rs
++++ b/crates/nsh-engine/src/lib.rs
+@@ -138,16 +138,19 @@ const IDLE_GC_QUIET: Duration = Duration::from_millis(300);
+ const IDLE_GC_LONGEST: Duration = Duration::from_secs(5);
+ 
+ /// The longest time between idle collections while display frames come
+-/// one after another (an animation, a frame callback every frame): a
+-/// collection there costs frames, one per [frame budget] it takes, so it
+-/// waits for the frames to stop (then [`IDLE_GC_QUIET`]) up to this long.
++/// one after another (an animation, a frame callback every frame) or a
++/// view scrolls: a collection there costs frames, one per [frame budget]
++/// it takes, or leaves a list without the rows that come into view, so it
++/// waits for the motion to stop (then [`IDLE_GC_QUIET`]) up to this long,
++/// counted from the first change that left something to collect.
+ /// Detached subtrees keep their views until then.
+ ///
+ /// [frame budget]: nsh_core::time::FRAME
+ const IDLE_GC_LONGEST_ANIMATING: Duration = Duration::from_secs(30);
+ 
+-/// How long after a display frame frames still count as continuous: a few
+-/// frames at 60 Hz, so a frame skipped under load does not end it.
++/// How long after a display frame or a scroll the motion still counts as
++/// continuous: a few frames at 60 Hz, so a frame skipped under load does
++/// not end it.
+ const ANIMATING_GAP: Duration = Duration::from_millis(100);
+ 
+ /// How long the loop goes on taking messages already queued before it turns
+@@ -2550,7 +2553,8 @@ fn drive<M: TextEngine + 'static>(driver: &mut Driver<M>, rx: &Receiver<Message>
+             },
+         };
+         let running = with_autorelease_pool(|| {
+-            let started = driver.state.perf.is_some().then(Instant::now);
++            let began = Instant::now();
++            let started = driver.state.perf.is_some().then_some(began);
+             if let Some(message) = message {
+                 let until = Instant::now() + COALESCE_LONGEST;
+                 if !driver.handle(message, rx) {
+@@ -2566,12 +2570,16 @@ fn drive<M: TextEngine + 'static>(driver: &mut Driver<M>, rx: &Receiver<Message>
+                     }
+                 }
+             }
++            // Read before the turn: one that takes long is still part of the
++            // motion that asked for it.
++            let moving = (driver.last_motion.is_some_and(|at| at >= began) || driver.in_motion())
++                && driver.gc_waits_since().elapsed() < IDLE_GC_LONGEST_ANIMATING;
+             driver.turn();
+             driver.state.record_perf(started);
+             driver.read_perf_stats();
+             // A quiet moment collects only with nothing queued; a queue that
+             // never empties still collects once the longest wait is over.
+-            if rx.is_empty() || driver.collection_overdue() {
++            if !moving && (rx.is_empty() || driver.collection_overdue()) {
+                 driver.collect_if_idle();
+             }
+             true
+@@ -2837,9 +2845,9 @@ struct Driver<M: TextEngine + 'static> {
+     /// When a message or a due timer last gave the engine work
+     /// ([`IDLE_GC_QUIET`]).
+     last_active: Instant,
+-    /// When the platform's last display frame ran on the engine
+-    /// ([`IDLE_GC_LONGEST_ANIMATING`]).
+-    last_display_frame: Option<Instant>,
++    /// When the platform's last display frame ran on the engine, or a view
++    /// last scrolled ([`IDLE_GC_LONGEST_ANIMATING`]).
++    last_motion: Option<Instant>,
+     /// The queue of the JS calls Rust posts: its notify wakes the engine,
+     /// as the core's task notify does ([`LocalEngine::set_wake`]).
+     posts: nsh_core::element::Posts,
+@@ -3137,7 +3145,7 @@ impl<M: TextEngine + 'static> Driver<M> {
+             perf: None,
+             perf_stats_at: None,
+             perf_commit: perf::CommitTiming::default(),
+-            nodes_changed_since_gc: false,
++            nodes_changed_since_gc: None,
+             hot: Vec::new(),
+             scroll_events: FxHashMap::default(),
+             touch_move: None,
+@@ -3189,7 +3197,7 @@ impl<M: TextEngine + 'static> Driver<M> {
+             last_gc: Instant::now(),
+             last_memory: Instant::now(),
+             last_active: Instant::now(),
+-            last_display_frame: None,
++            last_motion: None,
+             posts: posts.clone(),
+             clock: config.clock.clone(),
+             context: config.context.clone(),
+@@ -3319,8 +3327,8 @@ impl<M: TextEngine + 'static> Driver<M> {
+     /// (on the system's clock; a manual one moves only when told), or the
+     /// idle collection (the system's time, whatever the clock).
+     fn deadline(&self) -> Option<Instant> {
+-        let gc_deadline =
+-            (self.script.is_some() && self.state.nodes_changed_since_gc).then(|| self.next_gc());
++        let gc_deadline = (self.script.is_some() && self.state.nodes_changed_since_gc.is_some())
++            .then(|| self.next_gc());
+         let due = if self.clock.is_manual() {
+             None
+         } else {
+@@ -3388,8 +3396,8 @@ impl<M: TextEngine + 'static> Driver<M> {
+     /// Handles one message; false on shutdown.
+     fn handle(&mut self, message: Message, rx: &Receiver<Message>) -> bool {
+         self.last_active = Instant::now();
+-        if matches!(message, Message::Frame) {
+-            self.last_display_frame = Some(self.last_active);
++        if matches!(message, Message::Frame | Message::Scroll(..)) {
++            self.last_motion = Some(self.last_active);
+         }
+         match message {
+             Message::ShaderPipelineRefused(id, revision)
+@@ -3766,22 +3774,34 @@ impl<M: TextEngine + 'static> Driver<M> {
+ 
+     /// When the next idle collection may run: a second after the last, once
+     /// the engine has been quiet for [`IDLE_GC_QUIET`] (or at the latest
+-    /// [`IDLE_GC_LONGEST`] after the last, [`IDLE_GC_LONGEST_ANIMATING`]
+-    /// while display frames come one after another).
++    /// [`IDLE_GC_LONGEST`] after the first change since
++    /// ([`Self::gc_waits_since`]), [`IDLE_GC_LONGEST_ANIMATING`] while display frames come one after another or a view scrolls).
+     fn next_gc(&self) -> Instant {
+         let longest = self.gc_longest();
+-        let quiet = (self.last_active + IDLE_GC_QUIET).min(self.last_gc + longest);
++        let quiet = (self.last_active + IDLE_GC_QUIET).min(self.gc_waits_since() + longest);
+         (self.last_gc + IDLE_GC_INTERVAL).max(quiet)
+     }
+ 
++    /// From when the longest wait counts: the last collection, or the first
++    /// commit after it that left something to collect. After a long rest a
++    /// scroll's first rows would otherwise find the wait over.
++    fn gc_waits_since(&self) -> Instant {
++        self.state
++            .nodes_changed_since_gc
++            .map_or(self.last_gc, |at| at.max(self.last_gc))
++    }
++
++    /// Whether display frames come one after another or a view scrolls.
++    fn in_motion(&self) -> bool {
++        self.last_motion
++            .is_some_and(|at| at.elapsed() < ANIMATING_GAP)
++    }
++
+     /// The longest wait between idle collections now: [`IDLE_GC_LONGEST`],
+     /// or [`IDLE_GC_LONGEST_ANIMATING`] while display frames come one after
+-    /// another.
++    /// another or a view scrolls.
+     fn gc_longest(&self) -> Duration {
+-        let animating = self
+-            .last_display_frame
+-            .is_some_and(|at| at.elapsed() < ANIMATING_GAP);
+-        if animating {
++        if self.in_motion() {
+             IDLE_GC_LONGEST_ANIMATING
+         } else {
+             IDLE_GC_LONGEST
+@@ -3793,7 +3813,7 @@ impl<M: TextEngine + 'static> Driver<M> {
+     /// moment waits for an empty queue, and a queue that never empties
+     /// would otherwise never collect.
+     fn collection_overdue(&self) -> bool {
+-        self.last_gc.elapsed() >= self.gc_longest()
++        self.gc_waits_since().elapsed() >= self.gc_longest()
+     }
+ 
+     /// Collects cycles when the engine has been idle long enough after
+@@ -3802,7 +3822,7 @@ impl<M: TextEngine + 'static> Driver<M> {
+         let Some(script) = &self.script else {
+             return;
+         };
+-        if !self.state.nodes_changed_since_gc || Instant::now() < self.next_gc() {
++        if self.state.nodes_changed_since_gc.is_none() || Instant::now() < self.next_gc() {
+             return;
+         }
+         let start = (self.state.trace || self.state.perf.is_some()).then(Instant::now);
+@@ -3819,7 +3839,7 @@ impl<M: TextEngine + 'static> Driver<M> {
+         // Read here, when the heap was just walked and nothing waits.
+         self.read_memory();
+         self.last_gc = Instant::now();
+-        self.state.nodes_changed_since_gc = false;
++        self.state.nodes_changed_since_gc = None;
+         let batch = self.state.commit(self.script.as_ref());
+         self.state.submit_mount(&*self.sink, batch);
+         self.state.run_on_main_thread(&*self.sink);
+@@ -3944,10 +3964,10 @@ struct State<M: TextEngine> {
+     /// The core's share of the wake-up being measured (`layout`, `ops`,
+     /// `items`; `js` is the rest of the wake-up).
+     perf_commit: perf::CommitTiming,
+-    /// Whether a commit since the last idle collection made or detached
+-    /// nodes ([`changes_nodes`]): only then can JS hold node cycles that
+-    /// wait for the collector to free their views.
+-    nodes_changed_since_gc: bool,
++    /// When a commit first made or detached nodes ([`changes_nodes`]) since
++    /// the last idle collection, if one did: only then can JS hold node
++    /// cycles that wait for the collector to free their views.
++    nodes_changed_since_gc: Option<Instant>,
+     /// The embedding app's channel: its URL handler sees the app's URLs
+     /// first.
+     host: HostChannel,
+@@ -4853,7 +4873,9 @@ impl<M: TextEngine> State<M> {
+             // for Rust classes.
+             let mut ops = self.ops.drain(..);
+             while let Some(op) = ops.next() {
+-                self.nodes_changed_since_gc |= changes_nodes(&op);
++                if self.nodes_changed_since_gc.is_none() && changes_nodes(&op) {
++                    self.nodes_changed_since_gc = Some(Instant::now());
++                }
+                 match self.core.apply(op) {
+                     Ok(()) => {}
+                     Err(err) if err.is_fatal() => {
+diff --git a/crates/nsh-engine/tests/engine/idle_gc.rs b/crates/nsh-engine/tests/engine/idle_gc.rs
+index 33f1471..836161a 100644
+--- a/crates/nsh-engine/tests/engine/idle_gc.rs
++++ b/crates/nsh-engine/tests/engine/idle_gc.rs
+@@ -7,7 +7,10 @@ use std::{
+ };
+ 
+ use crossbeam_channel::Receiver;
+-use nsh_core::{ApproxTextEngine, EventKind, EventPayload, MountBatch, MountItem};
++use nsh_core::{
++    ApproxTextEngine, EventKind, EventPayload, MountBatch, MountItem, ViewKind,
++    geometry::{point, px},
++};
+ use nsh_engine::{Bundle, Engine, EngineConfig, perf::PerfMonitor};
+ 
+ use crate::ChannelSink;
+@@ -170,3 +173,99 @@ mount(() => (
+         .count();
+     assert!(deleted >= 20, "the subtree's views are deleted: {deleted}");
+ }
++
++#[test]
++fn a_collection_waits_for_a_scroll_to_stop() {
++    // Nodes come and go all the time, as the rows of a scrolled list do.
++    let (engine, rx, monitor) = start("scroll", &rows("true"));
++    let scroll = scroll_view(&rx);
++    scroll_for(&engine, &rx, scroll, Duration::from_secs(7));
++    assert_eq!(monitor.snapshot().gc.count, 0, "no collection in a scroll");
++
++    // At rest the longest wait has passed, so it runs right away although
++    // the interval never leaves the engine quiet.
++    wait_for(&rx, Duration::from_secs(2), || {
++        monitor.snapshot().gc.count > 0
++    });
++}
++
++#[test]
++fn a_scroll_after_a_long_rest_is_not_met_by_a_collection() {
++    // Rows come and go only once the view has scrolled.
++    let (engine, rx, monitor) = start("rest", &rows("moved()"));
++    let scroll = scroll_view(&rx);
++    wait_for(&rx, Duration::from_secs(10), || {
++        monitor.snapshot().gc.count > 0
++    });
++    // Longer than the longest wait, with nothing to collect.
++    drain_for(&rx, Duration::from_secs(31));
++    let before = monitor.snapshot().gc.count;
++    scroll_for(&engine, &rx, scroll, Duration::from_secs(3));
++    assert_eq!(
++        monitor.snapshot().gc.count,
++        before,
++        "no collection in a scroll"
++    );
++}
++
++/// A scroll view whose row comes and goes every 100 ms while `on` holds;
++/// every other one takes longer to build than frames may be apart.
++fn rows(on: &str) -> String {
++    r#"import { mount, Scroll, signal, Text, View } from "nsh";
++const tick = signal(0);
++const moved = signal(false);
++setInterval(() => {
++  if (!(ON)) return;
++  const end = Date.now() + (tick() % 2) * 150;
++  while (Date.now() < end) {}
++  tick.set(tick() + 1);
++}, 100);
++mount(() => (
++  <Scroll height={100} onScroll={() => moved.set(true)}>
++    <View height={9000}>{tick() % 2 === 0 && <Text>row</Text>}</View>
++  </Scroll>
++));
++"#
++    .replace("ON", on)
++}
++
++fn scroll_view(rx: &Receiver<MountBatch>) -> nsh_core::NodeId {
++    rx.recv_timeout(Duration::from_secs(5))
++        .expect("first frame")
++        .items
++        .iter()
++        .find_map(|i| match i {
++            MountItem::Create {
++                id,
++                kind: ViewKind::Scroll,
++            } => Some(*id),
++            _ => None,
++        })
++        .expect("a scroll view")
++}
++
++/// Takes the batches until `wait` is over, however many come.
++fn drain_for(rx: &Receiver<MountBatch>, wait: Duration) {
++    let end = Instant::now() + wait;
++    while let Some(left) = end.checked_duration_since(Instant::now()) {
++        let _ = rx.recv_timeout(left);
++    }
++}
++
++/// Scrolls a little at every frame, for `time`.
++fn scroll_for(
++    engine: &Engine,
++    rx: &Receiver<MountBatch>,
++    scroll: nsh_core::NodeId,
++    time: Duration,
++) {
++    let end = Instant::now() + time;
++    let mut offset = 0.0;
++    while Instant::now() < end {
++        offset += 5.0;
++        engine
++            .control()
++            .scroll(scroll, point(px(0.0), px(offset)), u32::MAX);
++        drain_for(rx, Duration::from_millis(16));
++    }
++}
