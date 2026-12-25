@@ -58,6 +58,7 @@ import { ShortcutBridge } from "../../host/shortcut-bridge";
 import { currentTitleBar, titleBarChrome, windowControlsSide, windowDragEnabled } from "../../host/title-bar";
 import { setChatCovered } from "../../ported/components/layout/rightSlot";
 import { nativeSidebarLists } from "../../ported/components/session/sidebar/nativeSidebarLists";
+import { browserSurfaceOffered } from "../../lib/browser/preview-availability";
 import { t } from "../../lib/i18n";
 import { memo, select, snapshot, track } from "../../state/bind";
 import { useHook } from "../../state/hooks/use-hook";
@@ -112,6 +113,7 @@ import { CommentsProvider } from "../comments/CommentsProvider";
 import { createKeptPanes, KeptPanesContext, KeptPanesOwner } from "../context-panel/kept-panes";
 import { loadSurface } from "../load-surface";
 import { GlobalShortcuts } from "./global-shortcuts";
+import { NumberShortcuts } from "./number-shortcuts";
 import { OverviewHost } from "./overview";
 import { useProjectActionsRunner } from "./project-actions";
 import { shellProjectActions } from "./project-actions-runner";
@@ -315,6 +317,7 @@ export function AppShell(props: AppShellProps) {
     get panelState() { return panelState(); },
     get railOrder() { return railOrder(); },
     get hiddenSurfaces() { return hiddenSurfaces(); },
+    browserOffered: browserSurfaceOffered,
     get changedFilesCount() { return changedFilesCount(); },
     get sourceControlConnected() { return sourceControlConnected(); },
     get trackerDescriptor() { return trackerDescriptor(); },
@@ -482,6 +485,7 @@ export function AppShell(props: AppShellProps) {
     >
       {isMobile() ? null : <ShortcutBridge />}
       {isMobile() ? null : <GlobalShortcuts />}
+      {isMobile() ? null : <NumberShortcuts rail={railProps} />}
       {projectActionsDialogOpen() ? <ProjectActionsDialog runner={actionRunner()} runStartedByAgentByActionId={actionAgentBadges()} /> : null}
       <SharedTrustConfirmHost />
       <ErrorBoundary><AccountConsentHost testID={part(props.testID, "account-consent")} /></ErrorBoundary>

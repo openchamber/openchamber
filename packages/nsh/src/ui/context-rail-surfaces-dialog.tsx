@@ -16,6 +16,7 @@ export type ContextRailSurfacesDialogProps = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   guestSurfaces?: readonly ContextSurfaceDescriptor[];
+  browserOffered?: boolean;
   sheet?: boolean;
   testID?: string;
 };
@@ -25,7 +26,7 @@ export function ContextRailSurfacesDialog(props: ContextRailSurfacesDialogProps)
   const hidden = select(useUIStore, (state) => state.contextRailHiddenSurfaces);
   const workflowsAvailable = select(useUIStore, selectWorkflowsSurfaceAvailable);
   const surfaces = computed(() => sortContextSurfaces(order(), props.guestSurfaces)
-    .filter((surface) => workflowsAvailable() || surface.id !== "workflows"));
+    .filter((surface) => (workflowsAvailable() || surface.id !== "workflows") && (props.browserOffered !== false || surface.id !== "browser")));
   const items = computed(() => surfaces().map((surface, index, list) => ({
     id: surface.id,
     label: surface.label ?? template(surface.labelKey),
@@ -83,7 +84,7 @@ export function ContextRailSurfacesDialog(props: ContextRailSurfacesDialogProps)
             dragInstructions={t("contextRail.configure.dragInstructions")}
             onDraggingChange={(next: boolean) => dragging.set(next)}
           />
-          {hidden().length > 0 ? (
+          {hidden().some((id) => props.browserOffered !== false || id !== "browser") ? (
             <View testID={id("footer")} class="flex-row items-center justify-between border-t border-border pt-3">
               {noneVisible() ? (
                 <Text testID={id("warning")} class="min-w-0 shrink text-xs leading-4 text-destructive">

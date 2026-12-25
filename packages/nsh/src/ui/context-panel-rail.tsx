@@ -42,6 +42,7 @@ export type ContextPanelRailProps = {
   panelState?: ZonedPanel<RailTab>;
   railOrder?: readonly string[];
   hiddenSurfaces?: readonly string[];
+  browserOffered?: boolean;
   isVSCode?: boolean;
   sourceControlConnected?: boolean;
   workflowsShown?: boolean;
@@ -195,6 +196,19 @@ function ContextPanelRailItem(props: RailItemProps) {
   );
 }
 
+export const contextRailSurfaces = (props: ContextPanelRailProps): ContextSurfaceDescriptor[] => getVisibleContextRailSurfaces({
+  railOrder: props.railOrder ?? [],
+  hiddenSurfaces: props.browserOffered === false ? [...props.hiddenSurfaces ?? [], "browser"] : props.hiddenSurfaces ?? [],
+  isVSCode: props.isVSCode ?? false,
+  screenWidth: windowSize().width,
+  tabs: props.panelState?.tabs ?? [],
+  sourceControlConnected: props.sourceControlConnected ?? false,
+  workflowsShown: props.workflowsShown ?? false,
+  receivedPagesShown: props.receivedPagesShown,
+  subagentsShown: props.subagentsShown,
+  extras: props.guestSurfaces ?? [],
+});
+
 export function ContextPanelRail(props: ContextPanelRailProps) {
   const id = (part: string) => (props.testID ? `${props.testID}-${part}` : undefined);
   const zones = () => props.contextSurfaceZones ?? {};
@@ -208,18 +222,7 @@ export function ContextPanelRail(props: ContextPanelRailProps) {
   const shownModes = computed(() => shownContextModes(props.panelState, zones()));
   const isLead = computed(() => Boolean(props.lead));
   const surfaces = computed(() =>
-    getVisibleContextRailSurfaces({
-      railOrder: props.railOrder ?? [],
-      hiddenSurfaces: props.hiddenSurfaces ?? [],
-      isVSCode: props.isVSCode ?? false,
-      screenWidth: windowSize().width,
-      tabs: props.panelState?.tabs ?? [],
-      sourceControlConnected: props.sourceControlConnected ?? false,
-      workflowsShown: props.workflowsShown ?? false,
-      receivedPagesShown: props.receivedPagesShown,
-      subagentsShown: props.subagentsShown,
-      extras: props.guestSurfaces ?? [],
-    }).map((surface) => {
+    contextRailSurfaces(props).map((surface) => {
       if (isLead() && surface.id === "subagents") return { ...surface, labelKey: "overview.title" as const, icon: "lead" as const };
       return surface.id === "pr" ? { ...surface, ...trackerRailIcon(tracker()) } : surface;
     }),
@@ -435,7 +438,7 @@ export function ContextPanelRail(props: ContextPanelRailProps) {
         >
           <Icon name="list-settings" class="size-[1.0625rem]" />
         </View>
-        <ContextRailSurfacesDialog open={isSurfacesDialogOpen()} onOpenChange={(open: boolean) => isSurfacesDialogOpen.set(open)} />
+        <ContextRailSurfacesDialog browserOffered={props.browserOffered} open={isSurfacesDialogOpen()} onOpenChange={(open: boolean) => isSurfacesDialogOpen.set(open)} />
       </View>
     </If>
   );
