@@ -109,6 +109,36 @@ SHELL_MINUTES, STOPPED_LATE = 5, 124
 SHELL_GIB = 10
 # The sweep ends itself after 80 minutes and gives way to others. No named command runs a test in an archive, or one of Rust.
 SHELL_LONGER = {"nsh-lab/loop/sweep.py": 90, "nsh-lab/loop/tests/run.py": 30, "cargo test": 30}
+# `cargo` in `sh` and `inspect`, for the tests of our own Rust. Without the settings of scripts/nsh they are another build, and Cargo
+# compiled the whole engine for them: 1,750 to 1,960 processor seconds five times in 100 minutes on 25 December, 54 with them. A
+# function and no program in PATH, because a changed PATH also makes Cargo compile again.
+OWN_CARGO = r"""cargo() {
+    local lean=$LOOP_REPO/packages/nsh/.nsh/lean-cargo/cargo ours= other= before= word
+    if [[ ${1-} == test && -x $lean ]]; then
+        for word in "${@:2}"; do
+            case $before,$word in
+                *,--) break ;;
+                --manifest-path,*.nsh/rust/Cargo.toml | *,--manifest-path=*.nsh/rust/Cargo.toml) ours+=m ;;
+                -p,openchamber-native | --package,openchamber-native | *,--package=openchamber-native) ours+=p ;;
+                *,-p | *,--package | *,--manifest-path) ;;
+                -p,* | --package,* | --manifest-path,* | *,-p* | *,--package=* | *,--manifest-path=*) other=1 ;;
+                *,-r | *,-[qv]*r* | *,--release | *,--profile* | *,--config* | *,--target* | *,-F* | *,--features* | *,--all-features | *,--no-default-features | *,--workspace | *,--all) other=1 ;;
+            esac
+            before=$word
+        done
+        if [[ -z $other && ( -z $ours || $ours == p ) && $PWD/ == "$LOOP_REPO"/packages/nsh/ext/openchamber-native/* ]]; then
+            # Without a package this tests the default members in the crate's Cargo.toml, so the terminal's crate too.
+            [[ -n $ours ]] || set -- test -p openchamber-native -p ghostty-term "${@:2}"
+            set -- test --manifest-path "$LOOP_REPO/packages/nsh/.nsh/rust/Cargo.toml" "${@:2}"
+            ours=mp
+        fi
+        if [[ -z $other && ( $ours == mp || $ours == pm ) ]]; then
+            NSH_PLAIN_CARGO=$(type -P cargo) NSH_PLAIN_PATH=$PATH "$lean" test -p nsh-app-openchamber-native-test "${@:2}"
+            return
+        fi
+    fi
+    command cargo "$@"
+}"""
 OWN_KIT_VERBS = ("start", "show", "bundle", "test", "engine-test", "types", "lint", "gate", "pair", "probe", "probed", "ports", "sh", "recapture", "inspect", "close", "pictures", "recaptured")
 # In a sealed tip the queue's package, whose engine is optimized. In a place that package with the author's code, for `pair --timing`
 # and `--profile`. The runtime that the queue cut this engine from has the names. It lies in a folder of its own: no page serves it,
@@ -3411,7 +3441,7 @@ def shell(place, command):
     What the README sends here for longer work gets longer."""
     longest = next((minutes for part, minutes in SHELL_LONGER.items() if part in command), SHELL_MINUTES)
     ended = place.folder / "ended"
-    code = place.run(command, limits=("-p", f"MemoryMax={SHELL_GIB}G", "-p", "MemorySwapMax=0"), longest=f"{longest}min",
+    code = place.run(f"{OWN_CARGO} && {command}" if "cargo" in command else command, limits=("-p", f"MemoryMax={SHELL_GIB}G", "-p", "MemorySwapMax=0"), longest=f"{longest}min",
                      killed=f"it went over the {SHELL_GIB} GiB that one command in sh or inspect may hold, or the whole worker had none left. If it holds that much by itself, "
                             "the same happens again: make it work on less at a time, or use a command that gets room of its own, such as loop test, or loop engine-test for the engine's crates")
     if code and ended.exists() and ended.read_text().strip() == "timeout":
