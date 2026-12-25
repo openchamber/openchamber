@@ -102,13 +102,9 @@ export const resolveWorkingDirectory = (ctx: BridgeContext | undefined, director
     : (ctx?.manager?.getWorkingDirectory() || vscode.workspace.workspaceFolders?.[0]?.uri.fsPath)
 );
 
-const normalizeMethod = (method: unknown): string => (
-  typeof method === 'string' && method.trim() ? method.trim().toUpperCase() : 'GET'
-);
+const normalizeMethod = (method?: string): string => (typeof method === 'string' && method.trim().toUpperCase()) || 'GET';
 
-const pluginMutationPayload = (label: string) => buildAppliedResponse(
-  `${label}.`,
-);
+const pluginMutationPayload = (label: string) => buildAppliedResponse(`${label}.`);
 
 const codedBridgeError = (message: string, code: string): Error & { code: string } => (
   Object.assign(new Error(message), { code })

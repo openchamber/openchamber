@@ -12,8 +12,8 @@ const problems: string[] = [];
 const exists = (path: string): Promise<boolean> => access(path).then(() => true, () => false);
 
 /** Every `.html` file the manifest names, wherever in `contributes` it sits. */
-const pagesIn = (contributes: object): string[] => (
-  [...new Set([...JSON.stringify(contributes).matchAll(/"entry":"([^"]+\.html)"/g)].flatMap(([, page]) => (page ? [page] : [])))]
+const pagesIn = (manifestText: string): string[] => (
+  [...new Set([...manifestText.matchAll(/"entry":"([^"]+\.html)"/g)].flatMap(([, page]) => (page ? [page] : [])))]
 );
 
 const checkPage = async (page: string): Promise<void> => {
@@ -106,7 +106,7 @@ if (!parsed.ok) {
   process.exit(1);
 }
 const { contributes } = parsed.manifest;
-await Promise.all(pagesIn(contributes).map(checkPage));
+await Promise.all(pagesIn(JSON.stringify(contributes)).map(checkPage));
 if (contributes.service) await checkService(contributes.service.entry);
 if (contributes.iconPacks) await checkIconPacks(contributes.iconPacks);
 await Promise.all([...new Set(Object.values(contributes.providerLogos ?? {}))].map(checkProviderLogo));
