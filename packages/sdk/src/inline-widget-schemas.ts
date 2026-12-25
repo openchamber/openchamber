@@ -141,9 +141,8 @@ export const guestInlineWidgetContributionSchema = z.object({
     ctx.addIssue({ code: 'custom', path: [], message: 'declare widget, content or both' });
   }
   if (widget.widget) {
-    const known = new Set<string>(GUEST_INLINE_WIDGET_LINK_VALUES);
-    const unknown = templateStrings(widget.widget).flatMap(inlineWidgetPlaceholders).find((name) => !known.has(name));
-    if (unknown !== undefined) ctx.addIssue({ code: 'custom', path: ['widget'], message: `"{${unknown}}" names no arg; use ${[...known].map((name) => `{${name}}`).join(', ')}.` });
+    const unknown = templateStrings(widget.widget).flatMap(inlineWidgetPlaceholders).find((name) => !linkValues.has(name));
+    if (unknown !== undefined) ctx.addIssue({ code: 'custom', path: ['widget'], message: `"{${unknown}}" names no arg; use ${[...linkValues].map((name) => `{${name}}`).join(', ')}.` });
   }
 });
 
