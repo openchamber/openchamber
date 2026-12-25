@@ -1232,7 +1232,7 @@ if "sh" in sys.argv:
         (self.top / "helper.mjs").write_text("two")
         self.assertEqual(self.finish_with("whole", None, *steps)[2], ["pair a.mjs"])
 
-    def test_two_new_engine_patches_share_their_list(self):
+    def test_changes_of_the_list_of_engine_patches_are_put_together(self):
         series = "packages/nsh/patches/nsh/series"
         seed = self.top / "seed"
         (seed / series).parent.mkdir(parents=True)
@@ -1240,13 +1240,16 @@ if "sh" in sys.argv:
         self.git("add", "-A", cwd=seed)
         self.git("commit", "-qm", "seed", cwd=seed)
         self.git("push", "-q", str(self.hub), "port/nsh", cwd=seed)
-        for name in "ab":
+        for name in "abcde":
             subprocess.run([str(self.home / "land"), "copy", name], env=self.env, check=True, stdout=subprocess.DEVNULL)
             (self.home / "copies" / name / series).write_text(f"one.patch\ntwo.patch\n{name}.patch\n")
         (self.home / "copies/b" / series).write_text("one.patch\nb.patch\ntwo.patch\nlast.patch\n")
-        answers = [subprocess.run([str(self.home / "land"), "submit", "-m", f"fix: {name}"], cwd=self.home / "copies" / name, env=self.env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) for name in "ab"]
-        self.assertEqual([answer.returncode for answer in answers], [0, 0], answers[-1].stdout)
-        self.assertEqual(self.shown(series), b"one.patch\ntwo.patch\na.patch\nb.patch\nlast.patch\n")
+        (self.home / "copies/c" / series).write_text("one.patch\n")
+        (self.home / "copies/e" / series).write_text("two.patch\none.patch\n")
+        answers = [subprocess.run([str(self.home / "land"), "submit", "-m", f"fix: {name}"], cwd=self.home / "copies" / name, env=self.env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) for name in "abcde"]
+        self.assertEqual([answer.returncode for answer in answers], [0, 0, 0, 0, 1], "\n".join(answer.stdout for answer in answers))
+        self.assertIn("in the same places", answers[-1].stdout, "another order of old patches is for a person")
+        self.assertEqual(self.shown(series), b"one.patch\nb.patch\na.patch\nlast.patch\nd.patch\n")
 
     def test_finish_submits_nothing_after_a_step_that_fails(self):
         self.pairs()

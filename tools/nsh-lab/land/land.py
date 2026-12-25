@@ -283,12 +283,20 @@ def merged_layouts(base, change, tip):
 
 
 def merged_series(base, change, tip):
-    """The engine patches of both sides, those of the change last, or None if one of them did more than add some. Whether they
-    apply on top of each other shows when the engine is compiled."""
-    before, mine, theirs = (content(commit, SERIES).decode().splitlines() for commit in (base, change, tip))
-    if any([line for line in lines if line in before] != before for lines in (mine, theirs)):
+    """The engine patches of the branch as the change edits them: without those it took out, with its own before the patch that its
+    author put them before, else last. None if the sides have the same patches in another order. Whether they apply on top of each other
+    shows when the engine is prepared, before it compiles, and the patch that does not is named there."""
+    before, mine, theirs = ([line for line in content(commit, SERIES).decode().splitlines() if line] for commit in (base, change, tip))
+    if any([line for line in one if line in other] != [line for line in other if line in one] for one, other in ((mine, before), (theirs, before), (mine, theirs))):
         return None
-    return "".join(line + "\n" for line in [*theirs, *(line for line in mine if line not in theirs)]).encode()
+    both = [line for line in theirs if line in mine or line not in before]
+    after = None
+    for line in reversed(mine):
+        if line not in before and line not in both:
+            both.insert(both.index(after) if after else len(both), line)
+        if line in both:
+            after = line
+    return "".join(line + "\n" for line in both).encode()
 
 
 def inventory(tree):
