@@ -17,8 +17,10 @@ import { findRepoFile, toAbsoluteFilePath } from "@/lib/path-utils";
 import { loadMagicPrompts } from "@/lib/magicPrompts";
 import { getRuntimeKey } from "@/lib/runtime-switch";
 import { sessionEvents } from "@/lib/sessionEvents";
+import type { ContextPanelTab } from "@/stores/ui/types";
 import { useGitStore } from "@/stores/useGitStore";
 import { useProjectsStore } from "@/stores/useProjectsStore";
+import type { PendingDiffScope } from "@/stores/useUIStore";
 import { useInputStore } from "@/sync/input-store";
 import { useSessionUIStore } from "@/sync/session-ui-store";
 
@@ -42,6 +44,8 @@ import { useWorkingGitFind } from "./working-find";
 export type GitScreenProps = {
   directory: () => string | null | undefined;
   isActive?: () => boolean;
+  tab?: () => ContextPanelTab;
+  onDiffScopeChange?: (scope: PendingDiffScope) => void;
   testID?: string;
 };
 
@@ -53,6 +57,10 @@ const noop = () => undefined;
 export function GitScreen(props: GitScreenProps) {
   const directory = () => props.directory()?.trim() || null;
   const isActive = () => props.isActive?.() ?? true;
+  const diffScope = () => {
+    const tab = props.tab?.();
+    return tab?.diffScope ?? (tab?.stagedDiff ? "staged" : null);
+  };
   const fireworks = useCommitCelebration();
   const celebration: ReturnType<typeof useReactCommitCelebration> = {
     committed: (summary, { pushAfter, named }) => fireworks.committed(summary, { pushAfter, named }),
@@ -62,6 +70,9 @@ export function GitScreen(props: GitScreenProps) {
   const model = useHook(() => useGitViewModel({
     isActive: isActive(),
     directory: directory(),
+    diffScope: diffScope(),
+    onDiffScopeChange: props.onDiffScopeChange,
+    targetFilePath: props.tab?.().targetPath ?? null,
     celebration,
     onGenerated: noop,
     confirm: confirmation.confirm,

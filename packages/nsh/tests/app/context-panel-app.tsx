@@ -204,7 +204,7 @@ function Panel(props: { availableSize?: number }) {
     <ContextPanelScreen
       testID="panel"
       availableSize={props.availableSize}
-      git={<Text testID="body-git">Git body</Text>}
+      git={() => <Text testID="body-git">Git body</Text>}
       terminal={() => <Text testID="body-terminal">Terminal body</Text>}
       files={surface === "file-preview" ? <TypingFixture /> : surface === "file-canvas" || surface === "file-canvas-saving" ? <CanvasCloseFixture /> : <Text testID="body-files">Files body</Text>}
       diff={(pane) => <Text testID="body-diff">{`Diff body ${pane.tab().diffScope ?? ""} ${pane.visible() ? "shown" : "hidden"}`}</Text>}
@@ -243,7 +243,7 @@ function WindowTestPanel(props: Pick<ContextPanelScreenProps, "zone" | "availabl
       variant={props.variant}
       detached={props.detached}
       testID={`${props.variant ? "popped" : "docked"}-${props.zone}`}
-      git={<View onPress={attachTestPage} testID="git-content"><Text>Git body</Text></View>}
+      git={() => <View onPress={attachTestPage} testID="git-content"><Text>Git body</Text></View>}
       terminal={() => <Text testID="terminal-content">Terminal body</Text>}
     />
   );

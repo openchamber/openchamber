@@ -139,6 +139,6 @@ mount(() => (
       </> : null}
     </View>
     <View class="flex-1" />
-    <ContextPanelScreen testID="panel" guestPane={serviceOnly ? LiveGuestPane : RecordingPane} git={<Text testID="body-git">Git body</Text>} />
+    <ContextPanelScreen testID="panel" guestPane={serviceOnly ? LiveGuestPane : RecordingPane} git={() => <Text testID="body-git">Git body</Text>} />
   </View>
 ));

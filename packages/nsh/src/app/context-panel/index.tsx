@@ -13,6 +13,7 @@ import type { ContextZone } from "@/lib/workspace/zones";
 import { isTrackerBranchTab } from "@/stores/ui/contextTabs";
 import type { ContextPanelTab } from "@/stores/ui/types";
 import { normalizeContextPanelDirectoryKey, resolveContextZoneReturnTarget, useUIStore } from "@/stores/useUIStore";
+import type { PendingDiffScope } from "@/stores/useUIStore";
 import { getSessionIDFromDedupeKey, useSessionTitleMap } from "@/components/layout/contextPanelSessionTitles";
 import { isZoneDisplaced } from "@/components/layout/zoneFitWatch";
 import { useEffectiveDirectory } from "@/hooks/useEffectiveDirectory";
@@ -63,7 +64,7 @@ export type ContextPanelScreenProps = {
   detached?: boolean;
   onDetach?: () => void;
   availableSize?: number;
-  git?: JSX.Element;
+  git?: (pane: { tab: () => ContextPanelTab; visible: () => boolean; onDiffScopeChange: (scope: PendingDiffScope) => void }) => JSX.Element;
   terminal?: (pane: { visible: () => boolean; onLastTabClosed: () => void }) => JSX.Element;
   files?: JSX.Element;
   diff?: (input: { tab: () => ContextPanelTab; visible: () => boolean }) => JSX.Element;
@@ -258,7 +259,15 @@ export function ContextPanelScreen(props: ContextPanelScreenProps) {
           if (key) snapshot(useUIStore).closeContextPanelTab(key, untracked(tab).id);
         },
       }) ?? null;
-      case "git": return props.git ?? null;
+      case "git": return props.git?.({
+        tab,
+        visible,
+        onDiffScopeChange: (scope) => untracked(() => {
+          const key = normalizeContextPanelDirectoryKey(home().directory());
+          if (!key || home().shownId() !== id || tab().diffScope === scope) return;
+          snapshot(useUIStore).openContextPanelTab(key, { mode: "git", targetPath: tab().targetPath, stagedDiff: scope === "staged", diffScope: scope });
+        }),
+      }) ?? null;
       case "file": return props.files ?? null;
       case "browser": return <BrowserPanel directory={home().directory()} tabId={id} inContextWindow={Boolean(props.variant)} />;
       default: return null;
@@ -328,6 +337,7 @@ export function ContextPanelScreen(props: ContextPanelScreenProps) {
   const toolbar = createContextPanelHeaderSlot();
   panes.join(ownZone, {
     directory,
+    detached: () => props.detached === true,
     tabs,
     bodyTab: memo(() => isOpen() || bodyShown() ? activeTab() : null),
     shownId: shownTabId,

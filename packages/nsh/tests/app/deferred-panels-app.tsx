@@ -49,7 +49,7 @@ function Chat() {
 
 const contextPanels = deferredContextPanels(needed, () => code, ({ Screen }, panel) => (
   <Screen testID={`panel-${panel.zone}`} zone={panel.zone} availableSize={panel.availableSize} detached={panel.detached}
-    git={<Text>Git</Text>} terminal={() => <Text>Terminal</Text>} />
+    git={() => <Text>Git</Text>} terminal={() => <Text>Terminal</Text>} />
 ));
 
 function Button(props: { id: string; onPress: () => void }) {

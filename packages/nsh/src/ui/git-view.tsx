@@ -38,6 +38,7 @@ import { InProgressOperationBanner } from "./in-progress-operation-banner";
 import { IntegrateCommitsDialog } from "./integrate-commits-dialog";
 import { liveProps, whileShown } from "./live-props";
 import { NestedRepoResolutionStates } from "./nested-repo-resolution-states";
+import { PaneDialogs } from "./pane-dialogs";
 import { PublishDialog } from "./publish-dialog";
 import { RepositoryPickList } from "./repository-rows";
 import { RepositoryConfigurationDialog } from "./source-control-binding-settings";
@@ -223,43 +224,45 @@ function ReadyGitView(props: { view: GitViewReadyState; visible: boolean; testID
   return (
     <>
       {shownScope}
-      <If when={props.view.repositoryConfiguration}>{(state) => <RepositoryConfigurationDialog {...liveProps(state)} />}</If>
-      <If when={props.view.reviewFlow}>{(state) => <ReviewFlowDialog {...liveProps(state)} />}</If>
-      <If when={Boolean(branch())}>
-        <Dialog open={branch()?.open ?? false} onOpenChange={(open) => {
-          const update = branch();
-          if (update && (open || !update.operating)) update.onOpenChange(open);
-        }}>
-          <DialogContent
-            class="min-h-[416px] max-w-[672px]"
-            accessibilityDescription={`${t("gitView.branch.updateDescriptionPrefix")} ${branch()?.currentBranch ?? ""}.`}
-          >
-            <DialogHeader>
-              <DialogTitle>{t("gitView.branch.updateTitle")}</DialogTitle>
-              <View class="items-center text-muted-foreground sm:items-start">
-                <Text class="text-[12.5px] leading-[18px]">
-                  {t("gitView.branch.updateDescriptionPrefix")}{" "}<Text class="font-mono text-foreground">{branch()?.currentBranch ?? ""}</Text>.
-                </Text>
-              </View>
-            </DialogHeader>
-            {() => {
-              const section = integration();
-              return section ? <BranchIntegrationSection {...section} mode="bare" /> : (
-                <Text class={`${META} text-muted-foreground`}>{t("gitView.branch.actionsUnavailable")}</Text>
-              );
-            }}
-          </DialogContent>
-        </Dialog>
-      </If>
-      <If when={props.view.integrateCommits}>{(state) => <IntegrateCommitsDialog {...liveProps(state)} />}</If>
-      <If when={props.view.stashes}>{(state) => <StashesDialog {...liveProps(state)} />}</If>
-      <If when={props.view.gitmojiPicker}>{(state) => <GitmojiPicker {...liveProps(state)} testID={props.testID ? `${props.testID}-gitmoji` : undefined} />}</If>
-      <If when={props.view.publish}>{(state) => <PublishDialog {...liveProps(state)} />}</If>
-      {props.view.publishConfirmation}
-      <If when={props.view.contributorDestination}>{(state) => <ContributorDestinationDialog {...liveProps(state)} />}</If>
-      <If when={props.view.conflict}>{(state) => <ConflictDialog {...liveProps(state)} />}</If>
-      <If when={props.view.dirtyBranchSwitch}>{(state) => <DirtyBranchSwitchDialog {...liveProps(state)} />}</If>
-      <If when={props.view.stashRetry}>{(state) => <StashDialog {...liveProps(state)} />}</If>
+      <PaneDialogs>
+        <If when={props.view.repositoryConfiguration}>{(state) => <RepositoryConfigurationDialog {...liveProps(state)} />}</If>
+        <If when={props.view.reviewFlow}>{(state) => <ReviewFlowDialog {...liveProps(state)} />}</If>
+        <If when={Boolean(branch())}>
+          <Dialog open={branch()?.open ?? false} onOpenChange={(open) => {
+            const update = branch();
+            if (update && (open || !update.operating)) update.onOpenChange(open);
+          }}>
+            <DialogContent
+              class="min-h-[416px] max-w-[672px]"
+              accessibilityDescription={`${t("gitView.branch.updateDescriptionPrefix")} ${branch()?.currentBranch ?? ""}.`}
+            >
+              <DialogHeader>
+                <DialogTitle>{t("gitView.branch.updateTitle")}</DialogTitle>
+                <View class="items-center text-muted-foreground sm:items-start">
+                  <Text class="text-[12.5px] leading-[18px]">
+                    {t("gitView.branch.updateDescriptionPrefix")}{" "}<Text class="font-mono text-foreground">{branch()?.currentBranch ?? ""}</Text>.
+                  </Text>
+                </View>
+              </DialogHeader>
+              {() => {
+                const section = integration();
+                return section ? <BranchIntegrationSection {...section} mode="bare" /> : (
+                  <Text class={`${META} text-muted-foreground`}>{t("gitView.branch.actionsUnavailable")}</Text>
+                );
+              }}
+            </DialogContent>
+          </Dialog>
+        </If>
+        <If when={props.view.integrateCommits}>{(state) => <IntegrateCommitsDialog {...liveProps(state)} />}</If>
+        <If when={props.view.stashes}>{(state) => <StashesDialog {...liveProps(state)} />}</If>
+        <If when={props.view.gitmojiPicker}>{(state) => <GitmojiPicker {...liveProps(state)} testID={props.testID ? `${props.testID}-gitmoji` : undefined} />}</If>
+        <If when={props.view.publish}>{(state) => <PublishDialog {...liveProps(state)} />}</If>
+        {props.view.publishConfirmation}
+        <If when={props.view.contributorDestination}>{(state) => <ContributorDestinationDialog {...liveProps(state)} />}</If>
+        <If when={props.view.conflict}>{(state) => <ConflictDialog {...liveProps(state)} />}</If>
+        <If when={props.view.dirtyBranchSwitch}>{(state) => <DirtyBranchSwitchDialog {...liveProps(state)} />}</If>
+        <If when={props.view.stashRetry}>{(state) => <StashDialog {...liveProps(state)} />}</If>
+      </PaneDialogs>
     </>
   );
 }

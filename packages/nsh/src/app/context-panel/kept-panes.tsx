@@ -16,6 +16,7 @@ import { ArrowKeyRegion } from "../../ui/arrow-key-region";
 import type { Region } from "../../ui/arrow-key-region";
 import { ContextPanelHeaderSlotProvider } from "../../ui/context-panel-header-slot";
 import type { ContextPanelHeaderSlot } from "../../ui/context-panel-header-slot";
+import { PaneDialogsContext } from "../../ui/pane-dialogs";
 import { TabDragOutContext } from "../../ui/zone-drag";
 import type { TabDragOut } from "../../ui/zone-drag";
 import { PaneZoneContext } from "../../ui/zone-pane";
@@ -24,6 +25,7 @@ import type { CloseFileTabs } from "../files/tab-close";
 import { guestTabsOf, seenGuestTabs } from "./guest-panes";
 
 const MOVABLE: ReadonlySet<ContextPanelMode> = new Set(["git", "diff", "walkthrough", "terminal", "file", "browser", "chat"]);
+const KEPT_BEHIND: ReadonlySet<ContextPanelMode> = new Set(["git", "diff", "walkthrough", "terminal"]);
 const PAGES_HEADER: ReadonlySet<ContextPanelMode> = new Set(["file", "chat", "browser"]);
 
 export const isMovable = (tab: Pick<ContextPanelTab, "mode">) => MOVABLE.has(tab.mode) || isPluginContextPanelMode(tab.mode);
@@ -32,6 +34,7 @@ type Pane = { key: string; tab: ContextPanelTab };
 
 export type ZoneFrame = {
   directory: Accessor<string>;
+  detached: Accessor<boolean>;
   tabs: Accessor<readonly ContextPanelTab[]>;
   bodyTab: Accessor<ContextPanelTab | null>;
   shownId: Accessor<string | null>;
@@ -61,7 +64,8 @@ export function createKeptPanes() {
     if (tab.mode === "file") return "file";
     if (isPluginContextPanelMode(tab.mode)) return `guest:${runtimeGeneration()}:${tab.id}`;
     const ownDirectory = tab.mode === "browser" || (tab.mode === "chat" && !tab.targetDirectory) ? directory : tab.targetDirectory ?? "";
-    return JSON.stringify([tab.mode, tab.id, tab.mode === "browser" ? "" : tab.targetPath ?? "", ownDirectory]);
+    const ownPath = tab.mode === "browser" || KEPT_BEHIND.has(tab.mode) ? "" : tab.targetPath ?? "";
+    return JSON.stringify([tab.mode, tab.id, ownPath, ownDirectory]);
   };
 
   return {
@@ -130,17 +134,25 @@ function KeptPane(props: { panes: KeptPanes; pane: Pane }) {
   const fallback = Object.values(untracked(panes.frames))[0];
   const zone = () => homeFrame() ?? fallback;
   const tab = () => props.pane.tab;
-  const visible = memo(() => zone().isOpen() && zone().shownId() === tab().id);
+  const isZoneTab = memo(() => zone().shownId() === tab().id);
+  const visible = memo(() => zone().isOpen() && isZoneTab());
   const registerCloseTab = first.mode === "file" ? panes.registerEditorFile : followCloseTabPlace(memo(() => zone().registerCloseTab));
   const arrowKeys: Region = { shown: visible, within: () => zone().arrowKeys };
+  const dialogs = signal<readonly JSX.Element[]>([]);
+  const hostDialogs = (added: JSX.Element) => {
+    dialogs.set([...untracked(dialogs), added]);
+    return () => dialogs.set(untracked(dialogs).filter((entry) => entry !== added));
+  };
   const element = (
-    <ContextPanelHeaderSlotProvider value={PAGES_HEADER.has(first.mode) ? null : zone().toolbar}>
+    <ContextPanelHeaderSlotProvider value={PAGES_HEADER.has(first.mode) || !isZoneTab() ? null : zone().toolbar}>
       <RegisterCloseTabContext.Provider value={registerCloseTab}>
         <RegisterFileTabClose.Provider value={panes.registerFileTabClose}>
           <ArrowKeyRegion.Provider value={first.mode === "file" ? arrowKeys : null}>
             <TabDragOutContext.Provider value={first.mode === "terminal" ? (isOutside) => zone().startDrag("terminal", isOutside) : null}>
               <PaneZoneContext.Provider value={home}>
-                <View class="absolute inset-0 flex-col">{untracked(() => zone().render({ tab, zone, visible }))}</View>
+                <PaneDialogsContext.Provider value={hostDialogs}>
+                  <View class="absolute inset-0 flex-col">{untracked(() => zone().render({ tab, zone, visible }))}</View>
+                </PaneDialogsContext.Provider>
               </PaneZoneContext.Provider>
             </TabDragOutContext.Provider>
           </ArrowKeyRegion.Provider>
@@ -155,7 +167,7 @@ function KeptPane(props: { panes: KeptPanes; pane: Pane }) {
     rest.delete(key);
     panes.elements.set(rest);
   });
-  return null;
+  return <>{() => dialogs()}</>;
 }
 
 export function KeptPanesOwner(props: { panes: KeptPanes }) {
@@ -179,6 +191,7 @@ export function KeptPanesOwner(props: { panes: KeptPanes }) {
   }));
 
   let files: Pane | undefined;
+  let shownBefore = { directory: "", keys: new Set<string>() };
   const pinned = memo((): Pane[] => {
     const wanted = new Map<string, Pane>();
     for (const frame of frames()) {
@@ -186,6 +199,15 @@ export function KeptPanesOwner(props: { panes: KeptPanes }) {
       if (!tab || !MOVABLE.has(tab.mode)) continue;
       const key = panes.keyOf(tab, frame.directory());
       wanted.set(key, { key, tab });
+    }
+    const directory = frames()[0]?.directory() ?? "";
+    if (shownBefore.directory !== directory || frames().some((frame) => frame.detached())) shownBefore = { directory, keys: new Set() };
+    for (const { key, tab } of wanted.values()) if (KEPT_BEHIND.has(tab.mode)) shownBefore.keys.add(key);
+    const open = new Map(tabs().filter((tab) => KEPT_BEHIND.has(tab.mode)).map((tab) => [panes.keyOf(tab, directory), tab]));
+    for (const key of shownBefore.keys) {
+      const tab = open.get(key);
+      if (tab) wanted.set(key, { key, tab });
+      else shownBefore.keys.delete(key);
     }
     files = wanted.get("file") ?? files;
     if (files) wanted.set(files.key, files);

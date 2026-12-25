@@ -46,7 +46,7 @@ mount(() => {
         contextPanel={
           <ContextPanelScreen
             testID="panel"
-            git={<Text testID="body-git">Git body</Text>}
+            git={() => <Text testID="body-git">Git body</Text>}
             terminal={() => <Text testID="body-terminal">Terminal body</Text>}
             files={<Text testID="body-files">Files body</Text>}
           />
