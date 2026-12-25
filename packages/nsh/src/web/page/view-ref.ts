@@ -9,6 +9,10 @@ export type PageRef = InputRef & ScrollRef;
 const elements = new WeakMap<ViewRef, PageElement>();
 export const elementOf = (ref: ViewRef): PageElement | undefined => elements.get(ref);
 
+export function nameRef(ref: ViewRef, element: PageElement): void {
+  elements.set(ref, element);
+}
+
 export function viewRef(element: PageElement, seam: PageSeam): ViewRef {
   const facts = element.$page!;
   if (facts.ref) return facts.ref;

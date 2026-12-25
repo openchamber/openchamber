@@ -310,6 +310,19 @@ describe("Composer", () => {
     expect(app.picks().map((p) => p.kind)).toEqual(["files"]);
   });
 
+  test("a picture and a text file picked together are cited with a space between them", async () => {
+    const app = await openUnit("composer");
+    if (!headless(app)) return;
+    app.onPick(() => [
+      { name: "shot.png", type: "image/png", data: new Uint8Array([137, 80, 78, 71]) },
+      { name: "notes.txt", type: "text/plain", data: new TextEncoder().encode("hello") },
+    ]);
+    await app.type(INPUT, "see");
+    await app.press("id:attach");
+    await app.waitUntil(() => app.value(INPUT)?.includes("notes.txt") === true && app.value(INPUT)?.includes("shot.png") === true);
+    expect(app.value(INPUT)).toBe("see [shot.png] [notes.txt]");
+  });
+
   test("a key typed while a footer button has the focus goes into the composer", async () => {
     const app = await openUnit("composer");
     if (headless(app)) return;

@@ -160,7 +160,7 @@ export function Composer(props: ComposerProps) {
     files, canSend, chipPointer, draft, mentionEntries, history, restoreMentions, completedMentions, pool, notice, trigger,
     moveSelection, decorate, expanded, shell, composing, externalTrigger, suggestionPlacement, insertAtCaret, dismissed, suggestions,
     highlighted, pick, hasContent, dragging, visible, focused, open, mentions, showSessionLink, editorHeight, cancelEdits,
-    suggestionHeight, largeText, tokenMeasure, decorations, textHeight, dismissedMentions, waitFor, updateTrigger, caretStale, caret,
+    suggestionHeight, largeText, tokenMeasure, decorations, textHeight, dismissedMentions, waitFor, hearChange, updateTrigger, caretStale, caret,
     localCaret, inputOrigin, inputWidth, report,
   } = editing;
 
@@ -415,7 +415,7 @@ export function Composer(props: ComposerProps) {
               decorate(value, editing.programmatic ? null : changeEnd);
               editing.programmatic = false;
               props.onDraftChange?.(value, mentionEntries());
-              if (editing.waiting === "settle" || editing.waiting === "change") waitFor(editing.waiting, 0);
+              hearChange();
               dismissed.set(false);
               updateTrigger(changeEnd);
               caretStale.set(true);

@@ -15,6 +15,7 @@ export function createContent(seam: PageSeam) {
       return;
     }
     if (owns(value) || isTextNode(value)) {
+      if (owns(value)) value.$page!.settle?.();
       out.push(value);
       return;
     }
@@ -66,8 +67,10 @@ export function createContent(seam: PageSeam) {
     reactive.protect(() => follow(value));
   };
   const append = (host: PageElement, child: Value): void => {
-    if (owns(child)) (host.$page!.content ?? host).appendChild(child);
-    else insert(host, child);
+    if (owns(child)) {
+      child.$page!.settle?.();
+      (host.$page!.content ?? host).appendChild(child);
+    } else insert(host, child);
   };
   return { insert, append };
 }

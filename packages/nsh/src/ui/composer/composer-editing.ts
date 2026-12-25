@@ -97,6 +97,7 @@ export function createComposerEditing(props: ComposerProps) {
   let attachmentDraftGeneration = 0;
   let edits: Edit[] = [];
   let waiting: Waiting = null;
+  let changeHeard = false;
   let waitTimer: ReturnType<typeof setTimeout> | undefined;
 
   const suggestions = () => {
@@ -313,11 +314,20 @@ export function createComposerEditing(props: ComposerProps) {
         return;
       }
       const edit = edits.shift()!;
-      if (edit() === "changes") {
+      changeHeard = false;
+      if (edit() === "changes" && !changeHeard) {
         waitFor("change", CHANGE_WAIT_MS);
         return;
       }
     }
+  };
+
+  const hearChange = () => {
+    changeHeard = true;
+    if (waiting === "settle") waitFor("settle", 0);
+    if (waiting !== "change") return;
+    const wait = waitTimer;
+    void Promise.resolve().then(() => { if (waiting === "change" && waitTimer === wait) runEdits(); });
   };
 
   const edit = (action: Edit) => {
@@ -404,7 +414,7 @@ export function createComposerEditing(props: ComposerProps) {
     pool, notice, trigger, moveSelection, decorate, expanded, shell, caretEdge, activeFocus, composing, externalTrigger,
     suggestionPlacement, insertAtCaret, write, dismissed, suggestions, highlighted, applyCompletion, pick, hasContent, dragging,
     visible, focused, open, mentions, showSessionLink, editorHeight, cancelEdits, suggestionHeight, largeText, tokenMeasure,
-    decorations, textHeight, dismissedMentions, waitFor, updateTrigger, caretStale, caret, localCaret, inputOrigin, inputWidth, report,
+    decorations, textHeight, dismissedMentions, waitFor, hearChange, updateTrigger, caretStale, caret, localCaret, inputOrigin, inputWidth, report,
     get attachmentDraftGeneration() { return attachmentDraftGeneration; },
     set attachmentDraftGeneration(value: typeof attachmentDraftGeneration) { attachmentDraftGeneration = value; },
     get input() { return input; },

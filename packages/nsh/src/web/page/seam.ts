@@ -18,10 +18,19 @@ export type PageLayer = {
   component(name: string, props: PageProps, engine: (props: PageProps) => Value): Value;
 };
 
+export type PageField = {
+  config(config: Values, decorated: boolean): void;
+  value(text: string): void;
+  decorations(list: readonly Values[]): void;
+  command(name: string, ...args: (string | number)[]): void;
+  release(): void;
+};
+
 export type PageSeam = {
   install(layer: PageLayer): void;
   paged(): boolean;
   within<T>(on: boolean, render: () => T): T;
+  field(place: (field: PageElement) => void, report: (name: string, payload: Value) => void, hears: (name: string) => boolean): PageField;
   hold(node: EngineNode, element: PageElement): void;
   engine: {
     element(tag: string): EngineNode;

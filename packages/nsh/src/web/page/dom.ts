@@ -56,6 +56,9 @@ export type PageFacts = {
   sized?: Set<() => void>;
   ref?: ViewRef;
   content?: PageElement;
+  spread?: (props: Values) => void;
+  set?: (name: string, value: Value) => void;
+  settle?: () => void;
 };
 
 export type PageElement = PageNode & {
@@ -86,6 +89,7 @@ export type PageElement = PageNode & {
   value: string;
   disabled: boolean;
   readOnly: boolean;
+  rows: number;
   src: string;
   appendChild(node: PageNode): PageNode;
   insertBefore(node: PageNode, before: PageNode | null): PageNode;
@@ -118,10 +122,13 @@ export type PageDocument = {
   adoptedStyleSheets: PageSheet[];
   createElement(tag: string): PageElement;
   createTextNode(text: string): PageNode;
+  createRange(): { selectNodeContents(node: PageNode): void; getClientRects(): Iterable<PageRect> };
   importNode(node: PageElement, deep: boolean): PageElement;
 };
 
 export type PageSize = { target: PageElement; borderBoxSize: readonly { blockSize: number }[] };
+
+export type PageStyle = Record<"fontFamily" | "lineHeight" | "width" | "paddingTop" | "paddingBottom" | "paddingLeft" | "paddingRight", string>;
 
 export type PageWindow = {
   readonly location: { search: string; origin: string };
@@ -131,6 +138,7 @@ export type PageWindow = {
   readonly ResizeObserver: new (changed: (entries: readonly PageSize[]) => void) => { observe(element: PageElement): void; unobserve(element: PageElement): void; disconnect(): void };
   matchMedia(query: string): { readonly matches: boolean };
   getSelection(): { readonly anchorNode: PageNode | null; readonly focusNode: PageNode | null; readonly isCollapsed: boolean } | null;
-  getComputedStyle(element: PageElement): { fontFamily: string };
+  readonly CSS: { supports(name: string, value: string): boolean };
+  getComputedStyle(element: PageElement): PageStyle;
   fetch(url: string): Promise<{ text(): Promise<string> }>;
 };

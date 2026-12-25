@@ -1,11 +1,15 @@
 import { defineCss } from "../base-css";
+import { createInput } from "../components/input";
 import { definePageElement } from "../elements";
 import type { PagePiece } from "../piece";
 
 defineCss(`
-:where(.pg .pg-in){box-sizing:border-box;border:0;outline:none;background:transparent;padding:0;margin:0;font:inherit;color:inherit;min-width:0;user-select:text;}
+.pg-f{display:contents;}
+.pg-in{position:relative;display:block;box-sizing:border-box;flex-shrink:0;min-width:0;field-sizing:content;}
+.pg-in::placeholder{opacity:1;}
+:where(.pg .pg-in div){display:block;position:static;}
 `);
 
 export const input: PagePiece = (kit) => {
-  definePageElement("input", () => kit.make("input", "input", "pg-in"));
+  definePageElement("input", createInput(kit));
 };

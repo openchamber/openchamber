@@ -1,0 +1,171 @@
+diff --git a/crates/nsh-platform-web/web/browser/bootstrap.js b/crates/nsh-platform-web/web/browser/bootstrap.js
+--- a/crates/nsh-platform-web/web/browser/bootstrap.js
++++ b/crates/nsh-platform-web/web/browser/bootstrap.js
+@@ -4508,6 +4508,7 @@
+ 				inPage.Provider({ value: on, get children() { result = render(); return null; } });
+ 				return result;
+ 			},
++			field: (place, report, hears) => player.pageField(place, report, hears),
+ 			hold(node, element) {
+ 				const id = values.nodeIds.get(node);
+ 				player.holdElement(id, element);
+diff --git a/crates/nsh-platform-web/web/browser/dom.js b/crates/nsh-platform-web/web/browser/dom.js
+--- a/crates/nsh-platform-web/web/browser/dom.js
++++ b/crates/nsh-platform-web/web/browser/dom.js
+@@ -359,6 +359,8 @@
+       inPage.Provider({ value: on, get children() { result = render(); return null; } });
+       return result;
+     },
++    // The engine's own input field, which the layer lays out (`pageField`).
++    field: (place, report, hears) => player.pageField(place, report, hears),
+     // `element` becomes the content of the engine's view `node`.
+     hold(node, element) {
+       const id = values.nodeIds.get(node);
+diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/nsh.js
+--- a/crates/nsh-platform-web/web/nsh.js
++++ b/crates/nsh-platform-web/web/nsh.js
+@@ -4307,6 +4307,62 @@
+     if (element === null) { elements.get(id)?.remove(); elements.delete(id); return; }
+     elements.set(id, element);
+     this.views.get(id)?.append(element);
++  }
++
++  /** The field of an input the app lays out itself (`dom.js`, page DOM):
++   * a view's field with all its editing, whose events go to
++   * `report(name, payload)` instead of the core. `place(field)` puts it into
++   * the page, again for each field that replaces it (another kind, or a new
++   * history after the app's value). `hears(name)`: whether the app has a
++   * handler of that event now. */
++  pageField(place, report, hears) {
++    const view = {
++      _id: -1,
++      // Laid out by the page's CSS.
++      _content: true,
++      _events: { has: hears },
++      append: (field) => { view._field = field; place(field); },
++      getBoundingClientRect: () => view._field.getBoundingClientRect(),
++    };
++    const shared = (name) => ({ get: () => this[name], set: (value) => { this[name] = value; } });
++    const own = Object.create(this, { fieldKey: shared("fieldKey"), fieldPress: shared("fieldPress"), pressFocus: shared("pressFocus") });
++    Object.assign(own, {
++      staleValues: null,
++      autoFocusing: null,
++      view: () => view,
++      event: (_, name, payload) => report(name, payload),
++      setState() {},
++      placeContent() {},
++      fieldAria() {},
++      keysOff: () => false,
++      cssZoom: () => this.cssZoom(view._field),
++      caretBounds: (el, field) => {
++        const [x, y, width, height] = this.caretBounds(el, field);
++        return field._inline ? [x, y, width, height] : [x - field.offsetLeft, y - field.offsetTop, width, height];
++      },
++    });
++    return {
++      config(config, decorated) { own.op_in([, -1, config, null], decorated ? new Set([-1]) : undefined); },
++      value(text) {
++        const field = view._field;
++        // An app sets back each letter of a composition. Held for its end,
++        // that text would keep `commitComposition` from ending it.
++        if (field._composing && field.value === text) field._pending = null;
++        else own.op_iv([, -1, text, field._count]);
++      },
++      decorations(list) { own.op_idc([, -1, list]); },
++      command(name, ...args) { own.op_cmd([, -1, name, ...args]); },
++      release() {
++        view._field?._inline?.clearDecorationHighlights();
++        view._field?._inline?.resizeObserver?.disconnect();
++        view._caretMirror?.remove();
++      },
++    };
++  }
++
++  /** Whether this player, or a page field of it, draws `editor`. */
++  hasEditor(editor) {
++    return !!editor && (editor.player === this || Object.getPrototypeOf(editor.player) === this);
+   }
+ 
+   op_c([, id, kind]) {
+@@ -8620,6 +8676,14 @@
+     // A file manager's files are local paths the page cannot read: their
+     // `file:` URLs, when the browser lists them.
+     const uris = (data?.getData("text/uri-list") ?? "").split(/\r?\n/).filter((u) => u.startsWith("file:"));
++    if (el._id === -1) {
++      // A page field's app takes the browser's own files. A folder cannot be
++      // read and is left out.
++      const tooLarge = files.filter((f) => f.size > max).map(({ name, type, size }) => ({ name, type, size }));
++      Promise.all(read.map((f) => f.slice(0, 1).arrayBuffer().then(() => f, () => null))).then((opened) =>
++        this.event(el._id, "onPaste", { text, html, files: opened.filter(Boolean), tooLarge, uris }));
++      return;
++    }
+     Promise.all(read.map((f) => f.arrayBuffer().catch(() => null))).then((buffers) => {
+       const json = JSON.stringify({
+         text,
+@@ -8658,7 +8722,11 @@
+     if (field._inline) return field._inline.caret();
+     const style = getComputedStyle(field);
+     const area = field.tagName === "TEXTAREA";
+-    const mirror = this._caretMirror ??= document.createElement("div");
++    // Text put into the page or taken out of it ends the browser's typing
++    // step, and Undo then goes a letter at a time: a page field keeps its copy
++    // in the page and changes only the characters of its two texts.
++    const owner = el._id === -1 ? el : this;
++    const mirror = owner._caretMirror ??= document.createElement("div");
+     const m = mirror.style;
+     for (const p of CARET_STYLE) m[p] = style[p];
+     m.position = "absolute";
+@@ -8668,14 +8736,18 @@
+     m.overflow = "hidden";
+     m.whiteSpace = area ? "pre-wrap" : "pre";
+     m.overflowWrap = area ? "break-word" : "normal";
+-    document.body.appendChild(mirror);
+     const end = field.selectionEnd ?? field.value.length;
+     const before = field.value.slice(0, end);
+-    mirror.textContent = field.type === "password" ? "•".repeat(before.length) : before;
+-    const marker = document.createElement("span");
++    if (!mirror.firstChild) {
++      const marker = document.createElement("span");
++      marker.append(document.createTextNode(""));
++      mirror.append(document.createTextNode(""), marker);
++    }
++    const marker = mirror.lastChild;
++    mirror.firstChild.data = field.type === "password" ? "•".repeat(before.length) : before;
+     // Something to measure, even at the end of the text.
+-    marker.textContent = field.value.slice(end) || ".";
+-    mirror.appendChild(marker);
++    marker.firstChild.data = field.value.slice(end) || ".";
++    if (!mirror.isConnected) document.body.appendChild(mirror);
+     const fontSize = parseFloat(style.fontSize) || 16;
+     const height = parseFloat(style.lineHeight) || fontSize * 1.2;
+     const border = (side) => parseFloat(style[`border${side}Width`]) || 0;
+@@ -8684,7 +8756,7 @@
+     let y = area
+       ? marker.offsetTop + border("Top") - field.scrollTop
+       : (field.clientHeight - height) / 2 + border("Top");
+-    mirror.remove();
++    if (owner === this) mirror.remove();
+     x += field.offsetLeft;
+     y += field.offsetTop;
+     return [x, y, 1, height];
+@@ -12328,9 +12400,9 @@
+     window.addEventListener("pointerup", (e) => {
+       this.pointerUp(e, false);
+       const editor = document.activeElement?._inline;
+-      if (editor?.player === this && editor.dragging) {
++      if (this.hasEditor(editor) && editor.dragging) {
+         editor.dragging = false;
+-        this.selectionChanged(editor.view, editor.field);
++        editor.player.selectionChanged(editor.view, editor.field);
+       }
+     });
+     window.addEventListener("pointercancel", (e) => this.pointerUp(e, true));
+@@ -12361,7 +12433,7 @@
+     // A selectable view's `onSelectionChange`: what a copy would give.
+     document.addEventListener("selectionchange", () => {
+       const editor = document.activeElement?._inline;
+-      if (editor?.player === this) this.selectionChanged(editor.view, editor.field);
++      if (this.hasEditor(editor)) editor.player.selectionChanged(editor.view, editor.field);
+       this.mendTextSelection();
+       this.areaSelectionChanged();
+     });

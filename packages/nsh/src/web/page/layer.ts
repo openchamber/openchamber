@@ -76,6 +76,8 @@ function createLayer(seam: PageSeam): InstalledLayer {
   });
   const refOf = (target: PageElement) => viewRef(target, seam);
   const prop = (target: PageElement, name: string, value: Value) => {
+    const own = target.$page!.set;
+    if (own) return own(name, value);
     if (name === "ref") {
       const ref = refOf(target);
       if (isHandler(value)) reactive.untracked(() => engine.isSignal(value) && isSettable(value) ? value.set(ref) : value(ref));
@@ -84,6 +86,8 @@ function createLayer(seam: PageSeam): InstalledLayer {
   };
   const content = createContent(seam);
   const spread = (target: PageElement, props: PageProps, skip?: ReadonlySet<string>) => {
+    const own = target.$page!.spread;
+    if (own) return own(props);
     let names: string[] = [];
     let held: Value[] = [];
     reactive.renderEffect(() => {

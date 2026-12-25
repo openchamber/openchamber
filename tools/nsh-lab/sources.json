@@ -1378,7 +1378,7 @@
     },
     "loop/scenarios/composer.mjs": {
       "executable": false,
-      "sha256": "353d53bf8520ca78044dcfbb9e6983c5aaeba113f3604c3ab2f45fe6a1c4313f"
+      "sha256": "b5416b7325214dd05f7f73e6dad5db6e833e175cea1fc630cb3dc7acd81dc073"
     },
     "loop/scenarios/computers.mjs": {
       "executable": false,
@@ -1451,6 +1451,10 @@
     "loop/scenarios/movement.mjs": {
       "executable": false,
       "sha256": "76ed17f7036e39e2096b0734b9d2f7018a6329ac60c501f044a29b4771f8ceb5"
+    },
+    "loop/scenarios/page-field.mjs": {
+      "executable": false,
+      "sha256": "ed1638f2f17581b9aa168ca43666a61f2381df6907f630a9c5d501bae8b08b1e"
     },
     "loop/scenarios/panel-tabs.mjs": {
       "executable": false,
