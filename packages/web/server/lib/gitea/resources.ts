@@ -169,8 +169,10 @@ export function createGiteaResourceService({
 
   const reviewsPath = (providerTarget: ExistingTarget) => `${repoPath(targetRepo(providerTarget))}/pulls/${providerTarget.number}/reviews`;
   const readPendingReview = async (providerTarget: ExistingTarget) => {
-    const [reviews, viewer] = await Promise.all([client.get(reviewsPath(providerTarget)), readCurrentLogin()]);
-    if (!array(reviews)) throw malformed(`${providerLabel} returned an invalid review list`);
+    const [reviews, viewer] = await Promise.all([
+      client.collection(reviewsPath(providerTarget), {}, { limit: PAGE_LIMIT, maxItems: COLLECTION_MAX_ITEMS, message: `${providerLabel} pull request has more reviews than OpenChamber reads` }),
+      readCurrentLogin(),
+    ]);
     return reviews.find((review): review is JsonObject => hasFields(review) && review.state === 'PENDING' && field(review.user, 'login') === viewer) ?? null;
   };
   const readPendingComments = async (providerTarget: ExistingTarget) => {
@@ -897,8 +899,10 @@ export function createGiteaResourceService({
     async reviewState(directory: string, number: number, project?: Selector, remote?: Remote) {
       const { target, raw } = await findPull(directory, number, project, { remote });
       const repo = repoPath(target.project);
-      const [reviews, viewer] = await Promise.all([client.get(`${repo}/pulls/${number}/reviews`), readCurrentLogin()]);
-      if (!array(reviews)) throw malformed(`${providerLabel} returned an invalid review list`);
+      const [reviews, viewer] = await Promise.all([
+        client.collection(`${repo}/pulls/${number}/reviews`, {}, { limit: PAGE_LIMIT, maxItems: COLLECTION_MAX_ITEMS, message: `${providerLabel} pull request has more reviews than OpenChamber reads` }),
+        readCurrentLogin(),
+      ]);
       const headSha = field(raw.head, 'sha');
       const commentsOf = (review: Input) => client.get(`${repo}/pulls/${number}/reviews/${record(review).id}/comments`).then((value) => {
         if (!array(value)) throw malformed(`${providerLabel} returned invalid review comments`);
