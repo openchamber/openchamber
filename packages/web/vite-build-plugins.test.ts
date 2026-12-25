@@ -3,6 +3,7 @@ import { transformWithEsbuild } from 'vite';
 
 import { escapeRegexLiterals, escapeRemainingWide } from './vite-one-byte-chunks';
 import { dictionaryLocale, localeSliceId, sliceLocale } from './vite-locale-slices';
+import { mayCompile } from './vite-react-babel-cache';
 import { chunkHasModule, preloadScript, staticImportClosure } from './vite-preload-app-graph';
 import { appStoreModules, shareDocumentShim } from './vite-share-document';
 
@@ -80,6 +81,9 @@ describe('locale slices', () => {
     expect(sliceLocale('export const a = { en: {} };\nexport const b = 1;', `${featureId}?i18n-locale=uk`)).toBeNull();
     expect(sliceLocale('export const a = { ...base, uk: {} };', `${featureId}?i18n-locale=uk`)).toBeNull();
     expect(sliceLocale(feature, featureId)).toBeNull();
+    // The source file as written, before TypeScript is stripped.
+    expect(sliceLocale("type Key = 'a';\nexport const a = { en: { a: 'A' }, uk: { a: 'Б' } } as const satisfies Record<string, Record<Key, string>>;", `${featureId}?i18n-locale=uk`))
+      .toBe("type Key = 'a';\nexport const a = {uk: { a: 'Б' }} as const satisfies Record<string, Record<Key, string>>;");
   });
 
   test('only imports of a feature file from a locale dictionary are redirected', () => {
@@ -88,6 +92,21 @@ describe('locale slices', () => {
     expect(dictionaryLocale('/x/components/Panel.tsx')).toBeNull();
     expect(localeSliceId(featureId, 'uk')).toBe(`${featureId}?i18n-locale=uk`);
     expect(localeSliceId('/x/i18n/messages/en.ts', 'uk')).toBeNull();
+  });
+});
+
+describe('modules the React Compiler may change', () => {
+  test('a plain TypeScript module goes past it only without hooks and directives', () => {
+    expect(mayCompile("export const en = { Title: 'Used Files' };", '/ui/i18n/messages/en.ts')).toBe(false);
+    expect(mayCompile("export const isUser = (Item: string) => Item === 'user';", '/ui/lib/user.ts?v=1')).toBe(false);
+    expect(mayCompile('export const useName = () => useState(1);', '/ui/hooks/useName.ts')).toBe(true);
+    expect(mayCompile("export const Row = () => { 'use memo'; return null; };", '/ui/row.ts')).toBe(true);
+  });
+
+  test('a file that can hold JSX always goes through it', () => {
+    expect(mayCompile('export const Row = () => <div />;', '/ui/Row.tsx')).toBe(true);
+    expect(mayCompile('export const Row = () => <div />;', '/ui/Row.jsx')).toBe(true);
+    expect(mayCompile('export const Row = () => <div />;', '/ui/Row.js')).toBe(true);
   });
 });
 

@@ -106,6 +106,8 @@ next schema from relying on the patch again. bun-pty's fix landed upstream in
 
 The startup English dictionary imports feature dictionaries that contain every locale. Resolving each dictionary import to its own locale avoids retaining all translations at startup; an unrecognized export shape stays whole so optimization cannot discard required strings.
 
+The slice is cut from the source as the module loads. A feature file is parsed once and each locale is a small module. Cutting the finished module put the whole file through every transform once per locale.
+
 ### Why chunks use selective ASCII rewriting and not universal escaping
 
 Wide characters can double V8's retained source-text storage for a mostly Latin chunk. ASCII rewriting applies only when its escaped output costs less than the two-byte representation; mostly non-Latin dictionaries keep their smaller original representation.
@@ -123,6 +125,14 @@ The packaged entry waits for the local server's runtime configuration before its
 The React Compiler dominates cold development startup, and its output depends on source and compiler configuration. Repository-relative keys and a root placeholder let worktrees reuse that output across restarts without retaining another checkout's paths.
 
 The local verification stand can schedule a cache miss through the plugin's `api.transformMiss`. The original hook handles all other callers and bypasses. The cache still owns the key, lookup, serialization and write. The stand must preserve the plugin's emitted code, source map and diagnostics.
+
+Builds read and write the same cache. A first build compiles about 3,000 modules in the plugin's worker pool. A worker takes close to 1 GB, so memory limits their number: one per 8 GB of RAM, at most four and at most half the cores. `OPENCHAMBER_BABEL_WORKERS` sets the number for a build or a dev server; a dev server otherwise compiles on its own thread.
+
+The compiler changes a function only when it creates JSX, calls a `useName` hook or carries a `use memo` or `use forget` directive. A `.ts` module without a hook name or directive therefore skips Babel. The plugin's own filter admits every module with a capitalized word, which includes all the translations, and parsing those was most of a build.
+
+### Why `bun run test` goes through a script
+
+`vitest run && node --test ...` handed a file name to the last command and ran all of Vitest first. `scripts/run-tests.mjs` gives each name to the runner that owns it. Without names it runs both suites, and `scripts/pr-checks-workflow.test.mjs` checks that CI runs the same ones.
 
 ### Why shared pages use a separate bundle and not the app's chunks
 

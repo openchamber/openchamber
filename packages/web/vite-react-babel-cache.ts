@@ -16,6 +16,11 @@ const singleSourceSchema = z.looseObject({ sources: z.tuple([z.string()]) });
 const entrySchema = z.union([z.object({ skipped: z.literal(true) }), compiledSchema]);
 type Entry = z.infer<typeof entrySchema>;
 
+const WITHOUT_JSX = /\.[cm]?ts(?:$|\?)/;
+const HOOK_OR_DIRECTIVE = /use[A-Z0-9]|use (?:memo|forget)/;
+
+export const mayCompile = (code: string, id: string): boolean => !WITHOUT_JSX.test(id) || HOOK_OR_DIRECTIVE.test(code);
+
 const versionOf = (from: NodeRequire, name: string): { version: string; resolve: NodeRequire } | null => {
   try {
     let directory = path.dirname(from.resolve(name));
@@ -97,6 +102,7 @@ export async function cacheReactBabel(plugin: ReturnType<typeof babel>, { direct
   let salt: string | null = null;
 
   const cached: typeof original = async function cachedTransform(code, id, options) {
+    if (!mayCompile(code, id)) return undefined;
     if (salt === null || code.includes(root) || code.includes(ROOT_PLACEHOLDER)) return original.call(this, code, id, options);
     const key = createHash('sha256').update(salt).update('\0').update(toStored(id)).update('\0').update(code).digest('hex');
     const file = path.join(directory, `${key}.json`);
@@ -128,7 +134,6 @@ export async function cacheReactBabel(plugin: ReturnType<typeof babel>, { direct
 
   const enable: Plugin = {
     name: 'openchamber:react-babel-cache',
-    apply: 'serve',
     api,
     configResolved(config) {
       const versions = toolVersions();
