@@ -747,6 +747,7 @@ def main():
         where = timing_on(verb, arguments, where)
     if verb == "engine-test":
         crates = [line.split()[0] for line in (root / "packages/nsh/patches/nsh/crates").read_text().splitlines() if line.strip()]
+        crates.append("nsh-bundler")  # The JSX compiler, with the patches of patches/nsh-compiler.
         if arguments[:1] == ["-p"]:
             del arguments[0]
         if not arguments or arguments[0] not in crates:

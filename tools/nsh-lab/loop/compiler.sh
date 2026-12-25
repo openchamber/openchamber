@@ -4,12 +4,10 @@
 #   NSH    the folder of the released CLI: the new CLI goes beside it, into NSH-REVISION
 # Give other folders for a trial that nobody else sees.
 set -euo pipefail
-own=$(realpath "$0") lane=$HOME/oc-workers/nsh-proof
+own=$(realpath "$0")
 tools=$(realpath "${1:-$HOME/oc-workers/nsh-loop/tools}") cli=$(realpath "${2:-$HOME/oc-workers/nsh-land/cache/nsh/nsh-0.9.0}")
-engine=$lane/jobs/live-stand-helper/engine
 lab=$(cd "$(dirname "$own")/.." && pwd)
 package=$(cd "$lab/../../packages/nsh" && pwd)
-patches=$package/patches/nsh-compiler
 revision=$(sh "$package/scripts/nsh-compiler.sh" --revision)
 [[ -n $revision ]] || { echo "patches/nsh-compiler/series is empty: the released programs are right"; exit; }
 sources=("$lab/bootstrap/minute-loop/live_bundle.rs" "$lab/loop/tests/test_bundle.rs" "$lab/loop/tests/chunk_gates.rs")
@@ -27,41 +25,10 @@ import worker
 worker.line.enter("seal", worker.Place(Path(sys.argv[2]), "compiler"), ["nsh-compiler-build"], disk=worker.LAYER)
 sys.exit(subprocess.run(sys.argv[3:]).returncode)' "$HOME/oc-workers/nsh-loop/kit" "$HOME/oc-workers" bash "$own" "$tools" "$cli" inside
 fi
-# The queue's own store of crates lacks some that the CLI needs.
-export PATH="$lane/tools/.rustup/toolchains/1.100.1-x86_64-unknown-linux-gnu/bin:$PATH" CARGO_HOME=$HOME/.cargo
-echo "7727806ca4b7068fa8762efe2b30a6e4bde9986e142aee5b8ae6e138138eb031  $engine/Cargo.lock" | sha256sum -c
 # Beside the tools and not in them, because that folder is copied to the second machine.
 work=$(mktemp -d "$(dirname "$tools")/.compiler-build.XXXXXX")
 trap 'rm -rf "$work"' EXIT
-rsync -a --exclude target "$engine/" "$work/engine/"
-cd "$work/engine"
-# NSH takes QuickJS from crates.io. A patch for it needs the sources here, in a folder that is no member of the workspace.
-if grep -qs '^+++ b/crates/quickjs-jit-sys/' "$patches"/*.patch; then
-  cp -R "$CARGO_HOME"/registry/src/*/quickjs-jit-sys-0.14.2 crates/quickjs-jit-sys
-  chmod -R u+w crates/quickjs-jit-sys
-  python3 - <<'PY'
-from pathlib import Path
-def edit(path, old, new):
-    text = Path(path).read_text()
-    assert text.count(old) == 1, (path, old)
-    Path(path).write_text(text.replace(old, new))
-edit("Cargo.toml", 'exclude = ["crates/gpui"]', 'exclude = ["crates/gpui", "crates/quickjs-jit-sys"]')
-edit("Cargo.toml", "[patch.crates-io]\n", '[patch.crates-io]\nquickjs-jit-sys = { path = "crates/quickjs-jit-sys" }\n')
-edit("Cargo.lock", 'name = "quickjs-jit-sys"\nversion = "0.14.2"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\n'
-     'checksum = "44983d24261238e3db9f543729c1ec806dc199f7dd360560699498608ff7cfb8"\n', 'name = "quickjs-jit-sys"\nversion = "0.14.2"\n')
-PY
-fi
-# Git skips in silence what lies outside the repository around it, so it must not find one.
-export GIT_CEILING_DIRECTORIES=$work
-while read -r patch only || [[ -n $patch ]]; do
-  [[ -n $patch ]] || continue
-  part=(${only:+"--include=$only"})
-  # It also takes a path that names nothing.
-  [[ -n $(git apply --numstat "${part[@]}" "$patches/$patch") ]] || { echo "$patch changes nothing${only:+ in $only}" >&2; exit 1; }
-  # Two lines around a change are enough: an engine patch follows others of its list, which are not here.
-  git apply -C2 --whitespace=nowarn "${part[@]}" "$patches/$patch" || { echo "$patch does not apply" >&2; exit 1; }
-  echo "applied $patch${only:+, only $only}"
-done < "$patches/series"
+source "$lab/loop/compiler-source.sh"
 export CARGO_TARGET_DIR="$work/target" CARGO_INCREMENTAL=0 CARGO_PROFILE_RELEASE_DEBUG=0
 build=(--offline --locked -j "${JOBS:-12}")
 cargo test "${build[@]}" -p nsh-bundler --features bundle --lib

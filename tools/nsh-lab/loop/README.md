@@ -9,7 +9,7 @@ Run `~/.openchamber-nsh/loop` in a [landing copy](../START.md). It sends the cha
 | `loop test FILE...` | these test files have no failure that the base lacks | 5 s for logic, 38 s for a file that opens the whole chat |
 | `loop compare UNIT...` | everything in which a unit differs from React, at once | 25 s for four units |
 | `loop types` | the app type-checks | 3 s |
-| `loop engine-test CRATE [...]` | an engine crate's own Rust tests pass with your engine patches, new tests of a patch included. What follows the crate goes to `cargo test`: `loop engine-test nsh-base --test base menu` | about 5 min the first time in a copy, then 1 to 2 |
+| `loop engine-test CRATE [...]` | an engine crate's own Rust tests pass with your engine patches, new tests of a patch included. What follows the crate goes to `cargo test`: `loop engine-test nsh-base --test base menu`. For a patch of the JSX compiler (`patches/nsh-compiler`): `loop engine-test nsh-bundler --features bundle --lib jsx::` | about 5 min the first time in a copy, then 1 to 2 |
 | `loop sh 'cd packages/nsh/ext/openchamber-native && cargo test --lib'` | our own Rust's tests pass. `sh` lets this `cargo test` use the engine that the base compiled | about 1 min after a Rust edit |
 | `loop gate` | the landing queue would take this change by itself: types, lint, new comments, file sizes | 23 s at load 13 |
 | `loop pair SCENARIO` | React and NSH do the same, and move the same | 16 s for a look, 60 s for six recorded movements |

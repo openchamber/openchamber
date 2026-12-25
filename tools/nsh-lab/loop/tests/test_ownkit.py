@@ -257,6 +257,8 @@ esac
         self.assertIn("nsh-core nsh-base", done.stderr)
         done, asked = self.loop("some-copy", "engine-test", "-p", "nsh-base", "--test", "base", "menu")
         self.assertTrue(any(line.endswith("engine-test nsh-base --test base menu") for line in asked), asked)
+        done, asked = self.loop("some-copy", "engine-test", "nsh-bundler", "--features", "bundle", "--lib", "jsx::")
+        self.assertTrue(any(line.endswith("engine-test nsh-bundler --features bundle --lib jsx::") for line in asked), asked)
 
     def test_an_own_pair_says_so_first_and_leaves_no_receipt(self):
         done, asked = self.loop("some-copy", "--own-kit", "pair", "look.mjs")

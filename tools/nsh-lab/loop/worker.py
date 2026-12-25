@@ -1811,13 +1811,24 @@ done
 { echo "# $CRATE"; cat nsh-rust.lock; } | cmp -s - "$to/app.lock" || { cp nsh-rust.lock "$to/Cargo.lock"; { echo "# $CRATE"; cat nsh-rust.lock; } > "$to/app.lock"; }
 cd "$to"
 """
+# The JSX compiler is in no crate that the app compiles, so its tests take the engine's own workspace with the other list of patches.
+COMPILER_TESTS = f"""set -e
+machine_home={shlex.quote(str(Path.home()))} package=$PWD work=$TMPDIR/compiler-sources
+rm -rf "$work" && mkdir -p "$work"
+source {KIT}/compiler-source.sh
+rsync -rlpc --delete "$work/engine/" "$TMPDIR/engine-tests-compiler/"
+cd "$TMPDIR/engine-tests-compiler"
+rm -rf "$work"
+"""
+COMPILER_CRATE = "nsh-bundler"
 
 
 def left_out(place, crate, rest, text):
     """The test targets that Cargo passed over without a word, because they need features that nobody asked for."""
     if {"--lib", "--doc", "--no-run", "--list"} & set(rest) or any(re.match(r"--(test|bin|bins|bench|benches|example|examples)(=|$)", word) for word in rest):
         return []
-    manifest = (place.folder / f"files/tmp/engine-tests/crates/{crate}/Cargo.toml").read_text()
+    tree = "engine-tests-compiler" if crate == COMPILER_CRATE else "engine-tests"
+    manifest = (place.folder / f"files/tmp/{tree}/crates/{crate}/Cargo.toml").read_text()
     ran, missing = set(re.findall(r"^ +Running (\S+) \(", text, re.M)), []
     # Cargo writes the manifests of published crates in one way, and the Python of a Mac has no reader for them.
     for table in re.findall(r"^\[\[test\]\]\n(.*?)(?=^\[|\Z)", manifest, re.M | re.S):
@@ -1839,7 +1850,8 @@ def engine_test(place, arguments):
     log.parent.mkdir(exist_ok=True)
     print(f"Compiling and running the tests of {crate}. The first time in a copy takes minutes", flush=True)
     with log.open("wb") as output:
-        code = place.run(f"export CRATE={shlex.quote(crate)}\n{ENGINE_TESTS}cargo test -p {shlex.join([crate, *rest])}", NSH, longest="30min", stdout=output, stderr=output)
+        prepare, how = (COMPILER_TESTS, "--offline --locked ") if crate == COMPILER_CRATE else (f"export CRATE={shlex.quote(crate)}\n{ENGINE_TESTS}", "")
+        code = place.run(f"{prepare}cargo test {how}-p {shlex.join([crate, *rest])}", NSH, longest="30min", stdout=output, stderr=output)
     if code == KILLED:
         return code
     text = log.read_text(errors="replace")
