@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Spinner } from '@/components/ui/spinner';
 import { useMachineAccountJob } from '@/hooks/useMachineAccountJob';
+import { groupedMatch } from '@/lib/account/groupedMatch';
 import { kindLabel } from '@/lib/account/syncKinds';
 import { useI18n } from '@/lib/i18n';
 import { cancelMachineAccountJob } from '@/lib/locations/machine-work-api';
@@ -88,7 +89,7 @@ export function MachineAccountDialog({ machine, autoStart, onClose }: MachineAcc
               {job.account && !job.keysReady && job.storageNotSetUp && <p>{t('machineWork.account.storageNotSetUp')}</p>}
               {job.account && !job.keysReady && job.enrolment?.match && job.awaitingMatch && (
                 <>
-                  <p>{t('machineWork.account.matchPick', { code: `${job.enrolment.match.slice(0, 3)} ${job.enrolment.match.slice(3)}` })}</p>
+                  <p>{t('machineWork.account.matchPick', { code: groupedMatch(job.enrolment.match) })}</p>
                   <Button size="sm" variant="outline" onClick={() => void confirmMatch()}>{t('machineWork.account.matchSeen')}</Button>
                 </>
               )}

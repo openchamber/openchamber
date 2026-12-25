@@ -70,7 +70,7 @@ export function useThemePackageInstaller() {
 
   const chain = React.useRef<Promise<unknown>>(Promise.resolve());
   const install = React.useCallback((source: Blob | { url: string }): Promise<boolean> => {
-    const run = chain.current.then(() => runInstall(source), () => runInstall(source));
+    const run = chain.current.then(() => runInstall(source));
     chain.current = run.catch(() => {});
     return run;
   }, [runInstall]);

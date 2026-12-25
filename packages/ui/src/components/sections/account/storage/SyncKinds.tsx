@@ -30,7 +30,7 @@ export type SyncKindActions = {
   onToggle: (namespace: string, enabled: boolean) => void;
   onConfirmDeletes: (namespace: string, token: string) => void;
   onRetire: (namespace: string, retired: boolean) => void;
-  onResolve: (namespace: string, key: string, title: string) => void;
+  onResolve: (key: string, title: string) => void;
 };
 
 const KindMenu: React.FC<{ label: string; disabled: boolean; onRemove: () => void }> = ({ label, disabled, onRemove }) => {
@@ -97,7 +97,7 @@ export const SyncKinds: React.FC<{ sync: SyncStatus; busy: boolean; actions: Syn
                   {conflicts.map((conflict) => (
                     <div key={conflict.key} className="flex min-w-0 items-center gap-2">
                       <span className="min-w-0 truncate typography-meta text-foreground" title={conflict.title}>{conflict.title}</span>
-                      <Button size="xs" variant="outline" disabled={busy} onClick={() => actions.onResolve(kind, conflict.key, conflict.title)}>
+                      <Button size="xs" variant="outline" disabled={busy} onClick={() => actions.onResolve(conflict.key, conflict.title)}>
                         {t('settings.account.storage.conflict.open')}
                       </Button>
                     </div>

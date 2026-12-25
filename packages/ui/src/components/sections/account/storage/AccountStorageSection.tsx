@@ -24,10 +24,10 @@ import { problemText } from './keysProblem';
 
 export const AccountStorageSection: React.FC<{ accounts: AccountSummary[] }> = ({ accounts }) => {
   const { t } = useI18n();
-  const storage = useAccountStorage(accounts.length > 0);
+  const storage = useAccountStorage(true);
   const [kitError, setKitError] = React.useState<string | null>(null);
   const keys = storage.keys?.find((entry) => entry.syncs) ?? null;
-  const syncAccount = accounts.find((account) => account.id === keys?.accountId) ?? accounts[0] ?? null;
+  const syncAccount = accounts.find((account) => account.id === keys?.accountId) ?? accounts[0];
   const [kit, setKit] = useAccountStorageDraft(storage.backend, keys);
   const [conflict, setConflict] = React.useState<{ key: string; title: string } | null>(null);
   const { confirm: askConfirm, dialog: confirmDialog } = useConfirmDialog();
@@ -59,7 +59,7 @@ export const AccountStorageSection: React.FC<{ accounts: AccountSummary[] }> = (
   };
 
   const backend = storage.backend;
-  if (!keys || !syncAccount || !backend) {
+  if (!keys || !backend) {
     return (
       <SettingsSection title={t('settings.account.section.sync')} info={t('settings.account.storage.info')}>
         <p className={SETTINGS_HELPER_CLASS}>{storage.loadFailed ? t('settings.account.storage.offline') : <>{t('settings.account.storage.checking')}<BusyDots /></>}</p>
@@ -152,7 +152,7 @@ export const AccountStorageSection: React.FC<{ accounts: AccountSummary[] }> = (
               onToggle: (namespace, enabled) => void run(async () => { await backend.setKind(namespace, enabled); await storage.reload(); }),
               onConfirmDeletes: (namespace, token) => void run(async () => { await backend.confirmDeletes(namespace, token); await backend.syncNow(); await storage.reload(); }),
               onRetire: (namespace, retired) => void retire(namespace, retired),
-              onResolve: (_namespace, key, title) => setConflict({ key, title }),
+              onResolve: (key, title) => setConflict({ key, title }),
             }}
             onFirstSync={(choice) => void run(async () => { await backend.chooseFirstSync(choice); await storage.reload(); })}
             onSyncNow={() => void run(async () => { await backend.syncNow(); await storage.reload(); })}

@@ -164,7 +164,6 @@ export const AccountPage: React.FC = () => {
   const { accounts, reachable } = status;
   const waiting = signIn?.state === 'waiting' ? signIn : null;
   const ended = signIn && !waiting ? signInEndedMessage(t, signIn) : null;
-  const siteUrl = accounts[0]?.siteUrl ?? null;
   const machine = status.machine;
   const owner = accounts.find((account) => account.owner) ?? null;
   const relayConflict = machine?.relay === 'conflict' ? t('settings.account.machine.relayConflict') : null;
@@ -224,12 +223,10 @@ export const AccountPage: React.FC = () => {
                 <Icon name="add" className="size-4" />
                 {t('settings.account.actions.addAccount')}
               </Button>
-              {siteUrl ? (
-                <Button size="sm" variant="ghost" onClick={() => void openExternalUrl(`${siteUrl}/account/delete/`)}>
-                  {t('settings.account.actions.deleteAccount')}
-                  <Icon name="external-link" className="size-3.5" />
-                </Button>
-              ) : null}
+              <Button size="sm" variant="ghost" onClick={() => void openExternalUrl(`${accounts[0].siteUrl}/account/delete/`)}>
+                {t('settings.account.actions.deleteAccount')}
+                <Icon name="external-link" className="size-3.5" />
+              </Button>
             </div>
           ) : null}
         </div>

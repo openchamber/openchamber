@@ -5,12 +5,11 @@ import { Icon } from '@/components/icon/Icon';
 import type { AccountBrowserStep as Step } from '@/hooks/useAccountBrowserStep';
 import { useQrDataUrl } from '@/hooks/useQrDataUrl';
 import type { BrowserStepProblem, BrowserStepView } from '@/lib/account/browserLogin';
+import { groupedMatch } from '@/lib/account/groupedMatch';
 import { problemKey } from './accountSignInText';
 import { useI18n } from '@/lib/i18n';
 
 const NEW_CODE: ReadonlySet<BrowserStepProblem> = new Set(['denied', 'enrolment_expired', 'enrolment_failed']);
-
-const groupedMatch = (code: string) => `${code.slice(0, 3)} ${code.slice(3)}`;
 
 const CodePanel: React.FC<{ view: Extract<BrowserStepView, { kind: 'code' }> }> = ({ view }) => {
   const { t, locale } = useI18n();

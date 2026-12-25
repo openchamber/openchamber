@@ -3,6 +3,7 @@ import React from 'react';
 import { Button } from '@/components/ui/button';
 import { BusyDots } from '@/components/ui/busy-dots';
 import { Input } from '@/components/ui/input';
+import { groupedMatch } from '@/lib/account/groupedMatch';
 import type { AccountKeys } from '@/lib/account/storage';
 import { useI18n } from '@/lib/i18n';
 
@@ -15,8 +16,6 @@ export type EnrolmentRequestActions = {
   onConfirmMatch: (request: EnrolmentRequestData, code: string) => void;
   onScan: ((request: EnrolmentRequestData) => void) | null;
 };
-
-const grouped = (code: string) => `${code.slice(0, 3)} ${code.slice(3)}`;
 
 export const EnrolmentRequest: React.FC<{ request: EnrolmentRequestData; busy: boolean; actions: EnrolmentRequestActions }> = ({ request, busy, actions }) => {
   const { t } = useI18n();
@@ -36,7 +35,7 @@ export const EnrolmentRequest: React.FC<{ request: EnrolmentRequestData; busy: b
           <div className="flex flex-wrap gap-2">
             {match.choices.map((choice) => (
               <Button key={choice} size="sm" variant="outline" className="font-mono tracking-widest" disabled={busy} onClick={() => actions.onConfirmMatch(request, choice)}>
-                {grouped(choice)}
+                {groupedMatch(choice)}
               </Button>
             ))}
             <Button size="sm" variant="ghost" disabled={busy} onClick={() => actions.onDeny(request)}>{t('settings.account.storage.requests.matchNone')}</Button>

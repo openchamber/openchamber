@@ -37,8 +37,6 @@ import {
 } from '@/components/sections/shared/SettingsSection';
 
 interface CommandFormState {
-  draftName: string;
-  draftScope: CommandScope;
   description: string;
   agent: string;
   model: string;
@@ -50,8 +48,6 @@ interface CommandFormState {
 const writtenForm = (config: CommandConfig): CommandFormState => {
   const parsedModel = parseModelSelection(config.model);
   return {
-    draftName: '',
-    draftScope: 'user',
     description: config.description || '',
     agent: config.agent || '',
     model: parsedModel ? `${parsedModel.providerID}/${parsedModel.modelID}` : '',
@@ -108,72 +104,40 @@ export const CommandsPage: React.FC = () => {
     formIdentityRef.current = formIdentity;
     const fillDraft = draftNeedsFill(formIdentity, isNewCommand ? commandDraft : null);
     if (fillDraft && commandDraft) {
-      const draftNameValue = commandDraft.name || '';
-      const draftScopeValue = commandDraft.scope || 'user';
-      const descriptionValue = commandDraft.description || '';
-      const agentValue = commandDraft.agent || '';
-      const parsedModel = parseModelSelection(commandDraft.model);
-      const modelValue = parsedModel ? `${parsedModel.providerID}/${parsedModel.modelID}` : '';
-      const variantValue = parsedModel?.variant || '';
-      const subagentValue = commandDraft.subagent === true;
-      const templateValue = commandDraft.template || '';
-      setDraftName(draftNameValue);
-      setDraftScope(draftScopeValue);
-      setDescription(descriptionValue);
-      setAgent(agentValue);
-      setModel(modelValue);
-      setVariant(variantValue);
-      setSubagent(subagentValue);
-      setTemplate(templateValue);
+      const form = writtenForm(commandDraft);
+      setDraftName(commandDraft.name || '');
+      setDraftScope(commandDraft.scope || 'user');
+      setDescription(form.description);
+      setAgent(form.agent);
+      setModel(form.model);
+      setVariant(form.variant);
+      setSubagent(form.subagent);
+      setTemplate(form.template);
 
-      savedRef.current = {
-        draftName: draftNameValue,
-        draftScope: draftScopeValue,
-        description: descriptionValue,
-        agent: agentValue,
-        model: modelValue,
-        variant: variantValue,
-        subagent: subagentValue,
-        template: templateValue,
-      };
+      savedRef.current = form;
     } else if (selectedCommand) {
-      const descriptionValue = selectedCommand.description || '';
-      const agentValue = selectedCommand.agent || '';
-      const parsedModel = parseModelSelection(selectedCommand.model);
-      const modelValue = parsedModel ? `${parsedModel.providerID}/${parsedModel.modelID}` : '';
-      const variantValue = parsedModel?.variant || '';
-      const subagentValue = selectedCommand.subagent === true;
-      const templateValue = selectedCommand.template || '';
+      const form = writtenForm(selectedCommand);
       const pending = writeEchoRef.current;
       const echoes = [savedRef.current, pending?.identity === formIdentity ? pending.form : null];
       if (
         sameCommand && echoes.some((saved) => saved &&
-          saved.description === descriptionValue &&
-          saved.agent === agentValue &&
-          saved.model === modelValue &&
-          saved.variant === variantValue &&
-          saved.subagent === subagentValue &&
-          saved.template === templateValue)
+          saved.description === form.description &&
+          saved.agent === form.agent &&
+          saved.model === form.model &&
+          saved.variant === form.variant &&
+          saved.subagent === form.subagent &&
+          saved.template === form.template)
       ) {
         return;
       }
-      setDescription(descriptionValue);
-      setAgent(agentValue);
-      setModel(modelValue);
-      setVariant(variantValue);
-      setSubagent(subagentValue);
-      setTemplate(templateValue);
+      setDescription(form.description);
+      setAgent(form.agent);
+      setModel(form.model);
+      setVariant(form.variant);
+      setSubagent(form.subagent);
+      setTemplate(form.template);
 
-      savedRef.current = {
-        draftName: '',
-        draftScope: 'user',
-        description: descriptionValue,
-        agent: agentValue,
-        model: modelValue,
-        variant: variantValue,
-        subagent: subagentValue,
-        template: templateValue,
-      };
+      savedRef.current = form;
     }
   }, [selectedCommand, isNewCommand, selectedCommandName, commands, commandDraft, draftNeedsFill, formIdentity]);
 

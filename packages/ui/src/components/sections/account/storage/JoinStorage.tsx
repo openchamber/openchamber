@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import { BusyDots } from '@/components/ui/busy-dots';
 import { Input } from '@/components/ui/input';
 import { useQrDataUrl } from '@/hooks/useQrDataUrl';
+import { groupedMatch } from '@/lib/account/groupedMatch';
 import type { AccountKeys } from '@/lib/account/storage';
 import { useI18n } from '@/lib/i18n';
 
@@ -22,8 +23,6 @@ const endedMessage = (t: T, reason: AccountKeys['enrolmentEnded']) => {
     default: return null;
   }
 };
-
-const groupedMatch = (code: string) => `${code.slice(0, 3)} ${code.slice(3)}`;
 
 export const EnrolmentCodePanel: React.FC<{ enrolment: Enrolment; busy: boolean; onCancel: () => void; onMatchSeen: () => void }> = ({ enrolment, busy, onCancel, onMatchSeen }) => {
   const { t, locale } = useI18n();

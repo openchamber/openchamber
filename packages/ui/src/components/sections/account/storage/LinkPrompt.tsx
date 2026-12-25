@@ -4,6 +4,7 @@ import React from 'react';
 import { Button } from '@/components/ui/button';
 import { BusyDots } from '@/components/ui/busy-dots';
 import { useEnrolmentLinkCheck } from '@/hooks/useEnrolmentLinkCheck';
+import { groupedMatch } from '@/lib/account/groupedMatch';
 import type { AccountKeys } from '@/lib/account/storage';
 import { useI18n } from '@/lib/i18n';
 
@@ -37,7 +38,7 @@ export const LinkPrompt: React.FC<{
       {check?.state === 'loading' ? <p className="typography-meta text-muted-foreground"><BusyDots /></p> : null}
       {check?.state === 'shown' ? (
         <p className="typography-meta text-foreground">
-          {t('settings.account.storage.link.check', { device, code: `${check.code.slice(0, 3)} ${check.code.slice(3)}` })}
+          {t('settings.account.storage.link.check', { device, code: groupedMatch(check.code) })}
         </p>
       ) : null}
       {check?.state === 'wrong' ? <p className="typography-meta text-[var(--status-error)]">{t('settings.account.storage.link.wrongCode')}</p> : null}

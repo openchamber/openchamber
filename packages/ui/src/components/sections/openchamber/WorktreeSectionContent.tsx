@@ -2,7 +2,6 @@ import React from 'react';
 import { SettingsInfoHint } from '@/components/sections/shared/SettingsInfoHint';
 import { Icon } from "@/components/icon/Icon";
 import type { Session } from '@/lib/opencode/model';
-import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useSessions } from '@/sync/sync-context';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
@@ -23,16 +22,13 @@ import { useI18n } from '@/lib/i18n';
 import { useProjectWorktrees } from './useProjectWorktrees';
 
 interface WorktreeSectionContentProps {
-  projectRef?: { id: string; path: string } | null;
+  projectRef: { id: string; path: string };
 }
 
-export const WorktreeSectionContent: React.FC<WorktreeSectionContentProps> = ({ projectRef: projectRefProp = null }) => {
+export const WorktreeSectionContent: React.FC<WorktreeSectionContentProps> = ({ projectRef: { id: projectId, path: projectPath } }) => {
   const { t } = useI18n();
   const { isMobile, isTablet } = useDeviceInfo();
   const alwaysShowActions = isMobile || isTablet;
-  const activeProject = useProjectsStore((state) => state.getActiveProject());
-
-  const projectPath = projectRefProp?.path ?? activeProject?.path ?? null;
 
   const getWorktreeMetadata = useSessionUIStore((s) => s.getWorktreeMetadata);
   const sessions = useSessions();
@@ -40,19 +36,9 @@ export const WorktreeSectionContent: React.FC<WorktreeSectionContentProps> = ({ 
 
   const [isGitRepoLocal, setIsGitRepoLocal] = React.useState<boolean | null>(null);
 
-  const projectRef = React.useMemo(() => {
-    if (projectRefProp?.id && projectRefProp?.path) {
-      return { id: projectRefProp.id, path: projectRefProp.path };
-    }
-    if (!activeProject?.id || !projectPath) {
-      return null;
-    }
-    return { id: activeProject.id, path: projectPath };
-  }, [activeProject?.id, projectPath, projectRefProp?.id, projectRefProp?.path]);
+  const projectRef = React.useMemo(() => ({ id: projectId, path: projectPath }), [projectId, projectPath]);
 
   React.useEffect(() => {
-    if (!projectPath) return;
-
     let cancelled = false;
     setIsGitRepoLocal(null);
 
@@ -143,18 +129,6 @@ export const WorktreeSectionContent: React.FC<WorktreeSectionContentProps> = ({ 
     </SettingsInfoHint>
   );
 
-  if (!projectPath) {
-    return (
-      <SettingsSection
-        title={t('settings.projects.page.section.worktree')}
-      >
-        <p className="typography-meta text-muted-foreground">
-          {t('settings.openchamber.worktrees.state.selectProject')}
-        </p>
-      </SettingsSection>
-    );
-  }
-
   if (isGitRepoLocal === false) {
     return (
       <SettingsSection
@@ -210,7 +184,7 @@ export const WorktreeSectionContent: React.FC<WorktreeSectionContentProps> = ({ 
             ))}
           </div>
         )}
-        {projectRef && archives.length > 0 ? (
+        {archives.length > 0 ? (
           <div className="mt-4 space-y-1">
             <p className="typography-ui-label font-medium text-foreground">{t('settings.openchamber.worktrees.archived.title')}</p>
             {archives.map((archive) => {

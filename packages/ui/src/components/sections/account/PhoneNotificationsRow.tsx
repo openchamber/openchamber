@@ -6,7 +6,7 @@ import { useI18n } from '@/lib/i18n';
 
 export const PhoneNotificationsRow: React.FC = () => {
   const { t } = useI18n();
-  const { state, turnOn } = usePhoneNotifications(true);
+  const { state, turnOn } = usePhoneNotifications();
   const [busy, setBusy] = React.useState(false);
   if (state === null || state === 'on') return null;
   const press = async () => {
