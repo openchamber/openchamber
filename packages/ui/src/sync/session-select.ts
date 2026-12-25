@@ -5,6 +5,7 @@ import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore"
 import { useGlobalSessionStatusStore } from "./global-session-status"
 import { useSessionUIStore } from "./session-ui-store"
 import { isSessionUnread } from "./session-unread"
+import { catchUpTranscript } from "./transcript-tail"
 
 type Press = { id: string; openedFrom: string | null }
 
@@ -73,9 +74,8 @@ export const readShownSessionId = (columnSessionId: string | null, pinned: boole
   (pinned || columnSessionId === null ? null : getEarlySessionId()) ?? columnSessionId
 )
 
-export type TranscriptVersion = { readonly updated: number | undefined; readonly idle: number | undefined; readonly runningAt: number | null }
+export type TranscriptVersion = { readonly updated: number | undefined; readonly idle: number | undefined; readonly running: boolean }
 
-const LIVE_TEXT_AGE_MS = 3000
 const retainedTranscripts = new Map<string, TranscriptVersion | null>()
 
 export const retainTranscript = (id: string): (() => void) => {
@@ -88,7 +88,7 @@ export const readTranscriptVersion = (id: string): TranscriptVersion => {
   return {
     updated: time?.updated,
     idle: time?.idle,
-    runningAt: useGlobalSessionStatusStore.getState().activeSessionIds.has(id) ? performance.now() : null,
+    running: useGlobalSessionStatusStore.getState().activeSessionIds.has(id),
   }
 }
 
@@ -100,15 +100,15 @@ export const isTranscriptCurrent = (id: string): boolean => {
   const shown = retainedTranscripts.get(id)
   if (!shown) return false
   const now = readTranscriptVersion(id)
-  return shown.runningAt === null && now.runningAt === null && shown.updated === now.updated
+  return !shown.running && !now.running && shown.updated === now.updated
 }
 
 const canShowAsIs = (id: string): boolean => {
   const shown = retainedTranscripts.get(id)
   if (!shown) return false
-  if (shown.runningAt === null) return isTranscriptCurrent(id)
+  if (!shown.running) return isTranscriptCurrent(id)
   const now = readTranscriptVersion(id)
-  return now.runningAt !== null && now.idle === shown.idle && performance.now() - shown.runningAt < LIVE_TEXT_AGE_MS
+  return now.running && now.idle === shown.idle && catchUpTranscript(id)
 }
 
 useSessionUIStore.subscribe(({ currentSessionId }, previous) => {

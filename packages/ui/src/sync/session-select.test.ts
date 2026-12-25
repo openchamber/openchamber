@@ -18,6 +18,8 @@ const { useGlobalSessionsStore } = await import("@/stores/useGlobalSessionsStore
 const { useGlobalSessionStatusStore } = await import("./global-session-status")
 const { getHighlightedSessionId: highlighted, getPreviewedSessionId: previewed, isTranscriptCurrent, readTranscriptVersion, recordTranscript, retainTranscript, selectSession } = await import("./session-select")
 
+const { registerTranscriptTail } = await import("./transcript-tail")
+
 const initial = useSessionUIStore.getState()
 let opened: string[]
 let releaseTranscript = () => {}
@@ -144,8 +146,10 @@ test("a hidden transcript brought up to date shows with the press, whether its s
   runs("b")
   recordTranscript("b", readTranscriptVersion("b"))
   expect(isTranscriptCurrent("b")).toBe(false)
+  const release = registerTranscriptTail("b", { catchUp: () => true, follow: () => () => {} })
   selectSession("b", "/project")
   expect(previewed()).toBe("b")
+  release()
 })
 
 test("a running session that finished a reply since its transcript was refreshed is not shown as it was", () => {
@@ -163,4 +167,18 @@ test("a session pressed right before the window stops painting still opens", asy
   selectSession("b", "/project")
   await new Promise((resolve) => { setTimeout(resolve, 150) })
   expect(opened).toEqual(["b"])
+})
+
+test("a running session is shown as it was only when its transcript takes in the text received since", () => {
+  visitThenLeave()
+  runs("b")
+  recordTranscript("b", readTranscriptVersion("b"))
+  for (const caughtUp of [false, true]) {
+    const release = registerTranscriptTail("b", { catchUp: () => caughtUp, follow: () => () => {} })
+    selectSession("b", "/project")
+    expect(highlighted()).toBe("b")
+    expect(previewed()).toBe(caughtUp ? "b" : null)
+    selectSession("a", "/project")
+    release()
+  }
 })

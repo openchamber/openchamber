@@ -22,7 +22,7 @@ afterAll(() => {
 test('a composer that grows before the column opens moves a chat shown at its end and leaves one shown at a message', async () => {
     const Box = () => {
         const boxRef = useRef<HTMLDivElement>(null);
-        useTranscriptUpkeep({ boxRef, sessionId: 'chat', hidden: true, shown: true, caughtUp: true, refreshing: false });
+        useTranscriptUpkeep({ boxRef, sessionId: 'chat', hidden: true, shown: true, previewed: true, caughtUp: true, refreshing: false });
         return <div ref={boxRef}><div data-transcript="" data-session-key="chat"><p data-message-id="reply" /><div data-tail-reserve="" /></div></div>;
     };
     const host = document.body.appendChild(document.createElement('div'));
