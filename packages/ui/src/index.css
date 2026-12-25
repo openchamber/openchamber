@@ -1019,14 +1019,24 @@ html:not(.dark) .chat-scroll {
   contain: layout style paint;
 }
 
-/* While a wheel or trackpad scrolls the transcript (useScrollHoverPause),
-   its content takes no pointer events, so :hover stays put. Tailwind's
-   group-hover compiles to `:is(:where(.group):hover *)`, and that trailing
-   `*` makes every hover change restyle the hovered element's whole subtree:
-   a row entering or leaving under a still pointer restyled a whole message,
-   tens of milliseconds a frame. */
-[data-scroll-paused] > .oc-transcript-content {
+/* While a wheel or trackpad scrolls the transcript (useScrollHoverPause), a
+   clear layer over its content takes the pointer, so :hover stays put.
+   Tailwind's group-hover compiles to `:is(:where(.group):hover *)`, and that
+   trailing `*` makes every hover change restyle the hovered element's whole
+   subtree: a row entering or leaving under a still pointer restyled a whole
+   message, tens of milliseconds a frame. The switch sits on the layer because
+   `pointer-events` is inherited: on the content it restyled every token of
+   every built row, half a second a wheel step with a long code block. */
+.oc-transcript-content::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1001;
   pointer-events: none;
+}
+
+[data-scroll-paused] > .oc-transcript-content::after {
+  pointer-events: auto;
 }
 
 /* The sticky prompt: the row sticks inside its turn's group, so it leaves
