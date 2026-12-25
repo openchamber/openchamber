@@ -4212,6 +4212,87 @@ DD2WNO
 literal 0
 HcmV?d00001
 
+diff --git a/tests/compat/cases/events/events-held-drag.tsx b/tests/compat/cases/events/events-held-drag.tsx
+new file mode 100644
+index 0000000..b0bc093
+--- /dev/null
++++ b/tests/compat/cases/events/events-held-drag.tsx
+@@ -0,0 +1,28 @@
++// A long press lifts the row; moving it keeps the same touch until drop.
++import { Text, View, signal } from "nsh";
++
++export default function HeldDrag() {
++  const phase = signal<"idle" | "down" | "lifted" | "moving" | "dropped">("idle");
++  const ends = signal(0);
++  const taps = signal(0);
++  const longs = signal(0);
++  return (
++    <View class="flex-1 p-8 gap-4"
++      onTouchMoveCapture={() => { if (phase() === "lifted") phase.set("moving"); }}
++      onTouchEndCapture={() => {
++        ends.set(ends() + 1);
++        if (phase() === "moving" || phase() === "lifted") phase.set("dropped");
++      }}>
++      <View testID="source" class="w-48 h-24 bg-primary" delayLongPress={500}
++        onTouchStart={() => phase.set("down")}
++        onLongPress={() => { longs.set(longs() + 1); phase.set("lifted"); }}
++        onPress={() => taps.set(taps() + 1)}>
++        <Text>Drag source</Text>
++      </View>
++      <Text>{`phase=${phase()}`}</Text>
++      <Text>{`ends=${ends()}`}</Text>
++      <Text>{`longs=${longs()}`}</Text>
++      <Text>{`taps=${taps()}`}</Text>
++    </View>
++  );
++}
+diff --git a/tests/compat/cases/events/events-multi-touch.tsx b/tests/compat/cases/events/events-multi-touch.tsx
+new file mode 100644
+index 0000000..828b558
+--- /dev/null
++++ b/tests/compat/cases/events/events-multi-touch.tsx
+@@ -0,0 +1,41 @@
++// A case of the API's test suite (docs/dev/compatibility.md): several
++// fingers on one view through the responder system. The view takes the
++// touches and logs, as text, which fingers each event is about and which
++// are down, by their identifiers, and where they are in it.
++import { type GestureResponderEvent, Text, View, signal } from "nsh";
++
++function ids(list: GestureResponderEvent["touches"]) {
++  return list.map((t) => t.identifier).join(",");
++}
++
++export default function MultiTouch() {
++  const log = signal<string[]>([]);
++  const note = (line: string) => log.update((l) => [...l, line]);
++  const touches = (name: string) => (e: GestureResponderEvent) =>
++    note(`${name} ${ids(e.changedTouches)}/${ids(e.touches)}`);
++  return (
++    <View style={{ flex: 1, paddingTop: 64 }}>
++      <View
++        testID="plot"
++        style={{ height: 200 }}
++        onStartShouldSetResponder={(_, g) => {
++          note(`ask n=${g.numberActiveTouches} x0=${g.x0}`);
++          return true;
++        }}
++        onResponderGrant={() => {
++          note("grant");
++          return true;
++        }}
++        onResponderStart={touches("start")}
++        onResponderMove={(e) =>
++          note(`move ${e.touches.map((t) => `${t.identifier}@${t.locationX},${t.locationY}`).join(" ")}`)
++        }
++        onResponderEnd={touches("end")}
++        onResponderRelease={() => note("release")}
++        onResponderTerminate={() => note("terminate")}
++        onTouchCancel={touches("cancel")}
++      />
++      <Text>{() => log().join("; ")}</Text>
++    </View>
++  );
++}
 diff --git a/tests/compat/cases/layout/fonts/OFL.txt b/tests/compat/cases/layout/fonts/OFL.txt
 new file mode 100644
 index 0000000..33864cc

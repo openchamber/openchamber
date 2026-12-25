@@ -1,8 +1,8 @@
 diff --git a/crates/nsh-core/src/core/mod.rs b/crates/nsh-core/src/core/mod.rs
-index 8d84679..c9deb75 100644
+index 8d84679..37ebf30 100644
 --- a/crates/nsh-core/src/core/mod.rs
 +++ b/crates/nsh-core/src/core/mod.rs
-@@ -16122,12 +16122,24 @@ fn measure_content<M: TextEngine>(
+@@ -16122,12 +16122,25 @@ fn measure_content<M: TextEngine>(
                      (AvailableSpace::MaxContent, None) => None,
                  })
              };
@@ -13,7 +13,8 @@ index 8d84679..c9deb75 100644
 +            // rendered line, which can be shorter than that content box.
 +            let unwrapped = match (width, max_width, available.width) {
 +                (None, Some(limit), AvailableSpace::Definite(_)) => {
-+                    let natural = measure_text(engine, cache, cx, None);
++                    let natural = one_line_size(engine, cache, cx, limit)
++                        .unwrap_or_else(|| measure_text(engine, cache, cx, None));
 +                    width = Some(natural.width.0.min(limit));
 +                    (natural.width.0 <= limit).then_some(natural)
 +                }
@@ -30,11 +31,41 @@ index 8d84679..c9deb75 100644
                      if width.is_some()
                          && cx.text.max_lines == 1
                          && engine.uniform_input_line_height() =>
+@@ -16155,6 +16168,29 @@ fn measure_content<M: TextEngine>(
+     }
+ }
+ 
++/// The unwrapped size of a text already measured at `limit`, when that size
++/// is too low for a second line. The layout often asks for the stretched
++/// width first, and typesetting the text again would tell nothing new.
++fn one_line_size<M: TextEngine>(
++    engine: &M,
++    cache: &mut MeasureCache,
++    cx: &TextContext<M::Prepared>,
++    limit: f32,
++) -> Option<Size<Points>> {
++    // A clamp can hide the second line, and a line break in the text makes
++    // one at any width.
++    if cx.deferred
++        || cx.text.max_lines != 0
++        || cx.text.text.contains(['\n', '\r', '\u{2028}', '\u{2029}'])
++    {
++        return None;
++    }
++    let size = cache.get(cx.layout_hash, Some(Points(limit)))?;
++    // Half a line of room: a fallback font may set a line lower or higher.
++    let line = line_height(engine, cache, &cx.text)?;
++    (size.height < line * 1.5).then_some(size)
++}
++
+ fn measure_text<M: TextEngine>(
+     engine: &M,
+     cache: &mut MeasureCache,
 diff --git a/crates/nsh-core/src/core/tests.rs b/crates/nsh-core/src/core/tests.rs
-index 64cc063..ccd481c 100644
+index 64cc063..19b31c8 100644
 --- a/crates/nsh-core/src/core/tests.rs
 +++ b/crates/nsh-core/src/core/tests.rs
-@@ -67760,6 +67760,36 @@ impl TextEngine for LinesEngine {
+@@ -67760,6 +67760,66 @@ impl TextEngine for LinesEngine {
      }
  }
  
@@ -66,6 +97,36 @@ index 64cc063..ccd481c 100644
 +        frame("aaaa bbbb"),
 +        (size_pt(98.0, 16.0), size_pt(72.0, 16.0)),
 +    );
++}
++
++/// A stretched text of one line is measured once: its size at the width of
++/// the box is its natural size, whatever the engine's way to break lines.
++#[test]
++fn a_stretched_text_of_one_line_is_measured_once() {
++    let measures = |c: &mut Core<LinesEngine>, text: &str| {
++        let before = c.work_counts().text_measures;
++        apply(c, vec![Op::SetText { id: 4, text: text.into() }]);
++        let batch = c.commit().unwrap();
++        (c.work_counts().text_measures - before, frame_of(&batch, 3).map(|f| f.size))
++    };
++    let mut c = Core::new(LinesEngine, size_pt(200.0, 480.0));
++    apply(&mut c, add_root_node(2, Tag::View));
++    apply(
++        &mut c,
++        vec![
++            class_op(2, "w-full"),
++            Op::Create { id: 3, tag: Tag::Text },
++            Op::CreateText { id: 4, text: "aaaa".into() },
++            Op::Insert { parent: 3, child: 4, before: None },
++            Op::Insert { parent: 2, child: 3, before: None },
++        ],
++    );
++    let batch = c.commit().unwrap();
++    assert_eq!(frame_of(&batch, 3).unwrap().size, size_pt(200.0, 16.0));
++    assert_eq!(measures(&mut c, "aaaa bbbb").0, 1);
++    // A second line needs the natural width too.
++    let (count, size) = measures(&mut c, "aaaa bbbb cccc dddd eeee ff");
++    assert_eq!((count, size), (2, Some(size_pt(200.0, 32.0))));
 +}
 +
  /// [`LinesEngine`] counting the texts it prepares.
