@@ -297,6 +297,7 @@ function getAgentPermissions(agentName: string, workingDirectory: string | null,
   const layers = readConfigLayers(workingDirectory);
   const global = [
     ...readGlobalPermissionRules(layers.userConfig),
+    ...readGlobalPermissionRules(layers.userOverrideConfig),
     ...readGlobalPermissionRules(layers.projectConfig),
     ...readGlobalPermissionRules(layers.customConfig),
   ];
