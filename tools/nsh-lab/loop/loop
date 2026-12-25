@@ -862,6 +862,13 @@ def main():
     if not own and not ASIDE and (verb in ("show", "bundle", "test", "engine-test", "types", "view", "sh", "recapture") or verb in ("pair", "bisect") and arguments or verb in ("lint", "gate") and not arguments or verb == "probe" and arguments[:1] == ["start"]):
         if come_back(root) and verb == "view" and (code := send(name, root, ["show"])):
             sys.exit(code)
+    if own:
+        # Its place may be gone after a rest too. `start` then opens one on the base of this copy, and says what one that is still there holds.
+        state = Path(git("rev-parse", "--absolute-git-dir")) / f"nsh-loop-{name}.json"
+        if state.exists() and time.time() - state.stat().st_mtime >= AWAY:
+            state.unlink()
+            if verb == "view" and (code := send(name, root, ["show"])):
+                sys.exit(code)
     # A held clock hides how long the app took for a frame, so what it finds stands beside the receipt and never for it.
     if verb in ("test", "types", "pair") and not timing and not ASIDE and "NSH_LAND_FINISH" not in os.environ:
         tell_early(root, own)

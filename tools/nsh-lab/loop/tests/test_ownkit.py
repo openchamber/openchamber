@@ -335,6 +335,16 @@ esac
         self.assertEqual([line.split()[:3] for line in asked], [["some-copy", "--own-kit", verb] for verb in ("start", "pair", "pictures")])
         self.assertFalse((self.home / ".openchamber-nsh/land/pairs").exists())
 
+    def test_after_a_rest_an_own_kit_asks_for_a_place_on_the_base_of_its_copy(self):
+        verbs = lambda asked: [line.split()[2] for line in asked]
+        self.loop("some-copy", "--own-kit", "pair", "look.mjs")
+        self.assertEqual(verbs(self.loop("some-copy", "--own-kit", "pair", "look.mjs")[1]), ["pair", "pictures"])
+        state = self.home / "some-copy/.git/nsh-loop-some-copy_ownkit.json"
+        for command, asks in ((("pair", "look.mjs"), ["start", "pair", "pictures"]), (("view",), ["start", "show", "ports"])):
+            os.utime(state, (time.time() - 41 * 60,) * 2)
+            done, asked = self.loop("some-copy", "--own-kit", *command)
+            self.assertEqual(verbs(asked)[:3], asks, done.stderr)
+
     def test_a_held_pair_is_no_receipt_and_leaves_the_ordinary_one(self):
         # What the worker would hand out for either: the client writes its own name into the arguments.
         folder, pairs = self.home / "some-copy-pictures", self.home / ".openchamber-nsh/land/pairs"

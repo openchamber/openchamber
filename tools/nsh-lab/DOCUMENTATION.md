@@ -12,7 +12,7 @@ A worker folder stays on the tip it started from until its owner runs `loop upda
 
 An archive also keeps its base tip. That costs what the tip does not share with others: a few megabytes, or about 0.9 GB for one sealed before tips shared files. So archives are deleted when the copy lands or `land drop` removes it. `land drop` deletes the current worker folder too. The sweep deletes the rest: 24 hours after the last use when a shell ran in the place, because only then can it hold files the Mac never had, and 3 hours after it otherwise. `loop inspect ID` starts that time again. `loop saved --delete ID` or `--all` deletes them at once.
 
-`loop --own-kit` is for people who change the loop. It runs the kit of a copy in a second, disposable place, `work/COPY_ownkit`, inside a mount namespace that the installed worker builds with the shared folders read-only. `loop close`, `loop update` and the sweep after three idle hours delete that place without archiving it. See [what it may write](loop/README.md#change-the-loop-itself).
+`loop --own-kit` is for people who change the loop. It runs the kit of a copy in a second, disposable place, `work/COPY_ownkit`, inside a mount namespace that the installed worker builds with the shared folders read-only. `loop close`, `loop update` and the sweep after three idle hours, or after 45 minutes when old layers have to go, delete that place without archiving it. See [what it may write](loop/README.md#change-the-loop-itself).
 
 ## Incremental native builds
 

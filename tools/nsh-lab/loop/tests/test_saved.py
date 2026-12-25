@@ -164,6 +164,9 @@ class SavedTests(unittest.TestCase):
         self.addCleanup(size.stop)
         for tip in tips:
             (self.w.TIPS / (tip * 40) / "tip.json").touch()
+        work = patch.object(self.w, "at_work", return_value=False)
+        work.start()
+        self.addCleanup(work.stop)
         for name, path in (("SLOTS", slots), ("BASE", slots / "base"), ("KEYS", slots / "keys")):
             change = patch.object(self.w.build, name, path)
             change.start()
@@ -232,6 +235,21 @@ class SavedTests(unittest.TestCase):
             os.utime(shown / "used", (time.time() - 3 * 3600,) * 2)
             self.go()
         self.assertFalse(shown.exists(), "nobody looks at pages after two hours")
+
+    def test_a_forgotten_trial_of_a_kit_does_not_keep_old_layers_when_the_disk_is_low(self):
+        self.layers({"a": ["1", "2"], "b": ["3"], "d": ["7"]}, "d")
+        archive = self.on(self.make("x", 1, shell=True), "a")
+        rested, used = self.on(self.filled("gone_ownkit", 0.8, shell=True), "a"), self.on(self.filled("busy_ownkit", 0.7), "b")
+        self.free = 60
+        self.go()
+        self.assertEqual((rested.exists(), self.tip_of(archive)), (True, "a"), "with enough free disk only after two hours")
+        self.free = 59
+        with patch.object(self.w, "at_work", lambda place: place.name == "gone_ownkit"):
+            self.go()
+        self.assertEqual((rested.exists(), self.tip_of(archive)), (True, "a"), "its command outlived the worker that held the lock")
+        self.go()
+        self.assertEqual((rested.exists(), used.exists(), self.tip_of(archive)), (False, True, "d"))
+        self.assertFalse((self.root / "saved/gone_ownkit").exists(), "a trial is disposable, also with what a shell left there")
 
     def test_over_the_ceiling_the_oldest_rust_is_forgotten_but_not_the_newest_two(self):
         self.layers({"a": ["1"], "d": ["7"]}, "d")

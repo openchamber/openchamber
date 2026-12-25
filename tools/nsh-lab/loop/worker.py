@@ -938,7 +938,7 @@ def let_layers_go(say):
             under = layers_under(json.loads((folder / "state.json").read_text())["tip"]) - ready
             idle = rested(folder)
             looked_at = under and rest < idle <= IDLE and not stored and pages_run(Place(folder, folder.name))  # Somebody may be.
-            if stored or idle > rest and not looked_at and not re.match(ONE_RUN, folder.name) and not folder.name.endswith(OWN_KIT):
+            if stored or idle > rest and not looked_at and not re.match(ONE_RUN, folder.name):
                 resting.append((float("inf") if stored else idle, folder, under))
             else:
                 held |= under
@@ -955,8 +955,9 @@ def let_layers_go(say):
             # An archive has a lock of its own: its copy's is taken while the copy works, and that has nothing to do with the archive.
             names = {f"saved_{folder.parent.name}" if idle == float("inf") else folder.name for idle, folder, _ in group}
             free = all([locks.enter_context(build.locked(WORK / f".{name}.lock", fcntl.LOCK_EX | fcntl.LOCK_NB)) for name in sorted(names)])
-            if not free or any(idle != float("inf") and rested(folder) < rest for idle, folder, _ in group):
-                held |= set().union(*(row[2] for row in group))  # Somebody came back just now.
+            # A command can outlive the worker that held the lock for it, and `used` says nothing before its step ends.
+            if not free or any(idle != float("inf") and (rested(folder) < rest or at_work(Place(folder, folder.name))) for idle, folder, _ in group):
+                held |= set().union(*(row[2] for row in group))  # Somebody works there.
                 continue
             for idle, folder, under in group:
                 try:
@@ -965,7 +966,11 @@ def let_layers_go(say):
                         say(f"The archive {folder} shows the newest base now, because older layers have to go")
                         continue
                     with contextlib.redirect_stdout(sys.stderr):
-                        if kept := leave(Place(folder, folder.name)):
+                        place = Place(folder, folder.name)
+                        # On 25 December one forgotten trial of a kit kept 17 GiB of layers that nobody else at work stood on.
+                        if place.own_kit:
+                            place.close()
+                        elif kept := leave(place):
                             show_on_newest(kept)
                     say(f"Closed the place of {folder.name}, idle for {idle / 3600:.1f} h, because older layers have to go")
                 except (Exception, SystemExit) as error:
@@ -1222,7 +1227,7 @@ def show(place, pages=True, proof=False):
         subprocess.run([*(("cp", "-a", "--reflink=auto") if OWN else ("sudo", "-n", "cp", "-al")), str(TIPS / place.read()["tip"] / "site"), str(site)], check=True)
         if OWN:
             size = sum(path.stat().st_size for path in site.rglob("*") if path.is_file())
-            print(f"This place holds its own copy of the site, {size / 2**20:.0f} MiB, until loop close or {OWN_KIT_IDLE // 3600} idle hours", flush=True)
+            print(f"This place holds its own copy of the site, {size / 2**20:.0f} MiB, until loop close or at most {OWN_KIT_IDLE // 3600} idle hours", flush=True)
     template = place.folder / "template.html"
     if not template.exists():
         shutil.copy(site / "index.html", template)

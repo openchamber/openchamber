@@ -68,7 +68,7 @@ This opens a second place, `work/COPY_ownkit`, and runs the kit of your checkout
 - Writable: its own folder and checkout, its test reports, the pool of test processes, and the rest of `nsh-slots`, where builds queue. A broken kit can still hold up the last two for everybody. The rest of the account's home folder is not protected.
 - `pair` hands out no verdict file, so it can never become a landing receipt. `recapture` works only with `--check` and hands out no measurements.
 
-This stops mistakes, not an author who goes around the mount with `sudo`. The place holds its own copy of the site, about 140 MB. `loop close` and `loop update` delete it and stop what runs there; `loop --own-kit close` deletes only it. The sweep deletes it after three idle hours.
+This stops mistakes, not an author who goes around the mount with `sudo`. The place holds its own copy of the site, about 140 MB. `loop close` and `loop update` delete it and stop what runs there; `loop --own-kit close` deletes only it. The sweep deletes it after three idle hours, and on an old base sooner when the server needs the disk: from 45 minutes on. The next `--own-kit` command then opens a new one on the base of your copy.
 
 The installed kit opens the place and transfers the files, so changes to mounting the checkout, transfer, sealing, records and the sweep cannot be tried this way. Neither can a new version of a dependency, because the shared caches cannot take it in. The queue tries sealing for you: a round with such a change prepares a base before it is pushed.
 
