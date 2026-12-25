@@ -89,6 +89,7 @@ describe("a message that fails to send", () => {
     const before = probeCount(app, "confirm:ses_1");
     await send(app, "Dropped");
     await app.waitUntil(() => app.value(INPUT) === "Dropped");
+    await app.waitUntil(() => probeCount(app, "confirm:ses_1") >= before + 3);
     expect(probeCount(app, "confirm:ses_1")).toBe(before + 3);
     expect(shows(app, "Failed to fetch")).toBe(false);
     expect(shows(app, t("chat.chatInput.toast.messageSendFailed"))).toBe(false);

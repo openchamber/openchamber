@@ -1,0 +1,431 @@
+import { cleanup, colorScheme, computed, effect, safeAreaInsets, signal, untracked, type Bounds, type InputRef, type ScrollRef } from "nsh";
+import type { InputDecoration } from "nsh/base";
+import { ComposerLanguage } from "openchamber-native";
+
+import { isMentionEntryInText } from "@/components/chat/composer/language/mentions";
+import { reservedComposerCommandNames } from "@/components/chat/composer/submit/guestCommands";
+import { useUIStore } from "@/stores/useUIStore";
+
+import { reportFocus } from "../../host/focus";
+import { touchType } from "../../host/touch-type";
+import { select } from "../../state/bind";
+import { captureRuntimeInstance } from "../../state/runtime-switch";
+import { KeepAliveVisible } from "../keep-alive/keep-alive";
+import { createSizeMorph } from "../size-morph";
+import { citationsIn, type Attachment } from "./attachments";
+import { autocompleteOverlay } from "./autocomplete-overlay";
+import { chipInteraction } from "./chipInteraction";
+import type { ComposerProps } from "./Composer";
+import {
+  CHANGE_WAIT_MS,
+  COMMIT_WAIT_MS,
+  COMPOSER_FONT_SIZE,
+  COMPOSER_LINE_HEIGHT,
+  COMPOSER_MAX_LINES,
+  PHONE_COMPOSER_LINE_HEIGHT,
+  PHONE_COMPOSER_MAX_LINES,
+  type ComposerCompletion,
+  type Edit,
+  type Waiting,
+} from "./composer-model";
+import { SIGIL_WIDTH } from "./composer-parts";
+import { decorationsFor, fileIconRevision } from "./decorations";
+import { createEditorFiles, type EditorWrite } from "./editor-files";
+import { DraftHistory } from "./history";
+import { sessionLink, suggestionsFor, type Suggestion } from "./suggestions";
+import { createCompletedMentions, resolveTrigger, type Trigger } from "./triggers";
+
+export function createComposerEditing(props: ComposerProps) {
+  let input: InputRef | undefined;
+  const draft = signal(props.initialText ?? "");
+  const shell = () => props.inputMode === "shell";
+  const pool = signal<Attachment[]>([]);
+  const largeText = () => props.mobile === true || touchType();
+  const lineHeight = () => (largeText() ? PHONE_COMPOSER_LINE_HEIGHT : COMPOSER_LINE_HEIGHT);
+  const textHeight = signal(untracked(lineHeight));
+  const caret = signal<Bounds | null>(null);
+  const localCaret = signal<Bounds | null>(null);
+  const inputOrigin = signal({ x: 0, y: 0 });
+  const inputWidth = signal(0);
+  let triggerStartLeft: { key: string; left: number } | null = null;
+  const tokenMeasure = signal<{ text: string; width: number } | null>(null);
+  const caretStale = signal(false);
+  const trigger = signal<Trigger | null>(null);
+  const highlighted = signal(0);
+  const dismissed = signal(false);
+  const focused = signal(false);
+  const composing = signal(false);
+  const notice = signal<string | null>(null);
+  const dragging = signal(false);
+  const expanded = signal(false);
+  effect(() => {
+    const controlled = props.expanded;
+    if (controlled !== undefined && untracked(expanded) !== controlled) expanded.set(controlled);
+  });
+  const mentions = signal<string[]>([]);
+  const dismissedMentions = signal<string[]>([]);
+  const sessionLinks = signal<{ link: string; title: string }[]>([]);
+  const decorations = signal<InputDecoration[]>([]);
+  const history = new DraftHistory(props.history);
+  let plainPrefix = "";
+  let programmatic = false;
+  const mentionEntries = () => {
+    const hidden = new Set(untracked(dismissedMentions));
+    return [...untracked(mentions).filter((name) => !hidden.has(name)), ...[...hidden].map((name) => `\0${name}`)]
+      .filter((entry) => isMentionEntryInText(entry, untracked(draft)));
+  };
+  const restoreMentions = (entries: string[] = []) => {
+    mentions.set(entries.filter((entry) => !entry.startsWith("\0")));
+    dismissedMentions.set(entries.filter((entry) => entry.startsWith("\0")).map((entry) => entry.slice(1)));
+    pendingMention = null;
+  };
+  let pendingMention: { name: string; text: string; start: number; end: number } | null = null;
+  const completedMentions = createCompletedMentions();
+  let caretPending: ReturnType<typeof setTimeout> | undefined;
+  cleanup(() => clearTimeout(caretPending));
+  let pastedText: string | null = null;
+  let selection = { start: draft().length, end: draft().length };
+  const caretEdge = signal({ start: true, end: true });
+  const moveSelection = (next: { start: number; end: number }) => {
+    selection = next;
+    const edge = { start: next.end === 0, end: next.start === untracked(draft).length };
+    const shown = untracked(caretEdge);
+    if (shown.start !== edge.start || shown.end !== edge.end) caretEdge.set(edge);
+  };
+  const report = reportFocus("textarea", { value: () => untracked(draft), selection: () => selection, node: () => input, keepsEscape: true });
+  let generation = 0;
+  let attachmentDraftGeneration = 0;
+  let edits: Edit[] = [];
+  let waiting: Waiting = null;
+  let waitTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const suggestions = () => {
+    const current = trigger();
+    if (props.autocomplete || !current || dismissed() || composing()) return [];
+    return suggestionsFor(current, {
+      files: props.files ?? [],
+      commands: props.commands ?? [],
+      skills: props.skills ?? [],
+      snippets: props.snippets ?? [],
+      agents: props.agents ?? [],
+      sessions: props.sessions ?? [],
+    });
+  };
+  const visible = KeepAliveVisible();
+  const activeFocus = () => visible() && focused();
+  effect(() => {
+    if (!visible()) untracked(() => input?.blur());
+  });
+  const externalTrigger = computed(() => {
+    const current = trigger();
+    return props.autocomplete && activeFocus() && current && !dismissed() && !composing() ? current : null;
+  });
+  const open = () => (activeFocus() && suggestions().length > 0) || externalTrigger() !== null;
+  effect(() => {
+    const host = props.autocomplete;
+    if (!host) return;
+    const current = externalTrigger();
+    const local = localCaret();
+    const page = caret();
+    const editor = input;
+    if (!current || !local || !page || !editor) {
+      triggerStartLeft = null;
+      untracked(() => host.onChange(null));
+      return;
+    }
+    if (caretStale()) return;
+    const origin = inputOrigin();
+    const key = `${current.kind}:${current.start}`;
+    const left = origin.x + local.origin.x;
+    if (triggerStartLeft?.key !== key) {
+      const typed = current.end - current.start;
+      const token = untracked(draft).slice(current.start, current.end);
+      const measured = typed > 1 && current.start > 0 ? tokenMeasure() : null;
+      if (typed > 1 && current.start > 0 && measured?.text !== token) return;
+      const width = measured ? measured.width : SIGIL_WIDTH[current.kind];
+      triggerStartLeft = { key, left: current.start === 0 ? origin.x : Math.max(origin.x, left - width) };
+    }
+    const top = origin.y + local.origin.y;
+    untracked(() => host.onChange({
+      kind: current.kind,
+      query: current.query,
+      caret: { top, localTop: local.origin.y, startLeft: triggerStartLeft!.left },
+      pageCaret: { top: page.origin.y, bottom: page.origin.y + page.size.height },
+      editor: { ref: editor, width: origin.x + inputWidth() },
+    }));
+  });
+  effect(() => props.onFocusChange?.(activeFocus()));
+  cleanup(() => {
+    if (untracked(activeFocus)) props.onFocusChange?.(false);
+  });
+  const suggestionInsets = safeAreaInsets();
+  let suggestionScroll: ScrollRef | undefined;
+  const suggestionPlacement = computed(() => {
+    if (!activeFocus()) return null;
+    const anchor = caret();
+    const kind = trigger()?.kind;
+    const count = suggestions().length;
+    return anchor && kind && count > 0 ? autocompleteOverlay(anchor, kind, count, suggestionInsets()) : null;
+  });
+  const suggestionHeight = createSizeMorph(() => suggestionPlacement()?.listHeight ?? null, () => suggestionScroll);
+  const cited = () => citationsIn(draft(), pool());
+  const hasContent = () => draft().trim().length > 0 || cited().length > 0 || props.hasExternalContent === true;
+  const canSend = () => (!props.sendDisabled || props.sendsWhileDisabled?.(draft()) === true) && hasContent();
+  const editorHeight = () => {
+    const tallest = lineHeight() * (props.mobile ? PHONE_COMPOSER_MAX_LINES : COMPOSER_MAX_LINES);
+    return Math.min(Math.max(textHeight(), lineHeight()), props.heightLimit?.(tallest) ?? tallest);
+  };
+
+  const commandNames = computed(() => props.autocomplete?.commandNames()
+    ?? [...reservedComposerCommandNames(props.commands ?? [])]);
+
+  const skillNames = computed(() => props.autocomplete?.skillNames() ?? (props.skills ?? []).map((skill) => skill.name.toLowerCase()));
+  const snippetNames = computed(() => props.autocomplete?.snippetNames() ?? (props.snippets ?? []).map((snippet) => snippet.name.toLowerCase()));
+
+  // React's decoration field keeps the last typed edit's end across language context changes,
+  // so the token under the caret stays plain text until the next edit (composerLanguage.ts).
+  let lastTypingEnd: number | null = null;
+  const decorate = (text: string, typingEnd: number | null) => {
+    lastTypingEnd = typingEnd;
+    const scanFrom = text.startsWith(plainPrefix) ? Math.max(0, plainPrefix.length - 1) : 0;
+    if (!/[@`\[*_!#>~$¥￥＄+/-]|[0-9][.)]/.test(text.slice(scanFrom))) {
+      plainPrefix = text;
+      chipPointer.replaceChips([]);
+      if (untracked(decorations).length > 0) {
+        decorations.set([]);
+        props.onDecorations?.([]);
+      }
+      return;
+    }
+    plainPrefix = "";
+    const taken = new Set(untracked(dismissedMentions));
+    const reading = ComposerLanguage.read(text, {
+      shell: untracked(shell),
+      agents: (props.agents ?? []).map((a) => a.name.toLowerCase()).filter((name) => !taken.has(name)),
+      mentions: untracked(mentions).filter((name) => !taken.has(name)),
+      commands: untracked(commandNames),
+      skills: untracked(skillNames),
+      snippets: untracked(snippetNames),
+      attachments: untracked(pool).map((a) => a.filename),
+      missing: [...(props.missingAttachments ?? [])],
+      sessions: untracked(sessionLinks),
+      typingEnd: typingEnd ?? undefined,
+    });
+    chipPointer.replaceChips(reading.chips);
+    const list = decorationsFor(reading, text, {
+      fontSize: COMPOSER_FONT_SIZE,
+      light: colorScheme() === "light",
+      pressable: (chip) => chip.kind === "attachment" && props.onOpenAttachment !== undefined,
+    });
+    decorations.set(list);
+    props.onDecorations?.(list);
+  };
+
+  const chipPointer = chipInteraction({
+    text: () => untracked(draft),
+    attachments: () => untracked(pool),
+    openAttachment: (attachment) => props.onOpenAttachment?.(attachment),
+    editMention: (name, end) => {
+      dismissedMentions.update((all) => [...all, name]);
+      props.onDraftChange?.(untracked(draft), mentionEntries());
+      decorate(untracked(draft), lastTypingEnd);
+      input?.setSelection(end);
+    },
+  });
+
+  effect(() => {
+    shell();
+    pool();
+    sessionLinks();
+    commandNames();
+    skillNames();
+    snippetNames();
+    fileIconRevision();
+    decorate(untracked(draft), lastTypingEnd);
+  });
+
+  const showSessionLink = (session: { link: string; title: string }) => {
+    sessionLinks.update((all) => [...all.filter((known) => known.link !== session.link), session]);
+  };
+
+  effect(() => {
+    const text = draft();
+    mentions();
+    dismissedMentions();
+    untracked(() => props.language?.onText(text, mentionEntries()));
+  });
+
+  const snippetsEnabled = select(useUIStore, (state) => state.snippetPickerEnabled);
+
+  const updateTrigger = (cursor = selection.start) => {
+    const next = resolveTrigger(untracked(draft), cursor, {
+      inputMode: untracked(shell) ? "shell" : "normal",
+      mentionsEnabled: props.mentionsEnabled !== false,
+      snippetsEnabled: untracked(snippetsEnabled),
+      inputSource: pastedText?.includes("@") ? "paste" : "manual",
+      insertedText: pastedText ?? "",
+      mentionContinuesPastSpace: props.mentionContinuesPastSpace,
+      mentionIsCompleted: completedMentions.isCompleted,
+    });
+    const previous = untracked(trigger);
+    if (!next || !previous || next.kind !== previous.kind || next.start !== previous.start || next.query !== previous.query) {
+      highlighted.set(0);
+    }
+    trigger.set(next);
+  };
+
+  // The setting flips while a "#" query is open (or typed text now qualifies): resolve again
+  // instead of waiting for the next keystroke. The first run only records the value.
+  let seenSnippetsEnabled = untracked(snippetsEnabled);
+  effect(() => {
+    const enabled = snippetsEnabled();
+    if (enabled === seenSnippetsEnabled) return;
+    seenSnippetsEnabled = enabled;
+    untracked(() => updateTrigger());
+  });
+
+  const waitFor = (state: Exclude<Waiting, null>, ms: number) => {
+    clearTimeout(waitTimer);
+    waiting = state;
+    waitTimer = setTimeout(() => {
+      if (state === "composition") composing.set(false);
+      if (state === "change") pendingMention = null;
+      runEdits();
+    }, ms);
+  };
+
+  const cancelEdits = () => {
+    generation += 1;
+    attachmentDraftGeneration += 1;
+    edits = [];
+    waiting = null;
+    clearTimeout(waitTimer);
+    pendingMention = null;
+  };
+
+  const runEdits = () => {
+    clearTimeout(waitTimer);
+    waiting = null;
+    while (edits.length > 0) {
+      if (untracked(composing)) {
+        input?.commitComposition();
+        waitFor("composition", COMMIT_WAIT_MS);
+        return;
+      }
+      const edit = edits.shift()!;
+      if (edit() === "changes") {
+        waitFor("change", CHANGE_WAIT_MS);
+        return;
+      }
+    }
+  };
+
+  const edit = (action: Edit) => {
+    const at = generation;
+    edits.push(() => (at === generation ? action() : "done"));
+    if (waiting === null) runEdits();
+  };
+
+  const notifyAttachments = () => props.onAttachmentsChange?.(untracked(pool));
+
+  const write = (text: string, { over, pasted, focus, select: selected }: EditorWrite = {}) => {
+    if (focus) input?.focus();
+    programmatic = true;
+    if (pasted !== undefined) pastedText = pasted;
+    if (over) input?.setSelection(over.from, over.to);
+    input?.insertText(text);
+    if (selected) input?.setSelection(selected.start, selected.end);
+  };
+  const insertAtCaret = (text: string) => edit(() => {
+    write(text);
+    return "changes";
+  });
+
+  const applyCompletion = (completion: ComposerCompletion) => edit(() => {
+    const current = untracked(trigger);
+    if (!current && !completion.whole) return "done";
+    const text = untracked(draft);
+    const start = completion.whole ? 0 : current?.start ?? 0;
+    const end = completion.whole ? text.length : Math.max(start, current?.kind === "command" ? current.end : selection.start);
+    const name = completion.confirms;
+    // Confirm after the input replaces the trigger. Painting a chip over the
+    // old query first makes Chromium inherit the hidden chip source's style.
+    pendingMention = name ? { name, text: text.slice(0, start) + completion.insert + text.slice(end), start, end: start + completion.insert.length - 1 } : null;
+    const session = completion.session;
+    if (session) showSessionLink({ link: sessionLink(session.id), title: session.title });
+    programmatic = true;
+    // The typed token can already be a chip at this range: a confirmed mention, or a known agent
+    // painted once the caret left it. Replacing a chip makes Chromium carry the hidden chip
+    // source's style into the new text, so an identical token only gets its separator appended.
+    const unchanged = completion.insert === `${text.slice(start, end)} `;
+    input?.setSelection(unchanged ? end : start, end);
+    input?.insertText(unchanged ? " " : completion.insert);
+    return "changes";
+  });
+
+  const pick = (item: Suggestion | undefined) => {
+    if (!item) return;
+    if (item.kind === "command" && props.onPickCommand?.(item.key)) {
+      dismissed.set(true);
+      return;
+    }
+    applyCompletion({ insert: `${item.insert} `, confirms: item.confirms, session: item.session });
+  };
+
+  const files = createEditorFiles({
+    text: () => untracked(draft),
+    selection: () => selection,
+    attachments: () => untracked(pool),
+    addAttachments: (added) => {
+      pool.update((current) => [...current, ...added]);
+      notifyAttachments();
+    },
+    addCited: (added) => { pool.set([...untracked(pool), ...added]); decorate(untracked(draft), lastTypingEnd); },
+    edit,
+    write,
+    focus: () => input?.focus(),
+    draftGuard: () => {
+      const openedFor = attachmentDraftGeneration;
+      const isSameRuntime = captureRuntimeInstance();
+      return () => openedFor === attachmentDraftGeneration && isSameRuntime();
+    },
+    shell: () => untracked(shell),
+    textOnly: () => props.textOnly === true,
+    imageSaveMode: () => props.imageSaveMode?.() ?? "attach",
+    setNotice: (text) => notice.set(text),
+    onChoice: (choice) => props.onLargePasteOfferChange?.(choice),
+    language: () => props.language,
+    showSessionLink,
+  });
+  cleanup(cancelEdits);
+
+  return {
+    edit, files, canSend, chipPointer, draft, mentionEntries, cited, history, restoreMentions, completedMentions, notifyAttachments,
+    pool, notice, trigger, moveSelection, decorate, expanded, shell, caretEdge, activeFocus, composing, externalTrigger,
+    suggestionPlacement, insertAtCaret, write, dismissed, suggestions, highlighted, applyCompletion, pick, hasContent, dragging,
+    visible, focused, open, mentions, showSessionLink, editorHeight, cancelEdits, suggestionHeight, largeText, tokenMeasure,
+    decorations, textHeight, dismissedMentions, waitFor, updateTrigger, caretStale, caret, localCaret, inputOrigin, inputWidth, report,
+    get attachmentDraftGeneration() { return attachmentDraftGeneration; },
+    set attachmentDraftGeneration(value: typeof attachmentDraftGeneration) { attachmentDraftGeneration = value; },
+    get input() { return input; },
+    set input(value: typeof input) { input = value; },
+    get selection() { return selection; },
+    set selection(value: typeof selection) { selection = value; },
+    get suggestionScroll() { return suggestionScroll; },
+    set suggestionScroll(value: typeof suggestionScroll) { suggestionScroll = value; },
+    get lastTypingEnd() { return lastTypingEnd; },
+    set lastTypingEnd(value: typeof lastTypingEnd) { lastTypingEnd = value; },
+    get programmatic() { return programmatic; },
+    set programmatic(value: typeof programmatic) { programmatic = value; },
+    get pastedText() { return pastedText; },
+    set pastedText(value: typeof pastedText) { pastedText = value; },
+    get pendingMention() { return pendingMention; },
+    set pendingMention(value: typeof pendingMention) { pendingMention = value; },
+    get waiting() { return waiting; },
+    set waiting(value: typeof waiting) { waiting = value; },
+    get caretPending() { return caretPending; },
+    set caretPending(value: typeof caretPending) { caretPending = value; },
+  };
+}
+
+export type ComposerEditing = ReturnType<typeof createComposerEditing>;

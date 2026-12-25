@@ -1,46 +1,19 @@
 import React from 'react';
 import { isChatActionUnavailable } from '@/components/connection/connectionRecovery';
-import type { useI18n } from '@/lib/i18n';
-import type { useComposerSessionScope } from '@/components/chat/composer/input/useComposerSessionScope';
-import type { useComposerSessionLifecycle } from './useComposerSessionLifecycle';
-import type { useComposerSendAvailability } from '@/components/chat/composer/input/useComposerSendAvailability';
-import type { useComposerSelection } from './useComposerSelection';
-import type { useComposerRuntime } from '@/components/chat/composer/input/useComposerRuntime';
-import type { useComposerReferenceDrafts } from '@/components/chat/composer/input/useComposerReferenceDrafts';
-import type { useComposerQueueState } from '@/components/chat/composer/input/useComposerQueueState';
-import type { useComposerPreferences } from '@/components/chat/composer/input/useComposerPreferences';
-import type { useComposerPermissionSettings } from '@/components/chat/composer/input/useComposerPermissionSettings';
-import type { useComposerParallelRun } from '@/components/chat/composer/input/useComposerParallelRun';
-import type { useComposerMentionAttachments } from '@/components/chat/composer/input/useComposerMentionAttachments';
-import type { useComposerLanguage } from '@/components/chat/composer/input/useComposerLanguage';
-import type { useComposerInlineContext } from '@/components/chat/composer/input/useComposerInlineContext';
-import type { useComposerHistorySearchState } from './useComposerHistorySearchState';
-import type { useComposerExpansion } from '@/components/chat/composer/input/useComposerExpansion';
-import type { useComposerEditorState } from './useComposerEditorState';
-import type { useComposerDraftText } from '@/components/chat/composer/input/useComposerDraftText';
-import type { useComposerDraftHistory } from '@/components/chat/composer/input/useComposerDraftHistory';
-import type { useComposerColumn } from '@/components/chat/composer/input/useComposerColumn';
-import type { useComposerAttachmentWork } from '@/components/chat/composer/input/useComposerAttachmentWork';
-import type { useComposerLargePasteState } from '@/components/chat/composer/input/useComposerLargePasteState';
-import type { useComposerQueueActions } from './useComposerQueueActions';
-import type { ComposerSendHandlers } from '@/components/chat/composer/input/composerSendHandlers';
-import type { isServerOwnedMessageQueue, QueuedMessage } from '@/stores/messageQueueStore';
+import type { QueuedMessage } from '@/stores/messageQueueStore';
 import { holdForDraft, takeOwnPendingParts } from '@/stores/useHeldQueuedSendStore';
 import { readEffortRevision } from '@/lib/modelEfforts';
 import { useSessionUIStore, type SendMessageOptions, type SentMessage } from '@/sync/session-ui-store';
 import { useSelectionStore } from '@/sync/selection-store';
-import type { isSessionModelChosen } from '@/sync/session-selection';
 import { useInputStore } from '@/sync/input-store';
 import { ascendingId } from '@/lib/opencode/ids';
 import { withContextIds } from '@/sync/synthetic-context-part';
-import type * as SessionActions from '@/sync/session-actions';
 import { useInlineCommentDraftStore, type InlineCommentDraft } from '@/stores/useInlineCommentDraftStore';
 import { useSnippetsStore } from '@/stores/useSnippetsStore';
 import { loadMagicPrompts } from '@/lib/magicPrompts';
 import { captureRuntimeInstance, getRuntimeKey } from '@/lib/runtime-switch';
 import { createChatDraftIdentity, getChatDraftIdentityKey, type ChatDraftIdentity } from '@/lib/chatDraftPersistence';
 import { useBtwStore } from '@/stores/useBtwStore';
-import type * as Btw from '@/lib/btw';
 import { parseAgentMentions } from '@/lib/messages/agentMentions';
 import { toast } from '../../../../../ui/toast';
 import { isVSCodeRuntime } from '@/lib/desktop';
@@ -57,7 +30,6 @@ import { buildSkillMentionInstruction } from '@/lib/skillMentionInstruction';
 import { useAuthSessionStore } from '@/lib/runtime-auth-expiry';
 import { trackUnconfirmedSend } from '@/lib/unconfirmedSends';
 import { filterMissingInlineAttachments } from '@/components/chat/composer/attachments/inlineMentionAttachments';
-import type * as OutgoingMessage from '@/components/chat/composer/submit/buildOutgoingMessage';
 import { buildCommandVariables, canRunCommand, findMagicPromptCommand, planLocalSlashCommand } from '@/components/chat/composer/submit/slashCommands';
 import { refuseSpaceModel, stoppedSpaceText } from '@/components/chat/composer/input/refuseSpaceModel';
 import { stoppedSpaceOfTarget } from '@/lib/spaces/space-model-access';
@@ -66,71 +38,26 @@ import { unavailableMachineOf } from '@/components/chat/composer/state/machineTa
 import { runSpaceAction } from '@/lib/spaces/space-repair';
 import { settleShownSpaceModel, toSendModel, type PendingSpaceSend } from '@/lib/spaces/space-send';
 import { useSendWhenSpaceReady } from '@/hooks/useSendWhenSpaceReady';
-import type { withRegisteredSharedPages } from '@/components/chat/sharePages/received/takeShareLink';
 import { buildChatInputHistorySubmissions } from '@/components/chat/inputHistory';
-import type { ChatInputProps, SubmitOptions } from '@/components/chat/composer/input/chatInputProps';
-import { runComposerActionCommand, type ComposerActionSessionActions } from './runComposerActionCommand';
+import type { SubmitOptions } from '@/components/chat/composer/input/chatInputProps';
+import { runComposerActionCommand } from './runComposerActionCommand';
 import { collectInlineSkillMentions } from '@/components/chat/composer/input/composerMentionTokens';
-import type { recordLinkedReferences } from '@/components/chat/composer/input/recordLinkedReferences';
 import { handleComposerSendFailure } from '@/components/chat/composer/input/handleComposerSendFailure';
 import { createComposerSubmitErrorMessage } from '@/components/chat/composer/input/createComposerSubmitErrorMessage';
+import { startPendingBtwQuestion } from './startPendingBtwQuestion';
 import { saveAttachmentsHeldForSend } from '@/components/chat/composer/input/saveAttachmentsHeldForSend';
-
-type Dependencies = {
-    i18n: Pick<ReturnType<typeof useI18n>, 't'>;
-    attachmentWork: Pick<ReturnType<typeof useComposerAttachmentWork>, 'waitForPendingAttachments'>;
-    largePasteState: Pick<ReturnType<typeof useComposerLargePasteState>, 'largeTextPasteOffer'>;
-    draftText: Pick<ReturnType<typeof useComposerDraftText>, 'confirmedMentionsRef' | 'setMessage' | 'currentChatDraftIdentityRef' | 'composerText'>;
-    historySearchState: Pick<ReturnType<typeof useComposerHistorySearchState>, 'setPromptHistorySearch'>;
-    editorState: Pick<ReturnType<typeof useComposerEditorState>, 'composerRef'>;
-    column: Pick<ReturnType<typeof useComposerColumn>, 'openTimelineDialog'>;
-    sending: Pick<ReturnType<typeof useSessionUIStore.getState>, 'sendMessage'>;
-    inlineContext: Pick<ReturnType<typeof useComposerInlineContext>, 'isMobileCommentOpen' | 'hasDrafts' | 'attachmentsToSend' | 'inlineDraftTarget' | 'consumeDrafts'>;
-    sendHandlers: Pick<ComposerSendHandlers, 'handleSubmitRef' | 'handleQueueMessageRef'>;
-    sendAvailability: Pick<ReturnType<typeof useComposerSendAvailability>, 'pendingFirstSend' | 'composerQueuedMessages' | 'getCurrentInputSnapshot' | 'hasQueuedMessages'>;
-    sessionScope: Pick<ReturnType<typeof useComposerSessionScope>, 'isBtwActive' | 'currentSessionId' | 'btwPanel' | 'newSessionDraftOpen' | 'newSessionDraft' | 'btwDirectory' | 'currentSessionDirectoryForSync' | 'currentDirectory' | 'attachedFiles' | 'inputMode' | 'btwSessionId' | 'activeRuntimeKey' | 'chatDraftIdentity' | 'immediateBtwSubmitRef' | 'sendHeldByMissingFolder' | 'setReviewDialogOpen' | 'consumePendingSyntheticParts' | 'isPromotedBtwSession' | 'projectActionsRef' | 'clearAttachedFiles' | 'btwComposerSessionId' | 'sessionFolder' | 'spaceTarget'>;
-    parallelRun: Pick<ReturnType<typeof useComposerParallelRun>, 'parallel'>;
-    sessionLifecycle: Pick<ReturnType<typeof useComposerSessionLifecycle>, 'sessionPhase' | 'autoReviewRunning'>;
-    queueState: Pick<ReturnType<typeof useComposerQueueState>, 'messageQueueTarget' | 'takeForSend'>;
-    selection: Pick<ReturnType<typeof useComposerSelection>, 'effectiveBtwSelection' | 'currentProviderId' | 'currentModelId' | 'currentAgentName' | 'currentVariant' | 'mailboxTarget'>;
-    language: Pick<ReturnType<typeof useComposerLanguage>, 'readSessionMentionsBeforeSend' | 'guestCommands' | 'availableSkills' | 'linkedReferences' | 'referenceLinksIn' | 'sessionMentionsIn'>;
-    preferences: Pick<ReturnType<typeof useComposerPreferences>, 'isMobile'>;
-    expansion: Pick<ReturnType<typeof useComposerExpansion>, 'setExpandedInput'>;
-    permissionSettings: Pick<ReturnType<typeof useComposerPermissionSettings>, 'pendingBtwPermissionMode'>;
-    runtime: Pick<ReturnType<typeof useComposerRuntime>, 'runtimeTrackers'>;
-    draftHistory: Pick<ReturnType<typeof useComposerDraftHistory>, 'handoffDraft' | 'restoreDraft' | 'persistDraftImmediately' | 'clearDraft' | 'messageHistory' | 'migrateDraft'>;
-    props: Pick<ChatInputProps, 'scrollToBottom'>;
-    mentionAttachments: Pick<ReturnType<typeof useComposerMentionAttachments>, 'prepareReadOnSendMentions' | 'mentionableAgents' | 'extractInlineFileMentions' | 'sanitizeAttachmentsForSend'>;
-    referenceDrafts: Pick<ReturnType<typeof useComposerReferenceDrafts>, 'updateLinkedReferencesFor'>;
-    queueActions: Pick<ReturnType<typeof useComposerQueueActions>, 'restoreQueuedToDraft'>;
-    /**
-     * React calls these packages/ui functions directly; their modules reach the sync layer's
-     * per-event code (`sync/session-actions.ts` and what imports it). The host passes them in: the
-     * NSH app's native counterparts (`openchamber-native` `Data`), or packages/ui's own functions
-     * where a test runs the hook under the React stores.
-     */
-    live: {
-        sessionActions: ComposerActionSessionActions & Pick<typeof SessionActions, 'dismissOpenPermissionsForSession' | 'dismissOpenFormsForSession' | 'deferQuestionsAfterSend'>;
-        btw: Pick<typeof Btw, 'buildBtwSyntheticTexts' | 'btwPendingComposerKey' | 'preparePendingBtwSend' | 'startBtwSession'>;
-        withRegisteredSharedPages: typeof withRegisteredSharedPages;
-        recordLinkedReferences: typeof recordLinkedReferences;
-        isSessionModelChosen: typeof isSessionModelChosen;
-        messages: Pick<typeof OutgoingMessage, 'buildOutgoingMessage' | 'expandCommentSnippets'>;
-        /** Whether the server owns the follow-up queue (`stores/messageQueueStore.ts` in React). */
-        isServerOwnedMessageQueue: typeof isServerOwnedMessageQueue;
-    };
-};
+import type { ComposerSubmissionDependencies } from "./composerSubmissionDependencies";
 
 export function useComposerSubmission({
     i18n, attachmentWork, largePasteState, draftText, historySearchState, editorState, column, sending, inlineContext,
     sendHandlers, sendAvailability, sessionScope, parallelRun, sessionLifecycle, queueState, selection,
     language, preferences, expansion, permissionSettings, runtime, draftHistory, props,
     mentionAttachments, referenceDrafts, queueActions, live,
-}: Dependencies) {
+}: ComposerSubmissionDependencies) {
     const { sessionActions, withRegisteredSharedPages, recordLinkedReferences, isSessionModelChosen } = live;
     const { buildOutgoingMessage, expandCommentSnippets } = live.messages;
     const { isServerOwnedMessageQueue } = live;
-    const { buildBtwSyntheticTexts, btwPendingComposerKey, preparePendingBtwSend, startBtwSession } = live.btw;
+    const { buildBtwSyntheticTexts, btwPendingComposerKey, preparePendingBtwSend } = live.btw;
     const { t } = i18n;
     const { waitForPendingAttachments } = attachmentWork;
     const { largeTextPasteOffer } = largePasteState;
@@ -162,9 +89,8 @@ export function useComposerSubmission({
     } = language;
     const { isMobile } = preferences;
     const { setExpandedInput } = expansion;
-    const { pendingBtwPermissionMode } = permissionSettings;
     const { runtimeTrackers } = runtime;
-    const { handoffDraft, restoreDraft, persistDraftImmediately, clearDraft, messageHistory, migrateDraft } = draftHistory;
+    const { handoffDraft, restoreDraft, persistDraftImmediately, clearDraft, messageHistory } = draftHistory;
     const { scrollToBottom } = props;
     const {
         prepareReadOnSendMentions, mentionableAgents, extractInlineFileMentions,
@@ -649,21 +575,10 @@ export function useComposerSubmission({
         scrollToBottom?.();
 
         if (isBtwActive && btwPanel.pending && currentSessionId && btwComposerSessionId) {
-            const targetDirectory = useSessionUIStore.getState().getDirectoryForSession(currentSessionId)
-                || currentDirectory
-                || null;
-            if (!targetDirectory) {
-                useBtwStore.getState().setPanelState(currentSessionId, { pendingSend: undefined });
-                restoreConsumedInput();
-                toast.error(t('chat.btw.toast.createFailed'));
-                return;
-            }
-            try {
-                const fork = await startBtwSession({
-                    parentSessionId: currentSessionId,
-                    expectedRuntimeKey: submitRuntimeKey,
+            await startPendingBtwQuestion({ live, i18n, sessionScope, draftHistory, inlineContext, permissionSettings, props }, {
+                currentSessionId, btwComposerSessionId, submitRuntimeKey, ownsPendingBtwSend, restoreConsumedInput, restoreComposerText, getSubmitErrorMessage,
+                question: {
                     question: primaryText,
-                    directory: targetDirectory,
                     providerID: providerIdToSend,
                     modelID: modelIdToSend,
                     agent: agentNameToSend,
@@ -671,35 +586,8 @@ export function useComposerSubmission({
                     attachments: sendableAttachments,
                     additionalParts,
                     skills: sendMessageOptions?.skills,
-                    permissionMode: pendingBtwPermissionMode,
-                });
-                if (!ownsPendingBtwSend()) return;
-                if (getRuntimeKey() !== submitRuntimeKey) {
-                    useBtwStore.getState().clearPanelState(currentSessionId);
-                    return;
-                }
-                const forkDirectory = fork.directory ?? targetDirectory;
-                const forkIdentity = createChatDraftIdentity(activeRuntimeKey, forkDirectory, fork.id);
-                migrateDraft(chatDraftIdentity, forkIdentity);
-                useInputStore.getState().moveAttachedFiles(chatDraftIdentity, forkIdentity);
-                if (inlineDraftTarget) {
-                    const drafts = useInlineCommentDraftStore.getState();
-                    drafts.restoreDrafts({ directory: forkDirectory, sessionKey: fork.id }, drafts.consumeDrafts(inlineDraftTarget));
-                }
-                useBtwStore.getState().setPanelState(currentSessionId, { pending: false, creating: false, pendingSend: undefined });
-                useSelectionStore.getState().clearSessionSelections(btwComposerSessionId);
-                scrollToBottom?.();
-            } catch (error) {
-                if (!ownsPendingBtwSend()) return;
-                if (getRuntimeKey() !== submitRuntimeKey) {
-                    useBtwStore.getState().clearPanelState(currentSessionId);
-                    restoreComposerText();
-                    return;
-                }
-                useBtwStore.getState().setPanelState(currentSessionId, { pending: true, creating: false, collapsed: false, pendingSend: undefined });
-                restoreConsumedInput();
-                toast.error(getSubmitErrorMessage(error, t('chat.btw.toast.createFailed')));
-            }
+                },
+            });
             return;
         }
 
