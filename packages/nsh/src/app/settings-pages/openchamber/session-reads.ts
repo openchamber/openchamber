@@ -1,16 +1,22 @@
-import { effect, signal, untracked } from "nsh";
+import { cleanup, effect, signal, untracked } from "nsh";
 import type { Accessor } from "nsh";
 import { z } from "zod";
 
+import { useSessionAutoCleanup } from "@/hooks/useSessionAutoCleanup";
 import { opencodeClient } from "@/lib/opencode/client";
 import { fetchOpenCodeCompatibility } from "@/lib/opencode/compatibility";
 import { runtimeFetch } from "@/lib/runtime-fetch";
+import { getRuntimeKey } from "@/lib/runtime-switch";
 import { useConfigStore } from "@/stores/useConfigStore";
 import { useDirectoryStore } from "@/stores/useDirectoryStore";
 import { useSessionWarmingStore } from "@/stores/useSessionWarmingStore";
+import { useUIStore } from "@/stores/useUIStore";
+import { inWorkKeepsSessions } from "@/sync/session-retention";
 
 import { heldPerDirectory } from "../../../host/held-answer";
-import { select } from "../../../state/bind";
+import { afterPageShows } from "../../../host/open-reads";
+import { memo, select } from "../../../state/bind";
+import { useHook } from "../../../state/hooks/use-hook";
 import type { CompactionChange, CompactionSettingsProps, LoadedCompaction } from "../../../ui/compaction-settings";
 import type { SessionWarmingModeFieldProps, WarmingConfig } from "../../../ui/session-warming-mode-field";
 
@@ -38,6 +44,33 @@ export function callableProviders(): Accessor<string[] | undefined> {
     }, () => {}));
   });
   return ids;
+}
+
+type SessionCleanup = ReturnType<typeof useSessionAutoCleanup>;
+let lastCleanup: { runtime: string; rule: string; candidates: SessionCleanup["candidates"] } | null = null;
+
+export function sessionCleanup(): Accessor<SessionCleanup> {
+  const runtime = getRuntimeKey();
+  const sameRuntime = () => untracked(getRuntimeKey) === runtime;
+  const known = lastCleanup?.runtime === runtime ? lastCleanup : null;
+  const rule = select(useUIStore, (state) => JSON.stringify([
+    state.autoDeleteEnabled, state.autoDeleteAfterDays, state.sessionRetentionOnlyArchived, state.sessionRetentionAction, inWorkKeepsSessions(state),
+  ]));
+  const counting = signal(known === null);
+  if (known) cleanup(afterPageShows(() => counting.set(true)));
+  const live = useHook(() => useSessionAutoCleanup({ autoRun: false, enabled: counting() }));
+  let counted = false;
+  return memo(() => {
+    const current = live();
+    counted ||= counting() && current.status !== "loading";
+    if (!counted) {
+      return known?.rule === rule() && sameRuntime()
+        ? { ...current, status: "ready", candidates: known.candidates }
+        : { ...current, status: "loading" };
+    }
+    if (current.status === "ready" && sameRuntime()) lastCleanup = { runtime, rule: rule(), candidates: current.candidates };
+    return current;
+  });
 }
 
 const forgetConfig = () => {

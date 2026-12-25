@@ -4,7 +4,6 @@ import { useShallow } from "zustand/shallow";
 import { openClassificationProviders, useClassifierSourceName } from "@/components/sections/classification/classifierSources";
 import { useChatsRoot } from "@/hooks/useChatsRoot";
 import { useManagedByText } from "@/hooks/useManagedByText";
-import { useSessionAutoCleanup } from "@/hooks/useSessionAutoCleanup";
 import { updateDesktopSettings } from "@/lib/persistence";
 import { useAgentsStore } from "@/stores/useAgentsStore";
 import { useDirectoryStore } from "@/stores/useDirectoryStore";
@@ -22,7 +21,7 @@ import { heldSettings } from "../../../host/held-settings";
 import { select } from "../../../state/bind";
 import { useHook } from "../../../state/hooks/use-hook";
 import type { OpenChamberChildSettings } from "../../../ui/open-chamber-page";
-import { callableProviders, compaction, warmingConfig } from "./session-reads";
+import { callableProviders, compaction, sessionCleanup, warmingConfig } from "./session-reads";
 
 export function sessionsData(): Accessor<OpenChamberChildSettings> {
   const chatsRoot = useHook(() => useChatsRoot());
@@ -46,7 +45,7 @@ export function sessionsData(): Accessor<OpenChamberChildSettings> {
   const showChats = select(useSessionDisplayStore, (state) => state.showChatsSection);
   const showSubagents = select(useSessionDisplayStore, (state) => state.showSubagentSessions);
   const cost = useHook(() => useSessionCostSettingsStore(useShallow(selectSessionCostSettings)));
-  const cleanup = useHook(() => useSessionAutoCleanup({ autoRun: false }));
+  const cleanup = sessionCleanup();
   const warmingStatus = select(useSessionWarmingStore, (state) => state.status);
   const warmingEnabled = select(useSessionWarmingStore, (state) => state.enabled);
   const warmingMinutes = select(useSessionWarmingStore, (state) => state.minutes);

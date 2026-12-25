@@ -1,5 +1,5 @@
 // Settings > Sessions opens from its last known values while the server is slow, and shows a choice made just before.
-const SLOW = `(() => { const real = window.fetch; window.fetch = async (...given) => { const url = String(given[0]?.url ?? given[0]); if (/settings|small-model|config|compat/.test(url) && !/PUT|POST/.test(given[1]?.method ?? given[0]?.method ?? "")) await new Promise((done) => setTimeout(done, 1500)); return real(...given) }; return true })()`
+const SLOW = `(() => { const real = window.fetch; window.fetch = async (...given) => { const url = String(given[0]?.url ?? given[0]); if (/settings|small-model|config|compat|session\\?limit/.test(url) && !/PUT|POST/.test(given[1]?.method ?? given[0]?.method ?? "")) await new Promise((done) => setTimeout(done, 1500)); return real(...given) }; return true })()`
 const TITLES = ["New sessions", "Use default small model", "Keep idle sessions warm", "Compact automatically"]
 export const scenarios = [{ name: "sessions from what is known", height: 1500, run: async (side, { kind, wait, note, shot }) => {
   await side.waitText("Issues and PRs", { timeoutMs: 30_000 }); await wait(3000)
@@ -26,9 +26,11 @@ export const scenarios = [{ name: "sessions from what is known", height: 1500, r
   const chosen = await state(); note("the choice changes the page", [chosen[4] > full[4], chosen.slice(0, 4)])
   await go("Notifications"); await wait(2500)
   await side.evaluate(SLOW); await go("Sessions"); await wait(700)
-  const early = await state(); console.log(`R ${kind}: before ${full} chosen ${chosen} 700 ms after the click ${early}`)
+  const eligible = async () => (await page()).map(({ text }) => text).filter((text) => /eligible|Loading sessions/i.test(text))
+  const counted = await eligible(), early = await state(); console.log(`R ${kind}: before ${full} chosen ${chosen} 700 ms after the click ${early} ${counted}`)
   if (kind !== "react" && String(early) !== String(chosen)) throw Error(`Sessions did not open from what is known: ${early} instead of ${chosen}`)
   await wait(4500)
+  note("sessions to clean up", await eligible())
   note("after the refresh", String(await state()) === String(chosen)); await shot("refreshed")
   await press("Use default small model"); await wait(2500)
   note("put back", String(await state()) === String(full))
