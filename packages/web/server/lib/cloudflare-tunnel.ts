@@ -401,9 +401,7 @@ export async function startCloudflareQuickTunnel({ originUrl }: { originUrl: str
       clearTimeout(timeout);
       clearInterval(checkReady);
       cleanupTempDir();
-      if (code !== null && code !== 0) {
-        reject(new Error(`Cloudflared exited with code ${code}`));
-      }
+      reject(new Error(`Cloudflared exited with code ${code ?? 'unknown'}`));
     });
   });
 
