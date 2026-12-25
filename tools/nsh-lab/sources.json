@@ -978,7 +978,7 @@
     },
     "land/queue_test.py": {
       "executable": false,
-      "sha256": "34b35420fb453d18f9d3c6d6ac10a60ea809210e402fcc88f24873382fe535a2"
+      "sha256": "361153cae610d16c6fd94bdd6cfea4f98ad611daa888416a2b47225a64879e67"
     },
     "land/real-preview.mjs": {
       "executable": false,
@@ -1459,6 +1459,14 @@
     "loop/scenarios/start-later-pages.mjs": {
       "executable": false,
       "sha256": "25397e318add052987d9973a170f6da401e5eb45cf647e64732a80091425cd75"
+    },
+    "loop/scenarios/start-presence.mjs": {
+      "executable": false,
+      "sha256": "a631f3a94b00e8210a3872742b3fd0e4cc3dd5734f9b669a38d57c7934474f59"
+    },
+    "loop/scenarios/start-session-refs.mjs": {
+      "executable": false,
+      "sha256": "31b0ac69e8afff2185afec42be4f4d46bdaeb7c94e0a7a167f11f17d2160f750"
     },
     "loop/scenarios/start-space-events.mjs": {
       "executable": false,

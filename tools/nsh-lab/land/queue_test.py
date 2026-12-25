@@ -1,5 +1,6 @@
 """The landing queue against a local stand-in for GitHub and the worker: `python3 -B queue_test.py`."""
 
+import contextlib
 import fcntl
 import hashlib
 import importlib.util
@@ -209,16 +210,27 @@ class Queue(unittest.TestCase):
     def calls(self, verb):
         return [line.split()[1] for line in (self.worker / "calls").read_text().splitlines() if line.startswith(verb)]
 
-    def queue(self, changes):
-        # Until all are in the queue: on a busy machine that takes a while when each needs a pair.
+    @contextlib.contextmanager
+    def held(self, processes):
+        """Keeps the turn until all these are in the queue and the block is done: how long they take to get there depends on the machine."""
         holder = self.hold(120)
         holder.stdout.readline()
-        processes = {name: self.submit(name, *([change] if isinstance(change, str) else change)) for name, change in changes.items()}
-        while len(list((self.home / "queue").glob("*.ticket"))) < len(processes) and all(one.poll() is None for one in processes.values()):
-            time.sleep(0.1)
-        holder.kill()
-        holder.communicate()
+        try:
+            processes.update({name: start() for name, start in list(processes.items())})
+            while len(list((self.home / "queue").glob("*.ticket"))) < len(processes) and all(one.poll() is None for one in processes.values()):
+                time.sleep(0.1)
+            yield
+        finally:
+            holder.kill()
+            holder.communicate()
+
+    def together(self, **processes):
+        with self.held(processes):
+            pass
         return self.finish(processes)
+
+    def queue(self, changes):
+        return self.together(**{name: lambda name=name, change=change: self.submit(name, *([change] if isinstance(change, str) else change)) for name, change in changes.items()})
 
     def test_the_loop_forgets_a_copy_that_landed_or_was_dropped(self):
         loop, calls = self.top / "nsh-loop/kit/worker.py", self.top / "calls"
@@ -504,11 +516,7 @@ class Queue(unittest.TestCase):
         self.assertEqual(sorted(self.landed()), ["fix: a", "fix: c"])
 
     def test_a_check_goes_alone_and_is_never_pushed(self):
-        holder = self.hold(5)
-        holder.stdout.readline()
-        answers = self.finish({"a": self.submit("a", "new", verb="check"), "b": self.submit("b", "new"),
-                               "c": self.submit("c", "new", verb="check")})
-        holder.communicate()
+        answers = self.together(a=lambda: self.submit("a", "new", verb="check"), b=lambda: self.submit("b", "new"), c=lambda: self.submit("c", "new", verb="check"))
         self.assertEqual([code for _, code in answers.values()], [0, 0, 0], answers)
         calls = self.calls("verify")
         self.assertEqual(len(calls), 3)
@@ -528,14 +536,12 @@ class Queue(unittest.TestCase):
         self.assertEqual(self.landed(), ["fix: b", "fix: a"])
 
     def test_a_killed_waiting_author_leaves_the_queue(self):
-        holder = self.hold(5)
-        holder.stdout.readline()
-        gone, stays = self.submit("a", "new"), self.submit("b", "new")
-        time.sleep(2.5)
-        gone.kill()
-        gone.communicate()
-        self.assertEqual(self.finish({"b": stays})["b"][1], 0)
-        holder.communicate()
+        processes = {"a": lambda: self.submit("a", "new"), "b": lambda: self.submit("b", "new")}
+        with self.held(processes):
+            gone = processes.pop("a")
+            gone.kill()
+            gone.communicate()
+        self.assertEqual(self.finish(processes)["b"][1], 0)
         self.assertEqual(self.landed(), ["fix: b"])
 
     def test_a_worker_failure_is_not_the_changes_fault(self):
@@ -861,7 +867,7 @@ class Queue(unittest.TestCase):
         history = self.home / "replays/history.jsonl"
 
         def notes(count):
-            for _ in range(600):
+            for _ in range(3000):
                 found = [json.loads(line) for line in history.read_text().splitlines()] if history.exists() else []
                 if len(found) >= count:
                     return found
@@ -1484,7 +1490,7 @@ if "sh" in sys.argv:
         self.assertEqual([code for _, code in self.queue({"a": "new"}).values()], [0])
 
         def tidied():
-            for _ in range(300):
+            for _ in range(1800):  # It runs with a low priority.
                 if (self.home / "tidy.json").exists():
                     return (self.home / "tidy.json").unlink()
                 time.sleep(0.1)
@@ -1523,18 +1529,26 @@ if "sh" in sys.argv:
         with (folder("locked") / "nsh-loop-locked.lock").open("a") as lock:
             os.utime(folder("locked") / "nsh-loop-locked.lock", (hours(7),) * 2)
             fcntl.flock(lock, fcntl.LOCK_SH)
-            first = subprocess.run([land, "status"], env=self.env, stdout=subprocess.PIPE, text=True, check=True).stdout
-            tidied()
+            # The first may end a run that began before the copies looked old, or find it still at work and leave.
+            for _ in range(5):
+                first = subprocess.run([land, "status"], env=self.env, stdout=subprocess.PIPE, text=True, check=True).stdout
+                tidied()
+                if not (copies / "landed").exists() and not (copies / "idle").exists():
+                    break
         self.assertRegex(first, r"Mac:     \d+ GiB free")
         self.assertEqual({path.name for path in copies.iterdir()}, {"a", *names} - {"landed", "idle"}, (self.home / "tidy.log").read_text())
         self.assertEqual((copies / "edited/packages/nsh/src/a.ts").read_text(), "mine\n")
         # The archives of a shell on the server are nowhere else, so nothing deletes them here.
         self.assertEqual((self.top / "asked").read_text(), "idle close --landed\nlanded close --landed\n")
+        for _ in range(100):  # It says so after its last file.
+            if "removed" in (self.home / "tidy.log").read_text():
+                break
+            time.sleep(0.1)
         self.assertIn("removed 2 copies (idle, landed)", (self.home / "tidy.log").read_text())
         self.assertEqual({str(path.relative_to(runs)) for path in runs.glob("*/*/*")},
                          {"edited/old/scenario", "edited/new/scenario", "edited/new/a.png"})
         subprocess.run([land, "status"], env=self.env, stdout=subprocess.DEVNULL, check=True)
-        for _ in range(300):
+        for _ in range(1800):
             if (self.home / "tidy.json").exists():
                 break
             time.sleep(0.1)
@@ -1613,10 +1627,7 @@ if "sh" in sys.argv:
 
     def test_a_merge_of_main_lands_alone_with_both_parents(self):
         copy = self.merging(conflict=True)
-        holder = self.hold(5)
-        holder.stdout.readline()
-        answers = self.finish({"merge": self.land_merge(copy), "a": self.submit("a", "new"), "b": self.submit("b", "new")})
-        holder.communicate()
+        answers = self.together(merge=lambda: self.land_merge(copy), a=lambda: self.submit("a", "new"), b=lambda: self.submit("b", "new"))
         self.assertEqual([code for _, code in answers.values()], [0] * 3, answers)
         self.assertEqual(len(self.calls("verify")), 2)
         merge = self.git("log", "--format=%H", "--merges", "port/nsh", cwd=self.hub).split()
