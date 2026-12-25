@@ -6,12 +6,10 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 import { toast } from '@/components/ui';
-import { isElectronShell, isDesktopShell } from '@/lib/desktop';
 import { Icon } from "@/components/icon/Icon";
 import { Spinner } from "@/components/ui/spinner";
 import { useOpenRemoteInstancesSettings } from './useOpenRemoteInstancesSettings';
@@ -28,7 +26,6 @@ import {
   getDesktopHostApiUrl,
   normalizeHostUrl,
   redactSensitiveUrl,
-  resolveDesktopHostUrl,
   type DesktopHost,
   type WindowChoice,
   type HostProbeResult,
@@ -60,14 +57,11 @@ import { MachineUpdateAction } from '@/components/sections/machines/MachineUpdat
 import { DesktopHostLabel } from './DesktopHostLabel';
 import {
   desktopSshConnect,
-  desktopSshDisconnect,
-  desktopSshStatus,
   SSH_CONNECT_CANCELLED_ERROR,
   type DesktopSshInstanceStatus,
 } from '@/lib/desktopSsh';
 import {
   connectDesktopSshHost,
-  SSH_CONNECT_TIMEOUT_MS,
   waitForSshReady,
 } from './desktopSshConnection';
 import { sshPhaseLabelKey, sshPhaseToHostStatus } from './desktopSshPhase';
@@ -100,7 +94,6 @@ const toNavigationUrl = (rawUrl: string): string => {
 };
 
 const getLocalClientToken = async (): Promise<string> => {
-  if (!isElectronShell()) return '';
   return desktopLocalClientTokenGet().catch(() => '');
 };
 
@@ -186,28 +179,18 @@ export function DesktopHostSwitcherDialog({
   const [sshStatusesById, setSshStatusesById] = React.useState<Record<string, DesktopSshInstanceStatus>>({});
   const [switchModal, setSwitchModal] = React.useState<{
     open: boolean;
-    kind: 'ssh' | 'check';
     hostId: string | null;
     hostLabel: string;
-    phase: DesktopSshInstanceStatus['phase'] | 'idle';
-    detail: string | null;
     error: string | null;
   }>({
     open: false,
-    kind: 'ssh',
     hostId: null,
     hostLabel: '',
-    phase: 'idle',
-    detail: null,
     error: null,
   });
   const [error, setError] = React.useState<string>('');
   const [remoteBlocked, setRemoteBlocked] = React.useState(false);
   const [localOrigin, setLocalOrigin] = React.useState<string>(() => getLocalDesktopOrigin());
-
-  const [editingId, setEditingId] = React.useState<string | null>(null);
-  const [editLabel, setEditLabel] = React.useState('');
-  const [editUrl, setEditUrl] = React.useState('');
 
   const [runtimeEndpointEpoch, setRuntimeEndpointEpoch] = React.useState(0);
   const switchTokenRef = React.useRef(0);
@@ -239,7 +222,6 @@ export function DesktopHostSwitcherDialog({
   }, [allHosts, defaultHostId]);
 
   const persist = React.useCallback(async (nextHosts: DesktopHost[], nextDefaultHostId: string | null) => {
-    if (!isDesktopShell()) return;
     if (hasPendingSshWindowConnect()) return;
     setIsSaving(true);
     setError('');
@@ -258,7 +240,6 @@ export function DesktopHostSwitcherDialog({
   const openRemoteInstancesSettings = useOpenRemoteInstancesSettings(React.useCallback(() => onOpenChange(false), [onOpenChange]));
 
   const refresh = React.useCallback(async () => {
-    if (!isDesktopShell()) return;
     selectionTokenRef.current += 1;
     setIsLoading(true);
     setError('');
@@ -286,19 +267,12 @@ export function DesktopHostSwitcherDialog({
     }
   }, [t]);
 
-  const probeAll = React.useCallback(async (hosts: DesktopHost[]) => {
-    await probeDesktopHosts(hosts);
-  }, []);
-
   React.useEffect(() => {
     if (!open) {
       selectionTokenRef.current += 1;
       switchTokenRef.current += 1;
-      setEditingId(null);
-      setEditLabel('');
-      setEditUrl('');
       setSwitchingHostId(null);
-      setSwitchModal({ open: false, kind: 'ssh', hostId: null, hostLabel: '', phase: 'idle', detail: null, error: null });
+      setSwitchModal({ open: false, hostId: null, hostLabel: '', error: null });
       setError('');
       return;
     }
@@ -307,14 +281,13 @@ export function DesktopHostSwitcherDialog({
 
   React.useEffect(() => {
     if (!open) return;
-    void probeAll(allHosts);
-  }, [open, allHosts, probeAll]);
+    void probeDesktopHosts(allHosts);
+  }, [open, allHosts]);
 
   const plainHosts = React.useMemo(() => allHosts.filter((host) => !sshHostIds[host.id] && !host.relay), [allHosts, sshHostIds]);
-  const machineOfHost = useHostMachines(open && isDesktopShell());
+  const machineOfHost = useHostMachines(open);
   const pollSshStatuses = React.useCallback(async () => setSshStatusesById(await getSshStatusById()), []);
-  const rechecking = open && isDesktopShell();
-  useHostSwitcherRechecks(rechecking ? plainHosts : null, rechecking ? pollSshStatuses : null);
+  useHostSwitcherRechecks(open ? plainHosts : null, open ? pollSshStatuses : null);
 
   const connectSshHost = React.useCallback((host: DesktopHost) => connectDesktopSshHost(host, {
     ready: sshStatusesById[host.id]?.phase === 'ready',
@@ -338,7 +311,7 @@ export function DesktopHostSwitcherDialog({
       scheduleDesktopHostCandidateRefresh(host.id);
     };
 
-    if (isElectronShell() && host.id !== LOCAL_HOST_ID && sshHostIds[host.id]) {
+    if (host.id !== LOCAL_HOST_ID && sshHostIds[host.id]) {
       setSwitchingHostId(host.id);
       try {
         const connectedHost = await connectSshHost(host);
@@ -365,243 +338,95 @@ export function DesktopHostSwitcherDialog({
       return;
     }
 
-    if (isElectronShell()) {
-      if (!apiOrigin && !host.relay) {
-        setSwitchingHostId(null);
-        return;
-      }
-      setSwitchingHostId(host.id);
-      if (host.id === LOCAL_HOST_ID && await desktopSwitchToLocal()) {
-        onHostSwitched?.();
-        setSwitchingHostId(null);
-        return;
-      }
-      const sshJustConnected = host !== selectedHost;
-      const clientToken = host.id === LOCAL_HOST_ID ? await getLocalClientToken() : (host.clientToken || '');
-
-      const answersNow = host.id === LOCAL_HOST_ID || (host.id === current.id && isRuntimeConnected);
-      const recheck = sshJustConnected || (!answersNow && isDesktopHostStatusPending(host.id));
-      const cached = recheck ? undefined : statusById[host.id];
-      if (cached?.status === 'ok') {
-        if (cached.via === 'relay' && host.relay) {
-          activateRelay(host.relay);
-        } else if (apiOrigin) {
-          switchRuntimeEndpoint({ apiBaseUrl: apiOrigin, clientToken: clientToken || null, requestHeaders: host.requestHeaders || null, runtimeKey: runtimeKeyForDesktopHost(host), sshForwarded });
-        } else if (host.relay) {
-          activateRelay(host.relay);
-        }
-        setSwitchModal((prev) => ({ ...prev, open: false, hostId: null }));
-        onHostSwitched?.();
-        setSwitchingHostId(null);
-        return;
-      }
-
-      const switchToken = switchTokenRef.current + 1;
-      switchTokenRef.current = switchToken;
-      setSwitchModal({
-        open: true,
-        kind: 'check',
-        hostId: host.id,
-        hostLabel: redactSensitiveUrl(host.label),
-        phase: 'idle',
-        detail: null,
-        error: null,
-      });
-      let finalStatus: HostStatus = { status: 'unreachable', latencyMs: 0 };
-      let transport: 'direct' | 'relay' | null = null;
-      if (apiOrigin) {
-        const probe = await desktopHostProbe(apiOrigin, {
-          clientToken: clientToken || null,
-          requestHeaders: host.requestHeaders || null,
-          expectedServerId: host.relay?.serverId ?? null,
-        }).catch((): HostProbeResult => ({ status: 'unreachable', latencyMs: 0 }));
-        finalStatus = { status: probe.status, latencyMs: probe.latencyMs };
-        if (!isBlockedHostStatus(probe.status)) transport = 'direct';
-      }
-      let relayProbeTunnel: ReturnType<typeof createRelayTunnelClient> | undefined;
-      if (!transport && host.relay) {
-        if (switchToken !== switchTokenRef.current) return;
-        const probe = await wakeAndProbeRelayDesktopHost(host.relay, host.instanceId, { keepTunnel: true, clientToken: clientToken || null, requestHeaders: host.requestHeaders || null })
-          .catch((): HostProbeResult => ({ status: 'unreachable', latencyMs: 0 }));
-        if (probe.status === 'ok') {
-          finalStatus = { status: probe.status, latencyMs: probe.latencyMs, via: 'relay' };
-          transport = 'relay';
-          relayProbeTunnel = 'tunnel' in probe ? probe.tunnel : undefined;
-        } else if (probe.status === 'relay-limit') {
-          finalStatus = { status: probe.status, latencyMs: 0 };
-        }
-      }
-      setDesktopHostStatus(host.id, finalStatus);
-
-      if (switchToken !== switchTokenRef.current) {
-        relayProbeTunnel?.close();
-        return;
-      }
+    if (!apiOrigin && !host.relay) {
       setSwitchingHostId(null);
-      if (!transport) {
-        const message = t(
-          finalStatus.status === 'relay-limit' ? 'desktopHostSwitcher.toast.relayLimit' : 'desktopHostSwitcher.toast.instanceUnreachable',
-          { host: redactSensitiveUrl(host.label) },
-        );
-        setSwitchModal((prev) => ({ ...prev, error: message }));
-        toast.error(message);
-        return;
+      return;
+    }
+    setSwitchingHostId(host.id);
+    if (host.id === LOCAL_HOST_ID && await desktopSwitchToLocal()) {
+      onHostSwitched?.();
+      setSwitchingHostId(null);
+      return;
+    }
+    const sshJustConnected = host !== selectedHost;
+    const clientToken = host.id === LOCAL_HOST_ID ? await getLocalClientToken() : (host.clientToken || '');
+
+    const answersNow = host.id === LOCAL_HOST_ID || (host.id === current.id && isRuntimeConnected);
+    const recheck = sshJustConnected || (!answersNow && isDesktopHostStatusPending(host.id));
+    const cached = recheck ? undefined : statusById[host.id];
+    if (cached?.status === 'ok') {
+      if (cached.via === 'relay' && host.relay) {
+        activateRelay(host.relay);
+      } else if (apiOrigin) {
+        switchRuntimeEndpoint({ apiBaseUrl: apiOrigin, clientToken: clientToken || null, requestHeaders: host.requestHeaders || null, runtimeKey: runtimeKeyForDesktopHost(host), sshForwarded });
+      } else if (host.relay) {
+        activateRelay(host.relay);
       }
       setSwitchModal((prev) => ({ ...prev, open: false, hostId: null }));
-      if (transport === 'relay' && host.relay) {
-        activateRelay(host.relay, relayProbeTunnel);
-      } else {
-        switchRuntimeEndpoint({ apiBaseUrl: apiOrigin, clientToken: clientToken || null, requestHeaders: host.requestHeaders || null, runtimeKey: runtimeKeyForDesktopHost(host), sshForwarded });
-      }
       onHostSwitched?.();
+      setSwitchingHostId(null);
       return;
     }
 
-    const isSshHost = Boolean(sshHostIds[host.id]);
-
-    if (host.id !== LOCAL_HOST_ID && isSshHost && isDesktopShell()) {
-      let existingStatus = sshStatusesById[host.id];
-      const latestStatus = await desktopSshStatus(host.id)
-        .then((items) => items.find((item) => item.id === host.id) || null)
-        .catch(() => null);
-      if (latestStatus) {
-        existingStatus = latestStatus;
-        setSshStatusesById((prev) => ({
-          ...prev,
-          [host.id]: latestStatus,
-        }));
-      }
-
-      const existingUrl = normalizeHostUrl(existingStatus?.localUrl || host.url || '');
-      if (existingStatus?.phase === 'ready' && existingUrl) {
-        const target = toNavigationUrl(existingUrl);
-        onHostSwitched?.();
-        window.location.assign(target);
-        return;
-      }
-
-      setSwitchingHostId(host.id);
-      const switchToken = switchTokenRef.current + 1;
-      switchTokenRef.current = switchToken;
-      setSwitchModal({
-        open: true,
-        kind: 'ssh',
-        hostId: host.id,
-        hostLabel: redactSensitiveUrl(host.label),
-        phase: 'master_connecting',
-        detail: null,
-        error: null,
-      });
-      try {
-        await desktopSshConnect(host.id);
-        if (switchToken !== switchTokenRef.current) {
-          return;
-        }
-
-        const readyStatus = await waitForSshReady(host.id, SSH_CONNECT_TIMEOUT_MS, (status) => {
-          setSshStatusesById((prev) => ({
-            ...prev,
-            [status.id]: status,
-          }));
-          setSwitchModal((prev) => ({
-            ...prev,
-            phase: status.phase,
-            detail: status.detail || null,
-          }));
-        }, () => switchToken !== switchTokenRef.current);
-
-        if (switchToken !== switchTokenRef.current) {
-          return;
-        }
-
-        const targetOrigin = normalizeHostUrl(readyStatus.localUrl || '') || origin;
-        const target = toNavigationUrl(targetOrigin);
-        onHostSwitched?.();
-        window.location.assign(target);
-        return;
-      } catch (err) {
-        if (switchToken !== switchTokenRef.current) {
-          return;
-        }
-
-        const message = err instanceof Error ? err.message : String(err);
-        if (message === SSH_CONNECT_CANCELLED_ERROR) {
-          return;
-        }
-
-        setSwitchModal((prev) => ({
-          ...prev,
-          error: message,
-        }));
-        toast.error(t('desktopHostSwitcher.toast.sshFailedToConnect', { host: redactSensitiveUrl(host.label) }), {
-          description: message,
-        });
-        return;
-      } finally {
-        if (switchToken === switchTokenRef.current) {
-          setSwitchingHostId(null);
-        }
+    const switchToken = switchTokenRef.current + 1;
+    switchTokenRef.current = switchToken;
+    setSwitchModal({
+      open: true,
+      hostId: host.id,
+      hostLabel: redactSensitiveUrl(host.label),
+      error: null,
+    });
+    let finalStatus: HostStatus = { status: 'unreachable', latencyMs: 0 };
+    let transport: 'direct' | 'relay' | null = null;
+    if (apiOrigin) {
+      const probe = await desktopHostProbe(apiOrigin, {
+        clientToken: clientToken || null,
+        requestHeaders: host.requestHeaders || null,
+        expectedServerId: host.relay?.serverId ?? null,
+      }).catch((): HostProbeResult => ({ status: 'unreachable', latencyMs: 0 }));
+      finalStatus = { status: probe.status, latencyMs: probe.latencyMs };
+      if (!isBlockedHostStatus(probe.status)) transport = 'direct';
+    }
+    let relayProbeTunnel: ReturnType<typeof createRelayTunnelClient> | undefined;
+    if (!transport && host.relay) {
+      if (switchToken !== switchTokenRef.current) return;
+      const probe = await wakeAndProbeRelayDesktopHost(host.relay, host.instanceId, { keepTunnel: true, clientToken: clientToken || null, requestHeaders: host.requestHeaders || null })
+        .catch((): HostProbeResult => ({ status: 'unreachable', latencyMs: 0 }));
+      if (probe.status === 'ok') {
+        finalStatus = { status: probe.status, latencyMs: probe.latencyMs, via: 'relay' };
+        transport = 'relay';
+        relayProbeTunnel = 'tunnel' in probe ? probe.tunnel : undefined;
+      } else if (probe.status === 'relay-limit') {
+        finalStatus = { status: probe.status, latencyMs: 0 };
       }
     }
+    setDesktopHostStatus(host.id, finalStatus);
 
-    if (host.id !== LOCAL_HOST_ID && isDesktopShell()) {
-      setSwitchingHostId(host.id);
-      const probe = await desktopHostProbe(origin, { clientToken: host.clientToken || null, requestHeaders: host.requestHeaders || null }).catch((): HostProbeResult => ({ status: 'unreachable', latencyMs: 0 }));
-      setDesktopHostStatus(host.id, { status: probe.status, latencyMs: probe.latencyMs });
-
-      if (isBlockedHostStatus(probe.status)) {
-        toast.error(t('desktopHostSwitcher.toast.instanceUnreachable', { host: redactSensitiveUrl(host.label) }));
-        setSwitchingHostId(null);
-        return;
-      }
+    if (switchToken !== switchTokenRef.current) {
+      relayProbeTunnel?.close();
+      return;
     }
-
-    const target = toNavigationUrl(origin);
+    setSwitchingHostId(null);
+    if (!transport) {
+      const message = t(
+        finalStatus.status === 'relay-limit' ? 'desktopHostSwitcher.toast.relayLimit' : 'desktopHostSwitcher.toast.instanceUnreachable',
+        { host: redactSensitiveUrl(host.label) },
+      );
+      setSwitchModal((prev) => ({ ...prev, error: message }));
+      toast.error(message);
+      return;
+    }
+    setSwitchModal((prev) => ({ ...prev, open: false, hostId: null }));
+    if (transport === 'relay' && host.relay) {
+      activateRelay(host.relay, relayProbeTunnel);
+    } else {
+      switchRuntimeEndpoint({ apiBaseUrl: apiOrigin, clientToken: clientToken || null, requestHeaders: host.requestHeaders || null, runtimeKey: runtimeKeyForDesktopHost(host), sshForwarded });
+    }
     onHostSwitched?.();
-
-    try {
-      window.location.assign(target);
-    } catch {
-      window.location.href = target;
-    }
   }, [connectSshHost, current.id, isRuntimeConnected, localOrigin, onHostSwitched, sshHostIds, sshStatusesById, statusById, t]);
 
-  const cancelEdit = React.useCallback(() => {
-    setEditingId(null);
-    setEditLabel('');
-    setEditUrl('');
-  }, []);
-
-  const stopDropdownTypeahead = React.useCallback((event: React.KeyboardEvent<HTMLInputElement>) => {
-    event.stopPropagation();
-  }, []);
-
-  const commitEdit = React.useCallback(async () => {
-    if (!editingId) return;
-    if (editingId === LOCAL_HOST_ID) {
-      cancelEdit();
-      return;
-    }
-
-    const resolved = resolveDesktopHostUrl(editUrl);
-    if (!resolved) {
-      setError(t('desktopHostSwitcher.error.invalidUrl'));
-      return;
-    }
-    const url = resolved.persistedUrl;
-
-    const label = (editLabel || redactSensitiveUrl(url)).trim();
-    const nextHosts = configHosts.map((h) => (h.id === editingId ? { ...h, label, url, apiUrl: url } : h));
-    await persist(nextHosts, defaultHostId);
-    cancelEdit();
-    if (resolved.redeemUrl) {
-      window.location.assign(resolved.redeemUrl);
-    }
-  }, [cancelEdit, configHosts, defaultHostId, editLabel, editUrl, editingId, persist, t]);
-
   const setDefault = React.useCallback(async (id: string) => {
-    const next = id === LOCAL_HOST_ID ? LOCAL_HOST_ID : id;
-    await persist(configHosts, next);
+    await persist(configHosts, id);
   }, [configHosts, persist]);
 
   const openInNewWindow = React.useCallback(async (selectedHost: DesktopHost) => {
@@ -612,7 +437,7 @@ export function DesktopHostSwitcherDialog({
     };
     const hostId = selectedHost.id;
     if (isWindowOpenPending(hostId)) return;
-    const connectsSsh = isElectronShell() && hostId !== LOCAL_HOST_ID && Boolean(sshHostIds[hostId]);
+    const connectsSsh = hostId !== LOCAL_HOST_ID && Boolean(sshHostIds[hostId]);
     startWindowOpen(hostId, connectsSsh);
     try {
       let host = selectedHost;
@@ -647,45 +472,22 @@ export function DesktopHostSwitcherDialog({
       open: false,
       hostId: null,
       error: null,
-      detail: null,
-      phase: 'idle',
     }));
     if (!localOrigin) return;
-    const localTarget = toNavigationUrl(localOrigin);
-    if (isElectronShell()) {
-      if (await desktopSwitchToLocal()) {
-        onHostSwitched?.();
-        return;
-      }
-      const clientToken = await getLocalClientToken();
-      switchRuntimeEndpoint({ apiBaseUrl: localOrigin, clientToken: clientToken || null, runtimeKey: 'local' });
+    if (await desktopSwitchToLocal()) {
       onHostSwitched?.();
       return;
     }
+    const clientToken = await getLocalClientToken();
+    switchRuntimeEndpoint({ apiBaseUrl: localOrigin, clientToken: clientToken || null, runtimeKey: 'local' });
     onHostSwitched?.();
-    window.location.assign(localTarget);
   }, [localOrigin, onHostSwitched]);
 
-  const cancelSwitch = React.useCallback(async () => {
-    const hostId = switchModal.hostId || switchingHostId;
-    const kind = switchModal.kind;
+  const cancelSwitch = React.useCallback(() => {
     switchTokenRef.current += 1;
     setSwitchingHostId(null);
-    setSwitchModal((prev) => ({
-      ...prev,
-      open: false,
-      hostId: null,
-      phase: 'idle',
-      detail: null,
-      error: null,
-    }));
-
-    if (kind !== 'ssh' || !hostId || hostId === LOCAL_HOST_ID || !isDesktopShell()) {
-      return;
-    }
-
-    await desktopSshDisconnect(hostId).catch(() => {});
-  }, [switchModal.hostId, switchModal.kind, switchingHostId]);
+    setSwitchModal((prev) => ({ ...prev, open: false, hostId: null, error: null }));
+  }, []);
 
   const retrySwitch = React.useCallback(() => {
     const hostId = switchModal.hostId;
@@ -696,22 +498,19 @@ export function DesktopHostSwitcherDialog({
   }, [allHosts, handleSwitch, switchModal.hostId]);
 
   const connectSshHostInPlace = React.useCallback(async (host: DesktopHost) => {
-    if (!isDesktopShell()) return;
     setSwitchingHostId(host.id);
     try {
       await desktopSshConnect(host.id);
-      const readyStatus = await waitForSshReady(host.id, SSH_CONNECT_TIMEOUT_MS, (status) => {
+      await waitForSshReady(host.id, (status) => {
         setSshStatusesById((prev) => ({
           ...prev,
           [status.id]: status,
         }));
       });
-      if (readyStatus.phase === 'ready') {
-        const refreshed = (await desktopHostsGet()).hosts.find((entry) => entry.id === host.id);
-        if (!refreshed) throw new Error('SSH host is no longer available');
-        setConfigHosts((previous) => previous.map((entry) => entry.id === host.id ? refreshed : entry));
-        toast.success(t('desktopHostSwitcher.toast.sshConnected', { host: redactSensitiveUrl(host.label) }));
-      }
+      const refreshed = (await desktopHostsGet()).hosts.find((entry) => entry.id === host.id);
+      if (!refreshed) throw new Error('SSH host is no longer available');
+      setConfigHosts((previous) => previous.map((entry) => entry.id === host.id ? refreshed : entry));
+      toast.success(t('desktopHostSwitcher.toast.sshConnected', { host: redactSensitiveUrl(host.label) }));
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       if (message !== SSH_CONNECT_CANCELLED_ERROR) {
@@ -724,19 +523,13 @@ export function DesktopHostSwitcherDialog({
     }
   }, [t]);
 
-  if (!isDesktopShell()) {
-    return null;
-  }
-
-  const desktopAvailable = isDesktopShell();
-
   const content = (
     <>
       {embedded ? (
         <DesktopHostMenuHeader
           unlistedHost={current.id === 'custom' ? redactSensitiveUrl(current.label) : null}
           probing={isProbing}
-          disabled={!desktopAvailable || isLoading}
+          disabled={isLoading}
           onRefresh={() => void refresh()}
         />
       ) : (
@@ -769,7 +562,7 @@ export function DesktopHostSwitcherDialog({
               size="sm"
               variant="ghost"
               onClick={() => void refresh()}
-              disabled={!desktopAvailable || isLoading || isProbing}
+              disabled={isLoading || isProbing}
             >
               <Icon name="refresh" className={cn('h-4 w-4', isProbing && 'animate-spin')} />
               {t('desktopHostSwitcher.actions.refresh')}
@@ -777,14 +570,6 @@ export function DesktopHostSwitcherDialog({
           </div>
         </div>
       )}
-
-        {!desktopAvailable && (
-          <div className="flex-shrink-0 rounded-lg border border-edge bg-muted/20 p-3">
-            <div className="typography-meta text-muted-foreground">
-              {t('desktopHostSwitcher.state.limitedOnPage')}
-            </div>
-          </div>
-        )}
 
         <ScrollableOverlay outerClassName="flex-1 min-h-0" disableHorizontal>
           <div className={embedded ? 'px-1.5 pb-1.5' : 'space-y-1'}>
@@ -801,7 +586,6 @@ export function DesktopHostSwitcherDialog({
                 const statusKind: HostDisplayStatus = isSsh
                   ? sshPhaseToHostStatus(sshStatus?.phase)
                   : (status?.status ?? (isActive && isRuntimeConnected ? 'ok' : statusSnapshot.pendingHostIds.has(host.id) ? 'checking' : null));
-                const isEditing = editingId === host.id;
                 const effectiveUrl = isLocal ? localOrigin : (normalizeHostUrl(host.url) || host.url);
                 const displayLabel = host.id === LOCAL_HOST_ID
                   ? t('desktopHostSwitcher.instance.local')
@@ -822,7 +606,7 @@ export function DesktopHostSwitcherDialog({
                       embedded && 'gap-1 rounded-lg ps-0 pe-1 py-0',
                       embedded && isActive
                         ? 'bg-interactive-hover'
-                        : isEditing ? 'bg-interactive-hover' : 'hover:bg-interactive-hover'
+                        : 'hover:bg-interactive-hover'
                     )}
                   >
                     <button
@@ -830,7 +614,6 @@ export function DesktopHostSwitcherDialog({
                       className={cn(
                         'flex items-center gap-2 flex-1 min-w-0 text-start',
                         embedded && 'gap-2.5 py-2 ps-2.5 pe-1',
-                        isEditing && 'pointer-events-none opacity-70'
                       )}
                       onClick={() => void handleSwitch(host)}
                       disabled={switchingHostId === host.id}
@@ -962,39 +745,6 @@ export function DesktopHostSwitcherDialog({
           </div>
         </ScrollableOverlay>
 
-        {desktopAvailable && editingId && editingId !== LOCAL_HOST_ID && (
-          <div className="flex-shrink-0 rounded-lg border border-edge bg-muted/20 p-3">
-            <div className="flex items-center justify-between gap-2">
-              <div className="typography-ui-label font-medium text-foreground">{t('desktopHostSwitcher.edit.title')}</div>
-              <div className="flex items-center gap-2">
-                <Button type="button" variant="outline" size="sm" onClick={cancelEdit} disabled={isSaving}>
-                  {t('desktopHostSwitcher.actions.cancel')}
-                </Button>
-                <Button type="button" size="sm" onClick={() => void commitEdit()} disabled={isSaving || sshWindowConnectPending}>
-                  {isSaving ? <Icon name="loader-4" className="h-4 w-4 animate-spin" /> : null}
-                  {t('desktopHostSwitcher.actions.save')}
-                </Button>
-              </div>
-            </div>
-            <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
-              <Input
-                value={editLabel}
-                onChange={(e) => setEditLabel(e.target.value)}
-                onKeyDown={stopDropdownTypeahead}
-                placeholder={t('desktopHostSwitcher.field.labelPlaceholder')}
-                disabled={isSaving}
-              />
-              <Input
-                value={editUrl}
-                onChange={(e) => setEditUrl(e.target.value)}
-                onKeyDown={stopDropdownTypeahead}
-                placeholder={t('desktopHostSwitcher.field.urlPlaceholder')}
-                disabled={isSaving}
-              />
-            </div>
-          </div>
-        )}
-
         {remoteBlocked ? (
           <div className="flex-shrink-0 px-2 typography-meta text-muted-foreground">{t('settings.machines.policyOff')}</div>
         ) : (
@@ -1021,13 +771,13 @@ export function DesktopHostSwitcherDialog({
       open={switchModal.open}
       onOpenChange={(nextOpen) => {
         if (!nextOpen && switchingHostId) {
-          void cancelSwitch();
+          cancelSwitch();
           return;
         }
         setSwitchModal((prev) => ({
           ...prev,
           open: nextOpen,
-          ...(nextOpen ? {} : { hostId: null, error: null, detail: null, phase: 'idle' as const }),
+          ...(nextOpen ? {} : { hostId: null, error: null }),
         }));
       }}
     >
@@ -1038,11 +788,7 @@ export function DesktopHostSwitcherDialog({
             {t('desktopHostSwitcher.ssh.connectingTo', { host: switchModal.hostLabel || t('desktopHostSwitcher.ssh.instanceFallback') })}
           </DialogTitle>
           <DialogDescription>
-            {switchModal.error
-              ? switchModal.error
-              : switchModal.kind === 'check'
-                ? t('desktopHostSwitcher.status.checking')
-                : switchModal.detail || t(sshPhaseLabelKey(switchModal.phase))}
+            {switchModal.error || t('desktopHostSwitcher.status.checking')}
           </DialogDescription>
         </DialogHeader>
         {switchModal.error ? (

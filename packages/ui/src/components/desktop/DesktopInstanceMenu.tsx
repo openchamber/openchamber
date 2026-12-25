@@ -77,12 +77,6 @@ function DesktopInstanceMenuContent({ className }: Props): React.ReactNode {
   }, [refreshCurrentInstanceLabel]);
 
   const checkRemoteInstanceUpdate = React.useCallback(async () => {
-    if (currentInstanceIsLocal) {
-      setRemoteUpdateInfo(null);
-      setRemoteUpdateError(null);
-      return;
-    }
-
     setRemoteUpdateChecking(true);
     setRemoteUpdateError(null);
     try {
@@ -94,7 +88,7 @@ function DesktopInstanceMenuContent({ className }: Props): React.ReactNode {
     } finally {
       setRemoteUpdateChecking(false);
     }
-  }, [currentInstanceIsLocal, t]);
+  }, [t]);
 
   React.useEffect(() => {
     setRemoteUpdateInfo(null);
@@ -135,14 +129,6 @@ function DesktopInstanceMenuContent({ className }: Props): React.ReactNode {
       }
     };
   }, [checkRemoteInstanceUpdate, currentInstanceIsLocal, currentInstanceLabel]);
-
-  const openRemoteInstanceUpdate = React.useCallback(() => {
-    if (remoteUpdateInfo?.available) {
-      setRemoteUpdateDialogOpen(true);
-      return;
-    }
-    void checkRemoteInstanceUpdate();
-  }, [checkRemoteInstanceUpdate, remoteUpdateInfo?.available]);
 
   const handleOpenChange = React.useCallback((next: boolean) => {
     setOpen(next);
@@ -214,7 +200,7 @@ function DesktopInstanceMenuContent({ className }: Props): React.ReactNode {
                   <button
                     type="button"
                     className="shrink-0 rounded-md bg-[var(--primary-base)] px-3 py-1.5 typography-ui-label font-medium text-[var(--primary-foreground)] hover:opacity-90"
-                    onClick={openRemoteInstanceUpdate}
+                    onClick={() => setRemoteUpdateDialogOpen(true)}
                   >
                     {t('header.services.remoteUpdate.actions.open')}
                   </button>

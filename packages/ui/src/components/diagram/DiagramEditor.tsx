@@ -1,6 +1,5 @@
 import React from 'react';
 import { DrawIoEmbed } from 'react-drawio';
-import { cn } from '@/lib/utils';
 
 interface DiagramEditorHandle {
   getXml: () => string;
@@ -8,8 +7,6 @@ interface DiagramEditorHandle {
 
 interface DiagramEditorProps {
   xml: string;
-  readOnly?: boolean;
-  className?: string;
   onChange?: (xml: string) => void;
 }
 
@@ -22,7 +19,7 @@ function detectDark(): boolean {
 }
 
 export const DiagramEditor = React.forwardRef<DiagramEditorHandle, DiagramEditorProps>(
-  function DiagramEditor({ xml, readOnly, className, onChange }, ref) {
+  function DiagramEditor({ xml, onChange }, ref) {
     const latestXmlRef = React.useRef(xml);
     const drawioRef = React.useRef<React.ComponentRef<typeof DrawIoEmbed>>(null);
     const hasShownTemplate = React.useRef(false);
@@ -83,19 +80,16 @@ export const DiagramEditor = React.forwardRef<DiagramEditorHandle, DiagramEditor
     }, [onChange]);
 
     return (
-      <div ref={containerRef} className={cn('h-full w-full', className)}>
+      <div ref={containerRef} className="h-full w-full">
         <DrawIoEmbed
           key={isDark ? 'dark' : 'light'}
           ref={drawioRef}
           xml={stableXmlRef.current || BLANK_XML}
           autosave
           urlParameters={{
-            ui: readOnly ? 'simple' : isDark ? 'dark' : 'kennedy',
+            ui: isDark ? 'dark' : 'kennedy',
             spin: true,
-            libraries: !readOnly,
-            chrome: readOnly,
-            nav: readOnly,
-            layers: readOnly,
+            libraries: true,
             noSaveBtn: true,
             noExitBtn: true,
             saveAndExit: false,

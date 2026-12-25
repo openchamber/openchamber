@@ -13,14 +13,12 @@ interface DictationStatusControlsProps {
   view: FieldRecordingView;
   actions: DictationStatusActions | null | undefined;
   buttonClassName: string;
-  iconClassName?: string;
 }
 
 export const DictationStatusControls: React.FC<DictationStatusControlsProps> = ({
   view,
   actions,
   buttonClassName,
-  iconClassName = 'h-4 w-4',
 }) => {
   const { t } = useI18n();
   const { status, error, errorReason, duration, partialTranscript } = view;
@@ -29,7 +27,7 @@ export const DictationStatusControls: React.FC<DictationStatusControlsProps> = (
   if (status === 'uploading') {
     return (
       <span role="status" className="inline-flex min-w-0 items-center gap-1.5 typography-meta text-muted-foreground">
-        <Icon name="loader-4" className={cn(iconClassName, 'shrink-0 animate-spin')} />
+        <Icon name="loader-4" className="h-4 w-4 shrink-0 animate-spin" />
         <span className="truncate">{t('chat.dictation.processing')}</span>
       </span>
     );
@@ -59,7 +57,7 @@ export const DictationStatusControls: React.FC<DictationStatusControlsProps> = (
             className={buttonClassName}
             aria-label={t('chat.dictation.cancel')}
           >
-            <Icon name="close" className={iconClassName} />
+            <Icon name="close" className="h-4 w-4" />
           </button>
         </ButtonTooltip>
         <ButtonTooltip label={t('chat.dictation.insert')} className="shrink-0">
@@ -69,7 +67,7 @@ export const DictationStatusControls: React.FC<DictationStatusControlsProps> = (
             className={cn(buttonClassName, 'text-primary hover:text-primary')}
             aria-label={t('chat.dictation.insert')}
           >
-            <Icon name="check" className={iconClassName} />
+            <Icon name="check" className="h-4 w-4" />
           </button>
         </ButtonTooltip>
       </>
@@ -92,7 +90,7 @@ export const DictationStatusControls: React.FC<DictationStatusControlsProps> = (
         {failedActions.map(({ key, label, icon, run }) => (
           <ButtonTooltip key={key} label={label} className="shrink-0">
             <button type="button" onClick={run} className={buttonClassName} aria-label={label}>
-              <Icon name={icon} className={iconClassName} />
+              <Icon name={icon} className="h-4 w-4" />
             </button>
           </ButtonTooltip>
         ))}

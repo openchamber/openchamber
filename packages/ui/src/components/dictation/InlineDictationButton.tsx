@@ -18,7 +18,6 @@ interface InlineDictationButtonProps {
   showFailureToast?: boolean;
   disabled?: boolean;
   buttonClassName: string;
-  iconClassName?: string;
 }
 
 export const InlineDictationButton: React.FC<InlineDictationButtonProps> = ({
@@ -28,7 +27,6 @@ export const InlineDictationButton: React.FC<InlineDictationButtonProps> = ({
   showFailureToast,
   disabled,
   buttonClassName,
-  iconClassName = 'h-4 w-4',
 }) => {
   const { t } = useI18n();
   const dictationEnabled = useConfigStore((state) => state.dictationEnabled);
@@ -55,7 +53,6 @@ export const InlineDictationButton: React.FC<InlineDictationButtonProps> = ({
         view={recording.view}
         actions={actions}
         buttonClassName={buttonClassName}
-        iconClassName={iconClassName}
       />
     );
   }
@@ -69,7 +66,7 @@ export const InlineDictationButton: React.FC<InlineDictationButtonProps> = ({
         className={buttonClassName}
         aria-label={t('chat.dictation.start')}
       >
-        <Icon name="mic" className={iconClassName} />
+        <Icon name="mic" className="h-4 w-4" />
       </button>
     </ButtonTooltip>
   );

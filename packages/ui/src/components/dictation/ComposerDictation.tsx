@@ -30,7 +30,6 @@ interface ComposerDictationProps {
     footerPaddingClass: string;
     iconSizeClass: string;
     sendIconSizeClass: string;
-    disabled?: boolean;
     onInsert: (text: string) => void;
     onInsertAndSend: (text: string) => void;
     onStart?: () => void;
@@ -38,7 +37,6 @@ interface ComposerDictationProps {
     onActiveChange?: (active: boolean) => void;
     onContentHeightChange?: (height: number | null) => void;
     renderTrigger?: boolean;
-    topAccessory?: React.ReactNode;
 }
 
 const formatDuration = (seconds: number): string => {
@@ -97,7 +95,6 @@ export const ComposerDictation: React.FC<ComposerDictationProps> = ({
     footerPaddingClass,
     iconSizeClass,
     sendIconSizeClass,
-    disabled,
     onInsert,
     onInsertAndSend,
     onStart,
@@ -105,7 +102,6 @@ export const ComposerDictation: React.FC<ComposerDictationProps> = ({
     onActiveChange,
     onContentHeightChange,
     renderTrigger = true,
-    topAccessory,
 }) => {
     const { t } = useI18n();
     const { currentTheme } = useThemeSystem();
@@ -176,11 +172,11 @@ export const ComposerDictation: React.FC<ComposerDictationProps> = ({
 
     const { allowed: conversationAllowed, start: startConversation, preferred } = voice;
     const startRecording = React.useCallback(() => {
-        if (!supported || !dictationEnabled || disabled || recordingOwner || statusRef.current !== 'idle') return;
+        if (!supported || !dictationEnabled || recordingOwner || statusRef.current !== 'idle') return;
         recordingOwner = composerMarkerRef.current;
         if (conversationAllowed && preferred()) startConversation();
         else void startDictation();
-    }, [supported, dictationEnabled, disabled, startDictation, conversationAllowed, startConversation, preferred]);
+    }, [supported, dictationEnabled, startDictation, conversationAllowed, startConversation, preferred]);
 
     const onStartRef = React.useRef(onStart);
     React.useEffect(() => {
@@ -400,7 +396,7 @@ export const ComposerDictation: React.FC<ComposerDictationProps> = ({
                     {...keepKeyboardFocusProps}
                     className={footerIconButtonClass}
                     onClick={startRecording}
-                    disabled={disabled || isActive}
+                    disabled={isActive}
                     aria-label={t('chat.dictation.start')}
                 >
                     <Icon name="mic" className={cn(iconSizeClass, 'text-current')} />
@@ -424,7 +420,6 @@ export const ComposerDictation: React.FC<ComposerDictationProps> = ({
                     {isMobile ? (
                         <div aria-hidden="true" data-dictation-glass="true" className="oc-surface-floating pointer-events-none absolute inset-0 -z-10" />
                     ) : null}
-                    {topAccessory}
                     <ScrollableOverlay
                         ref={transcriptAreaRef}
                         outerClassName="flex-1 min-h-0"
