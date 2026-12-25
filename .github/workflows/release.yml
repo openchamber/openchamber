@@ -506,7 +506,8 @@ jobs:
           VERSION: ${{ needs.create-release.outputs.version }}
         run: |
           shopt -s nullglob
-          manifests=(dist/*.yml)
+          # electron-builder also leaves builder-debug.yml here.
+          manifests=(dist/latest*.yml)
           installers=(dist/*.exe)
           [[ ${#manifests[@]} -eq 1 && ${#installers[@]} -eq 1 ]]
           node ./scripts/verify-update-manifest.mjs "${manifests[0]}" "$VERSION" "${installers[0]}"
@@ -653,7 +654,8 @@ jobs:
           set -euo pipefail
           if [[ "$DRY_RUN" == true ]]; then
             shopt -s nullglob
-            manifests=(dist/*.yml)
+            # electron-builder also leaves builder-debug.yml here.
+            manifests=(dist/latest*.yml)
             appimages=(dist/*.AppImage)
             debs=(dist/*.deb)
             rpms=(dist/*.rpm)
