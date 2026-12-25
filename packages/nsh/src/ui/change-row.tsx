@@ -59,7 +59,7 @@ export function ChangeStats(props: ChangeStatsProps) {
       added={props.insertions}
       removed={props.deletions}
       hideZero={props.hideZero ?? false}
-      class={props.isMobile ? PHONE_TEXT : "text-[12px] leading-[17px]"}
+      class={props.isMobile ? PHONE_TEXT : "text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]"}
     />
   );
 }
@@ -86,9 +86,9 @@ export function ChangeRow(props: ChangeRowProps) {
       onPress={() => props.onAction()}
       accessibilityLabel={props.actionLabel}
       tooltip={rowTooltip(<Text>{t(props.actionSymbol === "+" ? "contextTooltips.git.stageFile" : "contextTooltips.git.unstageFile")}</Text>)}
-      class={`${BUTTON} ${isMobile() ? "size-9" : "size-5"} focus-visible:ring-interactive-focus-ring`}
+      class={`${BUTTON} ${isMobile() ? "size-9" : "size-5 max-[1025px]:pointer-coarse:size-9"} focus-visible:ring-interactive-focus-ring`}
     >
-      <Text class={`${isMobile() ? PHONE_TEXT : "text-[12px] leading-[17px]"} font-semibold`}>{props.actionSymbol}</Text>
+      <Text class={`${isMobile() ? PHONE_TEXT : "text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]"} font-semibold`}>{props.actionSymbol}</Text>
     </TooltipView>
   );
 
@@ -111,7 +111,7 @@ export function ChangeRow(props: ChangeRowProps) {
           onPress={() => props.onRevert()}
           disabled={props.isReverting}
           accessibilityLabel={t("gitView.changes.revertFileAria", { path: props.file.path })}
-          class={`${BUTTON} focus-visible:ring-ring disabled:opacity-50`}
+          class={`${BUTTON} size-5 max-[1025px]:pointer-coarse:size-9 focus-visible:ring-ring disabled:opacity-50`}
         >
           {props.isReverting ? (
             <Icon name="loader-4" class="size-3.5 animate-spin" />
@@ -127,7 +127,7 @@ export function ChangeRow(props: ChangeRowProps) {
       <Text
         testID={part("name")}
         tooltip={<TooltipContent><Text style={{ writingDirection: "ltr" }}>{props.file.previousPath ? `${props.file.previousPath} → ${props.file.path}` : props.file.path}</Text></TooltipContent>}
-        class={`min-w-0 flex-1 truncate ${isMobile() ? PHONE_TEXT : "text-[13.5px] leading-[20px]"}`}
+        class={`min-w-0 flex-1 truncate ${isMobile() ? PHONE_TEXT : "text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]"}`}
         style={{ writingDirection: "auto", textAlign: getInlineStartSide(direction()) }}
       >
         {props.file.previousPath ? <Text class="text-muted-foreground">{`${changedPathName(props.file.previousPath)} → `}</Text> : null}
@@ -139,7 +139,7 @@ export function ChangeRow(props: ChangeRowProps) {
         path={props.file.path}
         from={props.file.previousPath}
         nameFirst={isMobile()}
-        class={`flex-1 ${isMobile() ? PHONE_TEXT : "text-[13.5px] leading-[20px]"}`}
+        class={`flex-1 ${isMobile() ? PHONE_TEXT : "text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]"}`}
       />
     );
 
@@ -158,7 +158,7 @@ export function ChangeRow(props: ChangeRowProps) {
         </View>
       </View>
     ) : (
-      <View class={`relative min-h-6 shrink-0 flex-row items-center justify-end ${showRevert() ? "min-w-12" : "min-w-5"}`}>
+      <View class={`relative min-h-6 max-[1025px]:pointer-coarse:min-h-9 shrink-0 flex-row items-center justify-end ${showRevert() ? "min-w-12 max-[1025px]:pointer-coarse:min-w-20" : "min-w-5 max-[1025px]:pointer-coarse:min-w-9"}`}>
         <View class={props.isReverting ? "opacity-0" : "group-hover:opacity-0 group-focus-within:opacity-0"}>{statsLabel()}</View>
         <View
           testID={part("buttons")}
@@ -195,7 +195,7 @@ export function ChangeRow(props: ChangeRowProps) {
         testID={part("status")}
         tooltip={<TooltipContent><Text>{indicatorLabel()}</Text></TooltipContent>}
         accessibilityLabel={indicatorLabel()}
-        class={`w-4 text-center ${isMobile() ? PHONE_TEXT : "text-[12px] leading-[17px]"} font-semibold uppercase ${colorClass(descriptor().color)}`}
+        class={`w-4 text-center ${isMobile() ? PHONE_TEXT : "text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]"} font-semibold uppercase ${colorClass(descriptor().color)}`}
       >
         {descriptor().code}
       </Text>

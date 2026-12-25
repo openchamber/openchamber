@@ -126,7 +126,7 @@ export function ChangeScopeSelector(props: ChangeScopeSelectorProps) {
           testID={props.testID}
           role="button"
           accessibilityLabel={triggerLabel()}
-          class="flex-row h-7 min-w-0 max-w-full items-center gap-1.5 rounded-[7px] px-2 text-[13.5px] leading-[20px] font-semibold text-foreground hover:bg-interactive-hover focus-visible:bg-interactive-hover"
+          class="flex-row h-7 max-[1025px]:pointer-coarse:min-h-9 min-w-0 max-w-full items-center gap-1.5 rounded-[7px] px-2 text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-semibold text-foreground hover:bg-interactive-hover focus-visible:bg-interactive-hover"
           onMouseEnter={() => {
             if (open()) return;
             clearTimeout(tooltipTimer);
@@ -180,13 +180,13 @@ export function ChangeScopeSelector(props: ChangeScopeSelectorProps) {
                   if (option === "historical-turn") return;
                   props.onScopeChange?.(option);
                 }}
-                class="relative group flex-row items-start rounded-[9px] py-1 ps-2 pe-8 text-[13.5px] leading-[20px] hover:bg-interactive-hover focus:bg-interactive-hover"
+                class="relative group flex-row items-start rounded-[9px] py-1 ps-2 pe-8 text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] hover:bg-interactive-hover focus:bg-interactive-hover"
                 indicatorClass="pointer-events-none absolute end-2 top-1 size-3.5 items-center justify-center opacity-0 checked:opacity-100"
                 indicator={<Icon name="check" class="size-3 text-surface-elevated-foreground" />}
               >
                 <View class="flex-1 min-w-0 flex-row items-center justify-between gap-3">
                   <Text testID={id ? `${id}-label` : undefined} class="shrink">{label(option)}</Text>
-                  <Text testID={id ? `${id}-count` : undefined} class="shrink-0 text-[12.5px] leading-[18px] text-muted-foreground">{countText()}</Text>
+                  <Text testID={id ? `${id}-count` : undefined} class="shrink-0 text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{countText()}</Text>
                 </View>
               </MenuItem>
             </View>

@@ -77,8 +77,8 @@ type Block = { repository: string; row: ProjectRepository | null; groups: Workin
 const emptySet: ReadonlySet<string> = new Set();
 const noop = () => undefined;
 const ROW_OVERSCAN_PX = 400;
-const META = "text-[12.5px] leading-[18px]";
-const MICRO = "text-[12px] leading-[17px]";
+const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
+const MICRO = "text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 
 function remove(set: ReadonlySet<string>, key: string) {
   if (!set.has(key)) return set;
@@ -392,7 +392,7 @@ export function UnifiedWorkingChangesBody(props: UnifiedWorkingChangesBodyProps)
         <View testID={id(`${groupId}-group`)} role="button" accessibilityLabel={group().title} accessibilityState={{ expanded: !closed() }}
           class="min-w-0 flex-row items-center gap-1.5 rounded px-1 py-0.5 hover:bg-interactive-hover focus-visible:bg-interactive-hover"
           onPress={() => collapsedGroups.update((before) => toggle(before, groupId))}>
-          <Text class={nested() ? `${MICRO} font-medium text-muted-foreground` : "text-[13.5px] leading-[20px] font-semibold text-foreground"}>{group().title}</Text>
+          <Text class={nested() ? `${MICRO} font-medium text-muted-foreground` : "text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-semibold text-foreground"}>{group().title}</Text>
           <Text class={`${MICRO} tabular-nums text-muted-foreground`}>{new NumberFormat().format(group().entries.length)}</Text>
           <Icon name={closed() ? "arrow-right-s" : "arrow-down-s"} class="size-3.5 text-muted-foreground" />
         </View>

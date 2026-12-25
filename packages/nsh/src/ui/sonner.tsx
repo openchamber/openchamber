@@ -133,7 +133,7 @@ function ToastItem(props: {
     return (
       <View
         testID={part("icon")}
-        class={`w-5 shrink-0 items-center justify-center text-muted-foreground ${banner() ? "relative me-0.5 h-9" : "absolute start-3.5 top-3 h-6"}`}
+        class={`w-5 shrink-0 items-center justify-center text-muted-foreground ${banner() ? "relative me-0.5 h-9" : "absolute start-3.5 top-3 h-6 max-[1025px]:pointer-coarse:h-9"}`}
       >
         {iconGlyph()}
       </View>
@@ -160,12 +160,12 @@ function ToastItem(props: {
       <View class="pointer-events-none absolute -inset-px rounded-[13px] border border-black/10 dark:border-black/36" />
       {icon()}
       <View class={`min-w-0 flex-col ${textWidth()}`}>
-        <View testID={part("title")} class={banner() ? "py-2" : "py-0.5"}>
-          <Text class="self-start text-[13.5px] leading-[20px] font-medium text-foreground">{content().title}</Text>
+        <View testID={part("title")} class={banner() ? "py-2 max-[1025px]:pointer-coarse:py-[6.5px]" : "py-0.5 max-[1025px]:pointer-coarse:py-[6.5px]"}>
+          <Text class="self-start text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-medium text-foreground">{content().title}</Text>
         </View>
         {content().description ? (
           <View testID={part("description")}>
-            <Text class="self-start text-[12.5px] leading-[18px] text-muted-foreground">{content().description}</Text>
+            <Text class="self-start text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{content().description}</Text>
           </View>
         ) : null}
         {content().body?.() ?? null}
@@ -204,7 +204,7 @@ function ToastItem(props: {
           class={
             banner()
               ? "-me-1 size-9 shrink-0 items-center justify-center self-center rounded-full text-muted-foreground transition-colors hover:text-foreground"
-              : "absolute -top-1.5 -start-1.5 z-[1] size-5 items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-foreground"
+              : "absolute -top-1.5 -start-1.5 max-[1025px]:pointer-coarse:-top-3.5 max-[1025px]:pointer-coarse:-start-3.5 z-[1] size-5 max-[1025px]:pointer-coarse:size-9 items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-foreground"
           }
         >
           <CloseMark content={content()} timeLeft={timeLeft} paused={props.paused} large={banner()} />

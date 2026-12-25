@@ -39,9 +39,9 @@ export type NestedRepositoryChangesProps = {
 };
 
 type FileProps = NestedRepositoryChangesProps & { file: FileEntry };
-const META = "text-[12.5px] leading-[18px] text-muted-foreground";
-const TITLE = "text-[13.5px] leading-[20px] font-semibold text-foreground";
-const TEXT_BUTTON = "self-center text-[13.5px] leading-[20px] text-primary hover:underline";
+const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground";
+const TITLE = "text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-semibold text-foreground";
+const TEXT_BUTTON = "self-center text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-primary hover:underline";
 const idFor = (id: string | undefined, suffix: string) => id ? `${id}-${suffix}` : undefined;
 
 function FileDiff(props: FileProps) {
@@ -173,9 +173,9 @@ export function NestedRepositoryChanges(props: NestedRepositoryChangesProps) {
                   tooltip={<TooltipContent><Text>{file.path}</Text></TooltipContent>}
                   class="w-full flex-row items-center gap-2 px-3 py-1 text-start text-foreground/80 transition-colors hover:text-foreground">
                   <Icon name={open ? "arrow-down-s" : "arrow-right-s"} class="size-4 text-muted-foreground" />
-                  <Text class={cx("w-4 shrink-0 text-center text-[12px] leading-[17px] font-semibold uppercase", tokenTextClass(descriptor.color))} accessibilityLabel={description} tooltip={<TooltipContent><Text>{description}</Text></TooltipContent>}>{descriptor.code}</Text>
+                  <Text class={cx("w-4 shrink-0 text-center text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-semibold uppercase", tokenTextClass(descriptor.color))} accessibilityLabel={description} tooltip={<TooltipContent><Text>{description}</Text></TooltipContent>}>{descriptor.code}</Text>
                   <FileTypeIcon filePath={file.path} class="size-3.5 shrink-0" />
-                  <Text class="min-w-0 flex-1 truncate text-[12.5px] leading-[18px]" style={{ writingDirection: "auto", textAlign: getInlineStartSide(direction()) }}>{file.path}</Text>
+                  <Text class="min-w-0 flex-1 truncate text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]" style={{ writingDirection: "auto", textAlign: getInlineStartSide(direction()) }}>{file.path}</Text>
                   {formatDiffTotals(file.insertions, file.deletions)}
                 </View>
                 {open ? <FileDiff {...props} file={file} testID={rowID} /> : null}

@@ -424,8 +424,9 @@ export function MultiFileDiffEntry(props: MultiFileDiffEntryProps) {
     headerNode?.focus();
   };
   const actionsPinned = computed(() => Boolean(wholeFileComment().isOpen || props.isOpeningInEditor));
-  const hoverActions = computed(() => !props.hasTouchOnlyPointer && (actionsArmed() || actionsPinned()));
-  const reviewAtEnd = computed(() => Boolean(props.onToggleReviewed && (props.isReviewed || props.hasTouchOnlyPointer)));
+  const touchOnly = () => props.hasTouchOnlyPointer ?? (platform.idiom === "phone" || platform.idiom === "pad");
+  const hoverActions = computed(() => !touchOnly() && (actionsArmed() || actionsPinned()));
+  const reviewAtEnd = computed(() => Boolean(props.onToggleReviewed && (props.isReviewed || touchOnly())));
   const reviewShortcut = select(useUIStore, (state) => props.onToggleReviewed
     ? getEffectiveShortcutCombo("diff_review_next_file", state.shortcutOverrides)
     : undefined);
@@ -517,17 +518,17 @@ export function MultiFileDiffEntry(props: MultiFileDiffEntryProps) {
           class={`group relative min-h-8 w-full min-w-0 flex-row items-center gap-2 overflow-hidden px-3 py-1 text-muted-foreground hover:bg-interactive-hover/50 hover:text-foreground ${FOCUS_FILL} ${props.isSelected ? "bg-interactive-selection/35" : ""}`}
         >
           {!props.singleFile ? <View class="size-5 items-center justify-center opacity-70 group-hover:opacity-100"><Icon name={props.isExpanded ? "arrow-down-s" : "arrow-right-s"} /></View> : null}
-          <Text testID={part(props.testID, "status")} class={`w-4 text-center text-[12px] leading-none font-semibold uppercase text-[color:${describeChange(props.file).color}]`}
+          <Text testID={part(props.testID, "status")} class={`w-4 text-center text-[12px] leading-none max-[1025px]:pointer-coarse:text-[16px] font-semibold uppercase text-[color:${describeChange(props.file).color}]`}
             accessibilityLabel={template(describeChange(props.file).descriptionKey)}
             tooltip={<TooltipContent><Text>{template(describeChange(props.file).descriptionKey)}</Text></TooltipContent>}>{describeChange(props.file).code}</Text>
           <View class="min-w-0 flex-1 flex-row items-center gap-2 overflow-hidden">
             <FileTypeIcon filePath={props.file.path} class="size-3.5 shrink-0" />
-            <ChangedPathLabel path={props.file.path} from={props.file.previousPath} class="text-[13.5px] leading-[20px]" />
+            <ChangedPathLabel path={props.file.path} from={props.file.previousPath} class="text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]" />
           </View>
           <View class="shrink-0 flex-row items-center gap-2">
             <ReviewFileMark path={props.file.path} />
             {formatDiffTotals(props.file.insertions, props.file.deletions)}
-            {props.hasTouchOnlyPointer ? fileActions() : null}
+            {touchOnly() ? fileActions() : null}
           </View>
           {hoverActions() ? (
             <View class={`absolute inset-y-0 flex-row items-center gap-2 transition-opacity bg-background ps-1 ${reviewAtEnd() && props.trailingAction ? "end-19" : reviewAtEnd() || props.trailingAction ? "end-11" : "end-0 pe-3"} ${actionsPinned() ? "" : `pointer-events-none opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 focus-within:opacity-100 ${unlessHeldByMenu("group-hover:pointer-events-auto group-focus-visible:pointer-events-auto focus-within:pointer-events-auto")}`}`}>

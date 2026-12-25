@@ -33,8 +33,8 @@ export type CommitSectionProps = {
   testID?: string;
 };
 
-const TITLE = "text-[14px] leading-[20px] font-semibold text-foreground";
-const META = "text-[12.5px] leading-[18px] text-muted-foreground";
+const TITLE = "text-[14px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-semibold text-foreground";
+const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground";
 const PHONE_TITLE = "text-[16px] leading-[23px] font-semibold text-foreground";
 const PHONE_META = "text-[16px] leading-[23px] text-muted-foreground";
 const LABELS_HIDDEN_AT = 304;
@@ -147,7 +147,7 @@ export function CommitSection(props: CommitSectionProps) {
               role="button"
               accessibilityLabel={t("gitView.commit.collapseAria")}
               onPress={() => collapsePreference.set("collapsed")}
-              class="size-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-interactive-hover hover:text-foreground"
+              class="size-6 max-[1025px]:pointer-coarse:size-9 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-interactive-hover hover:text-foreground"
             >
               <Icon name="arrow-down-s" class="size-4" />
             </View>

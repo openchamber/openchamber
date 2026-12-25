@@ -1560,6 +1560,10 @@
       "executable": false,
       "sha256": "8a0671fa157a6931dce2c2e697ecdd7421afff8b7904662f8ee52e1d45a48566"
     },
+    "loop/scenarios/tablet-git-rows.mjs": {
+      "executable": false,
+      "sha256": "0c47af3f40cb0774cf62bdd1f16ac7ca6388a68150f5b6d42e2ed12dbad93178"
+    },
     "loop/scenarios/tool-row.mjs": {
       "executable": false,
       "sha256": "1da2745507b980c83a8efd89cb5dd15b0bb8fe7fcb3262339c0540ae4d13bf6d"

@@ -35,7 +35,7 @@ export const formatDiffTotals = (
   if (!added && !removed) return null;
   const overflow = options?.shrink ? "min-w-0 overflow-hidden" : "shrink-0";
   return (
-    <View class={`flex-row items-center gap-1 text-[12px] leading-[16px] whitespace-nowrap ${overflow} ${options?.className ?? ""}`}>
+    <View class={`flex-row items-center gap-1 text-[12px] leading-[16px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] whitespace-nowrap ${overflow} ${options?.className ?? ""}`}>
       <DiffCount added={added} removed={removed} hideZero />
     </View>
   );

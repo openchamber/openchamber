@@ -15,7 +15,7 @@ import { TooltipPressable, TooltipView } from "./tooltip-hold";
 import { t } from "../lib/i18n";
 import { typography } from "./typography";
 
-const ACTION_CLASS = "size-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring";
+const ACTION_CLASS = "size-6 max-[1025px]:pointer-coarse:size-9 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring";
 const noop = () => {};
 
 export function StageActionButton(props: {
