@@ -24,10 +24,11 @@ export function takesTooltipPress(): boolean {
 }
 
 export function TooltipPressable(props: ViewProps) {
-  const [own, rest] = split(props, ["onPress", "children"]);
+  const [own, rest] = split(props, ["onPress", "tooltip", "children"]);
   return (
     <View
       {...rest}
+      tooltip={own.tooltip}
       onPress={own.onPress ? (event) => {
         if (!takesTooltipPress()) own.onPress?.(event);
       } : undefined}

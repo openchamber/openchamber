@@ -60,6 +60,7 @@ export function SessionRowActions(props: SessionRowActionsProps) {
   const showWork = computed(() => layout().showWorkAction);
   const showArchive = computed(() => layout().showQuickArchiveAction);
   const showEditor = computed(() => layout().showOpenInEditorAction);
+  const showMenu = computed(() => props.alwaysShowActions || touch || props.isMenuOpen);
   const reveal = () => sessionRowClasses(layout().revealOnHoverClass);
   const workActionLabel = () => props.isInWork ? t("sessions.sidebar.session.work.markDone") : t("sessions.sidebar.session.work.track");
   const placement = () => props.isTimelineRow && !props.isOneLineTimelineRow ? "top-1.5 h-5" : "top-1/2 -translate-y-1/2";
@@ -72,8 +73,9 @@ export function SessionRowActions(props: SessionRowActionsProps) {
     return (
       <View testID={id} class={cx("absolute z-10 flex-row items-center gap-0.5", INSET[layout().actionsInsetClass], placement(), visibility())}>
         {showWork() ? (
-          <Tooltip content={<Text>{workActionLabel()}</Text>} side="top" sideOffset={6} delay={TOOLTIP_DELAY} apart>
+          <Tooltip content={<Text>{workActionLabel()}</Text>} side="top" sideOffset={6} delay={TOOLTIP_DELAY} apart renderTrigger={(bindings) => (
             <TooltipPressable
+              {...bindings}
               testID={part(id, "work")}
               role="button"
               accessibilityLabel={workActionLabel()}
@@ -82,7 +84,7 @@ export function SessionRowActions(props: SessionRowActionsProps) {
             >
               <Icon name={props.isInWork ? "check" : "eye"} class={props.isInWork ? layout().checkIconSizeClass : layout().actionIconSizeClass} />
             </TooltipPressable>
-          </Tooltip>
+          )} />
         ) : null}
         {showArchive() ? (
           <QuickSessionAction
@@ -105,8 +107,9 @@ export function SessionRowActions(props: SessionRowActionsProps) {
           />
         ) : null}
         {showEditor() ? (
-          <Tooltip content={<Text>{t("sessions.sidebar.session.actions.openInEditor")}</Text>} side="top" sideOffset={6} delay={TOOLTIP_DELAY} apart>
+          <Tooltip content={<Text>{t("sessions.sidebar.session.actions.openInEditor")}</Text>} side="top" sideOffset={6} delay={TOOLTIP_DELAY} apart renderTrigger={(bindings) => (
             <TooltipPressable
+              {...bindings}
               testID={part(id, "open-in-editor")}
               role="button"
               accessibilityLabel={t("sessions.sidebar.session.actions.openInEditor")}
@@ -115,39 +118,41 @@ export function SessionRowActions(props: SessionRowActionsProps) {
             >
               <Icon name="external-link" class={layout().actionIconSizeClass} />
             </TooltipPressable>
-          </Tooltip>
+          )} />
         ) : null}
-        <DropdownMenu
-          testID={part(id, "menu")}
-          align="end"
-          contentClass="min-w-[180px]"
-          open={props.isMenuOpen}
-          onOpenChange={(open) => {
-            props.onMenuOpenChange(open);
-            props.onMenuOpenChangeComplete(open);
-          }}
-          trigger={
-            <View
-              testID={part(id, "menu-button")}
-              role="button"
-              accessibilityLabel={t("sessions.sidebar.session.menu.label")}
-              class={cx(
-                BUTTON,
-                "text-muted-foreground hover:text-foreground",
-                !props.alwaysShowActions && !touch ? "hidden" : "",
-                !props.alwaysShowActions
-                  ? props.isSessionMenuOpen
-                    ? "h-4 w-4 opacity-100"
-                    : cx("h-4 w-4 opacity-0", reveal())
-                  : "h-6 w-6 opacity-100",
-              )}
-            >
-              <Icon name="more-2" class={layout().actionIconSizeClass} />
-            </View>
-          }
-        >
-          {props.menuContent}
-        </DropdownMenu>
+        {showMenu() ? (
+          <DropdownMenu
+            testID={part(id, "menu")}
+            align="end"
+            contentClass="min-w-[180px]"
+            open={props.isMenuOpen}
+            onOpenChange={(open) => {
+              props.onMenuOpenChange(open);
+              props.onMenuOpenChangeComplete(open);
+            }}
+            trigger={
+              <View
+                testID={part(id, "menu-button")}
+                role="button"
+                accessibilityLabel={t("sessions.sidebar.session.menu.label")}
+                class={cx(
+                  BUTTON,
+                  "text-muted-foreground hover:text-foreground",
+                  !props.alwaysShowActions && !touch ? "hidden" : "",
+                  !props.alwaysShowActions
+                    ? props.isSessionMenuOpen
+                      ? "h-4 w-4 opacity-100"
+                      : cx("h-4 w-4 opacity-0", reveal())
+                    : "h-6 w-6 opacity-100",
+                )}
+              >
+                <Icon name="more-2" class={layout().actionIconSizeClass} />
+              </View>
+            }
+          >
+            {props.menuContent}
+          </DropdownMenu>
+        ) : null}
       </View>
     );
 }

@@ -1,5 +1,5 @@
 import { cleanup, computed, effect, inputModality, keymap, platform, signal, Text, untracked, View } from "nsh";
-import type { GestureResponderEvent, JSX } from "nsh";
+import type { GestureResponderEvent, JSX, ViewProps } from "nsh";
 import { Tooltip as BaseTooltip } from "nsh/base";
 
 import { menuOpen, MenuTooltipScope, tooltipBlockedByMenu } from "./dropdown-menu/menu-window-dismiss";
@@ -139,7 +139,10 @@ export type TooltipProps = Omit<TooltipContentProps, "apart"> & {
   triggerClass?: string;
   triggerTestID?: string;
   hold?: boolean;
+  renderTrigger?: (bindings: TooltipTriggerBindings) => JSX.Element;
 };
+
+type TooltipTriggerBindings = Pick<ViewProps, "ref" | "onMouseEnter" | "onMouseLeave" | "delayLongPress" | "onTouchStartCapture" | "onTouchMoveCapture" | "onTouchEndCapture" | "onTouchCancelCapture" | "tooltip">;
 
 const touch = platform.idiom === "phone" || platform.idiom === "pad";
 
@@ -237,22 +240,24 @@ export function Tooltip(props: TooltipProps) {
     if (props.reach && !touch) return finger.open() || props.reach.open();
     return props.open !== undefined ? props.open : finger.open() ? true : undefined;
   };
+  const tooltip = (
+    <TooltipContent {...props} apart={apart} open={open()}>
+      {props.content}
+    </TooltipContent>
+  );
+  const events: Omit<TooltipTriggerBindings, "tooltip"> = {
+    ref: props.reach?.triggerRef,
+    onMouseEnter: props.reach?.trigger.onMouseEnter,
+    onMouseLeave: props.reach?.trigger.onMouseLeave ?? apart?.leave,
+    ...finger.events,
+    onTouchStartCapture: pressed,
+    get delayLongPress() {
+      return finger.open() ? LONG_PRESS_CLOSE_DELAY : LONG_PRESS_DELAY;
+    },
+  };
+  if (props.renderTrigger) return props.renderTrigger({ ...events, tooltip, get delayLongPress() { return events.delayLongPress; } });
   return (
-    <View
-      ref={props.reach?.triggerRef}
-      onMouseEnter={props.reach?.trigger.onMouseEnter}
-      onMouseLeave={props.reach?.trigger.onMouseLeave ?? apart?.leave}
-      testID={props.triggerTestID}
-      class={props.triggerClass}
-      delayLongPress={finger.open() ? LONG_PRESS_CLOSE_DELAY : LONG_PRESS_DELAY}
-      {...finger.events}
-      onTouchStartCapture={pressed}
-      tooltip={
-        <TooltipContent {...props} apart={apart} open={open()}>
-          {props.content}
-        </TooltipContent>
-      }
-    >
+    <View {...events} tooltip={tooltip} testID={props.triggerTestID} class={props.triggerClass}>
       {props.children}
     </View>
   );

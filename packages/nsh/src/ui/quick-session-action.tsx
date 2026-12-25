@@ -142,13 +142,12 @@ export function QuickSessionAction(props: QuickSessionActionProps) {
         </TooltipContent>
       }
     >
-      <View accessibilityElementsHidden>
-        <Icon
-          testID={props.testID ? `${props.testID}-icon` : undefined}
-          name={props.shiftHeld ? "delete-bin" : "archive"}
-          class={props.iconSizeClass}
-        />
-      </View>
+      <Icon
+        testID={props.testID ? `${props.testID}-icon` : undefined}
+        accessibilityElementsHidden
+        name={props.shiftHeld ? "delete-bin" : "archive"}
+        class={props.iconSizeClass}
+      />
     </View>
   );
 }

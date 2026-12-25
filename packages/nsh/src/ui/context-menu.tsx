@@ -1,5 +1,5 @@
 import { cleanup, inputModality, keymap, platform, signal, View } from "nsh";
-import type { JSX, ViewRef } from "nsh";
+import type { JSX, ViewProps, ViewRef } from "nsh";
 import { ContextMenu as BaseContextMenu } from "nsh/base";
 
 import {
@@ -17,8 +17,11 @@ import { MenuTooltipScope, useMenuWindowDismiss } from "./dropdown-menu/menu-win
 
 export type ContextMenuOpenChangeReason = DropdownOpenChangeReason;
 
+type MenuKeyEvents = Required<Pick<ViewProps, "onFocusIn" | "onFocusOut">>;
+
 export type ContextMenuProps = {
-  trigger: JSX.Element;
+  trigger?: JSX.Element;
+  renderTrigger?: (events: MenuKeyEvents) => JSX.Element;
   children?: JSX.Element;
   open?: boolean;
   onOpenChange?: (open: boolean, reason: ContextMenuOpenChangeReason) => void;
@@ -124,7 +127,7 @@ export function ContextMenu(props: ContextMenuProps) {
       popupClass={`${DROPDOWN_MENU_POPUP_CLASS} origin-top-left rtl:origin-top-right ${props.popupClass ?? ""}`}
       popupStartingClass={DROPDOWN_MENU_POPUP_STARTING_CLASS}
       popupEndingClass={DROPDOWN_MENU_POPUP_ENDING_CLASS}
-      trigger={
+      trigger={props.renderTrigger ? props.renderTrigger({ onFocusIn: bindMenuKey, onFocusOut: releaseMenuKey }) : (
         <View
           testID={props.triggerTestID}
           focusable={props.triggerFocusable === true}
@@ -136,7 +139,7 @@ export function ContextMenu(props: ContextMenuProps) {
         >
           {props.trigger}
         </View>
-      }
+      )}
     >
       <MenuTooltipScope.Provider value={tooltipScope}>
         <DropdownMenuNavigation open={open}>
