@@ -1,12 +1,15 @@
 #!/bin/bash
 # release.sh [COMMIT]: one web package with the engine's shipped profile (opt-level z, fat LTO), for `loop pair --timing --release` and
-# `--engine release`. The lab's owner starts it by hand, with 64 GiB of disk free. Without COMMIT it takes the
+# `--engine release`. The lab's owner starts it by hand. Without COMMIT it takes the
 # newest base once its turn has come.
 # Everything it compiles is in ~/oc-workers/nsh-release; nothing goes into the cache of the landings.
 set -euo pipefail
 commit=${1:-newest} L=$HOME/oc-workers/nsh-land X=$HOME/oc-workers/nsh-release
 [[ $commit =~ ^([0-9a-f]{40}|newest)$ ]] || { echo "Expected a full commit id" >&2; exit 64; }
 export XDG_RUNTIME_DIR=/run/user/$UID
+# Asked again once its turn has come: the line can be long.
+free=$(($(df --output=avail -B1 "$HOME" | tail -1) >> 30))
+((free >= 64)) || { echo "No release engine now: $free GiB of the disk are free, and it starts with 64" >&2; exit 75; }
 if [[ ${2:-} != inside ]]; then
   mkdir -p "$X"; exec 9>"$X/lock"; flock -n 9 || { echo "One runs already"; exit 75; }
   # A run that was killed between its last two steps.

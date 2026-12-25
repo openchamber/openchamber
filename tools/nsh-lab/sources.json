@@ -1334,7 +1334,7 @@
     },
     "loop/release.sh": {
       "executable": true,
-      "sha256": "564bdf66b76645354c58e0c21a4480a50e9cc0e8ad2cd0a1f4514d6d09babc5b"
+      "sha256": "3dd9608870d617c8e7466aab360d49b3c520824c9f8b9164fc259c9ad590d84c"
     },
     "loop/scenarios/again.mjs": {
       "executable": false,
