@@ -1,4 +1,4 @@
-import { effect, signal, Text, View } from "nsh";
+import { effect, signal, Text, untracked, View } from "nsh";
 
 import type { TerminalShellOption } from "@/lib/api/types";
 import { parseVimMappings } from "@/lib/codemirror/vimMappings";
@@ -9,6 +9,8 @@ import { railDockOf } from "@/lib/workspace/zones";
 import { useConfigStore } from "@/stores/useConfigStore";
 import { useUIStore } from "@/stores/useUIStore";
 import { desktopWindowsAvailable } from "../host/desktop-windows";
+import { heldAnswer } from "../host/held-answer";
+import type { HeldAnswer } from "../host/held-answer";
 import { browserPreviewAvailable } from "../lib/browser/preview-availability";
 import { select } from "../state/bind";
 import { t, translate, type I18nKey } from "../lib/i18n";
@@ -51,6 +53,7 @@ export type GeneralFilesAndTerminalSettingsProps = GeneralWorkspaceEnvironment &
   directoryShowHidden?: boolean;
   setDirectoryShowHidden?: (show: boolean) => void;
   listShells?: () => Promise<TerminalShellOption[]>;
+  heldShells?: HeldAnswer<TerminalShellOption[]>;
   shortcutLabels?: { control: string; alt: string };
   onFileViewerPreviewChange?: (enabled: boolean) => void;
 };
@@ -191,6 +194,7 @@ function TerminalSection(props: GeneralFilesAndTerminalSettingsProps) {
   const terminalOpenOnProjectAction = ui((state) => state.terminalOpenOnProjectAction);
   const availableTerminalShells = signal<TerminalShellOption[]>([]);
   const runtimeEpoch = signal(0);
+  const heldShells = props.heldShells ?? heldAnswer<TerminalShellOption[]>();
 
   effect(() => subscribeRuntimeEndpointChanged(() => {
     availableTerminalShells.set([]);
@@ -201,17 +205,7 @@ function TerminalSection(props: GeneralFilesAndTerminalSettingsProps) {
     runtimeEpoch();
     const listShells = props.listShells;
     if (!listShells) return;
-    let cancelled = false;
-    void listShells()
-      .then((shells) => {
-        if (!cancelled) availableTerminalShells.set(shells);
-      })
-      .catch(() => {
-        if (!cancelled) availableTerminalShells.set([]);
-      });
-    return () => {
-      cancelled = true;
-    };
+    return untracked(() => heldShells.follow(listShells, availableTerminalShells.set, () => availableTerminalShells.set([])));
   });
 
   const terminalShellOptions = () => {

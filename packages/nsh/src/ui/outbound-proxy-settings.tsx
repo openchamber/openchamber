@@ -7,7 +7,7 @@ import { Button } from "./button";
 import { FIELD_SURFACE, FieldEdges } from "./input/input";
 import { SettingsFieldRow, SettingsSection } from "./settings-section";
 
-type OutboundProxySetting = {
+export type OutboundProxySetting = {
   saved: string | null;
   draft: string;
   setDraft: (value: string) => void;

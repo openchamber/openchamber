@@ -1,18 +1,15 @@
-import { platform, signal } from "nsh";
+import { platform } from "nsh";
 import type { Accessor } from "nsh";
 
 import { saveDesktopRestartDrafts, useDesktopRestartDrafts } from "@/components/sections/openchamber/desktopRestartDrafts";
 import { getRegisteredRuntimeAPIs } from "@/contexts/runtimeAPIRegistry";
-import { useOutboundProxySetting } from "@/hooks/useOutboundProxySetting";
-import { useSharedOpenCodeService } from "@/hooks/useSharedOpenCodeService";
 import { setDirectoryShowHidden, useDirectoryShowHidden } from "@/lib/directoryShowHidden";
 import { fetchUserEnvironment, updateUserEnvironment } from "@/lib/environmentApi";
-import { loadGuestCatalog } from "@/lib/guests/load-catalog";
 import type { ConfigChangeScope } from "@/lib/configSync";
 import { getDesktopLanAddress } from "@/lib/desktop";
 import { loadDesktopSettings } from "@/lib/persistence";
 import { restartOpenCodeWithFeedback } from "@/lib/restartOpenCode";
-import { SHARED_SERVICE_RESTART_COMMAND, isConnectedToSharedOpenCodeService } from "@/lib/sharedOpenCodeService";
+import { SHARED_SERVICE_RESTART_COMMAND } from "@/lib/sharedOpenCodeService";
 import { formatShortcutForDisplay } from "@/lib/shortcuts/bindings";
 import { UNASSIGNED_SHORTCUT } from "@/lib/shortcuts/combo";
 import { getCustomizableShortcutActions } from "@/lib/shortcuts/schema";
@@ -30,28 +27,13 @@ import type { OpenChamberChildSettings } from "../../../ui/open-chamber-page";
 import { translateUi } from "../../../lib/i18n/ui-translate";
 import { useDesktopQuakeMode } from "../../../ui/use-desktop-quake-mode";
 import { desktopAppBridge, isLocalDesktop, restartDesktopApp } from "../desktop-bridge";
+import { heldEnvironment, heldSettings, heldShells, outboundProxy, readSettings, refreshGuestCatalog, sharedServiceConnection } from "./general-reads";
 
 const CONFIG_SCOPES: readonly ConfigChangeScope[] = ["agents", "providers", "commands", "skills", "all"];
 const isConfigScope = (scope: string): scope is ConfigChangeScope => CONFIG_SCOPES.some((known) => known === scope);
 
 const phone = () => platform.idiom === "phone" || platform.idiom === "pad";
 const desktop = () => desktopWindowsAvailable && !phone();
-
-function sharedServiceCheck() {
-  const results = signal(new Map<number, boolean>());
-  const pending = new Set<number>();
-  return (refreshKey: number) => {
-    const known = results().get(refreshKey);
-    if (known === undefined && !pending.has(refreshKey)) {
-      pending.add(refreshKey);
-      void isConnectedToSharedOpenCodeService().catch(() => false).then((connected) => {
-        pending.delete(refreshKey);
-        results.set(new Map(results()).set(refreshKey, connected));
-      });
-    }
-    return known ?? false;
-  };
-}
 
 export function generalData(): Accessor<OpenChamberChildSettings> {
   const isMobile = select(useUIStore, (state) => state.isMobile);
@@ -60,12 +42,11 @@ export function generalData(): Accessor<OpenChamberChildSettings> {
   const pinnedBinary = select(useEnterprisePolicyStore, (state) => state.opencodeBinary);
   const networkBlocked = select(useEnterprisePolicyStore, (state) => state.networkAccessBlocked);
   const managedByText = useHook(() => useManagedByText());
-  const sharedService = useHook(() => useSharedOpenCodeService());
-  const outboundProxy = useHook(() => useOutboundProxySetting());
+  const connectedToSharedService = sharedServiceConnection();
+  const proxy = outboundProxy();
   const showHidden = useHook(() => useDirectoryShowHidden());
   const restartBlocked = select(useDesktopRestartDrafts, (state) => Boolean(state.blocked.network));
   const pendingRestart = select(useDesktopRestartDrafts, (state) => Boolean(state.patches.app || state.patches.network));
-  const connectedToSharedService = sharedServiceCheck();
   const bridge = desktopAppBridge();
   const miniChatAction = getCustomizableShortcutActions().find((action) => action.id === "mini_chat_global") ?? null;
   const environment = { isMobile: isMobile(), isVSCode: false, isDesktopShell: desktop() };
@@ -84,7 +65,7 @@ export function generalData(): Accessor<OpenChamberChildSettings> {
       workflowPolicy: policy(),
       managedByText: managedByText(),
       desktopShell: desktopWindowsAvailable,
-      loadGuestCatalog,
+      loadGuestCatalog: refreshGuestCatalog,
       refreshAgentMemory: () => useAgentMemoryStore.getState().refresh(),
     },
     desktopNetwork: {
@@ -111,15 +92,18 @@ export function generalData(): Accessor<OpenChamberChildSettings> {
     cli: {
       pinnedBinary: pinnedBinary(),
       connectedToSharedService,
+      heldSettings,
+      readSettings,
       isDesktopShell: desktop(),
       reloadOpenCodeConfiguration: (options) => reloadOpenCodeConfiguration({ message: options.message, scopes: options.scopes.filter(isConfigScope) }),
       restartOpenCode: async () => { await restartOpenCode(); },
       sharedServiceRestartCommand: SHARED_SERVICE_RESTART_COMMAND,
     },
-    outboundProxy: { outboundProxySetting: outboundProxy() },
+    outboundProxy: { outboundProxySetting: proxy() },
     environment: {
       enterpriseMode: enterpriseMode(),
-      connectedToSharedService: sharedService(),
+      connectedToSharedService: connectedToSharedService(),
+      held: heldEnvironment,
       fetchEnvironment: fetchUserEnvironment,
       updateEnvironment: updateUserEnvironment,
       restartOpenCode,
@@ -130,6 +114,7 @@ export function generalData(): Accessor<OpenChamberChildSettings> {
       directoryShowHidden: showHidden(),
       setDirectoryShowHidden: (show) => setDirectoryShowHidden(show),
       listShells,
+      heldShells,
       shortcutLabels: { control: formatShortcutForDisplay("ctrl"), alt: formatShortcutForDisplay("alt") },
       onFileViewerPreviewChange: (enabled) => {
         emitToPackagesUi("openchamber:file-viewer-preview-mode-changed", { enabled });

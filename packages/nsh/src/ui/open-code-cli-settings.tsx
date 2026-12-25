@@ -1,8 +1,10 @@
-import { signal, Text, View } from "nsh";
+import { cleanup, signal, Text, View } from "nsh";
 
 import { loadDesktopSettings, updateDesktopSettings } from "@/lib/persistence";
 import { useUIStore } from "@/stores/useUIStore";
 
+import { heldAnswer } from "../host/held-answer";
+import type { HeldAnswer } from "../host/held-answer";
 import { t } from "../lib/i18n";
 import { select, snapshot } from "../state/bind";
 import { Button } from "./button";
@@ -19,6 +21,8 @@ import {
 } from "./settings-section";
 import { toast } from "./toast";
 
+type CliSettings = NonNullable<Awaited<ReturnType<typeof loadDesktopSettings>>>;
+
 export type ReloadOpenCodeConfiguration = (options: { message: string; scopes: string[] }) => Promise<void>;
 
 export type OpenCodeCliSettingsProps = {
@@ -26,6 +30,8 @@ export type OpenCodeCliSettingsProps = {
   connectedToSharedService?: (refreshKey: number) => boolean;
   isDesktopShell?: boolean;
   requestFileAccess?: () => Promise<{ success: boolean; path?: string }>;
+  heldSettings?: HeldAnswer<CliSettings>;
+  readSettings?: () => Promise<CliSettings>;
   reloadOpenCodeConfiguration?: ReloadOpenCodeConfiguration;
   restartOpenCode?: () => Promise<void>;
   sharedServiceRestartCommand?: string;
@@ -51,18 +57,19 @@ export function OpenCodeCliSettings(props: OpenCodeCliSettingsProps) {
   const part = (suffix: string) => (props.testID ? `${props.testID}-${suffix}` : undefined);
   const bumpConnection = () => connectionRefreshKey.set(connectionRefreshKey() + 1);
 
-  void (async () => {
-    try {
-      const data = await loadDesktopSettings();
-      if (!data) return;
-      value.set(data.opencodeBinary ?? "");
-      useSharedService.set(data.useGlobalOpenCodeService === true);
-    } catch {
-      return;
-    } finally {
-      isLoading.set(false);
-    }
-  })();
+  let savedBinary = "";
+  const read = props.readSettings ?? (async () => {
+    const settings = await loadDesktopSettings();
+    if (!settings) throw new Error("Settings did not load");
+    return settings;
+  });
+  cleanup((props.heldSettings ?? heldAnswer<CliSettings>()).follow(read, (settings) => {
+    const binary = settings.opencodeBinary ?? "";
+    if (value() === savedBinary) value.set(binary);
+    savedBinary = binary;
+    if (!isSaving()) useSharedService.set(settings.useGlobalOpenCodeService === true);
+    isLoading.set(false);
+  }, () => isLoading.set(false)));
 
   const handleBrowse = async () => {
     if (props.isDesktopShell !== true || !props.requestFileAccess) return;

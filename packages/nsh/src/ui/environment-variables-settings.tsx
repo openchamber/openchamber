@@ -1,7 +1,10 @@
 import { cleanup, computed, signal, Text, View } from "nsh";
 
 import { reportSettingsSaveState } from "@/lib/persistence";
+import { getRuntimeKey } from "@/lib/runtime-switch";
 
+import { heldAnswer } from "../host/held-answer";
+import type { HeldAnswer } from "../host/held-answer";
 import { t } from "../lib/i18n";
 import { Button } from "./button";
 import { EnvironmentVariablesEditor } from "./environment-variables-editor";
@@ -21,6 +24,7 @@ export type EnvironmentVariablesSettingsProps = {
   enterpriseMode?: boolean;
   connectedToSharedService?: boolean;
   fetchEnvironment?: () => Promise<UserEnvironment>;
+  held?: HeldAnswer<UserEnvironment>;
   updateEnvironment?: (update: UserEnvironmentUpdate) => Promise<UserEnvironment>;
   restartOpenCode?: () => Promise<boolean>;
   testID?: string;
@@ -30,26 +34,18 @@ export function EnvironmentVariablesSettings(props: EnvironmentVariablesSettings
   const load = signal<LoadState>({ state: "loading" });
   const changed = signal(false);
   const restarting = signal(false);
-  let cancelled = false;
-  cleanup(() => {
-    cancelled = true;
-  });
-
-  props.fetchEnvironment?.().then(
-    (environment) => {
-      if (!cancelled) load.set({ state: "ready", names: environment.names, secrets: environment.secrets });
-    },
-    () => {
-      if (!cancelled) load.set({ state: "failed" });
-    },
-  );
+  const held = props.held ?? heldAnswer<UserEnvironment>();
+  const show = ({ names, secrets }: UserEnvironment) => load.set({ state: "ready", names, secrets });
+  if (props.fetchEnvironment) cleanup(held.follow(props.fetchEnvironment, show, () => load.set({ state: "failed" })));
 
   const save = async (update: UserEnvironmentUpdate): Promise<boolean> => {
     reportSettingsSaveState("saving");
     try {
       if (!props.updateEnvironment) throw new Error(t("settings.environment.editor.saveFailed"));
+      const runtime = getRuntimeKey();
       const environment = await props.updateEnvironment(update);
-      load.set({ state: "ready", names: environment.names, secrets: environment.secrets });
+      held.keep(environment, runtime);
+      show(environment);
       if (update.variables) changed.set(true);
       reportSettingsSaveState("saved");
       return true;
