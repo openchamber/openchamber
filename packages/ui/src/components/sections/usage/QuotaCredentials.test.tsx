@@ -1,4 +1,4 @@
-import { afterEach, expect, spyOn, test } from 'bun:test';
+import { afterAll, afterEach, expect, spyOn, test } from 'bun:test';
 import { Window } from 'happy-dom';
 
 const browser = new Window({ url: 'http://localhost/' });
@@ -22,6 +22,7 @@ Object.assign(globalThis, {
 const { act } = await import('react');
 const { createRoot } = await import('react-dom/client');
 const { I18nProvider } = await import('@/lib/i18n');
+const { toast } = await import('@/components/ui');
 const { QuotaCredentials } = await import('./QuotaCredentials');
 
 const container = document.createElement('div');
@@ -29,7 +30,8 @@ document.body.appendChild(container);
 const root = createRoot(container);
 const fetchSpy = spyOn(globalThis, 'fetch');
 
-afterEach(async () => {
+afterEach(async () => { await act(async () => root.render(null)); });
+afterAll(async () => {
   await act(async () => root.unmount());
   fetchSpy.mockRestore();
   browser.close();
@@ -107,4 +109,32 @@ test('a token typed before the saved status arrives stays, and each provider sta
   await show('exe-dev');
   await answer('exe-dev', { configured: false });
   expect(fields().map((field) => field.placeholder)).not.toContain('new•••');
+});
+
+test('each action reports what it did, or failed to do, to which service', async () => {
+  const reported: string[] = [];
+  const success = spyOn(toast, 'success').mockImplementation((message) => { reported.push(String(message)); return ''; });
+  const error = spyOn(toast, 'error').mockImplementation((message) => { reported.push(String(message)); return ''; });
+  let refuse = false;
+  fetchSpy.mockImplementation(async (_input, init) => {
+    if (refuse && init?.method && init.method !== 'GET') return new Response(null, { status: 500 });
+    return Response.json({ configured: true });
+  });
+  await act(async () => { root.render(<I18nProvider><QuotaCredentials providerId="zenmux" providerName="ZenMux" /></I18nProvider>); });
+  const press = async (label: string) => {
+    const target = [...container.querySelectorAll('button')].find((button) => button.textContent?.trim() === label);
+    if (!target) throw new Error(`Missing button: ${label}`);
+    await act(async () => { target.click(); });
+  };
+
+  for (const label of ['Replace', 'Validate', 'Delete']) await press(label);
+  refuse = true;
+  for (const label of ['Validate', 'Delete']) await press(label);
+  success.mockRestore();
+  error.mockRestore();
+
+  expect(reported).toEqual([
+    'ZenMux credentials saved.', 'ZenMux credentials are valid.', 'ZenMux credentials deleted.',
+    'Could not validate ZenMux credentials.', 'Could not delete ZenMux credentials.',
+  ]);
 });
