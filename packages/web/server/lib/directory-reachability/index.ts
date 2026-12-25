@@ -16,6 +16,9 @@ const PROBE_PROCESS_IDLE_MS = 60_000;
 const STUCK_PROCESS_MS = 30_000;
 const STUCK_PROCESS_MAX_MS = 600_000;
 const MAX_ENTRIES = 1000;
+const HELPER_THREADS = 256;
+// external: https://github.com/libuv/libuv/pull/5279 Windows commits 8 MiB for each pool thread as soon as the pool starts.
+const WINDOWS_HELPER_THREADS = 32;
 
 const MISSING_CODES = new Set(['ENOENT', 'ENOTDIR']);
 const ANSWERED_CODES = new Set(['EACCES', 'EPERM', 'EBUSY', 'ELOOP', 'ENAMETOOLONG', 'EINVAL', 'ERR_INVALID_ARG_VALUE']);
@@ -86,6 +89,7 @@ export const createDirectoryReachability = ({
   answerDeadlineMs = ANSWER_DEADLINE_MS,
   stuckProcessMs = STUCK_PROCESS_MS,
 }: DirectoryReachabilityOptions = {}) => {
+  const firstHelperThreads = platform === 'win32' ? WINDOWS_HELPER_THREADS : HELPER_THREADS;
   const entries = new Map<string, Entry>();
   const queue: QueuedTouch[] = [];
   const started = new Set<QueuedTouch>();
@@ -93,6 +97,7 @@ export const createDirectoryReachability = ({
   let inProcess = 0;
   let processFailed = false;
   let probeProcess: ProbeProcess | null = null;
+  let helperThreads = firstHelperThreads;
   let stuckMs = stuckProcessMs;
   let stuckTimer: ReturnType<typeof setTimeout> | null = null;
   let disposed = false;
@@ -115,7 +120,10 @@ export const createDirectoryReachability = ({
       idleTimer = null;
       if (!probeProcess) return;
       if (hasUnanswered()) stopProcessWhenIdle();
-      else probeProcess.stop();
+      else {
+        probeProcess.stop();
+        helperThreads = firstHelperThreads;
+      }
     }, PROBE_PROCESS_IDLE_MS);
     idleTimer.unref?.();
   };
@@ -150,9 +158,16 @@ export const createDirectoryReachability = ({
     probeProcess.stop();
   };
 
+  const widenFullHelper = () => {
+    if (inHelper.size <= helperThreads || helperThreads >= HELPER_THREADS) return;
+    helperThreads = Math.min(helperThreads * 2, HELPER_THREADS);
+    probeProcess?.stop();
+  };
+
   const touchInHelper = (helper: ProbeProcess, queued: QueuedTouch) => {
     stopProcessWhenIdle();
     inHelper.add(queued);
+    widenFullHelper();
     stuckTimer ??= setTimeout(replaceStuckProcess, stuckMs);
     stuckTimer.unref?.();
     void helper.touch(queued.target).then((code) => {
@@ -179,7 +194,7 @@ export const createDirectoryReachability = ({
         }, stuckProcessMs);
         retry.unref?.();
         for (const queued of queue.splice(0)) startInProcess(queued);
-      });
+      }, helperThreads);
       probeProcess = starting;
     }
     return probeProcess;
