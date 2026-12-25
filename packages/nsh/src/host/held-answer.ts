@@ -3,6 +3,7 @@ import { getRuntimeKey } from "@/lib/runtime-switch";
 import { afterPageShows } from "./open-reads";
 
 export type HeldAnswer<T> = {
+  has: () => boolean;
   follow: (read: () => Promise<T>, show: (value: T) => void, failed: () => void) => () => void;
   keep: (value: T, runtime?: string) => void;
   change: (next: (value: T) => T) => void;
@@ -21,6 +22,7 @@ export function heldAnswer<T>(): HeldAnswer<T> {
     for (const show of [...followers]) show(value);
   };
   return {
+    has: () => held?.runtime === getRuntimeKey(),
     keep,
     forget: () => {
       forgotten += 1;

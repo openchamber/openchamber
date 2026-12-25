@@ -13,6 +13,7 @@ import { GeneralConnectionAndPrivacySettings, GeneralFilesAndTerminalSettings, G
 import { GitSettings } from "./git-settings";
 import { IsolatedSpacesSettings } from "./isolated-spaces-settings";
 import { KeyboardShortcutsSettings } from "./keyboard-shortcuts-settings";
+import { LaterPart, LaterParts } from "./later-part";
 import { liveProps } from "./live-props";
 import { MobileAppSettings } from "./mobile-app-settings";
 import { NotificationSettings } from "./notification-settings";
@@ -85,26 +86,28 @@ const TITLES = {
 const VISUAL_FIRST = ["theme", "windowControlsPosition", "pwaInstallName", "pwaOrientation", "mobileKeyboardMode", "timeFormat"] as const;
 const VISUAL_LAST = ["fontSize", "terminalFontSize", "editorFontSize", "spacing", "scrollbars", "inputBarOffset", "animatedActivityIndicators"] as const;
 
+const lacks = (held: { has: () => boolean } | undefined) => held?.has() === false;
+
 function General(props: { surface: OpenChamberSettingsSurface; epoch: number; childSettings?: OpenChamberChildSettings }) {
   return () => {
     const vscode = props.surface === "vscode";
     const local = props.surface === "desktop-local";
     const desktop = local || props.surface === "desktop-remote";
-    return <>
+    return <LaterParts page="general">
       {desktop ? <DesktopAppSettings {...liveProps(() => props.childSettings?.desktopApp ?? {})} /> : null}
       <MobileAppSettings {...liveProps(() => props.childSettings?.mobileApp ?? {})} />
-      {!vscode ? <OpenChamberToolsSettings {...liveProps(() => props.childSettings?.tools ?? {})} /> : null}
-      {local ? <DesktopNetworkSettings {...liveProps(() => props.childSettings?.desktopNetwork ?? {})} /> : null}
-      {props.surface === "web" ? <PasskeySettings {...liveProps(() => props.childSettings?.passkey ?? {})} /> : null}
-      <GeneralInterfaceSettings {...liveProps(() => props.childSettings?.interface ?? {})} />
-      {local ? <DesktopQuickAccessSettings {...liveProps(() => props.childSettings?.quickAccess ?? {})} /> : null}
-      {!vscode ? <OpenCodeCliSettings {...liveProps(() => props.childSettings?.cli ?? {})} /> : null}
-      <SettingsAnchorGate id="general.outbound-proxy"><Each of={[props.epoch]}>{() => <OutboundProxySettings {...liveProps(() => props.childSettings?.outboundProxy ?? {})} />}</Each></SettingsAnchorGate>
-      {!vscode ? <Each of={[props.epoch]}>{() => <EnvironmentVariablesSettings {...liveProps(() => props.childSettings?.environment ?? {})} />}</Each> : null}
-      <GeneralFilesAndTerminalSettings {...liveProps(() => props.childSettings?.filesAndTerminal ?? {})} />
-      <AppLinkSecuritySettings {...liveProps(() => props.childSettings?.appLinkSecurity ?? {})} />
-      <GeneralConnectionAndPrivacySettings {...liveProps(() => props.childSettings?.connectionAndPrivacy ?? {})} />
-    </>;
+      <LaterPart id="tools" when={!vscode}><OpenChamberToolsSettings {...liveProps(() => props.childSettings?.tools ?? {})} /></LaterPart>
+      <LaterPart id="network" when={local}><DesktopNetworkSettings {...liveProps(() => props.childSettings?.desktopNetwork ?? {})} /></LaterPart>
+      <LaterPart id="passkey" when={props.surface === "web"} atOnce><PasskeySettings {...liveProps(() => props.childSettings?.passkey ?? {})} /></LaterPart>
+      <LaterPart id="interface"><GeneralInterfaceSettings {...liveProps(() => props.childSettings?.interface ?? {})} /></LaterPart>
+      <LaterPart id="quick" when={local}><DesktopQuickAccessSettings {...liveProps(() => props.childSettings?.quickAccess ?? {})} /></LaterPart>
+      <LaterPart id="cli" when={!vscode} atOnce={lacks(props.childSettings?.cli?.heldSettings)}><OpenCodeCliSettings {...liveProps(() => props.childSettings?.cli ?? {})} /></LaterPart>
+      <LaterPart id="proxy"><SettingsAnchorGate id="general.outbound-proxy"><Each of={[props.epoch]}>{() => <OutboundProxySettings {...liveProps(() => props.childSettings?.outboundProxy ?? {})} />}</Each></SettingsAnchorGate></LaterPart>
+      <LaterPart id="environment" when={!vscode} atOnce={lacks(props.childSettings?.environment?.held)}><Each of={[props.epoch]}>{() => <EnvironmentVariablesSettings {...liveProps(() => props.childSettings?.environment ?? {})} />}</Each></LaterPart>
+      <LaterPart id="files" atOnce={lacks(props.childSettings?.filesAndTerminal?.heldShells)}><GeneralFilesAndTerminalSettings {...liveProps(() => props.childSettings?.filesAndTerminal ?? {})} /></LaterPart>
+      <LaterPart id="links"><AppLinkSecuritySettings {...liveProps(() => props.childSettings?.appLinkSecurity ?? {})} /></LaterPart>
+      <LaterPart id="privacy"><GeneralConnectionAndPrivacySettings {...liveProps(() => props.childSettings?.connectionAndPrivacy ?? {})} /></LaterPart>
+    </LaterParts>;
   };
 }
 
@@ -119,14 +122,14 @@ export function OpenChamberPage(props: OpenChamberPageProps) {
         case "general": return <General surface={surface} epoch={epoch} childSettings={props.childSettings} />;
         case "visual": return <OpenChamberVisualSettings {...liveProps(() => props.childSettings?.visual ?? {})} visibleSettings={vscode ? [...VISUAL_FIRST, ...VISUAL_LAST] : [...VISUAL_FIRST, "weekStart", ...VISUAL_LAST]} />;
         case "chat": return <ChatSettings {...liveProps(() => props.childSettings?.chat ?? {})} />;
-        case "sessions": return <>
-          <Each of={[`defaults-${epoch}`]}>{() => <DefaultsSettings {...liveProps(() => props.childSettings?.defaults ?? {})} />}</Each>
-          <SessionWorkSettings {...liveProps(() => props.childSettings?.sessionWork ?? {})} />
-          <SessionCostSettings {...liveProps(() => props.childSettings?.sessionCost ?? {})} />
-          <SessionRetentionSettings {...liveProps(() => props.childSettings?.sessionRetention ?? {})} />
-          {!vscode ? <FinishedWorktreesSettings /> : null}
-          <Each of={[`context-${epoch}`]}>{() => <SessionContextSettings {...liveProps(() => props.childSettings?.sessionContext ?? {})} />}</Each>
-        </>;
+        case "sessions": return <LaterParts page="sessions">
+          <LaterPart id="defaults"><Each of={[`defaults-${epoch}`]}>{() => <DefaultsSettings {...liveProps(() => props.childSettings?.defaults ?? {})} />}</Each></LaterPart>
+          <LaterPart id="work"><SessionWorkSettings {...liveProps(() => props.childSettings?.sessionWork ?? {})} /></LaterPart>
+          <LaterPart id="cost"><SessionCostSettings {...liveProps(() => props.childSettings?.sessionCost ?? {})} /></LaterPart>
+          <LaterPart id="retention"><SessionRetentionSettings {...liveProps(() => props.childSettings?.sessionRetention ?? {})} /></LaterPart>
+          <LaterPart id="worktrees" when={!vscode}><FinishedWorktreesSettings /></LaterPart>
+          <LaterPart id="context" atOnce={lacks(props.childSettings?.sessionContext?.compaction?.held) || lacks(props.childSettings?.sessionContext?.warming?.held)}><Each of={[`context-${epoch}`]}>{() => <SessionContextSettings {...liveProps(() => props.childSettings?.sessionContext ?? {})} />}</Each></LaterPart>
+        </LaterParts>;
         case "shortcuts": return <KeyboardShortcutsSettings testID={props.testID ? `${props.testID}-shortcuts` : undefined} {...props.childSettings?.shortcuts} />;
         case "git": return <GitSettings {...liveProps(() => props.childSettings?.git ?? {})} />;
         case "notifications": return <NotificationSettings {...liveProps(() => props.childSettings?.notifications ?? {})} />;

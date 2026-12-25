@@ -13,8 +13,14 @@ export const watcher = `(() => {
       visible.set(node, own)
       return own
     }
+    const edges = new Map()
+    const edge = (node) => {
+      if (!node) return innerHeight
+      if (!edges.has(node)) edges.set(node, Math.min(edge(node.parentElement ?? node.getRootNode().host ?? null), /auto|scroll/.test(getComputedStyle(node).overflowY) ? node.getBoundingClientRect().bottom : innerHeight))
+      return edges.get(node)
+    }
     const add = (e, name, rect) => {
-      if (rect.width < 1 || rect.height < 1 || rect.left < left || rect.right > innerWidth + 1 || rect.top < 0 || rect.top > innerHeight) return
+      if (rect.width < 1 || rect.height < 1 || rect.left < left || rect.right > innerWidth + 1 || rect.top < 0 || rect.top > innerHeight || rect.top >= edge(e)) return
       let key = name
       for (let n = 2; items.has(key); n++) key = name + " (" + n + ")"
       items.set(key, place(e, rect).map(Math.round).join(","))

@@ -53,6 +53,7 @@ import { memo, select } from "../../state/bind";
 import { useHook } from "../../state/hooks/use-hook";
 import { useConfirmRequest } from "../../ui/confirm-dialog";
 import { icons } from "../../ui/icons";
+import { finishLaterParts } from "../../ui/later-part";
 import { revealSettingsAnchor } from "../../ui/settings-anchors";
 import { SettingsMachineTarget } from "../../ui/settings-machine-target";
 import { SettingsAvailabilityProvider } from "../../ui/settings-section";
@@ -252,6 +253,7 @@ export function settingsShellContext(open: Accessor<boolean>): SettingsShellCont
     const run = ++revealRun;
     let attempts = 0;
     const attempt = () => {
+      finishLaterParts();
       if (run !== revealRun || revealSettingsAnchor(id)) return;
       attempts += 1;
       if (attempts < REVEAL_ATTEMPTS) setTimeout(attempt, REVEAL_FRAME_MS);

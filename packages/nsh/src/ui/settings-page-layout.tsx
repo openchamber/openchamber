@@ -7,6 +7,7 @@ import { getSettingsSaveState, subscribeToSettingsSaveState } from "@/lib/persis
 import { t } from "../lib/i18n";
 import { cx } from "./class-names";
 import { Icon } from "./icon";
+import { finishLaterParts } from "./later-part";
 import { ScrollableOverlay } from "./scrollable-overlay";
 
 export type SettingsSaveState = "idle" | "saving" | "error";
@@ -217,6 +218,7 @@ export function SettingsPageLayout(props: SettingsPageLayoutProps) {
     <ScrollableOverlay
       testID={props.testID}
       outerClass={cx("h-full", props.outerClass)}
+      onScroll={finishLaterParts}
       contentClass={cx("@container", props.fillHeight && "min-h-full flex-col")}
       verticalTrackStart={TRACK_INSET + (props.scrollbarTopClearance ?? clearance)}
     >
