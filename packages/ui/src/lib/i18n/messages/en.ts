@@ -2128,7 +2128,7 @@ export const dict = {
   'chat.goal.button.disarmAria': 'Goal armed — tap to disarm',
   'chat.goal.button.noSmallModel': 'Goals need a Small Model. Sign in to a model provider or pick one in Settings → Sessions.',
   'chat.goal.dialog.noSmallModel': 'Goals need a Small Model to check progress. Sign in to a model provider or pick one in Settings → Sessions.',
-  'chat.suggestion.applyAria': 'Use suggested message',
+  'chat.suggestion.groupAria': 'Suggested replies',
   'chat.suggestion.dismissAria': 'Dismiss suggestion',
   'terminalView.stream.processExitedMessage': '\r\n[Process exited{exitCodeSegment}{signalSegment}]\r\n',
   'terminalView.stream.processExitedWithCode': ' with code {exitCode}',

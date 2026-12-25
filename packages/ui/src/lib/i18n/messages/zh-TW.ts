@@ -2139,7 +2139,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.goal.button.disarmAria': '目標已就緒 — 點按取消就緒',
   'chat.goal.button.noSmallModel': '目標需要 Small Model。請登入模型供應商，或在 設定 → 工作階段 中選擇一個。',
   'chat.goal.dialog.noSmallModel': '目標需要 Small Model 來檢查進度。請登入模型供應商，或在 設定 → 工作階段 中選擇一個。',
-  'chat.suggestion.applyAria': '使用建議的訊息',
+  'chat.suggestion.groupAria': '建議的回覆',
   'chat.suggestion.dismissAria': '關閉建議',
   'terminalView.stream.processExitedMessage': '\r\n[處理程序已結束{exitCodeSegment}{signalSegment}]\r\n',
   'terminalView.stream.processExitedWithCode': '，結束代碼 {exitCode}',

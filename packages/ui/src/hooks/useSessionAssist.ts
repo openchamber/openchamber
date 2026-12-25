@@ -3,12 +3,14 @@ import { useSession, useSessionStatus } from '@/sync/sync-context';
 import { getCurrentSessionAssist, type SessionAssistPayload } from '@/lib/sessionAssistMetadata';
 import { useUIStore } from '@/stores/useUIStore';
 
+const NO_REPLIES: readonly string[] = [];
 const RECAP_VISIBILITY_DELAY_MS = 60 * 1000;
 
 export interface SessionAssistState {
   assist: SessionAssistPayload | null;
   visibleRecap: string | null;
-  suggestion: string | null;
+  replies: readonly string[];
+  question: { messageId: string; quote: string } | null;
   sessionKnown: boolean;
 }
 
@@ -36,7 +38,8 @@ export function useSessionAssistState(sessionId: string, directory?: string): Se
   return {
     assist,
     visibleRecap: sessionRecapEnabled && assist && assist.recap && quietElapsed ? assist.recap : null,
-    suggestion: sessionSuggestionEnabled && assist && assist.suggestion ? assist.suggestion : null,
+    replies: sessionSuggestionEnabled && assist ? assist.replies : NO_REPLIES,
+    question: sessionSuggestionEnabled && assist?.quote ? { messageId: assist.forMessageID, quote: assist.quote } : null,
     sessionKnown: session !== undefined && session !== null,
   };
 }

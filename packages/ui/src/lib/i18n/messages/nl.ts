@@ -2129,7 +2129,7 @@ export const dict: LocaleDictionary = {
   'chat.goal.button.disarmAria': 'Goal ingeschakeld — tik om uit te schakelen',
   'chat.goal.button.noSmallModel': 'Goals vereisen een Small Model. Meld u aan bij een modelprovider of kies er een in Instellingen → Sessies.',
   'chat.goal.dialog.noSmallModel': 'Goals vereisen een Small Model om de voortgang te controleren. Meld u aan bij een modelprovider of kies er een in Instellingen → Sessies.',
-  'chat.suggestion.applyAria': 'Voorgesteld bericht gebruiken',
+  'chat.suggestion.groupAria': 'Voorgestelde antwoorden',
   'chat.suggestion.dismissAria': 'Suggestie sluiten',
   'terminalView.stream.processExitedMessage': '\r\n[Proces beëindigd{exitCodeSegment}{signalSegment}]\r\n',
   'terminalView.stream.processExitedWithCode': ' met code {exitCode}',

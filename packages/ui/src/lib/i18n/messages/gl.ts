@@ -2144,7 +2144,7 @@ export const dict: LocaleDictionary = {
   "chat.goal.button.disarmAria": "Obxectivo armado — toca para desactivalo",
   "chat.goal.button.noSmallModel": "Os obxectivos precisan un Small Model. Inicia sesión nun provedor de modelos ou escolle un en Axustes → Sesións.",
   "chat.goal.dialog.noSmallModel": "Os obxectivos precisan un Small Model para comprobar o progreso. Inicia sesión nun provedor de modelos ou escolle un en Axustes → Sesións.",
-  "chat.suggestion.applyAria": "Usar a mensaxe suxerida",
+  "chat.suggestion.groupAria": "Respostas suxeridas",
   "chat.suggestion.dismissAria": "Descartar a suxestión",
   "terminalView.stream.processExitedMessage": "\r\n[Proceso rematado{exitCodeSegment}{signalSegment}]\r\n",
   "terminalView.stream.processExitedWithCode": " co código {exitCode}",

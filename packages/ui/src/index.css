@@ -388,6 +388,17 @@ button,
   text-underline-offset: 2px;
 }
 
+/* The sentence of the last reply that waits for the user, marked like a pen
+   stroke. No underline: nothing opens from it. The theme's warning hue at a
+   marker's lightness, because the plain token turns khaki on a light page. */
+::highlight(oc-chat-question) {
+  background-color: oklch(from var(--status-warning) 0.88 0.15 h / 50%);
+}
+
+.dark ::highlight(oc-chat-question) {
+  background-color: oklch(from var(--status-warning) 0.8 0.13 h / 26%);
+}
+
 /* In-conversation search (chat/search): every occurrence tinted, the current
    one painted solid so the eye lands on it. */
 ::highlight(oc-chat-search) {

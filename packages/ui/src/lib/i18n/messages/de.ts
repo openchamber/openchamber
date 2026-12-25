@@ -1873,7 +1873,7 @@ export const dict = {
   'chat.goal.button.disarmAria': 'Ziel aktiv — tippen, um es zu deaktivieren',
   'chat.goal.button.noSmallModel': 'Ziele benötigen ein Small Model. Melde dich bei einem Modellanbieter an oder wähle eines unter Einstellungen → Sitzungen.',
   'chat.goal.dialog.noSmallModel': 'Ziele benötigen ein Small Model, um den Fortschritt zu prüfen. Melde dich bei einem Modellanbieter an oder wähle eines unter Einstellungen → Sitzungen.',
-  'chat.suggestion.applyAria': 'Vorgeschlagene Nachricht verwenden',
+  'chat.suggestion.groupAria': 'Vorgeschlagene Antworten',
   'chat.suggestion.dismissAria': 'Vorschlag ablehnen',
   'terminalView.stream.processExitedMessage': '\r\n[Prozess beendet{exitCodeSegment}{signalSegment}]\r\n',
   'terminalView.stream.processExitedWithCode': ' mit Code {exitCode}',

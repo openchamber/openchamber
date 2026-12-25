@@ -1983,7 +1983,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.goal.button.disarmAria': 'الهدف جاهز — انقر لإلغاء تجهيزه',
   'chat.goal.button.noSmallModel': 'تحتاج الأهداف إلى نموذج صغير. سجّل الدخول إلى موفر نماذج أو اختر نموذجًا في الإعدادات ← الجلسات.',
   'chat.goal.dialog.noSmallModel': 'تحتاج الأهداف إلى نموذج صغير للتحقق من التقدم. سجّل الدخول إلى موفر نماذج أو اختر نموذجًا في الإعدادات ← الجلسات.',
-  'chat.suggestion.applyAria': 'استخدام الرسالة المقترحة',
+  'chat.suggestion.groupAria': 'الردود المقترحة',
   'chat.suggestion.dismissAria': 'تجاهل الاقتراح',
   'terminalView.stream.processExitedMessage': "\r\n[انتهت العملية{exitCodeSegment}{signalSegment}]\r\n",
   'terminalView.stream.processExitedWithCode': ' بالرمز {exitCode}',

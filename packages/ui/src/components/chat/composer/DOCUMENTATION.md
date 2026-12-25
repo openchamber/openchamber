@@ -296,9 +296,11 @@ so one wait shows one line, and appears only once the creation has taken
 300 ms, `useShownAfter`, so a fast server never flashes it), the goal (`SessionGoalRow`), a
 review loop and, once it ends, its result until dismissed, a dispute unfolding in place (`AutoReviewStrip`), the pull requests the agent waits on with Stop watching, several collapsed into a count (`PullRequestWatchStrip`), background commands, a staged revert
 (`RevertedMessagesStrip`), the queue (`QueuedMessagesStrip`),
-the "looks done" hint or the review offer, the suggestion
-(`SessionSuggestionChip`), and the agent notice. BTW hides the other top rows.
-A pending form, a nonempty queue, composer content and a new-session draft hide the suggestion; a
+the "looks done" hint or the review offer, the ready replies
+(`SessionReplyOptions`), and the agent notice. BTW hides the other top rows.
+A click on a reply sends it at once, so its text wraps and is never cut. A pending
+form, a nonempty queue, composer content, attached files, shell mode (the reply would
+run as a command) and a new-session draft hide the replies; a
 new-session draft also hides the queue.
 
 The agent notice compares the prompt agent with the recorded agent for this
@@ -2910,7 +2912,7 @@ and context whenever the marked message re-renders or remounts. Offsets only
 break ties. Quotes sent before anchors existed are found only when their text
 appears once in the message.
 
-Two publishers feed the store:
+Three publishers feed the store:
 
 - **Drafts** (`ComposerContextRows`). Quotes waiting in the composer are
   numbered 1..N in row order, and the same number stands on the row, next to
@@ -2921,6 +2923,11 @@ Two publishers feed the store:
   no number. The marks come from the prompts of the rows the list already
   shows, so quotes stored in `synthetic` records count and a streaming reply
   does not read the transcript again. A side question's list publishes nothing.
+
+- **The agent's question** (`SessionReplyOptions`). The sentence the ready replies
+  answer, with `tone: 'question'`: a warm fill without an underline or a popover,
+  because there is no comment to open. It stays while the replies are hidden and
+  goes with the next turn or a dismissal.
 
 Resting the mouse on a mark or a number opens `message/ChatQuoteMarkPopover.tsx`;
 a click or tap on a number or on a sent quote does it at once, as a tap on a

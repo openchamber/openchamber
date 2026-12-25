@@ -133,7 +133,7 @@ describe('session assist runtime', () => {
     const records = [
       { id: 'msg_switch', type: 'model-switched', model: { providerID: 'p', id: 'm' } },
       { id: 'msg_idle', type: 'idle', outcome: 'succeeded' },
-      { id: 'msg_a', type: 'assistant', content: [{ type: 'text', text: 'All done.' }], finish: 'stop', time: { completed: 2 }, model: { providerID: 'p', id: 'm' } },
+      { id: 'msg_a', type: 'assistant', content: [{ type: 'text', text: 'All done. Shall I verify it?' }], finish: 'stop', time: { completed: 2 }, model: { providerID: 'p', id: 'm' } },
       { id: 'msg_u', type: 'user', text: 'Do the thing' },
     ];
     const fetchMock = vi.fn(async (input) => {
@@ -155,7 +155,7 @@ describe('session assist runtime', () => {
       isSessionArchived: async () => false,
       getSmallModelService: async () => ({
         describeSmallModel: async () => ({ inputCharBudget: 20_000, inputTokenCap: null }),
-        generateSmallModelText: async () => ({ text: '{"recap":"Did the thing.","suggestion":"Verify it."}' }),
+        generateSmallModelText: async () => ({ text: '{"recap":"Did the thing.","quote":"Shall I verify it?","replies":["Verify it.","Leave it."]}' }),
       }),
     });
 
@@ -164,7 +164,9 @@ describe('session assist runtime', () => {
     await finished();
 
     expect(persistSessionAssist).toHaveBeenCalledTimes(1);
-    expect(persistSessionAssist.mock.calls[0][2]).toMatchObject({ recap: 'Did the thing.', suggestion: 'Verify it.', forMessageID: 'msg_a' });
+    expect(persistSessionAssist.mock.calls[0][2]).toMatchObject({
+      recap: 'Did the thing.', suggestion: 'Verify it.', replies: ['Verify it.', 'Leave it.'], quote: 'Shall I verify it?', forMessageID: 'msg_a',
+    });
     // The pre-write re-check must see past the idle marker as well.
     expect(listLimits.at(-1)).toBeGreaterThan(2);
 
@@ -449,6 +451,34 @@ describe('session assist runtime', () => {
     await vi.advanceTimersByTimeAsync(QUIET_MS);
 
     expect(buildOpenCodeUrl).not.toHaveBeenCalled();
+  });
+
+  it('starts on the replies at once and leaves a recap alone to the quiet window', async () => {
+    const starts = [];
+    const start = (targets) => {
+      const { runtime } = makeRuntime({
+        persistSessionAssist: vi.fn(async () => undefined), quietMs: 60_000, evaluateTurn: async () => targets,
+        buildOpenCodeUrl: () => { starts.push(targets); throw new Error('stop here'); },
+      });
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      runtime.processPayload(idle());
+      return runtime;
+    };
+    const withReplies = { recap: true, suggestion: true };
+    const recapOnly = { recap: true, suggestion: false };
+    const runtime = start(withReplies);
+    start(recapOnly);
+
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(starts).toEqual([withReplies]);
+
+    // OpenCode can close one turn twice: the buttons under the pointer stay as they are.
+    runtime.processPayload(idle());
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(starts).toEqual([withReplies]);
+
+    await vi.advanceTimersByTimeAsync(56_000);
+    expect(starts).toEqual([withReplies, recapOnly]);
   });
 
   it('arms generation again as soon as a store is injected', async () => {

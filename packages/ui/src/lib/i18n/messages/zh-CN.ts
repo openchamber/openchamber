@@ -2128,7 +2128,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.goal.button.disarmAria': '目标已就绪 — 点按取消就绪',
   'chat.goal.button.noSmallModel': '目标需要 Small Model。请登录模型提供商，或在 设置 → 会话 中选择一个。',
   'chat.goal.dialog.noSmallModel': '目标需要 Small Model 来检查进度。请登录模型提供商，或在 设置 → 会话 中选择一个。',
-  'chat.suggestion.applyAria': '使用建议的消息',
+  'chat.suggestion.groupAria': '建议的回复',
   'chat.suggestion.dismissAria': '关闭建议',
   'terminalView.stream.processExitedMessage': '\r\n[进程已退出{exitCodeSegment}{signalSegment}]\r\n',
   'terminalView.stream.processExitedWithCode': '，退出码 {exitCode}',

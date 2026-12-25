@@ -1982,7 +1982,7 @@ export const dict = {
   'chat.goal.button.disarmAria': 'היעד מוכן — הקשה מבטלת אותו',
   'chat.goal.button.noSmallModel': 'יעדים דורשים מודל קטן. יש להתחבר לספק מודלים או לבחור מודל בהגדרות → הפעלות.',
   'chat.goal.dialog.noSmallModel': 'יעדים דורשים מודל קטן כדי לבדוק התקדמות. יש להתחבר לספק מודלים או לבחור מודל בהגדרות → הפעלות.',
-  'chat.suggestion.applyAria': 'השתמש בהודעה המוצעת',
+  'chat.suggestion.groupAria': 'תשובות מוצעות',
   'chat.suggestion.dismissAria': 'דחה את ההצעה',
   'terminalView.stream.processExitedMessage': "\r\n[התהליך הסתיים{exitCodeSegment}{signalSegment}]\r\n",
   'terminalView.stream.processExitedWithCode': ' עם קוד {exitCode}',

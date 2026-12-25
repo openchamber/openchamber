@@ -1995,7 +1995,7 @@ export const dict = {
   'chat.goal.button.disarmAria': 'Hedef devrede — devreden çıkarmak için dokun',
   'chat.goal.button.noSmallModel': 'Hedefler için Small Model gerekir. Bir model sağlayıcısına giriş yapın veya Ayarlar → Oturumlar\'dan birini seçin.',
   'chat.goal.dialog.noSmallModel': 'Hedeflerin ilerlemeyi denetlemesi için Small Model gerekir. Bir model sağlayıcısına giriş yapın veya Ayarlar → Oturumlar\'dan birini seçin.',
-  'chat.suggestion.applyAria': 'Önerilen mesajı kullan',
+  'chat.suggestion.groupAria': 'Önerilen yanıtlar',
   'chat.suggestion.dismissAria': 'Öneriyi kapat',
   'terminalView.stream.processExitedMessage': '\r\n[İşlem sonlandı{exitCodeSegment}{signalSegment}]\r\n',
   'terminalView.stream.processExitedWithCode': ', kod: {exitCode}',

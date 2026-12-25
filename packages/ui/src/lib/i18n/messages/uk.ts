@@ -2144,7 +2144,7 @@ export const dict: Record<I18nKey, string> = {
   "chat.goal.button.disarmAria": "Ціль увімкнена — торкніться, щоб вимкнути",
   "chat.goal.button.noSmallModel": "Для цілей потрібна Small Model. Увійдіть до провайдера моделей або оберіть її в Налаштування → Сесії.",
   "chat.goal.dialog.noSmallModel": "Цілям потрібна Small Model, щоб перевіряти прогрес. Увійдіть до провайдера моделей або оберіть її в Налаштування → Сесії.",
-  "chat.suggestion.applyAria": "Використати запропоноване повідомлення",
+  "chat.suggestion.groupAria": "Готові відповіді",
   "chat.suggestion.dismissAria": "Прибрати пропозицію",
   "terminalView.stream.processExitedMessage": "\r\n[Process exited{exitCodeSegment}{signalSegment}]\r\n",
   "terminalView.stream.processExitedWithCode": " з кодом {exitCode}",

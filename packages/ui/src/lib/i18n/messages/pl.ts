@@ -2707,7 +2707,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.goal.button.disarmAria': 'Cel uzbrojony — dotknij, aby rozbroić',
   'chat.goal.button.noSmallModel': 'Cele wymagają Small Model. Zaloguj się do dostawcy modeli lub wybierz go w Ustawienia → Sesje.',
   'chat.goal.dialog.noSmallModel': 'Cele wymagają Small Model do sprawdzania postępu. Zaloguj się do dostawcy modeli lub wybierz go w Ustawienia → Sesje.',
-  'chat.suggestion.applyAria': 'Użyj sugerowanej wiadomości',
+  'chat.suggestion.groupAria': 'Sugerowane odpowiedzi',
   'chat.suggestion.dismissAria': 'Odrzuć sugestię',
   'header.navigation.mainAria': 'Nawigacja główna',
   'header.services.noRateLimitsReported': 'Nie zgłoszono limitów użycia.',

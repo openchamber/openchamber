@@ -2124,7 +2124,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.goal.button.disarmAria': 'ゴール待機中 — タップで解除',
   'chat.goal.button.noSmallModel': 'ゴールには Small Model が必要です。モデルプロバイダーにサインインするか、設定 → セッションで選択してください。',
   'chat.goal.dialog.noSmallModel': 'ゴールの進捗確認には Small Model が必要です。モデルプロバイダーにサインインするか、設定 → セッションで選択してください。',
-  'chat.suggestion.applyAria': '提案されたメッセージを使用',
+  'chat.suggestion.groupAria': '返信の候補',
   'chat.suggestion.dismissAria': '提案を閉じる',
   'terminalView.stream.processExitedMessage': '\r\n[プロセスが終了しました{exitCodeSegment}{signalSegment}]\r\n',
   'terminalView.stream.processExitedWithCode': ' コード {exitCode}',

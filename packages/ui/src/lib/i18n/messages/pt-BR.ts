@@ -2144,7 +2144,7 @@ export const dict: Record<I18nKey, string> = {
   "chat.goal.button.disarmAria": "Objetivo armado — toque para desarmar",
   "chat.goal.button.noSmallModel": "Metas precisam de um Small Model. Entre em um provedor de modelos ou escolha um em Configurações → Sessões.",
   "chat.goal.dialog.noSmallModel": "Metas precisam de um Small Model para verificar o progresso. Entre em um provedor de modelos ou escolha um em Configurações → Sessões.",
-  "chat.suggestion.applyAria": "Usar mensagem sugerida",
+  "chat.suggestion.groupAria": "Respostas sugeridas",
   "chat.suggestion.dismissAria": "Dispensar sugestão",
   "terminalView.stream.processExitedMessage": "\r\n[Processo encerrado{exitCodeSegment}{signalSegment}]\r\n",
   "terminalView.stream.processExitedWithCode": " com código {exitCode}",

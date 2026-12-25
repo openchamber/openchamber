@@ -2,7 +2,8 @@ import type { Session } from '@/lib/opencode/model';
 
 export interface SessionAssistPayload {
   recap: string;
-  suggestion: string;
+  replies: string[];
+  quote: string;
   forMessageID: string;
   generatedAt: number;
 }
@@ -19,13 +20,16 @@ function getSessionAssist(session: Session | null | undefined): SessionAssistPay
   if (!isRecord(assist)) return null;
 
   const recap = typeof assist.recap === 'string' ? assist.recap.trim() : '';
-  const suggestion = typeof assist.suggestion === 'string' ? assist.suggestion.trim() : '';
+  const listed: unknown[] = Array.isArray(assist.replies) ? assist.replies : [assist.suggestion];
+  const replies = listed.flatMap((reply) => (typeof reply === 'string' && reply.trim() ? [reply.trim()] : []));
+  const quote = typeof assist.quote === 'string' ? assist.quote.trim() : '';
   const forMessageID = typeof assist.forMessageID === 'string' ? assist.forMessageID : '';
-  if (!forMessageID || (!recap && !suggestion)) return null;
+  if (!forMessageID || (!recap && !quote && replies.length === 0)) return null;
 
   return {
     recap,
-    suggestion,
+    replies,
+    quote,
     forMessageID,
     generatedAt: typeof assist.generatedAt === 'number' ? assist.generatedAt : 0,
   };

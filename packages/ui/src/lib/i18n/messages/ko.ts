@@ -2128,7 +2128,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.goal.button.disarmAria': '목표 대기 중 — 탭하여 해제',
   'chat.goal.button.noSmallModel': '목표에는 Small Model이 필요합니다. 모델 제공자에 로그인하거나 설정 → 세션에서 선택하세요.',
   'chat.goal.dialog.noSmallModel': '목표의 진행 상황을 확인하려면 Small Model이 필요합니다. 모델 제공자에 로그인하거나 설정 → 세션에서 선택하세요.',
-  'chat.suggestion.applyAria': '제안된 메시지 사용',
+  'chat.suggestion.groupAria': '추천 답장',
   'chat.suggestion.dismissAria': '제안 닫기',
   'terminalView.stream.processExitedMessage': '\r\n[Process exited{exitCodeSegment}{signalSegment}]\r\n',
   'terminalView.stream.processExitedWithCode': ', 종료 코드 {exitCode}',

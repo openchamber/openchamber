@@ -1875,7 +1875,7 @@ export const dict = {
   'chat.goal.button.disarmAria': "Obiettivo pronto: tocca per annullare",
   'chat.goal.button.noSmallModel': "Gli obiettivi richiedono un Small Model. Accedi a un provider di modelli o scegline uno in Impostazioni → Sessioni.",
   'chat.goal.dialog.noSmallModel': "Gli obiettivi richiedono un Small Model per verificare i progressi. Accedi a un provider di modelli o scegline uno in Impostazioni → Sessioni.",
-  'chat.suggestion.applyAria': "Usa il messaggio suggerito",
+  'chat.suggestion.groupAria': 'Risposte suggerite',
   'chat.suggestion.dismissAria': "Ignora suggerimento",
   'terminalView.stream.processExitedMessage': "\r\n[Processo terminato{exitCodeSegment}{signalSegment}]\r\n",
   'terminalView.stream.processExitedWithCode': " con codice {exitCode}",

@@ -22,6 +22,7 @@ import { dispatchNavigationRelease } from '../lib/scroll/timelineScrollIntent';
 
 const MARK_HIGHLIGHT = 'oc-chat-quote';
 const FOCUS_HIGHLIGHT = 'oc-chat-quote-focus';
+const QUESTION_HIGHLIGHT = 'oc-chat-question';
 const FLASH_DURATION_MS = 1600;
 const POPOVER_OPEN_DELAY_MS = 400;
 const POPOVER_CLOSE_DELAY_MS = 250;
@@ -226,6 +227,7 @@ export const ChatQuoteHighlightLayer = React.memo(function ChatQuoteHighlightLay
         const resolve = () => {
             const marked: Range[] = [];
             const focused: Range[] = [];
+            const questions: Range[] = [];
             numbered = [];
             ranges.clear();
             for (const mark of marks) {
@@ -234,6 +236,10 @@ export const ChatQuoteHighlightLayer = React.memo(function ChatQuoteHighlightLay
                 const roots = mark.anchor.page ? pageRoot ? [pageRoot] : [] : findChatQuoteRoots(scrollNode, mark.messageId);
                 const parts = resolveChatQuoteRanges(roots, mark.anchor);
                 if (!parts) continue;
+                if (mark.tone === 'question') {
+                    questions.push(...parts);
+                    continue;
+                }
                 ranges.set(mark.id, parts);
                 marked.push(...parts);
                 if (mark.id === focusedMarkId) focused.push(...parts);
@@ -242,6 +248,7 @@ export const ChatQuoteHighlightLayer = React.memo(function ChatQuoteHighlightLay
             }
             paint(MARK_HIGHLIGHT, owners.marks, marked);
             paint(FOCUS_HIGHLIGHT, owners.focus, focused);
+            paint(QUESTION_HIGHLIGHT, owners.marks, questions);
             resizeObserver?.disconnect();
             if (numbered.length === 0) return;
             resizeObserver?.observe(scrollNode);
@@ -330,6 +337,7 @@ export const ChatQuoteHighlightLayer = React.memo(function ChatQuoteHighlightLay
             ranges.clear();
             paint(MARK_HIGHLIGHT, owners.marks, []);
             paint(FOCUS_HIGHLIGHT, owners.focus, []);
+            paint(QUESTION_HIGHLIGHT, owners.marks, []);
         };
     }, [focusedMarkId, marks, owners, scrollNode]);
 
