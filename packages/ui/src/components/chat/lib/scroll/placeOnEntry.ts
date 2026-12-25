@@ -1,13 +1,29 @@
 import type { TimelineListHandle } from './timelineListHandle';
 import type { MessageListHandle } from '../../timeline/types';
-import { pinEndAtRest } from './followScroll';
-import { unreadStartTarget, type MessageViewportAnchor, type ViewportAnchorAlignment } from './messageViewportAnchor';
+import { isAtRestEnd, pinEndAtRest } from './followScroll';
+import { captureMessageViewportAnchor, unreadStartTarget, type MessageViewportAnchor, type ViewportAnchorAlignment } from './messageViewportAnchor';
 import { readSessionScrollPosition } from './sessionScrollMemory';
 
 const PLACE_PASSES = 4;
 const ALIGN_STEPS = 3;
 
 type AnchorHandle = Pick<MessageListHandle, 'alignViewportAnchor'>;
+
+type ShownPlace = 'end' | MessageViewportAnchor;
+
+const shownPlaces = new WeakMap<HTMLElement, ShownPlace>();
+
+export const markShownPlace = (node: HTMLElement): void => {
+    const shown = isAtRestEnd(node) ? 'end' : captureMessageViewportAnchor(node);
+    if (shown) shownPlaces.set(node, shown);
+    else shownPlaces.delete(node);
+};
+
+export const takeShownPlace = (node: HTMLElement, pageRequested: boolean): ShownPlace | null => {
+    const shown = shownPlaces.get(node) ?? null;
+    shownPlaces.delete(node);
+    return pageRequested ? 'end' : shown;
+};
 
 const align = (anchor: MessageViewportAnchor, handle: AnchorHandle): ViewportAnchorAlignment => {
     let result = handle.alignViewportAnchor(anchor);

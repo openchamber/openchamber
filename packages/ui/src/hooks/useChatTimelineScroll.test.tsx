@@ -9,7 +9,7 @@ import { isWaitingPageRevealPending, releaseWaitingPageRevealOutside, revealWait
 import { KeepAlive } from '@/components/ui/KeepAlive';
 import { readSessionScrollPosition, rememberSessionScrollPosition } from '@/components/chat/lib/scroll/sessionScrollMemory';
 import type { MessageViewportAnchor } from '@/components/chat/lib/scroll/messageViewportAnchor';
-import { markShownAtEnd } from '@/components/chat/lib/scroll/followScroll';
+import { markShownPlace } from '@/components/chat/lib/scroll/placeOnEntry';
 import { holdLayoutAnimation } from '@/lib/layoutAnimation';
 
 let root: Root;
@@ -691,7 +691,8 @@ test('a reply that ends right after a press leaves the chat at the end it was sh
     const aligned: string[] = [];
     alignAnchor = ({ messageId }) => { aligned.push(messageId); return 'aligned'; };
     working = false; unread = true; lastRowBottom = 2000;
-    markShownAtEnd(node, true);
+    node.scrollTop = 1500;
+    markShownPlace(node);
     await render('visible'); await frame();
     act(() => scroll.onTimelineDataChange());
     expect({ aligned, scrollTop: node.scrollTop }).toEqual({ aligned: [], scrollTop: 1500 });
@@ -699,6 +700,21 @@ test('a reply that ends right after a press leaves the chat at the end it was sh
     sessionId = 'another';
     await render('visible'); await frame();
     expect(aligned).toContain('reply');
+});
+
+test('a reply that ends right after a press leaves the reader on the message the chat was shown at', async () => {
+    const aligned: string[] = [];
+    alignAnchor = ({ messageId }) => { aligned.push(messageId); return 'aligned'; };
+    working = false; unread = true; lastRowBottom = 2000;
+    const message = document.createElement('div');
+    message.dataset.messageId = 'reading';
+    message.getBoundingClientRect = () => new dom.DOMRect(0, 10, 100, 400);
+    node.append(message);
+    node.scrollTop = 600;
+    markShownPlace(node);
+    await render('visible'); await frame();
+    act(() => scroll.onTimelineDataChange());
+    expect([...new Set(aligned)]).toEqual(['reading']);
 });
 
 test('a released reader who scrolls to the end is followed again', async () => {
