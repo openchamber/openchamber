@@ -41,15 +41,7 @@ export const ProjectsPage: React.FC = () => {
 
   const handleIdentitySave = React.useCallback(async (data: ProjectIdentitySaveData) => {
     if (!selectedProject) return;
-    updateProjectMeta(selectedProject.id, {
-      label: data.label,
-      icon: data.icon,
-      color: data.color,
-      iconBackground: data.iconBackground,
-      defaultAgent: data.defaultAgent ?? null,
-      defaultModel: data.defaultModel ?? null,
-      defaultVariant: data.defaultVariant ?? null,
-    });
+    updateProjectMeta(selectedProject.id, data);
   }, [selectedProject, updateProjectMeta]);
 
   const selectedProjectId = selectedProject?.id ?? null;

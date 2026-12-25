@@ -379,15 +379,7 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
     if (!editingProjectDialogId) {
       return;
     }
-    updateProjectMeta(editingProjectDialogId, {
-      label: data.label,
-      icon: data.icon,
-      color: data.color,
-      iconBackground: data.iconBackground,
-      defaultAgent: data.defaultAgent ?? null,
-      defaultModel: data.defaultModel ?? null,
-      defaultVariant: data.defaultVariant ?? null,
-    });
+    updateProjectMeta(editingProjectDialogId, data);
   }, [editingProjectDialogId, updateProjectMeta]);
 
   const openNewWorktreeDialog = React.useCallback((project: { id: string; path: string }) => {

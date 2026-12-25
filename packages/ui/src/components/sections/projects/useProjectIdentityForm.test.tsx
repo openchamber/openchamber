@@ -16,11 +16,11 @@ describe('useProjectIdentityForm', () => {
     const root = createRoot(dom.container);
     type Capture = { form?: ReturnType<typeof useProjectIdentityForm> };
     const capture: Capture = {};
-    const Harness = ({ entry }: { entry: ProjectEntry | null }) => {
+    const Harness = ({ entry }: { entry: ProjectEntry }) => {
       capture.form = useProjectIdentityForm(entry);
       return null;
     };
-    const render = (entry: ProjectEntry | null) => act(async () => root.render(
+    const render = (entry: ProjectEntry) => act(async () => root.render(
       React.createElement(I18nProvider, null, React.createElement(Harness, { entry })),
     ));
     try {
@@ -50,9 +50,6 @@ describe('useProjectIdentityForm', () => {
       // Editing a different project seeds the form from that project.
       await render(project('lib', 'Lib'));
       expect(capture.form?.name).toBe('Lib');
-
-      await render(null);
-      expect(capture.form?.name).toBe('');
     } finally {
       await act(async () => root.unmount());
       dom.restore();
@@ -65,12 +62,11 @@ describe('useProjectIdentityAutoSave', () => {
     const dom = installHookTestDom();
     const root = createRoot(dom.container);
     const saves: ProjectIdentitySaveData[] = [];
-    type Capture = { form?: ReturnType<typeof useProjectIdentityForm>; setEntry?: (entry: ProjectEntry) => void };
+    type Capture = { form?: ReturnType<typeof useProjectIdentityForm> };
     const capture: Capture = {};
     const Harness = () => {
       const [entry, setEntry] = React.useState(() => project('app', 'App', { defaultModel: 'openai/gpt-5.6' }));
       capture.form = useProjectIdentityForm(entry);
-      capture.setEntry = setEntry;
       const onSave = React.useCallback(async (data: ProjectIdentitySaveData) => {
         saves.push(data);
         // A caller that persists the label but never the variant, as the
@@ -108,11 +104,11 @@ describe('useProjectIdentityForm icon upload validation', () => {
     const root = createRoot(dom.container);
     type Capture = { form?: ReturnType<typeof useProjectIdentityForm> };
     const capture: Capture = {};
-    const Harness = ({ entry }: { entry: ProjectEntry | null }) => {
+    const Harness = ({ entry }: { entry: ProjectEntry }) => {
       capture.form = useProjectIdentityForm(entry);
       return null;
     };
-    const render = (entry: ProjectEntry | null) => act(async () => root.render(
+    const render = (entry: ProjectEntry) => act(async () => root.render(
       React.createElement(I18nProvider, null, React.createElement(Harness, { entry })),
     ));
     try {
@@ -247,12 +243,11 @@ describe('useProjectIdentityAutoSave unmount', () => {
     const dom = installHookTestDom();
     const root = createRoot(dom.container);
     const saves: ProjectIdentitySaveData[] = [];
-    type Capture = { form?: ReturnType<typeof useProjectIdentityForm>; setEntry?: (entry: ProjectEntry) => void };
+    type Capture = { form?: ReturnType<typeof useProjectIdentityForm> };
     const capture: Capture = {};
     const Harness = () => {
       const [entry, setEntry] = React.useState(() => project('app', 'App'));
       capture.form = useProjectIdentityForm(entry);
-      capture.setEntry = setEntry;
       const onSave = React.useCallback(async (data: ProjectIdentitySaveData) => {
         saves.push(data);
         setEntry((current) => ({ ...current, label: data.label }));

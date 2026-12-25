@@ -30,7 +30,7 @@ const ChatDefaultsSection: React.FC<{ form: ProjectIdentityFormState }> = ({ for
   const { t } = useI18n();
   const { parsedDefaultModel, defaultVariant } = form;
   const modelUnavailableNote = useConfigStore((state) => {
-    const directory = form.project?.path;
+    const directory = form.project.path;
     if (!selectIsModelMissingFromCatalog(state, directory, parsedDefaultModel.providerId, parsedDefaultModel.modelId)) return null;
     const global = parseModelIdentifier(state.settingsDefaultModel);
     const globalRuns = global !== null
@@ -39,8 +39,6 @@ const ChatDefaultsSection: React.FC<{ form: ProjectIdentityFormState }> = ({ for
       ? 'settings.projects.page.field.projectModelUnavailableUsesGlobal' as const
       : 'settings.projects.page.field.projectModelUnavailable' as const;
   });
-
-  if (!form.project) return null;
 
   return (
     <SettingsSection

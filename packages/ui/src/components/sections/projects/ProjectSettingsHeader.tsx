@@ -31,7 +31,6 @@ type IconMode = 'symbol' | 'image';
 const ProjectIconPreview: React.FC<{ form: ProjectIdentityFormState; className?: string }> = ({ form, className }) => {
   const { currentTheme } = useThemeSystem();
   const { project } = form;
-  if (!project) return null;
 
   if (form.effectiveHasImageIcon && form.showImagePreview) {
     return (
@@ -191,8 +190,6 @@ export const ProjectSettingsHeader: React.FC<{ form: ProjectIdentityFormState }>
     const dialog = target instanceof HTMLElement ? target.closest('[data-slot="dialog-content"], [role="dialog"]') : null;
     setPortalContainer(dialog instanceof HTMLElement ? dialog : null);
   };
-
-  if (!form.project) return null;
 
   return (
     <div className="flex min-w-0 items-center gap-3">
