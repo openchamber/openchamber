@@ -2523,7 +2523,17 @@ by one coalesced microtask. Plain `subscribeRegistry` stays synchronous:
 
 ### Session switch commit
 
-The sidebar click publishes `currentSessionId`/`currentSessionDirectory`
+A desktop row or tab press calls `selectSession` (`session-select.ts`): it
+publishes only the pressed id, which the active row reads through
+`useHighlightedSession` and a retained transcript shows on
+(`RetainedTranscriptBox`), and opens the session in the task after the next
+frame. The press used to share its task with every reader of
+`currentSessionId`, so the highlight waited for all of them. A later press,
+another navigation or a runtime switch replaces the pending one. For that
+frame and until the column catches up, the composer still belongs to the
+previous session. Mobile and every other caller use `setCurrentSession`.
+
+`setCurrentSession` publishes `currentSessionId`/`currentSessionDirectory`
 synchronously, and the message fetch starts before that publication so the
 request is on the wire while React renders. `ChatContainer` consumes a
 `useDeferredValue` copy of the selection: the first commit paints the cheap

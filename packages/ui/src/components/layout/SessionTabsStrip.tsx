@@ -43,6 +43,7 @@ import { isDesktopShell, isVSCodeRuntime } from '@/lib/desktop';
 import { toggleSessionRead } from '@/components/session/sessionReadActions';
 import { openSessionInSidePanel } from '@/components/session/sessionSidePanel';
 import { useGlobalSessionsStore, resolveGlobalSessionDirectory } from '@/stores/useGlobalSessionsStore';
+import { selectSession } from '@/sync/session-select';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useWithoutPendingRemovals } from '@/sync/session-optimistic-edits';
 import { useSessionDraftsStore } from '@/stores/useSessionDraftsStore';
@@ -273,7 +274,6 @@ export const SessionTabsStrip: React.FC<{
   const reorderTabs = useSessionTabsStore((state) => state.reorderTabs);
 
   const currentSessionId = useSessionUIStore((state) => state.currentSessionId);
-  const setCurrentSession = useSessionUIStore((state) => state.setCurrentSession);
   const activeSessions = useWithoutPendingRemovals(useGlobalSessionsStore((state) => state.activeSessions));
 
   const perWorkspace = useUIStore((state) => state.sessionTabsPerWorkspace);
@@ -326,8 +326,8 @@ export const SessionTabsStrip: React.FC<{
   }, [tabIds, sessionsById]);
 
   const handleSelect = React.useCallback((tab: SessionTab) => {
-    setCurrentSession(tab.id, resolveGlobalSessionDirectory(tab.session));
-  }, [setCurrentSession]);
+    selectSession(tab.id, resolveGlobalSessionDirectory(tab.session));
+  }, []);
 
   const handleClose = React.useCallback((id: string) => {
     closeSessionTabAndActivateNeighbour(id);
