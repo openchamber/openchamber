@@ -3,6 +3,7 @@ import { useSessionSelector, useSessionStartTimes } from '@/sync/sync-context';
 import { useSync } from '@/sync/use-sync';
 import type { Session } from '@/lib/opencode/model';
 import type { TimelineListHandle } from '@/hooks/useChatTimelineScroll';
+import { markShownAtEnd } from '../lib/scroll/followScroll';
 import { placeOnEntry } from '../lib/scroll/placeOnEntry';
 import type { MessageListHandle } from '../timeline/types';
 import { projectColumnHistory } from './useColumnHistory';
@@ -48,7 +49,8 @@ export const useEarlyPlacement = (columnKey: string, early: boolean) => {
     const earlyHandleRef = React.useRef<MessageListHandle | null>(null);
     const [list, registerEarly] = React.useState<TimelineListHandle | null>(null);
     React.useLayoutEffect(() => {
-        if (early && list && earlyHandleRef.current) placeOnEntry(columnKey, list, earlyHandleRef.current);
+        const node = early ? list?.getScrollableNode() : null;
+        if (node && list && earlyHandleRef.current) markShownAtEnd(node, placeOnEntry(columnKey, list, earlyHandleRef.current) === 'end');
     }, [columnKey, early, list]);
     return { earlyHandleRef, registerEarly };
 };

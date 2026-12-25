@@ -1,7 +1,7 @@
 import * as React from 'react';
 import type { TranscriptUpkeep } from '@/components/chat/column/transcriptUpkeep';
 import { registerComposerInsetReader } from '@/components/chat/composer/state/composerInsetReaders';
-import { isAtRestEnd, pinEndAtRest } from '@/components/chat/lib/scroll/followScroll';
+import { isAtRestEnd, markShownAtEnd, pinEndAtRest } from '@/components/chat/lib/scroll/followScroll';
 import { readSessionScrollPosition } from '@/components/chat/lib/scroll/sessionScrollMemory';
 import { afterDelay } from '@/lib/timing/afterDelay';
 import { isTranscriptCurrent, readTranscriptVersion, recordTranscript, type TranscriptVersion } from '@/sync/session-select';
@@ -29,6 +29,7 @@ export const useTranscriptUpkeep = ({ boxRef, sessionId, hidden, shown, caughtUp
         if (!node) return;
         const { sessionKey } = node.dataset;
         if (atEndRef.current || (!caughtUp && sessionKey !== undefined && readSessionScrollPosition(sessionKey) === null)) pinEndAtRest(node);
+        if (!caughtUp) markShownAtEnd(node, isAtRestEnd(node));
         const reserve = node.querySelector<HTMLElement>('[data-tail-reserve]');
         if (!reserve) return;
         const observer = isAtRestEnd(node) && globalThis.ResizeObserver ? new ResizeObserver(() => pinEndAtRest(node)) : null;

@@ -52,6 +52,15 @@ export const pinEndAtRest = (node: HTMLElement): void => {
     if (!isAtRestEnd(node)) node.scrollTop = node.scrollHeight - node.clientHeight;
 };
 
+const shownAtEnd = new WeakSet<HTMLElement>();
+
+export const markShownAtEnd = (node: HTMLElement, atEnd: boolean): void => {
+    if (atEnd) shownAtEnd.add(node);
+    else shownAtEnd.delete(node);
+};
+
+export const takeShownAtEnd = (node: HTMLElement): boolean => shownAtEnd.delete(node);
+
 export const pinEndOnEntry = (node: HTMLElement, liveFollow: { readonly passStop: () => void } | null): void => {
     pinEndAtRest(node);
     liveFollow?.passStop();

@@ -45,7 +45,7 @@ import {
     type TimelineScrollMode,
 } from '@/components/chat/lib/scroll/timelineScrollAnchoring';
 import { alignOnEntry } from '@/components/chat/lib/scroll/placeOnEntry';
-import { aimWaitingPageReveal, followScrollBehavior, pinEndAtRest, pinEndOnEntry } from '@/components/chat/lib/scroll/followScroll';
+import { aimWaitingPageReveal, followScrollBehavior, pinEndAtRest, pinEndOnEntry, takeShownAtEnd } from '@/components/chat/lib/scroll/followScroll';
 import {
     isFollowReleaseKey,
     isMiddleButtonPan,
@@ -836,13 +836,13 @@ export const useChatTimelineScroll = ({
             handledEntryRef.current = { key: currentSessionKey, node: new WeakRef(scrollNode) };
             const linkRequest = peekMessageFocus(currentSessionIdRef.current, pinned);
             if (linkRequest?.messageId === null) goToBottom('instant', { takeViewport: true });
-            const pageRequested = !pinned && isWaitingPageRevealPending(currentSessionIdRef.current);
-            const remembered = pageRequested ? null : readSessionScrollPosition(currentSessionKey);
+            const keepsEnd = takeShownAtEnd(scrollNode) || (!pinned && isWaitingPageRevealPending(currentSessionIdRef.current));
+            const remembered = keepsEnd ? null : readSessionScrollPosition(currentSessionKey);
             const target: PositionTarget | null = linkRequest
                 ? messageFocusTarget(linkRequest, scrollNode)
-                : (pageRequested ? null : unreadStartTarget(messageListRef.current?.unreadReplyStart?.(), listRef.current?.getState(), scrollNode, listFooterSizeRef.current))
+                : (keepsEnd ? null : unreadStartTarget(messageListRef.current?.unreadReplyStart?.(), listRef.current?.getState(), scrollNode, listFooterSizeRef.current))
                     ?? (remembered ? { kind: 'remembered', anchor: remembered } : null);
-            lateUnreadRef.current = linkRequest || pageRequested || target?.kind === 'unread' || sessionIsWorkingRef.current ? null : { key: currentSessionKey, generation: userGenerationRef.current };
+            lateUnreadRef.current = linkRequest || keepsEnd || target?.kind === 'unread' || sessionIsWorkingRef.current ? null : { key: currentSessionKey, generation: userGenerationRef.current };
             if (target && showPositionTarget(target, scrollNode, currentSessionKey, revealGate, releaseReveal)) {
                 restoredEntryKeyRef.current = currentSessionKey;
                 return () => releaseReveal?.();
