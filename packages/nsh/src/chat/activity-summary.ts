@@ -39,8 +39,11 @@ export type ActivityCounts = {
   steps: number;
 };
 
-/** A tool call's state as the server sent it: `{ input, metadata }` as JSON (`Transcript.toolState`). */
-export type ToolStates = (partId: string) => string | null;
+/**
+ * A tool call's state as the server sent it: `{ input, metadata }` as JSON (`Transcript.toolState`).
+ * `output` reads the text of a finished call, which stays in Rust unless a row is drawn from it.
+ */
+export type ToolStates = { (partId: string): string | null; output?: (partId: string) => string | null | undefined };
 
 const json = z.record(z.string(), z.json());
 const stateSchema = z.object({ raw: z.string().nullish(), input: json.optional().catch(undefined), metadata: json.optional().catch(undefined) });

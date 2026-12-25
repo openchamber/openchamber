@@ -2,6 +2,7 @@ import { expect, open, test } from "nsh/test";
 import type { App } from "nsh/test";
 import type { MessageShell, PartShell } from "openchamber-native";
 
+import type { CallState } from "../../src/chat/activity-summary";
 import { reuseRows, splitTurns, turnRows, type Row } from "../../src/chat/rows";
 
 const opened = async (row: string, height = 1600) => {
@@ -80,4 +81,28 @@ test("a running script's row is drawn again when one of its calls changes, and k
   const failed = scriptRow("running", calls(2).replace("completed", "error"), { open: new Set() });
   expect(reuseRows([before], [same])[0]).toBe(before);
   expect(reuseRows([before], [failed])[0]).toBe(failed);
+});
+
+const workflowRow = (tool: string, state: CallState, output?: string) => {
+  const messages: MessageShell[] = [
+    { id: "u1", role: "user", created: 0, parts: [{ ...text, id: "ask", messageId: "u1" }] },
+    { id: "a1", role: "assistant", created: 1, agent: "build", parts: ["read-1", "read-2"].map((id): PartShell => ({ ...text, id, kind: "tool", tool: "read", status: "completed", started: 1, ended: 2 })) },
+    { id: "a2", role: "assistant", created: 2, agent: "build", parts: [{ ...text, id: "command", messageId: "a2", kind: "tool", tool: "shell", status: "completed", started: 1, ended: 2 }, { ...text, id: "proposal", messageId: "a2", kind: "tool", tool, status: "completed", started: 1, ended: 2 }] },
+    { id: "a3", role: "assistant", created: 3, agent: "build", finish: "stop", completed: 4, parts: [{ ...text, id: "answer", messageId: "a3", preview: "Done", hasVisibleText: true }] },
+  ];
+  const states = Object.assign((id: string) => id === "proposal" ? JSON.stringify(state) : null, { output: (id: string) => id === "proposal" ? output : undefined });
+  const rows = splitTurns(messages).flatMap((turn) => turnRows(turn, { open: new Set() }, false, states));
+  const row = rows.find((one): one is Extract<Row, { kind: "tool" }> => one.kind === "tool" && one.partId === "proposal");
+  return { cards: row?.workflows, commands: rows.flatMap((one) => one.kind === "fold" ? [one.summary.commands] : []) };
+};
+const proposal = { tool: "openchamber_workflow", status: "completed", input: { action: "workflow.run" }, metadata: { openchamberCallID: "one", openchamber: { ok: true, action: "workflow.run", runId: "run-1" } } };
+
+test("a call that proposed a workflow stays in the folded turn, uncounted, and names the run its card shows", () => {
+  const result = JSON.stringify({ ok: true, action: "workflow.run", data: { runId: "run-1" } });
+  const shown = (replacesRow: boolean) => ({ cards: { runIds: ["run-1"], replacesRow }, commands: [1] });
+  expect(workflowRow("openchamber_workflow", { input: { action: "workflow.run" } }, result)).toEqual(shown(true));
+  expect(workflowRow("execute", { input: { code: "x" }, metadata: { toolCalls: [proposal] } })).toEqual(shown(true));
+  expect(workflowRow("execute", { input: { code: "x" }, metadata: { toolCalls: [{ tool: "read", status: "completed" }, proposal] } })).toEqual(shown(false));
+  const list = JSON.stringify({ ok: true, action: "workflow.list", data: { runs: [] } });
+  expect(workflowRow("openchamber_workflow", { input: { action: "workflow.list" } }, list)).toEqual({ cards: undefined, commands: [2] });
 });

@@ -123,6 +123,12 @@ The Session card hides the cost while a subagent's own cost is unknown. The sess
 
 A notice that comes after a finished reply is a turn with only `loose` set (`splitTurns`), React's ungrouped entry: one row, never the turn the session works in. The server keeps a notice for an idle or working session in its inbox until the next run, so `InboxPrompt.notice` brings it from there and `pending-prompts.ts` draws it as waiting. While a page waits for an answer such notices stay out of the chat (`held-notices.ts`, React's `holdPendingSynthetic`).
 
+## Workflows that wait for the reader
+
+A call that proposed a workflow draws the run's card in place of its row (`src/chat/workflow-calls.ts`, `WorkflowCallCards.tsx`), or under the row when its script made other calls too. The row stays in view when the turn folds, as in React's `getShownPages`. The output of `openchamber_workflow` is read from Rust for this; other outputs stay there.
+
+`column-approvals.tsx` is React's `useApprovalFooter`: a run that waits for approval or an answer and that no loaded row shows gets its card at the end of the transcript, before the failure notice and the question cards. Runs proposed by operator children follow it with the name of their chat. The rows already say which runs have a card, so the footer needs no whole messages.
+
 ## Selecting an answer's text
 
 Each answer text row of the live transcript mounts React's `TextSelectionMenu` (`TextRow`'s `selectionMenu`, on in `ChatColumn`). `PartText` reports a settled selection with its box in the window (NSH's `page_bounds`), which `createPartSelection` (`src/chat/live-selection.ts`) hands the menu as its native selection; an empty selection hides it. The menu's actions are React's on the stores React reads (`liveSelectionMenuProps`): Comment attaches a chat quote to the composer on screen (its address in the input store, so the btw composer's while that shows), Ask opens the btw composer with the quote, and while the menu shows the Add to chat shortcut appends the quote as a fenced Markdown block and Escape dismisses it (`app/chat/selection-toolbar.ts`, React's `registerActiveSelectionToolbar`; React's DOM and CodeMirror fallback has nothing to read here, so the shortcut is registered only while a menu shows).

@@ -4,7 +4,9 @@ import { host, mount, signal, View } from "nsh";
 import type { MessageShell, PartShell, SessionShell, TranscriptChange } from "openchamber-native";
 
 import { opencodeClient } from "@/lib/opencode/client";
+import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 import { useGitStore } from "@/stores/useGitStore";
+import { useWorkflowRunsStore } from "@/lib/workflows/store";
 import { useConfigStore } from "@/stores/useConfigStore";
 import { quotaScopeKey, useQuotaStore } from "@/stores/useQuotaStore";
 import { useUIStore } from "@/stores/useUIStore";
@@ -236,8 +238,29 @@ useUIStore.subscribe((state, previous) => {
   if (state.workStatusOverlayOpen !== previous.workStatusOverlayOpen) probe(`ui.workStatusOverlay:${state.workStatusOverlayOpen}`)();
 });
 
+const waitingRun = {
+  id: "deploy", parentSessionId: "child", directory: DIRECTORY, name: "Deploy", description: "Deploys the change", state: "awaiting-approval" as const,
+  attempt: 0, createdAt: 1, currentPhase: null, phases: ["Publish"], agents: [], steps: [], questions: [], logs: [],
+};
+const operatorChild = (id: string, title: string) => ({
+  id, projectID: "p", directory: DIRECTORY, parentID: "child", title, cost: 0, time: { created: 1, updated: 1 },
+  metadata: { openchamber: { kind: "operator-child", parentID: "child" } }, tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+});
+if (scenario === "workflow-approval") {
+  useUIStore.setState({ agentWorkflowFeatureAvailable: true, agentWorkflowToolEnabled: true });
+  useWorkflowRunsStore.setState({
+    bySession: {
+      child: { status: "ready", runs: [waitingRun] },
+      helper: { status: "ready", runs: [{ ...waitingRun, id: "audit", name: "Audit", parentSessionId: "helper" }] },
+      offline: { status: "error", runs: [] },
+    },
+    load: async (id) => { probe(`workflows.load:${id}`)(); },
+  });
+  useGlobalSessionsStore.getState().upsertSessions([operatorChild("helper", "Release helper"), operatorChild("offline", "Offline helper")]);
+}
+
 const sessionId = scenario === "operator-child" ? "operated"
-  : ["session", "timeline", "timeline-long", "timeline-streaming", "timeline-closed", "prompts", "prompts-wider", "panel-clearance", "subagent-busy", "delayed-transcript", "message-actions", "background-work"].includes(scenario) || workStatusCase ? "child"
+  : ["session", "timeline", "timeline-long", "timeline-streaming", "timeline-closed", "prompts", "prompts-wider", "panel-clearance", "subagent-busy", "delayed-transcript", "message-actions", "background-work", "workflow-approval"].includes(scenario) || workStatusCase ? "child"
   : null;
 
 // Structural changes a streaming turn sends: the session starts, a tool runs and ends, a reply appears.
@@ -297,6 +320,12 @@ function ChatApp() {
       {host.params.beside ? <View class="shrink-0" style={{ width: Number(host.params.beside) }} /> : null}
       {scenario === "timeline-closed" ? <Button testID="stream" label="Stream" onPress={streamTurn} /> : null}
       {scenario === "background-work" ? <><Button testID="run-shell" label="Run shell" onPress={() => runShell("running")} /><Toaster /></> : null}
+      {scenario === "workflow-approval" ? (
+        <>
+          <Button testID="decline-run" label="Decline elsewhere" onPress={() => useWorkflowRunsStore.getState().apply({ ...waitingRun, state: "declined" })} />
+          <Button testID="rename-helper" label="Rename helper" onPress={() => useGlobalSessionsStore.getState().upsertSessions([operatorChild("helper", "Renamed helper")])} />
+        </>
+      ) : null}
       {scenario === "prompts" ? (
         <Button testID="toggle-navigator" label="Toggle navigator" onPress={() => useUIStore.getState().togglePromptNavigatorPanel()} />
       ) : null}

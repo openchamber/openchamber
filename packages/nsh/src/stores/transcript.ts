@@ -38,7 +38,9 @@ const sameNumbers = (a: readonly number[], b: readonly number[]) => a.length ===
 const sameStrings = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((value, at) => value === b[at]);
 
 // A tool call's input and metadata stay in Rust; the activity summary reads them for file and script tools.
-const toolStates = (partId: string) => NativeTranscript.toolState(partId);
+const toolStates = Object.assign((partId: string) => NativeTranscript.toolState(partId), {
+  output: (partId: string) => NativeTranscript.copyableToolOutput(partId),
+});
 
 export function createTranscriptStore(source: TranscriptSource) {
   const session = signal<SessionShell | null>(null);

@@ -13,6 +13,7 @@ import type { PromptContext } from "./message-contexts";
 import { OpenSession } from "../ui/tool-result-parts";
 import { drawByKind } from "./draw-by-kind";
 import { FoldRow, FooterRow, GroupRow, ReasoningRow, TextRow, ToolRow, UserRow } from "./TranscriptRows";
+import { withWorkflowCards } from "./WorkflowCallCards";
 import { givenProps } from "../ui/given-props";
 import type { TranscriptProps } from "./transcript-view-model";
 import { HISTORY_REACH_VIEWPORTS } from "./transcript-view-model";
@@ -68,13 +69,13 @@ export function Transcript(props: TranscriptProps) {
     ?? as(asGroup, (r) => (
       <GroupRow row={r} onToggle={() => toggleFold(r())} onMore={() => toggle({ ...r(), open: r().more?.open === true }, () => store.toggleGroupMore(r()))} />
     ))
-    ?? as(asTool, (r) => (
+    ?? as(asTool, (r) => withWorkflowCards(() => r().workflows, () => store.session()?.id ?? "", () => (
       <OpenSession.Provider value={(sessionId, directory) => { store.keepOpen(r()); openRowSession(sessionId, directory); }}>
         <ToolRow row={r} filePanelDirectory={props.filePanelDirectory} directory={() => store.session()?.directory ?? ""}
           sessionID={() => store.session()?.id ?? ""} siblingCalls={() => store.siblingCalls(r().partId)} working={store.running}
           onToggle={() => toggle(r(), () => store.toggle(r()))} onInspect={() => store.keepOpen(r())} />
       </OpenSession.Provider>
-    ))
+    )))
     ?? as(asReasoning, (r) => (
       <ReasoningRow row={r} onToggle={() => toggle(r(), () => store.toggle(r()))} />
     ))

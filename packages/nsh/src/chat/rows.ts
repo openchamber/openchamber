@@ -18,6 +18,7 @@ import { type CallState, oncePer, readCallState, summarizeActivity, summarizeCha
 import { readShownPage } from "./page-tool";
 import { formatSettledToolDuration } from "../lib/timeFormat";
 import { parseDiffStats, parseWriteLineCount } from "@/components/chat/message/parts/toolRow/toolChangeSummary";
+import { WORKFLOW_TOOL, workflowCards, type WorkflowCards } from "./workflow-calls";
 import { subagentOutcome, type SubagentOutcome, type SubagentsAround } from "./subagent-outcome";
 import { finalMessage, timelineMessage, type Turn } from "./turns";
 
@@ -56,6 +57,7 @@ type RowContent =
       /** React's tool description beside the title: the questions counter a question row carries. */
       questionCount?: number;
       mcpApps?: McpAppView[];
+      workflows?: WorkflowCards;
       shellMessage?: true;
     }
   | {
@@ -113,7 +115,7 @@ export function toolPart(part: ToolPartShell, states: ToolStates): ToolPart {
   const { metadata } = details;
   const time = { start: part.started ?? 0, end: part.ended ?? 0 };
   let state: ToolState;
-  if (part.status === "completed") state = { status: "completed", input, metadata, output: "", time };
+  if (part.status === "completed") state = { status: "completed", input, metadata, output: part.tool === WORKFLOW_TOOL ? states.output?.(part.id) ?? "" : "", time };
   else if (part.status === "error") state = { status: "error", input, metadata, error: "", time };
   else if (part.status === "pending") state = { status: "pending", input, raw: details.raw ?? "" };
   else state = { status: "running", input, metadata, time };
@@ -132,7 +134,7 @@ function isStandalone(part: PartShell, states: ToolStates): boolean {
   if (isSubagentTool(tool) || isQuestionTool(tool)) return true;
   if (isFileChangeTool(tool) || isNavigationTool(tool)) return false;
   const whole = toolPart(part, states);
-  return callShownInPlace(whole, whole.tool) || hasMcpAppViews(whole) || callInBackground(whole, whole.tool);
+  return callShownInPlace(whole, whole.tool) || workflowCards(whole, whole.tool) !== undefined || hasMcpAppViews(whole) || callInBackground(whole, whole.tool);
 }
 
 const MAX_ABSORBED_LOOKUPS = 5;
@@ -375,7 +377,7 @@ export function turnRows(
       } else blocks.push({ rows: [row], messageId: run.phase === null ? item.messageId : undefined, pinned, note, group: false });
     }
   });
-  rows.push(...foldedRows(turn, blocks, expansion, { live: live && isLastTurn, inWorkView, final, reasoning, items, states }));
+  rows.push(...foldedRows(turn, blocks, expansion, { live: live && isLastTurn, inWorkView, final, reasoning, items, states, shownIds }));
   const last = turn.assistant.at(-1);
   if (last && !live && !around.footerMovesOn && (last.finish === "stop" || last.error != null)) {
     rows.push({
@@ -419,7 +421,7 @@ function shownInFold(items: readonly Item[], final: MessageShell | undefined, st
     if (part?.kind !== "tool" || isFileChangeTool(part.tool ?? "") || isNavigationTool(part.tool ?? "")) continue;
     const whole = toolPart(part, states);
     const asked = isSettledAsk(whole);
-    const inView = !asked && (callShownInPlace(whole, whole.tool) || hasMcpAppViews(whole));
+    const inView = !asked && (callShownInPlace(whole, whole.tool) || workflowCards(whole, whole.tool) !== undefined || hasMcpAppViews(whole));
     const kept = (asked && (previous === "block" || previous === "asked")) || pageOwners.has(messageId);
     if (!inView && !(kept && renderedPage(whole.tool, whole.state) !== null)) continue;
     shown.add(part.id);
@@ -450,14 +452,14 @@ function groupRows(turnId: string, run: Run, expansion: Expansion, running: bool
 // packages/ui's unifiedRows: which steps a turn shows under its "Worked" line.
 function foldedRows(
   turn: Turn, blocks: readonly { rows: Row[]; messageId?: string; pinned: boolean; note: boolean; group: boolean }[], expansion: Expansion,
-  at: { live: boolean; inWorkView: boolean; final?: MessageShell; reasoning: ReasoningSettings; items: readonly Item[]; states: ToolStates },
+  at: { live: boolean; inWorkView: boolean; final?: MessageShell; reasoning: ReasoningSettings; items: readonly Item[]; states: ToolStates; shownIds: ReadonlySet<string> },
 ): Row[] {
   const everything = blocks.flatMap((block) => block.rows);
   const parts = at.items.flatMap(({ part }) => (part ? [part] : []));
   const worked = parts.some((part) => (part.kind === "tool" && !isSubagentTool(part.tool ?? "")) || part.kind === "reasoning");
   if (!worked || (turn.assistant.length === 1 && isLeadProjection(timelineMessage(turn.assistant[0])))) return everything;
   const key = `fold:${turn.id}`;
-  const fold: Extract<Row, { kind: "fold" }> = { kind: "fold", key, turnId: turn.id, open: expansion.open.has(key), live: at.live, summary: summarizeActivity(parts, at.states), hidden: 0 };
+  const fold: Extract<Row, { kind: "fold" }> = { kind: "fold", key, turnId: turn.id, open: expansion.open.has(key), live: at.live, summary: summarizeActivity(parts.filter(({ id }) => !at.shownIds.has(id)), at.states), hidden: 0 };
   if (fold.open) return [fold, ...everything];
   const closed = expansion.closed?.has(key) === true;
   let notes = 0;
@@ -549,6 +551,7 @@ function toolRow(turnId: string, part: PartShell, depth: number, expansion: Expa
     questionCount,
     subagent,
     mcpApps: apps.length > 0 ? apps : undefined,
+    workflows: isExecuteTool(tool) || tool === WORKFLOW_TOOL ? workflowCards(toolPart(part, states), tool) : undefined,
   };
 }
 

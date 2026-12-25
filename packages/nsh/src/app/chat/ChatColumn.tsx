@@ -1,4 +1,4 @@
-import { cleanup, effect, keymap, platform, untracked, View, windowSize } from "nsh";
+import { cleanup, effect, keymap, platform, untracked, View } from "nsh";
 import type { Accessor, JSX } from "nsh";
 
 import { isMiniChatWindow } from "@/lib/miniChatWindow";
@@ -9,9 +9,7 @@ import { isOperatorChildSession } from "@/lib/sessionOperatorChild";
 import { useSnippetsStore } from "@/stores/useSnippetsStore";
 import { useUIStore } from "@/stores/useUIStore";
 
-import {
-  UNREAD_REPLY_TOP_GAP,
-} from "../../chat/open-position";
+import { UNREAD_REPLY_TOP_GAP } from "../../chat/open-position";
 import type { ChatRequests } from "../composer/chat-requests";
 import { composerRecording } from "../composer/composer-recording";
 import { LeadStrip } from "../lead/lead-strip";
@@ -37,7 +35,7 @@ import { RevertedMessagesStrip } from "../../ui/reverted-messages-strip";
 import { AskOtherModelsDialog } from "../../ui/ask-other-models-dialog";
 import { ComposerSlot } from "../connection/connected-composer-slot";
 import { drawnWidth } from "../../host/view-image";
-import { composerColumnPadding, type FloatingPanelClearance } from "../../ui/composer-floating-panel";
+import type { FloatingPanelClearance } from "../../ui/composer-floating-panel";
 import { ReturnToParentButton } from "../../ui/return-to-parent-button";
 import { SaveProjectPlanDialog } from "../../ui/save-project-plan-dialog";
 import { SnippetQuickCreateDialog } from "../../ui/snippet-quick-create-dialog";
@@ -51,6 +49,7 @@ import { chatPlaceholder } from "./chat-placeholder";
 import { createKeptChats } from "./kept-chats";
 import { createPromptNavigation } from "./prompt-navigation";
 import { createSessionLoadState, keepSavedHistory } from "./saved-history";
+import { ColumnApprovals, columnInset } from "./column-approvals";
 import { createColumnRequests } from "./column-requests";
 import { loadSearchHits } from "./search-hits";
 import { createWorkStatusCard } from "./work-status-card";
@@ -188,7 +187,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
         expandTables={!phoneSurface()}
         filePanelDirectory={() => scope.directory() ?? ""}
         openSession={props.openSession}
-        gutterInsideColumn gutterPx={(width) => composerColumnPadding(Math.min(windowSize().width, phoneSurface() ? 1023 : Infinity), width)}
+        gutterInsideColumn gutterPx={columnInset}
         initialScrollAtEnd={!untracked(entry.hasRememberedPosition)}
         floor={() => chat.composer}
         tailReserve={composerTail.tailInset() + (panelClearance()?.tailReserve ?? 0)}
@@ -198,7 +197,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
         selecting={scope.selecting}
         selectionOf={(unit) => (scope.selecting() ? selection.selectionOf(unit) : null)}
         selectionMenu
-        footer={() => (shown() ? <>{turn.failure()}{column.footer()}</> : null)}
+        footer={() => (shown() ? <><ColumnApprovals scope={scope} rows={store.rows()} testID={part("approvals")} />{turn.failure()}{column.footer()}</> : null)}
       />
     ),
   });
