@@ -1,0 +1,334 @@
+diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/nsh.js
+index a364038..691bcaa 100644
+--- a/crates/nsh-platform-web/web/nsh.js
++++ b/crates/nsh-platform-web/web/nsh.js
+@@ -1087,6 +1087,26 @@ function fillRun(run, text, parts, links) {
+   if (at < text.length) run.append(text.slice(at));
+ }
+ 
++/** What the elements of a run of parts are made of (`fillRun`): a run
++ * with the same key takes them as they are. */
++function partsKey(text, parts, links) {
++  return JSON.stringify([text, parts.map(([from, to, index]) => {
++    const { node, events, address } = links[index];
++    const presses = PRESS_EVENTS.some((e) => events?.has(e));
++    return [from, to, node, presses, presses ? address : null];
++  })]);
++}
++
++/** Names the elements of `run`, made for the same parts, after the links
++ * the text has now. */
++function linkRun(run, parts, links) {
++  [...run.children].forEach((el, i) => {
++    const link = links[parts[i][2]];
++    el._link = link;
++    (link.parts ??= []).push(el);
++  });
++}
++
+ /** The text node and offset of character `offset` of a run. */
+ function runPoint(run, offset) {
+   const walker = document.createTreeWalker(run, NodeFilter.SHOW_TEXT);
+@@ -3664,6 +3684,7 @@ class Player {
+     let delay;
+     try {
+       delay = f(this.wasm);
++      this.settleLayout();
+     } catch (err) {
+       if (err instanceof WebAssembly.RuntimeError) this.trap();
+       throw err;
+@@ -3678,6 +3699,40 @@ class Player {
+     }
+   }
+ 
++  /** Where `el` is, or will be once the scrolls waiting for the end of
++   * this turn of the engine (`settleLayout`) are set. */
++  scrollPlace(el) {
++    const places = (this.scrollPlaces ??= new Map());
++    let place = places.get(el);
++    if (!place) places.set(el, (place = { at: this.scrollAim(el), aim: false, moved: false }));
++    return place;
++  }
++
++  /**
++   * Sets the scrolls the engine's turn (`call`) asked for, then tells where
++   * the carets of the inputs it placed are. Both need the page laid out, and
++   * a turn is several batches: done as they came, the browser laid out again
++   * what each batch had changed so far. Here it does once, for the frame
++   * that shows it. Before anything of the turn that reads or moves a
++   * scroll by another way: a focus, other commands, an animated scroll.
++   */
++  settleLayout() {
++    const places = this.scrollPlaces;
++    if (places?.size) {
++      this.scrollPlaces = null;
++      for (const [el, { at: [x, y], aim, moved }] of places) {
++        if (!moved) continue;
++        el.scrollTo({ left: x, top: y, behavior: "instant" });
++        if (aim) el._aim = [x, y];
++      }
++    }
++    const carets = this.caretsPlaced;
++    if (carets?.size) {
++      this.caretsPlaced = null;
++      for (const el of carets) if (el._field) this.caretMoved(el, el._field);
++    }
++  }
++
+   /** The engine wants a frame (`request_frame`): the native animations
+    * run, or JS asked for one. */
+   requestFrame() {
+@@ -4009,6 +4064,12 @@ class Player {
+   apply(batch) {
+     this.batches = (this.batches ?? 0) + 1;
+     this.measureBatchBaselines(batch);
++    // Where the lists it moves are, before it changes their content: read
++    // later, the offset is one the browser laid out again for.
++    for (const [op, id] of batch) if (op === "sb") {
++      const el = this.view(id);
++      if (el) this.scrollPlace(el);
++    }
+     // Opt in at the initial mount, before the input takes focus or receives text.
+     let decorated;
+     for (const [op, id] of batch) if (op === "idc") (decorated ??= new Set()).add(id);
+@@ -4022,17 +4083,24 @@ class Player {
+     }
+     this.staleValues = null;
+     this.endLayoutAnimation();
+-    if (this.changedStacks.size) this.reconcileStacks();
++    if (this.changedStacks.size) {
++      // A transition pictures the page that comes in.
++      this.settleLayout();
++      this.reconcileStacks();
++    }
+     if (this.removals.length) this.finishRemovals();
+     if (this.readingHosts?.size) this.orderReading();
+     if (this.relating?.size) this.linkRelations();
+     if (this.viewportOverlays) this.syncFloats();
++    if (this.focusing?.size || this.autoFocusing?.size) this.settleLayout();
+     if (this.focusing?.size) {
+       const focusing = this.focusing;
+       this.focusing = null;
+       for (const el of focusing) if (this.view(el._id) === el) this.focusPressable(el);
+     }
+     if (this.autoFocusing?.size) this.focusAppeared();
++    // Outside a turn of the engine nothing settles it later.
++    if (!this.depth) this.settleLayout();
+   }
+ 
+   /** The `autoFocus` inputs the batch put in the page take the focus now,
+@@ -4877,14 +4945,21 @@ class Player {
+   /**
+    * The runs of a text with backgrounds, links or runs of parts: its spans
+    * and their backgrounds. A box and a span of plain text take their new
+-   * place and text (an answer streamed in, a code that becomes a link);
+-   * the spans of links are made again.
++   * place and text (an answer streamed in, a code that becomes a link); the
++   * span of a run of parts takes its new place while its parts stay what
++   * they were (the text wraps elsewhere).
+    */
+   replaceRuns(el, cx, cy, runs, styles, backgrounds, links) {
+-    const boxes = [], old = [];
++    const boxes = [], old = [], same = new Map();
+     for (const child of el.children) {
+       if (child.classList.contains("nsh-run-bg")) boxes.push(child);
+-      else if (child.classList.contains("nsh-run")) old.push(child);
++      else if (child.classList.contains("nsh-run")) {
++        old.push(child);
++        if (!child.firstChild) continue;
++        const key = child._partsKey ?? child.textContent;
++        if (same.has(key)) same.get(key).push(child);
++        else same.set(key, [child]);
++      }
+     }
+     const nodes = [];
+     // Span backgrounds, behind the runs: one box per span and line.
+@@ -4909,16 +4984,23 @@ class Player {
+     // of its `focus:` state, new characters): its new element takes it.
+     const active = document.activeElement;
+     const focused = active?._link && el.contains(active) ? active._link.node : null;
++    // A run takes the span that had its characters, wherever the lines break
++    // now; one of plain text without such a span, the next left over.
++    const keys = runs.map(([, , text, , , parts]) => (parts ? partsKey(text, parts, spans) : text));
++    const taken = keys.map((key) => same.get(key)?.shift());
++    const used = new Set(taken);
++    const spare = old.filter((span) => !span._partsKey && span.firstChild && !used.has(span));
+     runs.forEach(([x, y, text, style, start, parts, after, height, rtl], i) => {
+-      const node = old[i]?.firstChild;
+-      const kept = !parts && node?.nodeType === 3 && !node.nextSibling;
+-      const span = kept ? old[i] : document.createElement("span");
++      const kept = taken[i] ?? (parts ? undefined : spare.shift());
++      const span = kept ?? document.createElement("span");
+       const name = this.styleClass(styles[style]);
+       const className = (name ? `nsh-run ${name}` : "nsh-run") + (rtl ? " nsh-rtl" : "");
+       if (span.className !== className) span.className = className;
+       this.placeRun(span, name, cx + x, cy + y, height);
+       if (!kept) fillRun(span, text, parts, spans);
+-      else if (node.data !== text) node.data = text;
++      else if (parts) linkRun(span, parts, spans);
++      else if (span.firstChild.data !== text) span.firstChild.data = text;
++      span._partsKey = parts ? keys[i] : undefined;
+       // Where its characters are in the text (UTF-16, as JS strings).
+       span._start = start;
+       // Which run it is (attachments' copy texts name it).
+@@ -6929,10 +7011,10 @@ class Player {
+     // one frame each adding to a rounded offset leave the list short of
+     // where the core put it by more than its slack. A list following its
+     // end then takes itself for scrolled up and stops following.
+-    const [x, y] = this.scrollAim(el);
+-    el.scrollLeft = x + dx;
+-    el.scrollTop = y + dy;
+-    el._aim = [x + dx, y + dy];
++    const place = this.scrollPlace(el);
++    place.at = [place.at[0] + dx, place.at[1] + dy];
++    place.aim = place.moved = true;
++    if (!this.depth) this.settleLayout();
+   }
+ 
+   /** Where the core's last `ScrollBy` put `el`, while the browser's offset
+@@ -7698,6 +7780,7 @@ class Player {
+     if (refreshing) el._refreshDismissing = false;
+     else if (was && el._pull > 0) el._refreshDismissing = true;
+     if (!el._pulling) {
++      if (refreshing) this.settleLayout();
+       if (refreshing && el.scrollTop <= 0.5) this.animatePull(el, this.refreshSpace(el));
+       else if (!refreshing && el._pull > 0) this.animatePull(el, 0);
+     }
+@@ -8735,7 +8818,8 @@ class Player {
+     field.style.height = `${h}px`;
+     this.fieldStop(el);
+     // Its text may wrap elsewhere now.
+-    this.caretMoved(el, field);
++    if (this.depth) (this.caretsPlaced ??= new Set()).add(el);
++    else this.caretMoved(el, field);
+   }
+ 
+   // Navigation
+@@ -10429,6 +10513,7 @@ class Player {
+ 
+   op_cmd([, id, name, ...args]) {
+     const el = this.view(id);
++    if (name !== "scrollTo" && name !== "scrollToEnd") this.settleLayout();
+     switch (name) {
+       case "focus":
+         if (el?._field) {
+@@ -13501,9 +13586,11 @@ class Player {
+     if (!animated) {
+       this.endScrollAnimation(el, false);
+       this.stopGlide(el, x, y);
+-      el.scrollTo({ left: x, top: y, behavior: "instant" });
++      (this.scrollPlaces ??= new Map()).set(el, { at: [x, y], aim: false, moved: true });
++      if (!this.depth) this.settleLayout();
+       return;
+     }
++    this.settleLayout();
+     // The animation below ends the scroll it takes over, so the glide
+     // only stops.
+     this.cancelGlide(el);
+diff --git a/crates/nsh-platform-web/web/scroll.test.mjs b/crates/nsh-platform-web/web/scroll.test.mjs
+index 895ae32..d138257 100644
+--- a/crates/nsh-platform-web/web/scroll.test.mjs
++++ b/crates/nsh-platform-web/web/scroll.test.mjs
+@@ -1036,3 +1036,73 @@ test('a field\'s smooth scroll moves until its scrollend, a second one taking th
+   clock += 600;
+   assert.equal(animating(), false, 'no scrollend: its time');
+ });
++
++test('the batches of one turn of the engine scroll a view once, at its end', () => {
++  const { p, el } = scroller();
++  const set = [];
++  const scrollTo = el.scrollTo;
++  el.scrollTo = function (at) { set.push(at.top); scrollTo.call(this, at); };
++  p.call(() => {
++    p.op_cmd(['cmd', 1, 'scrollTo', 0, 40, false]);
++    p.op_cmd(['cmd', 1, 'scrollTo', 0, 300, false]);
++    p.op_sb(['sb', 1, 0, 25]);
++    assert.deepEqual(set, []);
++    return -1;
++  });
++  assert.deepEqual(set, [325]);
++  assert.equal(el._applied, 3);
++  p.call(() => -1);
++  assert.deepEqual(set, [325], 'the next turn scrolls nothing again');
++});
++
++test('a list whose content shrinks above moves from where it was, not from where the browser put it', () => {
++  const { p, el } = scroller();
++  el.scrollTop = 4800;
++  p.measureBatchBaselines = () => {};
++  p.endLayoutAnimation = () => {};
++  p.changedStacks = new Set();
++  p.removals = [];
++  p.op_shrink = () => { el.scrollHeight = 4600; el.scrollTop = Math.min(el.scrollTop, 4400); };
++  p.call(() => { p.apply([['shrink', 1], ['sb', 1, 0, -400]]); return -1; });
++  assert.equal(el.scrollTop, 4400);
++  p.call(() => { p.apply([['shrink', 1], ['sb', 1, 0, -400]]); return -1; });
++  assert.equal(el.scrollTop, 4000);
++});
++
++test('what reads or moves a scroll by another way finds the scrolls of the turn set', () => {
++  const { p, el } = scroller();
++  p.focusPressable = () => { el.focusedAt = el.scrollTop; el.scrollTop = 700; };
++  p.call(() => {
++    p.op_cmd(['cmd', 1, 'scrollTo', 0, 300, false]);
++    p.op_cmd(['cmd', 1, 'focus']);
++    return -1;
++  });
++  assert.equal(el.focusedAt, 300);
++  assert.equal(el.scrollTop, 700, 'the scroll of the focus stays');
++  p.call(() => {
++    p.op_cmd(['cmd', 1, 'scrollTo', 0, 100, false]);
++    p.op_cmd(['cmd', 1, 'scrollTo', 0, 500, true]);
++    return -1;
++  });
++  assert.equal(el._smooth.fromY, 100, 'the animation starts there');
++  p.endScrollAnimation(el, false);
++});
++
++test('an input placed several times in a turn tells its caret once, after the scrolls', () => {
++  const { p, el } = scroller();
++  const seen = [];
++  const field = { classList: { remove() {} }, style: {} };
++  const input = { _id: 4, _field: field, _events: new Set(['onCaretMove']) };
++  p.views.set(4, input);
++  p.fieldStop = () => {};
++  p.caretMoved = (view) => seen.push([view._id, el.scrollTop]);
++  p.call(() => {
++    p.op_ic(['ic', 4, 0, 0, 200, 40]);
++    p.op_cmd(['cmd', 1, 'scrollTo', 0, 300, false]);
++    p.op_ic(['ic', 4, 0, 0, 300, 40]);
++    return -1;
++  });
++  assert.deepEqual(seen, [[4, 300]]);
++  p.op_ic(['ic', 4, 0, 0, 200, 40]);
++  assert.equal(seen.length, 2, 'outside a turn it tells at once');
++});
+diff --git a/crates/nsh-platform-web/web/text-browser.test.mjs b/crates/nsh-platform-web/web/text-browser.test.mjs
+index 1f133d6..2fe8770 100644
+--- a/crates/nsh-platform-web/web/text-browser.test.mjs
++++ b/crates/nsh-platform-web/web/text-browser.test.mjs
+@@ -544,6 +544,24 @@ test('a text with backgrounds and links keeps the spans and boxes that stay', {
+         if (box.style.left !== '9px' || box.style.borderRadius !== '4px') throw Error('box: ' + box.outerHTML);
+         if (now[2].firstChild._link?.node !== 7 || el._links?.length !== 1) throw Error('no link: ' + now[2].outerHTML);
+         if (el.textContent !== 'See retry.ts and more') throw Error('with a link: ' + JSON.stringify(el.textContent));
++        // Narrower, it wraps before the link: a run more, and the link's
++        // elements stay.
++        added = removed = 0;
++        const kept = now[2], part = kept.firstChild;
++        player.call = player.event = () => {};
++        draw([[0, 0, 'Se', 0, 0], [0, 24, 'e ', 0, 2], [48, 24, ...linked.slice(2)], [96, 24, ...rest.slice(2)], last],
++          [[9, 24, 40, 20, 4, 'rgb(1, 2, 3)']], [[7, ['onPress'], 1]]);
++        await settle();
++        if (!kept.isConnected || kept.firstChild !== part || kept.style.top !== '24px') throw Error('link made again: ' + el.innerHTML);
++        if (!part._link?.stop || part.tabIndex !== 0 || el._links[0].parts[0] !== part) throw Error('the link is not the new one');
++        if (el.textContent !== 'See retry.ts and more') throw Error('wrapped: ' + JSON.stringify(el.textContent));
++        // Another link of the same characters does not take over the focus of
++        // this one, and a place to go makes it an a.
++        part.focus();
++        draw([say, linked, rest, last], [mono], [[8, ['onPress'], 1]]);
++        if (kept.isConnected || document.activeElement?._link) throw Error('another link kept: ' + el.innerHTML);
++        draw([say, linked, rest, last], [mono], [[8, ['onPress'], 0, 'https://example.com/']]);
++        if (el.querySelector('a.nsh-link')?.getAttribute('href') !== 'https://example.com/') throw Error('no address: ' + el.innerHTML);
+         // Plain again, and shorter: nothing of the link, the box or the line stays.
+         draw([say, code], null, null);
+         await settle();
