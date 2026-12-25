@@ -28,6 +28,8 @@ PATIENCE = 300
 # A command that usually takes at most QUICK seconds may still pass until PATIENT. On 25 December a test run of 7 GiB stood first for 17
 # minutes, because it never fitted, and 25 others stood behind it for 14 at the median, most of them pairs, types and single tests.
 QUICK, PATIENT = 90, 900
+# GiB that the long ones leave free, so that the next short one starts at once: a pair takes 3.
+LANE = 3
 # Ends of the parts of a command's curve, in seconds since its start.
 PARTS = 2, 5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240, 300, 420, 600, 900, 1200
 # What a running command may still take counts in full for its first seconds and then by a part. On 24 December pairs, tests and type
@@ -77,6 +79,8 @@ def holds_me(unit):
 
 
 class Line:
+    lent = staticmethod(lambda: False)  # Whether this is the second machine, which lets in only what it was asked for.
+
     def __init__(self, build, left, held, used, freeze, stop):
         """`left` in GiB, `held` the GiB of a unit, `used` its processor seconds.
         `freeze` holds a unit where it is, or lets it go on. `stop` ends units."""
@@ -118,8 +122,9 @@ class Line:
         return min(peak, MOST), min(share([row["cores"] for row in rows], 0.5), os.cpu_count() / 2), share([row["at"] for row in rows], 0.9)
 
     def quick(self, kind, size=None):
+        """None if too few of them are known."""
         seconds = [row["seconds"] for row in self.past(kind) if "seconds" in row and row.get("size") == size]
-        return len(seconds) >= ENOUGH and share(seconds, 0.5) <= QUICK
+        return share(seconds, 0.5) <= QUICK if len(seconds) >= ENOUGH else None
 
     def running(self):
         """What the commands that were let in told about themselves. A file without a lock was left by a killed one."""
@@ -246,7 +251,9 @@ class Line:
         def order(ticket):
             name, row = ticket
             late = time.time() - row["since"] > OVERDUE.get(row["rank"], float("inf"))
-            return ORDINARY if late else row["rank"], row["since"], name
+            rank = ORDINARY if late else row["rank"]
+            # Short ones of authors go first. Whatever has waited for PATIENT stands before those that came later, and `turn` keeps room for it.
+            return rank, rank == ORDINARY and not row.get("quick") and time.time() - row["since"] <= PATIENT, row["since"], name
         return sorted(found, key=order)
 
     def turn(self, room, ahead, mine):
@@ -260,7 +267,9 @@ class Line:
             memory, processors = gib - sum(other["need"] for other in first), cores - sum(other["cores"] for other in first)
             # Alone it needs nothing left over for others: open pages can hold the rest for hours. A few always run, whoever keeps the
             # machine busy.
-            starts = not running and memory + TIGHT >= row["need"] or memory >= row["need"] and (
+            # Older kits say nothing about being quick, and of a new kind or size nobody knows.
+            lane = LANE if row.get("quick") is False and row["rank"] != TIP and now - row["since"] <= PATIENT else 0
+            starts = not running and memory + TIGHT >= row["need"] or memory >= row["need"] + lane and (
                 processors >= row["cores"] or running < max(2, os.cpu_count() // 8))
             if starts:
                 gib, cores, running = gib - row["need"], cores - row["cores"], running + 1
@@ -276,8 +285,10 @@ class Line:
             rank = REPLAY
         elif kind in ("tip", "seal"):
             rank = TIP
+        # The second machine lets in what it has room for as such, so there nothing goes first and nothing leaves room.
+        quick = None if self.lent() else rank == ORDINARY and self.quick(kind, size)
         need, cores, settles = self.usual(kind, name, size)  # Only kits from before LATER read `settles`.
-        return dict(kind=kind, place=name, rank=rank, need=need, cores=cores, settles=settles, since=since or time.time(), size=size, quick=self.quick(kind, size))
+        return dict(kind=kind, place=name, rank=rank, need=need, cores=cores, settles=settles, since=since or time.time(), size=size, quick=quick)
 
     def fits(self, kind, name="", promised=()):
         """Whether such a command would start at once, after those that were promised a start."""
@@ -294,6 +305,8 @@ class Line:
         # A pair waits for its bundle and then for its apps. It keeps its turn, or it would go through the whole line twice.
         place.since = getattr(place, "since", None) or time.time()
         mine, waiting, looks = {**self.row(kind, place.name, place.since, getattr(place, "size", {}).get(kind)), "offer": offer}, self.build.Waiting(), []
+        if getattr(place, "background", False) and not self.lent():
+            mine["quick"] = False
         name = f"{mine['rank']}-{place.since:017.3f}-{os.getpid()}"
         self.waiting.mkdir(parents=True, exist_ok=True)
         ticket, part = self.waiting / name, self.waiting / f".{name}"

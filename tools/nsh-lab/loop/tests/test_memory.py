@@ -121,11 +121,11 @@ class MemoryTests(unittest.TestCase):
         self.assertTrue(self.turn(9, 9, big, small))
 
     def test_a_short_command_is_known_by_the_last_of_its_kind_and_size(self):
-        self.assertFalse(self.line.quick("test", 1), "nothing is known yet")
+        self.assertIsNone(self.line.quick("test", 1), "nothing is known yet")
         self.line.history.mkdir(parents=True, exist_ok=True)
         rows = [dict(place=f"p{n}", peak=1, cores=1, at=1, size=size, seconds=seconds) for size, seconds in ((1, 40), (3, 600)) for n in range(5)]
         (self.line.history / "test.json").write_text(json.dumps(rows))
-        self.assertEqual([self.line.row("test", "a", size=size)["quick"] for size in (1, 2, 3)], [True, False, False])
+        self.assertEqual([self.line.row("test", "a", size=size)["quick"] for size in (1, 2, 3)], [True, None, False])
 
     def test_all_that_run_for_a_while_keep_no_more_than_five_together(self):
         rows = [dict(kind="types", need=4, units=[], since=time.time() - 60) for _ in range(8)]
@@ -133,6 +133,59 @@ class MemoryTests(unittest.TestCase):
         self.assertEqual(self.line.still_to_come([*rows, dict(rows[0], past=True)]), 5)
         self.assertEqual(self.line.still_to_come(rows[:3]), 4, "the one that may take most")
         self.assertEqual(self.line.still_to_come([*rows, dict(rows[0], since=time.time())]), 9, "one that has just started counts in full")
+
+    def test_long_ones_leave_room_for_the_next_short_one(self):
+        long, quick = dict(self.row(5), quick=False), dict(self.row(3), quick=True)
+        self.assertFalse(self.turn(7.9, 32, long))
+        self.assertTrue(self.turn(8, 32, long))
+        self.assertTrue(self.turn(3, 32, quick))
+        self.assertTrue(self.turn(8, 32, long, quick), "both start")
+        self.assertTrue(self.turn(5, 32, dict(long, since=time.time() - 901)), "not for ever")
+        self.assertTrue(self.turn(5, 32, dict(long, rank=self.worker.admission.TIP)))
+        self.assertTrue(self.turn(1, 32, long, running=0))
+
+    def test_short_ones_go_first_but_not_the_work_nobody_waits_for(self):
+        self.line.history.mkdir(parents=True, exist_ok=True)
+        rows = [dict(place=f"p{n}", peak=1, cores=1, at=1, size=1, seconds=40) for n in range(5)]
+        (self.line.history / "test.json").write_text(json.dumps(rows))
+        self.assertEqual([self.line.row("test", name, size=1)["quick"] for name in ("chat", "test_ab", "replay_ab", "record_ab")], [True, True, False, False])
+        self.line.waiting.mkdir(parents=True, exist_ok=True)
+        with contextlib.ExitStack() as open_tickets:
+            for name, waited, more in (("a", 600, dict(quick=False)), ("b", 5, dict(quick=True)), ("c", 700, {}), ("d", 1, dict(rank=-1)), ("e", 90, dict(quick=True))):
+                file = open_tickets.enter_context((self.line.waiting / name).open("w"))
+                self.worker.admission.fcntl.flock(file, self.worker.admission.fcntl.LOCK_EX)
+                file.write(json.dumps({**self.row(1, waited=waited), **more}))
+                file.flush()
+            self.assertEqual([name for name, _ in self.line.tickets()], ["d", "e", "b", "c", "a"])
+
+    def test_a_long_one_that_waited_for_15_minutes_goes_before_new_short_ones(self):
+        self.line.waiting.mkdir(parents=True, exist_ok=True)
+        with contextlib.ExitStack() as open_tickets:
+            for name, row in (("long", dict(self.row(7, waited=910), quick=False)), ("record", self.row(8, waited=1300, rank=1)), ("short", dict(self.row(1, waited=5), quick=True))):
+                file = open_tickets.enter_context((self.line.waiting / name).open("w"))
+                self.worker.admission.fcntl.flock(file, self.worker.admission.fcntl.LOCK_EX)
+                file.write(json.dumps(row))
+                file.flush()
+            names, rows = zip(*self.line.tickets())
+        self.assertEqual(names, ("record", "long", "short"))
+        self.assertFalse(self.turn(4, 32, *rows))
+        self.assertTrue(self.turn(16, 32, *rows))
+
+    def test_who_goes_first_and_who_does_not(self):
+        rows = [dict(place=f"p{n}", peak=1, cores=1, at=1, size=None, seconds=20) for n in range(5)]
+        self.line.history.mkdir(parents=True, exist_ok=True)
+        (self.line.history / "types.json").write_text(json.dumps(rows))
+        for more, lent, quick in (({}, False, True), ({"background": True}, False, False), ({}, True, None)):
+            place, kept = SimpleNamespace(name="p", **more), []
+            with mock.patch.object(self.line, "lent", lambda: lent), mock.patch.object(self.line, "reserve", lambda _, row, __: kept.append(row["quick"])):
+                self.assertTrue(self.line.enter("types", place, []))
+            self.assertEqual(kept, [quick])
+        (self.line.history / "recapture.json").write_text(json.dumps([{**row, "seconds": 200} for row in rows]))
+        self.left = 2
+        with self.holder(), mock.patch.object(self.line, "still_to_come", lambda _: 0):
+            self.assertFalse(self.line.fits("recapture"))
+            with mock.patch.object(self.line, "lent", lambda: True):
+                self.assertTrue(self.line.fits("recapture"), "an offer promises what the start then finds")
 
     def test_nobody_passes_a_new_tip(self):
         self.assertFalse(self.turn(4, 9, dict(self.row(6), kind="tip"), self.row(2)))

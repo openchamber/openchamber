@@ -944,6 +944,7 @@ def freeze(name, still):
 
 line = admission.Line(build, lambda: memory_left(), lambda name: unit_memory(name), lambda name: unit_seconds(name),
                       lambda name, still: freeze(name, still), lambda *names: stop_unit(*names))
+line.lent = lambda: MIRRORED.exists()
 
 
 ASKING = []
@@ -1503,6 +1504,7 @@ def ask_clean(name):
                 asked = {**json.loads(path.read_text()), **asked}
             path.unlink()
         holder = Place(WORK / clean_name(place), clean_name(place))
+        holder.background = True
         holder.size, holder.came = {"test": size_of(asked)}, True  # It was promised no room on the second machine.
         try:
             rows = ask_base(place, tip, asked, holder)
