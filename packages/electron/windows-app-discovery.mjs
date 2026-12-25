@@ -264,7 +264,8 @@ export const createWindowsAppDiscovery = ({ run = execFileAsync, getFileIcon, en
       }
       const shell = await runWhere('pwsh.exe') || await runWhere('powershell.exe');
       if (shell) {
-        specs.push({ program: shell, args: ['-NoExit', '-Command', `Set-Location -LiteralPath ${JSON.stringify(projectPath)}`], shellStart: true });
+        // PowerShell expands `$` in a double-quoted path.
+        specs.push({ program: shell, args: ['-NoExit', '-Command', `Set-Location -LiteralPath '${projectPath.replaceAll("'", "''")}'`], shellStart: true });
       }
       const commandPrompt = env.ComSpec || await runWhere('cmd.exe');
       if (commandPrompt) {
