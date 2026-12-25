@@ -95,6 +95,7 @@ if (app && args.includes("--microphone")) {
     const [main] = await windows();
     const second = await opened(["File", "New Window"]);
     await app.find((element) => element.window === second && composer(element), { timeout: 20_000, what: "The composer of the new window" });
+    await app.find((element) => element.window === second && element.label === "Chats", { what: "The section Chats of the new window" });
     await open(CHATS[1], second);
     if (model) await ask("Reply with only the word pineapple", /pineapple/i, second);
     await app.picture(join(out, "second-window-chat.jpg"), second);

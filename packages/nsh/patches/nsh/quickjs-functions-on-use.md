@@ -5,6 +5,7 @@ QuickJS made every function of a module when it read the module's bytecode. The 
 A chunk of `chunks.nshc` is now mapped from the file (`map_file` in `nsh-engine`), not copied. QuickJS gets such bytecode with the flag `JS_READ_OBJ_STAYS` and passes over each function inside another one. In the constant pool a `JS_TAG_UNINITIALIZED` value with its offset takes its place. `js_read_function` reads the function before the first instruction that uses it, and leaves the functions inside that one unread in turn. All functions of a chunk share its table of names (`JSUnreadCode`), freed with the last one.
 
 - The mapped pages belong to the file, so macOS does not count them in the app's footprint and can drop them.
+- A file is mapped once: each window of `js-instances.patch` reads the bundle again and gets the same mapping. Each used to add one of 39 MB that stayed after the window closed.
 - The mapping holds the file that was open at start, so an app replaced while it runs keeps its own code. A mapped file on macOS also keeps its bytes when it is cut short or written over in place. On Linux it does not, and a late read would run whatever is there, so only macOS maps the file.
 - Elsewhere, and for bytecode given in memory, everything is read at once as before.
 - Damaged bytecode is still refused when the chunk is read: its checksum covers the whole chunk.

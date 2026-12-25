@@ -1,8 +1,8 @@
 diff --git a/crates/nsh-engine/src/lib.rs b/crates/nsh-engine/src/lib.rs
-index 5354418..da55bcd 100644
+index 5354418..651daae 100644
 --- a/crates/nsh-engine/src/lib.rs
 +++ b/crates/nsh-engine/src/lib.rs
-@@ -435,14 +435,66 @@ pub enum BundleCode {
+@@ -435,14 +435,82 @@ pub enum BundleCode {
  #[derive(Debug, Clone)]
  pub struct StoredCode {
      file: Arc<std::sync::Mutex<std::fs::File>>,
@@ -13,10 +13,13 @@ index 5354418..da55bcd 100644
  
 +/// `file` in memory for the life of the process. Its pages are the file's: the
 +/// system drops and reads them as it needs, and they are no memory of the app.
++/// Each instance of the app reads its bundle again and gets the same mapping.
 +/// `None` where that does not work.
 +#[cfg(target_os = "macos")]
 +fn map_file(file: &std::fs::File, size: u64) -> Option<&'static [u8]> {
-+    use std::{ffi::c_void, os::fd::AsRawFd};
++    use std::{ffi::c_void, os::fd::AsRawFd, os::unix::fs::MetadataExt, sync::Mutex};
++    type Mapped = Option<([i64; 4], &'static [u8])>;
++    static LAST: Mutex<Mapped> = Mutex::new(None);
 +    unsafe extern "C" {
 +        fn mmap(
 +            at: *mut c_void,
@@ -30,6 +33,17 @@ index 5354418..da55bcd 100644
 +    const PROT_READ: i32 = 1;
 +    const MAP_PRIVATE: i32 = 2;
 +    let len = usize::try_from(size).ok().filter(|len| *len > 0)?;
++    let of = file.metadata().ok()?;
++    let id = [
++        of.dev() as i64,
++        of.ino() as i64,
++        of.mtime(),
++        of.mtime_nsec(),
++    ];
++    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
++    if let Some((_, mapped)) = last.filter(|(was, mapped)| *was == id && mapped.len() == len) {
++        return Some(mapped);
++    }
 +    // SAFETY: a new read-only mapping of an open file; MAP_FAILED is -1.
 +    let at = unsafe {
 +        mmap(
@@ -46,7 +60,9 @@ index 5354418..da55bcd 100644
 +    }
 +    // SAFETY: `len` bytes that are never unmapped. macOS keeps them as they were
 +    // when the file is cut short or written over; Linux does not.
-+    Some(unsafe { std::slice::from_raw_parts(at as *const u8, len) })
++    let mapped = unsafe { std::slice::from_raw_parts(at as *const u8, len) };
++    *last = Some((id, mapped));
++    Some(mapped)
 +}
 +
 +#[cfg(not(target_os = "macos"))]
@@ -70,7 +86,7 @@ index 5354418..da55bcd 100644
          let mut file = self
              .file
              .lock()
-@@ -450,7 +502,7 @@ impl StoredCode {
+@@ -450,7 +518,7 @@ impl StoredCode {
          file.seek(SeekFrom::Start(self.offset))?;
          let mut bytes = vec![0; usize::try_from(self.len).map_err(io::Error::other)?];
          file.read_exact(&mut bytes)?;
@@ -79,7 +95,7 @@ index 5354418..da55bcd 100644
      }
  }
  
-@@ -663,8 +715,10 @@ impl Bundle {
+@@ -663,8 +731,10 @@ impl Bundle {
                      let stem = id.strip_suffix(".js")?;
                      (!stem.is_empty()
                          && !stem.starts_with('.')
@@ -92,7 +108,7 @@ index 5354418..da55bcd 100644
                  }) else {
                      return Err(io::Error::other("app.json: invalid chunk id"));
                  };
-@@ -681,6 +735,7 @@ impl Bundle {
+@@ -681,6 +751,7 @@ impl Bundle {
              // One open file: an app replaced while it runs keeps its own code.
              let file = std::fs::File::open(path.with_file_name("chunks.nshc"))?;
              let size = file.metadata()?.len();
@@ -100,7 +116,7 @@ index 5354418..da55bcd 100644
              let file = Arc::new(std::sync::Mutex::new(file));
              let mut offset = 0;
              let mut stored = Vec::with_capacity(chunks.len());
-@@ -692,6 +747,7 @@ impl Bundle {
+@@ -692,6 +763,7 @@ impl Bundle {
                          id,
                          StoredCode {
                              file: file.clone(),
@@ -108,7 +124,7 @@ index 5354418..da55bcd 100644
                              offset,
                              len,
                          },
-@@ -6802,7 +6858,8 @@ mod autorelease_pool_tests {
+@@ -6802,7 +6874,8 @@ mod autorelease_pool_tests {
              size: Size<Points>,
              intrinsic_snap: bool,
          ) -> TextLayout {
@@ -118,7 +134,7 @@ index 5354418..da55bcd 100644
          }
      }
  
-@@ -7335,7 +7392,7 @@ mount(App);
+@@ -7335,7 +7408,7 @@ mount(App);
              super::BundleCode::Stored(code) => code.read().unwrap(),
              _ => panic!("not stored"),
          };
@@ -201,10 +217,10 @@ index a1fc22e..5f837e4 100644
      fn only_chunk_names_are_asked_for() {
          let host = Host::new().unwrap();
 diff --git a/crates/nsh-js/src/host.rs b/crates/nsh-js/src/host.rs
-index 2754cfc..0dfa1b4 100644
+index b8eeb9d..930b344 100644
 --- a/crates/nsh-js/src/host.rs
 +++ b/crates/nsh-js/src/host.rs
-@@ -526,13 +526,14 @@ impl Host {
+@@ -549,13 +549,14 @@ impl Host {
      /// As [`Host::eval_bytecode`]: bytecode from this QuickJS build, from a
      /// trusted source (QuickJS does not validate it).
      pub unsafe fn add_chunk_bytecode(&self, id: &str, bytecode: Vec<u8>) {
@@ -221,7 +237,7 @@ index 2754cfc..0dfa1b4 100644
      ///
      /// # Safety
      ///
-@@ -540,7 +541,7 @@ impl Host {
+@@ -563,7 +564,7 @@ impl Host {
      pub unsafe fn add_chunk_stored(
          &self,
          id: &str,
