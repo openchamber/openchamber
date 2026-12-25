@@ -30,9 +30,10 @@ PATIENCE = 300
 QUICK, PATIENT = 90, 900
 # GiB that the long ones leave free, so that the next short one starts at once: a pair takes 3.
 LANE = 3
-# An author's command does so, and stands behind the short ones, for this long; records, replays, clean-base runs in the background and
+# An author's command and a replay do so, and stand behind the short ones, for this long; records, clean-base runs in the background and
 # tickets of older kits for PATIENT. The time counts from the command's first request. With PATIENT for all, on 25 December, compiles of
 # the engine's Rust, which take 100 s, waited for 11 minutes at the median and made up 45% of all waiting, short commands 10 seconds each.
+# Replays had PATIENT until that evening: each stood for all of its 15 minutes, 904 s at the median, and the oldest was 52 minutes behind.
 YIELD = 240
 # Ends of the parts of a command's curve, in seconds since its start.
 PARTS = 2, 5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240, 300, 420, 600, 900, 1200
@@ -294,7 +295,7 @@ class Line:
         quick = None if self.lent() else rank == ORDINARY and self.quick(kind, size)
         need, cores, settles = self.usual(kind, name, size)  # Only kits from before LATER read `settles`.
         return dict(kind=kind, place=name, rank=rank, need=need, cores=cores, settles=settles, since=since or time.time(), size=size, quick=quick,
-                    yields=YIELD if rank == ORDINARY else PATIENT)
+                    yields=YIELD if rank in (ORDINARY, REPLAY) else PATIENT)
 
     def fits(self, kind, name="", promised=()):
         """Whether such a command would start at once, after those that were promised a start."""

@@ -212,9 +212,9 @@ class MemoryTests(unittest.TestCase):
         self.assertFalse(self.turn(7, 32, old))
         self.assertTrue(self.turn(7, 32, old, short))
 
-    def test_only_commands_of_authors_yield_for_less(self):
+    def test_commands_of_authors_and_replays_yield_for_less(self):
         admission = self.worker.admission
-        for name, yields in (("chat", admission.YIELD), ("replay_ab", admission.PATIENT), ("record_ab", admission.PATIENT)):
+        for name, yields in (("chat", admission.YIELD), ("replay_ab", admission.YIELD), ("record_ab", admission.PATIENT)):
             row = dict(self.line.row("test", name, since=time.time() - 300, size=3), quick=False, need=8)
             self.assertEqual((row["yields"], self.turn(8, 32, row)), (yields, yields == admission.YIELD), name)
 
