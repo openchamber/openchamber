@@ -29,6 +29,13 @@ describe("PermissionCard", () => {
     });
   }
 
+  for (const { width, height } of [{ width: 1024, height: 36 }, { width: 1025, height: 26 }]) {
+    test(`touch at ${width} px gives the answers React's height`, async () => {
+      const app = await openUnit("permission-card", { platform: "ios", width, height: 900 });
+      expect(app.layout(`id:${states[0].id}-actions-once`)?.height).toBe(height);
+    });
+  }
+
   test("shows React's texts", async () => {
     const app = await openUnit("permission-card");
     expectReactTexts(app, reactLight.nodes);

@@ -13,6 +13,7 @@ import { PermissionActions, PermissionRequestContent, type PermissionShortcutHin
 import { permissionContentOf } from "./permission-content";
 import { getPermissionToolPresentation } from "./permission-tool-presentation";
 import { ScrollableOverlay } from "./scrollable-overlay";
+import { META_TEXT } from "./tool-row-text";
 import { TooltipContent } from "./tooltip";
 
 export type PermissionDockProps = {
@@ -121,19 +122,19 @@ export function PermissionDock(props: PermissionDockProps) {
                   onPress={() => collapsed.set(!collapsed())}
                   accessibilityState={{ expanded: !collapsed() }}
                   accessibilityLabel={toggleLabel()}
-                  class="flex min-w-0 flex-1 flex-row items-center gap-2 text-start text-muted-foreground transition-colors hover:text-foreground"
+                  class="flex min-w-0 flex-1 flex-row items-center gap-2 max-[1025px]:pointer-coarse:min-h-9 text-start text-muted-foreground transition-colors hover:text-foreground"
                   tooltip={<TooltipContent side="top" sideOffset={6}><Text>{toggleLabel()}</Text></TooltipContent>}
                 >
                   <Icon name="question" class="size-3.5 shrink-0 text-status-warning" />
                   <Icon name={collapsed() ? "arrow-up-s" : "arrow-down-s"} class="size-4 shrink-0" />
-                  <Text testID={id("title")} class="text-[13.5px] leading-[20px] min-w-0 truncate text-foreground">{title()}</Text>
+                  <Text testID={id("title")} class="text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] min-w-0 shrink truncate text-foreground">{title()}</Text>
                   <If when={props.isFromSubagent?.(permission().sessionID) ?? false}>
-                    <Text testID={id("subagent")} class="text-[12px] leading-[17px] shrink-0 rounded bg-foreground/5 px-1.5 py-0.5 text-muted-foreground">
+                    <Text testID={id("subagent")} class="text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] shrink-0 rounded bg-foreground/5 px-1.5 py-0.5 text-muted-foreground">
                       {t("chat.questionCard.fromSubagent")}
                     </Text>
                   </If>
                   <If when={permissions().length > 1}>
-                    <Text testID={id("progress")} class="text-[12px] leading-[17px] shrink-0 tabular-nums text-muted-foreground">
+                    <Text testID={id("progress")} class="text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] shrink-0 tabular-nums text-muted-foreground">
                       {t("chat.formDock.progress", { current: String(currentIndex() + 1), total: String(permissions().length) })}
                     </Text>
                   </If>
@@ -150,7 +151,7 @@ export function PermissionDock(props: PermissionDockProps) {
                             accessibilityState={{ selected: index() === currentIndex() }}
                             accessibilityLabel={label()}
                             onPress={() => selectedId.set(entry().id)}
-                            class="flex size-4 items-center justify-center"
+                            class="flex size-4 items-center justify-center max-[1025px]:pointer-coarse:size-9"
                             tooltip={<TooltipContent side="top" sideOffset={6}><Text>{label()}</Text></TooltipContent>}
                           >
                             <View class={cx("size-1.5 rounded-full transition-colors", index() === currentIndex() ? "bg-primary" : "bg-foreground/15")} />
@@ -162,7 +163,7 @@ export function PermissionDock(props: PermissionDockProps) {
                 </If>
                 <View testID={id("tool")} class="flex shrink-0 flex-row items-center gap-1.5 text-muted-foreground">
                   {tool().icon}
-                  <Text class="text-[12.5px] leading-[18px] font-medium">{tool().name}</Text>
+                  <Text class={cx(META_TEXT, "font-medium")}>{tool().name}</Text>
                 </View>
               </>
             )}

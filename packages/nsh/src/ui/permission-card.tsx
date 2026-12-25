@@ -1,4 +1,4 @@
-import { cleanup, signal, Text, View } from "nsh";
+import { cleanup, platform, signal, Text, View, windowSize } from "nsh";
 import type { InputRef, JSX, TextStyle } from "nsh";
 import { z } from "zod";
 
@@ -18,6 +18,7 @@ import { Icon } from "./icon";
 import { FIELD_SURFACE, FieldEdges, Input } from "./input/input";
 import { getPermissionToolPresentation, getToolDisplayName } from "./permission-tool-presentation";
 import { ScrollableOverlay } from "./scrollable-overlay";
+import { META_TEXT } from "./tool-row-text";
 
 export type PermissionTarget = { value: string; isPath: boolean; file?: string; labelKey?: I18nKey };
 
@@ -69,9 +70,9 @@ export type PermissionCardProps = {
   testID?: string;
 };
 
-const META = "text-[12.5px] leading-[18px]";
 const CODE_BLOCK = "rounded-[4px] p-2";
-const CODE_TEXT: TextStyle = { fontSize: 12.5, lineHeight: 20 };
+const touchIdiom = platform.idiom === "phone" || platform.idiom === "pad";
+const codeText = (): TextStyle => ({ fontSize: touchIdiom && windowSize().width < 1025 ? 14 : 12.5, lineHeight: 20 });
 const TOOL_SURFACE = "rounded-xl border border-edge-muted bg-transparent p-1";
 
 const SAFETY_KIND_LABEL_KEYS = new Map<string, I18nKey>([
@@ -119,7 +120,7 @@ function BashBlock(props: { code: string; class?: string; testID?: string }) {
       useScrollShadow
       scrollShadowSize={16}
     >
-      <HighlightedCode language="bash" code={props.code} class={cx(CODE_BLOCK, "bg-transparent")} codeStyle={CODE_TEXT} wrap />
+      <HighlightedCode language="bash" code={props.code} class={cx(CODE_BLOCK, "bg-transparent")} codeStyle={codeText()} wrap />
     </ScrollableOverlay>
   );
 }
@@ -127,7 +128,7 @@ function BashBlock(props: { code: string; class?: string; testID?: string }) {
 function Labelled(props: { label: string; children?: JSX.Element; class?: string }) {
   return (
     <View class={cx("mb-2", props.class)}>
-      <Text class={cx(META, "mb-1 text-muted-foreground")}>{props.label}</Text>
+      <Text class={cx(META_TEXT, "mb-1 text-muted-foreground")}>{props.label}</Text>
       {props.children}
     </View>
   );
@@ -145,11 +146,11 @@ function MetadataDetails(props: { metadata: Metadata; testID?: string }) {
         class="flex-row items-center gap-1 text-muted-foreground hover:text-foreground"
       >
         <Icon name="arrow-right-s" class={cx("size-3.5 transition-transform", open() ? "rotate-90 rtl:-rotate-90" : null)} />
-        <Text class={META}>{t("chat.permissionCard.showDetails")}</Text>
+        <Text class={META_TEXT}>{t("chat.permissionCard.showDetails")}</Text>
       </View>
       {open() ? (
         <ScrollableOverlay outerClass="mt-1 max-h-32">
-          <Text class={cx(META, "rounded bg-muted/30 px-2 py-1 font-mono")} style={{ writingDirection: "ltr" }}>
+          <Text class={cx(META_TEXT, "rounded bg-muted/30 px-2 py-1 font-mono")} style={{ writingDirection: "ltr" }}>
             {JSON.stringify(props.metadata, null, 2)}
           </Text>
         </ScrollableOverlay>
@@ -195,15 +196,15 @@ export function PermissionRequestContent(props: PermissionRequestContentProps) {
         const timeout = getMetaNum(metadata, "timeout");
         return (
           <>
-            {description ? <Text testID={part(props.testID, "description")} class={cx(META, "mb-2 text-muted-foreground")}>{description}</Text> : null}
+            {description ? <Text testID={part(props.testID, "description")} class={cx(META_TEXT, "mb-2 text-muted-foreground")}>{description}</Text> : null}
             {workingDir ? (
               <View testID={part(props.testID, "working-directory")} class="mb-2 flex-row flex-wrap items-center gap-x-[3.25px]">
-                <Text class={cx(META, "font-semibold text-muted-foreground")}>{t("chat.permissionCard.workingDirectory")}</Text>
-                <Text class={cx(META, "-my-[0.5px] rounded bg-muted/30 px-1 py-[0.5px] font-mono text-muted-foreground")}>{workingDir}</Text>
+                <Text class={cx(META_TEXT, "font-semibold text-muted-foreground")}>{t("chat.permissionCard.workingDirectory")}</Text>
+                <Text class={cx(META_TEXT, "-my-[0.5px] rounded bg-muted/30 px-1 py-[0.5px] font-mono text-muted-foreground")}>{workingDir}</Text>
               </View>
             ) : null}
             {timeout ? (
-              <Text testID={part(props.testID, "timeout")} class={cx(META, "mb-2 text-muted-foreground")}>
+              <Text testID={part(props.testID, "timeout")} class={cx(META_TEXT, "mb-2 text-muted-foreground")}>
                 <Text class="font-semibold">{t("chat.permissionCard.timeout")}</Text>
                 {` ${timeout}ms`}
               </Text>
@@ -219,7 +220,7 @@ export function PermissionRequestContent(props: PermissionRequestContentProps) {
         const replaceAll = getMetaBool(metadata, "replace_all") || getMetaBool(metadata, "replaceAll");
         return (
           <>
-            {replaceAll ? <Text testID={part(props.testID, "replace-all")} class={cx(META, "mb-2 font-semibold text-muted-foreground")}>{t("chat.permissionCard.replaceAll")}</Text> : null}
+            {replaceAll ? <Text testID={part(props.testID, "replace-all")} class={cx(META_TEXT, "mb-2 font-semibold text-muted-foreground")}>{t("chat.permissionCard.replaceAll")}</Text> : null}
             {changes ? (
               <ScrollableOverlay frameTestID={part(props.testID, "diff")} outerClass="max-h-[480px]" class={TOOL_SURFACE}>
                 <DiffPreview diff={changes} filePath={filePath} />
@@ -249,27 +250,27 @@ export function PermissionRequestContent(props: PermissionRequestContentProps) {
             {url ? (
               <Labelled label={t("chat.permissionCard.request")}>
                 <View testID={part(props.testID, "request")} class="flex-row items-center gap-2">
-                  <Text class={cx(META, "rounded bg-primary/20 px-1.5 py-0.5 font-semibold text-primary")}>{method}</Text>
-                  <Text class={cx(META, "flex-1 rounded bg-muted/30 px-2 py-1 font-mono")}>{url}</Text>
+                  <Text class={cx(META_TEXT, "rounded bg-primary/20 px-1.5 py-0.5 font-semibold text-primary")}>{method}</Text>
+                  <Text class={cx(META_TEXT, "flex-1 rounded bg-muted/30 px-2 py-1 font-mono")}>{url}</Text>
                 </View>
               </Labelled>
             ) : null}
             {headers.success && Object.keys(headers.data).length > 0 ? (
               <Labelled label={t("chat.permissionCard.headers")}>
                 <ScrollableOverlay outerClass="max-h-24">
-                  <HighlightedCode language="json" code={JSON.stringify(headers.data, null, 2)} class={cx(CODE_BLOCK, "bg-muted/30")} codeStyle={CODE_TEXT} wrap />
+                  <HighlightedCode language="json" code={JSON.stringify(headers.data, null, 2)} class={cx(CODE_BLOCK, "bg-muted/30")} codeStyle={codeText()} wrap />
                 </ScrollableOverlay>
               </Labelled>
             ) : null}
             {body ? (
               <Labelled label={t("chat.permissionCard.body")}>
                 <ScrollableOverlay outerClass="max-h-32">
-                  <HighlightedCode language="text" code={body} class={cx(CODE_BLOCK, "bg-muted/30")} codeStyle={CODE_TEXT} wrap />
+                  <HighlightedCode language="text" code={body} class={cx(CODE_BLOCK, "bg-muted/30")} codeStyle={codeText()} wrap />
                 </ScrollableOverlay>
               </Labelled>
             ) : null}
             {timeout || format ? (
-              <Text testID={part(props.testID, "fetch-options")} class={cx(META, "text-muted-foreground")}>
+              <Text testID={part(props.testID, "fetch-options")} class={cx(META_TEXT, "text-muted-foreground")}>
                 {[timeout ? `Timeout: ${timeout}ms` : "", format ? `Response format: ${format}` : ""].filter(Boolean).join(" • ")}
               </Text>
             ) : null}
@@ -280,12 +281,12 @@ export function PermissionRequestContent(props: PermissionRequestContentProps) {
       const description = getMeta(metadata, "description");
       return (
         <>
-          {description ? <Text testID={part(props.testID, "description")} class={cx(META, "mb-2 text-muted-foreground")}>{description}</Text> : null}
+          {description ? <Text testID={part(props.testID, "description")} class={cx(META_TEXT, "mb-2 text-muted-foreground")}>{description}</Text> : null}
           {!genericContent && props.sourceCommand ? <BashBlock code={props.sourceCommand} class="mb-2" testID={part(props.testID, "command")} /> : null}
           {genericContent ? (
             <Labelled label={t("chat.permissionCard.action")}>
               <ScrollableOverlay outerClass="max-h-32">
-                <Text testID={part(props.testID, "action")} class={cx(META, "rounded bg-muted/30 px-2 py-1 font-mono")} style={{ writingDirection: "ltr" }}>{genericContent}</Text>
+                <Text testID={part(props.testID, "action")} class={cx(META_TEXT, "rounded bg-muted/30 px-2 py-1 font-mono")} style={{ writingDirection: "ltr" }}>{genericContent}</Text>
               </ScrollableOverlay>
             </Labelled>
           ) : null}
@@ -301,17 +302,17 @@ export function PermissionRequestContent(props: PermissionRequestContentProps) {
         {held ? (
           <View testID={part(props.testID, "held")} class="flex-row items-start gap-2 border-b border-edge-muted px-2 py-1.5 text-status-warning">
             <Icon name="shield-keyhole" class="mt-0.5 h-3.5 w-3.5 flex-shrink-0" />
-            <Text class={cx(META, "text-status-warning")}>
+            <Text class={cx(META_TEXT, "text-status-warning")}>
               {`${t("chat.permissionCard.heldBySafetyNet")}${held.kind ? ` · ${translate(safetyKindLabelKey(held.kind))}` : ""}`}
             </Text>
           </View>
         ) : null}
         <View testID={part(props.testID, "body")} class="px-2 py-2">
           {permission.message && !held ? (
-            <Text testID={part(props.testID, "message")} class={cx(META, "mb-2 text-foreground/80")}>{permission.message}</Text>
+            <Text testID={part(props.testID, "message")} class={cx(META_TEXT, "mb-2 text-foreground/80")}>{permission.message}</Text>
           ) : null}
           <View class="mb-2">
-            <Text testID={part(props.testID, "summary")} class={cx(META, "font-medium text-foreground")}>
+            <Text testID={part(props.testID, "summary")} class={cx(META_TEXT, "font-medium text-foreground")}>
               {summary.tool ? translate(summary.titleKey, { tool: summary.tool }) : translate(summary.titleKey)}
               {summary.scope ? (
                 <Text class="font-normal text-muted-foreground">{` ${t("chat.permissionCard.summary.inPath", { path: displayPath(summary.scope) })}`}</Text>
@@ -320,7 +321,7 @@ export function PermissionRequestContent(props: PermissionRequestContentProps) {
             {targets.length > 0 ? (
               <View class="mt-1 gap-0.5">
                 {targets.map((target, index) => (
-                  <Text testID={part(props.testID, `target-${index}`)} class={cx(META, "font-mono")}>
+                  <Text testID={part(props.testID, `target-${index}`)} class={cx(META_TEXT, "font-mono")}>
                     {target.labelKey ? (
                       <Text class="font-sans text-foreground">{translate(target.labelKey)}</Text>
                     ) : target.file ? (
@@ -354,18 +355,18 @@ const alwaysLabelOf = (patterns: readonly string[]): AlwaysLabel => {
   };
 };
 
-const INLINE_ROW = "min-h-[32px] w-full flex-row items-center gap-1.5 rounded px-3 py-1.5 disabled:opacity-50 sm:min-h-0 sm:w-auto sm:gap-1 sm:px-2 sm:py-1 transition-all";
+const INLINE_ROW = "min-h-[32px] w-full flex-row items-center gap-1.5 rounded px-3 py-1.5 disabled:opacity-50 sm:min-h-0 sm:w-auto sm:gap-1 sm:px-2 sm:py-1 max-[1025px]:pointer-coarse:min-h-9 max-[1025px]:pointer-coarse:min-w-9 transition-all";
 const INLINE_ICON = "h-3.5 w-3.5 flex-shrink-0 sm:h-3 sm:w-3";
 
 function DenyNote(props: Pick<PermissionActionsProps, "denyReason" | "onDenyReasonChange" | "onNoteFocusChange" | "testID"> & { disabled: boolean; autoFocus: boolean; inputRef: (node: InputRef) => void }) {
   let input: InputRef | undefined;
   cleanup(() => props.onNoteFocusChange?.(false));
   return (
-    <View testID={part(props.testID, "note")} class={cx(FIELD_SURFACE, "h-[30px] w-full rounded-[9px]", props.disabled && "opacity-50")}>
+    <View testID={part(props.testID, "note")} class={cx(FIELD_SURFACE, "h-[30px] w-full rounded-[9px] max-[1025px]:pointer-coarse:h-9", props.disabled && "opacity-50")}>
       <Input
         bare
-        class="h-[30px] rounded-[9px] opacity-100"
-        inputClass="h-[18px] text-[12.5px]"
+        class="h-[30px] rounded-[9px] opacity-100 max-[1025px]:pointer-coarse:h-9"
+        inputClass="h-[18px] text-[12.5px] max-[1025px]:pointer-coarse:h-[23px] max-[1025px]:pointer-coarse:text-[16px]"
         testID={part(props.testID, "note-field")}
         inputRef={(node) => {
           input = node;
@@ -440,7 +441,7 @@ export function PermissionActions(props: PermissionActionsProps) {
       return shortcut ? <Text testID={part(props.testID, `${name}-shortcut`)} class="ms-1 hidden text-[12px] leading-[17px] opacity-60 max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] sm:flex">{shortcut}</Text> : null;
     };
     const reason = props.offline ? (
-      <Text testID={part(props.testID, "offline")} class={cx(META, "text-muted-foreground")}>{t("connection.unavailable.reconnectToSubmit")}</Text>
+      <Text testID={part(props.testID, "offline")} class={cx(META_TEXT, "text-muted-foreground")}>{t("connection.unavailable.reconnectToSubmit")}</Text>
     ) : null;
 
     if (props.variant === "dock") {
@@ -494,15 +495,15 @@ export function PermissionActions(props: PermissionActionsProps) {
         {reason}
         {noteInput}
         {row("once", "once", "bg-status-success/10 text-status-success hover:bg-status-success/20",
-          "check", <Text class={cx(META, "font-medium text-status-success")}>{t("chat.permissionCard.allowOnce")}</Text>, hint("permission_allow_once", "once"))}
+          "check", <Text class={cx(META_TEXT, "font-medium text-status-success")}>{t("chat.permissionCard.allowOnce")}</Text>, hint("permission_allow_once", "once"))}
         {canSave
           ? row("always", "always", "bg-muted/50 text-muted-foreground hover:bg-muted/70",
-            "time", <View class="max-w-[180px]"><Text class={cx(META, "truncate font-medium text-muted-foreground")}>{always.label}</Text></View>,
+            "time", <View class="max-w-[180px]"><Text class={cx(META_TEXT, "truncate font-medium text-muted-foreground")}>{always.label}</Text></View>,
             !hasSave ? hint("permission_allow_always", "always") : null, always.full)
           : null}
         <View class="flex-row items-center gap-1.5">
           {row("deny", "reject", "shrink bg-status-error/10 text-status-error hover:bg-status-error/20",
-            "close", <Text class={cx(META, "font-medium text-status-error")}>{t("chat.permissionCard.deny")}</Text>, hint("permission_deny", "deny"))}
+            "close", <Text class={cx(META_TEXT, "font-medium text-status-error")}>{t("chat.permissionCard.deny")}</Text>, hint("permission_deny", "deny"))}
           {noteButton}
         </View>
         {props.isResponding ? (
@@ -536,16 +537,16 @@ export function PermissionCard(props: PermissionCardProps) {
             <View testID={part(props.testID, "header")} class="flex-row items-center justify-between border-b border-edge-muted bg-muted/5 px-2 py-1.5">
               <View class="flex-row items-center gap-2">
                 <Icon name="question" class="h-3.5 w-3.5 text-status-warning" />
-                <Text testID={part(props.testID, "title")} class={cx(META, "font-medium text-muted-foreground")}>{t("chat.permissionCard.title")}</Text>
+                <Text testID={part(props.testID, "title")} class={cx(META_TEXT, "font-medium text-muted-foreground")}>{t("chat.permissionCard.title")}</Text>
                 {props.isFromSubagent ? (
-                  <Text testID={part(props.testID, "subagent")} class="rounded bg-foreground/5 px-1.5 py-0.5 text-[12px] leading-[17px] text-muted-foreground">
+                  <Text testID={part(props.testID, "subagent")} class="rounded bg-foreground/5 px-1.5 py-0.5 text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">
                     {t("chat.questionCard.fromSubagent")}
                   </Text>
                 ) : null}
               </View>
               <View class="flex-row items-center gap-1.5">
                 {tool.icon}
-                <Text testID={part(props.testID, "tool")} class={cx(META, "font-medium text-muted-foreground")}>{tool.name}</Text>
+                <Text testID={part(props.testID, "tool")} class={cx(META_TEXT, "font-medium text-muted-foreground")}>{tool.name}</Text>
               </View>
             </View>
             <PermissionRequestContent permission={props.permission} {...props.content} testID={part(props.testID, "content")} />

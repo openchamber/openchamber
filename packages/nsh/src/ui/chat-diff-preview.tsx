@@ -5,6 +5,7 @@ import type { HighlightedLinesResult } from "@/components/code/useHighlightedLin
 
 import { t } from "../lib/i18n";
 import { parseDiffToUnified } from "./tool-renderers";
+import { TOOL_SURFACE_META_TEXT } from "./tool-row-text";
 
 type UnifiedDiff = ReturnType<typeof ReactToolRenderers.parseDiffToUnified>;
 type DiffLine = UnifiedDiff[number]["lines"][number];
@@ -19,8 +20,8 @@ type PreviewProps = {
 export type DiffPreviewProps = PreviewProps & { diff: string };
 export type WritePreviewProps = PreviewProps & { content: string };
 
-const HEADER = "bg-muted/20 px-2 py-1 text-[12.5px] leading-[18px] font-medium text-muted-foreground border-edge-muted";
-const ROW = "flex-row px-2 py-0.5 font-mono text-[12px] leading-[18px]";
+const HEADER = `bg-muted/20 px-2 py-1 ${TOOL_SURFACE_META_TEXT} font-medium text-muted-foreground border-edge-muted`;
+const ROW = "flex-row px-2 py-0.5 font-mono text-[12px] leading-[18px] max-[1025px]:pointer-coarse:text-[14px] max-[1025px]:pointer-coarse:leading-[21px]";
 const CODE = "whitespace-pre-wrap break-all";
 const DIFF_FILL = {
   context: "bg-transparent",

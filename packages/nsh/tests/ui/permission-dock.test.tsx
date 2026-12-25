@@ -33,6 +33,22 @@ describe("PermissionDock", () => {
 
   const openWithRoomAbove = () => openUnit("permission-dock", {}, { roomAbove: "480" });
 
+  for (const { width, toggle, step, title, meta, micro } of [
+    { width: 1024, toggle: 36, step: 36, title: 23, meta: 23, micro: 23 },
+    { width: 1025, toggle: 20, step: 16, title: 20, meta: 18, micro: 17 },
+  ]) {
+    test(`touch at ${width} px has React's line and button heights`, async () => {
+      const app = await openUnit("permission-dock", { platform: "ios", width, height: 900 }, { roomAbove: "480" });
+      expect({
+        toggle: app.layout(`id:${several}-toggle`)?.height,
+        step: app.layout(`id:${several}-step-0`)?.height,
+        title: app.layout(`id:${several}-title`)?.height,
+        meta: app.layout(`id:${several}-content-summary`)?.height,
+        micro: app.layout(`id:${several}-progress`)?.height,
+      }).toEqual({ toggle, step, title, meta, micro });
+    });
+  }
+
   test("several requests show their progress and a step per request that selects it", async () => {
     const app = await openWithRoomAbove();
     expect(app.accessibility(`id:${several}-progress`)?.name).toBe("1 of 3");
