@@ -1,5 +1,5 @@
 import React from 'react';
-import { useVirtualizer } from '@tanstack/react-virtual';
+import { defaultRangeExtractor, observeElementRect, useVirtualizer, type Range } from '@tanstack/react-virtual';
 import { shownRowsOf } from '@/lib/measure-shown-row';
 import { Button, ButtonFeedback } from '@/components/ui/button';
 import {
@@ -82,7 +82,8 @@ interface ChangesPanelProps {
   nestedInRepositories?: boolean;
 }
 
-const CHANGE_LIST_VIRTUALIZE_THRESHOLD = 1000;
+const CHANGE_LIST_VIRTUALIZE_THRESHOLD = 100;
+const PHONE_CHANGE_LIST_VIRTUALIZE_THRESHOLD = 1000;
 const CHANGE_ROW_ESTIMATE_PX = 34;
 const VISIBLE_PREFETCH_LIMIT = 30;
 
@@ -101,6 +102,9 @@ type PendingDirectoryRevert = {
   paths: string[];
   count: number;
 };
+
+const shownRows = shownRowsOf(CHANGE_ROW_ESTIMATE_PX);
+const seenRowHeights = new Map<string, number>();
 
 const directoryKey = (groupId: string, path: string): string => `${groupId} ${path}`;
 
@@ -267,13 +271,34 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
   }, [collapsedDirectories, collapsedGroups, hiddenGroups, isTreeView, nestedInRepositories, onRevertAll, repositoriesWithStaged, revertGroups, rowsAfter, rowsBefore, trees, visibleGroups]);
 
   const rowCount = rows.length;
-  const shouldVirtualize = rowCount >= CHANGE_LIST_VIRTUALIZE_THRESHOLD;
+  const shouldVirtualize = rowCount >= (isMobile ? PHONE_CHANGE_LIST_VIRTUALIZE_THRESHOLD : CHANGE_LIST_VIRTUALIZE_THRESHOLD);
+  const heightKeyOf = (index: number): string => `${alwaysTree ? 'tree' : 'list'}:${rows[index]?.type}`;
+  const [focusedRowKey, setFocusedRowKey] = React.useState<string | null>(null);
+  const focusedRowIndex = React.useMemo(
+    () => (shouldVirtualize && focusedRowKey !== null ? rows.findIndex((row) => row.key === focusedRowKey) : -1),
+    [focusedRowKey, rows, shouldVirtualize],
+  );
+  const extractRange = React.useCallback((range: Range) => {
+    const indexes = defaultRangeExtractor(range);
+    if (focusedRowIndex < 0 || indexes.includes(focusedRowIndex)) return indexes;
+    return [...indexes, focusedRowIndex].sort((a, b) => a - b);
+  }, [focusedRowIndex]);
   const rowVirtualizer = useVirtualizer<HTMLElement, HTMLDivElement>({
     count: rowCount,
     enabled: shouldVirtualize,
     getScrollElement: () => scrollRef.current,
     initialOffset: () => scrollRef.current?.scrollTop ?? savedListScrollOffset(memoryReady === false ? null : memoryKey),
-    ...shownRowsOf(CHANGE_ROW_ESTIMATE_PX),
+    initialRect: { width: 0, height: globalThis.innerHeight || 1200 },
+    observeElementRect: (list, report) => observeElementRect(list, (rect) => {
+      if (rect.height > 0) report(rect);
+    }),
+    estimateSize: (index) => seenRowHeights.get(heightKeyOf(index)) ?? CHANGE_ROW_ESTIMATE_PX,
+    measureElement: (row, entry, list) => {
+      const height = shownRows.measureElement(row, entry, list);
+      if (row.isConnected && row.getClientRects().length > 0) seenRowHeights.set(heightKeyOf(list.indexFromElement(row)), height);
+      return height;
+    },
+    rangeExtractor: extractRange,
     overscan: 12,
     getItemKey: (index) => rows[index]?.key ?? index,
   });
@@ -288,10 +313,10 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
   }, [alwaysTree, measureRowElement]);
   const visibleStartIndex = React.useMemo(() => {
     if (!shouldVirtualize) return 0;
-    const scrollTop = scrollRef.current?.scrollTop ?? 0;
+    const scrollTop = rowVirtualizer.scrollOffset ?? 0;
     const firstVisible = virtualRows.find((item) => item.end > scrollTop);
     return firstVisible?.index ?? 0;
-  }, [shouldVirtualize, virtualRows, scrollRef]);
+  }, [rowVirtualizer, shouldVirtualize, virtualRows]);
 
   React.useEffect(() => {
     if (!onVisiblePathsChange) {
@@ -646,7 +671,16 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
           )}
         >
           {shouldVirtualize ? (
-            <div style={{ height: rowVirtualizer.getTotalSize(), position: 'relative', width: alwaysTree ? `max(100%, ${virtualTreeWidth}px)` : undefined }}>
+            <div
+              role="list"
+              aria-label={t('gitView.changes.changedFilesAria')}
+              onFocus={(event) => {
+                const index = event.target instanceof Element ? event.target.closest('[data-index]')?.getAttribute('data-index') : null;
+                setFocusedRowKey(index == null ? null : rows[Number(index)]?.key ?? null);
+              }}
+              onBlur={() => setFocusedRowKey(null)}
+              style={{ height: rowVirtualizer.getTotalSize(), position: 'relative', width: alwaysTree ? `max(100%, ${virtualTreeWidth}px)` : undefined }}
+            >
               {virtualRows.map((item) => {
                 const row = rows[item.index];
                 if (!row) return null;

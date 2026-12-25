@@ -125,7 +125,8 @@ operation contracts belong to the runtime APIs and source-control modules.
   changes list. Its offset is kept per runtime and listed folder (the project
   root when repositories are listed, else the repository) in a module-level
   map and restored before the remounted list paints (`ChangesPanel`'s `memoryKey`).
-  A list of 1,000 rows or more is virtualized: the virtualizer reads its first
+  A list of 100 rows or more (1,000 on a phone, whose taller rows would correct
+  the scroll mid-flick) is virtualized: the virtualizer reads its first
   offset while rendering, before the scroller mounts, and writes it to the
   scroller when it attaches, so its `initialOffset` is the saved offset.
 - Bare icon actions in Git and diff rows share `ROW_ACTION_CLASS`: hover brightens
@@ -545,7 +546,10 @@ Changed-file rows use their virtual offsets because variable-height flow rows
 can drift from the computed total height before measurement. The offset is
 `top` and not a transform: each transform is its own paint property node, and
 with about 45 rows Chromium spent 8 to 10 ms per frame of a panel animation
-assigning layers, 3 ms with `top` (2026-12-25). Tree actions
+assigning layers, 3 ms with `top` (2026-12-25). Row heights are remembered per
+kind, so a remounted list restores its offset over real heights, and a focused
+row stays mounted. A hidden panel reports a zero height, which the virtualizer
+ignores, or every row would unmount on close. Tree actions
 replace statistics on hover to keep row geometry stable; touch layouts show
 both because hover is unavailable.
 
@@ -649,7 +653,7 @@ repository active.
 
 ### Why repository rows are rows of one list and not a list per repository
 
-`ChangesPanel` owns its scroller, its row virtualizer above 1,000 rows and its
+`ChangesPanel` owns its scroller, its row virtualizer from 100 rows and its
 saved scroll offset. A panel per repository would either nest scrollers inside
 the sidebar or lose all three, so a repository's row is an extra row of the
 same list instead, placed before that repository's first section. The body
