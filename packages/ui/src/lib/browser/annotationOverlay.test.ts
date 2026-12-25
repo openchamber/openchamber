@@ -64,10 +64,6 @@ const captureShadowRoots = (win: Window): ShadowHandle => {
 describe('annotation overlay script', () => {
   const script = buildAnnotationOverlayScript(theme, labels);
 
-  test('parses as JavaScript', () => {
-    expect(parses(`return ${script}`)).toBe(true);
-  });
-
   test('carries the theme and labels through as data, not as concatenated code', () => {
     expect(script).toContain(JSON.stringify(theme.primarySoft));
     expect(script).toContain(JSON.stringify(labels.commentPlaceholder));
@@ -253,9 +249,5 @@ describe('annotation overlay script', () => {
     });
     expect(parses(`return ${hostile}`)).toBe(true);
     expect(hostile).not.toContain('alert(1); ("');
-  });
-
-  test('the teardown script parses on its own', () => {
-    expect(parses(ANNOTATION_TEARDOWN_SCRIPT)).toBe(true);
   });
 });

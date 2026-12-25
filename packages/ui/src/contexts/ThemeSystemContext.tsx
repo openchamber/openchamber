@@ -19,7 +19,6 @@ import { isThemePackageSource, sendThemePackage, themePackageError, type ThemePa
 import { type SettingsSyncedDetail, getSettingsReadRevision, updateDesktopSettings } from '@/lib/persistence';
 import {
   themes,
-  getThemeById,
   getDefaultTheme,
   DEFAULT_LIGHT_THEME_ID,
   DEFAULT_DARK_THEME_ID,
@@ -83,7 +82,7 @@ const suppressTransitionsForThemeSwitch = () => {
   };
 };
 
-const buildInitialPreferences = (defaultThemeId?: string): ThemePreferences => {
+const buildInitialPreferences = (): ThemePreferences => {
   let lightThemeId: string = DEFAULT_LIGHT_ID;
   let darkThemeId: string = DEFAULT_DARK_ID;
   let themeMode: ThemeMode = 'system';
@@ -95,17 +94,6 @@ const buildInitialPreferences = (defaultThemeId?: string): ThemePreferences => {
     darkThemeId = resolvedPreferences.darkThemeId;
   }
 
-  if (defaultThemeId) {
-    const defaultTheme = getThemeById(defaultThemeId);
-    if (defaultTheme) {
-      if (defaultTheme.metadata.variant === 'light') {
-        lightThemeId = defaultTheme.metadata.id;
-      } else {
-        darkThemeId = defaultTheme.metadata.id;
-      }
-    }
-  }
-
   return {
     themeMode,
     lightThemeId,
@@ -115,12 +103,11 @@ const buildInitialPreferences = (defaultThemeId?: string): ThemePreferences => {
 
 interface ThemeSystemProviderProps {
   children: React.ReactNode;
-  defaultThemeId?: string;
 }
 
-export function ThemeSystemProvider({ children, defaultThemeId }: ThemeSystemProviderProps) {
+export function ThemeSystemProvider({ children }: ThemeSystemProviderProps) {
   const cssGenerator = useMemo(() => new CSSVariableGenerator(), []);
-  const [preferences, setPreferences] = useState<ThemePreferences>(() => buildInitialPreferences(defaultThemeId));
+  const [preferences, setPreferences] = useState<ThemePreferences>(() => buildInitialPreferences());
   const [systemPrefersDark, setSystemPrefersDark] = useState<boolean>(() => getInitialSystemPreference());
   const [customThemes, setCustomThemes] = useState<Theme[]>(() => (isVSCodeRuntime() ? [] : readCachedCustomThemes(getRuntimeKey())));
   const [developmentThemes, setDevelopmentThemes] = useState<Theme[]>([]);
@@ -304,20 +291,16 @@ export function ThemeSystemProvider({ children, defaultThemeId }: ThemeSystemPro
       return;
     }
 
-    const applyVSCodeTheme = (theme: Theme) => {
-      setVSCodeTheme(theme);
-    };
-
     const handleThemeEvent = (event: Event) => {
       const detail = (event as CustomEvent<VSCodeThemePayload>).detail;
       if (detail?.theme) {
-        applyVSCodeTheme(detail.theme);
+        setVSCodeTheme(detail.theme);
       }
     };
 
     const existing = (window as unknown as { __OPENCHAMBER_VSCODE_THEME__?: Theme }).__OPENCHAMBER_VSCODE_THEME__;
     if (existing) {
-      applyVSCodeTheme(existing);
+      setVSCodeTheme(existing);
     }
 
     window.addEventListener('openchamber:vscode-theme', handleThemeEvent as EventListener);

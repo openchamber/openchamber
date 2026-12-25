@@ -72,6 +72,6 @@ recovery return would leave the two paths to drift apart.
 ### Why the recovery subflow resets on prop changes
 
 The local-setup and remote-form views belong to one recovery target.
-`OnboardingScreen` clears both when mode, variant, host URL or host label
+`OnboardingScreen` clears both when mode, variant or host URL
 changes, so a subflow left open for one target cannot stay on screen for
 another.

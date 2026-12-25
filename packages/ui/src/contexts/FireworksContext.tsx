@@ -5,19 +5,18 @@ import { useFireworks } from '@/hooks/useFireworks';
 
 interface FireworksContextValue {
   triggerFireworks: (options?: CelebrationOptions) => void;
-  dismissFireworks: () => void;
 }
 
 const FireworksContext = React.createContext<FireworksContextValue | undefined>(undefined);
 
-const NO_FIREWORKS: FireworksContextValue = { triggerFireworks: () => {}, dismissFireworks: () => {} };
+const NO_FIREWORKS: FireworksContextValue = { triggerFireworks: () => {} };
 
 export const FireworksProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { isActive, burstKey, show, triggerFireworks, dismissFireworks } = useFireworks();
+  const { isActive, burstKey, show, triggerFireworks } = useFireworks();
 
   const value = React.useMemo<FireworksContextValue>(
-    () => ({ triggerFireworks, dismissFireworks }),
-    [triggerFireworks, dismissFireworks]
+    () => ({ triggerFireworks }),
+    [triggerFireworks]
   );
 
   return (

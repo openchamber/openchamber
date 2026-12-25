@@ -12,10 +12,8 @@ type OnboardingScreenProps = {
   mode?: OnboardingScreenMode;
   recoveryVariant?: RecoveryVariant;
   recoveryHostUrl?: string;
-  recoveryHostLabel?: string;
   recoveryHostId?: string;
   onEnterLocalSetup?: () => void;
-  onChooseRemote?: () => void;
   localAvailable?: boolean;
 };
 
@@ -25,7 +23,6 @@ export function OnboardingScreen({
   mode = 'first-launch',
   recoveryVariant = 'missing-default-host',
   recoveryHostUrl,
-  recoveryHostLabel,
   recoveryHostId,
   onEnterLocalSetup,
   localAvailable = true,
@@ -36,7 +33,7 @@ export function OnboardingScreen({
   React.useEffect(() => {
     setRecoveryEnteredLocalSetup(false);
     setShowRecoveryRemoteForm(false);
-  }, [mode, recoveryVariant, recoveryHostUrl, recoveryHostLabel]);
+  }, [mode, recoveryVariant, recoveryHostUrl]);
 
   const effectiveMode = recoveryEnteredLocalSetup ? 'local-setup' : mode;
 
@@ -45,7 +42,6 @@ export function OnboardingScreen({
       <RecoveryScreen
         variant={recoveryVariant}
         hostUrl={recoveryHostUrl}
-        hostLabel={recoveryHostLabel}
         hostId={recoveryHostId}
         onChooseRemote={() => setShowRecoveryRemoteForm(true)}
         showRemoteForm={showRecoveryRemoteForm}

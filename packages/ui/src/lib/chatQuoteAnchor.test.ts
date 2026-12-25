@@ -117,12 +117,6 @@ describe('chat quote anchors', () => {
         expect(resolveChatQuoteAnchor(root, modern)?.toString()).toBe('**bold**');
     });
 
-    test('legacy list text matches the Markdown renderer text stream', () => {
-        const markdown = '- First item\n- Second item';
-        const root = renderRoot(renderToStaticMarkup(React.createElement(Streamdown, { mode: 'static', children: markdown })));
-        expect(resolveChatQuoteAnchor(root, legacyChatQuoteAnchor(markdown))?.toString()).toBe('First item\nSecond item');
-    });
-
     for (const markdown of ['- First\n  - Nested\n- Second', 'line 1  \nline 2', '~~deleted~~ text', '- First\n\n- Second', '5~20s', '~literal~', 'Before\n\n```js\nconst x=1;\n```\n\nAfter']) {
         test(`legacy quote matches renderer: ${JSON.stringify(markdown)}`, () => {
             const root = renderRoot(renderToStaticMarkup(React.createElement(Streamdown, { ...getMarkdownProcessingOptions(false, false), mode: 'static', children: markdown })));

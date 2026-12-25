@@ -29,7 +29,6 @@ export type DesktopBootView =
 
 
 export type DesktopBootViewInput = {
-  isDesktopShell: boolean;
   bootOutcome: DesktopBootOutcome | null;
 };
 
@@ -121,9 +120,6 @@ function validateBootOutcome(raw: unknown): ValidationResult {
 export function resolveDesktopBootView(
   input: DesktopBootViewInput,
 ): DesktopBootView | null {
-  if (!input.isDesktopShell) {
-    return null;
-  }
 
   const outcome = input.bootOutcome;
   if (!outcome) {

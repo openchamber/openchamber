@@ -55,18 +55,6 @@ export const usesFramelessElectronChrome = (): boolean => {
   return platform === 'win32';
 };
 
-export const normalizeDesktopWindowControlsPosition = (
-  value: unknown,
-): DesktopWindowControlsPosition | undefined => {
-  if (value === 'left' || value === 'right') {
-    return value;
-  }
-  if (value === 'auto') {
-    return DEFAULT_DESKTOP_WINDOW_CONTROLS_POSITION;
-  }
-  return undefined;
-};
-
 export const resolveDesktopWindowControlsSide = (
   preference: DesktopWindowControlsPosition | undefined,
 ): DesktopWindowControlsSide => {
