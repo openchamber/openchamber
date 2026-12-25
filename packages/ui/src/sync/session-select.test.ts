@@ -144,3 +144,14 @@ test("a hidden transcript brought up to date shows with the press, whether its s
   selectSession("b", "/project")
   expect(previewed()).toBe("b")
 })
+
+test("a running session that finished a reply since its transcript was refreshed is not shown as it was", () => {
+  visitThenLeave()
+  runs("b")
+  hold(record({ idle: 5 }))
+  recordTranscript("b", readTranscriptVersion("b"))
+  hold(record({ idle: 9 }))
+  selectSession("b", "/project")
+  expect(highlighted()).toBe("b")
+  expect(previewed()).toBeNull()
+})

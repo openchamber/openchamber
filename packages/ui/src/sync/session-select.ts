@@ -74,15 +74,19 @@ export const readShownSessionId = (columnSessionId: string | null, pinned: boole
   (pinned || columnSessionId === null ? null : getEarlySessionId()) ?? columnSessionId
 )
 
-export type TranscriptVersion = { readonly updated: number | undefined; readonly runningAt: number | null }
+export type TranscriptVersion = { readonly updated: number | undefined; readonly idle: number | undefined; readonly runningAt: number | null }
 
 const LIVE_TEXT_AGE_MS = 3000
 const transcriptVersions = new Map<string, TranscriptVersion>()
 
-export const readTranscriptVersion = (id: string): TranscriptVersion => ({
-  updated: useGlobalSessionsStore.getState().entityById.get(id)?.time.updated,
-  runningAt: useGlobalSessionStatusStore.getState().activeSessionIds.has(id) ? performance.now() : null,
-})
+export const readTranscriptVersion = (id: string): TranscriptVersion => {
+  const time = useGlobalSessionsStore.getState().entityById.get(id)?.time
+  return {
+    updated: time?.updated,
+    idle: time?.idle,
+    runningAt: useGlobalSessionStatusStore.getState().activeSessionIds.has(id) ? performance.now() : null,
+  }
+}
 
 export const recordTranscript = (id: string, version: TranscriptVersion): void => {
   transcriptVersions.set(id, version)
@@ -98,7 +102,8 @@ const canShowAsIs = (id: string): boolean => {
   const shown = transcriptVersions.get(id)
   if (!shown) return false
   if (shown.runningAt === null) return isTranscriptCurrent(id)
-  return readTranscriptVersion(id).runningAt !== null && performance.now() - shown.runningAt < LIVE_TEXT_AGE_MS
+  const now = readTranscriptVersion(id)
+  return now.runningAt !== null && now.idle === shown.idle && performance.now() - shown.runningAt < LIVE_TEXT_AGE_MS
 }
 
 useSessionUIStore.subscribe(({ currentSessionId }, previous) => {
