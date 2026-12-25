@@ -4160,6 +4160,10 @@ export async function checkoutCommit(directory: string, hash: string) {
   }
 }
 
+const readUnmergedFiles = async (git: SimpleGit) => (
+  (await readPorcelainStatus(git).catch(() => ({ conflicted: [] }))).conflicted
+);
+
 export async function cherryPick(directory: string, hash: string) {
   if (!isValidCommitHash(hash)) {
     throw new Error('Invalid commit hash');
@@ -4169,19 +4173,8 @@ export async function cherryPick(directory: string, hash: string) {
     await git.raw(['cherry-pick', hash]);
     return { success: true, conflict: false };
   } catch (error) {
-    const errorMessage = String(errorField(error, 'message') || error || '').toLowerCase();
-    const isConflict =
-      errorMessage.includes('conflict') ||
-      errorMessage.includes('patch does not apply');
-
-    if (isConflict) {
-      const status = await readPorcelainStatus(git).catch(() => ({ conflicted: [] }));
-      return {
-        success: false,
-        conflict: true,
-        conflictFiles: status.conflicted || [],
-      };
-    }
+    const conflictFiles = await readUnmergedFiles(git);
+    if (conflictFiles.length > 0) return { success: false, conflict: true, conflictFiles };
 
     console.error('Failed to cherry-pick:', error);
     throw error;
@@ -4197,19 +4190,8 @@ export async function revertCommit(directory: string, hash: string) {
     await git.raw(['revert', '--no-commit', hash]);
     return { success: true, conflict: false };
   } catch (error) {
-    const errorMessage = String(errorField(error, 'message') || error || '').toLowerCase();
-    const isConflict =
-      errorMessage.includes('conflict') ||
-      errorMessage.includes('revert failed');
-
-    if (isConflict) {
-      const status = await readPorcelainStatus(git).catch(() => ({ conflicted: [] }));
-      return {
-        success: false,
-        conflict: true,
-        conflictFiles: status.conflicted || [],
-      };
-    }
+    const conflictFiles = await readUnmergedFiles(git);
+    if (conflictFiles.length > 0) return { success: false, conflict: true, conflictFiles };
 
     console.error('Failed to revert commit:', error);
     throw error;

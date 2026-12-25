@@ -7942,6 +7942,20 @@ describe('cherryPick', () => {
     expect(result.conflictFiles.length).toBeGreaterThan(0);
   });
 
+  it('throws instead of reporting a conflict when the commit is already on the branch', async () => {
+    const { tmpDir, git } = await createTempRepo();
+    const filePath = path.join(tmpDir, 'file.txt');
+    await fs.promises.writeFile(filePath, 'line1\n', 'utf8');
+    await git.add('file.txt');
+    await git.commit('Initial commit');
+
+    await fs.promises.writeFile(filePath, 'line1\nline2\n', 'utf8');
+    await git.add('file.txt');
+    const appliedCommit = await git.commit('Add line2');
+
+    await expect(cherryPick(tmpDir, appliedCommit.commit)).rejects.toThrow('git cherry-pick --skip');
+  });
+
   it('throws for an invalid/nonexistent hash', async () => {
     const { tmpDir } = await createTempRepo();
     await expect(cherryPick(tmpDir, 'deadbeef00000000')).rejects.toThrow();
@@ -8096,6 +8110,54 @@ describe('revertCommit', () => {
     expect(result.conflict).toBe(true);
     expect(Array.isArray(result.conflictFiles)).toBe(true);
     expect(result.conflictFiles.length).toBeGreaterThan(0);
+  });
+
+  it('throws and keeps the file when an uncommitted change blocks the revert', async () => {
+    const { tmpDir, git } = await createTempRepo();
+    const filePath = path.join(tmpDir, 'file.txt');
+    await fs.promises.writeFile(filePath, 'line1\n', 'utf8');
+    await git.add('file.txt');
+    await git.commit('Initial commit');
+
+    await fs.promises.writeFile(filePath, 'line1\nline2\n', 'utf8');
+    await git.add('file.txt');
+    const changeCommit = await git.commit('Add line2');
+    await fs.promises.writeFile(filePath, 'line1\nline2\nunsaved\n', 'utf8');
+
+    await expect(revertCommit(tmpDir, changeCommit.commit)).rejects.toThrow('would be overwritten');
+    expect(await fs.promises.readFile(filePath, 'utf8')).toBe('line1\nline2\nunsaved\n');
+  });
+
+  it('throws for a merge commit', async () => {
+    const { tmpDir, git } = await createTempRepo();
+    await fs.promises.writeFile(path.join(tmpDir, 'file.txt'), 'line1\n', 'utf8');
+    await git.add('file.txt');
+    await git.commit('Initial commit');
+
+    await git.checkoutBranch('feature', 'HEAD');
+    await fs.promises.writeFile(path.join(tmpDir, 'feature.txt'), 'feature\n', 'utf8');
+    await git.add('feature.txt');
+    await git.commit('Add feature');
+    await git.checkout('main');
+    await git.raw(['merge', '--no-ff', '--no-edit', 'feature']);
+    const mergeCommit = (await git.revparse(['HEAD'])).trim();
+
+    await expect(revertCommit(tmpDir, mergeCommit)).rejects.toThrow('is a merge');
+  });
+
+  it('returns the unmerged files when an earlier conflict blocks the revert', async () => {
+    const { tmpDir, git } = await createTempRepo();
+    const filePath = path.join(tmpDir, 'file.txt');
+    const hashes = [];
+    for (const line of ['one', 'two', 'three']) {
+      await fs.promises.writeFile(filePath, `${line}\n`, 'utf8');
+      await git.add('file.txt');
+      hashes.push((await git.commit(line)).commit);
+    }
+    await revertCommit(tmpDir, hashes[1]);
+
+    const result = await revertCommit(tmpDir, hashes[2]);
+    expect(result).toEqual({ success: false, conflict: true, conflictFiles: ['file.txt'] });
   });
 
   it('throws for an invalid/nonexistent hash', async () => {
