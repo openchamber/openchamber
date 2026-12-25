@@ -1,3 +1,4 @@
+import { cancelWhenLayoutSettled, isLayoutAnimating, runWhenLayoutSettled } from '@/lib/layoutAnimation';
 import { onIdle } from '@/lib/timing/onIdle';
 import { onNextFrame } from '@/lib/timing/onNextFrame';
 
@@ -76,6 +77,15 @@ export class IdleBuilds<S extends IdleBuildSlot> {
 
     private schedule(): void {
         if (this.cancel !== null || this.queue.size === 0 || !this.host.connected()) return;
+        if (isLayoutAnimating()) {
+            const resume = () => {
+                this.cancel = null;
+                this.schedule();
+            };
+            this.cancel = () => cancelWhenLayoutSettled(resume);
+            runWhenLayoutSettled(resume);
+            return;
+        }
         this.cancel = (this.host.idle ?? onIdle)((budget) => {
             this.cancel = null;
             if (!this.host.connected()) return;

@@ -50,7 +50,8 @@ Markdown, image export, follow stops, the scroll spy) keep working unchanged.
   task, so the scroll frame pays style and layout only for rows it is about to
   show. Until the first queue has drained, only a quarter viewport around the
   screen builds at once: opening a long session styled and laid out 6,200
-  elements in one task, two thirds of them off screen. Each pass replaces the idle queue, and a slice waits while a newer pass
+  elements in one task, two thirds of them off screen. Idle building waits while a panel or the sidebar moves: a
+  side chat built its off-screen rows on the frames of its own opening. Each pass replaces the idle queue, and a slice waits while a newer pass
   is pending. After a change of rows it waits one
   frame, so the window is read after the resize observer has kept the reader
   in place. Queued builds and releases run after a fresh window pass when one

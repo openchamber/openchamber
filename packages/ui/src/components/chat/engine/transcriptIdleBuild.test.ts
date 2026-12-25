@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 
+import { holdLayoutTransition } from '@/lib/layoutAnimation';
 import { IdleBuilds } from './transcriptIdleBuild';
 
 type Row = { index: number; built: boolean; sticky: boolean; carrier: { offsetHeight: number } };
@@ -133,4 +134,35 @@ test('the urgent check keeps building until no shell is left in the visible rang
     // Row 56 comes into range only in the fifth round.
     expect(rows[56].built).toBe(true);
     expect(rows[57].built).toBe(false);
+});
+
+test('rows off screen wait for a moving panel, rows on screen do not', () => {
+    const had = Object.getOwnPropertyDescriptor(globalThis, 'document');
+    const frames: (() => void)[] = [];
+    const frame = globalThis.requestAnimationFrame;
+    Object.defineProperty(globalThis, 'document', { configurable: true, value: { documentElement: { setAttribute: () => {}, removeAttribute: () => {} } } });
+    globalThis.requestAnimationFrame = (run) => frames.push(() => run(0));
+    try {
+        const { rows, order, builds, idle, waiting } = stand();
+        const release = holdLayoutTransition();
+        builds.take([rows[22], rows[35]]);
+        expect(order).toEqual([22]);
+        expect(waiting()).toBe(false);
+        release();
+        for (const run of frames.splice(0)) run();
+        expect(waiting()).toBe(true);
+        idle(1000);
+        expect(order).toEqual([22, 35]);
+        const again = holdLayoutTransition();
+        builds.take([rows[36]]);
+        builds.stop();
+        again();
+        for (const run of frames.splice(0)) run();
+        expect(waiting()).toBe(false);
+        expect(order).toEqual([22, 35]);
+    } finally {
+        globalThis.requestAnimationFrame = frame;
+        if (had) Object.defineProperty(globalThis, 'document', had);
+        else Reflect.deleteProperty(globalThis, 'document');
+    }
 });
