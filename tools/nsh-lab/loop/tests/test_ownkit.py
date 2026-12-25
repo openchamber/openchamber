@@ -225,6 +225,39 @@ esac
         file.write_text("".join(f"export const n{line} = {line};\n" for line in range(801)))
         self.assertIn("801 lines, over the limit of 800", self.loop("some-copy", "lint")[0].stdout)
 
+    def test_help_and_a_checkout_that_is_no_landing_copy_send_nothing(self):
+        for arguments in (["test", "--help"], ["pair", "look.mjs", "-h"], ["--own-kit", "test", "--help"], ["close", "--help"]):
+            done, asked = self.loop("some-copy", *arguments)
+            self.assertEqual((done.returncode, asked), (0, []), done.stderr)
+        self.assertIn("loop close", done.stdout)
+        self.assertNotIn("loop view", done.stdout)
+        self.assertIn("--query", self.loop("some-copy", "probe", "start", "--help")[0].stdout)
+        self.assertIn("loop view", self.loop("some-copy", "--help")[0].stdout)
+        self.assertTrue(self.loop("some-copy", "sh", "cargo --help")[1], "that is the command's own help")
+        environment = {key: value for key, value in os.environ.items() if key != "NSH_LOOP_SSH"}
+        for name in ("some-copy", ".openchamber-nsh/land/copies/real-copy"):
+            root = self.home / name
+            if not root.exists():
+                root.mkdir(parents=True)
+                self.git(root, "init", "-q")
+            # Beside the refusal nothing answers here, because this home has no shell for the worker.
+            done = subprocess.run([sys.executable, "-B", str(LOOP / "loop"), "inspect" if name == "some-copy" else "engine-test", "true"], cwd=root,
+                                  capture_output=True, text=True, env={**environment, "HOME": str(self.home)})
+            self.assertNotIn("is no landing copy", done.stderr)
+        done = subprocess.run([sys.executable, "-B", str(LOOP / "loop"), "test"], cwd=self.home / "some-copy", capture_output=True, text=True,
+                              env={**environment, "HOME": str(self.home)})
+        self.assertEqual((done.returncode, "is no landing copy" in done.stderr), (1, True), done.stderr)
+
+    def test_an_engine_test_names_a_crate_that_we_patch(self):
+        crates = self.home / "some-copy/packages/nsh/patches/nsh/crates"
+        crates.parent.mkdir(parents=True)
+        crates.write_text("nsh-core 1\nnsh-base 2\n")
+        done, asked = self.loop("some-copy", "engine-test", "menu")
+        self.assertEqual((done.returncode, asked), (1, []))
+        self.assertIn("nsh-core nsh-base", done.stderr)
+        done, asked = self.loop("some-copy", "engine-test", "-p", "nsh-base", "--test", "base", "menu")
+        self.assertTrue(any(line.endswith("engine-test nsh-base --test base menu") for line in asked), asked)
+
     def test_an_own_pair_says_so_first_and_leaves_no_receipt(self):
         done, asked = self.loop("some-copy", "--own-kit", "pair", "look.mjs")
         self.assertEqual(done.returncode, 0, done.stderr)

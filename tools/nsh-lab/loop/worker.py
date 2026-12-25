@@ -106,7 +106,7 @@ PROBING = "_probing"
 SHELL_MINUTES, STOPPED_LATE = 5, 124
 # The sweep ends itself after 80 minutes and gives way to others. No named command runs a test in an archive, or one of Rust.
 SHELL_LONGER = {"nsh-lab/loop/sweep.py": 90, "nsh-lab/loop/tests/run.py": 30, "cargo test": 30}
-OWN_KIT_VERBS = ("start", "show", "bundle", "test", "types", "lint", "gate", "pair", "probe", "probed", "ports", "sh", "recapture", "inspect", "close", "pictures", "recaptured")
+OWN_KIT_VERBS = ("start", "show", "bundle", "test", "engine-test", "types", "lint", "gate", "pair", "probe", "probed", "ports", "sh", "recapture", "inspect", "close", "pictures", "recaptured")
 # In a sealed tip the queue's package, whose engine is optimized. In a place that package with the author's code, for `pair --timing`
 # and `--profile`. The runtime that the queue cut this engine from has the names. It lies in a folder of its own: no page serves it,
 # and `share` links only files in folders.
@@ -1750,6 +1750,80 @@ def types(place):
     return int(bool(code))
 
 
+# The published crates are no workspace, so one is made around a copy of the patched sources. Only bytes that differ are written, and Cargo
+# compiles no more than those. The folder lies outside packages/nsh, whose own Cargo settings name the same crates at another path.
+ENGINE_TESTS = """set -e
+sh scripts/nsh-patches.sh
+tree=$(sed -n 's|^nsh-js = { path = "\\(.*\\)/crates/nsh-js" }|\\1|p' .cargo/config.toml)
+to=$TMPDIR/engine-tests
+mkdir -p "$to"
+rsync -rlpc --delete --exclude /Cargo.toml --exclude /Cargo.lock --exclude /app.lock "$tree/" "$to/"
+{ echo '[workspace]'; echo 'resolver = "2"'; echo "members = [\\"crates/$CRATE\\"]"; echo '[patch.crates-io]'
+  for each in "$to"/crates/*/; do name=$(basename "$each"); echo "$name = { path = \\"crates/$name\\" }"; done; } > "$to/Cargo.toml"
+# Cargo leaves tests' dependencies on NSH's own crates out of a published crate when they have only a path.
+for each in $(grep -rhoE '\\bnsh_[a-z_]+::' "$to/crates/$CRATE/tests" 2>/dev/null | tr -d : | tr _ - | sort -u); do
+  [ "$each" = "$CRATE" ] || [ ! -d "$to/crates/$each" ] || grep -qE "dependencies\\.$each\\]" "$to/crates/$CRATE/Cargo.toml" ||
+    printf '\\n[dev-dependencies.%s]\\npath = "../%s"\\ndefault-features = false\\n' "$each" "$each" >> "$to/crates/$CRATE/Cargo.toml"
+done
+# Cargo cuts the lock down to what this crate needs, so another crate starts from the app's again.
+{ echo "# $CRATE"; cat nsh-rust.lock; } | cmp -s - "$to/app.lock" || { cp nsh-rust.lock "$to/Cargo.lock"; { echo "# $CRATE"; cat nsh-rust.lock; } > "$to/app.lock"; }
+cd "$to"
+"""
+
+
+def left_out(place, crate, rest, text):
+    """The test targets that Cargo passed over without a word, because they need features that nobody asked for."""
+    if {"--lib", "--doc", "--no-run", "--list"} & set(rest) or any(re.match(r"--(test|bin|bins|bench|benches|example|examples)(=|$)", word) for word in rest):
+        return []
+    manifest = (place.folder / f"files/tmp/engine-tests/crates/{crate}/Cargo.toml").read_text()
+    ran, missing = set(re.findall(r"^ +Running (\S+) \(", text, re.M)), []
+    # Cargo writes the manifests of published crates in one way, and the Python of a Mac has no reader for them.
+    for table in re.findall(r"^\[\[test\]\]\n(.*?)(?=^\[|\Z)", manifest, re.M | re.S):
+        needs = re.search(r"^required-features = \[(.*?)\]", table, re.M | re.S)
+        path = re.search(r'^path = "(.*)"', table, re.M)
+        if needs and path and path[1] not in ran:
+            features = ",".join(re.findall(r'"([^"]+)"', needs[1]))
+            missing.append(f"{path[1]} (add --features {features})")
+    return missing
+
+
+def engine_test(place, arguments):
+    """An engine crate's own Rust tests, on the engine as this copy patches it."""
+    # Quiet, Cargo names no target, and nobody could tell what ran.
+    crate, *rest = [word for word in arguments if word not in ("-q", "--quiet")]
+    started, log = time.time(), place.folder / "logs/engine-test.log"
+    place.size = {**getattr(place, "size", {}), "rust": 4}  # Not the size of an app build, whose time and memory differ.
+    room(place)
+    log.parent.mkdir(exist_ok=True)
+    print(f"Compiling and running the tests of {crate}. The first time in a copy takes minutes", flush=True)
+    with log.open("wb") as output:
+        code = place.run(f"export CRATE={shlex.quote(crate)}\n{ENGINE_TESTS}cargo test -p {shlex.join([crate, *rest])}", NSH, longest="30min", stdout=output, stderr=output)
+    if code == KILLED:
+        return code
+    text = log.read_text(errors="replace")
+    ended = place.folder / "ended"
+    started_tests = re.search(r"^ +Running ", text, re.M)
+    # A compiler that stood still has lost nothing, a test may have missed a time limit.
+    if code and started_tests and (why := spoiled(place, True, True)):
+        say_killed(why)
+        return KILLED
+    # The engine's own warnings fill hundreds of lines before the first test.
+    shown = text[started_tests.start():] if started_tests else text
+    if code and ended.exists() and ended.read_text().strip() == "timeout":
+        print("STOPPED after 30 minutes. The last lines may name the test that hangs.", flush=True)
+    said = [line for line in shown.splitlines() if not re.match(r"\s*(Compiling|Adding|Locking|Downloading|Downloaded|Updating|Blocking) |warning: [Pp]atch `", line)]
+    print("\n".join(said[-400:]), flush=True)
+    ran = sum(int(passed) + int(failed) for passed, failed in re.findall(r"^test result: .*?(\d+) passed; (\d+) failed", text, re.M))
+    if not code and not ran and not {"--no-run", "--list"} & set(rest):
+        print("NO TEST RAN: nothing has that name. This proves nothing.", flush=True)
+        code = 1
+    if not code and (missing := left_out(place, crate, rest, text)):
+        print(f"NOT RUN: {'; '.join(missing)}. So this does not prove the whole crate.", flush=True)
+        code = 1
+    print(f"{'FAILED' if code else 'ok'} {crate}: {ran} tests in {time.time() - started:.0f}s. The whole output: {log}", flush=True)
+    return int(bool(code))
+
+
 # No other package reads these, so a change of nothing else leaves the types and the lint of the others as they were on the tip.
 # On 24 December each of the last 150 landings was such a change, and the whole check took 150 processor seconds every time.
 ALONE = "packages/nsh/", "tools/nsh-lab/"
@@ -3306,7 +3380,7 @@ def command(place, verb, rest):
     if verb == "sh":
         place.save(shown=None, timed=None, shell=True)
         return shell(place, rest[0])
-    return {"test": lambda: test(place, rest), "types": lambda: types(place), "pair": lambda: pair(place, rest),
+    return {"test": lambda: test(place, rest), "engine-test": lambda: engine_test(place, rest), "types": lambda: types(place), "pair": lambda: pair(place, rest),
             "recapture": lambda: recapture(place, rest), "gate": lambda: gate(place, "--typed" in rest), "lint": lambda: lint(place),
             "probe": lambda: probe(place, rest), "probed": lambda: probed(place, rest)}[verb]()
 
@@ -3314,7 +3388,7 @@ def command(place, verb, rest):
 def to_the_end(place, verb, rest):
     """Again after the lab stopped or paused it for memory. On 25 December six commands were stopped in half an hour, and each cost its
     author a new round of 15 to 30 minutes. It keeps its turn, and Cargo keeps the crates that are done."""
-    for left in reversed(range(TRIES if verb in ("test", "types", "pair", "recapture", "gate", "bundle", "reference") else 1)):
+    for left in reversed(range(TRIES if verb in ("test", "engine-test", "types", "pair", "recapture", "gate", "bundle", "reference") else 1)):
         place.spoiled = False
         try:
             code = command(place, verb, rest)

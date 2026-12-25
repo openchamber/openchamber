@@ -44,6 +44,39 @@ class MemoryTests(unittest.TestCase):
             patch.__enter__()
             self.addCleanup(patch.__exit__, None, None, None)
 
+    def test_an_engine_test_that_ran_nothing_is_no_success(self):
+        w, said = self.worker, io.StringIO()
+        place = w.Place(w.WORK / "engine", "engine")
+        place.folder.mkdir(parents=True)
+
+        def played(code, output, *arguments):
+            def run(command, cwd, stdout, **_):
+                self.assertIn("cargo test -p nsh-base --test base 'two words'", command)
+                stdout.write(output.encode())
+                return code
+            said.seek(said.truncate(0))
+            with mock.patch.object(place, "run", run), mock.patch.object(w, "room"), contextlib.redirect_stdout(said):
+                return w.engine_test(place, ["nsh-base", "-q", "--test", "base", "two words", *arguments])
+        ran = "warning: noise\n     Running tests/base\ntest a ... ok\ntest result: ok. {} passed; 0 failed; 0 ignored\n"
+        self.assertEqual(played(0, ran.format(2)), 0)
+        self.assertIn("ok nsh-base: 2 tests", said.getvalue())
+        self.assertNotIn("noise", said.getvalue())
+        self.assertEqual(played(0, ran.format(0)), 1)
+        self.assertIn("NO TEST RAN", said.getvalue())
+        self.assertEqual(played(0, "a: test\n", "--", "--list"), 0)
+        self.assertEqual(played(101, "error: no\n"), 1)
+        self.assertIn("error: no", said.getvalue())
+        self.assertEqual(played(w.KILLED, ""), w.KILLED)
+        with mock.patch.object(place, "reserved", (0, 0, dict(kind="rust", stood=True)), create=True):
+            self.assertEqual(played(101, ran.format(2)), w.KILLED, "a pause can make a test late")
+            self.assertEqual(played(101, "error: no\n"), 1, "but no error of the compiler")
+        manifest = place.folder / "files/tmp/engine-tests/crates/nsh-base/Cargo.toml"
+        manifest.parent.mkdir(parents=True)
+        manifest.write_text('[[test]]\nname = "whole"\npath = "tests/whole.rs"\nrequired-features = ["bundle"]\n')
+        output = "     Running unittests src/lib.rs (x)\ntest result: ok. 3 passed; 0 failed\n"
+        self.assertEqual([w.left_out(place, "nsh-base", rest, text) for rest, text in (([], output), (["--tests"], output), (["--test", "base"], output), ([], output + "     Running tests/whole.rs (y)\n"))],
+                         [["tests/whole.rs (add --features bundle)"]] * 2 + [[], []])
+
     def past(self, kind, *rows):
         self.line.history.mkdir(parents=True, exist_ok=True)
         (self.line.history / f"{kind}.json").write_text(json.dumps([dict(zip(("place", "peak", "cores", "at"), row)) for row in rows]))

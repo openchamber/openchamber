@@ -12,6 +12,7 @@
   loop test [--wide|--all|FILE...]  run the own tests of the components you edited, for shared code the 40 closest; --wide runs every affected one
   loop compare UNIT... [--all]  everything in which these units differ from React, in one table
   loop types                    type-check
+  loop engine-test CRATE [...]  run an engine crate's own Rust tests with your engine patches; what follows goes to cargo test: loop engine-test nsh-base --test base menu
   loop pair SCENARIO [...]      play a scenario in React and NSH, print what is the same and what differs
   loop pair SCENARIO --held     the same on a held clock, for movements a busy server spoils; no landing receipt
   loop pair SCENARIO --profile  a CPU profile of each app with the names of the engine's functions, on the engine of the landing queue if your Rust is unchanged; no landing receipt
@@ -23,7 +24,8 @@
   loop sh 'COMMAND'             run something in your checkout on the worker
   loop close                    stop your pages and delete your place on the worker
   loop pair|recapture|test|types ... --on server|second  choose the machine; without it the second one works while it has room
-  loop --own-kit COMMAND        run show, bundle, test, types, pair, view, sh or recapture --check with the loop kit of this checkout
+  loop COMMAND --help           what a command does, without running it
+  loop --own-kit COMMAND        run show, bundle, test, engine-test, types, pair, view, sh or recapture --check with the loop kit of this checkout
 
 Run it inside a landing copy (`land copy NAME`). Every command first sends what changed since the last one.
 """
@@ -680,9 +682,28 @@ def timing_on(verb, arguments, where):
     return "server"
 
 
+def helped(verb):
+    """What the text above says of one command, or all of it."""
+    first, *lines = __doc__.split("\n")
+    own = [line for line in lines if re.match(rf"  loop (\S+\|)?{re.escape(verb)}(\||\s|$)", line)] if verb else []
+    return "\n".join([first, "", *own, "", *([PROBE.format_help()] if verb == "probe" else []), "`loop --help` names all commands."]) if own else __doc__
+
+
+def outside(root, verb):
+    """Why this command may not send this checkout to the worker. On 25 December `loop test --help` in the lead's own checkout made a
+    place of 2519 files for it. The queue tries a changed loop in a copy with a name of its own, and tests bring a worker of their own."""
+    if verb in ("close", "saved", "inspect") or "NSH_LOOP_SSH" in os.environ or re.fullmatch(r"test_[0-9a-f]{32}", root.name) \
+            or root.parent == (Path.home() / ".openchamber-nsh/land/copies").resolve():
+        return None
+    return f"{root} is no landing copy, so nothing was sent and nothing ran. Make one with `land copy NAME` and run this there."
+
+
 def main():
-    if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help"):
+    if len(sys.argv) < 2:
         sys.exit(__doc__)
+    # A command given to `sh` is one argument, so what it asks for help stays its own.
+    if {"-h", "--help"} & set(sys.argv[1:]):
+        return print(helped(next((argument for argument in sys.argv[1:] if not argument.startswith("-")), "")))
     own = sys.argv[1] == "--own-kit"
     verb, *arguments = sys.argv[2 if own else 1:] or [""]
     if verb == "_replay" and not own:
@@ -694,6 +715,8 @@ def main():
         working(root)
         come_back(root, leaves=False)
         return
+    if why := outside(root, verb):
+        sys.exit(why)
     if root.name.endswith(OWN_KIT):
         sys.exit(f"A copy cannot be called *{OWN_KIT}: that is where loop --own-kit works")
     name = root.name + (OWN_KIT if own else "")
@@ -702,8 +725,8 @@ def main():
         if not arguments or any(not re.fullmatch(r"[a-z0-9][a-z0-9-]*|--all", unit) for unit in arguments):
             sys.exit("Name the units, as in packages/nsh/units: loop compare parallel-composer-strip")
         verb, arguments = "test", [f"unit:{unit}" for unit in arguments]
-    if own and (verb not in ("show", "bundle", "test", "types", "lint", "gate", "pair", "probe", "view", "sh", "recapture", "inspect", "close") or verb == "recapture" and "--check" not in arguments):
-        sys.exit("--own-kit works with show, bundle, test, types, lint, gate, pair, probe, view, sh, inspect, close and recapture --check. Only a landed kit may store references.")
+    if own and (verb not in ("show", "bundle", "test", "engine-test", "types", "lint", "gate", "pair", "probe", "view", "sh", "recapture", "inspect", "close") or verb == "recapture" and "--check" not in arguments):
+        sys.exit("--own-kit works with show, bundle, test, engine-test, types, lint, gate, pair, probe, view, sh, inspect, close and recapture --check. Only a landed kit may store references.")
     if own:
         print("RESULTS OF AN UNLANDED KIT. Not proof of anything about the app, and never a landing receipt.", flush=True)
     where = None
@@ -722,9 +745,15 @@ def main():
         sys.exit("--engine goes only with --timing")
     if timing:
         where = timing_on(verb, arguments, where)
-    if verb in ("show", "bundle", "test", "types", "view", "sh", "recapture", "pair", "bisect", "lint", "gate", "probe"):
+    if verb == "engine-test":
+        crates = [line.split()[0] for line in (root / "packages/nsh/patches/nsh/crates").read_text().splitlines() if line.strip()]
+        if arguments[:1] == ["-p"]:
+            del arguments[0]
+        if not arguments or arguments[0] not in crates:
+            sys.exit(f"Name one of the engine's crates that we patch, then what cargo test takes: loop engine-test nsh-base --test base menu\n{' '.join(crates)}")
+    if verb in ("show", "bundle", "test", "engine-test", "types", "view", "sh", "recapture", "pair", "bisect", "lint", "gate", "probe"):
         working(root)
-    if not own and not ASIDE and (verb in ("show", "bundle", "test", "types", "view", "sh", "recapture") or verb in ("pair", "bisect") and arguments or verb in ("lint", "gate") and not arguments or verb == "probe" and arguments[:1] == ["start"]):
+    if not own and not ASIDE and (verb in ("show", "bundle", "test", "engine-test", "types", "view", "sh", "recapture") or verb in ("pair", "bisect") and arguments or verb in ("lint", "gate") and not arguments or verb == "probe" and arguments[:1] == ["start"]):
         if come_back(root) and verb == "view" and (code := send(name, root, ["show"])):
             sys.exit(code)
     # A held clock hides how long the app took for a frame, so what it finds stands beside the receipt and never for it.
@@ -815,7 +844,7 @@ def main():
         sys.exit(probe(name, root, caller, arguments, own))
     if verb in ("lint", "gate"):
         return gate(verb, name, root, arguments[0] if arguments else tree_now(), own, where)
-    if verb not in ("show", "bundle", "test", "types", "pair", "sh"):
+    if verb not in ("show", "bundle", "test", "engine-test", "types", "pair", "sh"):
         sys.exit(__doc__)
     if verb == "pair" and "--before" in arguments:
         index = arguments.index("--before")

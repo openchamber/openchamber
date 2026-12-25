@@ -9,6 +9,7 @@ Start with [START.md](START.md) for the edit and landing workflow. On the Mac,
 | Start a task or check the branch and worker disk | `land copy NAME`, `land status` | [Landing copies](START.md#make-one-landing-copy-per-task) |
 | Move to the newest base, or recover worker files from before | `loop inspect 'COMMAND'`, `loop update`, `loop saved`, `loop inspect ID 'COMMAND'` | [What survives](DOCUMENTATION.md#copy-and-worker-lifetime) |
 | Run affected NSH tests, the full suite or named files | `loop test`, `loop test --all`, `loop test FILE...` | [Reports and known failures](loop/tests/README.md). Name `packages/ui` tests explicitly. |
+| Run the Rust tests of an engine crate | `loop engine-test nsh-base --test base menu` | [Edit loop](loop/README.md) |
 | Check types or run a command on BB | `loop types`, `loop sh 'COMMAND'` | [Native builds](DOCUMENTATION.md#incremental-native-builds) |
 | Refresh assets, start pages or open them locally | `loop bundle`, `loop show`, `loop view` | [Edit loop](loop/README.md) |
 | Find the steps of a behavior in both apps, or try an edit at once | `loop probe start`, `loop probe 'STEP'`, `loop probe again`, `loop probe save FILE` | [Single steps](loop/README.md#take-single-steps) |
