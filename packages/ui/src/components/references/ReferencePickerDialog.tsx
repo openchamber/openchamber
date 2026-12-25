@@ -10,6 +10,7 @@ import { MobileOverlayPanel } from '@/components/ui/MobileOverlayPanel';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import type { RepositoryReferenceKind } from '@/lib/api/types';
 import { useI18n } from '@/lib/i18n';
+import { isIMECompositionEvent } from '@/lib/ime';
 import { cn } from '@/lib/utils';
 import { useUIStore } from '@/stores/useUIStore';
 
@@ -114,6 +115,7 @@ function ReferencePickerSurface({
     }, [checked, confirming, onConfirm, onOpenChange, selection, toSelection]);
 
     const handleSearchKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+        if (isIMECompositionEvent(event)) return;
         if (browser.handleNavigationKey(event)) return;
         if (event.key !== 'Enter' || !highlightedItem) return;
         event.preventDefault();
