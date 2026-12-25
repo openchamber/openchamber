@@ -4,11 +4,16 @@ import { useChatActionUnavailable } from '@/components/connection/connectionReco
 import { cn, formatDirectoryName } from '@/lib/utils';
 import { useI18n } from '@/lib/i18n';
 import { isOperatorChildSession } from '@/lib/sessionOperatorChild';
+import { isNativeSubagentSession } from '@/lib/sessionWorkLineage';
+import { isWorkflowAgentSession } from '@/lib/sessionWorkflowMetadata';
+import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
+import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
 import { useProjectFolderMissing } from '@/components/session/sidebar/projects/useProjectFolderMissing';
 import { isSessionDirectoryAdmitted } from '@/sync/session-admission-rule';
 import { useSelectedNestedSessionFolder } from '@/sync/session-admission';
 import { abortCurrentOperation } from '@/sync/session-actions';
+import { collectSessionAndAncestorIds } from '@/sync/global-session-status';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { registerFloatingPanelClearanceReader } from '@/components/chat/composer/state/composerInsetReaders';
 import ScrollToBottomButton from '../components/ScrollToBottomButton';
@@ -92,13 +97,20 @@ const ReadOnlyComposer: React.FC<{
     const folderMissing = useProjectFolderMissing(outsideFolder && !folderGone && !nodeIdOfLocation(outsideFolder) ? outsideFolder : undefined) || folderGone;
     const goneMachine = useNodeMark(nodeIdOfLocation(outsideFolder))?.name || t('sessions.sidebar.group.machine');
     const awaitsDelete = useSessionAwaitsDelete(sessionId);
+    const showSubagentSessions = useSessionDisplayStore((state) => state.showSubagentSessions);
+    const subagentHasRow = useGlobalSessionsStore((state) => {
+        const lineage = collectSessionAndAncestorIds(sessionId ?? '').map((id) => state.entityById.get(id));
+        return showSubagentSessions && isNativeSubagentSession(lineage[0]) && !lineage.some((entry) => entry?.time.archived || isWorkflowAgentSession(entry));
+    });
     const sessionText = awaitsDelete ? t('sessions.sidebar.session.delete.success') : outsideFolder
         ? (folderMissing && nodeIdOfLocation(outsideFolder)
             ? t('chat.container.readOnlyFolderMissingBannerOnMachine', { name: formatDirectoryName(outsideFolder), machine: goneMachine })
             : t(folderMissing ? 'chat.container.readOnlyFolderMissingBanner' : 'chat.container.readOnlyFolderOutsideBanner', { name: formatDirectoryName(outsideFolder) }))
         : isOperatorChildSession(session)
             ? t('chat.container.readOnlyOperatorChildPromptBanner')
-            : t('chat.container.readOnlySubagentPromptBanner');
+            : subagentHasRow
+                ? t('chat.container.readOnlySubagentContinueBanner', { action: t('sessions.sidebar.session.menu.continueAsOwnSession') })
+                : t('chat.container.readOnlySubagentPromptBanner');
     return (
         <>
             <PermissionDock
