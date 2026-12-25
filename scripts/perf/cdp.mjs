@@ -197,13 +197,17 @@ export const chromeAutomationArgs = ({ profileDir, port, headless, extraArgs = [
     "--no-default-browser-check",
     "--disable-background-networking",
   ]
-  // A temporary HOME and profile still let Chrome prompt for the login keychain.
-  if (os === "darwin") args.push("--use-mock-keychain", "--password-store=basic")
+  // A temporary HOME and profile still let Chrome reach the login keychain. On
+  // Linux it asks the desktop secret service over D-Bus, and a machine whose
+  // service never answers holds the first page load for 25 seconds.
+  if (os === "darwin") args.push("--use-mock-keychain")
+  if (os !== "win32") args.push("--password-store=basic")
   for (const arg of extraArgs) {
     const key = arg.split("=", 1)[0]
     if (key === "--") throw new Error("Chrome extraArgs must not terminate switch parsing")
     if (key === "--user-data-dir") continue
-    if (os === "darwin" && (key === "--use-mock-keychain" || key === "--password-store")) continue
+    if (os === "darwin" && key === "--use-mock-keychain") continue
+    if (os !== "win32" && key === "--password-store") continue
     if (key === "--disable-features") {
       for (const feature of arg.slice(key.length + 1).split(",")) if (feature) disabled.add(feature)
     } else {
