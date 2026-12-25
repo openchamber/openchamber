@@ -14,6 +14,7 @@ import { useTabletLayout } from '@/lib/device';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { refreshGlobalSessionsWhenShown, resolveGlobalSessionDirectory } from '@/stores/useGlobalSessionsStore';
+import { useBackLayerDismiss } from '@/hooks/useBackLayerDismiss';
 import { GLOBAL_SESSIONS_FULL_REFRESH_INTERVAL_MS } from '@/hooks/useGlobalSessionsPolling';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useSessionMarkedUnread, useSessionUnread } from '@/sync/session-unread';
@@ -98,6 +99,7 @@ export const MobileSessionSwitcher: React.FC<{
   const [isExiting, setIsExiting] = React.useState(false);
   const { enabled: isTabletLayout } = useTabletLayout();
   const wrapperRef = React.useRef<HTMLDivElement>(null);
+  useBackLayerDismiss(open, onClose);
   const [anchorLeft, setAnchorLeft] = React.useState<number | null>(null);
 
   React.useLayoutEffect(() => {
