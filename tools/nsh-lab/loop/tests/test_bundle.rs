@@ -78,7 +78,8 @@ function mount(app, ...args) {
             }
         }
     }
-    let bytecode = nsh_js::compile_bytecode_with(&bundle.code, false, sets)
+    // Without the text of every function, which each test would read again: it was most of the file. Stack traces keep their lines.
+    let bytecode = nsh_js::compile_bytecode_with(&bundle.code, nsh_js::Strip::Source, sets)
         .map_err(|error| error.to_string())?;
     let file = |suffix: &str, content: &[u8]| {
         let path = out.with_extension(suffix);

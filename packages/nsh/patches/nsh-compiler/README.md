@@ -11,4 +11,6 @@ The compiler checks what it writes against the exports of the `nsh-js` built int
 
 The engine patch lands first or together with the compiler's.
 
+QuickJS (`quickjs-jit-sys`) comes from crates.io. When a patch here names `crates/quickjs-jit-sys`, `compiler.sh` copies the crate into the workspace first. The crate checks a fingerprint of its C sources, so such a patch edits them from its `build.rs`, after that check. `closure-variables-by-name.patch` must leave the bytecode the same to the byte.
+
 [compiler.sh](../../../../tools/nsh-lab/loop/compiler.sh) builds the programs of a list on the build server, before anybody can test or land it. Run it from a checkout there that has the list, and again after an edit of `live_bundle.rs`, `test_bundle.rs` or `chunk_gates.rs`: `tests/install.sh` renews only the released ones. There a missing revision stops the command. On other machines `scripts/nsh` warns and goes on with the released CLI: the app is right, only without what the patches save.

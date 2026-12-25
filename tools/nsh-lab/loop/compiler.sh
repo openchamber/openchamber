@@ -35,6 +35,22 @@ work=$(mktemp -d "$(dirname "$tools")/.compiler-build.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 rsync -a --exclude target "$engine/" "$work/engine/"
 cd "$work/engine"
+# NSH takes QuickJS from crates.io. A patch for it needs the sources here, in a folder that is no member of the workspace.
+if grep -qs '^+++ b/crates/quickjs-jit-sys/' "$patches"/*.patch; then
+  cp -R "$CARGO_HOME"/registry/src/*/quickjs-jit-sys-0.14.2 crates/quickjs-jit-sys
+  chmod -R u+w crates/quickjs-jit-sys
+  python3 - <<'PY'
+from pathlib import Path
+def edit(path, old, new):
+    text = Path(path).read_text()
+    assert text.count(old) == 1, (path, old)
+    Path(path).write_text(text.replace(old, new))
+edit("Cargo.toml", 'exclude = ["crates/gpui"]', 'exclude = ["crates/gpui", "crates/quickjs-jit-sys"]')
+edit("Cargo.toml", "[patch.crates-io]\n", '[patch.crates-io]\nquickjs-jit-sys = { path = "crates/quickjs-jit-sys" }\n')
+edit("Cargo.lock", 'name = "quickjs-jit-sys"\nversion = "0.14.2"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\n'
+     'checksum = "44983d24261238e3db9f543729c1ec806dc199f7dd360560699498608ff7cfb8"\n', 'name = "quickjs-jit-sys"\nversion = "0.14.2"\n')
+PY
+fi
 # Git skips in silence what lies outside the repository around it, so it must not find one.
 export GIT_CEILING_DIRECTORIES=$work
 while read -r patch only || [[ -n $patch ]]; do

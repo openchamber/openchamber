@@ -1,0 +1,136 @@
+diff --git a/crates/quickjs-jit-sys/build.rs b/crates/quickjs-jit-sys/build.rs
+index 4a11c74..7d06715 100644
+--- a/crates/quickjs-jit-sys/build.rs
++++ b/crates/quickjs-jit-sys/build.rs
+@@ -389,6 +389,123 @@ fn get_wasi_sdk_path() -> PathBuf {
+         .unwrap_or_else(download_wasi_sdk)
+ }
+ 
++/// The compiler looked for a name among the variables of a module one by
++/// one, at each use. An app in one module has tens of thousands of them, and
++/// this took 15% of its bundling. Finds the first of a name by a hash table.
++fn find_closure_variables_by_name(file: &Path) {
++    let mut source = fs::read_to_string(file).expect("quickjs.c is readable");
++    let edits: &[(&str, &str, usize)] = &[
++        (
++            r#"    int closure_var_size;
++    JSClosureVar *closure_var;
++"#,
++            r#"    int closure_var_size;
++    JSClosureVar *closure_var;
++    uint32_t *closure_htab; // indexes into closure_var[], the first of each name
++    int closure_htab_size; // zero or a power of two
++    int closure_htab_count; // how many of closure_var[] it knows
++    bool closure_has_objects; // `with` and variable objects: any name may be theirs
++"#,
++            1,
++        ),
++        (
++            r#"static int find_closure_var(JSContext *ctx, JSFunctionDef *s,
++                            JSAtom var_name)
++{
++    int i;
++    for(i = 0;"#,
++            r#"/* Where a search for 'var_name' from the first closure variable on can
++   start: at the first one of this name, or at closure_var_count if there is
++   none. The variables of a module are closure variables, and an app in one
++   module has tens of thousands. */
++static int first_closure_var(JSContext *ctx, JSFunctionDef *s, JSAtom var_name)
++{
++    uint32_t i, j, k, m, *p;
++
++    if (s->closure_var_count < 32 || s->closure_has_objects)
++        return 0;
++    if (s->closure_var_count > s->closure_htab_size / 2) {
++        m = s->closure_htab_size ? s->closure_htab_size : 64;
++        while (m / 2 < (uint32_t)s->closure_var_count)
++            m *= 2;
++        p = js_realloc_rt(ctx->rt, s->closure_htab, m * sizeof(*p));
++        if (!p)
++            return 0;
++        memset(p, 0xff, m * sizeof(*p));
++        s->closure_htab = p;
++        s->closure_htab_size = m;
++        s->closure_htab_count = 0;
++    }
++    m = s->closure_htab_size - 1;
++    for (k = s->closure_htab_count; k < (uint32_t)s->closure_var_count; k++) {
++        JSAtom name = s->closure_var[k].var_name;
++        if (name == JS_ATOM__var_ || name == JS_ATOM__arg_var_ ||
++            name == JS_ATOM__with_) {
++            s->closure_has_objects = true;
++            return 0;
++        }
++        for (i = hash32(name), j = 1;; i += j++) { // quadratic probing
++            p = &s->closure_htab[i & m];
++            if (*p == UINT32_MAX) {
++                *p = k;
++                break;
++            }
++            if (s->closure_var[*p].var_name == name)
++                break;
++        }
++    }
++    s->closure_htab_count = s->closure_var_count;
++    for (i = hash32(var_name), j = 1;; i += j++) {
++        k = s->closure_htab[i & m];
++        if (k == UINT32_MAX)
++            return s->closure_var_count;
++        if (s->closure_var[k].var_name == var_name)
++            return k;
++    }
++}
++
++static int find_closure_var(JSContext *ctx, JSFunctionDef *s,
++                            JSAtom var_name)
++{
++    int i;
++    for(i = first_closure_var(ctx, s, var_name);"#,
++            1,
++        ),
++        (
++            r#"for (idx1 = 0; idx1 < fd->closure_var_count; idx1++) {"#,
++            r#"for (idx1 = first_closure_var(ctx, fd, var_name); idx1 < fd->closure_var_count; idx1++) {"#,
++            1,
++        ),
++        (
++            r#"for(idx = 0; idx < s->closure_var_count; idx++) {
++            JSClosureVar *cv = &s->closure_var[idx];
++            if (cv->var_name == hf->var_name) {"#,
++            r#"for(idx = first_closure_var(ctx, s, hf->var_name); idx < s->closure_var_count; idx++) {
++            JSClosureVar *cv = &s->closure_var[idx];
++            if (cv->var_name == hf->var_name) {"#,
++            2,
++        ),
++        (
++            r#"    js_free(ctx, fd->closure_var);
++"#,
++            r#"    js_free(ctx, fd->closure_var);
++    js_free(ctx, fd->closure_htab);
++    fd->closure_htab = NULL;
++"#,
++            2,
++        ),
++    ];
++    for (old, new, count) in edits {
++        assert_eq!(
++            source.matches(old).count(),
++            *count,
++            "quickjs.c changed: {old}"
++        );
++        source = source.replace(old, new);
++    }
++    fs::write(file, source).expect("quickjs.c is writable");
++}
++
+ fn main() {
+     #[cfg(feature = "logging")]
+     pretty_env_logger::init();
+@@ -544,6 +661,7 @@ fn main() {
+     }
+     quickjs_patch::apply_patch_set(out_dir, Path::new("patches"))
+         .expect("QuickJS integration patch must apply to the pinned public baseline");
++    find_closure_variables_by_name(&out_dir.join("quickjs.c"));
+     fs::copy("quickjs.bind.h", out_dir.join("quickjs.bind.h")).expect("Unable to copy source");
+ 
+     if target_os == "wasi" && !matches!(env::var("RQUICKJS_SYS_NO_WASI_SDK").as_deref(), Ok("1")) {
