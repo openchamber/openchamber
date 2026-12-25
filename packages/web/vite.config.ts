@@ -29,7 +29,7 @@ const babelWorkers = (command: 'build' | 'serve') => Number(process.env.OPENCHAM
 const reactCompilerPlugin = (command: 'build' | 'serve') => cacheReactBabel(
   babel({ presets: [reactCompilerPreset(reactCompiler)], parallel: babelWorkers(command) || undefined }),
   {
-    directory: path.join(os.homedir(), '.cache', 'openchamber', 'react-babel'),
+    directory: process.env.OPENCHAMBER_BABEL_CACHE_DIR || path.join(os.homedir(), '.cache', 'openchamber', 'react-babel'),
     root: realpathSync(path.resolve(__dirname, '../..')),
     setup: reactCompiler,
   },

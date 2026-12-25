@@ -95,7 +95,16 @@ const start = async ({ firstRun, extraEnv }) => {
   child.unref();
   const instance = { pid: child.pid, ui: `http://localhost:${uiPort}`, api: `http://localhost:${apiPort}`, folder: root, project, log, uiPort };
   writeFileSync(path.join(root, RECORD), JSON.stringify(instance, null, 2));
+  // The instance is detached, so a cancelled start would leave it running with nobody knowing its folder.
+  let cancelled = false;
+  const cancel = (signal) => {
+    cancelled = true;
+    stop(root).catch((error) => console.error(error.message)).finally(() => process.exit(128 + os.constants.signals[signal]));
+  };
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.once(signal, cancel);
   const giveUp = async (reason) => {
+    // The instance is going away because the start was cancelled, and `cancel` ends this process.
+    if (cancelled) return new Promise(() => undefined);
     const said = tail(log);
     await stop(root);
     throw new Error(`${reason} after ${Math.round((Date.now() - startedAt) / 1000)} s. The end of its log:\n${said}`);
@@ -129,7 +138,9 @@ export const stop = async (folder) => {
   if (!existsSync(record)) throw new Error(`${root} is not a folder of an instance started here`);
   const { pid, uiPort } = JSON.parse(readFileSync(record, 'utf8'));
   if (isInstance(pid)) {
-    process.kill(pid, 'SIGTERM');
+    // On Windows a signal ends only the script and leaves its servers running.
+    if (process.platform === 'win32') execFileSync('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
+    else process.kill(pid, 'SIGTERM');
     const deadline = Date.now() + STOP_MS;
     while (running(pid)) {
       if (Date.now() > deadline) throw new Error(`The instance (process ${pid}) did not stop in ${STOP_MS / 1000} s; its folder was kept`);

@@ -126,7 +126,7 @@ The React Compiler dominates cold development startup, and its output depends on
 
 The local verification stand can schedule a cache miss through the plugin's `api.transformMiss`. The original hook handles all other callers and bypasses. The cache still owns the key, lookup, serialization and write. The stand must preserve the plugin's emitted code, source map and diagnostics.
 
-Builds read and write the same cache. A first build compiles about 3,000 modules in the plugin's worker pool. A worker takes close to 1 GB, so memory limits their number: one per 8 GB of RAM, at most four and at most half the cores. `OPENCHAMBER_BABEL_WORKERS` sets the number for a build or a dev server; a dev server otherwise compiles on its own thread.
+Builds read and write the same cache. A first build compiles about 3,000 modules in the plugin's worker pool. A worker takes close to 1 GB, so memory limits their number: one per 8 GB of RAM, at most four and at most half the cores. `OPENCHAMBER_BABEL_WORKERS` sets the number for a build or a dev server; a dev server otherwise compiles on its own thread. `OPENCHAMBER_BABEL_CACHE_DIR` moves the cache; the isolated dev instance uses it to share compiled modules although its home folder is its own.
 
 The compiler changes a function only when it creates JSX, calls a `useName` hook or carries a `use memo` or `use forget` directive. A `.ts` module without a hook name or directive therefore skips Babel. The plugin's own filter admits every module with a capitalized word, which includes all the translations, and parsing those was most of a build.
 
