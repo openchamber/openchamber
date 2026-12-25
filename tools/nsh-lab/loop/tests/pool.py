@@ -34,9 +34,9 @@ def shares(wants, size=SIZE, reserved=None):
 
 
 class Pool:
-    def __init__(self, folder, copy, want, size=SIZE):
+    def __init__(self, folder, copy, want, size=SIZE, first=False):
         self.folder, self.size = Path(folder), size
-        self.state = {"copy": copy, "want": want, "held": 0}
+        self.state = {"copy": copy, "want": want, "held": 0, "first": first}
         self.idle_since, self.told = time.monotonic(), None
 
     def __enter__(self):
@@ -86,11 +86,11 @@ class Pool:
             runs = self.runs()
             mine = next(index for index, run in enumerate(runs) if run is self.state)
             free = self.size - sum(run["held"] for run in runs)
-            reserved = [min(LANDER if run["copy"] == LANDING else RECORDER, self.size // 2) if run["copy"].startswith((RECORD, LANDING)) else 0 for run in runs]
+            reserved = [min(LANDER if run["copy"] == LANDING else RECORDER, self.size // 2) if run["copy"].startswith((RECORD, LANDING)) else int(run.get("first", False)) for run in runs]
             short = [max(0, min(first, run["want"]) - run["held"]) for run, first in zip(runs, reserved)]
             waiting = [index for index, run in enumerate(runs) if not run["held"] and run["want"] and not reserved[index]]
             others = free - sum(short) + short[mine]
-            # A landing and the recorder take their part first. A run that has nothing yet goes before one that wants more.
+            # A landing, the recorder and whoever repeats a file that was too slow (one place) take their part first. A run that has nothing yet goes before one that wants more.
             allowed = free > 0 if short[mine] else waiting.index(mine) < others if mine in waiting else (
                 others > len(waiting) and self.state["held"] < shares([run["want"] for run in runs], self.size, reserved)[mine])
             if allowed:

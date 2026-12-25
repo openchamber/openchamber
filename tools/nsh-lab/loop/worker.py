@@ -1486,13 +1486,15 @@ def test(place, files):
     with compiling(place, *TEST_HOST) if nsh else contextlib.nullcontext(False) as compiled:
         if nsh and place.run("test -f tools/nsh-lab/loop/tests/run.py") == 0:
             failed = runner(place, nsh, place.read()["tip"], compiled, None, *more)
-            if failed == ASKS:
+            for more in ["NSH_TEST_MORE=1"], []:  # The repeats after an answer can show a failure that comes and goes, and that is one more question.
+                if failed != ASKS:
+                    break
                 [*_, report] = sorted(reports(place, begun))
                 if sure:
                     clean_answers(place, report)
                 else:
                     asked, silent = answers_so_far(place, report)
-                failed = runner(place, [*nsh, "--answered", str(report)], place.read()["tip"], False, None, *([] if sure else ["NSH_TEST_ONCE=1"]))
+                failed = runner(place, [*nsh, "--answered", str(report)], place.read()["tip"], False, None, *(more if sure else ["NSH_TEST_ONCE=1"]))
             if failed == KILLED and spoiled(place):  # The next try takes over what passed. A run that lost files says so itself.
                 for report in (ROOT / "test-reports" / place.name).glob("*/run.json"):
                     if int(report.parent.name) >= begun * 1e9:
@@ -1603,8 +1605,9 @@ def clean_answers(place, report):
     """Runs the files that failed for the author on the clean base, unless somebody did on this base already. Without an answer they
     stay UNKNOWN. A whole record per base would cost five processor hours, and a run asks about one file, seldom more than six."""
     tip, asked = place.read()["tip"], json.loads((report / "ask.json").read_text())
+    races = sum(bool(row.get("unsteady")) for row in asked.values())
     print(f"{len(asked)} of your files failed, and nothing says yet how they end on the clean base {tip[:9]}. They run there now, without your edits, "
-          "or their answer is there from somebody else", flush=True)
+          "or their answer is there from somebody else" + (f". In {races} of them a test came and went, so they run there up to 8 times. Make no repeats by hand" if races else ""), flush=True)
     build.write(place.folder / "answers.json", json.dumps(ask_base(place, tip, asked)))
 
 

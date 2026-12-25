@@ -2401,8 +2401,9 @@ def finish(args):
             if code in ({1, 2, 4} if args.test else {1, 2}):
                 raise Refused(STOPPED.format("test"))
             if code == 5:
-                raise Refused("A test fails now and then, or failed in every run here while the clean commit passes sometimes. Nothing was submitted. Run its file several times "
-                              "and compare how often it fails. If your edit is not the cause, go on with this command and name the other files with --test. If there is no other, use `land submit`.")
+                raise Refused("A test comes and goes with your edit and did not on the clean base, or it failed in every run here and seldom does on the clean base. "
+                              "The lines above say which and how often. Nothing was submitted. The lab has made the repeats, so make none by hand: find the cause, then run "
+                              "this command again. If the code shows that your edit cannot be the cause, name the other files with --test. If there is no other, use `land submit`.")
             if code == 4:
                 raise Refused("NO TEST RAN: nothing says yet which tests this change reaches. Nothing was submitted. Run loop update and the same command again, "
                               "or name the tests of what you changed: land finish --test FILE...")

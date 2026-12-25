@@ -42,6 +42,18 @@ ONCE = "NSH_TEST_ONCE"
 BROKEN = "broken"
 # More clean runs of a file that is known to race.
 CLEAN_ROUNDS = 4
+# And at most this many of one that comes and goes for an author. They end once the clean base has shown the same.
+VERDICT_ROUNDS = 7
+# What the time limits of the test host and of this runner say. On 25 December 32 of 45 such failures passed in a repeat.
+LIMIT = re.compile(r"did not end in \d|^file exceeded \d")
+# A failure that both repeats don't show is the busy machine's if the file took this many times longer than in them, and this many seconds.
+SLOWER, LONGER = 1.5, 5
+# Below this nobody believes in chance.
+RARE = 0.05
+# The processor weight of a file that runs again to find that out. Ordinary commands have 100, the servers of a pair 1000.
+CALM = 1000
+# Tests that came and went for authors. If they did for this many others within a week, nobody asks the clean base about them.
+OTHERS, WEEK, FLAKES = 2, 7 * 86400, TOOLS.parent / "test-flakes.jsonl"
 
 
 def discover():
@@ -124,7 +136,7 @@ def note_inputs(copy, file, row):
         log.write(json.dumps(line) + "\n")
 
 
-async def suite(files, jobs, timeout, journal=None):
+async def suite(files, jobs, timeout, journal=None, first=False):
     report = {}
     left = list(files)
     # Only a landing runs outside the loop's places.
@@ -172,7 +184,7 @@ async def suite(files, jobs, timeout, journal=None):
             await asyncio.sleep(TOLD_EVERY)
             print(f"{len(report)} of {len(files)} files done", flush=True)
 
-    with Pool(os.environ.get("NSH_TEST_POOL", TOOLS.parent / "test-pool"), copy, min(jobs, len(left))) as pool:
+    with Pool(os.environ.get("NSH_TEST_POOL", TOOLS.parent / "test-pool"), copy, min(jobs, len(left)), first=first) as pool:
         # A landing has memory of its own, and everybody waits for it.
         bundling = asyncio.Semaphore(jobs if copy == LANDING else min(jobs, BUNDLING))
         gate, telling = asyncio.Lock(), asyncio.ensure_future(progress())
@@ -193,22 +205,188 @@ def kills():
         return 0
 
 
+def limited(item):
+    return bool(item["failure"] and LIMIT.search(item["failure"]["message"].split("\n")[0]))
+
+
+@contextlib.contextmanager
+def preferred(weight):
+    """More processors for this command while the machine is full. systemd gave its group to this user."""
+    path = before = None
+    with contextlib.suppress(OSError, IndexError):
+        path = Path(f"/sys/fs/cgroup{Path('/proc/self/cgroup').read_text().split('::', 1)[1].strip()}/cpu.weight")
+        before = path.read_text()
+        path.write_text(str(weight))
+    try:
+        yield
+    finally:
+        if before:
+            with contextlib.suppress(OSError):
+                path.write_text(before)
+
+
+def calmly(files, args):
+    """Runs these before other files of anybody and next to few of their own, so that the machine decides as little as possible."""
+    with preferred(100 if args.record else CALM):
+        return asyncio.run(suite(files, min(args.jobs, 1 + len(files) // 4), args.timeout, first=not args.record))
+
+
+def replaced(results, names, by):
+    """These results with what another run of the file showed for some tests."""
+    fresh, found = {name: [item for item in by if item["name"] == name] for name in names}, []
+    for item in results:
+        if not fresh.get(item["name"]):
+            found.append(item)
+        elif item["name"] in names:
+            found += fresh[item["name"]]
+            names = names - {item["name"]}
+    return found
+
+
+def unhurried(report, baseline, args):
+    """Runs a file again in which a test failed only by a time limit. What the test does then counts, whether it passes or not. Returns how
+    many processes the kernel killed for memory, if a file that lost one explains them."""
+    late = {}
+    for file, row in report.items():
+        if names := {item["name"] for item, label in classify(row["results"], baseline.get(file, {})) if not label and limited(item)}:
+            late[file] = names
+    if not late:
+        return 0
+    if len(late) > REPEATED:
+        print(f"Tests in {len(late)} files did not end in time, too many to run them again", flush=True)
+        return 0
+    print(f"Running {len(late)} files again, before anybody else's: a test in them did not end in time", flush=True)
+    if other := sorted(file for file, names in late.items() if "[file]" in names and any(item["failure"] and not limited(item) for item in report[file]["results"])):
+        print(f"Another test had failed in {len(other)} of them before. One that passes now fails sometimes: {' '.join(other)}", flush=True)
+    killed = kills()
+    rows = calmly(sorted(late), args)
+    for file, again in rows.items():
+        row, names = report[file], late[file]
+        if lost(again) or incomplete(again) and "[file]" not in names:
+            continue
+        results = again["results"] if "[file]" in names else replaced(row["results"], names, again["results"])
+        red = {item["name"] for item in results if item["failure"]}
+        report[file] = dict(row, results=results, deps=sorted({*row["deps"], *again["deps"]}),
+                            slow={name: [row["seconds"], again["seconds"]] for name in sorted(names - red)}, again=dict.fromkeys(sorted({item["name"] for item in again["results"]} if "[file]" in names else names), again["seconds"]))
+    return kills() - killed if any(lost(row) for row in rows.values()) else 0
+
+
+def excuse(report, runs, times, baseline):
+    """Takes out what the busy machine did, as the repeats show it: a time limit that a test kept in another run, and what only the first
+    run showed if that was much slower than both repeats."""
+    for file, results in runs.items():
+        if len(results) < 2:
+            continue
+        bad = defaultdict(dict)
+        for number, found in enumerate(results):
+            for item, label in classify(found, baseline.get(file, {})):
+                if not label and item["name"] != "[file]":
+                    bad[item["name"]].setdefault(number, []).append(item)
+        for name, seen in bad.items():
+            green = next((found for number, found in enumerate(results) if number not in seen and any(item["name"] == name for item in found)
+                          and not any(item["name"] == name and item["failure"] for item in found)), None)
+            if green is None:
+                continue
+            first = report[file].get("again", {}).get(name, times[file][0])  # In the run that this result comes from.
+            once = list(seen) == [0] and len(results) > 2 and first >= max(SLOWER * max(times[file][1:]), LONGER + max(times[file][1:]))
+            if once or all(limited(item) for items in seen.values() for item in items):
+                for number in seen:
+                    results[number] = replaced(results[number], {name}, green)
+                report[file].setdefault("slow", {})[name] = [first, max(times[file][1:])]
+        report[file]["results"] = results[0]
+
+
+def unsteady(runs, baseline, files):
+    """The failures that came and went here without the clean commit knowing them, by file."""
+    found = {}
+    for file in files:
+        always = {item["name"] for item in runs[file][0] if all(broken(item["name"], results) for results in runs[file])}
+        always -= {item["name"] for item in baseline.get(file, {}).get("results", []) if item["failure"]}
+        if items := [item for item, label, _ in judge(runs[file], baseline.get(file, {})) if label == "UNSTABLE" and item["name"] not in {"[file]", *always}]:
+            found[file] = items
+    return found
+
+
+def broken(name, results):
+    return any(item["name"] == name and item["failure"] for item in results)
+
+
+def came_and_went(item, runs):
+    """The clean runs in which this test failed, if it did the same there or passed in others. One that always fails there in another
+    way says nothing about this failure."""
+    red = [run for run in runs if broken(item["name"], run["results"])]
+    alike = any(one["failure"] and signature(one) == signature(item) for run in red for one in run["results"])
+    return red if alike or len(red) < len(runs) else []
+
+
+def author(copy):
+    """Copies of one author often hold the same edit and differ in a number at the end."""
+    return re.sub(r"[-_]?\d+$", "", copy)
+
+
+def elsewhere(found, copy):
+    """Notes these failures, and names by file and test the other copies in which the same test came and went lately."""
+    seen = defaultdict(set)
+    with contextlib.suppress(OSError):
+        for line in FLAKES.read_text().splitlines():
+            with contextlib.suppress(ValueError, KeyError, TypeError):  # Any copy writes here, so one bad line stops nobody.
+                row = json.loads(line)
+                if time.time() - row["t"] < WEEK and author(row["copy"]) != author(copy):
+                    seen[row["file"], row["name"]].add(author(row["copy"]))
+    with contextlib.suppress(OSError), FLAKES.open("a") as out:
+        for file, items in found.items():
+            out.write("".join(json.dumps(dict(t=round(time.time()), copy=copy, file=file, name=name)) + "\n" for name in sorted({item["name"] for item in items})))
+    return {key: sorted(copies) for key, copies in seen.items() if len(copies) >= OTHERS and key[0] in found}
+
+
+def by_chance(name, runs, row):
+    """How likely a test that fails now and then on the clean commit fails in all these runs."""
+    red, clean = clean_rate(name, row)
+    return ((red + 1) / (clean + 2)) ** len(runs)
+
+
+def undecided(runs, row):
+    return any(label == "KNOWN-FLAKY" and times == len(runs) and by_chance(item["name"], runs, row) >= RARE for item, label, times in judge(runs, row))
+
+
+def open_races(runs, baseline, files, copy, directory, others=()):
+    """What the clean base has to say about failures that came and went here, and the tests that also came and went in other copies."""
+    found = unsteady(runs, baseline, files)
+    if not found:
+        return {}, list(others)
+    known = elsewhere(found, copy)
+    others = [*others, *([*key, copies] for key, copies in known.items())]
+    write(directory / "elsewhere.json", others)
+    asked = {}
+    for file, items in found.items():
+        if items := [item for item in items if (file, item["name"]) not in known]:
+            asked[file] = dict(flaky=True, rare=True, unsteady=True, results=items, signs=signs(items))
+    return asked, others
+
+
 def repeat(report, baseline, args):
-    """Runs files with failures the clean commit didn't show up to twice more, to tell steady failures from occasional ones."""
+    """Runs files with failures the clean commit didn't show up to twice more, to tell steady failures from occasional ones. Also returns
+    how long each run took."""
     runs, gone = {file: [row["results"]] for file, row in report.items()}, set()
+    times = {file: [row["seconds"]] for file, row in report.items()}
     doubtful = sorted(file for file, row in report.items() if not incomplete(row) and not lost(baseline.get(file, row))
                       and any(not label for _, label in classify(row["results"], baseline.get(file, {}))))
     flaky = sorted({file for file, row in report.items() if any(label == "KNOWN-FLAKY" for _, label in classify(row["results"], baseline.get(file, {})))} - set(doubtful))
     if len(doubtful) > REPEATED:
         print(f"{len(doubtful)} files have new failures, too many to repeat; all of them count as NEW", flush=True)
-        return runs, gone
+        return runs, gone, times
     chosen = doubtful + flaky[:REPEATED - len(doubtful)]
-    for _ in range(2 if chosen else 0):
-        print(f"Running {len(chosen)} files again: {len(doubtful)} with new failures, {len(chosen) - len(doubtful)} with flaky ones", flush=True)
+    for number in range(2 + VERDICT_ROUNDS if chosen else 0):
+        if number > 1:  # One that failed every time so far, which chance alone could still do.
+            chosen = [file for file in chosen if file not in gone and file in baseline and undecided(runs[file], baseline[file])]
+            if not chosen:
+                break
+        print(f"Running {len(chosen)} files again: {len(doubtful)} with new failures, {len(chosen) - len(doubtful)} with flaky ones" if number < 2 else
+              f"Running {len(chosen)} files again: a test failed every time here and now and then on the clean commit", flush=True)
         rows, left = {}, chosen
         for attempt in range(2):
             killed = kills()
-            rows.update(asyncio.run(suite(left, args.jobs, args.timeout)))
+            rows.update(calmly(left, args))
             # A kill that no file reports may have hit any of them.
             left = [file for file in left if lost(rows[file])] or (left if kills() > killed else [])
             if not left:
@@ -217,7 +395,9 @@ def repeat(report, baseline, args):
         gone.update(left)
         for file in rows.keys() - set(left):
             runs[file].append(rows[file]["results"])
-    return runs, gone
+            times[file].append(rows[file]["seconds"])
+    excuse(report, runs, times, baseline)
+    return runs, gone, times
 
 
 def remember(report, baseline, changes, files):
@@ -507,6 +687,9 @@ def answer(asked, args, directory):
         for _ in range(2):
             killed = kills()
             rows = asyncio.run(suite(files, args.jobs, args.timeout))
+            others = {file: row for file, row in rows.items() if not asked[file].get("unsteady")}  # The rest asks how often it happens as things are.
+            unhurried(others, {}, args)
+            rows.update(others)
             # A kill that no file reports may have hit any of them.
             if kills() == killed or any(lost(row) for row in rows.values()):
                 return {file: row for file, row in rows.items() if not incomplete(row) and not lost(row)}
@@ -516,14 +699,17 @@ def answer(asked, args, directory):
     def steady(file):
         return (len(runs[file]) == 2 and not asked[file].get("rare") and not disagree(runs[file])
                 and all(label == "KNOWN" for _, label in classify(asked[file]["results"], runs[file][0])))
+    def shown(file):
+        return all(came_and_went(item, runs[file]) for item in asked[file]["results"])
     left, short = sorted(runs), set()
-    for number in range(CLEAN_ROUNDS):
+    for number in range(max(CLEAN_ROUNDS, VERDICT_ROUNDS)):
+        left = [file for file in left if (number < VERDICT_ROUNDS and not shown(file) if asked[file].get("unsteady") else number < CLEAN_ROUNDS)]
         if not left:
             break
         for file, row in whole(left).items():
             runs[file].append(row)
         if number == 0:
-            short = {file for file in left if steady(file)}
+            short = {file for file in left if steady(file) or asked[file].get("unsteady") and shown(file)}
             left = [file for file in left if file not in short]
     found = {}
     for file, row in rows.items():
@@ -660,14 +846,23 @@ def main():
         answers = {file: row for file, row in answers.items() if file not in baseline or lost(baseline[file])}
         baseline = {**baseline, **answers}
         unknown -= answers.keys()
-        judged, killed = json.loads((directory / "ask.json").read_text()).keys() & baseline.keys(), kills()
+        questioned = json.loads((directory / "ask.json").read_text())
+        clean = {file: unpack(row) for file, row in json.loads((Path(os.environ["LOOP_WORK"]) / "answers.json").read_text()).items() if file in runs}
+        judged, killed = {file for file in questioned.keys() & baseline.keys() if len(runs[file]) == 1}, kills()
         for file in judged:
             check_coverage(report[file]["results"], baseline[file]["results"], file in changes)
-        again, gone = repeat({file: report[file] for file in judged if ONCE not in os.environ}, baseline, args)
+        again, gone, _ = repeat({file: report[file] for file in judged if ONCE not in os.environ}, baseline, args)
         runs.update(again)
+        save(directory / "results.json.gz", report)
         save(directory / "repeats.json.gz", {file: results[1:] for file, results in runs.items() if len(results) > 1})
         older = remembered(report, unknown, recorded, nearest, changes, tip)
-        return tell_verdict(directory, args, report, runs, baseline, recorded, unknown, answers, gone, killed, start, older=older, since=nearest)
+        others = json.loads((directory / "elsewhere.json").read_text()) if (directory / "elsewhere.json").exists() else []
+        if again and not gone and kills() == killed:
+            more, others = open_races(runs, baseline, again.keys() - unknown, copy, directory, others)
+            if more and os.environ.get("NSH_TEST_MORE") == "1":  # These came and went only now. The answers that are there already come again at once.
+                write(directory / "ask.json", {**questioned, **more})
+                return ASKS
+        return tell_verdict(directory, args, report, runs, baseline, recorded, unknown, answers, gone, killed, start, older=older, since=nearest, clean=clean, others=others)
     mark = same_run(args)
     kept, failed = passed_before(directory.parent, mark, selected)
     directory.mkdir(parents=True)
@@ -699,6 +894,7 @@ def main():
         explained = kills()  # By these files. Only a kill from now on may have hit another one.
         report.update(asyncio.run(suite(sorted(gone), args.jobs, args.timeout)))
         gone = {file for file in gone if lost(report[file])}
+    explained += unhurried(report, baseline or recorded, args)
     for file, row in report.items():
         if file in baseline:
             check_coverage(row["results"], baseline[file]["results"], file in changes)
@@ -706,18 +902,23 @@ def main():
     partial.unlink()
     killed = kills() - explained
     runs = {file: [row["results"]] for file, row in report.items()}
+    others = []
     if baseline and not args.record:
-        again, more = repeat({file: row for file, row in report.items() if file not in unknown and ONCE not in os.environ}, baseline, args)
+        again, more, _ = repeat({file: row for file, row in report.items() if file not in unknown and ONCE not in os.environ}, baseline, args)
         runs.update(again)
         gone |= more
         if any(len(results) > 1 for results in runs.values()):
+            save(directory / "results.json.gz", report)  # Without what the repeats excused.
             save(directory / "repeats.json.gz", {file: results[1:] for file, results in runs.items() if len(results) > 1})
         # What a shell changed on the worker is not in the list of changes.
         if args.changes and not gone and not killed and os.environ.get("NSH_TEST_SHELL") != "1":
             note_races(runs, files, baseline, changes, directory)
-    older = remembered(report, unknown, recorded, nearest, changes, tip)
+    older, races = remembered(report, unknown, recorded, nearest, changes, tip), {}
+    if baseline and not args.record and not gone and not killed and ONCE not in os.environ:
+        races, others = open_races(runs, baseline, baseline.keys() & runs.keys() - unknown, copy, directory)
     if asks and not gone and not killed:
         asked = questions(report, unknown | {file for file, row in baseline.items() if lost(row)}, recorded, racy(folder, reports)[0], older)
+        asked = {**races, **asked}
         # An edit of many components runs up to five times as many files, and as many more of them may fail without it.
         most = max(REPEATED, len(report) // 2)
         if len(asked) > most:
@@ -726,10 +927,10 @@ def main():
         elif asked:
             write(directory / "ask.json", asked)
             return ASKS
-    return tell_verdict(directory, args, report, runs, baseline, recorded, unknown, {}, gone, killed, start, record=lambda: (files, selected, changes, folder, reports), older=older, since=nearest)
+    return tell_verdict(directory, args, report, runs, baseline, recorded, unknown, {}, gone, killed, start, record=lambda: (files, selected, changes, folder, reports), older=older, since=nearest, others=others)
 
 
-def tell_verdict(directory, args, report, runs, baseline, recorded, unknown, answers, gone, killed, start, record=None, older={}, since=None):
+def tell_verdict(directory, args, report, runs, baseline, recorded, unknown, answers, gone, killed, start, record=None, older={}, since=None, clean={}, others=()):
     """Prints what each failure means and returns the exit code. A record is stored here too."""
     counts, steady = Counter(), 0
     groups = defaultdict(set)
@@ -745,6 +946,12 @@ def tell_verdict(directory, args, report, runs, baseline, recorded, unknown, ans
         before = older.get(file, {}) if unclear else baseline.get(file, {})
         for item, label, times in judge(runs[file], before):
             # Not on the base as far as anybody saw, but nobody ran just this base either.
+            races = came_and_went(item, clean.get(file, []))
+            same = next((copies for name, test, copies in others if (name, test) == (file, item["name"])), None)
+            if label == "UNSTABLE":
+                # A test that no run here passes and the clean commit does is broken, even if it says so in several ways.
+                always = all(broken(item["name"], results) for results in runs[file])
+                label = "NEW" if always and not broken(item["name"], before.get("results", [])) else "RACES" if races or same and not always else label
             settled = label == "KNOWN" and not before.get("open") or ONCE in os.environ and label in ("KNOWN", "KNOWN-FLAKY")
             open_question = label if settled else "NEW?" if before and ONCE in os.environ else "UNKNOWN"
             status = "LOST" if item.get("lost") else open_question if unclear else label if baseline or recorded else "FAILED"
@@ -753,12 +960,16 @@ def tell_verdict(directory, args, report, runs, baseline, recorded, unknown, ans
             groups[group].add(file)
             ways = recorded_ways(item["name"], before) if status == "KNOWN" else 0
             often = f", {times} of {len(runs[file])} runs" if status == "UNSTABLE" else f", one of {ways} recorded ways" if ways > 1 else ""
+            if status == "RACES":
+                often = f", {times} of {len(runs[file])} runs. Not yours: " + (f"it failed in {len(races)} of {len(clean[file])} runs on the clean base too" if races else f"it came and went in {', '.join(same[:3])} too")
+            elif status == "UNSTABLE" and clean.get(file):
+                often += f", in none of {len(clean[file])} on the clean base, so it counts as yours"
             if status == "KNOWN":
                 shown = before.get("commit") or (since["commit"] if since and file not in answers else os.environ.get("NSH_TEST_TIP"))
                 often = f", fails on the base {shown[:10]} too" * bool(shown) + ", but its component landed since" * bool(before.get("open")) + often
             if status == "KNOWN-FLAKY":
-                red, clean = clean_rate(item["name"], before)
-                often = f", failed in {times} of {len(runs[file])} runs, {red} of {clean} on the clean commit"
+                red, clean_runs = clean_rate(item["name"], before)
+                often = f", failed in {times} of {len(runs[file])} runs, {red} of {clean_runs} on the clean commit"
             print(f"{status} {file} › {item['name']} ({group}{often})\n  {cause(item)}")
             if why := cut_off(cause(item)):
                 print(f"  {why}")
@@ -767,8 +978,14 @@ def tell_verdict(directory, args, report, runs, baseline, recorded, unknown, ans
             if stack := item["failure"].get("stack"):
                 print(stack)
             if status == "KNOWN-FLAKY" and times == len(runs[file]) and ONCE not in os.environ:
-                steady += 1
-                print("  It failed every time here. Run the file several times and compare the rates: your edit may have made it worse.")
+                chance = by_chance(item["name"], runs[file], before)
+                once = len(runs[file]) == 1  # More files than are repeated: nobody knows.
+                steady += once or chance < RARE
+                print("  It ran only once, because too many files failed. Name fewer files to settle it." if once else f"  It failed every time here. By chance alone that happens in about {100 * chance:.0f} of 100 cases, "
+                      + ("so your edit most likely made it worse." if chance < RARE else "so it does not count against your edit."))
+        for name, (first, alone) in row.get("slow", {}).items():
+            counts["SLOW"] += 1
+            print(f"SLOW UNDER LOAD {file} › {name}: it passed when the file ran again. The file took {first:.0f} s on the busy machine and {alone:.0f} s then. It counts as passed")
         for name in fixed(results, baseline.get(file, {})):
             counts["FIXED"] += 1
             print(f"FIXED {file} › {name}")

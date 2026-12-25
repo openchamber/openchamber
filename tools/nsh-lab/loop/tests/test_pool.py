@@ -235,6 +235,8 @@ class OpeningTests(unittest.TestCase):
 
 
 class LostTests(unittest.TestCase):
+    flakes = None
+
     def test_only_a_kill_from_outside_is_a_loss(self):
         for number, word in ((signal.SIGKILL, "memory"), (signal.SIGTERM, "systemd")):
             with self.assertRaisesRegex(Lost, word):
@@ -248,7 +250,7 @@ class LostTests(unittest.TestCase):
         passed = dict(name="press", status="Passed", failure=None)
         bad = dict(name="press", status="Failed", failure=dict(message="broken"))
         gone = dict(name="[file]", status="Failed", failure=dict(message="INFRASTRUCTURE: killed"), lost=True)
-        left = [dict(passed=passed, bad=bad, gone=gone, other=dict(bad, failure=dict(message="late")), both=[bad, gone])[name] for name in rounds]
+        left = [dict(passed=passed, bad=bad, gone=gone, other=dict(bad, failure=dict(message="late")), limit=dict(bad, failure=dict(message="the test did not end in 30 s")), over=dict(bad, name="[file]", failure=dict(message="file exceeded 360s")), both=[bad, gone])[name] for name in rounds]
 
         ran = []
         async def once(*_):
@@ -279,7 +281,7 @@ class LostTests(unittest.TestCase):
                     kept.write_text(json.dumps(row))
                 nearest, before = dict(nearest, NSH_TEST_NEAREST=folder + "/nearest.json"), {"b" * 40: before, tip: {}}
             with patch.dict(os.environ, NSH_TEST_POOL=folder + "/pool", NSH_TEST_REPORTS=folder, NSH_TEST_TIP=tip, NSH_TEST_CHANGES=folder + "/changes.json", **nearest), \
-                    patch.multiple(run, TOOLS=run.TOOLS if landed is None else Path(folder) / "tools", run=once, read=lambda _, commit: before.get(commit, before), discover=lambda: ["packages/nsh/a.test.ts"],
+                    patch.multiple(run, TOOLS=run.TOOLS if landed is None else Path(folder) / "tools", FLAKES=self.flakes or Path(folder) / "flakes", run=once, read=lambda _, commit: before.get(commit, before), discover=lambda: ["packages/nsh/a.test.ts"],
                                    restore_layouts=lambda _: None, kills=lambda: kills[min(len(ran), len(kills)) - 1] if ran else 0, idle=lambda: True, queued=lambda: False, **racing), patch.object(sys, "argv", ["run.py", *arguments]):
                 code = run.main()
                 self.asked = next((json.loads(path.read_text()) for path in Path(folder).glob("*/*/ask.json")), None)
@@ -434,6 +436,16 @@ class LostTests(unittest.TestCase):
             self.assertEqual((left, sum(times for times, _ in rows[file].get("seen", [])) or None if rows else "none"), ([], seen))
             # Enough for whoever asks about this failure, and the worker sees that for which ones.
             self.assertEqual(rows and rows[file].get("shows"), sorted(["own", *run.signs([bad])]) if seen == 2 else {} if not rows else None)
+        # One that comes and goes for an author runs until the clean base has shown the same test fail, eight times at most.
+        for rounds in ([bad], [late, passed], [passed, late], [passed, passed, passed, bad], [passed] * 8):
+            left = list(rounds)
+
+            async def suite(files, *_):
+                return {name: dict(results=[left.pop(0)], seconds=1, deps=[]) for name in files}
+            with tempfile.TemporaryDirectory() as folder, patch.object(run, "suite", suite):
+                run.answer({file: dict(flaky=True, rare=True, unsteady=True, results=[bad], signs=["own"])}, SimpleNamespace(jobs=1, timeout=1), Path(folder))
+                found = json.loads((Path(folder) / "answers.json").read_text())[file]
+            self.assertEqual((left, sum(times for times, _ in found["seen"]), found.get("short", False)), ([], len(rounds), len(rounds) == 2), rounds)
         self.assertEqual(rows, {})
         self.assertEqual((len(run.signs([bad, bad])), set(run.signs([bad])) < set(run.signs([bad, bad])), set(run.signs([late])) & set(run.signs([bad]))), (2, True, set()))
         # A kill that no file reports leaves no answer of that round.
@@ -517,14 +529,74 @@ class LostTests(unittest.TestCase):
         self.assertNotIn("INFRASTRUCTURE", text)
 
     def test_a_recorded_flake_that_always_fails_here_is_no_success(self):
-        flaky = dict(name="press", status="Failed", failure=dict(message="broken"), times=2, failed=2, runs=5, most=1)
-        row = dict(results=[dict(name="press", status="Passed", failure=None)], deps=[], flaky=[flaky])
-        for rounds, code, often in ((("bad", "bad", "bad"), 5, "3 of 3"), (("bad", "passed", "bad"), 0, "2 of 3"), (("passed",), 0, None)):
+        for rounds, clean, code, often, chance in ((("bad", "bad", "bad"), 20, 5, "3 of 3", "your edit most likely made it worse"), (("bad",) * 4, 5, 5, "4 of 4", "your edit most likely made it worse"), (("bad", "bad", "bad", "passed"), 5, 0, "3 of 4", None),
+                                                   (("bad", "passed", "bad"), 20, 0, "2 of 3", None), (("passed",), 20, 0, None, None)):
+            flaky = dict(name="press", status="Failed", failure=dict(message="broken"), times=2, failed=2, runs=clean, most=1)
+            row = dict(results=[dict(name="press", status="Passed", failure=None)], deps=[], flaky=[flaky])
             found, text = self.play(*rounds, baseline={"packages/nsh/a.test.ts": row})
             self.assertEqual(found, code)
-            self.assertEqual("It failed every time here" in text, code == 5)
+            self.assertEqual("It failed every time here" in text, bool(chance))
+            self.assertIn(chance or "", text)
             if often:
-                self.assertIn(f"failed in {often} runs, 2 of 5 on the clean commit", text)
+                self.assertIn(f"failed in {often} runs, 2 of {clean} on the clean commit", text)
+
+    def test_a_time_limit_that_the_file_keeps_when_it_runs_again_is_no_failure(self):
+        for rounds, code, word in ((("limit", "passed"), 0, "SLOW UNDER LOAD packages/nsh/a.test.ts › press"), (("limit", "limit", "limit", "limit"), 1, "NEW"),
+                                   (("limit", "bad", "bad", "bad"), 1, "broken"), (("bad", "limit", "passed"), 5, "UNSTABLE"), (("limit", "limit", "limit", "passed"), 0, "SLOW")):
+            found, text = self.play(*rounds)
+            self.assertEqual((found, word in text), (code, True), (rounds, text))
+        with patch.dict(os.environ, NSH_TEST_ONCE="1"):
+            self.assertEqual((self.play("limit", "passed")[0], self.play("limit", "bad")[0]), (0, 1))
+        # What the quick second run of a whole file showed is not the slow machine's.
+        with patch.multiple(run, SLOWER=0, LONGER=0):
+            self.assertEqual(self.play("limit", "bad", "passed", "passed")[0], 0)
+        report = {"a": dict(results=[dict(name="[file]", status="Failed", failure=dict(message="file exceeded 360s"))], seconds=360, deps=[])}
+        broken = [dict(name="press", status="Failed", failure=dict(message="expected 0 to be 1"))]
+        with patch.object(run, "calmly", lambda *_: {"a": dict(results=broken, seconds=20, deps=[])}):
+            run.unhurried(report, {}, None)
+        self.assertEqual((report["a"]["results"], report["a"]["again"]), (broken, dict(press=20)))
+        self.assertEqual(self.play("over", "passed")[0], 0)
+        # A process killed for memory in the second run says nothing about the others.
+        self.assertEqual(self.play("limit", "gone", "passed", "passed", kills=(0, 1, 1, 1))[0], 0)
+        # The clean commit never ends in time either, so nobody has to look again.
+        known = {"packages/nsh/a.test.ts": dict(results=[dict(name="press", status="Failed", failure=dict(message="the test did not end in 30 s"))], deps=[])}
+        self.assertEqual(self.play("limit", baseline=known)[0], 0)
+
+    def test_what_only_the_much_slower_first_run_showed_is_the_machine(self):
+        good, bad = (dict(name="press", status=status, failure=failure) for status, failure in (("Passed", None), ("Failed", dict(message="expected 0 to be 1"))))
+        for times, runs, left in (([60, 20, 30], [bad, good, good], 0), ([40, 20, 30], [bad, good, good], 1), ([3, 1, 1], [bad, good, good], 1), ([60, 20, 30], [bad, bad, good], 2), ([60, 20], [bad, good], 1)):
+            report, shown = {"a": dict(results=[runs[0]], seconds=times[0])}, {"a": [[item] for item in runs]}
+            run.excuse(report, shown, {"a": times}, {"a": dict(results=[good])})
+            # The failure of the quick second run is not the slow machine's.
+            quick = {"a": dict(results=[bad], seconds=60, again=dict(press=20))}
+            run.excuse(quick, {"a": [[bad], [good], [good]]}, {"a": [60, 20, 20]}, {"a": dict(results=[good])})
+            self.assertEqual(quick["a"]["results"], [bad])
+            self.assertEqual((sum(bool(item["failure"]) for found in shown["a"] for item in found), report["a"]["results"], "slow" in report["a"]), (left, shown["a"][0], not left), times)
+
+    def test_the_tool_says_whose_a_failure_is_that_comes_and_goes(self):
+        file, passed = "packages/nsh/a.test.ts", dict(name="press", status="Passed", failure=None)
+        late = dict(passed, status="Failed", failure=dict(message="another way"))
+        rounds = ("bad", "passed", "bad")
+        self.assertEqual((self.play(*rounds, ask=True)[0], self.asked[file]["unsteady"]), (run.ASKS, True))
+        self.assertEqual((self.play("bad", "bad", "bad", ask=True)[0], self.asked), (1, None), "a steady one is new")
+        for seen, code, words in (([[7, [passed]], [1, [late]]], 0, "Not yours: it failed in 1 of 8 runs on the clean base too"), ([[8, [passed]]], 5, "in none of 8 on the clean base, so it counts as yours")):
+            found, text = self.play(*rounds, answers={file: dict(results=[passed], seen=seen)})
+            self.assertEqual((found, words in text), (code, True), text)
+        # Never green here, so nothing that happens elsewhere excuses it.
+        for more in ({}, dict(answers={file: dict(results=[passed], seen=[[7, [passed]], [1, [dict(late, failure=dict(message="third"))]]])})):
+            found, text = self.play("bad", "other", "bad", **more)
+            self.assertEqual((found, f"\nNEW {file}" in text, "RACES" in text), (1, True, False), text)
+        # A second question only when the worker can still ask it.
+        for more, code in ((dict(NSH_TEST_MORE="1"), run.ASKS), ({}, 5)):
+            with patch.dict(os.environ, more):
+                self.assertEqual(self.play(*rounds, answers={file: dict(results=[passed])})[0], code)
+        with tempfile.TemporaryDirectory() as folder:
+            self.flakes = Path(folder) / "flakes"
+            line = lambda copy, **more: json.dumps(dict(dict(t=run.time.time(), copy=copy, file=file, name="press"), **more)) + "\n"
+            for lines, code in (([line("one"), line("one-2")], 5), ([line("one"), line("two", t=0)], 5), ([line("one"), "broken\n", line("two")], 0)):
+                self.flakes.write_text("".join(lines))
+                found, text = self.play(*rounds, answers={})
+                self.assertEqual((found, len(self.flakes.read_text().splitlines())), (code, len(lines) + 1), text)
 
     def test_an_interrupted_second_stage_is_visible_and_can_be_completed(self):
         tip, file = "a" * 40, "packages/nsh/a.test.ts"

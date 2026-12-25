@@ -9,19 +9,23 @@ Paths may also start with `packages/nsh/`. While the tip has no baseline yet, `l
 | Label | Meaning | Exit code |
 | --- | --- | --- |
 | `NEW` | The clean commit doesn't fail this way, and every run here did. | 1 |
-| `UNSTABLE` | The clean commit doesn't fail this way, and only some runs here did. The line says how many. | 5 |
+| `UNSTABLE` | Only some runs here failed this way, and up to 8 runs of the clean base did not. The line says how many. It counts as yours. | 5 |
+| `RACES` | Only some runs here failed this way, and the clean base or two other copies showed the same test come and go. Not yours. | 0 |
+| `SLOW UNDER LOAD` | The test failed because the machine was busy, and passed when its file ran again. It counts as passed. | 0 |
 | `KNOWN` | The clean commit fails this way too, and the line names it: `fails on the base 926c174340 too`. Not yours. `one of 2 recorded ways` means that the test never passes there and fails in more than one way. | 0 |
-| `KNOWN-FLAKY` | The clean commit passes, but failed this way in at least two runs of its record. The line compares how often it failed here and there. Exit 5 when it failed in every run here. | 0, 5 |
+| `KNOWN-FLAKY` | The clean commit passes, but failed this way in at least two runs of its record. The line compares how often it failed here and there. If it failed in every run here, exit 5 only when chance gives that in fewer than 5 of 100 cases. | 0, 5 |
 | `FIXED` | Fails on the clean commit and passed here. One pass proves little for a test that races. | 0 |
 | `FAILED` | There is no baseline to compare with. | 1 |
 | `NEW?` | Only from `loop test` without `--sure`. The base has not shown this failure so far, but something the file reads landed since. Most likely yours. | 1 |
 | `UNKNOWN`, `LOST` | See below. | 1, 3 |
 
-The run exits with the most serious code: 3, then 1, then 5. A test that fails only sometimes can also pass in your single run, and nothing shows it then. When your edit touches timing, run the file several times.
+The run exits with the most serious code: 3, then 1, then 5. A test that fails only sometimes can also pass in your single run, and nothing shows it then. When your edit touches timing, run `loop test --sure FILE`.
+
+**Make no repeats by hand to tell a flaky failure from your own.** The run does that, and its repeats go before other files of everybody (`calmly`). A test that did not end within its time limit runs again once at the end of every run. With `--sure` and in `land finish` a failure that both repeats don't show is the machine's if the file took 1.5 times as long as in the slower repeat and 5 s more (`excuse`). What still comes and goes is looked up among the failures of other copies of the last week (`nsh-loop/test-flakes.jsonl`), and then on the clean base (`open_races`).
 
 Failures match by test name, message and stack. In messages these may differ: clock times and a date before one, durations such as `2h 5m`, the relative times of the app's English dictionary such as `in 2m`, `3w ago` or `just now`, a lone `5m` or `12.3s` that is a whole text, and which line the app picks at random from `packages/ui/src/lib/easter-eggs/copy`. A project or number inside such a line still has to match, and so does everything else on the screen or in a list, including sizes, counts and colors. In stacks, line numbers count only in the test file itself, so editing a shared helper keeps known failures known.
 
-`loop test` runs each file once, so an author at work sees a failure as soon as it happened. `loop test --sure FILE` and `land finish` find out more: files with new failures run twice more, three runs in total, to tell `NEW` from `UNSTABLE`. Files with known flaky failures join them while there is room for 40 files. With more than 40 new ones nothing is repeated and all count as `NEW`. A file that did not complete is not repeated either. A process lost in a repeat runs once more, and only a second loss ends the run with 3.
+`loop test` runs each file once, so an author at work sees a failure as soon as it happened. `loop test --sure FILE` and `land finish` find out more: files with new failures run twice more, three runs in total, to tell `NEW` from one that comes and goes. Files with known flaky failures join them while there is room for 40 files. With more than 40 new ones nothing is repeated and all count as `NEW`. A file that did not complete is not repeated either. A process lost in a repeat runs once more, and only a second loss ends the run with 3.
 
 The landing gate counts failures per file and leaves out those it finds recorded as `KNOWN-FLAKY`. Another failure of the same test still counts. The repeats are in `repeats.json.gz` beside the report.
 
