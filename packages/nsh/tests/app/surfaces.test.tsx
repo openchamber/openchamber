@@ -1,7 +1,7 @@
 import { describe, expect, open, test } from "nsh/test";
 import type { App } from "nsh/test";
 
-import { RECEIVED, TABS_KEY } from "./surfaces-keys";
+import { DOCUMENTS_KEY, RECEIVED, TABS_KEY } from "./surfaces-keys";
 
 const openSurface = (surface: string, params: Record<string, string> = {}) =>
   open("./surfaces-app.tsx", { platform: "macos", width: 720, height: 860, host: { params: { surface, ...params } } });
@@ -36,6 +36,14 @@ describe("surfaces", () => {
     const app = await openSurface("page");
     expect(app.count("id:surface")).toBe(1);
     expect(app.count("id:surface-frame")).toBe(0);
+  });
+
+  test("a received page loads its document once into the page's web view", async () => {
+    const app = await openSurface("page");
+    await app.waitFor("label:Shared plan");
+    expect(app.texts()).not.toContain("Couldn't load the page.");
+    expect(app.texts()).toContain("Waiting for your answer");
+    expect(app.storage()[DOCUMENTS_KEY]).toBe("1");
   });
 
   test("opening a received page opens a pages tab in the UI store, and a title renames it without revealing it", async () => {

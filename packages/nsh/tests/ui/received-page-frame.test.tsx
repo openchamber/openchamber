@@ -9,7 +9,7 @@ import { openUnit, probeCount } from "../helpers/open-unit";
 
 const openCase = (name: string, params = {}) => openUnit("received-page-frame", {}, { frameCase: frameId(name), ...params });
 const selector = (name: string, part: string) => `id:${frameId(name)}-${part}`;
-const messages = (app: App, name: string): Array<{ type: string; page?: string }> => JSON.parse(app.storage()[`${frameId(name)}:messages`] ?? "[]");
+const messages = (app: App, name: string): Array<{ type: string; locked?: string }> => JSON.parse(app.storage()[`${frameId(name)}:messages`] ?? "[]");
 const requests = (app: App, name: string): unknown[] => JSON.parse(app.storage()[`${frameId(name)}:requests`] ?? "[]");
 const request = (receivedId: string, { data, summary }: { data: unknown; summary: string }) => ({ receivedId, data, summary });
 const lastResult = (app: App, name: string) => messages(app, name).filter(({ type }) => type === "submit-result").at(-1);
@@ -79,6 +79,15 @@ describe("ReceivedPageFrame", () => {
     await expectAnswered(app, "open", pick);
   });
 
+  test("a message without the shell's token is not taken for an answer", async () => {
+    const app = await openCase("open");
+    await app.host.send(`${frameId("open")}:message`, { ...pick, token: "guess" });
+    expect(lastResult(app, "open")).toBeUndefined();
+    expect(requests(app, "open")).toEqual([]);
+    await app.press(selector("open", "verified"));
+    await expectAnswered(app, "open", pick);
+  });
+
   test("a verified answer skips confirmation and returns the page supplied by the API", async () => {
     const app = await openCase("open");
     expect(app.accessibility(selector("open", "page"))?.name).toBe("Migration plan");
@@ -92,14 +101,14 @@ describe("ReceivedPageFrame", () => {
     await app.waitUntil(() => messages(app, "open").some(({ type }) => type === "init"));
     const pages = () => messages(app, "open").filter(({ type }) => type === "page");
     expect(pages()).toHaveLength(1);
-    expect(pages()[0]?.page).not.toContain("oc-share-answer");
+    expect(pages()[0]?.locked).not.toContain("oc-share-answer");
     const answer = { pick: "b" };
     await app.host.send(`${frameId("open")}:answer`, answer);
     expect(pages()).toHaveLength(1);
     expect(messages(app, "open").at(-1)).toEqual({ source: turn, type: "init", wantsAnswer: false, locale: "en", answer });
     await app.setColorScheme("dark");
     await app.waitUntil(() => pages().length === 2);
-    expect(pages().at(-1)?.page).toContain('<script type="application/json" id="oc-share-answer">{"pick":"b"}</script>');
+    expect(pages().at(-1)?.locked).toContain('<script type="application/json" id="oc-share-answer">{"pick":"b"}</script>');
     expect(messages(app, "open").at(-1)).toEqual({ source: turn, type: "init", wantsAnswer: false, locale: "en", answer });
     await app.press(selector("open", "verified"));
     expect(lastResult(app, "open")).toMatchObject({ ok: false });

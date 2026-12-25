@@ -1,4 +1,4 @@
-import { effect, signal, Text, untracked, View } from "nsh";
+import { computed, effect, signal, Text, untracked, View } from "nsh";
 import type { JSX } from "nsh";
 
 import { receivedStatusLook, takesAnswerNow } from "@/components/chat/sharePages/received/status";
@@ -73,7 +73,7 @@ export function ReceivedPagePanel(props: ReceivedPagePanelProps) {
   const documentError = signal<string | null>(null);
   const width = signal(0);
   const id = (part: string) => (props.testID ? `${props.testID}-${part}` : undefined);
-  const opened = () => state().page?.opened === true;
+  const opened = computed(() => state().page?.opened === true);
 
   effect(() => {
     const receivedId = props.receivedId;
@@ -111,7 +111,7 @@ export function ReceivedPagePanel(props: ReceivedPagePanelProps) {
     return () => { live = false; };
   });
 
-  const message = (text: JSX.Element) => (
+  const message = (text: JSX.Element | (() => JSX.Element)) => (
     <View class="h-full items-center justify-center p-6 text-center text-[14px] leading-[20px] text-muted-foreground">
       {text}
     </View>
@@ -124,52 +124,70 @@ export function ReceivedPagePanel(props: ReceivedPagePanelProps) {
     </View>
   );
 
-  return () => {
-    const current = state();
-    if (current.turnedOff) return <View testID={props.testID} class="h-full">{message(<Text>{t("chat.sharedPage.turnedOff")}</Text>)}</View>;
-    if (current.missing) return <View testID={props.testID} class="h-full">{message(<Text>{t("chat.sharedPage.card.gone")}</Text>)}</View>;
-    const page = current.page;
-    if (!page) {
-      return (
-        <View testID={props.testID} class="h-full">
-          {message(current.error ? (
-            <View class="flex-row items-center gap-2">
-              <Text>{t("chat.sharedPage.panel.loadFailed")}</Text>
-              <Button testID={id("retry")} size="xs" variant="ghost" label={t("chat.sharedPage.retry")} onPress={() => { void current.reload(); }} />
-            </View>
-          ) : loading())}
-        </View>
-      );
-    }
+  const view = computed(() => {
+    const { page, turnedOff, missing } = state();
+    if (turnedOff) return "off";
+    if (missing) return "missing";
+    if (!page) return "unread";
+    return page.opened ? "open" : "closed";
+  });
 
+  const unread = () => (state().error ? (
+    <View class="flex-row items-center gap-2">
+      <Text>{t("chat.sharedPage.panel.loadFailed")}</Text>
+      <Button testID={id("retry")} size="xs" variant="ghost" label={t("chat.sharedPage.retry")} onPress={() => { void state().reload(); }} />
+    </View>
+  ) : loading());
+
+  const canOpen = computed(() => state().page?.status === "open");
+  const lockedStatus = () => {
+    const page = state().page;
+    if (!page) return null;
     const look = receivedStatusLook(page);
-    if (!page.opened) {
-      return (
-        <View testID={props.testID} class="h-full items-center justify-center p-6">
-          <View class="max-w-sm items-center gap-3 text-center text-[14px] leading-[20px]">
-            <Icon name="pages" class="size-5 text-muted-foreground" />
-            {page.status === "open"
-              ? <PinPrompt {...props.pinPrompt} receivedId={props.receivedId} onPage={(next: ReceivedPage) => current.accept(next)} onFailure={(error: Error) => current.fail(error)} centered />
-              : <Text testID={id("status")} class={`text-muted-foreground ${toneOf(look.color)}`}>{statusText(look.key)}</Text>}
-          </View>
-        </View>
-      );
-    }
+    return <Text testID={id("status")} class={`text-muted-foreground ${toneOf(look.color)}`}>{statusText(look.key)}</Text>;
+  };
 
-    const title = page.title || t("chat.sharedPage.untitled");
-    const status = page.answer ? t("chat.sharedPage.panel.answered", { summary: page.answer.summary }) : statusText(look.key);
+  const closed = () => (
+    <View class="max-w-sm items-center gap-3 text-center text-[14px] leading-[20px]">
+      <Icon name="pages" class="size-5 text-muted-foreground" />
+      {() => (canOpen()
+        ? <PinPrompt {...props.pinPrompt} receivedId={props.receivedId} onPage={(next: ReceivedPage) => state().accept(next)} onFailure={(error: Error) => state().fail(error)} centered />
+        : lockedStatus)}
+    </View>
+  );
+
+  return () => {
+    const shown = view();
+    if (shown === "off") return <View testID={props.testID} class="h-full">{message(<Text>{t("chat.sharedPage.turnedOff")}</Text>)}</View>;
+    if (shown === "missing") return <View testID={props.testID} class="h-full">{message(<Text>{t("chat.sharedPage.card.gone")}</Text>)}</View>;
+    if (shown === "unread") return <View testID={props.testID} class="h-full">{message(unread)}</View>;
+    if (shown === "closed") return <View testID={props.testID} class="h-full items-center justify-center p-6">{closed()}</View>;
+    const first = untracked(() => state().page);
+    if (!first) return null;
+    const page = () => state().page ?? first;
+
     const addToChat = () => {
-      props.addReceivedPageToChat?.(page);
+      props.addReceivedPageToChat?.(page());
       props.onAddedToChat?.();
     };
     return (
       <View testID={props.testID} class="h-full min-h-0" onLayout={(event) => width.set(event.bounds.size.width)}>
-        {page.via === "account" && page.sender ? <ReceivedPageSender sender={page.sender} /> : null}
+        {() => {
+          const { via, sender } = page();
+          return via === "account" && sender ? <ReceivedPageSender sender={sender} /> : null;
+        }}
         <View testID={id("bar")} class="min-w-0 shrink-0 flex-row items-center gap-1.5 px-3 py-1.5 text-[13px] leading-[19.5px]">
-          <View class={`min-w-0 flex-1 flex-row items-center gap-1.5 ${toneOf(look.color)}`}>
-            <Icon name={look.icon} class="size-3.5 shrink-0" />
-            <Text testID={id("status")} class="min-w-0 shrink truncate" tooltip={<TooltipContent><Text>{status}</Text></TooltipContent>}>{status}</Text>
-          </View>
+          {() => {
+            const { answer } = page();
+            const look = receivedStatusLook(page());
+            const status = answer ? t("chat.sharedPage.panel.answered", { summary: answer.summary }) : statusText(look.key);
+            return (
+              <View class={`min-w-0 flex-1 flex-row items-center gap-1.5 ${toneOf(look.color)}`}>
+                <Icon name={look.icon} class="size-3.5 shrink-0" />
+                <Text testID={id("status")} class="min-w-0 shrink truncate" tooltip={<TooltipContent><Text>{status}</Text></TooltipContent>}>{status}</Text>
+              </View>
+            );
+          }}
           {() => (props.canAddToChat !== false ? (
             width() >= rem(WIDE_REM) ? (
               <Button testID={id("add")} size="xs" variant="ghost" class="shrink-0 pointer-coarse:h-9 text-muted-foreground" accessibilityLabel={t("chat.sharedPage.panel.addToChat")} onPress={addToChat}>
@@ -197,13 +215,13 @@ export function ReceivedPagePanel(props: ReceivedPagePanelProps) {
               <ReceivedPageFrame
                 receivedId={props.receivedId}
                 html={loaded.html}
-                title={title}
-                takesAnswer={takesAnswerNow(page)}
-                answer={page.answer?.data ?? null}
-                reviewBeforeSending={page.via === "account"}
-                source={page.source}
-                onAnswered={(next: ReceivedPage) => current.accept(next)}
-                shell={props.frameShell?.(loaded.html, page.answer?.data ?? null)}
+                title={page().title || t("chat.sharedPage.untitled")}
+                takesAnswer={takesAnswerNow(page())}
+                answer={page().answer?.data ?? null}
+                reviewBeforeSending={page().via === "account"}
+                source={page().source}
+                onAnswered={(next: ReceivedPage) => state().accept(next)}
+                shell={props.frameShell?.(loaded.html, page().answer?.data ?? null)}
                 answerReceivedPage={props.answerReceivedPage}
               />
             ) : message(documentError() !== null ? <Text>{documentError() ?? ""}</Text> : loading());

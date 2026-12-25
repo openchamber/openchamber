@@ -22,13 +22,16 @@ const submitSchema = z.object({
   data: z.json().catch(null),
   summary: z.string(),
   verified: z.boolean().catch(false),
+  token: z.string(),
 });
 
 type AnswerDraft = { data: JsonValue; summary: string; form: PageQuestions | null };
 
 export type ReceivedPageShell = {
   html: string;
+  token: string;
   page: string;
+  locked: string;
   hostSource: string;
 };
 
@@ -94,16 +97,18 @@ export function ReceivedPageFrame(props: ReceivedPageFrameProps) {
   const sendFailed = () => t("chat.sharedPage.panel.sendFailed");
 
   const reply = (message: ViewerMessage) => post?.(JSON.stringify(message));
+  const wantsAnswer = computed(() => props.takesAnswer);
+  const savedAnswer = computed(() => props.answer);
   const init = (): ViewerMessage => {
-    const answer = props.answer;
-    return { source: SHARE_VIEWER_SOURCE, type: "init", wantsAnswer: props.takesAnswer, locale: locale(), ...(answer !== null && { answer }) };
+    const answer = savedAnswer();
+    return { source: SHARE_VIEWER_SOURCE, type: "init", wantsAnswer: wantsAnswer(), locale: locale(), ...(answer !== null && { answer }) };
   };
   const onLoad = (next: PostMessage) => {
     const shell = props.shell;
     if (!shell) return;
     post = next;
     loadedHtml = shell.html;
-    next(JSON.stringify({ source: shell.hostSource, type: "page", page: shell.page }));
+    next(JSON.stringify({ source: shell.hostSource, type: "page", page: shell.page, locked: shell.locked }));
     reply(init());
   };
   effect(() => {
@@ -111,20 +116,21 @@ export function ReceivedPageFrame(props: ReceivedPageFrameProps) {
     if (untracked(() => props.shell?.html === loadedHtml)) reply(message);
   });
 
-  const answer = (data: JsonValue, summary: string) => {
+  const answerTo = (receivedId: string, data: JsonValue, summary: string) => {
     if (!props.answerReceivedPage) return Promise.reject(new Error(sendFailed()));
-    return props.answerReceivedPage(props.receivedId, { data, summary });
+    return props.answerReceivedPage(receivedId, { data, summary });
   };
 
   const handle = async (raw: string) => {
     if (!props.shell) return;
     const parsed = parseSubmit(raw);
-    if (!parsed?.success) return;
+    if (!parsed?.success || parsed.data.token !== props.shell.token) return;
     if (!props.takesAnswer || sending) {
       reply({ source: SHARE_VIEWER_SOURCE, type: "submit-result", ok: false, error: sendFailed() });
       return;
     }
     sending = true;
+    const receivedId = props.receivedId;
     if (props.reviewBeforeSending) {
       const program = props.source?.format === "ui" ? props.source.text : null;
       draft.set({ data: parsed.data.data, summary: parsed.data.summary, form: program === null ? null : sharePageForm(program) });
@@ -143,7 +149,7 @@ export function ReceivedPageFrame(props: ReceivedPageFrameProps) {
       reply({ source: SHARE_VIEWER_SOURCE, type: "submit-result", ok: false, error: sendFailed() });
       return;
     }
-    answer(parsed.data.data, parsed.data.summary)
+    answerTo(receivedId, parsed.data.data, parsed.data.summary)
       .then(
         (page) => {
           reply({ source: SHARE_VIEWER_SOURCE, type: "submit-result", ok: true, error: null });
@@ -177,7 +183,7 @@ export function ReceivedPageFrame(props: ReceivedPageFrameProps) {
 
   const sendReviewed = (reviewed: AnswerReview) => {
     posting.set(true);
-    answer(reviewed.data, reviewed.summary)
+    answerTo(props.receivedId, reviewed.data, reviewed.summary)
       .then(
         (page) => {
           reply({ source: SHARE_VIEWER_SOURCE, type: "submit-result", ok: true, error: null });

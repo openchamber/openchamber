@@ -37,7 +37,6 @@ import { NodePlanView } from "../../ui/node-plan-view";
 import { planSendHost } from "../../ui/plan-send";
 import { SavedPlanView } from "../../ui/saved-plan-view";
 import { useKnowledgeOwner } from "../context-panel/surfaces";
-import { ReceivedPagePanel } from "../../ui/received-page-panel";
 import { LiveScheduledTasksView } from "../scheduled-tasks/scheduled-tasks-page";
 import { ProjectPicker, WorktreeCreator } from "../projects/lazy-dialogs";
 import { MobileProjectEditHost } from "../projects/mobile-project-edit-host";
@@ -47,6 +46,7 @@ import { ThemeBackdrop } from "../../ui/theme-backdrop";
 import { MultirunScreen } from "../multirun/MultirunScreen";
 import { SettingsApp } from "../settings";
 import type { SettingsPageRegistry } from "../settings/registry";
+import { ReceivedPageSurface } from "../surfaces/received";
 import { WorkflowsSurface } from "../surfaces/workflows";
 import { LeadSurface } from "../lead/lead-panel";
 import { leadKey } from "../lead/lead-view";
@@ -254,7 +254,7 @@ export function MobileShellView(props: MobileShellViewProps) {
       onClose={() => plan.set(null)} onNavigatedToChat={() => { closeSurface(); workspaceOpen.set(false); }} />}</ErrorBoundary>
   </MobileFullscreenSurface>;
   const selectedPage = (value: Received) => <MobileFullscreenSurface open variant="fullscreen" onClose={() => received.set(null)} ariaLabel={value.title} title={value.title}>
-    <ErrorBoundary><ReceivedPagePanel receivedId={value.receivedId} onAddedToChat={() => { received.set(null); workspaceOpen.set(false); }} /></ErrorBoundary>
+    <ErrorBoundary><ReceivedPageSurface directory={workspaceDirectory()} receivedId={value.receivedId} onAddedToChat={() => { received.set(null); workspaceOpen.set(false); }} /></ErrorBoundary>
   </MobileFullscreenSurface>;
 
   const knowledge = useKnowledgeOwner();

@@ -17,7 +17,7 @@ function PageCase({ state }: { state: ReceivedPageFrameState }) {
   let finish: ((error?: Error) => void) | undefined;
   const messages: unknown[] = [];
   const requests: unknown[] = [];
-  const submit = (data: JsonValue) => receive?.(JSON.stringify(data));
+  const submit = (data: JsonValue) => receive?.(JSON.stringify({ token: "shell", ...z.record(z.string(), z.json()).catch({}).parse(data) }));
   const json = z.json();
   cleanup(host.on(`${id}:message`, (data) => {
     const parsed = json.safeParse(data);
@@ -68,7 +68,9 @@ function PageCase({ state }: { state: ReceivedPageFrameState }) {
           surface={Surface}
           shell={{
             html: `<meta name="color-scheme" content="${colorScheme()}">`,
-            page: answer() === null ? props.html : `<script type="application/json" id="oc-share-answer">${JSON.stringify(answer()).replace(/</g, "\\u003c")}</script>${props.html}`,
+            token: "shell",
+            page: props.html,
+            locked: answer() === null ? "" : `<script type="application/json" id="oc-share-answer">${JSON.stringify(answer())}</script>`,
             hostSource: "openchamber-share-host",
           }}
           answerReceivedPage={host.params.withoutApi === "true" ? undefined : async (receivedId, payload) => {
