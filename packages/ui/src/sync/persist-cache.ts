@@ -150,18 +150,23 @@ function selectRecentSessions<T extends RecencyRecord>(sessions: T[], limit: num
   return sessions.filter((session) => keptIds.has(session.id))
 }
 
-function selectRecentSessionsWithAncestors<T extends RecencyRecord>(sessions: T[], limit: number, retained: RetainedIds = null): T[] {
-  if (sessions.length <= limit) return sessions
-  const keptIds = withSidebarSessions(recentSessionIds(sessions, limit), sessions, retained)
+function recentSessionsWithAncestors<T extends RecencyRecord>(sessions: T[], mostSessions: number): (limit: number, retained: RetainedIds) => T[] {
+  if (sessions.length === 0) return () => sessions
+  const newestIds = [...recentSessionIds(sessions, mostSessions)]
   const byId = new Map(sessions.map((session) => [session.id, session]))
-  for (const id of [...keptIds]) {
-    let parentID = byId.get(id)?.parentID
-    while (parentID && !keptIds.has(parentID) && byId.has(parentID)) {
-      keptIds.add(parentID)
-      parentID = byId.get(parentID)?.parentID
+  return (limit, retained) => {
+    if (sessions.length <= limit) return sessions
+    const keptIds = new Set(newestIds.slice(0, limit))
+    for (const id of retained ?? []) if (byId.has(id)) keptIds.add(id)
+    for (const id of [...keptIds]) {
+      let parentID = byId.get(id)?.parentID
+      while (parentID && !keptIds.has(parentID) && byId.has(parentID)) {
+        keptIds.add(parentID)
+        parentID = byId.get(parentID)?.parentID
+      }
     }
+    return sessions.filter((session) => keptIds.has(session.id))
   }
-  return sessions.filter((session) => keptIds.has(session.id))
 }
 
 type PersistedSession = Omit<Session, "cost" | "tokens" | "permissions">
@@ -381,19 +386,30 @@ function isGlobalSnapshotSession(session: Session): boolean {
   return !session.time?.archived && !isChatDirectoryPath(session.directory)
 }
 
+const globalSnapshotRecords = new WeakMap<Session, string>()
+
+function globalSnapshotRecord(session: Session): string {
+  let record = globalSnapshotRecords.get(session)
+  if (record === undefined) {
+    record = JSON.stringify(toPersistedSession(session))
+    globalSnapshotRecords.set(session, record)
+  }
+  return record
+}
+
 function writeGlobalSessionSnapshot(key: string, runtimeKey: string, sessions: Session[]): void {
   const eligible = sessions.filter(isGlobalSnapshotSession)
   const prefixes = retainedPrefixes(retainedIdsFor(key, eligible))
+  const recentSessionsWithin = recentSessionsWithAncestors(eligible, GLOBAL_SNAPSHOT_LIMITS[0])
+  const envelope = JSON.stringify({ version: GLOBAL_SNAPSHOT_VERSION, runtimeKey, sessions: [] }).slice(0, -2)
   let removedStale = false
   for (const limit of GLOBAL_SNAPSHOT_LIMITS) {
     for (const retained of limit === 0 ? prefixes : prefixes.slice(0, 1)) {
-      const serialized = JSON.stringify({
-        version: GLOBAL_SNAPSHOT_VERSION,
-        runtimeKey,
-        sessions: selectRecentSessionsWithAncestors(eligible, limit, retained).map(toPersistedSession),
-      })
+      const records = recentSessionsWithin(limit, retained).map(globalSnapshotRecord)
+      const length = records.reduce((total, record) => total + record.length, envelope.length + Math.max(records.length - 1, 0) + 2)
+      if (length > GLOBAL_SNAPSHOT_MAX_CHARS) continue
+      const serialized = `${envelope}${records.join(",")}]}`
       countSyncPersistenceSerialization(serialized)
-      if (serialized.length > GLOBAL_SNAPSHOT_MAX_CHARS) continue
       if (tryWriteSerialized(key, serialized)) return
       if (removedStale) continue
       removedStale = true
@@ -418,7 +434,7 @@ export function readGlobalSessionSnapshot(): Session[] {
   const pending = pendingSessionWrites.get(key)
   if (pending) {
     const eligible = pending.sessions.filter(isGlobalSnapshotSession)
-    return selectRecentSessionsWithAncestors(eligible, GLOBAL_SNAPSHOT_LIMITS[0], retainedPrefixes(retainedIdsFor(key, eligible))[0])
+    return recentSessionsWithAncestors(eligible, GLOBAL_SNAPSHOT_LIMITS[0])(GLOBAL_SNAPSHOT_LIMITS[0], retainedPrefixes(retainedIdsFor(key, eligible))[0])
   }
   let raw: string | null
   try {

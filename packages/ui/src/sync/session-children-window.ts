@@ -497,7 +497,7 @@ export function requestSidebarChildren(request: SidebarChildrenRequest): void {
   lastSidebarRequest = request
   if (!areChildSessionsWindowed() || sidebarRequestScheduled) return
   sidebarRequestScheduled = true
-  queueMicrotask(() => {
+  afterDelay(0, () => {
     sidebarRequestScheduled = false
     if (lastSidebarRequest) void runSidebarRequest(lastSidebarRequest)
   })
@@ -547,11 +547,22 @@ const liveSessionIds = (): string[] => [
   ...useGlobalBlockingRequestsStore.getState().bySession.keys(),
 ]
 
-const neededChildIds = (): Set<string> => {
-  const request = lastSidebarRequest
-  const needed = new Set<string>([...(request?.expanded ?? []), ...(request?.collapsed ?? []).map(({ id }) => id)])
-  for (const parentId of request?.expanded ?? []) for (const id of getIndexedChildIds(parentId)) needed.add(id)
-  for (const { id: parentId, archived } of request?.collapsed ?? []) needed.add(shownHeldChild(parentId, archived, request?.listed ?? (() => true)) ?? parentId)
+const neededAmong = (loaded: ReadonlySet<string>): Set<string> => {
+  const needed = new Set<string>()
+  const parentIds = new Set<string>()
+  for (const id of loaded) {
+    const parentId = getIndexedParentId(id)
+    if (parentId) parentIds.add(parentId)
+  }
+  for (const id of lastSidebarRequest?.expanded ?? []) {
+    needed.add(id)
+    if (parentIds.has(id)) for (const childId of getIndexedChildIds(id)) needed.add(childId)
+  }
+  for (const { id, archived } of lastSidebarRequest?.collapsed ?? []) {
+    if (loaded.has(id)) needed.add(id)
+    const shown = parentIds.has(id) && lastSidebarRequest ? shownHeldChild(id, archived, lastSidebarRequest.listed) : undefined
+    if (shown) needed.add(shown)
+  }
   const currentSessionId = useSessionUIStore.getState().currentSessionId
   if (currentSessionId) for (const id of [currentSessionId, ...ancestorsOf(currentSessionId), ...subtreeOf(currentSessionId)]) needed.add(id)
   for (const id of liveSessionIds()) for (const candidate of [id, ...ancestorsOf(id)]) needed.add(candidate)
@@ -560,7 +571,7 @@ const neededChildIds = (): Set<string> => {
 
 const releaseUnneededChildren = (target: WindowState) => {
   if (target.holds > 0 || state !== target || target.windowLoaded.size === 0) return
-  const needed = neededChildIds()
+  const needed = neededAmong(target.windowLoaded)
   const released: string[] = []
   for (const id of target.windowLoaded) {
     if (needed.has(id)) continue

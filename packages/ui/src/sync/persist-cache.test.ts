@@ -370,6 +370,29 @@ describe("persisted global session snapshot", () => {
     console.info(`[persist-cache] global snapshot of 200 sessions: ${written.length} chars`)
   })
 
+  test("a session changed after a snapshot is written with its new content", async () => {
+    const kept = fullSession(1, 10)
+    const renamed = fullSession(2, 20)
+    persistGlobalSessionSnapshot([kept, renamed])
+    await waitForPersistence()
+    persistGlobalSessionSnapshot([kept, { ...renamed, title: "Renamed" }])
+    await waitForPersistence()
+
+    const written = [...storage.values.entries()].find(([key]) => key.startsWith("oc.global-sessions."))?.[1] ?? ""
+    expect(JSON.stringify(JSON.parse(written))).toBe(written)
+    expect(readGlobalSessionSnapshot().map((item) => item.title)).toEqual([kept.title, "Renamed"])
+  })
+
+  test("a snapshot over the size limit keeps the newest sessions that fit", async () => {
+    const sessions = Array.from({ length: 200 }, (_, index) => ({ ...fullSession(index, 1000 + index), title: "x".repeat(3000) }))
+    persistGlobalSessionSnapshot(sessions)
+    await waitForPersistence()
+
+    const written = [...storage.values.entries()].find(([key]) => key.startsWith("oc.global-sessions."))?.[1] ?? ""
+    expect(written.length).toBeLessThanOrEqual(256 * 1024)
+    expect(readGlobalSessionSnapshot().map((item) => item.id)).toEqual(sessions.slice(-50).map((item) => item.id))
+  })
+
   test("leaves out archived sessions and managed chats", async () => {
     const chat = fullSession(1, 5, "/home/user/.config/openchamber/chats/2026-08-21/session-a")
     const archived = { ...fullSession(2, 6), time: { created: 1, updated: 6, archived: 7 } }

@@ -75,6 +75,12 @@ OpenCode sends `project.updated` whenever a turn starts in a project, and the ap
 
 Each snapshot walks and serializes a whole session list. Writing every waiting folder in one timer made a single task of over 200 ms, so the timer writes one key and hands the rest to the next task. A page that is closing still writes them all at once (`flushPendingSessionWrites`).
 
+The global snapshot goes over its size limit with long session metadata and tries smaller cuts until one fits. It picks the newest sessions once for all cuts, keeps each session's JSON for as long as that record lives, and adds up lengths before it joins anything. A stored record is therefore never edited in place: the snapshot would keep writing the old one.
+
+### Why the sidebar's child demand runs in its own task
+
+Every new sidebar row model names the children it shows, and children nobody needs are then released. In the microtask after the render this added 3 to 10 ms to the frame that drew the rows, so it runs in the next task. The release looks only at the parents of the children the window loaded itself, because a status change runs it too and the sidebar lists thousands of parents.
+
 ### Why running times are written without React
 
 Every working session shows a time that changes each second, several at once in the sidebar, the tabs and Work status. `SessionActivityDuration` writes the digits straight into its text node on the shared tick; React renders it only when the turn starts or ends.

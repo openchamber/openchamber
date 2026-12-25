@@ -219,7 +219,7 @@ describe('a collapsed parent in the sidebar', () => {
 
   const held = (id: string) => useGlobalSessionsStore.getState().entityById.get(id);
   // Collapsed rows are handled in order, so the next row's read marks the first row as handled.
-  const request = {
+  let request = {
     expanded: [],
     collapsed: [{ id: PARENT_ID, archived: false }, { id: NEXT_PARENT_ID, archived: false }],
     listed: () => true,
@@ -299,6 +299,20 @@ describe('a collapsed parent in the sidebar', () => {
     await until(() => held(STALE_ID)?.time?.archived === 2 && held(OTHER_ID) !== undefined);
 
     expect(reads.get(OTHER_ID)).toBe(1);
+  });
+
+  test('a loaded child stays while its row is listed and goes once the row is gone', async () => {
+    useGlobalSessionsStore.getState().applySnapshot([session(PARENT_ID, 2), session(NEXT_PARENT_ID, 1)], [], 'ready');
+    await until(() => getIndexedParentId(NEXT_CHILD_ID) === NEXT_PARENT_ID);
+    requestSidebarChildren(request);
+    await until(() => held(NEXT_CHILD_ID) !== undefined && held(OTHER_ID) !== undefined);
+
+    const listed = request;
+    request = { ...listed, collapsed: listed.collapsed.filter(({ id }) => id !== NEXT_PARENT_ID) };
+    requestSidebarChildren(request);
+    await until(() => held(NEXT_CHILD_ID) === undefined);
+    expect(held(OTHER_ID)).toBeDefined();
+    request = listed;
   });
 
   test('a rename that lands while the held child is read again is kept', async () => {
