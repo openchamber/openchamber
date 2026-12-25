@@ -1,4 +1,4 @@
-import { afterEach, expect, spyOn, test } from 'bun:test';
+import { afterEach, expect, jest, spyOn, test } from 'bun:test';
 import { Window } from 'happy-dom';
 
 const browser = new Window({ url: 'http://localhost/' });
@@ -32,9 +32,12 @@ const container = document.createElement('div');
 document.body.appendChild(container);
 const root = createRoot(container);
 const fetchSpy = spyOn(globalThis, 'fetch');
+// Answers from the mocked fetch settle on real turns, also while the clock is fake.
+const realSetTimeout = globalThis.setTimeout;
 
 afterEach(async () => {
   await act(async () => root.unmount());
+  jest.useRealTimers();
   fetchSpy.mockRestore();
   browser.close();
 });
@@ -74,7 +77,7 @@ test('a slow prompt save preserves and then persists the newer blurred draft', a
   });
 
   const settle = async () => {
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    await act(async () => { await new Promise((resolve) => realSetTimeout(resolve, 0)); });
   };
   await act(async () => { root.render(<I18nProvider><BehaviorPage /></I18nProvider>); });
   await settle();
@@ -92,6 +95,8 @@ test('a slow prompt save preserves and then persists the newer blurred draft', a
     await settle();
   };
 
+  // The settings mirror waits on a debounce; the clock is moved past it instead of slept through.
+  jest.useFakeTimers();
   await edit('older');
   await edit('newer');
   expect(writes.map((write) => write.content)).toEqual(['older\n']);
@@ -99,7 +104,7 @@ test('a slow prompt save preserves and then persists the newer blurred draft', a
   expect(prompt.value).toBe('newer');
 
   // The shared settings mirror is debounced separately from the AGENTS.md PUT.
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 350)); });
+  await act(async () => { jest.advanceTimersByTime(350); });
   expect(settingsWrites).toHaveLength(1);
   await act(async () => { settingsWrites[0](); });
   await settle();
@@ -107,7 +112,7 @@ test('a slow prompt save preserves and then persists the newer blurred draft', a
   // Each write names the file it replaces, so an edit made elsewhere is refused.
   expect(writes.map((write) => write.expectedContent)).toEqual(['initial', 'older\n']);
   await act(async () => { writes[1].finish(); });
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 350)); });
+  await act(async () => { jest.advanceTimersByTime(350); });
   expect(settingsWrites).toHaveLength(2);
   await act(async () => { settingsWrites[1](); });
   expect(prompt.value).toBe('newer\n');

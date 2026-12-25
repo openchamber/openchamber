@@ -1,6 +1,6 @@
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, jest, test } from 'bun:test';
 import type { SourceControlRepositoryContext } from '@/lib/api/types';
 import { useExistingRepositorySummary, type ExistingRepositorySummary } from './useExistingRepositorySummary';
 
@@ -67,18 +67,18 @@ const mount = async (overrides: Partial<Probe> = {}) => {
     );
     return null;
   };
+  jest.useFakeTimers();
   const render = () => act(() => { root.render(React.createElement(Component)); });
   render();
   cleanups.push(() => {
     act(() => { root.unmount(); });
+    jest.useRealTimers();
     for (const [key, descriptor] of previous) {
       if (descriptor) Object.defineProperty(globalThis, key, descriptor);
       else Reflect.deleteProperty(globalThis, key);
     }
   });
-  const settle = async () => {
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 400)); });
-  };
+  const settle = () => act(async () => { jest.advanceTimersByTime(400); });
   await settle();
   return {
     get summary() { return summary; },

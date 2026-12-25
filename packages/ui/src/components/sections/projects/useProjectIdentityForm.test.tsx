@@ -1,4 +1,4 @@
-import { describe, expect, spyOn, test } from 'bun:test';
+import { describe, expect, jest, spyOn, test } from 'bun:test';
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { I18nProvider } from '@/lib/i18n';
@@ -9,7 +9,6 @@ import { useProjectIdentityAutoSave } from './useProjectIdentityAutoSave';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 
 const project = (id: string, label: string, extra: Partial<ProjectEntry> = {}): ProjectEntry => ({ id, path: `/repo/${id}`, label, ...extra });
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 describe('useProjectIdentityForm', () => {
   test('keeps the name being typed when the same project arrives as a new object, and follows the store when clean', async () => {
@@ -81,20 +80,22 @@ describe('useProjectIdentityAutoSave', () => {
       useProjectIdentityAutoSave(capture.form, onSave);
       return null;
     };
+    jest.useFakeTimers();
     try {
       await act(async () => root.render(React.createElement(I18nProvider, null, React.createElement(Harness))));
       await act(async () => {
         capture.form?.setName('App renamed');
         capture.form?.handleDefaultVariantChange('low');
       });
-      await act(async () => { await wait(700); });
-      await act(async () => { await wait(700); });
-      await act(async () => { await wait(700); });
+      await act(async () => { jest.advanceTimersByTime(700); });
+      await act(async () => { jest.advanceTimersByTime(700); });
+      await act(async () => { jest.advanceTimersByTime(700); });
 
       expect(saves.map((save) => [save.label, save.defaultVariant])).toEqual([['App renamed', 'low']]);
       expect(capture.form?.name).toBe('App renamed');
       expect(capture.form?.defaultVariant).toBe('low');
     } finally {
+      jest.useRealTimers();
       await act(async () => root.unmount());
       dom.restore();
     }

@@ -1,5 +1,5 @@
 import React, { act } from 'react';
-import { expect, spyOn, test } from 'bun:test';
+import { expect, jest, spyOn, test } from 'bun:test';
 import { Window } from 'happy-dom';
 import { usePageDrawn } from './usePageDrawn';
 
@@ -38,7 +38,18 @@ test('input runs with a deadline on a drawn stage that the running action can sh
     expect(deadline).toBe(13_000);
     expect(reveals).toBe(1);
     expect(drawn).toBe(false);
-    await expect(input(() => new Promise(() => {}))).rejects.toThrow('did not take the input in time');
+    jest.useFakeTimers();
+    let failure = '';
+    const stuck = input(() => new Promise(() => {})).catch((error: Error) => { failure = error.message; });
+    for (let turn = 0; turn < 5; turn += 1) await Promise.resolve();
+    jest.advanceTimersByTime(11_000);
+    for (let turn = 0; turn < 5; turn += 1) await Promise.resolve();
+    expect(failure).toBe('');
+    expect(drawn).toBe(true);
+    jest.advanceTimersByTime(1_000);
+    await stuck;
+    jest.useRealTimers();
+    expect(failure).toContain('did not take the input in time');
     expect(drawn).toBe(false);
     await input(async () => { expect(drawn).toBe(true); });
     expect(reveals).toBe(3);
@@ -55,6 +66,7 @@ test('input runs with a deadline on a drawn stage that the running action can sh
     await expect(input(() => new Promise(() => {}))).rejects.toThrow('did not take the input in time');
     expect(Date.now() - started).toBeLessThan(5_000);
   } finally {
+    jest.useRealTimers();
     await act(async () => root.unmount());
     for (const [name, descriptor] of originals) {
       if (descriptor) Object.defineProperty(globalThis, name, descriptor);
@@ -62,4 +74,4 @@ test('input runs with a deadline on a drawn stage that the running action can sh
     }
     dom.happyDOM.abort();
   }
-}, 20_000);
+});
