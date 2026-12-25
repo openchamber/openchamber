@@ -5,6 +5,7 @@ import { BackgroundWorkButton } from "./background-work-button";
 import { cx } from "./class-names";
 import { takesPointerClass } from "./dropdown-menu/menu-held-area";
 import { Icon } from "./icon";
+import { comingChatWidth } from "./motion/chat-width";
 import { rem } from "./root-size";
 import { Tooltip } from "./tooltip";
 import { TooltipPressable } from "./tooltip-hold";
@@ -74,7 +75,7 @@ export default function ScrollToBottomButton(props: ScrollToBottomButtonProps) {
   const columnPadding = () => {
     const viewport = windowSize().width;
     return viewport >= 1024
-      ? Math.max(rem(1), Math.min(rem(1.5), parentWidth() * 0.03))
+      ? Math.max(rem(1), Math.min(rem(1.5), comingChatWidth(parentWidth()) * 0.03))
       : Math.max(rem(0.75), Math.min(rem(1), viewport * 0.025));
   };
   return (

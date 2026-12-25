@@ -25,6 +25,7 @@ import { RAISED_SHADOW, WorkspacePanelEdge } from "./elevation";
 import { Icon } from "./icon";
 import type { IconName } from "./icons";
 import { pinChatBeside } from "./motion/chat-pin";
+import { expectChatGrowth } from "./motion/chat-width";
 import { panelCloseMs, panelFade, panelFlight, REDUCED_FADE_MS } from "./motion/panel-spring";
 import { PullRequestPanelContent } from "./pull-request-panel-content";
 import { ReceivedPagesTab } from "./received-pages-tab";
@@ -221,6 +222,7 @@ export function ContextPanel(props: ContextPanelProps) {
     const instant = dragging || next.covered !== previous.covered || (!toggled && next.available !== previous.available);
     const travel = Math.abs(next.size - previous.size);
     untracked(() => {
+      if (!props.variant && !vertical() && !next.covered) expectChatGrowth(previous.size - next.size);
       if (!instant && slides()) {
         if (zone() === "right" && !vertical() && !rtl()) pinChatBeside(next.size - previous.size);
         zoneView?.animateLayout(panelFlight(travel));

@@ -10,6 +10,7 @@ import { trace } from "../testbuild/trace";
 import { withAttachmentChips } from "./attachment-citation-chips";
 import { BtwPanel } from "./btw-panel";
 import { composerColumnPadding } from "./composer-floating-panel";
+import { comingChatWidth } from "./motion/chat-width";
 import { Button } from "./button";
 import { ComposerAutocompletePopups } from "./composer-autocomplete-popups";
 import { ComposerDictation } from "./composer-dictation";
@@ -186,7 +187,7 @@ function ComposerForm(props: ComposerFormProps) {
   const dragging = computed(() => props.isDragging === true);
   const btwPanel = computed(() => (props.sessionId ? props.btwPanel : undefined));
   const column = () => {
-    const padding = composerColumnPadding(windowSize().width, parentWidth());
+    const padding = composerColumnPadding(windowSize().width, comingChatWidth(parentWidth()));
     return { maxWidth: props.columnMaxWidth ?? inputColumnWidth(), paddingHorizontal: props.columnPadding ?? padding };
   };
   const mobilePill = () => props.isMobile && !(props.mobileComposerExpanded ?? shell()?.expanded() ?? false) && !props.isBtwActive;

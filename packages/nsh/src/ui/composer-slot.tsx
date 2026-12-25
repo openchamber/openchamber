@@ -16,6 +16,7 @@ import { FormDock } from "./form-dock";
 import type { FormDockProps } from "./form-dock";
 import { MessageSelectionBar } from "./message-selection-bar";
 import type { MessageSelectionBarProps } from "./message-selection-bar";
+import { comingChatWidth } from "./motion/chat-width";
 import { PermissionDock } from "./permission-dock";
 import type { PermissionDockProps } from "./permission-dock";
 import { ReadOnlyPromptBanner } from "./read-only-prompt-banner";
@@ -70,7 +71,7 @@ function ComposerRiders(props: ComposerSlotProps) {
   cleanup(() => props.onStatusOverlayNode?.(null));
   const shadowOffset = () => (props.floatingPanelClearance ?? 0) + 8;
   const ridersWidth = signal(0);
-  const columnPadding = () => inputColumnPadding(ridersWidth());
+  const columnPadding = () => inputColumnPadding(comingChatWidth(ridersWidth()));
   const workingLabel = (): string | null => {
     const { activeModel, working } = props.status ?? {};
     if (!working?.isWorking) return null;
@@ -181,7 +182,7 @@ export function ComposerSlot(props: ComposerSlotProps) {
       {props.showRiders ? <ComposerRiders {...props} /> : null}
       {connectionHost() ? props.connectionNotice ?? null : null}
       {selectionVisible() && props.currentSessionId ? (
-        <View class="mx-auto w-full pb-4" style={props.inputColumnStyle ?? { maxWidth: inputColumnWidth(), paddingHorizontal: inputColumnPadding(slotWidth()) }}>
+        <View class="mx-auto w-full pb-4" style={props.inputColumnStyle ?? { maxWidth: inputColumnWidth(), paddingHorizontal: inputColumnPadding(comingChatWidth(slotWidth())) }}>
           <MessageSelectionBar
             selectedCount={props.selectionBar?.selectedCount}
             copyOnly={props.selectionBar?.copyOnly}

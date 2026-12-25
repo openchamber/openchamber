@@ -7,6 +7,7 @@ import { useSessionUIStore } from "@/sync/session-ui-store";
 
 import { touchType } from "../host/touch-type";
 import { memo, select } from "../state/bind";
+import { comingChatWidth } from "../ui/motion/chat-width";
 import { subscribeRuntimeEndpointChanged } from "../state/runtime-switch";
 import type { PartMatch } from "../stores/transcript-search";
 import { browserFrame, createEndFollow, type EndGeometry } from "./follow-end";
@@ -43,7 +44,10 @@ export function createTranscriptScroll(props: TranscriptProps) {
   const viewportWidth = signal(0);
   const expandedTables = signal(new Map<string, string[]>());
   const tableExpansion: TranscriptTableExpansion = {
-    width: () => Math.max(0, viewportWidth() - (props.gutterPx?.(viewportWidth()) ?? 24) * 2 - 2),
+    width: () => {
+      const width = comingChatWidth(viewportWidth());
+      return Math.max(0, width - (props.gutterPx?.(width) ?? 24) * 2 - 2);
+    },
     keys: (partId) => expandedTables().get(partId) ?? NO_EXPANDED_TABLES,
     set: (partId, key, expanded) => expandedTables.update((previous) => {
       const keys = previous.get(partId) ?? NO_EXPANDED_TABLES;
@@ -462,7 +466,7 @@ export function createTranscriptScroll(props: TranscriptProps) {
   };
 
   const gutterClass = () => (props.gutterPx ? "" : props.gutter ?? "px-6");
-  const columnGutter = memo(() => props.gutterPx?.(viewportWidth() || Infinity) ?? null);
+  const columnGutter = memo(() => props.gutterPx?.(comingChatWidth(viewportWidth()) || Infinity) ?? null);
   const gutterStyle = () => {
     const usual = columnGutter();
     if (usual === null) return undefined;

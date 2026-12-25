@@ -8,6 +8,7 @@ import type { LayoutDirection } from "../lib/i18n";
 import { select } from "../state/bind";
 import { cx } from "./class-names";
 import { ErrorBoundary } from "./error-boundary/error-boundary";
+import { expectChatGrowth } from "./motion/chat-width";
 import { panelCloseMs, panelFade, panelFlight, REDUCED_FADE_MS } from "./motion/panel-spring";
 import { ScrollableOverlay } from "./scrollable-overlay";
 
@@ -158,6 +159,8 @@ export function Sidebar(props: SidebarProps) {
   effect(() => {
     const width = panelWidth();
     const dragging = resizing();
+    const growth = previousWidth - width;
+    untracked(() => expectChatGrowth(growth));
     if (!dragging && untracked(slides) && Boolean(width) !== Boolean(previousWidth)) {
       panel?.animateLayout(panelFlight(width || previousWidth));
     }

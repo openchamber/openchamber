@@ -10,6 +10,7 @@ import { Button } from "./button";
 import { dialogOpen } from "./dialog/open-dialogs";
 import { FLOATING_SHADOW } from "./elevation";
 import { Icon } from "./icon";
+import { expectChatGrowth } from "./motion/chat-width";
 import { panelSpringLayout, panelSpringTiming } from "./motion/panel-spring";
 import { ScrollShadow } from "./scroll-shadow";
 import { Tooltip, useKeyboardHint } from "./tooltip";
@@ -23,6 +24,7 @@ import { WorkStatusSectionsDialog } from "./work-status-sections-dialog";
 import { pressedWorkStatusPopup, pressedWorkStatusToggle } from "./work-status-toggles";
 import { t } from "../lib/i18n";
 import { WORK_STATUS_COLUMN_WIDTH } from "../ported/components/chat/work-status/useWorkStatusVisibility";
+import { useRightSlotStore } from "../ported/components/layout/rightSlot";
 import { activeThemeBackdrop } from "../state/theme-backdrop";
 
 const NO_EXTENSIONS: WorkStatusSectionLayout["extensionSections"] = { ids: [], byId: new Map() };
@@ -128,6 +130,10 @@ export function WorkStatusPanel(props: WorkStatusPanelProps) {
   effect(() => {
     const width = columnWidth();
     if (width === shownWidth) return;
+    const growth = shownWidth - width;
+    untracked(() => {
+      if (!overlay() && !useRightSlotStore.getState().chatCovered) expectChatGrowth(growth);
+    });
     shownWidth = width;
     if (untracked(() => !overlay() && moves())) columnMoves.set(untracked(columnMoves) + 1);
   });
