@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react"
+import { useEffect, useSyncExternalStore } from "react"
 import { captureRuntimeInstance } from "@/lib/runtime-switch"
 import { onNextFrame } from "@/lib/timing/onNextFrame"
 import { runNextTask } from "@/lib/timing/runNextTask"
@@ -11,13 +11,19 @@ type Press = { id: string; openedFrom: string | null }
 
 let press: Press | null = null
 let previewId: string | null = null
+let catchesUp = false
+const readyTranscripts = new Set<string>()
 let cancelOpening: (() => void) | null = null
 const listeners = new Set<() => void>()
+
+const notifyPress = () => {
+  for (const listener of listeners) listener()
+}
 
 const setPress = (next: Press | null) => {
   if (press === next) return
   press = next
-  for (const listener of listeners) listener()
+  notifyPress()
 }
 
 const subscribe = (listener: () => void): (() => void) => {
@@ -45,23 +51,51 @@ export const getPreviewedSessionId = (): string | null => (previewId === getHigh
 
 export const usePreviewedSession = <T extends string | boolean | null>(select: (sessionId: string | null) => T): T => useSelected(getPreviewedSessionId, select)
 
-const leftAtVersion = new Map<string, number | undefined>()
-const versionOf = (id: string): number | undefined => useGlobalSessionsStore.getState().entityById.get(id)?.time.updated
+export const useCaughtUpSession = <T extends string | boolean | null>(select: (sessionId: string | null) => T): T => (
+  useSelected(() => (catchesUp ? getPreviewedSessionId() : null), select)
+)
+
+export const useReadyTranscript = (id: string): void => {
+  useEffect(() => {
+    readyTranscripts.add(id)
+    return () => { readyTranscripts.delete(id) }
+  }, [id])
+}
+
+export type TranscriptVersion = { readonly updated: number | undefined; readonly runningAt: number | null }
+
+const LIVE_TEXT_AGE_MS = 3000
+const transcriptVersions = new Map<string, TranscriptVersion>()
+
+export const readTranscriptVersion = (id: string): TranscriptVersion => ({
+  updated: useGlobalSessionsStore.getState().entityById.get(id)?.time.updated,
+  runningAt: useGlobalSessionStatusStore.getState().activeSessionIds.has(id) ? performance.now() : null,
+})
+
+export const recordTranscript = (id: string, version: TranscriptVersion): void => {
+  transcriptVersions.set(id, version)
+}
+
+export const isTranscriptCurrent = (id: string): boolean => {
+  const shown = transcriptVersions.get(id)
+  const now = readTranscriptVersion(id)
+  return shown !== undefined && shown.runningAt === null && now.runningAt === null && shown.updated === now.updated
+}
+
+const canShowAsIs = (id: string): boolean => {
+  const shown = transcriptVersions.get(id)
+  if (!shown) return false
+  if (shown.runningAt === null) return isTranscriptCurrent(id)
+  return readTranscriptVersion(id).runningAt !== null && performance.now() - shown.runningAt < LIVE_TEXT_AGE_MS
+}
 
 useSessionUIStore.subscribe(({ currentSessionId }, previous) => {
   if (currentSessionId !== previewId && currentSessionId !== press?.openedFrom) previewId = null
   if (currentSessionId === previous.currentSessionId || !previous.currentSessionId) return
   const leftId = previous.currentSessionId
-  if (useGlobalSessionStatusStore.getState().activeSessionIds.has(leftId)) leftAtVersion.delete(leftId)
-  else leftAtVersion.set(leftId, versionOf(leftId))
+  if (isSessionUnread(useGlobalSessionsStore.getState().entityById.get(leftId))) transcriptVersions.delete(leftId)
+  else transcriptVersions.set(leftId, readTranscriptVersion(leftId))
 })
-
-const isUnchangedSinceLeft = (id: string): boolean => (
-  leftAtVersion.has(id)
-  && leftAtVersion.get(id) === versionOf(id)
-  && !useGlobalSessionStatusStore.getState().activeSessionIds.has(id)
-  && !isSessionUnread(useGlobalSessionsStore.getState().entityById.get(id))
-)
 
 export const selectSession = (id: string, directoryHint: string | null): void => {
   cancelOpening?.()
@@ -73,7 +107,8 @@ export const selectSession = (id: string, directoryHint: string | null): void =>
     return
   }
   const isCurrentRuntime = captureRuntimeInstance()
-  previewId = isUnchangedSinceLeft(id) ? id : null
+  previewId = canShowAsIs(id) ? id : null
+  catchesUp = false
   setPress({ id, openedFrom: origin.currentSessionId })
   const open = () => {
     cancelOpening = null
@@ -82,5 +117,17 @@ export const selectSession = (id: string, directoryHint: string | null): void =>
     if (!superseded) void state.setCurrentSession(id, directoryHint)
     setPress(null)
   }
-  cancelOpening = onNextFrame(() => { cancelOpening = runNextTask(open) })
+  const afterPaint = (run: () => void) => {
+    cancelOpening = onNextFrame(() => { cancelOpening = runNextTask(run) })
+  }
+  if (previewId === id || !readyTranscripts.has(id)) {
+    afterPaint(open)
+    return
+  }
+  afterPaint(() => {
+    previewId = id
+    catchesUp = true
+    notifyPress()
+    afterPaint(open)
+  })
 }

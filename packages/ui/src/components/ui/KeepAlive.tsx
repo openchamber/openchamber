@@ -1,6 +1,7 @@
 import React from 'react';
 import { useOverlayContainer } from '@/hooks/useOverlayContainer';
 import { OverlayContainerContext } from './overlay-container';
+import { ShownEarlyContext } from './shown-early';
 
 type Entry = {
   key: string;
@@ -83,10 +84,12 @@ function RetainedEntries({ cacheKey, capacity, children, retention: Retention }:
 }
 
 function RetainedEntry({ visible, children }: { visible: boolean; children: React.ReactNode }) {
-  const overlays = useOverlayContainer(visible);
+  const shownEarly = React.useContext(ShownEarlyContext);
+  const shown = visible || shownEarly;
+  const overlays = useOverlayContainer(shown);
   return (
     <OverlayContainerContext.Provider value={overlays}>
-      <React.Activity mode={visible ? 'visible' : 'hidden'}>{children}</React.Activity>
+      <React.Activity mode={shown ? 'visible' : 'hidden'}>{children}</React.Activity>
     </OverlayContainerContext.Provider>
   );
 }

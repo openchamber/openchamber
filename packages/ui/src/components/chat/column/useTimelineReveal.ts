@@ -69,7 +69,7 @@ export const useTimelineReveal = ({
             if (finished) return;
             revealGate.close();
             const node = scrollRef.current;
-            const onScreen = root.closest('[data-previewed]') !== null;
+            const onScreen = node?.closest('[data-previewed]') != null;
             if (revealGate.holds === 0 || onScreen) {
                 finished = true;
                 if (revealGate.holds === 0 && node && !endPinningReleasedRef.current) {

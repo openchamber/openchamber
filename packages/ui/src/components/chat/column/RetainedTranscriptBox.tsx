@@ -1,17 +1,24 @@
 import React from 'react';
 import type { KeepAliveRetentionProps } from '@/components/ui/KeepAlive';
 import { useKeptLayout } from '@/hooks/useKeptLayout';
-import { usePreviewedSession } from '@/sync/session-select';
+import { useTranscriptUpkeep } from '@/hooks/useTranscriptUpkeep';
+import { ShownEarlyContext } from '@/components/ui/shown-early';
+import { TranscriptUpkeepContext } from './transcriptUpkeep';
+import { useCaughtUpSession, usePreviewedSession, useReadyTranscript } from '@/sync/session-select';
 
+const UPKEPT_TRANSCRIPTS = 4;
 const SKIPPED_STYLE: React.CSSProperties = { contentVisibility: 'hidden', clipPath: 'inset(100%)' };
 
-export function RetainedTranscriptBox({ entryKey, visible, activeKey, keys, children }: Omit<KeepAliveRetentionProps, 'newerEntries' | 'evict'>) {
+export function RetainedTranscriptBox({ entryKey, visible, activeKey, keys, newerEntries, children }: Omit<KeepAliveRetentionProps, 'evict'>) {
     const shown = usePreviewedSession((previewedId) => {
         const nextId = activeKey === null ? null : previewedId;
         return entryKey === (nextId !== null && keys.includes(nextId) ? nextId : activeKey);
     });
     const previewed = usePreviewedSession((previewedId) => previewedId === entryKey);
+    const shownEarly = useCaughtUpSession((caughtUpId) => caughtUpId === entryKey) && !visible;
+    const upkeep = useTranscriptUpkeep(entryKey, !visible, !shown && newerEntries <= UPKEPT_TRANSCRIPTS);
+    useReadyTranscript(entryKey);
     const boxRef = React.useRef<HTMLDivElement>(null);
-    useKeptLayout(boxRef, !visible);
-    return <div ref={boxRef} className="absolute inset-0" aria-hidden={!shown} data-previewed={previewed || undefined} style={shown ? undefined : SKIPPED_STYLE}>{children}</div>;
+    useKeptLayout(boxRef, !visible && !shownEarly);
+    return <div ref={boxRef} className="absolute inset-0" aria-hidden={!shown} data-previewed={previewed || undefined} style={shown ? undefined : SKIPPED_STYLE}><ShownEarlyContext.Provider value={shownEarly}><TranscriptUpkeepContext.Provider value={upkeep}>{children}</TranscriptUpkeepContext.Provider></ShownEarlyContext.Provider></div>;
 }

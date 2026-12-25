@@ -41,6 +41,7 @@ type TranscriptListBinding = {
     setList: (node: HTMLDivElement | null) => void;
     setFooter: (node: HTMLDivElement | null) => void;
     scroller: HTMLDivElement | null;
+    takeHiddenRows: () => boolean;
 };
 
 export const useTranscriptList = ({
@@ -97,6 +98,7 @@ export const useTranscriptList = ({
 
     const rowsRef = React.useRef({ rows, stickyRowIndices });
     rowsRef.current = { rows, stickyRowIndices };
+    const connectedRef = React.useRef(false);
     const mounted = React.useRef(false);
     React.useInsertionEffect(() => {
         mounted.current = true;
@@ -155,6 +157,7 @@ export const useTranscriptList = ({
         const renderer = rendererRef.current;
         renderer?.setSuspended(false);
         engine.connect();
+        connectedRef.current = true;
         const disconnectBlur = connectCodeActionBlur(scroller);
         const connected = engine;
         const settleAnchor = () => connected.settleAnchor();
@@ -171,13 +174,21 @@ export const useTranscriptList = ({
             hub.setRowHolder(null);
             renderer?.setSuspended(true);
             engine.disconnect();
+            connectedRef.current = false;
             registerList?.(null);
         };
     }, [footer, header, hub, list, listRef, registerList, reportAtEnd, reportData, reportMetrics, scroller, sessionKey]);
 
     useTranscriptSelectionHold(engineRef, scroller);
 
-    return { setScroller, setHeader, setList, setFooter, scroller };
+    const takeHiddenRows = React.useCallback((): boolean => {
+        if (!engineRef.current || connectedRef.current) return false;
+        rendererRef.current?.setEnvironment(environmentRef.current.rowContext, environmentRef.current.nativeContext);
+        engineRef.current.setRows(rowsRef.current.rows, rowsRef.current.stickyRowIndices);
+        return true;
+    }, []);
+
+    return { setScroller, setHeader, setList, setFooter, scroller, takeHiddenRows };
 };
 
 export const useIslandCommit = (islands: readonly Island[], onCommit?: () => void): void => {

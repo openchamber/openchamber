@@ -7,7 +7,8 @@ import { ChatGuestMachine } from './ChatGuestMachine';
 import { ChatTranscriptContext } from './ChatTranscriptContext';
 import { Button, ButtonFeedback } from '@/components/ui/button';
 import { KeepAlive } from '@/components/ui/KeepAlive';
-import MessageList, { type MessageListHandle } from '../MessageList';
+import type { MessageListHandle } from '../MessageList';
+import { SessionTranscript } from './SessionTranscript';
 import type { TimelineRevealGate } from '../timelineRevealGate';
 import {
     FLOATING_COMPOSER_DEFAULT_TAIL_INSET_PX,
@@ -233,9 +234,10 @@ export const ChatViewport = React.memo(({
                         <ChatTranscriptContext.Provider value={tableExpansion}>
                             <ChatColumnSessionContext.Provider value={session}>
                                 <ChatGuestMachine>
-                                    <MessageList
+                                    <SessionTranscript
                                         key={currentSessionKey}
-                                        ref={messageListRef}
+                                        columnKey={currentSessionKey}
+                                        messageListRef={messageListRef}
                                         sessionKey={currentSessionId}
                                         messages={renderedMessages}
                                         subagentHistory={subagentHistory}

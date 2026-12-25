@@ -16,7 +16,7 @@ Object.assign(dom, {
 const { useSessionUIStore } = await import("./session-ui-store")
 const { useGlobalSessionsStore } = await import("@/stores/useGlobalSessionsStore")
 const { useGlobalSessionStatusStore } = await import("./global-session-status")
-const { getHighlightedSessionId: highlighted, getPreviewedSessionId: previewed, selectSession } = await import("./session-select")
+const { getHighlightedSessionId: highlighted, getPreviewedSessionId: previewed, isTranscriptCurrent, readTranscriptVersion, recordTranscript, selectSession } = await import("./session-select")
 
 const initial = useSessionUIStore.getState()
 let opened: string[]
@@ -101,8 +101,8 @@ test("a session nothing happened in since the last visit shows with the press an
   expect(previewed()).toBeNull()
 })
 
-test("a session that wrote, runs or holds an unread reply waits for its column", () => {
-  const changes = [() => hold(record({ updated: 2 })), () => runs("b"), () => hold(record({ idle: 2 }))]
+test("a session that wrote or ran since it was shown is highlighted but not shown as it was", () => {
+  const changes = [() => hold(record({ updated: 2 })), () => runs("b")]
   for (const change of changes) {
     runs()
     visitThenLeave()
@@ -116,7 +116,7 @@ test("a session that wrote, runs or holds an unread reply waits for its column",
   }
 })
 
-test("a session left while it was running waits for its column even after it stops", () => {
+test("a session left while it was running is not shown as it was after it stops", () => {
   hold(record())
   selectSession("b", "/project")
   paint()
@@ -126,4 +126,21 @@ test("a session left while it was running waits for its column even after it sto
   runs()
   selectSession("b", "/project")
   expect(previewed()).toBeNull()
+})
+
+test("a hidden transcript brought up to date shows with the press, whether its session runs or stopped", () => {
+  visitThenLeave()
+  hold(record({ updated: 2 }))
+  expect(isTranscriptCurrent("b")).toBe(false)
+  recordTranscript("b", readTranscriptVersion("b"))
+  selectSession("b", "/project")
+  expect(previewed()).toBe("b")
+  paint()
+  selectSession("a", "/project")
+  paint()
+  runs("b")
+  recordTranscript("b", readTranscriptVersion("b"))
+  expect(isTranscriptCurrent("b")).toBe(false)
+  selectSession("b", "/project")
+  expect(previewed()).toBe("b")
 })

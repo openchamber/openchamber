@@ -134,12 +134,7 @@ export const useMessageListHandle = (
         return Math.abs(container.scrollTop - before) < 0.5 ? 'aligned' : 'moved';
     }, [anchorRowIndex, findAnchorElement, listRef, resolveScrollContainer, revealFoldedMessage, scrollHistoryIndexIntoView]);
 
-    React.useLayoutEffect(() => {
-        if (!ref) {
-            return;
-        }
-
-        const handle: MessageListHandle = {
+    const handle = React.useMemo((): MessageListHandle => ({
             scrollToTurnId: (turnId: string, options?: { behavior?: ScrollBehavior }) => {
                 cancelNavigationRef.current?.();
                 const behavior = options?.behavior ?? 'auto';
@@ -217,8 +212,10 @@ export const useMessageListHandle = (
                 if (!container) return;
                 container.scrollTop = container.scrollHeight + 4096;
             },
-        };
+    }), [alignViewportAnchor, cancelNavigationRef, findAnchorElement, findMessageElement, listRef, messageIndexMap, resolveScrollContainer, revealFoldedMessage, rowIndexByKey, scrollHistoryIndexIntoView, scrollMessageElementIntoView, settleNavigationTarget, turnIndexMap, unreadReply]);
 
+    React.useLayoutEffect(() => {
+        if (!ref) return;
         if (typeof ref === 'function') {
             ref(handle);
             return () => {
@@ -231,5 +228,7 @@ export const useMessageListHandle = (
         return () => {
             if (objectRef.current === handle) objectRef.current = null;
         };
-    }, [alignViewportAnchor, cancelNavigationRef, findAnchorElement, findMessageElement, listRef, messageIndexMap, resolveScrollContainer, revealFoldedMessage, rowIndexByKey, scrollHistoryIndexIntoView, scrollMessageElementIntoView, settleNavigationTarget, turnIndexMap, unreadReply, ref]);
+    }, [handle, ref]);
+
+    return handle;
 };
