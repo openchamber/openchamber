@@ -677,6 +677,10 @@ export const RemoteInstancesPage: React.FC = () => {
       return;
     }
 
+    const makeId = (): string => (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `host-${Date.now()}-${Math.random().toString(16).slice(2)}`);
+
     const linkRelayCandidate = payload.candidates.find(
       (candidate): candidate is Extract<PairingEndpointCandidate, { type: 'relay' }> => candidate.type === 'relay',
     );
@@ -704,18 +708,21 @@ export const RemoteInstancesPage: React.FC = () => {
       ...(relay ? { relay } : {}),
     };
     if (payload.headers) transportFields.requestHeaders = payload.headers;
-    if (!await persistDirectHosts(async (savedHosts) => {
-      const existing = relay
-        ? savedHosts.find((host) => host.relay?.serverId === relay.serverId)
-        : await findSavedAddress(savedHosts.filter((host) => !host.relay), url);
-      return existing
-        ? savedHosts.map((host) => host === existing ? { ...host, label: payload.label || host.label, ...transportFields } : host)
-        : [{ id: newHostId(), label: payload.label || redactSensitiveUrl(url), ...transportFields }, ...savedHosts];
-    })) return;
+    const existing = directHosts.find((host) => (
+      relay ? host.relay?.serverId === relay.serverId : (!host.relay && normalizeHostUrl(host.apiUrl || host.url) === url)
+    ));
+    if (existing) {
+      const nextHosts = directHosts.map((host) => host.id === existing.id
+        ? { ...host, label: payload.label || host.label, ...transportFields }
+        : host);
+      if (!await persistDirectHosts(nextHosts)) return;
+    } else {
+      if (!await persistDirectHosts([{ id: makeId(), label: payload.label || redactSensitiveUrl(url), ...transportFields }, ...directHosts])) return;
+    }
     setDirectConnectLink('');
     setDirectError(null);
     closeAddMachine();
-  }, [directConnectLink, headersConfirm.confirm, persistDirectHosts, t]);
+  }, [directConnectLink, directHosts, headersConfirm.confirm, persistDirectHosts, t]);
 
   const handleRemoveDirectHost = React.useCallback(async (id: string) => {
     const nextHosts = directHosts.filter((host) => host.id !== id);

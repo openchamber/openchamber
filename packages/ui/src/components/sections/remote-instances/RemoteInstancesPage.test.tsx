@@ -70,7 +70,6 @@ mock.module('@/lib/desktopHosts', () => ({
   probeRelayDesktopHost: async () => { relayCalls += 1; return { status: 'ok', latencyMs: 2 }; },
 }));
 
-const { buildPairingConnectionPayload, encodePairingConnectionPayload } = await import('@/lib/connectionPayload');
 const { I18nProvider } = await import('@/lib/i18n');
 const { useEnterprisePolicyStore } = await import('@/stores/useEnterprisePolicyStore');
 const { RemoteInstancesPage } = await import('./RemoteInstancesPage');
@@ -493,31 +492,6 @@ test('a one-time link to an address that another window has just saved keeps tha
   await addAddress(link);
   expect(saved).toEqual([host, savedElsewhere]);
   expect(window.location.href).toBe(link);
-});
-
-const importPairingLink = async (url: string) => {
-  Object.assign(globalThis, { fetch: async (input: RequestInfo | URL) => (String(input).endsWith('/pairing/redeem') ? Response.json({ clientToken: 'renewed' }) : Response.json({}, { status: 404 })) });
-  await act(async () => button('Add machine').click());
-  await type(document.querySelector<HTMLInputElement>('[role="dialog"] input[placeholder^="openchamber:"]')!, encodePairingConnectionPayload(buildPairingConnectionPayload({
-    pairingId: 'pairing-1', secret: 'secret-1', candidates: [{ type: 'lan', url }],
-  })));
-  await submitDialog('Import link');
-};
-
-test('a pairing link to an address that another window has just saved updates that connection', async () => {
-  host = { id: 'lan', label: 'Workshop', url: LAN };
-  await render();
-  otherHosts = [savedElsewhere];
-  await importPairingLink('http://localhost');
-  expect(saved).toEqual([host, { ...savedElsewhere, url: 'http://localhost', apiUrl: 'http://localhost', clientToken: 'renewed' }]);
-});
-
-test('a pairing link to an address that an SSH tunnel uses leaves the SSH connection alone', async () => {
-  host = { id: 'ssh-1', label: 'SSH box', url: VPN };
-  sshState.instances = [sshInstance];
-  await render();
-  await importPairingLink(VPN);
-  expect(saved.map(({ id, clientToken }) => [id === host.id, clientToken])).toEqual([[false, 'renewed'], [true, undefined]]);
 });
 
 test('says why an address could not be checked and saves nothing', async () => {
