@@ -1,4 +1,4 @@
-import { cleanup, computed, effect, inputModality, keymap, signal, Text, untracked, View } from "nsh";
+import { cleanup, computed, effect, inputModality, keymap, platform, signal, Text, untracked, View } from "nsh";
 import type { GestureResponderEvent } from "nsh";
 import type { DictationStatusActions, FieldRecording, FieldRecordingView } from "@/lib/dictation/fieldDictation";
 import { useConfigStore } from "@/stores/useConfigStore";
@@ -126,7 +126,7 @@ function StartButton(props: InlineDictationButtonProps) {
 
 export function InlineDictationButton(props: InlineDictationButtonProps) {
   const dictationEnabled = select(useConfigStore, (state) => state.dictationEnabled);
-  const supported = () => props.supported ?? isDictationCaptureSupported();
+  const supported = () => props.supported ?? ((platform.os !== "macos" || Boolean(props.startFieldDictation)) && isDictationCaptureSupported());
   const mode = computed(() => {
     if (!supported() || (!dictationEnabled() && !props.recording)) return "hidden";
     return props.recording && props.recording.view.status !== "idle" ? "status" : "start";

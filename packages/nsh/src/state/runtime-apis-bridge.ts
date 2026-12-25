@@ -63,7 +63,15 @@ function isTerminalWriteFrame(frame: string | Uint8Array): boolean {
   return frame.startsWith(terminalWritePrefix);
 }
 
-function openConnectedSocket(url: string, kind: "terminal" | "guest-surface"): RelayTunnelWebSocket {
+type SocketKind = "terminal" | "guest-surface" | "dictation";
+
+const connectSocket = {
+  terminal: (url: string) => Routes.terminalSocket(url),
+  "guest-surface": (url: string) => Routes.guestSurfaceSocket(url),
+  dictation: (url: string) => Routes.dictationSocket(url),
+};
+
+export function openConnectedSocket(url: string, kind: SocketKind): RelayTunnelWebSocket {
   const currentRuntime = captureRuntimeInstance();
   const trace = kind === "terminal" ? terminalTrace() : undefined;
   const safeUrl = trace ? terminalTraceUrl(url) : undefined;
@@ -127,7 +135,7 @@ function openConnectedSocket(url: string, kind: "terminal" | "guest-surface"): R
     },
   };
   void (async () => {
-    connection = await (kind === "terminal" ? Routes.terminalSocket(url) : Routes.guestSurfaceSocket(url));
+    connection = await connectSocket[kind](url);
     if (state !== 0 || !currentRuntime()) {
       await connection.close();
       finish(1000);

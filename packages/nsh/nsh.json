@@ -202,7 +202,8 @@
   "macos": {
     "splitJavaScript": true,
     "infoPlist": {
-      "NSHStartupWindowID": "main"
+      "NSHStartupWindowID": "main",
+      "NSMicrophoneUsageDescription": "OpenChamber uses the microphone to write down what you dictate."
     }
   },
   "ios": {

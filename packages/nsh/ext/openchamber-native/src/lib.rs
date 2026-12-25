@@ -25,6 +25,7 @@ pub mod idb_files;
 mod hosts;
 mod interface_theme;
 mod keep_awake;
+mod microphone;
 mod system_idle;
 mod server_service;
 mod open_in;
@@ -53,6 +54,7 @@ pub use browser_native::BrowserNative;
 pub use dev_tunnel::{DevTunnel, RelayEvent};
 pub use open_in::DesktopOpenIn;
 pub use keep_awake::{KeepAwake, KeepAwakeState};
+pub use microphone::{Microphone, MicrophoneStart};
 pub use perf::Perf;
 pub use secure_store::SecureStore;
 pub use system_idle::SystemIdle;
@@ -80,6 +82,7 @@ fn native(registry: &mut Registry) {
         .module::<Collation>()
         .module::<DesktopNative>()
         .module::<KeepAwake>()
+        .module::<Microphone>()
         .module::<SystemIdle>()
         .module::<DesktopHosts>()
         .module::<DesktopSsh>()

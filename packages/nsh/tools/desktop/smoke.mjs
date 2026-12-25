@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
+import { borrowModels, dictate, dictateAloud, keepModels } from "./dictate.mjs";
 import { DrivenApp, named, pause, says, stopAll } from "./drive.mjs";
 import { pasteFiles } from "./paste-files.mjs";
 
@@ -17,7 +18,7 @@ const option = (name) => {
   return at < 0 ? undefined : args[at + 1];
 };
 if (!option("--app") || !option("--profile") || !option("--out")) {
-  console.error("Usage: node smoke.mjs --app <app> --profile <seeded settings folder> --out <new folder> [--no-model]");
+  console.error("Usage: node smoke.mjs --app <app> --profile <seeded settings folder> --out <new folder> [--no-model] [--speech-models <kept folder>] [--microphone]\n--microphone only dictates through the real microphone and waits for a person to allow it.");
   process.exit(2);
 }
 const out = resolve(option("--out"));
@@ -29,6 +30,8 @@ const launch = {
   folder: join(out, "drive"),
   log: join(out, "app.log"),
 };
+const speechModels = option("--speech-models");
+await borrowModels(launch.profile, speechModels);
 const verdicts = [];
 const started = performance.now();
 let app = null;
@@ -39,7 +42,10 @@ await path("start", async () => {
   await app.ask({ do: "activate" });
   await app.find(composer, { timeout: 60_000, what: "The composer" });
 });
-if (app) {
+if (app && args.includes("--microphone")) {
+  await path("dictate through the microphone", () => dictateAloud(app, out));
+  await path("quit", () => app.quit(), false);
+} else if (app) {
   await path("list", async () => {
     for (const chat of CHATS) await app.find(named(chat), { what: `The chat "${chat}"` });
   });
@@ -56,6 +62,7 @@ if (app) {
     throw new Error(`The first new chat did not take the profile's default model; a later one ${later ? "did" : "did not either"}`);
   });
   await path("paste files", () => pasteFiles(app, out));
+  await path("dictate", () => dictate(app, out));
   await path("open and switch", async () => {
     for (const chat of [CHATS[0], CHATS[1], CHATS[2], CHATS[0]]) await open(chat);
   });
@@ -105,6 +112,7 @@ const failed = verdicts.filter((verdict) => verdict.error);
 const seconds = Math.round((performance.now() - started) / 1000);
 await writeFile(join(out, "verdict.json"), `${JSON.stringify({ passed: failed.length === 0, seconds, paths: verdicts }, null, 2)}\n`);
 await stopAll(launch.app);
+await keepModels(launch.profile, speechModels);
 console.log(`${verdicts.length - failed.length} of ${verdicts.length} paths passed in ${seconds} s`);
 process.exitCode = failed.length === 0 ? 0 : 1;
 

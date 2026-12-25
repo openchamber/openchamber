@@ -1,4 +1,4 @@
-import { cleanup, signal, untracked } from "nsh";
+import { cleanup, platform, signal, untracked } from "nsh";
 import { flushSync } from "react-dom";
 
 import { followMovedNewSessionDraft, type DictationOrigin } from "@/components/chat/composer/state/useDictationOrigin";
@@ -6,9 +6,10 @@ import { useDictation } from "@/hooks/useDictation";
 import { getChatDraftIdentityKey, type ChatDraftIdentity } from "@/lib/chatDraftPersistence";
 import type { DictationStatusActions, FieldRecordingView } from "@/lib/dictation/fieldDictation";
 
-import { useModelDownloadProgress } from "../../lib/dictation/model-download-progress";
+import { connectedDictationClient } from "../../lib/dictation/connected-client";
+import { useModelDownload } from "../../lib/dictation/model-download-progress";
 import { t } from "../../lib/i18n";
-import { createElement, useLayoutEffect } from "../../state/hooks/react";
+import { createElement, useLayoutEffect, useRef } from "../../state/hooks/react";
 import { createHookRoot } from "../../state/hooks/roots";
 import type { ComposerDictationEngine, DictationToggleRequest } from "../../ui/composer-dictation";
 import { toast } from "../../ui/toast";
@@ -67,12 +68,22 @@ function deliver(text: string) {
 }
 
 function Recorder() {
-  const dictation = useDictation({ onTranscript: deliver });
+  const dictation = useDictation({ onTranscript: deliver }, platform.os === "web" ? undefined : connectedDictationClient());
   controls = dictation;
-  const { status, duration, error, errorReason, partialTranscript } = dictation;
-  const percent = useModelDownloadProgress(status === "recording" && errorReason === "model_download_in_progress");
+  const { status, duration, partialTranscript } = dictation;
+  const { percent, arrived } = useModelDownload(status === "recording" && dictation.errorReason === "model_download_in_progress");
+  const error = arrived ? null : dictation.error;
+  const errorReason = arrived ? null : dictation.errorReason;
   useLayoutEffect(() => view.set({ status, duration, error, errorReason, partialTranscript }), [status, duration, error, errorReason, partialTranscript]);
   useLayoutEffect(() => downloadPercent.set(percent), [percent]);
+  const seenActive = useRef(false);
+  useLayoutEffect(() => {
+    if (status !== "idle") seenActive.current = true;
+    else if (seenActive.current && error && errorReason !== "model_download_in_progress") {
+      seenActive.current = false;
+      toast.error(t("chat.dictation.failed"), { description: error });
+    }
+  }, [status, error, errorReason]);
   return null;
 }
 

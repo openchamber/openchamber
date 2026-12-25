@@ -7,16 +7,20 @@ import { useConfigStore } from "@/stores/useConfigStore";
 const POLL_MS = 2000;
 const statusSchema = z.object({
   activeModel: z.string().nullish(),
-  models: z.array(z.object({ id: z.string(), downloadProgress: z.number().nullish() })).nullish(),
+  models: z.array(z.object({ id: z.string(), installed: z.boolean().nullish(), downloadProgress: z.number().nullish() })).nullish(),
 });
 
-export function useModelDownloadProgress(active: boolean): number | null {
+type ModelDownload = { percent: number | null; arrived: boolean };
+
+const UNKNOWN: ModelDownload = { percent: null, arrived: false };
+
+export function useModelDownload(active: boolean): ModelDownload {
   const localModel = useConfigStore((state) => state.sttLocalModel);
-  const [percent, setPercent] = useState<number | null>(null);
+  const [download, setDownload] = useState(UNKNOWN);
 
   useEffect(() => {
     if (!active) {
-      setPercent(null);
+      setDownload(UNKNOWN);
       return;
     }
     let cancelled = false;
@@ -25,7 +29,7 @@ export function useModelDownloadProgress(active: boolean): number | null {
       if (!response.ok) return;
       const { activeModel, models } = statusSchema.parse(await response.json());
       const model = models?.find(({ id }) => id === (activeModel ?? localModel));
-      if (!cancelled) setPercent(model?.downloadProgress ?? null);
+      if (!cancelled) setDownload({ percent: model?.downloadProgress ?? null, arrived: Boolean(model?.installed) });
     };
     const refresh = () => void poll().catch(() => undefined);
     refresh();
@@ -36,5 +40,5 @@ export function useModelDownloadProgress(active: boolean): number | null {
     };
   }, [active, localModel]);
 
-  return active ? percent : null;
+  return active ? download : UNKNOWN;
 }

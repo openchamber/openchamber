@@ -15,7 +15,7 @@ const option = (name, fallback) => {
   return at < 0 ? fallback : args[at + 1];
 };
 if (args.includes("--help")) {
-  console.log("Usage: node batch.mjs [--min-landings <n>] [--commit <ref>] [--build-only | --click-only] [--attended]\n--build-only packages and stops; --click-only clicks through the package a build left on the Mac.\n--commit tries another commit of the landing repository and leaves the history alone.\n--attended runs while somebody may be at the Mac.");
+  console.log("Usage: node batch.mjs [--min-landings <n>] [--commit <ref>] [--build-only | --click-only] [--attended] [--microphone]\n--build-only packages and stops; --click-only clicks through the package a build left on the Mac.\n--commit tries another commit of the landing repository and leaves the history alone.\n--attended runs while somebody may be at the Mac.\n--microphone, with --click-only, dictates through the real microphone after somebody at the Mac allows it.");
   process.exit(0);
 }
 const host = process.env.OPENCHAMBER_NSH_MAC || "iivashko@192.168.1.116";
@@ -29,7 +29,7 @@ const record = join(evidence, "batch.json");
 const git = (...words) => must(spawnSync("git", words, { cwd: repo, encoding: "utf8", maxBuffer: 1 << 26 }), `git ${words[0]}`).trim();
 const commit = git("rev-parse", `${option("--commit", "refs/remotes/origin/port/nsh")}^{commit}`);
 const short = commit.slice(0, 10);
-const trial = args.includes("--commit");
+const trial = args.includes("--commit") || args.includes("--microphone");
 const past = existsSync(record) ? JSON.parse(await readFile(record, "utf8")) : { lastGood: null, passes: [] };
 const tried = past.passes.at(-1)?.commit;
 if (!trial && tried === commit) done(`${short} already had its pass`);
@@ -67,7 +67,7 @@ if (!built.failed) {
   const smoke = admitted("screen", [4, 6, 20], [
     `T="$HOME/${pass}/smoke"; rm -rf "$T"; mkdir -p "$T"; trap 'node "$R/repo/packages/nsh/tools/desktop/stop.mjs" ${app}; rm -rf "$T/profile" "$T/home" "$T/drive"' EXIT`,
     `cd "$R/repo/packages/nsh/tools/desktop"`,
-    `node seed-profile.mjs --app ${app} --profile "$T/profile" --keys-stdin && caffeinate -dis node smoke.mjs --app ${app} --profile "$T/profile" --out "$T"`,
+    `node seed-profile.mjs --app ${app} --profile "$T/profile" --keys-stdin && caffeinate -dis node smoke.mjs --app ${app} --profile "$T/profile" --out "$T" --speech-models "$R/speech-models"${args.includes("--microphone") ? " --microphone" : ""}`,
   ].join("; "), JSON.stringify(modelKeys()));
   if (smoke.busy) done(`Built ${short}, but the Mac is no longer free: ${smoke.busy}`);
   await writeFile(join(folder, "smoke.log"), smoke.output);

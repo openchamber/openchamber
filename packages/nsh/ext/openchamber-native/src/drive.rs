@@ -68,6 +68,8 @@ mod platform {
     };
     use serde_json::{Value, json};
 
+    use crate::microphone::{Feed, feed};
+
     /// How many elements one `tree` lists at most.
     const MOST_ELEMENTS: usize = 6000;
     const DEEPEST: usize = 200;
@@ -158,6 +160,7 @@ mod platform {
                 key(&app, text(request, "characters")?, code, modifiers(request))
             }
             "menu" => menu(&app, request),
+            "microphone" => microphone(request),
             "picture" => {
                 let window = window(&app, request)?;
                 let picture = crate::browser_native::window_picture(&window)?;
@@ -165,6 +168,23 @@ mod platform {
             }
             other => Err(format!("Unknown request: {other}")),
         }
+    }
+
+    fn microphone(request: &Value) -> Result<Value, String> {
+        let next = match (request["samples"].as_str(), request["refuse"].as_bool()) {
+            (Some(file), _) => {
+                let bytes = std::fs::read(file).map_err(|error| format!("{file}: {error}"))?;
+                let samples = bytes
+                    .chunks_exact(2)
+                    .map(|sample| f32::from(i16::from_le_bytes([sample[0], sample[1]])) / 32768.0)
+                    .collect();
+                Some(Feed::Samples(std::sync::Arc::new(samples)))
+            }
+            (None, Some(true)) => Some(Feed::Refuse),
+            _ => None,
+        };
+        feed(next);
+        Ok(Value::Null)
     }
 
     fn text<'a>(request: &'a Value, name: &str) -> Result<&'a str, String> {

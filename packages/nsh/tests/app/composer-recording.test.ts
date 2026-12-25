@@ -1,15 +1,16 @@
 import "../../src/host/install";
 
+import { jest } from "bun:test";
 import { afterEach, beforeAll, expect, test } from "nsh/test";
 
 import type { DictationOrigin } from "@/components/chat/composer/state/useDictationOrigin";
 import type { ChatDraftIdentity } from "@/lib/chatDraftPersistence";
-import { dictationClient } from "@/lib/dictation/dictation-client";
 
 import { createComposerDictationHost } from "../../src/app/composer/composer-dictation-host";
 import {
-  composerRecording, composerRecordingEngine as engine, followMovedRecording, recordingActive, showRecordingComposer,
+  composerRecording, composerRecordingEngine as engine, followMovedRecording, recordingActive, recordingDownloadPercent, showRecordingComposer,
 } from "../../src/app/composer/composer-recording";
+import { connectedDictationClient } from "../../src/lib/dictation/connected-client";
 import { installSpeakingCapture } from "../helpers/fake-capture";
 
 const identity = (sessionId: string): ChatDraftIdentity => ({ runtimeKey: "local", directory: "/work", sessionId });
@@ -18,6 +19,7 @@ const draft = (draftId: number, id: string): DictationOrigin => ({ newSessionDra
 
 const calls: string[] = [];
 let place: DictationOrigin = session("ses_a");
+let start: () => Promise<{ ackSeq: number }> = () => Promise.resolve({ ackSeq: -1 });
 let finish: (result: { text: string }) => void = () => undefined;
 
 const settle = async () => {
@@ -26,9 +28,10 @@ const settle = async () => {
 
 beforeAll(() => {
   installSpeakingCapture();
+  const dictationClient = connectedDictationClient();
   Object.defineProperty(dictationClient, "isConnected", { configurable: true, value: true });
   Object.assign(dictationClient, {
-    startDictationStream: () => Promise.resolve({ ackSeq: -1 }),
+    startDictationStream: () => start(),
     sendDictationStreamChunk: () => true,
     finishDictationStream: () => new Promise<{ text: string }>((resolve) => { finish = resolve; }),
     cancelDictationStream: () => undefined,
@@ -122,4 +125,36 @@ test("the phone composer is let go when a recording asked to send ends without w
   overlay.onSendStart();
   overlay.onActiveChange(false);
   expect(held).toEqual([true, false]);
+});
+
+test("the note about the speech model's download goes once the model has arrived", async () => {
+  const started = start;
+  const fetched = globalThis.fetch;
+  let model = { id: "parakeet-ultra-int8", installed: false, downloadProgress: 40 };
+  globalThis.fetch = async () => new Response(JSON.stringify({ activeModel: model.id, models: [model] }), { status: 200, headers: { "content-type": "application/json" } });
+  start = () => Promise.reject(Object.assign(new Error("Dictation model is downloading"), { reasonCode: "model_download_in_progress" }));
+  const poll = async () => {
+    jest.advanceTimersByTime(2000);
+    await settle();
+    await settle();
+  };
+  jest.useFakeTimers();
+  try {
+    await record();
+    await poll();
+    expect(recordingDownloadPercent()).toBe(40);
+    expect(engine.errorReason).toBe("model_download_in_progress");
+    model = { ...model, installed: true, downloadProgress: 0 };
+    await poll();
+    expect(engine.errorReason).toBe(null);
+    expect(engine.status).toBe("recording");
+    start = started;
+    engine.confirmDictation("insert");
+    await hear("fix the tests");
+    expect(calls).toEqual(["insert fix the tests"]);
+  } finally {
+    jest.useRealTimers();
+    start = started;
+    globalThis.fetch = fetched;
+  }
 });

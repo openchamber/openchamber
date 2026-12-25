@@ -126,6 +126,23 @@ impl Routes {
         Ok(Instance::new(socket))
     }
 
+    pub async fn dictation_socket(url: String, mut sys: System) -> Result<Instance<WebSocketConnection>, String> {
+        let base = Self::connected_base().ok_or("not connected")?;
+        let origin = WebOrigin::parse(&base).map_err(|_| "Invalid native hub origin")?.to_string();
+        let path = dictation_socket_path(&base, &origin, &url)?;
+        sys.access = Arc::new(Access {
+            declared: socket_capabilities(&origin, path)?,
+            granted: sys.access.granted.clone(),
+        });
+        let socket = open_paired_socket(url, origin, sys)
+            .await
+            .map_err(|_| "Dictation socket connection refused")?;
+        if Self::connected_base().as_deref() != Some(base.as_str()) {
+            return Err("The native connection changed before the dictation socket opened".into());
+        }
+        Ok(Instance::new(socket))
+    }
+
     /// Sends one request to the connected OpenChamber server. `path` is the
     /// route with its query (`/api/config?directory=…`), never a URL; the
     /// connection's credential goes with it, and of `headers` only the
@@ -172,6 +189,17 @@ impl Routes {
     pub fn close_stream(id: u32) {
         close_route_stream(id);
     }
+}
+
+fn dictation_socket_path<'a>(base: &str, origin: &str, url: &'a str) -> Result<&'a str, String> {
+    let ws_origin = format!("ws{}", &origin["http".len()..]);
+    let route = url.strip_prefix(&ws_origin).ok_or("Dictation socket has a different origin")?;
+    let path = route_path(route)?.split('?').next().unwrap_or_default();
+    let prefix = parse_url(base).ok_or("Invalid native hub base")?.path.trim_end_matches('/');
+    if path.strip_prefix(prefix) != Some("/api/dictation/ws") {
+        return Err("Invalid dictation socket route".into());
+    }
+    Ok(path)
 }
 
 fn guest_surface_socket_path<'a>(base: &str, origin: &str, url: &'a str) -> Result<&'a str, String> {
@@ -402,6 +430,28 @@ mod tests {
             assert!(!access.allows_websocket(url), "{url}");
         }
         assert!(!access.allows_http("GET", "http://127.0.0.1:60712/api/terminal/ws"));
+    }
+
+    #[test]
+    fn dictation_grant_only_covers_the_dictation_upgrade_on_the_connected_base() {
+        let origin = "https://hub.example";
+        let base = "https://hub.example/app/";
+        let url = "wss://hub.example/app/api/dictation/ws?oc_url_token=fixture";
+        let path = dictation_socket_path(base, origin, url).unwrap();
+        let access = Access { declared: socket_capabilities(origin, path).unwrap(), granted: None };
+        assert!(access.allows_websocket(url));
+        assert!(!access.allows_websocket("wss://hub.example/app/api/terminal/ws"));
+        assert!(dictation_socket_path("http://127.0.0.1:60712", "http://127.0.0.1:60712", "ws://127.0.0.1:60712/api/dictation/ws").is_ok());
+        for denied in [
+            "wss://other.example/app/api/dictation/ws",
+            "wss://hub.example.evil/app/api/dictation/ws",
+            "ws://hub.example/app/api/dictation/ws",
+            "wss://hub.example/api/dictation/ws",
+            "wss://hub.example/app/api/dictation/ws/extra",
+            "wss://hub.example/app/api/terminal/ws",
+        ] {
+            assert!(dictation_socket_path(base, origin, denied).is_err(), "{denied}");
+        }
     }
 
     #[test]
