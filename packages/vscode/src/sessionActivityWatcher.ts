@@ -138,23 +138,18 @@ const deriveSessionActivity = (event: OpenCodeEvent): SessionActivity | null => 
   }
 };
 
-const waitForOpenCodePort = async (manager: OpenCodeManager, timeoutMs = 30000): Promise<number | null> => {
+const waitForOpenCodeUrl = async (manager: OpenCodeManager, timeoutMs = 30000): Promise<boolean> => {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
-    const apiUrl = manager.getApiUrl();
-    if (apiUrl) {
-      try {
-        const url = new URL(apiUrl);
-        if (url.port) {
-          return parseInt(url.port, 10);
-        }
-      } catch {
-        // ignore
-      }
+    try {
+      new URL(manager.getApiUrl() ?? '');
+      return true;
+    } catch {
+      // No address yet.
     }
     await new Promise(r => setTimeout(r, 500));
   }
-  return null;
+  return false;
 };
 
 export const startGlobalEventWatcher = async (
@@ -169,12 +164,12 @@ export const startGlobalEventWatcher = async (
   clearGlobalEventWatcherRetry();
   chatViewProvider = provider;
 
-  const port = await waitForOpenCodePort(manager);
+  const hasUrl = await waitForOpenCodeUrl(manager);
   if (startToken !== globalEventWatcherStartToken) {
     return;
   }
-  if (!port) {
-    console.warn('[VSCode:Activity] OpenCode port unavailable; will retry');
+  if (!hasUrl) {
+    console.warn('[VSCode:Activity] OpenCode address unavailable; will retry');
     globalEventWatcherRetryTimer = setTimeout(() => {
       globalEventWatcherRetryTimer = null;
       if (startToken === globalEventWatcherStartToken) {
