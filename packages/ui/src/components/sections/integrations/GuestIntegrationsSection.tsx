@@ -58,6 +58,7 @@ export const GuestIntegrationCard: React.FC<GuestIntegrationCardProps> = ({ gues
   const [token, setToken] = React.useState('');
   const [username, setUsername] = React.useState('');
   const [settings, setSettings] = React.useState<Record<string, string>>({});
+  const shownSettingsRef = React.useRef<string | null>(null);
   const [copied, setCopied] = React.useState(false);
   const pollTimerRef = React.useRef<number | null>(null);
   const [ownerRuntimeKey] = React.useState(getRuntimeKey);
@@ -85,6 +86,12 @@ export const GuestIntegrationCard: React.FC<GuestIntegrationCardProps> = ({ gues
     if (!status) {
       return;
     }
+    // The sign-in poll stores a new status object each time; unchanged settings must not replace unsaved text.
+    const stored = JSON.stringify(status.settings);
+    if (stored === shownSettingsRef.current) {
+      return;
+    }
+    shownSettingsRef.current = stored;
     setSettings(status.settings);
   }, [status]);
 
@@ -109,9 +116,6 @@ export const GuestIntegrationCard: React.FC<GuestIntegrationCardProps> = ({ gues
     if (!isCurrent()) return false;
     const nextId = clientId.trim();
     if (!nextId) {
-      if (status?.hasClient) {
-        return true;
-      }
       toast.error(t('settings.integrations.guests.toast.clientRequired'));
       return false;
     }
@@ -148,6 +152,8 @@ export const GuestIntegrationCard: React.FC<GuestIntegrationCardProps> = ({ gues
       return false;
     }
     setStatus(guest.id, saved);
+    // A saved secret is not in the public settings, so its field has to be cleared here.
+    setSettings(saved.settings);
     reportSettingsSaveState('saved');
     return true;
   };
@@ -194,7 +200,7 @@ export const GuestIntegrationCard: React.FC<GuestIntegrationCardProps> = ({ gues
         }
         return;
       }
-      if (auth === 'oauth' && !status?.hasClient) {
+      if (auth === 'oauth' && (!status?.hasClient || clientId.trim() || clientSecret.trim())) {
         const saved = await saveClient();
         if (!saved) {
           return;
