@@ -18,9 +18,10 @@ const GIT_CHECK_IGNORE_TIMEOUT_MS = createGitCheckIgnoreTimeoutMs();
 
 const guessMimeTypeFromExtension = (ext: string) => {
   switch (ext) {
-    case '.png':
     case '.jpg':
     case '.jpeg':
+      return 'image/jpeg';
+    case '.png':
     case '.gif':
     case '.bmp':
     case '.webp':
