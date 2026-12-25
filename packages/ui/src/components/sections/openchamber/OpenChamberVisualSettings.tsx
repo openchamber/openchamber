@@ -516,7 +516,7 @@ export const OpenChamberVisualSettings: React.FC<OpenChamberVisualSettingsProps>
                                                 value={terminalFontSize}
                                                 onValueChange={setTerminalFontSize}
                                                 min={9}
-                                                max={52}
+                                                max={32}
                                                 step={1}
                                                 className={SETTINGS_NUMBER_INPUT_CLASS}
                                             />

@@ -41,7 +41,7 @@ export const createAppearanceActions: UIStoreSlice<
 
   setTerminalFontSize: (size) => {
     const rounded = Math.round(size);
-    const clamped = Math.max(9, Math.min(52, rounded));
+    const clamped = Math.max(9, Math.min(32, rounded));
     set({ terminalFontSize: clamped });
   },
 
