@@ -74,14 +74,14 @@ export const vscodeStreamPerfObserve = (metric: string, value: number): void => 
   updateCounter(metric, value);
 };
 
-export const vscodeStreamPerfMeasure = <T>(metric: string, fn: () => T): T => {
+export const vscodeStreamPerfMeasure = async <T>(metric: string, fn: () => Promise<T>): Promise<T> => {
   if (!vscodeStreamPerfEnabled()) {
     return fn();
   }
 
   const start = nowMs();
   try {
-    return fn();
+    return await fn();
   } finally {
     updateCounter(metric, nowMs() - start);
   }
