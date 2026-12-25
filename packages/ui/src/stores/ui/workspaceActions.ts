@@ -361,7 +361,8 @@ export const createWorkspaceActions: UIStoreSlice<
   },
 
   setWorkStatusScrollTop: (scrollTop) => {
-    set({ workStatusScrollTop: Math.max(0, scrollTop) });
+    const workStatusScrollTop = Math.max(0, scrollTop);
+    set((state) => (state.workStatusScrollTop === workStatusScrollTop ? state : { workStatusScrollTop }));
   },
 
   setWorkStatusPanelEnabled: (enabled) => {
