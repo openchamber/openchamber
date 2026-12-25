@@ -28,6 +28,14 @@ import type { CliNotice } from './cli-process.js';
 import { captureLaunchEnv } from './cli-launch-env.js';
 import { isString } from '../../server/lib/shared/object-guards.js';
 
+const NODE_YOUNG_GENERATION_MB = 16;
+
+const serverMemoryArgs = (runtimeBin: string, nodeOptions = process.env.NODE_OPTIONS ?? '') => (
+  /^node(\.exe)?$/i.test(path.basename(runtimeBin)) && !/semi[-_]space/.test(nodeOptions)
+    ? [`--max-semi-space-size=${NODE_YOUNG_GENERATION_MB}`]
+    : []
+);
+
 export type ServeMessage = { level: string; code: string | undefined; message: string };
 
 export interface ServeOptions extends Partial<Omit<CliOptions, 'port' | 'host' | 'uiPassword' | 'apiOnly'>> {
@@ -287,7 +295,7 @@ async function serveCommand(options: ServeOptions) {
       await new Promise(() => {});
     }
 
-    const serverArgs = [serverPath, '--port', String(targetPort)];
+    const serverArgs = [...serverMemoryArgs(runtimeBin), serverPath, '--port', String(targetPort)];
     serverArgs.push('--host', effectiveHost);
     if (options.apiOnly === true) {
       serverArgs.push('--api-only');

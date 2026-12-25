@@ -109,4 +109,24 @@ describe('serve passwordless LAN output', () => {
     const output = [...stdout.mock.calls, ...stderr.mock.calls].map(([chunk]) => chunk).join('');
     expect(output).not.toContain('OPENCHAMBER_UI_PASSWORD is not set');
   });
+
+  it('caps the young generation of a Node daemon unless the user set one, and passes Bun nothing', async () => {
+    const launchArgs = async (runtime, nodeOptions) => {
+      vi.stubEnv('NODE_OPTIONS', nodeOptions);
+      daemonStartup(true);
+      await createServeCommand({
+        serverPath: 'missing-server.js',
+        spawnDaemon,
+        checkOpenCodeCLI: async () => undefined,
+        getServerRuntimeBinary: () => runtime,
+        setForegroundServerActive: () => {},
+        setForegroundShutdown: () => {},
+      })({ ...lanOptions, json: true });
+      return spawnDaemon.mock.calls.at(-1)[1];
+    };
+
+    expect((await launchArgs('/usr/bin/node', '')).slice(0, 2)).toEqual(['--max-semi-space-size=16', 'missing-server.js']);
+    expect((await launchArgs('/usr/bin/node', '--max-semi-space-size=64'))[0]).toBe('missing-server.js');
+    expect((await launchArgs('/home/me/.bun/bin/bun', ''))[0]).toBe('missing-server.js');
+  });
 });
