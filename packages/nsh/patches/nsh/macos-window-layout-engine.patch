@@ -1,0 +1,83 @@
+diff --git a/crates/nsh-platform-macos/src/view.rs b/crates/nsh-platform-macos/src/view.rs
+index f8b7215..bd06c78 100644
+--- a/crates/nsh-platform-macos/src/view.rs
++++ b/crates/nsh-platform-macos/src/view.rs
+@@ -2254,7 +2254,15 @@ impl Container {
+             press_buttons: Cell::new(0),
+         });
+         // SAFETY: NSView's designated initializer.
+-        unsafe { msg_send![super(this), initWithFrame: frame] }
++        let container: Retained<Container> =
++            unsafe { msg_send![super(this), initWithFrame: frame] };
++        // Placed by its frame, as the mounted view around it: in a window with
++        // an Auto Layout engine AppKit would give it four constraints. A glass
++        // view places its own content.
++        if !glass_content {
++            container.setTranslatesAutoresizingMaskIntoConstraints(false);
++        }
++        container
+     }
+ 
+     /// The owning root `NshView` (for a main window, `<Window>`, embedded
+diff --git a/crates/nsh-platform-macos/src/window.rs b/crates/nsh-platform-macos/src/window.rs
+index 1c15dbd..46ddff3 100644
+--- a/crates/nsh-platform-macos/src/window.rs
++++ b/crates/nsh-platform-macos/src/window.rs
+@@ -55,11 +55,12 @@ use objc2::{
+ };
+ use objc2_app_kit::{
+     NSAppearanceCustomization, NSApplication, NSAutoresizingMaskOptions, NSBackingStoreType,
+-    NSColor, NSEvent, NSEventType, NSFloatingWindowLevel, NSNormalWindowLevel, NSPanel,
+-    NSProgressIndicator, NSProgressIndicatorStyle, NSRequestUserAttentionType, NSResponder,
+-    NSScreen, NSStatusWindowLevel, NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial,
+-    NSVisualEffectState, NSVisualEffectView, NSWindow, NSWindowButton, NSWindowCollectionBehavior,
+-    NSWindowDelegate, NSWindowOcclusionState, NSWindowOrderingMode, NSWindowStyleMask,
++    NSColor, NSEvent, NSEventType, NSFloatingWindowLevel, NSLayoutAttribute, NSLayoutConstraint,
++    NSLayoutRelation, NSNormalWindowLevel, NSPanel, NSProgressIndicator, NSProgressIndicatorStyle,
++    NSRequestUserAttentionType, NSResponder, NSScreen, NSStatusWindowLevel, NSView,
++    NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView,
++    NSWindow, NSWindowButton, NSWindowCollectionBehavior, NSWindowDelegate, NSWindowOcclusionState,
++    NSWindowOrderingMode, NSWindowStyleMask,
+ };
+ use objc2_core_graphics::kCGDesktopIconWindowLevel;
+ use objc2_foundation::{NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString};
+@@ -1512,6 +1513,31 @@ fn close_request(surface: &Rc<Surface>, id: NodeId, window: &NSWindow) {
+ 
+ // --- Opening ------------------------------------------------------------------------------
+ 
++/// Gives the window of `container` an Auto Layout engine from the start: one
++/// hidden, empty view with one constraint. The mounter places every view by its
++/// frame, so a window often has none, and AppKit then looks through all its
++/// views for one that needs it (`_findAnySubviewNeedingAutoLayoutEngine`) in
++/// every layout pass: milliseconds with thousands of views.
++pub(crate) fn keep_layout_engine(container: &NSView) {
++    let holder = NSView::new(container.mtm());
++    holder.setHidden(true);
++    holder.setTranslatesAutoresizingMaskIntoConstraints(false);
++    container.addSubview(&holder);
++    // SAFETY: a live view, and no second item for an attribute that needs none.
++    let width = unsafe {
++        NSLayoutConstraint::constraintWithItem_attribute_relatedBy_toItem_attribute_multiplier_constant(
++            &holder,
++            NSLayoutAttribute::Width,
++            NSLayoutRelation::Equal,
++            None,
++            NSLayoutAttribute::NotAnAttribute,
++            1.0,
++            0.0,
++        )
++    };
++    width.setActive(true);
++}
++
+ /// Shows dialog root `view` in a new window.
+ fn open_window(surface: &Rc<Surface>, view: &NshView, open: &OpenWindow) {
+     let id = view.id();
+@@ -1591,6 +1617,7 @@ fn open_window(surface: &Rc<Surface>, view: &NshView, open: &OpenWindow) {
+         NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable,
+     );
+     container.addSubview(view.ns());
++    keep_layout_engine(&container);
+     window.setContentView(Some(&container));
+     // Nothing is focused until the user or the app focuses it: the root
+     // holds the keyboard, so becoming key (a press, `focus()`) never lets
