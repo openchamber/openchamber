@@ -1044,6 +1044,7 @@ export const settingsDict = {
   "settings.openchamber.passkeys.actions.removing": "Eliminando…",
   "settings.openchamber.passkeys.actions.rename": "Cambiar nombre",
   "settings.openchamber.passkeys.state.uiPasswordRequired": "Las claves de paso solo están disponibles cuando el bloqueo con contraseña de la interfaz está habilitado.",
+  "settings.openchamber.passkeys.state.httpsRequired": "Las claves de paso solo funcionan con HTTPS o en localhost. Abre OpenChamber en una dirección HTTPS para usarlas.",
   "settings.openchamber.passkeys.state.loading": "Cargando claves de paso…",
   "settings.openchamber.passkeys.state.noneSaved": "No se han guardado claves de paso para este host aún.",
   "settings.openchamber.passkeys.item.lastUsed": "Último uso {time}",

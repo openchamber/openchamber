@@ -1044,6 +1044,7 @@ export const settingsDict = {
   "settings.openchamber.passkeys.actions.removing": "Видалення…",
   "settings.openchamber.passkeys.actions.rename": "Перейменувати",
   "settings.openchamber.passkeys.state.uiPasswordRequired": "Ключі доступу доступні лише тоді, коли ввімкнено блокування UI паролем.",
+  "settings.openchamber.passkeys.state.httpsRequired": "Ключі доступу працюють лише через HTTPS або на localhost. Щоб користуватися ними, відкрийте OpenChamber за адресою HTTPS.",
   "settings.openchamber.passkeys.state.loading": "Завантаження ключів доступу…",
   "settings.openchamber.passkeys.state.noneSaved": "Для цього хосту ще немає збережених ключів доступу.",
   "settings.openchamber.passkeys.item.lastUsed": "Останній використаний {time}",

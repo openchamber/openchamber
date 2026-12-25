@@ -1043,6 +1043,7 @@ export const settingsDict = {
   'settings.openchamber.passkeys.actions.removing': 'جارٍ الإزالة…',
   'settings.openchamber.passkeys.actions.rename': 'إعادة تسمية',
   'settings.openchamber.passkeys.state.uiPasswordRequired': 'مفاتيح المرور متاحة فقط عند تفعيل قفل كلمة مرور الواجهة.',
+  'settings.openchamber.passkeys.state.httpsRequired': 'تعمل مفاتيح المرور فقط عبر HTTPS أو على localhost. لاستخدامها، افتح OpenChamber من عنوان HTTPS.',
   'settings.openchamber.passkeys.state.loading': 'جارٍ تحميل مفاتيح المرور…',
   'settings.openchamber.passkeys.state.noneSaved': 'لا توجد مفاتيح مرور محفوظة لهذا المضيف بعد.',
   'settings.openchamber.passkeys.item.lastUsed': 'آخر استخدام {time}',

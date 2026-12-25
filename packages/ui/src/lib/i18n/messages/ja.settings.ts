@@ -1044,6 +1044,7 @@ export const settingsDict = {
   'settings.openchamber.passkeys.actions.removing': '削除中...',
   'settings.openchamber.passkeys.actions.rename': '名前を変更',
   'settings.openchamber.passkeys.state.uiPasswordRequired': 'パスキーは UI パスワードロックが有効な場合のみ利用できます。',
+  'settings.openchamber.passkeys.state.httpsRequired': 'パスキーは HTTPS または localhost でのみ使えます。使うには、OpenChamber を HTTPS のアドレスで開いてください。',
   'settings.openchamber.passkeys.state.loading': 'パスキーを読み込み中...',
   'settings.openchamber.passkeys.state.noneSaved': 'このホストに保存されたパスキーはまだありません。',
   'settings.openchamber.passkeys.item.lastUsed': '最終使用 {time}',

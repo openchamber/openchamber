@@ -1124,6 +1124,7 @@ export const settingsDict = {
   'settings.openchamber.passkeys.state.loading': 'Ładowanie kluczy dostępu...',
   'settings.openchamber.passkeys.state.noneSaved': 'Brak zapisanych kluczy dostępu dla tego hosta.',
   'settings.openchamber.passkeys.state.uiPasswordRequired': 'Klucze dostępu są dostępne tylko wtedy, gdy włączona jest blokada hasłem UI.',
+  'settings.openchamber.passkeys.state.httpsRequired': 'Klucze dostępu działają tylko przez HTTPS lub na localhost. Aby z nich korzystać, otwórz OpenChamber pod adresem HTTPS.',
   'settings.openchamber.passkeys.time.neverUsed': 'Nigdy nie używano',
   'settings.openchamber.passkeys.title': 'Klucze dostępu',
   'settings.openchamber.passkeys.toast.addFailed': 'Nie udało się dodać klucza dostępu.',

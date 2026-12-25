@@ -1043,6 +1043,7 @@ export const settingsDict = {
   'settings.openchamber.passkeys.actions.removing': '移除中…',
   'settings.openchamber.passkeys.actions.rename': '重新命名',
   'settings.openchamber.passkeys.state.uiPasswordRequired': '僅在啟用 UI 密碼鎖後可使用 passkey。',
+  'settings.openchamber.passkeys.state.httpsRequired': 'passkey 僅可透過 HTTPS 或在 localhost 上使用。請用 HTTPS 位址開啟 OpenChamber。',
   'settings.openchamber.passkeys.state.loading': '正在載入 passkey…',
   'settings.openchamber.passkeys.state.noneSaved': '此主機尚未儲存 passkey。',
   'settings.openchamber.passkeys.item.lastUsed': '上次使用 {time}',

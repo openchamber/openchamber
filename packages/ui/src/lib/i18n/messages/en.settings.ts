@@ -1043,6 +1043,7 @@ export const settingsDict = {
   'settings.openchamber.passkeys.actions.removing': 'Removing…',
   'settings.openchamber.passkeys.actions.rename': 'Rename',
   'settings.openchamber.passkeys.state.uiPasswordRequired': 'Passkeys are available only when the UI password lock is enabled.',
+  'settings.openchamber.passkeys.state.httpsRequired': 'Passkeys work only over HTTPS or on localhost. Open OpenChamber at an HTTPS address to use them.',
   'settings.openchamber.passkeys.state.loading': 'Loading passkeys…',
   'settings.openchamber.passkeys.state.noneSaved': 'No passkeys saved for this host yet.',
   'settings.openchamber.passkeys.item.lastUsed': 'Last used {time}',

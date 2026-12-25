@@ -1043,6 +1043,7 @@ export const settingsDict = {
   'settings.openchamber.passkeys.actions.removing': 'מסיר…',
   'settings.openchamber.passkeys.actions.rename': 'שינוי שם',
   'settings.openchamber.passkeys.state.uiPasswordRequired': 'מפתחות גישה זמינים רק כשנעילת הממשק בסיסמה מופעלת.',
+  'settings.openchamber.passkeys.state.httpsRequired': 'מפתחות גישה פועלים רק ב-HTTPS או ב-localhost. כדי להשתמש בהם, יש לפתוח את OpenChamber בכתובת HTTPS.',
   'settings.openchamber.passkeys.state.loading': 'טוען מפתחות גישה…',
   'settings.openchamber.passkeys.state.noneSaved': 'עדיין לא נשמרו מפתחות גישה לשרת הזה.',
   'settings.openchamber.passkeys.item.lastUsed': 'שימוש אחרון {time}',

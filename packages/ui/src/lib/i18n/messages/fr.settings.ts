@@ -963,6 +963,7 @@ export const settingsDict = {
   'settings.openchamber.passkeys.actions.removing': 'Suppression…',
   'settings.openchamber.passkeys.actions.rename': 'Renommer',
   'settings.openchamber.passkeys.state.uiPasswordRequired': 'Les clés d\'accès sont disponibles uniquement lorsque le verrouillage par mot de passe de l\'interface utilisateur est activé.',
+  'settings.openchamber.passkeys.state.httpsRequired': 'Les clés d\'accès fonctionnent uniquement en HTTPS ou sur localhost. Ouvrez OpenChamber à une adresse HTTPS pour les utiliser.',
   'settings.openchamber.passkeys.state.loading': 'Chargement des clés d\'accès…',
   'settings.openchamber.passkeys.state.noneSaved': 'Aucune clé d\'accès enregistrée pour cet hôte pour l\'instant.',
   'settings.openchamber.passkeys.item.lastUsed': 'Dernière utilisation {time}',

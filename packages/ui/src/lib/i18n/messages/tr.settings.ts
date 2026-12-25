@@ -1016,6 +1016,7 @@ export const settingsDict = {
   'settings.openchamber.passkeys.actions.removing': 'Kaldırılıyor…',
   'settings.openchamber.passkeys.actions.rename': 'Yeniden adlandır',
   'settings.openchamber.passkeys.state.uiPasswordRequired': 'Passkey\'ler yalnızca UI şifre kilidi etkinken kullanılabilir.',
+  'settings.openchamber.passkeys.state.httpsRequired': 'Passkey\'ler yalnızca HTTPS üzerinden veya localhost\'ta çalışır. Kullanmak için OpenChamber\'ı bir HTTPS adresinden açın.',
   'settings.openchamber.passkeys.state.loading': 'Passkey\'ler yükleniyor…',
   'settings.openchamber.passkeys.state.noneSaved': 'Bu ana makine için henüz kaydedilmiş passkey yok.',
   'settings.openchamber.passkeys.item.lastUsed': 'Son kullanım {time}',

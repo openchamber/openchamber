@@ -1045,6 +1045,7 @@ export const settingsDict = {
   'settings.openchamber.passkeys.actions.removing': 'Verwijderen…',
   'settings.openchamber.passkeys.actions.rename': 'Naam wijzigen',
   'settings.openchamber.passkeys.state.uiPasswordRequired': 'Passkeys zijn alleen beschikbaar wanneer de UI-wachtwoordvergrendeling is ingeschakeld.',
+  'settings.openchamber.passkeys.state.httpsRequired': 'Passkeys werken alleen via HTTPS of op localhost. Open OpenChamber via een HTTPS-adres om ze te gebruiken.',
   'settings.openchamber.passkeys.state.loading': 'Passkeys laden…',
   'settings.openchamber.passkeys.state.noneSaved': 'Nog geen passkeys opgeslagen voor deze host.',
   'settings.openchamber.passkeys.item.lastUsed': 'Laatst gebruikt {time}',

@@ -1044,6 +1044,7 @@ export const settingsDict = {
   'settings.openchamber.passkeys.actions.removing': '移除中…',
   'settings.openchamber.passkeys.actions.rename': '重命名',
   'settings.openchamber.passkeys.state.uiPasswordRequired': '仅在启用 UI 密码锁后可使用 passkey。',
+  'settings.openchamber.passkeys.state.httpsRequired': 'passkey 仅可通过 HTTPS 或在 localhost 上使用。请用 HTTPS 地址打开 OpenChamber。',
   'settings.openchamber.passkeys.state.loading': '正在加载 passkey…',
   'settings.openchamber.passkeys.state.noneSaved': '此主机尚未保存 passkey。',
   'settings.openchamber.passkeys.item.lastUsed': '上次使用 {time}',

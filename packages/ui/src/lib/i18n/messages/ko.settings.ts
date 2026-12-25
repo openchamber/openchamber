@@ -1044,6 +1044,7 @@ export const settingsDict = {
   'settings.openchamber.passkeys.actions.removing': '제거 중…',
   'settings.openchamber.passkeys.actions.rename': '이름 바꾸기',
   'settings.openchamber.passkeys.state.uiPasswordRequired': 'Passkey는 UI 비밀번호 잠금이 활성화된 경우에만 사용할 수 있습니다.',
+  'settings.openchamber.passkeys.state.httpsRequired': 'Passkey는 HTTPS 또는 localhost에서만 작동합니다. 사용하려면 HTTPS 주소로 OpenChamber를 여세요.',
   'settings.openchamber.passkeys.state.loading': 'Passkey 로딩 중…',
   'settings.openchamber.passkeys.state.noneSaved': '이 host에 저장된 passkey가 아직 없습니다.',
   'settings.openchamber.passkeys.item.lastUsed': '마지막 사용: {time}',
