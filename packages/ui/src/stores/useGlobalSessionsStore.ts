@@ -1056,11 +1056,11 @@ useGlobalSessionsStore.subscribe((state, previous) => {
   completeLoadAt = state.authoritativeSessions ? Date.now() : 0;
 });
 
+export const isCompleteLoadYoungerThan = (maxAgeMs: number): boolean => completeLoadAt > 0 && useGlobalSessionsStore.getState().status === 'ready' && Date.now() - completeLoadAt < maxAgeMs;
+
 export const refreshGlobalSessionsWhenShown = async (completeMaxAgeMs: number, fallbackActive?: Session[]): Promise<void> => {
-  const state = useGlobalSessionsStore.getState();
-  const fresh = completeLoadAt > 0 && state.status === 'ready' && Date.now() - completeLoadAt < completeMaxAgeMs;
-  if (fresh) await state.refreshSessionHead();
-  else await state.loadSessions(fallbackActive);
+  const { refreshSessionHead, loadSessions } = useGlobalSessionsStore.getState();
+  await (isCompleteLoadYoungerThan(completeMaxAgeMs) ? refreshSessionHead() : loadSessions(fallbackActive));
 };
 
 export const refreshRecentGlobalSessions = (): Promise<boolean> => (

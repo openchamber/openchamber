@@ -53,7 +53,6 @@ import { recordWorktreesSeen } from './sidebar/projects/worktreeFirstSeen';
 import { useWorktreeTopologyEvents } from '@/hooks/useWorktreeTopologyEvents';
 import { captureRuntimeInstance, getRuntimeKey } from '@/lib/runtime-switch';
 import { streamPerfCount, streamPerfMark } from '@/stores/utils/streamDebug';
-import { runBackgroundNetworkTask } from '@/lib/background-network';
 import { buildKnownSessionDirectories } from './sidebar/list/sessionListDirectories';
 import { sortProjectsByOrder } from './sidebar/list/projectSort';
 import { z } from 'zod';
@@ -280,7 +279,7 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
         isGitRepository: async (projectPath) => useGitStore.getState().directories.get(projectPath)?.isGitRepo
           ?? checkIsGitRepository(projectPath),
         listWorktrees: listProjectWorktrees,
-        runTask: runBackgroundNetworkTask,
+        runTask: (task) => task(),
       });
 
       if (cancelled || !isCurrent() || getRuntimeKey() !== runtimeKey) return;

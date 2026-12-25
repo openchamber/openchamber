@@ -1,6 +1,7 @@
 import React from 'react';
 import type { Session } from '@/lib/opencode/model';
 import { subscribeOpenchamberEvents } from '@/lib/openchamberEvents';
+import { refreshAddedSessionDirectories } from '@/stores/addedSessionDirectories';
 import { refreshGlobalSessions, refreshGlobalSessionsForDirectories, useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useChildStoreManager } from '@/sync/sync-context';
 import { getAllSyncSessions } from '@/sync/sync-refs';
@@ -47,7 +48,9 @@ export const useSessionListSync = ({
     const previous = knownProjectSessionDirectoriesRef.current;
     knownProjectSessionDirectoriesRef.current = directories;
     const added = previous ? [...directories].filter((directory) => !previous.has(directory)) : isVSCode ? [...directories] : [];
-    if (added.length) void refreshGlobalSessionsForDirectories(added, getAllSyncSessions());
+    if (!added.length) return;
+    if (isVSCode) void refreshGlobalSessionsForDirectories(added, getAllSyncSessions());
+    else void refreshAddedSessionDirectories(added, getAllSyncSessions());
   }, [isVSCode, knownDirectories]);
 
   React.useEffect(() => {
