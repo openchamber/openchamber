@@ -22,6 +22,12 @@ function Scenario(props: { state: WalkthroughFixtureState }) {
   const state = props.state;
   const repo = signal(state.activeNested ? WALKTHROUGH_API : WALKTHROUGH_ROOT);
   const choose = (next: string) => repo.set(next);
+  const updates = signal(0);
+  const branch = signal("feature");
+  const refreshCommits = async () => {
+    updates.set(updates() + 1);
+    if (host.params.switchesBranch === "true") setTimeout(() => branch.set("other"), 1500);
+  };
   const target = signal<WalkthroughTarget | undefined>(state.prUnavailable ? { source: WALKTHROUGH_PR, context: WALKTHROUGH_CONTEXT } : undefined);
   const source = signal(state.source);
   const stage = signal(state.stages === true);
@@ -45,7 +51,7 @@ function Scenario(props: { state: WalkthroughFixtureState }) {
     activeStopId: active(), activeStopPosition: active() === "label" ? 2 : 1, visitedStopIds: active() ? new Set([active() ?? "filter"]) : new Set(),
     scrollToStopId: active(), clearScrollRequest: noop, handleActiveStopChange: goTo, handleSelectStop: goTo, step: (delta) => goTo(delta > 0 ? "label" : "filter"),
   });
-  const repository = (): NonNullable<WalkthroughViewProps["repository"]> => ({
+  const repository = (): NonNullable<WalkthroughViewProps["repository"]> => (updates(), {
     rootIsGitRepo: !state.missingRepo, isGitRepo: !state.missingRepo,
     gitDirectory: state.missingRepo ? null : repo(),
     nestedRepos: state.discovering ? undefined : state.activeNested ? [WALKTHROUGH_API, WALKTHROUGH_WEB] : [],
@@ -76,9 +82,9 @@ function Scenario(props: { state: WalkthroughFixtureState }) {
       </View>
       <View testID={`${ID}-frame`} style={{ width: state.width ?? 850, height: 620, direction: state.rtl ? "rtl" : "ltr" }}>
         <WalkthroughView testID={ID} directory={WALKTHROUGH_ROOT} headerFit={state.width ? "tight" : "full"}
-          repository={repository()} currentBranch={state.missingRepo ? null : "feature"} branches={["feature"]}
+          repository={repository()} currentBranch={state.missingRepo ? null : branch()} branches={["feature"]}
           branchComparison={{ base: null, source: null, resolved: !state.pending, revision: "fixture", shownBaseMissing: false }}
-          commitComparison={{ selectedCommit: null, commits: [], loading: state.pending === true && source() === "commit", hasMore: false, error: state.error ? "Could not read commits" : null, refresh: complete, select: noop }}
+          commitComparison={{ selectedCommit: null, commits: [], loading: state.pending === true && source() === "commit", hasMore: false, error: state.error ? "Could not read commits" : null, refresh: refreshCommits, select: noop }}
           prComparison={pr()} readContext={WALKTHROUGH_CONTEXT} offersChangeRequests={!state.prUnavailable}
           requestedTarget={target()} requestTarget={(_directory, value) => target.set(value)} clearRequestedTarget={() => target.set(undefined)}
           onCompare={({ branch, commit, pr: choosingPr }) => source.set(choosingPr ? "pr" : commit ? "commit" : branch ? "branch" : undefined)}

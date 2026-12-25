@@ -139,6 +139,25 @@ describe("BranchComparisonSelector", () => {
     }
   }
 
+  test("insets the rows and separates Automatic from the branches as React does", async () => {
+    const app = await openUnit(UNIT, {}, { scenario: "automatic" });
+    await app.press(TRIGGER);
+    await app.waitFor(PICKER);
+    const box = (selector: string) => {
+      const layout = app.layout(selector);
+      if (!layout) throw new Error(`${selector} is not drawn`);
+      return layout;
+    };
+    const picker = box(PICKER);
+    const [automatic, main, parent] = ["automatic", "refs/heads/main", "refs/heads/parent"].map((ref) => box(row(ref)));
+    expect(automatic.x - picker.x).toBe(4);
+    expect(picker.x + picker.width - (automatic.x + automatic.width)).toBe(10);
+    expect(main.y - (automatic.y + automatic.height)).toBe(8);
+    expect(parent.y - (main.y + main.height)).toBe(0);
+    await app.type(SEARCH, "zzzz");
+    expect(box(`${TRIGGER}-picker-empty`).y - picker.y).toBe(32);
+  });
+
   test("switches from a detected base to a manual base and back to Automatic", async () => {
     const app = await openUnit(UNIT, {}, { scenario: "automatic" });
     expect(app.shows(`${TRIGGER} >> text:origin/main`)).toBe(true);

@@ -56,6 +56,26 @@ test("source menu opens and closes with the keyboard and selecting a different s
   expect(probeCount(app, `read:${WALKTHROUGH_ROOT}:working-tree`)).toBe(2);
 });
 
+test("the commit list stays open while opening it rereads the commits", async () => {
+  const app = await openState("empty");
+  await app.press(part("source"));
+  await app.press(part("scope-commit"));
+  await app.press("label:Select commit");
+  expect(app.count("label:Search commits... >> nth=0")).toBe(1);
+  await app.wait(300);
+  expect(app.count("label:Search commits... >> nth=0")).toBe(1);
+});
+
+test("the commit list closes when the branch changes under it, as in React", async () => {
+  const app = await openUnit(ID, {}, { state: "empty", switchesBranch: "true" });
+  await app.press(part("source"));
+  await app.press(part("scope-commit"));
+  await app.press("label:Select commit");
+  expect(app.count("label:Search commits... >> nth=0")).toBe(1);
+  await app.waitFor("label:Search commits... >> nth=0", { state: "gone" });
+  expect(app.accessibility("label:Select commit")?.expanded).toBe(false);
+});
+
 test("the rendered review retains navigation and gives narrow screens the summary in the stream", async () => {
   const wide = await openState("wide");
   expect(wide.accessibility(part("resize"))?.label).toBe("Resize the contents column");

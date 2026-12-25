@@ -6,6 +6,7 @@ import { rankByQuery } from "@/lib/search/fuzzySearch";
 import { useUIStore } from "@/stores/useUIStore";
 import type { TimeFormatPreference } from "@/stores/useUIStore";
 
+import { phoneSurface } from "../host/phone-surface";
 import { currentIntlLocale, t } from "../lib/i18n";
 import { DateTimeFormat } from "../lib/i18n/intl";
 import { Button } from "./button";
@@ -32,7 +33,7 @@ export type CommitComparisonSelectorProps = {
 
 const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 const LABEL = "text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
-const ROW_HEIGHT = 50;
+const rowHeight = () => phoneSurface() || (platform.idiom === "pad" && windowSize().width <= 1024) ? 58 : 50;
 const COMMAND_NAVIGATION = { ...DROPDOWN_NAVIGATION_KEYS, "ctrl+j": "down", "ctrl+k": "up" } as const;
 
 function commitDateFormatter(locale: string, preference: TimeFormatPreference) {
@@ -75,7 +76,7 @@ export function CommitComparisonSelector(props: CommitComparisonSelectorProps) {
         hasPopup
         expanded={open()}
         onPress={useSheet() ? () => changeOpen(true) : undefined}
-        class={`${dropdownTriggerVariants({ size: props.mobile ? "mobile" : "default" })} self-start min-w-0 max-w-48 shrink-0 font-medium ${useSheet() ? SHEET_TRIGGER_FILL : ""}`}
+        class={`${dropdownTriggerVariants({ size: props.mobile ? "mobile" : "default" })} min-w-0 max-w-48 shrink-0 px-2.5 font-medium ${useSheet() ? SHEET_TRIGGER_FILL : ""}`}
         tooltip={useSheet() || open() ? undefined : rowTooltip(
           props.selectedHash ? t("contextTooltips.diff.commitShown", { hash: props.selectedHash }) : label(),
           { side: "bottom", testID: partID("tooltip") },
@@ -128,7 +129,7 @@ export function CommitComparisonSelector(props: CommitComparisonSelectorProps) {
     const height = () => {
       if (status()) return 32;
       const count = rows().length;
-      return 32 + Math.min(Math.max(0, maxListHeight()), count ? count * ROW_HEIGHT + 8 : 76);
+      return 32 + Math.min(Math.max(0, maxListHeight()), count ? count * rowHeight() + 8 : 76);
     };
     return (
       <View
@@ -156,7 +157,7 @@ export function CommitComparisonSelector(props: CommitComparisonSelectorProps) {
             placeholder={t("commitComparison.search")}
             accessibilityLabel={t("commitComparison.search")}
             empty={status() ? "" : t("commitComparison.noCommits")}
-            listClass="pt-1"
+            listClass={rows().length > 0 ? "p-1 pr-2.5" : undefined}
             renderItem={(item) => {
               const row = () => rowById().get(item.id);
               return (

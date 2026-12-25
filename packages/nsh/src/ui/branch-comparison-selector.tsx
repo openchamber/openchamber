@@ -102,7 +102,10 @@ function BranchPicker(props: {
         placeholder={searchLabel()}
         accessibilityLabel={searchLabel()}
         empty={t("gitView.branch.empty")}
-        listClass="pt-1 pr-1"
+        listClass={props.items.length > 0 ? "p-1 pr-2.5" : undefined}
+        groupClass="h-0"
+        renderGroup={() => null}
+        separatorClass="h-2"
         renderItem={(item) => (
           <View
             class={`min-w-0 flex-1 flex-row items-center gap-2 ${props.mobile ? "min-h-8" : ""}`}
@@ -153,6 +156,7 @@ export function BranchComparisonSelector(props: BranchComparisonSelectorProps) {
         .map((name) => ({
           id: name.startsWith("remotes/") ? `refs/${name}` : `refs/heads/${name}`,
           label: branchRefLabel(name),
+          group: "",
         })),
       search(),
       (branch) => [branch.label],
@@ -181,7 +185,7 @@ export function BranchComparisonSelector(props: BranchComparisonSelectorProps) {
         <Text>{props.base ? t("contextTooltips.diff.branchCompared", { branch: label() }) : t("contextTooltips.diff.branchChoose")}</Text>,
         { side: "bottom" },
       ) : undefined}
-      class={`${dropdownTriggerVariants({ size: mobile() ? "mobile" : "default" })} self-start min-w-0 max-w-48 px-2.5 font-medium active:bg-dropdown-trigger-bg-open active:from-transparent ${sheet() ? `${SHEET_TRIGGER_FILL} aria-expanded:hover:from-transparent aria-expanded:hover:bg-dropdown-trigger-bg-hover aria-expanded:active:bg-dropdown-trigger-bg-open` : "aria-expanded:hover:bg-dropdown-trigger-bg-open"}`}
+      class={`${dropdownTriggerVariants({ size: mobile() ? "mobile" : "default" })} min-w-0 max-w-48 px-2.5 font-medium active:bg-dropdown-trigger-bg-open active:from-transparent ${sheet() ? `${SHEET_TRIGGER_FILL} aria-expanded:hover:from-transparent aria-expanded:hover:bg-dropdown-trigger-bg-hover aria-expanded:active:bg-dropdown-trigger-bg-open` : "aria-expanded:hover:bg-dropdown-trigger-bg-open"}`}
     >
       <DropdownTriggerEdges />
       <Icon name="git-branch" class="size-3.5 text-muted-foreground" />

@@ -279,6 +279,7 @@ export function WalkthroughView(props: WalkthroughViewProps) {
   const canChooseModel = computed(() => Boolean(props.review?.view || props.review?.blocked));
   const canGenerate = computed(() => canChooseModel() || props.review?.isGenerating === true);
   const hasPr = computed(() => Boolean(props.prComparison?.selectedSource));
+  const selectorKey = computed(() => JSON.stringify([directory(), props.currentBranch]));
   const header = () => (
     <ContextPanelHeaderToolbar>
       <View testID={part("header")} class={cx("min-w-0 flex-row overflow-hidden", props.inPanelHeader ? "flex-1" : "shrink-0 border-b border-oc-edge")} onLayout={({ bounds }) => fit.onAvailable(bounds.size.width)}>
@@ -305,16 +306,16 @@ export function WalkthroughView(props: WalkthroughViewProps) {
           </DropdownMenuRadioGroup>
         </DropdownMenu>
         {branchScope() ? (
-          <View class="min-w-0 max-w-48 shrink">
-            <BranchComparisonSelector branches={props.branches ?? []} defaultBranches={props.defaultBranches} primaryRemote={props.readContext?.primaryRemote}
-              currentBranch={props.currentBranch ?? null} base={props.branchComparison?.base ?? null} automatic={props.branchComparison?.source !== "chosen"} onSelect={setBase} onSelectAutomatic={clearBase} />
+          <View class="min-w-0 max-w-48 shrink items-start">
+            <Each of={[selectorKey()]}>{() => <BranchComparisonSelector branches={props.branches ?? []} defaultBranches={props.defaultBranches} primaryRemote={props.readContext?.primaryRemote}
+              currentBranch={props.currentBranch ?? null} base={props.branchComparison?.base ?? null} automatic={props.branchComparison?.source !== "chosen"} onSelect={setBase} onSelectAutomatic={clearBase} />}</Each>
           </View>
         ) : null}
         {commitScope() ? (
-          <View class="min-w-0 max-w-48 shrink">
-            <CommitComparisonSelector commits={props.commitComparison?.commits ?? []} selectedHash={commitHash()}
+          <View class="min-w-0 max-w-48 shrink items-start">
+            <Each of={[selectorKey()]}>{() => <CommitComparisonSelector commits={props.commitComparison?.commits ?? []} selectedHash={commitHash()}
               loading={props.commitComparison?.loading ?? false} error={props.commitComparison?.error ?? null}
-              onSelect={(commit) => props.commitComparison?.select(commit)} onRefresh={() => void props.commitComparison?.refresh()} />
+              onSelect={(commit) => props.commitComparison?.select(commit)} onRefresh={() => void props.commitComparison?.refresh()} />}</Each>
           </View>
         ) : null}
         <If when={prScope() && !prUnavailable() ? props.prComparison : undefined}>{(comparison) => <View class="min-w-0 max-w-48 shrink"><PullRequestComparisonSelector comparison={comparison()} /></View>}</If>
@@ -401,10 +402,12 @@ export function WalkthroughView(props: WalkthroughViewProps) {
     );
   };
 
+  const repositoryState = computed(() => props.repository?.unreadable ? "unreadable"
+    : props.repository?.rootIsGitRepo === false && props.repository.isGitRepo !== true ? "unresolved" : "ready");
   return (
     <View testID={props.testID} class="h-full min-h-0 flex-col" onLayout={({ bounds }) => panelWidth.set(bounds.size.width)}>
-      {props.repository?.unreadable ? <GitRepositoryUnreadableState directory={props.repository.unreadable.directory} message={props.repository.unreadable.message} />
-        : props.repository?.rootIsGitRepo === false && props.repository.isGitRepo !== true ? <NestedRepoResolutionStates root={root()} rootIsGitRepo={props.repository.rootIsGitRepo} resolvedIsGitRepo={props.repository.isGitRepo} nestedRepos={props.repository.nestedRepos} onRetryDiscovery={() => { if (root()) props.onRetryDiscovery?.(root()); }} />
+      {repositoryState() === "unreadable" ? <GitRepositoryUnreadableState directory={props.repository?.unreadable?.directory ?? ""} message={props.repository?.unreadable?.message ?? ""} />
+        : repositoryState() === "unresolved" ? <NestedRepoResolutionStates root={root()} rootIsGitRepo={props.repository?.rootIsGitRepo ?? null} resolvedIsGitRepo={props.repository?.isGitRepo ?? null} nestedRepos={props.repository?.nestedRepos} onRetryDiscovery={() => { if (root()) props.onRetryDiscovery?.(root()); }} />
         : <>
           {header()}
           <If when={prUnavailable() ? undefined : props.review}>{(review) => <WalkthroughBanners review={review()} view={review().view} />}</If>

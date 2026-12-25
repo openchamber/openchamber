@@ -855,6 +855,7 @@ Two consequences for a child that reports to its parent from an effect, as `User
 
 - The parent's handler runs inside the child's effect, so a signal it reads there is followed by that effect. If the effect's cleanup writes the same signal, the effect restarts itself forever ("potential infinite loop"). Write with `signal.update((current) => …)`, which does not track, as React's `setState` updater. In the effect, put the reported index and callback in a `const`: the cleanup must take back what was reported, and `props` can already hold another value.
 - A child made again by the state its report changes reports again. Rows that report go in an `Each` keyed by their position in the full list, hidden rows included, as React keys them (the same part twice keeps two rows), and a popup that holds an input reads its changing snapshot in props below an `If` accessor (`CodeSelectionCommentMenu`), never in a function around the input: a moved anchor would make the field again, empty.
+- A branch that shows a whole screen or its header reads a `computed` state, never a field of an object that each `useHook` update makes again. `WalkthroughView` keeps `repositoryState` for this: reading `repository` there made the header again at every update and closed its open menu.
 - A menu whose choice changes the state its trigger draws (`HeaderProjectAction`) reads that state in props and child accessors, never in a function around the menu: made again as it closes, the menu stays open.
 
 ### Why update checks and dialogs outlive the state they read

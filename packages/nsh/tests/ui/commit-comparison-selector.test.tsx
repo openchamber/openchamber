@@ -142,6 +142,16 @@ describe("CommitComparisonSelector", () => {
     expect(app.texts()).toContain("No commits found");
   });
 
+  test("a phone sheet shows the last commit whole", async () => {
+    const id = states.phone.id;
+    const app = await openUnit(`${unit}-phone`, { width: 390, height: 844 }, { interactive: "true" });
+    await app.press(trigger(id));
+    const list = app.layout(`id:${id}-commits-root`);
+    const last = app.layout(row(id, second.hash));
+    if (!list || !last) throw new Error("the commit list is not drawn");
+    expect(last.y + last.height).toBeLessThanOrEqual(list.y + list.height);
+  });
+
   test("a phone sheet closes without choosing when its close button is pressed", async () => {
     const id = states.phone.id;
     const app = await openUnit(`${unit}-phone`, { width: 390, height: 844 }, { interactive: "true" });
