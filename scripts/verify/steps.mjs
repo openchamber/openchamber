@@ -90,7 +90,7 @@ const visibleState = async (ctx, target) => ctx.page.evaluate(`(() => {
 const SEE_CHECK = (step) => (state) => {
   if (step.count !== undefined && state.shown !== step.count) return false
   if (step.count === undefined && state.shown === 0) return false
-  if (step.disabled !== undefined && !state.disabled.slice(0, Math.max(1, state.shown)).every((value) => value === step.disabled)) return false
+  if (step.disabled !== undefined && !state.disabled.every((value) => value === step.disabled)) return false
   return true
 }
 

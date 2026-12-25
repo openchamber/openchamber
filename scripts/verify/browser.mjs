@@ -22,7 +22,7 @@ const KEYS = {
   End: { code: "End", keyCode: 35 },
   F10: { code: "F10", keyCode: 121 },
 }
-export const MOD = process.platform === "darwin" ? "meta" : "ctrl"
+const MOD = process.platform === "darwin" ? "meta" : "ctrl"
 const modifierMask = (modifiers) => modifiers.map((name) => (name === "mod" ? MOD : name)).reduce((sum, name) => sum | MODIFIERS[name], 0)
 
 export const DEEP_QUERY = `((selector) => {
@@ -69,7 +69,7 @@ const FIND_ELEMENTS = `(selector, text, exact, all, inView, pathText) => {
 }`
 
 /** The `/api/...` path of a request address, without its query; null for anything else. */
-export const apiPathOf = (address) => {
+const apiPathOf = (address) => {
   try {
     const { pathname } = new URL(address)
     return pathname === "/api" || pathname.startsWith("/api/") ? pathname : null
@@ -280,8 +280,8 @@ export class Page {
     return intercepted
   }
 
-  async dragEvent(type, point, data, modifiers = 0) {
-    await this.client.send("Input.dispatchDragEvent", { type, x: point.x, y: point.y, data, modifiers }, { timeoutMs: 10_000 })
+  async dragEvent(type, point, data) {
+    await this.client.send("Input.dispatchDragEvent", { type, x: point.x, y: point.y, data, modifiers: 0 }, { timeoutMs: 10_000 })
   }
 
   async endHtmlDrag(point) {
@@ -335,7 +335,8 @@ export class Page {
 
   // Presses at `from`, moves to `to` in small steps with the button held, and
   // releases there, so pointermove handlers see the path between the two.
-  async drag(from, to, moves = 8) {
+  async drag(from, to) {
+    const moves = 8
     await this.mouse("mouseMoved", from)
     await this.mouse("mousePressed", from, { button: "left", buttons: 1, clickCount: 1 })
     for (let move = 1; move <= moves; move += 1) {

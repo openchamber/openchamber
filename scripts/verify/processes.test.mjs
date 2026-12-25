@@ -79,9 +79,8 @@ test("registry updates publish complete JSON by rename rather than truncating th
   let owner
   try {
     owner = createStandProcesses({ checkout, root })
-    owner.setUiPort(12345)
     owner.remember()
-    assert.ok(publications >= 4)
+    assert.ok(publications >= 3)
   } finally {
     await cleanup(owner, [], [root, checkout])
     t.mock.restoreAll()
@@ -101,7 +100,7 @@ describe("process trees", { concurrency: true }, () => {
       const escaped = await childAt(root)
       children.push(escaped)
       const launcher = spawn(process.execPath, ["-e", "process.exit(0)"], { cwd: root, detached: true, stdio: "ignore" })
-      owner.track(launcher, { label: "exited launcher" })
+      owner.track(launcher)
       await new Promise((done) => launcher.exitCode !== null ? done() : launcher.once("exit", done))
       await owner.stop()
       assert.equal(alive(escaped.pid), false)
@@ -125,7 +124,7 @@ describe("process trees", { concurrency: true }, () => {
   `], { cwd: root, detached: true, stdio: ["ignore", "pipe", "ignore"] })
     try {
       childPid = await new Promise((done) => launcher.stdout.once("data", (chunk) => done(Number(String(chunk).trim()))))
-      owner.track(launcher, { label: "API wrapper" })
+      owner.track(launcher)
       launcher.kill("SIGTERM")
       await new Promise((done) => launcher.exitCode !== null ? done() : launcher.once("exit", done))
       await owner.stop()
@@ -152,7 +151,7 @@ describe("process trees", { concurrency: true }, () => {
       child.stdout.once('data',()=>{console.log(child.pid);process.exit(0)})
     })
     console.log('waiting for registration')
-  `], { cwd: outside, label: "API" })
+  `], { cwd: outside })
     try {
       await new Promise((done) => launcher.stdout.once("data", done))
       const spawned = new Promise((done) => launcher.stdout.once("data", (chunk) => done(Number(String(chunk).trim()))))
@@ -170,8 +169,8 @@ describe("process trees", { concurrency: true }, () => {
     const checkout = temp("verify-owner-checkout-")
     const root = temp("oc-verify-")
     const owner = createStandProcesses({ checkout, root })
-    const api = owner.launch(process.execPath, ["-e", idle], { cwd: root, label: "API" })
-    const vite = owner.launch(process.execPath, ["-e", idle], { cwd: root, label: "Vite" })
+    const api = owner.launch(process.execPath, ["-e", idle], { cwd: root })
+    const vite = owner.launch(process.execPath, ["-e", idle], { cwd: root })
     try {
       await Promise.all([api, vite].map((child) => new Promise((done) => child.stdout.once("data", done))))
       const uiProcesses = readProcesses().filter((record) => record.pid === vite.pid || record.parent === vite.pid)
@@ -194,7 +193,7 @@ describe("process trees", { concurrency: true }, () => {
     import {spawn} from 'node:child_process'
     const owner=createStandProcesses({checkout:${JSON.stringify(checkout)},root:${JSON.stringify(root)}})
     const child=spawn(process.execPath,['-e',${JSON.stringify(idle)}],{cwd:${JSON.stringify(root)},detached:true,stdio:['ignore','pipe','ignore']})
-    child.stdout.once('data',()=>{owner.track(child,{label:'API'});console.log(JSON.stringify({pid:child.pid}))})
+    child.stdout.once('data',()=>{owner.track(child);console.log(JSON.stringify({pid:child.pid}))})
     setInterval(()=>{},1000)
   `], { stdio: ["ignore", "pipe", "pipe"] })
     let childPid
@@ -235,8 +234,8 @@ describe("process trees", { concurrency: true }, () => {
       const ownChild = await childAt(root)
       const otherChild = await childAt(foreignRoot)
       children.push(ownChild, otherChild)
-      owner.track(ownChild, { label: "owned" })
-      foreign.track(otherChild, { label: "foreign" })
+      owner.track(ownChild)
+      foreign.track(otherChild)
       await reapStaleStands({ checkout, log: () => assert.fail("A live stand was classified as stale") })
       assert.equal(alive(ownChild.pid), true)
       const registry = join(checkout, "tmp/verify/owners")

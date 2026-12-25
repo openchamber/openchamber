@@ -174,7 +174,7 @@ export const deleteSavedDrafts = async (apiUrl) => {
   }
 }
 
-export const resetWorktrees = ({ root, project, initialCommit, initialBranch = "main", initialGitConfig }) => {
+export const resetWorktrees = ({ root, project, initialCommit, initialGitConfig }) => {
   const linked = standWorktrees({ root, project })
   if (initialGitConfig !== undefined) writeFileSync(join(project, ".git/config"), initialGitConfig)
   for (const directory of linked) gitIn(project, ["worktree", "remove", "--force", "--force", directory])
@@ -184,10 +184,10 @@ export const resetWorktrees = ({ root, project, initialCommit, initialBranch = "
   gitIn(project, ["reset", "-q", "--hard", baseline])
   gitIn(project, ["clean", "-ffdqx", "-e", `/${OPENCODE_FOLDER}`])
   emptyOpenCodeFolder(project)
-  gitIn(project, ["checkout", "-q", "-B", initialBranch, baseline])
-  // Every branch other than the initial one was made by a scenario. Keeping
+  gitIn(project, ["checkout", "-q", "-B", "main", baseline])
+  // Every other branch was made by a scenario. Keeping
   // it changes the next worktree's branch name even after its folder is gone.
-  const branches = gitIn(project, ["for-each-ref", "--format=%(refname:short)", "refs/heads/"]).trim().split(/\r?\n/).filter((branch) => branch && branch !== initialBranch)
+  const branches = gitIn(project, ["for-each-ref", "--format=%(refname:short)", "refs/heads/"]).trim().split(/\r?\n/).filter((branch) => branch && branch !== "main")
   for (const branch of branches) gitIn(project, ["branch", "-D", branch])
   gitIn(project, ["stash", "clear"])
 }
@@ -232,7 +232,6 @@ const writeSettings = (dataDir, home, project) => {
     lastDirectory: project,
     defaultModel: DEFAULT_MODEL,
   }, null, 2))
-  return id
 }
 
 // The user's profile (Settings > Chat and the like) lives in `preferences.json`,
@@ -416,26 +415,25 @@ export const startStand = async ({ log, logsDir, onStop, vitePlugin, snapshot })
   const restored = snapshot?.restore(dirs.home)
   await installRipgrep({ toolsDir: TOOLS_DIR, cacheDir: join(root, "cache") })
   writeProject(dirs.project)
-  const projectId = writeSettings(dirs.data, dirs.home, dirs.project)
+  writeSettings(dirs.data, dirs.home, dirs.project)
 
   const [fixturePort, deadPort, apiPort] = [await reservePort(), await reservePort(), await reservePort()]
   const apiUrl = `http://localhost:${apiPort}`
   const serverLog = join(dirs.logs, "dev.log")
   const info = {
-    ...dirs, projectId, apiUrl, apiPort, fixturePort, deadPort, serverLog,
+    ...dirs, apiUrl, apiPort, fixturePort, deadPort, serverLog,
     guardLog: join(dirs.logs, "guard.log"),
     initialCommit: gitIn(dirs.project, ["rev-parse", "HEAD"]).trim(),
-    initialBranch: "main",
     initialGitConfig: readFileSync(join(dirs.project, ".git/config"), "utf8"),
   }
   await abortIfStopped()
-  fixture = await startFixture({ port: fixturePort, logFile: join(dirs.logs, "fixture.log"), verifyControl: true, onSpawn: (child) => processes.track(child, { label: "fixture" }) })
+  fixture = await startFixture({ port: fixturePort, logFile: join(dirs.logs, "fixture.log"), verifyControl: true, onSpawn: (child) => processes.track(child) })
   await abortIfStopped()
   logStream = createWriteStream(serverLog)
   const bun = resolveBunExecutable()
   const launch = (args, cwd, extraEnv, executable = bun) => {
     const guarded = guardedCommand(executable, args)
-    const child = processes.launch(guarded.executable, guarded.args, { cwd, env: { ...standEnv(info), ...extraEnv }, label: args.includes("server/index.js") || args.includes("dev:server") || args.some((arg) => arg.endsWith("service.mjs")) ? "API" : "Vite" })
+    const child = processes.launch(guarded.executable, guarded.args, { cwd, env: { ...standEnv(info), ...extraEnv } })
     child.stdout.pipe(logStream, { end: false })
     child.stderr.pipe(logStream, { end: false })
     return child
@@ -523,7 +521,7 @@ export const startStand = async ({ log, logsDir, onStop, vitePlugin, snapshot })
     if (apiDown) await startApi()
     return attached.reset()
   }
-  return { ...attached, restored, reset, stop, stopApi, startApi, trackProcess: (child, profile) => processes.track(child, { label: "Chrome", group: false, profile }) }
+  return { ...attached, restored, reset, stopApi, startApi, trackProcess: (child, profile) => processes.track(child, { group: false, profile }) }
   } catch (error) {
     await stop()
     throw error
@@ -586,5 +584,5 @@ const attachStand = (info) => {
     return { failure }
   }
   const outsideControl = async () => { throw new Error("server.stop and server.start need a stand this run started; they do not work with --attach") }
-  return { ...info, cli, cliInBackground, reset, describe: () => info, stop: async () => undefined, stopApi: outsideControl, startApi: outsideControl }
+  return { ...info, cli, cliInBackground, reset, describe: () => info, stopApi: outsideControl, startApi: outsideControl }
 }

@@ -14,7 +14,7 @@ import { acquireSlot } from "./slots.mjs"
 import { acquireMacHeavyJob } from "../lib/mac-check-coordination.mjs"
 import { parseShard, splitByWeight } from "../lib/shard.mjs"
 import { readDurations, usualSeconds } from "./durations.mjs"
-import { ACTION_NAMES, StepFailure, runStep } from "./steps.mjs"
+import { ACTION_NAMES, runStep } from "./steps.mjs"
 import { prioritizeWindowsProcess } from "./windows-priority.mjs"
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -258,7 +258,7 @@ export const runScenario = async ({ scenario, stand, browser, vocabulary, outDir
       await runStep(step, ctx)
     } catch (error) {
       result.ok = false
-      result.failure = { step: index + 1, do: step.do, on: step.on ?? null, message: error instanceof StepFailure ? error.message : `${error.message}` }
+      result.failure = { step: index + 1, do: step.do, on: step.on ?? null, message: error.message }
       break
     }
   }
@@ -386,7 +386,7 @@ const main = async () => {
     log(`warmed up after ${Math.round((Date.now() - startedAt) / 1000)}s`)
     for (let round = 1; round <= options.repeat; round += 1) {
       for (const scenario of chosen) {
-        const result = await playOrRetry((dir) => runScenario({ scenario, stand, browser, vocabulary, outDir: dir, round: options.repeat > 1 ? round : 1, hostedRequests }), outDir, options.retryFailed)
+        const result = await playOrRetry((dir) => runScenario({ scenario, stand, browser, vocabulary, outDir: dir, round, hostedRequests }), outDir, options.retryFailed)
         if (result.flaky) console.log(`FLAKY ${scenario.id}: failed, then passed when played again\n     ${describeFailure(result.flaky)}${result.flaky.artifacts.length ? `\n     ${result.flaky.dir}/${result.flaky.artifacts.at(-1)}` : ""}`)
         result.round = round
         results.push(result)
