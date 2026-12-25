@@ -19,6 +19,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Icon } from "./icon";
 import { MachinePicker } from "./machine-picker";
 import { Radio } from "./radio";
+import { rowTooltip } from "./row-tooltip";
 import { ScrollableOverlay } from "./scrollable-overlay";
 import { Spinner } from "./spinner";
 import { Switch } from "./switch";
@@ -236,6 +237,11 @@ export function UseProjectOnMachineDialog(props: UseProjectOnMachineDialogProps)
     picked.set(next);
   };
 
+  const setKeep = (on: boolean) => {
+    if (on && target() === "clone" && (loaded()?.checkouts.length ?? 0) > 0) picked.set(new Set());
+    keep.set(on);
+  };
+
   const insecureText = () => {
     const current = machine();
     return current ? t("machineWork.send.insecureRoute", { machine: current.name }) : "";
@@ -278,7 +284,7 @@ export function UseProjectOnMachineDialog(props: UseProjectOnMachineDialogProps)
                 : t("machineWork.send.ready", { machine: current.name })}
             </Text>
             {keptFiles().length > 0 ? (
-              <Text class={`text-muted-foreground ${META}`}>
+              <Text class={`wrap-anywhere text-muted-foreground ${META}`}>
                 {keptFiles().length === 1
                   ? t("machineWork.send.keptFile", { machine: current.name, files: keptFiles().join(", ") })
                   : t("machineWork.send.keptFiles", { machine: current.name, count: keptFiles().length, files: keptFiles().join(", ") })}
@@ -314,16 +320,13 @@ export function UseProjectOnMachineDialog(props: UseProjectOnMachineDialogProps)
           {choices.checkouts.length > 0 ? <Text class={`text-muted-foreground ${META}`}>{t("machineWork.send.exists", { machine: current.name })}</Text> : null}
           {choices.kept ? <Text class={`text-muted-foreground ${META}`}>{t("machineWork.send.alreadyKept", { machine: current.name })}</Text> : (
             <>
-              <View class={`flex-row items-center justify-between gap-2 ${LABEL}`}>
+              <View role="group" focusable={false} class={`flex-row items-center justify-between gap-2 ${LABEL}`} onPress={busy() ? undefined : () => setKeep(!keep())}>
                 <Text class="min-w-0 flex-1">{t("machineWork.send.keep")}</Text>
                 <Switch
                   testID={testID("keep")}
                   label={t("machineWork.send.keep")}
                   checked={keep()}
-                  onChange={(on) => {
-                    if (on && target() === "clone" && choices.checkouts.length > 0) picked.set(new Set());
-                    keep.set(on);
-                  }}
+                  onChange={setKeep}
                   disabled={busy()}
                 />
               </View>
@@ -335,7 +338,7 @@ export function UseProjectOnMachineDialog(props: UseProjectOnMachineDialogProps)
           <View class="gap-1">
             <Text role="header" class={`text-muted-foreground ${META}`}>{t("machineWork.send.where")}</Text>
             {choices.checkouts.map((checkout, index) => (
-              <View class={CHOICE_ROW} onPress={busy() || keep() ? undefined : () => selectTarget(checkout.directory)}>
+              <View role="group" focusable={false} class={CHOICE_ROW} onPress={busy() || keep() ? undefined : () => selectTarget(checkout.directory)}>
                 <Radio
                   testID={testID(`checkout-${index}`)}
                   checked={!keep() && target() === checkout.directory}
@@ -343,11 +346,11 @@ export function UseProjectOnMachineDialog(props: UseProjectOnMachineDialogProps)
                   disabled={busy() || keep()}
                   accessibilityLabel={checkout.directory}
                 />
-                <Text class={`min-w-0 flex-1 truncate ${LABEL}`} style={{ direction: "ltr" }}>{checkout.directory}</Text>
+                <Text tooltip={rowTooltip(checkout.directory)} class={`min-w-0 shrink truncate ${LABEL}`} style={{ direction: "ltr" }}>{checkout.directory}</Text>
               </View>
             ))}
             {choices.checkouts.length > 0 && !choices.kept ? (
-              <View class={CHOICE_ROW} onPress={busy() || keep() ? undefined : () => selectTarget("clone")}>
+              <View role="group" focusable={false} class={CHOICE_ROW} onPress={busy() || keep() ? undefined : () => selectTarget("clone")}>
                 <Radio
                   testID={testID("clone")}
                   checked={!keep() && target() === "clone"}
@@ -370,7 +373,7 @@ export function UseProjectOnMachineDialog(props: UseProjectOnMachineDialogProps)
             ) : (
               <ScrollableOverlay outerClass="max-h-44" class="flex-col" disableHorizontal>
                 {choices.files.map((file, index) => (
-                  <View class={CHOICE_ROW}>
+                  <View role="group" focusable={false} class={CHOICE_ROW} onPress={busy() || !canSendFiles() ? undefined : () => togglePick(file.path, !picked().has(file.path))}>
                     <Checkbox
                       testID={testID(`file-${index}`)}
                       checked={canSendFiles() && picked().has(file.path)}
@@ -378,7 +381,7 @@ export function UseProjectOnMachineDialog(props: UseProjectOnMachineDialogProps)
                       disabled={busy() || !canSendFiles()}
                       ariaLabel={file.path}
                     />
-                    <Text class={`min-w-0 flex-1 truncate ${LABEL}`} style={{ direction: "ltr" }}>{file.path}</Text>
+                    <Text tooltip={rowTooltip(file.path)} class={`min-w-0 flex-1 truncate ${LABEL}`} style={{ direction: "ltr" }}>{file.path}</Text>
                     <Text class={`shrink-0 text-muted-foreground ${MICRO}`}>{formatSize(file.size)}</Text>
                   </View>
                 ))}

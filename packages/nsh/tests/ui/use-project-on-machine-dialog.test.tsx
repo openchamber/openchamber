@@ -14,6 +14,11 @@ const UNIT = "use-project-on-machine-dialog";
 const openState = (state: string, scheme: "light" | "dark" = "light") =>
   openUnit(UNIT, { colorScheme: scheme }, { [USE_PROJECT_STATE_PARAM]: state });
 
+const REMOTE_ROW = "text:/^\\/home\\/me\\/test$/";
+
+const refusesPress = (app: Awaited<ReturnType<typeof openUnit>>, target: string) =>
+  app.press(target).then(() => false, () => true);
+
 describe("UseProjectOnMachineDialog", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
     test(`the default state is drawn where React draws it, with React's height and fill, ${scheme}`, async () => {
@@ -100,5 +105,47 @@ describe("UseProjectOnMachineDialog", () => {
   test("a failed read shows the failure and no spinner", async () => {
     const app = await openState("use-project-on-machine-dialog-failed");
     expect(app.texts()).toContain("The machine could not do it");
+  });
+
+  test("pressing the text of a row chooses it, and a disabled row does nothing", async () => {
+    const id = "use-project-on-machine-dialog-existing";
+    const app = await openState(id);
+    const checked = (part: string) => app.accessibility(`id:${id}-${part}`)?.checked;
+    await app.press("text:.env");
+    expect(checked("file-0")).toBe("true");
+    await app.press("text:.env");
+    expect(checked("file-0")).toBe("false");
+    await app.press(`text:${t("machineWork.send.freshClone")}`);
+    expect(checked("clone")).toBe("true");
+    expect(checked("file-0")).toBe("true");
+    await app.press(REMOTE_ROW);
+    expect(checked("checkout-0")).toBe("true");
+    expect(checked("file-0")).toBe("false");
+    await app.press(`text:${t("machineWork.send.freshClone")}`);
+    await app.press(`text:${t("machineWork.send.keep")}`);
+    expect(checked("keep")).toBe("true");
+    expect(checked("file-0")).toBe("false");
+    expect(await refusesPress(app, REMOTE_ROW)).toBe(true);
+    expect(checked("checkout-0")).toBe("false");
+    await app.press(`text:${t("machineWork.send.keep")}`);
+    expect(checked("keep")).toBe("false");
+    expect(checked("clone")).toBe("true");
+  });
+
+  test("file rows cannot be picked by their text over an insecure route", async () => {
+    const id = "use-project-on-machine-dialog-insecure";
+    const app = await openState(id);
+    expect(await refusesPress(app, "text:.env")).toBe(true);
+    await app.press(`id:${id}-submit`);
+    await app.waitUntil(() => probeCount(app, `${id}:send:clone:`) === 1);
+  });
+
+  test("hovering a long path shows it in full", async () => {
+    const path = "notes/local-setup-with-a-long-name-that-truncates.md";
+    const app = await openState("use-project-on-machine-dialog-existing");
+    const shown = () => app.texts().filter((text) => text === path).length;
+    const before = shown();
+    await app.hover(`text:${path}`);
+    await app.waitUntil(() => shown() === before + 1);
   });
 });
