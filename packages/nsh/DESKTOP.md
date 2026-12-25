@@ -29,6 +29,7 @@ New Window and Mini Chat work on macOS (`opensWindows`); elsewhere their command
 - **Messages** go through `AppWindows` in Rust, which numbers them and says when a sender is gone.
 - **Saved storage.** Only the first runtime writes to disk. A new window takes its entries before it loads the app; later writes go to every window, the highest number wins whatever arrives first, and a received one fires a `storage` event, as between browser tabs.
 - **The primary window** gets links, tray actions and pending items: `main`, or the oldest other app window once `main` is closed. With none, a new one opens and events wait until its UI listens (`desktop_tray_actions_ready`).
+- **Size.** `nsh.json` sizes only the window `main`. Any other takes its size and minimum from `bundle.tsx`: a new app window has the numbers of `nsh.json`.
 - **Closing** flushes persisted state, then stops the runtime. Quit asks every window to flush, for 500 ms at most, before the first one does.
 
 ## The switch

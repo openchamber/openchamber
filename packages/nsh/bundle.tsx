@@ -26,6 +26,9 @@ async function afterSavedState<Module>(load: () => Promise<Module>): Promise<Mod
 const macos = platform.os === "macos";
 const earlyDesktop = platform.os === "windows" || platform.os === "linux";
 const miniChat = windowRequest?.kind === "mini-chat";
+const size = !windowRequest ? undefined
+  : miniChat ? { default: { width: 520, height: 760 }, min: { width: 360, height: 480 } }
+  : { default: { width: 1280, height: 800 }, min: { width: 800, height: 520 } };
 const background = earlyDesktop && !windowRequest && DesktopServer.backgroundLaunchRequested();
 
 // App owns the background lifecycle and only mounts on a foreground request.
@@ -97,8 +100,8 @@ if (macos || (earlyDesktop && !background)) {
       titleBar={macos ? macWindowTitleBar(macosMajorOf(platform.version)) : { style: "default" }}
       frame={macos || !isAvailable || (platform.os === "linux" && Data.localLinuxNativeFrame()) ? "default" : "none"}
       restoreBounds={!windowRequest}
-      defaultSize={miniChat ? { width: 520, height: 760 } : undefined}
-      minSize={miniChat ? { width: 360, height: 480 } : undefined}
+      defaultSize={size?.default}
+      minSize={size?.min}
       level={miniChat ? "floating" : undefined}
     >
       {() => <Content />}
