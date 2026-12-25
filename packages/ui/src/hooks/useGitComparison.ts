@@ -33,6 +33,14 @@ type ComparisonFiles =
   | { key: string; status: 'ready'; files: GitComparisonFile[]; revision: number; refreshing: boolean }
   | { key: string; status: 'error'; message: string };
 
+const sameFile = (a: GitComparisonFile, b: GitComparisonFile): boolean => (
+  a.path === b.path && a.status === b.status && a.previousPath === b.previousPath && a.insertions === b.insertions
+  && a.deletions === b.deletions && a.revision === b.revision && a.patch === b.patch
+);
+const keepSameFiles = (shown: GitComparisonFile[], read: GitComparisonFile[]): GitComparisonFile[] => (
+  shown.length === read.length && shown.every((file, index) => sameFile(file, read[index])) ? shown : read
+);
+
 export function useGitComparison(
   directory: string | null,
   source: GitComparisonSource | null,
@@ -72,6 +80,8 @@ export function useGitComparison(
   const read = useCallback(async (force: boolean, { skipRemoteRefresh = false }: { skipRemoteRefresh?: boolean } = {}) => {
     const { key: targetKey, source: target, enabled: active, readContext: context, authority: targetAuthority } = sourceRef.current;
     if (!enabled || !active || !key || targetKey !== key || !directory || !target) return;
+    const settled = resultRef.current;
+    if (!force && target.kind === 'commit' && settled?.key === key && settled.status === 'ready' && !settled.refreshing) return;
     const request = ++generation.current;
     const runtime = getRuntimeKey();
     if (
@@ -115,7 +125,10 @@ export function useGitComparison(
       if (!isCurrent()) return;
       setResult((previous) => previous?.key === key && previous.status === 'ready' && previous.files === files
         ? { ...previous, refreshing: false }
-        : { key, status: 'ready', files, revision: request, refreshing: false });
+        : {
+          key, status: 'ready', revision: request, refreshing: false,
+          files: previous?.key === key && previous.status === 'ready' ? keepSameFiles(previous.files, files) : files,
+        });
     } catch (error) {
       if (!isCurrent()) return;
       setResult({ key, status: 'error', message: error instanceof Error ? error.message : t('diffView.state.failedToLoadDiff') });
