@@ -1,7 +1,8 @@
 diff --git a/crates/nsh-core/src/lib.rs b/crates/nsh-core/src/lib.rs
+index a6b135c..446e37f 100644
 --- a/crates/nsh-core/src/lib.rs
 +++ b/crates/nsh-core/src/lib.rs
-@@ -50,6 +50,7 @@ pub mod notifications;
+@@ -51,6 +51,7 @@ pub mod notifications;
  pub mod open_url;
  mod ops;
  pub mod overlay;
@@ -10,9 +11,10 @@ diff --git a/crates/nsh-core/src/lib.rs b/crates/nsh-core/src/lib.rs
  pub mod platform;
  pub mod prelude;
 diff --git a/crates/nsh-core/src/ops.rs b/crates/nsh-core/src/ops.rs
+index 1b043be..a3a567f 100644
 --- a/crates/nsh-core/src/ops.rs
 +++ b/crates/nsh-core/src/ops.rs
-@@ -1048,6 +1048,10 @@ pub struct PasteEvent {
+@@ -1067,6 +1067,10 @@ pub struct PasteEvent {
      /// Absolute `file:` URLs of local files copied in a file manager, in the
      /// platform's order (as [`EventPayload::FileDrop`]'s).
      pub uris: Vec<String>,
@@ -25,6 +27,7 @@ diff --git a/crates/nsh-core/src/ops.rs b/crates/nsh-core/src/ops.rs
  /// Text dropped on a view ([`EventKind::TextDrop`]).
 diff --git a/crates/nsh-core/src/paste_grant.rs b/crates/nsh-core/src/paste_grant.rs
 new file mode 100644
+index 0000000..4134a3d
 --- /dev/null
 +++ b/crates/nsh-core/src/paste_grant.rs
 @@ -0,0 +1,129 @@
@@ -158,9 +161,10 @@ new file mode 100644
 +    }
 +}
 diff --git a/crates/nsh-engine/src/lib.rs b/crates/nsh-engine/src/lib.rs
+index 403255e..32e64b2 100644
 --- a/crates/nsh-engine/src/lib.rs
 +++ b/crates/nsh-engine/src/lib.rs
-@@ -5241,6 +5241,12 @@ fn handle<M: TextEngine>(script: Option<&Script>, state: &mut State<M>, message:
+@@ -5277,6 +5277,12 @@ fn handle<M: TextEngine>(script: Option<&Script>, state: &mut State<M>, message:
              if event == EventKind::Paste {
                  payload = payload.into_paste();
                  state.core.limit_paste(id, &mut payload);
@@ -174,6 +178,7 @@ diff --git a/crates/nsh-engine/src/lib.rs b/crates/nsh-engine/src/lib.rs
              // A secondary click goes down as a press does: the overlays it
              // is outside of hear `onPressOutside`. When one of them closes
 diff --git a/crates/nsh-js/src/host.rs b/crates/nsh-js/src/host.rs
+index 369dae8..9b22d00 100644
 --- a/crates/nsh-js/src/host.rs
 +++ b/crates/nsh-js/src/host.rs
 @@ -1375,10 +1375,11 @@ fn video_load<'js>(
@@ -191,6 +196,7 @@ diff --git a/crates/nsh-js/src/host.rs b/crates/nsh-js/src/host.rs
              EventKind::FileDrop,
              EventPayload::FileDrop(uris) | EventPayload::FileDropAt { uris, .. },
 diff --git a/crates/nsh-platform-linux/src/chrome.rs b/crates/nsh-platform-linux/src/chrome.rs
+index 9a623c5..9e27c38 100644
 --- a/crates/nsh-platform-linux/src/chrome.rs
 +++ b/crates/nsh-platform-linux/src/chrome.rs
 @@ -220,7 +220,12 @@ pub(crate) fn command(surface: &Rc<Surface>, command: &DesktopCommand) {
@@ -207,7 +213,7 @@ diff --git a/crates/nsh-platform-linux/src/chrome.rs b/crates/nsh-platform-linux
          // Quits as above, then the runner starts the app again.
          DesktopCommand::Restart => crate::app::restart(),
          // Addressed to a dialog root ([`crate::window`]).
-@@ -994,16 +999,20 @@ pub(crate) fn choose(surface: &Rc<Surface>, id: u32, role: Option<MenuRole>) {
+@@ -994,19 +999,23 @@ pub(crate) fn choose(surface: &Rc<Surface>, id: u32, role: Option<MenuRole>) {
              // as when the key is pressed (a focused table copies its
              // cells); else the focused widget's own action.
              let weak = Rc::downgrade(surface);
@@ -220,14 +226,18 @@ diff --git a/crates/nsh-platform-linux/src/chrome.rs b/crates/nsh-platform-linux
 -                    return;
 -                }
 -                if let Some(focus) = window(&surface).and_then(|w| GtkWindowExt::focus(&w)) {
--                    let _ = focus.activate_action(name, None);
--                }
+-                    if role == MenuRole::Copy && crate::selectable_view::copy_retained(&surface, &focus) {
 +                // The paste signal comes synchronously from the action.
 +                nsh_core::paste_grant::perform_as_app(app, || {
 +                    if crate::keymap::menu_command(&surface, role) {
-+                        return;
-+                    }
+                         return;
+                     }
+-                    let _ = focus.activate_action(name, None);
+-                }
 +                    if let Some(focus) = window(&surface).and_then(|w| GtkWindowExt::focus(&w)) {
++                        if role == MenuRole::Copy && crate::selectable_view::copy_retained(&surface, &focus) {
++                            return;
++                        }
 +                        let _ = focus.activate_action(name, None);
 +                    }
 +                });
@@ -235,9 +245,10 @@ diff --git a/crates/nsh-platform-linux/src/chrome.rs b/crates/nsh-platform-linux
          }
          _ => {}
 diff --git a/crates/nsh-platform-linux/src/text_input.rs b/crates/nsh-platform-linux/src/text_input.rs
+index 969c9ce..fd92db5 100644
 --- a/crates/nsh-platform-linux/src/text_input.rs
 +++ b/crates/nsh-platform-linux/src/text_input.rs
-@@ -399,7 +399,10 @@ impl Ctx {
+@@ -402,7 +402,10 @@ impl Ctx {
          if view.state().events.contains(EventKind::Paste) {
              let id = view.id();
              let surface = Rc::downgrade(&surface);
@@ -250,6 +261,7 @@ diff --git a/crates/nsh-platform-linux/src/text_input.rs b/crates/nsh-platform-l
                      surface.event(id, EventKind::Paste, EventPayload::Paste(Box::new(paste)));
                  }
 diff --git a/crates/nsh-platform-macos/src/chrome.rs b/crates/nsh-platform-macos/src/chrome.rs
+index 33d8e4a..88e2502 100644
 --- a/crates/nsh-platform-macos/src/chrome.rs
 +++ b/crates/nsh-platform-macos/src/chrome.rs
 @@ -1005,7 +1005,11 @@ pub(crate) fn command(surface: &Rc<Surface>, command: &DesktopCommand) {
@@ -266,9 +278,10 @@ diff --git a/crates/nsh-platform-macos/src/chrome.rs b/crates/nsh-platform-macos
          DesktopCommand::SetMenuBar(_) => {}
          DesktopCommand::PopupMenu { items, at } => {
 diff --git a/crates/nsh-platform-macos/src/text_input.rs b/crates/nsh-platform-macos/src/text_input.rs
+index 711cf33..8c88ce8 100644
 --- a/crates/nsh-platform-macos/src/text_input.rs
 +++ b/crates/nsh-platform-macos/src/text_input.rs
-@@ -774,7 +774,9 @@ impl Ctx {
+@@ -782,7 +782,9 @@ impl Ctx {
              (s.id, s.events.contains(EventKind::Paste))
          };
          if listens {
@@ -280,6 +293,7 @@ diff --git a/crates/nsh-platform-macos/src/text_input.rs b/crates/nsh-platform-m
          }
          input.config.borrow().paste_behavior == nsh_core::PasteBehavior::Insert
 diff --git a/crates/nsh-platform-windows/src/chrome.rs b/crates/nsh-platform-windows/src/chrome.rs
+index 23028ed..5155da9 100644
 --- a/crates/nsh-platform-windows/src/chrome.rs
 +++ b/crates/nsh-platform-windows/src/chrome.rs
 @@ -497,7 +497,10 @@ pub(crate) fn command(surface: &Rc<Surface>, command: &DesktopCommand) {
@@ -295,9 +309,10 @@ diff --git a/crates/nsh-platform-windows/src/chrome.rs b/crates/nsh-platform-win
          // Quits as above, then the runner starts the app again; an
          // embedding app's window is its own.
 diff --git a/crates/nsh-platform-windows/src/text_input.rs b/crates/nsh-platform-windows/src/text_input.rs
+index 1ecea8f..bad2769 100644
 --- a/crates/nsh-platform-windows/src/text_input.rs
 +++ b/crates/nsh-platform-windows/src/text_input.rs
-@@ -3203,6 +3203,7 @@ pub(crate) fn key(surface: &Rc<Surface>, event: &KeyEvent) -> bool {
+@@ -3243,6 +3243,7 @@ pub(crate) fn key(surface: &Rc<Surface>, event: &KeyEvent) -> bool {
  fn paste(surface: &Surface, view: &NshView, input: &InputState) {
      let text = crate::system::clipboard_text();
      let mut paste = nsh_core::PasteEvent::new(text.unwrap_or_default());

@@ -10,13 +10,13 @@ members = ["../ghostty-term"]
 default-members = [".", "../ghostty-term"]
 
 [features]
-default = ["locale-compare-hook", "desktop-sidecar-bearer", "nsh-engine-drafts"]
+default = ["locale-compare-hook", "desktop-sidecar-bearer", "nsh-engine-drafts", "paste-grant"]
 # Registers the collator with nsh-js's localeCompare hook. Needs
 # patches/nsh-js-locale-compare-hook.patch in patches/nsh/series (and nsh-js
 # in patches/nsh/crates): without it nsh_js::set_collator does not exist.
 # On: the patch is in the series (the test build carries it).
 locale-compare-hook = ["dep:nsh-js"]
-# On only with an engine carrying patches/nsh-paste-file-grant.patch
+# On: patches/nsh/series applies patches/nsh-paste-file-grant.patch
 # (`nsh_core::paste_grant`): files copied in a file manager and pasted are
 # read only as that paste's one-shot grant allows. Off, a paste of copied
 # files reads nothing and the composer points to Add attachment.
