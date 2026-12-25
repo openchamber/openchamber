@@ -65,10 +65,10 @@ export function SourceControlAccountList(props: SourceControlAccountListProps) {
                   </View>
                 )}
                 <View class="min-w-0">
-                  <Text testID={id(`${groupID}-name`)} class="truncate whitespace-nowrap text-[13.5px] leading-[20px] text-foreground">
+                  <Text testID={id(`${groupID}-name`)} class="truncate whitespace-nowrap text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-foreground">
                     {user.name?.trim() || user.username}
                   </Text>
-                  <Text testID={id(`${groupID}-username`)} class="truncate whitespace-nowrap font-mono text-[12px] leading-[17px] text-muted-foreground">
+                  <Text testID={id(`${groupID}-username`)} class="truncate whitespace-nowrap font-mono text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">
                     {user.username}
                   </Text>
                 </View>
@@ -89,7 +89,7 @@ export function SourceControlAccountList(props: SourceControlAccountListProps) {
                         accountIndex < group.accounts.length - 1 && "border-b border-surface-subtle",
                       )}
                     >
-                      <View class="min-w-0 shrink flex-row flex-wrap items-center gap-1.5 text-[12px] leading-[17px] text-muted-foreground">
+                      <View class="min-w-0 shrink flex-row flex-wrap items-center gap-1.5 text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">
                         <Text testID={id(`${rowID}-source`)}>{source}</Text>
                         {status ? (
                           <>

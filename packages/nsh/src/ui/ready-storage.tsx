@@ -33,7 +33,7 @@ export type ReadyStorageProps = {
   testID?: string;
 };
 
-const LABEL = "text-[13.5px] leading-[20px]";
+const LABEL = "text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 
 function describeSync(sync: SyncStatus | null, needsChoice: boolean) {
   const status = sync?.status;

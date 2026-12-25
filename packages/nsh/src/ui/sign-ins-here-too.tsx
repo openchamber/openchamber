@@ -128,8 +128,8 @@ function SignInRow(props: {
   return (
     <View testID={props.testID} class="min-w-0 flex-row items-center justify-between gap-3">
       <View class="min-w-0 flex-1 flex-col">
-        <Text class="truncate text-[13.5px] leading-[20px] text-foreground" tooltip={<TooltipContent><Text>{title()}</Text></TooltipContent>}>{title()}</Text>
-        <Text class="truncate text-[12.5px] leading-[18px] text-muted-foreground" tooltip={<TooltipContent><Text>{machines()}</Text></TooltipContent>}>{machines()}</Text>
+        <Text class="truncate text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-foreground" tooltip={<TooltipContent><Text>{title()}</Text></TooltipContent>}>{title()}</Text>
+        <Text class="truncate text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground" tooltip={<TooltipContent><Text>{machines()}</Text></TooltipContent>}>{machines()}</Text>
       </View>
       <Button testID={part(props.testID, "action")} size="sm" variant="outline" class="shrink-0" disabled={props.busy} onPress={props.onSignIn} label={t("settings.account.signIns.action")} />
     </View>
@@ -205,8 +205,8 @@ export function SignInsHereToo(props: SignInsHereTooProps) {
             <Text class={SETTINGS_HELPER_CLASS}>{t(copy.flowDescription, { provider: props.trackerName ?? "Linear" })}</Text>
             <View class="flex-row flex-wrap items-center gap-2">
               <View class="flex-row items-center">
-                <Text testID={part(props.testID, "waiting")} class="text-[12px] leading-[17px] text-muted-foreground">{template(copy.flowWaiting)}</Text>
-                <BusyDots class="text-[12px] leading-[17px]" />
+                <Text testID={part(props.testID, "waiting")} class="text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{template(copy.flowWaiting)}</Text>
+                <BusyDots class="text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]" />
               </View>
               <Button testID={part(props.testID, "cancel")} size="sm" variant="ghost" onPress={close} label={t("settings.common.actions.cancel")} />
             </View>

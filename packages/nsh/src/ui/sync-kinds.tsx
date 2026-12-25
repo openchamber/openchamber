@@ -27,7 +27,7 @@ export type SyncKindsProps = {
   testID?: string;
 };
 
-const META = "text-[12.5px] leading-[18px]";
+const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 const BUTTON_LINE = "flex-row pt-[1.5px] max-[1025px]:pointer-coarse:pt-0";
 const TWO_COLUMNS_REM = 36;
 

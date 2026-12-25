@@ -35,7 +35,7 @@ export type AccountStorageSectionProps = {
 
 type PendingLink = NonNullable<ReturnType<typeof usePendingAccountLink>["link"]>;
 
-const LABEL = "text-[13.5px] leading-[20px]";
+const LABEL = "text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 
 const noRequests: EnrolmentRequestActions = {
   onApprove: async () => null,

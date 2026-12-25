@@ -54,7 +54,7 @@ export function SafetyCodeSection(props: SafetyCodeSectionProps) {
           <Text
             testID={props.code ? id("code") : undefined}
             style={{ direction: "ltr", writingDirection: "ltr" }}
-            class="shrink font-mono font-medium tracking-wide text-[13.5px] leading-[20px] text-foreground"
+            class="shrink font-mono font-medium tracking-wide text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-foreground"
           >
             {props.code}
           </Text>

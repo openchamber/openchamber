@@ -476,11 +476,11 @@ export function ProviderInstanceAccounts(props: ProviderInstanceAccountsProps) {
     <View testID={props.testID} class={`gap-3 ${props.first === false ? "pt-4" : ""} ${props.last === false ? "pb-4" : ""}`}>
       <View class="flex items-start justify-between gap-4">
         <View class="min-w-0">
-          <Text testID={part(props.testID, "instance")} class="truncate text-[13.5px] leading-[20px] font-medium text-foreground">
+          <Text testID={part(props.testID, "instance")} class="truncate text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-medium text-foreground">
             {props.identity.instance.replace(/^https?:\/\//, "")}
           </Text>
           <If when={statusMessage()}>
-            <Text testID={part(props.testID, "status")} class="mt-0.5 text-[12.5px] leading-[18px] text-muted-foreground">
+            <Text testID={part(props.testID, "status")} class="mt-0.5 text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">
               {statusMessage()}
             </Text>
           </If>
@@ -712,7 +712,7 @@ export function ProviderInstanceAccounts(props: ProviderInstanceAccountsProps) {
                       />
                     </If>
                     <If when={scopes()}>
-                      <Text class="text-[12.5px] leading-[18px] text-muted-foreground">
+                      <Text class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">
                         {(copy()?.tokenScopes(scopes()) ?? "")}
                       </Text>
                     </If>

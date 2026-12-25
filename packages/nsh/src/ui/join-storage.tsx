@@ -50,7 +50,7 @@ const groupedMatch = (code: string) => `${code.slice(0, 3)} ${code.slice(3)}`;
 
 const part = (testID: string | undefined, name: string) => (testID ? `${testID}-${name}` : undefined);
 
-const META = "text-[12.5px] leading-[18px] text-muted-foreground";
+const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground";
 
 function MatchBlock(props: { match: string; enrolment: Enrolment; busy: boolean; onMatchSeen: () => void; testID?: string }) {
   return (
@@ -143,7 +143,7 @@ export function EnrolmentCodePanel(props: EnrolmentCodePanelProps) {
         )}
       </If>
       <View class="flex-row flex-wrap items-center justify-between gap-2">
-        <Text testID={part(props.testID, "waiting")} class="max-w-full text-[12px] leading-[17px] text-muted-foreground">
+        <Text testID={part(props.testID, "waiting")} class="max-w-full text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">
           {waiting()}
           <BusyDots />
           {` ${t("settings.account.storage.code.expires", { time: time() })}`}
@@ -175,7 +175,7 @@ export function JoinStorage(props: JoinStorageProps) {
   };
   return (
     <View testID={props.testID} class="gap-3">
-      <Text testID={part(props.testID, "description")} class="text-[13.5px] leading-[20px] text-foreground">
+      <Text testID={part(props.testID, "description")} class="text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-foreground">
         {t("settings.account.storage.join.description")}
       </Text>
       <View class="flex-row flex-wrap gap-2">

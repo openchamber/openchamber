@@ -66,8 +66,8 @@ const typedOrigin = (value: string): string | null => {
 };
 
 const iconSources = new Map(Object.entries(icons));
-const META = "text-[12.5px] leading-[18px]";
-const MICRO = "text-[12px] leading-[17px]";
+const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
+const MICRO = "text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 const SMALL = "text-[12px] leading-[16px]";
 const NAME = "text-[14px] leading-[20px] font-medium text-foreground";
 const FIELD = "h-8 min-w-0 flex-1 rounded-md px-3";

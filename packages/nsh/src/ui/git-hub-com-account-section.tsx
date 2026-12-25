@@ -30,7 +30,7 @@ export type GitHubComAccountSectionProps = {
   testID?: string;
 };
 
-const META = "text-[12.5px] leading-[18px] text-muted-foreground";
+const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground";
 const part = (testID: string | undefined, name: string) => (testID ? `${testID}-${name}` : undefined);
 
 export function GitHubComAccountSection(props: GitHubComAccountSectionProps) {

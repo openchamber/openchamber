@@ -220,12 +220,12 @@ export function NotificationChannelCard(props: NotificationChannelCardProps) {
     >
       <View class="gap-3">
         <If when={account()}>
-          <Text testID={id("account")} class="text-[12.5px] leading-[18px] text-muted-foreground">
+          <Text testID={id("account")} class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">
             {t("settings.integrations.channels.account", { account: accountName(), instance: account()?.instance ?? "" })}
           </Text>
         </If>
         <If when={needsAttention()}>
-          <Text testID={id("attention")} class="text-[12.5px] leading-[18px] text-status-warning">
+          <Text testID={id("attention")} class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-warning">
             {account()?.account.invalidReason === "instance-changed"
               ? t("settings.integrations.channels.invalid.movedHint", { name: label() })
               : t("settings.integrations.channels.invalid.hint", { name: label() })}
@@ -262,7 +262,7 @@ export function NotificationChannelCard(props: NotificationChannelCardProps) {
               />
             </If>
             <If when={props.channel.channel.token.scopes.length > 0}>
-              <Text testID={id("scopes")} class="text-[12.5px] leading-[18px] text-muted-foreground">
+              <Text testID={id("scopes")} class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">
                 {`${t("settings.integrations.channels.field.token.scopes")} `}
                 <Text class="font-mono text-foreground">{props.channel.channel.token.scopes.join(", ")}</Text>
               </Text>

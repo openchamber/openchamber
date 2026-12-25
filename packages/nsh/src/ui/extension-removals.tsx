@@ -44,7 +44,7 @@ export function ExtensionRemovals(props: ExtensionRemovalsProps) {
         <SettingsGroupTitle>{t("settings.account.storage.removals.title")}</SettingsGroupTitle>
         <Text
           testID={props.testID ? `${props.testID}-description` : undefined}
-          class={`${SETTINGS_HELPER_CLASS} text-[12.5px] leading-[18px]`}
+          class={`${SETTINGS_HELPER_CLASS} text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]`}
         >
           {t("settings.account.storage.removals.description")}
         </Text>
@@ -54,7 +54,7 @@ export function ExtensionRemovals(props: ExtensionRemovalsProps) {
               const rowID = () => props.testID ? `${props.testID}-${removal().id}` : undefined;
               return (
                 <View testID={rowID()} class="min-w-0 flex-row flex-wrap items-center gap-2">
-                  <Text class="min-w-0 flex-1 truncate text-[13.5px] leading-[20px] text-foreground">
+                  <Text class="min-w-0 flex-1 truncate text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-foreground">
                     {removal().name}
                   </Text>
                   <Button

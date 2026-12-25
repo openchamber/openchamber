@@ -73,11 +73,11 @@ export function RecoveryKitPanel(props: RecoveryKitPanelProps) {
         <SettingsGroupTitle testID={part(id, "title")}>
           {props.kind === "setup" ? t("settings.account.storage.kit.title") : t("settings.account.storage.kit.newTitle")}
         </SettingsGroupTitle>
-        <Text testID={part(id, "description")} class="text-[12.5px] leading-[18px] text-status-warning">
+        <Text testID={part(id, "description")} class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-warning">
           {t("settings.account.storage.kit.description")}
         </Text>
         {props.kind === "new-kit" ? (
-          <Text testID={part(id, "new-description")} class="text-[12.5px] leading-[18px] text-muted-foreground">
+          <Text testID={part(id, "new-description")} class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">
             {t("settings.account.storage.kit.newDescription")}
           </Text>
         ) : null}
@@ -141,7 +141,7 @@ export function RecoveryKitPanel(props: RecoveryKitPanelProps) {
         </View>
       </View>
       <View testID={part(id, "error")} class="min-h-4">
-        {props.error ? <Text class="text-[12.5px] leading-[18px] text-status-error">{props.error}</Text> : null}
+        {props.error ? <Text class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-error">{props.error}</Text> : null}
       </View>
     </View>
   );

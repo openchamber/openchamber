@@ -139,7 +139,7 @@ function IdentityRow(props: IdentityRowProps) {
             }}
             <View class="min-w-0 shrink">
               <View class="flex-row items-center gap-1.5">
-                <Text testID={part(props.testID, "name")} class="min-w-0 shrink truncate text-[13.5px] leading-[20px] text-foreground">
+                <Text testID={part(props.testID, "name")} class="min-w-0 shrink truncate text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-foreground">
                   {identityDisplayName(props.profile, translate)}
                 </Text>
                 {props.isDefault ? (
@@ -277,8 +277,8 @@ export function GitPage(props: GitPageProps) {
                 {!globalIdentity && profiles.length === 0 ? (
                   <View testID={part(props.testID, "empty")} class="items-center px-4 py-8 text-muted-foreground">
                     <Icon name="shield-keyhole" class="mb-2 h-8 w-8 opacity-40" />
-                    <Text class="text-center text-[13.5px] leading-[20px]">{t("settings.gitIdentities.page.empty.title")}</Text>
-                    <Text class="mt-1 text-center text-[12.5px] leading-[18px] opacity-75">{t("settings.gitIdentities.page.empty.description")}</Text>
+                    <Text class="text-center text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]">{t("settings.gitIdentities.page.empty.title")}</Text>
+                    <Text class="mt-1 text-center text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] opacity-75">{t("settings.gitIdentities.page.empty.description")}</Text>
                   </View>
                 ) : null}
               </View>

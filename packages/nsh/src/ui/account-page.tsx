@@ -32,7 +32,7 @@ export type AccountPageProps = {
 
 const nameOf = (account: AccountSummary) => [account.firstName, account.lastName].filter(Boolean).join(" ").trim() || account.email;
 const TILE = "bg-foreground/6 dark:bg-foreground/[4.5%]";
-const META = "text-[12.5px] leading-[18px]";
+const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 
 function AccountRow(props: {
   account: AccountSummary; busy: boolean; showOwner: boolean; avatar: string | null;
@@ -59,7 +59,7 @@ function AccountRow(props: {
         <View class="min-w-0 shrink">
           <View class="min-w-0 flex-row items-center gap-2">
             <Text class="min-w-0 shrink truncate text-[13.5px] leading-5 text-foreground">{name()}</Text>
-            {props.showOwner ? <Text class={`shrink-0 rounded-full px-1.5 text-[12px] leading-[17px] text-muted-foreground ${TILE}`}>{t("settings.account.ownerBadge")}</Text> : null}
+            {props.showOwner ? <Text class={`shrink-0 rounded-full px-1.5 text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground ${TILE}`}>{t("settings.account.ownerBadge")}</Text> : null}
           </View>
           <View class={`min-w-0 flex-row items-center gap-1.5 text-muted-foreground ${META}`}>
             {hasName() ? <Text class="shrink truncate">{props.account.email}</Text> : null}

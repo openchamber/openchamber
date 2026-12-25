@@ -26,7 +26,7 @@ export function DeviceFlowCode(props: DeviceFlowCodeProps) {
     <View testID={props.testID} class="gap-3 rounded-[7px] bg-tile-inset p-3 antialiased">
       <View class="gap-1">
         <SettingsGroupTitle>{props.title ?? t("settings.github.page.flow.title")}</SettingsGroupTitle>
-        <Text testID={id("description")} class="text-[12.5px] leading-[18px] text-muted-foreground">
+        <Text testID={id("description")} class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">
           {props.description}
         </Text>
       </View>
@@ -43,7 +43,7 @@ export function DeviceFlowCode(props: DeviceFlowCodeProps) {
         <Text
           testID={id("status")}
           accessibilityLabel={`${waiting()} ${autoRefresh()}`}
-          class="max-w-full text-[12px] leading-[17px] text-muted-foreground"
+          class="max-w-full text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground"
         >
           {waiting()}<BusyDots />{` ${autoRefresh()}`}
         </Text>

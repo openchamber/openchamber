@@ -26,7 +26,7 @@ export type PlanConflictDialogProps = {
   testID?: string;
 };
 
-const META = "text-[12.5px] leading-[18px] text-muted-foreground";
+const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground";
 const LOADING: ConflictView = { state: "loading" };
 
 function Version(props: {
@@ -53,7 +53,7 @@ function Version(props: {
         <Text class={META}>{props.label}</Text>
       </View>
       <Scroll testID={props.testID ? `${props.testID}-preview` : undefined} class="mt-1 max-h-40">
-        <Text class="whitespace-pre-wrap break-words font-mono text-start text-[12.5px] leading-[18px] text-foreground">{text()}</Text>
+        <Text class="whitespace-pre-wrap break-words font-mono text-start text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-foreground">{text()}</Text>
       </Scroll>
     </View>
   );

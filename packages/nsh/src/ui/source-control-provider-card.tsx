@@ -151,7 +151,7 @@ function ProviderCard(props: SourceControlProviderCardProps & { sourceControl: S
   const instanceSetup = () => (
     <>
       <If when={props.settings.hasUnknownSettingsField(descriptor())}>
-        <Text testID={part(id, "update-app")} class="text-[12.5px] leading-[18px] text-muted-foreground">
+        <Text testID={part(id, "update-app")} class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">
           {translate(copy().updateApp, { provider: provider() })}
         </Text>
       </If>
