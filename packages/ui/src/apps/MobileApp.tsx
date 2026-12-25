@@ -107,7 +107,7 @@ import { runAfterGuestPageLeave } from '@/lib/guests/page-dirty';
 import { pluginModeFromId } from '@/lib/surfaces/modes';
 import { MobileAppScope, type MobileAppActions } from './MobileAppScope';
 import { autoConnectLastInstance, getAutoConnectTargetLabel, logMobileConnectEvent, reprobeActiveConnection, resumeMobileConnection, suppressAutoConnectUntilManualConnect, type AutoConnectOutcome } from './mobileConnections';
-import { isCapacitorMobileApp, useAndroidParentSessionBack, useMobileBackHandlers, useMobileWebBackButton, useNativeMobileChrome, useNativeMobileLifecycle } from './mobileNativeChrome';
+import { isCapacitorMobileApp, useAndroidSessionBack, useMobileBackHandlers, useMobileWebBackButton, useNativeMobileChrome, useNativeMobileLifecycle } from './mobileNativeChrome';
 import { shellColumnClasses } from './mobileWindowTop';
 import { isSameDevice } from './runtimeEndpointReset';
 import { useAppFontEffects } from './useAppFontEffects';
@@ -115,6 +115,7 @@ import { useFontsReady } from './useFontsReady';
 import { hasPendingSessionLink, useDeepLinkSource } from './deepLinkNavigation';
 import { useMobileDeepLinkHandlers } from './useMobileDeepLinkHandlers';
 import { useMobileDrawerSwipes } from './useMobileDrawerSwipes';
+import { useSessionsBack } from './useSessionsBack';
 import { chatInsetsOfPanels, useMobileChatInsets } from '@/lib/mobileChatInsets';
 import { useNativePushRegistration } from './useNativePushRegistration';
 import { useUnreachableRouteRecheck } from '@/hooks/useUnreachableRouteRecheck';
@@ -384,6 +385,8 @@ const MobileShell: React.FC<{
 
   const { settingsBackRef, previewBackRef, parentSessionBackRef, registerSettingsBackHandler, registerPreviewBackHandler, registerParentSessionBack } = useMobileBackHandlers();
 
+  const { closeSessionsOnBack, showSessionsOnBack } = useSessionsBack({ isTabletLayout, sidebarOpen, sheetOpen: sessionsSheetOpen, setSidebarOpen, setSheetOpen: setSessionsSheetOpen });
+
   const handleNativeBack = React.useCallback(() => {
     if (closeTopmostBackLayer()) {
       return true;
@@ -412,14 +415,10 @@ const MobileShell: React.FC<{
       closeWorkspace();
       return true;
     }
-    if (sessionsSheetOpen) {
-      setSessionsSheetOpen(false);
-      return true;
-    }
-    return false;
-  }, [activeSurface, closeGuestPage, closeSurface, closeWorkspace, guestPage, openPlan, openReceivedPage, previewBackRef, sessionsSheetOpen, settingsBackRef, workspaceOpen, workspaceTab]);
+    return closeSessionsOnBack();
+  }, [activeSurface, closeGuestPage, closeSessionsOnBack, closeSurface, closeWorkspace, guestPage, openPlan, openReceivedPage, previewBackRef, settingsBackRef, workspaceOpen, workspaceTab]);
 
-  useAndroidParentSessionBack(handleNativeBack, parentSessionBackRef);
+  useAndroidSessionBack(handleNativeBack, parentSessionBackRef, showSessionsOnBack);
 
   useMobileWebBackButton(handleNativeBack, Boolean(openPlan || openReceivedPage || guestPage || activeSurface || workspaceOpen || sessionsSheetOpen));
 

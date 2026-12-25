@@ -470,8 +470,15 @@ export const useMobileBackHandlers = () => {
   return { settingsBackRef, previewBackRef, parentSessionBackRef, registerSettingsBackHandler, registerPreviewBackHandler, registerParentSessionBack };
 };
 
-export const useAndroidParentSessionBack = (onBack: () => boolean, parentRef: React.RefObject<(() => void) | null>): void => {
-  const handleBack = React.useCallback(() => onBack() || handleAndroidParentBack(useUIStore.getState().runOverviewKey !== null, parentRef.current), [onBack, parentRef]);
+export const useAndroidSessionBack = (
+  onBack: () => boolean,
+  parentRef: React.RefObject<(() => void) | null>,
+  showSessions: () => boolean,
+): void => {
+  const handleBack = React.useCallback(
+    () => onBack() || handleAndroidParentBack(useUIStore.getState().runOverviewKey !== null, parentRef.current) || showSessions(),
+    [onBack, parentRef, showSessions],
+  );
   useNativeAndroidBackButton(handleBack);
 };
 
