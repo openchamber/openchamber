@@ -47,6 +47,8 @@ SAVED_AGE = 24 * 3600
 SAVED_SYNCED_AGE = 3 * 3600
 # What a command ends with when the kernel or systemd took it down. The test runner ends a lost run with it too.
 KILLED = 3
+# How often a command starts in all when the lab stops it for memory.
+TRIES = 3
 # The server of a pair's pages stopped, and not for memory. The edit itself may have done that.
 STOPPED = 12
 # The page of a pair could not be built, so nothing was compared.
@@ -172,7 +174,15 @@ def killed_for_memory(path, wait=0):
 
 def say_killed(what):
     print(f"KILLED FOR MEMORY: {what}, because the worker ran out of it. This is no failure and no DIFF, and it says nothing about your edit. "
-          "Run the same command again.", flush=True)
+          "Run the same command again, unless a line below says that it starts again by itself.", flush=True)
+
+
+def spoiled(place, *how):
+    """Why the lab itself is to blame for the end of this command, if so. `to_the_end` then starts it again."""
+    why = line.no_result(place, *how)
+    if why:
+        place.spoiled = True
+    return why
 
 
 def wait_for(ready, what, limit, log=None):
@@ -342,7 +352,7 @@ class Place:
         if code and killed_for_memory(ended):
             say_killed("the kernel stopped this command")
             return KILLED
-        if why := line.no_result(self, bool(code), not ended.exists()):
+        if why := spoiled(self, bool(code), not ended.exists()):
             say_killed(why)
             return KILLED
         return code
@@ -352,7 +362,7 @@ class Place:
         log.parent.mkdir(exist_ok=True)
         with log.open("wb") as output:
             code = self.run(command, cwd, stdout=output, stderr=output)
-        if code == KILLED and (killed_for_memory(self.folder / "ended") or line.no_result(self)):
+        if code == KILLED and (killed_for_memory(self.folder / "ended") or spoiled(self, True, not (self.folder / "ended").exists())):
             sys.exit(KILLED)
         if code:
             print(f"FAILED {name}\n" + "\n".join(log.read_text(errors="replace").splitlines()[-60:]), flush=True)
@@ -1392,7 +1402,7 @@ def test(place, files):
                 else:
                     asked, silent = answers_so_far(place, report)
                 failed = runner(place, [*nsh, "--answered", str(report)], place.read()["tip"], False, None, *([] if sure else ["NSH_TEST_ONCE=1"]))
-            if line.no_result(place):  # What came out differently is no race then, and the next record would take it for one.
+            if spoiled(place):  # What came out differently is no race then, and the next record would take it for one.
                 for note in (ROOT / "test-reports" / place.name).glob("*/racy.json"):
                     note.unlink(missing_ok=True)
             whole = failed in (0, 1, 5) and bool(reports(place, begun))
@@ -1558,7 +1568,7 @@ def clean_run(place, tip, asked, holder=None):
             code = clean.run(shlex.join(["python3", "-B", "tools/nsh-lab/loop/tests/run.py", "--clean", str(clean.folder / "ask.json"), "--jobs", str(jobs)]),
                              limits=("-p", "OOMPolicy=continue"))
             found = sorted((ROOT / "test-reports" / name).glob("*/answers.json"))
-            if code or not found or line.no_result(holder):  # Everybody on this base would get the answer.
+            if code or not found or spoiled(holder):  # Everybody on this base would get the answer.
                 print("The run on the clean base broke off", flush=True)
                 return {}
             return json.loads(found[-1].read_text())
@@ -1698,7 +1708,7 @@ def lost_stand(place, sides):
         stand = place.folder / "stands" / side
         if subprocess.run(["systemctl", "--user", "is-active", "--quiet", f"{place.unit}-stand-{side}.service"], env=user_env(), check=False).returncode == 0:
             continue
-        if why := line.no_result(place):
+        if why := spoiled(place):
             say_killed(why)
             return KILLED
         if killed_for_memory(stand / "ended", 10):
@@ -1718,7 +1728,7 @@ def stands_ready(place, sides):
         if lost := lost_stand(place, sides):
             return lost
         if time.time() > end:
-            if why := line.no_result(place):
+            if why := spoiled(place):
                 say_killed(why)
                 return KILLED
             sys.exit(f"The servers did not start in 240s. See {place.folder}/stands/*/pages.log")
@@ -2038,7 +2048,7 @@ def timing(place, arguments):
         if lost := stands_ready(place, sides):
             return lost
         code = place.run(f"node {KIT}/play.mjs {place.folder}/scenario/{shlex.join(arguments)}", limits=timed(place))
-        if code != KILLED and line.no_result(place):
+        if code != KILLED and spoiled(place):
             # A pause is in the times and nothing in them shows it.
             print("THESE TIMES DO NOT COUNT: the machine ran out of memory and this command stood still for a while. Run the same command again.", flush=True)
             return KILLED
@@ -2096,7 +2106,7 @@ def pair(place, arguments):
         build.write(place.folder / "compared", place.read()["tree"])
         code = place.run(f"node {KIT}/play.mjs {place.folder}/scenario/{shlex.join(arguments)}", limits=timed(place))
         if place.profiled and code != KILLED:
-            if line.no_result(place):
+            if spoiled(place):
                 print("THIS PROFILE DOES NOT COUNT: the machine ran out of memory and this command stood still for a while. Run the same command again.", flush=True)
                 return KILLED
             if page:
@@ -3033,6 +3043,24 @@ def command(place, verb, rest):
             "probe": lambda: probe(place, rest), "probed": lambda: probed(place, rest)}[verb]()
 
 
+def to_the_end(place, verb, rest):
+    """Again after the lab stopped or paused it for memory. On 25 December six commands were stopped in half an hour, and each cost its
+    author a new round of 15 to 30 minutes. It keeps its turn, and Cargo keeps the crates that are done."""
+    for left in reversed(range(TRIES if verb in ("test", "types", "pair", "recapture", "gate", "bundle", "reference") else 1)):
+        place.spoiled = False
+        try:
+            code = command(place, verb, rest)
+        except SystemExit as end:
+            if end.code != KILLED:
+                raise
+            code = KILLED
+        if code != KILLED or not left or not place.spoiled:
+            return code
+        # A stopped reservation would stop every step before the next one.
+        line.leave(place)
+        print("IT STARTS AGAIN BY ITSELF once there is room, so you need not run it again. What stands above does not count.", flush=True)
+
+
 def shell(place, command):
     """Any command of the author's. On 24 December a `find -L . /` kept a copy's place and a whole processor busy for 79 minutes.
     What the README sends here for longer work gets longer."""
@@ -3217,7 +3245,7 @@ def main():
             take(place)
             if (place.own_kit or "_" not in name) and (line := behind(place)):
                 print(line, file=sys.stderr, flush=True)
-        return own_kit(place, verb, rest) if place.own_kit else command(place, verb, rest)
+        return own_kit(place, verb, rest) if place.own_kit else to_the_end(place, verb, rest)
 
 
 if __name__ == "__main__":

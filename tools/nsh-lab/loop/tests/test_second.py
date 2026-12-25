@@ -240,7 +240,7 @@ class Checks(unittest.TestCase):
                 for patch in (mock.patch.object(loop.Path, "home", return_value=Path(folder)), mock.patch.object(loop, "SECOND", [str(way)]), mock.patch.object(loop, "ASIDE", aside),
                               mock.patch.object(loop, "come_back"), mock.patch.object(loop, "place_there", there or mock.Mock()), mock.patch.object(loop, "forget"), mock.patch.object(loop, "base_of", return_value=TIP),
                               mock.patch.object(loop, "edits", return_value=list(changed)), mock.patch.object(loop, "has_room", return_value=room),
-                              mock.patch.object(loop, "alone", alone), mock.patch.object(loop, "send", send), contextlib.redirect_stdout(io.StringIO())):
+                              mock.patch.object(loop, "alone", alone), mock.patch.object(loop, "send", send), mock.patch.object(loop, "texts", return_value=None), contextlib.redirect_stdout(io.StringIO())):
                     patches.enter_context(patch)
                 with self.assertRaises(SystemExit) as stopped:
                     loop.gate("gate", "chat", Path("/copy"), "tree", None, None)

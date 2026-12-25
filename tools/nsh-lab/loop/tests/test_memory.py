@@ -269,6 +269,25 @@ class MemoryTests(unittest.TestCase):
             held["a"] = 9
             self.assertEqual(self.line.still_to_come([row]), 0)
 
+    def test_a_command_that_the_lab_stopped_starts_again_by_itself(self):
+        killed, place = self.worker.KILLED, SimpleNamespace(name="p")
+        def run(verb, ends, why="the lab stopped this command"):
+            left = iter(ends)
+            def command(*_):
+                code = next(left)
+                self.worker.spoiled(place)
+                if code == "exit":  # A step inside the command ends it like this.
+                    sys.exit(killed)
+                return code
+            with mock.patch.object(self.worker, "command", command), mock.patch.object(self.worker.line, "no_result", lambda *_: why), \
+                    mock.patch.object(self.worker.line, "leave"), contextlib.redirect_stdout(io.StringIO()):
+                return self.worker.to_the_end(place, verb, []), len(list(left))
+        self.assertEqual(run("pair", [killed, "exit", 10, 0]), (10, 1))
+        self.assertEqual(run("test", [killed] * 5), (killed, 2), "not without end")
+        self.assertEqual(run("test", [1, 0]), (1, 1), "a failure stays one")
+        self.assertEqual(run("test", [killed, 0], None), (killed, 1), "what the kernel stopped may need more than there is")
+        self.assertEqual(run("sh", [killed, 0]), (killed, 1), "nobody knows what a shell command did already")
+
     def test_a_new_base_tells_the_others_when_its_large_steps_are_over(self):
         place = SimpleNamespace(name="seal", unit="seal", rank=None)
         self.worker.line.past_peak(place)  # Without a reservation there is nothing to tell.
@@ -751,6 +770,22 @@ class KilledTests(unittest.TestCase):
             self.assertEqual("KILLED FOR MEMORY" in self.said.getvalue(), ended == "oom-kill")
         with mock.patch.object(self.worker.subprocess, "run", return_value=SimpleNamespace(returncode=0)):
             self.assertIsNone(self.worker.lost_stand(self.place, ["nsh"]))
+
+    def test_the_second_try_of_a_stopped_test_runs_it(self):
+        """The row of the first try would otherwise stop each look at the checkout that comes before the tests."""
+        def runs(kernel=False):
+            seen = []
+            def leave(place):
+                place.reserved = None
+            def runner(place, files, *_):
+                place.reserved = 0, 0, {"kind": "test", **({} if seen or kernel else {"stopped": True})}
+                seen.append(files)
+                return self.run_unit(1 if kernel else 0, "oom-kill" if kernel else "success", lambda: place.run("true"))
+            with mock.patch.object(self.worker, "runner", runner), mock.patch.object(self.worker.line, "leave", leave), mock.patch.object(self.worker, "finished"), mock.patch.object(self.worker, "old_page"), \
+                    mock.patch.object(self.worker, "compiling", lambda *_: contextlib.nullcontext(False)):
+                return self.run_unit(0, "success", lambda: self.worker.to_the_end(self.place, "test", ["a.test.tsx"])), seen
+        self.assertEqual(runs(), (0, [["a.test.tsx"]] * 2))
+        self.assertEqual(runs(kernel=True), (self.worker.KILLED, [["a.test.tsx"]]))
 
     def test_a_check_of_the_shared_ui_asks_for_more(self):
         for path, kind in (("packages/nsh/src/a.ts", "types"), ("packages/ui/src/a.ts", "types_ui")):

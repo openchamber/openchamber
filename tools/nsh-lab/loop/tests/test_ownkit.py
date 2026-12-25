@@ -167,7 +167,8 @@ esac
     def loop(self, name, *arguments):
         self.log.write_text("")
         done = subprocess.run([sys.executable, "-B", str(LOOP / "loop"), *arguments], cwd=self.home / name, capture_output=True, text=True,
-                              env={**os.environ, "HOME": str(self.home), "NSH_LOOP_SSH": str(self.ssh), "TMPDIR": str(self.home), "COPYFILE_DISABLE": "1"})
+                              env={**os.environ, "HOME": str(self.home), "NSH_LOOP_SSH": str(self.ssh), "TMPDIR": str(self.home), "COPYFILE_DISABLE": "1",
+                                   "NSH_LOOP_TEXTS_WAIT": "60"})  # The rules take longer than 5 s on a Mac under load.
         return done, [line.split("worker.py ")[1] for line in self.log.read_text().splitlines()]
 
     def test_what_a_landing_refuses_for_its_text_is_said_before_anything_else(self):

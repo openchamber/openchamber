@@ -916,7 +916,7 @@ def tell_early(root, own):
         if told:
             print(told[0], flush=True)
         else:  # A command that ended at once.
-            thread.join(5)
+            thread.join(float(os.environ.get("NSH_LOOP_TEXTS_WAIT", 5)))
             if checking.poll() is None:
                 checking.terminate()
     atexit.register(again)
