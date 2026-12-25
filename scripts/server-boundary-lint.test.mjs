@@ -14,38 +14,38 @@ const plugin = fileURLToPath(new URL('../tools/oxlint/anti-slop/index.ts', impor
 test('server dictionary guards retain unknown fields without allowing unparsed helper contracts', async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'openchamber-boundary-lint-'));
   try {
-    const configPath = path.join(directory, 'lint.json');
-    const sourcePath = path.join(directory, 'boundary.ts');
-    const lint = async (source, allowInTypeGuards) => {
+    // One run per option: starting the linter costs far more than one more file.
+    const lint = async (allowInTypeGuards, sources) => {
+      const configPath = path.join(directory, `lint-${allowInTypeGuards}.json`);
       await writeFile(configPath, JSON.stringify({
         categories: { correctness: 'off' },
         jsPlugins: [{ name: 'anti-slop', specifier: plugin }],
         rules: { 'anti-slop/no-unsafe-dictionary-type': ['error', { allowInTypeGuards }] },
       }));
-      await writeFile(sourcePath, source);
-      const result = spawnSync(resolveBunExecutable(), ['x', 'oxlint', '--no-ignore', '-c', configPath, sourcePath], {
+      const files = sources.map((_, index) => path.join(directory, `boundary-${allowInTypeGuards}-${index}.ts`));
+      await Promise.all(files.map((file, index) => writeFile(file, sources[index])));
+      const result = spawnSync(resolveBunExecutable(), ['x', 'oxlint', '--no-ignore', '-f', 'json', '-c', configPath, ...files], {
         cwd: root,
         encoding: 'utf8',
       });
       assert.ifError(result.error);
-      return result;
+      const { diagnostics } = JSON.parse(result.stdout);
+      return files.map((file) => diagnostics.filter(({ filename }) => path.basename(filename) === path.basename(file)).map(({ code }) => code));
     };
     const guard = 'export const isRecord = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object";';
-    const allowed = await lint(guard, true);
-    assert.equal(allowed.status, 0, allowed.stdout + allowed.stderr);
-    for (const [source, option] of [
-      [guard, false],
-      ['export const passthrough = (value: Record<string, unknown>) => value;', true],
-      ['export function read(): Record<string, unknown> { return {}; }', true],
-      ['export const values: Record<string, unknown> = {};', true],
-      ['export const isRecord = (value: unknown): value is Record<string, any> => true;', true],
-      ['export const isRecord = (value: unknown): value is Record<string, object> => true;', true],
-      ['export const isRecord = (value: unknown): value is Record<string, {}> => true;', true],
-    ]) {
-      const result = await lint(source, option);
-      assert.notEqual(result.status, 0, source);
-      assert.match(result.stdout + result.stderr, /no-unsafe-dictionary-type/);
-    }
+    const rejected = [
+      'export const passthrough = (value: Record<string, unknown>) => value;',
+      'export function read(): Record<string, unknown> { return {}; }',
+      'export const values: Record<string, unknown> = {};',
+      'export const isRecord = (value: unknown): value is Record<string, any> => true;',
+      'export const isRecord = (value: unknown): value is Record<string, object> => true;',
+      'export const isRecord = (value: unknown): value is Record<string, {}> => true;',
+    ];
+    const [allowed, ...reported] = await lint(true, [guard, ...rejected]);
+    assert.deepEqual(allowed, []);
+    for (const [index, codes] of reported.entries()) assert.match(codes.join(), /no-unsafe-dictionary-type/, rejected[index]);
+    const [withoutOption] = await lint(false, [guard]);
+    assert.match(withoutOption.join(), /no-unsafe-dictionary-type/);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
