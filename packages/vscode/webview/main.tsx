@@ -1291,6 +1291,7 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
         },
       });
 
+      signal?.throwIfAborted();
       let start;
       try {
         start = await vscodeStreamPerfMeasure('vscode.webview.sse_start_ms', () => startSseProxy({ path: upstreamPath, headers, streamId }));
