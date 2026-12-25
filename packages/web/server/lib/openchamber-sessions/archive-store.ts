@@ -110,7 +110,7 @@ export const createArchiveStore = ({
 
   const forgetExclusive = async (targets: string[]) => {
     const loadResult = await load();
-    if (!loadResult.ok || !writable) return { failedIds: targets.filter((id) => entries.has(id)) };
+    if (!loadResult.ok || !writable) return { failedIds: targets };
     const removed = targets.filter((id) => entries.has(id)).map((id): [string, number | null] => {
       const value = entries.get(id);
       if (value === undefined) throw new Error('missing retained archive entry');
