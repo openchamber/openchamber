@@ -2,12 +2,13 @@ import { cleanup, effect, signal, untracked } from "nsh";
 import type { Accessor } from "nsh";
 
 import { draftFromContextPayload, readContextPart, type ContextPartPayload } from "@/lib/messages/contextParts";
-import { opencodeClient } from "@/lib/opencode/client";
 import type { Metadata, TextPart } from "@/lib/opencode/model";
 
 import { memo } from "../state/bind";
-import { KEPT_CHATS } from "../stores/row-snapshot";
+import { getRuntimeKey } from "../state/runtime-switch";
+import { KEPT_READS } from "../stores/row-snapshot";
 import { dropPendingContexts, pendingContexts, pendingPrompts } from "./pending-prompts";
+import { newestSyntheticPage } from "./synthetic-page";
 
 export type ContextRecord = { id: string; text: string; metadata?: Metadata };
 
@@ -21,13 +22,18 @@ export const withCards = (contexts: readonly PromptContext[]) => contexts.filter
 
 export type LoadContexts = (sessionId: string, directory: string | null) => Promise<readonly ContextRecord[]>;
 
-const CONTEXT_LIMIT = 200;
 const NONE: readonly PromptContext[] = [];
 
+type KeptContexts = { runtimeKey: string; prompt: string; records: readonly ContextRecord[] };
+const keptContexts = new WeakMap<LoadContexts, Map<string, KeptContexts>>();
+const keptContextsOf = (load: LoadContexts) => {
+  const kept = keptContexts.get(load) ?? new Map<string, KeptContexts>();
+  keptContexts.set(load, kept);
+  return kept;
+};
+
 export const loadContextRecords: LoadContexts = async (sessionId, directory) => {
-  const page = await opencodeClient
-    .getScopedSdkClient(directory)
-    .message.list({ sessionID: sessionId, type: "synthetic", order: "desc", limit: CONTEXT_LIMIT });
+  const page = await newestSyntheticPage(sessionId, directory, true);
   return page.data.flatMap((message) => (message.type === "synthetic"
     ? [{ id: message.id, text: message.text, metadata: message.metadata }]
     : []));
@@ -75,7 +81,11 @@ export function createMessageContexts(input: {
   const prompts = memo(input.prompts, sameIds);
   const newest = memo(() => prompts().at(-1) ?? null);
   const newestIsPending = memo(() => pendingPrompts().some((prompt) => prompt.message.id === newest()));
-  const recent = new Map<string, readonly ContextRecord[]>();
+  const recent = input.load ? keptContextsOf(input.load) : new Map<string, KeptContexts>();
+  const keptHere = (sessionId: string) => {
+    const kept = recent.get(sessionId);
+    return kept?.runtimeKey === getRuntimeKey() ? kept : undefined;
+  };
   let ticket = 0;
 
   effect(() => {
@@ -83,13 +93,14 @@ export function createMessageContexts(input: {
     const prompt = newest();
     const mine = (ticket += 1);
     const load = input.load;
-    if (!load || !sessionId || !prompt || newestIsPending()) return;
+    if (!load || !sessionId || !prompt || newestIsPending() || keptHere(sessionId)?.prompt === prompt) return;
+    const runtimeKey = getRuntimeKey();
     void load(sessionId, untracked(input.directory))
       .then((records) => {
         if (mine !== ticket) return;
         recent.delete(sessionId);
-        recent.set(sessionId, records);
-        for (const id of recent.keys()) if (recent.size > KEPT_CHATS) recent.delete(id);
+        recent.set(sessionId, { runtimeKey, prompt, records });
+        for (const id of recent.keys()) if (recent.size > KEPT_READS) recent.delete(id);
         loaded.set({ sessionId, records });
         dropPendingContexts(new Set(records.map((record) => record.id)));
       })
@@ -103,7 +114,7 @@ export function createMessageContexts(input: {
     const current = loaded();
     const sessionId = input.sessionId();
     if (!sessionId) return null;
-    const records = current?.sessionId === sessionId ? current.records : recent.get(sessionId) ?? [];
+    const records = current?.sessionId === sessionId ? current.records : keptHere(sessionId)?.records ?? [];
     const known = new Set(records.map((record) => record.id));
     const pending = pendingContexts().filter((context) => context.sessionId === sessionId && !known.has(context.id));
     return records.length + pending.length > 0 ? contextsByPrompt(sessionId, [...records, ...pending], prompts()) : null;

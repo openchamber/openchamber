@@ -201,6 +201,8 @@ export function createComposerPromptHistory(options: {
           refreshNeeded = outdated = true;
         }
       }
+      const held = untracked(loaded);
+      if (replacement && !reading && held && !holdsTranscriptPrompts(held.items, replacement)) outdated = true;
       if (outdated) forgetHistoryWindow(target.sessionId, target.directory);
       if (replacement && reading && !outdated) replacedWhileReading = replacement;
       else if (replacement) refreshNeeded = true;

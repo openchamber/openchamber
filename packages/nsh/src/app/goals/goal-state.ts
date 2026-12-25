@@ -1,6 +1,5 @@
 import { computed, effect, platform, untracked, type Accessor } from "nsh";
 
-import { opencodeClient } from "@/lib/opencode/client";
 import { getSessionGoal } from "@/lib/sessionGoalMetadata";
 import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 import { selectSafetyNetAvailable, useRoutingStore } from "@/stores/useRoutingStore";
@@ -8,6 +7,7 @@ import { selectSmallModelAvailability, useSmallModelStore } from "@/stores/useSm
 import { useUIStore } from "@/stores/useUIStore";
 
 import { select } from "../../state/bind";
+import { readSessionOnce } from "../chat/shared-reads";
 import { isSessionBeingCreated } from "../composer/first-sends";
 import { captureRuntimeInstance, getRuntimeApiBaseUrl, getRuntimeKey } from "../../state/runtime-switch";
 import { sameJson } from "../../state/same-json";
@@ -15,12 +15,11 @@ import { sameJson } from "../../state/same-json";
 function readGoalRecord(id: string, directory: string | null, signal: AbortSignal) {
   const sameRuntime = captureRuntimeInstance();
   const base = getRuntimeApiBaseUrl();
-  const before = useGlobalSessionsStore.getState().entityById.get(id)?.metadata;
-  return opencodeClient.getSession(id, directory, signal).then((session) => {
+  return readSessionOnce(id, directory).then(({ session, metadataBefore }) => {
     if (signal.aborted || !sameRuntime() || base !== getRuntimeApiBaseUrl()) return;
     const current = useGlobalSessionsStore.getState();
     const held = current.entityById.get(id);
-    if (held?.metadata !== before || (held && sameJson(held.metadata ?? {}, session.metadata ?? {}))) return;
+    if (held?.metadata !== metadataBefore || (held && sameJson(held.metadata ?? {}, session.metadata ?? {}))) return;
     current.upsertSession({ ...(held ?? session), metadata: session.metadata ?? {} });
   }).catch(() => undefined);
 }

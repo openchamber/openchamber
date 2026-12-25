@@ -23,11 +23,21 @@ export function bridgeBackgroundWork(): void {
   Workspace.subscribeBackgroundEvents(applyBackgroundNotices);
 }
 
+let readOn = "";
+const readDirectories = new Set<string>();
+
 export function followRunningShells(directory: Accessor<string | null>): void {
   effect(() => {
     const shown = directory();
-    streamReconnects();
-    getRuntimeKey();
-    if (shown) untracked(() => void readRunningShells(shown));
+    const connection = JSON.stringify([getRuntimeKey(), streamReconnects()]);
+    if (readOn !== connection) {
+      readOn = connection;
+      readDirectories.clear();
+    }
+    if (!shown || readDirectories.has(shown)) return;
+    readDirectories.add(shown);
+    untracked(() => void readRunningShells(shown).then((read) => {
+      if (!read && readOn === connection) readDirectories.delete(shown);
+    }));
   });
 }

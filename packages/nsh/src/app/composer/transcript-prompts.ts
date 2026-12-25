@@ -28,9 +28,14 @@ export function holdsTranscriptPrompts(
   items: readonly { info: { id: string; role: string } }[],
   transcript: readonly { id: string; role: string }[],
 ): boolean {
-  const oldest = items.findIndex(({ info }) => info.id === transcript[0]?.id);
+  const first = transcript[0];
+  const last = items.at(-1)?.info;
+  if (!first || !last) return !first && !last;
+  const known = new Set(transcript.map(({ id }) => id));
+  const oldest = items.findLastIndex(({ info }) => info.id === first.id || (last.id > first.id && known.has(info.id)));
   if (oldest < 0) return false;
+  const from = transcript.findIndex(({ id }) => id === items[oldest].info.id);
   const read = items.slice(0, oldest + 1).map(({ info }) => info).filter(isRecalled).reverse();
-  const shown = transcript.filter(isRecalled);
+  const shown = transcript.slice(from).filter(isRecalled);
   return read.length === shown.length && read.every(({ id }, at) => id === shown[at].id);
 }

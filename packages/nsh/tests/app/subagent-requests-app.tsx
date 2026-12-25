@@ -1,6 +1,6 @@
 import "../../src/host/install";
 
-import { mount, View } from "nsh";
+import { mount, signal, View } from "nsh";
 
 import { opencodeClient } from "@/lib/opencode/client";
 import type { FormRequest, PermissionRequest, Session } from "@/lib/opencode/model";
@@ -16,9 +16,11 @@ const DIRECTORY = "/work/app";
 installComposerSync(DIRECTORY);
 
 const form = (id: string, sessionID: string, title: string): FormRequest => ({ id, sessionID, title, fields: [{ key: "a", type: "string", title: "Where" }] });
+const formReads = signal(0);
+const shown = signal("parent");
 const permission: PermissionRequest = { id: "per_1", sessionID: "grandchild", action: "read", resources: ["notes"] };
 Object.assign(opencodeClient, {
-  listPendingForms: async () => [form("frm_1", "grandchild", "Pick a target"), form("frm_2", "stranger", "Not for this chat")],
+  listPendingForms: async () => { formReads.update((count) => count + 1); return [form("frm_1", "grandchild", "Pick a target"), form("frm_2", "stranger", "Not for this chat")]; },
   listPendingPermissions: async () => [permission],
 });
 
@@ -31,12 +33,13 @@ const arrive = () => {
 };
 
 function App() {
-  const requests = liveForms(() => "parent", () => DIRECTORY, () => null, { mode: "dock", onClearanceChange: () => undefined });
+  const requests = liveForms(shown, () => DIRECTORY, () => null, { mode: "dock", onClearanceChange: () => undefined });
   return (
     <View class="flex-1 bg-background">
       <Button testID="arrive" label="Subagents arrive" onPress={arrive} />
       <Button testID="permissions" label={`Permissions: ${requests.childPermissions().map((item) => item.id).join()}`} />
-      <View class="relative mt-[400px]"><FormDock {...requests.dock} testID="dock" forms={requests.dock.forms} sessionId="parent" directory={DIRECTORY} hidden={false} /></View>
+      <Button testID="switch" label={`Forms read: ${formReads()}`} onPress={() => shown.set("stranger")} />
+      <View class="relative mt-[400px]"><FormDock {...requests.dock} testID="dock" forms={requests.dock.forms} sessionId={shown()} directory={DIRECTORY} hidden={false} /></View>
     </View>
   );
 }

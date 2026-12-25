@@ -14,6 +14,7 @@ import { getRuntimeKey } from "../state/runtime-switch";
 import { sessionStorage } from "../state/storage";
 import type { ContextRecord, LoadContexts } from "./message-contexts";
 import { stagedReverts } from "./staged-reverts";
+import { newestSyntheticPage } from "./synthetic-page";
 
 export type UiBlockReplyTarget = { sessionId: string; messageId: string; directory: string; block: string };
 
@@ -27,7 +28,6 @@ const inputIds = new Map<string, string>();
 
 const answerKey = (messageId: string, block: string) => `${messageId}\n${block}`;
 
-const PAGE_LIMIT = 200;
 const MAX_PAGES = 100;
 
 export const loadSyntheticRecords: LoadContexts = async (sessionId, directory) => {
@@ -36,9 +36,7 @@ export const loadSyntheticRecords: LoadContexts = async (sessionId, directory) =
   const seen = new Set<string>();
   let cursor: string | undefined;
   for (let pages = 0; pages < MAX_PAGES; pages += 1) {
-    const page = await client.message.list(
-      cursor ? { sessionID: sessionId, cursor } : { sessionID: sessionId, type: "synthetic", order: "desc", limit: PAGE_LIMIT },
-    );
+    const page = cursor ? await client.message.list({ sessionID: sessionId, cursor }) : await newestSyntheticPage(sessionId, directory);
     for (const message of page.data) {
       if (message.type === "synthetic") records.push({ id: message.id, text: message.text, metadata: message.metadata });
     }

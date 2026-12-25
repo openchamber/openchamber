@@ -1,4 +1,4 @@
-import { batch, effect, signal, untracked } from "nsh";
+import { batch, cleanup, effect, signal, untracked } from "nsh";
 import type { Accessor } from "nsh";
 import { useContext } from "react";
 
@@ -40,8 +40,9 @@ import { useUIStore } from "@/stores/useUIStore";
 
 import { memo, select, track } from "../../state/bind";
 import { sameJson } from "../../state/same-json";
-import { KEPT_CHATS } from "../../stores/row-snapshot";
 import { useHook } from "../../state/hooks/use-hook";
+import { getRuntimeKey } from "../../state/runtime-switch";
+import { KEPT_READS } from "../../stores/row-snapshot";
 import type { WorkStatusSectionListProps } from "../../ui/work-status-section-list";
 import type { WorkStatusUsage } from "../../ui/work-status-usage-section";
 import { isSessionBeingCreated } from "../composer/first-sends";
@@ -49,7 +50,8 @@ import { clearSessionGoal, setSessionGoal, setSessionGoalStatus } from "../goals
 import { observeGoalObjective } from "../goals/goal-objective";
 import { observeGoalCheckAvailable } from "../goals/goal-state";
 import { heldFigures } from "./held-figures";
-import { forgetHistoryWindow, readHistoryWindow } from "./history-window";
+import { forgetHistoryWindow, readHistoryWindow, sessionStamp } from "./history-window";
+import { readSessionOnce } from "./shared-reads";
 import { ChildOpensHere, openChildSession as openChild } from "../surfaces/open-child";
 
 export type WorkStatusSectionInputs = NonNullable<WorkStatusSectionListProps["sections"]>;
@@ -64,7 +66,7 @@ export type WorkStatusSources = {
 
 export const NATIVE_WORK_STATUS_SOURCES: WorkStatusSources = {
   messages: async (sessionId, directory) => (await readHistoryWindow(sessionId, directory)).items,
-  session: (sessionId, directory) => opencodeClient.getSession(sessionId, directory),
+  session: async (sessionId, directory) => (await readSessionOnce(sessionId, directory)).session,
   knowledge: fetchSessionKnowledgeSummary,
   git: (runtimeGit) => runtimeGit,
 };
@@ -75,6 +77,14 @@ export type WorkStatusSectionScope = {
   visible: Accessor<boolean>;
   usageVisible?: Accessor<boolean>;
   working: Accessor<boolean>;
+};
+
+type KeptFigures = { records: readonly SessionRecord[]; cost: number | null; knowledge: SessionKnowledgeSummary; stamp: string | null; runtimeKey: string };
+const keptFigures = new WeakMap<WorkStatusSources, Map<string, KeptFigures>>();
+const keptFiguresOf = (sources: WorkStatusSources) => {
+  const kept = keptFigures.get(sources) ?? new Map<string, KeptFigures>();
+  keptFigures.set(sources, kept);
+  return kept;
 };
 
 const EMPTY_KNOWLEDGE: SessionKnowledgeSummary = { notes: [], plans: [], memory: { global: 0, project: 0 } };
@@ -111,14 +121,16 @@ export function createWorkStatusSections(scope: WorkStatusSectionScope, sources:
     return scope.working() || !sessionId || isSessionBeingCreated(sessionId) ? null : sessionId;
   });
 
-  const recent = new Map<string, { records: readonly SessionRecord[]; cost: number | null; knowledge: SessionKnowledgeSummary }>();
+  const recent = keptFiguresOf(sources);
   const keep = (sessionId: string) => {
     recent.delete(sessionId);
-    recent.set(sessionId, untracked(() => ({ records: records(), cost: sessionCost(), knowledge: knowledge() })));
-    for (const id of recent.keys()) if (recent.size > KEPT_CHATS) recent.delete(id);
+    recent.set(sessionId, untracked(() => ({ records: records(), cost: sessionCost(), knowledge: knowledge(), stamp: readStamp, runtimeKey: shownRuntime })));
+    for (const id of recent.keys()) if (recent.size > KEPT_READS) recent.delete(id);
   };
   let shownSession: string | null = null;
+  let shownRuntime = untracked(getRuntimeKey);
   let readSession: string | null = null;
+  let readStamp: string | null = null;
   let workedSession: string | null = null;
   effect(() => {
     const sessionId = scope.sessionId();
@@ -127,9 +139,15 @@ export function createWorkStatusSections(scope: WorkStatusSectionScope, sources:
     if (sessionId !== shownSession) {
       if (shownSession && readSession === shownSession) keep(shownSession);
       shownSession = sessionId;
+      shownRuntime = getRuntimeKey();
       readSession = null;
-      const kept = sessionId ? recent.get(sessionId) : undefined;
-      if (kept) readSession = sessionId;
+      readStamp = null;
+      const held = sessionId ? recent.get(sessionId) : undefined;
+      const kept = held?.runtimeKey === shownRuntime ? held : undefined;
+      if (kept) {
+        readSession = sessionId;
+        readStamp = kept.stamp;
+      }
       untracked(() => batch(() => {
         records.set(kept?.records ?? []);
         sessionCost.set(kept?.cost ?? null);
@@ -139,21 +157,39 @@ export function createWorkStatusSections(scope: WorkStatusSectionScope, sources:
     }
     if (working) workedSession = sessionId;
     if (working || !sessionId || isSessionBeingCreated(sessionId)) return;
-    if (workedSession === sessionId) forgetHistoryWindow(sessionId, directory);
+    const worked = workedSession === sessionId;
+    if (worked) forgetHistoryWindow(sessionId, directory);
     workedSession = null;
+    const stamp = untracked(() => sessionStamp(sessionId));
+    if (!worked && stamp !== null && readStamp === stamp) return;
     let cancelled = false;
+    let messagesRead = false;
+    let costRead = false;
     const readMessages = sources.messages(sessionId, directory)
       .then((items) => {
         if (cancelled) return;
         readSession = sessionId;
         records.set([...items].sort(byCreated));
+        messagesRead = true;
       })
       .catch((error) => console.warn("[work-status] failed to read session messages", error));
     const readCost = sources.session(sessionId, directory)
-      .then((session) => { if (!cancelled) sessionCost.set(session.cost ?? null); })
+      .then((session) => {
+        if (cancelled) return;
+        sessionCost.set(session.cost ?? null);
+        costRead = true;
+      })
       .catch((error) => console.warn("[work-status] failed to read the session", error));
-    void Promise.all([readMessages, readCost]).then(() => { if (!cancelled) settle(sessionId); });
+    void Promise.all([readMessages, readCost]).then(() => {
+      if (cancelled) return;
+      readStamp = messagesRead && costRead ? stamp : null;
+      settle(sessionId);
+    });
     return () => { cancelled = true; };
+  });
+
+  cleanup(() => {
+    if (shownSession && readSession === shownSession) keep(shownSession);
   });
 
   let known: { sessionId: string | null; directory: string | null } | null = null;

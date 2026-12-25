@@ -21,8 +21,14 @@ test("a page read before a prompt or command came, or before one was taken back,
   expect(holdsTranscriptPrompts(newestFirst(first, answer, command, last), [first, answer])).toBe(false);
 });
 
-test("a page that failed, or that shares no start with the transcript, does not hold its prompts", () => {
+test("a page shorter than the transcript holds its prompts when both show the same ones since the page's first message", () => {
+  expect(holdsTranscriptPrompts(newestFirst(answer, command, last), [first, answer, command, last])).toBe(true);
+  expect(holdsTranscriptPrompts(newestFirst(answer, command), [first, answer, command, last])).toBe(false);
+});
+
+test("a page that failed, or that shares no message with the transcript, does not hold its prompts", () => {
   expect(holdsTranscriptPrompts([], [first])).toBe(false);
   expect(holdsTranscriptPrompts(newestFirst(first), [])).toBe(false);
-  expect(holdsTranscriptPrompts(newestFirst(command, last), [first, command, last])).toBe(false);
+  expect(holdsTranscriptPrompts(newestFirst(last), [first, command])).toBe(false);
+  expect(holdsTranscriptPrompts([], [])).toBe(true);
 });

@@ -19,7 +19,7 @@ import { chatActionUnavailable } from "../connection/action-availability";
 import { sessions } from "../../sources/desktop-data";
 import { memo, select } from "../../state/bind";
 import { descendantSessionsOf, sessionRecord, subscribeSessionRecords } from "../../state/session-records";
-import { captureRuntimeInstance, getRuntimeKey } from "../../state/runtime-switch";
+import { captureRuntimeInstance, getRuntimeApiBaseUrl, getRuntimeKey } from "../../state/runtime-switch";
 import type { FormDockProps } from "../../ui/form-dock";
 
 const byId = (a: FormRequest, b: FormRequest) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
@@ -50,7 +50,11 @@ async function prepareChild(id: string, directory: string, runtimeKey: string) {
 
 export function liveForms(session: () => string | null, location: () => string, prepare: () => ((id: string, directory: string) => Promise<() => void>) | null, panel: Pick<FormDockProps, "mode" | "onClearanceChange">): { dock: Dock; childPermissions: () => readonly PermissionRequest[]; refreshPermissions: () => void; sendDismissable: () => ReadonlySet<string>; ownForms: () => readonly FormRequest[] } {
   const scope = computed(() => ({ id: session(), directory: location(), key: getRuntimeKey(), current: captureRuntimeInstance() }));
-  const snapshot = signal<{ owner: ReturnType<typeof scope>; forms: readonly FormRequest[] } | null>(null);
+  const place = memo(() => {
+    const { id, directory, key, current } = scope();
+    return id && directory ? { directory, key, base: getRuntimeApiBaseUrl(), current } : null;
+  }, (previous, next) => previous === next || (previous !== null && next !== null && previous.directory === next.directory && previous.key === next.key && previous.base === next.base && untracked(previous.current)));
+  const snapshot = signal<{ owner: ReturnType<typeof place>; forms: readonly FormRequest[] } | null>(null);
   const recordChanges = signal(0);
   cleanup(subscribeSessionRecords(() => recordChanges.update(count => count + 1)));
   const descendants = memo(() => {
@@ -70,7 +74,7 @@ export function liveForms(session: () => string | null, location: () => string, 
     for (const item of items) (result[item.sessionID] ??= []).push(item);
     return result;
   }
-  const groupedForms = computed(() => grouped(snapshot()?.owner === scope() ? snapshot()?.forms ?? [] : []));
+  const groupedForms = computed(() => grouped(snapshot() !== null && snapshot()?.owner === place() ? snapshot()?.forms ?? [] : []));
   const forms = memo(() => [...collectScopedBlockingRequests(ids(), groupedForms(), []), ...(groupedForms()[globalId] ?? [])], areRequestArraysReferentiallyEqual);
   const children = signal<{ owner: ReturnType<typeof scope>; items: PermissionRequest[] } | null>(null);
   const childPermissions = computed(() => children()?.owner === scope() ? collectScopedBlockingRequests(ids(), grouped(children()?.items ?? []), []) : []);
@@ -83,93 +87,113 @@ export function liveForms(session: () => string | null, location: () => string, 
   });
   let refresh = () => {};
   effect(() => {
-    const owner = scope();
-    const { id, directory, key } = owner;
+    const { key } = scope();
     if (runtime !== key) { runtime = key; resetRecoverableQuestions(); }
     parts.set({});
-    if (!id || !directory) return;
+  });
+  const noteQuestions = () => {
+    const owner = scope();
+    const held = snapshot();
+    if (!held || held.owner !== place() || !owner.id) return;
+    const { directory } = owner;
+    const current = () => owner.current() && untracked(scope) === owner;
+    const shown = held.forms.filter(form => ids().has(form.sessionID) || form.sessionID === globalId);
+    noteQuestionFormSnapshot(directory, shown);
+    const seen = useRecoverableQuestionsStore.getState();
+    for (const [k, item] of seen.seen) {
+      if (!ids().has(item.sessionID) || item.directory !== directory || seen.outcomes.has(k) || shown.some(form => form.id === item.form.id)) continue;
+      void opencodeClient.getSessionMessage(item.sessionID, item.tool.messageID, directory).then(message => {
+        if (current()) parts.update(previous => ({ ...previous, [item.tool.messageID]: message.parts }));
+      }).catch(error => console.warn("[FormDock] Failed to read question", error));
+    }
+  };
+  effect(() => {
+    const owner = place();
+    if (!owner) return;
+    const { directory } = owner;
     let active = true;
     let sequence = 0;
     let reading = false;
-    const current = () => active && owner.current() && scope() === owner;
+    const current = () => active && owner.current() && untracked(place) === owner;
     const read = () => {
       const ticket = ++sequence;
       reading = true;
       void readLiveForms(() => opencodeClient.listPendingForms({ directories: [directory] }), all => {
         if (!current() || ticket !== sequence) return;
-        const previous = snapshot();
-        const next = all.filter(form => ids().has(form.sessionID) || form.sessionID === globalId).map(form => {
+        const previous = untracked(snapshot);
+        const next = all.map(form => {
           const old = previous?.owner === owner && previous.forms.find(f => f.id === form.id && f.sessionID === form.sessionID);
           return old && JSON.stringify(old) === JSON.stringify(form) ? old : form;
         }).sort(byId);
-        noteQuestionFormSnapshot(directory, next);
         snapshot.set({ owner, forms: next });
-        const seen = useRecoverableQuestionsStore.getState();
-        for (const [k, item] of seen.seen) {
-          if (!ids().has(item.sessionID) || item.directory !== directory || seen.outcomes.has(k) || next.some(form => form.id === item.form.id)) continue;
-          void opencodeClient.getSessionMessage(item.sessionID, item.tool.messageID, directory).then(message => {
-            if (current() && ticket === sequence) parts.update(previous => ({ ...previous, [item.tool.messageID]: message.parts }));
-          }).catch(error => console.warn("[FormDock] Failed to read question", error));
-        }
+        untracked(noteQuestions);
       }).catch(error => console.warn("[FormDock] Failed to read requests", error)).finally(() => {
         if (ticket === sequence) reading = false;
       });
     };
-    let permissionSequence = 0;
-    const readPermissions = () => {
-      const ticket = ++permissionSequence;
-      if (ids().size < 2) return;
-      void opencodeClient.listPendingPermissions({ directories: [directory] }).then(all => {
-        if (current() && ticket === permissionSequence) children.set({ owner, items: all.filter(item => item.sessionID !== id && ids().has(item.sessionID)) });
-      }).catch(error => console.warn("[PermissionDock] Failed to read child permissions", error));
-    };
-    refreshPermissions = readPermissions;
     refresh = read;
     const stream = untracked(() => createEventPipeline({
-      sdk: opencodeClient.getScopedSdkClient(directory), transport: "sse", onReconnect: () => { read(); readPermissions(); },
+      sdk: opencodeClient.getScopedSdkClient(directory), transport: "sse", onReconnect: () => { read(); refreshPermissions(); },
       onEvents: (source, events) => {
         if (!current()) return;
+        const { id } = untracked(scope);
+        const tree = untracked(ids);
         // Tool events can carry the server home rather than the session directory.
         // Route known sessions by tree membership; location-wide forms still need the directory.
         const local = source === GLOBAL_EVENT_DIRECTORY || source === directory;
+        const noted = new Set([...useRecoverableQuestionsStore.getState().seen.values()].flatMap(item => item.directory === directory ? [item.sessionID] : []));
         const own = events.filter(event => {
           const target = syncEventSessionID(event);
-          return target && (target === globalId ? local : ids().has(target));
+          return target && (target === globalId ? local : tree.has(target) || noted.has(target));
         });
-        if (own.some(event => (event.type === "permission.asked" || event.type === "permission.replied") && event.properties.sessionID !== id)) readPermissions();
+        if (own.some(event => (event.type === "permission.asked" || event.type === "permission.replied") && event.properties.sessionID !== id)) refreshPermissions();
         applyRecoverableQuestionEvents(directory, own);
-        // Apply the same ordered upsert/removal as the directory reducer, even if a list read is in flight.
-        for (const event of own) {
+        let changed = false;
+        for (const event of events) {
           if (event.type !== "form.created" && event.type !== "form.settled") continue;
+          const sessionId = syncEventSessionID(event);
+          if (!sessionId || (sessionId === globalId && !local)) continue;
+          changed = true;
           const created = event.type === "form.created" ? event.properties.form : undefined;
           const formId = event.type === "form.settled" ? event.properties.formID : event.properties.form.id;
-          const sessionId = syncEventSessionID(event);
-          const previous = snapshot();
+          const previous = untracked(snapshot);
           const next = (previous?.owner === owner ? previous.forms : []).filter(f => f.id !== formId || f.sessionID !== sessionId);
           if (created) next.push(created);
           snapshot.set({ owner, forms: next.sort(byId) });
         }
         // A normal event already carries the complete delta. Only invalidate a list racing that delta.
-        if (reading && own.some(event => event.type === "form.created" || event.type === "form.settled")) read();
+        if (reading && changed) read();
       },
     }));
     untracked(read);
-    untracked(readPermissions);
-    cleanup(() => { active = false; refreshPermissions = () => {}; refresh = () => {}; stream.cleanup(); });
+    cleanup(() => { active = false; refresh = () => {}; stream.cleanup(); });
   });
-  let lastTree = "";
-  let lastOwner: ReturnType<typeof scope> | undefined;
   effect(() => {
-    const key = JSON.stringify([...ids()]);
-    if (lastOwner === scope() && lastTree !== key) untracked(() => { refresh(); refreshPermissions(); });
-    lastOwner = scope();
-    lastTree = key;
+    const owner = scope();
+    const { id, directory } = owner;
+    if (!id || !directory) return;
+    let active = true;
+    let sequence = 0;
+    refreshPermissions = () => {
+      const ticket = ++sequence;
+      if (untracked(ids).size < 2) return;
+      void opencodeClient.listPendingPermissions({ directories: [directory] }).then(all => {
+        if (active && owner.current() && untracked(scope) === owner && ticket === sequence) children.set({ owner, items: all.filter(item => item.sessionID !== id && untracked(ids).has(item.sessionID)) });
+      }).catch(error => console.warn("[PermissionDock] Failed to read child permissions", error));
+    };
+    cleanup(() => { active = false; refreshPermissions = () => {}; });
+  });
+  effect(() => {
+    scope();
+    ids();
+    untracked(() => { noteQuestions(); refreshPermissions(); });
   });
   const settle = async (id: string, formId: string, answer?: Parameters<NonNullable<FormDockProps["replyToForm"]>>[2]) => {
     const owner = scope();
+    const listed = place();
     const valid = () => owner === scope() && owner.current() && forms().some(form => form.sessionID === id && form.id === formId);
     if (!valid()) throw new Error("This form is no longer active");
-    const remove = () => snapshot.update(value => value?.owner === owner ? { owner, forms: value.forms.filter(form => form.id !== formId) } : value);
+    const remove = () => snapshot.update(value => value && value.owner === listed ? { owner: listed, forms: value.forms.filter(form => form.id !== formId) } : value);
     try {
       const sent = !answer || id === globalId ? undefined : id === owner.id
         ? await (prepare()?.(id, owner.directory) ?? prepareChild(id, owner.directory, owner.key))
@@ -183,7 +207,7 @@ export function liveForms(session: () => string | null, location: () => string, 
       else noteLocalFormCancelled(id, formId);
       remove();
     } catch (error) {
-      if (valid() && isFormRequestNotFoundError(error)) { remove(); refresh(); }
+      if (owner.current() && isFormRequestNotFoundError(error)) { remove(); if (valid()) refresh(); }
       throw error;
     }
   };
