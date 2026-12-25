@@ -58,7 +58,8 @@ export const SessionReplyOptions: React.FC<SessionReplyOptionsProps> = React.mem
     try {
       await patchSessionMetadata(sessionId, undefined, (metadata) => {
         const namespace = isRecord(metadata.openchamber) ? metadata.openchamber : {};
-        const nextAssist = { ...(isRecord(namespace.assist) ? namespace.assist : {}) };
+        const currentAssist = isRecord(namespace.assist) ? namespace.assist : {};
+        const nextAssist = { ...currentAssist };
         delete nextAssist.suggestion;
         delete nextAssist.replies;
         delete nextAssist.quote;
