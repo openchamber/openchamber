@@ -12,6 +12,8 @@ export type ToastButton = { label: string; onClick: () => void };
 export type ToastOptions = {
   id?: string;
   description?: string;
+  body?: () => JSX.Element;
+  pinned?: boolean;
   icon?: JSX.Element;
   action?: ToastButton;
   cancel?: ToastButton;
@@ -25,6 +27,8 @@ export type ToastContent = {
   kind: ToastKind;
   title: string;
   description?: string;
+  body?: () => JSX.Element;
+  pinned?: boolean;
   icon?: JSX.Element;
   action?: ToastButton;
   cancel?: ToastButton;
@@ -138,6 +142,8 @@ function show(kind: ToastKind, title: string, options: ToastOptions = {}, timed 
       kind,
       title,
       description: options.description,
+      body: options.body,
+      pinned: options.pinned,
       icon: options.icon,
       action: options.action,
       cancel: options.cancel,

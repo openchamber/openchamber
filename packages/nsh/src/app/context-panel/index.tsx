@@ -53,7 +53,7 @@ import { BrowserPanel } from "../browser";
 import { otherSideReserved } from "../other-side-zone";
 import { ChatSurface } from "./chat-surface";
 import { modeLabel, modeTabs, tabTexts } from "./panel-state";
-import { ContextSurface, NotesSurface } from "./surfaces";
+import { ContextSurface, holdKnowledgeRecordings, NotesSurface } from "./surfaces";
 import { BranchPullTab } from "./branch-pull-tab";
 import { TrackerTab } from "./tracker-tab";
 import { BrowserTabIcon, browserFaviconFor, ChatTabIcon, GuestTabIcon, TrackerTabIcon } from "./tab-icons";
@@ -140,6 +140,7 @@ export function ContextPanelScreen(props: ContextPanelScreenProps) {
     return panel ? getZoneView(panel, zone()) : CLOSED_ZONE_VIEW;
   });
   const isOpen = () => Boolean(!props.detached && zoneView().isOpen && storedActiveTab()) && !(zone() === "bottom" && chatCovered());
+  holdKnowledgeRecordings(() => isOpen() && zoneOfMode(placement() ?? {}, "notes") === zone() && tabs().some((tab) => tab.mode === "notes"));
   let shownId: string | null = null;
   const activeTab = memo(() => {
     const tab = storedActiveTab();

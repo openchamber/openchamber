@@ -2,7 +2,10 @@ import { effect, signal, Text, untracked, View } from "nsh";
 import { Button } from "nsh/base";
 import type { ViewRef } from "nsh";
 import type { CommentImagePaste } from "@/components/comments/useCommentImagePaste";
+import { appendInlineText } from "@/components/chat/composer/text";
+import { attachSelectionCommentEditor, deliverSelectionCommentText } from "@/components/chat/message/selectionCommentDictation";
 
+import { fieldDictating } from "../lib/dictation/field-recording";
 import { t } from "../lib/i18n";
 import { cx } from "./class-names";
 import { CommentTextEditor } from "./comment-text-editor";
@@ -33,18 +36,12 @@ export const commentSendRow = (dictating: boolean, stacked: boolean): string => 
   return dictating ? "row-start-2" : "row-start-1";
 };
 
-const appendText = (current: string, text: string) => {
-  const addition = text.trim();
-  if (!addition) return current;
-  if (!current) return addition;
-  return /\s$/.test(current) ? `${current}${addition}` : `${current} ${addition}`;
-};
-
 const GLASS = `bg-oc-glass-popover backdrop-blur-[22px] dark:backdrop-blur-[26px] ${FLOATING_SHADOW}`;
 
 export function SelectionCommentInput(props: SelectionCommentInputProps) {
   const wraps = signal(false);
   let box: ViewRef | null = null;
+  let pressingDictation = false;
   const part = (name: string) => (props.testID ? `${props.testID}-${name}` : undefined);
 
   effect(() => {
@@ -52,31 +49,30 @@ export function SelectionCommentInput(props: SelectionCommentInputProps) {
   });
 
   effect(() => {
-    const attach = props.attachEditor;
+    const attach = props.attachEditor ?? attachSelectionCommentEditor;
     const key = props.fieldKey;
-    if (!attach) return;
     return untracked(() =>
       attach(key, (text) => {
-        props.onChange(appendText(props.value, text));
+        props.onChange(appendInlineText(props.value, text));
       }),
     );
   });
 
+  const recording = fieldDictating(() => props.fieldKey);
+  const dictating = () => props.dictating ?? recording();
+
   effect(() => {
-    const fieldLayout = `${props.value}${String(props.dictating === true)}${String(wraps())}`;
+    const fieldLayout = `${props.value}${String(dictating())}${String(wraps())}`;
     if (fieldLayout) untracked(() => box?.animateLayout({ type: "spring", springDamping: 1, duration: 294 }));
   });
 
   const hasText = () => props.value.trim() !== "";
-  const dictating = () => props.dictating === true;
   const stacked = () => wraps() && props.value !== "";
   const attach = () => {
     if (!dictating()) props.onSubmit();
   };
-  const transcript = (text: string) => {
-    if (props.onTranscript) props.onTranscript(text);
-    else props.onChange(appendText(props.value, text));
-  };
+  const releaseDictation = () => setTimeout(() => { pressingDictation = false; }, 0);
+  const transcriptOf = (key: string) => (text: string) => deliverSelectionCommentText(key, text);
 
   return (
     <View
@@ -122,12 +118,16 @@ export function SelectionCommentInput(props: SelectionCommentInputProps) {
             onSubmit={attach}
             onCancel={props.onCancel}
             enterSubmits
+            holdsFocus={() => pressingDictation}
             imagePaste={props.imagePaste}
             placeholder={t("chat.textSelection.comment.placeholder")}
             className="py-1.5 text-sm leading-5 text-foreground"
           />
         </View>
         <View
+          onTouchStartCapture={() => { pressingDictation = true; }}
+          onTouchEndCapture={releaseDictation}
+          onTouchCancelCapture={releaseDictation}
           class={cx(
             "mb-0.5 min-w-0 flex-row items-center gap-1",
             dictating() ? "col-span-full row-start-1 min-h-8" : cx("col-start-2", stacked() ? "row-start-2" : "row-start-1"),
@@ -137,7 +137,8 @@ export function SelectionCommentInput(props: SelectionCommentInputProps) {
             fieldKey={props.fieldKey}
             panelKey={props.fieldKey}
             showFailureToast={false}
-            onTranscript={transcript}
+            onTranscript={props.onTranscript ?? transcriptOf(props.fieldKey)}
+            statusClassName="me-auto"
             buttonClassName="size-8 items-center justify-center rounded-full hover:bg-interactive-hover"
           />
         </View>

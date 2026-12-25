@@ -1,9 +1,10 @@
-import { cleanup, computed, effect, inputModality, keymap, platform, signal, Text, untracked, View } from "nsh";
+import { cleanup, computed, effect, inputModality, keymap, signal, Text, untracked, View } from "nsh";
 import type { GestureResponderEvent } from "nsh";
 import type { DictationStatusActions, FieldRecording, FieldRecordingView } from "@/lib/dictation/fieldDictation";
 import { useConfigStore } from "@/stores/useConfigStore";
 
 import { isDictationCaptureSupported } from "../lib/dictation/capture-support";
+import { fieldRecording, startFieldDictation } from "../lib/dictation/field-recording";
 import { t } from "../lib/i18n";
 import { select } from "../state/bind";
 import { DictationStatusControls } from "./dictation-status-controls";
@@ -18,6 +19,7 @@ export type InlineDictationButtonProps = {
   disabled?: boolean;
   buttonClassName: string;
   iconClassName?: string;
+  statusClassName?: string;
   supported?: boolean;
   recording?: { view: FieldRecordingView; actions: DictationStatusActions | null };
   startFieldDictation?: (target: Pick<FieldRecording, "fieldKey" | "panelKey" | "insert" | "showFailureToast">) => void;
@@ -110,7 +112,7 @@ function StartButton(props: InlineDictationButtonProps) {
           }
           if (props.disabled) return;
           reason.set(null);
-          props.startFieldDictation?.({
+          (props.startFieldDictation ?? startFieldDictation)({
             fieldKey: props.fieldKey,
             panelKey: props.panelKey,
             insert: props.onTranscript,
@@ -126,23 +128,27 @@ function StartButton(props: InlineDictationButtonProps) {
 
 export function InlineDictationButton(props: InlineDictationButtonProps) {
   const dictationEnabled = select(useConfigStore, (state) => state.dictationEnabled);
-  const supported = () => props.supported ?? ((platform.os !== "macos" || Boolean(props.startFieldDictation)) && isDictationCaptureSupported());
+  const supported = () => props.supported ?? isDictationCaptureSupported();
+  const own = fieldRecording(() => props.fieldKey);
+  const recording = () => props.recording ?? own();
   const mode = computed(() => {
-    if (!supported() || (!dictationEnabled() && !props.recording)) return "hidden";
-    return props.recording && props.recording.view.status !== "idle" ? "status" : "start";
+    if (!supported() || (!dictationEnabled() && !recording())) return "hidden";
+    const status = recording()?.view.status ?? "idle";
+    return status === "idle" ? "start" : "status";
   });
 
   return () => {
     if (mode() === "hidden") return null;
     if (mode() === "status") {
-      const initial = untracked(() => props.recording);
+      const initial = untracked(recording);
       if (!initial) return null;
       return (
         <DictationStatusControls
-          view={props.recording?.view ?? initial.view}
-          actions={props.recording?.actions ?? null}
+          view={recording()?.view ?? initial.view}
+          actions={recording()?.actions ?? null}
           buttonClassName={props.buttonClassName}
           iconClassName={props.iconClassName ?? "h-4 w-4"}
+          statusClassName={props.statusClassName}
         />
       );
     }

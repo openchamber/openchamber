@@ -2,9 +2,11 @@ import { useMemo } from "react";
 
 import { useMachineHubProject } from "@/components/layout/useMachineHubProject";
 import { derivePartsLabel, deriveUserSnippet, formatMessagePreviewTime } from "@/components/layout/rawMessagePreview";
+import { knowledgePanelKey } from "@/hooks/useKnowledgeDraft";
 import { useProjectContextOwner } from "@/hooks/useProjectContextOwner";
 import { CHAT_DRAFT_PROJECT_ID } from "@/lib/chatDirectories";
 import { formatDirectoryName } from "@/lib/directoryDisplay";
+import { useFieldPanelOpen } from "@/lib/dictation/fieldDictation";
 import { nodeIdOfLocation } from "@/lib/locations/location";
 import { formatDateTimeForPreference } from "@/lib/timeFormat";
 import { useViewedNodePlan } from "@/lib/viewedNodePlan";
@@ -17,7 +19,7 @@ import { useSessionUIStore } from "@/sync/session-ui-store";
 import { useSessions } from "@/sync/sync-context";
 
 import { t } from "../../lib/i18n";
-import { select } from "../../state/bind";
+import { memo, select } from "../../state/bind";
 import { readableServer } from "../../state/connection-bridge";
 import { useHook } from "../../state/hooks/use-hook";
 import { useInContextPanelHeader } from "../../ui/context-panel-header-slot";
@@ -84,6 +86,15 @@ export function useKnowledgeOwner() {
     const canCreateWorktree = Boolean(projectRef && projectRef.id !== CHAT_DRAFT_PROJECT_ID
       && executionDirectory && gitDirectories.get(executionDirectory)?.isGitRepo);
     return { projectRef, executionDirectory: executionDirectory ?? undefined, projectLabel, canCreateWorktree, plan };
+  });
+}
+
+export function holdKnowledgeRecordings(open: () => boolean, owner = useKnowledgeOwner()): void {
+  const path = memo(() => owner().projectRef?.path ?? null);
+  const shown = memo(open);
+  useHook(() => {
+    const project = path();
+    useFieldPanelOpen(project === null ? null : knowledgePanelKey(project), shown());
   });
 }
 

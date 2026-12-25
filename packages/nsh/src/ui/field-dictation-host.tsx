@@ -14,12 +14,34 @@ export type FieldDictationHostProps = {
   testID?: string;
 };
 
-function FailureNotice(props: {
-  error: string | null;
-  actions: FieldRecordingActions;
-  hasPartial: boolean;
-  testID?: string;
-}) {
+type FailureActionsProps = { actions: FieldRecordingActions; hasPartial: boolean; testID?: string };
+
+export function FailureActions(props: FailureActionsProps) {
+  const part = (name: string) => props.testID ? `${props.testID}-${name}` : undefined;
+  return (
+    <View testID={part("actions")} class="mt-2 flex-row flex-wrap gap-1">
+      <Button
+        testID={part("recover")}
+        variant="ghost"
+        size="xs"
+        label={t(props.hasPartial ? "chat.dictation.insert" : "chat.dictation.discard")}
+        onPress={() => {
+          if (props.hasPartial) props.actions.acceptPartialTranscript();
+          else props.actions.discardFailedDictation();
+        }}
+      />
+      <Button
+        testID={part("retry")}
+        variant="outline"
+        size="xs"
+        label={t("chat.dictation.retry")}
+        onPress={() => void props.actions.retryFailedDictation()}
+      />
+    </View>
+  );
+}
+
+function FailureNotice(props: FailureActionsProps & { error: string | null }) {
   const part = (name: string) => props.testID ? `${props.testID}-${name}` : undefined;
   return (
     <View testID={props.testID} accessibilityLiveRegion="polite">
@@ -28,25 +50,7 @@ function FailureNotice(props: {
       </View>
       <View testID={part("description")} class="text-muted-foreground text-[12.5px] leading-[18px]">
         {props.error ? <Text>{props.error}</Text> : null}
-        <View testID={part("actions")} class="mt-2 flex-row flex-wrap gap-1">
-          <Button
-            testID={part("recover")}
-            variant="ghost"
-            size="xs"
-            label={t(props.hasPartial ? "chat.dictation.insert" : "chat.dictation.discard")}
-            onPress={() => {
-              if (props.hasPartial) props.actions.acceptPartialTranscript();
-              else props.actions.discardFailedDictation();
-            }}
-          />
-          <Button
-            testID={part("retry")}
-            variant="outline"
-            size="xs"
-            label={t("chat.dictation.retry")}
-            onPress={() => void props.actions.retryFailedDictation()}
-          />
-        </View>
+        <FailureActions testID={props.testID} actions={props.actions} hasPartial={props.hasPartial} />
       </View>
     </View>
   );

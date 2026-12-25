@@ -20,6 +20,7 @@ export type DictationStatusControlsProps = {
   actions: DictationStatusActions | null | undefined;
   buttonClassName: string;
   iconClassName?: string;
+  statusClassName?: string;
   testID?: string;
 };
 
@@ -48,7 +49,7 @@ export function DictationStatusControls(props: DictationStatusControlsProps) {
   );
 
   const uploading = () => (
-    <View testID={part("status")} class={cx("min-w-0 flex-row items-center gap-1.5 text-muted-foreground", META)} accessibilityLiveRegion="polite">
+    <View testID={part("status")} class={cx("min-w-0 flex-row items-center gap-1.5 text-muted-foreground", META, props.statusClassName)} accessibilityLiveRegion="polite">
       <Icon name="loader-4" class={cx(iconClass(), "shrink-0 animate-spin")} />
       <Text class="truncate whitespace-nowrap">{t("chat.dictation.processing")}</Text>
     </View>
@@ -62,7 +63,7 @@ export function DictationStatusControls(props: DictationStatusControlsProps) {
           testID={part("status")}
           accessibilityLabel={t("chat.dictation.listening")}
           accessibilityLiveRegion="polite"
-          class="min-w-0 flex-row items-center gap-1.5"
+          class={cx("min-w-0 flex-row items-center gap-1.5", props.statusClassName)}
         >
           <View class="relative size-1.5 shrink-0" accessibilityElementsHidden>
             <View testID={part("dot")} class={cx("relative size-1.5 rounded-full bg-status-error", blink() && "opacity-40")} />
@@ -98,7 +99,7 @@ export function DictationStatusControls(props: DictationStatusControlsProps) {
         <Text
           testID={part("status")}
           accessibilityLiveRegion="polite"
-          class={cx("min-w-0 truncate whitespace-nowrap text-status-error-text", META)}
+          class={cx("min-w-0 truncate whitespace-nowrap text-status-error-text", META, props.statusClassName)}
           tooltip={rowTooltip(props.view.error)}
         >
           {t("chat.dictation.failed")}

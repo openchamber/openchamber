@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
-import { borrowModels, dictate, dictateAloud, keepModels } from "./dictate.mjs";
+import { borrowModels, dictate, dictateAloud, dictateInFields, keepModels } from "./dictate.mjs";
 import { DrivenApp, named, pause, says, stopAll } from "./drive.mjs";
 import { pasteFiles } from "./paste-files.mjs";
 
@@ -67,6 +67,7 @@ if (app && args.includes("--microphone")) {
   await path("open and switch", async () => {
     for (const chat of [CHATS[0], CHATS[1], CHATS[2], CHATS[0]]) await open(chat);
   });
+  await path("dictate into a note, a todo and a comment", () => dictateInFields(app, out));
   await path("scroll", scroll);
   if (model) await path("send and reply with a tool", send);
   await path("settings", async () => {

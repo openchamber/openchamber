@@ -3,7 +3,9 @@ import type { JSX, ViewRef } from "nsh";
 import { Input, Popover } from "nsh/base";
 
 import { appendInlineText } from "@/components/chat/composer/text";
+import { discardFieldDictations } from "@/lib/dictation/fieldDictation";
 
+import { fieldDictating } from "../lib/dictation/field-recording";
 import { t } from "../lib/i18n";
 import { cx } from "./class-names";
 import { FLOATING_SHADOW } from "./elevation";
@@ -46,7 +48,8 @@ export function ChatQuoteMarkPopover(props: ChatQuoteMarkPopoverProps) {
   const draft = signal(untracked(() => props.comment));
   const focused = signal(false);
   const fieldKey = untracked(() => props.fieldKey ?? `chat-quote-comment:${++fieldCounter}`);
-  const dictating = () => props.dictating ?? false;
+  const recording = fieldDictating(() => fieldKey);
+  const dictating = () => props.dictating ?? recording();
   const stacked = () => props.stacked ?? false;
   const part = (name: string) => (props.testID ? `${props.testID}-${name}` : undefined);
 
@@ -54,6 +57,10 @@ export function ChatQuoteMarkPopover(props: ChatQuoteMarkPopoverProps) {
     if (!props.editing) return;
     const comment = props.comment;
     untracked(() => draft.set(comment));
+  });
+
+  effect(() => {
+    if (props.editing) return () => discardFieldDictations(fieldKey);
   });
 
   const save = () => {
@@ -87,6 +94,7 @@ export function ChatQuoteMarkPopover(props: ChatQuoteMarkPopoverProps) {
         {dictating() ? (
           <View class="min-h-8 w-full flex-row items-center gap-1">
             <InlineDictationButton
+              statusClassName="me-auto"
               fieldKey={fieldKey}
               panelKey={fieldKey}
               showFailureToast={false}

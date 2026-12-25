@@ -71,7 +71,10 @@ function storedDraft(props: { projectPath: string; draftKind: KnowledgeDraftKind
     get panelKey() {
       return knowledgePanelKey(props.projectPath);
     },
-    append: (change) => appendKnowledgeDraft(untracked(stored).identity, change),
+    get append() {
+      const { identity } = stored();
+      return (change: (current: string) => string) => appendKnowledgeDraft(identity, change);
+    },
   };
 }
 
@@ -84,6 +87,9 @@ export function KnowledgeComposer(props: KnowledgeComposerProps) {
   const disabled = () => props.disabled ?? false;
 
   const normalize = (value: string) => (multiline() ? value : value.replace(/\r?\n/g, " ")).slice(0, props.maxLength);
+
+  const transcriptInto = (append: KnowledgeDraft["append"]) => (spoken: string) =>
+    append((current) => normalize(current.trim() ? `${current.trimEnd()} ${spoken}` : spoken));
 
   const submit = async () => {
     const trimmed = draft().text.trim();
@@ -173,7 +179,7 @@ export function KnowledgeComposer(props: KnowledgeComposerProps) {
           testID={part(props.testID, "dictation")}
           fieldKey={draft().fieldKey}
           panelKey={draft().panelKey}
-          onTranscript={(spoken: string) => draft().append((current) => normalize(current.trim() ? `${current.trimEnd()} ${spoken}` : spoken))}
+          onTranscript={transcriptInto(draft().append)}
           disabled={disabled()}
           buttonClassName={phoneSurface() ? KNOWLEDGE_PHONE_ICON_BUTTON_CLASS : KNOWLEDGE_ICON_BUTTON_CLASS}
         />

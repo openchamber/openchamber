@@ -24,7 +24,7 @@ function dictionaryOf(target: string): I18nDictionary {
 
 const chooseLocale = (next: I18nContextValue["locale"]) => setLocale(next);
 
-const contextValue = computed<I18nContextValue>(() => {
+export const i18nContextValue = computed<I18nContextValue>(() => {
   const current = locale();
   const dictionary = dictionaryOf(current);
   return {
@@ -38,7 +38,7 @@ const contextValue = computed<I18nContextValue>(() => {
 });
 
 export function bridgeI18n(): void {
-  provideToEveryHook(provide(I18nContext, contextValue));
+  provideToEveryHook(provide(I18nContext, i18nContextValue));
   effect(() => {
     const current = locale();
     const dictionary = dictionaryOf(current);

@@ -36,7 +36,7 @@ import type { MobileFilesAPI, MobileFilesSurfaceProps } from "../../ui/mobile-fi
 import { NodePlanView } from "../../ui/node-plan-view";
 import { planSendHost } from "../../ui/plan-send";
 import { SavedPlanView } from "../../ui/saved-plan-view";
-import { useKnowledgeOwner } from "../context-panel/surfaces";
+import { holdKnowledgeRecordings, useKnowledgeOwner } from "../context-panel/surfaces";
 import { LiveScheduledTasksView } from "../scheduled-tasks/scheduled-tasks-page";
 import { ProjectPicker, WorktreeCreator } from "../projects/lazy-dialogs";
 import { MobileProjectEditHost } from "../projects/mobile-project-edit-host";
@@ -257,6 +257,7 @@ export function MobileShellView(props: MobileShellViewProps) {
   </MobileFullscreenSurface>;
 
   const knowledge = useKnowledgeOwner();
+  holdKnowledgeRecordings(workspaceOpen, knowledge);
   const drawer = () => {
     const request = changes();
     return <ErrorBoundary><MobileWorkspaceDrawer testID={id("workspace")} open={workspaceOpen()} onClose={() => workspaceOpen.set(false)}

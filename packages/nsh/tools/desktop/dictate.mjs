@@ -69,6 +69,57 @@ export async function dictate(app, out) {
   }
 }
 
+const middleOf = (element) => element.frame[1] + element.frame[3] / 2;
+const isComposer = (element) => element.label?.startsWith("Plan, build, or ask");
+
+async function dictateInto(app, out, target, picture, seconds) {
+  const typed = await app.find(target, { what: `The ${picture} field` });
+  const beside = (label) => (element) => named(label)(element) && element.window === typed.window && Math.abs(middleOf(element) - middleOf(typed)) < 60
+    && element.frame[0] > typed.frame[0];
+  await app.click(await app.find(beside("Start dictation"), { what: `The microphone of the ${picture} field` }));
+  await pause((seconds + 1) * 1000);
+  await app.picture(join(out, `${picture}-recording.jpg`));
+  await app.click(await app.find(beside("Insert transcript"), { what: `Insert transcript of the ${picture} field` }));
+  const written = await app.find((element) => target(element) && element.value?.trim(), { timeout: 120_000, what: `The dictated text in the ${picture} field` });
+  await app.picture(join(out, `${picture}-inserted.jpg`));
+  if (!HEARD.test(written.value)) throw new Error(`The ${picture} field got "${written.value}", not "${SENTENCE}"`);
+  return written;
+}
+
+export async function dictateInFields(app, out) {
+  const { samples, seconds } = await record(out);
+  const clear = async (written) => {
+    await app.click(written);
+    await app.key("a", ["cmd"]);
+    await app.key("Backspace");
+  };
+  try {
+    await app.ask({ do: "microphone", samples });
+    const panel = named("Project knowledge");
+    await app.click(await app.find(panel, { what: "Project knowledge in the rail" }));
+    await clear(await dictateInto(app, out, (element) => field(element) && element.label === "Capture context, reminders, or links", "note", seconds));
+    await app.click(await app.find((element) => element.role !== "AXStaticText" && element.label?.startsWith("Todo"), { what: "The Todo tab" }));
+    await clear(await dictateInto(app, out, (element) => field(element) && element.label === "Add a todo", "todo", seconds));
+    await app.click(await app.find(panel));
+    await pause(1000);
+    const text = (element) => element.role === "AXStaticText" && says(element, "The parser still reads");
+    await app.find(text, { what: "An answer to comment on" });
+    const { windows } = await app.ask({ do: "state" });
+    const offCentre = (element) => {
+      const { frame } = windows.find(({ number }) => number === element.window);
+      return Math.abs(middleOf(element) - frame[1] - frame[3] / 2);
+    };
+    const [answer] = (await app.elements()).filter(text).sort((one, other) => offCentre(one) - offCentre(other));
+    const [x, y, , height] = answer.frame;
+    await app.ask({ do: "click", window: answer.window, x: x + 45, y: y + height - 10, count: 2 });
+    await app.click(await app.find(named("Comment"), { what: "Comment over the selected word" }));
+    await dictateInto(app, out, (element) => field(element) && !isComposer(element), "comment", seconds);
+    await app.key("Escape");
+  } finally {
+    await app.ask({ do: "microphone" });
+  }
+}
+
 export async function dictateAloud(app, out) {
   await record(out);
   await app.click(await app.find(start, { what: "Start dictation" }));

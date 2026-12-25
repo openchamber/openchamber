@@ -2,6 +2,7 @@ import { cleanup, computed, effect, List, untracked, View } from "nsh";
 import type { ListRef, ViewRef } from "nsh";
 
 import { liveSelectionMenuProps } from "./live-selection";
+import { selectionCommentDictation } from "../lib/dictation/selection-comment-dictation";
 import { TextSelectionMenu } from "../ui/text-selection-menu";
 
 import { ChatHistoryHeader } from "../ui/chat-history-header";
@@ -42,6 +43,7 @@ export function Transcript(props: TranscriptProps) {
     reportGeometry, view, stickyPrompts, initialScrollAtEnd, keepsEnd, onScroll, history, nearStart, wheel, drag, takeViewport,
     startPadding, endPadding, motions, gapBelow, gutterClass, gutterStyle, leftOut, rowWidth, cells,
   } = scroll;
+  const commentDictation = selection ? selectionCommentDictation() : undefined;
   const drawRow = (row: () => Row) => drawByKind(row, (as) =>
     as(asUser, (r) => (
       <UserRow
@@ -117,6 +119,7 @@ export function Transcript(props: TranscriptProps) {
         {...liveSelectionMenuProps(() => store.session()?.id ?? null, () => store.session()?.directory || null)}
         selectionActions={guests.actions()}
         runSelectionAction={guests.run}
+        commentDictation={commentDictation}
         containerRef={viewport}
         readingKey={selection.answer() ?? ""}
         textSelection={selection.driver}
