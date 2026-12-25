@@ -93,6 +93,18 @@ const setup = async ({ machines, nodes = [], reach = {}, dataDir, addNode, conne
 const stateOf = (views, serverId) => views.find((view) => view.serverId === serverId)?.state;
 
 describe('createAccountMachines', () => {
+  it('goes on with a list of known machines that was cut short, and says so', async () => {
+    const dataDir = await freshDir();
+    await fs.writeFile(path.join(dataDir, 'account-machines.json'), '{"seen":["serv');
+    const { state, access } = await setup({ dataDir });
+
+    await access.connectNow('server-other');
+
+    expect(state.added).toHaveLength(1);
+    expect(state.warnings).toEqual([expect.stringContaining('unreadable')]);
+    expect(JSON.parse(await fs.readFile(path.join(dataDir, 'account-machines.json'), 'utf8')).seen).toContain('server-a');
+  });
+
   it('adds an online server machine missing from the registry once and reports it connected', async () => {
     const { state, access } = await setup();
 
