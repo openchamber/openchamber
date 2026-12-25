@@ -1,5 +1,5 @@
 import { expectReactBox } from "../helpers/react-box";
-import { describe, expect, test } from "nsh/test";
+import { describe, expect, open, test } from "nsh/test";
 import type { App } from "nsh/test";
 
 import {
@@ -102,6 +102,14 @@ describe("new badge and availability", () => {
     expect(app.count("id:settings-section-new-badge-vscode")).toBe(0);
     expect(app.count("id:settings-section-new-badge-outside")).toBe(0);
     expect(app.count("id:settings-section-new-badge-known")).toBe(0);
+  });
+
+  test("a badge appears when a new setting comes into a row that is already shown", async () => {
+    const app = await open("./settings-new-badge-app.tsx", {});
+    const badges = () => ["direct", "row-new", "known-new", "new-new"].filter((id) => app.count(`id:${id}`) > 0);
+    expect(badges()).toEqual(["new-new"]);
+    await app.press("id:change");
+    expect(badges()).toEqual(["direct", "row-new", "new-new"]);
   });
 
   test("an anchor gate renders its control only where the anchor is available", async () => {
