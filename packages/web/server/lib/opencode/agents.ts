@@ -11,6 +11,7 @@ import {
   readConfigLayers,
   writeConfig,
   getJsonEntrySource,
+  throwIfLayerError,
 } from './config-files.js';
 import {
   parseMdFile,
@@ -473,11 +474,17 @@ function deleteAgent(agentName: string, workingDirectory: string | null, scope?:
   }
 
   if (requestedScope === AGENT_SCOPE.USER) {
-    const userJsonPath = layers.paths.customPath || layers.paths.userPath;
-    const userJsonConfig = layers.paths.customPath ? layers.customConfig : layers.userConfig;
-    if (userJsonPath && deleteSectionEntry(userJsonConfig, 'agents', agentName)) {
-      writeConfig(userJsonConfig, userJsonPath);
-      console.log(`Removed user-level agent from opencode.json: ${agentName}`);
+    const userLayers = [
+      { filePath: layers.paths.customPath, config: layers.customConfig },
+      { filePath: layers.paths.userOverridePath, config: layers.userOverrideConfig },
+      { filePath: layers.paths.userPath, config: layers.userConfig },
+    ];
+    for (const { filePath, config } of userLayers) {
+      if (!filePath) continue;
+      throwIfLayerError(layers, filePath);
+      if (!deleteSectionEntry(config, 'agents', agentName)) continue;
+      writeConfig(config, filePath);
+      console.log(`Removed user-level agent from ${path.basename(filePath)}: ${agentName}`);
       return;
     }
     throw new Error(`User agent ${agentName} not found`);

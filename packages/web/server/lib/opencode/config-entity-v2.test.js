@@ -303,6 +303,22 @@ describe('entity modules speak OpenCode 2 shapes', () => {
     }
   });
 
+  it('deletes a user agent from whichever global file defines it', () => {
+    const configDir = path.join(process.env.XDG_CONFIG_HOME, 'opencode');
+    const files = ['opencode.json', 'opencode.jsonc'].map((name) => path.join(configDir, name));
+    fs.mkdirSync(configDir, { recursive: true });
+    try {
+      fs.writeFileSync(files[0], '{ "agents": { "first": { "mode": "all" } } }');
+      fs.writeFileSync(files[1], '{ "agents": { "second": { "mode": "all" } } }');
+      deleteAgent('second', projectDir, 'user');
+      deleteAgent('first', projectDir, 'user');
+      expect(() => deleteAgent('second', projectDir, 'user')).toThrow('User agent second not found');
+      for (const file of files) expect(fs.readFileSync(file, 'utf8')).not.toMatch(/first|second/);
+    } finally {
+      for (const file of files) fs.rmSync(file, { force: true });
+    }
+  });
+
   it('finds, edits and removes a provider from a global opencode.jsonc next to opencode.json in place', () => {
     const configDir = path.join(process.env.XDG_CONFIG_HOME, 'opencode');
     const jsonPath = path.join(configDir, 'opencode.json');
