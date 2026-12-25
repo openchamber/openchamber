@@ -152,6 +152,16 @@ describe('built-in extension settings', () => {
     expect(container.textContent).toContain('Third-party');
   });
 
+  test('an extension without a service shows its granted notification permission', async () => {
+    catalog = [{ ...installed, integration: undefined, capabilities: { requested: ['notify'], granted: ['notify'] } }];
+    await render(<ExtensionsPage />);
+    const card = [...container.querySelectorAll('button')].find((entry) => entry.textContent?.includes('Third-party'));
+    if (!card) throw new Error('Missing extension');
+    await act(async () => { card.click(); });
+    expect(container.textContent).toContain('Permissions');
+    expect(container.textContent).toContain('Send you notifications');
+  });
+
   test('opens the Git source in the external browser', async () => {
     await render(<ExtensionsPage />);
     const trigger = [...container.querySelectorAll('button')].find((entry) => entry.textContent?.includes('Third-party'));

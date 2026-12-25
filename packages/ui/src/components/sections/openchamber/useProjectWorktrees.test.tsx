@@ -84,6 +84,25 @@ describe('Manage worktrees listing', () => {
     expect(host.textContent).toBe('retained');
   });
 
+  test('ignores a slow list of the previous project after switching projects', async () => {
+    const other = { id: 'other', path: '/other' };
+    const otherWorktree: WorktreeMetadata = { ...retained, name: 'other', label: 'other', path: '/other-tree', projectDirectory: '/other', branch: 'other' };
+    let finishFirst: (worktrees: WorktreeMetadata[]) => void = () => {};
+    const first = new Promise<WorktreeMetadata[]>((resolve) => { finishFirst = resolve; });
+    const listByProject = (target: { path: string }) => (target.path === project.path ? first : Promise.resolve([otherWorktree]));
+    const SwitchProbe = ({ target }: { target: typeof project }) => {
+      const { availableWorktrees } = useProjectWorktrees(target, true, 'sessions', listByProject);
+      return <div>{availableWorktrees.map((item) => <span key={item.path}>{item.branch}</span>)}</div>;
+    };
+
+    await act(async () => root.render(<SwitchProbe target={project} />));
+    await act(async () => root.render(<SwitchProbe target={other} />));
+    expect(host.textContent).toBe('other');
+
+    await act(async () => finishFirst([removed, retained]));
+    expect(host.textContent).toBe('other');
+  });
+
   test('keeps the previous list when a session-triggered refresh fails without a deletion', async () => {
     failListing = true;
     sessionsKey = 'after-archive';
