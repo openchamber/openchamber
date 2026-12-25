@@ -1,0 +1,684 @@
+diff --git a/crates/nsh-engine/src/lib.rs b/crates/nsh-engine/src/lib.rs
+index 5354418..da55bcd 100644
+--- a/crates/nsh-engine/src/lib.rs
++++ b/crates/nsh-engine/src/lib.rs
+@@ -435,14 +435,66 @@ pub enum BundleCode {
+ #[derive(Debug, Clone)]
+ pub struct StoredCode {
+     file: Arc<std::sync::Mutex<std::fs::File>>,
++    mapped: Option<&'static [u8]>,
+     offset: u64,
+     len: u64,
+ }
+ 
++/// `file` in memory for the life of the process. Its pages are the file's: the
++/// system drops and reads them as it needs, and they are no memory of the app.
++/// `None` where that does not work.
++#[cfg(target_os = "macos")]
++fn map_file(file: &std::fs::File, size: u64) -> Option<&'static [u8]> {
++    use std::{ffi::c_void, os::fd::AsRawFd};
++    unsafe extern "C" {
++        fn mmap(
++            at: *mut c_void,
++            len: usize,
++            prot: i32,
++            flags: i32,
++            fd: i32,
++            offset: i64,
++        ) -> *mut c_void;
++    }
++    const PROT_READ: i32 = 1;
++    const MAP_PRIVATE: i32 = 2;
++    let len = usize::try_from(size).ok().filter(|len| *len > 0)?;
++    // SAFETY: a new read-only mapping of an open file; MAP_FAILED is -1.
++    let at = unsafe {
++        mmap(
++            std::ptr::null_mut(),
++            len,
++            PROT_READ,
++            MAP_PRIVATE,
++            file.as_raw_fd(),
++            0,
++        )
++    };
++    if at as isize == -1 {
++        return None;
++    }
++    // SAFETY: `len` bytes that are never unmapped. macOS keeps them as they were
++    // when the file is cut short or written over; Linux does not.
++    Some(unsafe { std::slice::from_raw_parts(at as *const u8, len) })
++}
++
++#[cfg(not(target_os = "macos"))]
++fn map_file(_: &std::fs::File, _: u64) -> Option<&'static [u8]> {
++    None
++}
++
+ impl StoredCode {
+     /// Reads the bytecode.
+-    pub fn read(&self) -> io::Result<Vec<u8>> {
++    pub fn read(&self) -> io::Result<std::borrow::Cow<'static, [u8]>> {
+         use std::io::{Read, Seek, SeekFrom};
++        if let Some(mapped) = self.mapped {
++            let start = usize::try_from(self.offset).map_err(io::Error::other)?;
++            let len = usize::try_from(self.len).map_err(io::Error::other)?;
++            return mapped
++                .get(start..start.saturating_add(len))
++                .map(std::borrow::Cow::Borrowed)
++                .ok_or_else(|| io::ErrorKind::UnexpectedEof.into());
++        }
+         let mut file = self
+             .file
+             .lock()
+@@ -450,7 +502,7 @@ impl StoredCode {
+         file.seek(SeekFrom::Start(self.offset))?;
+         let mut bytes = vec![0; usize::try_from(self.len).map_err(io::Error::other)?];
+         file.read_exact(&mut bytes)?;
+-        Ok(bytes)
++        Ok(bytes.into())
+     }
+ }
+ 
+@@ -663,8 +715,10 @@ impl Bundle {
+                     let stem = id.strip_suffix(".js")?;
+                     (!stem.is_empty()
+                         && !stem.starts_with('.')
+-                        && !stem.chars().any(|c| c.is_control() || "/\\:?#%".contains(c)))
+-                        .then_some((id, stem))
++                        && !stem
++                            .chars()
++                            .any(|c| c.is_control() || "/\\:?#%".contains(c)))
++                    .then_some((id, stem))
+                 }) else {
+                     return Err(io::Error::other("app.json: invalid chunk id"));
+                 };
+@@ -681,6 +735,7 @@ impl Bundle {
+             // One open file: an app replaced while it runs keeps its own code.
+             let file = std::fs::File::open(path.with_file_name("chunks.nshc"))?;
+             let size = file.metadata()?.len();
++            let mapped = map_file(&file, size);
+             let file = Arc::new(std::sync::Mutex::new(file));
+             let mut offset = 0;
+             let mut stored = Vec::with_capacity(chunks.len());
+@@ -692,6 +747,7 @@ impl Bundle {
+                         id,
+                         StoredCode {
+                             file: file.clone(),
++                            mapped,
+                             offset,
+                             len,
+                         },
+@@ -6802,7 +6858,8 @@ mod autorelease_pool_tests {
+             size: Size<Points>,
+             intrinsic_snap: bool,
+         ) -> TextLayout {
+-            self.inner.layout_with_intrinsic_snap(prepared, size, intrinsic_snap)
++            self.inner
++                .layout_with_intrinsic_snap(prepared, size, intrinsic_snap)
+         }
+     }
+ 
+@@ -7335,7 +7392,7 @@ mount(App);
+             super::BundleCode::Stored(code) => code.read().unwrap(),
+             _ => panic!("not stored"),
+         };
+-        assert_eq!((read(1), read(0)), (b"second".to_vec(), b"first".to_vec()));
++        assert_eq!([&*read(1), &*read(0)], [&b"second"[..], &b"first"[..]]);
+         // SAFETY: as above.
+         assert!(unsafe { super::Bundle::read_trusted(&entry) }.is_err());
+         std::fs::remove_dir_all(dir).unwrap();
+diff --git a/crates/nsh-js/src/chunks.rs b/crates/nsh-js/src/chunks.rs
+index a1fc22e..5f837e4 100644
+--- a/crates/nsh-js/src/chunks.rs
++++ b/crates/nsh-js/src/chunks.rs
+@@ -389,12 +389,12 @@ mod tests {
+         let count = reads.clone();
+         // SAFETY: compiled just above with this runtime.
+         unsafe {
+-            host.add_chunk_stored("late.js", move || Ok(late.clone()));
++            host.add_chunk_stored("late.js", move || Ok(late.clone().into()));
+             host.add_chunk_stored("needed.js", move || {
+                 count.set(count.get() + 1);
+                 match count.get() {
+                     1 | 2 => Err(std::io::Error::other("no such file")),
+-                    _ => Ok(needed.clone()),
++                    _ => Ok(needed.clone().into()),
+                 }
+             });
+         }
+@@ -407,6 +407,53 @@ mod tests {
+         assert_eq!(reads.get(), 3);
+     }
+ 
++    #[test]
++    fn a_borrowed_chunk_reads_its_functions_when_they_are_first_needed() {
++        let entry = "globalThis.log = []; __nsh_import('late.js', []).then((m) => { globalThis.late = m; });";
++        let source = r#"
++            export const unused = () => [() => 1, () => 2, () => "never"];
++            class Base { #count = 0; get count() { return this.#count; } more() { this.#count += 1; return this; } }
++            export class Counter extends Base { constructor(...from) { super(); this.from = () => [...from, super.count]; } }
++            export const deep = (a) => { const b = a + 1; return () => { const c = b + 1; return () => [a, b, c].join(); }; };
++            export function* each() { const twice = (n) => n * 2; for (const n of [1, 2]) yield twice(n); }
++            export const later = async () => { const text = (await Promise.resolve(["a"])).map((s) => s + "b"); return text.join(); };
++            export const fails = () => { throw new Error("from inside"); };
++        "#;
++        let sources = [(crate::BUNDLE_NAME, entry), ("late.js", source)];
++        let compiled = crate::compile_chunk_bytecode(entry, &sources, false, &[]).unwrap();
++        let use_all = r#"
++            log.length = 0;
++            log.push(new late.Counter(7).more().from().join(), late.deep(1)()(), [...late.each()].join());
++            late.later().then((text) => log.push(text));
++            try { late.fails(); } catch (error) { log.push(error.message); }
++            true
++        "#;
++        let mut read = Vec::new();
++        for borrowed in [false, true] {
++            let host = Host::new().unwrap();
++            let code = compiled[1].clone();
++            // SAFETY: compiled just above with this runtime.
++            unsafe {
++                host.add_chunk_stored("late.js", move || {
++                    Ok(match borrowed {
++                        true => std::borrow::Cow::Borrowed(Vec::leak(code.clone())),
++                        false => code.clone().into(),
++                    })
++                });
++            }
++            host.eval_bytecode(&compiled[0]).unwrap();
++            read.push(host.heap_usage().0);
++            for _ in 0..2 {
++                host.eval_script("use.js", use_all).unwrap();
++                assert!(log_is(&host, "7,1|1,2,3|2,4|from inside|ab"));
++            }
++            host.collect_garbage();
++            host.eval_script("again.js", use_all).unwrap();
++            assert!(log_is(&host, "7,1|1,2,3|2,4|from inside|ab"));
++        }
++        assert!(read[1] < read[0], "{read:?}");
++    }
++
+     #[test]
+     fn only_chunk_names_are_asked_for() {
+         let host = Host::new().unwrap();
+diff --git a/crates/nsh-js/src/host.rs b/crates/nsh-js/src/host.rs
+index 2754cfc..0dfa1b4 100644
+--- a/crates/nsh-js/src/host.rs
++++ b/crates/nsh-js/src/host.rs
+@@ -526,13 +526,14 @@ impl Host {
+     /// As [`Host::eval_bytecode`]: bytecode from this QuickJS build, from a
+     /// trusted source (QuickJS does not validate it).
+     pub unsafe fn add_chunk_bytecode(&self, id: &str, bytecode: Vec<u8>) {
+-        self.add_chunk(id, crate::modules::ChunkCode::Bytecode(bytecode));
++        self.add_chunk(id, crate::modules::ChunkCode::Bytecode(bytecode.into()));
+     }
+ 
+     /// [`Host::add_chunk_bytecode`] for a chunk that stays where the app keeps
+     /// it: `read` gives its bytecode when an import first needs it. An import
+     /// whose chunks cannot all be read is rejected before any of them runs,
+-    /// and the next one reads them again.
++    /// and the next one reads them again. Borrowed bytecode is read function by
++    /// function, each when it is first needed.
+     ///
+     /// # Safety
+     ///
+@@ -540,7 +541,7 @@ impl Host {
+     pub unsafe fn add_chunk_stored(
+         &self,
+         id: &str,
+-        read: impl Fn() -> std::io::Result<Vec<u8>> + 'static,
++        read: impl Fn() -> std::io::Result<std::borrow::Cow<'static, [u8]>> + 'static,
+     ) {
+         self.add_chunk(id, crate::modules::ChunkCode::Stored(Box::new(read)));
+     }
+diff --git a/crates/nsh-js/src/modules.rs b/crates/nsh-js/src/modules.rs
+index bac18d0..9187c16 100644
+--- a/crates/nsh-js/src/modules.rs
++++ b/crates/nsh-js/src/modules.rs
+@@ -15,6 +15,7 @@
+ //! code the host gave for a name that is not a native module.
+ 
+ use std::{
++    borrow::Cow,
+     cell::RefCell,
+     collections::{HashMap, HashSet},
+     ffi::{CStr, CString, c_char, c_int, c_void},
+@@ -624,17 +625,21 @@ pub(crate) struct ModuleTable {
+     shared: RefCell<HashMap<(&'static str, String), crate::web::js::V>>,
+ }
+ 
++/// `quickjs.h`'s, which the generated bindings do not have.
++const JS_READ_OBJ_STAYS: c_int = 1 << 4;
++
+ /// The code of a chunk.
+ pub(crate) enum ChunkCode {
+     Source(String),
+     /// From `compile_bytecode`, trusted (as `Host::eval_bytecode`'s).
+-    Bytecode(Vec<u8>),
++    Bytecode(Cow<'static, [u8]>),
+     /// Reads such bytecode, when an import first needs it.
+     Stored(ReadCode),
+ }
+ 
+-/// Reads a chunk's bytecode from where the app keeps it.
+-pub(crate) type ReadCode = Box<dyn Fn() -> std::io::Result<Vec<u8>>>;
++/// Reads a chunk's bytecode from where the app keeps it. Of a borrowed one
++/// QuickJS reads each inner function when it is first needed.
++pub(crate) type ReadCode = Box<dyn Fn() -> std::io::Result<Cow<'static, [u8]>>>;
+ 
+ /// The chunks of a split bundle a VM knows of, by id (module name).
+ #[derive(Default)]
+@@ -1152,7 +1157,10 @@ unsafe fn compile_chunk(
+                 cx,
+                 bytes.as_ptr(),
+                 bytes.len() as _,
+-                qjs::JS_READ_OBJ_BYTECODE as c_int,
++                match bytes {
++                    Cow::Borrowed(_) => qjs::JS_READ_OBJ_BYTECODE as c_int | JS_READ_OBJ_STAYS,
++                    Cow::Owned(_) => qjs::JS_READ_OBJ_BYTECODE as c_int,
++                },
+             ),
+             ChunkCode::Stored(_) => {
+                 qjs::JS_ThrowTypeError(cx, c"chunk '%s' was not read".as_ptr(), name)
+diff --git a/crates/quickjs-jit-sys/Cargo.toml b/crates/quickjs-jit-sys/Cargo.toml
+index 63b3b18..37ededb 100644
+--- a/crates/quickjs-jit-sys/Cargo.toml
++++ b/crates/quickjs-jit-sys/Cargo.toml
+@@ -22,6 +22,7 @@ include = [
+     "build_support/patch.rs",
+     "patches/*.patch",
+     "patches/README.md",
++    "read-functions-on-use.patch",
+     "quickjs.bind.h",
+     "quickjs/api-test.c",
+     "quickjs/builtin-array-fromasync.h",
+diff --git a/crates/quickjs-jit-sys/build.rs b/crates/quickjs-jit-sys/build.rs
+index b232ba8..f5d3918 100644
+--- a/crates/quickjs-jit-sys/build.rs
++++ b/crates/quickjs-jit-sys/build.rs
+@@ -555,6 +555,10 @@ fn main() {
+     }
+     quickjs_patch::apply_patch_set(out_dir, Path::new("patches"))
+         .expect("QuickJS integration patch must apply to the pinned public baseline");
++    println!("cargo:rerun-if-changed=read-functions-on-use.patch");
++    let on_use = fs::read_to_string("read-functions-on-use.patch").expect("the patch is readable");
++    quickjs_patch::apply_unified_patch(out_dir, &on_use.replace("\r\n", "\n"))
++        .expect("read-functions-on-use.patch must apply after the patch set");
+     finish_awaited_modules(&out_dir.join("quickjs.c"));
+     fs::copy("quickjs.bind.h", out_dir.join("quickjs.bind.h")).expect("Unable to copy source");
+ 
+diff --git a/crates/quickjs-jit-sys/build_support/patch.rs b/crates/quickjs-jit-sys/build_support/patch.rs
+index 955209c..a4a4e89 100644
+--- a/crates/quickjs-jit-sys/build_support/patch.rs
++++ b/crates/quickjs-jit-sys/build_support/patch.rs
+@@ -194,7 +194,7 @@ fn canonicalize_crlf(bytes: &[u8]) -> Vec<u8> {
+     canonical
+ }
+ 
+-fn apply_unified_patch(root: &Path, patch: &str) -> io::Result<()> {
++pub fn apply_unified_patch(root: &Path, patch: &str) -> io::Result<()> {
+     let lines = patch.split_inclusive('\n').collect::<Vec<_>>();
+     let mut index = 0;
+     while index < lines.len() {
+diff --git a/crates/quickjs-jit-sys/read-functions-on-use.patch b/crates/quickjs-jit-sys/read-functions-on-use.patch
+new file mode 100644
+index 0000000..c5b1e5b
+--- /dev/null
++++ b/crates/quickjs-jit-sys/read-functions-on-use.patch
+@@ -0,0 +1,357 @@
++diff --git a/quickjs.c b/quickjs.c
++index 133831f..64629f1 100644
++--- a/quickjs.c
+++++ b/quickjs.c
++@@ -951,6 +951,16 @@ typedef enum JSFunctionKindEnum {
++     JS_FUNC_ASYNC_GENERATOR = (JS_FUNC_GENERATOR | JS_FUNC_ASYNC),
++ } JSFunctionKindEnum;
++ 
+++/* Bytecode whose functions are read one by one. In a constant pool,
+++   JS_TAG_UNINITIALIZED with an offset into 'buf' stands for one not read. */
+++typedef struct JSUnreadCode {
+++    int ref_count;
+++    uint32_t first_atom;
+++    uint32_t idx_to_atom_count;
+++    JSAtom *idx_to_atom;
+++    const uint8_t *buf, *buf_end;
+++} JSUnreadCode;
+++
++ typedef struct JSFunctionBytecode {
++     JSGCObjectHeader header; /* must come first */
++     uint8_t is_strict_mode : 1;
++@@ -987,6 +997,7 @@ typedef struct JSFunctionBytecode {
++     int pc2line_len;
++     uint8_t *pc2line_buf;
++     char *source;
+++    JSUnreadCode *unread; /* of the functions in cpool not read yet */
++ #ifdef CONFIG_JIT_ABI
++     uint64_t jit_function_id;
++     uint64_t jit_generation;
++@@ -999,6 +1010,17 @@ typedef struct JSFunctionBytecode {
++ #endif
++ } JSFunctionBytecode;
++ 
+++static void js_free_unread(JSRuntime *rt, JSUnreadCode *u);
+++static int js_read_unread_function(JSFunctionBytecode *b, uint32_t idx);
+++
+++/* Before cpool[idx] is used as a value. */
+++static inline int js_read_function(JSFunctionBytecode *b, uint32_t idx)
+++{
+++    if (likely(JS_VALUE_GET_TAG(b->cpool[idx]) != JS_TAG_UNINITIALIZED))
+++        return 0;
+++    return js_read_unread_function(b, idx);
+++}
+++
++ typedef struct JSBoundFunction {
++     JSValue func_obj;
++     JSValue this_val;
++@@ -3365,6 +3387,8 @@ int JS_JitSnapshotFunction(JSContext *ctx, JSValueConst function,
++     for (i = 0; i < b->cpool_count; i++) {
++         constants[i].index = i;
++         constants[i].tag = JS_VALUE_GET_NORM_TAG(b->cpool[i]);
+++        if (constants[i].tag == JS_TAG_UNINITIALIZED) /* a function not read yet */
+++            constants[i].tag = JS_TAG_FUNCTION_BYTECODE;
++         constants[i].kind = qjsjit_constant_kind(ctx, b->cpool[i]);
++         constants[i].reserved = 0;
++         constants[i].payload = 0;
++@@ -19964,6 +19988,8 @@ JSJitHelperStatus JS_JitHelperResolveConst(JSJitExecFrame *frame,
++         return qjsjit_reject_helper(frame, "occupied JIT constant output");
++     if (qjsjit_stress_gc(frame) < 0)
++         return JS_JIT_HELPER_EXCEPTION;
+++    if (js_read_function(b, index) < 0)
+++        return JS_JIT_HELPER_EXCEPTION;
++     *out = js_dup(b->cpool[index]);
++     return qjsjit_finish_output(frame, out);
++ }
++@@ -20518,6 +20544,9 @@ JSJitHelperStatus JS_JitHelperFClosure(JSJitExecFrame *frame,
++     if (qjsjit_validate_helper_frame(frame, true, stack_map_id, &b, &sf) < 0)
++         return JS_JIT_HELPER_EXCEPTION;
++     qjsjit_count_helper(frame, JS_JIT_HELPER_FCLOSURE);
+++    if (index < (uint32_t)b->cpool_count &&
+++        js_read_function(b, index) < 0)
+++        return JS_JIT_HELPER_EXCEPTION;
++     if (!qjsjit_resolve_slot(frame, b, output, &out) ||
++         index >= (uint32_t)b->cpool_count ||
++         JS_VALUE_GET_TAG(b->cpool[index]) != JS_TAG_FUNCTION_BYTECODE)
++@@ -22501,6 +22530,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
++             pc += 4;
++             BREAK;
++         CASE(OP_push_const):
+++            if (unlikely(js_read_function(b, get_u32(pc)) < 0))
+++                goto exception;
++             *sp++ = js_dup(b->cpool[get_u32(pc)]);
++             pc += 4;
++             BREAK;
++@@ -22524,9 +22555,13 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
++             pc += 2;
++             BREAK;
++         CASE(OP_push_const8):
+++            if (unlikely(js_read_function(b, *pc) < 0))
+++                goto exception;
++             *sp++ = js_dup(b->cpool[*pc++]);
++             BREAK;
++         CASE(OP_fclosure8):
+++            if (unlikely(js_read_function(b, *pc) < 0))
+++                goto exception;
++             *sp++ = js_closure(ctx, js_dup(b->cpool[*pc++]), var_refs, sf);
++             if (unlikely(JS_IsException(sp[-1])))
++                 goto exception;
++@@ -22833,7 +22868,10 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
++ 
++         CASE(OP_fclosure):
++             {
++-                JSValue bfunc = js_dup(b->cpool[get_u32(pc)]);
+++                JSValue bfunc;
+++                if (unlikely(js_read_function(b, get_u32(pc)) < 0))
+++                    goto exception;
+++                bfunc = js_dup(b->cpool[get_u32(pc)]);
++                 pc += 4;
++                 *sp++ = js_closure(ctx, bfunc, var_refs, sf);
++                 if (unlikely(JS_IsException(sp[-1])))
++@@ -41827,6 +41865,18 @@ static JSValue js_create_function(JSContext *ctx, JSFunctionDef *fd)
++ 
++ #endif // QJS_DISABLE_PARSER
++ 
+++static void js_free_unread(JSRuntime *rt, JSUnreadCode *u)
+++{
+++    uint32_t i;
+++
+++    if (!u || --u->ref_count > 0)
+++        return;
+++    for(i = 0; i < u->idx_to_atom_count; i++)
+++        JS_FreeAtomRT(rt, u->idx_to_atom[i]);
+++    js_free_rt(rt, u->idx_to_atom);
+++    js_free_rt(rt, u);
+++}
+++
++ static void free_function_bytecode(JSRuntime *rt, JSFunctionBytecode *b)
++ {
++     int i;
++@@ -41859,6 +41909,7 @@ static void free_function_bytecode(JSRuntime *rt, JSFunctionBytecode *b)
++     JS_FreeAtomRT(rt, b->filename);
++     js_free_rt(rt, b->pc2line_buf);
++     js_free_rt(rt, b->source);
+++    js_free_unread(rt, b->unread);
++ #ifdef CONFIG_JIT_ABI
++     js_free_rt(rt, b->jit_pc_boundary_map);
++     b->jit_pc_boundary_map = NULL;
++@@ -43528,6 +43579,8 @@ static int JS_WriteFunctionTag(BCWriterState *s, JSValueConst obj)
++     // write constant pool before code so code can be disassembled
++     // on the fly at read time
++     for(i = 0; i < b->cpool_count; i++) {
+++        if (js_read_function(b, i) < 0)
+++            goto fail;
++         if (JS_WriteObjectRec(s, b->cpool[i]))
++             goto fail;
++     }
++@@ -44026,6 +44079,7 @@ typedef struct BCReaderState {
++     bool allow_sab;
++     bool allow_bytecode;
++     bool allow_reference;
+++    JSUnreadCode *unread; /* owns idx_to_atom when set */
++     /* object references */
++     JSObject **objects;
++     int objects_count;
++@@ -44383,6 +44437,96 @@ static int BC_add_object_ref(BCReaderState *s, JSValue obj)
++     return BC_add_object_ref1(s, JS_VALUE_GET_OBJ(obj));
++ }
++ 
+++static int bc_skip(BCReaderState *s, uint32_t len)
+++{
+++    if (unlikely(s->buf_end - s->ptr < len))
+++        return bc_read_error_end(s);
+++    s->ptr += len;
+++    return 0;
+++}
+++
+++static int bc_skip_leb128(BCReaderState *s, int count)
+++{
+++    uint32_t v;
+++
+++    while (count-- > 0) {
+++        if (bc_get_leb128(s, &v))
+++            return -1;
+++    }
+++    return 0;
+++}
+++
+++/* Passes over what JS_ReadObjectRec would read. */
+++static int bc_skip_object(BCReaderState *s)
+++{
+++    JSContext *ctx = s->ctx;
+++    uint32_t len, closure_var_count, cpool_count, byte_code_len, local_count, i;
+++    uint16_t flags;
+++    uint8_t v8;
+++    JSValue val;
+++
+++    if (js_check_stack_overflow(ctx->rt, 0)) {
+++        JS_ThrowStackOverflow(ctx);
+++        return -1;
+++    }
+++    if (s->ptr >= s->buf_end)
+++        return bc_read_error_end(s);
+++    switch(*s->ptr) {
+++    case BC_TAG_STRING:
+++        s->ptr++;
+++        if (bc_get_leb128(s, &len))
+++            return -1;
+++        /* the lowest bit tells wide characters */
+++        return bc_skip(s, len & 1 ? (len >> 1) * 2 : len >> 1);
+++    case BC_TAG_FUNCTION_BYTECODE:
+++        break;
+++    default:
+++        val = JS_ReadObjectRec(s);
+++        if (JS_IsException(val))
+++            return -1;
+++        JS_FreeValue(ctx, val);
+++        return 0;
+++    }
+++    s->ptr++;
+++    /* the fields of JS_ReadFunctionTag, in its order */
+++    if (bc_get_u16(s, &flags) || bc_get_u8(s, &v8))
+++        return -1;
+++    if (bc_skip_leb128(s, 6)) /* name, args, vars, defined args, stack, var refs */
+++        return -1;
+++    if (bc_get_leb128(s, &closure_var_count) ||
+++        bc_get_leb128(s, &cpool_count) ||
+++        bc_get_leb128(s, &byte_code_len) ||
+++        bc_get_leb128(s, &local_count))
+++        return -1;
+++    for(i = 0; i < local_count; i++) {
+++        if (bc_skip_leb128(s, 3) || bc_get_u8(s, &v8))
+++            return -1;
+++        if ((v8 >> 6) & 1) { /* is_captured: var_ref_idx */
+++            if (bc_skip_leb128(s, 1))
+++                return -1;
+++        }
+++    }
+++    for(i = 0; i < closure_var_count; i++) {
+++        if (bc_skip_leb128(s, 3))
+++            return -1;
+++    }
+++    for(i = 0; i < cpool_count; i++) {
+++        if (bc_skip_object(s))
+++            return -1;
+++    }
+++    if (bc_skip(s, byte_code_len))
+++        return -1;
+++    if ((flags >> 11) & 1) { /* has_debug_info */
+++        if (bc_skip_leb128(s, 3)) /* filename, line, column */
+++            return -1;
+++        if (bc_get_leb128(s, &len) || bc_skip(s, len)) /* positions */
+++            return -1;
+++        if (bc_get_leb128(s, &len) || bc_skip(s, len)) /* source */
+++            return -1;
+++    }
+++    return 0;
+++}
+++
++ static JSValue JS_ReadFunctionTag(BCReaderState *s)
++ {
++     JSContext *ctx = s->ctx;
++@@ -44555,6 +44699,19 @@ static JSValue JS_ReadFunctionTag(BCReaderState *s)
++         bc_read_trace(s, "cpool {\n");
++         for(i = 0; i < b->cpool_count; i++) {
++             JSValue val;
+++            if (s->unread && s->ptr < s->buf_end &&
+++                *s->ptr == BC_TAG_FUNCTION_BYTECODE &&
+++                s->ptr - s->buf_start <= INT32_MAX) {
+++                val = JS_MKVAL(JS_TAG_UNINITIALIZED, s->ptr - s->buf_start);
+++                if (bc_skip_object(s))
+++                    goto fail;
+++                if (!b->unread) {
+++                    b->unread = s->unread;
+++                    b->unread->ref_count++;
+++                }
+++                b->cpool[i] = val;
+++                continue;
+++            }
++             val = JS_ReadObjectRec(s);
++             if (JS_IsException(val))
++                 goto fail;
++@@ -45248,7 +45405,9 @@ static int JS_ReadObjectAtoms(BCReaderState *s)
++ static void bc_reader_free(BCReaderState *s)
++ {
++     int i;
++-    if (s->idx_to_atom) {
+++    if (s->unread) {
+++        js_free_unread(s->ctx->rt, s->unread);
+++    } else if (s->idx_to_atom) {
++         for(i = 0; i < s->idx_to_atom_count; i++) {
++             JS_FreeAtom(s->ctx, s->idx_to_atom[i]);
++         }
++@@ -45257,6 +45416,51 @@ static void bc_reader_free(BCReaderState *s)
++     js_free(s->ctx, s->objects);
++ }
++ 
+++/* From here on the functions inside a function stay unread. */
+++static int bc_leave_unread(BCReaderState *s)
+++{
+++    JSUnreadCode *u;
+++
+++    /* references count every object read before them */
+++    if (!s->allow_bytecode || s->allow_reference)
+++        return 0;
+++    u = js_mallocz(s->ctx, sizeof(*u));
+++    if (!u)
+++        return -1;
+++    u->ref_count = 1;
+++    u->first_atom = s->first_atom;
+++    u->idx_to_atom_count = s->idx_to_atom_count;
+++    u->idx_to_atom = s->idx_to_atom;
+++    u->buf = s->buf_start;
+++    u->buf_end = s->buf_end;
+++    s->unread = u;
+++    return 0;
+++}
+++
+++/* Reads the function at cpool[idx], which is still unread. */
+++static no_inline int js_read_unread_function(JSFunctionBytecode *b, uint32_t idx)
+++{
+++    JSUnreadCode *u = b->unread;
+++    BCReaderState ss, *s = &ss;
+++    JSValue val;
+++
+++    memset(s, 0, sizeof(*s));
+++    s->ctx = b->realm;
+++    s->buf_start = u->buf;
+++    s->buf_end = u->buf_end;
+++    s->ptr = s->ptr_last = u->buf + JS_VALUE_GET_INT(b->cpool[idx]);
+++    s->allow_bytecode = true;
+++    s->first_atom = u->first_atom;
+++    s->idx_to_atom_count = u->idx_to_atom_count;
+++    s->idx_to_atom = u->idx_to_atom;
+++    s->unread = u;
+++    val = JS_ReadObjectRec(s);
+++    if (JS_IsException(val))
+++        return -1;
+++    b->cpool[idx] = val;
+++    return 0;
+++}
+++
++ JSValue JS_ReadObject2(JSContext *ctx, const uint8_t *buf, size_t buf_len,
++                        int flags, JSSABTab *psab_tab)
++ {
++@@ -45278,7 +45482,7 @@ JSValue JS_ReadObject2(JSContext *ctx, const uint8_t *buf, size_t buf_len,
++         s->first_atom = JS_ATOM_END;
++     else
++         s->first_atom = 1;
++-    if (JS_ReadObjectAtoms(s)) {
+++    if (JS_ReadObjectAtoms(s) || ((flags & JS_READ_OBJ_STAYS) && bc_leave_unread(s))) {
++         obj = JS_EXCEPTION;
++     } else {
++         obj = JS_ReadObjectRec(s);
++diff --git a/quickjs.h b/quickjs.h
++index f436691..4d7b35c 100644
++--- a/quickjs.h
+++++ b/quickjs.h
++@@ -1270,6 +1270,9 @@ JS_EXTERN uint8_t *JS_WriteObject2(JSContext *ctx, size_t *psize, JSValueConst o
++    writer in the same process (e.g. another Worker on the same runtime). */
++ #define JS_READ_OBJ_SAB       (1 << 2) /* allow SharedArrayBuffer */
++ #define JS_READ_OBJ_REFERENCE (1 << 3) /* allow object references */
+++/* 'buf' stays where it is, unchanged, for the life of the runtime: the
+++   functions inside a function are read from it when they are first needed */
+++#define JS_READ_OBJ_STAYS     (1 << 4)
++ JS_EXTERN JSValue JS_ReadObject(JSContext *ctx, const uint8_t *buf, size_t buf_len, int flags);
++ JS_EXTERN JSValue JS_ReadObject2(JSContext *ctx, const uint8_t *buf, size_t buf_len,
++                                  int flags, JSSABTab *psab_tab);
