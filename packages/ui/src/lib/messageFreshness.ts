@@ -43,10 +43,6 @@ export class MessageFreshnessDetector {
         return isFresh;
     }
 
-     hasBeenAnimated(messageId: string): boolean {
-        return this.seenMessageIds.has(messageId);
-    }
-
     clearAll(): void {
         this.sessionStartTimes.clear();
         this.seenMessageIds.clear();
