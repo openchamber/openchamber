@@ -16,7 +16,7 @@ import { AuthExpiredBanner } from './AuthExpiredBanner';
 import { applyDesktopClientToken, captureRuntimeIdentity, installRenewedClientTokenAdoption, isRuntimeIdentityActive } from './desktopClientToken';
 import { getRuntimeBearerTokenSync, getRuntimeExtraHeadersSync } from '@/lib/runtime-auth';
 import { subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
-import { failedCheckState, initialGateState, type GateState } from './sessionAuthGateState';
+import { failedCheckState, initialGateState, type GateState, type RuntimeIdentity } from './sessionAuthGateState';
 import { AccountSignIn } from './AccountSignIn';
 import {
   TRUST_DEVICE_STORAGE_KEY,
@@ -147,15 +147,10 @@ export const SessionAuthGate: React.FC<SessionAuthGateProps> = ({
   const [homeChecked, setHomeChecked] = React.useState(skipAuth);
 
   React.useEffect(() => {
-    if (typeof window === 'undefined') {
-      return;
-    }
     window.localStorage.setItem(TRUST_DEVICE_STORAGE_KEY, trustDevice ? 'true' : 'false');
   }, [trustDevice]);
 
-  const refreshPasskeyStatus = React.useCallback(async (runtime = captureRuntimeIdentity()) => {
-    if (skipAuth) return defaultPasskeyStatus;
-
+  const refreshPasskeyStatus = React.useCallback(async (runtime: RuntimeIdentity) => {
     try {
       const nextStatus = await fetchPasskeyStatus();
       if (isRuntimeIdentityActive(runtime)) {
@@ -168,36 +163,11 @@ export const SessionAuthGate: React.FC<SessionAuthGateProps> = ({
       }
       return defaultPasskeyStatus;
     }
-  }, [skipAuth]);
+  }, []);
 
   React.useEffect(() => {
-    let cancelled = false;
-
-    if (skipAuth) {
-      return;
-    }
-
-    void (async () => {
-      try {
-        if (!window.isSecureContext || !browserSupportsWebAuthn()) {
-          if (!cancelled) {
-            setSupportsPasskeys(false);
-          }
-          return;
-        }
-        if (!cancelled) {
-          setSupportsPasskeys(true);
-        }
-      } catch {
-        if (!cancelled) {
-          setSupportsPasskeys(false);
-        }
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-    };
+    if (skipAuth) return;
+    setSupportsPasskeys(window.isSecureContext && browserSupportsWebAuthn());
   }, [skipAuth]);
 
   const transientRetryAttemptRef = React.useRef(0);
@@ -230,11 +200,6 @@ export const SessionAuthGate: React.FC<SessionAuthGateProps> = ({
   React.useEffect(() => clearTransientRetry, [clearTransientRetry]);
 
   const checkStatus = React.useCallback(async () => {
-    if (skipAuth) {
-      setState('authenticated');
-      return;
-    }
-
     const runtime = captureRuntimeIdentity();
     setState((prev) => (prev === 'authenticated' ? prev : 'pending'));
     try {
@@ -299,7 +264,7 @@ export const SessionAuthGate: React.FC<SessionAuthGateProps> = ({
       setState(failedCheckState(localWindowTrusted()));
       setIsTunnelLocked(false);
     }
-  }, [localWindowTrusted, refreshPasskeyStatus, resetTransientRetry, scheduleTransientRetry, skipAuth]);
+  }, [localWindowTrusted, refreshPasskeyStatus, resetTransientRetry, scheduleTransientRetry]);
 
   React.useEffect(() => {
     checkStatusRef.current = checkStatus;
@@ -621,28 +586,12 @@ export const SessionAuthGate: React.FC<SessionAuthGateProps> = ({
       return;
     }
 
-    if (state !== 'authenticated') {
-      if (!password) {
-        setErrorMessage(t('sessionAuth.error.enterPasswordForPasskey'));
-        return;
-      }
-      await handlePasswordUnlock(true);
+    if (!password) {
+      setErrorMessage(t('sessionAuth.error.enterPasswordForPasskey'));
       return;
     }
-
-    setErrorMessage('');
-    try {
-      await registerPasskeyForCurrentSession();
-      toast.success(t('sessionAuth.toast.passkeyAdded'));
-    } catch (error) {
-      if (isPasskeyCeremonyAbort(error)) {
-        toast.message(t('sessionAuth.toast.passkeySetupCanceled'));
-        return;
-      }
-      const message = error instanceof Error ? error.message : t('sessionAuth.error.passkeySetupFailed');
-      toast.error(message);
-    }
-  }, [cancelActivePasskey, handlePasswordUnlock, isPasskeyBusy, isSubmitting, isTunnelLocked, password, registerPasskeyForCurrentSession, state, supportsPasskeys, t]);
+    await handlePasswordUnlock(true);
+  }, [activePasskeyAction, cancelActivePasskey, handlePasswordUnlock, isPasskeyBusy, isSubmitting, isTunnelLocked, password, supportsPasskeys, t]);
 
   const canOfferPasskeySetup = supportsPasskeys && passkeyStatus.enabled;
   const canUsePasskey = canOfferPasskeySetup && passkeyStatus.hasPasskeys;

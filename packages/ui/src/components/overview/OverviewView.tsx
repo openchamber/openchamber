@@ -166,16 +166,14 @@ const ProjectLabel: React.FC<{ label: string; color: string | null }> = ({ label
 const Section = React.forwardRef<HTMLElement, {
   label: string;
   count: string;
-  hint?: string;
   action?: React.ReactNode;
-  divider?: boolean;
+  divider: boolean;
   children: React.ReactNode;
-}>(({ label, count, hint, action, divider = true, children }, ref) => (
+}>(({ label, count, action, divider, children }, ref) => (
   <section ref={ref} className={cn('flex min-w-0 scroll-mt-4 flex-col gap-0.5', divider && 'border-t border-edge pt-5')}>
     <div className="mb-0.5 flex min-h-7 items-center gap-2 px-2">
       <span className="typography-ui-label font-medium text-foreground">{label}</span>
       <span className="typography-ui-label tabular-nums text-muted-foreground">{count}</span>
-      {hint ? <span className="min-w-0 truncate typography-micro text-muted-foreground">{hint}</span> : null}
       <span className="flex h-0 flex-1 items-center justify-end">{action}</span>
     </div>
     <div className="flex flex-col">{children}</div>
@@ -404,8 +402,8 @@ export function OverviewPage({ layout, onLeave }: { layout: Layout; onLeave: () 
     return count === 1 ? t('overview.action.removeHintOne', { name }) : t('overview.action.removeHintMany', { name, count });
   };
 
-  const openButton = (session: Session, label = t('overview.action.open')) => (
-    <Button size="xs" variant="ghost" onClick={() => openSession(session)}>{label}</Button>
+  const openButton = (session: Session) => (
+    <Button size="xs" variant="ghost" onClick={() => openSession(session)}>{t('overview.action.open')}</Button>
   );
 
   const doneButton = (session: Session) => (
@@ -431,7 +429,7 @@ export function OverviewPage({ layout, onLeave }: { layout: Layout; onLeave: () 
     const items = bulkDoneRows.map((row) => ({ key: row.session.id, title: titleOf(row.session), reason: t(row.section === 'done' ? SIGNAL_KEY[row.signal] : WAITING_KEY[row.reason]) }));
     const leftOut = data.leftOut.map((row) => ({ key: row.session.id, title: titleOf(row.session), reason: row.veto ? t(VETO_KEY[row.veto]) : '' }));
     const confirmed = await ask({
-      title: items.length === 1 ? t('overview.bulkDone.titleOne') : t('overview.bulkDone.titleMany', { count: items.length }),
+      title: t('overview.bulkDone.titleMany', { count: items.length }),
       description: t('overview.bulkDone.description'),
       action: t('overview.action.done'),
       items,
@@ -452,7 +450,7 @@ export function OverviewPage({ layout, onLeave }: { layout: Layout; onLeave: () 
   const bulkRemove = async () => {
     const asItem = (row: OverviewCleanupRow) => ({ key: row.facts.worktree.path, title: worktreeName(row.facts), reason: cleanupReason(row) });
     const confirmed = await ask({
-      title: safeCleanup.length === 1 ? t('overview.bulkRemove.titleOne') : t('overview.bulkRemove.titleMany', { count: safeCleanup.length }),
+      title: t('overview.bulkRemove.titleMany', { count: safeCleanup.length }),
       description: t('overview.bulkRemove.description'),
       action: t('overview.action.remove'),
       items: safeCleanup.map(asItem),
@@ -670,7 +668,7 @@ export function OverviewPage({ layout, onLeave }: { layout: Layout; onLeave: () 
     </Section>
   ));
 
-  const workingRow = (row: WorkingRow, project: boolean) => (
+  const workingRow = (row: WorkingRow) => (
     <OverviewRow
       key={row.session.id}
       layout={layout}
@@ -678,7 +676,7 @@ export function OverviewPage({ layout, onLeave }: { layout: Layout; onLeave: () 
       plain
       note={row.veto ? t(VETO_KEY[row.veto]) : row.stalled ? t('overview.row.stalled') : null}
       noteColor={row.veto ? 'var(--status-warning)' : undefined}
-      {...endOf(row.session, undefined, project)}
+      {...endOf(row.session, undefined, false)}
       actions={doneButton(row.session)}
       onOpen={() => openSession(row.session)}
     />
@@ -703,7 +701,7 @@ export function OverviewPage({ layout, onLeave }: { layout: Layout; onLeave: () 
                 onOpen={() => toggleGroup(group.label)}
               />
             ) : null}
-            {open ? <div className={cn('flex flex-col', groups.length > 1 && 'ps-6')}>{group.rows.map((row) => workingRow(row, false))}</div> : null}
+            {open ? <div className={cn('flex flex-col', groups.length > 1 && 'ps-6')}>{group.rows.map((row) => workingRow(row))}</div> : null}
           </div>
         );
       })}

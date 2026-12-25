@@ -1,5 +1,4 @@
 import React from 'react';
-import { cn } from '@/lib/utils';
 import { useThemeSystem } from '@/contexts/useThemeSystem';
 import { getMarkdownSyntaxVars } from '@/components/chat/markdown/markdownSyntaxVars';
 import { getHighlightedCode, highlightCode } from '@/components/chat/markdown/highlightedCode';
@@ -53,7 +52,6 @@ const plainHtml = (code: string): string => `<pre><code>${escapeHtml(code)}</cod
 interface HighlightedCodeProps {
   code: string;
   language: string;
-  className?: string;
   style?: React.CSSProperties;
   codeStyle?: React.CSSProperties;
   wrap?: boolean;
@@ -63,7 +61,6 @@ interface HighlightedCodeProps {
 export const HighlightedCode: React.FC<HighlightedCodeProps> = ({
   code,
   language,
-  className,
   style,
   codeStyle,
   wrap = false,
@@ -86,7 +83,7 @@ export const HighlightedCode: React.FC<HighlightedCodeProps> = ({
     if (getHighlightedCode(code, (language || 'text').toLowerCase())) return;
     let active = true;
     void highlightCode(code, (language || 'text').toLowerCase()).then((html) => {
-      if (!active || !host || !html) return;
+      if (!active || !html) return;
       renderCodeHtml(host, html, preserveLineEndings, wrap, codeStyle);
     });
     return () => {
@@ -97,7 +94,7 @@ export const HighlightedCode: React.FC<HighlightedCodeProps> = ({
   return (
     <div
       ref={hostRef}
-      className={cn('oc-surface-code bg-[var(--syntax-background)] typography-code', className)}
+      className="oc-surface-code bg-[var(--syntax-background)] typography-code"
       // SAFETY: the variables are CSS custom properties, which CSSProperties has no keys for.
       style={{ ...(syntaxVars as React.CSSProperties), ...style }}
     />
