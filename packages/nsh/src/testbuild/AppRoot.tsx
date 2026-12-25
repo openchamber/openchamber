@@ -146,9 +146,19 @@ export function AppRoot(props: { onShowWired: () => void }) {
     return panel?.tabs.find((tab) => tab.mode === "terminal")?.targetDirectory ?? null;
   });
 
+  let asked: string | null = null;
+  effect(() => {
+    live().session;
+    asked = null;
+  });
+  const openNatively = (id: string) => {
+    if ((asked ?? untracked(live).session) === id) return;
+    asked = id;
+    Data.openSession(id);
+  };
   const openSession = (id: string) => {
     if (draft()) useSessionUIStore.getState().closeNewSessionDraft();
-    if (live().session !== id) Data.openSession(id);
+    openNatively(id);
     claimSessionReadAhead(id, listed().items.find((item) => item.id === id)?.directory ?? heldDirectories().get(id)?.directory ?? null);
   };
   // The draft opens with what its caller asks, as React's: the sidebar's Chats '+' targets Chats,
@@ -193,7 +203,7 @@ export function AppRoot(props: { onShowWired: () => void }) {
     const id = storeSession();
     const released = storeHeld !== null && id === null;
     storeHeld = id;
-    if (id && untracked(() => live().session) !== id) untracked(() => Data.openSession(id));
+    if (id && untracked(live).session !== id) untracked(() => openNatively(id));
     if (id) claimSessionReadAhead(id, useSessionUIStore.getState().currentSessionDirectory);
     if (!panelPage && released && untracked(() => live().session) !== null && !untracked(draft)) untracked(() => openDraft());
   });
