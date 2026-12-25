@@ -266,6 +266,16 @@ Exec=ghostty --gtk-single-instance=true
 Icon=ghostty
 Categories=TerminalEmulator;`;
 
+test('VS Code does not pass for the other products its name contains', async () => {
+  const code = parseEntryAt('[Desktop Entry]\nType=Application\nName=Visual Studio Code\nExec=/usr/bin/code %F\n', 'code');
+  await withTempBin({ code: 0 }, async (env) => {
+    for (const entries of [[code], []]) {
+      const apps = await buildLinuxInstalledApps(['Xcode', 'Visual Studio', 'Visual Studio Code - Insiders', 'Visual Studio Code'], { entries, env });
+      assert.deepEqual(apps.map((app) => app.name), ['Visual Studio Code']);
+    }
+  });
+});
+
 test('reads an escaped backslash before a letter as a backslash', () => {
   const entry = parseDesktopEntry([
     '[Desktop Entry]',

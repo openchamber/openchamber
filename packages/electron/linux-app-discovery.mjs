@@ -28,7 +28,8 @@ const LINUX_CLI_BY_APP_ID = {
   'sublime-text': 'subl',
 };
 
-const EXACT_DESKTOP_NAMES = new Set(['antigravity', 'antigravity ide']);
+// Each of these is part of another product's name.
+const EXACT_DESKTOP_NAMES = new Set(['antigravity', 'antigravity ide', 'visual studio']);
 
 const uniqueStrings = (values) => {
   const seen = new Set();
@@ -178,7 +179,7 @@ const desktopEntryMatchesApp = (entry, appName, appId = '') => {
   const haystacks = [entry.name, entry.id, path.basename(entry.filePath || ''), entry.exec]
     .flatMap((value) => [normalizeComparable(value), normalizeCompactComparable(value)])
     .filter(Boolean);
-  return needles.some((needle) => haystacks.some((haystack) => haystack === needle || haystack.includes(needle) || needle.includes(haystack)));
+  return needles.some((needle) => haystacks.some((haystack) => haystack === needle || haystack.includes(needle)));
 };
 
 const parseExecCommand = (exec) => {
@@ -643,7 +644,6 @@ const isLinuxFileManagerName = (name) => {
 };
 
 const knownLinuxAppIdForName = (name) => {
-  const normalized = normalizeComparable(name);
   const knownIdByName = new Map([
     ['visual studio code', 'vscode'],
     ['cursor', 'cursor'],
@@ -652,10 +652,7 @@ const knownLinuxAppIdForName = (name) => {
     ['zed', 'zed'],
     ['sublime text', 'sublime-text'],
   ]);
-  if (knownIdByName.has(normalized)) return knownIdByName.get(normalized);
-  return Object.entries(LINUX_CLI_BY_APP_ID).find(([, cli]) => {
-    return normalized.includes(normalizeComparable(cli)) || normalizeCompactComparable(name).includes(cli);
-  })?.[0] || null;
+  return knownIdByName.get(normalizeComparable(name)) ?? null;
 };
 
 export const buildLinuxInstalledApps = async (apps, options = {}) => {
