@@ -1296,6 +1296,52 @@ if "sh" in sys.argv:
         self.assertIn("in the same places", answers[-1].stdout, "another order of old patches is for a person")
         self.assertEqual(self.shown(series), b"one.patch\nb.patch\na.patch\nlast.patch\nd.patch\n")
 
+    def test_edits_that_touch_keep_one_order_or_are_a_conflict(self):
+        spec = importlib.util.spec_from_file_location("land_apart", HERE / "land.py")
+        land = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(land)
+        for base, mine, theirs, both in (
+                ("ab", "xb", "ay", "xy"), ("ab", "xzb", "ay", "xzy"), ("ab", "b", "ay", "y"),
+                ("ab", "xcb", "acy", None), ("ab", "acb", "adb", None), ("ab", "xb", "yb", None), ("ab", "acb", "ay", None)):
+            with self.subTest(mine=mine, theirs=theirs):
+                self.assertEqual((land.apart(list(base), list(mine), list(theirs)), land.apart(list(base), list(theirs), list(mine))), (both and list(both),) * 2)
+
+    def test_edits_beside_each_other_land_and_a_real_overlap_shows_its_lines(self):
+        script, page, guide = "packages/nsh/src/both.tsx", "packages/nsh/src/page.tsx", "packages/nsh/GUIDE.md"
+        seed = self.top / "seed"
+        (seed / script).parent.mkdir(parents=True, exist_ok=True)
+        (seed / script).write_text('import { a, b } from "nsh";\n\n<View>\n<Dialog />\n')
+        (seed / page).write_text("one\n")
+        (seed / guide).write_text("First. Second one. Third.\n")
+        self.git("add", "-A", cwd=seed)
+        self.git("commit", "-qm", "seed", cwd=seed)
+        self.git("push", "-q", str(self.hub), "port/nsh", cwd=seed)
+        copies = self.home / "copies"
+        for name in "abc":
+            subprocess.run([str(self.home / "land"), "copy", name], env=self.env, check=True, stdout=subprocess.DEVNULL)
+        (copies / "a" / script).write_text('import { a, b, c } from "nsh";\nimport { d } from "./d";\n\n<View>\n<Dialog open />\n')
+        (copies / "a" / page).write_text("theirs\n")
+        (copies / "a" / guide).write_text("First. Second two. Third.\n")
+        (copies / "b" / script).write_text('import { b, e } from "nsh";\n\n<Hint>\n<Dialog />\n')
+        (copies / "b" / guide).write_text("First. Second one. Third three.\n")
+        (copies / "c" / script).write_text('import { a, b } from "nsh";\n\n<Row>\n<Dialog />\n')
+        (copies / "c" / page).write_text("mine\n")
+        answers = [subprocess.run([str(self.home / "land"), "submit", "-m", f"fix: {name}"], cwd=copies / name, env=self.env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) for name in "abc"]
+        self.assertEqual([answer.returncode for answer in answers], [0, 0, 1], "\n".join(answer.stdout for answer in answers))
+        self.assertEqual(self.shown(script), b'import { b, c, e } from "nsh";\nimport { d } from "./d";\n\n<Hint>\n<Dialog open />\n')
+        self.assertEqual(self.shown(guide), b"First. Second two. Third three.\n")
+        for word in ("loop update --marks", f"  {page}\n    <<<<<<< the branch\n    theirs\n", "    <Row>\n    <Dialog />\n    >>>>>>> yours"):
+            self.assertIn(word, answers[-1].stdout)
+        base = self.git("rev-parse", "HEAD", cwd=copies / "c").strip()
+        self.git("add", "-A", cwd=copies / "c")
+        tree = self.git("write-tree", cwd=copies / "c").strip()
+        change = self.git("commit-tree", tree, "-p", base, "-m", "c", cwd=copies / "c").strip()
+        said = subprocess.run([str(self.home / "land"), "together", "--marks", base, change, "refs/remotes/origin/port/nsh"], env=self.env, text=True, stdout=subprocess.PIPE, check=True).stdout.split()
+        self.assertEqual(sorted(said[1:]), [script, page])
+        both = self.git("show", f"{said[0]}:{script}", cwd=self.home / "repo")
+        self.assertIn('import { b, c, e } from "nsh";', both, "only the lines that meet keep marks")
+        self.assertEqual(both.count("<<<<<<<"), 1)
+
     def test_finish_submits_nothing_after_a_step_that_fails(self):
         self.pairs()
         for word, text, options, expected in (

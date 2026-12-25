@@ -4,6 +4,7 @@
   loop show                     put the edits on your page; prints its address on the worker
   loop bundle                   publish the bundle without starting a server
   loop update [--latest]        move your edits to the newest prepared base; --latest: to the branch itself, which can take minutes to prepare
+  loop update --marks           after a refusal for an overlap: move to the branch and leave marks only where a person has to put both edits together
   loop inspect [ID] 'COMMAND'   read the worker copy without sending local edits
   loop saved [--delete ID|--all]  list or delete places preserved by update
   loop pin NAME                 remember this version for pair --before NAME
@@ -522,7 +523,7 @@ def land(*arguments):
         return subprocess.CompletedProcess(arguments, 127, "", str(error))
 
 
-def update(root, latest):
+def update(root, latest, marks=False):
     """Moves the local edits. Returns the base they are on now, or None if it is newer than every one that is ready."""
     if root.parent != Path.home() / ".openchamber-nsh/land/copies" or git("symbolic-ref", "-q", "HEAD", check=False):
         sys.exit("Use a detached landing copy")
@@ -544,14 +545,17 @@ def update(root, latest):
         sys.exit("Finish the merge first")
     before = tree_now()
     saved = git("commit-tree", before, "-p", head, "-m", "before loop update")
-    merged = git("merge-tree", "--write-tree", tip, saved, check=False)
+    merged, overlaps = git("merge-tree", "--write-tree", tip, saved, check=False), []
     if not merged:
         # Some files can be put together although Git sees a conflict, and the queue knows how.
-        settled = land("together", under, saved, tip)
+        settled = land("together", *(["--marks"] if marks else []), under, saved, tip)
         if settled.returncode:
             named = "".join(f"\n{line}" for line in settled.stderr.splitlines() if line.startswith("  "))
-            sys.exit(f"Overlapping edits. Your files are unchanged. Resolve in a new landing copy, after loop update --latest there.{named}")
-        merged = settled.stdout.strip()
+            how = "Resolve in a new landing copy, after loop update --latest there."
+            if "--marks" in settled.stderr and not marks:
+                how = "`loop update --marks` moves them to the branch and leaves marks where both edited the same lines."
+            sys.exit(f"Overlapping edits. Your files are unchanged. {how}{named}")
+        merged, *overlaps = settled.stdout.splitlines()
     git("update-ref", f"refs/loop/{root.name}/saved/{saved}", saved)
     with tempfile.TemporaryDirectory() as tmp:
         env = {"GIT_INDEX_FILE": str(Path(tmp) / "index")}
@@ -559,6 +563,15 @@ def update(root, latest):
         git("update-index", "--refresh", env=env)
         git("read-tree", "-m", "-u", before, merged, env=env)
     git("reset", "--mixed", "-q", tip)
+    if overlaps:
+        # As after `git merge`: nothing lands until `git add` says that they are put together.
+        stages = [f"0 {'0' * 40}\t{path}" for path in overlaps]
+        for path in overlaps:
+            for stage, commit in enumerate((under, tip, saved), 1):
+                mode, _, blob = git("ls-tree", commit, "--", path).split("\t")[0].split()
+                stages.append(f"{mode} {blob} {stage}\t{path}")
+        subprocess.run(["git", "update-index", "--index-info"], input="\n".join(stages) + "\n", text=True, check=True)
+        print("Put both edits together where these files have marks (<<<<<<<), then `git add` them:\n  " + "\n  ".join(overlaps), flush=True)
     print(f"Local copy moved to {tip[:9]}. Edits are unstaged. Backup: {saved}.")
     return tip
 
@@ -743,14 +756,15 @@ def main():
     if verb == "saved" or verb == "inspect" and len(arguments) in (1, 2):
         sys.exit(call(name, [verb, *arguments]).returncode)
     if verb == "update":
-        if set(arguments) - {"--archive", "--latest"}:
-            sys.exit("Use loop update, with --archive or --latest if you need them")
+        if set(arguments) - {"--archive", "--latest", "--marks"}:
+            sys.exit("Use loop update, with --archive, --latest or --marks if you need them")
         state = Path(git("rev-parse", "--absolute-git-dir")) / f"nsh-loop-{name}.json"
-        latest, archive = "--latest" in arguments, [argument for argument in arguments if argument == "--archive"]
+        marks = "--marks" in arguments
+        latest, archive = marks or "--latest" in arguments, [argument for argument in arguments if argument == "--archive"]
         for last in (latest, True):
             place = json.loads(state.read_text()).get("tip") if state.exists() else None
             # Without a newer base the place still goes to its own one: that archives it if asked, or after a transfer that was cut short.
-            base = update(root, latest) or place
+            base = update(root, latest, marks) or place
             code = call(name, ["advance", base, *archive]).returncode if base else 0
             # A base can be deleted for a newer one between the two calls.
             if not code or last:
@@ -760,6 +774,8 @@ def main():
             if archive or place != base:
                 state.unlink(missing_ok=True)
             print(f"Local copy and worker ready for {git('rev-parse', '--short', 'HEAD')}.", flush=True)
+            if git("ls-files", "-u"):
+                sys.exit()  # Until they are put together nobody knows which proofs still count.
             said = land("kept")
             print(said.stdout.rstrip() if not said.returncode else "Whether the last pair still counts is not known: `land finish` finds out.")
         sys.exit(code)

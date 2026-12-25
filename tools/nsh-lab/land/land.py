@@ -4,6 +4,7 @@
 import argparse
 import base64
 import contextlib
+import difflib
 import fcntl
 import hashlib
 import io
@@ -34,10 +35,13 @@ WORKER = "tools/nsh-lab/land/worker.sh"
 QUEUE = ROOT / "queue"
 # One folder for each landed commit whose pair has not been played again on the branch.
 REPLAYS = ROOT / "replays"
-# Two changes of these can be put together although Git sees a conflict: programs write the first two, the third is a list.
+# Two changes of these have rules of their own where Git sees a conflict: programs write the first two, the third is a list.
 INVENTORY = "tools/nsh-lab/sources.json"
 LAYOUTS = "packages/nsh/tools/test-layouts/react.jsonl.xz"
 SERIES = "packages/nsh/patches/nsh/series"
+NAMED_IMPORT = re.compile(r'import (type )?\{ ([^{}]+) \} from ("[^"]+");\n')
+CONFLICT = re.compile(r"^<{29} .*\n((?:.*\n)*?)\|{29} .*\n((?:.*\n)*?)={29}\r?\n((?:.*\n)*?)>{29} .*\n", re.M)
+SHOWN = 40  # Lines of one such place in a refusal.
 # A round takes everything that waits: it lasts about as long for thirty changes as for one, and each was checked by itself
 # before it came here. Only after a failure does a change get a smaller limit, until the culprit is alone.
 BATCH = 1000
@@ -313,34 +317,136 @@ def inventory(tree):
     return (json.dumps({"schema": 1, "files": found}, indent=2, sort_keys=True) + "\n").encode()
 
 
-def settle(tree, conflicts, base, change, tip):
-    """The tree without its conflicts in files that can be put together, or None if others remain."""
+def lines_of(text):
+    """Not `splitlines`, which also ends a line at characters that a source file holds inside one."""
+    return re.findall(r"[^\n]*\n|[^\n]+", text)
+
+
+def apart(base, mine, theirs):
+    """Both edits, where each rewrote other pieces of `base`, even next to each other. Git asks for an untouched line between them.
+    None if they meet, or if one only adds something there or both add beside each other, because nothing says then which comes first."""
+    one, two = ([(a, b, side[c:d]) for kind, a, b, c, d in difflib.SequenceMatcher(None, base, side, False).get_opcodes() if kind != "equal"] for side in (mine, theirs))
+    if any(max(a, c) < min(b, d) or a <= d and c <= b and (a == b or c == d or len(added) > b - a and len(other) > d - c)
+           for a, b, added in one for c, d, other in two):
+        return None
+    merged = list(base)
+    for a, b, pieces in sorted(one + two, key=lambda edit: edit[0], reverse=True):
+        merged[a:b] = pieces
+    return merged
+
+
+def names_of(lines):
+    """{(module, "type " or None): names}, or None if a line is anything but such an import or a module comes twice."""
+    found = {}
+    for line in lines:
+        match = NAMED_IMPORT.fullmatch(line)
+        if not match or (match[3], match[1]) in found:
+            return None
+        found[match[3], match[1]] = [name.strip() for name in match[2].split(",") if name.strip()]
+    return found
+
+
+def imports_together(base, mine, theirs):
+    """The names that either side added to the imports, without those that either took out. The types tell if one is missing."""
+    before, own, other = names_of(base), names_of(mine), names_of(theirs)
+    if before is None or own is None or other is None:
+        return None
+    merged = []
+    for key in [*other, *(key for key in own if key not in other)]:
+        old, now = before.get(key, []), own.get(key, [])
+        names = [name for name in other.get(key, []) if name in now or name not in old]
+        names += [name for name in now if name not in old and name not in names]
+        if names:
+            merged.append(f"import {key[1] or ''}{{ {', '.join(names)} }} from {key[0]};\n")
+    return merged
+
+
+def merged_text(path, base, change, tip):
+    """(the file with both edits, the places that a person has to put together). Those keep Git's marks in the file."""
+    with tempfile.TemporaryDirectory() as folder:
+        sides = []
+        for name, commit in (("tip", tip), ("base", base), ("change", change)):
+            sides.append(Path(folder) / name)
+            sides[-1].write_bytes(content(commit, path))
+        # Marks of another length than those that a file about conflicts may hold itself.
+        found = git("merge-file", "-p", "--diff3", "--marker-size=29", "-L", "the branch", "-L", "before both", "-L", "yours", *map(str, sides), check=False)
+        if any(not side.read_bytes().endswith(b"\n") for side in sides):
+            raise ValueError(path)  # Git adds the end of the last line before a mark.
+    text, left = found.stdout.decode(errors="surrogateescape"), []
+    # It ends with the number of conflicts, at most 127, or with more if this is not a text.
+    if not 0 < found.returncode < 127 or len(CONFLICT.findall(text)) != found.returncode:
+        raise ValueError(path)
+
+    def together(match):
+        theirs, before, mine = (lines_of(part) for part in match.groups())
+        both = apart(before, mine, theirs)
+        if both is None and SCRIPT.search(path):
+            both = imports_together(before, mine, theirs)
+        if both is None and path.endswith(".md"):  # One line there is a paragraph.
+            both = apart(*(re.findall(r".*?[.!?:] |.*\n", "".join(side)) for side in (before, mine, theirs)))
+        if both is None:
+            left.append(f"<<<<<<< the branch\n{match[1]}||||||| before both\n{match[2]}=======\n{match[3]}>>>>>>> yours\n")
+            return left[-1]
+        return "".join(both)
+    return CONFLICT.sub(together, text).encode(errors="surrogateescape"), left
+
+
+def settle(tree, conflicts, base, change, tip, marks=False):
+    """(the tree with both edits in the files where Git sees a conflict, {path: the places that remain}). The tree is None if places remain
+    and no `marks` for them are wanted, or if a conflict is of another kind: one side deleted or moved what the other edits."""
     # Some conflicts, such as a folder that was split in two, name no file. Only the messages have them all.
     told = git("merge-tree", "--write-tree", "--name-only", "--messages", f"--merge-base={base}", tip, change, check=False).stdout.decode()
     if {line for line in told.splitlines() if line.startswith("CONFLICT")} != {f"CONFLICT (content): Merge conflict in {path}" for path in conflicts} \
-            or not conflicts or set(conflicts) - {INVENTORY, LAYOUTS, SERIES}:
-        return None
+            or not conflicts:
+        return None, {}
+    remain = {}
     try:
         for path, merged in ((LAYOUTS, merged_layouts), (SERIES, merged_series)):
             if path in conflicts:
                 both = merged(base, change, tip)
                 if both is None:
-                    return None
+                    return None, {}
                 tree = tree_with(tree, {path: ["f", both]})
+        for path in conflicts:
+            if path in (INVENTORY, LAYOUTS, SERIES):
+                continue
+            mode = git("ls-tree", tree, "--", path).split()[0]
+            if mode not in ("100644", "100755"):
+                return None, {}
+            both, left = merged_text(path, base, change, tip)
+            if left:
+                remain[path] = left
+            tree = tree_with(tree, {path: ["x" if mode == "100755" else "f", both]})
         # Last, because it depends on everything else in the lab.
-        return tree_with(tree, {INVENTORY: ["f", inventory(tree)]}) if INVENTORY in conflicts else tree
-    except (subprocess.CalledProcessError, lzma.LZMAError, ValueError, KeyError):
-        return None  # One side deleted it or wrote something else there.
+        if INVENTORY in conflicts:
+            tree = tree_with(tree, {INVENTORY: ["f", inventory(tree)]})
+        return None if remain and not marks else tree, remain
+    except (Refused, subprocess.CalledProcessError, lzma.LZMAError, ValueError, KeyError):
+        return None, {}  # One side wrote something else there.
+
+
+class Overlap(Refused):
+    """`places` are the lines that a person has to put together. They are long, so `str` names only the files."""
+    def __init__(self, text, places):
+        super().__init__(text)
+        self.places = places
+
+    def whole(self):
+        shown = [f"  {path}\n" + "".join(f"    {line}" for line in lines_of(place)[:SHOWN]) + ("" if len(lines_of(place)) <= SHOWN else f"    ... {len(lines_of(place)) - SHOWN} more lines\n")
+                 for path, places in self.places.items() for place in places]
+        return f"{self}\n" + "\n".join(shown) if shown else str(self)
 
 
 def rebase(base, change, tip):
     result = git("merge-tree", "--write-tree", "--name-only", "--no-messages", f"--merge-base={base}", tip, change, check=False)
     lines = result.stdout.decode().splitlines()
     if result.returncode == 1:
-        if settled := settle(lines[0], lines[1:], base, change, tip):
+        settled, places = settle(lines[0], lines[1:], base, change, tip)
+        if settled:
             return settled
-        raise Refused("These files changed on the branch in the same places:\n  " + "\n  ".join(lines[1:]) +
-                      "\nMake a fresh copy (`land copy NAME`), run `loop update --latest` there so that it has them, redo the edit there and land that copy.")
+        raise Overlap("These files changed on the branch in the same places:\n  " + "\n  ".join(places or lines[1:]) +
+                      ("\nRun `loop update --marks` in this copy. It moves your edit to the branch and leaves marks only in those places. Put them together, `git add` those files and go on."
+                       if places else "\nMake a fresh copy (`land copy NAME`), run `loop update --latest` there so that it has them, redo the edit there and land that copy."), places)
     if result.returncode:
         raise Refused(result.stderr.decode(errors="replace").strip())
     return lines[0]
@@ -460,7 +566,7 @@ def compose(tickets, tip):
             if git("diff", "--name-only", ticket.merged or tip, alone, "--", "changelog"):
                 raise Refused("changelog/ is written only on the maintainer's request")
         except Refused as error:
-            ticket.answer(False, str(error))
+            ticket.answer(False, error.whole() if isinstance(error, Overlap) else str(error))
             continue
         try:
             tree = rebase(ticket.base, ticket.change, head)
@@ -2007,8 +2113,12 @@ def kept(args):
 
 
 def put_together(args):
-    """For `loop update`, when Git alone cannot move the edits."""
-    print(rebase(args.base, args.change, args.tip))
+    """For `loop update`, when Git alone cannot move the edits. With --marks the files with marks come after the tree."""
+    if not args.marks:
+        return print(rebase(args.base, args.change, args.tip))
+    lines = git("merge-tree", "--write-tree", "--name-only", "--no-messages", f"--merge-base={args.base}", args.tip, args.change, check=False).stdout.decode().splitlines()
+    tree, places = settle(lines[0], lines[1:], args.base, args.change, args.tip, marks=True)
+    print("\n".join([tree or rebase(args.base, args.change, args.tip), *places]))
 
 
 def submit(args, seen=None):
@@ -2579,6 +2689,7 @@ def main():
     together = commands.add_parser("together", help="internal: the edits of BASE to CHANGE on TIP, as a tree")
     for name in ("base", "change", "tip"):
         together.add_argument(name)
+    together.add_argument("--marks", action="store_true")
     together.set_defaults(run=put_together)
     commands.add_parser("publish", help="build the branch tip and show it").set_defaults(run=publish_tip)
     commands.add_parser("lead", help="internal: one round of the queue, started by a waiting submit").set_defaults(run=lead)
@@ -2597,4 +2708,4 @@ if __name__ == "__main__":
     try:
         main()
     except (Refused, OSError, ValueError, KeyError) as error:
-        sys.exit(f"land: {error}")
+        sys.exit(f"land: {error.whole() if isinstance(error, Overlap) else error}")

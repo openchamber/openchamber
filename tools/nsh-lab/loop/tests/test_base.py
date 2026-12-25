@@ -305,6 +305,30 @@ class UpdateTests(unittest.TestCase):
             self.assertEqual(self.update(committed, sealed=[[self.two, self.one]], place=self.one)[0], self.two)
         self.assertEqual((asked, Path("b.ts").read_text(), Path("c.ts").exists()), (["together", "kept"], "mine and theirs", False))
 
+    def test_marks_move_the_edit_and_wait_for_git_add(self):
+        self.git("checkout", "-q", "--detach", self.two)
+        Path("b.ts").write_text("mine")
+        Path("marked").write_text("<<<<<<< both")
+        both = self.git("hash-object", "-w", "marked")
+        Path("marked").unlink()
+        self.git("read-tree", self.three)
+        self.git("update-index", "--cacheinfo", f"100644,{both},b.ts")
+        tree = self.git("write-tree")
+        self.git("read-tree", self.two)
+        asked = []
+
+        def land(*arguments):
+            asked.append(arguments[:2])
+            return SimpleNamespace(returncode=0, stdout=f"{tree}\nb.ts\n", stderr="")
+        real = loop.git
+        with mock.patch.object(loop, "land", land), mock.patch.object(loop, "git", lambda *arguments, **more: "" if arguments[0] == "merge-tree" else real(*arguments, **more)):
+            moved = self.update(self.two, "--marks", sealed=[], place=self.two)[0]
+        self.assertEqual((moved, asked), (self.three, [("together", "--marks")]), "no word about earlier proofs yet")
+        self.assertEqual((Path("b.ts").read_text(), Path("c.ts").exists()), ("<<<<<<< both", True))
+        self.assertEqual([line.split()[2] for line in self.git("ls-files", "-u").splitlines()], ["1", "2", "3"])
+        self.git("add", "b.ts")
+        self.assertEqual(self.git("ls-files", "-u"), "")
+
     def test_without_a_newer_base_nothing_moves_and_an_archive_is_still_made(self):
         self.assertEqual(self.update(self.three, sealed=[[self.two]], place=self.one), (self.three, [[self.one]], 0, True))
         self.assertEqual(self.update(self.three, "--archive", sealed=[[self.two]], place=self.one), (self.three, [[self.one, "--archive"]], 0, False))
