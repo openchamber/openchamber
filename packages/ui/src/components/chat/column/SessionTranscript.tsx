@@ -20,8 +20,8 @@ export function SessionTranscript({ columnKey, messageListRef, registerList, ...
     const current = useEarlyTranscript(outsideColumn ? column.sessionKey : null, column.directory);
     const { earlyHandleRef, registerEarly } = useEarlyPlacement(columnKey, early);
     const onHiddenRows = React.useMemo((): HiddenRowsReport | undefined => upkeep ? (list, handle, islandsChanged) => {
-        placeOnEntry(columnKey, list, handle);
-        upkeep.onApplied(upkeep.revision, !islandsChanged);
+        const atEnd = placeOnEntry(columnKey, list, handle) === 'end';
+        upkeep.onApplied(upkeep.revision, { complete: !islandsChanged, atEnd });
     } : undefined, [columnKey, upkeep]);
     return outsideColumn
         ? <MessageList {...column} {...current} ref={earlyHandleRef} registerList={registerEarly} onIsAtEndChange={undefined} onListMetricsChange={undefined} onTimelineDataChange={undefined} onHiddenRows={onHiddenRows} />

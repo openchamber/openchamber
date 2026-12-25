@@ -10,6 +10,7 @@ import type { ListMetrics } from '@/components/chat/timeline/types';
 import type { TimelineRowContextValue } from '@/components/chat/timeline/timelineRowContext';
 import { isTouchLayout } from '@/components/chat/timeline/timelineMetrics';
 import { useStableEvent } from '@/components/chat/timeline/useStableEvent';
+import { buildInView } from '@/components/chat/engine/buildInView';
 import { TranscriptList } from '@/components/chat/engine/transcriptList';
 import type { RowsMotionIntent } from '@/components/chat/engine/rowMotion';
 import type { Island, IslandHub } from '@/components/chat/engine/native/islandHub';
@@ -148,6 +149,11 @@ export const useTranscriptList = ({
                     built.takeAnchor();
                 },
                 anchorNode: (node) => built.anchorNode(node),
+                buildInView: () => buildInView({
+                    getState: () => built.getState(),
+                    ensureBuilt: (index) => built.ensureBuilt(index),
+                    isBuilt: (index) => built.nodeForKey(built.rows[index]?.key ?? '')?.parentElement?.hasAttribute('data-row-built') === true,
+                }, built.readMetrics().headerSize),
                 scrollToEnd: (options) => built.scrollToEnd(options?.animated === true),
                 scrollToOffset: ({ offset, animated }) => built.scrollToOffset(offset, animated === true),
                 scrollToIndex: ({ index, animated, viewPosition, viewOffset }) => built.scrollToIndex(index, { animated, viewPosition, viewOffset }),

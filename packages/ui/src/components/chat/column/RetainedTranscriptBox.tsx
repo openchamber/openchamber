@@ -16,9 +16,9 @@ export function RetainedTranscriptBox({ entryKey, visible, activeKey, keys, newe
     });
     const previewed = usePreviewedSession((previewedId) => previewedId === entryKey);
     const shownEarly = useCaughtUpSession((caughtUpId) => caughtUpId === entryKey) && !visible;
-    const upkeep = useTranscriptUpkeep(entryKey, !visible, !shown && newerEntries <= UPKEPT_TRANSCRIPTS);
     useReadyTranscript(entryKey);
     const boxRef = React.useRef<HTMLDivElement>(null);
+    const upkeep = useTranscriptUpkeep({ boxRef, sessionId: entryKey, hidden: !visible, shown, refreshing: newerEntries <= UPKEPT_TRANSCRIPTS });
     useKeptLayout(boxRef, !visible && !shownEarly);
     return <div ref={boxRef} className="absolute inset-0" aria-hidden={!shown} data-previewed={previewed || undefined} style={shown ? undefined : SKIPPED_STYLE}><ShownEarlyContext.Provider value={shownEarly}><TranscriptUpkeepContext.Provider value={upkeep}>{children}</TranscriptUpkeepContext.Provider></ShownEarlyContext.Provider></div>;
 }

@@ -1,18 +1,32 @@
 import * as React from 'react';
 import type { TranscriptUpkeep } from '@/components/chat/column/transcriptUpkeep';
+import { pinEndAtRest } from '@/components/chat/lib/scroll/followScroll';
 import { afterDelay } from '@/lib/timing/afterDelay';
 import { isTranscriptCurrent, readTranscriptVersion, recordTranscript, type TranscriptVersion } from '@/sync/session-select';
 
 const UPKEEP_INTERVAL_MS = 1500;
 
-export const useTranscriptUpkeep = (sessionId: string, hidden: boolean, refreshing: boolean): TranscriptUpkeep | null => {
+export const useTranscriptUpkeep = ({ boxRef, sessionId, hidden, shown, refreshing }: {
+    boxRef: React.RefObject<HTMLElement | null>;
+    sessionId: string;
+    hidden: boolean;
+    shown: boolean;
+    refreshing: boolean;
+}): TranscriptUpkeep | null => {
+    const atEndRef = React.useRef(false);
     const [revision, setRevision] = React.useState(0);
     const startedRef = React.useRef<{ revision: number; version: TranscriptVersion } | null>(null);
     React.useEffect(() => {
-        if (!hidden) setRevision(0);
+        if (hidden) return;
+        atEndRef.current = false;
+        setRevision(0);
     }, [hidden]);
+    React.useLayoutEffect(() => {
+        const node = hidden && shown && atEndRef.current ? boxRef.current?.querySelector<HTMLElement>('[data-transcript]') : null;
+        if (node) pinEndAtRest(node);
+    }, [boxRef, hidden, shown]);
     React.useEffect(() => {
-        if (!hidden || !refreshing) return;
+        if (!hidden || shown || !refreshing) return;
         let cancel = () => {};
         const check = () => {
             cancel = afterDelay(UPKEEP_INTERVAL_MS, check);
@@ -25,10 +39,11 @@ export const useTranscriptUpkeep = (sessionId: string, hidden: boolean, refreshi
         };
         cancel = afterDelay(UPKEEP_INTERVAL_MS, check);
         return () => cancel();
-    }, [hidden, refreshing, sessionId]);
-    const onApplied = React.useCallback((applied: number, complete: boolean) => {
+    }, [hidden, refreshing, sessionId, shown]);
+    const onApplied = React.useCallback((applied: number, { complete, atEnd }: { readonly complete: boolean; readonly atEnd: boolean }) => {
         const started = startedRef.current;
         if (started?.revision !== applied) return;
+        atEndRef.current = atEnd;
         if (complete) recordTranscript(sessionId, started.version);
         else {
             startedRef.current = { ...started, revision: applied + 1 };
