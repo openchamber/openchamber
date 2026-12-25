@@ -120,6 +120,30 @@ test("Customize sections opens a full panel beside the sidebar header with a rea
   await app.waitFor("role:button[Create]");
 });
 
+test("pressing Customize sections in the top bar closes its open panel, also after the window changes size", async () => {
+  const app = await openSidebar({ platform: "macos", width: 1000, height: 850, host: { params: { topBar: true } } });
+  await app.press("id:seed");
+  const trigger = "id:sb-header-customize";
+  const dialog = "role:dialog[Sidebar sections]";
+  await app.press(trigger);
+  await app.waitFor(dialog);
+  await app.press(trigger);
+  expect(app.count(dialog)).toBe(0);
+  await app.press(trigger);
+  await app.waitFor(dialog);
+  const wide = app.layout(trigger)?.x ?? 0;
+  await app.setViewport(700, 850);
+  await app.waitUntil(() => (app.layout(trigger)?.x ?? wide) < wide);
+  await app.waitFor(dialog);
+  await app.press(trigger);
+  expect(app.count(dialog)).toBe(0);
+  await app.press(trigger);
+  await app.waitFor(dialog);
+  await app.press("id:sb-header-display");
+  expect(app.count(dialog)).toBe(0);
+  await app.waitFor("id:sb-header-select-sessions");
+});
+
 test("pressing a session row selects it in the session store and tells the host", async () => {
   const app = await openSidebar();
   await app.press("id:seed");

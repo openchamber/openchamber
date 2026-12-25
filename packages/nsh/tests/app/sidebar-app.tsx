@@ -1,5 +1,6 @@
 import { installScreenProviders } from "./screen-providers";
-import { host, mount, signal, Text, View } from "nsh";
+import { host, mount, signal, Text, View, windowSize } from "nsh";
+import type { JSX } from "nsh";
 import type { ArchivedSessions, GitByDirectory, OpencodeProjects } from "openchamber-native";
 
 import { useFolderPresenceStore } from "@/lib/locations/folderPresence";
@@ -66,6 +67,7 @@ function Button(props: { id: string; onPress: () => void }) {
 }
 
 function App() {
+  const topBarControls = signal<JSX.Element | null>(null);
   const log = signal<string[]>([]);
   const note = (line: string) => log.update((lines) => [...lines, line]);
 
@@ -189,7 +191,8 @@ function App() {
         actions.persistActiveSessionByProject?.(new Map([["p2", "s9"]]));
         stored.set(getDeferredSafeStorage().getItem(PROJECT_ACTIVE_SESSION_STORAGE_KEY) ?? "");
       }} />
-      <SidebarScreen testID="sb" native={native} {...callbacks} />
+      <View class="flex-row justify-end" style={{ width: windowSize().width / 2 }}>{() => topBarControls()}</View>
+      <SidebarScreen testID="sb" native={native} listControlsSlot={host.params.topBar === true ? { show: topBarControls.set } : undefined} {...callbacks} />
     </View>
   );
 }

@@ -1,4 +1,4 @@
-import type { Accessor, ViewRef } from "nsh";
+import type { Accessor, Point, ViewRef } from "nsh";
 
 import {
   canAddSidebarSection, closeSectionsManager, closeSidebarPagesList, commitSectionDraft, deleteSidebarPinList, deleteSidebarSection,
@@ -112,9 +112,10 @@ export function sidebarHeader(input: {
   })));
 
   const managerOpen = select(useSidebarSectionsUiStore, (state) => state.managerOpen);
-  const sectionsManager = (anchor: ViewRef) => (
+  const sectionsManager = (anchor: ViewRef, pressedTrigger: (point: Point) => boolean) => (
     <SidebarSectionsManager
       anchor={anchor}
+      pressedTrigger={pressedTrigger}
       pages={input.showPages()}
       ui={{ ...sectionsUi(), draftMatchCount: input.draftMatchCount() }}
       actions={SECTION_ACTIONS}

@@ -1,5 +1,5 @@
-import { computed, effect, signal, Text, untracked, View } from "nsh";
-import type { InputRef, JSX, ViewRef } from "nsh";
+import { computed, effect, signal, Text, untracked, View, windowSize } from "nsh";
+import type { Bounds, InputRef, JSX, Point, ViewRef } from "nsh";
 
 import type { ContentSearchStatus } from "@/hooks/useConversationSearch";
 import { updateDesktopSettings } from "@/lib/persistence";
@@ -93,7 +93,7 @@ export type SidebarHeaderProps = {
   sectionsManagerOpen?: boolean;
   openSectionsManager?: () => void;
   closeSectionsManager?: () => void;
-  sectionsManager?: (anchor: ViewRef) => JSX.Element;
+  sectionsManager?: (anchor: ViewRef, pressedTrigger: (point: Point) => boolean) => JSX.Element;
   canAddSidebarSection?: (sections: readonly SidebarSectionEntry[]) => boolean;
   editSection?: (section: CustomSidebarSection, isNew: boolean) => void;
   hasUnreadSession?: boolean;
@@ -212,6 +212,7 @@ function CustomizeSectionsButton(props: {
   buttonClass: string;
   iconClass: string;
   expanded: boolean;
+  buttonRef: (node: ViewRef | null) => void;
   onPress: () => void;
   testID?: string;
 }) {
@@ -219,6 +220,7 @@ function CustomizeSectionsButton(props: {
   const label = () => t("sessions.sidebar.sections.customize");
   return (
     <TooltipView
+      ref={props.buttonRef}
       testID={props.testID}
       role="button"
       accessibilityLabel={label()}
@@ -261,9 +263,26 @@ export function SidebarHeader(props: SidebarHeaderProps) {
   const showsSectionControls = computed(() => props.showSectionControls === true);
   const showsProjectControls = computed(() => props.showProjectDisplayControls === true);
   const managerOpen = computed(() => showsSectionControls() && props.sectionsManagerOpen === true);
+  const sectionsTrigger = signal<ViewRef | null>(null);
+  let triggerBox: Bounds | null = null;
+  effect(() => {
+    windowSize();
+    const trigger = managerOpen() ? sectionsTrigger() : null;
+    if (!trigger) return;
+    let active = true;
+    void trigger.measure().then((measured) => {
+      if (active && measured) triggerBox = { origin: measured.pagePosition, size: measured.bounds.size };
+    });
+    return () => {
+      active = false;
+    };
+  });
+  const pressedTrigger = ({ x, y }: Point) => triggerBox !== null
+    && x >= triggerBox.origin.x && x <= triggerBox.origin.x + triggerBox.size.width
+    && y >= triggerBox.origin.y && y <= triggerBox.origin.y + triggerBox.size.height;
   const sectionsManager = () => {
     const anchor = headerRef();
-    return anchor && managerOpen() ? untracked(() => props.sectionsManager?.(anchor)) ?? null : null;
+    return anchor && managerOpen() ? untracked(() => props.sectionsManager?.(anchor, pressedTrigger)) ?? null : null;
   };
 
   const timeGrouping = computed(() => showsProjectControls() && display().sidebarGrouping === "time");
@@ -440,6 +459,7 @@ export function SidebarHeader(props: SidebarHeaderProps) {
         buttonClass={props.headerActionButtonClass}
         iconClass={props.headerActionIconClass}
         expanded={props.sectionsManagerOpen === true}
+        buttonRef={sectionsTrigger.set}
         onPress={() => (props.sectionsManagerOpen ? props.closeSectionsManager : props.openSectionsManager)?.()}
       />
     ) : null,

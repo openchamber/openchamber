@@ -83,6 +83,9 @@ there, unless the focus has moved since (`search-request.ts`).
   preview rows, before the sidebar's "Show more" limit.
 - `header.tsx` gives the header the display settings and their setters and
   the sections manager, as React's `SidebarHeader` reads them from the stores.
+  The Customize sections button sits in the top bar, outside the panel's anchor,
+  so a press on it counts as outside. The header measures it and the panel
+  ignores that press, leaving the button to close it.
   The sections popover anchors to the sidebar header even when its trigger
   sits in the title bar. Its scroll area sizes to the content until the panel
   reaches its viewport limit.

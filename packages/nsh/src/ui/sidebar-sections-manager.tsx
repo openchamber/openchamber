@@ -1,5 +1,5 @@
 import { effect, Overlay, signal, View, windowSize } from "nsh";
-import type { ViewRef } from "nsh";
+import type { Point, ViewRef } from "nsh";
 
 import { FLOATING_SHADOW } from "./elevation";
 import { direction, t } from "../lib/i18n";
@@ -13,6 +13,7 @@ const SECTIONS_PANEL_CLASS = `relative bg-surface-elevated rounded-xl ${FLOATING
 
 export type SidebarSectionsManagerProps = {
   anchor?: ViewRef | null;
+  pressedTrigger?: (point: Point) => boolean;
   pages: boolean;
   ui?: SidebarSectionsUiState;
   actions?: SidebarSectionsActions;
@@ -135,7 +136,9 @@ export function SidebarSectionsManager(props: SidebarSectionsManagerProps) {
         align="start"
         offset={PANEL_GAP}
         margin={PANEL_EDGE}
-        onPressOutside={() => model.actions().closeSectionsManager()}
+        onPressOutside={({ pagePosition }) => {
+          if (!props.pressedTrigger?.(pagePosition)) model.actions().closeSectionsManager();
+        }}
         onCancel={() => model.actions().closeSectionsManager()}
       >
         <View
