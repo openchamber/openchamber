@@ -84,6 +84,7 @@ function FileSearchField(props: Pick<RenderFileTreePanelProps, "search" | "t"> &
         autoCorrect={false}
         autoComplete="off"
         onChange={({ value }) => props.search.setSearchQuery(value)}
+        submitBehavior="submit"
         class={`h-8 min-w-0 flex-1 bg-transparent ps-8 pe-8 text-foreground placeholder:text-muted-foreground ${META}`}
       />
       <View style={{ pointerEvents: "none" }} class="absolute start-2.5 top-[9px] text-muted-foreground">

@@ -381,6 +381,7 @@ export function MobileChat(props: { replaySource?: TranscriptSource }) {
             returnKeyType="go"
             onSubmit={() => runConnect(serverUrl())}
             placeholder="http://192.168.1.10:3000"
+            submitBehavior="submit"
             class="h-11 rounded-lg border border-border bg-background px-3 text-[15px] text-foreground"
           />
           <View

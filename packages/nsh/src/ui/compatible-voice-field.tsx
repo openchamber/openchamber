@@ -155,6 +155,7 @@ export function CompatibleVoiceField(props: CompatibleVoiceFieldProps) {
               accessibilityLabel={picker() ? t("settings.voice.page.field.voiceCustomInput") : t("settings.voice.page.field.voice")}
               autoCapitalize="none"
               autoComplete="off"
+              submitBehavior="submit"
               class={`${VOICE_TEXT_INPUT_CLASS} text-[13.5px] leading-[20px] text-foreground placeholder:text-muted-foreground`}
             />
             <FieldEdges radius={6} />

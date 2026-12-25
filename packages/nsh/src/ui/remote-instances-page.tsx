@@ -125,7 +125,7 @@ const isFailure = (error: Error | null, fallback: string) => error?.message || f
 
 function SecretField(props: { value: string; onChange: (value: string) => void; placeholder?: string; label?: string; disabled?: boolean; testID?: string; onSubmit?: () => void }) {
   const registerField = dialogTextField();
-  return <NativeInput ref={(node) => registerField({ focus: () => node.focus(), measure: () => node.measure(), available: () => props.disabled !== true })} testID={props.testID} value={props.value} masked autoCorrect={false} autoCapitalize="none" accessibilityLabel={props.label ?? props.placeholder} placeholder={props.placeholder} disabled={props.disabled} onChange={(event) => props.onChange(event.value)} onSubmit={props.onSubmit} class="h-8 min-w-0 flex-1 rounded-[7px] border border-choice-border bg-background px-2.5 text-foreground" />;
+  return <NativeInput ref={(node) => registerField({ focus: () => node.focus(), measure: () => node.measure(), available: () => props.disabled !== true })} testID={props.testID} value={props.value} masked autoCorrect={false} autoCapitalize="none" accessibilityLabel={props.label ?? props.placeholder} placeholder={props.placeholder} disabled={props.disabled} onChange={(event) => props.onChange(event.value)} onSubmit={props.onSubmit} submitBehavior="submit" class="h-8 min-w-0 flex-1 rounded-[7px] border border-choice-border bg-background px-2.5 text-foreground" />;
 }
 
 function Actions(props: { close: () => void; submit: () => void; disabled?: boolean; busy: boolean; title: string; testID?: string }) {

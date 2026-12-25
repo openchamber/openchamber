@@ -130,6 +130,7 @@ export function Sidebar(props: SidebarProps) {
         <Input
           placeholder="Search"
           accessibilityLabel="Search sessions"
+          submitBehavior="submit"
           class="ml-1.5 h-6 flex-1 text-[13.5px] text-foreground placeholder:text-muted-foreground"
         />
       </View>

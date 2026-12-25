@@ -315,3 +315,9 @@ describe("CompatibleVoiceField", () => {
     expect(app.texts()).toContain("Сервер не прийняв запит. Можливо, йому потрібен ключ API або інший ключ.");
   });
 });
+
+import { expectEnterKeepsCaret } from "../helpers/enter-keeps-caret";
+
+test("Enter keeps the cursor in the voice name", async () => {
+  await expectEnterKeepsCaret(await openUnit("compatible-voice-field", {}, { state: "base" }), "id:compatible-voice-field-base-input");
+});

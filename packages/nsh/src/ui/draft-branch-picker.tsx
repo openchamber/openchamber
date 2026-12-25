@@ -353,6 +353,7 @@ function BranchPickerPanel(props: BranchPickerPanelProps) {
           activeValue.set(null);
           if (virtual()) virtualList?.scrollToIndex({ index: 0, animated: false });
         }}
+        submitBehavior="submit"
         class={cx("h-8 min-w-0 flex-1 bg-transparent py-2 placeholder:text-muted-foreground", META)}
       />
     </View>

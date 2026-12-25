@@ -168,7 +168,7 @@ function ValueEditor(props: { pairs: Pair[]; change: (pairs: Pair[]) => void; co
         <View class="shrink-0" style={{ width: keyWidth() }}><Input value={pair().key} onBlur={props.commit} onChange={(value) => update(index(), { key: props.header ? value.trimStart() : value.toUpperCase().replace(/[^A-Z0-9_]/g, "_") })}
           label={t("settings.mcp.page.env.key")} placeholder={keyPlaceholder()} class="w-full" inputClass={`font-mono ${META}`} /></View>
         <View class={`${FIELD_SURFACE} h-8 min-w-0 flex-1 flex-row items-center px-2.5`}>
-          <FieldEdges radius={7} /><BaseInput value={pair().value} masked={!show()} autoComplete="off" autoCorrect={false} autoCapitalize="none" onBlur={props.commit}
+          <FieldEdges radius={7} /><BaseInput submitBehavior="submit" value={pair().value} masked={!show()} autoComplete="off" autoCorrect={false} autoCapitalize="none" onBlur={props.commit}
             accessibilityLabel={t("settings.mcp.page.env.value")} placeholder={t("settings.mcp.page.env.valuePlaceholder")} onChange={({ value }) => update(index(), { value })} class={`h-7 min-w-0 flex-1 font-mono ${META}`} />
           <Button size="xs" variant="ghost" class="size-6 px-0" accessibilityLabel={displayLabel()} onPress={() => {
             const next = new Set(untracked(revealed)); if (!next.delete(index())) next.add(index()); revealed.set(next);

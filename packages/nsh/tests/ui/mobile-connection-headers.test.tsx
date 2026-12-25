@@ -5,6 +5,7 @@ import { expectReactText } from "../helpers/react-text";
 import { mobileConnectionHeadersStates } from "../../src/ui/mobile-connection-headers.states";
 import reactDark from "../../units/mobile-connection-headers/react.dark.layout.json";
 import reactLight from "../../units/mobile-connection-headers/react.light.layout.json";
+import { expectEnterKeepsCaret } from "../helpers/enter-keeps-caret";
 import { openUnit, probeCount } from "../helpers/open-unit";
 
 const states = [...mobileConnectionHeadersStates];
@@ -130,4 +131,11 @@ describe("MobileConnectionHeaders", () => {
     expect(app.texts()).not.toContain("Applies only to this address. Authorization is reserved for the client token.");
     expect(app.count("id:mobile-connection-headers-base")).toBe(0);
   });
+});
+
+test("Enter keeps the cursor in a header's name and value", async () => {
+  const app = await openUnit("mobile-connection-headers");
+  await app.press("id:mobile-connection-headers-empty-add");
+  await expectEnterKeepsCaret(app, "id:mobile-connection-headers-empty-name-0");
+  await expectEnterKeepsCaret(app, "id:mobile-connection-headers-empty-value-0");
 });

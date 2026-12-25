@@ -117,6 +117,7 @@ export function SessionFolderItem<TSessionNode>(props: SessionFolderItemProps<TS
         accessibilityLabel={t("sessions.sidebar.folderItem.namePlaceholder")}
         onChange={({ value }) => changeDraft(value)}
         onSubmit={saveRename}
+        submitBehavior="submit"
         class="min-w-0 flex-1 bg-transparent text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-foreground placeholder:text-muted-foreground"
       />
       <View testID={partID("rename-save")} role="button" onPress={saveRename} class="shrink-0 text-muted-foreground hover:text-foreground">

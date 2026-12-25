@@ -6,6 +6,7 @@ import { fileTreePanelCases, fileTreePanelCurrentDirectory, fileTreePanelResults
 import theme from "../../theme/themes/openchamber.theme.json";
 import reactDark from "../../units/render-file-tree-panel/react.dark.layout.json";
 import reactLight from "../../units/render-file-tree-panel/react.light.layout.json";
+import { expectEnterKeepsCaret } from "../helpers/enter-keeps-caret";
 import { openUnit, probeCount } from "../helpers/open-unit";
 
 const unit = "render-file-tree-panel";
@@ -126,4 +127,8 @@ describe("file tree panel", () => {
     expect(app.count(target("error-error"))).toBe(0);
     expect(app.count(target("error-tree-child"))).toBe(1);
   });
+});
+
+test("Enter keeps the cursor in the file search", async () => {
+  await expectEnterKeepsCaret(await openCase("tree"), target("tree-search"));
 });

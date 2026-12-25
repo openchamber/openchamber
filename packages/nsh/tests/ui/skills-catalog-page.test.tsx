@@ -90,3 +90,9 @@ describe("SkillsCatalogPage", () => {
     expect((await open("auth")).texts()).toContain(catalogFailure);
   });
 });
+
+import { expectEnterKeepsCaret } from "../helpers/enter-keeps-caret";
+
+test("Enter keeps the cursor in the catalog search", async () => {
+  await expectEnterKeepsCaret(await openUnit("skills-catalog-page", {}, { state: "skills-catalog-page-base" }), "id:skills-catalog-page-base-search");
+});

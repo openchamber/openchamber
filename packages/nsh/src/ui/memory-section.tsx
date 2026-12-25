@@ -328,6 +328,7 @@ function MemoryView(props: {
           onChange={({ value }) => titleDraft.set(value.slice(0, props.titleMaxLength))}
           onBlur={commit}
           accessibilityLabel={t("rightSidebar.contextNotesTodo.memory.actions.editTitle")}
+          submitBehavior="submit"
           class="w-full shrink-0 bg-transparent text-[14px] font-semibold text-foreground"
         />
         <BaseInput

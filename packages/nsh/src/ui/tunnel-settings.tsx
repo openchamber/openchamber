@@ -1380,7 +1380,7 @@ export function TunnelSettings(props: TunnelSettingsProps) {
                                   void persistManagedRemoteTunnelToken(preset.id, tokenToSave);
                                 }}
                                 placeholder={hasSavedToken ? t('settings.openchamber.tunnel.field.savedTokenAvailablePlaceholder') : t('settings.openchamber.tunnel.field.pasteTokenPlaceholder')}
-                                class="h-7"
+                                submitBehavior="submit" class="h-7"
                                 disabled={state === 'starting' || state === 'stopping'}
                               />
                               <View class="flex-row items-center justify-end">
@@ -1414,7 +1414,7 @@ export function TunnelSettings(props: TunnelSettingsProps) {
                     value={newPresetName}
                     onChange={({ value }) => setNewPresetName(value)}
                     placeholder={t('settings.openchamber.tunnel.field.newPresetNamePlaceholder')}
-                    class="h-7"
+                    submitBehavior="submit" class="h-7"
                     disabled={isSavingMode || state === 'starting' || state === 'stopping'}
                   />
                   <Input
@@ -1422,7 +1422,7 @@ export function TunnelSettings(props: TunnelSettingsProps) {
                     value={newPresetHostname}
                     onChange={({ value }) => setNewPresetHostname(value)}
                     placeholder={t('settings.openchamber.tunnel.field.newPresetHostnamePlaceholder')}
-                    class="h-7"
+                    submitBehavior="submit" class="h-7"
                     disabled={isSavingMode || state === 'starting' || state === 'stopping'}
                   />
                   <Input
@@ -1431,7 +1431,7 @@ export function TunnelSettings(props: TunnelSettingsProps) {
                     value={newPresetToken}
                     onChange={({ value }) => setNewPresetToken(value)}
                     placeholder={t('settings.openchamber.tunnel.field.newPresetTokenPlaceholder')}
-                    class="h-7"
+                    submitBehavior="submit" class="h-7"
                     disabled={isSavingMode || state === 'starting' || state === 'stopping'}
                   />
                   {suggestedConnectorPort !== null && (
@@ -1498,7 +1498,7 @@ export function TunnelSettings(props: TunnelSettingsProps) {
                       void handleManagedLocalConfigInputBlur();
                     }}
                     placeholder={t('settings.openchamber.tunnel.field.configurationFilePlaceholder')}
-                    class="h-7"
+                    submitBehavior="submit" class="h-7"
                     disabled={state === 'starting' || state === 'stopping' || isSavingMode}
                   />
                   <Button

@@ -5,6 +5,7 @@ import { expectReactTexts } from "../helpers/react-text";
 import { memorySectionStates } from "../../src/ui/memory-section.states";
 import reactDark from "../../units/memory-section/react.dark.layout.json";
 import reactLight from "../../units/memory-section/react.light.layout.json";
+import { expectEnterKeepsCaret } from "../helpers/enter-keeps-caret";
 import { openUnit, probeCount } from "../helpers/open-unit";
 import { expectReactHeightAroundLines } from "../helpers/wrapped-text";
 
@@ -87,4 +88,13 @@ describe("MemorySection", () => {
     expect(app.count("id:memory-split-empty-view")).toBe(0);
     expect(app.count("id:memory-split-view")).toBe(1);
   });
+});
+
+test("a memory title keeps the cursor on Enter and is saved when the field is left", async () => {
+  const app = await openUnit(UNIT);
+  const saves = () => (app.storage().__probe__ ?? "").split("\n").filter((call) => call.startsWith("memory-view:save:")).length;
+  await expectEnterKeepsCaret(app, "id:memory-view-view-title");
+  expect(saves()).toBe(0);
+  await app.keyboard.press("tab");
+  await app.waitUntil(() => saves() === 1);
 });

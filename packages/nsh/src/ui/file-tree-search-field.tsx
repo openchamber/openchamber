@@ -150,6 +150,7 @@ export function FileTreeSearchField(props: FileTreeSearchFieldProps) {
           autoCorrect={false}
           autoComplete="off"
           onChange={({ value }) => props.onSearchQueryChange(value)}
+          submitBehavior="submit"
           class="h-7 min-w-0 flex-1 bg-transparent text-[13.5px] leading-5 text-surface-elevated-foreground placeholder:text-muted-foreground selection:bg-interactive-selection selection:text-interactive-selection-foreground"
         />
       </View>

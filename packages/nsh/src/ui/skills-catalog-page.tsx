@@ -273,7 +273,7 @@ export function SkillsCatalogPage(props: SkillsCatalogPageProps) {
         <View class="mb-5 max-w-[28rem]">
           <View testID={part("search-box")} class={`${FIELD_SURFACE} h-8 w-full flex-row items-center gap-2 px-2.5`}>
             <FieldEdges radius={7} /><Icon name="search" class="size-3.5 text-muted-foreground" />
-            <Input testID={part("search")} ref={(ref) => { searchField = ref; }} value={search()} placeholder={t("settings.skills.catalog.page.searchAllPlaceholder")}
+            <Input submitBehavior="submit" testID={part("search")} ref={(ref) => { searchField = ref; }} value={search()} placeholder={t("settings.skills.catalog.page.searchAllPlaceholder")}
               accessibilityLabel={t("settings.skills.catalog.page.searchAllPlaceholder")} onChange={({ value }) => search.set(value)} class="h-7 min-w-0 flex-1 text-[14px] placeholder:text-muted-foreground" />
             <If when={search()}><View testID={part("clear")} role="button" accessibilityLabel={t("settings.skills.catalog.page.search.clear")} onPress={() => { search.set(""); searchField?.focus(); }} class="size-4 items-center justify-center text-muted-foreground transition-colors hover:text-foreground"><Icon name="close" class="size-3" /></View></If>
           </View>

@@ -162,6 +162,7 @@ export function PromptHistorySearchPanel<TAttachment>(props: PromptHistorySearch
               accessibilityActiveDescendant={activeRow()}
               accessibilityLabel={t("chat.promptHistorySearch.title")}
               placeholder={t("chat.promptHistorySearch.searchPlaceholder")}
+              submitBehavior="submit"
               class="h-8 min-w-0 flex-1 bg-transparent p-0 text-[16px] leading-[20px] placeholder:text-muted-foreground"
             />
             <Tooltip side="top" sideOffset={6} content={<Text>{t("chat.promptHistorySearch.close")}</Text>}>

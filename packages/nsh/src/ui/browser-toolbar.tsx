@@ -176,6 +176,7 @@ export function BrowserToolbar(props: BrowserToolbarProps) {
             onFocus={() => focused.set(true)}
             onBlur={() => focused.set(false)}
             onSubmit={() => submitAddress(props.address)}
+            submitBehavior="submit"
             class={cx(
               "h-7 flex-1 rounded-full bg-field-bg shadow-[inset_0_1px_2px_rgba(0,0,0,0.04)] dark:shadow-[0_1px_2px_rgba(0,0,0,0.4)] px-3.5 text-[12.5px] text-foreground",
               props.addressMark && "ps-8",

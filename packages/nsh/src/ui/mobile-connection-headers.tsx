@@ -42,6 +42,7 @@ function HeaderField(props: {
         autoCorrect={mobileInputKeyboardProps.autoCorrect !== "off"}
         autoComplete={mobileInputKeyboardProps.autoComplete}
         onChange={({ value }) => props.onChange(value)}
+        submitBehavior="submit"
         class={FIELD_INPUT}
       />
       <FieldEdges radius={9} />

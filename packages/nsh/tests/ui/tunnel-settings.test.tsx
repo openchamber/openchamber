@@ -123,3 +123,14 @@ test("Browse uses the selected path, and Clear restores the default", async () =
   await app.press(control("local-custom", "clear"));
   expect(app.value(field)).toBe("");
 });
+
+test("Enter keeps the cursor in the configuration path", async () => {
+  const app = await openState("local-custom");
+  const field = control("local-custom", "config-path");
+  await app.waitFor(field);
+  const path = app.value(field) ?? "";
+  await app.type(field, "");
+  await app.keyboard.press("enter");
+  await app.keyboard.press("z");
+  expect(app.value(field)).toBe(`${path}z`);
+});

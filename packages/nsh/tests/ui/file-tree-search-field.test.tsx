@@ -7,6 +7,7 @@ import { fileTreeSearchFieldStates } from "../../src/ui/file-tree-search-field.s
 import interactions from "../../units/file-tree-search-field/interactions.json";
 import reactDark from "../../units/file-tree-search-field/react.dark.layout.json";
 import reactLight from "../../units/file-tree-search-field/react.light.layout.json";
+import { expectEnterKeepsCaret } from "../helpers/enter-keeps-caret";
 import { openUnit, probeCount } from "../helpers/open-unit";
 
 const unit = "file-tree-search-field";
@@ -189,4 +190,8 @@ describe("FileTreeSearchField", () => {
     expect(app.texts()).toContain("Використовувати регулярний вираз");
     expect(calls(app, "contents-query", "regex")).toBe(0);
   });
+});
+
+test("Enter keeps the cursor in the file search", async () => {
+  await expectEnterKeepsCaret(await openUnit("file-tree-search-field"), "id:file-tree-search-field-contents-query-input");
 });

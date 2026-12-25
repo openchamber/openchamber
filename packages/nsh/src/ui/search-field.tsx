@@ -29,6 +29,7 @@ export function SearchField(props: SearchFieldProps) {
         onBlur={report.onBlur}
         placeholder={props.placeholder}
         accessibilityLabel={props.label}
+        submitBehavior="submit"
         class="h-5 flex-1 text-[13.5px] text-foreground placeholder:text-muted-foreground"
       />
     </View>

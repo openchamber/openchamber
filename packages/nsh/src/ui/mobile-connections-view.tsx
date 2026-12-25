@@ -87,6 +87,7 @@ function Field(props: {
           autoComplete="off"
           onChange={({ value }) => props.onChange(value)}
           onSubmit={props.onSubmit}
+          submitBehavior="submit"
           class="h-full w-full bg-transparent px-3 text-[16px] text-foreground placeholder:text-muted-foreground"
         />
       </View>

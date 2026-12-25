@@ -703,7 +703,7 @@ function SectionEditor(props: { model: Model }) {
               onChange={({ value }) => phraseDraft.set(value)}
               onSubmit={commitPhrase}
               onBlur={commitPhrase}
-              class={`h-5 min-w-24 flex-1 bg-transparent px-1 ${MICRO} text-foreground placeholder:text-muted-foreground`}
+              submitBehavior="submit" class={`h-5 min-w-24 flex-1 bg-transparent px-1 ${MICRO} text-foreground placeholder:text-muted-foreground`}
             />
           ) : section.filter.text.length < SIDEBAR_SECTION_PHRASES_MAX ? (
             <View testID={model.partID("add-phrase")} role="button" accessibilityLabel={t("sessions.sidebar.sections.addValue")} onPress={() => phraseDraft.set("")} class={ADD_VALUE_CLASS}>

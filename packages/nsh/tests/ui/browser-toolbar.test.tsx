@@ -6,6 +6,7 @@ import { browserToolbarStates } from "../../src/ui/browser-toolbar.states";
 import reactDark from "../../units/browser-toolbar/react.dark.layout.json";
 import reactLight from "../../units/browser-toolbar/react.light.layout.json";
 import { expectHeightsAndFills } from "../helpers/reference-a";
+import { expectEnterKeepsCaret } from "../helpers/enter-keeps-caret";
 import { openUnit, probeCount } from "../helpers/open-unit";
 
 const UNIT = "browser-toolbar";
@@ -92,4 +93,8 @@ describe("BrowserToolbar", () => {
     const app = await openUnit(UNIT);
     expect(app.accessibility("id:browser-toolbar-mark-mark")?.label).toBe("Opened by the agent");
   });
+});
+
+test("Enter keeps the cursor in the address", async () => {
+  await expectEnterKeepsCaret(await openUnit("browser-toolbar"), "id:browser-toolbar-no-external-address");
 });
