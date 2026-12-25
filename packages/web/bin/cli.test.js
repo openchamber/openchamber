@@ -22,6 +22,7 @@ import {
   formatSessionLine,
   sessionCommand,
 } from './lib/commands-session.js';
+import { createConnectUrlCommand } from './lib/commands-connect-url.js';
 import { formatModelsOutput } from './lib/commands-models.js';
 import { formatProjectLine } from './lib/commands-projects.js';
 import { resolveTargetPort } from './lib/cli-api-target.js';
@@ -676,6 +677,8 @@ describe('cli args', () => {
       .rejects.toThrow('--last-assistant requires --wait for session create.');
     await expect(sessionCommand({ directory: '/repo', timeout: '30' }, 'create'))
       .rejects.toThrow('--timeout requires --wait.');
+    await expect(sessionCommand({ session: 'ses_123', directory: '/repo', wait: true, timeout: '30s' }, 'messages'))
+      .rejects.toThrow('--timeout must be a whole number of seconds from 1 to 86400.');
     await expect(sessionCommand({ session: 'ses_123', directory: '/repo' }, 'send'))
       .rejects.toThrow('Missing required --prompt.');
     await expect(sessionCommand({ session: 'ses_123', directory: '/repo', prompt: 'Run', message: 'msg_1' }, 'send'))
@@ -1778,6 +1781,29 @@ describe('lifecycle commands with unmanaged explicit ports', () => {
         child.kill('SIGKILL');
         await server.close();
       }
+    });
+  });
+
+  it('connect-url uses the address the instance was bound to, not one OpenChamber put in this shell', async () => {
+    await withTempOpenChamberDataDir(async () => {
+      const port = await allocateLoopbackPort();
+      const instanceFile = await getInstanceFilePath(port);
+      vi.stubEnv('OPENCHAMBER_HOST', '127.0.0.1');
+      vi.stubEnv(INJECTED_ENV_KEY, 'OPENCHAMBER_HOST');
+      onTestFinished(() => vi.unstubAllEnvs());
+      const connectUrl = createConnectUrlCommand({
+        serveCommand: async () => {
+          fs.mkdirSync(path.dirname(instanceFile), { recursive: true });
+          fs.writeFileSync(instanceFile, JSON.stringify({ port, host: '192.0.2.7', launchMode: 'daemon' }));
+          return port;
+        },
+      });
+      const { serverUrl } = JSON.parse(await captureStdout(() => connectUrl({ port, json: true })));
+      expect(serverUrl).toBe(`http://192.0.2.7:${port}`);
+
+      vi.stubEnv(INJECTED_ENV_KEY, '');
+      const chosen = JSON.parse(await captureStdout(() => connectUrl({ port, json: true })));
+      expect(chosen.serverUrl).toBe(`http://127.0.0.1:${port}`);
     });
   });
 

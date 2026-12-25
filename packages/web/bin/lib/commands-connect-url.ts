@@ -37,6 +37,7 @@ import {
   logStatus,
   displayTunnelQrCode,
 } from '../cli-output.js';
+import { injectedEnvKeys } from '../../server/lib/injected-env.js';
 import { openChamberDataDir } from '../../server/lib/shared/data-dir.js';
 
 const REMOTE_CLIENTS_FILE_NAME = 'remote-clients.json';
@@ -166,7 +167,8 @@ function buildPairingPayload({ pairing, label, serverId, candidates }: PairingPa
 
 async function resolveConnectUrlServerUrl(options: ConnectUrlOptions) {
   let hostOverride = options.host;
-  if (!isString(hostOverride) && !process.env.OPENCHAMBER_HOST) {
+  const hostFromUser = injectedEnvKeys(process.env).has('OPENCHAMBER_HOST') ? undefined : process.env.OPENCHAMBER_HOST;
+  if (!isString(hostOverride) && !hostFromUser) {
     const storedOptions = readInstanceOptions(await getInstanceFilePath(options.port));
     if (hasInstanceFields(storedOptions) && isString(storedOptions.host) && storedOptions.host.trim()) {
       hostOverride = storedOptions.host.trim();
