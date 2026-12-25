@@ -318,7 +318,7 @@ class LostTests(unittest.TestCase):
         passed = dict(name="press", status="Passed", failure=None)
         bad = dict(name="press", status="Failed", failure=dict(message="broken"))
         gone = dict(name="[file]", status="Failed", failure=dict(message="INFRASTRUCTURE: killed"), lost=True)
-        left = [dict(passed=passed, bad=bad, gone=gone, other=dict(bad, failure=dict(message="late")), limit=dict(bad, failure=dict(message="the test did not end in 30 s")), over=dict(bad, name="[file]", failure=dict(message="file exceeded 360s")), both=[bad, gone])[name] for name in rounds]
+        left = [dict(passed=passed, bad=bad, gone=gone, other=dict(bad, failure=dict(message="late")), limit=dict(bad, failure=dict(message="the test did not end in 30 s")), blank=dict(bad, failure=dict(message="the app rendered nothing in 5 s")), over=dict(bad, name="[file]", failure=dict(message="file exceeded 360s")), both=[bad, gone])[name] for name in rounds]
 
         ran = []
         async def once(*_):
@@ -618,9 +618,20 @@ class LostTests(unittest.TestCase):
             if often:
                 self.assertIn(f"failed in {often} runs, 2 of {clean} on the clean commit", text)
 
+    def test_what_counts_as_a_time_limit(self):
+        for expected, messages in ((True, ("the test did not end in 30 s", "the test did not end in 1500 ms", "beforeEach: beforeEach did not end in 30 s", "file exceeded 360s",
+                                           "the app rendered nothing in 5 s", "beforeAll: the app rendered nothing in 5 s", "the host did not take the step in 10 s",
+                                           "the window did not answer in 10 s", "the app's clock did not get there in 5 s",
+                                           "the engine did not take up a 100 ms move of the manual clock in 10000 ms (it was busy or stalled)",
+                                           "the engine took up a 100 ms move of the manual clock and did not finish it in 20000 ms")),
+                                   (False, ("the condition never held in 5000 ms; on screen: []", "expected 134 to be less than or equal to 2",
+                                            "the app threw: Error: The server did not answer in 10 s", "expected \"the test did not end in 5 s\" to be \"\""))):
+            for message in messages:
+                self.assertEqual(run.limited(dict(failure=dict(message=message + "\n  at a"))), expected, message)
+
     def test_a_time_limit_that_the_file_keeps_when_it_runs_again_is_no_failure(self):
         for rounds, code, word in ((("limit", "passed"), 0, "SLOW UNDER LOAD packages/nsh/a.test.ts › press"), (("limit", "limit", "limit", "limit"), 1, "NEW"),
-                                   (("limit", "bad", "bad", "bad"), 1, "broken"), (("bad", "limit", "passed"), 5, "UNSTABLE"), (("limit", "limit", "limit", "passed"), 0, "SLOW")):
+                                   (("limit", "bad", "bad", "bad"), 1, "broken"), (("blank", "passed"), 0, "SLOW UNDER LOAD"), (("blank", "blank", "blank", "blank"), 1, "NEW"), (("bad", "limit", "passed"), 5, "UNSTABLE"), (("limit", "limit", "limit", "passed"), 0, "SLOW")):
             found, text = self.play(*rounds)
             self.assertEqual((found, word in text), (code, True), (rounds, text))
         with patch.dict(os.environ, NSH_TEST_ONCE="1"):

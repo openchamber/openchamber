@@ -45,7 +45,10 @@ CLEAN_ROUNDS = 4
 # And at most this many of one that comes and goes for an author. They end once the clean base has shown the same.
 VERDICT_ROUNDS = 7
 # What the time limits of the test host and of this runner say. On 25 December 32 of 45 such failures passed in a repeat.
-LIMIT = re.compile(r"did not end in \d|^file exceeded \d")
+# So does a wait for the first frame: in four days 268 tests in 108 copies failed with "the app rendered nothing in 5 s". A wait of the
+# test's own does not, also with nothing "on screen": that lists only texts.
+LIMIT = re.compile(r"^file exceeded \d|^((before|after)(Each|All): )?(((the test|(before|after)(Each|All)) did not end|the app rendered nothing) in \d"
+                   r"|the (host|window|engine|app|app's (clock|engine)) (did not|took up) .*\bin \d+(\.\d+)? m?s\b)")
 # A failure that both repeats don't show is the busy machine's if the file took this many times longer than in them, and this many seconds.
 SLOWER, LONGER = 1.5, 5
 # Below this nobody believes in chance.
@@ -253,9 +256,9 @@ def unhurried(report, baseline, args):
     if not late:
         return 0
     if len(late) > REPEATED:
-        print(f"Tests in {len(late)} files did not end in time, too many to run them again", flush=True)
+        print(f"Tests in {len(late)} files ran into a time limit, too many to run them again", flush=True)
         return 0
-    print(f"Running {len(late)} files again, before anybody else's: a test in them did not end in time", flush=True)
+    print(f"Running {len(late)} files again, before anybody else's: a test in them ran into a time limit", flush=True)
     if other := sorted(file for file, names in late.items() if "[file]" in names and any(item["failure"] and not limited(item) for item in report[file]["results"])):
         print(f"Another test had failed in {len(other)} of them before. One that passes now fails sometimes: {' '.join(other)}", flush=True)
     killed = kills()
