@@ -2,6 +2,7 @@ import { cleanup, computed, effect, signal, untracked, type Accessor } from "nsh
 import { Data, Workspace } from "openchamber-native";
 import type { ArchivedSessions, DirectorySessions, GitByDirectory, OpencodeProjects, SessionRow } from "openchamber-native";
 
+import { checkFolders } from "@/lib/locations/folderPresence";
 import type { Session } from "@/lib/opencode/model";
 import { normalizePath } from "@/lib/pathNormalization";
 import { isBtwSession } from "@/lib/sessionBtwMetadata";
@@ -27,7 +28,7 @@ export type SidebarNative = {
   loadSessions: (directories: string[]) => Promise<string[]>;
   loadGit: (directory: string) => Promise<void>;
   loadChildren: (parentIds: string[]) => Promise<void>;
-  checkFolders: (directories: string[]) => Promise<string[]>;
+  checkFolders: (directories: string[]) => Promise<void>;
   loadOpencodeProjects: () => Promise<void>;
   readAhead?: (sessionId: string) => Promise<void>;
 };
@@ -84,7 +85,7 @@ export async function workspaceNative(): Promise<SidebarNative> {
     loadSessions: (directories) => Workspace.loadSidebarSessions(directories),
     loadGit: (directory) => Workspace.loadGit(directory),
     loadChildren: (parentIds) => Workspace.loadChildren(parentIds),
-    checkFolders: (directories) => Workspace.checkFolders(directories),
+    checkFolders,
     loadOpencodeProjects: () => Workspace.loadOpencodeProjects(),
     readAhead: (sessionId) => Data.readAhead(sessionId),
   };

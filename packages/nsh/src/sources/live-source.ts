@@ -1,3 +1,4 @@
+import { signal, type Accessor } from "nsh";
 import { Data, Transcript } from "openchamber-native";
 import type { PromptAttachment } from "openchamber-native";
 
@@ -34,11 +35,15 @@ export async function promptAttachment(attachment: Attachment): Promise<PromptAt
   throw new Error(`${attachment.filename} has no bytes`);
 }
 
+const opened = signal<{ session: string } | null>(null);
+export const openedTranscript: Accessor<{ session: string } | null> = opened;
+
 export function liveSource(picks?: () => Picks): TranscriptSource {
   return {
     open: () => {
       const shell = Transcript.openLive();
       Transcript.refreshKept();
+      opened.set({ session: shell.id });
       return shell;
     },
     messages: () => Transcript.messages(),

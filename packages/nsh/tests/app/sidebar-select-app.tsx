@@ -2,6 +2,7 @@ import "../../src/host/install";
 
 import { effect, keymap, mount, signal, Text, View } from "nsh";
 
+import { useFolderPresenceStore } from "@/lib/locations/folderPresence";
 import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 import { useProjectsStore } from "@/stores/useProjectsStore";
 import { useSessionDisplayStore } from "@/stores/useSessionDisplayStore";
@@ -38,7 +39,7 @@ mount(() => {
     loadSessions: async () => [],
     loadGit: async () => undefined,
     loadChildren: async () => undefined,
-    checkFolders: async (directories) => directories,
+    checkFolders: async (directories) => useFolderPresenceStore.setState({ missing: new Set(directories) }),
     loadOpencodeProjects: async () => undefined,
     readAhead: async (id) => { ahead.update((ids) => [...ids, id]); },
   };

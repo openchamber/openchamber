@@ -12,6 +12,7 @@ import { subscribeLaterPagesSync } from "@/sync/later-pages-sync";
 import { subscribeMessageQueueSync } from "@/sync/message-queue-sync";
 import { resetPrWatchesForRuntimeSwitch } from "@/sync/pr-watch";
 import { subscribePrWatchSync } from "@/sync/pr-watch-sync";
+import { subscribeSessionAdmission } from "@/sync/session-admission";
 import { subscribeSessionDraftsSync } from "@/sync/session-drafts-sync";
 import { subscribeSessionWarmingSync } from "@/sync/session-warming-sync";
 import { subscribeSessionFoldersSync } from "@/sync/session-folders-sync";
@@ -72,6 +73,7 @@ function subscribeServerState(): () => void {
   const stops = [
     subscribeSessionDraftsSync(runtimeKey),
     subscribeMessageQueueSync(runtimeKey),
+    subscribeSessionAdmission(),
     subscribeAutoReviewSync(runtimeKey),
     subscribePrWatchSync(runtimeKey),
     subscribeExtensionWaitsSync(runtimeKey),

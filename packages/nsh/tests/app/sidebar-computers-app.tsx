@@ -2,6 +2,7 @@ import "../../src/host/install";
 
 import { mount, signal, Text, View } from "nsh";
 
+import { useFolderPresenceStore } from "@/lib/locations/folderPresence";
 import { parseNodeMarks, useNodesStore } from "@/lib/locations/nodes-store";
 import { useProjectsStore } from "@/stores/useProjectsStore";
 import { useSessionDisplayStore } from "@/stores/useSessionDisplayStore";
@@ -45,7 +46,7 @@ const native: SidebarNative = {
   loadSessions: async (directories) => { ask("sessions", directories); return []; },
   loadGit: async (directory) => ask("git", [directory]),
   loadChildren: async () => undefined,
-  checkFolders: async (directories) => { ask("folders", directories); return directories; },
+  checkFolders: async (directories) => { ask("folders", directories); useFolderPresenceStore.setState({ missing: new Set(directories) }); },
   loadOpencodeProjects: async () => undefined,
 };
 const display = () => useSessionDisplayStore.getState();

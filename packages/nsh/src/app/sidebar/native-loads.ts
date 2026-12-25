@@ -2,13 +2,13 @@ import { computed, effect, signal, untracked, type Accessor, type Signal } from 
 
 import { nodeIdOfLocation } from "@/lib/locations/location";
 import { normalizePath } from "@/lib/pathNormalization";
-import { getRuntimeKey } from "@/lib/runtime-switch";
 import { partitionWorktreesByRegisteredProject } from "@/lib/worktrees/worktreeManager";
 import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 
 import { bindNativeSidebarLists, nativeSidebarLists } from "../../ported/components/session/sidebar/nativeSidebarLists";
 import { filesystemHome } from "../../sources/filesystem-home";
 import { memo, select } from "../../state/bind";
+import { shallow } from "../../state/zustand-shallow";
 import { trace, tracing } from "../../testbuild/trace";
 import type { SidebarCollectionInput } from "./collection";
 import { coalesceSidebarEntries, listedInSidebar, sidebarSessionEntries, unknownSessionDirectories, type SidebarNative } from "./native-source";
@@ -26,7 +26,6 @@ type NativeRequests = {
   firstVisibleSession: Signal<boolean>;
   previewFrameReleased: Signal<boolean>;
   parents: Set<string>;
-  checked: Set<string>;
   failed: Signal<ReadonlySet<string>>;
   tries: Signal<number>;
 };
@@ -56,7 +55,7 @@ export function followNativeLists(source: Accessor<SidebarNative | null>): void 
   });
 }
 
-export function followNativeLoads(input: SidebarCollectionInput, goneDirectories: Signal<Set<string>>, baseKnown: Accessor<ReadonlySet<string>>) {
+export function followNativeLoads(input: SidebarCollectionInput, baseKnown: Accessor<ReadonlySet<string>>) {
   followNativeLists(input.native);
   const storedArchive = select(useGlobalSessionsStore, (state) => state.archivedSessions);
   const requested = new WeakMap<SidebarNative, { connection: string; requests: NativeRequests }>();
@@ -65,7 +64,7 @@ export function followNativeLoads(input: SidebarCollectionInput, goneDirectories
     if (known?.connection === connection) return known.requests;
     const requests: NativeRequests = {
       directories: new Set(), projectDirectories: new Set(), pendingGit: signal(0),
-      rootBatchSettled: signal(false), firstPreview: signal("waiting"), parents: new Set(), checked: new Set(),
+      rootBatchSettled: signal(false), firstPreview: signal("waiting"), parents: new Set(),
       firstVisibleSession: signal(false), previewFrameReleased: signal(false),
       failed: signal<ReadonlySet<string>>(new Set()), tries: signal(0),
     };
@@ -81,7 +80,16 @@ export function followNativeLoads(input: SidebarCollectionInput, goneDirectories
   effect(() => {
     const current = connected();
     if (!current) return;
-    void current.native.loadOpencodeProjects().catch(ignore);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let stopped = false;
+    const load = (attempt: number) => void current.native.loadOpencodeProjects().catch(() => {
+      if (!stopped) timer = setTimeout(() => load(attempt + 1), RETRY_DELAYS_MS[Math.min(attempt, RETRY_DELAYS_MS.length - 1)]);
+    });
+    load(0);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
   });
   effect(() => {
     const current = connected();
@@ -180,29 +188,16 @@ export function followNativeLoads(input: SidebarCollectionInput, goneDirectories
     ids.forEach((id) => parents.add(id));
     void native.loadChildren(ids).catch(() => ids.forEach((id) => parents.delete(id)));
   });
+  const unknown = memo(() => unknownSessionDirectories([...nativeSidebarLists().sessions, ...storedArchive()], baseKnown())
+    .filter((directory) => nodeIdOfLocation(directory) === null), shallow);
   effect(() => {
-    const current = connected();
-    if (!current) return;
-    const { native, requests } = current;
-    const { checked } = requests;
-    const candidates = unknownSessionDirectories([...nativeSidebarLists().sessions, ...storedArchive()], baseKnown())
-      .filter((directory) => !checked.has(directory) && nodeIdOfLocation(directory) === null);
-    if (candidates.length === 0) return;
-    candidates.forEach((directory) => checked.add(directory));
-    void native.checkFolders(candidates).then((gone) => {
-      if (untracked(connected)?.requests !== requests) return;
-      const next = new Set([...untracked(goneDirectories)].filter((directory) => !candidates.includes(directory)));
-      gone.forEach((directory) => next.add(directory));
-      goneDirectories.set(next);
-    }).catch(() => candidates.forEach((directory) => checked.delete(directory)));
-  });
-  const connection = memo(() => connected()?.native.connection() ?? null);
-  let checkedRuntime: string | null = null;
-  effect(() => {
-    if (connection() === null) return;
-    const runtime = getRuntimeKey();
-    if (checkedRuntime !== null && checkedRuntime !== runtime) goneDirectories.set(new Set());
-    checkedRuntime = runtime;
+    const native = connected()?.native;
+    const directories = unknown();
+    if (!native || directories.length === 0) return;
+    const check = () => void native.checkFolders(directories).catch(ignore);
+    check();
+    window.addEventListener("focus", check);
+    return () => window.removeEventListener("focus", check);
   });
   const noFailures: ReadonlySet<string> = new Set();
   return {

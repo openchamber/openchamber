@@ -3,6 +3,7 @@ import "../../src/host/install";
 import { mount, signal, Text, View } from "nsh";
 import type { ArchivedSessions, GitByDirectory, OpencodeProjects } from "openchamber-native";
 
+import { useFolderPresenceStore } from "@/lib/locations/folderPresence";
 import { useMobileSidebarRowsStore } from "@/apps/mobileSidebar/mobileSidebarState";
 import { focusSidebarSection } from "@/components/session/sidebar/sections/sectionActions";
 import type { ProjectEntry } from "@/lib/api/types";
@@ -64,7 +65,7 @@ function App() {
     loadSessions: async () => [],
     loadGit: async () => undefined,
     loadChildren: async () => undefined,
-    checkFolders: async (directories) => directories,
+    checkFolders: async (directories) => useFolderPresenceStore.setState({ missing: new Set(directories) }),
     loadOpencodeProjects: async () => undefined,
   };
   const held = ROWS.map(({ id, title, updated }) => ({ id, title, directory: ALPHA, time: { created: updated, updated } }));

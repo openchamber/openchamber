@@ -7,6 +7,7 @@ import { useRoutingSync } from "@/hooks/useRoutingSync";
 import { useTerminalSessionKeepalive } from "@/hooks/useTerminalSessionKeepalive";
 import { useDraftRemoteTarget } from "@/lib/locations/useDraftRemoteTarget";
 import { panelContentDirectory } from "@/lib/spaces/space-creation-requests";
+import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 import { useSessionUIStore } from "@/sync/session-ui-store";
 
 import { followActiveProject } from "../projects/follow-active-project";
@@ -50,7 +51,7 @@ import { syncSessionList } from "../session-list-sync";
 import { watchWebSessionRoute } from "../web-session-route";
 import { watchWebSettingsRoute } from "../web-settings-route";
 import { MobileShellView } from "./MobileShellView";
-import { syncOpenSession } from "./session-sync";
+import { reselectSession, syncOpenSession } from "./session-sync";
 import { MobileWorkspaceGit } from "./workspace-git";
 
 export { MobileShellView } from "./MobileShellView";
@@ -94,7 +95,8 @@ export function MobileShell(props: MobileShellProps) {
   const sessionId = computed(() => live().session || null);
   const sessionRow = () => listed().items.find((item) => item.id === live().session);
   const routeDirectory = select(useSessionUIStore, (state) => state.currentSessionId === null ? null : state.currentSessionDirectory);
-  const sessionDirectory = computed(() => sessionRow()?.directory ?? routeDirectory() ?? status().project);
+  const heldDirectories = select(useGlobalSessionsStore, (state) => state.entityById);
+  const sessionDirectory = computed(() => sessionRow()?.directory ?? heldDirectories().get(live().session)?.directory ?? routeDirectory() ?? status().project);
   const draftDir = () => draftState()?.directoryOverride || sessionDirectory() || status().project;
   const directory = computed(() => (draft() ? draftDir() : sessionDirectory()) || null);
   const draftSpace = useHook(() => useDraftRemoteTarget());
@@ -105,6 +107,7 @@ export function MobileShell(props: MobileShellProps) {
   };
 
   const openSession = (id: string) => {
+    if (live().session === id && reselectSession(id, sessionDirectory() || null)) return;
     if (untracked(draft)) useSessionUIStore.getState().closeNewSessionDraft();
     if (live().session !== id) Data.openSession(id);
   };
@@ -124,7 +127,7 @@ export function MobileShell(props: MobileShellProps) {
       const target = sessionDeepLinkTarget(link);
       if (!target.runtimeKey && isLinkIdentifier(target.sessionId) && target.messageId && isLinkIdentifier(target.messageId)) {
         requestMessageFocus(target.sessionId, target.messageId);
-        openSession(target.sessionId);
+        void useSessionUIStore.getState().setCurrentSession(target.sessionId, null);
       }
     });
   });

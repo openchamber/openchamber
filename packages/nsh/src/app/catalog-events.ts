@@ -42,8 +42,10 @@ export function applyCatalogNotices(notices: readonly SessionEventNotice[]): voi
       if (event.type === "location.shutdown") {
         if (own && own !== opencodeClient.getDirectory()) forgetMcpStatus(own);
       } else if (event.type === "mcp.status.changed" && own) scheduleMcpStatusRefresh(own);
-      else if (event.type === "catalog.updated") scheduleCatalogReload(event.properties.kind, childStores, own);
-      else if (event.type === "installation.update-available") updateListeners.forEach((listener) => listener(event.properties.version));
+      else if (event.type === "catalog.updated") {
+        scheduleCatalogReload(event.properties.kind, childStores, own);
+        if (event.properties.kind === "project") void Workspace.loadOpencodeProjects().catch(() => undefined);
+      } else if (event.type === "installation.update-available") updateListeners.forEach((listener) => listener(event.properties.version));
     }
   }
 }

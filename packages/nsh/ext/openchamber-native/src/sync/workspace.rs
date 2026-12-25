@@ -15,7 +15,7 @@ use crate::routes::Client;
 #[cfg(not(target_arch = "wasm32"))]
 use super::off_thread;
 use super::session_events::{Change, Lists, Log, SessionEvent, patch_row};
-use super::{SessionRow, hub_get, hub_write, now_ms, session_row, update_session_lists, with_store};
+use super::{SessionRow, hub_get, now_ms, session_row, update_session_lists, with_store};
 
 #[derive(Clone, Debug, Default, PartialEq, JsObject)]
 pub struct Projects {
@@ -591,24 +591,6 @@ impl Workspace {
         }
         publish(state);
         Ok(())
-    }
-
-    /// The directories among `directories` the hub reports gone (missing or
-    /// no longer a directory); one it cannot answer for counts as present.
-    pub async fn check_folders(directories: Vec<String>) -> Result<Vec<String>, String> {
-        if directories.is_empty() {
-            return Ok(Vec::new());
-        }
-        let server = with_store(|store| store.server.clone()).ok_or("not connected")?;
-        let answer = hub_write(server, "POST", "/api/fs/directory-stats".into(),
-            Some(serde_json::json!({ "paths": directories }))).await?;
-        let results = answer.get("results").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
-        Ok(directories.into_iter().zip(results).filter_map(|(directory, entry)| {
-            if entry.get("isDirectory").and_then(Value::as_bool) == Some(true) {
-                return None;
-            }
-            matches!(entry.get("reason").and_then(Value::as_str), Some("not-found" | "not-directory")).then_some(directory)
-        }).collect())
     }
 
     /// OpenCode's own projects (id and worktree), once `load_opencode_projects` read them.

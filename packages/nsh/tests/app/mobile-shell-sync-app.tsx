@@ -4,7 +4,7 @@ import { mount, signal, Text, View } from "nsh";
 
 import { useSessionUIStore } from "@/sync/session-ui-store";
 
-import { syncOpenSession } from "../../src/app/mobile-shell/session-sync";
+import { reselectSession, syncOpenSession } from "../../src/app/mobile-shell/session-sync";
 
 function App() {
   const log = signal<string[]>([]);
@@ -43,6 +43,8 @@ function App() {
       <Text>{draftOpen()}</Text>
       <View testID="open-draft" role="button" accessibilityLabel="open-draft" onPress={() => useSessionUIStore.getState().openNewSessionDraft()}><Text>open-draft</Text></View>
       <View testID="tick" role="button" accessibilityLabel="tick" onPress={() => transcript.update((value) => ({ ...value, revision: value.revision + 1 }))}><Text>tick</Text></View>
+      <View testID="again" role="button" accessibilityLabel="again" onPress={() => reselectSession(transcript().session, "/work/alpha")}><Text>again</Text></View>
+      <View testID="release" role="button" accessibilityLabel="release" onPress={() => useSessionUIStore.setState({ currentSessionId: null })}><Text>release</Text></View>
       <View testID="native-b" role="button" accessibilityLabel="native-b" onPress={() => transcript.set({ session: "B", revision: 0 })}><Text>native-b</Text></View>
     </View>
   );

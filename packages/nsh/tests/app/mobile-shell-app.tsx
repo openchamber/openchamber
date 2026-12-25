@@ -4,6 +4,7 @@ import { installScreenProviders } from "./screen-providers";
 import { effect, keymap, mount, signal, Text, View } from "nsh";
 import type { ArchivedSessions, GitByDirectory, OpencodeProjects } from "openchamber-native";
 
+import { useFolderPresenceStore } from "@/lib/locations/folderPresence";
 import type { ProjectEntry } from "@/lib/api/types";
 import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 import { useProjectsStore } from "@/stores/useProjectsStore";
@@ -59,7 +60,7 @@ function App() {
     loadSessions: async () => [],
     loadGit: async () => undefined,
     loadChildren: async () => undefined,
-    checkFolders: async (directories) => directories,
+    checkFolders: async (directories) => useFolderPresenceStore.setState({ missing: new Set(directories) }),
     loadOpencodeProjects: async () => undefined,
   };
 

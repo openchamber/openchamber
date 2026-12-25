@@ -8,6 +8,7 @@ import { bootLikeReact } from "../app/boot";
 import { followOwnerOpenchamberControlStream } from "@/lib/ownerControlStream";
 import { loadSurface } from "../app/load-surface";
 import { lastSessionRestore } from "../app/last-session-restore";
+import { reselectSession } from "../app/mobile-shell/session-sync";
 import { CommentsProvider } from "../app/comments/CommentsProvider";
 import { ComposerHost } from "../app/composer/ComposerHost";
 import { createDraftExit, selectShownDraft } from "../app/draft/draft-exit";
@@ -172,7 +173,8 @@ export function AppRoot(props: { onShowWired: () => void }) {
     Data.openSession(id);
   };
   const openSession = (id: string) => {
-    if (draft()) useSessionUIStore.getState().closeNewSessionDraft();
+    const reselected = untracked(live).session === id && reselectSession(id, untracked(sessionDirectory));
+    if (!reselected && draft()) useSessionUIStore.getState().closeNewSessionDraft();
     openNatively(id);
     claimSessionReadAhead(id, listed().items.find((item) => item.id === id)?.directory ?? heldDirectories().get(id)?.directory ?? null);
   };
@@ -220,7 +222,7 @@ export function AppRoot(props: { onShowWired: () => void }) {
     storeHeld = id;
     if (id && untracked(live).session !== id) untracked(() => openNatively(id));
     if (id) claimSessionReadAhead(id, useSessionUIStore.getState().currentSessionDirectory);
-    if (!panelPage && released && untracked(() => live().session) !== null && !untracked(draft)) untracked(() => openDraft());
+    if (!panelPage && released && untracked(() => live().session) !== null && !untracked(draft)) untracked(() => openDraft({ automatic: true }));
   });
   // "Add project" anywhere (sidebar, draft target, projects settings) asks through sessionEvents,
   // which React's SessionDialogs answers with the directory explorer; the test build answers here.

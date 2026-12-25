@@ -6,6 +6,7 @@ import { shouldPreserveManualModelOverride } from "@/lib/messages/userModelChoic
 import { listModelVariantIds } from "@/lib/modelVariants";
 import { opencodeClient } from "@/lib/opencode/client";
 import { isAutoModel } from "@/lib/routing/autoModel";
+import { toConfigDirectoryKey } from "@/stores/config/directories";
 import { isStaleAutoSelection, selectIsModelMissingFromCatalog, useConfigStore } from "@/stores/useConfigStore";
 import { useContextStore } from "@/stores/contextStore";
 import { selectAutoReady, useRoutingStore } from "@/stores/useRoutingStore";
@@ -377,6 +378,49 @@ export function createComposerChoices(
       if (agentName) selections.saveAgentModelForSession(current, agentName, providerId, modelId);
       follow();
       restoredFor = current;
+    });
+  });
+
+  const catalogDirectory = select(useConfigStore, (state) => (
+    state.providersLoaded && state.agentsLoaded && state.settingsDefaultsLoaded ? state.activeDirectoryKey : null
+  ));
+  let defaulted: { key: string; failures: number; due: boolean } | null = null;
+  const defaultsRetry = signal(0);
+  let defaultsTimer: ReturnType<typeof setTimeout> | undefined;
+  cleanup(() => clearTimeout(defaultsTimer));
+  effect(() => {
+    const current = scope();
+    const catalog = catalogDirectory();
+    defaultsRetry();
+    const hasOwnModel = () => {
+      if (sessionRecord()?.model ?? latestReply()?.model) return true;
+      const selections = useSelectionStore.getState();
+      return Boolean(selections.getSessionModelSelection(current) ?? selections.getSessionModelPick(current)) || hasUnsentPick(current);
+    };
+    if (!catalog || catalog !== toConfigDirectoryKey(directory()) || !current || current.startsWith("draft:")) return;
+    if (sessionRecord() === null || hasOwnModel()) return;
+    const key = `${current}|${catalog}`;
+    if (defaulted?.key !== key) {
+      clearTimeout(defaultsTimer);
+      defaulted = { key, failures: 0, due: true };
+    }
+    const run = defaulted;
+    if (!run.due) return;
+    run.due = false;
+    const owns = () => untracked(() => scope() === current && !hasOwnModel());
+    void hydrateDraftDefaults(catalog, owns).then((applied) => {
+      if (!owns()) return;
+      if (applied) {
+        const agentName = useSelectionStore.getState().getSessionAgentSelection(current) ?? untracked(sessionRecord)?.agent?.trim();
+        const config = useConfigStore.getState();
+        if (agentName) showAgent(agentName, isAutoModel(config.currentProviderId, config.currentModelId));
+      } else if (defaulted === run && run.failures < 3) {
+        run.failures += 1;
+        defaultsTimer = setTimeout(() => {
+          run.due = true;
+          defaultsRetry.update((count) => count + 1);
+        }, 2_000);
+      }
     });
   });
 

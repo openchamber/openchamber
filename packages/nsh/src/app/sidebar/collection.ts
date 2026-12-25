@@ -38,6 +38,7 @@ import { useArchivedAutoFolders } from "@/components/session/sidebar/folders/use
 import { useSidebarRemoteWorks } from "@/components/session/sidebar/list/useSidebarRemoteWorks";
 import { traitsOf } from "@/lib/locations/traits";
 import { buildMultiRunIndex } from "@/lib/multirun/runs";
+import { useFolderPresenceStore } from "@/lib/locations/folderPresence";
 import { nodeIdOfLocation } from "@/lib/locations/location";
 import { normalizePath } from "@/lib/pathNormalization";
 import { isCapacitorApp } from "@/lib/platform";
@@ -161,7 +162,8 @@ const toggledKey = (current: ReadonlySet<string>, key: string): Set<string> => {
 };
 
 export function sidebarCollection(input: SidebarCollectionInput) {
-  const goneDirectories = signal<Set<string>>(new Set());
+  const goneDirectories = select(useFolderPresenceStore, (state) => state.missing);
+  const activeSessions = select(useGlobalSessionsStore, (state) => state.activeSessions);
   const order = select(useSessionDisplayStore, (state) => state.projectSortOrder);
   const sidebarGrouping = select(useSessionDisplayStore, resolveSidebarGrouping);
   const showSubagentSessions = select(useSessionDisplayStore, (state) => state.showSubagentSessions);
@@ -195,13 +197,13 @@ export function sidebarCollection(input: SidebarCollectionInput) {
   }, sameData);
   const nestedOwners = nestedSessionOwners({
     connection: () => input.native()?.connection() || null,
-    sessions: () => lists().sessions,
+    sessions: activeSessions,
     projects: ownProjects,
     opencodeProjects: authoritativeProjects,
     known: baseKnown,
   });
   const knownDirectories = memo(() => new Set([...baseKnown(), ...goneDirectories()]), sameSet);
-  const loads = followNativeLoads({ ...input, projects: ownProjects }, goneDirectories, baseKnown);
+  const loads = followNativeLoads({ ...input, projects: ownProjects }, baseKnown);
 
   const storedPins = select(useSessionPinnedStore, (state) => state.ids);
   const pinnedSessionIds = memo((): Set<string> => {

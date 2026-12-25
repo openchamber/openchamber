@@ -11,6 +11,13 @@ export type SessionSyncInput = {
   openNative: (sessionId: string) => void;
 };
 
+export function reselectSession(sessionId: string, directory: string | null): boolean {
+  const state = useSessionUIStore.getState();
+  if (state.currentSessionId === sessionId) return false;
+  void state.setCurrentSession(sessionId, directory);
+  return true;
+}
+
 export function syncOpenSession(input: SessionSyncInput): void {
   const nativeSession = memo(input.nativeSession);
   let mirrored: string | null = null;
@@ -34,7 +41,7 @@ export function syncOpenSession(input: SessionSyncInput): void {
     if (released) {
       untracked(() => {
         const state = useSessionUIStore.getState();
-        if (untracked(nativeSession) && !state.newSessionDraft?.open) state.openNewSessionDraft();
+        if (untracked(nativeSession) && !state.newSessionDraft?.open) state.openNewSessionDraft({ automatic: true });
       });
       return;
     }

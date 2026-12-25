@@ -1125,7 +1125,7 @@ async fn start_session(server: Server, directory: String, metadata: Option<Value
                 }
                 info
             }
-            None => server.create_session(&directory).map_err(|e| e.to_string())?,
+            None => server.create_session(&opencode_directory(&directory)).map_err(|e| e.to_string())?,
         };
         server.send(&info.id, &prompt).map_err(|e| e.to_string())?;
         Ok(info)

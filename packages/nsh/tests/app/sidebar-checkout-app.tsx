@@ -4,6 +4,7 @@ import { installScreenProviders } from "./screen-providers";
 import { mount, platform, signal, Text, View } from "nsh";
 import type { ArchivedSessions, GitByDirectory, OpencodeProjects } from "openchamber-native";
 
+import { useFolderPresenceStore } from "@/lib/locations/folderPresence";
 import { revealMachineCheckout } from "@/hooks/useMachineCheckoutNavigation";
 import { useProjectsStore } from "@/stores/useProjectsStore";
 import { useSessionUIStore } from "@/sync/session-ui-store";
@@ -36,7 +37,7 @@ mount(() => {
     loadSessions: async () => [],
     loadGit: async () => undefined,
     loadChildren: async () => undefined,
-    checkFolders: async (directories) => directories,
+    checkFolders: async (directories) => useFolderPresenceStore.setState({ missing: new Set(directories) }),
     loadOpencodeProjects: async () => undefined,
   };
   useProjectsStore.setState({ projects: PROJECTS, activeProjectId: "p0" });

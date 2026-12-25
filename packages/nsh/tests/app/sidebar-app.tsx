@@ -2,6 +2,7 @@ import { installScreenProviders } from "./screen-providers";
 import { host, mount, signal, Text, View } from "nsh";
 import type { ArchivedSessions, GitByDirectory, OpencodeProjects } from "openchamber-native";
 
+import { useFolderPresenceStore } from "@/lib/locations/folderPresence";
 import type { ProjectEntry } from "@/lib/api/types";
 import { useProjectsStore } from "@/stores/useProjectsStore";
 import { useSessionDisplayStore } from "@/stores/useSessionDisplayStore";
@@ -116,7 +117,7 @@ function App() {
     },
     checkFolders: async (directories) => {
       note(`check:${directories.join(",")}`);
-      return directories;
+      useFolderPresenceStore.setState({ missing: new Set(directories) });
     },
     loadOpencodeProjects: async () => note("load:opencode-projects"),
   };

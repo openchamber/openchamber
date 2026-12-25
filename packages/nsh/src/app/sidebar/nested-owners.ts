@@ -6,7 +6,7 @@ import { subscribeOpenchamberEvents } from "@/lib/openchamberEvents";
 import { isOpenCodeTrustPaused, subscribeOpenCodeTrust } from "@/lib/opencodeTrust";
 import type { Session } from "@/lib/opencode/model";
 import { normalizePath } from "@/lib/pathNormalization";
-import { captureRuntimeInstance } from "@/lib/runtime-switch";
+import { captureRuntimeInstance, getRuntimeKey } from "@/lib/runtime-switch";
 import {
   findNestedSessionCandidates,
   NestedSessionOwnerDiscovery,
@@ -42,8 +42,12 @@ export function nestedSessionOwners(input: {
     input.opencodeProjects().map(({ id, worktree }) => ({ id, worktree, vcs: "git" })),
     input.known(),
   );
+  const reached = signal<string | null>(null);
   effect(() => {
-    if (input.connection() === null) return;
+    if (input.connection() !== null) reached.set(getRuntimeKey());
+  });
+  effect(() => {
+    if (reached() === null) return;
     const isCurrent = captureRuntimeInstance();
     let active = true;
     const live = () => active && isCurrent();
