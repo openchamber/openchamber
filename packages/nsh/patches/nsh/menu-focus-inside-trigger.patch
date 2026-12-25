@@ -15,7 +15,7 @@
 +            .focusable(true)
 +            .w(px(40.0))
 +            .h(px(20.0))
-+            .on_press(move |_| pressed.set(id))
++            .on_press(move || pressed.set(id))
 +    };
 +    view()
 +        .child(
