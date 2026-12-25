@@ -422,7 +422,6 @@ export function ScheduledTaskEditorDialog(props: ScheduledTaskEditorDialogProps)
   const targets = () => live?.targets() ?? props.targetsOf?.(projectId()) ?? NO_TARGETS;
   const selectedVariant = () => execution().variant && variantOptions().includes(execution().variant) ? execution().variant : "__default";
   const weekdays = () => calendarPreferences(currentIntlLocale(), timeFormat(), weekStart()).weekdays;
-  const times = () => schedule().times.map((time, index) => ({ time, index }));
 
   const onceFields = () => (
     <View class="flex-col gap-x-4 gap-y-3 sm:flex-row">
@@ -475,15 +474,15 @@ export function ScheduledTaskEditorDialog(props: ScheduledTaskEditorDialogProps)
       <View class="flex-col gap-2 sm:flex-1">
         <FieldLabel>{t("sessions.scheduledTasks.editor.times.label")}</FieldLabel>
         <View class="flex-col gap-2">
-          <Each of={times()} key={(entry) => entry.index}>{(entry) => (
+          <Each of={schedule().times} key="index">{(time, index) => (
             <View class="flex-row items-center gap-2">
-              <View class="shrink-0">{timePill(() => entry().time, (next) => updateTimeAt(entry().index, next), part(`time-${entry().index}`))}</View>
+              <View class="shrink-0">{timePill(time, (next) => updateTimeAt(index(), next), part(`time-${index()}`))}</View>
               <If when={schedule().times.length > 1}>
                 <Button
-                  testID={part(`time-${entry().index}-remove`)}
+                  testID={part(`time-${index()}-remove`)}
                   size="icon"
                   variant="ghost"
-                  onPress={() => removeTimeAt(entry().index)}
+                  onPress={() => removeTimeAt(index())}
                   accessibilityLabel={t("sessions.scheduledTasks.editor.times.removeAria")}
                 >
                   <Icon name="close" class="h-4 w-4" />

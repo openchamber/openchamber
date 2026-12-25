@@ -154,4 +154,34 @@ describe("ScheduledTaskEditorDialog", () => {
     };
     expect(Math.abs(middle("sched-daily-enabled") - middle("sched-daily-save"))).toBeLessThan(1);
   });
+
+  for (const [state, field, start] of [
+    ["sched-daily", "name", "Nightly triage"],
+    ["sched-cron", "cron", "not a cron"],
+    ["sched-daily", "prompt-field", "Triage the new issues and label them."],
+    ["sched-mobile", "name", "Nightly triage"],
+  ] as const) {
+    test(`${state}: letters typed one by one into ${field} all stay, with the focus`, async () => {
+      const app = await open(state);
+      const input = `id:${state}-${field}`;
+      await app.type(input, "a");
+      for (const key of ["b", "c", "d"]) await app.keyboard.press(key);
+      expect(app.value(input)).toBe(`${start}abcd`);
+    });
+  }
+
+  test("digits typed into the goal budget stay in the focused field", async () => {
+    const app = await open("sched-goal");
+    await app.type("id:sched-goal-goal-budget-value-field", "1");
+    await app.keyboard.press("2");
+    expect(app.value("id:sched-goal-goal-budget-value-field")).toBe("30000012");
+  });
+
+  test("typing an hour moves on to the minutes and keeps both", async () => {
+    const app = await open("sched-daily");
+    await app.type("id:sched-daily-time-0-hour", "");
+    for (const key of ["1", "1", "4", "5"]) await app.keyboard.press(key);
+    expect(app.value("id:sched-daily-time-0-hour")).toBe("11");
+    expect(app.value("id:sched-daily-time-0-minute")).toBe("45");
+  });
 });
