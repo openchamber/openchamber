@@ -48,6 +48,16 @@ export const toolOutputDialogStates: readonly ToolOutputDialogState[] = [
     },
   },
   {
+    unit: "tool-output-dialog-long-json",
+    id: "tool-output-long-json",
+    popup: { open: true, title: "long.json", content: JSON.stringify(Array.from({ length: 80 }, (_, index) => `run ${index + 1}`)) },
+  },
+  {
+    unit: "tool-output-dialog-long-text",
+    id: "tool-output-long-text",
+    popup: { open: true, title: "long.diff", content: Array.from({ length: 120 }, (_, index) => `+line ${index + 1}`).join("\n"), language: "diff" },
+  },
+  {
     unit: "tool-output-dialog-image",
     id: "tool-output-image",
     popup: {

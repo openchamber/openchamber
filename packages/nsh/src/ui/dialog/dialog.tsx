@@ -104,6 +104,7 @@ export type DialogContentProps = {
   testID?: string;
   backdropTestID?: string;
   closeTestID?: string;
+  closeClass?: string;
   /** Laid over the dialog's box (not its backdrop) while it is open: a region that
    * tracks the box, such as WorkStatusPopupRegion. */
   boxOverlay?: JSX.Element;
@@ -260,7 +261,7 @@ export function DialogContent(props: DialogContentProps) {
           </DialogFocusScopeContext.Provider>
         </InputEscapeAction.Provider>
         {props.showCloseButton === false ? null : (
-          <View testID={props.closeTestID} role="button" accessibilityLabel={t("dialog.common.actions.close")} onPress={() => root?.setOpen(false)} class={CLOSE}>
+          <View testID={props.closeTestID} role="button" accessibilityLabel={t("dialog.common.actions.close")} onPress={() => root?.setOpen(false)} class={props.closeClass ? `${CLOSE} ${props.closeClass}` : CLOSE}>
             <Icon name="close" />
           </View>
         )}

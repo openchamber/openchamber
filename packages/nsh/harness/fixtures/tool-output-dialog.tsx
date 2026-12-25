@@ -32,5 +32,7 @@ export const ToolOutputDialogFixture = () => <ToolOutputFrame unit="tool-output-
 export const ToolOutputDialogInputFixture = () => <ToolOutputFrame unit="tool-output-dialog-input" />;
 export const ToolOutputDialogEmptyFixture = () => <ToolOutputFrame unit="tool-output-dialog-empty" />;
 export const ToolOutputDialogJsonFixture = () => <ToolOutputFrame unit="tool-output-dialog-json" />;
+export const ToolOutputDialogLongJsonFixture = () => <ToolOutputFrame unit="tool-output-dialog-long-json" />;
+export const ToolOutputDialogLongTextFixture = () => <ToolOutputFrame unit="tool-output-dialog-long-text" />;
 export const ToolOutputDialogImageFixture = () => <ToolOutputFrame unit="tool-output-dialog-image" />;
 export const ToolOutputDialogMermaidFixture = () => <ToolOutputFrame unit="tool-output-dialog-mermaid" />;

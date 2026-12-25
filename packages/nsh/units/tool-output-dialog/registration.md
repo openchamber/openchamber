@@ -3,7 +3,7 @@
 ## packages/nsh/harness/Harness.tsx
 
 ```tsx
-import { ToolOutputDialogFixture, ToolOutputDialogInputFixture, ToolOutputDialogEmptyFixture, ToolOutputDialogJsonFixture, ToolOutputDialogImageFixture, ToolOutputDialogMermaidFixture } from "./fixtures/tool-output-dialog";
+import { ToolOutputDialogFixture, ToolOutputDialogInputFixture, ToolOutputDialogEmptyFixture, ToolOutputDialogJsonFixture, ToolOutputDialogLongJsonFixture, ToolOutputDialogLongTextFixture, ToolOutputDialogImageFixture, ToolOutputDialogMermaidFixture } from "./fixtures/tool-output-dialog";
 ```
 
 ```tsx
@@ -11,6 +11,8 @@ import { ToolOutputDialogFixture, ToolOutputDialogInputFixture, ToolOutputDialog
   ["tool-output-dialog-input", ToolOutputDialogInputFixture],
   ["tool-output-dialog-empty", ToolOutputDialogEmptyFixture],
   ["tool-output-dialog-json", ToolOutputDialogJsonFixture],
+  ["tool-output-dialog-long-json", ToolOutputDialogLongJsonFixture],
+  ["tool-output-dialog-long-text", ToolOutputDialogLongTextFixture],
   ["tool-output-dialog-image", ToolOutputDialogImageFixture],
   ["tool-output-dialog-mermaid", ToolOutputDialogMermaidFixture],
 ```
@@ -18,7 +20,7 @@ import { ToolOutputDialogFixture, ToolOutputDialogInputFixture, ToolOutputDialog
 ## packages/nsh/reference/react/fixtures/index.ts
 
 ```ts
-import { ToolOutputDialogFixture, ToolOutputDialogInputFixture, ToolOutputDialogEmptyFixture, ToolOutputDialogJsonFixture, ToolOutputDialogImageFixture, ToolOutputDialogMermaidFixture } from "./tool-output-dialog";
+import { ToolOutputDialogFixture, ToolOutputDialogInputFixture, ToolOutputDialogEmptyFixture, ToolOutputDialogJsonFixture, ToolOutputDialogLongJsonFixture, ToolOutputDialogLongTextFixture, ToolOutputDialogImageFixture, ToolOutputDialogMermaidFixture } from "./tool-output-dialog";
 ```
 
 ```ts
@@ -26,6 +28,8 @@ import { ToolOutputDialogFixture, ToolOutputDialogInputFixture, ToolOutputDialog
   ["tool-output-dialog-input", ToolOutputDialogInputFixture],
   ["tool-output-dialog-empty", ToolOutputDialogEmptyFixture],
   ["tool-output-dialog-json", ToolOutputDialogJsonFixture],
+  ["tool-output-dialog-long-json", ToolOutputDialogLongJsonFixture],
+  ["tool-output-dialog-long-text", ToolOutputDialogLongTextFixture],
   ["tool-output-dialog-image", ToolOutputDialogImageFixture],
   ["tool-output-dialog-mermaid", ToolOutputDialogMermaidFixture],
 ```

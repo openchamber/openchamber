@@ -73,4 +73,29 @@ describe("ToolOutputDialog", () => {
     await app.press("id:tool-output-mermaid-close");
     await app.waitUntil(() => probeCount(app, "tool-output-mermaid:open:false") === 1);
   });
+
+  test("short JSON gets a box of its own height", async () => {
+    const app = await openUnit("tool-output-dialog-json", frame);
+    const rows = app.layout("id:tool-output-json-tree-body")?.height ?? 0;
+    expect(rows).toBeGreaterThan(8 + 24 * 3);
+    expect(rows).toBeLessThan(frame.height * 0.6);
+    expect(app.layout("id:tool-output-json-scroll")?.height ?? 0).toBeLessThan(frame.height * 0.75);
+  });
+
+  test("long JSON stops at 70% of the window and keeps its folded rows when the window changes", async () => {
+    const app = await openUnit("tool-output-dialog-long-json", { width: 1024, height: 1000 });
+    expect(app.layout("id:tool-output-long-json-tree-body")?.height).toBe(700);
+    expect(app.layout("id:tool-output-long-json-scroll")?.height).toBe(750);
+    await app.press("id:tool-output-long-json-tree-collapse");
+    expect(app.layout("id:tool-output-long-json-tree-body")?.height).toBe(32);
+    await app.setViewport(1024, 1200);
+    expect(app.layout("id:tool-output-long-json-tree-body")?.height).toBe(32);
+    await app.press("id:tool-output-long-json-tree-expand");
+    expect(app.layout("id:tool-output-long-json-tree-body")?.height).toBe(840);
+  });
+
+  test("a long text scrolls inside 75% of the window", async () => {
+    const app = await openUnit("tool-output-dialog-long-text", { width: 1024, height: 1000 });
+    expect(app.layout("id:tool-output-long-text-scroll")?.height).toBe(750);
+  });
 });

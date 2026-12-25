@@ -95,12 +95,13 @@ export function JsonTreeView(props: JsonTreeViewProps) {
           </View>
           <View
             testID={partID("body")}
-            class="min-h-0 flex-1 bg-syntax-background py-1 text-syntax-foreground antialiased"
+            class={`min-h-0 bg-syntax-background py-1 text-syntax-foreground antialiased ${props.maxHeight === undefined ? "flex-1" : "shrink"}`}
             style={props.maxHeight === undefined ? undefined : { maxHeight: props.maxHeight }}
           >
             <JsonTreeViewer
                 data={data()}
-                class="flex-1"
+                class={props.maxHeight === undefined ? "flex-1" : "shrink"}
+                fitContent={props.maxHeight !== undefined}
                 initiallyExpandedDepth={props.initiallyExpandedDepth}
                 onCopyPath={props.onCopyPath}
                 handle={(handle) => {

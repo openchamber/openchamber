@@ -1,4 +1,4 @@
-import { computed, effect, keymap, signal, Text, untracked, View } from "nsh";
+import { computed, effect, keymap, signal, Text, untracked, View, windowSize } from "nsh";
 import { z } from "zod";
 import type { JSX } from "nsh";
 import { Dialog as BaseDialog } from "nsh/base";
@@ -506,7 +506,7 @@ function PreformattedFallback(props: { content: string }) {
   );
 }
 
-function OutputContent(props: { popup: ToolPopupContent; isMobile: boolean }) {
+function OutputContent(props: { popup: ToolPopupContent; isMobile: boolean; testID?: string }) {
   return () => {
     const content = props.popup.content;
     const tool = toolNameOf(props.popup);
@@ -523,7 +523,7 @@ function OutputContent(props: { popup: ToolPopupContent; isMobile: boolean }) {
       return renderWebSearchOutput(content) ?? <HighlightedCode language="text" code={content} style={OUTPUT_CODE_BOX} codeStyle={POPUP_CODE} wrap />;
     }
     if (tool === "read") return <ReadContent popup={props.popup} />;
-    if (tryParseJsonOutput(content).isJson) return <JsonTreeView jsonString={content} initiallyExpandedDepth={3} />;
+    if (tryParseJsonOutput(content).isJson) return <JsonTreeView testID={part(props.testID, "tree")} jsonString={content} initiallyExpandedDepth={3} maxHeight={Math.round(windowSize().height * 0.7)} />;
     return <HighlightedCode language={props.popup.language || "text"} code={content} style={OUTPUT_CODE_BOX} codeStyle={POPUP_CODE} wrap />;
   };
 }
@@ -557,6 +557,7 @@ export function ToolOutputDialog(props: ToolOutputDialogProps) {
         <DialogContent
           testID={props.testID}
           accessibilityLabel={popup.title}
+          closeClass={props.isMobile ? "top-1.5 end-1" : "end-4"}
           class={cx("min-h-0 flex-col gap-1 overflow-hidden px-4 pb-4 pt-3", props.isMobile ? "w-[95%] max-w-[95%]" : "max-w-5xl")}
         >
           <View class="shrink-0 pb-1">
@@ -569,13 +570,13 @@ export function ToolOutputDialog(props: ToolOutputDialogProps) {
             </View>
           </View>
           <View class="min-h-0 flex-1 overflow-hidden rounded-xl bg-oc-tile">
-            <ScrollableOverlay outerClass="h-full max-h-[600px]" class="px-3 pe-4" disableHorizontal>
+            <ScrollableOverlay frameTestID={part(props.testID, "scroll")} outerClass={`h-full max-h-[${Math.round(windowSize().height * 0.75)}px]`} class="px-3 pe-4" disableHorizontal>
               {input ? <InputSection testID={part(props.testID, "input")} tool={toolName ?? undefined} input={input} /> : null}
               {popup.isDiff ? (
                 <HighlightedCode testID={part(props.testID, "diff")} language="diff" code={popup.content || ""} style={FILE_CODE_BOX} wrap />
               ) : popup.content ? (
                 <View testID={part(props.testID, "output")} class="p-4">
-                  <OutputContent popup={popup} isMobile={props.isMobile} />
+                  <OutputContent popup={popup} isMobile={props.isMobile} testID={props.testID} />
                 </View>
               ) : (
                 <View testID={part(props.testID, "empty")} class="p-8 text-muted-foreground">
