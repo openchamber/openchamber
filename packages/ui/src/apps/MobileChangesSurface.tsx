@@ -20,7 +20,7 @@ import { MobileComparisonFileList } from './MobileComparisonFileList';
 import { BranchComparisonSelector } from '@/components/views/git/BranchComparisonSelector';
 import { CommitComparisonSelector } from '@/components/views/git/CommitComparisonSelector';
 import { branchRefLabel } from '@/components/views/git/baseBranch';
-import { branchPathRevisions, isBranchScopeAvailable, isBranchScopeDefinitelyUnavailable, useRangeKeyedCache } from '@/components/views/branchDiffScope';
+import { branchPathRevisions, canChooseBranchBase, isBranchScopeDefinitelyUnavailable, isBranchScopeOffered, useRangeKeyedCache } from '@/components/views/branchDiffScope';
 import { CommitSection } from '@/components/views/git/CommitSection';
 import { ConflictDialog } from '@/components/views/git/ConflictDialog';
 import { DirtyBranchSwitchDialog } from '@/components/views/git/DirtyBranchSwitchDialog';
@@ -309,9 +309,9 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
   }, commentJump.branchBase);
   const asksBranchPullRequest = visible && isGitRepo === true;
   useBranchPullRequestRequest(asksBranchPullRequest ? currentDirectory || null : null, asksBranchPullRequest ? currentBranch : null, binding);
-  const showBranchOption = isBranchScopeAvailable(currentBranch, branchComparison.base);
-  const branchUnavailable = isGitRepo === false
-    || isBranchScopeDefinitelyUnavailable(currentBranch, branchComparison.base, status !== null, branchComparison.resolved);
+  const showBranchOption = isBranchScopeOffered(currentBranch, branchComparison.base, branches?.all ?? [], binding.contexts[0]?.primaryRemote);
+  const canChooseBase = branchComparison.base === null && canChooseBranchBase(currentBranch, branches?.all ?? [], binding.contexts[0]?.primaryRemote);
+  const branchUnavailable = isGitRepo === false || isBranchScopeDefinitelyUnavailable(currentBranch, branchComparison.base, status !== null, branchComparison.resolved && !(mode === 'branch' && canChooseBase));
   const bindingRemoteName = binding.read?.binding?.remotes[0]?.name
     ?? binding.read?.repository.remotes.find((remote) => remote.name === 'origin')?.name
     ?? binding.read?.repository.remotes[0]?.name

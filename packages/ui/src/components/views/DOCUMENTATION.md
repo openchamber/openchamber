@@ -328,21 +328,28 @@ identity, so showing or hiding the view re-renders only the expanded entries
 (every entry of a 150-file change re-rendered on each panel open before).
 
 A Changes tab opened without a scope (the context rail, multirun) stores
-`diffScope: null`, and `DiffView` opens it on Branch whenever the Branch scope
-is offered, else on the working tree. The Branch scope is offered whenever the
-checked-out branch has a comparison base (chosen, the open pull request's, the
-one it was created from, or the default branch; automatic bases are never the
-branch itself or its own remote-tracking copy, while an explicit choice may
-name that copy), so a repository without a remote gets it from the reflog and
-the default branch does not get it at all. A tab whose stored scope is Branch
-also offers it while another ref can be chosen by hand, including the branch's
-own remote-tracking copy. The default follows the branch until the person picks a scope,
+`diffScope: null`. The Git view opens it on its last used scope, while `DiffView`
+opens it on Branch whenever the checked-out branch has a comparison base, else
+on the working tree. The Branch scope is offered in the scope menu of Changes
+and the Git view's working header whenever a base resolves or another ref can
+be chosen by hand, including the branch's own remote-tracking copy. Resolved bases
+are the chosen one, the open pull request's, the one it was created from, or
+the default branch; automatic bases are never the branch itself or its own
+remote-tracking copy, while an explicit choice may name that copy. A repository
+without a remote gets its base from the reflog, and the default branch does not
+get one at all; without a base the Branch option still appears while another
+ref can be chosen by hand, so the base picker and the no-base prompt stay
+reachable. The default follows the branch until the person picks a scope,
 which is persisted on the tab; coercing a default Branch view back to the
-working tree is not persisted either. Such a tab starts on Branch and shows
-the base being resolved until the base is known; it moves to the working tree
-only once the branch is known to have no base, so the view never switches
-under the person a moment after opening (it used to open on the working tree
-and jump to Branch when the base arrived). The Git view and the pull request
+working tree is not persisted either. A tab opened on Branch while the base is
+still resolving shows the base being resolved until the base is known; it moves
+to the working tree once the branch is known to have no base, while a tab whose
+stored scope is Branch keeps that scope when another ref can be chosen by hand.
+Mobile Changes
+uses the same rule for its scope menu and keeps a manually chosen Branch the
+same way. A view therefore never switches under the person a moment after
+opening (it used to open on the working tree and jump to Branch when the base
+arrived). The Git view and the pull request
 view take the same base for a new pull request, for updates and for the
 target Re-integrate commits starts on (`useBranchPullRequestBase`): a base
 chosen for the branch, its open pull request's target, or the parent the

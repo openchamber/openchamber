@@ -7,6 +7,7 @@ import {
     coerceDiffScope,
     isBranchScopeAvailable,
     isBranchScopeDefinitelyUnavailable,
+    isBranchScopeOffered,
     useRangeKeyedCache,
     branchPathRevisions,
     useBoundedDirectoryRetry,
@@ -72,6 +73,23 @@ describe('canChooseBranchBase', () => {
         expect(canChooseBranchBase('feature', ['feature', 'remotes/origin/main'], null)).toBe(false);
         expect(canChooseBranchBase('HEAD', ['HEAD', 'remotes/origin/main'], 'origin')).toBe(false);
         expect(canChooseBranchBase(null, ['main', 'remotes/origin/main'], 'origin')).toBe(false);
+    });
+});
+
+describe('isBranchScopeOffered', () => {
+    test('offers Branch with a resolved base even without another ref', () => {
+        expect(isBranchScopeOffered('feature', 'origin/main', ['feature'], 'origin')).toBe(true);
+    });
+
+    test('offers Branch without a base while another ref can be chosen by hand', () => {
+        expect(isBranchScopeOffered('feature', null, ['feature', 'main'], 'origin')).toBe(true);
+        expect(isBranchScopeOffered('feature', null, ['feature', 'remotes/origin/main'], 'origin')).toBe(true);
+    });
+
+    test('hides Branch without a base or another ref to choose', () => {
+        expect(isBranchScopeOffered('feature', null, ['feature'], 'origin')).toBe(false);
+        expect(isBranchScopeOffered('feature', null, ['feature', 'remotes/upstream/main'], 'origin')).toBe(false);
+        expect(isBranchScopeOffered(null, null, ['main', 'remotes/origin/main'], 'origin')).toBe(false);
     });
 });
 
