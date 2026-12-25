@@ -884,7 +884,7 @@ export function createGitLabResourceService({ origin, client, download, resolveP
 
     async updateReviewComment({ providerTarget, commentId, body }: WithTarget & WithComment & WithBody) {
       const { projectId, number } = providerTarget;
-      const updated = await client.MergeRequestDraftNotes.edit(projectId, number, Number(commentId), { note: body });
+      const { body: updated } = await client.MergeRequests.requester.put(`projects/${encodeURIComponent(projectId)}/merge_requests/${number}/draft_notes/${Number(commentId)}`, { body: { note: body } });
       if (!isPlainObject(updated) || !Number.isInteger(updated.id)) throw new Error('GitLab returned an invalid draft note');
       return {};
     },

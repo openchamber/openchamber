@@ -1034,7 +1034,7 @@ describe('GitLab comments and reviews', () => {
     const diff = { old_path: 'a.ts', new_path: 'a.ts', diff: '@@ -10,3 +10,4 @@\n ctx\n-old\n+new\n+more\n ctx2\n' };
     const drafts = (overrides = {}) => ({
       all: vi.fn(async () => []), publishBulk: vi.fn(async () => ({})), remove: vi.fn(async () => ({})),
-      create: vi.fn(async () => ({ id: 3 })), edit: vi.fn(async () => ({ id: 3 })), ...overrides,
+      create: vi.fn(async () => ({ id: 3 })), ...overrides,
     });
     const service = (notes) => setup({
       MergeRequestDraftNotes: notes,
@@ -1042,6 +1042,13 @@ describe('GitLab comments and reviews', () => {
       MergeRequestApprovals: { approve: vi.fn(async () => ({})) },
     }).service;
     const providerTarget = { projectId: '2', number: 5 };
+
+    it('edits a draft with the PUT GitLab takes', async () => {
+      const put = vi.fn(async () => ({ body: { id: 3 } }));
+      const { service: editing } = setup({ MergeRequests: { ...setup().client.MergeRequests, requester: { put } } });
+      await editing.updateReviewComment({ providerTarget, commentId: '3', body: 'Reworded' });
+      expect(put).toHaveBeenCalledWith('projects/2/merge_requests/5/draft_notes/3', { body: { note: 'Reworded' } });
+    });
 
     it('names an unchanged line by both sides and a range by its ends', async () => {
       const notes = drafts();
