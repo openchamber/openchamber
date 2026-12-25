@@ -2,8 +2,9 @@ import { Text, View } from "nsh";
 
 import { cx } from "./class-names";
 import { Icon } from "./icon";
+import { createHintReach } from "./hint-reach";
 import { useMarkOverRowPreview } from "./row-preview";
-import { SidebarRefLinks } from "./sidebar-ref-links";
+import { SIDEBAR_REF_TOOLTIP_CLOSE_DELAY_MS, SidebarRefLinks } from "./sidebar-ref-links";
 import type { SidebarRefLink } from "./sidebar-ref-links";
 import { Tooltip } from "./tooltip";
 import { TooltipPressable } from "./tooltip-hold";
@@ -47,8 +48,10 @@ export function SessionRowPrBadge(props: SessionRowPrBadgeProps) {
     if (url) props.openTrackerItem?.(url, props.trackerDirectory);
   };
   const overPreview = useMarkOverRowPreview();
+  const reach = createHintReach({ closeDelay: SIDEBAR_REF_TOOLTIP_CLOSE_DELAY_MS });
   return (
     <Tooltip
+      reach={reach}
       side="top"
       sideOffset={6}
       class="max-w-xs"

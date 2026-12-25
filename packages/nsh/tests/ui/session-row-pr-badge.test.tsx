@@ -79,4 +79,20 @@ describe("SessionRowPrBadge", () => {
     await app.waitUntil(() => app.shows("id:session-row-pr-badge-more-tooltip"), { timeout: 2000 });
     for (const text of ["Make the sidebar rows faster (#412)", "Make the sidebar rows faster (#415)", "Make the sidebar rows faster (#420)"]) expect(app.texts()).toContain(text);
   });
+
+  test("the list stays while the pointer is on it and closes 750 ms after the pointer leaves", async () => {
+    const app = await openUnit("session-row-pr-badge", { clock: {} });
+    const list = "id:session-row-pr-badge-more-tooltip";
+    await app.hover("id:session-row-pr-badge-more");
+    await app.clock?.runFor(400);
+    expect(app.shows(list)).toBe(true);
+    await app.hover("text:Make the sidebar rows faster (#420)");
+    await app.clock?.runFor(1500);
+    expect(app.shows(list)).toBe(true);
+    await app.hover("id:session-row-pr-badge-narrow-frame");
+    await app.clock?.runFor(600);
+    expect(app.shows(list)).toBe(true);
+    await app.clock?.runFor(400);
+    expect(app.shows(list)).toBe(false);
+  });
 });

@@ -4,6 +4,7 @@ import type { GestureResponderEvent, PressEvent } from "nsh";
 import { TooltipLabelWithShortcut } from "./action-toolbar/action-toolbar";
 import { FOCUS_FILL } from "./focus";
 import { Icon } from "./icon";
+import { createApartHint } from "./hint-reach";
 import { TooltipContent } from "./tooltip";
 
 export type QuickSessionActionProps = {
@@ -57,12 +58,14 @@ export function QuickSessionAction(props: QuickSessionActionProps) {
     }
   });
 
+  const apart = createApartHint();
   const pointerDown = (event: GestureResponderEvent) => {
     mouseReleaseShift = undefined;
     props.onPointerDown(event);
     if (event.pointerType === "mouse") props.onMouseDown(event);
     stopHold();
     close();
+    apart.leave();
     suppressPress = false;
     if (event.pointerType === "mouse" || props.tooltipOpen !== undefined) return;
     start = { id: event.identifier, x: event.pageX, y: event.pageY };
@@ -95,6 +98,7 @@ export function QuickSessionAction(props: QuickSessionActionProps) {
       class={`shrink-0 flex-row items-center justify-center rounded-[7px] focus-visible:ring-2 focus-visible:ring-ring ${FOCUS_FILL} ${
         props.shiftHeld ? "text-destructive hover:text-destructive" : "text-muted-foreground hover:text-foreground"
       } ${props.buttonSizeClass}`}
+      onMouseLeave={apart.leave}
       onTouchStart={pointerDown}
       onTouchMove={pointerMove}
       onTouchEnd={pointerEnd}
@@ -126,6 +130,7 @@ export function QuickSessionAction(props: QuickSessionActionProps) {
           side="top"
           sideOffset={6}
           delay={400}
+          apart={apart}
           open={open()}
           onOpenChange={(shown) => {
             if (props.tooltipOpen === undefined && (reason() === null || reason() === "hover")) {

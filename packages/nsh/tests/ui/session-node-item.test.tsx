@@ -106,6 +106,34 @@ describe("SessionNodeItem", () => {
     await app.waitFor("text:14m");
   });
 
+  test("the pointer reaches the issues in a chat's preview, and leaving them closes it", async () => {
+    const app = await openUnit("session-node-item", { width: 900 }, { recent: "true", refs: "true" });
+    const issue = "text:Linked issue 42";
+    await app.hover("id:session-node-item-plain-main");
+    await app.waitFor(issue);
+    await app.hover(issue);
+    await app.wait(500);
+    expect(app.shows(issue)).toBe(true);
+    await app.hover("id:row-preview-panel");
+    await app.waitFor(issue, { state: "gone" });
+  });
+
+  test("the hint of the issue badge replaces the chat's preview, which returns with the pointer", async () => {
+    const app = await openUnit("session-node-item", { width: 900 }, { refs: "true" });
+    const row = "session-node-item-machine-detailed";
+    const list = `id:${row}-refs-tooltip`;
+    const previewOnly = "text:runner-branch";
+    await app.hover(`id:${row}-main`);
+    await app.waitUntil(() => app.count("text:Linked issue 42") === 1);
+    const branches = app.count(previewOnly);
+    await app.hover(`id:${row}-refs`);
+    await app.waitFor(list);
+    await app.waitUntil(() => app.count("text:Linked issue 42") === 1 && app.count(previewOnly) === branches - 1);
+    await app.hover(`text:Detailed machine parent`);
+    await app.waitFor(list, { state: "gone" });
+    await app.waitUntil(() => app.count(previewOnly) === branches);
+  });
+
   test("opening Settings dismisses an already visible preview without moving the pointer", async () => {
     const app = await openUnit("session-node-item", { width: 900 }, { recent: "true" });
     await app.hover("id:session-node-item-plain-main");

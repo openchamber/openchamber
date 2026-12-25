@@ -73,7 +73,7 @@ export function SessionRowActions(props: SessionRowActionsProps) {
     return (
       <View testID={id} class={cx("absolute z-10 flex-row items-center gap-0.5", INSET[layout().actionsInsetClass], placement(), visibility())}>
         {showWork() ? (
-          <Tooltip content={<Text>{workActionLabel()}</Text>} side="top" sideOffset={6} delay={TOOLTIP_DELAY}>
+          <Tooltip content={<Text>{workActionLabel()}</Text>} side="top" sideOffset={6} delay={TOOLTIP_DELAY} apart>
             <TooltipPressable
               testID={part(id, "work")}
               role="button"
@@ -106,7 +106,7 @@ export function SessionRowActions(props: SessionRowActionsProps) {
           />
         ) : null}
         {showEditor() ? (
-          <Tooltip content={<Text>{t("sessions.sidebar.session.actions.openInEditor")}</Text>} side="top" sideOffset={6} delay={TOOLTIP_DELAY}>
+          <Tooltip content={<Text>{t("sessions.sidebar.session.actions.openInEditor")}</Text>} side="top" sideOffset={6} delay={TOOLTIP_DELAY} apart>
             <TooltipPressable
               testID={part(id, "open-in-editor")}
               role="button"

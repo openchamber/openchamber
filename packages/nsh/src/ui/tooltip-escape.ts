@@ -1,11 +1,11 @@
 import { keymap } from "nsh";
 import type { KeyBindingOptions } from "nsh";
 
-let closeShown: (() => void) | undefined;
+const shown: (() => void)[] = [];
 const layers: (() => void)[] = [];
 
 export function closeShownHint(): boolean {
-  const close = closeShown;
+  const close = shown.at(-1);
   close?.();
   return close !== undefined;
 }
@@ -21,13 +21,14 @@ export function bindEscapeWithHint(close: () => void, options?: KeyBindingOption
 }
 
 export function closeHintOnEscape(close: () => void, closeDialog: (() => void) | null): () => void {
-  closeShown = close;
+  shown.push(close);
   const unbind = keymap.bind("escape", () => {
     close();
     (closeDialog ?? layers.at(-1))?.();
   }, { when: "notEditing", passThrough: closeDialog === null });
   return () => {
-    if (closeShown === close) closeShown = undefined;
+    const at = shown.lastIndexOf(close);
+    if (at >= 0) shown.splice(at, 1);
     unbind();
   };
 }

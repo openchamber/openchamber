@@ -4,6 +4,8 @@ import { Tooltip as BaseTooltip } from "nsh/base";
 
 import { menuOpen, MenuTooltipScope, tooltipBlockedByMenu } from "./dropdown-menu/menu-window-dismiss";
 import { FLOATING_SHADOW } from "./elevation";
+import { closeLingeringHints, createApartHint } from "./hint-reach";
+import type { ApartHint, HintReach } from "./hint-reach";
 import { InputEscapeAction } from "./input/input";
 import { closeHintOnEscape } from "./tooltip-escape";
 import { liftTooltipHold } from "./tooltip-hold";
@@ -26,11 +28,14 @@ export type TooltipContentProps = {
   delay?: number;
   disabled?: boolean;
   onOpenChange?: (open: boolean) => void;
+  reach?: HintReach;
+  apart?: ApartHint;
   class?: string;
   testID?: string;
   children?: JSX.Element;
 };
 
+const PADDING = "px-3 py-1.5";
 const SURFACE = {
   label: "bg-oc-glass-tooltip border border-oc-edge",
   card: `bg-oc-glass-popover ${FLOATING_SHADOW}`,
@@ -60,7 +65,10 @@ export function TooltipContent(props: TooltipContentProps & { readOpen?: () => b
   const closeDialog = InputEscapeAction();
   const reported = signal(false);
   const change = (open: boolean) => {
-    if (open) dismissed.set(false);
+    if (open) {
+      dismissed.set(false);
+      if (!props.apart) closeLingeringHints();
+    }
     reported.set(open);
     props.onOpenChange?.(open);
   };
@@ -71,6 +79,10 @@ export function TooltipContent(props: TooltipContentProps & { readOpen?: () => b
   effect(() => {
     if (!shown()) return;
     return closeHintOnEscape(() => {
+      if (props.reach) {
+        props.reach.hide();
+        return;
+      }
       dismissed.set(true);
       change(false);
     }, closeDialog);
@@ -94,29 +106,34 @@ export function TooltipContent(props: TooltipContentProps & { readOpen?: () => b
   return () => (
     <BaseTooltip
       testID={props.testID}
-      open={blocked() || dismissed() ? false : controlled()}
+      open={blocked() || dismissed() ? false : controlled() ?? props.apart?.open()}
       disabled={blocked() || props.disabled}
       placement={props.side ?? "top"}
       align={props.align ?? "center"}
       offset={props.sideOffset ?? 0}
       delay={props.delay ?? TOOLTIP_DELAY}
-      onOpenChange={({ open }) => change(open)}
+      onOpenChange={({ open }) => {
+        if (props.reach) props.reach.ask(open, change);
+        else if (props.apart) props.apart.ask(open, props.delay ?? TOOLTIP_DELAY, change);
+        else change(open);
+      }}
       onClose={() => {
         if (untracked(wanted)) return;
         kept = false;
         exits.update((count) => count + 1);
       }}
-      class={`relative rounded-xl px-3 py-1.5 text-[12.5px] leading-[18px] text-balance text-surface-elevated-foreground antialiased backdrop-blur-[22px] backdrop-saturate-[124%] dark:backdrop-blur-[26px] dark:backdrop-saturate-[116%] transition duration-[251ms] ease-[cubic-bezier(0.26,0.2,0.13,1)] motion-reduce:transition-opacity ${SURFACE[surface()]} ${props.showArrow ? "overflow-visible" : "overflow-hidden"} ${props.class ?? ""}`}
+      class={`relative rounded-xl ${props.reach ? "" : PADDING} text-[12.5px] leading-[18px] text-balance text-surface-elevated-foreground antialiased backdrop-blur-[22px] backdrop-saturate-[124%] dark:backdrop-blur-[26px] dark:backdrop-saturate-[116%] transition duration-[251ms] ease-[cubic-bezier(0.26,0.2,0.13,1)] motion-reduce:transition-opacity ${SURFACE[surface()]} ${props.showArrow ? "overflow-visible" : "overflow-hidden"} ${props.class ?? ""}`}
       startingClass="opacity-0 scale-95"
       endingClass="opacity-0 scale-95 duration-[110ms] ease-in"
     >
-      {content()}
+      {props.reach && holdsContent() ? <View ref={props.reach.hintRef} class={`pointer-events-auto ${PADDING}`} {...props.reach.hint}>{content()}</View> : content()}
       {props.showArrow ? <Arrow side={props.side ?? "top"} /> : null}
     </BaseTooltip>
   );
 }
 
-export type TooltipProps = TooltipContentProps & {
+export type TooltipProps = Omit<TooltipContentProps, "apart"> & {
+  apart?: boolean;
   content: JSX.Element;
   triggerClass?: string;
   triggerTestID?: string;
@@ -198,7 +215,7 @@ export function useTooltipTrigger(props: TooltipProps) {
           }
         : undefined,
     tooltip: () => (
-      <TooltipContent {...props} open={open()}>
+      <TooltipContent {...props} apart={undefined} open={open()}>
         {props.content}
       </TooltipContent>
     ),
@@ -252,16 +269,29 @@ function touchHold(controlled: () => boolean) {
 }
 
 export function Tooltip(props: TooltipProps) {
+  const apart = props.apart ? createApartHint() : undefined;
+  const pressed = (event: GestureResponderEvent) => {
+    props.reach?.hide();
+    apart?.leave();
+    finger.events.onTouchStartCapture(event);
+  };
   const finger = touchHold(() => props.open !== undefined || props.hold === false);
-  const open = () => (props.open !== undefined ? props.open : finger.open() ? true : undefined);
+  const open = () => {
+    if (props.reach && !touch) return finger.open() || props.reach.open();
+    return props.open !== undefined ? props.open : finger.open() ? true : undefined;
+  };
   return (
     <View
+      ref={props.reach?.triggerRef}
+      onMouseEnter={props.reach?.trigger.onMouseEnter}
+      onMouseLeave={props.reach?.trigger.onMouseLeave ?? apart?.leave}
       testID={props.triggerTestID}
       class={props.triggerClass}
       delayLongPress={finger.open() ? LONG_PRESS_CLOSE_DELAY : LONG_PRESS_DELAY}
       {...finger.events}
+      onTouchStartCapture={pressed}
       tooltip={
-        <TooltipContent {...props} open={open()}>
+        <TooltipContent {...props} apart={apart} open={open()}>
           {props.content}
         </TooltipContent>
       }

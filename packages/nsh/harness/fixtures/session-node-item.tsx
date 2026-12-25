@@ -5,9 +5,13 @@ import { SessionNodeItem } from "../../src/ui/session-node-item";
 import { childDirectory, fixtureExpansionKey, fixtureRowProps, rowContext, rowDirectory, rowID, rowWidth, sessionNodeItemStates } from "../../src/ui/session-node-item.states";
 import type { SessionNodeItemProps } from "../../src/ui/session-node-item";
 import type { RowState } from "../../src/ui/session-node-item.states";
+import { bridgeRuntimeAPIs } from "../../src/state/runtime-apis-bridge";
 import { SettingsWindow } from "../../src/ui/settings-window";
 import { probe } from "../probe";
 
+const REFS = [118826, 42].map((number) => ({
+  key: `acme/app#${number}`, icon: "record-circle" as const, label: `#${number}`, text: `#${number} Linked issue ${number}`, title: `Linked issue ${number}`, url: `https://github.com/acme/app/issues/${number}`,
+}));
 const PROJECT = { id: "fixture", label: "Fixture", path: rowDirectory };
 
 function reactRowContext(state: RowState, meta: SessionNodeItemProps["secondaryMeta"]): SessionNodeItemProps["rowContext"] {
@@ -17,9 +21,12 @@ function reactRowContext(state: RowState, meta: SessionNodeItemProps["secondaryM
     tooltipBranchLabel: meta?.branchLabel ?? null,
     branchPlace: meta?.place ?? null,
     machineName: meta?.machineName ?? null,
-    refLines: [], branchPrIconColor: undefined, primaryRef: null, moreRefCount: 0, guestMarks: [],
+    refLines: host.params.refs === "true" ? REFS : [], branchPrIconColor: undefined,
+    primaryRef: host.params.refs === "true" ? REFS[0] : null, moreRefCount: host.params.refs === "true" ? 1 : 0, guestMarks: [],
   };
 }
+
+bridgeRuntimeAPIs();
 
 function Row({ state }: { state: RowState }) {
   const props = fixtureRowProps(state);
