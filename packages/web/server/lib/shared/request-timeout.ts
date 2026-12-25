@@ -16,6 +16,17 @@ const dispatcherFor = (handler: DispatchHandler) => {
   throw new Error('Node fetch did not initialize a dispatcher');
 };
 
+const withDispatchTimeouts = <Init extends RequestInit>(init: Init, timeouts: DispatchOptions): Init => {
+  let upstream: FetchDispatcher | undefined;
+  const dispatcher: FetchDispatcher = {
+    dispatch: (options, handler) => {
+      upstream ??= dispatcherFor(handler);
+      return upstream.dispatch({ ...options, ...timeouts }, handler);
+    },
+  };
+  return { ...init, dispatcher };
+};
+
 export const fetchWithRequestTimeout = (
   fetchImpl: typeof fetch,
   input: Parameters<typeof fetch>[0],
@@ -26,12 +37,14 @@ export const fetchWithRequestTimeout = (
   if (process.versions.bun) {
     return fetchImpl(input, Object.assign({}, init, { timeout: false }));
   }
-  let upstream: FetchDispatcher | undefined;
-  const dispatcher: FetchDispatcher = {
-    dispatch: (options, handler) => {
-      upstream ??= dispatcherFor(handler);
-      return upstream.dispatch({ ...options, headersTimeout: timeoutMs, bodyTimeout: timeoutMs }, handler);
-    },
-  };
-  return fetchImpl(input, Object.assign({}, init, { dispatcher }));
+  return fetchImpl(input, withDispatchTimeouts(init, { headersTimeout: timeoutMs, bodyTimeout: timeoutMs }));
 };
+
+/**
+ * For a stream whose reader has its own stall timer. An open body with
+ * undici's timeout keeps its shared clock ticking every 499 ms for as long as
+ * the connection lives, which on an event stream is the life of the server.
+ */
+export const withoutBodyTimeout = <Init extends RequestInit>(init: Init): Init => (
+  process.versions.bun ? init : withDispatchTimeouts(init, { bodyTimeout: 0 })
+);

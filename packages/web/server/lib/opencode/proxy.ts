@@ -25,6 +25,7 @@ import { withUnreadBaseline } from '../openchamber-sessions/unread-baseline.js';
 import { planSessionPage, rootsOnlyWhenAsked, sessionListRecords } from './session-list-records.js';
 import { OPENCODE_TRUST_ROUTE, isGlobalRead, readMoveDestination, sessionMoveOf } from '../opencode-trust/index.js';
 import { createSessionDirectoryResolver } from '../opencode-trust/session-directory.js';
+import { withoutBodyTimeout } from '../shared/request-timeout.js';
 import type { Application, Request, Response, NextFunction, RequestHandler } from '../shared/http-contracts.js';
 import type { OpenCodeLifecycleState } from './lifecycle.js';
 import type { OpenCodeTrust, OpenCodeTrustAnswer } from '../opencode-trust/index.js';
@@ -637,11 +638,11 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
       headers.accept ??= 'text/event-stream';
       headers['cache-control'] ??= 'no-cache';
 
-      upstream = await fetch(buildOpenCodeUrl(upstreamPath, ''), {
+      upstream = await fetch(buildOpenCodeUrl(upstreamPath, ''), withoutBodyTimeout({
         method: 'GET',
         headers,
         signal: abortController.signal,
-      });
+      }));
 
       res.status(upstream.status);
       applyForwardProxyResponseHeaders(upstream.headers, res);
