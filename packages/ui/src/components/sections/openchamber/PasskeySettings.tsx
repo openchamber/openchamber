@@ -36,7 +36,6 @@ const formatTimestamp = (timestamp: number | null, neverUsedText: string, timeFo
 export const PasskeySettings: React.FC = () => {
   const { t } = useI18n();
   const timeFormatPreference = useUIStore((state) => state.timeFormatPreference);
-  const [supportsPasskeys, setSupportsPasskeys] = React.useState(false);
   const [isLoading, setIsLoading] = React.useState(true);
   const [isRegistering, setIsRegistering] = React.useState(false);
   const [revokingId, setRevokingId] = React.useState<string | null>(null);
@@ -70,40 +69,34 @@ export const PasskeySettings: React.FC = () => {
     let cancelled = false;
 
     void (async () => {
+      if (!supportState.supported) {
+        setIsLoading(false);
+        return;
+      }
+      let nextStatus: PasskeyStatus;
       try {
-        if (!supportState.supported) {
-          if (!cancelled) {
-            setSupportsPasskeys(false);
-            setIsLoading(false);
-          }
-          return;
-        }
-        if (!cancelled) {
-          setSupportsPasskeys(true);
-        }
-      } catch {
-        if (!cancelled) {
-          setSupportsPasskeys(false);
-        }
+        nextStatus = await fetchPasskeyStatus();
+      } catch (error) {
+        if (cancelled) return;
+        setErrorMessage(error instanceof Error ? error.message : t('settings.openchamber.passkeys.toast.loadFailed'));
+        setIsLoading(false);
+        return;
       }
-
-      if (!cancelled) {
-        const nextStatus = await fetchPasskeyStatus();
-        setStatus(nextStatus);
-        if (!nextStatus.enabled) {
-          setPasskeys([]);
-          setIsLoading(false);
-          return;
-        }
-        await loadPasskeys();
+      if (cancelled) return;
+      setStatus(nextStatus);
+      if (!nextStatus.enabled) {
+        setPasskeys([]);
+        setIsLoading(false);
+        return;
       }
+      await loadPasskeys();
     })();
 
     return () => {
       cancelled = true;
       cancelPasskeyCeremony();
     };
-  }, [loadPasskeys, supportState.supported]);
+  }, [loadPasskeys, supportState.supported, t]);
 
   const handleRegisterPasskey = React.useCallback(async () => {
     if (!status.enabled) {
@@ -113,7 +106,7 @@ export const PasskeySettings: React.FC = () => {
       return;
     }
 
-    if (!supportsPasskeys) {
+    if (!supportState.supported) {
       setErrorMessage(supportState.reason);
       toast.message(supportState.reason);
       return;
@@ -145,7 +138,7 @@ export const PasskeySettings: React.FC = () => {
     } finally {
       setIsRegistering(false);
     }
-  }, [isRegistering, loadPasskeys, status.enabled, supportState.reason, supportsPasskeys, t]);
+  }, [isRegistering, loadPasskeys, status.enabled, supportState.reason, supportState.supported, t]);
 
   const handleRevokePasskey = React.useCallback(async (id: string) => {
     setRevokingId(id);
@@ -260,7 +253,7 @@ export const PasskeySettings: React.FC = () => {
           </p>
         )}
 
-        {status.enabled && !supportsPasskeys && (
+        {status.enabled && !supportState.supported && (
           <p className="typography-meta text-muted-foreground">
             {supportState.reason}
           </p>
