@@ -140,3 +140,4 @@ web-tinted-image-without-img.patch
 text-view-table-expand-frame.patch
 ../nsh-paste-file-grant.patch
 web-text-ellipsis-first-character.patch
+overlay-adopted-tooltip-detach.patch

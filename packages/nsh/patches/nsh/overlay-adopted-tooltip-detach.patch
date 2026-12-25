@@ -1,0 +1,12 @@
+--- a/crates/nsh-core/src/core/overlay.rs
++++ b/crates/nsh-core/src/core/overlay.rs
+@@ -2111,6 +2111,9 @@
+                 continue;
+             }
+             let _ = self.release(made.overlay);
++            // An element with many children keeps the released overlay's key
++            // until this, and the commit compacted before.
++            self.flush_detached_all();
+             let mut made = made;
+             made.overlay = content;
+             self.overlay_state.tooltips.insert(id, made);

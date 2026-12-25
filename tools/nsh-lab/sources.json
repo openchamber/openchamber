@@ -1416,6 +1416,10 @@
       "executable": false,
       "sha256": "c09336d5ded850b620a231377461b3a27652b86b4afa863ff525ec8ca01f6068"
     },
+    "loop/scenarios/shell-long-command.mjs": {
+      "executable": false,
+      "sha256": "57e159c443ca023f478463b9595c519c00c83403a5d4ff6214004ecb84633226"
+    },
     "loop/scenarios/shortcut-rows.mjs": {
       "executable": false,
       "sha256": "95105c072ec9c01018d7dcc134711bb19b0d2bf3ebe315c62c2dd21f38e76e18"
