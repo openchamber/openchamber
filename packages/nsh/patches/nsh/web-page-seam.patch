@@ -1,0 +1,345 @@
+diff --git a/crates/nsh-platform-web/web/browser/bootstrap.js b/crates/nsh-platform-web/web/browser/bootstrap.js
+--- a/crates/nsh-platform-web/web/browser/bootstrap.js
++++ b/crates/nsh-platform-web/web/browser/bootstrap.js
+@@ -3996,7 +3996,8 @@
+ 			wake();
+ 			return result;
+ 		};
+-		const ref = (target, node, name) => {
++		const ref = (target, made, name) => {
++			const node = drawn(made) ? layer.ref(made) : made;
+ 			if (values.signals.has(target)) {
+ 				target.set(node);
+ 				return true;
+@@ -4010,6 +4011,10 @@
+ 			return false;
+ 		};
+ 		const prop = (node, name, value) => {
++			if (drawn(node)) {
++				layer.prop(node, name, value);
++				return;
++			}
+ 			if (name === "children") return;
+ 			if (touches?.isProp(name)) {
+ 				touches.set(node, name, value, owners.get(node));
+@@ -4085,6 +4090,10 @@
+ 			return value;
+ 		};
+ 		const insert = (parent, value, before = null) => {
++			if (drawn(parent)) {
++				layer.insert(parent, value, before);
++				return;
++			}
+ 			let previous = [];
+ 			const show = (value) => {
+ 				previous = call(308, [
+@@ -4111,6 +4120,10 @@
+ 			else reactive.renderEffect(() => run(value));
+ 		};
+ 		const append = (parent, child) => {
++			if (drawn(parent)) {
++				layer.append(parent, child);
++				return;
++			}
+ 			if (values.nodeIds.has(child)) call(302, [
+ 				parent,
+ 				child,
+@@ -4191,6 +4204,10 @@
+ 			}
+ 		});
+ 		const spread = (node, props) => {
++			if (drawn(node)) {
++				layer.spread(node, props);
++				return;
++			}
+ 			const held = /* @__PURE__ */ new Map();
+ 			reactive.renderEffect(() => {
+ 				const keys = Object.keys(props).filter((key) => key !== "children");
+@@ -4207,6 +4224,38 @@
+ 				}
+ 			});
+ 		};
++		let layer = null, inPage;
++		const paged = () => layer !== null && inPage();
++		const drawn = node => layer !== null && layer.owns(node);
++		const page = (player, token) => ({
++			install(value) { inPage ??= reactive.context(false); layer = value; },
++			paged,
++			within(on, render) {
++				let result;
++				inPage.Provider({ value: on, get children() { result = render(); return null; } });
++				return result;
++			},
++			hold(node, element) {
++				const id = values.nodeIds.get(node);
++				player.holdElement(id, element);
++				reactive.cleanup(() => player.holdElement(id, null));
++			},
++			engine: {
++				element: tag => call(300, [tag]),
++				prop, append,
++				remove: (parent, node) => { call(306, [parent, node]); },
++				isNode: value => values.nodeIds.has(value),
++				isSignal: value => values.signals.has(value),
++			},
++			is: {
++				callable: value => typeof value === "function",
++				text: value => typeof value === "string" || typeof value === "number" || typeof value === "bigint",
++				number: value => typeof value === "number",
++				record: value => typeof value === "object" && value !== null && !Array.isArray(value),
++				nothing: value => value === void 0 || value === null || typeof value === "boolean",
++			},
++			reactive, dynamic, memoize, root: player.root, asset: uri => player.asset(uri), token,
++		});
+ 		let dispose;
+ 		return {
+ 			setMeasure(value) {
+@@ -4236,9 +4285,11 @@
+ 					typeof value === "function"
+ 				]);
+ 			},
++			page,
++			component: (name, make) => (props) => paged() ? layer.component(name, props ?? {}, make) : make(props),
+ 			rt: {
+-				element: (tag) => call(300, [tag]),
+-				text: (value) => call(301, [String(value)]),
++				element: (tag) => paged() ? layer.element(tag) : call(300, [tag]),
++				text: (value) => paged() ? layer.text(value) : call(301, [String(value)]),
+ 				prop,
+ 				bindProp,
+ 				bindProps,
+@@ -4306,7 +4357,7 @@
+ 				return value == null ? null : Object.getPrototypeOf(Object(value));
+ 			}
+ 		});
+-		const make = (spec, call) => function(props = {}) {
++		const make = (spec, call) => dom.component(spec.export ?? spec.name, function(props = {}) {
+ 			const rt = dom.rt;
+ 			const node = rt.element("view");
+ 			rt.prop(node, "component", spec.name);
+@@ -4387,7 +4438,7 @@
+ 				rt.insert(node, children, anchor);
+ 			}
+ 			return node;
+-		};
++		});
+ 		const state = (id) => {
+ 			const node = values.nodes.get(id)?.deref();
+ 			return node && states.get(node);
+diff --git a/crates/nsh-platform-web/web/browser/components.js b/crates/nsh-platform-web/web/browser/components.js
+--- a/crates/nsh-platform-web/web/browser/components.js
++++ b/crates/nsh-platform-web/web/browser/components.js
+@@ -9,7 +9,7 @@ export function createComponents(invoke, values, reactive, dom) {
+     has(_, key) { const value = read(); return value != null && key in Object(value); },
+     getPrototypeOf() { const value = read(); return value == null ? null : Object.getPrototypeOf(Object(value)); },
+   });
+-  const make = (spec, call) => function (props = {}) {
++  const make = (spec, call) => dom.component(spec.export ?? spec.name, function (props = {}) {
+     const rt = dom.rt;
+     const node = rt.element("view");
+     rt.prop(node, "component", spec.name);
+@@ -63,7 +63,7 @@ export function createComponents(invoke, values, reactive, dom) {
+       rt.insert(node, children, anchor);
+     }
+     return node;
+-  };
++  });
+   const state = id => { const node = values.nodes.get(id)?.deref(); return node && states.get(node); };
+   return {
+     make,
+diff --git a/crates/nsh-platform-web/web/browser/dom.js b/crates/nsh-platform-web/web/browser/dom.js
+--- a/crates/nsh-platform-web/web/browser/dom.js
++++ b/crates/nsh-platform-web/web/browser/dom.js
+@@ -119,7 +119,8 @@ export function createDom(invoke, values, reactive, live, wake) {
+     wake();
+     return result;
+   };
+-  const ref = (target, node, name) => {
++  const ref = (target, made, name) => {
++    const node = drawn(made) ? layer.ref(made) : made;
+     if (values.signals.has(target)) { target.set(node); return true; }
+     if (values.memos.has(target)) throw new TypeError("a ref cannot be a memo, which is read-only");
+     if (typeof target === "function") { reactive.untracked(() => target(node)); return true; }
+@@ -127,6 +128,7 @@ export function createDom(invoke, values, reactive, live, wake) {
+     return false;
+   };
+   const prop = (node, name, value) => {
++    if (drawn(node)) { layer.prop(node, name, value); return; }
+     if (name === "children") return;
+     if (touches?.isProp(name)) { touches.set(node,name,value,owners.get(node)); return; }
+     if (name === "panActivation") touches?.gate(node,value);
+@@ -200,6 +202,7 @@ export function createDom(invoke, values, reactive, live, wake) {
+   // an effect of its own and each function of an array a memo of its own;
+   // tracked by the outer effect, what they read would make the components again.
+   const insert = (parent, value, before = null) => {
++    if (drawn(parent)) { layer.insert(parent, value, before); return; }
+     let previous = [];
+     const show = value => { previous = call(308, [parent, value, previous, before]); };
+     const run = value => {
+@@ -217,6 +220,7 @@ export function createDom(invoke, values, reactive, live, wake) {
+     else reactive.renderEffect(() => run(value));
+   };
+   const append = (parent, child) => {
++    if (drawn(parent)) { layer.append(parent, child); return; }
+     if (values.nodeIds.has(child)) call(302, [parent, child, null]);
+     else insert(parent, child);
+   };
+@@ -281,6 +285,7 @@ export function createDom(invoke, values, reactive, live, wake) {
+     getOwnPropertyDescriptor(_, name) { return { enumerable: true, configurable: true }; },
+   });
+   const spread = (node, props) => {
++    if (drawn(node)) { layer.spread(node, props); return; }
+     const held = new Map();
+     reactive.renderEffect(() => {
+       // `children` is a getter that builds the content, which the component
+@@ -299,6 +304,44 @@ export function createDom(invoke, values, reactive, live, wake) {
+       }
+     });
+   };
++  // Page DOM: the app may draw a part of itself as elements of the page, laid
++  // out by its CSS. A layer the app installs makes what is created under an
++  // owner inside `within(true, ...)`; without a layer nothing changes.
++  let layer = null, inPage;
++  const paged = () => layer !== null && inPage();
++  const drawn = node => layer !== null && layer.owns(node);
++  const page = (player, token) => ({
++    install(value) { inPage ??= reactive.context(false); layer = value; },
++    paged,
++    // `render` runs at once, under an owner that goes with the current one.
++    within(on, render) {
++      let result;
++      inPage.Provider({ value: on, get children() { result = render(); return null; } });
++      return result;
++    },
++    // `element` becomes the content of the engine's view `node`.
++    hold(node, element) {
++      const id = values.nodeIds.get(node);
++      player.holdElement(id, element);
++      reactive.cleanup(() => player.holdElement(id, null));
++    },
++    engine: {
++      element: tag => call(300, [tag]),
++      prop, append,
++      remove: (parent, node) => { call(306, [parent, node]); },
++      isNode: value => values.nodeIds.has(value),
++      isSignal: value => values.signals.has(value),
++    },
++    // What a value of JSX is, for a layer written in types.
++    is: {
++      callable: value => typeof value === "function",
++      text: value => typeof value === "string" || typeof value === "number" || typeof value === "bigint",
++      number: value => typeof value === "number",
++      record: value => typeof value === "object" && value !== null && !Array.isArray(value),
++      nothing: value => value === undefined || value === null || typeof value === "boolean",
++    },
++    reactive, dynamic, memoize, root: player.root, asset: uri => player.asset(uri), token,
++  });
+   let dispose;
+   return {
+     setMeasure(value) { measure = value; },
+@@ -315,7 +358,10 @@ export function createDom(invoke, values, reactive, live, wake) {
+       if (typeof value === "function") events.set(name, value); else events.delete(name);
+       call(309, [node, name, typeof value === "function"]);
+     },
+-    rt: { element: tag => call(300, [tag]), text: value => call(301, [String(value)]),
++    page,
++    // What the engine draws itself (`make`) is asked of the layer first in a page.
++    component: (name, make) => props => paged() ? layer.component(name, props ?? {}, make) : make(props),
++    rt: { element: tag => paged() ? layer.element(tag) : call(300, [tag]), text: value => paged() ? layer.text(value) : call(301, [String(value)]),
+       prop, bindProp, bindProps, insert, append, component, cond, each, merge, spread,
+       metaUrl: path => new URL(path, base ?? document.baseURI).href,
+       ref,
+diff --git a/crates/nsh-platform-web/web/browser/dom.test.mjs b/crates/nsh-platform-web/web/browser/dom.test.mjs
+--- a/crates/nsh-platform-web/web/browser/dom.test.mjs
++++ b/crates/nsh-platform-web/web/browser/dom.test.mjs
+@@ -239,3 +239,32 @@ test("a bound prop set before another threw is compared with what is shown", ()
+   runs[0]();
+   assert.deepEqual(set, [["testID", "a"], ["class", "y"]]);
+ });
++
++test("without a page layer elements are the engine's, with one those made inside a page are the layer's", () => {
++  const values = { nodeIds: new WeakMap(), nodes: new Map(), signals: new WeakSet(), memos: new WeakSet() };
++  const calls = [];
++  let inside = false;
++  const reactive = {
++    getOwner: () => null, renderEffect: fn => fn(), protect: fn => fn(), cleanup() {},
++    context: () => Object.assign(() => inside, { Provider(props) { const was = inside; inside = props.value; try { return props.children; } finally { inside = was; } } }),
++  };
++  const dom = createDom((op, args) => { calls.push([op, args]); return op === 300 ? values.makeNode(7) : undefined; }, values, reactive, () => true, () => {});
++  const seam = dom.page({ root: null, asset: uri => uri }, name => name);
++  const engineView = dom.rt.element("view");
++  assert.ok(values.nodeIds.has(engineView));
++  assert.equal(seam.paged(), false);
++  const set = [], ours = new Set();
++  seam.install({ owns: value => ours.has(value), element: tag => { const made = { tag }; ours.add(made); return made; }, text: String,
++    prop: (...args) => set.push(args), insert: (...args) => set.push(["insert", ...args]), append() {}, spread() {}, component: name => `page ${name}` });
++  assert.ok(values.nodeIds.has(dom.rt.element("view")), "outside a page the engine still draws");
++  const component = dom.component("Dialog", () => "engine Dialog");
++  assert.equal(component(), "engine Dialog");
++  const before = calls.length;
++  const element = seam.within(true, () => { assert.equal(component({}), "page Dialog"); return dom.rt.element("text"); });
++  assert.deepEqual(element, { tag: "text" });
++  dom.rt.prop(element, "class", "p-2");
++  dom.rt.insert(element, "hello");
++  assert.deepEqual(set, [[element, "class", "p-2"], ["insert", element, "hello", null]]);
++  assert.equal(calls.length, before, "nothing of the page reaches the engine");
++  assert.equal(seam.within(true, () => seam.within(false, () => component())), "engine Dialog");
++});
+diff --git a/crates/nsh-platform-web/web/browser/runtime.js b/crates/nsh-platform-web/web/browser/runtime.js
+--- a/crates/nsh-platform-web/web/browser/runtime.js
++++ b/crates/nsh-platform-web/web/browser/runtime.js
+@@ -318,7 +318,8 @@ export function createBrowserHost(player) {
+         scope.installTesting(realm, call, { active, wake: requestPump, network });
+         scope.installFetch(realm, call, { active, wake: requestPump, network, base: player.siteBase });
+         lists = createLists(call, values, reactive, dom, active, requestPump);
+-        dom.rt.list = lists.render;
++        const list = dom.component("List", lists.render);
++        dom.rt.list = list;
+         components = createComponents(call, values, reactive, dom);
+         modules = createModules(call, values, active, requestPump, components.make);
+         // A UI set a later gate registers fills this namespace in place.
+@@ -328,7 +329,7 @@ export function createBrowserHost(player) {
+         const nsh = modules.exports.get("nsh") ?? {};
+         const canvas = createCanvas(call, reactive, dom, active, requestPump, (op, receiver, args) => modules.request(op, receiver, args));
+         Object.assign(nsh, animation.api, canvas, { PanResponder: gestures.PanResponder });
+-        Object.assign(nsh, reactive, env.api, { List: lists.render, mount: dom.mount, resource: createResource(call, reactive, active, requestPump), keymap: createKeymap(call, reactive, dom, env.api.platform, requestPump, hot) });
++        Object.assign(nsh, reactive, env.api, { List: list, mount: dom.mount, resource: createResource(call, reactive, active, requestPump), keymap: createKeymap(call, reactive, dom, env.api.platform, requestPump, hot) });
+         host = createHost(call, reactive, dom, env, active, nsh.host);
+         nsh.host = host.host;
+         configureAPIs(nsh, modules, dom, active, env, {
+@@ -342,6 +343,7 @@ export function createBrowserHost(player) {
+             player.setWindowTitle?.(title);
+           },
+         });
++        Object.defineProperty(realm, "__nsh_page", { value: Object.freeze(dom.page(player, env.api.token)), configurable: true });
+         const page = createWebPage(reactive, player);
+         // Where the app is the page, `setUrl` takes a URL of the page's
+         // origin, resolved once against the site's base
+diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/nsh.js
+--- a/crates/nsh-platform-web/web/nsh.js
++++ b/crates/nsh-platform-web/web/nsh.js
+@@ -4300,6 +4300,15 @@ class Player {
+     return this.views.get(id);
+   }
+ 
++  // An element of the page as the content of a view (`dom.js`, page DOM),
++  // which may not have been made yet; null lets go of it.
++  holdElement(id, element) {
++    const elements = this.heldElements ??= new Map();
++    if (element === null) { elements.get(id)?.remove(); elements.delete(id); return; }
++    elements.set(id, element);
++    this.views.get(id)?.append(element);
++  }
++
+   op_c([, id, kind]) {
+     let el;
+     if (kind === "canvas") {
+@@ -4360,6 +4369,8 @@ class Player {
+     if (this.layoutAnimation?.create) this.appearing.push(el);
+     el._bornIn = this.batches;
+     this.views.set(id, el);
++    const held = this.heldElements?.get(id);
++    if (held) el.append(held);
+   }
+ 
+   op_i([, parentId, childId, beforeId]) {

@@ -1,0 +1,117 @@
+import type { ViewRef } from "nsh";
+
+export type PageEvent = {
+  type: string;
+  target: PageElement;
+  currentTarget: PageElement;
+  timeStamp: number;
+  detail: number;
+  key: string;
+  code: string;
+  repeat: boolean;
+  altKey: boolean;
+  ctrlKey: boolean;
+  metaKey: boolean;
+  shiftKey: boolean;
+  preventDefault(): void;
+  stopPropagation(): void;
+};
+
+export type PageRect = { left: number; top: number; width: number; height: number };
+
+export type PageNode = {
+  readonly nodeType: number;
+  readonly parentNode: PageElement | null;
+  readonly nextSibling: PageNode | null;
+  readonly isConnected: boolean;
+  data?: string;
+  remove(): void;
+};
+
+export type EngineNode = ViewRef;
+
+export type Value = string | number | bigint | boolean | null | undefined | PageNode | EngineNode | Handler | (() => Value) | readonly Value[] | Values;
+
+export type Values = { [name: string]: Value };
+
+export type Handler = (payload: Value) => void;
+
+export type PageFacts = {
+  tag: string;
+  owner: Value;
+  handlers: Map<string, Handler>;
+  heard: Set<string>;
+  class?: string;
+  base?: string;
+  style?: Values;
+  state?: Values;
+  disabled?: boolean;
+  source?: string;
+  shown?: string;
+  sized?: Set<() => void>;
+  ref?: ViewRef;
+  content?: PageElement;
+};
+
+export type PageElement = PageNode & {
+  $page?: PageFacts;
+  $pageSheets?: PageSheet[];
+  readonly tagName: string;
+  readonly ownerDocument: PageDocument;
+  readonly firstElementChild: PageElement | null;
+  readonly classList: { add(name: string): void; remove(name: string): void; toggle(name: string, on?: boolean): boolean; contains(name: string): boolean };
+  readonly style: Record<string, string> & { setProperty(name: string, value: string): void };
+  readonly clientWidth: number;
+  readonly clientHeight: number;
+  readonly offsetLeft: number;
+  readonly offsetTop: number;
+  readonly offsetWidth: number;
+  readonly offsetHeight: number;
+  readonly scrollWidth: number;
+  readonly scrollHeight: number;
+  scrollLeft: number;
+  scrollTop: number;
+  className: string;
+  tabIndex: number;
+  value: string;
+  disabled: boolean;
+  readOnly: boolean;
+  src: string;
+  appendChild(node: PageNode): PageNode;
+  insertBefore(node: PageNode, before: PageNode | null): PageNode;
+  replaceChildren(...nodes: PageNode[]): void;
+  cloneNode(deep: boolean): PageElement;
+  setAttribute(name: string, value: string): void;
+  getAttribute(name: string): string | null;
+  removeAttribute(name: string): void;
+  hasAttribute(name: string): boolean;
+  querySelectorAll(selector: string): Iterable<PageElement>;
+  addEventListener(type: string, listener: (event: PageEvent) => void, options?: { passive?: boolean; capture?: boolean }): void;
+  removeEventListener(type: string, listener: (event: PageEvent) => void): void;
+  getBoundingClientRect(): PageRect;
+  focus(options?: { preventScroll?: boolean }): void;
+  blur(): void;
+  select?(): void;
+  setSelectionRange?(start: number, end: number): void;
+  scrollTo(options: { left?: number; top?: number; behavior?: "smooth" | "instant" }): void;
+  scrollIntoView(options: { block?: string; inline?: string; behavior?: "smooth" | "instant" }): void;
+};
+
+export type PageSheet = { replaceSync(css: string): void };
+
+export type PageDocument = {
+  readonly defaultView: PageWindow;
+  adoptedStyleSheets: PageSheet[];
+  createElement(tag: string): PageElement;
+  createTextNode(text: string): PageNode;
+  importNode(node: PageElement, deep: boolean): PageElement;
+};
+
+export type PageWindow = {
+  readonly location: { search: string };
+  readonly CSSStyleSheet: new () => PageSheet;
+  readonly DOMParser: new () => { parseFromString(text: string, type: string): { documentElement: PageElement } };
+  readonly ResizeObserver: new (changed: (entries: readonly { target: PageElement }[]) => void) => { observe(element: PageElement): void; unobserve(element: PageElement): void };
+  getComputedStyle(element: PageElement): { fontFamily: string };
+  fetch(url: string): Promise<{ text(): Promise<string> }>;
+};

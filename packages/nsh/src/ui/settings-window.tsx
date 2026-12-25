@@ -14,6 +14,7 @@ import { bindEscapeWithHint } from "./tooltip-escape";
 import { WINDOW_CORNERS, WINDOW_RADIUS } from "./window-corners";
 import { SettingsView, type SettingsViewProps } from "./settings-view";
 import { settingsWindowHeight, settingsWindowWidth } from "./settings-window-size";
+import { PageRoot } from "../web/page/page-root";
 
 type CloseTarget = { close: () => void; area: ViewRef; priority: 1 };
 
@@ -101,45 +102,49 @@ export function SettingsWindow(props: SettingsWindowProps) {
                 rest reach a window that is already open. */}
             <DialogCollisionBoundary.Provider value={area}>
               <MenuHeldArea.Provider value={heldArea}>
-                <SettingsView
-                  forceMobile={props.settings?.forceMobile}
-                  visiblePageSlugs={props.settings?.visiblePageSlugs}
-                  registerBackHandler={props.settings?.registerBackHandler}
-                  registerSearchFocus={props.settings?.registerSearchFocus}
-                  initialMobileStage={props.settings?.initialMobileStage}
-                  testID={props.settings?.testID}
-                  isMobile={props.settings?.isMobile}
-                  isVSCode={props.settings?.isVSCode}
-                  accountPageClosed={props.settings?.accountPageClosed}
-                  settingsSlug={props.settings?.settingsSlug}
-                  setSettingsPage={props.settings?.setSettingsPage}
-                  pages={props.settings?.pages}
-                  newSettingPages={props.settings?.newSettingPages}
-                  acknowledgeNewSettingPage={props.settings?.acknowledgeNewSettingPage}
-                  closeShortcut={props.settings?.closeShortcut}
-                  runtimeKey={props.settings?.runtimeKey}
-                  answersFor={props.settings?.answersFor}
-                  getSearchResults={props.settings?.getSearchResults}
-                  prepareSearchTarget={props.settings?.prepareSearchTarget}
-                  jumpRequest={props.settings?.jumpRequest}
-                  consumeJumpRequest={props.settings?.consumeJumpRequest}
-                  revealSearchItem={props.settings?.revealSearchItem}
-                  openPluginAdd={props.settings?.openPluginAdd}
-                  target={props.settings?.target}
-                  navGroupTarget={props.settings?.navGroupTarget}
-                  selectTarget={props.settings?.selectTarget}
-                  targetDialog={props.settings?.targetDialog}
-                  renderMachineTarget={props.settings?.renderMachineTarget}
-                  detailHistory={props.settings?.detailHistory}
-                  onPageVisible={props.settings?.onPageVisible}
-                  renderSnippetDialog={props.settings?.renderSnippetDialog}
-                  renderPage={props.settings?.renderPage}
-                  renderSidebar={props.settings?.renderSidebar}
-                  onFocusPageHeading={props.settings?.onFocusPageHeading ?? (() => area()?.focus())}
-                  onShown={showWhole}
-                  onClose={close}
-                  isWindowed
-                />
+                <PageRoot surface="settings">
+                  {() => (
+                    <SettingsView
+                      forceMobile={props.settings?.forceMobile}
+                      visiblePageSlugs={props.settings?.visiblePageSlugs}
+                      registerBackHandler={props.settings?.registerBackHandler}
+                      registerSearchFocus={props.settings?.registerSearchFocus}
+                      initialMobileStage={props.settings?.initialMobileStage}
+                      testID={props.settings?.testID}
+                      isMobile={props.settings?.isMobile}
+                      isVSCode={props.settings?.isVSCode}
+                      accountPageClosed={props.settings?.accountPageClosed}
+                      settingsSlug={props.settings?.settingsSlug}
+                      setSettingsPage={props.settings?.setSettingsPage}
+                      pages={props.settings?.pages}
+                      newSettingPages={props.settings?.newSettingPages}
+                      acknowledgeNewSettingPage={props.settings?.acknowledgeNewSettingPage}
+                      closeShortcut={props.settings?.closeShortcut}
+                      runtimeKey={props.settings?.runtimeKey}
+                      answersFor={props.settings?.answersFor}
+                      getSearchResults={props.settings?.getSearchResults}
+                      prepareSearchTarget={props.settings?.prepareSearchTarget}
+                      jumpRequest={props.settings?.jumpRequest}
+                      consumeJumpRequest={props.settings?.consumeJumpRequest}
+                      revealSearchItem={props.settings?.revealSearchItem}
+                      openPluginAdd={props.settings?.openPluginAdd}
+                      target={props.settings?.target}
+                      navGroupTarget={props.settings?.navGroupTarget}
+                      selectTarget={props.settings?.selectTarget}
+                      targetDialog={props.settings?.targetDialog}
+                      renderMachineTarget={props.settings?.renderMachineTarget}
+                      detailHistory={props.settings?.detailHistory}
+                      onPageVisible={props.settings?.onPageVisible}
+                      renderSnippetDialog={props.settings?.renderSnippetDialog}
+                      renderPage={props.settings?.renderPage}
+                      renderSidebar={props.settings?.renderSidebar}
+                      onFocusPageHeading={props.settings?.onFocusPageHeading ?? (() => area()?.focus())}
+                      onShown={showWhole}
+                      onClose={close}
+                      isWindowed
+                    />
+                  )}
+                </PageRoot>
               </MenuHeldArea.Provider>
             </DialogCollisionBoundary.Provider>
           </View>

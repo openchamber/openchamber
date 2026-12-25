@@ -1,0 +1,37 @@
+import type { InputRef, ScrollRef, ViewRef } from "nsh";
+
+import type { PageElement } from "./dom";
+import { lacks } from "./lacks";
+import type { PageSeam } from "./seam";
+
+export type PageRef = InputRef & ScrollRef;
+
+const elements = new WeakMap<ViewRef, PageElement>();
+export const elementOf = (ref: ViewRef): PageElement | undefined => elements.get(ref);
+
+export function viewRef(element: PageElement, seam: PageSeam): ViewRef {
+  const facts = element.$page!;
+  if (facts.ref) return facts.ref;
+  const ref: PageRef = {
+    focus: () => element.focus({ preventScroll: true }),
+    blur: () => element.blur(),
+    clearSelection: () => lacks("clearSelection"),
+    selectAll: () => element.select?.(),
+    setSelection: (start, end = start) => element.setSelectionRange?.(start, end),
+    insertText: () => lacks("insertText"),
+    commitComposition: () => lacks("commitComposition"),
+    zoomTo: () => lacks("zoomTo"),
+    animateLayout: () => lacks("animateLayout"),
+    measure: async () => {
+      if (!element.isConnected) return null;
+      const box = element.getBoundingClientRect();
+      const page = seam.root.getBoundingClientRect();
+      return { bounds: { origin: { x: element.offsetLeft, y: element.offsetTop }, size: { width: box.width, height: box.height } }, pagePosition: { x: box.left - page.left, y: box.top - page.top } };
+    },
+    reveal: (options) => element.scrollIntoView({ block: options?.vertical ?? "start", inline: options?.horizontal ?? "nearest", behavior: options?.animated === false ? "instant" : "smooth" }),
+    scrollTo: (to) => element.scrollTo({ left: to.x, top: to.y, behavior: to.animated === false ? "instant" : "smooth" }),
+    scrollToEnd: (options) => element.scrollTo({ top: element.scrollHeight, behavior: options?.animated === false ? "instant" : "smooth" }),
+  };
+  elements.set(ref, element);
+  return facts.ref = ref;
+}

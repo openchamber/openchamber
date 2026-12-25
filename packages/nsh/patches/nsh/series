@@ -166,3 +166,4 @@ web-modal-leaves-as-it-came.patch
 macos-small-tinted-images-without-mask.patch
 macos-plain-boxes-without-paths.patch
 instance-own-heap.patch
+web-page-seam.patch

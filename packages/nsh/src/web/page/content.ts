@@ -1,0 +1,73 @@
+import type { PageElement, PageNode, Value } from "./dom";
+import { isList, isNothing, isReader, isTextNode, isWords, owns } from "./guards";
+import { lacks } from "./lacks";
+import type { PageSeam } from "./seam";
+
+export function createContent(seam: PageSeam) {
+  const { reactive, engine } = seam;
+  const document = seam.root.ownerDocument;
+  const written = new WeakSet<PageNode>();
+  const flatten = (value: Value, spare: PageNode[], out: PageNode[], depth: number): void => {
+    if (isNothing(value) || depth > 64) return;
+    if (isReader(value)) return flatten(value(), spare, out, depth + 1);
+    if (isList(value)) {
+      for (const item of value) flatten(item, spare, out, depth + 1);
+      return;
+    }
+    if (owns(value) || isTextNode(value)) {
+      out.push(value);
+      return;
+    }
+    if (!isWords(value)) return lacks(engine.isNode(value) ? "an engine node inside a page element" : "a value that is not JSX");
+    const text = String(value);
+    if (text === "") return;
+    const node = spare.shift() ?? document.createTextNode(text);
+    written.add(node);
+    if (node.data !== text) node.data = text;
+    out.push(node);
+  };
+  const place = (parent: PageElement, value: Value, before: PageNode | null, previous: PageNode[]): PageNode[] => {
+    const next: PageNode[] = [];
+    flatten(value, previous.filter((node) => written.has(node)), next, 0);
+    if (previous.length === next.length && previous.every((node, i) => node === next[i])) return previous;
+    const kept = new Set(next);
+    for (const node of previous) if (!kept.has(node) && node.parentNode === parent) node.remove();
+    let anchor = before;
+    for (let i = next.length - 1; i >= 0; i--) {
+      const node = next[i]!;
+      if (node.parentNode !== parent || node.nextSibling !== anchor) parent.insertBefore(node, anchor);
+      anchor = node;
+    }
+    return next;
+  };
+  const insert = (host: PageElement, value: Value, before: PageNode | null = null): void => {
+    const parent = host.$page!.content ?? host;
+    let previous: PageNode[] = [];
+    let end = before;
+    const markEnd = () => { end ??= parent.appendChild(document.createTextNode("")); };
+    const show = (shown: Value) => { previous = place(parent, shown, end, previous); };
+    const follow = (given: Value): void => {
+      let shown = given;
+      if (isReader(shown)) {
+        shown = shown();
+        if (isReader(shown)) return reactive.renderEffect(() => follow(shown));
+      }
+      if (isList(shown) && seam.dynamic(shown)) {
+        const items = seam.memoize(shown);
+        reactive.renderEffect(() => show(items));
+      } else show(shown);
+    };
+    if (isReader(value)) {
+      markEnd();
+      reactive.renderEffect(() => follow(value));
+      return;
+    }
+    if (isList(value) && seam.dynamic(value)) markEnd();
+    reactive.protect(() => follow(value));
+  };
+  const append = (host: PageElement, child: Value): void => {
+    if (owns(child)) (host.$page!.content ?? host).appendChild(child);
+    else insert(host, child);
+  };
+  return { insert, append };
+}

@@ -2,6 +2,7 @@ import { batch, computed, effect, signal, untracked, View } from "nsh";
 import type { JSX } from "nsh";
 
 import { readMark, whenReadsSettle } from "../host/open-reads";
+import { inPage } from "../web/page/seam";
 
 const answeredPages = new Map<string, string>();
 
@@ -10,6 +11,7 @@ const LEAVES_AFTER_MS = 50;
 const LONGEST_WAIT_AHEAD_MS = 10_000;
 
 export function WholeSwap<Key extends string>(props: { page: Key; likely?: Key | null; answersFor?: (page: Key) => string | null; onShown?: () => void; testID?: string; children: (page: Key) => JSX.Element }) {
+  const atOnce = inPage();
   const built = signal(untracked(() => props.page));
   let builtAhead: Key | null = null;
   let current = untracked(built);
@@ -35,7 +37,7 @@ export function WholeSwap<Key extends string>(props: { page: Key; likely?: Key |
   });
   effect(() => {
     const { page } = props;
-    if (page === untracked(asked)) return built.set(page);
+    if (atOnce || page === untracked(asked)) return built.set(page);
     let build: ReturnType<typeof setTimeout> | undefined;
     const frame = requestAnimationFrame(() => { build = setTimeout(() => built.set(page)); });
     return () => {
