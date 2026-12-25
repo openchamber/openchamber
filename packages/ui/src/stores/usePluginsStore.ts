@@ -387,7 +387,6 @@ export function createPluginsStore(getPluginsConfigDirectory: () => string | nul
           }, get);
           if (result.ok && nextSpec) {
             const findSaved = (spec: string) => get().entries.find((plugin) => plugin.spec === spec && plugin.scope === existing?.scope);
-            // The server saves https repository URLs with a git+ prefix.
             const entry = findSaved(nextSpec) ?? findSaved(`git+${nextSpec}`);
             if (entry && get().selectedId === id) set({ selectedId: entry.id });
             void get().loadRegistryInfo({ specs: [entry ? getPluginRegistryKey(entry) : nextSpec], force: true });
