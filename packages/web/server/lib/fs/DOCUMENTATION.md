@@ -19,7 +19,7 @@ Own filesystem API behavior for the web server runtime, including workspace-boun
 
 ### Why folder change checks retain a safety interval
 
-The interval reopens the watcher before checking, so Linux/Windows folder deletion and recreation recovers even when the old watcher emits nothing. A folder that does not exist yet is waited for on its closest existing parent, so a feature nobody uses costs no polling. A failed, errored or closed watcher uses the caller's fast cadence until a safety tick restores it; healthy roots read files only on signals, settling checks and safety ticks.
+The interval reopens the watcher before checking, so Linux/Windows folder deletion and recreation recovers even when the old watcher emits nothing. A folder that does not exist yet is waited for on its closest existing parent, so a feature nobody uses costs no polling. The folder is tried once more right after the parent's watcher opens, because it can appear between the two. A failed, errored or closed watcher uses the caller's fast cadence until a safety tick restores it; healthy roots read files only on signals, settling checks and safety ticks.
 
 ### Why a timed-out command answers from the timer
 

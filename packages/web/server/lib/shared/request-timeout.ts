@@ -40,11 +40,7 @@ export const fetchWithRequestTimeout = (
   return fetchImpl(input, withDispatchTimeouts(init, { headersTimeout: timeoutMs, bodyTimeout: timeoutMs }));
 };
 
-/**
- * For a stream whose reader has its own stall timer. An open body with
- * undici's timeout keeps its shared clock ticking every 499 ms for as long as
- * the connection lives, which on an event stream is the life of the server.
- */
+// external: https://github.com/nodejs/undici/blob/main/lib/util/timers.js An open body with a timeout keeps undici's shared clock ticking every 499 ms, so a stream with its own stall timer turns it off.
 export const withoutBodyTimeout = <Init extends RequestInit>(init: Init): Init => (
   process.versions.bun ? init : withDispatchTimeouts(init, { bodyTimeout: 0 })
 );

@@ -33,10 +33,6 @@ const hasWatchErrorMessage = (error: unknown): error is { message?: unknown } =>
   error !== null && (typeof error === 'object' || typeof error === 'function')
 );
 
-const isMissingFolder = (error: unknown) => (
-  error instanceof Error && 'code' in error && error.code === 'ENOENT'
-);
-
 const SAFETY_POLL_MS = 30_000;
 
 const watchFolder = <Timer extends FolderWatchTimer>({
@@ -81,7 +77,6 @@ const watchFolder = <Timer extends FolderWatchTimer>({
 
   const isWatched = (watchedRoot: string) => watchers.has(watchedRoot) || parentWatchers.has(watchedRoot);
 
-  /** Waits for a missing folder on its closest existing parent, whose listing changes when the next level appears. */
   const watchClosestParent = (watchedRoot: string) => {
     if (parentWatchers.has(watchedRoot)) return;
     for (let folder = watchedRoot, parent = path.dirname(folder); parent !== folder; folder = parent, parent = path.dirname(folder)) {
@@ -97,7 +92,7 @@ const watchFolder = <Timer extends FolderWatchTimer>({
         next.on('close', lost);
         return;
       } catch (error) {
-        if (!isMissingFolder(error)) return;
+        if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) return;
       }
     }
   };
@@ -124,14 +119,13 @@ const watchFolder = <Timer extends FolderWatchTimer>({
       openFolderWatcher(watchedRoot);
       return;
     } catch (error) {
-      if (!isMissingFolder(error)) {
+      if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) {
         schedule();
         return;
       }
     }
     closeParentWatcher(watchedRoot);
     watchClosestParent(watchedRoot);
-    // The folder can appear between the failed watch and the parent's watcher.
     try {
       openFolderWatcher(watchedRoot);
       schedule();
