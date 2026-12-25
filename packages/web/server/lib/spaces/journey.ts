@@ -827,6 +827,7 @@ export function createSpaceJourney<HostSecret, ArchivedChats>({
     let running = space.state === 'running';
     let started = false;
     if (!running && space.state === 'exited') {
+      await strayStops.get(space.id);
       try {
         await manager.startSpace({ spaceId: space.id });
         running = true;
