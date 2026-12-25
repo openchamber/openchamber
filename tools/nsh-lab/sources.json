@@ -1424,6 +1424,10 @@
       "executable": false,
       "sha256": "6d2450d1cbb56d1856e2b99621fcc3f4a5d1f145fd9bde7fd894e35e7c6f339c"
     },
+    "loop/scenarios/picture-names.mjs": {
+      "executable": false,
+      "sha256": "44289645a42fe6fc7e0f54376d10348075cbe0056ccf511594cac5a8fa9236b4"
+    },
     "loop/scenarios/press-disabled.mjs": {
       "executable": false,
       "sha256": "9a4c530a21d5a6e43716b504630ea9fba208ef83bffd8c29fb8f0f14cbe56434"
@@ -1534,7 +1538,7 @@
     },
     "loop/scenarios/turn-end.mjs": {
       "executable": false,
-      "sha256": "57ccdb5873814841af230b3ff0380064c5d21ce6bb7abf7ff86d387d84f0c12c"
+      "sha256": "be0dc6d0be0853ed5d84d0359fe88ad070b554675175abbd6ebf12b5191be242"
     },
     "loop/scenarios/undo.mjs": {
       "executable": false,

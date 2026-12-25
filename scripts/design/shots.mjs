@@ -191,6 +191,8 @@ const seedKey = () => {
 const stampTimes = (ids, now) => {
   const db = new DatabaseSync(join(STATE, "home/.local/share/opencode/opencode.db"))
   try {
+    // One transaction: hundreds of rows change, and each write by itself waits for the disk.
+    db.exec("BEGIN")
     for (const session of DESIGN_SESSIONS) {
       const id = ids[session.key]
       const row = db.prepare("SELECT time_created, time_updated, metadata FROM session_v2 WHERE id = ?").get(id)
@@ -231,6 +233,7 @@ const stampTimes = (ids, now) => {
         }
       }
     }
+    db.exec("COMMIT")
   } finally {
     db.close()
   }
