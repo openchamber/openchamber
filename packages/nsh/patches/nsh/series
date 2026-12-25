@@ -136,7 +136,6 @@ web-modal-fades-from-first-frame.patch
 web-bridge-accounting-after-input.patch
 text-view-nested-strong.patch
 tailwind-theme-at-runtime.patch
-web-text-width-from-canvas.patch
 web-tinted-image-without-img.patch
 text-view-table-expand-frame.patch
 ../nsh-paste-file-grant.patch
