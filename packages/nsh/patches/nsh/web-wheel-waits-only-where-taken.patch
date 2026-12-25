@@ -1,0 +1,547 @@
+diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/nsh.js
+index 825fb1a..5fdb989 100644
+--- a/crates/nsh-platform-web/web/nsh.js
++++ b/crates/nsh-platform-web/web/nsh.js
+@@ -287,9 +287,6 @@ function tooLarge(width, height) {
+   return `this browser cannot make a ${width} × ${height} pixel canvas (${width * height} pixels): it is over the browser's canvas size limit`;
+ }
+ 
+-/** A listener that does nothing: a blocking `wheel` listener's presence. */
+-const noop = () => {};
+-
+ /** Whether `src` is on the page's origin. */
+ function sameOrigin(src) {
+   try {
+@@ -4092,6 +4089,7 @@ class Player {
+     if (this.readingHosts?.size) this.orderReading();
+     if (this.relating?.size) this.linkRelations();
+     if (this.viewportOverlays) this.syncFloats();
++    if (this.wheelChanged?.size) this.guardWheels();
+     if (this.focusing?.size || this.autoFocusing?.size) this.settleLayout();
+     if (this.focusing?.size) {
+       const focusing = this.focusing;
+@@ -4465,9 +4463,12 @@ class Player {
+     // Appended children stay under a border drawn over them.
+     const last = host._borderOver && host._border?.parentNode === host ? host._border : null;
+     const wasOff = this.keysOff(child);
++    if (child._placed && child.parentNode !== host) this.wheelMayChangeIn(child);
++    child._placed = true;
+     this.placeChild(host, child, before && before.parentNode === host ? before : last);
+     // Into or out of a disabled view: its stops follow (`keysOff`).
+     if (wasOff !== this.keysOff(child)) this.keysOffChanged(child, true);
++    if (child._kind === "scroll") this.wheelMayChange(child);
+     this.contentChanged(child);
+     if (this.leftPlaying?.size) this.videosBack(child);
+     this.showHosted(child);
+@@ -4581,6 +4582,7 @@ class Player {
+     this.views.delete(id);
+     this.mouseTracked.delete(id);
+     this.wheelTracked.delete(id);
++    this.wheelChanged?.delete(el);
+     if (el._shader) this.dropShader(el);
+     this.dropComponent(el);
+     this.dropValue(el);
+@@ -5203,6 +5205,7 @@ class Player {
+     else this.mouseTracked.delete(id);
+     if (el._events.has("onWheel")) this.wheelTracked.add(id);
+     else this.wheelTracked.delete(id);
++    this.wheelMayChange(el);
+     // Taking presses (`onPress`) makes a Tab stop that Return and Space
+     // press (`ViewProps::focus_stop`); a view that hears only its press
+     // going down or up, or a long press, is none, as on the other
+@@ -5386,6 +5389,10 @@ class Player {
+     if (el._focusListeners) this.installFocus(next);
+     if (el._linkHoverListeners) this.installLinkHover(next);
+     if (el._linkFocusListeners) this.installLinkFocus(next);
++    if (this.wheelChanged?.delete(el) || el._wheelGuard) {
++      next._wheelGuard = null;
++      this.wheelMayChange(next);
++    }
+     if (tag === "a") next.draggable = false;
+     return next;
+   }
+@@ -6988,6 +6995,7 @@ class Player {
+     el._replaced = replaced;
+     el.classList.toggle("nsh-noindicator", !indicator);
+     this.scrollOverflow(el);
++    this.wheelMayChange(el);
+     if (el._bar && !this.barShown(el)) this.showBar(el);
+   }
+ 
+@@ -7086,6 +7094,7 @@ class Player {
+     el.classList.toggle("nsh-zoom", zooms);
+     this.syncBrowserScrollbar(el);
+     this.scrollFits(el);
++    this.wheelMayChangeIn(el);
+   }
+ 
+   syncBrowserScrollbar(el) {
+@@ -7130,6 +7139,8 @@ class Player {
+   scrollFits(el) {
+     const axis = el._horizontal ? 0 : 1;
+     const fits = !!el._content && !!el._frame && !this.zooms(el) && el._content[axis] <= el._frame[2 + axis] + 0.5;
++    if (fits !== el._fits) this.wheelMayChangeIn(el);
++    el._fits = fits;
+     el.classList.toggle("nsh-fits", fits);
+   }
+ 
+@@ -7138,6 +7149,7 @@ class Player {
+     for (const m of el._markers ?? []) m.remove();
+     el._markers = [];
+     el._snapPoints = null;
++    this.wheelMayChange(el);
+     el.classList.remove("nsh-snap-x", "nsh-snap-y");
+     if (!b || !el._content || !el._frame) return;
+     const axis = el._horizontal ? 0 : 1;
+@@ -7553,6 +7565,7 @@ class Player {
+     el._layer = layer;
+     el._zoom = 1;
+     el._pull = 0;
++    this.wheelMayChange(el);
+     return layer;
+   }
+ 
+@@ -8256,6 +8269,7 @@ class Player {
+     const el = this.view(id);
+     if (!el) return;
+     el._gestures = { pan, pinch, rotation };
++    this.wheelMayChange(el);
+     this.updateTouchAction(el);
+   }
+ 
+@@ -10194,10 +10208,9 @@ class Player {
+     if (!el.popover) {
+       el.classList.add("nsh-viewport");
+       el.popover = "manual";
+-      // A blocking wheel listener of its own: the browser waits for the
+-      // root's (`wheel`) only over the root's box, and scrolls the page
+-      // under the rest of the layer at once.
+-      el.addEventListener("wheel", () => {}, { passive: false });
++      // Nothing under the layer scrolls, even where it has nothing to
++      // scroll itself (`wheel`): the browser has to wait for the answer.
++      el.addEventListener("wheel", (e) => this.guardedWheel(e), { passive: false });
+     }
+     if (el.matches(":popover-open")) el.hidePopover();
+     el.showPopover();
+@@ -10287,10 +10300,6 @@ class Player {
+   liftFloat(el) {
+     el.classList.add("nsh-float");
+     el.popover = "manual";
+-    // As a dialog's layer (`raise`): the browser waits for the root's
+-    // blocking `wheel` listener only over the root's box. Added once, and
+-    // again to a view drawn as another element since (`retag`).
+-    el.addEventListener("wheel", noop, { passive: false });
+     if (el.matches(":popover-open")) el.hidePopover();
+     el.showPopover();
+   }
+@@ -10301,7 +10310,6 @@ class Player {
+     if (el.matches(":popover-open")) el.hidePopover();
+     el.removeAttribute("popover");
+     el.classList.remove("nsh-float");
+-    el.removeEventListener("wheel", noop);
+   }
+ 
+   /**
+@@ -12500,7 +12508,13 @@ class Player {
+       this.mendTextSelection();
+       this.areaSelectionChanged();
+     });
+-    root.addEventListener("wheel", (e) => this.wheel(e), { passive: false });
++    // Passive: over a blocking listener the browser shows no scroll before
++    // the page has answered, a frame late at least. The views that may take
++    // a wheel away from it have blocking ones of their own (`guardWheel`).
++    root.addEventListener("wheel", (e) => {
++      if (this.wheelSeen !== e) this.wheel(e, false);
++      this.wheelSeen = null;
++    }, { passive: true });
+     // Safari's touchpad pinches (it sends no ctrl+wheel).
+     root.addEventListener("gesturestart", (e) =>
+       this.pinchEvent(e, 0) || this.gestureZoom(e, 0) || this.gesturePinch(e, 0));
+@@ -13374,26 +13388,84 @@ class Player {
+     return view ? this.ancestors(view).filter((v) => v._kind === "scroll" && v._behavior?.enabled !== false) : [];
+   }
+ 
++  /** What `guardsWheel` goes by changed for `el`: read again once the batch
++   * has put the views in their places. */
++  wheelMayChange(el) {
++    (this.wheelChanged ??= new Set()).add(el);
++  }
++
++  /** The horizontal scroll views in `el` go by the vertical ones around. */
++  wheelMayChangeIn(el) {
++    for (const inner of el.querySelectorAll?.(".nsh-scroll.nsh-ox") ?? []) this.wheelMayChange(inner);
++  }
++
++  guardWheels() {
++    for (const el of this.wheelChanged) this.guardWheel(el);
++    this.wheelChanged.clear();
++  }
++
++  /** Gives `el` a blocking `wheel` listener while it may keep a wheel from
++   * the browser (`guardsWheel`), and only then: the browser waits for the
++   * page over the whole of its box, views inside it included. */
++  guardWheel(el) {
++    const guards = this.guardsWheel(el);
++    if (guards === !!el._wheelGuard) return;
++    if (guards) {
++      el._wheelGuard = (e) => this.guardedWheel(e);
++      el.addEventListener("wheel", el._wheelGuard, { passive: false });
++    } else {
++      el.removeEventListener("wheel", el._wheelGuard);
++      el._wheelGuard = null;
++    }
++  }
++
++  /** Whether `wheel` may have to prevent the browser's own scroll or zoom
++   * over `el`: a view `onWheel` can take the wheel for, one that pinches,
++   * a scroll view with snap points, a zoom or a content layer, and a
++   * horizontal one with no vertical one around it that keeps the wheel: a
++   * vertical wheel scrolls it, and the page would scroll as well. */
++  guardsWheel(el) {
++    if (el === this.root) return false;
++    if (el._gestures?.pinch) return true;
++    if (el._kind !== "scroll") return !!el._events?.has("onWheel");
++    if (el._snapPoints || el._layer || this.zooms(el)) return true;
++    return !!el._horizontal && !this.ancestors(el).some((v) => v._kind === "scroll" && !v._horizontal
++      && v._behavior?.enabled !== false && !v.classList?.contains("nsh-fits"));
++  }
++
++  /** A wheel at a blocking listener, the innermost first: answered once. */
++  guardedWheel(e) {
++    if (this.wheelSeen === e) return;
++    this.wheelSeen = e;
++    this.wheel(e, true);
++  }
++
+   /**
+    * A wheel or touchpad scroll goes to the innermost scroll view along its
+    * axis that can move that way (a vertical wheel scrolls a horizontal view
+-   * when no vertical one can), and stays on it until the scroll ends
++   * when no vertical one is around it), and stays on it until the scroll ends
+    * (events 200 ms apart). Where the browser would scroll the same view, it
+    * does (`wheelNatively`): its notches glide as every page's. Otherwise
+-   * notches glide here; Ctrl + wheel (a touchpad's pinch) pinches the view
+-   * under the pointer and never zooms the page.
++   * notches glide here; Ctrl + wheel (a touchpad's pinch) zooms or pinches
++   * the view under the pointer, and the page where no view takes it.
++   *
++   * Without `guarded` the browser has not waited for the page and may be
++   * scrolling already. What a guarded view held is over then: the pointer
++   * left it. A view nsh scrolls keeps the scroll only while the browser has
++   * nothing to scroll itself, such as past an inner view at its end.
+    */
+-  wheel(e) {
++  wheel(e, guarded = true) {
++    if (!guarded) this.wheelTaker = null;
+     // A view listening to `onWheel` nearer than the scroll views under the
+     // pointer takes the wheel: nothing scrolls, zooms or pinches.
+     if (this.wheelEvent(e)) {
+-      e.preventDefault();
++      if (guarded) e.preventDefault();
+       return;
+     }
+     if (e.ctrlKey) {
+-      e.preventDefault();
+-      // Over a zoomable scroll view it zooms that, else it pinches.
+-      if (!this.wheelZoom(e)) this.wheelPinch(e);
++      // Over a zoomable scroll view it zooms that, else it pinches. Both
++      // are guarded: elsewhere the browser zooms the page.
++      if (guarded && (this.wheelZoom(e) || this.wheelPinch(e))) e.preventDefault();
+       return;
+     }
+     const unit = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? this.size[1] : 1;
+@@ -13402,17 +13474,33 @@ class Player {
+     if (e.shiftKey && !dx) [dx, dy] = [dy, 0];
+     const now = performance.now();
+     let lock = this.wheelLock;
++    const horizontal = Math.abs(dx) > Math.abs(dy);
++    const can = (v, d) => {
++      if (v.classList?.contains("nsh-fits")) return false;
++      const h = !!v._horizontal;
++      const pos = h ? v.scrollLeft : v.scrollTop;
++      const max = h ? v.scrollWidth - v.clientWidth : v.scrollHeight - v.clientHeight;
++      return d < 0 ? pos > 0.5 : d > 0 && pos < max - 0.5;
++    };
++    // The view the browser gives a scroll along `horizontal` to: it passes
++    // one whose content fits (`nsh-fits`).
++    const browsers = (chain) => chain.find((v) => !!v._horizontal === horizontal && !v.classList?.contains("nsh-fits"));
++    if (!guarded && lock && !lock.native) {
++      const chain = this.scrollChain(e.target);
++      const own = browsers(chain);
++      if (lock.el._wheelGuard || !chain.includes(lock.el)) {
++        lock = null;
++      } else if (own && can(own, horizontal ? dx : dy)) {
++        // The browser's, and it may be one stray event of a touchpad: the
++        // lock stays, and ends by its time if the person did turn.
++        this.wheelNatively(own);
++        return;
++      }
++    }
+     if (!lock || now - lock.t > 200 || !lock.el.isConnected) {
+       const chain = this.scrollChain(e.target);
+-      const horizontal = Math.abs(dx) > Math.abs(dy);
+-      const can = (v, d) => {
+-        const h = !!v._horizontal;
+-        const pos = h ? v.scrollLeft : v.scrollTop;
+-        const max = h ? v.scrollWidth - v.clientWidth : v.scrollHeight - v.clientHeight;
+-        return d < 0 ? pos > 0.5 : d > 0 && pos < max - 0.5;
+-      };
+       const el = chain.find((v) => !!v._horizontal === horizontal && can(v, horizontal ? dx : dy))
+-        ?? (horizontal ? null : chain.find((v) => v._horizontal && can(v, dy)));
++        ?? (horizontal || browsers(chain) ? null : chain.find((v) => v._horizontal && can(v, dy)));
+       // The browser scrolls it itself, with its own smooth wheel and the
+       // touchpad's momentum, when it would pick the same view: the
+       // innermost along the scroll's axis (`overscroll-behavior: contain`
+@@ -13420,12 +13508,12 @@ class Player {
+       // snapping (one snap point per scroll) and without a content layer
+       // (zoom, pull to refresh), whose offsets are nsh's.
+       const native = !!el && !el._snapPoints && !el._layer
+-        && el === chain.find((v) => !!v._horizontal === horizontal);
++        && el === browsers(chain);
+       // Nothing to scroll: the page around may, unless a dialog or an
+       // alert covers it.
+       this.wheelLock = lock = el ? { el, total: 0, snapped: false, native } : null;
+       if (!lock) {
+-        if (this.viewportDialogs && e.target.closest?.(".nsh-viewport")) e.preventDefault();
++        if (guarded && this.viewportDialogs && e.target.closest?.(".nsh-viewport")) e.preventDefault();
+         return;
+       }
+     }
+@@ -13434,7 +13522,7 @@ class Player {
+       this.wheelNatively(lock.el);
+       return;
+     }
+-    e.preventDefault();
++    if (guarded) e.preventDefault();
+     const el = lock.el;
+     const d = el._horizontal ? dx || dy : dy;
+     if (el._snapPoints) {
+@@ -13782,13 +13870,13 @@ class Player {
+   }
+ 
+   /** Ctrl + wheel pinches the view under the pointer (animated values),
+-   * ending when the wheel stops for 150 ms. */
++   * ending when the wheel stops for 150 ms; whether one takes it. */
+   wheelPinch(e) {
+     let t = this.wheelPinchState;
+     if (!t) {
+       const view = this.viewOf(e.target);
+       const el = view && this.ancestors(view).find((v) => v._gestures?.pinch);
+-      if (!el) return;
++      if (!el) return false;
+       t = this.wheelPinchState = { el, scale: 1, timer: 0 };
+       this.call((w) => w.nsh_transform_gesture(el._id, 0, 0, 1));
+     }
+@@ -13804,6 +13892,7 @@ class Player {
+       this.wheelPinchState = null;
+       this.call((w) => w.nsh_transform_gesture(t.el._id, 0, 2, t.scale));
+     }, 150);
++    return true;
+   }
+ 
+   /** Counts what drives `el`'s scrolling here (zoomable views' pans,
+diff --git a/crates/nsh-platform-web/web/scroll.test.mjs b/crates/nsh-platform-web/web/scroll.test.mjs
+index d138257..b95b6f3 100644
+--- a/crates/nsh-platform-web/web/scroll.test.mjs
++++ b/crates/nsh-platform-web/web/scroll.test.mjs
+@@ -1106,3 +1106,200 @@ test('an input placed several times in a turn tells its caret once, after the sc
+   p.op_ic(['ic', 4, 0, 0, 200, 40]);
+   assert.equal(seen.length, 2, 'outside a turn it tells at once');
+ });
++
++/** `scroller` whose views can hold listeners, as the page's elements do. */
++function listening() {
++  const it = scroller();
++  for (const el of [it.el, it.full]) hears(el);
++  return it;
++}
++function hears(el) {
++  const listeners = [];
++  Object.assign(el, { isConnected: true, classList: { contains: (name) => name === 'nsh-fits' && !!el._fits } });
++  // Not fields a copy of the element takes along (`retag`), as in the page.
++  return Object.defineProperties(el, {
++    listeners: { value: listeners },
++    addEventListener: { value: (type, heard, options) => listeners.push([type, heard, options]) },
++    removeEventListener: { value: (type, heard) => listeners.splice(listeners.findIndex((l) => l[1] === heard), 1) },
++  });
++}
++const inner = (parentNode, fields) => hears({
++  _id: 9, _kind: 'scroll', _events: new Set(), _applied: 0, parentNode,
++  clientWidth: 300, clientHeight: 100, scrollWidth: 300, scrollHeight: 100, scrollLeft: 0, scrollTop: 0, ...fields,
++});
++
++test('only views that may keep a wheel from the browser make it wait', () => {
++  const { p, el } = listening();
++  const guarded = (view, change) => {
++    change?.(view);
++    p.wheelMayChange(view);
++    p.guardWheels();
++    for (const [type, , options] of view.listeners) assert.deepEqual([type, options], ['wheel', { passive: false }]);
++    return view.listeners.length;
++  };
++  assert.equal(guarded(el), 0, 'a plain list');
++  assert.equal(guarded(el, () => el._events.add('onWheel')), 0, 'a scroll view only observes its wheels');
++  assert.equal(guarded(el, () => { el._snapPoints = [0, 100]; }), 1);
++  assert.equal(guarded(el), 1, 'one listener, however often it is read');
++  assert.equal(guarded(el, () => { el._snapPoints = null; }), 0);
++  assert.equal(guarded(el, () => { el._layer = {}; }), 1);
++  assert.equal(guarded(el, () => { el._layer = null; }), 0);
++  assert.equal(guarded(el, () => { el._behavior = { minZoom: 1, maxZoom: 4 }; }), 1);
++  assert.equal(guarded(el, () => { el._behavior = null; }), 0);
++
++  const view = inner(el, { _kind: 'view' });
++  assert.equal(guarded(view), 0);
++  assert.equal(guarded(view, () => view._events.add('onWheel')), 1);
++  assert.equal(guarded(view, () => { view._events = new Set(); }), 0);
++  assert.equal(guarded(view, () => { view._gestures = { pinch: true }; }), 1);
++
++  const code = inner(el, { _horizontal: true });
++  assert.equal(guarded(code), 0, 'the vertical view around it takes its vertical wheels');
++  assert.equal(guarded(code, () => { code.parentNode = p.root; }), 1);
++  assert.equal(guarded(code, () => { code.parentNode = el; }), 0, 'moved into a vertical view');
++});
++
++test('a wheel at nested blocking listeners is answered once', () => {
++  const { p, el } = listening();
++  const outer = inner(el, { _id: 8, _kind: 'view', _events: new Set(['onWheel']) });
++  const view = inner(outer, { _kind: 'view', _events: new Set(['onWheel']) });
++  const seen = [];
++  p.wheel = (e, guarded) => seen.push([e, guarded]);
++  for (const v of [view, outer]) p.guardWheel(v);
++  const e = tracked(view, 20), next = tracked(view, 20);
++  for (const it of [e, next]) for (const v of [view, outer]) v.listeners[0][1](it);
++  assert.deepEqual(seen, [[e, true], [next, true]]);
++});
++
++test('without a blocking listener nsh leaves the browser its scroll', (t) => {
++  t.mock.timers.enable({ apis: ['setTimeout'] });
++  const { p, el, full } = listening();
++  const native = [];
++  p.wheelNatively = (v) => native.push(v);
++  p.scrollSmoothly = () => assert.fail('scrolled twice');
++  // Past a view whose content fits the browser goes on to the one around it,
++  // even where a few pixels stick out of it.
++  full._fits = true;
++  full.scrollHeight = full.clientHeight + 8;
++  const e = tracked(full, 20);
++  p.wheel(e, false);
++  assert.deepEqual(native, [el]);
++  assert.equal(e.prevented, false);
++
++  // A snapping view's scroll is over once the pointer is outside it.
++  const snaps = inner(p.root, { _snapPoints: [0, 100], scrollHeight: 400 });
++  p.wheelLock = { el: snaps, total: 0, snapped: false, native: false, t: performance.now() };
++  p.wheelTaker = { el: snaps, t: performance.now() };
++  p.wheel(tracked(el, 20), false);
++  assert.deepEqual(native, [el, el]);
++  assert.equal(p.wheelTaker, null);
++});
++
++test('a view at its end hands the wheel on, and takes it back', () => {
++  const { p, el } = listening();
++  const output = inner(el, { scrollHeight: 400, scrollTop: 300 });
++  const moved = [], native = [];
++  p.scrollSmoothly = (v, dx, dy) => moved.push([v, dy]);
++  p.wheelNatively = (v) => native.push(v);
++  p.wheel(tracked(output, 20), false);
++  p.wheel(tracked(output, 20), false);
++  assert.deepEqual(moved, [[el, 20], [el, 20]], 'the browser keeps such a wheel on the inner view');
++  p.wheel(tracked(output, -20), false);
++  assert.deepEqual(native, [output]);
++});
++
++test('a scroll nsh drives past an inner view at its end stays on its view', () => {
++  const { p, el } = listening();
++  const output = inner(el, { _id: 8, scrollHeight: 400, scrollTop: 300 });
++  const code = inner(output, { _horizontal: true, scrollWidth: 900 });
++  const moved = [], native = [];
++  p.wheelNatively = (v) => native.push(v);
++  p.scrollSmoothly = (v, dx, dy) => { moved.push(v); v.scrollTop += dy; v.scrollLeft += dx; };
++  el.scrollTop = 4770;
++  for (let i = 0; i < 4; i++) p.wheel(tracked(code, 20), false);
++  assert.deepEqual(moved, [el, el, el, el], 'the code stays where it is');
++  assert.equal(code.scrollLeft, 0);
++
++  // One stray event, sideways or back, is the browser's and ends nothing.
++  el.scrollTop = 1000;
++  for (const stray of [{ deltaX: 1, deltaY: 0 }, { deltaY: -1 }]) {
++    moved.length = native.length = 0;
++    p.wheel(tracked(code, 20), false);
++    p.wheel({ ...tracked(code, 20), ...stray }, false);
++    p.wheel(tracked(code, 20), false);
++    assert.deepEqual(moved, [el, el]);
++    assert.deepEqual(native, [stray.deltaX ? code : output]);
++  }
++  moved.length = 4;
++  native.length = 0;
++
++  // At rest at the end a new scroll moves nothing: not the code sideways.
++  p.wheelLock = null;
++  el.scrollTop = 4800;
++  p.wheel(tracked(code, 20), false);
++  p.wheel({ ...tracked(code, 20), deltaX: 6 }, false);
++  assert.equal(moved.length, 4);
++  assert.deepEqual(native, []);
++  // With no vertical view around, a vertical wheel does move it.
++  const strip = inner(p.root, { _horizontal: true, scrollWidth: 900 });
++  p.wheel(tracked(strip, 20), true);
++  assert.equal(moved.at(-1), strip);
++});
++
++test('a sideways scroll past an inner view at its end moves the one around it', () => {
++  const { p, el } = listening();
++  const outer = inner(el, { _id: 8, _horizontal: true, scrollWidth: 900 });
++  const code = inner(outer, { _horizontal: true, scrollWidth: 900, scrollLeft: 600 });
++  const moved = [];
++  p.scrollSmoothly = (v, dx) => moved.push([v, dx]);
++  for (let i = 0; i < 2; i++) p.wheel({ ...tracked(code, 1), deltaX: 20 }, false);
++  assert.deepEqual(moved, [[outer, 20], [outer, 20]]);
++});
++
++test('a guard follows a view drawn as another element and the views around it', () => {
++  const { p, el } = listening();
++  const had = globalThis.document;
++  globalThis.document = { createElement: (localName) => hears({ localName, style: {}, setAttribute() {}, append() {} }) };
++  const drawn = () => ({ localName: 'div', _kind: 'view', _events: new Set(['onWheel']), attributes: [], style: {}, childNodes: [], replaceWith() {} });
++  // Before the batch that adds it ends, and later, when it has its listener.
++  for (const guarded of [false, true]) {
++    const old = inner(el, drawn());
++    p.wheelMayChange(old);
++    if (guarded) p.guardWheels();
++    const next = p.retag(old, 'nav');
++    p.guardWheels();
++    assert.notEqual(next, old);
++    assert.equal(next.listeners.length, 1, 'the element shown is the one that waits');
++  }
++  globalThis.document = had;
++  const code = inner(el, { _horizontal: true });
++  p.guardWheel(code);
++  assert.equal(code.listeners.length, 0);
++  el.querySelectorAll = () => [code];
++  el._fits = true;
++  p.wheelMayChangeIn(el);
++  p.guardWheels();
++  assert.equal(code.listeners.length, 1, 'a view whose content fits keeps no wheel');
++  el._fits = false;
++  el._behavior = { enabled: false };
++  p.guardWheel(code);
++  assert.equal(code.listeners.length, 1, 'nor does a disabled one');
++});
++
++test('Ctrl + wheel is the page\'s where no view zooms or pinches', (t) => {
++  t.mock.timers.enable({ apis: ['setTimeout'] });
++  const { p, el } = listening();
++  p.wasm.nsh_transform_gesture = () => -1;
++  const plain = { ...tracked(el, 20), ctrlKey: true };
++  plain.preventDefault = () => { plain.prevented = true; };
++  p.wheel(plain, true);
++  assert.equal(plain.prevented, false);
++  const view = inner(el, { _kind: 'view', _gestures: { pinch: true } });
++  p.views.set(9, view);
++  const pinch = { ...plain, target: view, preventDefault: () => { pinch.prevented = true; } };
++  p.wheel(pinch, true);
++  assert.equal(pinch.prevented, true);
++  // Outside the view the pinch is over: the browser zooms the page.
++  p.wheelPinch = () => assert.fail('pinched and zoomed at once');
++  p.wheel(plain, false);
++});
