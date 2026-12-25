@@ -1,5 +1,5 @@
 import { computed, inputModality, Text, untracked, View } from "nsh";
-import type { JSX, TextStyle } from "nsh";
+import type { JSX, PressEvent, TextStyle } from "nsh";
 import { useUIStore } from "@/stores/useUIStore";
 
 import { memo } from "../state/bind";
@@ -225,7 +225,7 @@ export type WorkStatusRowProps = {
   value?: JSX.Element;
   detail?: JSX.Element;
   muted?: boolean;
-  onClick?: () => void;
+  onClick?: (event: PressEvent) => void;
   ariaLabel?: string;
   expanded?: boolean;
   controlsId?: string;
@@ -323,9 +323,9 @@ export function WorkStatusRow(props: WorkStatusRowProps) {
         role="button"
         accessibilityLabel={name()}
         accessibilityState={props.expanded === undefined ? undefined : { expanded: props.expanded }}
-        onPress={() => {
+        onPress={(event) => {
           if (inputModality() !== "keyboard") hint.dismiss();
-          props.onClick?.();
+          props.onClick?.(event);
         }}
         onLayout={press.onLayout}
         hitSlop={press.hitSlop()}

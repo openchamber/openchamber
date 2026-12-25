@@ -32,3 +32,33 @@ test("a hidden Status tab reads nothing, and reads again when it shows", async (
   await app.waitFor(part("primary-context"));
   expect(reads(app.texts())).toBe(2);
 });
+
+test("the plan linked to the chat opens over the shell and leaves the drawer, and another chat's plan is not listed", async () => {
+  const app = await open("./mobile-workspace-status-app.tsx");
+  await app.waitFor("text:Plan own");
+  expect(app.count("text:Plan other")).toBe(0);
+  expect(app.count("text:1/2")).toBe(1);
+  await app.press(part("contextSources-plan-0"));
+  expect(app.texts().some((text) => text.startsWith("log:") && text.endsWith("plan own|leave"))).toBe(true);
+});
+
+test("the chat's workflow runs show on the phone", async () => {
+  const app = await open("./mobile-workspace-status-app.tsx");
+  await app.waitFor(part("workflows-run-wfr_1"));
+  expect(app.count("text:Review run")).toBe(1);
+});
+
+test("the hint of a linked issue, a linked plan and a workflow run stays open while the chat, the project and the run are updated", async () => {
+  for (const [row, text] of [["contextSources-linked-0", "Own one"], ["contextSources-plan-0", "Plan own"], ["workflows-run-wfr_1", "Reviews the change"]]) {
+    const app = await open("./mobile-workspace-status-app.tsx", { platform: "web", width: 500, height: 900, host: { params: { linked: "1" } } });
+    await app.waitFor(part(row));
+    const shown = () => app.texts().filter((line) => line.includes(text)).length;
+    const before = shown();
+    await app.hover(part(row));
+    await app.waitUntil(() => shown() > before);
+    await app.setViewport(500, 880);
+    await app.waitUntil(() => app.texts().some((line) => line.endsWith("updated")));
+    await app.wait(100);
+    expect(shown()).toBeGreaterThan(before);
+  }
+});

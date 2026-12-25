@@ -65,10 +65,31 @@ export function MobileStatusPane(props: MobileStatusPaneProps) {
       return { ...subagents, openChildSession: open && ((...child: Parameters<typeof open>) => { open(...child); leave(); }) };
     },
     get tasks() { return props.sections?.tasks; },
-    get workflows() { return props.sections?.workflows; },
+    get workflows() {
+      const workflows = props.sections?.workflows;
+      const open = workflows?.openChildSession;
+      return { ...workflows, openChildSession: open && ((...child: Parameters<typeof open>) => { open(...child); leave(); }) };
+    },
     get mcp() { return props.sections?.mcp; },
     get pinned() { return { ...props.sections?.pinned, leaveWorkStatus: leave }; },
-    get context() { return props.sections?.context; },
+    get context() {
+      const context = props.sections?.context;
+      const open = context?.onOpenLinked;
+      const openPlan = context?.onOpenPlan;
+      const openSkill = context?.onOpenSkill;
+      return { ...context, onOpenLinked: open && ((...link: Parameters<typeof open>) => {
+        const shown = open(...link);
+        if (shown !== "guest-panel") leave();
+        return shown;
+      }), onOpenPlan: openPlan && ((...plan: Parameters<typeof openPlan>) => {
+        openPlan(...plan);
+        leave();
+      }), onOpenSkill: openSkill && ((...skill: Parameters<typeof openSkill>) => {
+        const shown = openSkill(...skill);
+        if (shown === "settings") leave();
+        return shown;
+      }) };
+    },
     get extension() { return props.sections?.extension; },
   };
 

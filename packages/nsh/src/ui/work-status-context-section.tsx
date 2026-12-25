@@ -2,6 +2,7 @@ import { cleanup, effect, Image, platform, Text, View } from "nsh";
 import type { JSX } from "nsh";
 
 import type { LoadedSkill } from "@/components/chat/work-status/loadedSkills";
+import type { TrackerItemEvent, TrackerItemOpened } from "@/components/sourceBoard/openTrackerItem";
 import { getRepositoryThreadRef, isLinkedChange, type LinkedIssue } from "@/lib/linkedIssues";
 import type { ProjectPlanLink } from "@/lib/projectContextApi";
 import type { SessionKnowledgeSummary } from "@/lib/sessionKnowledgeApi";
@@ -40,9 +41,9 @@ export type WorkStatusContextSectionProps = {
   onUnpinNote?: (noteId: string) => void;
   onUnpinPlan?: (planId: string) => void;
   onUnlink?: (entry: LinkedIssue) => Promise<void> | void;
-  onOpenLinked?: (entry: LinkedIssue) => void;
+  onOpenLinked?: (entry: LinkedIssue, event: TrackerItemEvent) => TrackerItemOpened | void;
   onCopyLink?: (url: string) => void;
-  onOpenSkill?: (skill: LoadedSkill) => void;
+  onOpenSkill?: (skill: LoadedSkill) => "settings" | "file" | void;
   onPresenceChange?: (present: boolean) => void;
   testID?: string;
 };
@@ -53,6 +54,7 @@ const iconSources = new Map(Object.entries(icons));
 const coarsePointer = platform.idiom === "phone" || platform.idiom === "pad";
 const SEPARATOR = " · ";
 const GLYPH = "size-[0.8125rem] shrink-0 tint-current";
+const TOUCH_UNLINK = "min-w-11 items-center justify-center p-2";
 const TOUCH_GLYPH = "size-4 shrink-0 tint-current";
 
 const isRepositoryEntry = (entry: LinkedIssue): entry is Extract<LinkedIssue, { kind: "issue" | "pull" }> => (
@@ -200,13 +202,13 @@ export function WorkStatusContextSection(props: WorkStatusContextSectionProps) {
       />
     );
   };
-  const linkedLabel = (entry: LinkedIssue): JSX.Element => {
+  const linkedLabel = (entry: LinkedIssue, className?: string): JSX.Element => {
     const look = lookOf(entry);
     const reference = [look?.reference ?? identifierOf(entry), props.linkedRepository?.(entry.url) ?? null, look?.status ?? null]
       .filter(Boolean)
       .join(SEPARATOR);
     return (
-      <Text>
+      <Text class={className}>
         <Text class={cx("tabular-nums", tokenTextClass(look?.color))} style={{ color: customColor(look?.color) }}>{reference}</Text>
         {entry.title ? `${SEPARATOR}${entry.title}` : null}
       </Text>
@@ -262,10 +264,10 @@ export function WorkStatusContextSection(props: WorkStatusContextSectionProps) {
           <WorkStatusRow
             testID={part(`linked-${index}`)}
             leading={linkedIcon(entry)}
-            label={linkedLabel(entry)}
+            label={linkedLabel(entry, "min-w-0 shrink truncate")}
             tooltip={entry.title ? linkedLabel(entry) : undefined}
             muted
-            onClick={() => props.onOpenLinked?.(entry)}
+            onClick={({ modifiers }) => void props.onOpenLinked?.(entry, { metaKey: modifiers.platform, ctrlKey: modifiers.control, shiftKey: modifiers.shift, altKey: modifiers.alt })}
             class="group/linked"
             ariaLabel={openLabelOf(entry)}
             value={(
@@ -288,7 +290,7 @@ export function WorkStatusContextSection(props: WorkStatusContextSectionProps) {
                   disabled={!props.sessionId || !props.directory}
                   class={cx(
                     "shrink-0 rounded p-0.5 text-muted-foreground transition-colors hover:text-foreground disabled:opacity-40 disabled:hover:text-muted-foreground",
-                    coarsePointer && "p-2",
+                    coarsePointer && TOUCH_UNLINK,
                   )}
                   iconClass=""
                   onPress={() => unlink(entry)}

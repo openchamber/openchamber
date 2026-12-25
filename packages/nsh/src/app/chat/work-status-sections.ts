@@ -25,10 +25,12 @@ import { fetchSessionKnowledgeSummary } from "@/lib/sessionKnowledgeApi";
 import type { SessionKnowledgeSummary } from "@/lib/sessionKnowledgeApi";
 import { selectSettingsTarget, settingsTarget } from "@/lib/settings/machine-target";
 import { useConfigStore } from "@/stores/useConfigStore";
+import { useAgentMemoryStore } from "@/stores/useAgentMemoryStore";
 import { useEnterpriseMode } from "@/stores/useEnterprisePolicyStore";
 import { useGitStore } from "@/stores/useGitStore";
 import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 import { useSession } from "@/sync/sync-context";
+import { useProjectContextStore } from "@/stores/useProjectContextStore";
 import { useMcpStore } from "@/stores/useMcpStore";
 import { useProjectsStore } from "@/stores/useProjectsStore";
 import { useQuotaAutoRefresh, useQuotaDropdownProviderIds, useQuotaProviders, useQuotaScope, useQuotaStore } from "@/stores/useQuotaStore";
@@ -52,6 +54,9 @@ import { observeGoalCheckAvailable } from "../goals/goal-state";
 import { heldFigures } from "./held-figures";
 import { forgetHistoryWindow, readHistoryWindow, readOpeningPage, sessionStamp } from "./history-window";
 import { readSessionOnce } from "./shared-reads";
+import { createWorkStatusLinks } from "./work-status-links";
+import { createWorkStatusPlans } from "./work-status-plans";
+import { createWorkStatusWorkflows } from "./work-status-workflows";
 import { ChildOpensHere, openChildSession as openChild } from "../surfaces/open-child";
 
 export type WorkStatusSectionInputs = NonNullable<WorkStatusSectionListProps["sections"]>;
@@ -244,11 +249,19 @@ export function createWorkStatusSections(scope: WorkStatusSectionScope, sources:
     if (shownSession && readSession === shownSession) keep(shownSession);
   });
 
+  const liveSession = useHook(() => useSession(scope.sessionId(), scope.directory() ?? undefined));
+  const linkedSession = memo(() => liveSession() ?? track(useGlobalSessionsStore).entityById.get(scope.sessionId() ?? ""));
+  const pinsKey = memo(() => JSON.stringify(linkedSession()?.metadata?.openchamber ?? null));
+  const projectContext = select(useProjectContextStore, (state) => state.entries);
+  const projectMemory = select(useAgentMemoryStore, (state) => state.project);
+  const globalMemory = select(useAgentMemoryStore, (state) => state.global);
   let known: { sessionId: string | null; directory: string | null } | null = null;
   effect(() => {
     const sessionId = scope.sessionId();
     const directory = scope.directory();
-    if (!sessionId || (known?.sessionId === sessionId && known.directory !== directory)) knowledge.set(EMPTY_KNOWLEDGE);
+    void [pinsKey(), projectContext(), projectMemory(), globalMemory()];
+    const moved = known?.sessionId !== sessionId || known.directory !== directory;
+    if (moved && (!sessionId || known?.sessionId === sessionId)) knowledge.set(EMPTY_KNOWLEDGE);
     known = { sessionId, directory };
     let cancelled = false;
     void sources.knowledge(directory, sessionId)
@@ -331,6 +344,9 @@ export function createWorkStatusSections(scope: WorkStatusSectionScope, sources:
     const id = scope.sessionId();
     return id ? track(useGlobalSessionsStore).entityById.get(id) : undefined;
   });
+  const workflows = createWorkStatusWorkflows(scope.sessionId, openChildSession);
+  const links = createWorkStatusLinks({ sessionId: scope.sessionId, directory: scope.directory, session: linkedSession, visible: scope.visible });
+  const plans = createWorkStatusPlans({ sessionId: scope.sessionId, directory: scope.directory, visible: scope.visible, knowledge });
   const goalEnabled = select(useUIStore, (state) => state.sessionGoalEnabled);
   const goalMetadata = memo(() => sessionRecord()?.metadata);
   const goal = memo(() => getSessionGoal({ metadata: goalMetadata() }));
@@ -415,6 +431,7 @@ export function createWorkStatusSections(scope: WorkStatusSectionScope, sources:
   const shownTotal = held(cost);
   const shownTelemetry = held(telemetry);
   const shownContext = held(context);
+  const shownKnowledge = memo(() => plans.shownKnowledge(shownContext().knowledge), sameJson);
   const sections: WorkStatusSectionInputs = {
     primary: {
       get gitStatus() { return gitStatus(); },
@@ -429,7 +446,10 @@ export function createWorkStatusSections(scope: WorkStatusSectionScope, sources:
     get telemetry() { return shownTelemetry(); },
     get tasks() { return { todos: todos() }; },
     get subagents() { return { rows: subagentRows(), openSubagentsPanel, openChildSession }; },
-    get context() { return shownContext(); },
+    get workflows() { return workflows(); },
+    get context() {
+      return { ...shownContext(), knowledge: shownKnowledge(), ...links(), ...plans.inputs() };
+    },
   };
   return Object.assign(() => sections, { messages, contextLimit, cost });
 }

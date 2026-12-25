@@ -63,6 +63,7 @@ import { t } from "../../lib/i18n";
 import { memo, select, snapshot, track } from "../../state/bind";
 import { useHook } from "../../state/hooks/use-hook";
 import { AccountConsentHost } from "./account-consent-host";
+import { closeUnavailablePullPanel } from "./unavailable-pull-panel";
 import { closeGuestPage, openGuestPage } from "../guests/guest-page";
 import { PluginPane } from "../../ui/plugin-pane";
 import { syncGuestScope } from "./guest-scope";
@@ -290,6 +291,7 @@ export function AppShell(props: AppShellProps) {
     const key = directoryKey();
     return useSourceControlAuthStore((state) => hasConnectedSourceControlAccount(state.entries, key || undefined));
   });
+  closeUnavailablePullPanel(directoryKey);
   const trackerDescriptor = useHook(() => {
     const providers = useSourceControlProviders();
     const repositoryProvider = useRepositoryHostProvider(directoryKey() || null);

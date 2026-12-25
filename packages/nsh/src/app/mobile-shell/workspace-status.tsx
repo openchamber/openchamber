@@ -39,6 +39,7 @@ export function MobileWorkspaceStatus(props: MobileWorkspaceStatusProps) {
     get telemetry() { return data.telemetry; },
     get tasks() { return data.tasks; },
     get subagents() { return data.subagents; },
+    get workflows() { return data.workflows; },
     get context() { return data.context; },
   };
   const unavailable = unavailableWorkStatusSections(() => props.sessionId);
