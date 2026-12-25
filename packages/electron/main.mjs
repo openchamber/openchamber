@@ -156,8 +156,6 @@ import {
   buildLinuxInstalledApps,
   buildLinuxOpenSpecs,
   runLinuxSpecChain,
-  fetchLinuxAppIcons,
-  filterLinuxInstalledApps,
   readLinuxDesktopEntries,
 } from './linux-app-discovery.mjs';
 import { createWindowsAppDiscovery } from './windows-app-discovery.mjs';
@@ -340,10 +338,7 @@ const state = {
   quakeActive: false,
   quakeNormalBounds: null,
   quakeNormalMaximized: false,
-  focusedWindowIds: new Set(),
   miniChatWindowsBySession: new Map(),
-  sshStatuses: new Map(),
-  sshLogs: new Map(),
   trayController: null,
   trayFocusListener: null,
   lastFocusedWindowId: null,
@@ -1496,19 +1491,10 @@ const navigateWindow = async (browserWindow, url, { allowAbort = false } = {}) =
   }
 };
 
-const extractCookieHeader = (response) => {
-  const getSetCookie = typeof response.headers?.getSetCookie === 'function'
-    ? response.headers.getSetCookie.bind(response.headers)
-    : null;
-  const cookies = getSetCookie ? getSetCookie() : [];
-  const rawCookies = cookies.length > 0
-    ? cookies
-    : String(response.headers?.get?.('set-cookie') || '').split(/,(?=\s*[^;,=]+=[^;,]+)/);
-  return rawCookies
-    .map((cookie) => String(cookie || '').split(';')[0].trim())
-    .filter(Boolean)
-    .join('; ');
-};
+const extractCookieHeader = (response) => response.headers.getSetCookie()
+  .map((cookie) => cookie.split(';')[0].trim())
+  .filter(Boolean)
+  .join('; ');
 
 const loginRemoteAndIssueClientToken = async ({ url, password, trustDevice, requestHeaders }) => {
   const baseUrl = normalizeHostUrl(String(url || ''));
@@ -2124,13 +2110,6 @@ const nextWindowLabel = () => {
   return value === 1 ? 'main' : `main-${value}`;
 };
 
-const canUseTitleBarOverlay = (browserWindow) => (
-  process.platform === 'win32' &&
-  Boolean(browserWindow?.__ocTitleBarOverlayEnabled) &&
-  typeof browserWindow.setTitleBarOverlay === 'function' &&
-  !browserWindow.isDestroyed()
-);
-
 const isAppUiNavigationTarget = (raw) => {
   if (!raw) return false;
   let url;
@@ -2161,7 +2140,6 @@ const createAllowedBrowserWindow = ({ label, restoreGeometry, url, runtimeConfig
   const desktopApiBaseUrl = rendererRuntimeConfig.apiBaseUrl;
   const desktopClientToken = rendererRuntimeConfig.clientToken;
   const desktopRequestHeaders = rendererRuntimeConfig.requestHeaders || {};
-  const titleBarOverlayEnabled = false;
 
   const browserWindow = adopt?.browserWindow ?? new BrowserWindow(buildMainWindowOptions({
     bounds,
@@ -2182,7 +2160,6 @@ const createAllowedBrowserWindow = ({ label, restoreGeometry, url, runtimeConfig
   fileDownloadSink.watchWindow(browserWindow.webContents);
   browserWindow.__ocRuntimeConfig = { ...runtimeConfig, apiBaseUrl: desktopApiBaseUrl, clientToken: desktopClientToken, requestHeaders: desktopRequestHeaders, runtimeKey: runtimeConfig.runtimeKey || (label === 'main' && !isLocalRuntimeUrl(desktopApiBaseUrl || state.sidecarUrl) && state.bootOutcome?.hostId ? `host:${state.bootOutcome.hostId}` : '') };
   browserWindow.__ocInitScript = buildInitScript(desktopLocalOrigin, state.bootOutcome, desktopApiBaseUrl, desktopClientToken, desktopRequestHeaders);
-  browserWindow.__ocTitleBarOverlayEnabled = titleBarOverlayEnabled;
   browserWindow.on('app-command', (event, command) => {
     if (command === 'browser-backward') event.preventDefault();
   });
@@ -2191,12 +2168,6 @@ const createAllowedBrowserWindow = ({ label, restoreGeometry, url, runtimeConfig
     browserWindow.maximize();
   }
 
-  browserWindow.on('focus', () => {
-    state.focusedWindowIds.add(browserWindow.id);
-  });
-  browserWindow.on('blur', () => {
-    state.focusedWindowIds.delete(browserWindow.id);
-  });
   attachWindowEvents(browserWindow, emitToWindow, process.platform, { app, isLocalSender, log, readSettingsRoot, mutateSettingsRoot, windowBlur: linuxWindowBlur() });
 
   attachMacTrafficLightRefreshers(browserWindow, { restore: true });
@@ -2235,7 +2206,6 @@ const createAllowedBrowserWindow = ({ label, restoreGeometry, url, runtimeConfig
   browserWindow.on('closed', () => {
     unsavedPageGuard.clear(windowWebContents);
     windowGeometryState.cancel(browserWindow);
-    state.focusedWindowIds.delete(browserWindow.id);
     if (state.mainWindow && browserWindow.id === state.mainWindow.id) {
       mainWindowTrayActionsReady = false;
       mainWindowSessionLinkGate.documentReplaced();
@@ -2379,7 +2349,6 @@ const applyMainRuntimeConfig = (url, localOrigin, bootOutcome, runtimeConfig) =>
   const { apiBaseUrl, clientToken, requestHeaders } = rendererRuntimeConfig;
   state.initScript = buildInitScript(localOrigin, state.bootOutcome, apiBaseUrl, clientToken, requestHeaders);
   void state.pushServerHostState?.();
-  syncMainWindowInitScript(state.initScript);
   const mainWindow = state.mainWindow;
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.__ocRuntimeConfig = { ...runtimeConfig, ...rendererRuntimeConfig, runtimeKey: runtimeConfig.runtimeKey || (!isLocalRuntimeUrl(state.apiBaseUrl) && bootOutcome?.hostId ? `host:${bootOutcome.hostId}` : '') };
@@ -2921,7 +2890,7 @@ const resolveInitialUrl = async ({ onPlainLocalBoot = null } = {}) => {
       localAvailable,
     });
 
-  return { initialUrl, localOrigin, localUiUrl, bootOutcome, apiBaseUrl, clientToken, requestHeaders };
+  return { initialUrl, localOrigin, bootOutcome, apiBaseUrl, clientToken, requestHeaders };
 };
 
 const UPDATER_E2E_BUILD = typeof __OPENCHAMBER_UPDATER_E2E_BUILD__ !== 'undefined'
@@ -3054,8 +3023,6 @@ const resolveAppBundlePath = async (appName) => {
   }
 };
 
-const isAppBundleInstalled = async (appName) => Boolean(await resolveAppBundlePath(appName));
-
 const iconToDataUrl = async (iconPath, appName) => {
   if (!iconPath || !(await pathExists(iconPath))) return null;
   const safeName = String(appName || 'app').replace(/[^a-z0-9]/gi, '_');
@@ -3125,29 +3092,6 @@ const buildPlatformInstalledApps = async (apps) => {
   return buildInstalledApps(apps);
 };
 
-const parseSshConfigImports = () => {
-  const sshConfigPath = path.join(os.homedir(), '.ssh', 'config');
-  if (!fs.existsSync(sshConfigPath)) return [];
-  const lines = fs.readFileSync(sshConfigPath, 'utf8').split(/\r?\n/);
-  const results = [];
-  for (const line of lines) {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith('#') || !trimmed.toLowerCase().startsWith('host ')) {
-      continue;
-    }
-    const hosts = trimmed.slice(5).trim().split(/\s+/).filter(Boolean);
-    for (const host of hosts) {
-      results.push({
-        host,
-        pattern: /[*?]/.test(host),
-        source: sshConfigPath,
-        sshCommand: `ssh ${host}`,
-      });
-    }
-  }
-  return results;
-};
-
 const JETBRAINS_APP_IDS = new Set([
   'pycharm',
   'intellij',
@@ -3169,7 +3113,6 @@ const CLI_BY_APP_ID = {
 const {
   runWhere,
   buildWindowsInstalledApps,
-  fetchWindowsAppIcons,
   buildWindowsOpenProjectSpecs,
   buildWindowsOpenFileSpecs,
 } = createWindowsAppDiscovery({ getFileIcon: (filePath, options) => app.getFileIcon(filePath, options) });
@@ -3570,18 +3513,6 @@ const handleInvoke = async (browserWindow, command, args = {}, senderWebContents
       return { localPort: result.localPort, reused: result.reused, url: `http://openchamber-preview.localhost:${result.localPort}/` };
     }
 
-    case 'desktop_dev_tunnel_close': {
-      const baseUrl = typeof args.baseUrl === 'string' ? args.baseUrl.trim() : '';
-      const port = Number.isFinite(args.port) ? Math.trunc(args.port) : 0;
-      if (!baseUrl || !(port > 0)) return { closed: false };
-      const { upstream, spaceId } = tunnelTargetOf({ upstream: args.upstream ?? null, spaceId: args.spaceId ?? null });
-      const client = await getDevTunnelClient();
-      const tunnel = client.list().find((entry) => entry.baseUrl === baseUrl && entry.remotePort === port && entry.upstream === upstream);
-      const closed = client.close({ baseUrl, port, upstream });
-      if (closed && spaceId && tunnel) await closeSpacePreviewPort(spaceId, tunnel.localPort);
-      return { closed };
-    }
-
     case 'desktop_relay_dev_tunnel_close_all':
       return { closed: relayDevTunnelBridge.closeForWebContents(browserWindow?.webContents.id) };
 
@@ -3929,44 +3860,6 @@ const handleInvoke = async (browserWindow, command, args = {}, senderWebContents
       return null;
     }
 
-    case 'desktop_filter_installed_apps': {
-      if (process.platform === 'win32') {
-        return (await buildWindowsInstalledApps(args.apps)).map((app) => app.name);
-      }
-      if (process.platform === 'linux') {
-        return filterLinuxInstalledApps(args.apps);
-      }
-      if (process.platform !== 'darwin') {
-        throw new Error('desktop_filter_installed_apps is only supported on macOS, Windows, and Linux');
-      }
-      if (!Array.isArray(args.apps)) return [];
-      const results = await Promise.all(
-        args.apps.map(async (appName) => (await isAppBundleInstalled(String(appName))) ? String(appName) : null)
-      );
-      return results.filter(Boolean);
-    }
-
-    case 'desktop_fetch_app_icons': {
-      if (process.platform === 'win32') {
-        return fetchWindowsAppIcons(args.apps);
-      }
-      if (process.platform === 'linux') {
-        return fetchLinuxAppIcons(Array.isArray(args.apps) ? args.apps : []);
-      }
-      if (process.platform !== 'darwin') {
-        throw new Error('desktop_fetch_app_icons is only supported on macOS, Windows, and Linux');
-      }
-      const names = Array.isArray(args.apps) ? args.apps : [];
-      const results = [];
-      for (const name of names) {
-        const appPath = await resolveAppBundlePath(String(name));
-        if (!appPath) continue;
-        const dataUrl = await iconToDataUrl(await resolveAppIconPath(appPath), String(name));
-        if (dataUrl) results.push({ app: String(name), dataUrl });
-      }
-      return results;
-    }
-
     case 'desktop_get_installed_apps': {
       const cachePath = buildInstalledAppsCachePath();
       const now = Math.floor(Date.now() / 1000);
@@ -4089,14 +3982,6 @@ const handleInvoke = async (browserWindow, command, args = {}, senderWebContents
       const source = ['system', 'light', 'dark'].includes(mode) ? mode
         : variant === 'light' || variant === 'dark' ? variant : 'system';
       setWindowTheme(browserWindow, source, { app, nativeTheme, log });
-      if (canUseTitleBarOverlay(browserWindow)) {
-        const useDark = nativeTheme.shouldUseDarkColors;
-        browserWindow.setTitleBarOverlay({
-          color: useDark ? '#151313' : '#f5f5f4',
-          symbolColor: useDark ? '#fafaf9' : '#1c1917',
-          height: 48,
-        });
-      }
       return null;
     }
 

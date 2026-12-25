@@ -55,7 +55,6 @@ const normalizeCompactComparable = (value) => normalizeComparable(value).replace
 
 const stripDesktopExecFieldCodes = (execValue) => String(execValue || '')
   .replace(/%%/g, '\^@')
-  .replace(/%[fFuUdDnNickvm]/g, '')
   .replace(/%./g, '')
   .replace(/\^@/g, '%')
   .replace(/\s+/g, ' ')
@@ -66,13 +65,13 @@ const hasPathFieldCode = (execValue) => {
   return /%[fF]/.test(value);
 };
 
+const xdgDataDirs = ({ env = process.env, homeDir } = {}) => ({
+  dataHome: env.XDG_DATA_HOME?.trim() || path.join(homeDir || os.homedir(), '.local', 'share'),
+  dataDirs: env.XDG_DATA_DIRS?.trim() ? env.XDG_DATA_DIRS.split(':').filter(Boolean) : DEFAULT_XDG_DATA_DIRS,
+});
+
 export const linuxApplicationDirs = ({ env = process.env, homeDir = os.homedir() } = {}) => {
-  const dataHome = typeof env.XDG_DATA_HOME === 'string' && env.XDG_DATA_HOME.trim()
-    ? env.XDG_DATA_HOME.trim()
-    : path.join(homeDir || os.homedir(), '.local', 'share');
-  const dataDirs = typeof env.XDG_DATA_DIRS === 'string' && env.XDG_DATA_DIRS.trim()
-    ? env.XDG_DATA_DIRS.split(':').filter(Boolean)
-    : DEFAULT_XDG_DATA_DIRS;
+  const { dataHome, dataDirs } = xdgDataDirs({ env, homeDir });
   return uniqueStrings([
     path.join(dataHome, 'applications'),
     ...dataDirs.map((dir) => path.join(dir, 'applications')),
@@ -504,12 +503,7 @@ const pathExistsSync = (candidate) => {
 };
 
 const linuxIconThemeDirs = ({ env = process.env, homeDir = os.homedir() } = {}) => {
-  const dataHome = typeof env.XDG_DATA_HOME === 'string' && env.XDG_DATA_HOME.trim()
-    ? env.XDG_DATA_HOME.trim()
-    : path.join(homeDir || os.homedir(), '.local', 'share');
-  const dataDirs = typeof env.XDG_DATA_DIRS === 'string' && env.XDG_DATA_DIRS.trim()
-    ? env.XDG_DATA_DIRS.split(':').filter(Boolean)
-    : DEFAULT_XDG_DATA_DIRS;
+  const { dataHome, dataDirs } = xdgDataDirs({ env, homeDir });
   return uniqueStrings([
     path.join(dataHome, 'icons'),
     path.join(homeDir || os.homedir(), '.icons'),
@@ -569,12 +563,7 @@ export const resolveLinuxIconFile = (iconName, options = {}) => {
     }
   }
 
-  const dataHome = typeof options.env?.XDG_DATA_HOME === 'string' && options.env.XDG_DATA_HOME.trim()
-    ? options.env.XDG_DATA_HOME.trim()
-    : path.join(options.homeDir || os.homedir(), '.local', 'share');
-  const dataDirs = typeof options.env?.XDG_DATA_DIRS === 'string' && options.env.XDG_DATA_DIRS.trim()
-    ? options.env.XDG_DATA_DIRS.split(':').filter(Boolean)
-    : DEFAULT_XDG_DATA_DIRS;
+  const { dataHome, dataDirs } = xdgDataDirs(options);
   for (const pixmapsDir of uniqueStrings([
     path.join(dataHome, 'pixmaps'),
     ...dataDirs.map((dir) => path.join(dir, 'pixmaps')),
@@ -706,11 +695,4 @@ export const buildLinuxInstalledApps = async (apps, options = {}) => {
       }
       return { name, iconDataUrl };
     });
-};
-
-export const fetchLinuxAppIcons = async (apps = [], options = {}) => {
-  const infos = await buildLinuxInstalledApps(apps, options);
-  return infos
-    .filter((entry) => typeof entry.iconDataUrl === 'string' && entry.iconDataUrl)
-    .map((entry) => ({ app: entry.name, data_url: entry.iconDataUrl }));
 };

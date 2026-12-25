@@ -241,17 +241,6 @@ export const createWindowsAppDiscovery = ({ run = execFileAsync, getFileIcon, en
     return results;
   };
 
-  const fetchWindowsAppIcons = async (apps) => {
-    const results = [];
-    for (const name of Array.isArray(apps) ? apps : []) {
-      const appName = String(name || '').trim();
-      if (!appName) continue;
-      const dataUrl = await resolveWindowsAppIcon(appName);
-      if (dataUrl) results.push({ app: appName, data_url: dataUrl });
-    }
-    return results;
-  };
-
   const buildWindowsOpenProjectSpecs = async ({ projectPath, appId, appName }) => {
     if (appId === 'finder') {
       return [{ program: 'explorer.exe', args: [projectPath] }];
@@ -306,7 +295,6 @@ export const createWindowsAppDiscovery = ({ run = execFileAsync, getFileIcon, en
   return {
     runWhere,
     buildWindowsInstalledApps,
-    fetchWindowsAppIcons,
     buildWindowsOpenProjectSpecs,
     buildWindowsOpenFileSpecs,
   };
