@@ -56,7 +56,7 @@ export const readToolState = (states: ToolStates, partId: string): CallState => 
   }
 };
 
-let readCalls = new WeakMap<object, { text: string | null; state: CallState }>();
+const readCalls = new WeakMap<object, { text: string | null; state: CallState }>();
 
 export const readCallState = (states: ToolStates, part: { id: string }): CallState => {
   const text = states(part.id);
@@ -65,10 +65,6 @@ export const readCallState = (states: ToolStates, part: { id: string }): CallSta
   const state = readToolState(() => text, part.id);
   readCalls.set(part, { text, state });
   return state;
-};
-
-export const forgetCallStates = (): void => {
-  readCalls = new WeakMap();
 };
 
 export const oncePer = <Call extends object, Result>(read: (call: Call, tool: string) => Result) => {

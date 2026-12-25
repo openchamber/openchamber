@@ -37,7 +37,8 @@ test("a call keeps what was read from it only until its state changes", () => {
   expect(toolPart(call, () => state)).not.toBe(kept);
   expect(toolPart({ ...call, status: "error" }, () => state).state.status).toBe("error");
 
+  // The whole chat is read at each change of a reply, so a settled turn keeps its calls too.
   const beforeSettling = toolPart(call, () => state);
   turnRows(turn, { open: new Set() }, false, () => state);
-  expect(toolPart(call, () => state)).not.toBe(beforeSettling);
+  expect(toolPart(call, () => state)).toBe(beforeSettling);
 });

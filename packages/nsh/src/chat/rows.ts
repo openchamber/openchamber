@@ -14,7 +14,7 @@ import {
   isShownInPlace, isSubagentTool, isTodoWriteTool, isWebTool, isWriteTool, openChamberToolCall, renderedPage, toolDescription,
 } from "@/lib/opencode/tools";
 import { isInvisibleText } from "@/lib/invisibleText";
-import { type CallState, forgetCallStates, oncePer, readCallState, summarizeActivity, summarizeChanges, type ActivityCounts, type ToolStates } from "./activity-summary";
+import { type CallState, oncePer, readCallState, summarizeActivity, summarizeChanges, type ActivityCounts, type ToolStates } from "./activity-summary";
 import { readShownPage } from "./page-tool";
 import { formatSettledToolDuration } from "../lib/timeFormat";
 import { parseDiffStats, parseWriteLineCount } from "@/components/chat/message/parts/toolRow/toolChangeSummary";
@@ -286,15 +286,6 @@ function noticeRow(turnId: string, notice: MessageShell, depth = 0, underPrompt 
 export function turnRows(
   turn: Turn, expansion: Expansion, live: boolean, states: ToolStates = () => null, isLastTurn = live,
   reasoning: ReasoningSettings = DEFAULT_REASONING, inWorkView = live, around: Around = {},
-): Row[] {
-  const rows = buildTurnRows(turn, expansion, live, states, isLastTurn, reasoning, inWorkView, around);
-  if (!live) forgetCallStates();
-  return rows;
-}
-
-function buildTurnRows(
-  turn: Turn, expansion: Expansion, live: boolean, states: ToolStates, isLastTurn: boolean,
-  reasoning: ReasoningSettings, inWorkView: boolean, around: Around,
 ): Row[] {
   const rows: Row[] = [];
   const turnId = turn.id;
