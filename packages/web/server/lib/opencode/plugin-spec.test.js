@@ -53,26 +53,6 @@ describe('parseNpmSpec', () => {
   test('malformed: scoped empty version', () => {
     expect(spec.parseNpmSpec('@scope/foo@')).toEqual({ malformed: true, raw: '@scope/foo@' });
   });
-
-  test('malformed: null input', () => {
-    expect(spec.parseNpmSpec(null)).toEqual({ malformed: true, raw: 'null' });
-  });
-
-  test('malformed: undefined input', () => {
-    expect(spec.parseNpmSpec(undefined)).toEqual({ malformed: true, raw: 'undefined' });
-  });
-
-  test('malformed: number input', () => {
-    expect(spec.parseNpmSpec(42)).toEqual({ malformed: true, raw: '42' });
-  });
-
-  test('malformed: array input', () => {
-    expect(spec.parseNpmSpec(['foo'])).toEqual({ malformed: true, raw: 'foo' });
-  });
-
-  test('malformed: object input', () => {
-    expect(spec.parseNpmSpec({})).toEqual({ malformed: true, raw: '[object Object]' });
-  });
 });
 
 describe('isExactSemver', () => {

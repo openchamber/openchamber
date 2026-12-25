@@ -730,16 +730,12 @@ export const createFeatureRoutesRuntime = (dependencies: FeatureRuntimeDependenc
     });
     configureSatelliteCredentials({ readAccount: resolveSourceControlAccount, credentialResolver: gitCredentialResolver }, readSettingsFromDisk);
     registerSkillRoutes(app, {
-      fs,
       path,
-      os,
       resolveProjectDirectory,
       resolveOptionalProjectDirectory,
       readSettingsFromDisk,
       sanitizeSkillCatalogs,
       isUnsafeSkillRelativePath,
-      refreshOpenCodeAfterConfigChange,
-      clientReloadDelayMs,
       buildOpenCodeUrl,
       getOpenCodeAuthHeaders,
       getOpenCodePort, getManagedOpenCodeProcessEnv,

@@ -7,7 +7,7 @@ import { parseNodeKey } from '../nodes/paths.js';
 import { WORKFLOW_ANSWER_TOOL } from '../openchamber-control/actions.js';
 import { OpenChamberControlError } from '../openchamber-control/error.js';
 import { normalizeFolderPath } from '../openchamber-control/session-folders.js';
-import { hasErrorCode, hasErrorMessage, hasErrorStatus, isAnswerWrapper } from './contracts.js';
+import { hasErrorMessage, hasErrorStatus, isAnswerWrapper } from './contracts.js';
 import { agentDirectory, agentTurnRequestId } from './agent-call.js';
 import { createAgentRunner } from './engine/agent-runner.js';
 import { createExecutionEngine, fileCarried } from './engine/execution.js';
@@ -25,6 +25,7 @@ import { isWorkflowRunId } from './store.js';
 import { createWorkflowReplies } from './webhooks/reply.js';
 import type { WorkflowRun } from './store.js';
 import type { AnswerSlot, DeliveredTurn, Ending, Execution, ProposeOptions, RunInput, TriggeredStart, WorkflowInput, WorkflowRuntimeOptions, WorkflowSchema, WorkflowScope } from './contracts.js';
+import { isProcessAlive as isPidAlive } from '../shared/process-alive.js';
 
 export { lightenWorkflowRun, summarizeRun } from './engine/report.js';
 export const MAX_CONCURRENT_AGENTS = 8;
@@ -48,15 +49,6 @@ const submittedAnswerCandidates = (raw: WorkflowInput['answer'], schema: Workflo
   }
   candidates.push(raw);
   return candidates;
-};
-
-const isPidAlive = (pid: number) => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return hasErrorCode(error) && error.code === 'EPERM';
-  }
 };
 
 export const createWorkflowRuntime = ({

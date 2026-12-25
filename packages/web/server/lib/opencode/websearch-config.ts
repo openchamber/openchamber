@@ -18,12 +18,15 @@ import type { CompactionUpdate, ExperimentalConfigFlag, WebSearchSelection } fro
 import type { OpenCodeConfigLayer } from './config-files.js';
 import { readVideoModel, writeVideoModel } from './video-model-config.js';
 
-export function setWebSearchSelection(selection: WebSearchSelection) {
-  const layers = readConfigLayers(null);
-  const target = getJsonWriteTarget(layers, AGENT_SCOPE.USER);
-  const changed = writeWebSearchSelection(target.config, selection);
+const updateUserConfig = (edit: (config: OpenCodeConfigLayer) => boolean) => {
+  const target = getJsonWriteTarget(readConfigLayers(null), AGENT_SCOPE.USER);
+  const changed = edit(target.config);
   if (changed) writeConfig(target.config, target.path);
   return { path: target.path, changed };
+};
+
+export function setWebSearchSelection(selection: WebSearchSelection) {
+  return updateUserConfig((config) => writeWebSearchSelection(config, selection));
 }
 
 export function getVideoModel() {
@@ -31,42 +34,24 @@ export function getVideoModel() {
 }
 
 export function setVideoModel(model: string | null) {
-  const target = getJsonWriteTarget(readConfigLayers(null), AGENT_SCOPE.USER);
-  const changed = writeVideoModel(target.config, model);
-  if (changed) writeConfig(target.config, target.path);
+  const { changed } = updateUserConfig((config) => writeVideoModel(config, model));
   return { changed };
 }
 
 export function setWarmingEnabled(enabled: boolean) {
-  const layers = readConfigLayers(null);
-  const target = getJsonWriteTarget(layers, AGENT_SCOPE.USER);
-  const changed = writeWarmingEnabled(target.config, enabled);
-  if (changed) writeConfig(target.config, target.path);
-  return { path: target.path, changed };
+  return updateUserConfig((config) => writeWarmingEnabled(config, enabled));
 }
 
 export function setWarmingDuration(minutes: number) {
-  const layers = readConfigLayers(null);
-  const target = getJsonWriteTarget(layers, AGENT_SCOPE.USER);
-  const changed = writeWarmingDuration(target.config, minutes);
-  if (changed) writeConfig(target.config, target.path);
-  return { path: target.path, changed };
+  return updateUserConfig((config) => writeWarmingDuration(config, minutes));
 }
 
 export function setCompactionSettings(update: CompactionUpdate) {
-  const layers = readConfigLayers(null);
-  const target = getJsonWriteTarget(layers, AGENT_SCOPE.USER);
-  const changed = writeCompactionSettings(target.config, update);
-  if (changed) writeConfig(target.config, target.path);
-  return { path: target.path, changed };
+  return updateUserConfig((config) => writeCompactionSettings(config, update));
 }
 
 export function setExperimentalFlag(flag: ExperimentalConfigFlag, enabled: boolean) {
-  const layers = readConfigLayers(null);
-  const target = getJsonWriteTarget(layers, AGENT_SCOPE.USER);
-  const changed = writeExperimentalFlag(target.config, flag, enabled);
-  if (changed) writeConfig(target.config, target.path);
-  return { path: target.path, changed };
+  return updateUserConfig((config) => writeExperimentalFlag(config, flag, enabled));
 }
 
 export function getWebSearchSource(directory: string | null) {

@@ -12,13 +12,4 @@ describe('config mutation response helpers', () => {
       message: 'Agent saved.',
     });
   });
-
-  test('buildExternalManualRestartResponse asks for external restart', () => {
-    expect(buildExternalManualRestartResponse('Restart your server.')).toEqual({
-      success: true,
-      requiresReload: false,
-      requiresManualRestart: true,
-      message: 'Restart your server.',
-    });
-  });
 });

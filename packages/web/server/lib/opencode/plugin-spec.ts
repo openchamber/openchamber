@@ -1,15 +1,10 @@
 import path from 'path';
-import { isString } from '../shared/object-guards.js';
 
 export type ParsedNpmSpec = { name: string; version: string | null };
 export type MalformedSpec = { malformed: true; raw: string };
 export type ParsedPathSpec = { absolutePath: string };
 
-export function parseNpmSpec<Spec>(spec: Spec): ParsedNpmSpec | MalformedSpec {
-  if (!isString(spec)) {
-    return { malformed: true, raw: String(spec) };
-  }
-
+export function parseNpmSpec(spec: string): ParsedNpmSpec | MalformedSpec {
   if (spec.startsWith('@')) {
     const slashIdx = spec.indexOf('/');
     if (slashIdx < 2) return { malformed: true, raw: spec };

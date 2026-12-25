@@ -801,22 +801,16 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
     }
   };
 
-  const fetchSessionListPayload = async (upstreamPath: string, { req = null, signal = null, timeoutMs = SESSION_UPSTREAM_TIMEOUT_MS }: { req?: Request | null; signal?: AbortSignal | null; timeoutMs?: number } = {}) => {
-    const headers = req
-      ? {
-          ...normalizeForwardedDirectoryHeaders(collectForwardProxyHeaders(req.headers, getOpenCodeAuthHeaders())),
-          accept: 'application/json',
-          'accept-encoding': 'identity',
-        }
-      : {
-          Accept: 'application/json',
-          ...getOpenCodeAuthHeaders(),
-          'accept-encoding': 'identity',
-        };
+  const fetchSessionListPayload = async (upstreamPath: string, { req, signal = null }: { req: Request; signal?: AbortSignal | null }) => {
+    const headers = {
+      ...normalizeForwardedDirectoryHeaders(collectForwardProxyHeaders(req.headers, getOpenCodeAuthHeaders())),
+      accept: 'application/json',
+      'accept-encoding': 'identity',
+    };
     const upstream = await fetch(buildOpenCodeUrl(upstreamPath, ''), {
       method: 'GET',
       headers,
-      signal: signal ?? createUpstreamReadSignal({ timeoutMs }),
+      signal: signal ?? createUpstreamReadSignal({ timeoutMs: SESSION_UPSTREAM_TIMEOUT_MS }),
     });
     const contentType = upstream.headers.get('content-type') || 'application/json; charset=utf-8';
     const bodyText = await upstream.text();
@@ -993,9 +987,7 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
     });
   }
 
-  app.get('/api/session', (req, res, next) => {
-    return forwardSanitizedSessionListRequest(req, res, next);
-  });
+  app.get('/api/session', forwardSanitizedSessionListRequest);
 
   app.get('/api/session/active', async (req, res, next) => {
     if (!hiddenSessions) return next();

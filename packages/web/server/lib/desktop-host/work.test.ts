@@ -109,7 +109,7 @@ test('job events coalesce, and a missed completion only polls while a job is kno
 test('reconnect keeps work unknown until pending requests reconcile, and a blocked parent does not hide its child or job', async () => {
   const sessionID = 'ses_parent';
   let notify = () => {};
-  const sessions = createSessionRuntime({ writeSseEvent() {}, getNotificationClients: () => [], onWorkChanged: () => notify() });
+  const sessions = createSessionRuntime({ onWorkChanged: () => notify() });
   const pending = deferred<ReadonlyMap<string, OpenCodeRequests>>();
   const work = createDesktopWork({
     connected: () => true,

@@ -32,6 +32,7 @@ import {
   transferSession,
   type DeadlineRunner,
 } from './move.js';
+import { isProcessAlive } from '../shared/process-alive.js';
 
 const FILE_NAME = 'usage-history.json';
 const LOCK_NAME = 'usage-history.lock';
@@ -117,15 +118,6 @@ const usageChangeSchema = z.object({
     'session.moved',
   ]),
 });
-
-const isProcessAlive = (pid: number) => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (cause) {
-    return errorCode(cause) === 'EPERM';
-  }
-};
 
 export function createUsageHistoryRuntime({
   dataDir,

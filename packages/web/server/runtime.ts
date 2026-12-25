@@ -721,8 +721,7 @@ const updateSessionMetadataWith = async (sessionID: string, decide: MetadataDeci
 };
 
 const sessionRuntime = createSessionRuntime({
-  writeSseEvent, onWorkChanged: () => desktopWork.changed(),
-  getNotificationClients: () => uiNotificationClients,
+  onWorkChanged: () => desktopWork.changed(),
   broadcastEvent: broadcastGlobalUiEvent,
   readTurnStart: (sessionId) => createTurnStartReader({ buildOpenCodeUrl, getOpenCodeAuthHeaders }).readTurnStart(sessionId),
   buildOpenCodeUrl: (...args) => buildOpenCodeUrl(...args),
