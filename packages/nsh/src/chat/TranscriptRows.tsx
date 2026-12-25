@@ -87,23 +87,25 @@ export type RowSelection = { selected: boolean; toggle: (event?: PressEvent) => 
  * gutter's width minus a quarter rem, so it never moves the message it belongs to.
  */
 function SelectionMark(props: { kind: "prompt" | "answer"; selection?: () => RowSelection | null; showCheckbox?: () => boolean }) {
+  const selecting = computed(() => Boolean(props.selection?.()));
+  const checkboxShown = computed(() => props.showCheckbox?.() !== false);
+  const toggle = (event?: PressEvent) => untracked(() => props.selection?.())?.toggle(event);
   return () => {
-    const selection = props.selection?.() ?? null;
-    if (!selection) return null;
-    const cover = <View class="absolute inset-0 z-10 cursor-pointer" role="none" focusable={false} accessibilityElementsHidden onPress={selection.toggle} />;
-    if (props.showCheckbox?.() === false) return cover;
+    if (!selecting()) return null;
+    const cover = <View class="absolute inset-0 z-10 cursor-pointer" role="none" focusable={false} accessibilityElementsHidden onPress={toggle} />;
+    if (!checkboxShown()) return cover;
     return (
       <>
       {cover}
       <View class={`absolute -start-9 z-10 size-5 items-center justify-center ${props.kind === "prompt" ? "top-[15px]" : "top-[3px]"}`}>
         <Checkbox
-          checked={selection.selected}
-          onChange={() => selection.toggle()}
+          checked={props.selection?.()?.selected ?? false}
+          onChange={() => toggle()}
           ariaLabel={t(props.kind === "prompt" ? "chat.messageSelection.selectPrompt" : "chat.messageSelection.selectAnswer")}
           class="size-4 min-h-4 min-w-4"
           iconClass="scale-[1.2]"
         />
-        <View class="absolute inset-0 cursor-pointer" role="none" focusable={false} accessibilityElementsHidden onPress={selection.toggle} />
+        <View class="absolute inset-0 cursor-pointer" role="none" focusable={false} accessibilityElementsHidden onPress={toggle} />
       </View>
       </>
     );
