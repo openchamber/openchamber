@@ -17,6 +17,7 @@ import { Icon } from "./icon";
 import { KnowledgeMenu, KnowledgeRowContextMenu, type KnowledgeMenuItem } from "./knowledge-actions";
 import { KnowledgeComposer } from "./knowledge-composer";
 import { INSTANT_TOOLTIP, rowTooltip } from "./row-tooltip";
+import { TooltipView } from "./tooltip-hold";
 
 const ACTION = "size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40";
 const REVEAL = "opacity-0 group-hover/knowledge:opacity-100 group-focus-within/knowledge:opacity-100 focus-visible:opacity-100 aria-expanded:opacity-100";
@@ -257,7 +258,8 @@ export function TodosSection(props: TodosSectionProps) {
                 </View>
               ) : null}
               {plan() ? (
-                <View
+                <TooltipView
+                  closeOnLift
                   testID={rowID("plan")}
                   role="button"
                   onPress={() => { const planId = todo().planId; if (planId) props.onOpenPlan(planId); }}
@@ -265,7 +267,7 @@ export function TodosSection(props: TodosSectionProps) {
                   tooltip={rowTooltip(t("rightSidebar.contextNotesTodo.todo.openPlan"), INSTANT_TOOLTIP)}
                 >
                   <Text class={cx("truncate", MICRO)} style={{ writingDirection: "auto" }}>{plan()}</Text>
-                </View>
+                </TooltipView>
               ) : null}
             </View>
           )}
@@ -275,7 +277,8 @@ export function TodosSection(props: TodosSectionProps) {
               testID={rowID("send-menu")}
               contentClass="w-56"
               trigger={
-                <View
+                <TooltipView
+                  closeOnLift
                   testID={rowID("send")}
                   role="button"
                   disabled={props.sendingTodoId === todoId}
@@ -284,7 +287,7 @@ export function TodosSection(props: TodosSectionProps) {
                   class={cx(ACTION, reveal())}
                 >
                   <Icon name="send-plane" class="size-3.5" />
-                </View>
+                </TooltipView>
               }
             >
               <DropdownMenuItem testID={rowID("send-current")} label={t("rightSidebar.contextNotesTodo.todo.sendMenu.currentSession")} onSelect={() => props.onSendToCurrentSession(todo().text)} />

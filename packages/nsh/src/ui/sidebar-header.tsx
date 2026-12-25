@@ -17,7 +17,7 @@ import type { IconName } from "./icons";
 import { SearchInMenu } from "./search-in-menu";
 import { SearchStatusMark } from "./search-status-mark";
 import { SessionSearchInput } from "./session-search-input";
-import { TooltipContent, useWebHeaderTooltip } from "./tooltip";
+import { TooltipContent, TooltipView, useWebHeaderTooltip } from "./tooltip";
 
 export type ProjectSortOrder = "manual" | "a-z" | "z-a" | "date-added" | "recent";
 export type ListSessionGrouping = "project" | "time";
@@ -187,7 +187,7 @@ function DisplayModeMenu(props: { buttonClass: string; iconClass: string; testID
         if (open) hint.close();
       }}
       trigger={(
-        <View
+        <TooltipView
           testID={props.testID}
           role="button"
           accessibilityLabel={label()}
@@ -200,7 +200,7 @@ function DisplayModeMenu(props: { buttonClass: string; iconClass: string; testID
           )}
         >
           <Icon name="more" class={props.iconClass} />
-        </View>
+        </TooltipView>
       )}
     >
       {props.children}
@@ -218,7 +218,7 @@ function CustomizeSectionsButton(props: {
   const hint = useWebHeaderTooltip();
   const label = () => t("sessions.sidebar.sections.customize");
   return (
-    <View
+    <TooltipView
       testID={props.testID}
       role="button"
       accessibilityLabel={label()}
@@ -226,6 +226,7 @@ function CustomizeSectionsButton(props: {
       class={cx(props.buttonClass, IDLE_BUTTON_CLASS, props.expanded && "text-foreground")}
       onMouseEnter={hint.events.onMouseEnter}
       onMouseLeave={hint.events.onMouseLeave}
+      onTouchStart={hint.events.onTouchStart}
       onFocus={hint.events.onFocus}
       onBlur={hint.events.onBlur}
       tooltip={<TooltipContent side="bottom" sideOffset={4} open={hint.open()}><Text>{label()}</Text></TooltipContent>}
@@ -235,7 +236,7 @@ function CustomizeSectionsButton(props: {
       }}
     >
       <Icon name="list-settings" class={props.iconClass} />
-    </View>
+    </TooltipView>
   );
 }
 

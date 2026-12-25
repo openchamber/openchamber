@@ -74,4 +74,21 @@ describe("DraftPresetChips", () => {
       expect(add.x + add.width).toBeLessThanOrEqual(frame.x + frame.width + 1);
     }
   });
+
+  test("a finger held on the add button for 600 ms shows its hint, and lifting does not open the picker", async () => {
+    const app = await openUnit("draft-preset-chips", { platform: "ios", clock: {} });
+    const hint = `text:${t("chat.draftStarters.add")}`;
+    await app.dragAndHold("id:starters-wide-add", { x: 0 }, { hold: 500 });
+    expect(app.shows(hint)).toBe(false);
+    await app.clock?.runFor(150);
+    expect(app.shows(hint)).toBe(true);
+    await app.drop();
+    await app.clock?.runFor(1000);
+    expect(app.shows("id:starters-wide-add-dialog")).toBe(false);
+    expect(app.shows(hint)).toBe(true);
+    await app.clock?.runFor(1000);
+    expect(app.shows(hint)).toBe(false);
+    await app.press("id:starters-wide-add");
+    await app.waitFor("id:starters-wide-add-dialog");
+  });
 });

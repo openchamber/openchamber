@@ -15,7 +15,7 @@ import { t, translate } from "../lib/i18n";
 import { customColor, cx, tokenTextClass } from "./class-names";
 import { icons } from "./icons";
 import { plainToast as toast } from "./toast";
-import { TooltipContent } from "./tooltip";
+import { TooltipContent, TooltipView } from "./tooltip";
 import { WorkStatusCollapsibleSection, WorkStatusRow, WorkStatusValue } from "./work-status-primitives";
 import { WorkStatusTouch } from "./work-status-touch";
 
@@ -70,7 +70,7 @@ function IconButton(props: {
   onPress: () => void;
 }) {
   return (
-    <View
+    <TooltipView
       testID={props.testID}
       role="button"
       focusable
@@ -82,7 +82,7 @@ function IconButton(props: {
       class={props.class}
     >
       <Image src={iconSources.get(props.icon)} accessibilityElementsHidden class={cx(props.glyph ?? GLYPH, props.iconClass)} />
-    </View>
+    </TooltipView>
   );
 }
 

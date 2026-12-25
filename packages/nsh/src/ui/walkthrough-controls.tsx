@@ -22,7 +22,7 @@ import type { IconName } from "./icons";
 import { ModelSelector } from "./model-selector";
 import { Spinner } from "./spinner";
 import { toast } from "./toast";
-import { TooltipContent } from "./tooltip";
+import { TooltipContent, TooltipView } from "./tooltip";
 
 type ControlSize = "default" | "mobile";
 
@@ -97,7 +97,7 @@ export function WalkthroughLanguagePicker(props: {
   const open = signal(false);
   const part = (name: string) => (props.testID ? `${props.testID}-${name}` : undefined);
   return (
-    <View class={cx("min-w-0 flex-row", props.class)} tooltip={bottomTip(t("walkthrough.language.selectorAria"))}>
+    <TooltipView class={cx("min-w-0 flex-row", props.class)} tooltip={bottomTip(t("walkthrough.language.selectorAria"))}>
       <DropdownMenu
         testID={part("menu")}
         open={open()}
@@ -132,7 +132,7 @@ export function WalkthroughLanguagePicker(props: {
           ))}
         </DropdownMenuRadioGroup>
       </DropdownMenu>
-    </View>
+    </TooltipView>
   );
 }
 
@@ -165,7 +165,7 @@ export function WalkthroughGenerateButton(props: {
   return () => {
     if (props.review.isGenerating) {
       return (
-        <View class="flex-row" tooltip={bottomTip(t("contextTooltips.walkthrough.stop"))}>
+        <TooltipView class="flex-row" tooltip={bottomTip(t("contextTooltips.walkthrough.stop"))}>
           <Button
             testID={props.testID}
             variant="outline"
@@ -180,12 +180,12 @@ export function WalkthroughGenerateButton(props: {
             <Icon name="stop" class="size-3.5" />
             <Text class={props.labelClass}>{t("walkthrough.action.cancel")}</Text>
           </Button>
-        </View>
+        </TooltipView>
       );
     }
     const text = props.hasView ? t("walkthrough.action.regenerate") : t("walkthrough.action.generate");
     return (
-      <View
+      <TooltipView
         class={cx("flex-row", props.class)}
         tooltip={bottomTip(props.hasView ? t("contextTooltips.walkthrough.regenerate") : t("contextTooltips.walkthrough.generate"))}
       >
@@ -204,7 +204,7 @@ export function WalkthroughGenerateButton(props: {
           <Icon name={props.hasView ? "refresh" : "route"} class="size-3.5" />
           <Text class={props.labelClass}>{text}</Text>
         </Button>
-      </View>
+      </TooltipView>
     );
   };
 }
@@ -220,7 +220,7 @@ export function WalkthroughStepMenu(props: {
   return () => {
     if (props.view.stops.length === 0) return null;
     return (
-      <View class="shrink-0 flex-row" tooltip={bottomTip(t("walkthrough.toc.jumpAria"))}>
+      <TooltipView class="shrink-0 flex-row" tooltip={bottomTip(t("walkthrough.toc.jumpAria"))}>
         <DropdownMenu
           testID={part("menu")}
           open={open()}
@@ -255,7 +255,7 @@ export function WalkthroughStepMenu(props: {
             ))}
           </DropdownMenuRadioGroup>
         </DropdownMenu>
-      </View>
+      </TooltipView>
     );
   };
 }
@@ -304,7 +304,7 @@ export function WalkthroughBanners(props: {
           <Banner testID={part("missing")} tone="info">
             <Icon name="information" class="size-4 shrink-0 text-status-info" />
             <Text class={cx(META, "min-w-0 shrink text-foreground")}>{missingText}</Text>
-            <View class="ms-auto shrink-0 flex-row" tooltip={topTip(t("contextTooltips.walkthrough.generateRequested"))}>
+            <TooltipView class="ms-auto shrink-0 flex-row" tooltip={topTip(t("contextTooltips.walkthrough.generateRequested"))}>
               <Button
                 testID={part("missing-generate")}
                 variant="ghost"
@@ -313,7 +313,7 @@ export function WalkthroughBanners(props: {
                 onPress={() => review.handleGenerate(false)}
                 label={t("walkthrough.action.generate")}
               />
-            </View>
+            </TooltipView>
           </Banner>
         ) : null}
         {review.regenerateBlocked ? (
@@ -331,7 +331,7 @@ export function WalkthroughBanners(props: {
             <Icon name="error-warning" class="size-4 shrink-0 text-status-warning" />
             <Text class={cx(META, "min-w-0 shrink text-foreground")}>{t("walkthrough.stale.banner", { count: view.staleStopCount })}</Text>
             {!review.generateDisabled ? (
-              <View class="ms-auto shrink-0 flex-row" tooltip={topTip(t("contextTooltips.walkthrough.regenerateStale"))}>
+              <TooltipView class="ms-auto shrink-0 flex-row" tooltip={topTip(t("contextTooltips.walkthrough.regenerateStale"))}>
                 <Button
                   testID={part("stale-regenerate")}
                   variant="ghost"
@@ -340,7 +340,7 @@ export function WalkthroughBanners(props: {
                   onPress={() => review.handleGenerate(true)}
                   label={t("walkthrough.action.regenerate")}
                 />
-              </View>
+              </TooltipView>
             ) : null}
           </Banner>
         ) : null}
@@ -402,7 +402,7 @@ export function WalkthroughExportMenu(props: {
   return () => {
     if (!exportOffered(props.review)) return null;
     return (
-      <View class={cx("shrink-0 flex-row", props.class)} tooltip={bottomTip(t("walkthrough.export.menuAria"))}>
+      <TooltipView class={cx("shrink-0 flex-row", props.class)} tooltip={bottomTip(t("walkthrough.export.menuAria"))}>
         <DropdownMenu
           testID={part("menu")}
           align="end"
@@ -423,7 +423,7 @@ export function WalkthroughExportMenu(props: {
             </DropdownMenuItem>
           ))}
         </DropdownMenu>
-      </View>
+      </TooltipView>
     );
   };
 }

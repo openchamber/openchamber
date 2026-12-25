@@ -13,6 +13,7 @@ import { FileTypeIcon } from "./file-type-icon";
 import { FOCUS_FILL } from "./focus";
 import { Icon } from "./icon";
 import { rowTooltip } from "./row-tooltip";
+import { TooltipView } from "./tooltip-hold";
 
 const ROW_CLASS = "group relative h-[26px] flex-row items-center text-[12.5px] leading-[18px]";
 const ROW_END_CLASSNAME = "justify-end pe-2";
@@ -38,7 +39,8 @@ export type ChangesTreeRowActions = {
 
 function LaneButton(props: { label: string; tooltip: string; onPress: () => void; disabled?: boolean; testID?: string; children: JSX.Element }) {
   return (
-    <View
+    <TooltipView
+      closeOnLift
       testID={props.testID}
       role="button"
       accessibilityLabel={props.label}
@@ -49,7 +51,7 @@ function LaneButton(props: { label: string; tooltip: string; onPress: () => void
       class={`size-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground disabled:opacity-50 ${FOCUS_FILL}`}
     >
       {props.children}
-    </View>
+    </TooltipView>
   );
 }
 

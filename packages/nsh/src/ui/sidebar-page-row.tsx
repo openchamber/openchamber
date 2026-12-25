@@ -6,7 +6,7 @@ import { resolveGuestIconName } from "@/lib/guests/icon";
 import { TooltipLabelWithShortcut } from "./action-toolbar/action-toolbar";
 import { cx } from "./class-names";
 import { GuestIcon } from "./guest-rail-icon";
-import { TooltipContent } from "./tooltip";
+import { TooltipContent, TooltipView } from "./tooltip";
 
 export type SidebarPage = {
   id: string;
@@ -29,7 +29,7 @@ export function SidebarPageRow(props: SidebarPageRowProps) {
     const { page } = props;
     const shortcut = page.shortcut ? props.shortcutLabel ?? "" : "";
     return (
-      <View
+      <TooltipView
         testID={props.testID}
         role="button"
         focusable
@@ -60,7 +60,7 @@ export function SidebarPageRow(props: SidebarPageRowProps) {
         >
           {page.label}
         </Text>
-      </View>
+      </TooltipView>
     );
   };
 }

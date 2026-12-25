@@ -13,6 +13,7 @@ import { Icon } from "./icon";
 import { ReferenceComments } from "./reference-comments";
 import type { ReferenceThreadActions, ScopedCommentActions } from "./reference-comments";
 import { rowTooltip } from "./row-tooltip";
+import { TooltipView } from "./tooltip";
 
 export type CommentAttachments = {
   onAttach: (comment: ReferenceCommentItem) => void;
@@ -155,7 +156,7 @@ export function ReferenceCommentsSection(props: ReferenceCommentsSectionProps) {
           </Text>
         ) : null}
         {showAttachAll() ? (
-          <View
+          <TooltipView
             testID={testID("attach-all")}
             role="button"
             onPress={() => props.attachments?.onAttachAll(visibleComments())}
@@ -164,7 +165,7 @@ export function ReferenceCommentsSection(props: ReferenceCommentsSectionProps) {
           >
             <Icon name="attachment-2" class="size-3.5" />
             <Text>{t("gitView.pr.comments.addAll")}</Text>
-          </View>
+          </TooltipView>
         ) : null}
       </View>
       {threadsUnavailable() ? <Text testID={testID("threads-unavailable")} class={`text-muted-foreground ${META}`}>{t("review.threadsUnavailable")}</Text> : null}

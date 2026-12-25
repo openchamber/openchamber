@@ -1,4 +1,4 @@
-import { platform, Text, untracked, View, windowSize } from "nsh";
+import { Text, untracked, View, windowSize } from "nsh";
 
 import type { GitRemote } from "@/lib/api/types";
 
@@ -7,9 +7,8 @@ import { NumberFormat } from "../lib/i18n/intl";
 import { Button } from "./button";
 import { DropdownMenu, DropdownMenuItem, DropdownMenuSeparator } from "./dropdown-menu/dropdown-menu";
 import { Icon } from "./icon";
-import { longPressTooltip } from "./row-tooltip";
 import { Spinner } from "./spinner";
-import { Tooltip, TooltipContent, useKeyboardHint } from "./tooltip";
+import { Tooltip, TooltipContent, TooltipView, useKeyboardHint } from "./tooltip";
 import { TooltipPressable } from "./tooltip-hold";
 
 type SyncAction = "fetch" | "pull" | "sync" | "publish" | null;
@@ -41,7 +40,6 @@ export type SyncActionsProps = {
 
 const CONTROL_STATE = "hover:bg-interactive-hover focus-visible:bg-interactive-hover disabled:opacity-50 disabled:hover:bg-transparent transition-colors";
 const MENU_ICON = "size-4 text-muted-foreground";
-const TOUCH = platform.idiom === "phone" || platform.idiom === "pad";
 const COUNT = new NumberFormat("en", { useGrouping: false });
 const ignorePress = () => undefined;
 
@@ -102,27 +100,23 @@ export function SyncActions(props: SyncActionsProps) {
     else props.onChooseSyncTargets();
   };
 
-  const primaryTouchHint = longPressTooltip();
-  const moreTouchHint = longPressTooltip();
   const primaryHint = useKeyboardHint();
   const moreHint = useKeyboardHint();
 
   return (
     <View testID={props.testID} class="self-start flex-row items-center overflow-hidden rounded-[7px] border border-oc-edge bg-surface-elevated antialiased">
-      <View
+      <TooltipView
         testID={id("primary-tooltip-trigger")}
         focusable={reasonFocusable()}
         accessibilityDescription={reasonFocusable() ? hint() : undefined}
         {...primaryHint.events}
-        onLongPress={TOUCH ? primaryTouchHint.onLongPress : undefined}
-        delayLongPress={600}
         tooltip={
-          <TooltipContent testID={id("primary-tooltip")} sideOffset={8} open={primaryTouchHint.open() ?? primaryHint.open()}>
+          <TooltipContent testID={id("primary-tooltip")} sideOffset={8} open={primaryHint.open()}>
             <Text>{hint()}</Text>
           </TooltipContent>
         }
       >
-        <View
+        <TooltipPressable
           testID={id("primary")}
           role="button"
           disabled={primaryDisabled()}
@@ -134,31 +128,29 @@ export function SyncActions(props: SyncActionsProps) {
           {primaryText() ? (
             <Text testID={id("label")} class={`whitespace-nowrap ${counts() ? "tabular-nums" : ""}`}>{primaryText()}</Text>
           ) : null}
-        </View>
-      </View>
+        </TooltipPressable>
+      </TooltipView>
 
       <DropdownMenu
         align="end"
         defaultOpen={props.defaultMenuOpen}
         contentClass={`w-[${Math.min(360, Math.max(128, windowSize().width - 32))}px] max-h-[320px]`}
         trigger={
-          <View
+          <TooltipView
             testID={id("more")}
             role="button"
             disabled={moreDisabled()}
             accessibilityLabel={moreLabel()}
             {...moreHint.events}
-            onLongPress={TOUCH ? moreTouchHint.onLongPress : undefined}
-            delayLongPress={600}
             tooltip={
-              <TooltipContent delay={100} testID={id("more-tooltip")} side="bottom" sideOffset={6} open={moreTouchHint.open() ?? moreHint.open()}>
+              <TooltipContent delay={100} testID={id("more-tooltip")} side="bottom" sideOffset={6} open={moreHint.open()}>
                 <Text>{moreLabel()}</Text>
               </TooltipContent>
             }
             class={`h-7 w-6 items-center justify-center border-s border-interactive-border text-muted-foreground hover:text-foreground disabled:hover:text-muted-foreground max-[1025px]:pointer-coarse:h-9 max-[1025px]:pointer-coarse:w-9 max-[1025px]:pointer-coarse:min-w-9 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${CONTROL_STATE}`}
           >
             <Icon name="arrow-down-s" />
-          </View>
+          </TooltipView>
         }
       >
         <DropdownMenuItem testID={id("push")} disabled={pushDisabled()} onSelect={() => props.onPublish()}>

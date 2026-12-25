@@ -17,7 +17,7 @@ import { Icon } from "./icon";
 import { Input } from "./input/input";
 import { ProviderLogo } from "./provider-logo";
 import { SessionTimelineRowBody } from "./session-timeline-row-body";
-import { TooltipContent } from "./tooltip";
+import { TooltipContent, TooltipView } from "./tooltip";
 
 const MAX_LOGOS = 4;
 
@@ -280,7 +280,7 @@ export function RunSidebarRow(props: RunSidebarRowProps) {
             )}
           >
             <If when={work().sessionWorkEnabled}>
-              <View
+              <TooltipView
                 testID={id("work")}
                 role="button"
                 class={cx(actionButtonClass(), work().inWork && "text-status-success hover:text-status-success")}
@@ -290,7 +290,7 @@ export function RunSidebarRow(props: RunSidebarRowProps) {
                 tooltip={<TooltipContent side="top" sideOffset={6} delay={400}><Text>{workLabel()}</Text></TooltipContent>}
               >
                 <Icon name={work().inWork ? "check" : "eye"} class={props.alwaysShowActions ? "h-4 w-4" : work().inWork ? "h-3 w-3" : "h-2.5 w-2.5"} />
-              </View>
+              </TooltipView>
             </If>
             <DropdownMenu
               testID={id("menu")}

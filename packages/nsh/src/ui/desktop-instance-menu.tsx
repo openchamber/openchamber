@@ -8,7 +8,7 @@ import { t } from "../lib/i18n";
 import { DesktopHostSwitcherDialog } from "./desktop-host-switcher";
 import { DropdownMenu } from "./dropdown-menu/dropdown-menu";
 import { Icon } from "./icon";
-import { TooltipContent } from "./tooltip";
+import { TooltipContent, TooltipView } from "./tooltip";
 import { UpdateDialog, type UpdateMessage } from "./update-dialog";
 
 export type DesktopInstance = { label: string; isLocal: boolean };
@@ -147,7 +147,7 @@ function DesktopInstanceMenuContent(props: DesktopInstanceMenuProps) {
         align="end"
         contentClass="w-[27rem] max-w-full p-0"
         trigger={(
-          <View
+          <TooltipView
             testID={props.testID}
             role="button"
             focusable
@@ -161,7 +161,7 @@ function DesktopInstanceMenuContent(props: DesktopInstanceMenuProps) {
           >
             <Icon name="server" class="h-4 w-4 shrink-0" />
             <Text class="truncate text-[13.5px] leading-[20px]">{currentLabel()}</Text>
-          </View>
+          </TooltipView>
         )}
       >
         {!isLocal() ? (

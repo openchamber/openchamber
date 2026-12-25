@@ -31,6 +31,23 @@ describe("DraftBranchPicker", () => {
     });
   }
 
+  test("a finger held on the closed picker shows its hint, and lifting does not open it", async () => {
+    const app = await openUnit("draft-branch-picker", { platform: "ios", clock: {} });
+    const state = draftBranchPickerStates.find(({ id }) => id !== OPEN)!;
+    const picker = `id:${state.id}`;
+    const hint = `text:${state.selectedBranchLabel ?? t("chat.chatInput.branch")}`;
+    await app.keyboard.press("escape");
+    await app.clock?.runFor(500);
+    const shown = app.count(hint);
+    await app.dragAndHold(picker, { x: 0 }, { hold: 650 });
+    expect(app.count(hint)).toBe(shown + 1);
+    await app.drop();
+    await app.clock?.runFor(300);
+    expect(app.accessibility(picker)?.expanded).toBe(false);
+    await app.clock?.runFor(1700);
+    expect(app.count(hint)).toBe(shown);
+  });
+
   test("shows React's texts", async () => {
     const app = await openUnit("draft-branch-picker");
     const texts = app.texts();

@@ -32,7 +32,7 @@ import { DiffViewIcon } from "./diff-icon";
 import { DropdownMenu, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem } from "./dropdown-menu/dropdown-menu";
 import { Icon } from "./icon";
 import type { IconName } from "./icon";
-import { TooltipContent } from "./tooltip";
+import { TooltipContent, TooltipView } from "./tooltip";
 
 export type SourceBoardProject = { id: string; path: string };
 
@@ -119,12 +119,12 @@ function ActionButton(props: {
   testID?: string;
 }) {
   return () => (
-    <View tooltip={withTooltip(props.tooltip)}>
+    <TooltipView tooltip={withTooltip(props.tooltip)}>
       <Button testID={props.testID} size="sm" variant="outline" onPress={props.onPress} disabled={props.busy === true || props.disabled === true}>
         <Icon name={props.busy ? "loader-4" : props.icon} class={props.busy ? "size-3.5 animate-spin motion-reduce:animate-none" : "size-3.5"} />
         <Text>{props.label}</Text>
       </Button>
-    </View>
+    </TooltipView>
   );
 }
 
@@ -372,7 +372,7 @@ export function SourceBoardActions(props: SourceBoardActionsProps) {
             </>
           ) : openPull && !openPull.draft && mergeMethod ? (
             <View class="shrink-0 flex-row items-center">
-              <View tooltip={withTooltip(t(submits ? "contextTooltips.tracker.submitTo" : "contextTooltips.tracker.mergeInto", { branch: openPull.base }))}>
+              <TooltipView tooltip={withTooltip(t(submits ? "contextTooltips.tracker.submitTo" : "contextTooltips.tracker.mergeInto", { branch: openPull.base }))}>
                 <Button
                   testID={id("merge")}
                   size="sm"
@@ -384,7 +384,7 @@ export function SourceBoardActions(props: SourceBoardActionsProps) {
                   <Icon name={busy === "merge" ? "loader-4" : "git-merge"} class={busy === "merge" ? "size-3.5 animate-spin motion-reduce:animate-none" : "size-3.5"} />
                   <Text>{t(MERGE_METHOD_LABELS[mergeMethod])}</Text>
                 </Button>
-              </View>
+              </TooltipView>
               {mergeMethods.length > 1 ? (
                 <DropdownMenu
                   testID={id("merge-methods")}
@@ -393,7 +393,7 @@ export function SourceBoardActions(props: SourceBoardActionsProps) {
                   align="start"
                   contentClass="w-56"
                   trigger={
-                    <View tooltip={withTooltip(t("contextTooltips.tracker.chooseMergeMethod"))}>
+                    <TooltipView tooltip={withTooltip(t("contextTooltips.tracker.chooseMergeMethod"))}>
                       <Button
                         testID={id("merge-method")}
                         size="sm"
@@ -404,7 +404,7 @@ export function SourceBoardActions(props: SourceBoardActionsProps) {
                       >
                         <Icon name="arrow-down-s" class="size-3.5" />
                       </Button>
-                    </View>
+                    </TooltipView>
                   }
                 >
                   <DropdownMenuRadioGroup value={mergeMethod} onValueChange={chooseMergeMethod}>
@@ -455,13 +455,13 @@ export function SourceBoardActions(props: SourceBoardActionsProps) {
             align="end"
             contentClass="w-64"
             trigger={
-              <View tooltip={<TooltipContent sideOffset={6}>{t("contextTooltips.tracker.chooseAttachTarget")}</TooltipContent>}>
+              <TooltipView tooltip={<TooltipContent sideOffset={6}>{t("contextTooltips.tracker.chooseAttachTarget")}</TooltipContent>}>
                 <Button testID={id("attach")} size="sm" variant="default" class="shrink-0">
                   <Icon name="attachment-2" class="size-3.5" />
                   <Text>{t("sourceBoard.actions.attach")}</Text>
                   <Icon name="arrow-down-s" class="size-3.5 opacity-70" />
                 </Button>
-              </View>
+              </TooltipView>
             }
           >
             {sessionId ? (
@@ -532,7 +532,7 @@ export function SourceBoardPullLinks(props: SourceBoardPullLinksProps) {
     if (props.diffServing === "not-served") return null;
     return (
       <View testID={props.testID} class="flex-row items-center gap-1">
-        <View
+        <TooltipView
           testID={id("changes")}
           role="button"
           focusable
@@ -543,9 +543,9 @@ export function SourceBoardPullLinks(props: SourceBoardPullLinksProps) {
           <DiffViewIcon class="size-3.5" />
           <Text>{t("sourceBoard.actions.changes")}</Text>
           <Icon name="external-link" class="size-3.5" />
-        </View>
+        </TooltipView>
         {props.mobile ? null : (
-          <View
+          <TooltipView
             testID={id("walkthrough")}
             role="button"
             focusable
@@ -556,7 +556,7 @@ export function SourceBoardPullLinks(props: SourceBoardPullLinksProps) {
             <Icon name="route" class="size-3.5 text-status-info" />
             <Text>{t("walkthrough.action.open")}</Text>
             <Icon name="external-link" class="size-3.5" />
-          </View>
+          </TooltipView>
         )}
       </View>
     );

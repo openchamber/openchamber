@@ -8,7 +8,7 @@ import { FOCUS_FILL } from "./focus";
 import { givenProps } from "./given-props";
 import { KeepsFieldFocus } from "./keep-field-focus";
 import { focusOnPress, noteButtonBlur, noteButtonFocus } from "./press-focus";
-import { takesTooltipPress } from "./tooltip-hold";
+import { AttachedHold, takesTooltipPress, useAttachedHold } from "./tooltip-hold";
 
 export type ButtonProps = {
   variant?: ButtonVariant;
@@ -90,6 +90,7 @@ export function Button(props: ButtonProps) {
   const keepsFieldFocus = KeepsFieldFocus();
   const preferFocus = dialogPreferredFocus();
   const icon = createButtonIconSlot();
+  const hold = "tooltip" in props ? useAttachedHold() : null;
   const size = () => props.size ?? "default";
   const variant = () => props.variant ?? "default";
   const classes = () =>
@@ -114,8 +115,13 @@ export function Button(props: ButtonProps) {
     onPressDown: () => (props.onPress && !keepsFieldFocus && props.focusable !== false ? pressDown : undefined),
     onPress: () => (props.onPress ? press : undefined),
     onMouseLeave: () => props.onMouseLeave,
+    delayLongPress: () => hold?.delay(),
+    onTouchStartCapture: () => hold?.events.onTouchStartCapture,
+    onTouchMoveCapture: () => hold?.events.onTouchMoveCapture,
+    onTouchEndCapture: () => hold?.events.onTouchEndCapture,
+    onTouchCancelCapture: () => hold?.events.onTouchCancelCapture,
   });
-  return (
+  const body = () => (
     <View
       ref={(node) => {
         view = node;
@@ -135,4 +141,5 @@ export function Button(props: ButtonProps) {
       </ButtonIconSlotProvider>
     </View>
   );
+  return hold ? <AttachedHold.Provider value={hold.slot}>{body}</AttachedHold.Provider> : body();
 }

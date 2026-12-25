@@ -34,7 +34,7 @@ import { ProviderIcon } from "./provider-icon";
 import { SpaceApplyButton } from "./space-apply-button";
 import { SyncActions } from "./sync-actions";
 import { toolbarFit } from "./toolbar-fit";
-import { TooltipContent, useWebHeaderTooltip } from "./tooltip";
+import { TooltipContent, TooltipView, useWebHeaderTooltip } from "./tooltip";
 import { WorktreeBranchDisplay } from "./worktree-branch-display";
 
 const PANEL_FIT_STEPS = 5;
@@ -155,7 +155,7 @@ export function IdentityDropdown(props: IdentityDropdownProps) {
     );
   };
   return (
-    <View class="min-w-0 flex-row" tooltip={tip(tooltipText())}>
+    <TooltipView class="min-w-0 flex-row" tooltip={tip(tooltipText())}>
       <DropdownMenu
         testID={part("menu")}
         align={props.menuAlign ?? "end"}
@@ -210,7 +210,7 @@ export function IdentityDropdown(props: IdentityDropdownProps) {
           </DropdownMenuItem>
         </If>
       </DropdownMenu>
-    </View>
+    </TooltipView>
   );
 }
 
@@ -223,7 +223,7 @@ function UpstreamStatusPill(props: { comparison: NonNullable<GitStatus["upstream
       ? t("gitView.header.upstreamTooltipTracking", { target, tracking: props.trackingBranch })
       : t("gitView.header.upstreamTooltip", { target });
     return (
-      <View
+      <TooltipView
         testID={props.testID}
         tooltip={tip(tooltipText, { delay: 1000 })}
         class="h-7 max-w-full flex-row items-center gap-1.5 rounded-md border border-interactive-border bg-surface-elevated px-2 text-[12px] leading-[17px] text-muted-foreground"
@@ -238,7 +238,7 @@ function UpstreamStatusPill(props: { comparison: NonNullable<GitStatus["upstream
             {comparison.behind > 0 ? <Text class="tabular-nums text-status-warning">{`↓${comparison.behind}`}</Text> : null}
           </View>
         )}
-      </View>
+      </TooltipView>
     );
   };
 }
@@ -337,7 +337,7 @@ export function GitHeader(props: GitHeaderProps) {
   const repositoryViews = () => (
     <View class="shrink-0 flex-row items-center gap-1">
       <If when={hasWorkflowItems() || hasReviewItems() || repositoryLink() !== null}>
-        <View class="flex-row" tooltip={tip(t("gitView.header.repositoryViews"))}>
+        <TooltipView class="flex-row" tooltip={tip(t("gitView.header.repositoryViews"))}>
           <DropdownMenu
             testID={part("repository-menu")}
             align="end"
@@ -392,7 +392,7 @@ export function GitHeader(props: GitHeaderProps) {
               )}
             </If>
           </DropdownMenu>
-        </View>
+        </TooltipView>
       </If>
     </View>
   );
@@ -417,7 +417,7 @@ export function GitHeader(props: GitHeaderProps) {
         </Button>
       </If>
       <If when={Boolean(props.onOpenWalkthrough)}>
-        <View class="shrink-0 flex-row" tooltip={tip(t("contextTooltips.diff.walkthrough"), { side: "bottom", sideOffset: 6 })}>
+        <TooltipView class="shrink-0 flex-row" tooltip={tip(t("contextTooltips.diff.walkthrough"), { side: "bottom", sideOffset: 6 })}>
           <Button
             testID={part("walkthrough")}
             variant="outline"
@@ -429,7 +429,7 @@ export function GitHeader(props: GitHeaderProps) {
             <Icon name="route" class="size-4" />
             <If when={!compactReviewActions()}><Text class="text-[13.5px] leading-[20px]">{t("walkthrough.action.open")}</Text></If>
           </Button>
-        </View>
+        </TooltipView>
       </If>
     </If>
   );
@@ -455,7 +455,7 @@ export function GitHeader(props: GitHeaderProps) {
     <If when={shownPullRequest()}>
       {(shown) => (
         <View class="shrink-0">
-          <View
+          <TooltipView
             class="flex-row"
             tooltip={tip(translate(changeRequestCopy("gitView.header.openPullRequest", pullRequestDescriptor().terminology.changeRequest)))}
           >
@@ -470,7 +470,7 @@ export function GitHeader(props: GitHeaderProps) {
               </If>
               <If when={shown().checks}>{(checks) => <View accessibilityElementsHidden class={cx("h-1.5 w-1.5 rounded-full", checks())} />}</If>
             </Button>
-          </View>
+          </TooltipView>
         </View>
       )}
     </If>

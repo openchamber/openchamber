@@ -17,6 +17,7 @@ import { ProviderLogo } from "./provider-logo";
 import { rem } from "./root-size";
 import { rowTooltip } from "./row-tooltip";
 import { TurnChangedFilePills } from "./turn-changed-file-pills";
+import { TooltipView } from "./tooltip";
 
 const ACTION_GROUP_CLASS =
   "shrink-0 flex-row items-center gap-1.5 pointer-events-none opacity-0 transition-opacity duration-150 group-hover/message:pointer-events-auto group-hover/message:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100";
@@ -166,7 +167,8 @@ export function AssistantTurnFooterFactsRow(props: AssistantTurnFooterFactsRowPr
           );
         }}
         {props.durationText ? (
-          <View
+          <TooltipView
+            closeOnLift
             testID={part("duration")}
             class="shrink-0 flex-row items-center gap-1.5 ps-1.5"
             onLayout={({ bounds }) => durationWidth.set(bounds.size.width)}
@@ -174,7 +176,7 @@ export function AssistantTurnFooterFactsRow(props: AssistantTurnFooterFactsRowPr
           >
             {props.modelName || props.agentName ? separator() : null}
             <Text class="whitespace-nowrap tabular-nums">{props.durationText}</Text>
-          </View>
+          </TooltipView>
         ) : null}
       </View>
       <View class="shrink-0 flex-row items-center ps-3" onLayout={({ bounds }) => actionsWidth.set(bounds.size.width)}>

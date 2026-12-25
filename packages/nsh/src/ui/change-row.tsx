@@ -11,7 +11,7 @@ import { FileTypeIcon } from "./file-type-icon";
 import { Icon } from "./icon";
 import { rowTooltip } from "./row-tooltip";
 import { Tooltip, TooltipContent } from "./tooltip";
-import { TooltipPressable } from "./tooltip-hold";
+import { TooltipPressable, TooltipView } from "./tooltip-hold";
 
 export type ChangeStatsProps = {
   insertions: number;
@@ -79,7 +79,8 @@ export function ChangeRow(props: ChangeRowProps) {
   });
 
   const actionButton = () => (
-    <View
+    <TooltipView
+      closeOnLift
       testID={part("action")}
       role="button"
       onPress={() => props.onAction()}
@@ -88,7 +89,7 @@ export function ChangeRow(props: ChangeRowProps) {
       class={`${BUTTON} ${isMobile() ? "size-9" : "size-5"} focus-visible:ring-interactive-focus-ring`}
     >
       <Text class={`${isMobile() ? PHONE_TEXT : "text-[12px] leading-[17px]"} font-semibold`}>{props.actionSymbol}</Text>
-    </View>
+    </TooltipView>
   );
 
   const statsLabel = () => (

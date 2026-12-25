@@ -13,7 +13,7 @@ import { ContentLoadingState, ContentState } from "./content-state";
 import { FileTypeIcon } from "./file-type-icon";
 import { Icon } from "./icon";
 import { ScrollableOverlay } from "./scrollable-overlay";
-import { TooltipContent } from "./tooltip";
+import { TooltipContent, TooltipView } from "./tooltip";
 
 const MAX_ENTRY_BYTES = 25 * 1024 * 1024;
 const MAX_TEXT_CHARS = 2_000_000;
@@ -131,14 +131,14 @@ export function ArchiveArtifact(props: ArchiveArtifactProps) {
       <ContentState
         title={current.entry.name}
         actions={(
-          <View tooltip={<TooltipContent><Text>{t("contextTooltips.files.downloadCopy")}</Text></TooltipContent>}>
+          <TooltipView tooltip={<TooltipContent><Text>{t("contextTooltips.files.downloadCopy")}</Text></TooltipContent>}>
             <Button
               variant="outline"
               size="sm"
               label={t("filesView.editor.saveFile")}
               onPress={() => props.downloadEntry?.(current.entry.name.split("/").pop() ?? current.entry.name, current.url)}
             />
-          </View>
+          </TooltipView>
         )}
       />
     );
@@ -165,7 +165,7 @@ export function ArchiveArtifact(props: ArchiveArtifactProps) {
         <ArtifactMetaBar
           items={[t("filesView.artifact.archive.files", { count: entries.length }), formatArtifactSize(props.sizeBytes), opened()?.entry.name ?? ""]}
           actions={opened() ? (
-            <View tooltip={<TooltipContent><Text>{t("filesView.artifact.archive.back")}</Text></TooltipContent>}>
+            <TooltipView tooltip={<TooltipContent><Text>{t("filesView.artifact.archive.back")}</Text></TooltipContent>}>
               <Button
                 testID={id("back")}
                 variant="ghost"
@@ -175,7 +175,7 @@ export function ArchiveArtifact(props: ArchiveArtifactProps) {
               >
                 <Icon name="arrow-left" class="size-4" />
               </Button>
-            </View>
+            </TooltipView>
           ) : props.actions}
         />
         {() => (tooLarge() ? (

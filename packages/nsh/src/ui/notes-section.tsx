@@ -18,7 +18,9 @@ import { KnowledgeSplit } from "./knowledge-split";
 import { SimpleMarkdownRenderer } from "./markdown-renderer";
 import { normalizeNoteValue, NoteEditor } from "./note-editor";
 import { createNoteSyntaxParser } from "./note-editor.syntax";
+import { INSTANT_TOOLTIP, rowTooltip } from "./row-tooltip";
 import { toast } from "./toast";
+import { TooltipView } from "./tooltip-hold";
 
 export type NotesSectionProps = {
   projectRef: ProjectRef;
@@ -72,17 +74,18 @@ function NoteMeta(props: { note: ProjectNote; pinned: boolean; openSession?: Ope
     return (
       <View class={`min-w-0 flex-row flex-wrap items-center gap-x-1.5 text-muted-foreground ${phoneSurface() ? "text-[16px] leading-[23px]" : "text-[12px] leading-[17px]"}`}>
         {source && origin && props.openSession ? (
-          <View
+          <TooltipView
+            closeOnLift
             role="button"
             focusable
             testID={sub(props.testID, "source")}
             accessibilityLabel={openLabel()}
-            tooltip={<Text>{openLabel()}</Text>}
+            tooltip={rowTooltip(openLabel(), INSTANT_TOOLTIP)}
             class={`justify-center text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring ${phoneSurface() ? "min-h-9 min-w-9" : ""}`}
             onPress={() => { void props.openSession?.(origin.sessionId, origin.messageId ?? null); }}
           >
             <Text class="underline decoration-dotted underline-offset-2">{source}</Text>
-          </View>
+          </TooltipView>
         ) : source ? <Text>{source}</Text> : null}
         {source ? <Text accessibilityElementsHidden>·</Text> : null}
         <Text>{formatDate(props.note.updatedAt || props.note.createdAt)}</Text>

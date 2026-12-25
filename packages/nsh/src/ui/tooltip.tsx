@@ -8,15 +8,12 @@ import { closeLingeringHints, createApartHint } from "./hint-reach";
 import type { ApartHint, HintReach } from "./hint-reach";
 import { InputEscapeAction } from "./input/input";
 import { closeHintOnEscape } from "./tooltip-escape";
-import { liftTooltipHold } from "./tooltip-hold";
+import { AttachedHold, LONG_PRESS_CLOSE_DELAY, LONG_PRESS_DELAY, touchHold } from "./tooltip-hold";
 import type { TooltipSide } from "./tooltip.states";
 
-export { TooltipPressable } from "./tooltip-hold";
+export { TooltipPressable, TooltipView } from "./tooltip-hold";
 
 export const TOOLTIP_DELAY = 300;
-const LONG_PRESS_DELAY = 600;
-const LONG_PRESS_CLOSE_DELAY = 1600;
-const LONG_PRESS_MOVE_TOLERANCE = 10;
 
 export type TooltipContentProps = {
   side?: TooltipSide;
@@ -61,7 +58,9 @@ export function TooltipContent(props: TooltipContentProps & { readOpen?: () => b
   const blocked = () => tooltipBlockedByMenu(scope);
   const surface = () => props.surface ?? "label";
   const dismissed = signal(false);
-  const controlled = () => props.readOpen?.() ?? props.open;
+  const hold = AttachedHold();
+  if (hold) cleanup(hold.attach(() => !blocked() && !props.disabled));
+  const controlled = () => (hold?.open() ? true : props.readOpen?.() ?? props.open);
   const closeDialog = InputEscapeAction();
   const reported = signal(false);
   const change = (open: boolean) => {
@@ -190,6 +189,7 @@ export function useWebHeaderTooltip() {
         if (!menuOpen()) timer = setTimeout(() => open.set(true), TOOLTIP_DELAY);
       },
       onMouseLeave: close,
+      onTouchStart: close,
       onFocus: () => {
         if (!menuOpen() && inputModality() === "keyboard") open.set(true);
       },
@@ -219,52 +219,6 @@ export function useTooltipTrigger(props: TooltipProps) {
         {props.content}
       </TooltipContent>
     ),
-  };
-}
-
-function touchHold(controlled: () => boolean) {
-  const open = signal(false);
-  let start: { x: number; y: number } | undefined;
-  let holdTimer: ReturnType<typeof setTimeout> | undefined;
-  let closeTimer: ReturnType<typeof setTimeout> | undefined;
-  let held = false;
-  cleanup(() => {
-    clearTimeout(holdTimer);
-    clearTimeout(closeTimer);
-  });
-  const end = () => {
-    clearTimeout(holdTimer);
-    start = undefined;
-    if (!held) return;
-    held = false;
-    liftTooltipHold();
-    clearTimeout(closeTimer);
-    closeTimer = setTimeout(() => open.set(false), LONG_PRESS_CLOSE_DELAY);
-  };
-  return {
-    open,
-    events: {
-      onTouchStartCapture: (event: GestureResponderEvent) => {
-        if (event.pointerType !== "touch" && event.pointerType !== "pen") return;
-        clearTimeout(holdTimer);
-        clearTimeout(closeTimer);
-        open.set(false);
-        start = { x: event.pageX, y: event.pageY };
-        holdTimer = setTimeout(() => {
-          if (controlled()) return;
-          held = true;
-          open.set(true);
-        }, LONG_PRESS_DELAY);
-      },
-      onTouchMoveCapture: (event: GestureResponderEvent) => {
-        if (!start) return;
-        if (Math.abs(event.pageX - start.x) <= LONG_PRESS_MOVE_TOLERANCE && Math.abs(event.pageY - start.y) <= LONG_PRESS_MOVE_TOLERANCE) return;
-        clearTimeout(holdTimer);
-        start = undefined;
-      },
-      onTouchEndCapture: end,
-      onTouchCancelCapture: end,
-    },
   };
 }
 

@@ -12,7 +12,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "./dialog/dialo
 import { StarterPickerList, type OverflowActions } from "./draft-starter-picker-list";
 import { Icon } from "./icon";
 import { icons } from "./icons";
-import { TooltipContent } from "./tooltip";
+import { TooltipContent, TooltipPressable, TooltipView } from "./tooltip";
 
 export type DraftPresetChipsProps = {
   onSubmit: (starter: ResolvedStarter) => void;
@@ -157,7 +157,7 @@ function DraftPresetChipsContent(props: DraftPresetChipsProps) {
           class={cx("group relative shrink-0 pb-0.5 max-[1025px]:pointer-coarse:pb-0", offset() && "z-10 opacity-60", hidden() && "pointer-events-none absolute opacity-0")}
           style={offset() ? { transform: [{ translateX: offset()?.dx ?? 0 }, { translateY: offset()?.dy ?? 0 }] } : undefined}
         >
-          <View
+          <TooltipView
             testID={part(`chip-${index}-run`)}
             role="button"
             focusable={!hidden()}
@@ -168,9 +168,9 @@ function DraftPresetChipsContent(props: DraftPresetChipsProps) {
           >
             <Image src={iconSources.get(item.icon)} accessibilityElementsHidden class="size-4 shrink-0 tint-current" />
             <Text class="whitespace-nowrap">{item.label}</Text>
-          </View>
+          </TooltipView>
           {toggleShared && !hideRemove ? (
-            <View
+            <TooltipView
               testID={part(`chip-${index}-share`)}
               role="button"
               accessibilityLabel={t(item.shared ? "chat.draftStarters.makePersonal" : "chat.draftStarters.share")}
@@ -179,10 +179,10 @@ function DraftPresetChipsContent(props: DraftPresetChipsProps) {
               class={cx(CORNER_CLASS, "-start-1.5")}
             >
               <Icon name={item.shared ? "user" : "team"} class="h-2.5 w-2.5" />
-            </View>
+            </TooltipView>
           ) : null}
           {hideRemove || item.shared || !remove ? null : (
-            <View
+            <TooltipView
               testID={part(`chip-${index}-remove`)}
               role="button"
               accessibilityLabel={t("chat.draftStarters.remove")}
@@ -191,19 +191,19 @@ function DraftPresetChipsContent(props: DraftPresetChipsProps) {
               class={cx(CORNER_CLASS, "-end-1.5")}
             >
               <Icon name="close" class="h-2.5 w-2.5" />
-            </View>
+            </TooltipView>
           )}
         </View>
       );
     };
 
     const addPicker = (
-      <View
+      <TooltipView
         onLayout={({ bounds }) => addWidth.set(bounds.size.width)}
         class="shrink-0 flex-row"
         tooltip={tip(t("chat.draftStarters.add"))}
       >
-        <View
+        <TooltipPressable
           testID={part("add")}
           role="button"
           focusable
@@ -215,7 +215,7 @@ function DraftPresetChipsContent(props: DraftPresetChipsProps) {
           class={CHIP_CLASS}
         >
           <Icon name="add" class="size-4 shrink-0" />
-        </View>
+        </TooltipPressable>
         <Dialog open={addOpen()} onOpenChange={(next) => {
           addOpen.set(next);
           if (next) starters.ensureLoaded();
@@ -248,7 +248,7 @@ function DraftPresetChipsContent(props: DraftPresetChipsProps) {
             />
           </DialogContent>
         </Dialog>
-      </View>
+      </TooltipView>
     );
 
     const trash = (

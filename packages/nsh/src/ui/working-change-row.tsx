@@ -11,7 +11,7 @@ import { MultiFileDiffEntry } from "./multi-file-diff-entry";
 import type { MultiFileDiffEntryProps } from "./multi-file-diff-entry";
 import { rowTooltip } from "./row-tooltip";
 import { Tooltip } from "./tooltip";
-import { TooltipPressable } from "./tooltip-hold";
+import { TooltipPressable, TooltipView } from "./tooltip-hold";
 import { t } from "../lib/i18n";
 import { typography } from "./typography";
 
@@ -26,10 +26,10 @@ export function StageActionButton(props: {
   testID?: string;
 }) {
   return (
-    <View testID={props.testID} role="button" accessibilityLabel={props.label}
+    <TooltipView closeOnLift testID={props.testID} role="button" accessibilityLabel={props.label}
       onPress={props.onClick} tooltip={rowTooltip(<Text>{props.tooltip}</Text>)} class={`${ACTION_CLASS} hover:text-foreground`}>
       <Icon name={props.symbol === "+" ? "add" : "subtract"} class="size-3.5" />
-    </View>
+    </TooltipView>
   );
 }
 

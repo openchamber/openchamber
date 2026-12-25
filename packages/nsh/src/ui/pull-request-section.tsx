@@ -37,7 +37,7 @@ import type { SourceControlAccountControlProps } from "./source-control-account-
 import { Spinner } from "./spinner";
 import { Textarea } from "./textarea";
 import { toast } from "./toast";
-import { TooltipContent } from "./tooltip";
+import { TooltipContent, TooltipView } from "./tooltip";
 import { useBranchPush } from "./use-branch-push";
 import type { BranchPushDeps } from "./use-branch-push";
 
@@ -137,7 +137,7 @@ function checkColor(state: string) {
 }
 
 function Hint(props: { label: string; children: JSX.Element }) {
-  return <View tooltip={<TooltipContent sideOffset={8}>{props.label}</TooltipContent>}>{props.children}</View>;
+  return <TooltipView tooltip={<TooltipContent sideOffset={8}>{props.label}</TooltipContent>}>{props.children}</TooltipView>;
 }
 
 type ScopeProps = { input: PullRequestSectionProps; directory: string; branch: string; scope: string };

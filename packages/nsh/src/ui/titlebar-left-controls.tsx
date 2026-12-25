@@ -11,8 +11,7 @@ import { TooltipLabelWithShortcut } from "./action-toolbar/action-toolbar";
 import { cx } from "./class-names";
 import { Icon } from "./icon";
 import type { IconName } from "./icon";
-import { Tooltip, TooltipContent, useWebHeaderTooltip } from "./tooltip";
-import { TooltipPressable } from "./tooltip-hold";
+import { Tooltip, TooltipContent, TooltipView, useWebHeaderTooltip } from "./tooltip";
 import { WindowsWindowControls } from "./windows-window-controls";
 
 export type DesktopWindowControlsLayout = {
@@ -53,7 +52,7 @@ function TitlebarButton(props: {
   const webSidebarAction = platform.os === "web" && props.sidebarAction;
   const tooltipID = props.sidebarAction ? part(props.testID, "tooltip") : undefined;
   const button = () => (
-    <TooltipPressable
+    <TooltipView
       testID={props.testID}
       role="button"
       accessibilityLabel={props.label}
@@ -70,7 +69,7 @@ function TitlebarButton(props: {
       class={cx(ICON_BUTTON_CLASS, props.class)}
     >
       <Icon name={props.icon} class="size-4" />
-    </TooltipPressable>
+    </TooltipView>
   );
   return webSidebarAction ? button() : (
     <Tooltip content={props.tooltip} triggerClass="shrink-0" testID={tooltipID}>{button()}</Tooltip>

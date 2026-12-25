@@ -34,7 +34,7 @@ import { SpaceStatusLines, SpaceStatusMark } from "./space-status";
 import { Spinner } from "./spinner";
 import { StateIcon } from "./state-icon";
 import { TakeOverWorktreeItem } from "./take-over-worktree-item";
-import { TooltipContent } from "./tooltip";
+import { TooltipContent, TooltipView } from "./tooltip";
 
 export type WorktreeWork = ReturnType<typeof useWorktreeWork>;
 
@@ -366,7 +366,7 @@ export function WorktreeWorkRow(props: WorktreeWorkRowProps) {
       </>
     );
 
-    const tooltip = (
+    const tooltip = () => (
       <TooltipContent side="right" sideOffset={8} class="max-w-xs">
         <View class="min-w-44 flex-col gap-1.5 text-[12px] leading-[16px]">
           <Text class="min-w-0 truncate font-medium text-foreground">{title ?? label}</Text>
@@ -413,7 +413,7 @@ export function WorktreeWorkRow(props: WorktreeWorkRowProps) {
         )}
       >
         {workAction ? (
-          <View
+          <TooltipView
             testID={sub(props.testID, "track")}
             role="button"
             focusable
@@ -424,10 +424,10 @@ export function WorktreeWorkRow(props: WorktreeWorkRowProps) {
             tooltip={<TooltipContent side="top" sideOffset={6} delay={400}><Text>{inWork ? t("sessions.sidebar.session.work.markDone") : t("sessions.sidebar.session.work.track")}</Text></TooltipContent>}
           >
             <Icon name={inWork ? "check" : "eye"} class={inWork ? (always ? "h-4 w-4" : "h-3 w-3") : actionIconClass} />
-          </View>
+          </TooltipView>
         ) : null}
         {shiftArchive() ? (
-          <View
+          <TooltipView
             testID={sub(props.testID, "archive")}
             role="button"
             focusable
@@ -438,9 +438,9 @@ export function WorktreeWorkRow(props: WorktreeWorkRowProps) {
             tooltip={<TooltipContent side="top" sideOffset={6} delay={400}><Text>{t("sessions.sidebar.work.menu.archive")}</Text></TooltipContent>}
           >
             <Icon name="archive" class={always ? "h-4 w-4" : "h-3 w-3"} />
-          </View>
+          </TooltipView>
         ) : canNewChat ? (
-          <View
+          <TooltipView
             testID={sub(props.testID, "new-chat")}
             role="button"
             focusable
@@ -450,7 +450,7 @@ export function WorktreeWorkRow(props: WorktreeWorkRowProps) {
             tooltip={<TooltipContent side="top" sideOffset={6} delay={400}><Text>{t("sessions.sidebar.project.actions.newDraftSession")}</Text></TooltipContent>}
           >
             <Icon name="add" class={always ? "h-4 w-4" : "h-3 w-3"} />
-          </View>
+          </TooltipView>
         ) : null}
         <DropdownMenu
           testID={sub(props.testID, "menu")}
@@ -498,7 +498,7 @@ export function WorktreeWorkRow(props: WorktreeWorkRowProps) {
               {props.detailed ? null : slot}
               {!props.detailed && markedMachine && expandable && always ? <View class="size-3.5 shrink-0 items-center justify-center">{machineMark("h-3.5 w-3.5")}</View> : null}
               {!props.detailed && markedMachine ? <View class="size-3.5 shrink-0 items-center justify-center">{workMark("h-3.5 w-3.5")}</View> : null}
-              <View
+              <TooltipView
                 ref={(node) => { openButton = node; }}
                 testID={sub(props.testID, "open")}
                 role="button"
@@ -508,7 +508,7 @@ export function WorktreeWorkRow(props: WorktreeWorkRowProps) {
                   openWork(event.modifiers.alt === true);
                   if (event.clickCount === 2) startRename();
                 }}
-                tooltip={tooltip}
+                tooltip={tooltip()}
                 class="relative h-5 min-w-0 flex-1 flex-row items-center gap-1"
               >
                 {titleNode}
@@ -527,7 +527,7 @@ export function WorktreeWorkRow(props: WorktreeWorkRowProps) {
                   {stateMark ? <View>{stateMark}</View> : null}
                   {durationSessionId ? <SessionActivityDuration sessionId={durationSessionId} running={Boolean(runningSessionId)} className="text-[12px] leading-[17px]" /> : null}
                 </View>
-              </View>
+              </TooltipView>
             </View>
             {props.detailed ? (
               <View class="h-4 w-full min-w-0 flex-row items-center gap-1">

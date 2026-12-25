@@ -30,7 +30,7 @@ import { LiveAnnouncement } from "./live-announcement";
 import { ProviderLogo } from "./provider-logo";
 import { SettingsChipGroup } from "./settings-section";
 import { Spinner } from "./spinner";
-import { TooltipContent } from "./tooltip";
+import { TooltipContent, TooltipView } from "./tooltip";
 import { Section } from "./usage-stats-section";
 
 const GLOBAL_PROJECT_KEY = "global";
@@ -340,7 +340,7 @@ function HistoryGroupList(props: {
               ) : null}
             </View>
             {hint ? (
-              <View
+              <TooltipView
                 testID={rowID ? `${rowID}-hint` : undefined}
                 focusable
                 accessibilityHint={hint}
@@ -353,7 +353,7 @@ function HistoryGroupList(props: {
               >
                 {value}
                 <Icon name="information" class="size-3.5 text-muted-foreground" />
-              </View>
+              </TooltipView>
             ) : (
               <View class="ms-auto flex-row items-center">{value}</View>
             )}

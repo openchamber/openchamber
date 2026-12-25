@@ -18,7 +18,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Icon } from "./icon";
 import { rowTooltip } from "./row-tooltip";
 import { ScrollableOverlay } from "./scrollable-overlay";
-import { TooltipContent } from "./tooltip";
+import { TooltipContent, TooltipView } from "./tooltip";
 
 type ChangedFile = GitStatus["files"][number];
 
@@ -317,7 +317,8 @@ export function ChangesPanel(props: ChangesPanelProps) {
         </View>
         <View class={cx("shrink-0 flex-row items-center gap-2 transition-opacity", !isDirectoryReverting && !props.isMobile && "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100")}>
           {canRevert && !props.isMobile ? (
-            <View
+            <TooltipView
+              closeOnLift
               role="button"
               accessibilityLabel={t("gitView.changes.revertDirectoryAria", { path: directory.path })}
               disabled={isDirectoryReverting}
@@ -326,9 +327,10 @@ export function ChangesPanel(props: ChangesPanelProps) {
               onPress={() => askRevertDirectory(group, directory, directoryPaths)}
             >
               <Icon name={isDirectoryReverting ? "loader-4" : "arrow-go-back"} class={cx("size-3.5", isDirectoryReverting && "animate-spin")} />
-            </View>
+            </TooltipView>
           ) : null}
-          <View
+          <TooltipView
+            closeOnLift
             role="button"
             accessibilityLabel={t(group.actionSymbol === "+" ? "gitView.changes.stageDirectoryAria" : "gitView.changes.unstageDirectoryAria", { path: directory.path })}
             class="size-5 shrink-0 items-center justify-center rounded text-[12px] leading-[17px] font-semibold text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-interactive-focus-ring"
@@ -336,7 +338,7 @@ export function ChangesPanel(props: ChangesPanelProps) {
             onPress={() => group.onActionAll(directoryPaths)}
           >
             <Text>{group.actionSymbol}</Text>
-          </View>
+          </TooltipView>
         </View>
       </View>
     );
@@ -347,7 +349,7 @@ export function ChangesPanel(props: ChangesPanelProps) {
     if (row.type === "revert-all") {
       return (
         <View class={cx("flex-row justify-end py-2", ROW_PADDING_CLASSNAME)}>
-          <View tooltip={<TooltipContent sideOffset={8}><Text>{t("contextTooltips.git.discardAll")}</Text></TooltipContent>}>
+          <TooltipView tooltip={<TooltipContent sideOffset={8}><Text>{t("contextTooltips.git.discardAll")}</Text></TooltipContent>}>
             <Button
               testID={id("revert-all")}
               variant="ghost"
@@ -361,7 +363,7 @@ export function ChangesPanel(props: ChangesPanelProps) {
                 {props.revertIn ? t("gitView.repositories.revertAllIn", { name: props.revertIn.label }) : t("gitView.changes.revertAll")}
               </Text>
             </Button>
-          </View>
+          </TooltipView>
         </View>
       );
     }

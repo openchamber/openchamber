@@ -7,7 +7,7 @@ import { sameJson } from "../state/same-json";
 import { memo } from "../state/bind";
 import { currentIntlLocale, t } from "../lib/i18n";
 import { formatNumberToLocaleString } from "../lib/i18n/intl";
-import { TooltipContent } from "./tooltip";
+import { TooltipContent, TooltipView } from "./tooltip";
 import { WorkStatusCollapsibleSection, WorkStatusRow, WorkStatusValue } from "./work-status-primitives";
 
 export type { CompletedTurnStats };
@@ -35,7 +35,7 @@ type TelemetryRowProps = {
 
 function TelemetryRow(props: TelemetryRowProps) {
   return (
-    <View
+    <TooltipView
       testID={props.testID}
       focusable
       class="min-w-0 rounded-md focus-visible:ring-2 focus-visible:ring-ring"
@@ -48,7 +48,7 @@ function TelemetryRow(props: TelemetryRowProps) {
       }
     >
       <WorkStatusRow label={props.label} value={props.value} />
-    </View>
+    </TooltipView>
   );
 }
 

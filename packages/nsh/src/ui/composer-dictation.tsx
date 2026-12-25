@@ -6,7 +6,7 @@ import { DictationWaveform } from "./dictation-waveform";
 import { Icon } from "./icon";
 import type { IconName } from "./icons";
 import { ScrollableOverlay } from "./scrollable-overlay";
-import { Tooltip, TooltipContent } from "./tooltip";
+import { Tooltip, TooltipContent, TooltipView } from "./tooltip";
 import { TooltipPressable } from "./tooltip-hold";
 import { t } from "../lib/i18n";
 
@@ -263,7 +263,7 @@ export function ComposerDictation(props: ComposerDictationProps) {
   };
 
   const FooterButton = (button: { id: string; label: string; icon: IconName; iconClass: string; class?: string; onPress: () => void }) => (
-    <View
+    <TooltipView
       testID={partID(button.id)}
       role="button"
       accessibilityLabel={button.label}
@@ -273,7 +273,7 @@ export function ComposerDictation(props: ComposerDictationProps) {
       class={`${props.footerIconButtonClass} ${button.class ?? ""}`}
     >
       <Icon name={button.icon} class={button.iconClass} />
-    </View>
+    </TooltipView>
   );
 
   const trigger = () => (

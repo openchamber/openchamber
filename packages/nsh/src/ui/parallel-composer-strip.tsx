@@ -18,7 +18,7 @@ import type { BranchSelectorProps } from "./multirun-branch-selector";
 import { ProviderLogo } from "./provider-logo";
 import { SettingsRadioGroup, SettingsRadioOption } from "./settings-section";
 import { Textarea } from "./textarea";
-import { TooltipContent } from "./tooltip";
+import { TooltipContent, TooltipPressable, TooltipView } from "./tooltip";
 
 type Project = { id: string; path: string };
 type SpaceTarget = ReturnType<typeof useActiveSpaceTarget>;
@@ -253,7 +253,7 @@ export function ParallelComposerStrip(props: ParallelComposerStripProps) {
                     selected ? "border-interactive-border-hover bg-interactive-selection/40 text-foreground" : "border-transparent text-muted-foreground hover:text-foreground",
                   )}
                 >
-                  <View
+                  <TooltipView
                     testID={part(`variant-${index}-tab`)}
                     role="tab"
                     focusable
@@ -266,8 +266,8 @@ export function ParallelComposerStrip(props: ParallelComposerStripProps) {
                     <Text class="text-muted-foreground">
                       {runs === 1 ? t("chat.parallel.variant.runsSingle", { count: runs }) : t("chat.parallel.variant.runsPlural", { count: runs })}
                     </Text>
-                  </View>
-                  <View
+                  </TooltipView>
+                  <TooltipView
                     testID={part(`variant-${index}-remove`)}
                     role="button"
                     accessibilityLabel={t("chat.parallel.variant.removeAria", { variant: variant.id })}
@@ -276,11 +276,11 @@ export function ParallelComposerStrip(props: ParallelComposerStripProps) {
                     class="size-4 items-center justify-center rounded text-muted-foreground hover:text-foreground"
                   >
                     <Icon name="close" class="size-3" />
-                  </View>
+                  </TooltipView>
                 </View>
               );
             })}
-            <View class="flex-row" tooltip={tip(t("chat.parallel.settings.addVariant"))}>
+            <TooltipView class="flex-row" tooltip={tip(t("chat.parallel.settings.addVariant"))}>
               <Button
                 testID={part("add-variant")}
                 variant="ghost"
@@ -291,7 +291,7 @@ export function ParallelComposerStrip(props: ParallelComposerStripProps) {
               >
                 <Icon name="add" class="size-3.5" />
               </Button>
-            </View>
+            </TooltipView>
           </View>
         ) : null}
 
@@ -313,7 +313,7 @@ export function ParallelComposerStrip(props: ParallelComposerStripProps) {
                   tooltip={t("contextTooltips.panel.chooseEffort")}
                 />
                 {model.count > 1 ? <Text class="font-semibold text-primary-base">{`×${model.count}`}</Text> : null}
-                <View
+                <TooltipView
                   testID={part(`model-${index}-increment`)}
                   role="button"
                   accessibilityLabel={t("chat.parallel.models.increment", { model: name })}
@@ -322,8 +322,8 @@ export function ParallelComposerStrip(props: ParallelComposerStripProps) {
                   class="size-4 items-center justify-center rounded text-muted-foreground hover:text-foreground"
                 >
                   <Icon name="add" class="size-3" />
-                </View>
-                <View
+                </TooltipView>
+                <TooltipView
                   testID={part(`model-${index}-decrement`)}
                   role="button"
                   accessibilityLabel={t("chat.parallel.models.decrement", { model: name })}
@@ -332,7 +332,7 @@ export function ParallelComposerStrip(props: ParallelComposerStripProps) {
                   class="size-4 items-center justify-center rounded text-muted-foreground hover:text-foreground"
                 >
                   <Icon name="close" class="size-3" />
-                </View>
+                </TooltipView>
               </View>
             );
           })}
@@ -352,8 +352,8 @@ export function ParallelComposerStrip(props: ParallelComposerStripProps) {
             triggerIcon={<Icon name="add" class="size-3.5" />}
           />
           <View class="flex-1" />
-          <View class="min-w-0 shrink flex-row" tooltip={tip(t("contextTooltips.chat.parallelSettings"))}>
-            <View
+          <TooltipView class="min-w-0 shrink flex-row" tooltip={tip(t("contextTooltips.chat.parallelSettings"))}>
+            <TooltipPressable
               testID={part("settings")}
               role="button"
               focusable
@@ -363,9 +363,9 @@ export function ParallelComposerStrip(props: ParallelComposerStripProps) {
             >
               {state.fuse ? <FusionIcon class="size-3.5 text-primary-base" /> : <Icon name="settings-3" />}
               <Text class="min-w-0 shrink truncate">{summary}</Text>
-            </View>
-          </View>
-          <View class="flex-row" tooltip={tip(t("chat.parallel.exit"))}>
+            </TooltipPressable>
+          </TooltipView>
+          <TooltipView class="flex-row" tooltip={tip(t("chat.parallel.exit"))}>
             <Button
               testID={part("exit")}
               variant="ghost"
@@ -376,7 +376,7 @@ export function ParallelComposerStrip(props: ParallelComposerStripProps) {
             >
               <Icon name="close" class="size-3.5" />
             </Button>
-          </View>
+          </TooltipView>
         </View>
 
         <LaunchSettingsDialog

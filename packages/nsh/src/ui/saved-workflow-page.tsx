@@ -16,6 +16,7 @@ import type { IconName } from "./icon";
 import { rowTooltip } from "./row-tooltip";
 import { SavedWorkflowTriggers } from "./saved-workflows-view";
 import { ScrollableOverlay } from "./scrollable-overlay";
+import { TooltipView } from "./tooltip";
 
 export type WorkflowRunLook = { icon: IconName; color?: string; labelKey: I18nKey };
 
@@ -145,12 +146,12 @@ export function SavedWorkflowPage(props: SavedWorkflowPageProps) {
           <Text class={`min-w-0 truncate font-medium text-foreground ${META}`}>{props.workflow.name}</Text>
           {props.wide ? <Text class={`shrink-0 text-muted-foreground ${MICRO}`}>{t("workflows.panel.savedPage.kind")}</Text> : null}
           <View class="min-w-0 flex-1" />
-          <View class="shrink-0" tooltip={rowTooltip(t("workflows.panel.savedPage.editTooltip"), { side: "bottom" })}>
+          <TooltipView class="shrink-0" tooltip={rowTooltip(t("workflows.panel.savedPage.editTooltip"), { side: "bottom" })}>
             <Button testID={testID("edit")} size="sm" variant="ghost" onPress={props.onEdit} accessibilityLabel={t("workflows.panel.savedPage.edit")}>
               <Icon name="edit" class="size-3.5" />
               {props.wide ? <Text>{t("workflows.panel.savedPage.edit")}</Text> : null}
             </Button>
-          </View>
+          </TooltipView>
           <Button testID={testID("run")} size="sm" variant="outline" disabled={Boolean(props.workflow.error)} onPress={props.onRun} accessibilityLabel={t("workflows.panel.saved.confirmAction")}>
             <Icon name="play" class="size-3.5" />
             <Text>{t("workflows.panel.saved.confirmAction")}</Text>

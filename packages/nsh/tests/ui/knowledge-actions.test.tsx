@@ -59,6 +59,20 @@ describe("KnowledgeActions", () => {
     expect(probeCount(app, "toggle:knowledge-actions-pin-pinned")).toBe(0);
   });
 
+  test("a finger held on the pin presses nothing, and one held on the more button opens the menu on lifting", async () => {
+    const app = await openUnit("knowledge-actions", { platform: "ios", clock: {} });
+    const pinned = () => app.accessibility("id:knowledge-actions-pin")?.pressed;
+    const before = pinned();
+    await app.dragAndHold("id:knowledge-actions-pin", { x: 0 }, { hold: 650 });
+    await app.drop();
+    await app.clock?.runFor(300);
+    expect(pinned()).toBe(before);
+    await app.dragAndHold("id:knowledge-actions-menu", { x: 0 }, { hold: 650 });
+    expect(app.shows("id:knowledge-actions-menu-item-delete")).toBe(false);
+    await app.drop();
+    await app.waitFor("id:knowledge-actions-menu-item-delete");
+  });
+
   test("the more button opens the menu with every item, and an item selects once", async () => {
     const app = await openUnit("knowledge-actions");
     const trigger = app.accessibility("id:knowledge-actions-menu");

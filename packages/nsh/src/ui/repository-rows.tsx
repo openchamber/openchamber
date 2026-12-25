@@ -8,7 +8,7 @@ import { Button } from "./button";
 import { cx } from "./class-names";
 import { FileTreeChevron } from "./file-tree-row-parts";
 import { Icon } from "./icon";
-import { TooltipContent } from "./tooltip";
+import { TooltipContent, TooltipView } from "./tooltip";
 
 export type RepositoryListing = {
   shown: readonly ProjectRepository[];
@@ -142,7 +142,8 @@ export function RepositoryRow(props: RepositoryRowProps) {
           )}
         </View>
         {onStageAll ? (
-          <View
+          <TooltipView
+            closeOnLift
             testID={part(props.testID, "stage-all")}
             role="button"
             focusable
@@ -155,7 +156,7 @@ export function RepositoryRow(props: RepositoryRowProps) {
             )}
           >
             <Icon name="add" class="size-3.5" />
-          </View>
+          </TooltipView>
         ) : null}
       </View>
     );

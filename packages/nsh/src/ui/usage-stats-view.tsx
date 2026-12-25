@@ -45,7 +45,7 @@ import { ProviderLogo } from "./provider-logo";
 import { ScrollableOverlay } from "./scrollable-overlay";
 import { Select } from "./select";
 import { SettingsChipGroup, settingsChipClassName } from "./settings-section";
-import { TooltipContent } from "./tooltip";
+import { TooltipContent, TooltipView } from "./tooltip";
 import { UsageHistorySection } from "./usage-history-section";
 import type { UsageHistorySectionProps } from "./usage-history-section";
 import { Section } from "./usage-stats-section";
@@ -544,7 +544,7 @@ export function UsageStatsContent(props: UsageStatsContentProps) {
                   {t(entry.error ? "usageStats.refresh.failed" : "usageStats.refresh.updated", { time: formatUpdated(entry.fetchedAt) })}
                 </Text>
               ) : null}
-              <View tooltip={<TooltipContent side="bottom" sideOffset={4}>{t("usageStats.refresh.action")}</TooltipContent>}>
+              <TooltipView tooltip={<TooltipContent side="bottom" sideOffset={4}>{t("usageStats.refresh.action")}</TooltipContent>}>
                 <Button
                   testID={id("refresh")}
                   variant="ghost"
@@ -556,7 +556,7 @@ export function UsageStatsContent(props: UsageStatsContentProps) {
                 >
                   <Icon name="refresh" class={cx("size-4", loading && "animate-spin motion-reduce:animate-none")} />
                 </Button>
-              </View>
+              </TooltipView>
             </View>
           </View>
 

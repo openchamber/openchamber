@@ -31,6 +31,7 @@ import { ToolRowBody } from "./tool-row-body";
 import { ROW_ICON_BUTTON_CLASS, ROW_ICON_HIT_SLOP, toolRowText } from "./tool-row-text";
 import { ToolDuration } from "./tool-duration";
 import { rowTooltip } from "./row-tooltip";
+import { TooltipView } from "./tooltip-hold";
 import { t } from "../lib/i18n";
 import { typography } from "./typography";
 
@@ -206,12 +207,12 @@ export function ToolPartContent(props: ToolPartContentProps) {
           {summary.writeLineCount ? <DiffCount added={summary.writeLineCount} removed={0} hideZero class={phoneSurface() ? toolRowText() : typography("meta")} /> : null}
         </View>
         {props.header?.stop ? (
-          <View tooltip={rowTooltip(<Text>{props.header.stop.ariaLabel}</Text>)}>
+          <TooltipView closeOnLift tooltip={rowTooltip(<Text>{props.header.stop.ariaLabel}</Text>)}>
             <Button testID={part("stop")} variant="ghost" size="xs" accessibilityLabel={props.header.stop.ariaLabel}
               onPress={props.header.stop.onStop} class="-my-0.5 shrink-0 flex-row text-status-error hover:text-status-error">
               <Icon name="stop" class="size-3" /><Text>{t("chat.toolPart.background.stopLabel")}</Text>
             </Button>
-          </View>
+          </TooltipView>
         ) : null}
         {headerActions() ? <View class="-my-0.5 shrink-0 flex-row items-center gap-1 opacity-0 transition-opacity group-hover/tool:opacity-100 group-focus-within/tool:opacity-100 pointer-coarse:opacity-100">{headerActions()}</View> : null}
       </View>
@@ -236,11 +237,11 @@ export function ToolPartContent(props: ToolPartContentProps) {
               <View class={`min-w-0 flex-1 flex-row items-center ${props.openQuickTarget || props.subagentSessionId ? "gap-1" : "gap-2"}`}>
                 {heading()}
                 {props.openQuickTarget ? (
-                  <View testID={part("quick-open")} role="button" accessibilityLabel={t("chat.toolPart.openFile")}
+                  <TooltipView closeOnLift testID={part("quick-open")} role="button" accessibilityLabel={t("chat.toolPart.openFile")}
                     onPress={props.openQuickTarget} tooltip={rowTooltip(<Text>{t("chat.toolPart.openFile")}</Text>)}
                     class={ROW_ICON_BUTTON_CLASS} hitSlop={ROW_ICON_HIT_SLOP}>
                     <Icon name="external-link" class="size-3" />
-                  </View>
+                  </TooltipView>
                 ) : null}
                 {props.subagentSessionId ? <OpenSubtaskButton sessionId={props.subagentSessionId} agent={subagentAgent(state().input)} openSubtask={props.openSubtask} isMobile={props.isMobile} /> : null}
               </View>

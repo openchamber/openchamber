@@ -51,6 +51,18 @@ describe("DiffViewOptionsMenu", () => {
     });
   }
 
+  test("a finger held on the options button shows its hint, and lifting opens the menu", async () => {
+    const app = await openUnit("diff-view-options-menu", { platform: "ios", clock: {} });
+    const [{ id }] = diffViewOptionsMenuStates;
+    await app.dragAndHold(`id:${id}`, { x: 0 }, { hold: 500 });
+    expect(app.shows(`id:${id}-tooltip`)).toBe(false);
+    await app.clock?.runFor(150);
+    expect(app.shows(`id:${id}-tooltip`)).toBe(true);
+    await app.drop();
+    await app.waitFor("role:menu");
+    await app.waitFor(`id:${id}-tooltip`, { state: "gone" });
+  });
+
   test("the trigger is a button named View options and opens the menu", async () => {
     const app = await openUnit("diff-view-options-menu");
     expect(app.accessibility("id:options-basic")).toMatchObject({ role: "button", label: t("diffView.actions.viewOptions") });

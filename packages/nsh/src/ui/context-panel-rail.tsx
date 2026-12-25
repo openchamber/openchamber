@@ -20,7 +20,7 @@ import { ContextRailSurfacesDialog } from "./context-rail-surfaces-dialog";
 import { ContextRailTooltipDetails } from "./context-rail-usage";
 import { GuestIcon } from "./guest-rail-icon";
 import { Icon } from "./icon";
-import { TooltipContent } from "./tooltip";
+import { TooltipContent, TooltipView } from "./tooltip";
 import { WaitingReceivedPagesBadge } from "./waiting-received-pages-badge";
 import { ZoneDragContext } from "./zone-drag";
 import type { ZoneDragHandle } from "./zone-drag";
@@ -417,7 +417,7 @@ export function ContextPanelRail(props: ContextPanelRailProps) {
           </View>
         </View>
         <If when={props.detachAvailable || props.inContextWindow}>
-          <View
+          <TooltipView
             testID={id("window")}
             role="button"
             accessibilityLabel={windowLabel()}
@@ -426,9 +426,9 @@ export function ContextPanelRail(props: ContextPanelRailProps) {
             tooltip={<TooltipContent side={tooltipSide()} sideOffset={8} delay={RAIL_TOOLTIP_DELAY_MS}><Text>{windowLabel()}</Text></TooltipContent>}
           >
             <Icon name={props.inContextWindow ? "picture-in-picture-2" : "external-link"} class="size-[1.0625rem]" />
-          </View>
+          </TooltipView>
         </If>
-        <View
+        <TooltipView
           testID={id("configure")}
           role="button"
           accessibilityLabel={t("contextRail.configure.open")}
@@ -437,7 +437,7 @@ export function ContextPanelRail(props: ContextPanelRailProps) {
           tooltip={<TooltipContent side={tooltipSide()} sideOffset={8} delay={RAIL_TOOLTIP_DELAY_MS}><Text>{t("contextRail.configure.open")}</Text></TooltipContent>}
         >
           <Icon name="list-settings" class="size-[1.0625rem]" />
-        </View>
+        </TooltipView>
         <ContextRailSurfacesDialog browserOffered={props.browserOffered} open={isSurfacesDialogOpen()} onOpenChange={(open: boolean) => isSurfacesDialogOpen.set(open)} />
       </View>
     </If>

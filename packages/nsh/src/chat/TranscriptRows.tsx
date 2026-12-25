@@ -33,6 +33,7 @@ import { Checkbox } from "../ui/checkbox";
 import { DiffCount } from "../ui/diff-count/diff-count";
 import { OpenSubtaskButton } from "../ui/open-subtask-button";
 import { rowTooltip } from "../ui/row-tooltip";
+import { TooltipView } from "../ui/tooltip-hold";
 import { useMobileAppActions } from "../ui/mobile-app-scope";
 import { Icon, type IconName } from "../ui/icon";
 import { PromptOriginLink } from "../ui/prompt-origin-link";
@@ -582,11 +583,11 @@ export function ToolRow(props: {
         {glyph()}
         {title()}
         <If when={fileTarget() && props.directory()}>
-          <View role="button" accessibilityLabel={t("chat.toolPart.openFile")}
+          <TooltipView closeOnLift role="button" accessibilityLabel={t("chat.toolPart.openFile")}
             onPress={openChangedFile} tooltip={rowTooltip(t("chat.toolPart.openFile"))}
             class={ROW_ICON_BUTTON_CLASS} hitSlop={ROW_ICON_HIT_SLOP}>
             <Icon name="external-link" class="size-3" />
-          </View>
+          </TooltipView>
         </If>
         <If when={taskSession()}>
           {(id) => <OpenSubtaskButton sessionId={id()} agent={taskAgent()} agentLabel={taskAgent().charAt(0).toUpperCase() + taskAgent().slice(1)}

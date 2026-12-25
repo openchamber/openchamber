@@ -92,6 +92,35 @@ describe("SidebarHeader", () => {
     await app.waitUntil(() => !app.shows(tooltip));
   });
 
+  test("a finger held on the display button for 600 ms shows its hint, and lifting opens the menu", async () => {
+    const app = await openUnit("sidebar-header", { platform: "ios", clock: {} });
+    const button = "id:sidebar-header-base-display";
+    const hint = "id:sidebar-header-base-display-tooltip";
+    await app.dragAndHold(button, { x: 0 }, { hold: 500 });
+    expect(app.shows(hint)).toBe(false);
+    await app.clock?.runFor(150);
+    expect(app.shows(hint)).toBe(true);
+    await app.drop();
+    await app.waitFor("id:sidebar-header-base-select-sessions");
+    await app.waitFor(hint, { state: "gone" });
+  });
+
+  test("a finger held on Customize sections shows its hint for 1.6 s after lifting and presses nothing", async () => {
+    const app = await openUnit("sidebar-header", { platform: "ios", clock: {} });
+    const button = "id:sidebar-header-base-customize";
+    const label = "text:Customize sections";
+    await app.dragAndHold(button, { x: 0 }, { hold: 650 });
+    expect(app.shows(label)).toBe(true);
+    await app.drop();
+    await app.clock?.runFor(1000);
+    expect(app.shows(label)).toBe(true);
+    expect(probeCount(app, "sidebar-header-base:openSectionsManager")).toBe(0);
+    await app.clock?.runFor(1000);
+    expect(app.shows(label)).toBe(false);
+    await app.press(button);
+    expect(probeCount(app, "sidebar-header-base:openSectionsManager")).toBe(1);
+  });
+
   test("without project display controls the menu has no grouping or project display choice", async () => {
     const app = await openUnit("sidebar-header");
     await app.press("id:sidebar-header-no-sections-display");

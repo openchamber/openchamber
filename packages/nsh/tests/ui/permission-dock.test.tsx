@@ -31,6 +31,19 @@ describe("PermissionDock", () => {
     expect(app.count("id:permission-dock-hidden")).toBe(0);
   });
 
+  test("a finger held on a step shows its hint and does not select the step", async () => {
+    const app = await openUnit("permission-dock", { platform: "ios", clock: {} }, { roomAbove: "480" });
+    const step = `id:${several}-step-2`;
+    const hint = `text:${app.accessibility(step)?.name}`;
+    await app.dragAndHold(step, { x: 0 }, { hold: 650 });
+    expect(app.shows(hint)).toBe(true);
+    await app.drop();
+    await app.clock?.runFor(100);
+    expect(app.accessibility(step)?.selected ?? false).toBe(false);
+    await app.press(step);
+    expect(app.accessibility(step)?.selected).toBe(true);
+  });
+
   const openWithRoomAbove = () => openUnit("permission-dock", {}, { roomAbove: "480" });
 
   for (const { width, toggle, step, title, meta, micro } of [

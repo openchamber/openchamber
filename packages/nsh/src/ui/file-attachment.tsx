@@ -17,7 +17,7 @@ import { icons } from "./icons";
 import { ProviderIcon } from "./provider-icon";
 import { ScrollableOverlay } from "./scrollable-overlay";
 import { StatusImage } from "./status-image";
-import { TooltipContent } from "./tooltip";
+import { TooltipContent, TooltipView } from "./tooltip";
 
 const isIconName = (name: string): name is IconName => Object.hasOwn(icons, name);
 
@@ -35,7 +35,7 @@ export type ActiveEditorFileSuggestionProps = {
 
 function SuggestionButton(props: { label: string; icon: IconName; onPress: () => void; testID?: string }) {
   return () => (
-    <View
+    <TooltipView
       testID={props.testID}
       role="button"
       accessibilityLabel={props.label}
@@ -48,7 +48,7 @@ function SuggestionButton(props: { label: string; icon: IconName; onPress: () =>
       class="h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-full transition-colors hover:bg-interactive-hover"
     >
       <Icon name={props.icon} class="h-4 w-4" />
-    </View>
+    </TooltipView>
   );
 }
 
@@ -199,7 +199,7 @@ export function MessageFilesDisplay(props: MessageFilesDisplayProps) {
     const ext = fileName.includes(".") ? fileName.split(".").pop() ?? "" : "";
     const kindText = [kind ? null : ext.toUpperCase() || null, sizeText || null].filter(Boolean).join(" · ");
     return (
-      <View
+      <TooltipView
         testID={id(`tile-${index}`)}
         role="button"
         accessibilityLabel={fileName}
@@ -243,7 +243,7 @@ export function MessageFilesDisplay(props: MessageFilesDisplayProps) {
             </View>
           </>
         )}
-      </View>
+      </TooltipView>
     );
   };
 
@@ -274,7 +274,7 @@ export function MessageFilesDisplay(props: MessageFilesDisplayProps) {
     if (kind && file.url) {
       const url = file.url;
       return (
-        <View
+        <TooltipView
           testID={id(`file-${index}`)}
           role="button"
           accessibilityLabel={fileName}
@@ -289,14 +289,14 @@ export function MessageFilesDisplay(props: MessageFilesDisplayProps) {
             <Text testID={id(`file-${index}-name`)} class="truncate whitespace-nowrap text-start font-medium">{fileName}</Text>
             {sizeText ? <Text class="text-[12px] leading-[16px] text-muted-foreground">{sizeText}</Text> : null}
           </View>
-        </View>
+        </TooltipView>
       );
     }
 
     const diagramPath = details.diagramPath;
     if (diagramPath) {
       return (
-        <View
+        <TooltipView
           testID={id(`file-${index}`)}
           role="button"
           accessibilityLabel={fileName}
@@ -310,13 +310,13 @@ export function MessageFilesDisplay(props: MessageFilesDisplayProps) {
             <Text class="text-[12px] leading-[16px] text-status-info">{t("chat.fileAttachment.openInDiagram")}</Text>
           </View>
           <Icon name="external-link" class={`shrink-0 text-muted-foreground ${compact ? "h-3 w-3" : "h-3.5 w-3.5"}`} />
-        </View>
+        </TooltipView>
       );
     }
 
     const fileIcon: IconName = file.mime?.startsWith("image/") ? "file-image" : file.mime?.includes("pdf") ? "file-pdf" : "file";
     return (
-      <View
+      <TooltipView
         testID={id(`file-${index}`)}
         role="button"
         accessibilityLabel={fileName}
@@ -333,7 +333,7 @@ export function MessageFilesDisplay(props: MessageFilesDisplayProps) {
           <Text testID={id(`file-${index}-name`)} class="truncate whitespace-nowrap text-start font-medium">{fileName}</Text>
           {sizeText ? <Text class="text-[12px] leading-[16px] text-muted-foreground">{sizeText}</Text> : null}
         </View>
-      </View>
+      </TooltipView>
     );
   };
 

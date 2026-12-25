@@ -1,11 +1,12 @@
 import { computed, effect, keymap, signal, Text, View, windowSize } from "nsh";
-import { Command, Tooltip } from "nsh/base";
+import { Command } from "nsh/base";
 import type { CommandRef } from "nsh/base";
 import { Dialog, DialogContent } from "../dialog/dialog";
 import { Icon } from "../icon";
 import type { IconName } from "../icon";
 import { MatchHighlight } from "../match-highlight/match-highlight";
 import { matchSegments } from "../match-highlight/match-highlight.states";
+import { TooltipContent, TooltipView } from "../tooltip";
 
 export type FileContentMatch = {
   path: string;
@@ -78,17 +79,17 @@ function Summary(props: { hit: FileContentMatch }) {
 
 function Toggle(props: { id: string; label: string; hint?: string; icon?: IconName; pressed: boolean; onPress: () => void }) {
   return (
-    <View
+    <TooltipView
       testID={props.id}
       role="button"
       accessibilityLabel={props.label}
       accessibilityState={{ pressed: props.pressed }}
       onPress={props.onPress}
-      tooltip={<Tooltip placement="bottom" offset={6} class="rounded-md bg-popover px-2 py-1"><Text class="text-popover-foreground">{props.hint ?? props.label}</Text></Tooltip>}
+      tooltip={<TooltipContent side="bottom" sideOffset={6}><Text>{props.hint ?? props.label}</Text></TooltipContent>}
       class={`size-6 shrink-0 items-center justify-center rounded-[5px] ${props.pressed ? "bg-interactive-selection text-interactive-selection-foreground" : "text-muted-foreground hover:text-foreground focus-visible:text-foreground"}`}
     >
       {props.icon ? <Icon name={props.icon} class="size-3.5" /> : <Text class={`font-mono font-medium ${MICRO}`}>.*</Text>}
-    </View>
+    </TooltipView>
   );
 }
 

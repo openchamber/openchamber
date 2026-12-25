@@ -14,7 +14,7 @@ import { permissionContentOf } from "./permission-content";
 import { getPermissionToolPresentation } from "./permission-tool-presentation";
 import { ScrollableOverlay } from "./scrollable-overlay";
 import { META_TEXT } from "./tool-row-text";
-import { TooltipContent } from "./tooltip";
+import { TooltipContent, TooltipView } from "./tooltip";
 
 export type PermissionDockProps = {
   sessionId: string | null;
@@ -116,7 +116,7 @@ export function PermissionDock(props: PermissionDockProps) {
             onClearanceChange={props.onClearanceChange}
             header={(
               <>
-                <View
+                <TooltipView
                   testID={id("toggle")}
                   role="button"
                   onPress={() => collapsed.set(!collapsed())}
@@ -138,14 +138,14 @@ export function PermissionDock(props: PermissionDockProps) {
                       {t("chat.formDock.progress", { current: String(currentIndex() + 1), total: String(permissions().length) })}
                     </Text>
                   </If>
-                </View>
+                </TooltipView>
                 <If when={!collapsed() && permissions().length > 1}>
                   <View testID={id("steps")} class="flex shrink-0 flex-row items-center gap-1" role="tablist">
                     <Each of={[...permissions()]} key={(entry) => entry.id}>
                       {(entry, index) => {
                         const label = () => t("chat.permissionDock.stepAria", { index: String(index() + 1), tool: getPermissionToolPresentation(entry()).name });
                         return (
-                          <View
+                          <TooltipView
                             testID={id(`step-${index()}`)}
                             role="tab"
                             accessibilityState={{ selected: index() === currentIndex() }}
@@ -155,7 +155,7 @@ export function PermissionDock(props: PermissionDockProps) {
                             tooltip={<TooltipContent side="top" sideOffset={6}><Text>{label()}</Text></TooltipContent>}
                           >
                             <View class={cx("size-1.5 rounded-full transition-colors", index() === currentIndex() ? "bg-primary" : "bg-foreground/15")} />
-                          </View>
+                          </TooltipView>
                         );
                       }}
                     </Each>

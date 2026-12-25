@@ -13,7 +13,7 @@ import { ComposerAttachmentControls } from "./composer-attachment-controls";
 import type { ComposerTrackerPicker } from "./composer-attachment-controls";
 import { Icon } from "./icon";
 import { StopIcon } from "./stop-icon";
-import { TooltipContent } from "./tooltip";
+import { TooltipContent, TooltipView } from "./tooltip";
 
 export type MobilePillComposerProps = {
   message: string;
@@ -122,7 +122,7 @@ export function MobilePillComposer(props: MobilePillComposerProps) {
                 </Text>
               ) : null}
               {showDictation() ? (
-                <View
+                <TooltipView
                   testID={testID("dictation")}
                   role="button"
                   accessibilityLabel={t("chat.dictation.start")}
@@ -131,7 +131,7 @@ export function MobilePillComposer(props: MobilePillComposerProps) {
                   tooltip={<TooltipContent side="top"><TooltipLabelWithShortcut label={t("chat.dictation.start")} shortcut={props.dictationShortcut} /></TooltipContent>}
                 >
                   <Icon name="mic" class={props.iconSizeClass} />
-                </View>
+                </TooltipView>
               ) : null}
               {props.canAbort ? (
                 <View

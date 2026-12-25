@@ -27,6 +27,7 @@ import type { WorkflowRunViewProps } from "./workflow-run-view";
 import { WorkflowsNavigator } from "./workflows-navigator";
 import { WorkflowsEmptyState, WorkflowsEnableState } from "./workflows-start-screens";
 import type { WorkflowsEnableStateProps } from "./workflows-start-screens";
+import { TooltipView } from "./tooltip";
 
 type PanelActions = {
   select: (selectionKey: string, runId: string) => void;
@@ -158,7 +159,7 @@ function WorkflowsPanelBody(props: WorkflowsPanelProps) {
     if (!wide() && nothingYet() && screen().kind !== "new") return null;
     const label = t(wide() ? sidebarOpen() ? "workflows.panel.nav.hideList" : "workflows.panel.nav.showList" : "workflows.panel.nav.back");
     return (
-      <View class="shrink-0" tooltip={rowTooltip(<Text>{label}</Text>, { side: "bottom" })}>
+      <TooltipView class="shrink-0" tooltip={rowTooltip(<Text>{label}</Text>, { side: "bottom" })}>
         <Button
           testID={id("lead")}
           size="sm"
@@ -170,7 +171,7 @@ function WorkflowsPanelBody(props: WorkflowsPanelProps) {
         >
           <Icon name={wide() ? "layout-left" : "arrow-left"} class="size-4" />
         </Button>
-      </View>
+      </TooltipView>
     );
   };
   const listShown = () => {

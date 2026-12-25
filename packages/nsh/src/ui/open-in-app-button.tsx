@@ -9,7 +9,7 @@ import { Icon } from "./icon";
 import type { IconName } from "./icon";
 import { icons } from "./icons";
 import { toast } from "./toast";
-import { TooltipContent } from "./tooltip";
+import { TooltipContent, TooltipView } from "./tooltip";
 
 export type OpenInAppButtonProps = {
   directory: string;
@@ -161,7 +161,7 @@ export function OpenInAppButton(props: OpenInAppButtonProps) {
       triggerClass="self-start"
       popupClass="w-56 max-h-[70vh]"
       trigger={
-        <View
+        <TooltipView
           testID={props.testID}
           role="button"
           accessibilityLabel={label()}
@@ -185,7 +185,7 @@ export function OpenInAppButton(props: OpenInAppButtonProps) {
             const icon = selected()?.icon;
             return icon && isNativeIcon(icon) ? <Icon name={icon} class="size-4" /> : null;
           }}
-        </View>
+        </TooltipView>
       }
     >
       <MenuRow

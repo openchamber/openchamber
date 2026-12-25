@@ -71,6 +71,21 @@ describe("WorkingChangeRow", () => {
     expect(app.texts()).toContain("before");
   });
 
+  test("a finger held on Stage shows its hint and stages nothing, and a tap stages", async () => {
+    const app = await openUnit("working-change-row", { platform: "ios", clock: {} });
+    const stage = "id:working-near-stage";
+    const hint = "text:Stage file";
+    const effect = "stage:working:src/working.ts";
+    await app.dragAndHold(stage, { x: 0 }, { hold: 650 });
+    expect(app.shows(hint)).toBe(true);
+    await app.drop();
+    await app.clock?.runFor(300);
+    expect(app.shows(hint)).toBe(false);
+    expect(probeCount(app, effect)).toBe(0);
+    await app.press(stage);
+    expect(probeCount(app, effect)).toBe(1);
+  });
+
   test("file actions use the row group and path without toggling the diff", async () => {
     const app = await open();
     for (const [id, name, effect] of [

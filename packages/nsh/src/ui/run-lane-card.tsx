@@ -16,7 +16,7 @@ import { Icon } from "./icon";
 import { LaneStatusIcon } from "./lane-status-icon";
 import { ProviderLogo } from "./provider-logo";
 import { SessionActivityIndicator } from "./session-activity-indicator";
-import { TooltipContent } from "./tooltip";
+import { TooltipContent, TooltipView } from "./tooltip";
 
 const META = "text-[12.5px] leading-[18px]";
 const MICRO = "text-[12px] leading-[17px]";
@@ -162,9 +162,9 @@ export function RunLaneCard(props: RunLaneCardProps) {
             </View>
           ) : null}
           {goal && goalLabel ? (
-            <View testID={part("goal")} role="image" accessibilityLabel={goalLabel} tooltip={tip(goalLabel)} class="shrink-0 flex-row items-center">
+            <TooltipView testID={part("goal")} role="image" accessibilityLabel={goalLabel} tooltip={tip(goalLabel)} class="shrink-0 flex-row items-center">
               <Icon name="target" class={cx("size-3.5", GOAL_COLOR[goal.status])} />
-            </View>
+            </TooltipView>
           ) : null}
           <View class="ms-auto shrink-0 flex-row items-center">
             {fuseSource ? (
@@ -210,7 +210,7 @@ export function RunLaneCard(props: RunLaneCardProps) {
               </Button>
             ) : null}
             <View class="ms-auto flex-row items-center gap-0.5">
-              <View class="flex-row" tooltip={tip(t("multirun.overview.card.detachHint"))}>
+              <TooltipView class="flex-row" tooltip={tip(t("multirun.overview.card.detachHint"))}>
                 <Button
                   testID={part("detach")}
                   variant="ghost"
@@ -222,8 +222,8 @@ export function RunLaneCard(props: RunLaneCardProps) {
                 >
                   <Icon name="external-link" class="size-3.5" />
                 </Button>
-              </View>
-              <View class="flex-row" tooltip={tip(t("multirun.overview.card.archive"))}>
+              </TooltipView>
+              <TooltipView class="flex-row" tooltip={tip(t("multirun.overview.card.archive"))}>
                 <Button
                   testID={part("archive")}
                   variant="ghost"
@@ -235,7 +235,7 @@ export function RunLaneCard(props: RunLaneCardProps) {
                 >
                   <Icon name="inbox-archive" class="size-3.5" />
                 </Button>
-              </View>
+              </TooltipView>
             </View>
           </View>
         )}

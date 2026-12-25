@@ -14,7 +14,7 @@ import { DropdownMenu, DropdownMenuItem, DropdownMenuLabel } from "./dropdown-me
 import { Icon } from "./icon";
 import { MobileOverlayPanel } from "./mobile-overlay-panel/mobile-overlay-panel";
 import { MobileSheetRow } from "./mobile-sheet-list/mobile-sheet-list";
-import { TooltipContent } from "./tooltip";
+import { TooltipContent, TooltipView } from "./tooltip";
 
 export type DraftsHerePickerProps = {
   storedDrafts?: { runtimeKey: string | null; drafts: readonly SessionDraft[] };
@@ -159,7 +159,7 @@ function DraftsMenu(props: {
         align="end"
         contentClass={`max-h-80 w-[${Math.min(320, Math.max(0, windowSize().width - 32))}px]`}
         trigger={
-          <View
+          <TooltipView
             testID={id()}
             role="button"
             accessibilityLabel={props.countLabel}
@@ -173,7 +173,7 @@ function DraftsMenu(props: {
             <Icon name="edit" class="size-3.5 shrink-0 text-muted-foreground" />
             <Text class="whitespace-nowrap text-[13.5px] leading-[20px]">{props.countLabel}</Text>
             <Icon name="arrow-down-s" class="size-4 shrink-0 opacity-50" />
-          </View>
+          </TooltipView>
         }
       >
         <DropdownMenuLabel testID={id() && `${id()}-heading`} label={heading()} />

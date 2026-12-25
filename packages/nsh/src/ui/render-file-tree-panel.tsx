@@ -21,6 +21,7 @@ import type { IconName } from "./icon";
 import { FIELD_SURFACE, FieldEdges } from "./input/input";
 import { rowTooltip } from "./row-tooltip";
 import { ScrollableOverlay } from "./scrollable-overlay";
+import { TooltipView } from "./tooltip";
 
 export type RenderFileTreePanelProps = {
   fileDirectory: Pick<ReturnType<typeof useFileDirectory>, "childrenByDir" | "loadErrorsByDir" | "refreshRoot">;
@@ -47,7 +48,7 @@ const FOCUS = "focus-visible:ring-2 focus-visible:ring-ring";
 
 function TreeAction(props: { label: string; icon: IconName; spinning?: boolean; disabled?: boolean; onPress: () => void; testID?: string }) {
   return (
-    <View tooltip={rowTooltip(<Text>{props.label}</Text>, { side: "bottom" })}>
+    <TooltipView tooltip={rowTooltip(<Text>{props.label}</Text>, { side: "bottom" })}>
       <Button
         variant="ghost"
         size="xs"
@@ -59,7 +60,7 @@ function TreeAction(props: { label: string; icon: IconName; spinning?: boolean; 
       >
         <Icon name={props.icon} class={`size-4 ${props.spinning ? "animate-spin" : ""}`} />
       </Button>
-    </View>
+    </TooltipView>
   );
 }
 
@@ -91,7 +92,7 @@ function FileSearchField(props: Pick<RenderFileTreePanelProps, "search" | "t"> &
         <Icon name="search" class="size-3.5" />
       </View>
       {() => props.search.searchQuery.trim().length > 0 ? (
-        <View
+        <TooltipView
           testID={props.testID("clear")}
           role="button"
           accessibilityLabel={clearLabel}
@@ -103,7 +104,7 @@ function FileSearchField(props: Pick<RenderFileTreePanelProps, "search" | "t"> &
           }}
         >
           <Icon name="close" class="size-4" />
-        </View>
+        </TooltipView>
       ) : null}
     </View>
   );
@@ -166,12 +167,12 @@ function FileTreePanel(props: RenderFileTreePanelProps) {
         ) : loadError ? (
           <View web={{ element: "li" }} testID={id("error")} class="items-start gap-2 px-2 py-1">
             <Text class={`text-status-error ${META}`}>{loadError}</Text>
-            <View tooltip={rowTooltip(<Text>{tr("contextTooltips.files.retryFileList")}</Text>)}>
+            <TooltipView tooltip={rowTooltip(<Text>{tr("contextTooltips.files.retryFileList")}</Text>)}>
               <Button variant="outline" size="xs" testID={id("retry")} onPress={refresh} class={`gap-1.5 ${FOCUS}`}>
                 <Icon name="refresh" class="size-3.5" />
                 <Text>{tr("filesView.tree.actions.refreshTitle")}</Text>
               </Button>
-            </View>
+            </TooltipView>
           </View>
         ) : hasTree && root ? props.fileTreeRendering.renderTree(root, 0) : (
           <Text web={{ element: "li" }} testID={id("loading")} class={`px-2 py-1 text-muted-foreground ${META}`}>{tr("filesView.state.loading")}</Text>

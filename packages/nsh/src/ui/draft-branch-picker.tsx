@@ -13,7 +13,8 @@ import { dropdownTriggerVariants } from "./dropdown-trigger/dropdown-trigger";
 import { Icon } from "./icon";
 import { WorktreeCreateActions, type CreateMachineWorktree } from "./machine-target-items";
 import { createPopupSide } from "./popup-side";
-import { TooltipContent } from "./tooltip";
+import { TooltipContent, TooltipView } from "./tooltip";
+import { takesTooltipPress } from "./tooltip-hold";
 
 const ACTION_CLASS = "w-full flex-row items-center gap-2 rounded-md px-2 py-1.5 text-[13.5px] leading-[20px] hover:bg-interactive-hover focus-visible:bg-interactive-hover";
 const META = "text-[12.5px] leading-[18px]";
@@ -81,6 +82,7 @@ export function DraftBranchPicker(props: DraftBranchPickerProps) {
   let returnFocus = false;
 
   const change = (next: boolean, reason?: string) => {
+    if (next && takesTooltipPress()) return;
     if (next) {
       returnFocus = false;
       props.onRefresh?.();
@@ -96,7 +98,7 @@ export function DraftBranchPicker(props: DraftBranchPickerProps) {
 
   const label = () => props.selectedBranchLabel ?? t("chat.chatInput.branch");
   return (
-    <View
+    <TooltipView
       class="shrink-0 flex-row"
       tooltip={(
         <TooltipContent showArrow side="top" sideOffset={8} class="max-w-72">
@@ -186,7 +188,7 @@ export function DraftBranchPicker(props: DraftBranchPickerProps) {
           onCreateSpace={props.onCreateSpace}
         /> : null}
       </MenuPopover>
-    </View>
+    </TooltipView>
   );
 }
 

@@ -41,7 +41,7 @@ import { SettingsStackedField } from "./settings-section";
 import { SnippetAutocomplete } from "./snippet-autocomplete";
 import { promptFieldHeight, ScheduledTaskPromptField } from "./scheduled-task-prompt-field";
 import { toast } from "./toast";
-import { TooltipContent } from "./tooltip";
+import { TooltipContent, TooltipView } from "./tooltip";
 
 type ScheduleKind = ScheduledTaskDraft["schedule"]["kind"];
 
@@ -788,7 +788,7 @@ export function ScheduledTaskEditorDialog(props: ScheduledTaskEditorDialogProps)
       <View class="flex-row items-center gap-2">
         <If when={draft().sessionMode === "new"}>
           <View class="flex-row items-center gap-2">
-            <View
+            <TooltipView
               testID={part("auto-accept")}
               role="button"
               focusable
@@ -802,8 +802,8 @@ export function ScheduledTaskEditorDialog(props: ScheduledTaskEditorDialogProps)
               tooltip={<TooltipContent side="top" sideOffset={6}><Text>{t("sessions.scheduledTasks.editor.permissionAutoAccept.label")}</Text></TooltipContent>}
             >
               <Icon name={execution().permissionAutoAccept ? "shield-check" : "shield-user"} class={cx("h-[18px] w-[18px]", execution().permissionAutoAccept && "text-status-info")} />
-            </View>
-            <View
+            </TooltipView>
+            <TooltipView
               testID={part("goal")}
               role="button"
               focusable
@@ -817,7 +817,7 @@ export function ScheduledTaskEditorDialog(props: ScheduledTaskEditorDialogProps)
               tooltip={<TooltipContent side="top" sideOffset={6}><Text>{t("sessions.scheduledTasks.editor.goal.label")}</Text></TooltipContent>}
             >
               <Icon name={execution().goalEnabled ? "target-fill" : "target"} class="h-[18px] w-[18px]" />
-            </View>
+            </TooltipView>
           </View>
         </If>
         <Button testID={part("cancel")} variant="ghost" size="sm" onPress={() => props.onOpenChange(false)} disabled={saving()}>
