@@ -2,26 +2,18 @@ import { cleanup, computed, effect, signal, Text, untracked, View } from "nsh";
 import type { JSX, PressEvent, ViewRef } from "nsh";
 import { Transcript as NativeTranscript } from "openchamber-native";
 
-import { formatShellCommandPreview } from "@/components/chat/message/parts/toolRow/shellCommandPreview";
-import { getLastOutputLine } from "@/components/chat/message/parts/toolOutput";
-import { getPrimaryToolPath } from "@/components/chat/message/parts/toolDiffUtils";
-import { scriptPresentation } from "@/components/chat/message/parts/toolRow/scriptPresentation";
-import { openSkillSettings } from "@/components/sections/skills/openSkillSettings";
 import { contextPartClipsWhenCollapsed, contextPartsPastCollapse } from "@/components/chat/message/partUtils";
 import { INLINE_TEXT_LINK_STYLE, USER_BUBBLE_TEXT_LINK_CLASS } from "@/components/chat/message/body/userBubbleLinkStyle";
 import { parseGeneratedJsonResult } from "@/components/chat/message/parts/generatedJsonResult";
 import { shownEffortLabel } from "@/components/chat/mobileControlsUtils";
 import { fileWithDiffCommentOrigin } from "@/lib/diffCommentOrigin";
-import { directoryKeyOn, locationOf } from "@/lib/locations/location";
-import { toAbsoluteFilePath } from "@/lib/path-utils";
 import { openSessionLink } from "@/lib/router/openSessionFromRoute";
 import { readSourceControlProvider } from "@/lib/source-control/providers/registry";
 import { useConfigStore } from "@/stores/useConfigStore";
 import { useUIStore } from "@/stores/useUIStore";
-import { ChildOpensHere, openChildSession } from "../app/surfaces/open-child";
 import { phoneSurface } from "../host/phone-surface";
 import { touchType } from "../host/touch-type";
-import { t, translate } from "../lib/i18n";
+import { t } from "../lib/i18n";
 import { formatTurnDuration } from "../lib/timeFormat";
 import { turnFooterModel } from "../lib/turn-footer-model";
 import { select } from "../state/bind";
@@ -31,20 +23,9 @@ import { ErrorContent } from "../ui/assistant-message-body";
 import { AssistantTurnFooterFactsRow } from "../ui/assistant-turn-footer";
 import { BusyDots } from "../ui/busy-dots";
 import { Checkbox } from "../ui/checkbox";
-import { DiffCount } from "../ui/diff-count/diff-count";
-import { OpenSubtaskButton } from "../ui/open-subtask-button";
-import { rowTooltip } from "../ui/row-tooltip";
-import { TooltipView } from "../ui/tooltip-hold";
-import { useMobileAppActions } from "../ui/mobile-app-scope";
 import { Icon, type IconName } from "../ui/icon";
 import { PromptOriginLink } from "../ui/prompt-origin-link";
-import { ToolDuration } from "../ui/tool-duration";
-import { ROW_ICON_BUTTON_CLASS, ROW_ICON_HIT_SLOP, toolRowText } from "../ui/tool-row-text";
-import { resolveToolIcon, TOOL_ICON_CLASS } from "../ui/tool-presentation";
-import type { ToolPart } from "@/lib/opencode/model";
-import { isExecuteTool, isFileChangeTool, isPatchTool, isShellTool, isSkillTool, isSubagentTool, isTodoWriteTool, subagentAgent, toolDescription } from "@/lib/opencode/tools";
-import { getToolMetadata } from "@/lib/toolHelpers";
-import { getRelativePath } from "@/components/chat/message/parts/toolRow/toolPaths";
+import { toolRowText } from "../ui/tool-row-text";
 import UserContextPart from "../ui/parts-user-context-part";
 
 import type { TranscriptSelection } from "./live-selection";
@@ -60,28 +41,20 @@ import { withCards, type PromptContext } from "./message-contexts";
 import type { PromptLinkChips } from "./prompt-link-chips";
 import { createCitedFiles } from "./cited-files";
 import { pendingPromptText } from "./pending-prompts";
-import { readToolState } from "./activity-summary";
-import { countText, FoldLabel, foldClauses, groupClauses } from "./FoldLabel";
+import { FoldLabel, foldClauses, groupClauses } from "./FoldLabel";
 import { createGrowingText } from "./growing-text";
-import { SEARCH_TOOLS, FETCH_TOOLS, shortDescription, ToolDetail, inputText, useBusyTitle, type ToolRowDetail } from "./tool-row-detail";
-import { scriptPart } from "./script-part";
-import { createSubagentCall } from "./subagent-call";
-import { SubagentStop } from "./subagent-stop";
-import type { Row, Summary } from "./rows";
-import { ExpandedShell } from "./ExpandedShell";
+import type { Summary } from "./rows";
 import { FooterChangedFiles } from "./FooterChangedFiles";
-import { McpAppRow } from "./McpAppRows";
-import { ScriptDetailsBody, TranscriptToolDetails } from "./TranscriptToolDetails";
-import { patchedFiles, PatchedFilesLine, patchedPath } from "./patched-files";
-import { useToolDiffMode, ToolDiffActions, ApplyPatchBody, ToolDiffBody, toolDiffEntries } from "./tool-diff-rows";
 import { Disclosure } from "../ui/motion/disclosure";
 import { prefersReducedMotion, type MotionPlace } from "../ui/motion/height-motion";
 import { rem } from "../ui/root-size";
 import { BlockBody } from "../ui/tool-block-line";
 import { REASONING_BODY_MS } from "../ui/reasoning-body";
 import { ToolScrollableSection } from "../ui/tool-scrollable-section";
+import type { Of } from "./transcript-row-parts";
+import { RowGlyph, indent, Guides } from "./transcript-row-parts";
 
-type Of<K extends Row["kind"]> = Extract<Row, { kind: K }>;
+export { ToolRow } from "./TranscriptToolRow";
 
 /** A row's selection state while the transcript selects messages; null outside that mode. */
 export type RowSelection = { selected: boolean; toggle: (event?: PressEvent) => void };
@@ -148,33 +121,6 @@ function FoldIcon(props: { icon: () => IconName; open: () => boolean }) {
         <Icon name="arrow-down-s" class="absolute inset-0 size-3.5" />
       </If>
     </View>
-  );
-}
-
-function RowGlyph(props: { icon: IconName; iconClass?: string; open: boolean; expandable: boolean; error?: boolean; class: string }) {
-  return (
-    <View class={`relative w-3.5 shrink-0 ${props.class}`}>
-      <View class={`absolute inset-0 items-center justify-center transition-opacity ${props.error ? "text-status-error" : "text-tools-icon"} ${props.open ? "opacity-0" : props.expandable ? "group-hover/tool:opacity-0" : ""}`}>
-        <Icon name={props.icon} class={props.iconClass ?? "size-3.5"} />
-      </View>
-      <If when={props.expandable}>
-        <View class={`absolute inset-0 items-center justify-center text-foreground/90 transition-opacity ${props.open ? "opacity-100" : "opacity-0 group-hover/tool:opacity-100"}`}>
-          <Icon name={props.open ? "arrow-down-s" : "arrow-right-s"} class="size-3.5" />
-        </View>
-      </If>
-    </View>
-  );
-}
-
-const indent = (depth: number) => ({ paddingLeft: depth * 20 });
-
-function Guides(props: { depth: () => number }) {
-  return (
-    <If when={props.depth() > 0}>
-      <View class="absolute top-0 bottom-0 left-0 flex-row" style={{ width: props.depth() * 20 }}>
-        <View class="ml-2 w-px bg-tools-border" />
-      </View>
-    </If>
   );
 }
 
@@ -385,251 +331,6 @@ export function GroupRow(props: { row: () => Of<"group">; onToggle: () => void; 
           </View>
         )}</If>
       </View>
-    </View>
-  );
-}
-
-export function ToolRow(props: {
-  row: () => Of<"tool">;
-  sessionID?: () => string;
-  siblingCalls?: () => readonly ToolPart[];
-  working?: () => boolean;
-  directory: () => string;
-  filePanelDirectory?: () => string;
-  onToggle: () => void;
-  onInspect?: () => void;
-}) {
-  const row = props.row;
-  let header: ViewRef | undefined;
-  const mobileActions = useMobileAppActions();
-  const state = computed(() => readToolState(NativeTranscript.toolState, row().partId));
-  const taskAgent = () => subagentAgent(state().input) ?? "subagent";
-  const subagent = createSubagentCall({ row, sessionID: props.sessionID, directory: props.directory, siblingCalls: props.siblingCalls, working: props.working });
-  const taskSession = subagent.session;
-  const opensHere = ChildOpensHere();
-  const openSubtask = (sessionId: string, label: string) => {
-    const directory = props.directory();
-    if (opensHere) opensHere(sessionId);
-    else openChildSession(props.filePanelDirectory?.() || directory, sessionId, label, directory);
-  };
-  const fileTarget = computed(() => {
-    if (!isFileChangeTool(row().tool)) return null;
-    const { input, metadata } = state();
-    if (isPatchTool(row().tool)) return getPrimaryToolPath(row().tool, input, metadata);
-    const file = input?.filePath || input?.file_path || input?.path || metadata?.filePath || metadata?.file_path || metadata?.path;
-    return typeof file === "string" && file.trim() ? file : null;
-  });
-  const openChangedFile = () => {
-    const file = fileTarget();
-    const directory = props.directory();
-    if (!file || !directory) return;
-    const workspace = locationOf(directory);
-    const path = directoryKeyOn(workspace, toAbsoluteFilePath(workspace.path, file));
-    const first = NativeTranscript.diffFiles(row().partId)[0];
-    useUIStore.getState().openContextFileAtLine(props.filePanelDirectory?.() || directory, path, first?.line || 1, 1);
-    mobileActions()?.openFiles();
-  };
-  const readFile = computed(() => {
-    const current = row();
-    if (current.tool !== "read" || current.status !== "completed") return null;
-    const { input, metadata } = state();
-    const path = input?.filePath || input?.file_path || input?.path || metadata?.filePath || metadata?.file_path || metadata?.path;
-    if (typeof path !== "string" || !path.trim()) return null;
-    const line = [input?.offset, input?.line, metadata?.offset, metadata?.line].find((value): value is number =>
-      typeof value === "number" && Number.isFinite(value));
-    return { path, line };
-  });
-  const shownTarget = () => {
-    const { target, tool } = row();
-    if (!target || !(tool === "read" || isFileChangeTool(tool))) return target;
-    const root = locationOf(props.directory()).path;
-    return getRelativePath(toAbsoluteFilePath(root, target), root);
-  };
-  const openReadFile = () => {
-    const file = readFile();
-    const directory = props.directory();
-    const panelDirectory = props.filePanelDirectory?.() || directory;
-    if (!file || !directory) return;
-    const workspace = locationOf(directory);
-    const path = locationOf(file.path).kind === "local"
-      ? directoryKeyOn(workspace, toAbsoluteFilePath(workspace.path, file.path))
-      : file.path;
-    const ui = useUIStore.getState();
-    if (file.line !== undefined && file.line > 0) ui.openContextFileAtLine(panelDirectory, path, file.line, 1);
-    else ui.openContextFile(panelDirectory, path);
-    mobileActions()?.openFiles();
-  };
-  let shownDiffs: { partId: string; entries: ReturnType<typeof toolDiffEntries> } | undefined;
-  const diffFiles = computed(() => {
-    const current = row();
-    if (!current.hasDiff) return [];
-    if (current.open) shownDiffs = { partId: current.partId, entries: toolDiffEntries(NativeTranscript.diffFiles(current.partId)) };
-    return shownDiffs?.partId === current.partId ? shownDiffs.entries : [];
-  });
-  const description = computed(() => {
-    const current = row();
-    if (!current.expandable || current.target) return null;
-    const { input, metadata } = readToolState(NativeTranscript.toolState, current.partId);
-    const described = toolDescription(current.tool, input, metadata);
-    if (!described) return null;
-    if (described.kind === "questions") return current.questionCount !== undefined ? null : t("chat.toolPart.questionsAsked", { count: described.count });
-    if (described.kind === "files") return t("chat.toolPart.filesCount", { count: described.count });
-    return described.kind === "text" ? described.value : null;
-  });
-  const script = computed(() => {
-    const current = row();
-    return isExecuteTool(current.tool) ? scriptPresentation(scriptPart(current, false), props.directory(), translate) : undefined;
-  });
-  const toolTitle = () => script()?.title
-    ?? (isTodoWriteTool(row().tool) ? t("chat.workStatus.section.tasks") : getToolMetadata(row().tool).displayName);
-  const detail = computed((): ToolRowDetail | null => {
-    const current = row();
-    if (current.questionCount !== undefined) return null;
-    const { input, metadata } = state();
-    const ran = script();
-    const justified = input?.description;
-    if (ran) {
-      const reason = inputText(justified);
-      const text = reason ?? ran.detail;
-      const issue = ran.issue || undefined;
-      const running = ran.single ? 0 : ran.running;
-      return text || issue || running ? { kind: reason ? "reason" : "text", text, issue, running } : null;
-    }
-    if (!current.expandable && current.tool !== "read") {
-      const described = toolDescription(current.tool, input, metadata);
-      if (described?.kind === "text") {
-        const text = shortDescription(described.value);
-        if (SEARCH_TOOLS.has(current.tool)) return { kind: "text", text: `"${text}"` };
-        if (FETCH_TOOLS.has(current.tool)) return { kind: "link", text: described.value };
-        if (isSkillTool(current.tool)) return { kind: "skill", text: described.value };
-        return { kind: "text", text };
-      }
-    }
-    if (isShellTool(current.tool)) {
-      const command = inputText(input?.command);
-      if (command) {
-        const issue = current.shellMessage && current.status === "error" && !current.open
-          ? getLastOutputLine(NativeTranscript.copyableToolOutput(current.partId) ?? "") : undefined;
-        return { kind: "command", text: formatShellCommandPreview(command, props.directory(), inputText(input?.workdir) ?? undefined), issue };
-      }
-    }
-    const reason = inputText(justified);
-    if (!isShellTool(current.tool) && !isPatchTool(current.tool) && !isFileChangeTool(current.tool) && reason) {
-      return { kind: "reason", text: reason };
-    }
-    const patched = patchedPath(current.tool, input, metadata, props.directory());
-    if (patched) return { kind: "path", text: patched };
-    const target = shownTarget();
-    if (target) return { kind: current.tool === "read" || (fileTarget() !== null && !isPatchTool(current.tool)) ? "path" : "text", text: target };
-    const described = description();
-    return described ? { kind: "text", text: described } : null;
-  });
-  const busy = useBusyTitle(() => row().key, () => row().status === "running" || row().status === "pending", () => (row().expandable ? 300 : 1000));
-  const fileGroups = computed(() => diffFiles().length > 1 ? diffFiles() : null);
-  const headerDiffActions = () => row().open && row().hasDiff && !fileGroups();
-  const mode = useToolDiffMode();
-  const diffBody = () => (
-    <If when={fileGroups()} else={<ToolDiffBody partId={row().partId} entry={diffFiles()[0]} mode={mode()} />}>
-      {(files) => <ApplyPatchBody partId={row().partId} directory={props.directory()}
-        filePanelDirectory={props.filePanelDirectory?.()} entries={files()} onInspect={props.onInspect} />}
-    </If>
-  );
-  const scriptBody = () => (
-    <BlockBody onToggle={props.onToggle}>
-      <ScriptDetailsBody row={row()} sessionId={props.sessionID?.() ?? ""} directory={props.directory()} onInspect={() => props.onInspect?.()}
-        changes={<If when={row().hasDiff && diffFiles().length > 0}>{diffBody()}</If>} />
-    </BlockBody>
-  );
-  const body = () => (
-    <If when={isShellTool(row().tool) && !row().hasDiff && row().status !== "error"} else={
-      <BlockBody onToggle={props.onToggle}>
-        <If when={row().hasDiff} else={<TranscriptToolDetails row={row()} directory={props.directory()} />}>
-          {diffBody()}
-        </If>
-      </BlockBody>
-    }>
-      {() => <ExpandedShell row={row} />}
-    </If>
-  );
-  const patchEntries = computed(() => patchedFiles(row().tool, state().metadata, props.directory()));
-  // SAFETY: without a guest presentation resolveToolIcon returns only its own IconName names.
-  const toolIcon = () => resolveToolIcon(script()?.tool ?? row().tool).icon as IconName;
-  const glyph = () => (
-    <RowGlyph icon={toolIcon()} iconClass={TOOL_ICON_CLASS} open={row().open}
-      expandable={row().expandable} error={row().status === "error"} class="h-5 text-foreground/90" />
-  );
-  const title = () => (
-    <Text class={`${toolRowText()} shrink-0 font-normal transition-opacity duration-200 ${row().status === "error" ? "text-status-error" : "text-tools-description"} ${busy() ? "opacity-70" : ""}`}>
-      {toolTitle()}
-    </Text>
-  );
-  return (
-    <View style={indent(row().depth)}>
-      <Guides depth={() => row().depth} />
-      <View class={`group/tool w-full min-w-0 flex-row items-center gap-1 rounded-xl ${headerDiffActions() ? "pe-2" : ""}`}>
-      <View
-        ref={(view) => { header = view; }}
-        role={row().expandable || readFile() ? "button" : undefined}
-        onPress={readFile() ? openReadFile : row().expandable ? () => {
-          if (!row().open && row().hasDiff) header?.focus();
-          props.onToggle();
-        } : undefined}
-        accessibilityState={row().expandable ? { expanded: row().open } : undefined}
-        class={`min-w-0 flex-1 flex-row items-center gap-1.5 rounded-xl py-1.5 ps-px sm:py-1 max-[1025px]:pointer-coarse:min-h-9 ${headerDiffActions() ? "" : "pe-2"} ${toolRowText()}`}
-      >
-        <If when={patchEntries()} else={<>
-        {glyph()}
-        {title()}
-        <If when={fileTarget() && props.directory()}>
-          <TooltipView closeOnLift role="button" accessibilityLabel={t("chat.toolPart.openFile")}
-            onPress={openChangedFile} tooltip={rowTooltip(t("chat.toolPart.openFile"))}
-            class={ROW_ICON_BUTTON_CLASS} hitSlop={ROW_ICON_HIT_SLOP}>
-            <Icon name="external-link" class="size-3" />
-          </TooltipView>
-        </If>
-        <If when={taskSession()}>
-          {(id) => <OpenSubtaskButton sessionId={id()} agent={taskAgent()} agentLabel={taskAgent().charAt(0).toUpperCase() + taskAgent().slice(1)}
-            isMobile={useUIStore((ui) => ui.isMobile)} openSubtask={openSubtask} />}
-        </If>
-        <If when={row().duration}>
-          {(duration) => <Text class={`${toolRowText()} shrink-0 tabular-nums text-muted-foreground`}>{duration()}</Text>}
-        </If>
-        <If when={row().runningSince}>
-          {(start) => <ToolDuration start={start()} />}
-        </If>
-        <If when={row().subagent?.label}>
-          {(label) => <Text class={`${toolRowText()} shrink-0 text-muted-foreground`}>{t(label() === "stopped" ? "chat.toolPart.background.stoppedLabel" : "chat.toolPart.background.label")}</Text>}
-        </If>
-        <If when={row().questionCount !== undefined}>
-          <Text class={`${toolRowText()} min-w-0 shrink truncate text-tools-title`}>{t("chat.toolPart.questionsAsked", { count: row().questionCount ?? 0 })}</Text>
-        </If>
-        <If when={detail() || row().counts}><View class="min-w-0 flex-1 flex-row items-center gap-1">
-          <If when={detail()}>{(shown) => <ToolDetail testID={`tool-detail-${row().partId}`} detail={shown()} showFileIcons={useUIStore((ui) => ui.showToolFileIcons)} compact={row().counts !== null}
-            quiet={!row().expandable} onOpenSkill={(name) => openSkillSettings(name, props.directory())} />}</If>
-          <If when={row().counts}>
-            {(counts) => <DiffCount class={countText()} testID={`tool-counts-${row().partId}`} added={counts().added} removed={counts().removed ?? 0} hideZero={counts().removed === null} />}
-          </If>
-        </View></If>
-        <If when={subagent.canStop()}>
-          <SubagentStop testID={`tool-stop-${row().partId}`} onStop={subagent.stop} />
-        </If>
-        </>}>
-          {(entries) => <PatchedFilesLine lead={<>{glyph()}{title()}</>} entries={entries()} metadata={state().metadata} testID={`tool-files-${row().partId}`} />}
-        </If>
-      </View>
-      <If when={headerDiffActions()}>
-        <View class="shrink-0 flex-row items-center gap-1 opacity-0 transition-opacity group-hover/tool:opacity-100 group-focus-within/tool:opacity-100 pointer-coarse:opacity-100">
-          <ToolDiffActions partId={row().partId} file={diffFiles()[0]} directory={props.directory()}
-            filePanelDirectory={props.filePanelDirectory?.()} mode={mode()} onModeChange={mode.set} onInspect={props.onInspect} />
-        </View>
-      </If>
-      </View>
-      <If when={isExecuteTool(row().tool)} else={<If when={row().open}>{body}</If>}>
-        <Disclosure id={row().key} open={row().open}>{scriptBody()}</Disclosure>
-      </If>
-      <Each of={row().mcpApps ?? []} key={(app) => `${props.sessionID?.() ?? ""}:${row().partId}:${app.key}:${app.resourceUri}`}>
-        {(app) => <McpAppRow view={app()} directory={props.directory()} sessionID={props.sessionID?.() ?? ""} />}
-      </Each>
     </View>
   );
 }

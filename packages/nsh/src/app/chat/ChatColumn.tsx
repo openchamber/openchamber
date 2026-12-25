@@ -1,57 +1,31 @@
-import { cleanup, Clipboard, effect, host, keymap, platform, signal, untracked, View, windowSize } from "nsh";
-import type { Accessor, JSX, ViewRef } from "nsh";
+import { cleanup, effect, keymap, platform, untracked, View, windowSize } from "nsh";
+import type { Accessor, JSX } from "nsh";
 
-import { resolveChatPromptReadOnly } from "@/components/chat/chatPromptReadOnly";
-import { getRegisteredRuntimeAPIs } from "@/contexts/runtimeAPIRegistry";
 import { isMiniChatWindow } from "@/lib/miniChatWindow";
-import { MULTIRUN_EXECUTION_FORK_PROMPT_META_TEXT } from "@/lib/messages/executionMeta";
 import { suggestPlanTitleFromText } from "@/lib/messages/messageText";
-import { getMultiRunIdentity } from "@/lib/multirun/identity";
-import { ConversationRevertRefused } from "@/lib/opencode/conversation-revert";
-import type { Session } from "@/lib/opencode/model";
-import type { ProjectRef } from "@/lib/projectContextApi";
 import { isChatDirectoryPath } from "@/lib/chatDirectories";
-import { traitsOf } from "@/lib/locations/traits";
-import { useRemoteCatalogDirectory } from "@/lib/locations/useRemoteCatalogDirectory";
-import { getContextObligatoryMessages } from "@/lib/contextObligatoryMessages";
 import { getEffectiveShortcutCombo } from "@/lib/shortcuts/effectiveCombo";
 import { isOperatorChildSession } from "@/lib/sessionOperatorChild";
-import { isReviewSession } from "@/lib/sessionReviewMetadata";
-import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
-import { useGitStore, useIsGitRepo } from "@/stores/useGitStore";
 import { useSnippetsStore } from "@/stores/useSnippetsStore";
 import { useUIStore } from "@/stores/useUIStore";
 
 import {
   UNREAD_REPLY_TOP_GAP,
 } from "../../chat/open-position";
-import { createMessageContexts } from "../../chat/message-contexts";
 import type { ChatRequests } from "../composer/chat-requests";
 import { composerRecording } from "../composer/composer-recording";
-import { createChatReadAloud } from "./chat-read-aloud";
-import { closeWhenLeft } from "./close-when-left";
 import { LeadStrip } from "../lead/lead-strip";
 import { isPromptMoving } from "../composer/stop-take-back";
-import { isLinkIdentifier, subscribeMessageFocus } from "../../chat/message-focus";
-import { useProjectContextStore } from "../../chat/project-context";
+import { subscribeMessageFocus } from "../../chat/message-focus";
 import { createChatComposer } from "./chat-composer";
-import { Transcript, type TranscriptView } from "../../chat/Transcript";
-import type { Row } from "../../chat/rows";
+import { Transcript } from "../../chat/Transcript";
 import { focusedField } from "../../host/focus";
 import { toNshChord } from "../../host/shortcut-bridge";
-import { t } from "../../lib/i18n";
-import { formatMessageTimestamp } from "../../lib/timeFormat";
 import { trace, tracing } from "../../testbuild/trace";
-import { nativeSidebarLists } from "../../ported/components/session/sidebar/nativeSidebarLists";
 import type { TranscriptMessage } from "../../sources/transcript-source";
 import { useStatusOverlayHeight } from "../../ported/components/chat/column/useStatusOverlayHeight";
-import { useAssistantPlanActions } from "../../ported/components/chat/message/body/useAssistantPlanActions";
-import { memo, select, snapshot } from "../../state/bind";
+import { snapshot } from "../../state/bind";
 import { useHook } from "../../state/hooks/use-hook";
-import { captureRuntimeInstance, getRuntimeApiBaseUrl } from "../../state/runtime-switch";
-import { setStreamingSession } from "../../state/sync-bridge";
-import { applySessionActivityTimingMutations } from "@/sync/session-activity-timing";
-import { createTranscriptStore } from "../../stores/transcript";
 import { ChatErrorBoundary } from "../../ui/chat-error-boundary";
 import ChatEmptyState from "../../ui/chat-empty-state";
 import { ChatScrollFadeEnd } from "../../ui/chat-scroll-fade-end";
@@ -59,43 +33,30 @@ import { ChatScrollFadeTop } from "../../ui/chat-scroll-fade-top";
 import { activeThemeBackdrop } from "../../state/theme-backdrop";
 import { ChatSearchBar, type ChatSearchBarProps } from "../../ui/chat-search-bar";
 import { ForkSessionDialog } from "../../ui/fork-session-dialog";
-import type { ForkSessionExecution } from "../../ui/fork-session-dialog";
 import { RevertedMessagesStrip } from "../../ui/reverted-messages-strip";
-import { TranscriptRowActions } from "../../ui/assistant-turn-action-buttons";
 import { AskOtherModelsDialog } from "../../ui/ask-other-models-dialog";
 import { ComposerSlot } from "../connection/connected-composer-slot";
 import { drawnWidth } from "../../host/view-image";
-import { copyMessageLink } from "../../ui/copy-message-link-button";
 import { composerColumnPadding, type FloatingPanelClearance } from "../../ui/composer-floating-panel";
 import { ReturnToParentButton } from "../../ui/return-to-parent-button";
 import { SaveProjectPlanDialog } from "../../ui/save-project-plan-dialog";
 import { SnippetQuickCreateDialog } from "../../ui/snippet-quick-create-dialog";
 import { TimelineDialog } from "../../ui/timeline-dialog";
-import { plainToast, toast } from "../../ui/toast";
-import { openParallelComposer } from "../composer/parallel-run";
 import { answerRunActions } from "../multirun/real-modules";
-import { createActionText, type ActionRow } from "./action-text";
-import { createAnswerImage } from "./answer-image";
 import { createMessageImage } from "./message-image";
 import { createMessageSelection } from "./message-selection";
-import { createPinAt } from "./message-pin";
-import { pendingSteerOf } from "./pending-steer";
 import { createSelectionImage } from "./selection-image";
-import { answerForkProject, resolveParentSession, resolvePromptSession } from "./chat-data";
 import type { ChatData } from "./chat-data";
-import { createEntryPosition } from "./entry-position";
 import { chatPlaceholder } from "./chat-placeholder";
-import { createKeptChats, type RowScope } from "./kept-chats";
-import { followLeadChat } from "./lead-history";
+import { createKeptChats } from "./kept-chats";
 import { createPromptNavigation } from "./prompt-navigation";
-import { createForkAt, createRunRewind } from "./run-rewind";
-import { createSessionLoadState, keepSavedHistory, selectSpaceStopped } from "./saved-history";
+import { createSessionLoadState, keepSavedHistory } from "./saved-history";
 import { createColumnRequests } from "./column-requests";
-import { REVERT_REFUSALS } from "./revert-failure";
 import { loadSearchHits } from "./search-hits";
-import { createTurnState } from "./turn-state";
 import { createWorkStatusCard } from "./work-status-card";
 import { phoneSurface } from "../../host/phone-surface";
+import { createChatColumn } from "./chat-column-state";
+import { createAnswerActions } from "./answer-actions";
 
 export type ChatComposerInput = {
   sessionId: Accessor<string>;
@@ -123,107 +84,21 @@ export type ChatColumnProps = {
 };
 
 const noop = () => undefined;
-const hasActionText = (row: ActionRow) => row.kind === "user" ? row.partIds.length > 0 : row.hasText;
 
 type SearchScrollNode = NonNullable<ChatSearchBarProps["scrollNode"]>;
 
 export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
-  const data = props.data;
-  const transcript = createTranscriptStore(data.source);
-  const part = (name: string) => props.testID ? `${props.testID}-${name}` : undefined;
-  const active = () => props.active ?? true;
-  const hasSession = memo(() => props.sessionId !== null && props.sessionId !== "");
-  const searchEnabled = select(useUIStore, (state) => state.messageSearchEnabled);
-  const shortcutOverrides = select(useUIStore, (state) => state.shortcutOverrides);
-  const timelineOpen = select(useUIStore, (state) => state.isTimelineDialogOpen);
-  // React's isDesktopExpandedInput (ChatContainer): the expanded composer fills the column and
-  // the transcript steps aside. Phones expand inside the composer instead.
-  const expandedInput = select(useUIStore, (state) => state.isExpandedInput && platform.idiom !== "phone");
-  const allowPromptingSubagents = select(useUIStore, (state) => state.allowPromptingSubagentSessions);
-  const focused = signal(false);
-  const pressedInside = signal(false);
-  const atEnd = signal(true);
-  const scrolledOffTop = signal(false);
-  const timeFormat = select(useUIStore, (state) => state.timeFormatPreference);
-  const snippets = select(useSnippetsStore, (state) => state.snippets);
-  const timelineHasLayout = signal(false);
-  const search = signal<{ sessionId: string; request: number } | null>(null);
-  let request = 0;
-  let shown: string | null = null;
-
-  const opened = memo(() => data.opened().session);
-  const loaded = memo(() => data.opened().loaded && data.opened().session === props.sessionId);
-  const spaceStopped = selectSpaceStopped(() => props.directory);
-  const holdsOtherChat = memo(() => spaceStopped() && opened() !== props.sessionId);
-  const hasOlder = memo(() => loaded() && data.opened().hasOlder === true);
-  const loadingOlder = memo(() => loaded() && data.opened().loadingOlder === true);
-  const empty = memo(() => transcript.rows().length === 0);
-  // A turn is in flight when the last conversation message is an assistant one without `completed`.
-  // The engine's own busy change does not always reach the web transcript, while the streamed parts
-  // always do, so this is the signal the transcript can be trusted for.
-  const openTurnInFlight = memo(() => {
-    if (holdsOtherChat()) return false;
-    void transcript.rows();
-    const last = transcript.lastConversationMessage();
-    return last?.role === "assistant" && last.completed == null && !transcript.idleOnServer();
-  });
-  const working = memo(() => !holdsOtherChat() && (transcript.running() || openTurnInFlight()));
-  // Publish it as the session status so the composer's Stop, the status row and the sidebar's
-  // active-turn mark follow (the native session list can keep the row idle for a running turn).
-  effect(() => {
-    const sessionId = props.sessionId ?? null;
-    const streaming = working() || openTurnInFlight();
-    untracked(() => {
-      setStreamingSession(sessionId, streaming);
-      // The sidebar row's elapsed time reads React's activity-timing store, which React feeds from
-      // its event layer; the transcript's own turn boundaries feed it here, so the active-turn
-      // duration appears for a turn this client did not start.
-      if (sessionId) applySessionActivityTimingMutations([{ type: "observe", sessionId, phase: streaming ? "active" : "settled" }]);
-    });
-    return () => {
-      if (sessionId) untracked(() => setStreamingSession(sessionId, false));
-    };
-  });
-  const contextsOf = createMessageContexts({
-    sessionId: () => (loaded() ? props.sessionId : null),
-    directory: () => props.directory,
-    prompts: transcript.prompts,
-    load: data.contexts,
-  });
-  const record = select(useGlobalSessionsStore, (state) => (props.sessionId ? state.entityById.get(props.sessionId) : undefined));
-  const turn = createTurnState({
-    data, transcript, loaded, working, record, sessionId: () => props.sessionId, directory: () => props.directory,
-  });
-  const parentSession = memo(
-    () => resolveParentSession(data.sessions(), props.sessionId, props.directory, record()),
-    (a, b) => a?.id === b?.id && a?.directory === b?.directory && a?.title === b?.title,
-  );
-  const promptSession = memo(
-    () => resolvePromptSession(data.sessions(), props.sessionId, record()),
-    (a, b) => a?.metadata === b?.metadata && a?.parentID === b?.parentID,
-  );
-  const initError = memo(() => {
-    const message = data.connectionError();
-    return message === null ? undefined : { type: "init" as const, message };
-  });
-  const promptReadOnly = memo(() => resolveChatPromptReadOnly(promptSession(), allowPromptingSubagents(), false));
-
-  let view: TranscriptView | null = null;
-  let composer: ViewRef | null = null;
-  const entry = createEntryPosition({
-    data, transcript, hasOlder, loaded,
-    sessionId: () => props.sessionId,
-    directory: () => props.directory,
-    view: () => view,
-    hasLayout: timelineHasLayout,
-  });
-
-  const { showsWork } = followLeadChat({ transcript, working, active, hasOlder, loadingOlder, sessionId: () => (loaded() ? props.sessionId : null), loadOlder: entry.loadOlder });
+  const chat = createChatColumn(props);
+  const {
+    entry, data, hasOlder, loadingOlder, part, transcript, contextsOf, promptSession, promptReadOnly, atEnd, scrolledOffTop, turn,
+    working, opened, loaded, spaceStopped, hasSession, search, focused, pressedInside, active, searchEnabled, shortcutOverrides, empty,
+    expandedInput, holdsOtherChat, timelineHasLayout, showsWork, parentSession, snippets, timelineOpen, initError,
+  } = chat;
 
   // A local send or an explicit jump takes precedence over a pending unread measurement.
   const goTo = (place: "toEnd" | "sent") => () => {
     entry.takeViewport();
-    view?.[place]();
+    chat.view?.[place]();
   };
 
   const history = data.loadOlder ? {
@@ -245,7 +120,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
     const rowKey = row >= 0 ? transcript.rows()[row]?.key : undefined;
     if (rowKey === undefined) return;
     request.takeViewport();
-    if (view) view.holdAnchor({ rowKey, messageId, offsetTop: UNREAD_REPLY_TOP_GAP });
+    if (chat.view) chat.view.holdAnchor({ rowKey, messageId, offsetTop: UNREAD_REPLY_TOP_GAP });
     else transcript.scrollToRowAt(row, UNREAD_REPLY_TOP_GAP);
   };
 
@@ -263,8 +138,8 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
         return noop;
       }
       request.takeViewport();
-      const release = view?.holdMatch({ rowKey, messageId, offsetTop: UNREAD_REPLY_TOP_GAP }, match) ?? noop;
-      if (!view) transcript.scrollToRowAt(row, UNREAD_REPLY_TOP_GAP);
+      const release = chat.view?.holdMatch({ rowKey, messageId, offsetTop: UNREAD_REPLY_TOP_GAP }, match) ?? noop;
+      if (!chat.view) transcript.scrollToRowAt(row, UNREAD_REPLY_TOP_GAP);
       const frame = requestAnimationFrame(() => {
         request.onShown({ key: `m:${messageId}`, part: match.partId, row, order: match.order });
       });
@@ -297,12 +172,12 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
     directory: () => props.directory,
     pins: () => pins(),
     selecting: selection.active,
-    view: () => view, findingPlace: entry.findingPlace, failed: () => load().loadStatus === "error",
-    showView: (next) => { view = next; },
+    view: () => chat.view, findingPlace: entry.findingPlace, failed: () => load().loadStatus === "error",
+    showView: (next) => { chat.view = next; },
     showAtEnd: atEnd.set,
     showScrolled: scrolledOffTop.set,
     showTopTurn: (turnId) => promptNavigation.onTopTurn(turnId),
-    leaveView: () => { entry.rememberPosition(); view = null; },
+    leaveView: () => { entry.rememberPosition(); chat.view = null; },
     draw: ({ store, scope, shown, ...own }) => (
       <Transcript
         {...own}
@@ -315,7 +190,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
         openSession={props.openSession}
         gutterInsideColumn gutterPx={(width) => composerColumnPadding(Math.min(windowSize().width, phoneSurface() ? 1023 : Infinity), width)}
         initialScrollAtEnd={!untracked(entry.hasRememberedPosition)}
-        floor={() => composer}
+        floor={() => chat.composer}
         tailReserve={composerTail.tailInset() + (panelClearance()?.tailReserve ?? 0)}
         history={history}
         runRewind={runRewind()}
@@ -346,14 +221,14 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
   const load = createSessionLoadState({ data, loaded, spaceStopped, sessionId: () => props.sessionId });
   effect(() => {
     const current = opened();
-    if (!current || current !== props.sessionId || current === shown) return;
-    shown = current;
+    if (!current || current !== props.sessionId || current === chat.shown) return;
+    chat.shown = current;
     untracked(() => {
       const place = chats.placeOf(current);
       entry.enter(current);
-      if (platform.os !== "web") view?.resetPosition();
+      if (platform.os !== "web") chat.view?.resetPosition();
       transcript.open();
-      if (platform.os === "web") view = place?.view ?? null;
+      if (platform.os === "web") chat.view = place?.view ?? null;
       if (place) entry.keepPlace();
     });
   });
@@ -386,7 +261,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
     trace("chat-focus", "find-bound", { session: sessionId, chord, t: Date.now() });
     const dispose = keymap.bind(chord, () => {
       trace("chat-focus", "find-fired", { session: sessionId, t: Date.now() });
-      search.set({ sessionId, request: ++request });
+      search.set({ sessionId, request: ++chat.request });
     }, { when: "always", overFocused: focused() });
     return () => {
       dispose();
@@ -436,7 +311,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
     transcriptShown: () => !showsPlaceholder() && !expandedInput(),
     show: (block) => {
       entry.takeViewport();
-      view?.showBlock(block);
+      chat.view?.showBlock(block);
     },
     toEnd: goTo("toEnd"),
     testID: part("waiting"),
@@ -452,215 +327,11 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
     }
   };
 
-  const actionScope = () => {
-    const { sessionId, directory } = props;
-    const actions = data.messageActions;
-    if (!sessionId || !directory || !actions || opened() !== sessionId) return null;
-    const runtimeIsCurrent = captureRuntimeInstance();
-    const runtimeBase = getRuntimeApiBaseUrl();
-    return { sessionId, directory, actions, isCurrent: () => runtimeIsCurrent()
-      && getRuntimeApiBaseUrl() === runtimeBase && props.sessionId === sessionId
-      && props.directory === directory && entry.sessionId() === sessionId };
-  };
-  const forkFromTimeline = async (sessionId: string, messageId: string) => {
-    const scope = actionScope();
-    if (!scope || scope.sessionId !== sessionId) return;
-    const fork = await scope.actions.fork(scope.sessionId, messageId, scope.directory, false, scope.isCurrent);
-    if (fork && scope.isCurrent()) props.openSession(fork.id, fork.directory || scope.directory);
-  };
-  const answerFork = signal<{ scope: NonNullable<ReturnType<typeof actionScope>>; text: string; projectDirectory: string | null } | null>(null);
-  const answerPlan = signal<{ scope: NonNullable<ReturnType<typeof actionScope>>; project: ProjectRef; text: string } | null>(null);
-  const answerComparison = signal<{
-    scope: NonNullable<ReturnType<typeof actionScope>>;
-    session: Session;
-    turnId: string;
-  } | null>(null);
-  const comparisonFirstPrompt = signal<{ messageId: string } | { error: unknown } | null | undefined>(undefined);
-  const canUseProjectPlanActions = platform.desktop && host.params.layout !== "phone" && !isMiniChatWindow();
-  const planActions = useHook(() => {
-    const target = answerPlan();
-    return useAssistantPlanActions({
-      assistantPlanText: target?.text ?? "",
-      currentProjectRef: target?.project ?? null,
-      createPlan: useProjectContextStore.getState().createPlan,
-      onSaved: () => {
-        if (answerPlan() === target) answerPlan.set(null);
-      },
-    });
-  });
-  closeWhenLeft(answerPlan);
-  closeWhenLeft(answerComparison);
-  const reverting = signal(false);
-  const revertTo = async (messageId: string, files: boolean) => {
-    const scope = actionScope();
-    const revert = scope?.actions.revert;
-    if (!scope || !revert || reverting()) return false;
-    reverting.set(true);
-    try {
-      const result = await revert(scope.sessionId, messageId, scope.directory, files, working(), scope.isCurrent);
-      if (scope.isCurrent() && result.filesUnchanged) plainToast.warning(t("chat.revert.toast.filesUnchanged"));
-      return true;
-    } catch (error) {
-      if (scope.isCurrent()) plainToast.error(t(error instanceof ConversationRevertRefused ? REVERT_REFUSALS[error.reason] : "chat.revert.toast.failed"));
-      return false;
-    } finally {
-      reverting.set(false);
-    }
-  };
-  const answerForkPending = signal(false);
-  const answerForkCatalog = useHook(() => useRemoteCatalogDirectory(answerFork()?.scope.directory ?? null));
-  const answerForkIsGitRepo = useHook(() => useIsGitRepo(answerFork()?.projectDirectory ?? null));
-  closeWhenLeft(answerFork);
-  const startFromAnswer = async (execution: ForkSessionExecution) => {
-    const dialog = answerFork();
-    const start = dialog?.scope.actions.startFromAnswer;
-    if (!dialog || !start || !dialog.scope.isCurrent() || answerForkPending()) return;
-    const scope = dialog.scope;
-    answerForkPending.set(true);
-    try {
-      const session = await start(scope.sessionId, dialog.text, scope.directory, execution, scope.isCurrent);
-      if (session && scope.isCurrent()) props.openSession(session.id, session.directory || scope.directory);
-      if (answerFork() === dialog) answerFork.set(null);
-    } catch {
-      if (scope.isCurrent()) toast.error(t("rightSidebar.contextNotesTodo.toast.createSessionFailed"));
-    } finally {
-      answerForkPending.set(false);
-    }
-  };
-  const { readText: readActionText, readTexts } = createActionText(transcript);
-  const answerImage = createAnswerImage(messageImage, actionScope, readTexts);
-  const readAloud = createChatReadAloud({
-    sessionId: () => props.sessionId, directory: () => props.directory, rows: transcript.rows, lastMessageId: () => transcript.lastConversationMessage()?.id,
-    loaded: () => loaded() && transcript.session()?.id === props.sessionId, working, scope: actionScope, readText: (scope, row) => readActionText(scope, row),
-  });
-  const withText = async (row: ActionRow, useText: (text: string) => Promise<void> | void, errorMessage: () => string, wholeTurn = false) => {
-    const scope = actionScope();
-    if (!scope) return;
-    try {
-      const text = await readActionText(scope, row, wholeTurn);
-      if (!scope.isCurrent()) return;
-      if (text) await useText(text);
-      else toast.error(errorMessage());
-    } catch {
-      if (scope.isCurrent()) toast.error(errorMessage());
-    }
-  };
-  const openAnswerComparison = async (turnId: string) => {
-    const scope = actionScope();
-    if (!scope) return;
-    const failure = () => toast.error(t("multirun.ask.failed"));
-    try {
-      const session = scope.actions.readSession
-        ? await scope.actions.readSession(scope.sessionId, scope.directory)
-        : record();
-      if (!scope.isCurrent()) return;
-      if (!session) {
-        failure();
-        return;
-      }
-      const identity = getMultiRunIdentity(session);
-      if (identity) {
-        useUIStore.getState().setRunOverviewKey(identity.key);
-        return;
-      }
-      const target = { scope, session, turnId };
-      comparisonFirstPrompt.set(undefined);
-      answerComparison.set(target);
-      const firstPrompt = await answerRunActions.loadLaneFirstPrompt(session.id, session.directory).catch((error: unknown) => ({ error }));
-      if (scope.isCurrent() && answerComparison() === target) comparisonFirstPrompt.set(firstPrompt);
-    } catch {
-      if (scope.isCurrent()) failure();
-    }
-  };
-  const pins = memo(() => {
-    if (!data.messageActions) return new Set<string>();
-    const session = record() ?? nativeSidebarLists().sessions.find(({ id }) => id === props.sessionId);
-    return new Set(getContextObligatoryMessages(session).map(({ id }) => id));
-  });
-  const forkAt = createForkAt(actionScope, (id, directory) => props.openSession(id, directory));
-  const runRewind = createRunRewind({
-    allowed: () => Boolean(data.messageActions) && !promptReadOnly() && !isReviewSession(promptSession()),
-    canRevert: Boolean(data.messageActions?.revert), revertTo, forkAt,
-  });
-  const pinAt = createPinAt(actionScope);
-  const renderActions = (chat: RowScope) => (row: Accessor<ActionRow>, visible: Accessor<boolean>) => () => {
-    const message = row();
-    if (!chat.directory() || !chat.sessionId() || (message.kind === "user" && !hasActionText(message) && !message.files.length)) return null;
-    const prompt = message.kind === "user";
-    const waiting = prompt && message.steering;
-    const locked = () => waiting || chat.promptReadOnly();
-    const review = () => isReviewSession(chat.promptSession());
-    const showBranchExtras = () => !prompt && canUseProjectPlanActions && !review();
-    const planProject = () => !prompt && canUseProjectPlanActions && !review()
-      ? answerForkProject(chat.sessionId() ?? "", chat.directory() ?? "")
-      : null;
-    const pinned = () => chat.pins().has(row().messageId);
-    return <TranscriptRowActions
-      prompt={prompt}
-      timestamp={prompt && !waiting && message.created > 0 ? formatMessageTimestamp(message.created, timeFormat()) : undefined}
-      answerTimestamp={!prompt && message.timestamp > 0 ? () => formatMessageTimestamp(message.timestamp, timeFormat()) : undefined}
-      visible={visible()}
-      selected={chat.selecting() ? false : null}
-      onSelect={isMiniChatWindow() ? undefined : () => selection.begin(prompt ? { kind: "prompt", messageId: row().messageId } : { kind: "answer", turnId: row().turnId })}
-      copyIdentity={JSON.stringify([chat.sessionId(), chat.directory(), row().messageId])}
-      onCopy={hasActionText(message) ? async (inline) => {
-        const scope = actionScope();
-        if (!scope) return false;
-        try {
-          const text = await readActionText(scope, row(), true);
-          if (!text || !scope.isCurrent()) return false;
-          const result = await Clipboard.writeText(text);
-          if (!scope.isCurrent()) return false;
-          if (result === "failed") throw new Error("Clipboard write failed");
-          if (!inline) (prompt ? plainToast : toast).success(t("chat.messageBody.toast.copied"));
-          return true;
-        } catch {
-          if (scope.isCurrent()) toast.error(t("chat.messageSelection.toast.copyFailed"));
-          return false;
-        }
-      } : undefined}
-      onCopyLink={!prompt && isLinkIdentifier(chat.sessionId() ?? "") && isLinkIdentifier(message.messageId) ? () => {
-        const scope = actionScope();
-        if (scope) void copyMessageLink(scope.sessionId, row().messageId);
-      } : undefined}
-      image={prompt || isMiniChatWindow() ? undefined : answerImage(row)}
-      planProjectAvailable={Boolean(planProject())}
-      onSaveAsPlan={!prompt && canUseProjectPlanActions && !review() ? () => {
-        const scope = actionScope();
-        const project = planProject();
-        if (!scope || !project) return;
-        void withText(row(), (text) => {
-          if (scope.isCurrent()) answerPlan.set({ scope, project: { id: project.id, path: project.path }, text });
-        }, () => t("chat.messageBody.toast.savePlanFailed"));
-      } : undefined}
-      onAskOtherModels={showBranchExtras() && !message.turnId.startsWith("head:") ? () => void openAnswerComparison(row().turnId) : undefined}
-      onMultiRun={showBranchExtras() ? () => void withText(
-        row(), (text) => openParallelComposer(`${MULTIRUN_EXECUTION_FORK_PROMPT_META_TEXT}\n\n${text}`),
-        () => t("rightSidebar.contextNotesTodo.toast.createSessionFailed"),
-      ) : undefined}
-      onSnippet={prompt && hasActionText(message) ? () => void withText(row(), (content) => { useSnippetsStore.getState().openQuickCreate({ content }); },
-        () => t("settings.snippets.page.toast.saveFailed")) : undefined}
-      pinned={pinned()} readAloud={message.kind === "footer" && !isMiniChatWindow() ? readAloud(message) : undefined}
-      onPin={row().created > 0 && !locked() && (prompt || hasActionText(message)) ? () => pinAt(row(), !pinned()) : undefined}
-      steer={waiting && !isMiniChatWindow() ? pendingSteerOf(chat.sessionId(), chat.directory(), message.messageId) : undefined}
-      onRevert={prompt && !locked() && !review() && data.messageActions?.revert
-        ? (files) => void revertTo(row().messageId, files) : undefined}
-      onFork={!locked() && !review() && !(prompt && isMiniChatWindow()) ? () => forkAt(row().messageId, !prompt) : undefined}
-      onStartFromAnswer={!prompt && !isMiniChatWindow() && !chat.promptReadOnly() && !review() && data.messageActions?.startFromAnswer
-        ? () => {
-          const scope = actionScope();
-          if (!scope || answerForkPending()) return;
-          void withText(row(), (text) => {
-            if (!scope.isCurrent() || answerForkPending()) return;
-            const project = answerForkProject(scope.sessionId, scope.directory);
-            const projectDirectory = project && !traitsOf(scope.directory).isolated && !traitsOf(project.path).isolated ? project.path : null;
-            answerFork.set({ scope, text, projectDirectory });
-            const git = getRegisteredRuntimeAPIs()?.git;
-            if (git && projectDirectory) void useGitStore.getState().ensureStatus(projectDirectory, git);
-          }, () => t("rightSidebar.contextNotesTodo.toast.createSessionFailed"));
-        } : undefined}
-    />;
-  };
+  const answers = createAnswerActions(chat, props, { messageImage, selection });
+  const {
+    pins, runRewind, renderActions, reverting, actionScope, answerFork, answerForkCatalog, answerForkIsGitRepo, answerForkPending,
+    startFromAnswer, answerPlan, planActions, answerComparison, comparisonFirstPrompt, forkFromTimeline, revertTo,
+  } = answers;
 
   const composerInput: ChatComposerInput = {
     sessionId: () => props.sessionId ?? "",
@@ -751,7 +422,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
             ) : null}
             <ComposerSlot
               testID={part("composer")}
-              attachComposerSlot={(node) => { composer = node; }}
+              attachComposerSlot={(node) => { chat.composer = node; }}
               renderChatInput={props.renderComposer ? () => composerTail.render(() => props.renderComposer?.(composerInput)) : undefined}
               floatingComposer={!expandedInput()}
               floatingPanelClearance={panelClearance()?.clearance ?? 0}
