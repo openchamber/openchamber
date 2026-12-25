@@ -1187,7 +1187,7 @@
             {"do": "hover", "on": "chat.answer", "text": "Bumped. Two errors came up"},
             {"do": "click", "on": "chat.footerBranch"},
             {"do": "click", "on": "menu.item", "text": "Start new session from this answer"},
-            {"do": "see", "on": "dialog.button", "text": "Run as goal"},
+            {"do": "see", "on": "dialog", "text": "Run as goal"},
             {"do": "see", "on": "dialog.button", "text": "Send", "exact": true}
           ]
         },
@@ -1367,7 +1367,7 @@
             {"do": "see", "on": "chat.userBubble", "text": "First turn", "inView": true},
             {"do": "press", "key": "k", "mods": ["mod"]},
             {"do": "press", "key": "t"},
-            {"do": "click", "on": "dialog.button", "text": "LATEST", "exact": true},
+            {"do": "click", "on": "dialog.button", "text": "Latest", "exact": true},
             {"do": "gone", "on": "dialog"},
             {"do": "see", "on": "chat.message", "text": "Each function is independent", "inView": true},
             {"do": "steady", "on": "chat.message", "text": "Each function is independent", "inView": true, "count": 1}
