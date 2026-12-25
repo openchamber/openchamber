@@ -272,6 +272,7 @@ export function Transcript(props: {
     untracked(follow.runningChanged);
   });
   let rowCount = 0;
+  let footerHeight = 0;
   effect(() => {
     const count = store.rows().length;
     endPadding();
@@ -675,7 +676,14 @@ export function Transcript(props: {
         </View>
       )}
       footer={() => (
-        <View onLayout={reportGeometry} style={hoverPause.contentStyle()}>
+        <View
+          onLayout={({ bounds }) => {
+            if (bounds.size.height !== footerHeight) follow.remeasure();
+            footerHeight = bounds.size.height;
+            reportGeometry();
+          }}
+          style={hoverPause.contentStyle()}
+        >
           <View ref={(node: ViewRef) => { rowsEnd = node; }} />
           {props.footer?.()}
           <View ref={(node: ViewRef) => { contentEnd = node; }} />
@@ -687,6 +695,7 @@ export function Transcript(props: {
       {(row: () => Row) => {
         let height = 0;
         let cellHeight = -1;
+        let cellKey = "";
         const withheld = () => motions.withheld(row().key);
         effect(() => {
           const { key } = row();
@@ -725,10 +734,16 @@ export function Transcript(props: {
             class={`w-full ${props.rowClass ?? (props.selecting?.() ? "" : "bg-background")}`}
             style={hoverPause.contentStyle()}
             onLayout={({ bounds }) => {
-              if (bounds.size.height === cellHeight) return;
+              const { key } = row();
+              const sameRow = key === cellKey;
+              cellKey = key;
+              if (bounds.size.height === cellHeight) {
+                if (!sameRow) follow.remeasure();
+                return;
+              }
               const by = cellHeight < 0 ? 0 : bounds.size.height - cellHeight;
               cellHeight = bounds.size.height;
-              follow.grew(by);
+              follow.grew(by, sameRow && by !== 0);
               reportGeometry();
             }}
           >

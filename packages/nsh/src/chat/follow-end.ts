@@ -10,7 +10,9 @@ const END_JUMP_REPORT_MS = 1000;
 const SHORT_ENTRY_SCROLL = 240;
 const STOP_APPROACH = 96;
 const READS_PER_GROWTH = 3;
+const WHEEL_CHECK_READS = 3;
 const SHRINK_CLAMP_MS = 250;
+const KEPT_END_CHECK_MS = 250;
 
 export type ReplyBox = { key: string; top: number; bottom: number };
 export type EndGeometry = {
@@ -35,6 +37,7 @@ export type EndFollowOptions = {
   pinned?: boolean;
   nextFrame?: (run: (time: number) => void) => () => void;
   now?: () => number;
+  after?: (ms: number, run: () => void) => () => void;
 };
 
 export const browserFrame = (run: (time: number) => void) => {
@@ -42,9 +45,15 @@ export const browserFrame = (run: (time: number) => void) => {
   return () => cancelAnimationFrame(frame);
 };
 
+const timeout = (ms: number, run: () => void) => {
+  const timer = setTimeout(run, ms);
+  return () => clearTimeout(timer);
+};
+
 export function createEndFollow(options: EndFollowOptions) {
   const nextFrame = options.nextFrame ?? browserFrame;
   const now = options.now ?? (() => performance.now());
+  const after = options.after ?? timeout;
   let following = options.following ?? true;
   let keeping = following;
   let atEnd = true;
@@ -65,9 +74,14 @@ export function createEndFollow(options: EndFollowOptions) {
   let approach: { end: number; furthest: number } | null = null;
   let endJumpUntil = 0;
   let disposed = false;
+  let room: { key: string | null; left: number } | null = null;
+  let keptCheck: (() => void) | null = null;
+  let grown = 0;
+  let grownAtPosition = 0;
+  let unmeasuredGrowth = 0;
   let followFrame: (() => void) | null = null;
   let offerFrame: (() => void) | null = null;
-  let timers: ReturnType<typeof setTimeout>[] = [];
+  let timers: (() => void)[] = [];
 
   const turnRunning = () => options.running() || now() < sendUntil;
   const live = () => options.pinned !== true && (turnRunning() || now() < turnEndUntil);
@@ -78,12 +92,17 @@ export function createEndFollow(options: EndFollowOptions) {
   };
   const keepEnd = (next: boolean) => {
     approach = null;
+    room = null;
     if (next === keeping) return;
     keeping = next;
     options.keepEnd(next);
   };
-  const write = (offset: number) => {
+  const place = (offset: number, growth = grown) => {
     position = offset;
+    grownAtPosition = growth;
+  };
+  const write = (offset: number) => {
+    place(offset);
     options.scrollTo(offset);
   };
   const jumpToEnd = () => {
@@ -91,25 +110,29 @@ export function createEndFollow(options: EndFollowOptions) {
     options.scrollToEnd();
   };
   const forgetTimers = () => {
-    for (const timer of timers) clearTimeout(timer);
+    for (const cancel of timers) cancel();
     timers = [];
   };
-  const later = (ms: number, run: () => void) => { timers.push(setTimeout(run, ms)); };
+  const later = (ms: number, run: () => void) => { timers.push(after(ms, run)); };
   const read = async (replyKey: string | null): Promise<EndGeometry | null> => {
     const asked = generation;
+    const grownBefore = grown;
     const geometry = await options.read(replyKey);
     if (!geometry || disposed || asked !== generation) return null;
-    position = geometry.scroll;
+    place(geometry.scroll, grownBefore);
     return geometry;
   };
 
   const holdAtEnd = async () => {
     if (!following) return;
     const streaming = options.streamingReply();
+    const grownBefore = grown;
+    const unmeasuredBefore = unmeasuredGrowth;
     const geometry = await read(streaming ?? lastReply);
     if (!geometry || !following) return;
     const { reply, end, scroll } = geometry;
     lastReply = streaming;
+    room = null;
     const opened = entering;
     entering = false;
     if (reply) {
@@ -138,11 +161,37 @@ export function createEndFollow(options: EndFollowOptions) {
     }
     keepEnd(true);
     if (end - scroll > 1) options.scrollToEnd();
+    if (!reply && streaming !== null) return;
+    const stops = reply !== null && stoppable.get(reply.key) === true;
+    const left = stops ? Math.max(0, reply.top - REPLY_START_GAP) - end - STOP_APPROACH - (grown - grownBefore) : Infinity;
+    if (stops && (left < 0 || unmeasuredGrowth !== unmeasuredBefore)) follow();
+    else room = { key: reply?.key ?? null, left };
   };
   const follow = () => {
     followFrame ??= nextFrame(() => {
       followFrame = null;
       void holdAtEnd();
+    });
+  };
+
+  const forgetKeptCheck = () => {
+    keptCheck?.();
+    keptCheck = null;
+  };
+  const engineKeepsEnd = (by: number) => {
+    if (!keeping || !room || room.key !== options.streamingReply() || now() < clampUntil) return false;
+    if (room.left === Infinity) return true;
+    room.left -= by;
+    return by > 0 && room.left > 0;
+  };
+  const followGrowth = (by: number) => {
+    if (!engineKeepsEnd(by)) {
+      follow();
+      return;
+    }
+    keptCheck ??= after(KEPT_END_CHECK_MS, () => {
+      keptCheck = null;
+      if (following) follow();
     });
   };
 
@@ -187,12 +236,22 @@ export function createEndFollow(options: EndFollowOptions) {
     });
   };
 
+  const readBetweenGrowth = async (tries = WHEEL_CHECK_READS): Promise<{ geometry: EndGeometry; grown: number } | null> => {
+    const grownBefore = grown;
+    const unmeasuredBefore = unmeasuredGrowth;
+    const geometry = await read(null);
+    if (!geometry) return null;
+    const still = grown === grownBefore && unmeasuredGrowth === unmeasuredBefore;
+    return still || tries <= 1 ? { geometry, grown: grownBefore } : readBetweenGrowth(tries - 1);
+  };
+
   const release = () => {
     generation += 1;
     following = false;
     expanded = null;
     keepEnd(false);
     forgetTimers();
+    forgetKeptCheck();
   };
 
   const toEnd = () => {
@@ -225,12 +284,18 @@ export function createEndFollow(options: EndFollowOptions) {
         return;
       }
       if (deltaY === 0 || !following) return;
-      const before = position;
+      const engineKept = keeping;
+      const before = position + (engineKept ? Math.max(0, grown - grownAtPosition) : 0);
+      const grownBefore = grown;
+      const unmeasuredBefore = unmeasuredGrowth;
       release();
       const asked = generation;
-      later(NESTED_WHEEL_CHECK_MS, () => void read(null).then((geometry) => {
-        if (!geometry || asked !== generation || following) return;
-        if (live() && geometry.scroll >= before - 1) {
+      later(NESTED_WHEEL_CHECK_MS, () => void readBetweenGrowth().then((measurement) => {
+        if (!measurement || asked !== generation || following) return;
+        const { geometry } = measurement;
+        const measured = engineKept && unmeasuredGrowth === unmeasuredBefore;
+        const start = measured ? geometry.end - (measurement.grown - grownBefore) : before;
+        if (live() && geometry.scroll >= start - 1) {
           resume();
           follow();
         } else if (geometry.end - geometry.scroll > AT_END_BAND) {
@@ -246,7 +311,7 @@ export function createEndFollow(options: EndFollowOptions) {
       endJumpUntil = 0;
       const up = offset < reportedOffset - 1;
       reportedOffset = offset;
-      position = offset;
+      place(offset);
       if (up && following && below > 1) {
         if (now() < clampUntil) {
           if (keeping) options.scrollToEnd();
@@ -270,7 +335,13 @@ export function createEndFollow(options: EndFollowOptions) {
       release();
       expanded = { generation, grew: false };
     },
-    grew(by = 0) {
+    remeasure() {
+      room = null;
+      unmeasuredGrowth += 1;
+    },
+    grew(by = 0, sameRow = by !== 0) {
+      if (sameRow) grown += by;
+      else unmeasuredGrowth += 1;
       if (by < 0) clampUntil = now() + SHRINK_CLAMP_MS;
       if (following && keeping && now() < clampUntil) options.scrollToEnd();
       if (following && approach && by > 0) {
@@ -279,7 +350,7 @@ export function createEndFollow(options: EndFollowOptions) {
       }
       if (following) {
         readsLeft = READS_PER_GROWTH;
-        if (live()) follow();
+        if (live()) followGrowth(sameRow ? by : 0);
         else if (!keeping) {
           keepEnd(true);
           jumpToEnd();

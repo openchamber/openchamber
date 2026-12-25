@@ -10,6 +10,9 @@ function reader(options: { running?: boolean; reply?: { top: number; height: () 
   let keeps = true;
   const list = { scroll: 400, viewport: 600, footer: 100 };
   const seen: number[] = [];
+  let reads = 0;
+  let duringRead: (() => void) | null = null;
+  let waits: { at: number; run: () => void }[] = [];
   const atEnd: boolean[] = [];
   const geometry = (key: string | null): EndGeometry => ({
     scroll: list.scroll,
@@ -20,7 +23,13 @@ function reader(options: { running?: boolean; reply?: { top: number; height: () 
     reply: options.reply && key !== null ? { key, top: options.reply.top, bottom: options.reply.top + options.reply.height() } : null,
   });
   const follow = createEndFollow({
-    read: async (key) => geometry(key),
+    read: async (key) => {
+      reads += 1;
+      const measured = geometry(key);
+      duringRead?.();
+      duringRead = null;
+      return measured;
+    },
     scrollTo: (offset) => {
       list.scroll = Math.max(0, Math.min(offset, content - list.viewport));
       seen.push(list.scroll);
@@ -34,6 +43,11 @@ function reader(options: { running?: boolean; reply?: { top: number; height: () 
     pinned: options.pinned,
     onAtEndChange: (next) => atEnd.push(next),
     now: () => time,
+    after: (ms, run) => {
+      const wait = { at: time + ms, run };
+      waits.push(wait);
+      return () => { waits = waits.filter((other) => other !== wait); };
+    },
     nextFrame: (run) => {
       frames.push(run);
       return () => { frames = frames.filter((frame) => frame !== run); };
@@ -42,6 +56,9 @@ function reader(options: { running?: boolean; reply?: { top: number; height: () 
   const settle = async (count = 120) => {
     for (let i = 0; i < count; i += 1) {
       time += 16;
+      const ended = waits.filter((wait) => wait.at <= time);
+      waits = waits.filter((wait) => wait.at > time);
+      for (const wait of ended) wait.run();
       const due = frames;
       frames = [];
       for (const frame of due) frame(time);
@@ -63,6 +80,8 @@ function reader(options: { running?: boolean; reply?: { top: number; height: () 
       running = false;
       follow.runningChanged();
     },
+    reads: () => reads,
+    whileReading: (run: () => void) => { duringRead = run; },
     below: () => content - list.viewport - list.scroll,
   };
 }
@@ -329,4 +348,187 @@ test("the last stretch before a reply's stop is followed in the layout that grow
   expect(page.list.scroll).toBe(884);
   await page.settle();
   expect(page.list.scroll).toBe(884);
+});
+
+test("a followed reply past its stop is not measured on every frame it grows", async () => {
+  let height = 1000;
+  const page = reader({ reply: { top: 900, height: () => height } });
+  page.follow.runningChanged();
+  page.follow.toEnd();
+  page.grow(1);
+  await page.settle(60);
+  const before = page.reads();
+  for (let i = 0; i < 60; i += 1) {
+    height += 4;
+    page.grow(4);
+    expect(page.below()).toBe(0);
+    await page.settle(1);
+  }
+  expect(page.reads() - before).toBeLessThanOrEqual(5);
+  expect(page.atEnd).toEqual([]);
+});
+
+test("a reply far from its stop is measured again before it gets there, and stops", async () => {
+  let height = 20;
+  const page = reader({ reply: { top: 1300, height: () => height } });
+  page.follow.runningChanged();
+  page.grow(320);
+  await page.settle(2);
+  const before = page.reads();
+  let furthest = 0;
+  for (let i = 0; i < 20; i += 1) {
+    height += 8;
+    page.grow(8);
+    await page.settle(1);
+  }
+  expect(page.reads() - before).toBeLessThanOrEqual(2);
+  for (let i = 0; i < 120; i += 1) {
+    height += 8;
+    page.grow(8);
+    furthest = Math.max(furthest, page.list.scroll);
+    await page.settle(1);
+    furthest = Math.max(furthest, page.list.scroll);
+  }
+  expect(furthest).toBe(1284);
+  expect(page.atEnd).toEqual([false]);
+});
+
+test("an end the list lost is found again while the reply goes on growing", async () => {
+  let height = 1000;
+  const page = reader({ reply: { top: 900, height: () => height } });
+  page.follow.runningChanged();
+  page.follow.toEnd();
+  page.grow(1);
+  await page.settle(2);
+  page.list.scroll -= 60;
+  page.follow.grew(0);
+  await page.settle(20);
+  expect(page.below()).toBe(0);
+});
+
+test("a slow wheel up releases the reader while the reply grows faster than the wheel turns", async () => {
+  let height = 1000;
+  const page = reader({ reply: { top: 900, height: () => height } });
+  page.follow.runningChanged();
+  page.follow.toEnd();
+  page.grow(1);
+  await page.settle(60);
+  page.scrollBy(0);
+  height += 30;
+  page.grow(30);
+  page.follow.wheel(-15);
+  page.list.scroll -= 15;
+  const place = page.list.scroll;
+  height += 6;
+  page.grow(6);
+  await page.settle(20);
+  page.grow(100);
+  await page.settle(20);
+  expect(page.list.scroll).toBe(place);
+});
+
+test("a wheel that turns a box inside the reply does not stop the follow", async () => {
+  let height = 1000;
+  const page = reader({ reply: { top: 900, height: () => height } });
+  page.follow.runningChanged();
+  page.follow.toEnd();
+  page.grow(1);
+  await page.settle(60);
+  height += 30;
+  page.grow(30);
+  page.follow.wheel(-15);
+  height += 6;
+  page.grow(6);
+  await page.settle(20);
+  expect(page.below()).toBe(0);
+});
+
+test("a block that arrives during a measurement still counts towards the reply's stop", async () => {
+  let height = 20;
+  const page = reader({ reply: { top: 1300, height: () => height } });
+  page.follow.runningChanged();
+  page.grow(320);
+  page.whileReading(() => {
+    height += 400;
+    page.grow(400);
+  });
+  await page.settle(1);
+  let furthest = 0;
+  for (let i = 0; i < 100; i += 1) {
+    height += 8;
+    page.grow(8);
+    furthest = Math.max(furthest, page.list.scroll);
+    await page.settle(1);
+  }
+  expect(furthest).toBeLessThanOrEqual(1284);
+  expect(page.atEnd).toEqual([false]);
+});
+
+test("growth just before the follow window closes is still checked", async () => {
+  const page = reader();
+  page.follow.runningChanged();
+  await page.settle(3);
+  page.stop();
+  await page.settle(58);
+  page.grow(20);
+  page.list.scroll -= 60;
+  await page.settle(20);
+  expect(page.below()).toBe(0);
+});
+
+async function followedPastItsStop() {
+  let height = 1000;
+  const page = reader({ reply: { top: 900, height: () => height } });
+  page.follow.runningChanged();
+  page.follow.toEnd();
+  page.grow(1);
+  await page.settle(60);
+  page.scrollBy(0);
+  const grow = (by: number) => {
+    height += by;
+    page.grow(by);
+  };
+  return { page, grow };
+}
+
+test("a reply that pauses exactly where its stop comes near is not measured again and again", async () => {
+  const page = reader({ reply: { top: 1112, height: () => 200 } });
+  page.follow.runningChanged();
+  page.grow(600);
+  await page.settle(3);
+  const before = page.reads();
+  await page.settle(60);
+  expect(1112 - 16 - (1600 - 600)).toBe(96);
+  expect(page.reads() - before).toBeLessThanOrEqual(1);
+});
+
+test("a cell that takes another row does not undo a wheel up", async () => {
+  const { page } = await followedPastItsStop();
+  page.follow.wheel(-15);
+  page.list.scroll -= 15;
+  const place = page.list.scroll;
+  page.follow.grew(200, false);
+  await page.settle(20);
+  expect(page.list.scroll).toBe(place);
+});
+
+test("growth while the wheel is being checked does not undo it", async () => {
+  const { page, grow } = await followedPastItsStop();
+  page.follow.wheel(-15);
+  page.list.scroll -= 15;
+  const place = page.list.scroll;
+  page.whileReading(() => grow(30));
+  await page.settle(20);
+  expect(page.list.scroll).toBe(place);
+});
+
+test("a row that arrives after a slow wheel up does not pull the reader back", async () => {
+  const { page, grow } = await followedPastItsStop();
+  grow(30);
+  page.follow.wheel(-15);
+  page.list.scroll -= 15;
+  const place = page.list.scroll;
+  page.follow.grew();
+  await page.settle(20);
+  expect(page.list.scroll).toBe(place);
 });
