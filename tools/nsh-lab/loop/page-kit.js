@@ -38,6 +38,8 @@
     return out
   }
   const ownText = (element) => [...element.childNodes].filter((node) => node.nodeType === Node.TEXT_NODE).map((node) => node.textContent).join("").trim()
+  // NSH keeps the words of its interface in a script of the page from the first moment, so a wait for one of them ended on an empty window.
+  const UNREAD = ["SCRIPT", "STYLE", "NOSCRIPT"]
   const labelOf = (element) => element.getAttribute("aria-label") ?? element.getAttribute("title") ?? ""
   const idOf = (element) => element.getAttribute("data-testid") ?? element.id ?? ""
   const matches = (element, spec) => {
@@ -231,7 +233,7 @@
           const value = walker.currentNode.nodeValue
           if (!value.trim()) continue
           const parent = walker.currentNode.parentElement
-          if (!parent || ["SCRIPT", "STYLE", "NOSCRIPT"].includes(parent.tagName)) continue
+          if (!parent || UNREAD.includes(parent.tagName)) continue
           if (!shown(parent)) continue
           ranges.selectNodeContents(walker.currentNode)
           const rects = [...ranges.getClientRects()].filter((rect) => rect.width > 0 && rect.height > 0)
@@ -323,7 +325,7 @@
       let text = ""
       const walk = (node) => {
         const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT)
-        while (walker.nextNode()) text += walker.currentNode.nodeValue + "\n"
+        while (walker.nextNode()) if (!UNREAD.includes(walker.currentNode.parentElement?.tagName)) text += walker.currentNode.nodeValue + "\n"
         for (const element of node.querySelectorAll("*")) if (element.shadowRoot) walk(element.shadowRoot)
       }
       walk(document)

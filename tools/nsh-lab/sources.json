@@ -1298,7 +1298,7 @@
     },
     "loop/page-kit.js": {
       "executable": false,
-      "sha256": "498a2453ec927276a2975302c933594f53b9cf70d49af0ad25389d936df44efb"
+      "sha256": "52b96255be27d1842d059aef0aa2c327a8b0467559a8d6d621ef31024ff29daf"
     },
     "loop/pages.mjs": {
       "executable": false,
@@ -1547,6 +1547,10 @@
     "loop/scenarios/shortcut-search.mjs": {
       "executable": false,
       "sha256": "8f445fa75d0f5c606feb1228d0d7b87fc4bf2270cfbe7634b1018b0d02b570e4"
+    },
+    "loop/scenarios/split-diffs.mjs": {
+      "executable": false,
+      "sha256": "05465fe53300311d3ed6709d1c95828a853b0de5e5c35856b6a2803e09a9f50e"
     },
     "loop/scenarios/start-app-syncs.mjs": {
       "executable": false,
