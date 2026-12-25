@@ -8,8 +8,10 @@ import { DROPDOWN_MENU_POPUP_CLASS, DROPDOWN_MENU_POPUP_ENDING_CLASS, DropdownMe
 import { useSessionRowMenus } from "../../src/ui/use-session-row-menus";
 import { rowMenuState } from "../../src/ui/use-session-row-menus.states";
 import { probe } from "../probe";
+import { bridgeUnitContexts } from "../unit-bridges";
 
 export function UseSessionRowMenusFixture() {
+  bridgeUnitContexts("/repo");
   const state = rowMenuState(String(host.params.state ?? ""));
   const contextKey = state.legacy ? null : "context-target";
   const open = signal<string | null>(state.context ? contextKey : "overflow-target");
