@@ -1,9 +1,8 @@
-import { execFile, execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { promisify } from 'node:util';
 
 export function macCheckDirectory() {
   // TMPDIR can be specific to a stand or a worktree. Ask Darwin for the
@@ -79,15 +78,21 @@ export async function acquireMacHeavyJob(kind, log = console.error, { directory 
 }
 
 function activeLease(directory) {
+  let active;
   for (const name of fs.readdirSync(directory)) {
     const kind = /^(verify|react-lab|profile)-[a-f0-9-]{36}$/.exec(name)?.[1];
     if (!kind) continue;
     const probe = tryMacLock(directory, name);
-    if (!probe) return kind;
+    if (!probe) {
+      if (kind === 'profile') return kind;
+      active = kind;
+      continue;
+    }
     // A crashed process left a name behind, but the kernel released its lock.
     probe.release();
     fs.rmSync(path.join(directory, name), { force: true });
   }
+  return active;
 }
 
 // Inspect only the executable and its entry point. A lint target, a shell
@@ -145,23 +150,32 @@ export function competingJob(rows, caller = process.pid) {
     processes.delete(caller);
     caller = parent;
   }
+  let found;
   for (const [pid, { command, state }] of processes) {
     const job = macJob(command, state);
-    if (job) return `${job} (PID ${pid})`;
+    if (job === 'profiling') return `${job} (PID ${pid})`;
+    if (job) found ??= `${job} (PID ${pid})`;
   }
+  return found;
 }
 
-async function blocker(directory) {
-  const active = activeLease(directory);
-  if (active) return active;
-  const pressure = execFileSync('/usr/sbin/sysctl', ['-n', 'kern.memorystatus_vm_pressure_level'], { encoding: 'utf8' });
-  if (pressure.trim() !== '1') return 'normal memory pressure';
-  const { stdout } = await promisify(execFile)('/bin/ps', ['-axww', '-o', 'pid=,ppid=,stat=,command='],
-    { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
-  return competingJob(stdout);
+// `firm` reasons hold a check for as long as they last. The rest only delay it.
+function blocker(directory) {
+  const lease = activeLease(directory);
+  if (lease === 'profile') return { reason: lease, firm: true };
+  const pressure = execFileSync('/usr/sbin/sysctl', ['-n', 'kern.memorystatus_vm_pressure_level'], { encoding: 'utf8' }).trim();
+  const job = competingJob(execFileSync('/bin/ps', ['-axww', '-o', 'pid=,ppid=,stat=,command='],
+    { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 }));
+  if (job?.startsWith('profiling')) return { reason: job, firm: true };
+  if (pressure === '4') return { reason: 'critical memory pressure to pass', firm: true };
+  return { reason: lease ?? (pressure === '1' ? job : 'normal memory pressure'), firm: false };
 }
 
-export async function acquireMacFastJob(log = console.error, { signal, directory = macCheckDirectory() } = {}) {
+// Sessions keep builds, tests and stands running back to back, and swap keeps
+// the pressure level up for hours. Waiting for a quiet moment could then last
+// until the caller's own time limit, so it ends after `patience`.
+export async function acquireMacFastJob(log = console.error, { signal, directory = macCheckDirectory(), patience = 45_000 } = {}) {
+  const deadline = Date.now() + patience;
   let waiting;
   let interval = 300;
   for (;;) {
@@ -170,12 +184,12 @@ export async function acquireMacFastJob(log = console.error, { signal, directory
     let reason = 'another fast check';
     if (gate) {
       try {
-        reason = await blocker(directory);
-        signal?.throwIfAborted();
-        if (!reason) {
-          if (waiting) log('[fast] Starting the queued check.');
-          return gate;
-        }
+        const found = blocker(directory);
+        reason = found.reason;
+        const yielding = !!reason && !found.firm && Date.now() >= deadline;
+        if (yielding) log(`[fast] Not waiting for ${reason} any longer. Starting at low priority.`);
+        else if (!reason && waiting) log('[fast] Starting the queued check.');
+        if (!reason || yielding) return Object.assign(gate, { yielding });
       } catch (error) {
         gate.release();
         throw error;

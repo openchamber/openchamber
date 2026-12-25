@@ -3,7 +3,7 @@ import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import fs from 'node:fs';
 import { createConnection, createServer } from 'node:net';
-import { constants } from 'node:os';
+import { constants, setPriority } from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -109,6 +109,7 @@ async function lead(file, key, admission, directory) {
     worker = spawn(process.execPath, [...process.execArgv, import.meta.filename, ...process.argv.slice(2)], {
       detached: true, stdio: ['ignore', 'pipe', 'pipe', gate.fd],
     });
+    if (gate.yielding) setPriority(worker.pid, 10);
     worker.stdout.on('data', (data) => send('stdout', data));
     worker.stderr.on('data', (data) => send('stderr', data));
     const [code, signal] = await once(worker, 'close');
