@@ -1,4 +1,4 @@
-import { computed, effect, signal, untracked, View } from "nsh";
+import { computed, effect, inputModality, signal, untracked, View } from "nsh";
 import { Data } from "openchamber-native";
 import { z } from "zod";
 
@@ -373,7 +373,7 @@ export function AppRoot(props: { onShowWired: () => void }) {
   return (
     <FireworksProvider>
     <CommentsProvider>
-    <View class="flex-1 bg-background" onTouchStartCapture={() => { leaveArrowKeyRegion(); releaseButtonFocus(); }} onFocusIn={leaveArrowKeyRegion}>
+    <View class="flex-1 bg-background" onTouchStartCapture={() => { leaveArrowKeyRegion(); releaseButtonFocus(); }} onFocusIn={() => { if (inputModality() === "keyboard") leaveArrowKeyRegion(); }}>
       {() => checksUpdates() ? <UpdatePolling /> : null}
       <AppShell
         testID="shell"

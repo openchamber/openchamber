@@ -325,7 +325,7 @@ export function ChangesPanel(props: ChangesPanelProps) {
             <Text class="shrink-0 text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] tabular-nums text-muted-foreground">{String(directory().files.length)}</Text>
           )}
         </View>
-        <View class={cx("shrink-0 flex-row items-center gap-2 transition-opacity", !isDirectoryReverting() && !props.isMobile && "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100")}>
+        <View class={cx("shrink-0 flex-row items-center gap-2 transition-opacity", !isDirectoryReverting() && !props.isMobile && "opacity-0 group-hover:opacity-100 group-has-focus-visible:opacity-100")}>
           {canRevert() && !props.isMobile ? (
             <TooltipView
               closeOnLift

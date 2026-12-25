@@ -102,7 +102,7 @@ export function SessionDraftRow(props: SessionDraftRowProps) {
           <View
             class={cx(
               "ms-auto shrink-0 flex-row items-center gap-1",
-              props.alwaysShowActions ? "pe-7" : "group-hover:opacity-0 group-focus-within:opacity-0",
+              props.alwaysShowActions ? "pe-7" : "group-hover:opacity-0 group-has-focus-visible:opacity-0",
             )}
           >
             {!detailed() && attachment() ? <Icon name="attachment-2" class="size-3 text-muted-foreground" /> : null}
@@ -125,7 +125,7 @@ export function SessionDraftRow(props: SessionDraftRowProps) {
         class={cx(
           "absolute end-1 z-10 flex-row items-center",
           detailed() ? "top-1.5 h-5" : "top-0 bottom-0",
-          props.alwaysShowActions ? "opacity-100" : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100",
+          props.alwaysShowActions ? "opacity-100" : "opacity-0 group-hover:opacity-100 group-has-focus-visible:opacity-100",
         )}
       >
         <Tooltip side="top" sideOffset={6} content={t("sessions.sidebar.draft.discard")}>

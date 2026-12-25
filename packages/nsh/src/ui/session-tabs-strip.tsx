@@ -18,6 +18,7 @@ import { select, snapshot } from "../state/bind";
 import { useHook } from "../state/hooks/use-hook";
 import { TooltipLabelWithShortcut } from "./action-toolbar/action-toolbar";
 import { ContextMenu } from "./context-menu";
+import { createShownFocus } from "./focus";
 import { Icon } from "./icon";
 import { LeadAvatarIcon } from "./lead-avatar-icon";
 import { SessionActivityIndicator } from "./session-activity-indicator";
@@ -155,8 +156,8 @@ function SessionTabItem(props: TabItemProps) {
   const leadAvatar = computed(() => getLeadAvatar(props.tab.session));
   const tabShortcut = () => props.strip.tabShortcut?.(props.tabNumber);
   const hovered = signal(false);
-  const closeFocused = signal(false);
-  const showControls = () => !props.suppressControls && (hovered() || closeFocused());
+  const closeFocused = createShownFocus();
+  const showControls = () => !props.suppressControls && (hovered() || closeFocused.shown());
 
   const menuArgs = (): SessionTabMenuArgs => ({
     session: props.tab.session,

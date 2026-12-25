@@ -76,13 +76,13 @@ export function SessionLeadSlot(props: SessionLeadSlotProps) {
       <View testID={props.testID} class="relative h-3.5 w-3.5 shrink-0 items-center justify-center">
         <View
           testID={props.testID ? `${props.testID}-flag` : undefined}
-          class={cx("items-center justify-center", !props.alwaysShowActions && "group-hover:opacity-0 group-focus-within:opacity-0")}
+          class={cx("items-center justify-center", !props.alwaysShowActions && "group-hover:opacity-0 group-has-focus-visible:opacity-0")}
         >
           {flag()}
         </View>
         <View
           testID={props.testID ? `${props.testID}-chevron` : undefined}
-          class={cx("absolute inset-0 items-center justify-center opacity-0", !props.alwaysShowActions && "group-hover:opacity-100 group-focus-within:opacity-100")}
+          class={cx("absolute inset-0 items-center justify-center opacity-0", !props.alwaysShowActions && "group-hover:opacity-100 group-has-focus-visible:opacity-100")}
         >
           {chevron}
         </View>

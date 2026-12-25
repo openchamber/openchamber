@@ -274,7 +274,7 @@ export function MarkdownMermaid(props: MarkdownMermaidProps) {
       {toolbar() && !controls()?.toolbarSlot ? (
         <View
           testID={part("toolbar")}
-          class="h-6 flex-row items-center justify-end gap-0.5 opacity-0 transition-opacity duration-150 group-hover:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100"
+          class="h-6 flex-row items-center justify-end gap-0.5 opacity-0 transition-opacity duration-150 group-hover:opacity-100 has-focus-visible:opacity-100 pointer-coarse:opacity-100"
         >
           {buttons()}
         </View>

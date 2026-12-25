@@ -20,7 +20,7 @@ import { INSTANT_TOOLTIP, rowTooltip } from "./row-tooltip";
 import { TooltipView } from "./tooltip-hold";
 
 const ACTION = "size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40";
-const REVEAL = "opacity-0 group-hover/knowledge:opacity-100 group-focus-within/knowledge:opacity-100 focus-visible:opacity-100 aria-expanded:opacity-100";
+const REVEAL = "opacity-0 group-hover/knowledge:opacity-100 group-has-focus-visible/knowledge:opacity-100 focus-visible:opacity-100 aria-expanded:opacity-100";
 const LABEL = "text-[13.5px] leading-[20px]";
 const MICRO = "text-[12px] leading-[17px]";
 type Drag = { id: string; offset: number };

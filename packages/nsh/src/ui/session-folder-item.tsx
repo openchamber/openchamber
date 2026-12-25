@@ -47,7 +47,7 @@ export type SessionFolderItemProps<TSessionNode> = {
   testID?: string;
 };
 
-const ACTION_BUTTON = "h-6 w-6 items-center justify-center rounded-[6px] text-muted-foreground hover:bg-interactive-hover/50 focus:ring-2 focus:ring-ring";
+const ACTION_BUTTON = "h-6 w-6 items-center justify-center rounded-[6px] text-muted-foreground hover:bg-interactive-hover/50 focus-visible:ring-2 focus-visible:ring-ring";
 
 export function SessionFolderItem<TSessionNode>(props: SessionFolderItemProps<TSessionNode>) {
   const localRenaming = signal(false);
@@ -148,7 +148,7 @@ export function SessionFolderItem<TSessionNode>(props: SessionFolderItemProps<TS
     return (
       <View
         testID={partID("actions")}
-        class={`absolute end-0.5 top-0 bottom-0 z-10 flex-row items-center gap-0.5 ${alwaysShowActions() ? "opacity-100" : "opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto"}`}
+        class={`absolute end-0.5 top-0 bottom-0 z-10 flex-row items-center gap-0.5 ${alwaysShowActions() ? "opacity-100" : "opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-has-focus-visible:opacity-100 group-has-focus-visible:pointer-events-auto"}`}
       >
         {!archived() && onNewSession ? (
           <View
@@ -195,8 +195,8 @@ export function SessionFolderItem<TSessionNode>(props: SessionFolderItemProps<TS
     const toggleable = !renaming() && canExpand;
     const folderName = props.folder.name;
     const reserve = archived()
-      ? alwaysShowActions() ? "pe-7" : "group-hover:pe-7 group-focus-within:pe-7"
-      : alwaysShowActions() ? "pe-20" : "group-hover:pe-20 group-focus-within:pe-20";
+      ? alwaysShowActions() ? "pe-7" : "group-hover:pe-7 group-has-focus-visible:pe-7"
+      : alwaysShowActions() ? "pe-20" : "group-hover:pe-20 group-has-focus-visible:pe-20";
     const showBody = !props.isCollapsed && (props.renderBody ?? true);
     return (
       <View testID={props.testID} class="flex-col">

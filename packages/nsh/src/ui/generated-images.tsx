@@ -47,7 +47,7 @@ function GeneratedImage(props: {
     <View testID={props.testID} class="group">
       <View
         testID={part(props.testID, "toolbar")}
-        class="h-6 flex-row items-center justify-end opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100 pointer-coarse:opacity-100"
+        class="h-6 flex-row items-center justify-end opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-has-focus-visible:opacity-100 pointer-coarse:opacity-100"
       >
         <ToolbarTooltipButton
           id={part(props.testID, "download") ?? "download"}

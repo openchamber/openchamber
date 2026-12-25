@@ -282,4 +282,17 @@ describe("SidebarSectionsManager", () => {
     expect(top("states")).toBeGreaterThan(0);
     expect(top("text")).toBeGreaterThan(top("states"));
   });
+
+  test("a press on a switch's text turns it and gives it the keyboard focus, so Space turns it back", async () => {
+    const app = await open("editor-conditions");
+    await app.waitUntil(() => app.shows(part("editor-title")));
+    for (const name of ["hide-when-empty", "also-in-projects"]) {
+      const checked = () => app.accessibility(part(name))?.checked;
+      const before = checked();
+      await app.press(part(`${name}-label`));
+      expect(checked()).not.toBe(before);
+      await app.keyboard.press("space");
+      expect(checked()).toBe(before);
+    }
+  });
 });

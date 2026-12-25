@@ -26,10 +26,12 @@ import { ContextMenu } from "./context-menu";
 import { dialogOpen } from "./dialog/open-dialogs";
 import { DirectoryActionIndicator } from "./directory-action-indicator";
 import { MenuTooltipScope, tooltipBlockedByMenu } from "./dropdown-menu/menu-window-dismiss";
+import { createShownFocus } from "./focus";
 import { GuestRowMarks } from "./guest-row-marks";
 import { createHintReach } from "./hint-reach";
 import { Icon } from "./icon";
 import { ListedSessionRow } from "./listed-session-row";
+import { createPressFocus } from "./press-focus";
 import { rowPlaceMark } from "./row-place-mark";
 import { RowPreviewMark } from "./row-preview";
 import { SessionActivityDuration } from "./session-activity-duration";
@@ -111,9 +113,11 @@ export function SessionNodeItem(props: SessionNodeItemProps) {
   const live = () => props.liveState;
   const hovered = signal(false);
   const focusWithin = signal(false);
+  const actionsFocus = createShownFocus();
   const preview = createHintReach({ accepts: () => !previewDisabled() && (hovered() || focusWithin()) });
   const tooltipScope = MenuTooltipScope();
   let titleButton: ViewRef | null = null;
+  const pressFocus = createPressFocus();
   const endBadgeCount = (): 0 | 1 | 2 => {
     const count = (live()?.hasPendingPermission ? 1 : 0) + (live()?.hasPendingForm ? 1 : 0);
     return badgesAtEnd() && (!props.alwaysShowActions || props.isVSCode === true) ? (count === 2 ? 2 : 1) : 0;
@@ -259,7 +263,7 @@ export function SessionNodeItem(props: SessionNodeItemProps) {
         }} trigger={
           <View testID={testID()} style={{ paddingStart: props.rowPaddingStart ?? 6 + (props.depth ?? 0) * 12 + (twoLines() ? 4 : 0) }}
             onMouseEnter={() => hovered.set(true)} onMouseMove={preview.area.onMouseMove} onMouseLeave={() => { hovered.set(false); preview.area.onMouseLeave(); }}
-            focusable={false} onPress={selectFromRow} onFocusIn={() => focusWithin.set(true)} onFocusOut={() => focusWithin.set(false)}
+            focusable={false} onPress={selectFromRow} onFocusIn={() => { focusWithin.set(true); actionsFocus.set(true); }} onFocusOut={() => { focusWithin.set(false); actionsFocus.set(false); }}
             class={`group relative ${rowMargin} flex-row items-center rounded-md pe-2.5 ${twoLines() ? "py-1.5" : "gap-1.5 py-[5px]"} ${selected() ? "bg-oc-selected text-interactive-selection-foreground" : "hover:bg-interactive-hover/60"} ${props.isRowSelected ? "ring-1 ring-inset ring-border" : ""}`}>
             {!twoLines() ? leadSlot(true) ?? chevron() ?? placeSlot() ?? <View class="h-3.5 w-3.5 shrink-0" /> : null}
             <Tooltip disabled={previewDisabled()} reach={preview} hold={touch}
@@ -270,7 +274,9 @@ export function SessionNodeItem(props: SessionNodeItemProps) {
                 projectLabel={projectLabel()} branchLabel={branchLabel()} branchPlace={branchPlace()} machineName={machineName()}
                 branchPrIconColor={meta()?.branchPrIconColor} refLines={refs()} trackerDirectory={trackerDirectory()} guestMarks={guestMarks()}
                 recap={live()?.isStreaming ? null : props.recap ?? null} />}>
-              <TooltipPressable ref={(node) => { titleButton = node; }} testID={`${testID()}-main`} {...preview.focus} role="button" accessibilityLabel={title()}
+              <TooltipPressable ref={(node) => { titleButton = node; pressFocus.ref(node); }} testID={`${testID()}-main`}
+                onPressDown={pressFocus.onPressDown}
+                onFocus={() => { preview.focus.onFocus(); pressFocus.onFocus(); }} onBlur={() => { preview.focus.onBlur(); pressFocus.onBlur(); }} role="button" accessibilityLabel={title()}
                 accessibilityState={props.selectionModeEnabled ? { pressed: !!props.isRowSelected } : undefined} onPress={select}
                 onTouchStart={() => props.readAhead?.()}
                 class={`min-w-0 flex-1 flex-col overflow-hidden text-start focus-visible:ring-2 focus-visible:ring-ring focus-visible:bg-interactive-hover text-foreground ${timeline() || !props.alwaysShowActions ? "" : (props.isVSCode ? layout().vscodeAlwaysActionPaddingClass : layout().alwaysActionPaddingClass) ?? ""}`}>
@@ -295,7 +301,7 @@ export function SessionNodeItem(props: SessionNodeItemProps) {
                     metaActionsRoomClass={layout().endBadgeActionsRoomClass} metaPaddingClass={timeline() && props.alwaysShowActions ? (layout().showQuickArchiveAction ? "pe-13" : "pe-7") : undefined}
                     hideMetaOnHoverClass={props.alwaysShowActions && !props.isVSCode ? "" : sessionRowClasses(layout().coveredMetaFadeClass)}
                     actionsReserveClass={layout().actionsReserveClass} actionsMaskClass={layout().actionsMaskClass}
-                    actionsHovered={hovered()} actionsFocused={focusWithin()} />
+                    actionsHovered={hovered()} actionsFocused={actionsFocus.shown()} />
                 </RowPreviewMark.Provider>
               </TooltipPressable>
             </Tooltip>

@@ -49,9 +49,8 @@ const INSET = {
 
 const part = (testID: string | undefined, name: string) => (testID ? `${testID}-${name}` : undefined);
 
-/** The shared row layout's classes in NSH's variants: outside VS Code it reveals the actions and fades
- * the facts under them on `group-has-[:focus-visible]`, which NSH lacks, so focus inside the row does. */
-export const sessionRowClasses = (classes: string) => classes.replaceAll("group-has-[:focus-visible]:", "group-focus-within:");
+/** The shared row layout's classes in NSH's variants: NSH has no `[...]` selectors. */
+export const sessionRowClasses = (classes: string) => classes.replaceAll("group-has-[:focus-visible]:", "group-has-focus-visible:");
 
 export function SessionRowActions(props: SessionRowActionsProps) {
   const id = props.testID;

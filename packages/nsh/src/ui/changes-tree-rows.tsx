@@ -67,7 +67,7 @@ function ActionLane(props: { actions: ChangesTreeRowActions; isActive: boolean; 
         inPane ? "relative h-full shrink-0" : "absolute inset-y-0",
         "flex-row items-center justify-end pe-1 transition-opacity duration-150",
         review() ? "w-[5rem]" : "w-[3.125rem]",
-        revert()?.reverting ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus-within:opacity-100",
+        revert()?.reverting ? "opacity-100" : "opacity-0 group-hover:opacity-100 has-focus-visible:opacity-100",
       )}
       style={inPane ? { direction: direction() } : { end: props.laneEndInset ?? 0 }}
     >

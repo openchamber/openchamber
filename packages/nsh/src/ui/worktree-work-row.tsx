@@ -27,6 +27,7 @@ import { icons, type IconName } from "./icons";
 import { LeadAvatarIcon } from "./lead-avatar-icon";
 import { MachineStatusLines, MachineStatusMark } from "./machine-status";
 import { PinToMenu } from "./pin-to-menu";
+import { createPressFocus } from "./press-focus";
 import { SessionActivityDuration } from "./session-activity-duration";
 import { SessionReadShortcut } from "./session-read-menu-item";
 import { TimelineProjectIcon, TimelineProjectName } from "./session-timeline-row-body";
@@ -143,6 +144,7 @@ export function WorktreeWorkRow(props: WorktreeWorkRowProps) {
     if (hintDisabled()) reach.hide();
   });
   let openButton: ViewRef | null = null;
+  const pressFocus = createPressFocus();
   const focusPressed = () => {
     if (!touch && reach.over()) openButton?.focus();
   };
@@ -239,7 +241,7 @@ export function WorktreeWorkRow(props: WorktreeWorkRowProps) {
         onPress={() => props.onToggle(props.groupKey)}
         class={cx(
           "h-3.5 w-3.5 items-center justify-center rounded-md text-muted-foreground hover:text-foreground",
-          absolute && !always && "absolute inset-0 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100",
+          absolute && !always && "absolute inset-0 opacity-0 group-hover:opacity-100 group-has-focus-visible:opacity-100",
         )}
       >
         <FileTreeChevron expanded={expanded} />
@@ -250,7 +252,7 @@ export function WorktreeWorkRow(props: WorktreeWorkRowProps) {
       <View class="relative size-3.5 shrink-0 items-center justify-center">
         {always ? (expandable ? toggleButton(false) : slotMark) : (
           <>
-            <View class={cx("items-center justify-center", expandable && "group-hover:opacity-0 group-focus-within:opacity-0")}>{slotMark}</View>
+            <View class={cx("items-center justify-center", expandable && "group-hover:opacity-0 group-has-focus-visible:opacity-0")}>{slotMark}</View>
             {expandable ? toggleButton(true) : null}
           </>
         )}
@@ -261,8 +263,8 @@ export function WorktreeWorkRow(props: WorktreeWorkRowProps) {
       : workMark("h-3 w-3");
     const lead = expandable ? (
       <View class="relative size-3 shrink-0 items-center justify-center">
-        <View class={always ? "opacity-0" : "group-hover:opacity-0 group-focus-within:opacity-0"}>{leadIcon}</View>
-        <View class={cx("absolute inset-0 items-center justify-center rounded-sm", !always && "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100")}>
+        <View class={always ? "opacity-0" : "group-hover:opacity-0 group-has-focus-visible:opacity-0"}>{leadIcon}</View>
+        <View class={cx("absolute inset-0 items-center justify-center rounded-sm", !always && "opacity-0 group-hover:opacity-100 group-has-focus-visible:opacity-100")}>
           {toggleButton(false)}
         </View>
       </View>
@@ -297,7 +299,7 @@ export function WorktreeWorkRow(props: WorktreeWorkRowProps) {
     const actionButtonClass = cx("items-center justify-center rounded-md text-muted-foreground hover:text-foreground", always ? "h-6 w-6" : "h-4 w-4");
     const actionIconClass = always ? "h-3.5 w-3.5" : "h-2.5 w-2.5";
     const hoverButtons = () => (workAction ? 1 : 0) + (shiftArchive() || canNewChat ? 1 : 0) + (always ? 1 : 0);
-    const hideOnHover = () => always || hoverButtons() === 0 ? undefined : "group-hover:opacity-0 group-focus-within:opacity-0";
+    const hideOnHover = () => always || hoverButtons() === 0 ? undefined : "group-hover:opacity-0 group-has-focus-visible:opacity-0";
     const folders = props.folders;
     const canFile = folders !== undefined;
 
@@ -456,7 +458,7 @@ export function WorktreeWorkRow(props: WorktreeWorkRowProps) {
           "absolute end-1 z-10 flex-row items-center gap-0.5",
           props.detailed ? "top-1.5 h-5" : "top-1/2 -translate-y-1/2",
           renaming() && "hidden",
-          always ? "opacity-100" : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100",
+          always ? "opacity-100" : "opacity-0 group-hover:opacity-100 group-has-focus-visible:opacity-100",
         )}
       >
         {workAction ? (
@@ -539,7 +541,7 @@ export function WorktreeWorkRow(props: WorktreeWorkRowProps) {
               {!props.detailed && markedMachine && expandable && always ? <View class="size-3.5 shrink-0 items-center justify-center">{machineMark("h-3.5 w-3.5")}</View> : null}
               {!props.detailed && markedMachine ? <View class="size-3.5 shrink-0 items-center justify-center">{workMark("h-3.5 w-3.5")}</View> : null}
               <TooltipView
-                ref={(node) => { openButton = node; }}
+                ref={(node) => { openButton = node; pressFocus.ref(node); }}
                 testID={sub(props.testID, "open")}
                 role="button"
                 focusable
@@ -550,7 +552,9 @@ export function WorktreeWorkRow(props: WorktreeWorkRowProps) {
                 }}
                 onMouseEnter={hover(true)}
                 onMouseLeave={hover(false)}
-                {...reach.focus}
+                onPressDown={pressFocus.onPressDown}
+                onFocus={() => { reach.focus.onFocus(); pressFocus.onFocus(); }}
+                onBlur={() => { reach.focus.onBlur(); pressFocus.onBlur(); }}
                 onTouchStartCapture={(event) => {
                   pressedAt = touch ? null : { x: event.pageX, y: event.pageY };
                   reach.hide();

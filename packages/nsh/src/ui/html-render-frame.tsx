@@ -279,7 +279,7 @@ function HtmlPage(props: ShownPageProps & { html: string; title: string; ask: Re
       <View ref={(node) => { pageView = node; }} testID={props.testID} class="group my-2">
         {waiting() && offline() ? <Text class={`${META} text-muted-foreground`}>{t("connection.unavailable.reconnectToSubmit")}</Text> : null}
         {!props.isMobile ? (
-          <View class={`h-6 flex-row items-center justify-end gap-0.5 ${props.isAnnotating ? "opacity-100" : "opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100 pointer-coarse:opacity-100"}`}>
+          <View class={`h-6 flex-row items-center justify-end gap-0.5 ${props.isAnnotating ? "opacity-100" : "opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-has-focus-visible:opacity-100 pointer-coarse:opacity-100"}`}>
             {!props.isVSCodeRuntime && props.canAnnotate && canDisplay() ? <ToolbarTooltipButton id={id("annotate")} label={t("contextPanel.browser.annotate.toggle")} icon="markup" pressed={props.isAnnotating} onSelect={() => props.toggleAnnotation?.(partId(), props.title)} /> : null}
             {canDisplay() ? <ToolbarTooltipButton id={id("fullscreen")} label={t("chat.htmlRender.fullscreen")} icon="fullscreen" onSelect={() => { containedHeight.set(height()); fullscreen.set(true); }} /> : null}
             {!props.isVSCodeRuntime && props.downloadHtml ? <ToolbarTooltipButton id={id("download")} label={t("chat.htmlRender.download")} icon="download" onSelect={() => void download()} /> : null}

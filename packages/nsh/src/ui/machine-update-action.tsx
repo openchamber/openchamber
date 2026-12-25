@@ -1,4 +1,4 @@
-import { cleanup, effect, keymap, platform, signal, Text, View } from "nsh";
+import { cleanup, effect, inputModality, keymap, platform, signal, Text, View } from "nsh";
 import type { JSX } from "nsh";
 
 import type { UpdatableMachine } from "@/hooks/useMachineUpdate";
@@ -107,7 +107,7 @@ function UpdateHint(props: { label: string; testID?: string; disabled: boolean; 
   return (
     <View
       class="self-start shrink-0"
-      onFocusIn={() => { if (!props.disabled) shown.set(true); }}
+      onFocusIn={() => { if (!props.disabled && inputModality() !== "pointer") shown.set(true); }}
       onFocusOut={() => shown.set(undefined)}
       onMouseEnter={() => { if (shown() === false) shown.set(undefined); }}
       delayLongPress={600}

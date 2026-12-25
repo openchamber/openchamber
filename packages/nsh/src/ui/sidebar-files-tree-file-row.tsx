@@ -240,7 +240,7 @@ function FileRow(props: FileRowProps) {
             </View>
           </FileDropZone>
           {hasMenuActions() && touch ? (
-            <View testID={sub(props.testID, "menu-lane")} class="-ms-7 w-7 pe-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100">
+            <View testID={sub(props.testID, "menu-lane")} class="-ms-7 w-7 pe-1 opacity-0 group-hover:opacity-100 has-focus-visible:opacity-100">
               <DropdownMenu
                 testID={sub(props.testID, "menu")}
                 align="end"

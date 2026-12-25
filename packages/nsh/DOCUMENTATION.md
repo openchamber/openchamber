@@ -420,7 +420,11 @@ React's sheet has one gap: beside a row menu in Settings the item list still scr
 
 ### Focus after a mouse press
 
-The web engine prevents the browser's own focus change on a mouse press and only blurs a text field. `Button` therefore takes the focus itself (`src/ui/press-focus.ts`; other pressable views use `createPressFocus`), and `AppRoot` and `DialogContent` release it on a press elsewhere. `DialogContent` remembers the focused button as it opens and gives it the focus back on close, unless the user has pressed elsewhere since. A focus change alone must not cancel this: the engine restores an older focus by itself as the dialog closes. Phone and pad skip this.
+On the web, [our engine patch](patches/nsh/web-press-moves-focus.md) moves the keyboard focus on a mouse press as a browser does: to the nearest Tab stop around the press, or away from the stop that had it. The engine also gives the focus back to that stop when a dialog it opened closes. Any pressable `View` gets this without code of its own. It holds only while the view stays the same: a row that is built again when its press changes the state it draws loses the focus, so read changing props inside its attributes, as `src/ui/sidebar-page-row.tsx` does.
+
+A pressed row therefore holds the focus after the pointer leaves. Show hover-only controls with `has-focus-visible:` or `group-has-focus-visible:` ([our engine patch](patches/nsh/has-focus-visible.md)), and in code with `createShownFocus` (`src/ui/focus.ts`): a mouse press does not show the focus, a key does, and once shown it stays so until the focus leaves. `focus-within:` would keep them on screen.
+
+`Button` also takes the focus itself (`src/ui/press-focus.ts`; other pressable views use `createPressFocus`), which the native desktop builds need, and `AppRoot` and `DialogContent` release it on a press elsewhere. `DialogContent` remembers the focused button as it opens and gives it the focus back on close, unless the user has pressed elsewhere since. A focus change alone must not cancel this: the engine restores an older focus by itself as the dialog closes. Phone and pad skip this.
 
 Where React calls `preventDefault` on a button's mouse down, wrap the button in `KeepFieldFocus` (`src/ui/keep-field-focus.tsx`): the text field keeps the focus and the button stays a Tab stop. The rows above the composer and the folder dialog use it.
 

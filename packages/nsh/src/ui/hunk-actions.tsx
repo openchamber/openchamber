@@ -55,7 +55,7 @@ export function HunkActions(props: HunkActionsProps) {
         testID={props.testID}
         class={cx(
           "flex-row items-center gap-0.5 rounded-full border border-interactive-border/45 bg-surface-background/95 px-1 py-0.5 shadow-sm backdrop-blur-md transition-opacity",
-          !revealed() && "opacity-0 hover:opacity-100 focus-within:opacity-100",
+          !revealed() && "opacity-0 hover:opacity-100 has-focus-visible:opacity-100",
         )}
       >
         {(props.staged ? STAGED : UNSTAGED).map((action) => {

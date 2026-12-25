@@ -1,4 +1,4 @@
-import { cleanup, effect, keymap, signal, Text, View } from "nsh";
+import { cleanup, effect, inputModality, keymap, signal, Text, View } from "nsh";
 
 import { resolveGlobalSessionDirectory, useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 import { useUIStore } from "@/stores/useUIStore";
@@ -83,7 +83,7 @@ function OpenChatButton(props: ContextPanelOpenChatButtonProps) {
       class="self-center shrink-0"
       onFocusIn={() => {
         dismissed.set(false);
-        keyboardTooltip.set(true);
+        keyboardTooltip.set(inputModality() !== "pointer");
       }}
       onFocusOut={() => keyboardTooltip.set(false)}
       onMouseLeave={() => {

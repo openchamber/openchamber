@@ -19,7 +19,7 @@ const KNOWLEDGE_ICON_BUTTON_CLASS =
 const iconButtonSize = (phone: boolean | undefined) => (phone ? "h-9 w-9" : "h-6 w-6");
 
 const HOVER_REVEAL_CLASS =
-  "opacity-0 group-hover/knowledge:opacity-100 group-focus-within/knowledge:opacity-100 focus-visible:opacity-100 aria-expanded:opacity-100";
+  "opacity-0 group-hover/knowledge:opacity-100 group-has-focus-visible/knowledge:opacity-100 focus-visible:opacity-100 aria-expanded:opacity-100";
 
 const useKnowledgeRevealClass = () => {
   const isMobile = select(useUIStore, (state) => state.isMobile);

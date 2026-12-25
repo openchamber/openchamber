@@ -15,6 +15,7 @@ import { cx } from "./class-names";
 import { dialogOpen } from "./dialog/open-dialogs";
 import { DropdownMenu, DropdownMenuItem } from "./dropdown-menu/dropdown-menu";
 import { areaHeldByMenu } from "./dropdown-menu/menu-held-area";
+import { createShownFocus } from "./focus";
 import { givenProps } from "./given-props";
 import { Icon } from "./icon";
 import { phoneSurface } from "../host/phone-surface";
@@ -253,7 +254,7 @@ export function TranscriptRowActions(props: {
   const menu = signal(false);
   const branch = signal(false);
   const rewind = signal(false);
-  const focused = signal(false);
+  const focused = createShownFocus();
   const pinPending = signal(false);
   const touch = platform.idiom === "phone" || platform.idiom === "pad";
   // Selecting messages moves each row's checkbox into the column's gutter (Transcript's
@@ -267,7 +268,7 @@ export function TranscriptRowActions(props: {
   // React reveals the row actions on hover (group-hover); NSH only watched focus, so a pointer
   // resting on the row saw nothing and the More actions button could not be pressed at all.
   const hovered = signal(false);
-  const shown = () => props.visible || menu() || branch() || rewind() || focused() || hovered() || touch;
+  const shown = () => props.visible || menu() || branch() || rewind() || focused.shown() || hovered() || touch;
   const reveal = givenProps({
     class: () => cx("flex-row items-center gap-1.5 transition-opacity duration-150", shown() ? "opacity-100" : "opacity-0"),
     accessibilityElementsHidden: () => !shown(),

@@ -29,6 +29,7 @@ import { clearCategory, isExcluded, selectedValues, togglePolarity, toggleValue,
 import { createHeldRow } from "./sidebar-section-held-row";
 import { useSectionPhraseDraft } from "./sidebar-section-phrase-draft";
 import { IconButton } from "./sidebar-section-rows";
+import { SectionSwitchRow } from "./sidebar-section-switch-row";
 import { SectionValueChip } from "./sidebar-section-value-chip";
 import {
   ACTIVITY_KEY,
@@ -43,7 +44,6 @@ import {
   WORK_KEY,
   type Model,
 } from "./sidebar-sections-model";
-import { Switch } from "./switch";
 
 type ConditionOption = { value: string; label: string };
 
@@ -282,13 +282,6 @@ export function SectionEditor(props: { model: Model; initial: CustomSidebarSecti
     );
   };
 
-  const switchRow = (label: () => string, checked: () => boolean, onChange: (next: boolean) => void, testID?: string) => (
-    <View class="flex-row items-center gap-2">
-      <Text class={`flex-1 ${LABEL}`}>{label()}</Text>
-      <Switch testID={testID} size="sm" checked={checked()} onChange={onChange} label={label()} />
-    </View>
-  );
-
   return (
     <View class="min-h-0 shrink flex-col" onMouseMove={heldRow.pointer}>
       <ScrollableOverlay outerClass="shrink" class="min-h-0 shrink" contentClass="flex-col gap-3 p-3" fillContainer={false} disableHorizontal>
@@ -367,10 +360,20 @@ export function SectionEditor(props: { model: Model; initial: CustomSidebarSecti
           ) : null}
         </View>
         <View class="flex-col gap-2">
-          {!byProjects()
-            ? switchRow(() => t("sessions.sidebar.sections.alsoInProjects"), () => !draft().claims, (alsoInProjects) => update({ ...untracked(draft), claims: !alsoInProjects }), model.partID("also-in-projects"))
-            : null}
-          {switchRow(() => t("sessions.sidebar.sections.hideWhenEmpty"), () => draft().hideWhenEmpty, (hideWhenEmpty) => update({ ...untracked(draft), hideWhenEmpty }), model.partID("hide-when-empty"))}
+          {!byProjects() ? (
+            <SectionSwitchRow
+              testID={model.partID("also-in-projects")}
+              label={t("sessions.sidebar.sections.alsoInProjects")}
+              checked={!draft().claims}
+              onChange={(alsoInProjects) => update({ ...untracked(draft), claims: !alsoInProjects })}
+            />
+          ) : null}
+          <SectionSwitchRow
+            testID={model.partID("hide-when-empty")}
+            label={t("sessions.sidebar.sections.hideWhenEmpty")}
+            checked={draft().hideWhenEmpty}
+            onChange={(hideWhenEmpty) => update({ ...untracked(draft), hideWhenEmpty })}
+          />
         </View>
       </ScrollableOverlay>
       <View class="shrink-0 flex-row items-center gap-2 px-3 pb-3 pt-2">

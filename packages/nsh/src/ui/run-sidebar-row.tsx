@@ -110,8 +110,8 @@ export function RunSidebarRow(props: RunSidebarRowProps) {
 
   const showMenuButton = () => props.alwaysShowActions;
   const hoverButtons = () => (work().sessionWorkEnabled ? 1 : 0) + (showMenuButton() ? 1 : 0);
-  const hoverOut = () => (props.alwaysShowActions || hoverButtons() === 0 ? undefined : "group-hover:opacity-0 group-focus-within:opacity-0");
-  const hoverIn = () => (props.alwaysShowActions ? undefined : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100");
+  const hoverOut = () => (props.alwaysShowActions || hoverButtons() === 0 ? undefined : "group-hover:opacity-0 group-has-focus-visible:opacity-0");
+  const hoverIn = () => (props.alwaysShowActions ? undefined : "opacity-0 group-hover:opacity-100 group-has-focus-visible:opacity-100");
 
   const chevron = () => (expandable() ? (
     <View
@@ -187,7 +187,7 @@ export function RunSidebarRow(props: RunSidebarRowProps) {
         </>
       )}
       leadToggle={chevron()}
-      leadIconClassName={chevron() ? (props.alwaysShowActions ? "opacity-0" : "group-hover:opacity-0 group-focus-within:opacity-0") : undefined}
+      leadIconClassName={chevron() ? (props.alwaysShowActions ? "opacity-0" : "group-hover:opacity-0 group-has-focus-visible:opacity-0") : undefined}
       statusDot={activity()}
       pinnedMarker={null}
       timeSlot={null}
@@ -276,7 +276,7 @@ export function RunSidebarRow(props: RunSidebarRowProps) {
               "absolute end-1 z-10 flex flex-row items-center gap-0.5",
               props.detailed ? "top-1.5 h-5" : "top-0 bottom-0",
               renaming() && "hidden",
-              props.alwaysShowActions ? "opacity-100" : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100",
+              props.alwaysShowActions ? "opacity-100" : "opacity-0 group-hover:opacity-100 group-has-focus-visible:opacity-100",
             )}
           >
             <If when={work().sessionWorkEnabled}>

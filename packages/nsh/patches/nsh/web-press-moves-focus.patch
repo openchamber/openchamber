@@ -1,0 +1,124 @@
+--- a/crates/nsh-platform-web/web/nsh.js
++++ b/crates/nsh-platform-web/web/nsh.js
+@@ -5461,8 +5461,9 @@ class Player {
+   /** `focus()` on a view that is a stop of Tab: it takes the keyboard
+    * focus as Tab gives it, with the ring (`focusVisible`, where browsers
+    * take it) and `focus:` whatever the browser's heuristics decide after a
+-   * click; one a click focused becomes keyboard focused. */
+-  focusPressable(el) {
++   * click; one a click focused becomes keyboard focused. A press focuses
++   * it without the ring (`ring` false). */
++  focusPressable(el, ring = true) {
+     if (el.tabIndex !== 0) return;
+     if (el.isConnected === false || el._leftWith) {
+       // A reused popup item may still be detached or leaving with its old
+@@ -5477,7 +5478,7 @@ class Player {
+     }
+     el._focusCall = true;
+     try {
+-      el.focus({ focusVisible: true, preventScroll: true });
++      el.focus({ focusVisible: ring, preventScroll: true });
+     } finally {
+       el._focusCall = false;
+     }
+@@ -13831,8 +13832,9 @@ class Player {
+     this.call(() => this.withStrings([json], (p, l) => this.wasm.nsh_touch(p, l)));
+   }
+ 
+-  /** A click moves no keyboard focus to what it presses and selects
+-   * nothing, as in native apps, but ends a field's editing; fields, selectable text and hosted
++  /** A click selects nothing. It moves the keyboard focus as on a web page:
++   * to the Tab stop pressed, or away from the field or the stop that had it
++   * (`pressMovesFocus`); fields, selectable text and hosted
+    * pages and videos take it as usual. A touch moves the focus as the
+    * browser does (a tap outside a field leaves it, and the keyboard
+    * closes), unless its own press put the focus in a field (an editor's
+@@ -13866,20 +13868,33 @@ class Player {
+     }
+     if (this.lastPointer === "touch" && !(this.pressFocus && this.pressFocus === document.activeElement)) return;
+     e.preventDefault();
+-    // A click anywhere else ends a field's editing, as on the desktops and
+-    // on a web page: a list's keys then reach the list, not the field. A
+-    // click in a `focusable={false}` view (a completion list, a format
+-    // toolbar) keeps it.
+-    const focus = document.activeElement;
+-    const view = this.viewOf(e.target);
+-    if (e.button === 0 && view && focus?.classList?.contains("nsh-field") && this.viewOf(focus)
+-        && !this.ancestors(view).some((v) => v._kind === "input" || v._props?.focusable === false)) {
+-      focus.blur();
+-    }
++    if (e.button === 0) this.pressMovesFocus(this.viewOf(e.target));
+     // Which would also keep the keys from an app in an iframe.
+     if (!document.hasFocus()) window.focus();
+   }
+ 
++  /** A primary press on `view` moves the keyboard focus as a browser does:
++   * to the nearest Tab stop around it, so a pressed control keeps the keys
++   * and a modal it opens gives the focus back to it. Outside every stop, the
++   * field or the stop that had the focus loses it, unless the press is
++   * inside it. A press in a `focusable={false}` view (a completion list, a
++   * format toolbar) leaves the focus where it is. The view of a context menu
++   * is no such view: `focusable={false}` only keeps Tab off it. */
++  pressMovesFocus(view) {
++    if (!view) return;
++    const chain = this.ancestors(view);
++    if (chain.some((v) => v._kind === "input" || (v._props?.focusable === false && !v._events?.has("onContextMenu")))) return;
++    const stop = chain.find((v) => v.tabIndex === 0);
++    if (stop) {
++      this.focusPressable(stop, false);
++      return;
++    }
++    const focus = document.activeElement;
++    if (!focus || chain.includes(focus)) return;
++    const field = focus.classList?.contains("nsh-field") && this.viewOf(focus);
++    if (field || (focus._id !== undefined && focus.tabIndex === 0 && this.root.contains(focus))) focus.blur();
++  }
++
+   /** A triple click in selectable text selects the paragraph under it, as
+    * on a page: the text's characters from its last hard break before the
+    * press to the next. A browser selects the line instead (each line is
+--- a/crates/nsh-platform-web/web/nsh.test.mjs
++++ b/crates/nsh-platform-web/web/nsh.test.mjs
+@@ -2422,6 +2422,42 @@ test("a click outside a field ends its editing, unless in an input or a focusabl
+   }
+ });
+ 
++test("a click focuses the Tab stop it presses, and takes the focus from a stop when it presses none", () => {
++  const { player } = fakePlayer();
++  player.editable = () => false;
++  globalThis.window = { focus() {} };
++  const calls = [];
++  const view = (id, tabIndex, props = {}) => ({
++    _id: id, _props: props, tabIndex, isConnected: true, focus: (options) => calls.push([id, options.focusVisible]), blur: () => calls.push([id, "blur"]),
++  });
++  const label = view(1, -1), button = { ...view(2, 0), _keyFocus: true }, page = view(3, -1), other = view(4, 0), kept = view(5, -1, { focusable: false });
++  const menu = { ...view(6, -1, { focusable: false }), _events: new Set(["onContextMenu"]) };
++  player.root = { contains: () => true };
++  // What a click on `chain` (innermost first) does to the focus `focused` has.
++  const press = (chain, focused, mouseButton = 0) => {
++    calls.length = 0;
++    globalThis.document = { activeElement: focused, hasFocus: () => true };
++    player.lastPointer = "mouse";
++    player.pressFocus = null;
++    player.viewOf = () => chain[0];
++    player.ancestors = () => chain;
++    player.mouseDown({ target: {}, button: mouseButton, preventDefault() {} });
++    return [...calls];
++  };
++  try {
++    assert.deepEqual(press([label, button, page], null), [[2, false]], "the button around the label, without the ring");
++    assert.deepEqual(press([label, button, page], button), [], "one that has the focus keeps it");
++    assert.deepEqual(press([label, page], other), [[4, "blur"]], "plain text");
++    assert.deepEqual(press([label, button, kept], other), [], "a focusable={false} view");
++    assert.deepEqual(press([label, button, menu], other), [[2, false]], "a button in a view with a context menu");
++    assert.deepEqual(press([label, page], page), [], "a press inside what has the focus");
++    assert.deepEqual(press([label, button, page], other, 2), [], "the right button");
++  } finally {
++    delete globalThis.document;
++    delete globalThis.window;
++  }
++});
++
+ test("an alert's text field counts as a text field for keys and mouse presses", () => {
+   const { player } = keyPlayer();
+   const field = keyFocus(player);

@@ -11,8 +11,8 @@ export type RunRewind = { revert?: (messageId: string, files: boolean) => void; 
 
 const ACTION = "h-6 w-6 text-muted-foreground bg-transparent hover:text-foreground hover:bg-transparent active:bg-transparent focus-visible:bg-transparent";
 
-const REVEAL = "pointer-events-none opacity-0 transition-opacity duration-150 group-hover/subagent-run:opacity-100 focus-within:opacity-100";
-const REVEAL_POINTER = "group-hover/subagent-run:pointer-events-auto focus-within:pointer-events-auto";
+const REVEAL = "pointer-events-none opacity-0 transition-opacity duration-150 group-hover/subagent-run:opacity-100 has-focus-visible:opacity-100";
+const REVEAL_POINTER = "group-hover/subagent-run:pointer-events-auto has-focus-visible:pointer-events-auto";
 
 export function RunActions(props: { messageId: string; rewind: RunRewind; mobile: boolean; testID: string }) {
   const menuOpen = signal(false);

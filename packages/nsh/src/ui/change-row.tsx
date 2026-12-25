@@ -159,12 +159,12 @@ export function ChangeRow(props: ChangeRowProps) {
       </View>
     ) : (
       <View class={`relative min-h-6 max-[1025px]:pointer-coarse:min-h-9 shrink-0 flex-row items-center justify-end ${showRevert() ? "min-w-12 max-[1025px]:pointer-coarse:min-w-20" : "min-w-5 max-[1025px]:pointer-coarse:min-w-9"}`}>
-        <View class={props.isReverting ? "opacity-0" : "group-hover:opacity-0 group-focus-within:opacity-0"}>{statsLabel()}</View>
+        <View class={props.isReverting ? "opacity-0" : "group-hover:opacity-0 group-has-focus-visible:opacity-0"}>{statsLabel()}</View>
         <View
           testID={part("buttons")}
           class={cx(
             "absolute inset-y-0 end-0 flex-row items-center gap-2",
-            !props.isReverting && "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100",
+            !props.isReverting && "opacity-0 group-hover:opacity-100 group-has-focus-visible:opacity-100",
           )}
         >
           {revertButton()}

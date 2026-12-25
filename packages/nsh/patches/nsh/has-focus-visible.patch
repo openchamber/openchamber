@@ -1,0 +1,208 @@
+--- a/crates/nsh-core/src/core/classes.rs
++++ b/crates/nsh-core/src/core/classes.rs
+@@ -153,8 +153,12 @@
+ 
+ /// The states a view is in for a moment, by the user's hand: a terminal
+ /// lays a view out as it rests, without them (`Node::resting_fill`).
+-const INTERACTION: u16 =
+-    state::PRESSED | state::HOVERED | state::FOCUSED | state::FOCUS_VISIBLE | state::FOCUS_WITHIN;
++const INTERACTION: u16 = state::PRESSED
++    | state::HOVERED
++    | state::FOCUSED
++    | state::FOCUS_VISIBLE
++    | state::FOCUS_WITHIN
++    | state::HAS_FOCUS_VISIBLE;
+ 
+ /// The `class` and `classList` props as set.
+ #[derive(Debug, Default)]
+@@ -824,6 +828,43 @@
+         self.focus_within_changed = true;
+     }
+ 
++    /// Puts `has-focus-visible` on the views in `focus-within` while the
++    /// focus shows, and takes it off the others. After
++    /// [`Self::update_focus_within`] and [`Self::update_focus_visible`],
++    /// which it reads.
++    pub(super) fn update_has_focus_visible(&mut self) {
++        let chain = if self.focus_visible_on.is_some() {
++            self.focus_chain.clone()
++        } else {
++            Vec::new()
++        };
++        if chain == self.focus_visible_chain {
++            return;
++        }
++        let old = std::mem::replace(&mut self.focus_visible_chain, chain);
++        for (k, id) in old {
++            if self.focus_visible_chain.contains(&(k, id)) {
++                continue;
++            }
++            // A view released since (its key perhaps another's now).
++            let Some(node) = self.nodes.get_mut(k as usize).filter(|n| n.id == id) else {
++                continue;
++            };
++            if node.states & state::HAS_FOCUS_VISIBLE != 0 {
++                node.states &= !state::HAS_FOCUS_VISIBLE;
++                self.states_changed(k);
++            }
++        }
++        for i in 0..self.focus_visible_chain.len() {
++            let k = self.focus_visible_chain[i].0;
++            let node = &mut self.nodes[k as usize];
++            if node.states & state::HAS_FOCUS_VISIBLE == 0 {
++                node.states |= state::HAS_FOCUS_VISIBLE;
++                self.states_changed(k);
++            }
++        }
++    }
++
+     /// View `key` (`id`) had the keyboard focus as its subtree was taken
+     /// out of the window: off its `focus:` state, its `onBlur` heard as a
+     /// platform reports it, and the platform told to drop it.
+--- a/crates/nsh-core/src/core/mod.rs
++++ b/crates/nsh-core/src/core/mod.rs
+@@ -2268,6 +2268,9 @@
+     /// The view in the `FOCUS_VISIBLE` state, by key and id
+     /// (`classes::update_focus_visible`).
+     focus_visible_on: Option<(Key, NodeId)>,
++    /// The views in `has-focus-visible`, innermost first
++    /// (`classes::update_has_focus_visible`).
++    focus_visible_chain: Vec<(Key, NodeId)>,
+     /// `focus_visible` changed with the focus staying where it is: the
+     /// next commit round moves the state.
+     focus_visible_moved: bool,
+@@ -2618,6 +2621,7 @@
+             modals_opened: Vec::new(),
+             modal_focus_given: None,
+             focus_visible_on: None,
++            focus_visible_chain: Vec::new(),
+             focus_visible_moved: false,
+             projected_focus: Vec::new(),
+             pressed_impulses: Vec::new(),
+@@ -4738,6 +4742,7 @@
+         if self.focus_moved && !held {
+             self.update_focus_within();
+             self.update_focus_visible();
++            self.update_has_focus_visible();
+             // The hints the focus came to or left.
+             if !self.overlays.is_empty() {
+                 self.focus_hints();
+@@ -4746,6 +4751,7 @@
+             // A key typed with the focus where it is shows its ring, and no
+             // hint: a hint shows only for a focus the keyboard moved.
+             self.update_focus_visible();
++            self.update_has_focus_visible();
+         }
+         self.sync_pointer_keymap();
+         self.sync_colors();
+--- a/crates/nsh-core/src/core/tests.rs
++++ b/crates/nsh-core/src/core/tests.rs
+@@ -14766,6 +14766,39 @@
+ }
+ 
+ #[test]
++fn has_focus_visible_follows_only_a_focus_that_shows() {
++    use crate::{platform::InputModality, tailwind::state::FOCUSED};
++    // A row (2) whose actions (4) show on hover and for the keyboard: a
++    // press that focuses its button (6) does not leave them on screen.
++    let mut c = core();
++    views(
++        &mut c,
++        &[
++            (2, ROOT_ID, "group opacity-50 has-focus-visible:opacity-100"),
++            (4, 2, "opacity-0 group-has-focus-visible:opacity-100"),
++            (6, 2, ""),
++            (8, ROOT_ID, ""),
++        ],
++    );
++    c.commit();
++    c.set_input_modality(InputModality::Pointer);
++    c.set_states(6, FOCUSED);
++    assert!(c.commit().is_none(), "a press shows nothing");
++    assert!(c.has_focus_within(2));
++    // A key typed with the focus where it is.
++    c.set_input_modality(InputModality::Keyboard);
++    let batch = c.commit().unwrap();
++    assert_eq!(view_style_of(&batch, 2).unwrap().opacity, 1.0);
++    assert_eq!(view_style_of(&batch, 4).unwrap().opacity, 1.0);
++    // The keyboard moves it out of the row.
++    c.set_states(8, FOCUSED);
++    c.set_states(6, 0);
++    let batch = c.commit().unwrap();
++    assert_eq!(view_style_of(&batch, 2).unwrap().opacity, 0.5);
++    assert_eq!(view_style_of(&batch, 4).unwrap().opacity, 0.0);
++}
++
++#[test]
+ fn focus_within_follows_an_input_without_focus_classes() {
+     use crate::tailwind::state::FOCUSED;
+     // A field's frame around an input whose classes read no state: the
+--- a/crates/nsh-core/src/tailwind/mod.rs
++++ b/crates/nsh-core/src/tailwind/mod.rs
+@@ -86,8 +86,14 @@
+     /// (`aria-invalid:`): its `accessibilityState.invalid`. Set by the
+     /// core, never reported by the platform.
+     pub const INVALID: u16 = 4096;
++    /// The view or one inside it has the keyboard focus and shows it
++    /// (`has-focus-visible:`, CSS's `:has(:focus-visible)`): the views in
++    /// [`FOCUS_WITHIN`] while [`FOCUS_VISIBLE`] is on the focus. Set by the
++    /// core, never reported by the platform.
++    pub const HAS_FOCUS_VISIBLE: u16 = 8192;
+     /// States that style a pointer or focus interaction.
+-    pub(super) const INTERACTION: u16 = PRESSED | HOVERED | FOCUSED | FOCUS_WITHIN | FOCUS_VISIBLE;
++    pub(super) const INTERACTION: u16 =
++        PRESSED | HOVERED | FOCUSED | FOCUS_WITHIN | FOCUS_VISIBLE | HAS_FOCUS_VISIBLE;
+     /// The states the core sets from the accessibility state, which the
+     /// platforms never report.
+     pub(crate) const ACCESSIBILITY: u16 =
+@@ -508,19 +514,22 @@
+     pub(crate) const ACTIVE: Key = Key::new(37);
+     pub(crate) const ENABLED: Key = Key::new(38);
+     pub(crate) const DISABLED: Key = Key::new(39);
++    /// Tailwind's `has-*` variants come between the pseudo-classes and
++    /// `aria-*`.
++    pub(crate) const HAS_FOCUS_VISIBLE: Key = Key::new(40);
+     /// Tailwind's `aria-*` variants come after the pseudo-classes, in the
+     /// order of their names.
+-    pub(crate) const ARIA_BUSY: Key = Key::new(40);
+-    pub(crate) const ARIA_CHECKED: Key = Key::new(41);
+-    pub(crate) const EXPANDED: Key = Key::new(42);
+-    pub(crate) const ARIA_INVALID: Key = Key::new(43);
+-    pub(crate) const ARIA_PRESSED: Key = Key::new(44);
+-    pub(crate) const ARIA_SELECTED: Key = Key::new(45);
++    pub(crate) const ARIA_BUSY: Key = Key::new(41);
++    pub(crate) const ARIA_CHECKED: Key = Key::new(42);
++    pub(crate) const EXPANDED: Key = Key::new(43);
++    pub(crate) const ARIA_INVALID: Key = Key::new(44);
++    pub(crate) const ARIA_PRESSED: Key = Key::new(45);
++    pub(crate) const ARIA_SELECTED: Key = Key::new(46);
+     /// `data-*`, after `aria-*` as Tailwind registers them, in the order
+     /// of their names ([`Key::data`]).
+-    pub(crate) const DATA: u16 = 46;
+-    pub(crate) const MOTION_SAFE: Key = Key::new(47);
+-    pub(crate) const MOTION_REDUCE: Key = Key::new(48);
++    pub(crate) const DATA: u16 = 47;
++    pub(crate) const MOTION_SAFE: Key = Key::new(48);
++    pub(crate) const MOTION_REDUCE: Key = Key::new(49);
+     /// `max-*` breakpoints, widest first.
+     pub(crate) const MAX: u16 = 50;
+     /// Breakpoints and `min-*`, narrowest first.
+@@ -1566,6 +1575,10 @@
+             states(cond, FOCUS_VISIBLE);
+             rank::FOCUS_VISIBLE
+         }
++        "has-focus-visible" => {
++            states(cond, HAS_FOCUS_VISIBLE);
++            rank::HAS_FOCUS_VISIBLE
++        }
+         "active" => {
+             states(cond, PRESSED);
+             rank::ACTIVE
+@@ -1686,6 +1699,7 @@
+                     "focus" => (FOCUSED, rank::FOCUS),
+                     "focus-visible" => (FOCUS_VISIBLE, rank::FOCUS_VISIBLE),
+                     "focus-within" => (FOCUS_WITHIN, rank::FOCUS_WITHIN),
++                    "has-focus-visible" => (HAS_FOCUS_VISIBLE, rank::HAS_FOCUS_VISIBLE),
+                     "disabled" => (DISABLED, rank::DISABLED),
+                     "selected" => (SELECTED, rank::SELECTED),
+                     "checked" => (CHECKED, rank::CHECKED),

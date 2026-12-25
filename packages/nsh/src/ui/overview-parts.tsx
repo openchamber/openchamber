@@ -80,7 +80,7 @@ export function OverviewRow(props: {
         </View>
       ) : null}
       {props.actions ? (
-        <View class={cx("min-h-6 shrink-0 flex-row items-center gap-1", !touch() && "opacity-70 group-hover:opacity-100 focus-within:opacity-100")}>
+        <View class={cx("min-h-6 shrink-0 flex-row items-center gap-1", !touch() && "opacity-70 group-hover:opacity-100 has-focus-visible:opacity-100")}>
           {props.actions}
         </View>
       ) : null}

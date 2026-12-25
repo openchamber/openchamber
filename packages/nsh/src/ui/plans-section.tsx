@@ -199,7 +199,7 @@ export function PlansSection(props: PlansSectionProps) {
           }}
           <View testID={part(id, "meta")} class={cx(
             "ms-auto shrink-0 flex-row items-center gap-1 transition-opacity",
-            !isMobile() && "group-hover/knowledge:opacity-0 group-focus-within/knowledge:opacity-0",
+            !isMobile() && "group-hover/knowledge:opacity-0 group-has-focus-visible/knowledge:opacity-0",
             !isMobile() && menuOpenFor() === planId && "opacity-0",
           )}>
             {pinned() && !isMobile() ? (
@@ -213,7 +213,7 @@ export function PlansSection(props: PlansSectionProps) {
         <View class={cx(
           "shrink-0 flex-row items-center gap-0.5 pe-1",
           !isMobile() && "pointer-events-none absolute inset-y-0 end-0",
-          !isMobile() && unlessHeldByMenu("group-hover/knowledge:pointer-events-auto group-focus-within/knowledge:pointer-events-auto"),
+          !isMobile() && unlessHeldByMenu("group-hover/knowledge:pointer-events-auto group-has-focus-visible/knowledge:pointer-events-auto"),
         )}>
           <KnowledgePinToggle testID={part(id, "pin")} pinned={pinned()} onToggle={() => void toggle()} />
           <KnowledgeMenu testID={part(id, "more")} disabled={moving()} items={items()}

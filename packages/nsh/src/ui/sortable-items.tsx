@@ -9,6 +9,7 @@ import type { I18nKey } from "../lib/i18n";
 import { ContextMenu } from "./context-menu";
 import { DirectoryActionIndicator } from "./directory-action-indicator";
 import { DropdownMenu, DropdownMenuItem } from "./dropdown-menu/dropdown-menu";
+import { createShownFocus } from "./focus";
 import { Icon } from "./icon";
 import { icons } from "./icons";
 import type { IconName } from "./icon";
@@ -195,12 +196,12 @@ function NewSessionMenu(props: { onNewSession: () => void; onNewLead: (() => voi
 export function SortableProjectItem(props: SortableProjectItemProps) {
   const contextMenuOpen = signal(false);
   const hovered = signal(false);
-  const focusWithin = signal(false);
+  const focusWithin = createShownFocus();
   const handleFocused = signal(false);
   const id = props.testID;
   const menuInstanceKey = () => `project:${props.id}`;
   const isMenuOpen = () => props.openSidebarMenuKey === menuInstanceKey();
-  const revealed = () => hovered() || focusWithin() || handleFocused() || isMenuOpen();
+  const revealed = () => hovered() || focusWithin.shown() || handleFocused() || isMenuOpen();
 
   const handleMenuOpenChange = (open: boolean) => {
     if (open) contextMenuOpen.set(false);

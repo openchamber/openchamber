@@ -1,4 +1,5 @@
 import { View } from "nsh";
+import type { ViewRef } from "nsh";
 
 import { FOCUS_FILL } from "./focus";
 import { Spinner } from "./spinner";
@@ -15,6 +16,7 @@ export type SwitchProps = {
   tone?: "primary" | "info";
   class?: string;
   testID?: string;
+  viewRef?: (node: ViewRef) => void;
 };
 
 const SIZE = {
@@ -26,6 +28,7 @@ export function Switch(props: SwitchProps) {
   const size = () => SIZE[props.size ?? "default"];
   return (
     <View
+      ref={(node) => props.viewRef?.(node)}
       testID={props.testID}
       role="switch"
       accessibilityLabel={props.label}

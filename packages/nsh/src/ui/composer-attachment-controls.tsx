@@ -12,7 +12,7 @@ import type { IconName } from "./icon";
 import { ProviderIcon } from "./provider-icon";
 import { select } from "../state/bind";
 import { useSourceControlProviderRegistry } from "@/lib/source-control/providers/registry";
-import { Tooltip } from "./tooltip";
+import { Tooltip, TooltipContent, TooltipView } from "./tooltip";
 import { TooltipPressable } from "./tooltip-hold";
 
 export type ComposerTrackerPicker = { provider: string; icon: IconName; label: string; open: () => void };
@@ -102,17 +102,20 @@ export function ComposerAttachmentControls(props: ComposerAttachmentControlsProp
             align="start"
             onOpenChange={(open) => props.onMenuOpenChange?.(open)}
             trigger={
-              <Tooltip testID={part(props.testID, "add-tooltip")} side="top" sideOffset={8} content={<Text>{t("chat.chatInput.actions.addAttachment")}</Text>}>
-                <View
-                  testID={part(props.testID, "add")}
-                  role="button"
-                  focusable
-                  accessibilityLabel={t("chat.chatInput.actions.addAttachment")}
-                  class={props.footerIconButtonClass}
-                >
-                  <Icon name="add-circle" class={iconClass()} />
-                </View>
-              </Tooltip>
+              <TooltipView
+                testID={part(props.testID, "add")}
+                role="button"
+                focusable
+                accessibilityLabel={t("chat.chatInput.actions.addAttachment")}
+                class={props.footerIconButtonClass}
+                tooltip={
+                  <TooltipContent testID={part(props.testID, "add-tooltip")} side="top" sideOffset={8}>
+                    <Text>{t("chat.chatInput.actions.addAttachment")}</Text>
+                  </TooltipContent>
+                }
+              >
+                <Icon name="add-circle" class={iconClass()} />
+              </TooltipView>
             }
           >
             <DropdownMenuItem

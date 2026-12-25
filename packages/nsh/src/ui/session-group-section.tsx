@@ -15,6 +15,7 @@ import { CollapsedSessionActivityIndicator } from "./collapsed-activity-indicato
 import { FolderDeleteConfirmDialog } from "./confirm-dialogs";
 import { DirectoryActionIndicator } from "./directory-action-indicator";
 import { FileTreeChevron } from "./file-tree-row-parts";
+import { createShownFocus } from "./focus";
 import { createHintReach } from "./hint-reach";
 import { Icon } from "./icon";
 import type { IconName } from "./icons";
@@ -97,8 +98,8 @@ export function SessionGroupSection(props: SessionGroupSectionProps) {
   const confirm = signal<DeleteFolder | null>(null);
   const grantingAccess = signal(false);
   const hovered = signal(false);
-  const focusWithin = signal(false);
-  const actionsVisible = () => props.alwaysShowActions || hovered() || focusWithin();
+  const focusWithin = createShownFocus();
+  const actionsVisible = () => props.alwaysShowActions || hovered() || focusWithin.shown();
   const iconSwapped = () => !props.isEmpty && !props.alwaysShowActions && actionsVisible();
   const toggle = () => props.onToggleCollapsedGroup(props.groupKey);
 

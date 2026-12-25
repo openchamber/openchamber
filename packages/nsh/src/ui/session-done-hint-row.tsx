@@ -1,4 +1,4 @@
-import { cleanup, effect, keymap, signal, Text, View } from "nsh";
+import { cleanup, effect, inputModality, keymap, signal, Text, View } from "nsh";
 
 import type { Session, SessionStatus } from "@/lib/opencode/model";
 import { isDoneSuggested } from "@/lib/sessionWorkMetadata";
@@ -51,7 +51,7 @@ function DoneHintAction(props: DoneHintActionProps) {
         hovered.set(false);
         dismissed.set(false);
       }}
-      onFocusIn={() => focused.set(true)}
+      onFocusIn={() => focused.set(inputModality() !== "pointer")}
       onFocusOut={() => {
         focused.set(false);
         dismissed.set(false);

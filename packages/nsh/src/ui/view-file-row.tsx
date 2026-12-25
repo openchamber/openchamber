@@ -256,7 +256,7 @@ export function FileRow(props: FileRowProps) {
               class={cx(
                 "-ms-7 w-7 self-stretch flex items-center pe-1 transition-opacity",
                 rowFill(),
-                props.alwaysShowActions ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus-within:opacity-100",
+                props.alwaysShowActions ? "opacity-100" : "opacity-0 group-hover:opacity-100 has-focus-visible:opacity-100",
               )}
             >
               <DropdownMenu

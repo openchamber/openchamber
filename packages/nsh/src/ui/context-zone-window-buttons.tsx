@@ -1,4 +1,4 @@
-import { computed, effect, keymap, platform, signal, Text, View } from "nsh";
+import { computed, effect, keymap, platform, signal, Text, View, inputModality } from "nsh";
 import type { JSX } from "nsh";
 
 import { t } from "../lib/i18n";
@@ -44,7 +44,7 @@ function WindowButton(props: {
       class="shrink-0"
       onFocusIn={() => {
         dismissed.set(false);
-        focused.set(true);
+        focused.set(inputModality() !== "pointer");
       }}
       onFocusOut={() => {
         focused.set(false);

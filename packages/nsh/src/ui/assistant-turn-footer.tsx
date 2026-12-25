@@ -21,8 +21,8 @@ import { TurnChangedFilePills } from "./turn-changed-file-pills";
 import { TooltipView } from "./tooltip";
 
 const ACTION_GROUP_CLASS =
-  "shrink-0 flex-row items-center gap-1.5 pointer-events-none opacity-0 transition-opacity duration-150 group-hover/message:opacity-100 focus-within:opacity-100";
-const ACTION_GROUP_POINTER = "group-hover/message:pointer-events-auto focus-within:pointer-events-auto";
+  "shrink-0 flex-row items-center gap-1.5 pointer-events-none opacity-0 transition-opacity duration-150 group-hover/message:opacity-100 has-focus-visible:opacity-100";
+const ACTION_GROUP_POINTER = "group-hover/message:pointer-events-auto has-focus-visible:pointer-events-auto";
 
 const META = "text-[12.5px] leading-[18px]";
 

@@ -288,9 +288,10 @@ export function SessionProjectScroller(props: SessionProjectListProps) {
       }
       if (initial.kind === "page") {
         const page = computed(() => props.model.pages?.get(initial.pageId));
+        const present = computed(() => page() !== undefined);
         return () => {
-          const descriptor = page();
-          return descriptor ? <SidebarPageRow page={descriptor} /> : null;
+          const first = present() ? untracked(page) : undefined;
+          return first ? <SidebarPageRow page={page() ?? first} /> : null;
         };
       }
       if (initial.kind === "project-header") return projectHeader(liveRow(item, "project-header", initial));
