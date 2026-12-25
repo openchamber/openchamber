@@ -1,4 +1,4 @@
-import { effect, Text, untracked, View } from "nsh";
+import { cleanup, effect, signal, Text, untracked, View } from "nsh";
 import type { ViewRef } from "nsh";
 import type { EditorProps, EditorRef } from "nsh/base";
 
@@ -15,18 +15,19 @@ import type { useFileMobileKeyboard } from "../ported/components/views/files/vie
 import { cx } from "./class-names";
 import type { BlockWidgetDef } from "./code-mirror-editor/code-mirror-editor";
 import { DocumentSymbolsPanel } from "./document-symbols-panel";
+import type { DocumentSymbol } from "./document-symbols-panel";
 import { FilePositionEditor } from "./file-position-editor";
 import { Icon } from "./icon";
 
 export type RenderFileSourceEditorArgs = {
   draft: Pick<ReturnType<typeof useFileDraft>, "draftContent">;
   fileSaving: Pick<ReturnType<typeof useFileSaving>, "editDraft">;
-  editor: Pick<ReturnType<typeof useFileEditor>, "editorWrapperRef" | "fileEditorKeymap" | "isSearchOpen" | "isSymbolsOpen" | "setEditorViewReadyNonce" | "setIsSearchOpen" | "setIsSymbolsOpen"> & {
+  editor: Pick<ReturnType<typeof useFileEditor>, "editorWrapperRef" | "fileEditorKeymap" | "isSearchOpen" | "isSymbolsOpen" | "setEditorViewReadyNonce" | "setIsSearchOpen" | "setIsSymbolsOpen"> & Partial<Pick<ReturnType<typeof useFileEditor>, "symbolsToggleRef">> & {
     editorViewRef: { current: EditorRef | null };
     editorFocusProps?: { onFocusIn: () => void; onFocusOut: () => void };
   };
   fileComments: Pick<ReturnType<typeof useFileComments>, "lineNumbersConfig" | "lineSelection">;
-  fileDocument: Pick<ReturnType<typeof useFileDocument>, "filePositionKey">;
+  fileDocument: Pick<ReturnType<typeof useFileDocument>, "filePositionKey" | "loadedFilePath">;
   fileEditorExtensions: Pick<ReturnType<typeof useFileEditorExtensions>, "editorExtensions"> & {
     applyGitBaseline: (view: EditorRef) => void;
   };
@@ -69,6 +70,28 @@ export function FileSourceEditor(props: { args: () => RenderFileSourceEditorArgs
   const fontSize = () => options().fontSize ?? 12;
   const filePositionKey = untracked(() => a().fileDocument.filePositionKey);
   let own: EditorRef | null = null;
+  const symbols = signal<DocumentSymbol[] | null>(null);
+  let reading = 0;
+  const readSymbols = async (text: string, path: string | null) => {
+    const turn = ++reading;
+    symbols.set(null);
+    try {
+      const { readFileSymbols } = await import("./code-mirror-editor/file-symbols");
+      const found = path ? await readFileSymbols(text, path) : [];
+      if (turn === reading) symbols.set(found);
+    } catch (error) {
+      console.error("[files] Could not read the file's symbols", error);
+      if (turn === reading) a().editor.setIsSymbolsOpen(false);
+    }
+  };
+  effect(() => {
+    if (!a().editor.isSymbolsOpen) {
+      reading += 1;
+      return;
+    }
+    untracked(() => { void readSymbols(a().draft.draftContent, a().fileDocument.loadedFilePath); });
+  });
+  cleanup(() => { reading += 1; });
   return (
     <View
       testID={a().testID}
@@ -79,6 +102,8 @@ export function FileSourceEditor(props: { args: () => RenderFileSourceEditorArgs
       <DocumentSymbolsPanel
         testID={sub(a().testID, "symbols")}
         open={a().editor.isSymbolsOpen}
+        symbols={symbols()}
+        toggles={() => [a().editor.symbolsToggleRef?.current]}
         onOpenChange={(open) => a().editor.setIsSymbolsOpen(open)}
         onSelectSymbol={(symbol) => {
           const { editorViewRef } = a().editor;

@@ -1,5 +1,5 @@
 import { computed, signal, Text, View } from "nsh";
-import type { JSX } from "nsh";
+import type { JSX, ViewRef } from "nsh";
 import { Button } from "../button";
 import { DropdownMenu, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub } from "../dropdown-menu/dropdown-menu";
 import { FOCUS_FILL } from "../focus";
@@ -23,13 +23,14 @@ export type ToolbarAction = {
   destructive?: boolean;
   /** A hint on the button itself, for a toolbar button that is a menu trigger (React's tooltip on the trigger's button). */
   tooltip?: JSX.Element;
+  buttonRef?: (node: ViewRef | null) => void;
 };
 
 export type ToolbarGroup = readonly (ToolbarAction | null | false | undefined)[];
 const actions = (group: ToolbarGroup) => group.filter((item): item is ToolbarAction => !!item);
 
 export function ToolbarButton(props: ToolbarAction) {
-  return <Button size="xs" variant="ghost" accessibilityLabel={props.label} pressed={props.pressed} disabled={props.disabled}
+  return <Button ref={(node) => props.buttonRef?.(node)} size="xs" variant="ghost" accessibilityLabel={props.label} pressed={props.pressed} disabled={props.disabled}
     testID={props.id} onPress={props.onSelect} tooltip={props.tooltip}
     class={`w-6 px-0 ${props.pressed ? "bg-interactive-selection text-interactive-selection-foreground hover:bg-interactive-selection" : `text-muted-foreground hover:bg-transparent hover:text-foreground focus-visible:text-foreground ${FOCUS_FILL}`}`}>
     <Icon name={props.done ? "check" : props.icon} class={`size-3.5 ${props.done ? "text-status-success" : props.iconClass ?? ""}`} />

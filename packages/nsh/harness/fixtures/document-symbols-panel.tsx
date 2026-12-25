@@ -1,5 +1,5 @@
 import { signal, Text, View } from "nsh";
-import type { InputRef } from "nsh";
+import type { InputRef, ViewRef } from "nsh";
 import { Input } from "nsh/base";
 
 import { locale, showLocale, t } from "../../src/lib/i18n";
@@ -10,23 +10,21 @@ import { probe } from "../probe";
 function Frame({ id, width, height, direction, props, interactive }: DocumentSymbolsPanelState) {
   const open = signal(props.open);
   let editor: InputRef | undefined;
+  let toggle: ViewRef | null = null;
+  let french: ViewRef | null = null;
   return (
     <View testID={`${id}-frame`} class="relative" style={{ width, height, direction }}>
       {interactive ? (
         <>
           <Input ref={(ref) => { editor = ref; }} class="absolute size-px opacity-0" onFocus={probe(`${id}:editorFocused`)} />
           <View class="absolute bottom-0 start-0 flex-row gap-2 text-[12.5px] leading-[18px]">
-            <View testID={`${id}-toggle`} role="button" onPress={() => open.set(!open())}>
+            <View ref={(node) => { toggle = node; }} testID={`${id}-toggle`} role="button" onPress={() => open.set(!open())}>
               <Text>{t("filesView.editor.symbols")}</Text>
             </View>
-            <View testID={`${id}-outside`} role="button" onPress={() => {
-              if (!open()) return;
-              probe(`${id}:open:false`)();
-              open.set(false);
-            }}>
+            <View testID={`${id}-outside`} role="button" onPress={() => {}}>
               <Text>{t("filesView.editor.goToLine")}</Text>
             </View>
-            <View testID={`${id}-french${locale() === "fr" ? "-ready" : ""}`} role="button" onPress={() => void showLocale("fr")}>
+            <View ref={(node) => { french = node; }} testID={`${id}-french${locale() === "fr" ? "-ready" : ""}`} role="button" onPress={() => void showLocale("fr")}>
               <Text>{t("common.language.french")}</Text>
             </View>
           </View>
@@ -35,6 +33,7 @@ function Frame({ id, width, height, direction, props, interactive }: DocumentSym
       <DocumentSymbolsPanel
         testID={id}
         open={open()}
+        toggles={() => [toggle, french]}
         symbols={props.document ? documentSymbolsPanelDocuments[props.document].symbols : undefined}
         onOpenChange={(next) => {
           if (!interactive) return;

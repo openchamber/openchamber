@@ -1,4 +1,5 @@
-import { batch, cleanup, computed, effect, keymap, signal, Text, View, windowSize } from "nsh";
+import { cleanup, computed, effect, keymap, Overlay, signal, Text, untracked, View, windowSize } from "nsh";
+import type { Point, ViewRef } from "nsh";
 import type { CommandRef } from "nsh/base";
 import type { DocumentSymbol, DocumentSymbolKind } from "@/lib/codemirror/documentSymbols";
 
@@ -13,9 +14,10 @@ export type { DocumentSymbol, DocumentSymbolKind } from "@/lib/codemirror/docume
 export type DocumentSymbolsPanelProps = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  symbols?: DocumentSymbol[];
+  symbols?: DocumentSymbol[] | null;
   onSelectSymbol?: (symbol: DocumentSymbol) => void;
   onFocusEditor?: () => void;
+  toggles?: () => readonly (ViewRef | null | undefined)[];
   testID?: string;
 };
 
@@ -30,9 +32,17 @@ const KIND_ICON = {
 
 const symbolID = ({ from }: DocumentSymbol) => String(from);
 
+async function covers(view: ViewRef | null | undefined, { x, y }: Point): Promise<boolean> {
+  const box = await view?.measure().catch(() => null);
+  if (!box) return false;
+  const { pagePosition: at, bounds: { size } } = box;
+  return x >= at.x && x <= at.x + size.width && y >= at.y && y <= at.y + size.height;
+}
+
 export function DocumentSymbolsPanel(props: DocumentSymbolsPanelProps) {
   const query = signal("");
-  const symbols = signal<DocumentSymbol[]>([]);
+  const symbols = computed<DocumentSymbol[]>(() => props.symbols ?? []);
+  const reading = () => props.symbols === null;
   const listHeight = () => Math.max(0, Math.min(320, windowSize().height - 256));
 
   const close = () => {
@@ -56,6 +66,12 @@ export function DocumentSymbolsPanel(props: DocumentSymbolsPanelProps) {
   const byID = computed(() => new Map(symbols().map((symbol) => [symbolID(symbol), symbol])));
   const rowID = (symbol: DocumentSymbol, part: string) => props.testID && `${props.testID}-command-${symbolID(symbol)}-${part}`;
 
+  const panel = signal<ViewRef | null>(null);
+  const pressedOutside = async ({ pagePosition }: { pagePosition: Point }) => {
+    const inside = await Promise.all([untracked(panel), ...(props.toggles?.() ?? [])].map((view) => covers(view, pagePosition)));
+    if (!inside.includes(true)) props.onOpenChange(false);
+  };
+
   let command: CommandRef | undefined;
   let highlighted: string | null = null;
   const bindings: (() => void)[] = [];
@@ -68,11 +84,7 @@ export function DocumentSymbolsPanel(props: DocumentSymbolsPanelProps) {
       highlighted = null;
       return;
     }
-    const snapshot = props.symbols ?? [];
-    batch(() => {
-      symbols.set(snapshot);
-      query.set("");
-    });
+    query.set("");
   });
 
   const move = (offset: number) => {
@@ -103,6 +115,7 @@ export function DocumentSymbolsPanel(props: DocumentSymbolsPanelProps) {
   return () =>
     props.open ? (
       <View
+        ref={(node) => panel.set(node)}
         testID={props.testID}
         class="absolute start-3 end-3 top-3 z-40 max-w-[448px] overflow-hidden rounded-xl border border-interactive-border bg-surface-elevated shadow-lg"
         onFocusIn={bind}
@@ -120,7 +133,7 @@ export function DocumentSymbolsPanel(props: DocumentSymbolsPanelProps) {
           onQueryChange={(next) => query.set(next)}
           placeholder={t("filesView.symbols.placeholder")}
           accessibilityLabel={t("filesView.symbols.placeholder")}
-          empty={symbols().length === 0 ? t("filesView.symbols.noneInFile") : t("filesView.symbols.noMatches")}
+          empty={reading() ? "" : symbols().length === 0 ? t("filesView.symbols.noneInFile") : t("filesView.symbols.noMatches")}
           emptyClass="px-3 py-4 text-start text-muted-foreground text-[12.5px] leading-[18px]"
           itemClass={() => "px-2 py-1 text-[12.5px] leading-[18px]"}
           listClass={`max-h-[${listHeight()}px] pl-0 pr-1.5 pb-0`}
@@ -148,6 +161,7 @@ export function DocumentSymbolsPanel(props: DocumentSymbolsPanelProps) {
             );
           }}
         />
+        {panel() ? <Overlay anchor={panel()} onPressOutside={(event) => void pressedOutside(event)} class="pointer-events-none size-0" /> : null}
       </View>
     ) : null;
 }

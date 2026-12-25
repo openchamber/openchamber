@@ -57,9 +57,10 @@ export function useFileEditor() {
   const [editorViewReadyNonce, setEditorViewReadyNonce] = React.useState(0);
   const [isGoToLineOpen, setIsGoToLineOpen] = React.useState(false);
   const [isSymbolsOpen, setIsSymbolsOpen] = React.useState(false);
+  const symbolsToggleRef = React.useRef<ViewRef | null>(null);
   const fileEditorKeymap = useUIStore((state) => state.fileEditorKeymap);
 
-  return { wrapLines, setWrapLines, isSearchOpen, setIsSearchOpen, handleToolbarDropdownOpenChange, editorViewRef, editorWrapperRef, editorFocusRef, editorFocusProps, editorViewReadyNonce, setEditorViewReadyNonce, isGoToLineOpen, setIsGoToLineOpen, isSymbolsOpen, setIsSymbolsOpen, fileEditorKeymap };
+  return { wrapLines, setWrapLines, isSearchOpen, setIsSearchOpen, handleToolbarDropdownOpenChange, editorViewRef, editorWrapperRef, editorFocusRef, editorFocusProps, editorViewReadyNonce, setEditorViewReadyNonce, isGoToLineOpen, setIsGoToLineOpen, isSymbolsOpen, setIsSymbolsOpen, symbolsToggleRef, fileEditorKeymap };
 }
 
 export function useFileEditorExtensions({ editor, fileLanguage, tabs, isMobile }: {

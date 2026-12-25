@@ -1,4 +1,3 @@
-import type { useFileEditor } from "@/components/views/files/view/useFileEditorExtensions";
 import type { useFileKinds } from "@/components/views/files/view/useFileKinds";
 import type { useFileMarkdownPreview } from "@/components/views/files/view/useFileMarkdownPreview";
 import type { useFileViewModes } from "@/components/views/files/view/useFilePreviewModes";
@@ -9,6 +8,7 @@ import { getEffectiveShortcutCombo } from "@/lib/shortcuts/effectiveCombo";
 
 import type { ToolbarAction } from "../../../../../ui/action-toolbar/action-toolbar";
 import type { buildFileModeActions } from "./buildFileModeActions";
+import type { useFileEditor } from "./useFileEditorExtensions";
 
 type T = ReturnType<typeof useI18n>["t"];
 
@@ -19,7 +19,7 @@ const shortcut = (id: Parameters<typeof getEffectiveShortcutCombo>[0], overrides
 
 export function buildFileSourceActions({ draft, editor, fileKinds, markdownPreview, modeActions, viewModes, isMobile, t }: {
   draft: Pick<ReturnType<typeof useFileDraft>, "shortcutOverrides">;
-  editor: Pick<ReturnType<typeof useFileEditor>, "isGoToLineOpen" | "isSearchOpen" | "isSymbolsOpen" | "setIsGoToLineOpen" | "setIsSearchOpen" | "setIsSymbolsOpen" | "setWrapLines" | "wrapLines">;
+  editor: Pick<ReturnType<typeof useFileEditor>, "isGoToLineOpen" | "isSearchOpen" | "isSymbolsOpen" | "setIsGoToLineOpen" | "setIsSearchOpen" | "setIsSymbolsOpen" | "setWrapLines" | "symbolsToggleRef" | "wrapLines">;
   fileKinds: Pick<ReturnType<typeof useFileKinds>, "isMarkdown" | "isTable" | "isTextFile" | "sourceEditorShown">;
   markdownPreview: Pick<ReturnType<typeof useFileMarkdownPreview>, "mdPreviewFindOpen" | "mdPreviewOutlineOpen" | "setMdPreviewFindFocusNonce" | "setMdPreviewFindOpen" | "setMdPreviewOutlineOpen">;
   modeActions: Pick<ReturnType<typeof buildFileModeActions>, "hasSourceEditor" | "mdPreview" | "openSourceEditor">;
@@ -28,7 +28,7 @@ export function buildFileSourceActions({ draft, editor, fileKinds, markdownPrevi
   t: T;
 }) {
   const { shortcutOverrides } = draft;
-  const { isGoToLineOpen, isSearchOpen, isSymbolsOpen, setIsGoToLineOpen, setIsSearchOpen, setIsSymbolsOpen, setWrapLines, wrapLines } = editor;
+  const { isGoToLineOpen, isSearchOpen, isSymbolsOpen, setIsGoToLineOpen, setIsSearchOpen, setIsSymbolsOpen, setWrapLines, symbolsToggleRef, wrapLines } = editor;
   const { isMarkdown, isTable, isTextFile, sourceEditorShown } = fileKinds;
   const { mdPreviewFindOpen, mdPreviewOutlineOpen, setMdPreviewFindFocusNonce, setMdPreviewFindOpen, setMdPreviewOutlineOpen } = markdownPreview;
   const { hasSourceEditor, mdPreview, openSourceEditor } = modeActions;
@@ -59,6 +59,7 @@ export function buildFileSourceActions({ draft, editor, fileKinds, markdownPrevi
     label: t("filesView.preview.outline.label"),
     icon: "list-unordered",
     pressed: mdPreview ? mdPreviewOutlineOpen : sourceEditorShown && isSymbolsOpen,
+    buttonRef: (node) => { symbolsToggleRef.current = node; },
     onSelect: () => {
       if (mdPreview) {
         setMdPreviewOutlineOpen(!mdPreviewOutlineOpen);

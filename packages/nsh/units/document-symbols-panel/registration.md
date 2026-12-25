@@ -61,14 +61,14 @@ import icon_folder_3 from "./folder-3.svg";
 ## packages/nsh/DOCUMENTATION.md
 
 ```md
-| DocumentSymbolsPanel | `components/views/DocumentSymbolsPanel.tsx` | `src/ui/document-symbols-panel.tsx`: name filter, kind icons, depth and line numbers, two empty messages, keyboard and pointer selection, Escape and editor refocus | The editor supplies symbols, jumps, focus and outside dismissal. The shared `Command` still needs input tagging, separate accessibility names and layout overrides. |
+| DocumentSymbolsPanel | `components/views/DocumentSymbolsPanel.tsx` | `src/ui/document-symbols-panel.tsx`: name filter, kind icons, depth and line numbers, two empty messages, keyboard and pointer selection, Escape and editor refocus | The source editor supplies symbols and jumps. The panel closes itself on a press outside, except on the views `toggles` names. The shared `Command` still needs input tagging, separate accessibility names and layout overrides. |
 ```
 
 ## Lifted props
 
 | Prop | Stands for |
 |---|---|
-| `symbols?: DocumentSymbol[]` (default `[]`) | `readDocumentSymbols(viewRef.current.state)` from `lib/codemirror/documentSymbols`. Supply the snapshot for the opening or the replacement editor. With no snapshot, the panel shows the same empty message as a null editor or a file without symbols. The TypeScript type is shared; the parser runs in the editor. |
+| `symbols?: DocumentSymbol[]` (default `[]`) | `readDocumentSymbols(viewRef.current.state)` from `lib/codemirror/documentSymbols`. `src/ui/code-mirror-editor/file-symbols.ts` runs the same function over an `EditorState` without a view; `render-file-source-editor.tsx` loads it with a dynamic import when the panel opens. `null` means still reading and shows no message. Without a snapshot the panel shows the same empty message as a null editor or a file without symbols. |
 | `onSelectSymbol?: (symbol) => void` | `view.dispatch` of `EditorSelection.cursor(symbol.from)` and `EditorView.scrollIntoView(symbol.from, { y: "center" })` (`@codemirror/state`, `@codemirror/view`) |
 | `onFocusEditor?: () => void` | `view.focus()` after the panel closes |
 

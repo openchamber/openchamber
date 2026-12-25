@@ -25,7 +25,9 @@ const call = (entry: string) => {
 
 const SECOND_FILE = `${DIRECTORY}/notes.md`;
 const SOURCE_FILE = `${DIRECTORY}/src/main.ts`;
-const SOURCE_TEXT = "export const main = 1;\n";
+const SOURCE_TEXT = host.params.surface === "symbols"
+  ? "export function first() {}\n\nexport function second() {}\n"
+  : "export const main = 1;\n";
 // A folder opened as a file: reading it fails as the server fails it, and the phone's Files view goes back to its tree, as React's does.
 const FOLDER = `${DIRECTORY}/src`;
 const EISDIR = "EISDIR: illegal operation on a directory, read";
@@ -121,7 +123,7 @@ if (popOut) {
   ui.openContextPanelTab(key, { mode: "file", targetPath: null });
   host.on("open-overview", () => ui.setOverviewOpen(true));
 } else if (host.params.surface === "editor") ui.openContextFile(key, FILE);
-else if (host.params.surface === "source") ui.openContextFile(key, SOURCE_FILE);
+else if (host.params.surface === "source" || host.params.surface === "symbols") ui.openContextFile(key, SOURCE_FILE);
 else if (host.params.surface === "folder") ui.openContextFile(key, FOLDER);
 else ui.openContextPanelTab(key, { mode: "file", targetPath: null });
 host.on("editor-settings", () => useUIStore.setState({ editorFontSize: 20, fileEditorWrapLines: true }));

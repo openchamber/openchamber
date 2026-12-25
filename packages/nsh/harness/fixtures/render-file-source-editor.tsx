@@ -24,7 +24,7 @@ function Editor(props: { state: RenderFileSourceEditorFixtureState }) {
       setIsSymbolsOpen: (open) => symbolsOpen.set(open instanceof Function ? open(symbolsOpen()) : open),
     },
     fileComments: { lineNumbersConfig: {}, lineSelection: state.selection ?? null },
-    fileDocument: { filePositionKey: state.id },
+    fileDocument: { filePositionKey: state.id, loadedFilePath: `/repo/${state.id}.ts` },
     fileEditorExtensions: { applyGitBaseline: () => undefined, editorExtensions: {} },
     fileKinds: { canEdit: state.canEdit },
     filePreviewRendering: { blockWidgets: [] },

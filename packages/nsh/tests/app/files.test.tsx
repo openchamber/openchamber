@@ -177,3 +177,48 @@ test("detached bottom Files keeps loading its tree and editor while Overview cov
   await app.waitUntil(() => calls(app).includes(`read:${DIRECTORY}/notes.md`));
   await app.waitFor("id:detached-files-editor-viewer");
 });
+
+test("Go to symbol lists the open file's symbols, and choosing one puts the caret on it and returns to the text", async () => {
+  const app = await openFiles({ surface: "symbols" });
+  await app.waitUntil(() => app.texts().some((text) => text.includes("export function first")));
+  await app.type(EDITOR, " ");
+  await app.keyboard.press("mod+shift+o");
+  await app.waitFor(`${SYMBOLS} >> text:first`);
+  await app.waitFor(`${SYMBOLS} >> text:second`);
+  await app.keyboard.press("down");
+  await app.keyboard.press("enter");
+  await app.waitUntil(() => app.count(SYMBOLS) === 0);
+  await app.keyboard.press("x");
+  await app.waitUntil(() => app.value(EDITOR)?.includes("function xsecond") === true);
+});
+
+test("Go to symbol closes on a press outside it, and the Outline button of a Markdown source toggles it", async () => {
+  const app = await openFiles({ surface: "editor" });
+  await app.waitFor("id:files-editor-toolbar-outline");
+  await app.waitUntil(() => app.texts().some((text) => text.includes("Hello from the stand")));
+  if (app.count("id:files-editor-markdown-content") > 0) await app.press("id:files-editor-toolbar-mode");
+  await app.waitFor(EDITOR);
+  await app.press("id:files-editor-toolbar-outline");
+  await app.waitFor(`${SYMBOLS} >> text:Repo`);
+  await app.press("id:files-editor-toolbar-outline");
+  await app.waitUntil(() => app.count(SYMBOLS) === 0);
+  await app.press("id:files-editor-toolbar-outline");
+  await app.waitFor(`${SYMBOLS} >> text:Repo`);
+  await app.press("id:files-tree-search-mode");
+  await app.waitUntil(() => app.count(SYMBOLS) === 0);
+});
+
+test("Go to symbol closes on a press outside it after the Markdown file's Outline button is gone", async () => {
+  const app = await openFiles({ surface: "editor" });
+  await app.waitFor("id:files-editor-toolbar-outline");
+  await app.press(`id:files-tree-row-${DIRECTORY}/src-button`);
+  await app.waitFor(`id:files-tree-row-${DIRECTORY}/src/main.ts`);
+  await app.press(`id:files-tree-row-${DIRECTORY}/src/main.ts-button`);
+  await app.waitUntil(() => app.texts().some((text) => text.includes("export const main")));
+  await app.waitUntil(() => app.count("id:files-editor-toolbar-outline") === 0);
+  await app.type(EDITOR, " ");
+  await app.keyboard.press("mod+shift+o");
+  await app.waitFor(SYMBOLS);
+  await app.press("id:files-tree-search-mode");
+  await app.waitUntil(() => app.count(SYMBOLS) === 0);
+});
