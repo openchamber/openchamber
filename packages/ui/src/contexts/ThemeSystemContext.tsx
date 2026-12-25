@@ -23,7 +23,6 @@ import {
   DEFAULT_LIGHT_THEME_ID,
   DEFAULT_DARK_THEME_ID,
 } from '@/lib/theme/themes';
-import { withPrColors } from '@/lib/theme/themes/prColors';
 import { ThemeSystemContext, type ThemeContextValue } from './theme-system-context';
 import type { VSCodeThemePayload } from '@/lib/theme/vscode/adapter';
 import { runtimeFetch } from '@/lib/runtime-fetch';
@@ -155,9 +154,7 @@ export function ThemeSystemProvider({ children }: ThemeSystemProviderProps) {
     const handleThemeHmr = (event: Event) => {
       const parsedTheme = themeSchema.safeParse((event as CustomEvent<unknown>).detail);
       if (!parsedTheme.success) return;
-      const theme = parsedTheme.data;
-
-      const nextTheme = withPrColors(theme);
+      const nextTheme = parsedTheme.data;
       setDevelopmentThemes((previous) => {
         const index = previous.findIndex((candidate) => candidate.metadata.id === nextTheme.metadata.id);
         if (index < 0) return [...previous, nextTheme];
