@@ -205,13 +205,15 @@ class TipTests(unittest.TestCase):
                 self.assertEqual((len(self.mounts(chat)), stopped), (times, ["chat"] * times))
                 self.assertEqual(self.w.unguarded(), ["chat"] * times)
 
-    def seal(self, fail_while_sharing=False):
+    def seal(self, fail_while_sharing=False, how="seal", broken=False):
         """The real seal() around a made-up build. Returns what root was asked to do, in order."""
         w, stage, asked, real, popen = self.w, self.stage, [], subprocess.run, subprocess.Popen
 
         def run(command, **how):
-            if command[0] == str(w.LAND / "build"):
+            if command[0] == str(w.BUILD):
                 asked.append("build")
+                if broken:
+                    raise subprocess.CalledProcessError(1, command)
                 self.put(stage, "files/repo/a.rs", "same", 2000)
                 self.put(stage, f"out/{w.APP}/index.html", "page", 2000)
                 (stage / "layers.json").write_text("[]")
@@ -237,7 +239,7 @@ class TipTests(unittest.TestCase):
                                         (w.Place, "stop", lambda _: None), (w.Place, "quiet", lambda place, name, *_: name == "template" and self.put(stage, "template/a.js", "chunk", 2000) and 0)):
                 patches.append(patch.object(target, name, value))
                 patches[-1].start()
-            w.seal(NEXT)
+            getattr(w, how)(NEXT)
         finally:
             for change in reversed(patches):
                 change.stop()
@@ -274,6 +276,30 @@ class TipTests(unittest.TestCase):
     def test_the_first_seal_of_a_server_has_nothing_to_share_with(self):
         self.assertEqual(self.seal(), ["build", ("chown", ["site", "template"])])
         self.assertEqual(self.w.current_tip(), NEXT)
+
+    def test_a_rehearsal_tells_whether_a_tip_can_be_made_and_leaves_nothing(self):
+        self.published()
+        self.stage, said = self.w.REHEARSAL, io.StringIO()
+        self.put(self.stage, "left", "by one that was broken off")
+        with contextlib.redirect_stdout(said):
+            self.assertEqual(self.seal(how="rehearse")[0], "build")
+            for killed in (True, False):
+                with patch.object(self.w, "killed_here", lambda killed=killed: killed), self.assertRaises(subprocess.CalledProcessError):
+                    print(f"killed {killed}")
+                    self.seal(how="rehearse", broken=True)
+        fine, memory, broken = re.split("killed (?:True|False)", said.getvalue())
+        self.assertIn(f"\nA base of {NEXT} can be prepared\n", fine)
+        self.assertEqual(["This change breaks" in part for part in (fine, memory, broken)], [False, False, True])
+        self.assertEqual((self.w.current_tip(), self.stage.exists(), (self.w.TIPS / NEXT).exists()), (LAST, False, False))
+
+    def test_failed_tries_are_counted_until_one_works(self):
+        self.published()
+        for tries in (1, 2):
+            with self.assertRaises(subprocess.CalledProcessError):
+                self.seal(broken=True)
+            self.assertEqual(json.loads((self.w.ROOT / "seal-failed.json").read_text())["tries"], tries)
+        self.seal()
+        self.assertFalse((self.w.ROOT / "seal-failed.json").exists())
 
 
 class RefitTests(unittest.TestCase):
@@ -392,7 +418,7 @@ class RefitTests(unittest.TestCase):
             self.assertGreater((w.build.KEYS / "k").stat().st_mtime, 0)
             w.forget(LAST)
         self.assertEqual((w.build.KEYS / "k").stat().st_mtime, 0)
-        self.assertEqual(stop.call_args.args, (f"nsh-loop-ahead_{LAST}",))
+        self.assertEqual(stop.call_args.args, (f"nsh-loop-ahead_{LAST}", f"nsh-loop-rehearse_{LAST}"))
 
 
 class Killed(contextlib.ExitStack):

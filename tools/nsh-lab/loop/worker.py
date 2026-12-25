@@ -122,7 +122,10 @@ RUNTIME_FOLDER = "repo/packages/nsh/.nsh/rust-describe/web-runtime"
 TIP_TEST = "tests/chat/list-scroll-anchor.test.tsx"
 
 os.environ["NSH_LOOP_PROFILE"] = "1"
-build = SourceFileLoader("build", str(LAND / "build")).load_module()
+# The kit of a rehearsal comes with a build of its own, which has to lie beside the one in use. A file and no variable, because
+# this program also starts itself through systemd and sudo.
+BUILD = Path((KIT / "build-path").read_text().strip()) if (KIT / "build-path").exists() else LAND / "build"
+build = SourceFileLoader("build", str(BUILD)).load_module()
 MOUNT = build.MOUNT
 REPO = MOUNT / "repo"
 NSH = REPO / "packages/nsh"
@@ -2753,7 +2756,8 @@ def layer_room(source):
 def forget(commit):
     """The landing did not pass, so nobody waits for its Rust. What is compiled goes first when the disk needs room: the author
     often lands the same Rust an hour later."""
-    stop_unit(f"nsh-loop-ahead_{commit}")
+    stop_unit(f"nsh-loop-ahead_{commit}", f"nsh-loop-rehearse_{commit}")
+    drop_rehearsal()
     with build.locked(ROOT / "ahead.lock"):
         subprocess.run(["sudo", "-n", "rm", "-rf", "--one-file-system", *map(str, ROOT.glob("ahead-*"))], check=False)
         with contextlib.suppress(FileNotFoundError):
@@ -2796,6 +2800,72 @@ def unpack(git, commit, source):
     subprocess.run(["tar", "x", "-C", str(source)], stdin=archive.stdout, check=True)
 
 
+def make_tip(commit, stage, cleanup, name, unit_name):
+    """Makes the stage of a tip, up to its publishing."""
+    git = ["git", "-C", str(LAND / "repo")]
+    source = ROOT / f"source-{name}-{commit[:12]}"
+    cleanup.callback(shutil.rmtree, source, ignore_errors=True)
+    shutil.rmtree(source, ignore_errors=True)
+    place = Place(stage, name)
+    cleanup.callback(lambda: place.close() if stage.exists() else None)
+    stop_unit(place.unit)
+    # The build and what runs in the mounted stage. The build makes no scope of its own, so that it is measured here.
+    units = [unit_name, f"{place.unit}_command"]
+    fitted = False
+    if not (stage / "built").exists():
+        if stage.exists():
+            place.close()
+        try:
+            fitted = refit(git, commit, stage, place, source, units)
+        except (Exception, SystemExit) as error:
+            print(f"The last tip could not be brought up to date, so this one is built whole: {error!r}", flush=True)
+            if stage.exists():
+                place.close()
+    if not fitted and (stage / "built").exists():
+        line.enter("seal", place, units)
+    elif not fitted:
+        unpack(git, commit, source)
+        wait_for_ahead(commit)
+        cleanup.enter_context(build.wanted(compiled_rust(source)[0]))  # Or a cleanup could delete it while this waits.
+        line.enter("seal", place, units, disk=0 if compiled_rust(source)[1] else layer_room(source))
+        subprocess.run([str(BUILD), str(source), "--keep", str(stage), "--out", str(stage / "out"), "check", "types", "package", f"test={TIP_TEST}"], env=MEASURED, check=True)
+        shutil.rmtree(source)
+        (stage / "built").touch()
+    if not fitted:
+        place.save(below=json.loads((stage / "layers.json").read_text()))
+        place.mount()
+        reuse(git, commit, stage)
+        template(place, stage)
+    if (ROOT / "layouts").exists() and not has_runner(commit):
+        # Measured React layouts that hundreds of component tests import and Git does not hold.
+        units = stage / "files/repo/packages/nsh/units"
+        units.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["cp", "-r", "--update=none", f"{ROOT}/layouts/.", str(units)], check=True)
+    if not fitted:
+        print(f"React {place.quiet('react', '[ -f packages/web/dist/index.html ] && [ -f packages/web/build/opencode-server/serve.mjs ] || bun run --cwd packages/web build'):.0f}s", flush=True)
+        line.past_peak(place)  # Rust and React are built, and those take the most.
+        print(f"Sessions {place.quiet('sessions', f'node {KIT}/pages.mjs seed || node {KIT}/pages.mjs seed'):.0f}s", flush=True)
+        print(f"Types {place.quiet('types', TYPES):.0f}s", flush=True)
+    tree = subprocess.run([*git, "rev-parse", f"{commit}^{{tree}}"], stdout=subprocess.PIPE, check=True).stdout.decode().strip()
+    build.write(stage / "tip.json", json.dumps({"tree": tree, "rust": rust_of(place)}))
+    stop_unit(place.unit)
+    if not fitted:
+        (stage / "out" / APP).rename(stage / "site")
+    for left in ("out", "work", "logs"):
+        subprocess.run(["sudo", "-n", "rm", "-rf", str(stage / left)], check=True)
+    (stage / "lock").touch()
+    # An interrupted seal goes on in its stage and writes there. Without this mark it starts from nothing.
+    (stage / "built").unlink(missing_ok=True)
+    keep_package(commit, stage)
+    lock_shared(stage)
+    if not (TIPS / "current").exists():
+        print("There is no last tip to share files with", flush=True)
+    elif open_places := unguarded():
+        print(f"Shared nothing with the last tip: older mounts can still write into it: {' '.join(open_places)}", flush=True)
+    else:
+        subprocess.run(["sudo", "-n", sys.executable, "-B", str(KIT / "worker.py"), "--share", str(TIPS / current_tip()), str(stage)], check=True)
+
+
 def seal(commit):
     """Makes the branch tip ready for everybody who opens a place from now on."""
     started = time.time()
@@ -2803,73 +2873,57 @@ def seal(commit):
     with build.locked(ROOT / "seal.lock"), contextlib.ExitStack() as cleanup:
         if (ROOT / "desired").exists() and (ROOT / "desired").read_text().strip() != commit:
             return
-        target, stage = TIPS / commit, TIPS / f".{commit}"
-        if not target.exists():
-            git = ["git", "-C", str(LAND / "repo")]
-            source = ROOT / f"source-{commit[:12]}"
-            cleanup.callback(shutil.rmtree, source, ignore_errors=True)
-            shutil.rmtree(source, ignore_errors=True)
-            place = Place(stage, "seal")
-            cleanup.callback(lambda: place.close() if stage.exists() else None)
-            stop_unit(place.unit)
-            # The build and what runs in the mounted stage. The build makes no scope of its own, so that it is measured here.
-            units = [f"nsh-loop-tip_{commit}", f"{place.unit}_command"]
-            fitted = False
-            if not (stage / "built").exists():
-                if stage.exists():
-                    place.close()
-                try:
-                    fitted = refit(git, commit, stage, place, source, units)
-                except (Exception, SystemExit) as error:
-                    print(f"The last tip could not be brought up to date, so this one is built whole: {error!r}", flush=True)
-                    if stage.exists():
-                        place.close()
-            if not fitted and (stage / "built").exists():
-                line.enter("seal", place, units)
-            elif not fitted:
-                unpack(git, commit, source)
-                wait_for_ahead(commit)
-                cleanup.enter_context(build.wanted(compiled_rust(source)[0]))  # Or a cleanup could delete it while this waits.
-                line.enter("seal", place, units, disk=0 if compiled_rust(source)[1] else layer_room(source))
-                subprocess.run([str(LAND / "build"), str(source), "--keep", str(stage), "--out", str(stage / "out"), "check", "types", "package", f"test={TIP_TEST}"], env=MEASURED, check=True)
-                shutil.rmtree(source)
-                (stage / "built").touch()
-            if not fitted:
-                place.save(below=json.loads((stage / "layers.json").read_text()))
-                place.mount()
-                reuse(git, commit, stage)
-                template(place, stage)
-            if (ROOT / "layouts").exists() and not has_runner(commit):
-                # Measured React layouts that hundreds of component tests import and Git does not hold.
-                units = stage / "files/repo/packages/nsh/units"
-                units.mkdir(parents=True, exist_ok=True)
-                subprocess.run(["cp", "-r", "--update=none", f"{ROOT}/layouts/.", str(units)], check=True)
-            if not fitted:
-                print(f"React {place.quiet('react', '[ -f packages/web/dist/index.html ] && [ -f packages/web/build/opencode-server/serve.mjs ] || bun run --cwd packages/web build'):.0f}s", flush=True)
-                line.past_peak(place)  # Rust and React are built, and those take the most.
-                print(f"Sessions {place.quiet('sessions', f'node {KIT}/pages.mjs seed || node {KIT}/pages.mjs seed'):.0f}s", flush=True)
-                print(f"Types {place.quiet('types', TYPES):.0f}s", flush=True)
-            tree = subprocess.run([*git, "rev-parse", f"{commit}^{{tree}}"], stdout=subprocess.PIPE, check=True).stdout.decode().strip()
-            build.write(stage / "tip.json", json.dumps({"tree": tree, "rust": rust_of(place)}))
-            stop_unit(place.unit)
-            if not fitted:
-                (stage / "out" / APP).rename(stage / "site")
-            for left in ("out", "work", "logs"):
-                subprocess.run(["sudo", "-n", "rm", "-rf", str(stage / left)], check=True)
-            (stage / "lock").touch()
-            # An interrupted seal goes on in its stage and writes there. Without this mark it starts from nothing.
-            (stage / "built").unlink(missing_ok=True)
-            keep_package(commit, stage)
-            lock_shared(stage)
-            if not (TIPS / "current").exists():
-                print("There is no last tip to share files with", flush=True)
-            elif open_places := unguarded():
-                print(f"Shared nothing with the last tip: older mounts can still write into it: {' '.join(open_places)}", flush=True)
-            else:
-                subprocess.run(["sudo", "-n", sys.executable, "-B", str(KIT / "worker.py"), "--share", str(TIPS / current_tip()), str(stage)], check=True)
+        stage = TIPS / f".{commit}"
+        if not (TIPS / commit).exists():
+            failed = ROOT / "seal-failed.json"
+            tries = json.loads(failed.read_text())["tries"] if failed.exists() else 0
+            try:
+                make_tip(commit, stage, cleanup, "seal", f"nsh-loop-tip_{commit}")
+            except (Exception, SystemExit) as error:
+                build.write(failed, json.dumps({"commit": commit, "tries": tries + 1, "why": str(error)}))
+                raise
+            failed.unlink(missing_ok=True)
         publish_tip(commit, stage)
     print(f"sealed {commit} in {time.time() - started:.0f}s", flush=True)
     mirror()
+
+
+REHEARSAL = TIPS / ".rehearsal"
+
+
+def rehearse(commit):
+    """Prepares the tip of a round that changes how tips are prepared, with the kit of that round and before it is pushed. On
+    25 December such a change landed broken, and for 50 minutes nobody got a new base. What this makes goes again: the seal after
+    the landing makes its own. worker.sh reads the lines that this prints."""
+    print(f"Rehearsing {commit}", flush=True)
+    TIPS.mkdir(parents=True, exist_ok=True)
+    try:
+        with build.locked(ROOT / "rehearse.lock"), build.locked(KEEP_TIPS, fcntl.LOCK_SH), contextlib.ExitStack() as cleanup:
+            if REHEARSAL.exists():
+                Place(REHEARSAL, "rehearse").close()
+            make_tip(commit, REHEARSAL, cleanup, "rehearse", f"nsh-loop-rehearse_{commit}")
+    except (Exception, SystemExit) as error:
+        code = error.code if isinstance(error, SystemExit) else 1
+        if code not in (KILLED, NO_ROOM) and not killed_here() and shutil.disk_usage(ROOT).free > 20 * 2**30:
+            print(f"This change breaks the preparing of a base: {error!r}", flush=True)
+        raise
+    print(f"A base of {commit} can be prepared", flush=True)
+
+
+def killed_here():
+    """Whether the kernel took a process of this unit for memory. A build then ends like one that found a mistake."""
+    with contextlib.suppress(OSError, StopIteration, ValueError):
+        own = next(line for line in Path("/proc/self/cgroup").read_text().splitlines() if line.startswith("0::"))[3:]
+        events = dict(line.split() for line in Path("/sys/fs/cgroup" + own, "memory.events").read_text().splitlines())
+        return int(events.get("oom_kill", 0)) > 0
+    return False
+
+
+def drop_rehearsal():
+    """What a rehearsal left that was broken off."""
+    with build.locked(ROOT / "rehearse.lock", fcntl.LOCK_EX | fcntl.LOCK_NB) as free:
+        if free and REHEARSAL.exists():
+            Place(REHEARSAL, "rehearse").close()
 
 
 def sweep():
@@ -2912,6 +2966,10 @@ def sweep():
                 say(f"Could not clean up the place {place.name}: {error!r}")
     def roomy():
         return shutil.disk_usage(ROOT).free >= ROOMY * 2**30
+    try:
+        drop_rehearsal()
+    except (Exception, SystemExit) as error:
+        say(f"Could not clean up after a rehearsal: {error!r}")
     trim_others(roomy)
     drop_rested(roomy)
     for folder in archives():
@@ -2958,7 +3016,17 @@ def mirror():
              sys.executable, "-B", str(KIT / "second.py"), "mirror")
 
 
+# Held while a round prepares its tip from the last one, because the branch can move on meanwhile.
+KEEP_TIPS = ROOT / "keep-tips.lock"
+
+
 def prune_tips(commit):
+    with build.locked(KEEP_TIPS, fcntl.LOCK_EX | fcntl.LOCK_NB) as free:
+        if free:
+            prune_free_tips(commit)
+
+
+def prune_free_tips(commit):
     # On the second machine these only say that a record is still to come.
     used = set() if MIRRORED.exists() else {task.parent.name for task in TIPS.glob("*/record.json")}
     with contextlib.suppress(FileNotFoundError):
@@ -3270,6 +3338,9 @@ def main():
         if arguments[0] != KIT.parent.name:
             sys.exit("A copy's own kit works only in its own place")
         return command(Place(KIT.parent, KIT.parent.name), arguments[1], arguments[2:])
+    if arguments[0] == "rehearse" and re.fullmatch(r"[0-9a-f]{40}", "".join(arguments[1:])):
+        rehearse(arguments[1])  # Before the limit is set: this kit has not landed, and the limit is everybody's.
+        return 0
     keep_limit()  # Also for the timer's sweep, which starts records.
     if arguments[0] == "--ask-clean":
         ask_clean(*arguments[1:])
@@ -3294,7 +3365,7 @@ def main():
         sys.exit("Name a command")
     if name.endswith(OWN_KIT):
         sys.exit(f"A copy cannot be called *{OWN_KIT}: that is where loop --own-kit works")
-    if not re.fullmatch(rf"[a-z0-9][a-z0-9-]{{0,70}}|{ONE_RUN}", name) or name in ("tip", "seal", "ahead", "forget"):
+    if not re.fullmatch(rf"[a-z0-9][a-z0-9-]{{0,70}}|{ONE_RUN}", name) or name in ("tip", "seal", "ahead", "forget", "rehearse"):
         sys.exit("Use a checkout folder with a short name in small letters, digits and dashes")
     if verb == "tips":
         sealed = sorted((tip for tip in TIPS.glob("*/tip.json") if re.fullmatch(r"[0-9a-f]{40}", tip.parent.name)), key=lambda tip: tip.stat().st_mtime, reverse=True)
@@ -3302,11 +3373,13 @@ def main():
         there = (WORK / name / "state.json").exists()
         if there and rest == ["here"]:
             (WORK / name / "used").touch()  # Its author works, perhaps only on the second machine.
-        leaving = False
+        leaving, failed = False, {}
+        with contextlib.suppress(FileNotFoundError, ValueError):
+            failed = json.loads((ROOT / "seal-failed.json").read_text())
         with contextlib.suppress(FileNotFoundError, ValueError, KeyError):
             leaving = there and json.loads((WORK / name / "state.json").read_text())["tip"] in json.loads(LEAVING.read_text())
         print(json.dumps({"place": there, "leave": leaving, "sealed": [tip.parent.name for tip in sealed], "coming": coming.read_text().strip() if coming.exists() else current_tip(),
-                          "age": time.time() - coming.stat().st_mtime if coming.exists() else 0}))
+                          "failed": failed.get("tries", 0), "age": time.time() - coming.stat().st_mtime if coming.exists() else 0}))
         return 0
     WORK.mkdir(parents=True, exist_ok=True)
     if own:

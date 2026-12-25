@@ -234,6 +234,27 @@ class Queue(unittest.TestCase):
     def queue(self, changes):
         return self.together(**{name: lambda name=name, change=change: self.submit(name, *([change] if isinstance(change, str) else change)) for name, change in changes.items()})
 
+    def test_status_tells_how_far_the_newest_base_is_behind(self):
+        loop = self.top / "nsh-loop/kit/worker.py"
+        loop.parent.mkdir(parents=True)
+
+        def said(base, failed=0):
+            loop.write_text(f"print({json.dumps({'sealed': [base], 'failed': failed})!r})\n")
+            shown = subprocess.run([str(self.home / "land"), "status"], env=self.env, check=True, stdout=subprocess.PIPE).stdout.decode()
+            return [line for line in shown.splitlines() if line.startswith("B") and "ase" in line.lower()]
+        base = self.git("rev-parse", "port/nsh", cwd=self.hub).strip()
+        self.submit("a", "one").communicate()
+        tip = self.git("rev-parse", "port/nsh", cwd=self.hub).strip()
+        self.assertEqual(said(tip), [f"Base:    {tip[:10]}, the newest landing"])
+        self.assertEqual(said(base), [f"Base:    {base[:10]}, 0 min and 1 landings behind the branch"])
+        self.assertIn("2 tries to prepare a newer one failed in a row", said(base, 2)[1])
+        hub, old = str(self.hub), f"{int(time.time()) - 1500} +0000"
+        made = subprocess.run(["git", "-C", hub, "-c", "user.name=t", "-c", "user.email=t@t", "commit-tree", "port/nsh^{tree}", "-p", base, "-m", "old"], check=True, text=True,
+                              stdout=subprocess.PIPE, env={**os.environ, "GIT_COMMITTER_DATE": old}).stdout.strip()
+        self.git("update-ref", "refs/heads/port/nsh", made, cwd=self.hub)
+        (self.home / "rounds.jsonl").unlink()
+        self.assertIn("lacks 1 landings, the oldest from 25 min ago. No try has failed", said(base)[1])
+
     def test_the_loop_forgets_a_copy_that_landed_or_was_dropped(self):
         loop, calls = self.top / "nsh-loop/kit/worker.py", self.top / "calls"
         loop.parent.mkdir(parents=True)
@@ -1428,7 +1449,7 @@ if "sh" in sys.argv:
         self.pairs()
         for word, text, options, expected in (
                 ("Stopped at: test", "new", ["--test", "red.test.ts", "--pair", "a.mjs"], ["gate", "pair a.mjs", "test red.test.ts"]),
-                ("fails now and then", "new", ["--test", "flaky.test.ts", "--pair", "a.mjs"], ["gate", "pair a.mjs", "test flaky.test.ts"]),
+                ("comes and goes", "new", ["--test", "flaky.test.ts", "--pair", "a.mjs"], ["gate", "pair a.mjs", "test flaky.test.ts"]),
                 ("says nothing about your change", "new", ["--test", "killed.test.ts", "--pair", "a.mjs"], ["gate", "pair a.mjs", "test killed.test.ts"]),
                 ("Stopped at: comments", "COMMENT", ["--test", "red.test.ts", "--pair", "a.mjs"], []),
                 ("Stopped at: types, lint", "LINT", ["--pair", "a.mjs"], ["gate", "pair a.mjs", "test"]),
@@ -1615,7 +1636,7 @@ if "sh" in sys.argv:
         self.assertEqual({path.name for path in copies.iterdir()}, {"a", *names} - {"landed", "idle"}, (self.home / "tidy.log").read_text())
         self.assertEqual((copies / "edited/packages/nsh/src/a.ts").read_text(), "mine\n")
         # The archives of a shell on the server are nowhere else, so nothing deletes them here.
-        self.assertEqual((self.top / "asked").read_text(), "idle close --landed\nlanded close --landed\n")
+        self.assertEqual((self.top / "asked").read_text(), "copy tips\nidle close --landed\nlanded close --landed\n")
         for _ in range(100):  # It says so after its last file.
             if "removed" in (self.home / "tidy.log").read_text():
                 break

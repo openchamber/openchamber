@@ -35,7 +35,8 @@ class CompilerTests(unittest.TestCase):
         return path
 
     def ask(self, program, required=""):
-        done = subprocess.run(["sh", str(self.top / "scripts/nsh-compiler.sh"), str(program)], env={"PATH": "/usr/bin:/bin:/usr/sbin", "TMPDIR": str(self.top), "NSH_COMPILER_REQUIRED": required},
+        # Preparing a base sets a TMPDIR that does not exist.
+        done = subprocess.run(["sh", str(self.top / "scripts/nsh-compiler.sh"), str(program)], env={"PATH": "/usr/bin:/bin:/usr/sbin", "TMPDIR": str(self.top / "missing"), "NSH_COMPILER_REQUIRED": required},
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         return done.returncode, done.stdout.strip(), done.stderr
 

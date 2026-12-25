@@ -66,7 +66,7 @@ This opens a second place, `work/COPY_ownkit`, and runs the kit of your checkout
 
 This stops mistakes, not an author who goes around the mount with `sudo`. The place holds its own copy of the site, about 140 MB. `loop close` and `loop update` delete it and stop what runs there; `loop --own-kit close` deletes only it. The sweep deletes it after three idle hours.
 
-The installed kit opens the place and transfers the files, so changes to mounting the checkout, transfer, sealing, records and the sweep cannot be tried this way. Neither can a new version of a dependency, because the shared caches cannot take it in.
+The installed kit opens the place and transfers the files, so changes to mounting the checkout, transfer, sealing, records and the sweep cannot be tried this way. Neither can a new version of a dependency, because the shared caches cannot take it in. The queue tries sealing for you: a round with such a change prepares a base before it is pushed.
 
 ## Where it runs
 

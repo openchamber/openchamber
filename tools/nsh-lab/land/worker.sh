@@ -428,7 +428,7 @@ how_to_check() {
 }
 
 verify() {
-  local parent=$1 gate=${2:-$1} build=$L/builds/$commit types site tree failed=0 broken=0 tests_rc=0 rc tool nsh rust
+  local parent=$1 gate=${2:-$1} build=$L/builds/$commit types site tree failed=0 broken=0 tests_rc=0 rc tool nsh rust rehearsal=''
   [[ $parent =~ ^[0-9a-f]{40}$ && $gate =~ ^[0-9a-f]{40}$ ]] || { echo "Expected a full parent id" >&2; exit 64; }
   logs=$L/logs/$commit
   stage=$L/builds/.stage
@@ -468,6 +468,7 @@ verify() {
   start_stand || exit 75
   step install bun install --frozen-lockfile --ignore-scripts || exit 1
   step packages bash -c 'bun run --cwd packages/sdk build && bun run --cwd packages/account-core build' || exit 1
+  [[ ${3:-} == check ]] || rehearse "$parent"
   mapfile -t nsh < <(git diff --name-only --diff-filter=AMR "$parent" "$commit" -- 'packages/nsh/*.test.ts' 'packages/nsh/*.test.tsx')
   # Job control gives each lane its own process group, so a failed gate can stop the others with all they started.
   set -m
@@ -527,6 +528,7 @@ verify() {
   ((rc == 0)) || { echo "No smoke could finish on this worker"; exit 75; }
   stop_stand
   finish_tests || exit $?
+  if [[ -n $rehearsal ]]; then step new-base await_rehearsal || exit $?; fi
   if [[ -s $logs/unsettled ]]; then step settled-tests settle_tests || exit $?; fi
   # `nsh` rewrites the committed Cargo.lock with this host's unused patches.
   git checkout -q -- .
@@ -698,6 +700,39 @@ compile_ahead() {
   XDG_RUNTIME_DIR=/run/user/$UID systemd-run --user --quiet --collect --unit="nsh-loop-ahead_$commit" --slice=nshbuilds.slice \
     -p "StandardOutput=append:$loop/seal.log" -p "StandardError=append:$loop/seal.log" \
     python3 -B "$loop/kit/worker.py" ahead "$commit" || true
+}
+
+# A round that changes how bases are prepared prepares its own, with its own kit, before it is pushed. Broken, such a change once
+# left everybody without a new base for 50 minutes.
+BASE_MAKERS='^(tools/nsh-lab/loop/[^/]+\.(py|mjs|js|conf)|tools/nsh-lab/land/build|packages/nsh/patches/nsh-compiler/.*|packages/nsh/scripts/nsh[^/]*|packages/nsh/nsh\.json)$'
+rehearse() {
+  local loop=${L%/*}/nsh-loop paths
+  paths=$(git -C "$L/repo" diff --name-only --no-renames "$1" "$commit" | grep -E "$BASE_MAKERS" | grep -v '\.md$' || true)
+  [[ -n $paths && -f $loop/kit/worker.py ]] || return 0
+  rm -rf "$loop/rehearsal-kit"
+  mkdir "$loop/rehearsal-kit"
+  git -C "$L/repo" archive "$commit:tools/nsh-lab/loop" | tar x -C "$loop/rehearsal-kit"
+  git -C "$L/repo" show "$commit:tools/nsh-lab/land/build" > "$L/build.rehearsal"
+  chmod 700 "$L/build.rehearsal"
+  echo "$L/build.rehearsal" > "$loop/rehearsal-kit/build-path"
+  ahead=1
+  XDG_RUNTIME_DIR=/run/user/$UID systemd-run --user --quiet --collect --wait --pipe --unit="nsh-loop-rehearse_$commit" --slice=nshbuilds.slice \
+    -p RuntimeMaxSec=75min python3 -B "$loop/rehearsal-kit/worker.py" rehearse "$commit" > "$logs/rehearsal.log" 2>&1 < /dev/null 9>&- &
+  rehearsal=$!
+}
+
+# Its words decide and not its code: systemd reports success for a unit that somebody stopped, and 1 for one that ran out of memory.
+await_rehearsal() {
+  local log=$logs/rehearsal.log
+  wait "$rehearsal" || true
+  cat "$log"
+  ! grep -Fxq "A base of $commit can be prepared" "$log" || return 0
+  if grep -q '^This change breaks the preparing of a base: ' "$log" || { grep -q '^Traceback' "$log" && ! grep -q '^Rehearsing ' "$log"; }; then
+    echo "With this change the build server cannot prepare a new base, so nobody could work on top of it."
+    return 1
+  fi
+  echo "The rehearsal was broken off, which says nothing about this change."
+  return 75
 }
 
 # A landing that did not pass leaves no compiler running.
