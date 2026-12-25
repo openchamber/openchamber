@@ -47,6 +47,15 @@ describe("MagicPromptsPage", () => {
     });
   }
 
+  test("under a finger the editors open two lines tall like React's, and keep 220 px with a mouse", async () => {
+    const touch = await openUnit(MAGIC_UNIT, { platform: "ios", width: 390, height: 844 });
+    await readVisible(touch, builtin);
+    for (const prompt of [VISIBLE, INSTRUCTIONS]) expect(touch.layout(id(prompt))?.height).toBe(86);
+    const mouse = await open();
+    await readVisible(mouse, builtin);
+    for (const prompt of [VISIBLE, INSTRUCTIONS]) expect(mouse.layout(id(prompt))?.height).toBe(250);
+  });
+
   test("opens in Global and reads the Settings project, including its separately registered worktree", async () => {
     const app = await open("stale-read");
     await readVisible(app, GLOBAL_VISIBLE);

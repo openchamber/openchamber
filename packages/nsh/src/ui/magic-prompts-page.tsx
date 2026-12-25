@@ -5,6 +5,7 @@ import type * as MagicPrompts from "@/lib/magicPrompts";
 import { getRuntimeKey } from "@/lib/runtime-switch";
 import type { Theme } from "@/types/theme";
 
+import { touchType } from "../host/touch-type";
 import { t, translate, type I18nKey } from "../lib/i18n";
 import { Button } from "./button";
 import { waitingBlink } from "./clock";
@@ -468,9 +469,9 @@ export function MagicPromptsPage(props: MagicPromptsPageProps) {
           testID={id(block.id)}
           accessibilityLabel={translate(block.titleKey)}
           value={draft()}
-          fieldMinHeight={220}
-          outerClass="h-[250px] bg-surface-elevated"
-          class="font-mono text-sm leading-[20px]"
+          fieldMinHeight={touchType() ? undefined : 220}
+          outerClass="h-[250px] max-[1025px]:pointer-coarse:h-[86px] bg-surface-elevated"
+          class="font-mono text-sm leading-[20px] min-h-[220px] max-[1025px]:pointer-coarse:min-h-[56px]"
           onChange={(value) => setDraft(target, block.id, value)}
         />
         {invalid() ? <Text class={`${MICRO} text-status-error`}>{t("settings.magicPrompts.page.validation.visiblePromptRequired")}</Text> : null}
