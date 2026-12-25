@@ -29,7 +29,8 @@ const pull = (state, head) => ({
   state, draft: false, base: "main", head, headSha: "b".repeat(40), author: user,
 })
 
-const setup = async ({ net, state }, pullState) => {
+export const setup = async ({ net, state }, pullState, answers = {}) => {
+  state.branchChats = {}
   const git = (...args) => execFileSync("git", ["-C", state.project, ...args], { stdio: "pipe" })
   git("config", "remote.origin.url", REMOTE.displayUrl)
   const answer = (match, body) => net.fault({ match, status: 200, body })
@@ -39,7 +40,7 @@ const setup = async ({ net, state }, pullState) => {
   await answer("/api/source-control/github/auth/status", { ...HOST, status: "connected", connected: true, user, accounts: [account] })
   await answer("/api/source-control/github/capabilities", capabilities)
   await answer("/api/tracked-items/interest", { states: ISSUES.map(([, number, value]) => record(number, value)) })
-  for (const [branch] of ISSUES) await answer(`branch=${branch}`, { identity: HOST, project, branch, defaultBranch: "main", changeRequest: pullState ? pull(pullState, branch) : null, canMerge: false })
+  for (const [branch] of ISSUES) await answer(`branch=${branch}`, { identity: HOST, project, branch, defaultBranch: "main", changeRequest: pullState ? pull(pullState, branch) : null, canMerge: false, ...answers })
   for (const [branch, number] of ISSUES) {
     const path = `${state.project}-${branch}`
     rmSync(path, { recursive: true, force: true })
@@ -50,6 +51,7 @@ const setup = async ({ net, state }, pullState) => {
       body: JSON.stringify({ title: `Chat ${branch}`, location: { directory: path }, metadata: { openchamber: { linked_issues: [link(number)] } } }),
     })
     if (!made.ok) throw new Error(`session ${made.status} ${await made.text()}`)
+    state.branchChats[branch] = (await made.json()).data.id
   }
 }
 

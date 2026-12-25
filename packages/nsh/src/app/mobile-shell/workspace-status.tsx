@@ -23,6 +23,7 @@ export type MobileWorkspaceStatusProps = PaneState & {
 export function MobileWorkspaceStatus(props: MobileWorkspaceStatusProps) {
   const draftDirectory = useHook(() => useEffectiveDirectory() ?? null);
   const directory = () => (props.sessionId ? props.directory : draftDirectory());
+  const repositoryEnabled = () => !isChatDirectoryPath(directory() ?? undefined);
   const readSession = () => (props.visible ? props.sessionId : null);
   const working = select(useGlobalSessionStatusStore, (state) => props.sessionId !== null && state.activeSessionIds.has(props.sessionId));
   const data = createWorkStatusSections({
@@ -31,6 +32,7 @@ export function MobileWorkspaceStatus(props: MobileWorkspaceStatusProps) {
     visible: () => props.visible || props.sectionsDialogOpen,
     usageVisible: () => false,
     working,
+    repositoryEnabled,
   }, props.sources)();
   const app = useMobileAppActions();
   const sections: WorkStatusSectionInputs = {
@@ -52,7 +54,7 @@ export function MobileWorkspaceStatus(props: MobileWorkspaceStatusProps) {
       onSectionsDialogOpenChange={props.onSectionsDialogOpenChange}
       sessionId={props.sessionId}
       directory={directory()}
-      repositoryEnabled={!isChatDirectoryPath(directory() ?? undefined)}
+      repositoryEnabled={repositoryEnabled()}
       unavailableSections={unavailable()}
       sections={sections}
     />

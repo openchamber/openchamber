@@ -91,6 +91,7 @@ export function createWorkStatusCard(input: WorkStatusCardInput): WorkStatusCard
     directory: input.directory,
     visible: () => placement().showPanel || placement().showOverlay,
     working: input.working,
+    repositoryEnabled: input.repositoryEnabled,
   }, input.sources);
 
   effect(() => {

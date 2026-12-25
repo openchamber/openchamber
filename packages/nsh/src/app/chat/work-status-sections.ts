@@ -1,6 +1,5 @@
 import { batch, cleanup, effect, signal, untracked } from "nsh";
 import type { Accessor } from "nsh";
-import { useContext } from "react";
 
 import { openSubagentsPanel } from "@/components/chat/subagents/panel";
 import { selectLoadedSkills } from "@/components/chat/work-status/loadedSkills";
@@ -12,7 +11,6 @@ import type { SubagentCostRollup } from "@/components/chat/work-status/useSubage
 import { useSubagentRows } from "@/components/chat/work-status/useSubagentRows";
 import { useSessionProjectLabel } from "@/components/session/useSessionProjectLabel";
 import { usageRows, useUsageProviderGroups } from "@/components/usage/usageGroups";
-import { RuntimeAPIContext } from "@/contexts/runtimeAPIContext";
 import { useLimitResets } from "@/hooks/useLimitResets";
 import { nodeIdOfLocation } from "@/lib/locations/location";
 import type { GitAPI } from "@/lib/api/types";
@@ -56,6 +54,7 @@ import { forgetHistoryWindow, readHistoryWindow, readOpeningPage, sessionStamp }
 import { readSessionOnce } from "./shared-reads";
 import { createWorkStatusLinks } from "./work-status-links";
 import { createWorkStatusPlans } from "./work-status-plans";
+import { createWorkStatusRepository } from "./work-status-repository";
 import { createWorkStatusWorkflows } from "./work-status-workflows";
 import { ChildOpensHere, openChildSession as openChild } from "../surfaces/open-child";
 
@@ -84,6 +83,7 @@ export type WorkStatusSectionScope = {
   visible: Accessor<boolean>;
   usageVisible?: Accessor<boolean>;
   working: Accessor<boolean>;
+  repositoryEnabled?: Accessor<boolean>;
 };
 
 type KeptFigures = { records: readonly SessionRecord[]; cost: number | null; knowledge: SessionKnowledgeSummary; stamp: string | null; runtimeKey: string };
@@ -271,27 +271,7 @@ export function createWorkStatusSections(scope: WorkStatusSectionScope, sources:
     return () => { cancelled = true; };
   });
 
-  const runtime = useHook(() => useContext(RuntimeAPIContext));
-  const gitApi = () => sources.git(runtime()?.git);
-  const gitStatus = memo(() => {
-    const directory = scope.directory();
-    return directory ? track(useGitStore).directories.get(directory)?.status ?? null : null;
-  });
-  effect(() => {
-    const directory = scope.directory();
-    const git = gitApi();
-    if (!directory || !git) return;
-    void scope.working();
-    untracked(() => void useGitStore.getState().fetchStatus(directory, git, { silent: true }));
-  });
-  effect(() => {
-    const directory = scope.directory();
-    const git = gitApi();
-    if (!directory || !git || !scope.visible()) return;
-    untracked(() => void useGitStore.getState().ensureStatus(directory, git));
-  });
-
-  const projectLabel = useHook(() => useSessionProjectLabel(scope.sessionId(), scope.directory()));
+  const repository = createWorkStatusRepository(scope, sources.git);
   const costRollup = useHook(() => useSubagentCostRollup(scope.sessionId()));
   const sessionHeld = useHook(() => {
     const id = scope.sessionId() ?? "";
@@ -435,8 +415,16 @@ export function createWorkStatusSections(scope: WorkStatusSectionScope, sources:
   const shownKnowledge = memo(() => plans.shownKnowledge(shownContext().knowledge), sameJson);
   const sections: WorkStatusSectionInputs = {
     primary: {
-      get gitStatus() { return gitStatus(); },
-      get projectLabel() { return projectLabel() ?? undefined; },
+      get draftSpace() { return repository.draftSpace; },
+      get gitDirectory() { return repository.gitDirectory; },
+      get gitStatus() { return repository.gitStatus; },
+      get statusPending() { return repository.statusPending; },
+      get spaceName() { return repository.spaceName; },
+      get machineMark() { return repository.machineMark; },
+      get projectLabel() { return repository.projectLabel; },
+      get prSummary() { return repository.prSummary; },
+      get prDescriptor() { return repository.prDescriptor; },
+      get openTrackerItem() { return repository.openTrackerItem; },
       get sessionMessages() { return shownMessages(); },
       get contextLimit() { return shownLimit(); },
       get costRollup() { return shownTotal(); },

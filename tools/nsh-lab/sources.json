@@ -1482,7 +1482,7 @@
     },
     "loop/scenarios/reference-tints.mjs": {
       "executable": false,
-      "sha256": "efeceefb860aab5c92801a812ded7ee159c532fafb68d01e9ae52ffdcd224aa0"
+      "sha256": "9a4ce2de5c78317b27ce7bb788636cd83795d461c3ca52fc3156e2bbfbaf6e47"
     },
     "loop/scenarios/rest.mjs": {
       "executable": false,
@@ -1615,6 +1615,10 @@
     "loop/scenarios/work-panel.mjs": {
       "executable": false,
       "sha256": "2d59001d6076804db53d6b279972fd417027048af805c2d85331ab17b10dba36"
+    },
+    "loop/scenarios/work-status-place.mjs": {
+      "executable": false,
+      "sha256": "089ca13ca901a365e440401884678061f6236bf74e526df01d2db9eb9a2ad5e3"
     },
     "loop/second.py": {
       "executable": false,
