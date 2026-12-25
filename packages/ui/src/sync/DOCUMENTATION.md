@@ -788,6 +788,12 @@ active machine or space directly. Its answer must name the same session and
 stay on that machine or space. A newer navigation or runtime switch cancels
 the open.
 
+A link read refused while OpenCode is starting asks once more when OpenCode
+connects (`openCodeStartupSignal`), as a transcript load does. The server
+holds a request for at most 6 seconds during startup, then answers 503, and a
+single read left the launch on the automatic draft. A session that does not
+exist is not asked for again.
+
 The sidebar can show a synced pin before the global list has its session.
 Opening it can unmount the row and cancel its detail read. After admission,
 the open keeps the list fields for pins and reported rows so the title and
@@ -2725,7 +2731,10 @@ reselected there. When the directory is unknown, or a route names a session,
 nothing is selected up front and the restore waits for the list as before
 (`restoreLastActiveSession`). The Capacitor shell keeps its own overlay and
 calls `restoreLastActiveSession` after it connects. A route, link, or click
-that selected a session first wins. The sidebar's project session selection
+that selected a session first wins, also while its session is still being
+looked up or admitted: the restore waits for that open to end
+(`waitForSessionOpening`, `session-opening.ts`) and reopens the last session only if nothing was
+selected. The sidebar's project session selection
 (`useProjectSessionSelection`) ignores the project active when the list
 mounts and reacts only to later project switches; it used to pick that
 project's remembered or first session on launch. For the same reason the

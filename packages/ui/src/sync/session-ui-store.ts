@@ -52,8 +52,8 @@ import { resolveProjectForSessionDirectory } from "@/lib/projectResolution"
 import { resolveDraftProjectForDirectory, resolveLastUsedMachine } from "./draft-project"
 import { isCheckoutRoot } from "@/lib/worktrees/integrateCheckouts"
 import type { ReadOnlySessionAssociation } from "@/lib/worktrees/readOnlySessionAssociation"
-import { admitSession, confirmNestedSessionTrust, isMachineWorktreeOfProject, isSessionAdmitted, nestedLineageProject, resolveAdmittedSessionProject, resolveProjectRefForWorktreeDirectory, withAdmittedLineage } from "./session-admission"
-import { admitUnlistedSession } from "./unlisted-session"
+import { confirmNestedSessionTrust, isMachineWorktreeOfProject, isSessionAdmitted, nestedLineageProject, resolveAdmittedSessionProject, resolveProjectRefForWorktreeDirectory, withAdmittedLineage } from "./session-admission"
+import { openSessionOnceAdmitted } from "./session-opening"
 import { isSessionDirectoryAdmitted } from "./session-admission-rule"
 import { revertAndReportFiles } from "./revert-outcome"
 import {
@@ -1140,12 +1140,10 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
       } else if (!directory || !isSessionAdmitted(directory)) {
         const isCurrentRuntime = captureRuntimeInstance()
         const stillSelected = () => navigationRevision === admissionNavigationRevision && isCurrentRuntime()
-        void (async () => {
-          const admitted = directory
-            ? await admitSession(id, directory, true, stillSelected)
-            : await admitUnlistedSession(id, { activeDirectory: get().currentSessionDirectory ?? opencodeClient.getDirectory() }, stillSelected)
-          if (admitted && stillSelected()) get().setCurrentSession(id, admitted, options)
-        })().catch((error) => console.warn('[session-admission] Could not open the session:', error))
+        openSessionOnceAdmitted({
+          sessionId: id, directory, activeDirectory: get().currentSessionDirectory ?? opencodeClient.getDirectory(), stillSelected,
+          select: (admitted) => get().setCurrentSession(id, admitted, options),
+        })
         return
       }
       directoryHint = directory
