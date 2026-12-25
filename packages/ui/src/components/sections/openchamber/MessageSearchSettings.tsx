@@ -27,7 +27,7 @@ type StatusView =
 const isSettled = (status: MessageSearchServerStatus, enabled: boolean): boolean => {
   if (status.state === 'unsupported' || status.state === 'failed') return true;
   if (!enabled) return status.state === 'off';
-  return status.state === 'on' && status.index?.backfill.state !== 'running';
+  return status.state === 'on' && status.index?.backfill.state === 'done';
 };
 
 const formatSize = (bytes: number): string => {
@@ -45,6 +45,7 @@ export const MessageSearchSettings: React.FC = () => {
   const setEnabled = useUIStore((state) => state.setMessageSearchEnabled);
   const [view, setView] = React.useState<StatusView>({ kind: 'loading' });
   const [working, setWorking] = React.useState(false);
+  const [rebuilds, setRebuilds] = React.useState(0);
 
   React.useEffect(() => {
     const controller = new AbortController();
@@ -65,12 +66,15 @@ export const MessageSearchSettings: React.FC = () => {
       controller.abort();
       clearTimeout(timer);
     };
-  }, [enabled]);
+  }, [enabled, rebuilds]);
 
   const handleDelete = React.useCallback(() => {
     setWorking(true);
     deleteMessageSearchIndex()
-      .then((status) => setView({ kind: 'ready', status }))
+      .then((status) => {
+        setView({ kind: 'ready', status });
+        setRebuilds((count) => count + 1);
+      })
       .catch(() => setView({ kind: 'error' }))
       .finally(() => setWorking(false));
   }, []);

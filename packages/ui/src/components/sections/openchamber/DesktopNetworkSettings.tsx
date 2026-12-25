@@ -115,9 +115,11 @@ export const DesktopNetworkSettings: React.FC = () => {
     }
     return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
   }, []);
-  const lanUrl = draftValue && lanAccessActive && lanAddress && currentPort ? `http://${lanAddress}:${currentPort}` : null;
   const passwordWillBeSet = nextPassword.length > 0 || (hasSavedPassword && !removePassword);
   const lanRequiresPassword = draftValue && !passwordWillBeSet;
+  const lanUrl = draftValue && (lanAccessActive || !lanRequiresPassword) && lanAddress && currentPort
+    ? `http://${lanAddress}:${currentPort}`
+    : null;
   const lanBlockedByMissingPassword = savedValue && !lanAccessActive && lanAccessBlockedReason === 'missing-password';
   const lanBlockedByEnterprise = useEnterprisePolicyStore((state) => state.networkAccessBlocked)
     || lanAccessBlockedReason === 'enterprise-mode';
@@ -242,9 +244,9 @@ export const DesktopNetworkSettings: React.FC = () => {
 
       {lanUrl && !lanBlockedByEnterprise ? (
         <p className="typography-meta text-muted-foreground">
-          {isDirty && !savedValue
-            ? t('settings.openchamber.desktopNetwork.hint.openAfterRestart')
-            : t('settings.openchamber.desktopNetwork.hint.openNow')}
+          {lanAccessActive
+            ? t('settings.openchamber.desktopNetwork.hint.openNow')
+            : t('settings.openchamber.desktopNetwork.hint.openAfterRestart')}
           <span className="font-mono text-foreground">{lanUrl}</span>
         </p>
       ) : null}
