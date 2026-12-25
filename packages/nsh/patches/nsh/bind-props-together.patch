@@ -1,0 +1,239 @@
+diff --git a/crates/nsh-js/src/dom.rs b/crates/nsh-js/src/dom.rs
+index f97051d..b4ff764 100644
+--- a/crates/nsh-js/src/dom.rs
++++ b/crates/nsh-js/src/dom.rs
+@@ -2231,6 +2231,79 @@ unsafe extern "C" fn bind_prop(
+     reactive::finish_value(cx, UNDEFINED)
+ }
+ 
++/// `bindProps([node, name, ...], read)`: [`bind_prop`] of several props at
++/// once, which one effect follows; `read()` gives their values in order.
++/// The compiler makes it of the plain props of one piece of markup.
++unsafe extern "C" fn bind_props(
++    cx: *mut JsContext,
++    _this: JsValue,
++    argc: c_int,
++    argv: *mut JsValue,
++) -> JsValue {
++    let mut data = [arg(argc, argv, 0), arg(argc, argv, 1)];
++    // SAFETY: the function keeps dups of `data`.
++    let func =
++        unsafe { qjs::JS_NewCFunctionData(cx, Some(bind_props_run), 1, 0, 2, data.as_mut_ptr()) };
++    let r = reactive::render_effect(cx, func);
++    unsafe { qjs::JS_FreeValue(cx, r) };
++    reactive::finish_value(cx, UNDEFINED)
++}
++
++/// A run of [`bind_props`]: the array of the last run's values in, the new
++/// one out (kept by the graph). Sets the props whose value changed.
++unsafe extern "C" fn bind_props_run(
++    cx: *mut JsContext,
++    _this: JsValue,
++    argc: c_int,
++    argv: *mut JsValue,
++    _magic: c_int,
++    data: *mut JsValue,
++) -> JsValue {
++    // SAFETY: two data values (`bind_props`).
++    let (targets, read) = unsafe { (*data, *data.add(1)) };
++    let next = unsafe { qjs::JS_Call(cx, read, UNDEFINED, 0, ptr::null_mut()) };
++    if unsafe { qjs::JS_IsException(next) } {
++        return next;
++    }
++    let targets = own_items(cx, targets);
++    let old = own_items(cx, arg(argc, argv, 0));
++    let new = own_items(cx, next);
++    let mut result = Ok(());
++    for (i, (&value, target)) in new.iter().zip(targets.chunks_exact(2)).enumerate() {
++        let prev = old.get(i).copied();
++        // SAFETY: inline checks of live values.
++        if prev.is_some_and(|prev| unsafe { qjs::JS_IsStrictEqual(cx, prev, value) }) {
++            continue;
++        }
++        result = with_str(cx, target[1], |name| {
++            set_prop(cx, target[0], name, value, prev.unwrap_or(UNDEFINED))
++        })
++        .unwrap_or(Err(qjs::JS_EXCEPTION));
++        if result.is_err() {
++            break;
++        }
++        if prev.is_some() {
++            // What is set is noted at once: a later prop may throw, and the
++            // graph then keeps the last run's array.
++            // SAFETY: the array takes the dup.
++            unsafe {
++                let set = qjs::JS_DupValue(cx, value);
++                qjs::JS_SetPropertyUint32(cx, arg(argc, argv, 0), i as u32, set);
++            }
++        }
++    }
++    free_values(cx, targets);
++    free_values(cx, old);
++    free_values(cx, new);
++    match result {
++        Ok(()) => next,
++        Err(e) => {
++            unsafe { qjs::JS_FreeValue(cx, next) };
++            e
++        }
++    }
++}
++
+ /// A run of a bound prop: `prev` in, the new value out (kept by the graph).
+ unsafe extern "C" fn bind_prop_run(
+     cx: *mut JsContext,
+@@ -5732,6 +5805,7 @@ pub(crate) const RT_EXPORTS: &[crate::modules::Item] = &[
+     ("insert", Export::Function(insert, 3), Ts::Internal),
+     ("prop", Export::Function(prop, 3), Ts::Internal),
+     ("bindProp", Export::Function(bind_prop, 3), Ts::Internal),
++    ("bindProps", Export::Function(bind_props, 2), Ts::Internal),
+     ("spread", Export::Function(spread, 2), Ts::Internal),
+     ("component", Export::Function(component, 2), Ts::Internal),
+     ("cond", Export::Function(cond, 3), Ts::Internal),
+@@ -7108,6 +7182,39 @@ mod tests {
+         .unwrap();
+     }
+ 
++    /// Props bound together are set once each, and again only where the
++    /// value changed.
++    #[test]
++    fn bound_props_share_an_effect_and_set_what_changed() {
++        let host = Host::new().unwrap();
++        let mut ops = Vec::new();
++        let mut set = |code: &str| {
++            host.eval_source(code).unwrap();
++            ops.clear();
++            host.take_ops(&mut ops);
++            ops.iter()
++                .filter(|op| !matches!(op, Op::Create { .. }))
++                .map(|op| format!("{op:?}"))
++                .collect::<Vec<_>>()
++        };
++        let first = set(r#"
++            import { signal } from "nsh";
++            import { bindProps, element } from "nsh:rt";
++            globalThis.name = signal("a");
++            globalThis.tone = signal("p-1");
++            globalThis.reads = 0;
++            const row = element("view"), label = element("text");
++            bindProps([row, "testID", label, "class", label, "accessibilityLabel"],
++                () => (reads++, [`row-${name()}`, tone(), name()]));
++            "#);
++        assert_eq!(first.len(), 3, "{first:?}");
++        let changed = set(r#"tone.set("p-2");"#);
++        assert_eq!(changed.len(), 1, "{changed:?}");
++        assert!(changed[0].contains("p-2"), "{changed:?}");
++        assert_eq!(set(r#"name.set("b");"#).len(), 2);
++        set(r#"if (reads !== 3) throw new Error(`read ${reads} times`);"#);
++    }
++
+     /// The tooltips the ops since the last call set.
+     fn tooltips(host: &Host) -> Vec<String> {
+         let mut ops = Vec::new();
+diff --git a/crates/nsh-platform-web/web/browser/bootstrap.js b/crates/nsh-platform-web/web/browser/bootstrap.js
+index 97969ba..8b2e2b4 100644
+--- a/crates/nsh-platform-web/web/browser/bootstrap.js
++++ b/crates/nsh-platform-web/web/browser/bootstrap.js
+@@ -4119,6 +4119,17 @@
+ 			else insert(parent, child);
+ 		};
+ 		const bindProp = (node, name, read) => reactive.renderEffect(() => prop(node, name, read()));
++		const bindProps = (targets, read) => {
++			const held = [];
++			reactive.renderEffect(() => {
++				const next = read();
++				for (let i = 0; i < next.length; i++) {
++					if (i < held.length && Object.is(held[i], next[i])) continue;
++					prop(targets[2 * i], targets[2 * i + 1], next[i]);
++					held[i] = next[i];
++				}
++			});
++		};
+ 		const component = (Component, props) => reactive.untracked(() => Component(props));
+ 		const cond = (when, then, otherwise) => {
+ 			const condition = reactive.computed(() => Boolean(when()));
+@@ -4230,6 +4241,7 @@
+ 				text: (value) => call(301, [String(value)]),
+ 				prop,
+ 				bindProp,
++				bindProps,
+ 				insert,
+ 				append,
+ 				component,
+diff --git a/crates/nsh-platform-web/web/browser/dom.js b/crates/nsh-platform-web/web/browser/dom.js
+index 66632a9..ba5ac7d 100644
+--- a/crates/nsh-platform-web/web/browser/dom.js
++++ b/crates/nsh-platform-web/web/browser/dom.js
+@@ -221,6 +221,19 @@ export function createDom(invoke, values, reactive, live, wake) {
+     else insert(parent, child);
+   };
+   const bindProp = (node, name, read) => reactive.renderEffect(() => prop(node, name, read()));
++  // `bindProp` of several props at once (`[node, name, ...]`), which one
++  // effect follows: `read()` gives their values in order.
++  const bindProps = (targets, read) => {
++    const held = [];
++    reactive.renderEffect(() => {
++      const next = read();
++      for (let i = 0; i < next.length; i++) {
++        if (i < held.length && Object.is(held[i], next[i])) continue;
++        prop(targets[2 * i], targets[2 * i + 1], next[i]);
++        held[i] = next[i];
++      }
++    });
++  };
+   const component = (Component, props) => reactive.untracked(() => Component(props));
+   const cond = (when, then, otherwise) => {
+     const condition = reactive.computed(() => Boolean(when()));
+@@ -303,7 +316,7 @@ export function createDom(invoke, values, reactive, live, wake) {
+       call(309, [node, name, typeof value === "function"]);
+     },
+     rt: { element: tag => call(300, [tag]), text: value => call(301, [String(value)]),
+-      prop, bindProp, insert, append, component, cond, each, merge, spread,
++      prop, bindProp, bindProps, insert, append, component, cond, each, merge, spread,
+       metaUrl: path => new URL(path, base ?? document.baseURI).href,
+       ref,
+     },
+diff --git a/crates/nsh-platform-web/web/browser/dom.test.mjs b/crates/nsh-platform-web/web/browser/dom.test.mjs
+index 3e4d0e5..6f1a961 100644
+--- a/crates/nsh-platform-web/web/browser/dom.test.mjs
++++ b/crates/nsh-platform-web/web/browser/dom.test.mjs
+@@ -203,3 +203,39 @@ test("a child without functions is shown without an effect, an array with one ta
+   dom.rt.insert(parent, () => "text");
+   assert.deepEqual([shown.length, effects, memos], [4, 2, 1]);
+ });
++
++test("bound props share one effect, which sets only those that changed", () => {
++  const values = { nodeIds: new WeakMap(), nodes: new Map(), signals: new Set(), memos: new Set(), accessors: new Map() };
++  const set = [], runs = [];
++  const dom = createDom((op, args) => { if (op === 303) set.push([values.nodeIds.get(args[0]), args[1], args[2]]); }, values, {
++    getOwner: () => null, untracked: fn => fn(), renderEffect: run => { runs.push(run); run(); },
++  }, () => true, () => {});
++  const row = values.makeNode(2), label = values.makeNode(4);
++  let name = "a", tone;
++  dom.rt.bindProps([row, "testID", label, "class", label, "accessibilityLabel"], () => [`row-${name}`, tone, name]);
++  assert.deepEqual(set.splice(0), [[2, "testID", "row-a"], [4, "class", undefined], [4, "accessibilityLabel", "a"]]);
++  tone = "text-foreground";
++  runs[0]();
++  assert.deepEqual(set.splice(0), [[4, "class", "text-foreground"]]);
++  runs[0]();
++  assert.deepEqual([set.length, runs.length], [0, 1]);
++});
++
++test("a bound prop set before another threw is compared with what is shown", () => {
++  const values = { nodeIds: new WeakMap(), nodes: new Map(), signals: new Set(), memos: new Set(), accessors: new Map() };
++  const set = [], runs = [];
++  let fails = false;
++  const dom = createDom((op, args) => {
++    if (op !== 303) return;
++    if (fails && args[1] === "class") throw new Error("no");
++    set.push([args[1], args[2]]);
++  }, values, { getOwner: () => null, untracked: fn => fn(), renderEffect: run => { runs.push(run); run(); } }, () => true, () => {});
++  const row = values.makeNode(2);
++  let id = "a", tone = "x";
++  dom.rt.bindProps([row, "testID", row, "class"], () => [id, tone]);
++  id = "b"; tone = "y"; fails = true;
++  assert.throws(runs[0]);
++  id = "a"; fails = false; set.length = 0;
++  runs[0]();
++  assert.deepEqual(set, [["testID", "a"], ["class", "y"]]);
++});
