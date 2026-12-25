@@ -1,0 +1,227 @@
+diff --git a/crates/nsh-platform-web/src/browser/mod.rs b/crates/nsh-platform-web/src/browser/mod.rs
+index 91572a6..74ea4f1 100644
+--- a/crates/nsh-platform-web/src/browser/mod.rs
++++ b/crates/nsh-platform-web/src/browser/mod.rs
+@@ -539,10 +539,21 @@ pub(crate) extern "C" fn nsh_browser_trace() {
+ /// array. The result is an owned value handle (or the exception sentinel).
+ #[unsafe(no_mangle)]
+ pub(crate) extern "C" fn nsh_browser_call(op: u32, args: u32) -> u32 {
++    answer(|runtime| runtime.call(op, &Value::borrowed(args)))
++}
++
++/// Op 101 of [`nsh_browser_call`], the read of a signal or memo by the two
++/// numbers of its handle.
++#[unsafe(no_mangle)]
++pub(crate) extern "C" fn nsh_browser_read(id: u32, generation: u32) -> u32 {
++    answer(|runtime| runtime.reactive.read(id, generation))
++}
++
++fn answer(call: impl FnOnce(&Runtime) -> Result<Value, nsh_core::element::PropError>) -> u32 {
+     let runtime = REACTIVE.with(|slot| slot.borrow().clone());
+     let result = runtime
+         .ok_or_else(|| nsh_core::element::PropError("the app was disposed".into()))
+-        .and_then(|runtime| runtime.call(op, &Value::borrowed(args)));
++        .and_then(|runtime| call(&runtime));
+     match result {
+         Ok(value) => {
+             if values::invoke(45, 0, 0, 0, 0.0) != 0.0 {
+diff --git a/crates/nsh-platform-web/src/browser/reactive.rs b/crates/nsh-platform-web/src/browser/reactive.rs
+index a0d6cf5..94ff1be 100644
+--- a/crates/nsh-platform-web/src/browser/reactive.rs
++++ b/crates/nsh-platform-web/src/browser/reactive.rs
+@@ -177,11 +177,29 @@ impl Runtime {
+             .as_number()
+             .ok_or_else(|| PropError("invalid reactive generation".into()))?
+             as u32;
++        self.live(id, generation)
++    }
++    fn live(&self, id: u32, generation: u32) -> Result<u32, PropError> {
+         if !unsafe { self.host().graph() }.live(id, generation, u32::MAX) {
+             return Err(PropError("the reactive owner was disposed".into()));
+         }
+         Ok(id)
+     }
++    /// What the accessor of node `id` at `generation` gives (op 101, its
++    /// handle passed as two numbers): the call an app makes most, so it
++    /// takes no argument array apart.
++    pub(super) fn read(&self, id: u32, generation: u32) -> Result<Value, PropError> {
++        let h = self.host();
++        let result = self.live(id, generation).map(|id| r::read(h, id));
++        self.settle(result)
++    }
++    /// `result`, or what an app's function run on the way to it threw.
++    fn settle(&self, result: Result<Value, PropError>) -> Result<Value, PropError> {
++        match unsafe { self.host().graph() }.data.error.take() {
++            Some(message) => Err(PropError(message)),
++            None => result,
++        }
++    }
+     fn equals(value: Value) -> Equals<Value> {
+         if value.as_bool() == Some(false) {
+             Equals::Never
+@@ -356,11 +374,7 @@ impl Runtime {
+             }
+             _ => Err(PropError("unknown reactive operation".into())),
+         };
+-        let error = unsafe { h.graph() }.data.error.take();
+-        match error {
+-            Some(message) => Err(PropError(message)),
+-            None => result,
+-        }
++        self.settle(result)
+     }
+ }
+ impl Drop for Runtime {
+diff --git a/crates/nsh-platform-web/web/browser/bootstrap.js b/crates/nsh-platform-web/web/browser/bootstrap.js
+index c910713..97969ba 100644
+--- a/crates/nsh-platform-web/web/browser/bootstrap.js
++++ b/crates/nsh-platform-web/web/browser/bootstrap.js
+@@ -3159,6 +3159,14 @@
+ 				finally { this.leave(outer); }
+ 			}
+ 		}
++		read(wasmRead, id, generation) {
++			const outer = this.enter();
++			try {
++				return this.result(wasmRead(id, generation));
++			} finally {
++				this.leave(outer);
++			}
++		}
+ 		result(id) {
+ 			if (id >>> 0 === 4294967295) {
+ 				const error = this.error, pending = this.hasError;
+@@ -3423,7 +3431,7 @@
+ 		const target = contextDefaults.get(kept), source = contextDefaults.get(from);
+ 		if (target && source && target !== source) target.value = source.value;
+ 	}
+-	function createReactive(invoke, live, values) {
++	function createReactive(invoke, live, values, readSignal) {
+ 		const call = (op, ...args) => {
+ 			if (!live()) throw new Error("the app was disposed");
+ 			return invoke(op, args);
+@@ -3458,7 +3466,8 @@
+ 			if (live()) call(114, handle);
+ 		});
+ 		const accessor = (handle) => {
+-			const read = () => call(101, handle);
++			const [id, generation] = handle;
++			const read = readSignal ? () => readSignal(id, generation) : () => call(101, handle);
+ 			finalizers.register(read, handle);
+ 			values?.accessors.set(values.accessorKey(handle[0], handle[1]), new WeakRef(read));
+ 			values?.reconcile();
+diff --git a/crates/nsh-platform-web/web/browser/reactive.js b/crates/nsh-platform-web/web/browser/reactive.js
+index 57ca0a2..1f2d8fa 100644
+--- a/crates/nsh-platform-web/web/browser/reactive.js
++++ b/crates/nsh-platform-web/web/browser/reactive.js
+@@ -11,7 +11,7 @@ export function adoptContextDefault(kept, from) {
+   if (target && source && target !== source) target.value = source.value;
+ }
+ 
+-export function createReactive(invoke, live, values) {
++export function createReactive(invoke, live, values, readSignal) {
+   const call = (op, ...args) => {
+     if (!live()) throw new Error("the app was disposed");
+     return invoke(op, args);
+@@ -42,7 +42,9 @@ export function createReactive(invoke, live, values) {
+     if (live()) call(114, handle);
+   });
+   const accessor = handle => {
+-    const read = () => call(101, handle);
++    // The engine's own entry for a read, the call an app makes most.
++    const [id, generation] = handle;
++    const read = readSignal ? () => readSignal(id, generation) : () => call(101, handle);
+     finalizers.register(read, handle);
+     values?.accessors.set(values.accessorKey(handle[0], handle[1]), new WeakRef(read));
+     values?.reconcile();
+diff --git a/crates/nsh-platform-web/web/browser/reactive.test.mjs b/crates/nsh-platform-web/web/browser/reactive.test.mjs
+index 172079a..005ac29 100644
+--- a/crates/nsh-platform-web/web/browser/reactive.test.mjs
++++ b/crates/nsh-platform-web/web/browser/reactive.test.mjs
+@@ -148,7 +148,7 @@ async function fixture() {
+     wasm.nsh_browser_initialize();
+     let live = true;
+     const invoke = (op, args) => values.call(raw.nsh_browser_call, op, args);
+-    const api = createReactive(invoke, () => live, values);
++    const api = createReactive(invoke, () => live, values, (id, generation) => values.read(raw.nsh_browser_read, id, generation));
+     const dom = createDom(invoke, values, api, () => live, () => {});
+     const components = createComponents(invoke, values, api, dom);
+     const close = () => { if (live) { wasm.nsh_browser_dispose(); live = false; values.dispose(); } };
+@@ -158,6 +158,21 @@ async function fixture() {
+   return start();
+ }
+ 
++test("a read of a signal or memo calls back into the browser at most twice", { skip: !path }, async () => {
++  const rig = await fixture(), { api } = rig;
++  api.root(() => {
++    const count = api.signal(1), doubled = api.computed(() => count() * 2);
++    assert.equal(doubled(), 2);
++    rig.resetValueCalls();
++    assert.equal(count(), 1);
++    assert.ok(rig.valueCalls <= 2, `a signal: ${rig.valueCalls} calls`);
++    rig.resetValueCalls();
++    assert.equal(doubled(), 2);
++    assert.ok(rig.valueCalls <= 2, `a memo: ${rig.valueCalls} calls`);
++  });
++  rig.close();
++});
++
+ test("browser closures run on the shared Wasm reactive scheduler", { skip: !path }, async () => {
+   const { api, close } = await fixture();
+   const seen = [];
+diff --git a/crates/nsh-platform-web/web/browser/runtime.js b/crates/nsh-platform-web/web/browser/runtime.js
+index bb30794..44f6403 100644
+--- a/crates/nsh-platform-web/web/browser/runtime.js
++++ b/crates/nsh-platform-web/web/browser/runtime.js
+@@ -82,13 +82,14 @@ function addImportMap(doc, map) {
+ }
+ 
+ export function createBrowserHost(player) {
+-  let current, wasmCall, pageRealmUsed = false;
++  let current, wasmCall, wasmRead, pageRealmUsed = false;
+   const getValues = () => current?.values;
+   return {
+     // The web views' bridge, loaded by URL (`op_web`).
+     webBridge: new URL("./web-bridge.js", import.meta.url).href,
+     bind(wasm) {
+       wasmCall = wasm.nsh_browser_call;
++      wasmRead = wasm.nsh_browser_read;
+       return bindBrowserExports(wasm, getValues);
+     },
+     imports: {
+@@ -122,6 +123,10 @@ export function createBrowserHost(player) {
+         if (!active()) throw new Error("the app was disposed");
+         return values.call(wasmCall, op, args);
+       };
++      const readSignal = (id, generation) => {
++        if (!active()) throw new Error("the app was disposed");
++        return values.read(wasmRead, id, generation);
++      };
+       const requestPump = () => { if (active()) player.requestPump(); };
+       const report = error => { try { player.showError(error?.stack ?? String(error)); } catch { console.error(error); } };
+       const stopped = [];
+@@ -259,7 +264,7 @@ export function createBrowserHost(player) {
+         current.values = values;
+         current.imports = values.imports(() => player.wasm.memory);
+         player.wasm.nsh_browser_initialize();
+-        const reactive = createReactive(call, active, values);
++        const reactive = createReactive(call, active, values, readSignal);
+         const dom = createDom(call, values, reactive, active, requestPump);
+         dom.setBase(player.baseURL);
+         const hot = app.hot = createHot(reactive, report);
+diff --git a/crates/nsh-platform-web/web/browser/values.js b/crates/nsh-platform-web/web/browser/values.js
+index d250f46..681206d 100644
+--- a/crates/nsh-platform-web/web/browser/values.js
++++ b/crates/nsh-platform-web/web/browser/values.js
+@@ -465,6 +465,11 @@ export class Values {
+       finally { this.leave(outer); }
+     }
+   }
++  read(wasmRead, id, generation) {
++    const outer = this.enter();
++    try { return this.result(wasmRead(id, generation)); }
++    finally { this.leave(outer); }
++  }
+   result(id) {
+     if ((id >>> 0) === EXCEPTION) {
+       const error = this.error, pending = this.hasError;
