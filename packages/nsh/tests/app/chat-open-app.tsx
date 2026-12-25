@@ -101,6 +101,7 @@ const data: ChatData = {
   opened,
   connectionError: () => null,
   sessions: () => sessions,
+  readAgain: async () => {},
   openSession: (sessionId) => {
     opens.set(untracked(opens) + 1);
     opened.set({ session: sessionId, loaded: false });

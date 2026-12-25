@@ -10,6 +10,7 @@ test("the expanded mobile composer gets the chat viewport and keeps the draft on
   const input = "id:composer-input";
   const inputHeight = () => app.layout(input)?.height ?? 0;
 
+  await app.waitFor(input);
   await app.type(input, "A draft to keep");
   const compact = inputHeight();
   expect(compact).toBeGreaterThan(0);
@@ -37,6 +38,7 @@ test("opening and closing the model sheet returns typing to the mobile draft", a
     host: { params: { fixtures: "tests/fixtures/transcript-small" } },
   });
   const input = "id:composer-input";
+  await app.waitFor(input);
   await app.type(input, "A");
   await app.press("id:model-chip");
   await app.waitUntil(() => app.shows("text:Model"));

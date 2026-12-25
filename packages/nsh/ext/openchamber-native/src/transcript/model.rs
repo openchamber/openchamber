@@ -50,6 +50,7 @@ pub struct Message {
     pub agent: Option<String>,
     pub finish: Option<String>,
     pub error: Option<String>,
+    pub retry: Option<String>,
     pub parts: Vec<String>,
     pub prompt_origin: Option<(String, Option<String>)>,
     /// Whether a schedule sent the prompt.
@@ -283,6 +284,7 @@ pub fn message_from_json(info: &Value) -> Option<Message> {
         agent: string(info, "agent"),
         finish: string(info, "finish"),
         error: info.get("error").map(Value::to_string),
+        retry: info.get("retry").filter(|retry| retry.is_object()).map(Value::to_string),
         parts: Vec::new(),
     })
 }

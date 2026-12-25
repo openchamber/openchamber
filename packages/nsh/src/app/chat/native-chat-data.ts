@@ -56,6 +56,7 @@ export function createNativeChatData(): ChatData {
     },
     sessions: listedSessions,
     openSession: (sessionId) => Data.openSession(sessionId),
+    readAgain: (sessionId) => Data.readSessionAgain(sessionId),
     persisted: persistedTranscript,
     loadOlder: (sessionId) => Data.loadOlder(sessionId),
     checkMessage: async (sessionId, messageId, directory) => {

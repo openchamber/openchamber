@@ -19,7 +19,6 @@ import { leadActivity, leadChatOf, sameLeadChat, type LeadChat } from "../state/
 import { sessionStartedAt, subscribeSessionRecords } from "../state/session-records";
 import { dropReplyCommandRows } from "../chat/reply-command-state";
 import { toggled } from "../lib/toggled";
-import { createLastConversation } from "./last-conversation";
 import { createTranscriptSearch } from "./transcript-search";
 import type { Message } from "@/lib/opencode/model";
 import { findSubagentCancellation } from "@/lib/opencode/subagent-run";
@@ -32,6 +31,7 @@ import { useWorkflowRunsStore } from "@/lib/workflows/store";
 import { useGlobalSessionStatusStore } from "@/sync/global-session-status";
 import { subscribeStreamGap } from "@/sync/stream-gap";
 import { KEPT_ROWS, snapshotOf, spanBetween, type RowSnapshot, type Span } from "./row-snapshot";
+import { createShownMessages } from "./shown-messages";
 
 export type TranscriptStore = ReturnType<typeof createTranscriptStore>;
 
@@ -76,7 +76,7 @@ export function createTranscriptStore(source: TranscriptSource) {
   let projection: LeadProjection | null = null;
   const lead = signal<Omit<LeadProjection, "messages"> | null>(null);
   const hasMessages = signal(false);
-  const { lastConversation, canBackground, noteLastConversation } = createLastConversation();
+  const shown = createShownMessages();
   const drawsWork = () => running() && !projection?.background;
   const open = signal<ReadonlySet<string>>(new Set());
   // What the reader closed while it would show by itself (see Expansion in chat/rows.ts).
@@ -525,7 +525,7 @@ export function createTranscriptStore(source: TranscriptSource) {
       if (dirty.size > 0) refresh(dirty);
       if (calls) updateRuns();
     }
-    noteLastConversation(messages);
+    shown.note(messages);
     if (sent) sentPrompt.set(sent);
   };
 
@@ -580,7 +580,7 @@ export function createTranscriptStore(source: TranscriptSource) {
     closed.set(kept?.closed ?? new Set());
     groupAll.set(new Set([...(kept?.groupAll ?? []), ...[...initial].filter((key) => key.startsWith("g:"))]));
     rebuildAll(true);
-    noteLastConversation(messages);
+    shown.note(messages);
     placePending();
   };
 
@@ -640,11 +640,11 @@ export function createTranscriptStore(source: TranscriptSource) {
     siblingCalls: (partId: string) => (messages[index.get(ownerOfPart(partId) ?? "") ?? -1]?.parts ?? [])
       .filter((part) => part.kind === "tool" && part.id !== partId).map((part) => toolPart(part, toolStates)),
     /** The newest delivered prompt or answer, also one a lead's Chat hides, so it can change while `rows()` does not. */
-    lastConversationMessage: lastConversation,
+    lastConversationMessage: shown.lastConversation,
+    messages: shown.all,
     assistantMessageIds: (turnId: string) => turns[turnAt.get(turnId) ?? -1]?.assistant.map((message) => message.id) ?? [],
     busy,
     running,
-    canBackground,
     lead,
     hasMessages,
     idleOnServer: () => serverActive() === false,

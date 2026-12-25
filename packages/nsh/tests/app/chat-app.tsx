@@ -66,7 +66,7 @@ const promptHistory: MessageShell[] = ["one", "two", "three"].flatMap((name, ind
     finish: "stop", parts: [textPart(`a-${name}`, `Answer ${name}`)] },
 ]);
 const delayedHistory = Array.from({ length: 24 }, (_, index) => ({
-  ...history[0], id: `late-${index}`, created: history[0].created + index, parts: [],
+  ...history[0], id: `late-${index}`, created: history[0].created + index, parts: [textPart(`late-${index}`, `Question ${index}`)],
 }));
 
 const opened = signal<OpenedSession>({ session: "", loaded: false });
@@ -134,6 +134,7 @@ const data: ChatData = {
   opened,
   connectionError,
   sessions: () => sessions,
+  readAgain: async (sessionId) => { probe(`data.readAgain:${sessionId}`)(); },
   openSession: (sessionId) => {
     probe(`data.openSession:${sessionId}`)();
     opened.set({ session: sessionId, loaded: scenario !== "delayed-transcript", hasOlder: scenario === "timeline-long" });

@@ -11,6 +11,7 @@ import { notifyStreamGap } from "@/sync/stream-gap";
 import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 import { syncInboxPrompts } from "../../src/chat/pending-prompts";
 import type { Row } from "../../src/chat/rows";
+import { storedFailure } from "../../src/chat/turn-failure";
 import { leadActivity, leadKeyOf } from "../../src/state/lead-chat";
 import { createTranscriptStore } from "../../src/stores/transcript";
 import type { TranscriptMessage, TranscriptSource } from "../../src/sources/transcript-source";
@@ -122,6 +123,17 @@ test("a rejected prompt is reported and stops waiting for a new message", async 
   expect(String(caught)).toContain("server said no");
   live.emit([{ kind: "replace", messages: [user("u1")], busy: false }]);
   expect(store.sentPrompt()).toBe(null);
+});
+
+test("a chat opened with its history already read knows why its last turn failed", () => {
+  const error = { type: "provider.no-route", message: "Model unavailable" };
+  const end: MessageShell = { id: "end", role: "idle", created: 9, parts: [], notice: JSON.stringify({ role: "idle", outcome: "failed", error }) };
+  const live = source([user("u1"), end]);
+  const store = createTranscriptStore(live);
+  store.load();
+  expect(storedFailure(store.messages(), undefined)?.recordedError).toEqual(error);
+  live.emit([{ kind: "message", message: user("u2") }]);
+  expect(storedFailure(store.messages(), undefined)).toBe(null);
 });
 
 test("a prompt keeps the files it was sent with", async () => {

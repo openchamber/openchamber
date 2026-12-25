@@ -1524,6 +1524,10 @@
       "executable": false,
       "sha256": "1da2745507b980c83a8efd89cb5dd15b0bb8fe7fcb3262339c0540ae4d13bf6d"
     },
+    "loop/scenarios/turn-end.mjs": {
+      "executable": false,
+      "sha256": "57ccdb5873814841af230b3ff0380064c5d21ce6bb7abf7ff86d387d84f0c12c"
+    },
     "loop/scenarios/undo.mjs": {
       "executable": false,
       "sha256": "766042b6d9db0da1af8e360a9a01cd6e4956674dc5ca640ab98c1d6f23278bbe"

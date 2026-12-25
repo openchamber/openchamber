@@ -84,6 +84,7 @@ const data: MiniChatData = {
   opened,
   connectionError: () => null,
   sessions: () => sessions,
+  readAgain: async (sessionId) => { probe(`data.readAgain:${sessionId}`)(); },
   openSession: (sessionId) => {
     probe(`data.openSession:${sessionId}`)();
     if (sessionId !== "missing") opened.set({ session: sessionId, loaded: true });

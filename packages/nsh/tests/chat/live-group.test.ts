@@ -1,6 +1,7 @@
 import { expect, test } from "nsh/test";
 import type { MessageShell, PartShell } from "openchamber-native";
 
+import { activityLabels } from "../../src/chat/activity-summary";
 import { splitTurns, turnRows } from "../../src/chat/rows";
 
 const part = (id: string, fields: Partial<PartShell>): PartShell => ({
@@ -31,4 +32,16 @@ test("a completed step shows its text even before the part settles", () => {
 test("a reply that stopped midway keeps the few words it wrote", () => {
   const rows = kinds([part("text", { kind: "text", live: true, hasVisibleText: false })], null, false);
   expect(rows).toEqual(["text"]);
+});
+
+test("a running command has its heading above it, and one line sums it up after the answer", () => {
+  const intro = part("intro", { kind: "text", hasVisibleText: true, ended: 2 });
+  const answer = part("answer", { messageId: "a2", kind: "text", hasVisibleText: true, ended: 4 });
+  const lines = (messages: MessageShell[], live: boolean) => turnRows(splitTurns([prompt, ...messages])[0], { open: new Set() }, live)
+    .flatMap((row) => (row.kind === "group" || row.kind === "fold" ? [[row.kind, row.live, ...activityLabels(row.summary)]] : row.kind === "tool" ? [[row.kind]] : []));
+  const shell = part("shell", { tool: "shell", status: "running", live: true });
+  expect(lines([message("a1", "assistant", [intro, shell])], true)).toEqual([["fold", true, "Ran 1 command"], ["group", true, "Ran 1 command"], ["tool"]]);
+  const ended = message("a1", "assistant", [intro, { ...shell, status: "completed", live: false, ended: 3 }], 3);
+  const last = { ...message("a2", "assistant", [answer], 4), finish: "stop" };
+  expect(lines([ended, last], false)).toEqual([["fold", false, "Ran 1 command"]]);
 });

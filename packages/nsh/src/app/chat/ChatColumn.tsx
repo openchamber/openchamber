@@ -89,13 +89,11 @@ import { createKeptChats, type RowScope } from "./kept-chats";
 import { followLeadChat } from "./lead-history";
 import { createPromptNavigation } from "./prompt-navigation";
 import { createForkAt, createRunRewind } from "./run-rewind";
-import { waitingPageOf } from "./waiting-page";
-import { writingModelOf } from "./writing-model";
 import { createSessionLoadState, keepSavedHistory, selectSpaceStopped } from "./saved-history";
-import { createBackgroundWork } from "./background-work";
 import { createColumnRequests } from "./column-requests";
 import { REVERT_REFUSALS } from "./revert-failure";
 import { loadSearchHits } from "./search-hits";
+import { createTurnState } from "./turn-state";
 import { createWorkStatusCard } from "./work-status-card";
 import { phoneSurface } from "../../host/phone-surface";
 
@@ -170,7 +168,6 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
     return last?.role === "assistant" && last.completed == null && !transcript.idleOnServer();
   });
   const working = memo(() => !holdsOtherChat() && (transcript.running() || openTurnInFlight()));
-  const streamingModel = memo(() => (openTurnInFlight() ? writingModelOf(transcript) : null));
   // Publish it as the session status so the composer's Stop, the status row and the sidebar's
   // active-turn mark follow (the native session list can keep the row idle for a running turn).
   effect(() => {
@@ -187,7 +184,6 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
       if (sessionId) untracked(() => setStreamingSession(sessionId, false));
     };
   });
-  const waitingPage = memo(() => (working() ? waitingPageOf(transcript.rows()) : null));
   const contextsOf = createMessageContexts({
     sessionId: () => (loaded() ? props.sessionId : null),
     directory: () => props.directory,
@@ -195,6 +191,9 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
     load: data.contexts,
   });
   const record = select(useGlobalSessionsStore, (state) => (props.sessionId ? state.entityById.get(props.sessionId) : undefined));
+  const turn = createTurnState({
+    data, transcript, loaded, working, record, sessionId: () => props.sessionId, directory: () => props.directory,
+  });
   const parentSession = memo(
     () => resolveParentSession(data.sessions(), props.sessionId, props.directory, record()),
     (a, b) => a?.id === b?.id && a?.directory === b?.directory && a?.title === b?.title,
@@ -324,7 +323,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
         selecting={scope.selecting}
         selectionOf={(unit) => (scope.selecting() ? selection.selectionOf(unit) : null)}
         selectionMenu
-        footer={() => (shown() ? column.footer() : null)}
+        footer={() => (shown() ? <>{turn.failure()}{column.footer()}</> : null)}
       />
     ),
   });
@@ -443,7 +442,6 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
     testID: part("waiting"),
   });
   const { requests, clearance: panelClearance } = column;
-  const backgroundWork = createBackgroundWork(props, () => working() && transcript.canBackground() && !requests.held());
   const statusOverlay = useHook(() => useStatusOverlayHeight());
 
   const stopSession = async (sessionId: string) => {
@@ -767,10 +765,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
               showRiders={!expandedInput() && !showsPlaceholder() && !empty()}
               showScrollToBottom={!atEnd()}
               sessionIsWorking={working()}
-              streamingModel={streamingModel()}
-              waitingPageStatus={waitingPage()}
-              canBackground={backgroundWork.available()}
-              onBackgroundWork={backgroundWork.move}
+              status={turn.status()}
               onResumeToLatest={goTo("toEnd")}
               userOwnsScroll={!atEnd()}
               promptReadOnly={promptReadOnly()}

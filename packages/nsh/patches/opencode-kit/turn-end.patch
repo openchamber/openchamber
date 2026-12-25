@@ -1,0 +1,60 @@
+--- a/crates/opencode-kit/src/model/mod.rs
++++ b/crates/opencode-kit/src/model/mod.rs
+@@ -559,6 +559,14 @@
+     synthetic_records().lock().unwrap_or_else(PoisonError::into_inner).get(id).cloned()
+ }
+ 
++/// Keeps how a run ended (`role` `"idle"`, `outcome`, `error`, `created`) under its idle marker's id,
++/// read with [`synthetic_record`].
++fn record_turn_end(id: &str, outcome: Option<&str>, wire: &Value) {
++    let created = wire["time"]["created"].as_i64().or_else(|| wire["eventCreated"].as_i64());
++    let record = serde_json::json!({ "role": "idle", "outcome": outcome, "error": wire["error"], "created": created });
++    synthetic_records().lock().unwrap_or_else(PoisonError::into_inner).insert(id.to_owned(), record.to_string().into());
++}
++
+ fn record_synthetic(id: &str, wire: &Value) {
+     let created = wire["time"]["created"].as_i64().or_else(|| wire["eventCreated"].as_i64());
+     let record = serde_json::json!({
+--- a/crates/opencode-kit/src/model/notice.rs
++++ b/crates/opencode-kit/src/model/notice.rs
+@@ -209,7 +209,11 @@
+ pub(super) fn parse(m: &Value) -> Option<Message> {
+     let id = s(&m["id"]);
+     let kind = kind(m["type"].as_str()?, m)?;
+-    if matches!(m["type"].as_str(), Some("synthetic" | "system")) { super::record_synthetic(&id, m); }
++    match m["type"].as_str() {
++        Some("synthetic" | "system") => super::record_synthetic(&id, m),
++        Some("idle") => super::record_turn_end(&id, m["outcome"].as_str(), m),
++        _ => {}
++    }
+     Some(Message::Notice(Notice { id, kind }))
+ }
+ 
+@@ -327,7 +331,7 @@
+     }
+ 
+     /// The run ended (`session.execution.*`): its idle marker, under the id its message takes.
+-    pub(super) fn apply_idle(&mut self, d: &Value) -> bool {
++    pub(super) fn apply_idle(&mut self, ty: &str, d: &Value) -> bool {
+         let Some(id) = d["executionEventID"]
+             .as_str()
+             .filter(|e| !e.is_empty())
+@@ -339,6 +343,7 @@
+         if self.contains_id(&id) {
+             return false;
+         }
++        super::record_turn_end(&id, ty.strip_prefix("session.execution."), d);
+         self.messages.push(Message::Notice(Notice { id, kind: NoticeKind::Idle }));
+         true
+     }
+--- a/crates/opencode-kit/src/model/transcript.rs
++++ b/crates/opencode-kit/src/model/transcript.rs
+@@ -480,7 +480,7 @@
+                 let before = self.messages.len();
+                 clear_streaming_transcript(&self.messages);
+                 let ending = !(ty == "session.execution.interrupted" && d["reason"] == "shutdown");
+-                let idle = ending && self.apply_idle(d);
++                let idle = ending && self.apply_idle(ty, d);
+                 let mut low = idle.then_some(before);
+                 if let Some((idx, Message::Assistant(a))) = self
+                     .messages

@@ -2,6 +2,7 @@ import { computed, untracked, View } from "nsh";
 
 import type { AgentStatus } from "@/lib/agentStatus";
 
+import { memo } from "../state/bind";
 import { BackgroundWorkButton } from "./background-work-button";
 import { WorkingPlaceholder } from "./working-placeholder";
 
@@ -24,9 +25,13 @@ const part = (testID: string | undefined, name: string) => (testID ? `${testID}-
 
 export function StatusRow(props: StatusRowProps) {
   const sessionKey = computed(() => props.sessionId ?? "no-session");
+  const isWorking = memo(() => props.isWorking === true);
+  const aborting = memo(() => props.abortActive === true);
+  const canBackground = memo(() => props.onBackground !== undefined);
+  const pillAlone = memo(() => aborting() || (!props.retryInfo && !props.isWaitingForPermission && !props.status));
 
   const placeholder = () => {
-    if (props.abortActive) return null;
+    if (aborting()) return null;
     sessionKey();
     return untracked(() => (
       <WorkingPlaceholder
@@ -44,17 +49,16 @@ export function StatusRow(props: StatusRowProps) {
   };
 
   return () => {
-    if (!props.isWorking) return null;
-    const pillAlone = Boolean(props.abortActive) || (!props.retryInfo && !props.isWaitingForPermission && !props.status);
+    if (!isWorking()) return null;
     return (
-      <View testID={props.testID} class={pillAlone ? "items-start pt-1" : "items-start"}>
+      <View testID={props.testID} class={pillAlone() ? "items-start pt-1" : "items-start"}>
         <View
           testID={part(props.testID, "pill")}
           class="h-7 max-w-full flex-row items-center gap-2 whitespace-nowrap rounded-full bg-oc-surface-floating text-surface-elevated-foreground ps-1.5 pe-2"
         >
           <View class="min-w-0 shrink flex-row items-center gap-2 overflow-hidden">{placeholder}</View>
-          {props.onBackground ? (
-            <BackgroundWorkButton testID={part(props.testID, "background")} onClick={props.onBackground} className="-me-1.5 h-6 w-6" />
+          {() => canBackground() ? (
+            <BackgroundWorkButton testID={part(props.testID, "background")} onClick={() => props.onBackground?.()} className="-me-1.5 h-6 w-6" />
           ) : null}
         </View>
       </View>

@@ -21,6 +21,7 @@ import { memo, select } from "../../state/bind";
 import { descendantSessionsOf, sessionRecord, subscribeSessionRecords } from "../../state/session-records";
 import { captureRuntimeInstance, getRuntimeApiBaseUrl, getRuntimeKey } from "../../state/runtime-switch";
 import type { FormDockProps } from "../../ui/form-dock";
+import { openForms } from "./open-forms";
 
 const byId = (a: FormRequest, b: FormRequest) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 const drafts = { scope: formDraftScope, load: loadFormDraft, save: saveFormDraft, drop: dropFormDraft };
@@ -250,9 +251,15 @@ export function liveForms(session: () => string | null, location: () => string, 
       });
     },
   };
+  const ownForms = () => groupedForms()[scope().id ?? ""] ?? [];
+  effect(() => {
+    const { id } = scope();
+    openForms.set(id ? { sessionId: id, forms: ownForms() } : null);
+  });
+  cleanup(() => openForms.set(null));
   return {
     dock, childPermissions, refreshPermissions: () => refreshPermissions(),
     sendDismissable: () => computeSendDismissableSubtreeIds(tree(), scope().id ?? ""),
-    ownForms: () => groupedForms()[scope().id ?? ""] ?? [],
+    ownForms,
   };
 }

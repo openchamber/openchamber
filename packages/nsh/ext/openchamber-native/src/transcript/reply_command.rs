@@ -158,6 +158,7 @@ fn extra_messages(extras: &str) -> Vec<Message> {
                 agent: None,
                 finish: None,
                 error: None,
+                retry: None,
                 parts: Vec::new(),
                 prompt_origin: None,
                 scheduled: false,

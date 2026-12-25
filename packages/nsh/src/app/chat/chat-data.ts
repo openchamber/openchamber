@@ -25,6 +25,7 @@ export type ChatData = {
   connectionError: Accessor<string | null>;
   sessions: Accessor<readonly ListedSession[]>;
   openSession: (sessionId: string) => void;
+  readAgain: (sessionId: string) => Promise<void>;
   persisted?: typeof persistedTranscript;
   loadOlder?: (sessionId: string) => Promise<void>;
   checkMessage?: (sessionId: string, messageId: string, directory: string | null) => Promise<"exists" | "missing" | "unknown">;

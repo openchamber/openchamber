@@ -4,8 +4,13 @@
 //! mirrors the suffix a drain changed; the session switch opens a fresh
 //! snapshot.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use serde_json::Value;
 use opencode_kit::model::{self, Message as KitMessage, Part as KitPart, ToolStatus as KitStatus, Transcript as KitTranscript};
 
+use crate::app_window;
 use crate::transcript::model::{FileData, Message, Part, PartKind, Role, ToolCall, ToolStatus};
 use crate::transcript::source::{SessionInfo, Snapshot};
 use crate::transcript::terminal_output;
@@ -21,7 +26,7 @@ pub(crate) fn snapshot() -> Result<Snapshot, String> {
             transcript.session.clone(),
             store.titles.get(&transcript.session).cloned().unwrap_or_default(),
             store.directories.get(&transcript.session).cloned().unwrap_or_else(|| store.chat.project.clone()),
-            transcript.messages.iter().map(message).collect(),
+            project(&transcript.messages, 0),
             store.chat.revert.clone(),
             store.chat.revert_cut.clone(),
         ))
@@ -44,7 +49,7 @@ pub(crate) fn side_snapshot() -> Result<Snapshot, String> {
             id.clone(),
             store.titles.get(&id).cloned().unwrap_or_default(),
             store.directories.get(&id).cloned().unwrap_or_else(|| store.chat.project.clone()),
-            side.transcript.messages.iter().map(message).collect(),
+            project(&side.transcript.messages, 0),
         ))
     })
     .flatten()
@@ -58,8 +63,8 @@ pub(super) fn mirror(from: usize, prepended: bool, streamed: bool) {
     let mirrored = with_store(|store| {
         let transcript = store.chat.transcript.as_ref()?;
         if !mirrors_live_session(Slot::Main, &transcript.session) { return None; }
-        let from = if store.chat.revert.is_some() { 0 } else { from.min(transcript.messages.len()) };
-        Some((from, transcript.messages[from..].iter().map(message).collect::<Vec<_>>(), working(transcript), store.chat.revert.clone(), store.chat.revert_cut.clone()))
+        let from = if store.chat.revert.is_some() { 0 } else { from.min(closed_step(&transcript.messages).unwrap_or(usize::MAX)).min(transcript.messages.len()) };
+        Some((from, project(&transcript.messages, from), working(transcript), store.chat.revert.clone(), store.chat.revert_cut.clone()))
     })
     .flatten();
     if let Some((from, messages, busy, revert, revert_cut)) = mirrored {
@@ -80,6 +85,7 @@ fn update_of(from: usize, prepended: bool, streamed: bool, shrank: bool) -> Live
 /// step is open; between two steps no step is, and the run goes on until its
 /// idle marker.
 fn working(transcript: &KitTranscript) -> bool {
+    if run_ended(&transcript.messages) { return false; }
     if transcript.busy() { return true; }
     let last = transcript.messages.iter().rev().find(|message| match message {
         KitMessage::Notice(notice) => matches!(notice.kind, model::NoticeKind::Idle),
@@ -99,13 +105,69 @@ pub(super) fn mirror_side(from: usize) {
     let mirrored = with_store(|store| {
         let transcript = &store.chat.side.as_ref()?.transcript;
         if !mirrors_live_session(Slot::Side, &transcript.session) { return None; }
-        let from = from.min(transcript.messages.len());
-        Some((from, transcript.messages[from..].iter().map(message).collect::<Vec<_>>(), working(transcript)))
+        let from = from.min(closed_step(&transcript.messages).unwrap_or(usize::MAX)).min(transcript.messages.len());
+        Some((from, project(&transcript.messages, from), working(transcript)))
     })
     .flatten();
     if let Some((from, messages, busy)) = mirrored {
         let update = if from == 0 || message_count(Slot::Side) > messages.len() + from { LiveUpdate::Replace } else { LiveUpdate::Suffix };
         apply_live(Slot::Side, messages, busy, update, None, None);
+    }
+}
+
+fn run_end(messages: &[KitMessage]) -> Option<&str> {
+    let mut end = None;
+    for message in messages.iter().rev() {
+        match message {
+            KitMessage::Notice(notice) if matches!(notice.kind, model::NoticeKind::Idle) => { end.get_or_insert(notice.id.as_str()); }
+            KitMessage::Notice(_) => {}
+            _ => break,
+        }
+    }
+    end
+}
+
+fn run_ended(messages: &[KitMessage]) -> bool { run_end(messages).is_some() }
+
+fn closed_step(messages: &[KitMessage]) -> Option<usize> {
+    run_end(messages)?;
+    let at = messages.iter().rposition(|message| !matches!(message, KitMessage::Notice(_)))?;
+    let KitMessage::Assistant(step) = &messages[at] else { return None };
+    let open = step.completed.is_none() && !step.has_error();
+    let calling = step.parts.iter().any(|part| matches!(part, KitPart::Tool(tool) if matches!(tool.status, KitStatus::Pending | KitStatus::Running)));
+    (open || calling).then_some(at)
+}
+
+fn project(messages: &[KitMessage], from: usize) -> Vec<(Message, Vec<Part>)> {
+    let mut projected: Vec<_> = messages[from..].iter().map(message).collect();
+    if let Some((step, parts)) = closed_step(messages).and_then(|at| projected.get_mut(at.checked_sub(from)?)) {
+        close_step(step, parts, run_end(messages).and_then(model::synthetic_record).as_deref());
+    }
+    projected
+}
+
+fn close_step(step: &mut Message, parts: &mut [Part], record: Option<&str>) {
+    let end: Value = record.and_then(|record| serde_json::from_str(record).ok()).unwrap_or_default();
+    let open = step.completed.is_none() && step.error.is_none();
+    let succeeded = end["outcome"] == "succeeded";
+    if succeeded && !open { return; }
+    let at = step.completed.unwrap_or_else(|| end["created"].as_f64().unwrap_or(step.created).max(step.created));
+    step.completed = Some(at);
+    step.retry = None;
+    if open && !succeeded {
+        let error = if end["outcome"] == "failed" && end["error"].is_object() { end["error"].clone() }
+            else { serde_json::json!({ "type": "aborted", "message": "aborted" }) };
+        step.error = Some(error.to_string());
+        step.finish = Some("error".to_owned());
+    }
+    for part in parts {
+        if let Some(tool) = part.tool.as_mut().filter(|tool| matches!(tool.status, ToolStatus::Pending | ToolStatus::Running)) {
+            tool.status = ToolStatus::Error;
+            tool.pending_raw = None;
+            part.text = "Interrupted".to_owned();
+        }
+        part.live = false;
+        part.ended = part.ended.or(Some(at));
     }
 }
 
@@ -139,6 +201,7 @@ fn message(message: &KitMessage) -> (Message, Vec<Part>) {
                     agent: None,
                     finish: None,
                     error: None,
+                    retry: None,
                     parts: parts.iter().map(|part| part.id.clone()).collect(),
                 },
                 parts,
@@ -185,6 +248,7 @@ fn message(message: &KitMessage) -> (Message, Vec<Part>) {
                                 .map(|body| serde_json::json!({ "body": body })),
                         }).to_string()
                     }),
+                    retry: step.retry().map(|retry| retry_record(&step.id, retry)),
                     parts: parts.iter().map(|part| part.id.clone()).collect(),
                 },
                 parts,
@@ -222,6 +286,31 @@ fn message(message: &KitMessage) -> (Message, Vec<Part>) {
     }
 }
 
+#[derive(Clone, Default)]
+struct RetryBody(Rc<RefCell<Option<(String, String)>>>);
+
+thread_local! {
+    static RETRY_BODY: RetryBody = RetryBody::default();
+}
+
+fn retry_body() -> RetryBody {
+    app_window::own(|| RETRY_BODY.with(Clone::clone), RetryBody::default)
+}
+
+pub(super) fn note_retry_body(data: &Value) {
+    let body = data["assistantMessageID"].as_str().zip(data.pointer("/error/response/body").and_then(Value::as_str));
+    *retry_body().0.borrow_mut() = body.map(|(id, body)| (id.to_owned(), body.to_owned()));
+}
+
+fn retry_record(id: &str, retry: &model::Retry) -> String {
+    let body = retry_body().0.borrow().as_ref().filter(|(of, _)| of == id).map(|(_, body)| serde_json::json!({ "body": body }));
+    serde_json::json!({
+        "attempt": retry.attempt,
+        "at": retry.at,
+        "error": { "type": "", "message": retry.message, "response": body },
+    }).to_string()
+}
+
 /// The server's message behind a notice. A transcript drawn from the saved
 /// copy has only what opencode-kit kept of it: enough to place a subagent's
 /// or a command's report, without its text.
@@ -256,6 +345,7 @@ fn other_message(id: String, role: Role) -> Message {
         agent: None,
         finish: None,
         error: None,
+        retry: None,
         parts: Vec::new(),
     }
 }
@@ -376,7 +466,7 @@ fn tool_status(status: &KitStatus) -> ToolStatus {
 
 #[cfg(test)]
 mod tests {
-    use super::{LiveUpdate, assistant_part, message, model, step_finish, update_of, working};
+    use super::{LiveUpdate, ToolStatus, assistant_part, message, model, project, run_ended, step_finish, update_of, working};
     use opencode_kit::model::{Message, Transcript, parse_wire_page, preview};
     use serde_json::{Value, json};
 
@@ -428,6 +518,43 @@ mod tests {
             let (_, parts) = message(&transcript.messages[0]);
             assert_eq!(parts[0].text, expected, "{id}");
         }
+    }
+
+    #[test]
+    fn a_run_that_ended_closes_the_step_it_left_open() {
+        let step = json!({"id":"msg_left_open","type":"assistant","time":{"created":10},"content":[
+            {"type":"text","text":"Half an ans"},
+            {"type":"tool","id":"call_left_open","name":"shell","state":{"status":"running","input":{"command":"sleep 9"}}}
+        ]});
+        let cases = [
+            (json!({"id":"msg_stop","type":"idle","outcome":"interrupted","time":{"created":30}}), Some("aborted")),
+            (json!({"id":"msg_fail","type":"idle","outcome":"failed","error":{"type":"provider","message":"No credit"},"time":{"created":30}}), Some("No credit")),
+            (json!({"id":"msg_done","type":"idle","outcome":"succeeded","time":{"created":30}}), None),
+        ];
+        for (idle, error) in cases {
+            let raw = serde_json::to_vec(&json!({"data":[step, idle]})).unwrap();
+            let messages = parse_wire_page(&raw).unwrap().messages;
+            assert!(run_ended(&messages));
+            let projected = project(&messages, 0);
+            let (closed, parts) = &projected[0];
+            assert_eq!(closed.completed, Some(30.0));
+            let shown = closed.error.as_deref().map(|text| serde_json::from_str::<Value>(text).unwrap()["message"].as_str().unwrap().to_owned());
+            assert_eq!(shown.as_deref(), error);
+            assert!(parts.iter().all(|part| !part.live));
+            assert_eq!(parts[1].tool.as_ref().unwrap().status, ToolStatus::Error);
+            assert_eq!(parts[1].text, "Interrupted");
+        }
+        let ended = json!({"id":"msg_ended_calling","type":"assistant","time":{"created":10,"completed":20},"content":[
+            {"type":"tool","id":"call_ended_calling","name":"shell","state":{"status":"running","input":{"command":"sleep 9"}}}
+        ]});
+        let raw = serde_json::to_vec(&json!({"data":[ended, {"id":"msg_stop_calling","type":"idle","outcome":"interrupted","time":{"created":30}}]})).unwrap();
+        let projected = project(&parse_wire_page(&raw).unwrap().messages, 0);
+        assert_eq!((projected[0].0.completed, projected[0].0.error.as_deref()), (Some(20.0), None));
+        assert_eq!(projected[0].1[0].tool.as_ref().unwrap().status, ToolStatus::Error);
+        let raw = serde_json::to_vec(&json!({"data":[step]})).unwrap();
+        let open = parse_wire_page(&raw).unwrap().messages;
+        assert!(!run_ended(&open));
+        assert_eq!(project(&open, 0)[0].0.completed, None);
     }
 
     #[test]

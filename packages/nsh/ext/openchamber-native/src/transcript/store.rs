@@ -81,6 +81,7 @@ pub struct MessageShell {
     pub error: Option<SharedString>,
     /// The server holds this prompt undelivered: `"steer"` or `"queue"`.
     pub waiting: Option<SharedString>,
+    pub retry: Option<SharedString>,
     /// Its parts, in order.
     pub parts: Vec<PartShell>,
 }
@@ -422,6 +423,7 @@ impl Store {
             finish: message.finish.clone().map(Into::into),
             error: message.error.clone().map(Into::into),
             waiting: None,
+            retry: message.retry.clone().map(Into::into),
             parts: message
                 .parts
                 .iter()

@@ -21,6 +21,7 @@ mod history_tail;
 mod read_ahead;
 mod history_page;
 mod machines;
+mod open_read;
 mod inbox;
 mod permissions;
 pub(crate) mod live;
@@ -57,6 +58,7 @@ pub use machines::Machines;
 use rows::Row;
 use history_page::{PageError, read_page, read_page_retrying};
 use history_tail::{Coverage, CursorUpdate, ReadPlan, Window, needs_read};
+use open_read::reread_open_session;
 use streamed_text::{StreamedText, admit_materialization_read};
 pub use text::MessageText;
 pub use workspace::Workspace;
@@ -479,6 +481,10 @@ impl Data {
     /// Opens session `id`: reads its latest messages and follows its events.
     pub fn open_session(id: String, _cx: &mut ModuleCx) {
         open(id);
+    }
+
+    pub async fn read_session_again(id: String) {
+        open_read::read_again(id).await;
     }
 
     /// The settled end of a session held in memory, for the next visit's first paint.
@@ -1639,6 +1645,7 @@ impl Drain {
                 }
             }
         } else if KitTranscript::may_apply(ty) {
+            if ty == "session.retry.scheduled" { live::note_retry_body(data); }
             let (at, reread) = with_store(|store| {
                 let Some(t) = store.chat.transcript.as_mut() else { return (None, false) };
                 if ["assistantMessageID", "messageID"].into_iter().any(|key| data[key].as_str().is_some_and(|id| store.chat.discarded_messages.contains(id) || store.chat.revert_reload.as_ref().is_some_and(|ids| ids.contains(id)))) {
@@ -2048,48 +2055,6 @@ fn refresh_open_revert(reconnected: bool) {
         if changed {
             Drain { changed_from: Some(0), ..Drain::default() }.publish();
         }
-    });
-}
-
-fn reread_open_session() {
-    let Some((server, session, revision, ticket, plan)) = with_store(|store| {
-        let session = store.chat.transcript.as_ref()?.session.clone();
-        if store.uncreated.contains(&session) { return None; }
-        let plan = store.main_read_plan()?;
-        store.chat.paging.tail_requested += 1;
-        store.chat.paging.failure = None;
-        Some((store.server.clone(), session, store.chat.history_revision, store.chat.paging.tail_requested, plan))
-    }).flatten() else { return };
-    publish_open_transcript();
-    spawn(async move {
-        let current = || with_store(|store| store.is_open_history(&session, revision)
-            && store.chat.paging.tail_requested == ticket) == Some(true);
-        let mut result = history_tail::read_window(server.clone(), &session, &plan, current).await;
-        for seconds in [1, 2, 4, 8, 16, 30] {
-            let Err(error) = &result else { break };
-            if !current() { return; }
-            if error.missing {
-                if with_store(Store::drop_persisted_preview) == Some(true) {
-                    Drain { changed_from: Some(0), ..Drain::default() }.publish();
-                }
-                break;
-            }
-            // Only rows from the last visit keep asking: without them the reader gets a button.
-            if with_store(|store| store.chat.paging.preview_ids.is_empty()) != Some(false) { break; }
-            timer(std::time::Duration::from_secs(seconds)).await;
-            if !current() { return; }
-            result = history_tail::read_window(server.clone(), &session, &plan, current).await;
-        }
-        let changed = with_store(|store| store.apply_open_window(&session, revision, ticket, plan, result));
-        match changed {
-            Some(Ok(true)) => Drain { changed_from: Some(0), ..Drain::default() }.publish(),
-            Some(Err(error)) => {
-                publish_open_transcript();
-                fail(error);
-            }
-            _ => {}
-        }
-        if with_store(|store| store.chat.paging.streamed.take_reread()) == Some(true) { reread_open_session(); }
     });
 }
 

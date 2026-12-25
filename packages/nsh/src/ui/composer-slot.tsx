@@ -22,7 +22,7 @@ import { ReadOnlyPromptBanner } from "./read-only-prompt-banner";
 import { rem } from "./root-size";
 import ScrollToBottomButton from "./scroll-to-bottom-button";
 import { FolderGoneMoveButton } from "./session-folder-missing-row";
-import { StatusRowContainer } from "./status-row-container";
+import { StatusRowContainer, type StatusRowContainerProps } from "./status-row-container";
 
 type InputSlotProps = {
   active: boolean;
@@ -51,13 +51,9 @@ export type ComposerSlotProps = Omit<ComponentProps<typeof ReactComposerSlot>,
   onAbortOperation?: (sessionId: string) => void | Promise<void>;
   recording?: ReturnType<typeof useSlotComposerRecording>;
   hasRecording?: boolean;
-  waitingPageStatus?: { providerId: string | null; modelId: string | null } | null;
-  /** The model writing the answer in flight, for the status row while the turn streams. */
-  streamingModel?: { providerId: string; modelId: string } | null;
-  canBackground?: boolean;
-  onBackgroundWork?: () => void;
   permissionDock?: Omit<PermissionDockProps, "sessionId" | "directory" | "hidden">;
   formDock?: Omit<FormDockProps, "sessionId" | "directory" | "hidden">;
+  status?: Pick<StatusRowContainerProps, "activeModel" | "working" | "backgroundWork">;
   selectionBar?: Pick<MessageSelectionBarProps, "selectedCount" | "onEnd" | "exportSelection" | "copyOnly" | "imageTarget">;
   testID?: string;
 };
@@ -74,22 +70,16 @@ function ComposerRiders(props: ComposerSlotProps) {
   const shadowOffset = () => (props.floatingPanelClearance ?? 0) + 8;
   const ridersWidth = signal(0);
   const columnPadding = () => inputColumnPadding(ridersWidth());
-  const pageModel = () => {
-    const page = props.waitingPageStatus;
-    return page?.providerId && page.modelId ? { providerId: page.providerId, modelId: page.modelId } : null;
-  };
-  // React's pill while a turn streams reads "<model> is composing"; the model is the one writing the
-  // answer in flight, so the label comes from the same formatter React uses.
   const workingLabel = (): string | null => {
-    if (!props.sessionIsWorking) return null;
-    const model = props.streamingModel;
-    const name = model
+    const { activeModel, working } = props.status ?? {};
+    if (!working?.isWorking) return null;
+    const name = activeModel
       ? useConfigStore(({ providers }) => {
-        const provider = providers.find(({ id }) => id === model.providerId);
-        return getProviderModelDisplayName(provider, model.modelId) || null;
+        const provider = providers.find(({ id }) => id === activeModel.providerId);
+        return getProviderModelDisplayName(provider, activeModel.modelId) || null;
       })
       : null;
-    return formatAgentStatus(translate, locale(), { key: "chat.agentStatus.composing" }, name);
+    return working.status ? formatAgentStatus(translate, locale(), working.status, name) : null;
   };
   return (
     <View class="absolute inset-x-0 bottom-full" style={{ pointerEvents: "box-none" }} onLayout={({ bounds }) => ridersWidth.set(bounds.size.width)}>
@@ -97,8 +87,8 @@ function ComposerRiders(props: ComposerSlotProps) {
         visible={props.showScrollToBottom}
         working={props.sessionIsWorking}
         workingLabel={workingLabel()}
-        canBackground={props.canBackground}
-        onBackgroundWork={props.onBackgroundWork}
+        canBackground={props.status?.working?.canBackground}
+        onBackgroundWork={props.status?.backgroundWork}
         onClick={props.onResumeToLatest}
         floatingPanelClearance={props.floatingPanelClearance}
         testID={props.testID ? `${props.testID}-scroll` : undefined}
@@ -111,17 +101,10 @@ function ComposerRiders(props: ComposerSlotProps) {
         <View class="mx-auto w-full max-w-3xl" style={props.inputColumnStyle ?? { paddingHorizontal: columnPadding() }}>
           <View ref={(node) => props.onStatusOverlayNode?.(node)} onLayout={props.onStatusOverlayLayout}>
             <StatusRowContainer
-              backgroundWork={props.onBackgroundWork}
+              activeModel={props.status?.activeModel}
+              working={props.status?.working}
+              backgroundWork={props.status?.backgroundWork}
               registerBackgroundSessionWork={(handler) => shortcutRegistry.register("background_session_work", handler)}
-              activeModel={pageModel() ?? (props.waitingPageStatus ? null : props.streamingModel ?? null)}
-              working={props.waitingPageStatus ? {
-                isWorking: true, status: { key: "chat.agentStatus.waitingAnswer" }, isGenericStatus: false,
-                isWaitingForPermission: false, abortActive: false, retryInfo: null, canBackground: props.canBackground ?? false,
-              } : props.sessionIsWorking ? {
-                // React's status row during a streamed turn: "<model> is composing".
-                isWorking: true, status: { key: "chat.agentStatus.composing" }, isGenericStatus: false,
-                isWaitingForPermission: false, abortActive: false, retryInfo: null, canBackground: props.canBackground ?? false,
-              } : undefined}
             />
           </View>
         </View>
