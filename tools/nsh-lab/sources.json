@@ -1238,11 +1238,11 @@
     },
     "loop/README.md": {
       "executable": false,
-      "sha256": "8ca1993c8cde82e45191bf358db83e407e6ac43c325931c206a4bcbc7cfa4e84"
+      "sha256": "986cd6ce16cbb31bc58c9e4b4f753fe83b43916aead06b38c5b51a2f5ab86238"
     },
     "loop/admission.py": {
       "executable": false,
-      "sha256": "f552bb9c2dfd255976d7e78352e44f45b47012dd2343dcf9ac32ba5e57f1714c"
+      "sha256": "c6a8760c9c86e51370e62794244d1e900d3d7e73143e74372c8cc72e654e4c58"
     },
     "loop/basic-fonts.conf": {
       "executable": false,
@@ -1574,7 +1574,7 @@
     },
     "loop/tests/test_memory.py": {
       "executable": false,
-      "sha256": "0d1c988db6d7e547ee23fbe7f5ada16ef10b1f4eeff30095dc03466e352849b7"
+      "sha256": "a906ce2d0cf02636d9e193a8769faa850bf72fb9c09071f987678fee22a8e95c"
     },
     "loop/tests/test_motion.mjs": {
       "executable": false,

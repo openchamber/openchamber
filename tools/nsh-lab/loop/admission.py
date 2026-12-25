@@ -2,7 +2,7 @@
 
 Room is what the running commands leave of the memory and the processors right now, less what they will still take. How much
 a command takes is learned from the last ones of its kind and from its own copy. A command that fits passes one that does not
-fit yet; only after five minutes room is kept for the one that waits. Every machine decides for itself.
+fit yet; only after five minutes, or 15 for short commands, room is kept for the one that waits. Every machine decides for itself.
 
 `python3 -B admission.py [HOURS]` prints how long commands waited here."""
 
@@ -25,6 +25,9 @@ KNOWN, ENOUGH = 60, 5
 # Seconds in which others may pass one that does not fit. With a minute, on 24 December, commands of 3 GiB stood behind a compiler
 # of 6 while half of the memory was free. Not without end: one after another they could keep it out.
 PATIENCE = 300
+# A command that usually takes at most QUICK seconds may still pass until PATIENT. On 25 December a test run of 7 GiB stood first for 17
+# minutes, because it never fitted, and 25 others stood behind it for 14 at the median, most of them pairs, types and single tests.
+QUICK, PATIENT = 90, 900
 # Ends of the parts of a command's curve, in seconds since its start.
 PARTS = 2, 5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240, 300, 420, 600, 900, 1200
 # What a running command may still take counts in full for its first seconds and then by a part. On 24 December pairs, tests and type
@@ -32,6 +35,9 @@ PARTS = 2, 5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240, 300, 420, 600, 900, 120
 # a record take 3 to 11 GiB, and nothing tells beforehand which. Until 25 December all that was left of their reservations was kept free:
 # 14 GiB, while the running commands together took 1.5 more (7 at most) and 14 stood in line. Half is kept now, and pauses are for the rest.
 YOUNG, LATER = 20, collections.defaultdict(lambda: 0.25, rust=0.5, seal=0.5, record=0.5)
+# GiB kept for all of them together after their first seconds. In 3 hours of samples they took more than that in 0.5% of the looks,
+# and never by more than what stays free besides.
+TOGETHER = 5
 # GiB that a command reserves at most. One that once took all the memory must still start again.
 MOST = 8.5
 # Under TIGHT GiB the newest command pauses, and one more for each STEP below that. On 24 December memory rose by 1.5 GiB in a second
@@ -111,6 +117,10 @@ class Line:
         # Never more than half of the processors, or a kind that once had the machine for itself waits until it is empty.
         return min(peak, MOST), min(share([row["cores"] for row in rows], 0.5), os.cpu_count() / 2), share([row["at"] for row in rows], 0.9)
 
+    def quick(self, kind, size=None):
+        seconds = [row["seconds"] for row in self.past(kind) if "seconds" in row and row.get("size") == size]
+        return len(seconds) >= ENOUGH and share(seconds, 0.5) <= QUICK
+
     def running(self):
         """What the commands that were let in told about themselves. A file without a lock was left by a killed one."""
         rows = []
@@ -183,15 +193,18 @@ class Line:
 
     def still_to_come(self, rows):
         """GiB. Those that started in one moment also peak in one, so they count in full, and so does the one that may take most."""
-        more, now = [0], [0]
+        more, now, later = [0], [0], [0]
         for row in rows:
             more.append(max(0, row["need"] - sum(map(self.held, row["units"]))))
             if "past" in row:
                 more[-1] *= LATER[None]
             # One that stood still has all of its growth before it.
             young = "paused" in row or time.time() - max(row.get("since", time.time()), row.get("resumed", 0)) < YOUNG
-            now.append(more[-1] * (1 if young or "past" in row else LATER[row.get("kind")]))
-        return max(*more, sum(now))
+            if young:
+                now.append(more[-1])
+            else:
+                later.append(more[-1] * (1 if "past" in row else LATER[row.get("kind")]))
+        return max(*more, sum(now) + min(sum(later), TOGETHER))
 
     def busy(self):
         """Processors in use over the last seconds, whoever uses them."""
@@ -241,7 +254,9 @@ class Line:
         (gib, cores, running), stand, now = room, [], time.time()
         for row in [*ahead, mine]:
             # Nobody passes a new tip that compiles nothing: it takes half a minute, and everybody works on an old one until then.
-            first = [other for other in stand if other.get("kind") == "tip" or now - other["since"] > PATIENCE]
+            # A new base that compiles keeps everybody on an old one as well, so nobody passes it for longer.
+            first = [other for other in stand if other.get("kind") == "tip"
+                     or now - other["since"] > (PATIENT if row.get("quick") and other.get("kind") != "seal" else PATIENCE)]
             memory, processors = gib - sum(other["need"] for other in first), cores - sum(other["cores"] for other in first)
             # Alone it needs nothing left over for others: open pages can hold the rest for hours. A few always run, whoever keeps the
             # machine busy.
@@ -262,7 +277,7 @@ class Line:
         elif kind in ("tip", "seal"):
             rank = TIP
         need, cores, settles = self.usual(kind, name, size)  # Only kits from before LATER read `settles`.
-        return dict(kind=kind, place=name, rank=rank, need=need, cores=cores, settles=settles, since=since or time.time(), size=size)
+        return dict(kind=kind, place=name, rank=rank, need=need, cores=cores, settles=settles, since=since or time.time(), size=size, quick=self.quick(kind, size))
 
     def fits(self, kind, name="", promised=()):
         """Whether such a command would start at once, after those that were promised a start."""

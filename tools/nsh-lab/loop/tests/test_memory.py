@@ -113,7 +113,26 @@ class MemoryTests(unittest.TestCase):
         self.assertFalse(self.turn(4, 9, big, self.row(2), small))
         big["since"] -= 11
         self.assertFalse(self.turn(4, 9, big, small))
+        quick = dict(small, quick=True)
+        self.assertTrue(self.turn(4, 9, big, quick), "a short one passes for longer")
+        self.assertFalse(self.turn(4, 9, dict(big, since=time.time() - 901), quick))
+        self.assertFalse(self.turn(4, 9, dict(big, kind="tip"), quick))
+        self.assertFalse(self.turn(4, 9, dict(big, kind="seal"), quick), "everybody waits for a new base")
         self.assertTrue(self.turn(9, 9, big, small))
+
+    def test_a_short_command_is_known_by_the_last_of_its_kind_and_size(self):
+        self.assertFalse(self.line.quick("test", 1), "nothing is known yet")
+        self.line.history.mkdir(parents=True, exist_ok=True)
+        rows = [dict(place=f"p{n}", peak=1, cores=1, at=1, size=size, seconds=seconds) for size, seconds in ((1, 40), (3, 600)) for n in range(5)]
+        (self.line.history / "test.json").write_text(json.dumps(rows))
+        self.assertEqual([self.line.row("test", "a", size=size)["quick"] for size in (1, 2, 3)], [True, False, False])
+
+    def test_all_that_run_for_a_while_keep_no_more_than_five_together(self):
+        rows = [dict(kind="types", need=4, units=[], since=time.time() - 60) for _ in range(8)]
+        self.assertEqual(self.line.still_to_come(rows), 5)
+        self.assertEqual(self.line.still_to_come([*rows, dict(rows[0], past=True)]), 5)
+        self.assertEqual(self.line.still_to_come(rows[:3]), 4, "the one that may take most")
+        self.assertEqual(self.line.still_to_come([*rows, dict(rows[0], since=time.time())]), 9, "one that has just started counts in full")
 
     def test_nobody_passes_a_new_tip(self):
         self.assertFalse(self.turn(4, 9, dict(self.row(6), kind="tip"), self.row(2)))
@@ -263,7 +282,7 @@ class MemoryTests(unittest.TestCase):
             held.update(a=1, b=1)
             self.assertEqual([self.line.still_to_come([old] * several) for several in (1, 4, 8)], [2, 2, 4])
             self.assertEqual(self.line.still_to_come([row, *[old] * 4]), 4)
-            self.assertEqual([self.line.still_to_come([{**old, "kind": kind}] * 8) for kind in ("rust", "seal", "record", "pair")], [8, 8, 8, 4])
+            self.assertEqual([self.line.still_to_come([{**old, "kind": kind}] * 4) for kind in ("rust", "seal", "record", "pair")], [4, 4, 4, 2])
             self.assertEqual([self.line.still_to_come([{**old, **more}] * 8) for more in ({"paused": 1}, {"resumed": time.time() - 5}, {"resumed": time.time() - 25})], [16, 16, 4])
             self.assertEqual([self.line.still_to_come([{**old, "kind": "seal", "past": True}] * several) for several in (1, 8)], [0.5, 4])
             held["a"] = 9
