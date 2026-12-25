@@ -102,4 +102,13 @@ describe('readMergeBypass', () => {
     });
     expect((await read(eligible, reviews)).holds).toEqual([{ kind: 'review' }, { kind: 'unknown' }]);
   });
+
+  it('ignores more review threads when no rule requires resolving them', async () => {
+    const threads = rules({
+      reviewDecision: 'REVIEW_REQUIRED',
+      threadsMore: true,
+      baseRef: { refUpdateRule: { requiredApprovingReviewCount: 1, requiredStatusCheckContexts: null, requiresConversationResolution: false } },
+    });
+    expect((await read(eligible, threads)).holds).toEqual([{ kind: 'review' }]);
+  });
 });

@@ -169,7 +169,7 @@ function ruleHolds(pull: HoldsPull): MergeBypassHold[] {
   if (resolvesThreads && pull.reviewThreads.nodes.some((thread) => !thread.isResolved)) holds.push({ kind: 'conversations' });
   const incomplete =
     pull.latestOpinionatedReviews?.pageInfo?.hasNextPage === true ||
-    pull.reviewThreads.pageInfo?.hasNextPage === true ||
+    (resolvesThreads && pull.reviewThreads.pageInfo?.hasNextPage === true) ||
     pull.baseRef?.rules?.pageInfo?.hasNextPage === true ||
     pull.headCommit.nodes[0]?.commit.statusCheckRollup?.contexts?.pageInfo.hasNextPage === true;
   if (incomplete) holds.push({ kind: 'unknown' });
