@@ -1,0 +1,203 @@
+diff --git a/crates/nsh-platform-macos/src/text_input.rs b/crates/nsh-platform-macos/src/text_input.rs
+index 71dc7c8..25401ad 100644
+--- a/crates/nsh-platform-macos/src/text_input.rs
++++ b/crates/nsh-platform-macos/src/text_input.rs
+@@ -1806,6 +1806,158 @@ macro_rules! define_text_view {
+     };
+ }
+ 
++/// `NSTextInsertionIndicatorDisplayMode`: AppKit's own blinking, no caret,
++/// and a steady one.
++const CARET_AUTOMATIC: isize = 0;
++const CARET_HIDDEN: isize = 1;
++const CARET_STEADY: isize = 2;
++
++/// How long the caret shows and hides when the user set nothing else.
++const CARET_BLINK_MS: f64 = 500.0;
++/// Periods from this on are how a caret is told not to blink.
++const CARET_STEADY_MS: f64 = 60_000.0;
++/// The shortest period a timer turns the caret by.
++const CARET_SHORTEST_MS: f64 = 50.0;
++
++/// The caret that blinks: only the text view with the focus has one.
++struct CaretBlink {
++    editor: objc2::rc::Weak<NSTextView>,
++    turn: u64,
++}
++
++thread_local! {
++    static CARET_BLINK: RefCell<Option<CaretBlink>> = const { RefCell::new(None) };
++    static CARET_TURN: Cell<u64> = const { Cell::new(0) };
++}
++
++/// `editor`'s caret, a view of AppKit's (`NSTextInsertionIndicator`, macOS 14).
++fn caret_view(editor: &NSTextView) -> Option<Retained<NSView>> {
++    let class = AnyClass::get(c"NSTextInsertionIndicator")?;
++    editor.subviews().iter().find(|view| view.isKindOfClass(class))
++}
++
++fn caret_mode(caret: &NSView) -> isize {
++    // SAFETY: `NSTextInsertionIndicator.displayMode`, an NSInteger.
++    unsafe { msg_send![caret, displayMode] }
++}
++
++/// Shows a caret AppKit would blink steadily: its blinking is an animation
++/// without end, which keeps the window server drawing the window.
++fn hold_caret(caret: &NSView) {
++    if caret_mode(caret) == CARET_AUTOMATIC {
++        // SAFETY: as `caret_mode`'s.
++        let _: () = unsafe { msg_send![caret, setDisplayMode: CARET_STEADY] };
++    }
++}
++
++/// How long the caret shows and hides, in milliseconds, for the periods the
++/// user set (zero for none); nothing when it is not to blink.
++fn caret_periods(on: f64, off: f64) -> Option<(u64, u64)> {
++    let period = |set: f64| if set > 0.0 { set.max(CARET_SHORTEST_MS) } else { CARET_BLINK_MS };
++    let (on, off) = (period(on), period(off));
++    (on < CARET_STEADY_MS && off < CARET_STEADY_MS).then_some((on as u64, off as u64))
++}
++
++fn user_caret_periods() -> Option<(u64, u64)> {
++    let defaults = objc2_foundation::NSUserDefaults::standardUserDefaults();
++    caret_periods(
++        defaults.doubleForKey(objc2_foundation::ns_string!("NSTextInsertionPointBlinkPeriodOn")),
++        defaults.doubleForKey(objc2_foundation::ns_string!("NSTextInsertionPointBlinkPeriodOff")),
++    )
++}
++
++/// Whether the user prefers a caret that does not blink (System Settings >
++/// Accessibility, macOS 15).
++fn prefers_steady_caret() -> bool {
++    type Prefers = unsafe extern "C" fn() -> bool;
++    thread_local! {
++        static PREFERS: OnceCell<Option<Prefers>> = const { OnceCell::new() };
++    }
++    let prefers = PREFERS.with(|prefers| {
++        *prefers.get_or_init(|| {
++            let path = c"/System/Library/Frameworks/Accessibility.framework/Accessibility";
++            // SAFETY: a system framework, loaded by its NUL-terminated path.
++            let framework = unsafe { libc::dlopen(path.as_ptr(), libc::RTLD_LAZY) };
++            if framework.is_null() {
++                return None;
++            }
++            // SAFETY: looks a NUL-terminated name up in the loaded framework.
++            let symbol = unsafe {
++                libc::dlsym(framework, c"AXPrefersNonBlinkingTextInsertionIndicator".as_ptr())
++            };
++            // SAFETY: the symbol, when there is one, is the C function
++            // `BOOL AXPrefersNonBlinkingTextInsertionIndicator(void)`.
++            (!symbol.is_null())
++                .then(|| unsafe { std::mem::transmute::<*mut libc::c_void, Prefers>(symbol) })
++        })
++    });
++    // SAFETY: as looked up; it takes no arguments.
++    prefers.is_some_and(|prefers| unsafe { prefers() })
++}
++
++/// Blinks the caret of `editor`, a multiline input's, from now on, shown
++/// first, while AppKit shows one: where it is, its color and when it hides for
++/// a selection or another window or view with the focus stay AppKit's.
++fn blink_caret(editor: &NSTextView) {
++    CARET_BLINK.with_borrow_mut(|blink| {
++        if blink.as_ref().is_some_and(|b| b.editor.load().is_none_or(|e| std::ptr::eq(&*e, editor))) {
++            *blink = None;
++        }
++    });
++    if editor.window().is_none() {
++        return;
++    }
++    let Some(caret) = caret_view(editor) else {
++        return;
++    };
++    caret.setAlphaValue(1.0);
++    if caret_mode(&caret) == CARET_HIDDEN || prefers_steady_caret() {
++        return;
++    }
++    hold_caret(&caret);
++    let turn = CARET_TURN.get().wrapping_add(1);
++    CARET_TURN.set(turn);
++    CARET_BLINK.set(Some(CaretBlink {
++        editor: objc2::rc::Weak::from(editor),
++        turn,
++    }));
++    turn_caret_later(turn, true);
++}
++
++fn turn_caret_later(turn: u64, shown: bool) {
++    let period = user_caret_periods().map_or(CARET_BLINK_MS as u64, |(on, off)| if shown { on } else { off });
++    crate::surface::after(period, move || turn_caret(turn));
++}
++
++/// Shows the hidden caret or hides the shown one, if it still blinks in `turn`.
++fn turn_caret(turn: u64) {
++    let editor = CARET_BLINK.with_borrow(|blink| {
++        blink.as_ref().filter(|b| b.turn == turn).and_then(|b| b.editor.load())
++    });
++    let Some(editor) = editor else {
++        return;
++    };
++    let Some(caret) = caret_view(&editor) else {
++        return;
++    };
++    let edits = editor.window().is_some_and(|window| {
++        window.isKeyWindow()
++            && window
++                .firstResponder()
++                .is_some_and(|first| std::ptr::eq(&raw const *first, (&raw const *editor).cast()))
++    });
++    if !edits || caret_mode(&caret) == CARET_HIDDEN || prefers_steady_caret() {
++        caret.setAlphaValue(1.0);
++        return;
++    }
++    hold_caret(&caret);
++    let shown = caret.alphaValue() == 0.0 || user_caret_periods().is_none();
++    caret.setAlphaValue(if shown { 1.0 } else { 0.0 });
++    if user_caret_periods().is_some() {
++        turn_caret_later(turn, shown);
++    }
++}
++
+ define_text_view!(
+     /// The text view of a multiline input: tells [`Ctx`] when it takes and
+     /// loses the focus, and which modifiers its keys hold.
+@@ -1819,6 +1971,17 @@ define_text_view!(
+     unsafe impl NSObjectProtocol for TextArea {}
+ 
+     impl TextArea {
++        /// The caret appeared, moved or went: it blinks by our timer
++        /// ([`blink_caret`]).
++        #[unsafe(method(updateInsertionPointStateAndRestartTimer:))]
++        fn update_insertion_point(&self, restart: bool) {
++            // SAFETY: NSTextView's own method.
++            let _: () = unsafe {
++                msg_send![super(self), updateInsertionPointStateAndRestartTimer: restart]
++            };
++            blink_caret(self);
++        }
++
+         /// The fills of the text's decorations, under its text.
+         #[unsafe(method(drawViewBackgroundInRect:))]
+         fn draw_background(&self, rect: NSRect) {
+@@ -5870,6 +6033,21 @@ fn input_text(string: &NSString, range: NSRange) -> String {
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn a_caret_blinks_as_the_user_set_it() {
++        assert_eq!(caret_periods(0.0, 0.0), Some((500, 500)));
++        assert_eq!(caret_periods(700.0, 300.0), Some((700, 300)));
++        assert_eq!(caret_periods(0.2, 0.0), Some((50, 500)));
++        assert_eq!(caret_periods(1e11, 0.0), None);
++        assert_eq!(caret_periods(0.0, 1e11), None);
++        assert_eq!(caret_periods(f64::NAN, -1.0), Some((500, 500)));
++    }
++
++    #[test]
++    fn the_preference_for_a_steady_caret_can_be_read() {
++        prefers_steady_caret();
++    }
++
+     #[test]
+     fn input_text_preserves_unicode_and_replaces_incomplete_surrogates() {
+         let string = NSString::from_str("a😀かな");
