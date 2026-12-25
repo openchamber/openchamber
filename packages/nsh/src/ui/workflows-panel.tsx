@@ -166,7 +166,7 @@ function WorkflowsPanelBody(props: WorkflowsPanelProps) {
           variant="ghost"
           pressed={wide() ? sidebarOpen() : undefined}
           accessibilityLabel={label}
-          class={wide() ? "text-oc-quiet-icon focus-visible:ring-2 focus-visible:ring-ring" : "focus-visible:ring-2 focus-visible:ring-ring"}
+          class="focus-visible:ring-2 focus-visible:ring-ring"
           onPress={() => wide() ? sidebarOpen.set(!sidebarOpen()) : setScreen(nothingYet() ? RUN_SCREEN : { kind: "list" })}
         >
           <Icon name={wide() ? "layout-left" : "arrow-left"} class="size-4" />

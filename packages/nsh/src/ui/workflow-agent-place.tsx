@@ -19,7 +19,7 @@ export function WorkflowAgentPlace(props: WorkflowAgentPlaceProps) {
       <View class="max-w-[35%] shrink-0 flex-row">
         <Text
           testID={props.testID}
-          class="min-w-0 max-w-[192px] shrink truncate text-[12px] leading-[17px] text-muted-foreground"
+          class="min-w-0 max-w-[192px] shrink truncate text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground"
           tooltip={<TooltipContent><Text>{place}</Text></TooltipContent>}
         >
           {place}

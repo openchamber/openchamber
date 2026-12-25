@@ -1,5 +1,5 @@
 import { Clipboard, computed, effect, signal, Text, untracked, View } from "nsh";
-import type { JSX } from "nsh";
+import type { JSX, ViewRef } from "nsh";
 import type { SessionTitles } from "@/components/chat/workflows/workflowRunLabels";
 import type { WorkflowRunAction } from "@/lib/workflows/api";
 import { canResumeWorkflowRun, isWorkflowRunOpen, openWorkflowQuestions } from "@/lib/workflows/model";
@@ -22,6 +22,7 @@ import { ScrollableOverlay } from "./scrollable-overlay";
 import { Tooltip } from "./tooltip";
 import { TooltipPressable } from "./tooltip-hold";
 import { toast } from "./toast";
+import { toolbarFit } from "./toolbar-fit";
 import { WorkflowAgentsView } from "./workflow-agents-view";
 import type { WorkflowAgentsHost } from "./workflow-agents-view";
 import { WorkflowLiveColumn } from "./workflow-live-column";
@@ -31,7 +32,8 @@ import { WorkflowScriptView } from "./workflow-script-view";
 import type { WorkflowScriptViewProps } from "./workflow-script-view";
 
 type Tab = "progress" | "result" | "script";
-type ToolbarFit = "full" | "compact" | "tight" | "narrow";
+const FITS = ["full", "compact", "tight", "narrow"] as const;
+type ToolbarFit = (typeof FITS)[number];
 type RunDetailState = { detail: WorkflowRunDetail | null; failed: boolean };
 
 type RunLook = { icon: IconName; color?: string; labelKey: I18nKey };
@@ -53,8 +55,8 @@ const LOOKS = {
 } satisfies Record<WorkflowRun["state"], RunLook>;
 
 const firstTab = (run: WorkflowRun): Tab => run.state === "completed" ? "result" : "progress";
-const META = "text-[12.5px] leading-[18px]";
-const MICRO = "text-[12px] leading-[17px]";
+const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
+const MICRO = "text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 
 export type WorkflowRunViewProps = {
   run: WorkflowRun;
@@ -209,16 +211,28 @@ export function WorkflowRunView(props: WorkflowRunViewProps) {
   const copyText = computed(() => resultCopyText(detail())?.text ?? null);
   const copyJson = computed(() => resultCopyText(detail())?.json ?? false);
   const runAgain = () => props.onRunAgain(props.run, detail());
+  const hasOtherOwner = computed(() => Boolean(owner()) && owner() !== props.sessionId && !ownerDeleted());
+  const hasMenu = computed(() => resumable() || Boolean(copyText()) || (!props.wide && hasOtherOwner()) || !isOpen());
+  let row: ViewRef | null = null;
+  let actions: ViewRef | null = null;
+  const contentWidth = async () => {
+    const [outer, last] = await Promise.all([row?.measure(), actions?.measure()]);
+    if (!outer || !last) return undefined;
+    const start = Math.min(outer.pagePosition.x, last.pagePosition.x);
+    const end = Math.max(outer.pagePosition.x + outer.bounds.size.width, last.pagePosition.x + last.bounds.size.width);
+    return end - start;
+  };
+  const measured = toolbarFit(FITS.length - 1, () => JSON.stringify([name(), meta(), props.wide, primary(), template(ACTION[primary()].label), hasOtherOwner(), hasMenu()]), contentWidth);
 
   const header = () => {
     const look: RunLook = LOOKS[lookKey()];
     const ownerId = owner();
-    const openOwner = ownerId && ownerId !== props.sessionId && !ownerDeleted() ? () => {
+    const openOwner = ownerId && hasOtherOwner() ? () => {
       const run = props.run;
       props.onOpenOwner?.(ownerId, run.id, run.directory);
       snapshot(useSessionUIStore).setCurrentSession(ownerId, run.directory);
     } : null;
-    const fit = props.toolbarFit ?? "full";
+    const fit = props.toolbarFit ?? FITS[measured.step()];
     const showActionLabel = fit === "full" || fit === "compact";
     const open = isOpen();
     const again = resumable();
@@ -227,10 +241,10 @@ export function WorkflowRunView(props: WorkflowRunViewProps) {
     );
     const text = copyText();
     const menuOwner = !props.wide && openOwner;
-    const showMenu = again || text || menuOwner || !open;
     const display = tab();
     return (
-      <View testID={part("header")} class="min-w-0 flex-1 flex-row items-center gap-1.5 overflow-hidden px-1">
+      <View testID={part("header")} class="min-w-0 flex-1 flex-row items-center overflow-hidden px-1">
+      <View class="min-w-0 flex-1 flex-row items-center gap-1.5" ref={(view) => { row = view; measured.row(view); }} onLayout={({ bounds }) => measured.onAvailable(bounds.size.width)}>
         {props.lead}
         <View role="image" accessibilityLabel={template(look.labelKey)} class="shrink-0"><Icon name={look.icon} class={cx("size-3.5", look.color)} /></View>
         {fit !== "narrow" ? <Text class={cx(META, "min-w-24 shrink truncate font-medium text-foreground")}>{name()}</Text> : null}
@@ -240,7 +254,7 @@ export function WorkflowRunView(props: WorkflowRunViewProps) {
             <Tooltip side="bottom" content={<Text>{template(entry.tooltip)}</Text>}>
               <TooltipPressable
                 testID={part(entry.id)} role="button" accessibilityLabel={template(entry.label)} accessibilityState={{ selected: entry.id === display }}
-                class={cx("h-7 shrink-0 flex-row items-center gap-1.5 rounded-md px-2 transition-colors focus-visible:bg-interactive-hover", entry.id === display ? "bg-interactive-selection text-interactive-selection-foreground" : "text-muted-foreground hover:text-foreground")}
+                class={cx("h-7 max-[1025px]:pointer-coarse:min-h-9 max-[1025px]:pointer-coarse:min-w-9 shrink-0 flex-row items-center gap-1.5 rounded-md px-2 transition-colors focus-visible:bg-interactive-hover", entry.id === display ? "bg-interactive-selection text-interactive-selection-foreground" : "text-muted-foreground hover:text-foreground")}
                 onPress={() => tab.set(entry.id)}
               >
                 <Icon name={entry.icon} class="size-3.5 shrink-0" />
@@ -250,6 +264,7 @@ export function WorkflowRunView(props: WorkflowRunViewProps) {
           ))}
         </View>
         <View class="min-w-0 flex-1" accessibilityElementsHidden />
+        <View class="shrink-0 flex-row items-center gap-1.5" ref={(view) => { actions = view; }} onLayout={measured.onContent}>
         {props.wide && openOwner ? (
           <Tooltip side="bottom" content={<Text>{ownerLabel()}</Text>}>
             <Button testID={part("owner")} size="sm" variant="ghost" accessibilityLabel={t("workflows.panel.agent.openSession")} onPress={openOwner}>
@@ -260,8 +275,8 @@ export function WorkflowRunView(props: WorkflowRunViewProps) {
         ) : null}
         {action(primary())}
         {primary() === "approve" ? action("decline") : null}
-        {showMenu ? (
-          <DropdownMenu align="end" trigger={<Tooltip side="bottom" sideOffset={6} triggerClass="shrink-0" content={<Text>{t("workflows.panel.run.more")}</Text>}><Button testID={part("more")} size="sm" variant="ghost" accessibilityLabel={t("workflows.panel.run.more")} class="shrink-0 text-oc-quiet-icon"><Icon name="more" class="size-4" /></Button></Tooltip>}>
+        {hasMenu() ? (
+          <DropdownMenu align="end" trigger={<Tooltip side="bottom" sideOffset={6} triggerClass="shrink-0" content={<Text>{t("workflows.panel.run.more")}</Text>}><Button testID={part("more")} size="sm" variant="ghost" accessibilityLabel={t("workflows.panel.run.more")} class="shrink-0"><Icon name="more" class="size-4" /></Button></Tooltip>}>
             {again ? <DropdownMenuItem testID={part("again-menu")} icon="refresh" label={t("workflows.panel.run.again")} onSelect={runAgain} /> : null}
             {text ? <DropdownMenuItem testID={part("copy")} icon="file-copy" label={t(copyJson() ? "workflows.panel.result.copy" : "workflows.panel.result.copyText")} onSelect={() => void copy(text)} /> : null}
             {menuOwner ? <DropdownMenuItem testID={part("owner-menu")} icon="chat-4" label={t("workflows.panel.agent.openSession")} onSelect={menuOwner} /> : null}
@@ -273,6 +288,8 @@ export function WorkflowRunView(props: WorkflowRunViewProps) {
             ) : null}
           </DropdownMenu>
         ) : null}
+        </View>
+      </View>
         {confirm.dialog}
       </View>
     );

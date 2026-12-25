@@ -16,8 +16,8 @@ import { cx } from "./class-names";
 import { Icon } from "./icon";
 import { SimpleMarkdownRenderer } from "./markdown-renderer";
 
-const META = "text-[12.5px] leading-[18px]";
-const MICRO = "text-[12px] leading-[17px]";
+const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
+const MICRO = "text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 
 const toneColor = (tone: ResultTone): string | null => {
   switch (tone) {
@@ -73,7 +73,7 @@ function FoldedText(props: { text: string; compact?: boolean; testID?: string })
           role="button"
           focusable
           onPress={() => open.set(!open())}
-          class={`self-start ${MICRO} text-muted-foreground hover:text-foreground`}
+          class={`max-[1025px]:pointer-coarse:min-h-9 max-[1025px]:pointer-coarse:min-w-9 self-start justify-center ${MICRO} text-muted-foreground hover:text-foreground`}
         >
           <Text>{t(open() ? "workflows.panel.result.showLess" : "workflows.panel.result.showAll")}</Text>
         </View>
@@ -156,7 +156,7 @@ function TableRows(props: { columns: ResultColumn[]; rows: ResultRow[]; testID?:
                           accessibilityLabel={t("workflows.panel.result.details")}
                           accessibilityState={{ expanded: expanded() }}
                           onPress={() => toggle(index)}
-                          class="mt-0.5 shrink-0 rounded-sm text-muted-foreground hover:text-foreground"
+                          class="max-[1025px]:pointer-coarse:min-h-9 max-[1025px]:pointer-coarse:min-w-9 items-center justify-center mt-0.5 shrink-0 rounded-sm text-muted-foreground hover:text-foreground"
                         >
                           <Chevron expanded={expanded()} />
                         </View>
@@ -203,7 +203,7 @@ function TableCards(props: { columns: ResultColumn[]; rows: ResultRow[]; testID?
                   accessibilityLabel={t("workflows.panel.result.details")}
                   accessibilityState={{ expanded: expanded() }}
                   onPress={() => open.set(toggled(open(), index))}
-                  class="-ms-1 shrink-0 rounded-sm text-muted-foreground hover:text-foreground"
+                  class="max-[1025px]:pointer-coarse:min-h-9 max-[1025px]:pointer-coarse:min-w-9 items-center justify-center -ms-1 shrink-0 rounded-sm text-muted-foreground hover:text-foreground"
                 >
                   <Chevron expanded={expanded()} />
                 </View>
@@ -221,7 +221,7 @@ function TableCards(props: { columns: ResultColumn[]; rows: ResultRow[]; testID?
                     <Text class="text-muted-foreground">{column.key}</Text>
                     <Text
                       testID={sub(props.testID, `card-${index}-${column.key}`)}
-                      class={cx("min-w-0 truncate", value.type === "string" ? "text-foreground" : "font-mono leading-[18px] text-muted-foreground")}
+                      class={cx("min-w-0 truncate", value.type === "string" ? "text-foreground" : "font-mono leading-[18px] max-[1025px]:pointer-coarse:leading-[21px] text-muted-foreground")}
                       style={column.badges ? toneStyle(value.text) : undefined}
                     >
                       {value.text}
@@ -309,7 +309,7 @@ function ResultTree(props: { node: ResultNode; compact?: boolean; path?: readonl
               >
                 <View
                   role="header"
-                  class={cx("min-w-0 flex-row items-baseline gap-1.5", top && grouping ? "text-[13.5px] leading-[20px] font-semibold text-foreground" : `${MICRO} font-medium text-muted-foreground`)}
+                  class={cx("min-w-0 flex-row items-baseline gap-1.5", top && grouping ? "text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-semibold text-foreground" : `${MICRO} font-medium text-muted-foreground`)}
                 >
                   {path.length > 0 && !props.compact ? <Text class="font-normal text-muted-foreground/70">{`${path.join(" / ")} /`}</Text> : null}
                   <Text class={cx(!(top && grouping) && "text-foreground")}>{key}</Text>

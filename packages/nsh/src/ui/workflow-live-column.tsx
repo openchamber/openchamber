@@ -39,8 +39,8 @@ export type WorkflowLiveColumnProps = WorkflowLiveColumnHost & {
 };
 
 type AgentProps = WorkflowLiveColumnProps & { agent: WorkflowAgent };
-const META = "text-[12.5px] leading-[18px]";
-const MICRO = "text-[12px] leading-[17px]";
+const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
+const MICRO = "text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 const LOOK = {
   queued: { icon: "time", tone: "", label: "chat.workflow.agent.queued" },
   running: { icon: "record-circle", tone: "text-status-info", label: "chat.workflow.agent.running" },
@@ -98,7 +98,7 @@ function AgentHeading(props: { agent: WorkflowAgent; wait: WorkflowAgentWait; fo
         <View accessibilityLabel={props.focused ? template(look.label) : undefined}>
           <Icon name={look.icon} class={`size-3.5 ${look.tone}`} />
         </View>
-        <Text class={`min-w-0 flex-1 truncate font-medium text-foreground ${props.focused ? "text-[13.5px] leading-[20px]" : META}`}>{props.agent.label}</Text>
+        <Text class={`min-w-0 flex-1 truncate font-medium text-foreground ${props.focused ? "text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]" : META}`}>{props.agent.label}</Text>
         <WorkflowAgentPlace agent={props.agent} />
         {props.wait ? <Text class={`shrink-0 whitespace-nowrap ${MICRO} ${look.tone}`}>{template(look.label)}</Text> : <AgentClock agent={props.agent} />}
       </View>
@@ -151,7 +151,7 @@ function AgentFocus(props: AgentProps) {
     const session = agent.sessionId;
     return (
       <View testID={idFor(props.testID, "focus")} class="flex-col gap-3">
-        <View testID={idFor(props.testID, "back")} role="button" onPress={() => props.onSelect(null)} class={`self-start flex-row items-center gap-1 ${MICRO} text-muted-foreground hover:text-foreground`}>
+        <View testID={idFor(props.testID, "back")} role="button" onPress={() => props.onSelect(null)} class={`max-[1025px]:pointer-coarse:min-h-9 max-[1025px]:pointer-coarse:min-w-9 self-start flex-row items-center gap-1 ${MICRO} text-muted-foreground hover:text-foreground`}>
           <Icon name="arrow-left" class="size-3.5" /><Text>{t("workflows.panel.live.back")}</Text>
         </View>
         <View class="min-w-0 flex-col gap-0.5">
@@ -182,7 +182,7 @@ export function WorkflowLiveColumn(props: WorkflowLiveColumnProps) {
         {picked ? <AgentFocus {...props} agent={picked} /> : (
           <View class="flex-col gap-2">
             <View class="flex-row items-center gap-2">
-              <Text class="text-[13.5px] leading-[20px] font-medium text-foreground">{t("workflows.panel.live.title")}</Text>
+              <Text class="text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-medium text-foreground">{t("workflows.panel.live.title")}</Text>
               <Text class={`tabular-nums ${MICRO} text-muted-foreground`}>{t("workflows.panel.live.count", { count: working.length, total: run.agents.length })}</Text>
             </View>
             {working.length === 0 ? <Text class={`${META} text-muted-foreground`}>{t("workflows.panel.live.none")}</Text> : null}

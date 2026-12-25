@@ -22,7 +22,7 @@ export type WorkflowQuestionBlockProps = {
 
 type QuestionFormProps = WorkflowQuestionBlockProps & { question: WorkflowQuestion };
 
-const META = "text-[12.5px] leading-[18px]";
+const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 
 function QuestionForm(props: QuestionFormProps) {
   const choice = signal<string | null>(null);
@@ -87,7 +87,7 @@ function QuestionForm(props: QuestionFormProps) {
                   disabled={sending()}
                   onPress={() => select(selected() ? null : option())}
                   class={cx(
-                    "w-full flex-row items-center gap-2 rounded px-1.5 py-1 text-start transition-colors hover:bg-interactive-hover/30",
+                    "max-[1025px]:pointer-coarse:min-h-9 w-full flex-row items-center gap-2 rounded px-1.5 py-1 text-start transition-colors hover:bg-interactive-hover/30",
                     FOCUS_FILL,
                     selected() && "bg-interactive-selection/20",
                   )}

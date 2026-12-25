@@ -35,8 +35,8 @@ export type WorkflowAgentsHost = {
   answerWorkflowQuestion?: WorkflowQuestionBlockProps["answerWorkflowQuestion"];
 };
 
-const META = "text-[12.5px] leading-[18px]";
-const MICRO = "text-[12px] leading-[17px]";
+const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
+const MICRO = "text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 
 const shortModel = (model: string): string => model.slice(model.indexOf("/") + 1);
 
@@ -165,7 +165,7 @@ export function AgentDetails(props: AgentDetailsProps) {
                 accessibilityLabel={t("workflows.panel.agent.prompt")}
                 accessibilityState={{ expanded: promptOpen() }}
                 onPress={() => promptOpen.set(!promptOpen())}
-                class={`flex-row items-center gap-1 self-start font-medium text-muted-foreground hover:text-foreground ${MICRO}`}
+                class={`max-[1025px]:pointer-coarse:min-h-9 max-[1025px]:pointer-coarse:min-w-9 flex-row items-center gap-1 self-start font-medium text-muted-foreground hover:text-foreground ${MICRO}`}
               >
                 <Icon name="arrow-right-s" class={cx("size-3.5 transition-transform", promptOpen() && "rotate-90 rtl:-rotate-90")} />
                 <Text>{t("workflows.panel.agent.prompt")}</Text>
@@ -223,7 +223,7 @@ function AgentRow(props: {
         tooltip={answer() ? t("workflows.panel.agent.answerInSession") : props.agent.label}
         onPress={() => (answer() ?? props.onToggle)()}
         class={cx(
-          `h-7 w-full min-w-0 flex-row items-center gap-2 rounded-md ${META}`,
+          `h-7 max-[1025px]:pointer-coarse:min-h-9 w-full min-w-0 flex-row items-center gap-2 rounded-md ${META}`,
           props.selected ? "-mx-1.5 bg-interactive-selection px-1.5 text-interactive-selection-foreground" : "text-foreground/80 hover:text-foreground",
         )}
       >
@@ -288,7 +288,7 @@ function StepRow(props: { step: WorkflowStep; open: boolean; onToggle: () => voi
         accessibilityState={{ expanded: props.open }}
         tooltip={props.step.name}
         onPress={props.onToggle}
-        class={`h-7 w-full min-w-0 flex-row items-center gap-2 rounded-md text-foreground/80 hover:text-foreground ${META}`}
+        class={`h-7 max-[1025px]:pointer-coarse:min-h-9 w-full min-w-0 flex-row items-center gap-2 rounded-md text-foreground/80 hover:text-foreground ${META}`}
       >
         <View role="image" accessibilityLabel={t(failed() ? "workflows.panel.step.failed" : "workflows.panel.step.completed")}>
           <Icon name={failed() ? "close-circle" : "braces"} class={cx("size-3.5 shrink-0", failed() ? "text-status-error" : "text-muted-foreground")} />
@@ -417,7 +417,7 @@ export function WorkflowAgentsView(props: WorkflowAgentsViewProps) {
           accessibilityLabel={group.title ?? t("chat.workflow.phase.unphased")}
           accessibilityState={{ expanded }}
           onPress={() => flip(toggledPhases, key)}
-          class={`h-7 w-full min-w-0 flex-row items-center gap-1.5 font-medium text-muted-foreground hover:text-foreground ${MICRO}`}
+          class={`h-7 max-[1025px]:pointer-coarse:min-h-9 w-full min-w-0 flex-row items-center gap-1.5 font-medium text-muted-foreground hover:text-foreground ${MICRO}`}
         >
           <Icon name="arrow-right-s" class={cx("size-3.5 shrink-0 transition-transform", expanded && "rotate-90 rtl:-rotate-90")} />
           <Text class="min-w-0 truncate">{group.title ?? t("chat.workflow.phase.unphased")}</Text>

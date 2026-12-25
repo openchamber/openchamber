@@ -14,8 +14,8 @@ export type WorkflowAnswerBlockProps = {
   testID?: string;
 };
 
-const META = "text-[12.5px] leading-[18px]";
-const MICRO = "text-[12px] leading-[17px]";
+const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
+const MICRO = "text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 const WRAP = "select-text whitespace-pre-wrap break-words";
 
 function partID(id: string | undefined, part: string): string | undefined {
@@ -145,7 +145,7 @@ function FormatToggle(props: { raw: boolean; onToggle: () => void; testID?: stri
       accessibilityLabel={label()}
       accessibilityState={{ pressed: props.raw }}
       accessibilityDescription={tooltip() !== null ? description() : undefined}
-      class={`${MICRO} self-end text-muted-foreground hover:text-foreground focus-visible:bg-interactive-hover`}
+      class={`${MICRO} max-[1025px]:pointer-coarse:min-h-9 max-[1025px]:pointer-coarse:min-w-9 justify-center self-end text-muted-foreground hover:text-foreground focus-visible:bg-interactive-hover`}
       onPress={() => {
         if (suppressPress) {
           suppressPress = false;

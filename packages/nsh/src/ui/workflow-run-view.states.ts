@@ -48,6 +48,8 @@ export const workflowRunViewStates: readonly RunViewState[] = [
   { id: "owner-deleted", run: withOwner, wide: true, ownerDeleted: true, otherOwner: true },
   { id: "delete-failed", run: ready, wide: true, deleteFails: true },
   { id: "compact", run: ready, wide: true, fit: "compact", width: 410 },
+  { id: "measured-phone", run: ready, wide: false, width: 260 },
+  { id: "measured-wide", run: ready, wide: true, width: 460 },
   { id: "narrow", run: { ...base, name: "A long workflow name that exceeds the space beside the run action" }, wide: false, fit: "narrow", width: 240 },
   { id: "rtl", run: { ...ready, name: "تحضير ملاحظات الإصدار" }, wide: false, width: 390, direction: "rtl" },
 ];

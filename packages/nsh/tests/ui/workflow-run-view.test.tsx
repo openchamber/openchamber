@@ -76,6 +76,37 @@ describe("WorkflowRunView", () => {
     expect(probeCount(narrow, "owner:owner:run-fixture:/repo")).toBe(1);
   });
 
+  const reachesMenu = async (app: Awaited<ReturnType<typeof open>>) => {
+    const header = app.layout(id("header"));
+    const more = app.layout(id("more"));
+    expect(more?.width ?? 0).toBeGreaterThan(0);
+    expect((more?.x ?? Infinity) + (more?.width ?? 0)).toBeLessThanOrEqual((header?.x ?? 0) + (header?.width ?? 0));
+    await app.press(id("more"));
+    await app.press(id("delete"));
+    await app.press(id("confirm-action"));
+    expect(probeCount(app, "delete:run-fixture")).toBe(1);
+  };
+
+  test("a phone header without room drops the action's label and keeps the menu inside", async () => {
+    const app = await open("measured-phone");
+    await app.waitFor("text:Run again", { state: "gone" });
+    expect(app.accessibility(id("again"))?.label).toBe("Run again");
+    await reachesMenu(app);
+  });
+
+  test("a wide header short of room drops the view labels first and keeps the action's", async () => {
+    const app = await open("measured-wide");
+    await app.waitFor("text:Progress", { state: "gone" });
+    expect(app.texts()).toContain("Run again");
+    await reachesMenu(app);
+  });
+
+  test("a header with room keeps every label", async () => {
+    const app = await open("completed-text");
+    expect(app.texts()).toContain("Run again");
+    expect(app.texts()).toContain("Progress");
+  });
+
   test("deleting waits for a confirmation, and Escape leaves the run intact", async () => {
     const app = await open("completed-json");
     await app.press(id("more"));

@@ -17,10 +17,10 @@ import { rowTooltip } from "./row-tooltip";
 import { CopyValueButton } from "./workflow-result-view";
 import { WorkflowStructuredResult } from "./workflow-structured-result";
 
-const META = "text-[12.5px] leading-[18px]";
-const MICRO = "text-[12px] leading-[17px]";
+const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
+const MICRO = "text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 const BARE = "text-[16px] leading-[24px]";
-const CODE = "font-mono text-[12px] leading-[18px]";
+const CODE = "font-mono text-[12px] leading-[18px] max-[1025px]:pointer-coarse:text-[14px] max-[1025px]:pointer-coarse:leading-[21px]";
 
 const SAVED_STATUS = {
   same: null,
