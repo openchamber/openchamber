@@ -2496,7 +2496,6 @@ export const settingsDict = {
   'settings.openchamber.keyboardShortcuts.action.rename_current_session.label': 'Geçerli session\'ı yeniden adlandır',
   'settings.openchamber.keyboardShortcuts.action.toggle_permission_auto_accept.label': 'İzin modunu değiştir',
   'settings.openchamber.keyboardShortcuts.action.close_session_tab.label': 'Session sekmesini kapat',
-  'settings.openchamber.keyboardShortcuts.warning.contextualPrefix': 'Bu dizilim {action} ile bağlamsal bir önek paylaşıyor. O eylem, bağlamı etkinken öncelik alır.',
   'settings.openchamber.keyboardShortcuts.category.session': 'Session Denetimleri',
   'settings.openchamber.keyboardShortcuts.category.models': 'Modeller ve Agent\'ler',
   'settings.openchamber.keyboardShortcuts.category.panels': 'Paneller ve Araçlar',

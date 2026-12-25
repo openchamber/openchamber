@@ -1399,7 +1399,6 @@ export const settingsDict = {
   'settings.openchamber.keyboardShortcuts.action.expand_input.label': 'توسيع حقل الإدخال',
   'settings.openchamber.keyboardShortcuts.action.open_timeline_dialog.label': 'فتح المخطط الزمني للمحادثة',
   'settings.openchamber.keyboardShortcuts.action.toggle_prompt_navigator.label': 'إظهار/إخفاء متصفح الطلبات',
-  'settings.openchamber.keyboardShortcuts.warning.contextualPrefix': 'يشترك هذا التسلسل في بادئة سياقية مع {action}. يأخذ ذلك الإجراء الأولوية عندما يكون سياقه نشطًا.',
   'settings.openchamber.keyboardShortcuts.category.session': 'التحكم في الجلسة',
   'settings.openchamber.keyboardShortcuts.category.models': 'النماذج والوكلاء',
   'settings.openchamber.keyboardShortcuts.category.panels': 'اللوحات والأدوات',

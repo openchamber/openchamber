@@ -1399,7 +1399,6 @@ export const settingsDict = {
   'settings.openchamber.keyboardShortcuts.action.expand_input.label': 'Expand input',
   'settings.openchamber.keyboardShortcuts.action.open_timeline_dialog.label': 'Open conversation timeline',
   'settings.openchamber.keyboardShortcuts.action.toggle_prompt_navigator.label': 'Toggle prompt navigator',
-  'settings.openchamber.keyboardShortcuts.warning.contextualPrefix': 'This sequence shares a contextual prefix with {action}. That action takes priority while its context is active.',
   'settings.openchamber.keyboardShortcuts.category.session': 'Session controls',
   'settings.openchamber.keyboardShortcuts.category.models': 'Models & agents',
   'settings.openchamber.keyboardShortcuts.category.panels': 'Panels & tools',

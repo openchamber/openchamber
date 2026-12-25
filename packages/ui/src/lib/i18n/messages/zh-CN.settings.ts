@@ -1400,7 +1400,6 @@ export const settingsDict = {
   'settings.openchamber.keyboardShortcuts.action.expand_input.label': '展开输入框',
   'settings.openchamber.keyboardShortcuts.action.open_timeline_dialog.label': '打开对话时间线',
   'settings.openchamber.keyboardShortcuts.action.toggle_prompt_navigator.label': '显示或隐藏提示词导航',
-  'settings.openchamber.keyboardShortcuts.warning.contextualPrefix': '此序列与“{action}”共享上下文前缀。对应上下文生效时，该操作会优先执行。',
   'settings.openchamber.keyboardShortcuts.category.session': '会话控制',
   'settings.openchamber.keyboardShortcuts.category.models': '模型和智能体',
   'settings.openchamber.keyboardShortcuts.category.panels': '面板和工具',

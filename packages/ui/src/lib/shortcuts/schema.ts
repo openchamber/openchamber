@@ -18,7 +18,7 @@ export type ShortcutAction = (typeof SHORTCUT_SCHEMA)[number];
 export type ShortcutActionId = ShortcutAction['id'];
 export type ShortcutCategory = ShortcutAction['category'];
 export type CustomizableShortcutAction = Extract<ShortcutAction, { customizable: true }>;
-export type ShortcutBindingConflictKind = ShortcutConflict | 'contextual-prefix' | 'hidden-prefix';
+export type ShortcutBindingConflictKind = ShortcutConflict | 'hidden-prefix';
 export type ShortcutBindingConflict = {
   action: ShortcutAction;
   kind: ShortcutBindingConflictKind;

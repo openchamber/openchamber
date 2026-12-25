@@ -1400,7 +1400,6 @@ export const settingsDict = {
   'settings.openchamber.keyboardShortcuts.action.open_model_selector.label': 'モデルセレクターを開く',
   'settings.openchamber.keyboardShortcuts.action.open_timeline_dialog.label': '会話タイムラインを開く',
   'settings.openchamber.keyboardShortcuts.action.toggle_prompt_navigator.label': 'プロンプトナビゲーターの表示切替',
-  'settings.openchamber.keyboardShortcuts.warning.contextualPrefix': 'このシーケンスは {action} とコンテキスト依存のプレフィックスを共有しています。そのコンテキストが有効な間は、この操作が優先されます。',
   'settings.openchamber.keyboardShortcuts.category.session': 'セッション操作',
   'settings.openchamber.keyboardShortcuts.category.models': 'モデルとエージェント',
   'settings.openchamber.keyboardShortcuts.category.panels': 'パネルとツール',

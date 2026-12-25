@@ -1269,7 +1269,6 @@ export const settingsDict = {
   'settings.openchamber.keyboardShortcuts.action.expand_input.label': '展開輸入方塊',
   'settings.openchamber.keyboardShortcuts.action.open_timeline_dialog.label': '開啟對話時間軸',
   'settings.openchamber.keyboardShortcuts.action.toggle_prompt_navigator.label': '顯示或隱藏提示詞導覽',
-  'settings.openchamber.keyboardShortcuts.warning.contextualPrefix': '此序列與「{action}」共用情境前綴。對應情境生效時，該操作會優先執行。',
   'settings.openchamber.keyboardShortcuts.category.session': '工作階段控制',
   'settings.openchamber.keyboardShortcuts.category.models': '模型與代理',
   'settings.openchamber.keyboardShortcuts.category.panels': '面板與工具',

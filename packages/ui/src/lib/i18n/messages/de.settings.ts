@@ -1347,7 +1347,6 @@ export const settingsDict = {
   'settings.openchamber.keyboardShortcuts.action.expand_input.label': 'Eingabe erweitern',
   'settings.openchamber.keyboardShortcuts.action.open_timeline_dialog.label': 'Konversations-Zeitleiste öffnen',
   'settings.openchamber.keyboardShortcuts.action.toggle_prompt_navigator.label': 'Prompt-Navigator umschalten',
-  'settings.openchamber.keyboardShortcuts.warning.contextualPrefix': 'Diese Sequenz teilt ein kontextabhängiges Präfix mit {action}. Wenn dessen Kontext aktiv ist, hat diese Aktion Vorrang.',
   'settings.openchamber.keyboardShortcuts.category.session': 'Sitzungssteuerung',
   'settings.openchamber.keyboardShortcuts.category.models': 'Modelle und Agenten',
   'settings.openchamber.keyboardShortcuts.category.panels': 'Panels und Werkzeuge',

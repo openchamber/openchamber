@@ -1400,7 +1400,6 @@ export const settingsDict = {
   "settings.openchamber.keyboardShortcuts.action.expand_input.label": "Розгорнути введення",
   "settings.openchamber.keyboardShortcuts.action.open_timeline_dialog.label": "Відкрити хронологію розмови",
   "settings.openchamber.keyboardShortcuts.action.toggle_prompt_navigator.label": "Показати або приховати навігатор промптів",
-  "settings.openchamber.keyboardShortcuts.warning.contextualPrefix": "Ця послідовність має спільний контекстний префікс із дією {action}. Коли її контекст активний, ця дія має пріоритет.",
   "settings.openchamber.keyboardShortcuts.category.session": "Керування сесією",
   "settings.openchamber.keyboardShortcuts.category.models": "Моделі й агенти",
   "settings.openchamber.keyboardShortcuts.category.panels": "Панелі та інструменти",

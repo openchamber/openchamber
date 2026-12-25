@@ -1400,7 +1400,6 @@ export const settingsDict = {
   'settings.openchamber.keyboardShortcuts.action.expand_input.label': '입력 확장',
   'settings.openchamber.keyboardShortcuts.action.open_timeline_dialog.label': '대화 타임라인 열기',
   'settings.openchamber.keyboardShortcuts.action.toggle_prompt_navigator.label': '프롬프트 탐색기 표시/숨기기',
-  'settings.openchamber.keyboardShortcuts.warning.contextualPrefix': '이 시퀀스는 {action}과 컨텍스트 접두사를 공유합니다. 해당 컨텍스트가 활성화된 동안에는 그 동작이 우선합니다.',
   'settings.openchamber.keyboardShortcuts.category.session': '세션 제어',
   'settings.openchamber.keyboardShortcuts.category.models': '모델 및 에이전트',
   'settings.openchamber.keyboardShortcuts.category.panels': '패널 및 도구',

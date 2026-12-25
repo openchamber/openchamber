@@ -1005,7 +1005,6 @@ export const settingsDict = {
   'settings.openchamber.keyboardShortcuts.title': 'Skróty klawiszowe',
   'settings.openchamber.keyboardShortcuts.tooltip': 'Przechwyć nową kombinację klawiszy, zapisz ją, a przypisania zostaną natychmiast zaktualizowane.',
     'settings.openchamber.keyboardShortcuts.warning.riskyBrowserShortcut': 'Ten skrót może kolidować z domyślnymi skrótami przeglądarki. Nadal możesz go zapisać.',
-  'settings.openchamber.keyboardShortcuts.warning.contextualPrefix': 'Ta sekwencja współdzieli prefiks kontekstowy z działaniem {action}. Gdy jego kontekst jest aktywny, to działanie ma pierwszeństwo.',
   'settings.openchamber.keyboardShortcuts.category.session': 'Sterowanie sesją',
   'settings.openchamber.keyboardShortcuts.category.models': 'Modele i agenci',
   'settings.openchamber.keyboardShortcuts.category.panels': 'Panele i narzędzia',

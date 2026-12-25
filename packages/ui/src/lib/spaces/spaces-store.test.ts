@@ -2,7 +2,7 @@ import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { installHookTestDom } from '@/components/session/sidebar/test-utils/testDom';
-import { getSpaceMark, hasIsolatedSpaces, isDirectoryOfKnownSpace, isSpaceDirectoryStopped, knownSpaceIds, refreshSpacesJourney, spaceIdsGone, spaceMarkSchema, spacesOfProject, spacesWithoutProject, useSidebarSpaces, useSpacesStore, type SpaceMark } from './spaces-store';
+import { getSpaceMark, isDirectoryOfKnownSpace, isSpaceDirectoryStopped, knownSpaceIds, refreshSpacesJourney, spaceIdsGone, spaceMarkSchema, spacesOfProject, spacesWithoutProject, useSidebarSpaces, useSpacesStore, type SpaceMark } from './spaces-store';
 import type { SpaceEntry } from './spaces-api';
 import { startIdleClock } from '@/test/idle-clock';
 
@@ -17,12 +17,12 @@ describe('useSpacesStore', () => {
   beforeEach(() => useSpacesStore.getState().resetForRuntimeSwitch());
 
   test('holds the marks of the last complete list, and answers whether any space exists', () => {
-    expect(hasIsolatedSpaces()).toBe(false);
+    expect(useSpacesStore.getState().spaces.size).toBe(0);
     useSpacesStore.getState().applyMarks([mark()]);
-    expect(hasIsolatedSpaces()).toBe(true);
+    expect(useSpacesStore.getState().spaces.size).toBe(1);
     expect(getSpaceMark(ID)?.name).toBe('One');
     useSpacesStore.getState().applyMarks([]);
-    expect(hasIsolatedSpaces()).toBe(false);
+    expect(useSpacesStore.getState().spaces.size).toBe(0);
   });
 
   test('a lost stream marks the space stale; a stream back changes nothing until a read answers', () => {
@@ -41,7 +41,7 @@ describe('useSpacesStore', () => {
   test('a runtime switch forgets every space', () => {
     useSpacesStore.getState().applyMarks([mark('partial')]);
     useSpacesStore.getState().resetForRuntimeSwitch();
-    expect(hasIsolatedSpaces()).toBe(false);
+    expect(useSpacesStore.getState().spaces.size).toBe(0);
   });
 
   test('parses the mark the host sends, with its optional fields defaulted', () => {

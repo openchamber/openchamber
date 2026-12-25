@@ -2,14 +2,10 @@ import type { SourceControlProviderDescriptor } from './providers/descriptor';
 import type { ChangeRequestVoteLabel, ReviewVerdict } from './types';
 
 type ApprovalLabel = {
-  name: 'approval';
-  implicit: true;
   options: ReadonlyArray<{ verdict: ReviewVerdict; requiresBody: boolean }>;
 };
 
 const APPROVAL_LABEL: ApprovalLabel = {
-  name: 'approval',
-  implicit: true,
   options: [{ verdict: 'approve', requiresBody: false }, { verdict: 'request-changes', requiresBody: true }],
 };
 

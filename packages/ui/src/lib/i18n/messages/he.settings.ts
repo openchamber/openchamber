@@ -1399,7 +1399,6 @@ export const settingsDict = {
   'settings.openchamber.keyboardShortcuts.action.expand_input.label': 'הרחב את שדה הקלט',
   'settings.openchamber.keyboardShortcuts.action.open_timeline_dialog.label': 'פתח את ציר הזמן של השיחה',
   'settings.openchamber.keyboardShortcuts.action.toggle_prompt_navigator.label': 'הצג/הסתר את ניווט ההנחיות',
-  'settings.openchamber.keyboardShortcuts.warning.contextualPrefix': 'לרצף הזה יש תחילית משותפת עם {action}. כשההקשר של הפעולה הזו פעיל, היא מקבלת עדיפות.',
   'settings.openchamber.keyboardShortcuts.category.session': 'שליטה בהפעלות',
   'settings.openchamber.keyboardShortcuts.category.models': 'מודלים וסוכנים',
   'settings.openchamber.keyboardShortcuts.category.panels': 'חלוניות וכלים',
