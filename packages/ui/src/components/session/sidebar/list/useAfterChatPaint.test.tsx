@@ -11,7 +11,7 @@ const drawn: string[] = [];
 
 const Steps = () => {
   const { shown, released } = useAfterChatPaint({ order: useList((state) => state.order) });
-  const next = useAfterChatPaint({ rows: `rows of ${shown.order}` }, released).shown;
+  const next = useAfterChatPaint({ rows: `rows of ${shown.order}` }, released, 1).shown;
   drawn.push(`${shown.order}:${next.rows}`);
   return null;
 };
@@ -81,4 +81,25 @@ test('what follows a held change takes a frame of its own', async () => {
   await act(nextTask);
   await act(async () => useList.setState({ order: 'e' }));
   expect(drawn.at(-1)).toBe('e:rows of e');
+});
+
+test('changes that keep coming never draw two steps in one frame', async () => {
+  await act(async () => root.render(<Steps />));
+  drawn.length = 0;
+  for (const order of ['f', 'g', 'h', 'i']) {
+    await act(async () => {
+      noteServerEvents();
+      useList.setState({ order });
+    });
+    await act(paint);
+  }
+  await act(paint);
+  await act(paint);
+  const steps = drawn.filter((shown, index) => shown !== drawn[index - 1]);
+  expect(steps.at(-1)).toBe('i:rows of i');
+  for (let index = 1; index < steps.length; index += 1) {
+    const [order, rows] = steps[index].split(':');
+    const [previousOrder, previousRows] = steps[index - 1].split(':');
+    expect(order !== previousOrder && rows !== previousRows).toBe(false);
+  }
 });

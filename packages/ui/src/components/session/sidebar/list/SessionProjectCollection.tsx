@@ -388,7 +388,7 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
   // Everything drawn below comes from one moment: rows never mix a new order with old projects.
   const { collection, ownership, chatGroup, archivedChatGroup, machineChatGroups, projectSections, flatSectionsForRender } = useAfterChatPaint({
     collection: latest, ownership: latestOwnership, ...latestChats, ...latestSections,
-  }, released).shown;
+  }, released, 2).shown;
 
   const onSearchMatchCountChange = view.onSearchMatchCountChange;
   React.useEffect(() => () => onSearchMatchCountChange(0), [onSearchMatchCountChange]);

@@ -550,5 +550,5 @@ export const useSessionProjectCollection = ({
     knownDirectories,
     goneArchivedIds,
     goneDirectories,
-  }, released);
+  }, released, 1);
 };
