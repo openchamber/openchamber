@@ -1,7 +1,6 @@
 import { useEffect, useSyncExternalStore } from "react"
 import { captureRuntimeInstance } from "@/lib/runtime-switch"
-import { onNextFrame } from "@/lib/timing/onNextFrame"
-import { runNextTask } from "@/lib/timing/runNextTask"
+import { onNextPaint } from "@/lib/timing/onNextPaint"
 import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore"
 import { useGlobalSessionStatusStore } from "./global-session-status"
 import { useSessionUIStore } from "./session-ui-store"
@@ -135,7 +134,7 @@ export const selectSession = (id: string, directoryHint: string | null): void =>
     setPress(null)
   }
   const afterPaint = (run: () => void) => {
-    cancelOpening = onNextFrame(() => { cancelOpening = runNextTask(run) })
+    cancelOpening = onNextPaint(run)
   }
   if (previewId === id || !readyTranscripts.has(id)) {
     afterPaint(open)

@@ -1,6 +1,5 @@
 import { flushSync } from 'react-dom';
-import { onNextFrame } from './onNextFrame';
-import { runNextTask } from './runNextTask';
+import { onNextPaint } from './onNextPaint';
 
 const waiting = new Map<() => void, number>();
 let scheduled = false;
@@ -10,8 +9,7 @@ let lastStep = -1;
 const schedule = (): void => {
   if (scheduled) return;
   scheduled = true;
-  if (document.hidden) runNextTask(flush);
-  else onNextFrame(() => { runNextTask(flush); });
+  onNextPaint(flush);
 };
 
 function flush(): void {

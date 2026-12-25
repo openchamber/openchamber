@@ -155,3 +155,9 @@ test("a running session that finished a reply since its transcript was refreshed
   expect(highlighted()).toBe("b")
   expect(previewed()).toBeNull()
 })
+
+test("a session pressed right before the window stops painting still opens", async () => {
+  selectSession("b", "/project")
+  await new Promise((resolve) => { setTimeout(resolve, 150) })
+  expect(opened).toEqual(["b"])
+})

@@ -126,3 +126,20 @@ test('what a held step changes elsewhere waits too, and lets nothing else throug
   await act(paint);
   expect(seen.at(-1)).toBe('rows of z, index of z, side of z');
 });
+
+test('a window hidden before the paint does not hold the list back', async () => {
+  await act(async () => {
+    noteServerEvents();
+    useList.setState({ order: 'h' });
+  });
+  Object.assign(document, { hidden: true });
+  await act(() => new Promise((resolve) => { setTimeout(resolve, 150); }));
+  expect(drawn.at(-1)).toBe('h:one');
+
+  await act(async () => {
+    noteServerEvents();
+    useList.setState({ order: 'i' });
+  });
+  await act(nextTask);
+  expect(drawn.at(-1)).toBe('i:one');
+});
