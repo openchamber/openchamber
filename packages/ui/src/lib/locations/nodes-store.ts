@@ -34,10 +34,7 @@ const nodeMarkSchema = z.object({
   name: z.string().default(''),
   serverId: z.string().nullable().default(null),
   state: z.enum(['complete', 'partial', 'stale', 'unknown']),
-  conflicts: z.number().int().nonnegative().default(0),
   reach: z.enum(['checking', 'online', 'unreachable', 'needs_update', 'refused']),
-  route: z.enum(['direct', 'ssh', 'relay']).nullable().default(null),
-  slots: z.object({ total: z.number(), busy: z.number(), free: z.number() }).nullable().default(null),
   projects: z.array(z.unknown()).default([]),
   projectsKnown: z.boolean().optional(),
   hubProjects: z.record(z.string(), z.array(z.string())).optional(),
@@ -102,7 +99,7 @@ const restoredMarks = (runtime: string): ReadonlyMap<string, NodeMark> => {
       if (project.chosenWorktrees.length) notedWorktrees.chosen.set(project.directory, new Set(project.chosenWorktrees));
     }
     return new Map(marks.map((mark) => [mark.id, {
-      ...mark, reach: 'checking', state: 'unknown', slots: null, route: null,
+      ...mark, reach: 'checking', state: 'unknown',
     }]));
   } catch {
     return EMPTY;

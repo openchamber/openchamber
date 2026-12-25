@@ -233,8 +233,6 @@ type ContextWrite =
 
 type PerPrompt<V> = ReadonlyMap<string, ReadonlyMap<MagicPromptId, V>>;
 
-const toOverrides = (record: Record<string, string>): Overrides => new Map(Object.entries(record));
-
 const withEntry = <V,>(map: ReadonlyMap<string, V>, key: string, value: V): ReadonlyMap<string, V> => {
   const next = new Map(map);
   next.set(key, value);
@@ -269,29 +267,29 @@ const editableOf = (data: ContextData): Editable => {
 const readContext = async (context: EditorContext): Promise<ContextData> => (
   context.scope === 'project'
     ? { scope: 'project', view: await fetchMagicPromptScopes(context.projectId, context.directory) }
-    : { scope: 'global', global: toOverrides(await fetchMagicPromptOverrides(context.directory)) }
+    : { scope: 'global', global: await fetchMagicPromptOverrides(context.directory) }
 );
 
 const saveInContext = async (context: EditorContext, id: MagicPromptId, text: string): Promise<ContextData> => {
   if (context.scope === 'project') {
     return { scope: 'project', view: await saveScopedMagicPromptOverride(context, id, text, context.runtimeKey) };
   }
-  const payload = text === getDefaultMagicPromptTemplate(id)
+  const global = text === getDefaultMagicPromptTemplate(id)
     ? await resetMagicPromptOverride(id, context.runtimeKey, context.directory)
     : await saveMagicPromptOverride(id, text, context.runtimeKey, context.directory);
-  return { scope: 'global', global: toOverrides(payload.overrides) };
+  return { scope: 'global', global };
 };
 
 const resetInContext = async (context: EditorContext, id: MagicPromptId): Promise<ContextData> => (
   context.scope === 'project'
     ? { scope: 'project', view: await resetScopedMagicPromptOverride(context, id, context.runtimeKey) }
-    : { scope: 'global', global: toOverrides((await resetMagicPromptOverride(id, context.runtimeKey, context.directory)).overrides) }
+    : { scope: 'global', global: await resetMagicPromptOverride(id, context.runtimeKey, context.directory) }
 );
 
 const resetAllInContext = async (context: EditorContext): Promise<ContextData> => (
   context.scope === 'project'
     ? { scope: 'project', view: await resetAllScopedMagicPromptOverrides(context, context.runtimeKey) }
-    : { scope: 'global', global: toOverrides((await resetAllMagicPromptOverrides(context.runtimeKey, context.directory)).overrides) }
+    : { scope: 'global', global: await resetAllMagicPromptOverrides(context.runtimeKey, context.directory) }
 );
 
 const useRuntimeKey = (): string => React.useSyncExternalStore(subscribeRuntimeEndpointChanged, getRuntimeKey, getRuntimeKey);
