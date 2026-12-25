@@ -22,7 +22,7 @@ import { readContextWindowRecord, writeContextWindowRecord } from './storage';
 import { setContextActionForwarder, type RoutedContextAction } from './routing';
 import { contextWindowMessageSchema, openContextWindowChannel, type ContextWindowFollowState, type ContextWindowMessage, type GuestSurfaceDestination } from './protocol';
 import { useContextWindowStore } from './store';
-import { contextWindowRuntimeArgs, contextWindowRuntimeKey } from './runtime';
+import { contextWindowRuntimeArgs, contextWindowRuntimeKey, readContextWindowRuntimeState } from './runtime';
 
 const WINDOW_ID_KEY = 'openchamber.window-id';
 const DETACHED_KEY = 'openchamber.context-window.detached';
@@ -66,6 +66,7 @@ type Owner = {
   queued: ContextWindowMessage[];
   guestOpenReplies: Map<string, (result: GuestOpenSurfaceResult) => void>;
   lastFollow: string;
+  lastRuntime: string;
   cancelWait: (() => void) | null;
   returnRequested: boolean;
 };
@@ -139,6 +140,14 @@ const sendFollowState = (force = false): void => {
   if (post({ kind: 'follow', ownerId: owner.id, state })) owner.lastFollow = serialized;
 };
 
+const sendRuntimeState = (force = false): void => {
+  if (!owner?.ready || !useContextWindowStore.getState().detached) return;
+  const state = readContextWindowRuntimeState();
+  const serialized = JSON.stringify(state);
+  if (!force && serialized === owner.lastRuntime) return;
+  if (post({ kind: 'runtime', ownerId: owner.id, state })) owner.lastRuntime = serialized;
+};
+
 const revealPanelWindow = (): void => {
   if (!owner || !isElectronShell()) return;
   void invokeDesktop('desktop_reveal_context_window', { ownerId: owner.id }).catch(() => {});
@@ -207,6 +216,7 @@ const panelReady = (): void => {
     requestReturn(owner);
     return;
   }
+  sendRuntimeState(true);
   sendFollowState(true);
   const queued = owner.queued.splice(0);
   for (const message of queued) {
@@ -257,6 +267,7 @@ export const detachContextPanel = async (options: { restoreFrom?: ReadonlySet<st
   useUIStore.setState({ contextPanelByDirectory: closeEveryZone(useUIStore.getState().contextPanelByDirectory) });
   setDetached(true);
   owner.lastFollow = '';
+  owner.lastRuntime = '';
   waitForPanel(PANEL_START_MS);
   return 'opened';
 };
@@ -458,6 +469,7 @@ export const startContextWindowOwner = (): (() => void) => {
     queued: [],
     guestOpenReplies: new Map(),
     lastFollow: '',
+    lastRuntime: '',
     cancelWait: null,
     returnRequested: false,
   };
@@ -479,7 +491,9 @@ export const startContextWindowOwner = (): (() => void) => {
     }),
     subscribeRuntimeEndpointChanged(() => {
       failGuestOpens(current);
-      if (useContextWindowStore.getState().detached) post({ kind: 'close', ownerId: current.id });
+      if (!useContextWindowStore.getState().detached) return;
+      sendRuntimeState();
+      sendFollowState(true);
     }),
   ];
 
