@@ -8,10 +8,8 @@ import { rememberRequestAccount, type RequestAccount } from '../client-auth/clie
 type ScopeRequest = Pick<Request, 'headers' | 'socket' | 'connection'> & Partial<Pick<Request, 'hostname'>>;
 
 interface BootstrapRecord {
-  id: string;
   tunnelId: string;
   tokenHash: string;
-  issuedAt: number;
   expiresAt: number | null;
   usedAt: number | null;
   revokedAt: number | null;
@@ -420,10 +418,8 @@ export const createTunnelAuth = ({ authenticateHubBearer, subscribeClientRevoked
     const expiresAt = Number.isFinite(ttlMs) && ttlMs !== null && ttlMs > 0 ? issuedAt + ttlMs : null;
 
     bootstrapRecord = {
-      id: crypto.randomUUID(),
       tunnelId: activeTunnelId,
       tokenHash: hashToken(token),
-      issuedAt,
       expiresAt,
       usedAt: null,
       revokedAt: null,

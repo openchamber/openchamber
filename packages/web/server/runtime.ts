@@ -787,7 +787,6 @@ const tunnelProviderRegistry = createTunnelProviderRegistry([
   createNgrokTunnelProvider(),
   createTailscaleTunnelProvider(),
 ]);
-tunnelProviderRegistry.seal();
 const tunnelAuthController = createTunnelAuth({
   authenticateHubBearer: hubBearerCheck((token, req) => remoteClientAuthRuntime.authenticateBearerToken(token, req)),
   subscribeClientRevoked: (listener) => remoteClientAuthRuntime.subscribeRevoked(listener),
