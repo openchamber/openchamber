@@ -31,6 +31,7 @@ releasing the lock. An existing fixture reused by port stays with its owner.
 | `bun run profile:idle` | What the app does while nobody interacts with it. |
 | `bun run profile:soak` | What the installed desktop app, with the user's own profile, costs over many idle minutes: CPU, memory and bytes per process, spawned processes, every request, lined up per second. |
 | `bun run profile:session` | What receiving and rendering a live assistant response costs. |
+| `bun run profile:load` | What dozens of working agents cost one window: long main-thread tasks by cause, on a recorded load or in an open window. |
 | `bun run profile:animation` | What a CSS animation costs, isolated from the app. |
 | `bun run profile:switch` | How long switching sessions from the sidebar takes, cold and warm. |
 | `bun run profile:open` | Whether a long session opened first after a page load moves after it is shown. |
@@ -606,6 +607,41 @@ at `visible` and keeps animation frames ticking whatever
 `setBackgroundThrottling` says, so a hidden-window figure needs its frame
 liveness checked before it means anything. The GPU process stops drawing for a
 hidden window in every configuration measured.
+
+## profile:load
+
+What dozens of working agents do to one window: every main-thread task over a
+frame, by cause, with frame gaps, renderer CPU, the delay from a text frame to
+its paint, and a screenshot.
+
+```sh
+# 1. A stand with a real session list, and agents that work until stopped:
+bun run profile:serve -- --root <stand> --dist <build> --port 4799
+node scripts/perf/load-agents.mjs --url http://127.0.0.1:4799 --root <stand> --leads 10 --children 3
+# 2. Record what they send, then stop them:
+node scripts/perf/load-capture.mjs --url http://127.0.0.1:4799 --seconds 240 --output tmp/load-recording
+# 3. Each build in front of the idle stand, with the recording at three times its speed:
+node scripts/perf/dist-proxy.mjs --dist <build> --target http://127.0.0.1:4799 --port 4811 --replay tmp/load-recording --speed 3
+bun run profile:load -- --url http://127.0.0.1:4811 --session <lead> --replay --desktop
+# A window that is already open, such as the installed app with a debugging port:
+bun run profile:load -- --attach <port> --seconds 60
+```
+
+- Compare builds on the replay, alternating them. Live agents step as fast as
+  the machine lets them, so two live windows never carry the same load.
+- `--cpu-throttle 4` shows more tasks to attribute. Its renderer CPU includes
+  the thread that slows the page, so read CPU from an unthrottled run.
+- Attribution needs `--sampler` with a `build:web:diag` build in `--dist`.
+- `--attach` clicks, sends and reloads nothing. It adds two trace categories
+  and one animation-frame counter for the window, and removes them.
+- `--turns 2` starts a turn in another idle session every two seconds and
+  reports how long its status takes to show. Steady text alone never moves the
+  sidebar, so run both.
+- A run that warns that lists or sessions were read again is not a steady
+  state: the app was still loading or recovering. Discard it. With 13,000
+  sessions, allow about 110 seconds before the window (`--settle`).
+- Look at `screen.png`. The page has to pass the start-up cover before the
+  window starts, because a covered page paints far less.
 
 ## profile:animation
 
@@ -1720,6 +1756,11 @@ The measurement rules are in `.agents/skills/performance-engineering/SKILL.md`, 
 | `metrics.mjs` | Metric derivations shared by the profilers: growth rates, percentiles, long-task, frame-budget, windowed longest-task, trace-event and per-thread summaries. |
 | `process-cpu.mjs` | CPU per process from cumulative counters: Chrome through browser-level `SystemInfo`, the server and its OpenCode child through `ps`. Context switches (wakes) and idle wakeups per process from macOS `top`, read around the measured window. Unresolved processes are reported as missing, never as zero. |
 | `fixture-provider.mjs` | Deterministic OpenAI-compatible provider: one fixed document at a rate chosen by model name. A prompt from `fixture-conversations.mjs` gets that conversation's scripted answer instead. |
+| `load-agents.mjs` | Keeps lead sessions with subagents working against the fixture provider until stopped. |
+| `load-capture.mjs` | Records a stand's event stream and status reads. |
+| `load-replay.mjs` | Replays that recording, and starts and ends extra turns. |
+| `dist-proxy.mjs` | Serves one build in front of a running stand, with the replay. |
+| `load-analysis.mjs` | Long tasks and their causes from a `profile:load` trace. |
 | `fixture-conversations.mjs` | Scripted conversations keyed by prompt, with tool steps OpenCode runs for real, and the scratch project files they edit. `scripts/design/shots.mjs` seeds its sessions from them; no perf scenario sends these prompts. |
 | `seed-long-session.mjs` | Builds a long session (default 120 turns) through the `openchamber session` CLI and the fixture provider's seeding models. |
 | `aggregate-runs.mjs` | Median, p95, min and max per metric over repeated single-run captures, excluding runs whose validity flags say they measured nothing. |

@@ -102,6 +102,7 @@
     "profile:toggle": "node scripts/profile-toggle.mjs",
     "profile:ios": "node scripts/profile-ios.mjs",
     "profile:serve": "node scripts/perf/isolated-server.mjs",
+    "profile:load": "node scripts/profile-load.mjs",
     "profile:analyze": "node scripts/perf/analyze-run.mjs",
     "verify": "node scripts/verify/run.mjs"
   },

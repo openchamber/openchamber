@@ -63,6 +63,7 @@ const FIXTURE_UNICODE_RATES = [300, 1200]
 const FIXTURE_SEED_RATE = 20000
 const FIXTURE_THINK_SECONDS = [30]
 const FIXTURE_AGENT_STEPS = [20, 40]
+const FIXTURE_LOAD_CHILDREN = [3, 6]
 const FIXTURE_AGENT_PARALLEL = [{ calls: 100, parallel: 5 }]
 // The seeding rate grows agentic history quickly (`profile:session --grow`).
 const FIXTURE_AGENT_RATES = [300, FIXTURE_SEED_RATE]
@@ -308,6 +309,61 @@ const FIXTURE_SHOWCASE_DOCUMENT = [
   "",
 ].join("\n")
 
+// The tools a working agent cycles through: reads, searches, a shell command
+// that prints while it runs, and a write that changes the working tree.
+const LOAD_AGENT_READ = (step) => ({ name: "read", arguments: { path: AGENT_READ_FILES[step % AGENT_READ_FILES.length], offset: 1 + (step * 37) % 900, limit: 60 } })
+const LOAD_AGENT_GLOB = (step) => ({ name: "glob", arguments: { pattern: AGENT_GLOBS[step % AGENT_GLOBS.length] } })
+const LOAD_AGENT_TOOLS = [
+  LOAD_AGENT_READ,
+  (step) => ({ name: "shell", arguments: { command: `for i in 1 2 3 4; do echo "check ${step}.$i of the module graph"; sleep 0.4; done` } }),
+  LOAD_AGENT_GLOB,
+  LOAD_AGENT_READ,
+  (step) => ({ name: "write", arguments: { path: `perf-load/${step % 5}.ts`, content: agentReadFileContent(`load-${step}`).slice(0, 1600) } }),
+  LOAD_AGENT_READ,
+  LOAD_AGENT_GLOB,
+]
+const LOAD_AGENT_THOUGHT = (step) => `Step ${step}. The last result narrows this down: the owner of the entry is resolved twice, once for the row and once for the group above it. I will look at the caller next and compare both paths before changing anything.\n\n${"The group reads the same record through another key, so a change to one never reaches the other. ".repeat(1 + step % 4)}`
+const LOAD_AGENT_TEXT = (step) => `The caller in step ${step} passes the group key, so the cache misses on every row.\n\n${"- the row asks by id, the group asks by its own key, and neither sees the other's answer\n".repeat(2 + step % 5)}\nChecking the next file.\n\n`
+
+// How many steps a turn takes before it answers. Varied by the prompt's length
+// so that forty agents do not finish together.
+const loadTurnSteps = (prompt, children) => {
+  if (prompt.includes("<background-result")) return 12
+  return children > 0 ? 400 : 60 + (prompt.length * 17) % 60
+}
+
+/**
+ * `load-agent-*` models hold a background agent working for minutes: every
+ * step thinks, says a few lines and calls one tool. `load-lead-<n>` first
+ * starts that many subagents on `load-agent-300cps`, then works the same way.
+ */
+const planLoadAgent = (model, messages, lastPrompt, toolResults) => {
+  const match = /load-(?:agent|lead-(\d+))-(\d+)cps/.exec(String(model ?? ""))
+  if (!match) return null
+  const prompt = fixtureMessageText(messages[lastPrompt]?.content)
+  const children = prompt.includes("<background-result") ? 0 : Number(match[1] ?? 0)
+  const base = { delayMs: 400 + (toolResults * 389) % 1700, charactersPerSecond: Number(match[2]) }
+  if (children > 0 && toolResults === 0) {
+    return {
+      ...base,
+      text: `Handing ${children} parts to subagents.\n\n`,
+      toolCalls: Array.from({ length: children }, (_, index) => ({
+        id: `call_fixture_child_${index + 1}`,
+        name: "subagent",
+        arguments: { agent: "general", description: `Audit part ${index + 1} of the graph`, prompt: `Audit part ${index + 1}${" of the graph".repeat(index)}.`, model: `perf/load-agent-${match[2]}cps` },
+      })),
+    }
+  }
+  const step = toolResults + 1
+  if (step > loadTurnSteps(prompt, children)) return { ...base, text: SECTION(1), toolCalls: [] }
+  return {
+    ...base,
+    reasoning: LOAD_AGENT_THOUGHT(step),
+    text: LOAD_AGENT_TEXT(step),
+    toolCalls: [{ id: `call_fixture_${step}`, ...LOAD_AGENT_TOOLS[step % LOAD_AGENT_TOOLS.length](step) }],
+  }
+}
+
 const parseModel = (model) => {
   const think = /think-(\d+)s/.exec(String(model ?? ""))
   if (think) return { delayMs: Number(think[1]) * 1000, charactersPerSecond: 1200, document: THINK_ANSWER, toolSteps: 0 }
@@ -346,6 +402,8 @@ const planResponse = (model, body) => {
   const { delayMs, charactersPerSecond, document, toolSteps, reads, parallel = 1 } = parseModel(model)
   const lastPrompt = messages.findLastIndex((message) => message?.role === "user")
   const toolResults = messages.slice(lastPrompt + 1).filter((message) => message?.role === "tool").length
+  const loadAgent = planLoadAgent(model, messages, lastPrompt, toolResults)
+  if (loadAgent) return loadAgent
   if (toolSteps > 0 && toolResults < toolSteps) {
     const calls = Array.from({ length: Math.min(parallel, toolSteps - toolResults) }, (_, offset) => {
       const call = toolResults + offset
@@ -510,6 +568,8 @@ export const fixtureProviderConfig = (port) => ({
           { name: `Fixture agent, ${calls} tool calls ${parallel} at a time, then ${rate} characters/s`, tool_call: true },
         ])),
         ["agent-20tools-wait3000ms-300cps", { name: "Fixture agent, 20 tool calls, 3 s to each step's first token, then 300 characters/s", tool_call: true }],
+        ["load-agent-300cps", { name: "Fixture agent that works until stopped, 300 characters/s", tool_call: true }],
+        ...FIXTURE_LOAD_CHILDREN.map((children) => [`load-lead-${children}-300cps`, { name: `Fixture lead with ${children} subagents, works until stopped`, tool_call: true }]),
         // OpenCode gives `patch` instead of `edit` and `write` to models named
         // `gpt-*`; this one exists so a scripted turn can call `patch`.
         ["gpt-5-scripted", { name: "Fixture GPT-style model, patch tool", tool_call: true }],
