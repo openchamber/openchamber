@@ -170,6 +170,51 @@ esac
                               env={**os.environ, "HOME": str(self.home), "NSH_LOOP_SSH": str(self.ssh), "TMPDIR": str(self.home), "COPYFILE_DISABLE": "1"})
         return done, [line.split("worker.py ")[1] for line in self.log.read_text().splitlines()]
 
+    def test_what_a_landing_refuses_for_its_text_is_said_before_anything_else(self):
+        """With the real rules, on a Mac that has them."""
+        modules = next((folder for name in ("openchamber-nsh", "openchamber") if (folder := Path.home() / "projects" / name / "node_modules")
+                        if (folder / ".bin/oxlint").exists()), None)
+        if not modules or not shutil.which("node"):
+            self.skipTest("no oxlint here")
+        root, top = self.home / "some-copy", LOOP.parents[2]
+        for path in ("scripts", "tools/oxlint"):
+            shutil.copytree(top / path, root / path)
+        for path in ("package.json", "oxlint.anti-slop.config.ts", "tools/nsh-lab/loop/texts.mjs"):
+            (root / path).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(top / path, root / path)
+        file = root / "packages/nsh/src/a.ts"
+        file.parent.mkdir(parents=True)
+        file.write_text("// An old one stays.\nexport const a = 1;\n")
+        self.git(root, "add", "-A")
+        self.git(root, "commit", "-qm", "rules")
+        self.git(root, "update-ref", "refs/remotes/origin/port/nsh", "HEAD")
+        (self.home / "projects/openchamber").mkdir(parents=True)
+        (self.home / "projects/openchamber/node_modules").symlink_to(modules)
+        file.write_text(file.read_text() + "export const b = 2;\n")
+        done, asked = self.loop("some-copy", "lint")
+        self.assertTrue(asked, "nothing is wrong, so the server looks at the rest")
+        self.assertNotIn("REFUSE", done.stdout.upper())
+        file.write_text(file.read_text() + "// A new one.\nexport const c = 3;\n")
+        done, asked = self.loop("some-copy", "lint")
+        self.assertEqual((done.returncode, asked), (10, []), done.stdout + done.stderr)
+        self.assertIn("packages/nsh/src/a.ts:4  // A new one.", done.stdout)
+        self.assertNotIn("An old one", done.stdout)
+        done, asked = self.loop("some-copy", "types", "--on", "server")
+        self.assertIn("A LANDING WILL REFUSE THIS TEXT", done.stdout)
+        self.assertTrue(asked, "the command itself goes on")
+        rules = root / "oxlint.anti-slop.config.ts"
+        file.write_text("// An old one stays.\nexport const a = 1;\nexport const b = 2;\n")
+        with_rule = rules.read_text()
+        rules.write_text(with_rule.replace('"openchamber/no-comments": "error"', '"openchamber/no-comments": "off"'))
+        self.git(root, "commit", "-qam", "without the rule")
+        self.git(root, "update-ref", "refs/remotes/origin/port/nsh", "HEAD")
+        rules.write_text(with_rule)
+        file.write_text(file.read_text() + "export const c = 3;\n")
+        done, asked = self.loop("some-copy", "lint")
+        self.assertTrue(asked, "a new rule does not find what was there before: " + done.stdout)
+        file.write_text("".join(f"export const n{line} = {line};\n" for line in range(801)))
+        self.assertIn("801 lines, over the limit of 800", self.loop("some-copy", "lint")[0].stdout)
+
     def test_an_own_pair_says_so_first_and_leaves_no_receipt(self):
         done, asked = self.loop("some-copy", "--own-kit", "pair", "look.mjs")
         self.assertEqual(done.returncode, 0, done.stderr)

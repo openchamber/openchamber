@@ -27,6 +27,7 @@ Run it inside a landing copy (`land copy NAME`). Every command first sends what 
 """
 
 import argparse
+import atexit
 import contextlib
 import fcntl
 import gzip
@@ -43,6 +44,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 import uuid
 
@@ -55,6 +57,7 @@ MOVED = 93
 KILLED = 3  # The worker took the command down for memory.
 STOPPED = 12  # The server of the pages stopped by itself.
 UNBUILT = 13  # The page did not build.
+FOUND = 10  # A check found something in the change, as in worker.py.
 TAKEN = 96  # The command waited on the build server until the second machine had room for it.
 # What a new React reading may write in the checkout.
 REFERENCES = re.compile(r"packages/nsh/(tools/test-layouts/react\.jsonl\.xz|units/[a-z0-9-]+/react\.(dark|light)\.(layout\.json|png))")
@@ -690,6 +693,8 @@ def main():
         if come_back(root) and verb == "view" and (code := send(name, root, ["show"])):
             sys.exit(code)
     # A held clock hides how long the app took for a frame, so what it finds stands beside the receipt and never for it.
+    if verb in ("test", "types", "pair") and not timing and not ASIDE and "NSH_LAND_FINISH" not in os.environ:
+        tell_early(root, own)
     receipt, held, profile = None, "--held" in arguments, verb == "pair" and "--profile" in arguments
     if profile:
         if held:
@@ -867,6 +872,56 @@ def probe(name, root, caller, arguments, own):
     return code
 
 
+TEXTS = "tools/nsh-lab/loop/texts.mjs"
+# The lead's checkouts: a landing copy has no node_modules of its own.
+MODULES = [Path.home() / "projects" / name / "node_modules" for name in ("openchamber-nsh", "openchamber")]
+
+
+def texts(root, tree, own=False):
+    """texts.mjs on its way for this tree, or None if this Mac cannot run it."""
+    code = own and (root / TEXTS).is_file() and (root / TEXTS).read_text() or git("show", f"refs/remotes/origin/port/nsh:{TEXTS}", check=False)
+    # Not `base_of`, which can ask the server.
+    base, modules, node = git("merge-base", "HEAD", "refs/remotes/origin/port/nsh", check=False), next((folder for folder in MODULES if (folder / ".bin/oxlint").exists()), None), shutil.which("node")
+    # What a merge of main brings is not the author's, and the queue compares it in another way.
+    if not (code and modules and node and base) or git("rev-list", "--merges", "-1", f"{base}..HEAD") or git("rev-parse", "-q", "--verify", "MERGE_HEAD", check=False):
+        return None
+    return subprocess.Popen([node, "--input-type=module", "-e", code, "--", str(modules), base, tree], cwd=root, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+
+
+def found_in(checking):
+    """What texts.mjs found, or nothing. It has a minute, and whatever goes wrong with it is left to the server."""
+    try:
+        said = checking.communicate(timeout=60)[0]
+    except subprocess.TimeoutExpired:
+        checking.terminate()  # It deletes its folder.
+        return ""
+    return said.rstrip() if checking.returncode == FOUND else ""
+
+
+def tell_early(root, own):
+    """Beside a command that takes minutes: what a landing would refuse for the text alone. Said at once and once more at the end,
+    because many read only the last lines."""
+    if not (checking := texts(root, tree_now(), own)):
+        return
+    told = []
+
+    def tell():
+        if said := found_in(checking):
+            told.append(f"A LANDING WILL REFUSE THIS TEXT, whatever comes of this command:\n{said}")
+            print(told[0], flush=True)
+    thread = threading.Thread(target=tell, daemon=True)
+    thread.start()
+
+    def again():
+        if told:
+            print(told[0], flush=True)
+        else:  # A command that ended at once.
+            thread.join(5)
+            if checking.poll() is None:
+                checking.terminate()
+    atexit.register(again)
+
+
 def gate(verb, name, root, tree, own, where):
     """`land submit` asks for exactly the tree it hands over. What passed once is not checked again. The types are most of it and
     may be compared on the second machine. The rest compares with the landing's Git, which only the build server has."""
@@ -874,6 +929,9 @@ def gate(verb, name, root, tree, own, where):
     if not own and passed.exists():
         print("This tree already passed its own checks")
         return
+    if (checking := texts(root, tree, own)) and (said := found_in(checking)):
+        print(f"{said}\nFAILED before anything was sent to the server. A landing refuses this. The rest was not checked yet", flush=True)
+        sys.exit(FOUND)
     if not own and not ASIDE:
         come_back(root, moves=False)  # `land submit` asks for the tree it holds, so nothing may move here. The round checks it then.
 
