@@ -198,7 +198,7 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
     machine.sections.some((section) => section.kind === 'custom' && section.grouping === 'time'
       && !machine.hiddenSections.includes(section.id) && sidebarSectionReadsActivity(section.filter))
   ));
-  const { shown: latest, released } = useSessionProjectCollection({
+  const latest = useSessionProjectCollection({
     knownDirectories: topology.knownDirectories, isVSCode: topology.isVSCode, showOtherMachines, isVisible: true,
     searchActive: view.isVisible && view.hasSessionSearchQuery, projectSortOrder: view.projectSortOrder, machineFiltersByActivity,
   });
@@ -316,18 +316,18 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
   const supportsSingleProjectMode = !topology.isVSCode && !isCapacitorApp();
   const singleProjectMode = supportsSingleProjectMode && projectDisplayMode === 'single' && !timeGrouping;
   const keepWorkInPlace = topology.isVSCode || keepWorkInPlaceSetting;
-  const runIndex = React.useMemo(() => buildMultiRunIndex(
+  const latestRunIndex = React.useMemo(() => buildMultiRunIndex(
     latest.rootSessions,
     (session) => normalizePath(topology.worktreeMetadata.get(session.id)?.projectDirectory ?? session.directory ?? null),
   ), [latest.rootSessions, topology.worktreeMetadata]);
   const runMembershipRef = React.useRef<{ signature: string; map: ReadonlyMap<string, string> } | null>(null);
   const runKeyBySessionId = React.useMemo(() => {
-    const signature = Array.from(runIndex.runKeyBySessionId, ([id, key]) => `${id}\u0000${key}`).sort().join('\u0001');
+    const signature = Array.from(latestRunIndex.runKeyBySessionId, ([id, key]) => `${id}\u0000${key}`).sort().join('\u0001');
     if (runMembershipRef.current?.signature !== signature) {
-      runMembershipRef.current = { signature, map: runIndex.runKeyBySessionId };
+      runMembershipRef.current = { signature, map: latestRunIndex.runKeyBySessionId };
     }
     return runMembershipRef.current.map;
-  }, [runIndex]);
+  }, [latestRunIndex]);
   const [editingId, setEditingId] = React.useState<string | null>(null);
   const [editingRowKey, setEditingRowKey] = React.useState<string | null>(null);
   const [editTitle, setEditTitle] = React.useState('');
@@ -386,9 +386,9 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
     childrenMap: latest.childrenMap,
   });
   // Each step below draws from one moment: rows never mix a new order with old projects.
-  const { shown: indexed, released: indexing } = useAfterChatPaint({
-    collection: latest, ownership: latestOwnership, ...latestChats, ...latestSections,
-  }, released, 2);
+  const indexed = useAfterChatPaint({
+    collection: latest, ownership: latestOwnership, ...latestChats, ...latestSections, runIndex: latestRunIndex,
+  }, 2);
   const sessionRows = useSessionDisplayStore((state) => !state.groupWorktreeSessions);
   const latestWorkIndex = React.useMemo(() => buildSidebarWorkIndex(indexed.projectSections, sessionRows), [indexed.projectSections, sessionRows]);
   const latestWorktreeArchive = React.useMemo(() => buildWorktreeArchiveAnchors({
@@ -403,9 +403,9 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
     () => buildSessionRootIndex(indexed.collection.rootSessions, indexed.collection.childrenMap),
     [indexed.collection.childrenMap, indexed.collection.rootSessions],
   );
-  const { shown: picked, released: picking } = useAfterChatPaint({
+  const picked = useAfterChatPaint({
     ...indexed, workIndex: latestWorkIndex, worktreeArchive: latestWorktreeArchive, sessionRootIndex: latestSessionRootIndex,
-  }, indexing, 3);
+  }, 3);
 
   const onSearchMatchCountChange = view.onSearchMatchCountChange;
   React.useEffect(() => () => onSearchMatchCountChange(0), [onSearchMatchCountChange]);
@@ -496,7 +496,7 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
   const showWork = listedSections.some((section) => section.kind === 'work');
   const customTimeSections = listedSections.some((section) => section.kind === 'custom' && section.section.grouping === 'time');
   const customPinSections = listedSections.some((section) => section.kind === 'custom' && section.section.grouping === 'time' && section.section.filter.pins.length > 0);
-  const { shown: { liveFacts } } = useAfterChatPaint({ liveFacts: useSidebarLiveFacts(view.isVisible && listedSections.some((section) => (
+  const { liveFacts } = useAfterChatPaint({ liveFacts: useSidebarLiveFacts(view.isVisible && listedSections.some((section) => (
     section.kind === 'custom' && section.section.grouping === 'time' && sidebarSectionReadsLiveState(section.section.filter)
   ))) });
   const { planSessionIds, planKnownProjectIds, machinePlans } = useSidebarSectionPlans(view.isVisible, listedSections, topology.projects);
@@ -619,9 +619,9 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
     draftPlacement: latestDraftPlacement,
     orderedSectionsForRender: latestOrderedSectionsForRender,
     sessionOrderIndex: latestSessionOrderIndex,
-  }, picking, 4).shown;
+  }, 4);
   const { collection, ownership, chatGroup, archivedChatGroup, machineChatGroups, projectSections } = rowSource;
-  const { computers, shownMachineChats, workIndex, worktreeArchive, sessionRootIndex, sectionCandidates, folderByMember, membership, isPinnedWork, draftPlacement, orderedSectionsForRender, sessionOrderIndex } = rowSource;
+  const { computers, runIndex, shownMachineChats, workIndex, worktreeArchive, sessionRootIndex, sectionCandidates, folderByMember, membership, isPinnedWork, draftPlacement, orderedSectionsForRender, sessionOrderIndex } = rowSource;
   React.useEffect(() => {
     if (!sectionDraft) return;
     const count = sectionDraft.grouping === 'project'

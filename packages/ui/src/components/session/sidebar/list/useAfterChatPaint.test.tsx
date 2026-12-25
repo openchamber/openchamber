@@ -10,14 +10,14 @@ const useList = create<{ order: string; title: string }>(() => ({ order: 'a', ti
 const drawn: string[] = [];
 
 const Steps = () => {
-  const { shown, released } = useAfterChatPaint({ order: useList((state) => state.order) });
-  const next = useAfterChatPaint({ rows: `rows of ${shown.order}` }, released, 1).shown;
+  const shown = useAfterChatPaint({ order: useList((state) => state.order) });
+  const next = useAfterChatPaint({ rows: `rows of ${shown.order}` }, 1);
   drawn.push(`${shown.order}:${next.rows}`);
   return null;
 };
 
 const List = () => {
-  const { shown } = useAfterChatPaint({ order: useList((state) => state.order), title: useList((state) => state.title) });
+  const shown = useAfterChatPaint({ order: useList((state) => state.order), title: useList((state) => state.title) });
   drawn.push(`${shown.order}:${shown.title}`);
   return null;
 };
@@ -102,4 +102,26 @@ test('changes that keep coming never draw two steps in one frame', async () => {
     const [previousOrder, previousRows] = steps[index - 1].split(':');
     expect(order !== previousOrder && rows !== previousRows).toBe(false);
   }
+});
+
+test('what a held step changes elsewhere waits too, and lets nothing else through', async () => {
+  const seen: string[] = [];
+  const Rows = () => {
+    const shown = useAfterChatPaint({ order: useList((state) => state.order) });
+    const next = useAfterChatPaint({ rows: `rows of ${shown.order}`, index: `index of ${shown.order}` }, 1);
+    const last = useAfterChatPaint({ ...next, side: `side of ${shown.order}` }, 2);
+    seen.push(`${last.rows}, ${last.index}, ${last.side}`);
+    return null;
+  };
+  await act(async () => root.render(<Rows />));
+  const before = seen.at(-1);
+  await act(async () => {
+    noteServerEvents();
+    useList.setState({ order: 'z' });
+  });
+  await act(paint);
+  await act(paint);
+  expect(seen.at(-1)).toBe(before);
+  await act(paint);
+  expect(seen.at(-1)).toBe('rows of z, index of z, side of z');
 });

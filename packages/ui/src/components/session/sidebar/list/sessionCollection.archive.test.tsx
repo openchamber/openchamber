@@ -49,14 +49,14 @@ const session = (id: string, updated: number, archived = false, directory = DIRE
   agent: 'build',
 });
 
-type Collection = ReturnType<typeof useSessionProjectCollection>['shown'];
+type Collection = ReturnType<typeof useSessionProjectCollection>;
 
 let directoryStore: ReturnType<typeof useDirectoryStore> | null = null;
 let collection: Collection | null = null;
 
 const Probe = ({ showOtherMachines }: { showOtherMachines: boolean }) => {
   directoryStore = useDirectoryStore(DIRECTORY, { bootstrap: false });
-  collection = useSessionProjectCollection({ knownDirectories: KNOWN_DIRECTORIES, isVSCode: false, showOtherMachines, isVisible: false, searchActive: false, projectSortOrder: 'manual' }).shown;
+  collection = useSessionProjectCollection({ knownDirectories: KNOWN_DIRECTORIES, isVSCode: false, showOtherMachines, isVisible: false, searchActive: false, projectSortOrder: 'manual' });
   return null;
 };
 

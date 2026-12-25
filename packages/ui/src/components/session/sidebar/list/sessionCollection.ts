@@ -441,7 +441,7 @@ export const useSessionProjectCollection = ({
   const nestedSessionOwners = useSessionUIStore((state) => state.nestedSessionOwners);
   const chatsRootsVersion = React.useSyncExternalStore(subscribeChatsRoot, getChatsRootsVersion, getChatsRootsVersion);
   const readsActivityTime = useSidebarReadsActivityTime(searchActive, projectSortOrder);
-  const { shown: stored, released } = useAfterChatPaint({
+  const stored = useAfterChatPaint({
     activeSessions: useGlobalSessionsStore((state) => state.activeSessions),
     structure: useGlobalSessionsStore((state) => state.structure),
     archivedSessions: useGlobalSessionsStore((state) => state.archivedSessions),
@@ -550,5 +550,5 @@ export const useSessionProjectCollection = ({
     knownDirectories,
     goneArchivedIds,
     goneDirectories,
-  }, released, 1);
+  }, 1);
 };
