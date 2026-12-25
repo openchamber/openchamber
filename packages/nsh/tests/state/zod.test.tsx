@@ -16,6 +16,13 @@ describe("zod schemas", () => {
     expect(person.safeParse({ name: "A" }).success).toBe(false);
   });
 
+  test("keep the schema they were made from only for its description", () => {
+    expect(z.string().trim().min(1)._zod.parent).toBe(undefined);
+    const described = z.string().describe("words").min(4).max(9);
+    expect([described.description, described.optional().description]).toEqual(["words", undefined]);
+    expect(z.toJSONSchema(described)).toEqual({ $schema: "https://json-schema.org/draft/2020-12/schema", type: "string", description: "words", minLength: 4, maxLength: 9 });
+  });
+
   test("parse and describe themselves the same every time a kind is made", () => {
     for (let round = 0; round < 3; round++) {
       const kinds = z.enum(["one", "two"]);

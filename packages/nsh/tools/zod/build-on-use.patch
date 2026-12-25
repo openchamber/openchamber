@@ -82,16 +82,35 @@ diff --git a/v4/core/core.js b/v4/core/core.js
      }
      Object.defineProperty(_, "init", { value: init });
      Object.defineProperty(_, Symbol.hasInstance, {
+diff --git a/v4/core/registries.js b/v4/core/registries.js
+--- a/v4/core/registries.js
++++ b/v4/core/registries.js
+@@ -1,4 +1,5 @@
+ var _a;
++import { DESCRIBED } from "./util.js";
+ export const $output = /*@__PURE__*/ Symbol("ZodOutput");
+ export const $input = /*@__PURE__*/ Symbol("ZodInput");
+ export class $ZodRegistry {
+@@ -9,6 +10,7 @@
+     add(schema, ..._meta) {
+         const meta = _meta[0];
+         this._map.set(schema, meta);
++        DESCRIBED.add(schema);
+         if (meta && typeof meta === "object" && "id" in meta) {
+             this._idmap.set(meta.id, schema);
+         }
 diff --git a/v4/core/util.js b/v4/core/util.js
 --- a/v4/core/util.js
 +++ b/v4/core/util.js
-@@ -330,12 +330,32 @@ export function escapeRegex(str) {
+@@ -330,12 +330,34 @@ export function escapeRegex(str) {
      return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
  }
  // zod-specific utils
 +/** The definition of a schema that is not built yet, and the schema it was cloned from. */
 +export const PENDING = /* @__PURE__*/ Symbol("zod_pending");
 +export const PARENT = /* @__PURE__*/ Symbol("zod_parent");
++/** Schemas with an entry in a registry. */
++export const DESCRIBED = /* @__PURE__*/ new WeakSet();
  export function clone(inst, def, params) {
 -    const cl = new inst._zod.constr(def ?? inst._zod.def);
 -    if (!def || params?.parent)
@@ -99,7 +118,7 @@ diff --git a/v4/core/util.js b/v4/core/util.js
 +    const pending = inst[PENDING];
 +    const Constr = pending ? Object.getPrototypeOf(inst).constructor : inst._zod.constr;
 +    const cl = new Constr(def ?? pending ?? inst._zod.def);
-+    if (!def || params?.parent) {
++    if ((!def || params?.parent) && (DESCRIBED.has(inst) || (pending ? inst[PARENT] : inst._zod.parent))) {
 +        if (cl[PENDING])
 +            cl[PARENT] = inst;
 +        else

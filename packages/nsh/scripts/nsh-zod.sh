@@ -10,7 +10,7 @@ patch="$package/tools/zod/build-on-use.patch"
 out="$package/.nsh/zod"
 
 [ -f "$installed/package.json" ] || { echo "run bun install at the repository root: zod is missing" >&2; exit 1; }
-stamp="$(cat "$0" "$patch" "$installed/package.json" "$installed/v4/core/core.js" "$installed/v4/core/util.js" "$installed/v4/core/schemas.js" | cksum)"
+stamp="$(cat "$0" "$patch" "$installed/package.json" "$installed/v4/core/core.js" "$installed/v4/core/util.js" "$installed/v4/core/registries.js" "$installed/v4/core/schemas.js" | cksum)"
 [ "$(cat "$out/.stamp" 2>/dev/null || true)" != "$stamp" ] || exit 0
 
 mkdir -p "$package/.nsh"
