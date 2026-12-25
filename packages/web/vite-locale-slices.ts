@@ -1,11 +1,11 @@
-import { parseAst, type Plugin, type Rollup } from 'vite';
+import { parseAst, type Plugin } from 'vite';
 
 
 const LOCALE_DICTIONARY = /[\\/]i18n[\\/]messages[\\/]([A-Za-z]{2}(?:-[A-Za-z]{2})?)(?:\.settings)?\.ts$/;
 const FEATURE_FILE = /[\\/]i18n[\\/]messages[\\/][^\\/]+\.i18n\.ts$/;
 const QUERY = '?i18n-locale=';
 
-type Program = Rollup.ProgramNode;
+type Program = ReturnType<typeof parseAst>;
 type Span = { start: number; end: number };
 
 const exportedObject = (program: Program) => {
