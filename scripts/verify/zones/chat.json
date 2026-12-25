@@ -2609,6 +2609,7 @@
               "  });",
               "} };"
             ]},
+            {"do": "folder.trust"},
             {"do": "session.send", "session": "s", "prompt": "Return the verification attachments."},
             {"do": "open", "session": "s"},
             {"do": "see", "on": "chat.answer", "text": "The verification attachments are ready.", "timeout": 90},
@@ -2662,6 +2663,7 @@
               "  });",
               "} };"
             ]},
+            {"do": "folder.trust"},
             {"do": "session.send", "session": "s", "prompt": "Return the verification attachments."},
             {"do": "open", "session": "s"},
             {"do": "see", "on": "chat.answer", "text": "The verification attachments are ready.", "timeout": 90},
@@ -3009,6 +3011,7 @@
               "  }, { providerID: 'perf' });",
               "} };"
             ]},
+            {"do": "folder.trust"},
             {"do": "session.create", "as": "s", "title": "Long provider error"},
             {"do": "open", "session": "s"},
             {"do": "session.send", "session": "s", "prompt": "Validate the sample report.", "wait": false},
@@ -3128,6 +3131,7 @@
               "  });",
               "} };"
             ]},
+            {"do": "folder.trust"},
             {"do": "session.create", "as": "s", "title": "Tool attachment tooltip"},
             {"do": "session.send", "session": "s", "prompt": "Write the verify notes file."},
             {"do": "open", "session": "s"},
