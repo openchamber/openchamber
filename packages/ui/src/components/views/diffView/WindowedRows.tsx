@@ -67,9 +67,14 @@ export function WindowedRows({ rowKeys, keptKeys, initialRows, observeRow, gapCl
     const steps = React.useMemo(() => stepsNear(shownNear, indexOf), [indexOf, shownNear]);
     const kept = React.useMemo(() => {
         const indexes = new Set<number>();
-        for (const keys of [keptKeys, held]) for (const key of keys) {
+        for (const key of keptKeys) {
             const index = indexOf.get(key);
             if (index !== undefined) indexes.add(index);
+        }
+        for (const key of held) {
+            const index = indexOf.get(key);
+            if (index === undefined) continue;
+            for (const near of [index - 1, index, index + 1]) if (near >= 0 && near < indexOf.size) indexes.add(near);
         }
         return [...indexes].sort((a, b) => a - b);
     }, [held, indexOf, keptKeys]);

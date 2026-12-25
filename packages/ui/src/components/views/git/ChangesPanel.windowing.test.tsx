@@ -5,7 +5,7 @@ import { Window } from 'happy-dom';
 const ROWS = 300;
 const VIEWPORT_PX = 800;
 
-test('a long change list mounts the rows near its viewport and keeps the focused one', async () => {
+test('a long change list mounts the rows near its viewport and keeps the focused one with its neighbors', async () => {
   const dom = new Window({ url: 'http://localhost' });
   dom.happyDOM.setWindowSize({ width: 1280, height: VIEWPORT_PX });
   const originals = new Map<string, PropertyDescriptor | undefined>();
@@ -59,6 +59,9 @@ test('a long change list mounts the rows near its viewport and keeps the focused
     expect(row(200)).not.toBeNull();
     expect(row(5)).toBeNull();
     expect(row(3)).toBe(focused);
+    expect(row(1)).toBeNull();
+    expect(row(2)).not.toBeNull();
+    expect(row(4)).not.toBeNull();
     expect(document.activeElement).toBe(focused);
     await act(async () => root.unmount());
   } finally {

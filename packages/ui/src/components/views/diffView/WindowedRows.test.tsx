@@ -22,7 +22,7 @@ const withDom = async (run: () => Promise<void>) => {
   }
 };
 
-test('far rows leave the list, kept and held rows stay with their state when files are added above', () => withDom(async () => {
+test('far rows leave the list, kept and held rows stay with their state, a held one with its neighbors, when files are added above', () => withDom(async () => {
   const { createRoot } = await import('react-dom/client');
   const { useWindowedRow } = await import('./useWindowedRow');
   const { WindowedRows } = await import('./WindowedRows');
@@ -67,6 +67,8 @@ test('far rows leave the list, kept and held rows stay with their state when fil
   for (const name of keys.slice(0, 50)) await report(row(name), false);
   expect(row('file-0')).toBeNull();
   expect(row('file-3')).toBe(drafted);
+  const names = [...host.querySelectorAll('[data-row]')].map((node) => node.getAttribute('data-row'));
+  expect(names.slice(0, 4)).toEqual(['file-2', 'file-3', 'file-4', 'file-500']);
   expect(covered()).toBe(1000);
 
   await render([...Array.from({ length: 30 }, (_, index) => `added-${index}`), ...keys], ['file-500']);

@@ -550,7 +550,8 @@ can drift from the computed total height before measurement. The offset is
 with about 45 rows Chromium spent 8 to 10 ms per frame of a panel animation
 assigning layers, 3 ms with `top` (2026-12-25). Row heights are remembered per
 kind, so a remounted list restores its offset over real heights, and a focused
-row stays mounted. A hidden panel reports a zero height, which the virtualizer
+row stays mounted with the rows before and after it, so Tab reaches the next
+file after the list was scrolled away. A hidden panel reports a zero height, which the virtualizer
 ignores, or every row would unmount on close. A row that is mounted again keeps
 its known height without a read: the resize observer reports every row it starts
 to observe before that frame paints (`useChangeRowVirtualizer`). Tree actions
@@ -618,7 +619,7 @@ the accessibility tree over all of them on every toggle of the panel: 41 to
 replaces each far run of up to 25 collapsed rows with one empty block of the
 same height, in the working list and in the comparison accordion. Expanded,
 focused and pressed rows, and rows whose entry holds a comment, an open editor
-or expanded context, always stay. Every jump to a file expands it first, so its
+or expanded context, always stay, each with its neighbors for Tab. Every jump to a file expands it first, so its
 row is there to scroll to. Rows stay flat keyed siblings: wrapping them in
 blocks would remount a row, and lose its comment, when a file added above moved
 it to another block. The standalone `DiffView` keeps its light row per file,

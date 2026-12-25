@@ -26,8 +26,9 @@ export const useChangeRowVirtualizer = <Row extends { key: string }>({ rows, kin
   );
   const extractRange = React.useCallback((range: Range) => {
     const indexes = defaultRangeExtractor(range);
-    if (focusedRowIndex < 0 || indexes.includes(focusedRowIndex)) return indexes;
-    return [...indexes, focusedRowIndex].sort((a, b) => a - b);
+    if (focusedRowIndex < 0) return indexes;
+    const kept = [focusedRowIndex - 1, focusedRowIndex, focusedRowIndex + 1].filter((index) => index >= 0 && index < range.count);
+    return [...new Set([...indexes, ...kept])].sort((a, b) => a - b);
   }, [focusedRowIndex]);
   const rowVirtualizer = useVirtualizer<HTMLElement, HTMLElement>({
     count: rows.length,
