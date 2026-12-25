@@ -187,7 +187,7 @@ export const AgentsSidebar: React.FC<AgentsSidebarProps> = ({ onItemSelect }) =>
     const extAgent = agent as AgentWithExtras & { scope?: AgentScope };
     const envelope = await fetchAgentEntity(agent.name, settingsDirectory);
     if (!envelope) {
-      toast.error(t('settings.agents.sidebar.toast.renameFailed'));
+      toast.error(t('settings.agents.page.state.loadFailed'));
       return;
     }
     const body = envelope.config.request?.body;
@@ -245,10 +245,11 @@ export const AgentsSidebar: React.FC<AgentsSidebarProps> = ({ onItemSelect }) =>
       ...renameEnvelope.config,
       name: sanitizedName,
       scope: renameEnvelope.scope ?? renameExt.scope,
+      mode: renameEnvelope.config.mode ?? renameExt.mode,
     }, settingsDirectory);
 
     if (createResult.ok) {
-      const deleteResult = await deleteAgent(renameDialogAgent.name, renameExt.scope, settingsDirectory);
+      const deleteResult = await deleteAgent(renameDialogAgent.name, renameExt.scope, settingsDirectory).catch(() => ({ ok: false }));
       if (deleteResult.ok) {
         toast.success(t('settings.agents.sidebar.toast.agentRenamed', { name: sanitizedName }));
         setSelectedAgent(sanitizedName);
