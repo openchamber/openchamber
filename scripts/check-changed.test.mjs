@@ -7,7 +7,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { parse } from 'yaml';
 
-import { findOversizedGrowth, findRatchetViolations, parseOxlintReport, parseRenames, withKnipSnapshot } from './check-changed.mjs';
+import { findOversizedGrowth, findRatchetViolations, parseOxlintReport, parseRenames, summarizeUiWarnings, withKnipSnapshot } from './check-changed.mjs';
 import { resolveBunExecutable } from './lib/bun-executable.mjs';
 
 const counts = (entries) => new Map(entries.map(([file, rule, count]) => [`${file}\0${rule}`, count]));
@@ -57,7 +57,7 @@ test('both lint commands report findings when bare Bun commands cannot run', { s
     const tools = path.join(repo, 'node_modules/.bin');
     const bun = path.join(root, 'bun');
     symlinkSync(execFileSync(resolveBunExecutable(), ['-p', 'process.execPath'], { encoding: 'utf8' }).trim(), bun);
-    for (const file of ['check-changed.mjs', 'anti-slop.mjs', 'lib/bun-executable.mjs', 'lib/fast-gate.mjs', 'lib/batch-claims.mjs']) {
+    for (const file of ['check-changed.mjs', 'anti-slop.mjs', 'lib/bun-executable.mjs', 'lib/batch-claims.mjs']) {
       const target = path.join(root, 'scripts', file);
       mkdirSync(path.dirname(target), { recursive: true });
       cpSync(path.join(repo, 'scripts', file), target);
@@ -100,7 +100,7 @@ test('manual triage verification checks the candidate delta and fails without a 
     const repo = path.resolve(import.meta.dirname, '..');
     const workflow = parse(readFileSync(path.join(repo, '.github/workflows/oc-review.yml'), 'utf8'));
     const runGate = workflow.jobs['changed-gate'].steps.find(({ name }) => name === 'Ratchet and file size').run;
-    for (const file of ['check-changed.mjs', 'lib/bun-executable.mjs', 'lib/fast-gate.mjs', 'lib/batch-claims.mjs']) {
+    for (const file of ['check-changed.mjs', 'lib/bun-executable.mjs', 'lib/batch-claims.mjs']) {
       const target = path.join(root, 'scripts', file);
       mkdirSync(path.dirname(target), { recursive: true });
       cpSync(path.join(repo, 'scripts', file), target);
@@ -222,6 +222,17 @@ test('an oversized server file may grow when it converts from JavaScript to Type
     'packages/web/server/lib/git/routes.ts', 'packages/web/server/lib/git/service.ts',
     'packages/web/server/lib/git/moved.ts', 'packages/ui/src/big.ts',
   ]);
+});
+
+test('lint warnings outside the change are counted, and those inside it are listed', () => {
+  const warning = (file) => `@openchamber/ui lint: ${file}:1:2: warning rule: text`;
+  const text = ['@openchamber/web lint: Exited with code 0', warning('src/a.ts'), warning('src/b.ts'), warning('src/c.ts'), ''].join('\n');
+  const summary = summarizeUiWarnings(text, ['packages/ui/src/b.ts', 'packages/web/src/a.ts']);
+  assert.match(summary, /web lint: Exited/);
+  assert.match(summary, /src\/b\.ts:1:2/);
+  assert.doesNotMatch(summary, /src\/[ac]\.ts/);
+  assert.match(summary, /2 warning\(s\)/);
+  assert.equal(summarizeUiWarnings('clean\n', []), 'clean\n');
 });
 
 test('Knip keeps package exports and real findings identical beneath .local', () => {

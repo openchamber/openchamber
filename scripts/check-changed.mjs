@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // The pre-commit gate for agent work: type-check, lint, dead code, a ratchet
-// over the files the change touches, and a size limit on them. `--fast` skips
-// dead code, the slow and memory-heavy step, for commits whose full checks run
-// on CI before they land in main.
+// over the files the change touches, and a size limit on them. Dead code runs
+// last, the other steps together. `--fast` skips dead code, for commits whose
+// full checks run on CI before they land in main.
 //
 // The ratcheted rules (`oxlint.anti-slop.config.ts`) have a backlog older than
 // the rules, so a blanket oxlint run is never clean. The ratchet compares the changed files with their versions at the
@@ -23,14 +23,13 @@
 // `--ratchet-only` skips workspace type-check, lint and dead code. Server
 // TypeScript lint and declaration pairs still fail outright in that mode.
 
-import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { execFile, execFileSync, spawn, spawnSync } from 'node:child_process';
 import { constants, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { resolveBunExecutable } from './lib/bun-executable.mjs';
-import { gateCache, lintIncrementally } from './lib/fast-gate.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const OXLINT_CONFIG = path.join(REPO_ROOT, 'oxlint.anti-slop.config.ts');
@@ -202,19 +201,20 @@ export const parseOxlintReport = (stdout) => {
   return JSON.parse(stdout.slice(start)).diagnostics;
 };
 
-const runOxlint = (bun, files, cwd) => {
+const runOxlint = async (bun, files, cwd) => {
   if (files.length === 0) return [];
-  const result = spawnSync(bun, ['x', 'oxlint', '-c', OXLINT_CONFIG, '-f', 'json', ...files], {
-    cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, windowsHide: true,
+  // Findings make oxlint exit with 1, so the report decides, not the status.
+  const { error, stdout, stderr } = await new Promise((resolve) => {
+    execFile(bun, ['x', 'oxlint', '-c', OXLINT_CONFIG, '-f', 'json', ...files], {
+      cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, windowsHide: true,
+    }, (error, stdout, stderr) => resolve({ error, stdout, stderr }));
   });
-  if (result.error) throw result.error;
-  if (!result.stdout) throw new Error(`oxlint produced no report: ${result.stderr?.trim() || result.signal || `exit code ${result.status}`}`);
-  return parseOxlintReport(result.stdout);
+  if (error && !Number.isInteger(error.code)) throw error;
+  if (!stdout) throw new Error(`oxlint produced no report: ${stderr.trim() || `exit code ${error?.code ?? 0}`}`);
+  return parseOxlintReport(stdout);
 };
 
-const checkRatchet = (bun, base, files, renames, deleted) => {
-  const current = countFindings(runOxlint(bun, files, REPO_ROOT), (file) => path.relative(REPO_ROOT, path.resolve(REPO_ROOT, file)));
-
+const checkRatchet = async (bun, base, files, renames, deleted) => {
   const baseDir = mkdtempSync(path.join(tmpdir(), 'oc-check-changed-'));
   try {
     const baseFiles = [];
@@ -227,7 +227,8 @@ const checkRatchet = (bun, base, files, renames, deleted) => {
       writeFileSync(target, content);
       baseFiles.push(target);
     }
-    const baseCounts = countFindings(runOxlint(bun, baseFiles, baseDir), (file) => path.relative(baseDir, path.resolve(baseDir, file)));
+    const count = async (list, dir) => countFindings(await runOxlint(bun, list, dir), (file) => path.relative(dir, path.resolve(dir, file)));
+    const [current, baseCounts] = await Promise.all([count(files, REPO_ROOT), count(baseFiles, baseDir)]);
     return { violations: findRatchetViolations(baseCounts, current), baseSizes };
   } finally {
     rmSync(baseDir, { recursive: true, force: true });
@@ -350,45 +351,52 @@ export function typeCheckEnvironment(fast, platform, env) {
   return { ...env, OPENCHAMBER_FAST_GATE: '1' };
 }
 
-const runStep = (label, command, args, cwd = REPO_ROOT, env = process.env) => {
-  console.log(`\n▶ ${label}`);
-  const result = spawnSync(command, args, { cwd, env, stdio: 'inherit', windowsHide: true });
-  if (result.error) console.error(result.error.message);
-  return result.status === 0;
+// Steps run together and report in turn: output is held until the step's turn
+// comes, then passed on as it arrives, unless the whole text gets summarized.
+const startStep = (label, command, args, { env = process.env, summarize } = {}) => {
+  const child = spawn(command, args, { cwd: REPO_ROOT, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+  let output = [];
+  let live = false;
+  const receive = (data) => { if (live) process.stdout.write(data); else output.push(data); };
+  child.stdout.on('data', receive);
+  child.stderr.on('data', receive);
+  const finished = new Promise((resolve) => {
+    child.once('error', (error) => { receive(`${error.message}\n`); resolve(false); });
+    child.once('close', (code) => resolve(code === 0));
+  });
+  return {
+    label,
+    async report() {
+      console.log(`\n▶ ${label}`);
+      if (summarize) {
+        const passed = await finished;
+        const text = Buffer.concat(output.map((data) => Buffer.from(data))).toString();
+        process.stdout.write(passed ? summarize(text) : text);
+        return passed;
+      }
+      live = true;
+      for (const data of output) process.stdout.write(data);
+      output = [];
+      return finished;
+    },
+  };
 };
 
-function canSplitLint(ui) {
-  const manifest = (dir) => JSON.parse(readFileSync(path.join(dir, 'package.json'), 'utf8'));
-  // Only split the exact scripts we can reproduce. Bun still discovers all
-  // other workspaces, including ones added after this optimization.
-  try {
-    const scripts = manifest(REPO_ROOT).scripts;
-    const pkg = manifest(ui);
-    return scripts.lint === "bun run --filter '*' lint" && !scripts.prelint && !scripts.postlint
-      && pkg.name === '@openchamber/ui' && !pkg.scripts.prelint && !pkg.scripts.postlint
-      && pkg.scripts.lint === 'oxlint -c ../../oxlint.config.ts --report-unused-disable-directives src';
-  } catch {
+/** Lint warnings do not fail the gate: list those in changed files, count the rest. */
+export const summarizeUiWarnings = (text, files) => {
+  const changed = new Set(files);
+  let hidden = 0;
+  const lines = text.split('\n').filter((line) => {
+    const file = /^@openchamber\/ui lint: (src\/.+?):\d+:\d+: warning /.exec(line)?.[1];
+    if (!file || changed.has(`packages/ui/${file}`)) return true;
+    hidden += 1;
     return false;
-  }
-}
-
-async function lint(bun, env) {
-  const cache = env !== process.env && gateCache(REPO_ROOT);
-  const ui = path.join(REPO_ROOT, 'packages/ui');
-  if (!cache || !canSplitLint(ui)) return runStep('lint', bun, ['run', 'lint']);
-  console.log('\n▶ lint');
-  const rest = spawn(bun, ['run', '--filter', '*', '--filter', '!@openchamber/ui', 'lint'],
-    { cwd: REPO_ROOT, env, stdio: 'inherit' });
-  const finished = new Promise((resolve) => {
-    rest.once('error', (error) => { console.error(error.message); resolve(false); });
-    rest.once('exit', (code) => resolve(code === 0));
   });
-  const status = lintIncrementally(cache, REPO_ROOT, ui, bun, path.join(REPO_ROOT, 'oxlint.config.ts'), ['src'], 'ui.json');
-  const passed = status === null ? runStep('UI lint', bun, ['run', '--cwd', ui, 'lint']) : status === 0;
-  return await finished && passed;
-}
+  if (hidden) lines.splice(-1, 0, `${hidden} warning(s) in UI files this change does not touch. \`bun run lint:ui\` lists them.`);
+  return lines.join('\n');
+};
 
-export const runChangedChecks = async ({ queued = false } = {}) => {
+export const runChangedChecks = async () => {
   const argv = process.argv.slice(2);
   const base = readBase(argv);
   const ratchetOnly = argv.includes('--ratchet-only');
@@ -398,20 +406,29 @@ export const runChangedChecks = async ({ queued = false } = {}) => {
   const bun = resolveBunExecutable();
   console.log(`Base ${base.slice(0, 9)}; ${files.length} changed source file(s)${fast ? '; --fast: no dead code' : ''}.`);
 
-  const failed = [];
-  if (!runStep('i18n key parity', bun, ['scripts/check-i18n-keys.mjs'])) failed.push('i18n key parity');
-  if (!ratchetOnly) {
-    const typeEnv = typeCheckEnvironment(fast, process.platform, process.env);
-    if (!runStep('type-check', bun, ['run', 'type-check'], REPO_ROOT, typeEnv)) failed.push('type-check');
-    if (!await lint(bun, typeEnv)) failed.push('lint');
-    if (!fast && !withKnipSnapshot(REPO_ROOT, (cwd) => runStep('dead code', bun, ['run', 'dead-code'], cwd))) failed.push('dead code');
+  const steps = [startStep('i18n key parity', bun, ['scripts/check-i18n-keys.mjs'])];
+  if (ratchetOnly) {
+    steps.push(startStep('server TypeScript lint and declaration pairs', bun, ['run', '--cwd', 'packages/web', 'lint:server']));
+  } else {
+    steps.push(startStep('type-check', bun, ['run', 'type-check'], { env: typeCheckEnvironment(fast, process.platform, process.env) }));
+    steps.push(startStep('lint', process.execPath, ['scripts/lib/gate-lint.mjs'], { summarize: (text) => summarizeUiWarnings(text, files) }));
   }
-  if (ratchetOnly && !runStep('server TypeScript lint and declaration pairs', bun, ['run', '--cwd', 'packages/web', 'lint:server'])) {
-    failed.push('server TypeScript lint and declaration pairs');
+  // Settled so that a ratchet error waits for the steps to report.
+  const ratcheting = Promise.allSettled([checkRatchet(bun, base, files, renames, listDeletedFiles(base))]);
+
+  const failed = [];
+  for (const step of steps) if (!await step.report()) failed.push(step.label);
+  // Alone, because it takes over 4 GB.
+  if (!fast && !ratchetOnly) {
+    console.log('\n▶ dead code');
+    const status = withKnipSnapshot(REPO_ROOT, (cwd) => spawnSync(bun, ['run', 'dead-code'], { cwd, stdio: 'inherit', windowsHide: true }).status);
+    if (status !== 0) failed.push('dead code');
   }
 
   console.log('\n▶ ratchet');
-  const { violations, baseSizes } = checkRatchet(bun, base, files, renames, listDeletedFiles(base));
+  const [ratchet] = await ratcheting;
+  if (ratchet.status === 'rejected') throw ratchet.reason;
+  const { violations, baseSizes } = ratchet.value;
   for (const { rule, base: before, current, files: grown } of violations) {
     console.log(`  ${rule}: ${before} → ${current} (grew in ${grown.join(', ')})`);
   }
@@ -436,7 +453,6 @@ export const runChangedChecks = async ({ queued = false } = {}) => {
 
   if (failed.length > 0) {
     console.log(`\n✗ Failed: ${failed.join(', ')}`);
-    if (!queued) process.exit(1);
     process.exitCode = 1;
     return;
   }

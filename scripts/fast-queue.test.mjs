@@ -41,7 +41,7 @@ function fixture(t, sharedDirectory) {
     fs.rmSync(root, { recursive: true, force: true });
   });
   const put = (name, text) => fs.writeFileSync(path.join(root, name), text);
-  for (const file of ['check-changed.mjs', 'lib/fast-gate.mjs', 'lib/bun-executable.mjs',
+  for (const file of ['check-changed.mjs', 'lib/fast-gate.mjs', 'lib/gate-lint.mjs', 'lib/bun-executable.mjs',
     'lib/fast-queue.mjs', 'lib/mac-check-coordination.mjs']) {
     fs.cpSync(path.join(import.meta.dirname, file), path.join(root, 'scripts', file));
   }

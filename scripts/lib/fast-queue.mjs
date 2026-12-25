@@ -145,5 +145,5 @@ export async function queueFastCheck() {
 
 if (import.meta.main) {
   const { runChangedChecks } = await import('../check-changed.mjs');
-  await runChangedChecks({ queued: true });
+  await runChangedChecks();
 }
