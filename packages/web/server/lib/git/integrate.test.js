@@ -1,3 +1,4 @@
+import { shortenSleep } from '../../../test/short-deadlines.js';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -16,12 +17,6 @@ import {
   integrateWorktreeCommits,
   isIntegrateInProgress,
 } from './service.js';
-
-// The pauses between attempts to finish a held integration are 5 s and longer. Shorter delays stay as they are.
-vi.mock('node:timers/promises', async (load) => {
-  const timers = await load();
-  return { ...timers, setTimeout: (ms, ...rest) => timers.setTimeout(ms >= 5_000 ? ms / 10 : ms, ...rest) };
-});
 
 let root;
 let repo;
@@ -51,6 +46,8 @@ const integrateIntoConflict = async (targetBranch = 'main') => {
 };
 
 beforeEach(() => {
+  // The pauses between attempts to finish a held integration are 5 s and longer. Shorter delays stay as they are.
+  shortenSleep((ms) => (ms >= 5_000 ? ms / 10 : ms));
   root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-integrate-')));
   vi.stubEnv('HOME', root);
   vi.stubEnv('USERPROFILE', root);

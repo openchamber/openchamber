@@ -892,12 +892,10 @@ export function createTerminalRuntime({
     const pending = sessionId === undefined ? undefined : pendingSessionCreates.get(sessionId);
     if (pending) pending.cancelled = true;
     if (!session) {
-      if (!pending) return false;
-      try { await pending.promise; }
-      catch (error) {
+      await pending?.promise?.catch((error) => {
         if (!hasErrorFields(error) || error.message !== 'Terminal session was closed during creation') throw error;
-      }
-      return true;
+      });
+      return Boolean(pending);
     }
     sessions.delete(session.id);
     announceSessionsChanged();

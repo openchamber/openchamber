@@ -1,4 +1,6 @@
-import { vi } from 'vitest';
+import { syncBuiltinESMExports } from 'node:module';
+import timers from 'node:timers/promises';
+import { onTestFinished, vi } from 'vitest';
 
 /** The product's `AbortSignal.timeout(from)` fires after `to` milliseconds instead. Every other timeout keeps its length. */
 export const shortenAbortTimeout = (from: number, to: number) => {
@@ -19,4 +21,15 @@ export const shortenTimer = (from: number, to: number) => {
   const shortened = (callback: (...args: unknown[]) => void, ms?: number, ...args: unknown[]) =>
     schedule(callback, ms === from ? to : ms, ...args);
   return vi.spyOn(globalThis, 'setTimeout').mockImplementation(Object.assign(shortened, schedule));
+};
+
+/** A `setTimeout` from `node:timers/promises` waits `shorten(ms)` instead, in every module, until the test ends. */
+export const shortenSleep = (shorten: (ms: number) => number) => {
+  const sleep = timers.setTimeout;
+  const spy = vi.spyOn(timers, 'setTimeout').mockImplementation((ms, value, options) => sleep(shorten(ms ?? 0), value, options));
+  syncBuiltinESMExports();
+  onTestFinished(() => {
+    spy.mockRestore();
+    syncBuiltinESMExports();
+  });
 };
