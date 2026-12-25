@@ -157,7 +157,8 @@ export const ComposerDictation: React.FC<ComposerDictationProps> = ({
     const subscribeLevel = voice.instance?.subscribeLevel ?? dictationLevel;
     const conversation = voice.instance;
     const cancelDictation = React.useCallback(() => conversation ? conversation.end() : cancelRecording(), [conversation, cancelRecording]);
-    const recordingBlink = useWaitingBlink(status === 'recording' && (!voice.phase || voice.running));
+    const micLive = !voice.phase || (voice.running && !voice.muted);
+    const recordingBlink = useWaitingBlink(status === 'recording' && micLive);
 
     const shown = supported && (dictationEnabled || status !== 'idle');
     const isModelDownloading = status === 'recording' && errorReason === 'model_download_in_progress';
@@ -437,7 +438,8 @@ export const ComposerDictation: React.FC<ComposerDictationProps> = ({
                             {status === 'recording' && (voice.allowed || conversation) ? (
                                 <div className={cn('flex min-w-0 items-center gap-2', voice.detached ? 'typography-meta' : 'typography-ui-label')}>
                                     <span role="status" className="min-w-0 flex-1 truncate text-muted-foreground">
-                                        {voice.phase ? t(voice.phase === 'transcribing' ? 'chat.dictation.processing'
+                                        {voice.phase ? t(voice.muted && (voice.phase === 'listening' || voice.phase === 'speaking') ? 'voice.chat.muted'
+                                            : voice.phase === 'transcribing' ? 'chat.dictation.processing'
                                             : voice.phase === 'starting' ? 'voice.chat.starting'
                                             : voice.phase === 'speaking' ? 'voice.chat.speaking'
                                             : voice.phase === 'reading' ? 'voice.chat.reading'
@@ -492,7 +494,7 @@ export const ComposerDictation: React.FC<ComposerDictationProps> = ({
                                 <span className="relative ms-1 flex size-1.5 flex-shrink-0" aria-hidden="true">
                                     <span
                                         className={cn('relative inline-flex size-1.5 rounded-full', recordingBlink)}
-                                        style={{ backgroundColor: voice.phase && !voice.running ? 'transparent' : currentTheme.colors.status.error }}
+                                        style={{ backgroundColor: micLive ? currentTheme.colors.status.error : 'transparent' }}
                                     />
                                 </span>
                                 <DictationWaveform subscribeLevel={subscribeLevel} className="block h-4 min-w-0 flex-1" />
@@ -506,9 +508,16 @@ export const ComposerDictation: React.FC<ComposerDictationProps> = ({
                         <div className={cn('ms-auto flex flex-shrink-0 items-center', isMobile ? 'gap-x-1' : 'gap-x-1.5 md:gap-x-3')}>
                             {conversation && status === 'recording' ? (
                                 <>
+                                    <button type="button" {...keepKeyboardFocusProps} disabled={!voice.running}
+                                        aria-label={voice.muted ? t('voice.chat.unmute') : t('voice.chat.mute')}
+                                        title={voice.muted ? t('voice.chat.unmute') : t('voice.chat.mute')}
+                                        className={cn(footerIconButtonClass, 'disabled:opacity-50', isMobile && 'size-9')}
+                                        onClick={() => conversation.toggleMute()}>
+                                        <Icon name={voice.muted ? 'mic-off' : 'mic'} className={iconSizeClass} />
+                                    </button>
                                     <button type="button" {...keepKeyboardFocusProps} disabled={!voice.running && (voice.detached ? !conversation.canResume() : !voice.allowed)}
-                                        aria-label={voice.running ? t('voice.chat.mute') : t('voice.chat.resume')}
-                                        title={voice.running ? t('voice.chat.mute') : t('voice.chat.resume')}
+                                        aria-label={voice.running ? t('voice.chat.pause') : t('voice.chat.resume')}
+                                        title={voice.running ? t('voice.chat.pause') : t('voice.chat.resume')}
                                         className={cn(footerIconButtonClass, 'disabled:opacity-50', isMobile && 'size-9')}
                                         onClick={() => voice.running ? conversation.pause() : conversation.resume()}>
                                         <Icon name={voice.running ? 'pause' : 'play'} className={iconSizeClass} />
