@@ -35,7 +35,7 @@ function App() {
   useEnterprisePolicyStore.subscribe((state) => policy.set(`${state.status}:${String(state.remoteMachines)}`));
   const folderReads = () => requests().filter((entry) => entry === "GET /api/session-folders").length;
   const returned = signal("none");
-  const markChatShown = bootLikeReact();
+  const markChatShown = bootLikeReact("app");
   return (
     <View class="h-[200px] w-[390px]">
       <Text>{`policy:${policy()}`}</Text>

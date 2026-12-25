@@ -32,7 +32,7 @@ import { DraftScreen } from "../draft/DraftScreen";
 import { BoundEditor } from "../files";
 import { installPluginPaneHost } from "../guests";
 import { lastSessionRestore } from "../last-session-restore";
-import { refreshIntegrationRegistries } from "../settings-pages/integration-registries";
+import { followIntegrationProviders, refreshIntegrationRegistries } from "../settings-pages/integration-registries";
 import { MobileUpdatePage, SETTINGS_PAGE_REGISTRY } from "../settings-pages/pages";
 import { AppQuestions } from "../shell/app-questions";
 import { MachineWorkHost } from "../shell/machine-work-host";
@@ -60,13 +60,14 @@ export type MobileShellProps = {
 export function MobileShell(props: MobileShellProps) {
   bridgePackagesUi({ themed: true });
   useHook(useTerminalSessionKeepalive);
-  const markChatShown = bootLikeReact();
+  const markChatShown = bootLikeReact("phone");
   installPluginPaneHost();
   followFilesystemHome();
   useHook(() => useRoutingSync());
   useHook(useAccountStoreConnection);
   connectSpacesJourney();
   refreshIntegrationRegistries(memo(() => readableServer() === null ? null : getRuntimeKey()));
+  followIntegrationProviders();
   syncSessionList(() => readableServer() !== null);
   useHook(() => useAgentMemorySync(useDirectoryStore((state) => state.currentDirectory) || null));
   const connected = computed(() => readableServer() !== null);

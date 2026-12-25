@@ -59,7 +59,7 @@ On the test-build line these packages/ui modules are imported although `shared-m
 ## Invariants
 
 - A page reads and writes the machine React's page targets. Behavior resolves its machine with `useSettingsTarget('opencode', 'machine')` and sends `remoteDirectoryHeaders` on every request, so a session on a paired machine never edits the hub's AGENTS.md.
-- React's App refreshes the source-control and tracker registries at start; NSH's app root does too (`testbuild/AppRoot.tsx`, at mount and on every runtime switch), and the pages that read them (Git, Integrations) still refresh them on mount (`integration-registries.ts`).
+- React's App refreshes the source-control and tracker registries at start; NSH's shells do too (`refreshIntegrationRegistries` when the app connects, `followIntegrationProviders` when the control stream comes back or the providers change), and the pages that read them (Git, Integrations) still refresh them on mount (`integration-registries.ts`).
 - The OpenCode group (Providers, Agents, Commands, Behavior) reads its directory from `useSettingsTarget('opencode')`, which is what React's `SettingsMachineTarget` wrapper provides as `SettingsDirectoryContext`; the NSH settings shell has no such wrapper.
 - `SETTINGS_SIDEBARS` holds the page sidebars React's `renderPageSidebar` mounts (Agents, Commands, Projects). The desktop and phone shells use the same registry so Settings can mount each live page and its sidebar by slug.
 - The Projects sidebar orders projects with NSH's ported `useProjectsInSidebarOrder`, not packages/ui's: that one reaches the sync layer's per-event modules.

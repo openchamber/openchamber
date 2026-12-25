@@ -25,9 +25,11 @@ import { useSessionUIStore } from "@/sync/session-ui-store";
 
 import { status } from "../sources/desktop-data";
 import { select } from "../state/bind";
+import type { AppSyncsKind } from "./app-syncs";
 import { subscribeCatalogEvents } from "./catalog-events";
 import { initializeWithRetries } from "./connection/startup-initialization";
 import { subscribeControlStream } from "./control-stream-events";
+import { loadSurface } from "./load-surface";
 
 function activateColdProjectCatalog(): void {
   const sameRuntime = captureRuntimeInstance();
@@ -94,7 +96,7 @@ function subscribeServerStateAfterChat(): () => void {
 const NO_CHAT_FALLBACK_MS = 5_000;
 let booted = false;
 let stopAfterChat: (() => void) | null = null;
-export function bootLikeReact(): () => void {
+export function bootLikeReact(kind: AppSyncsKind): () => void {
   activateColdProjectCatalog();
   const chatShown = signal(false);
   const markChatShown = () => chatShown.set(true);
@@ -102,6 +104,10 @@ export function bootLikeReact(): () => void {
     const timer = setTimeout(markChatShown, NO_CHAT_FALLBACK_MS);
     return () => clearTimeout(timer);
   });
+  const runtimeEpoch = signal(0);
+  effect(() => subscribeRuntimeEndpointChanged(() => runtimeEpoch.update((count) => count + 1)));
+  const appSyncs = loadSurface(chatShown, () => import("./app-syncs"));
+  effect(() => appSyncs()?.startAppSyncs(kind, runtimeEpoch));
   effect(() => {
     if (chatShown()) stopAfterChat ??= untracked(subscribeServerStateAfterChat);
   });

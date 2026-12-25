@@ -62,7 +62,7 @@ import { useWebNotificationStream } from "@/hooks/useWebNotificationStream";
 import { registerMenuActions } from "./menu-actions";
 import { installPluginPaneHost } from "../app/guests";
 import { webContextWindowOwner } from "../host/web-context-window";
-import { refreshIntegrationRegistries } from "../app/settings-pages/integration-registries";
+import { followIntegrationProviders, refreshIntegrationRegistries } from "../app/settings-pages/integration-registries";
 
 const shellSessionSchema = z.object({
   sessionId: z.string().trim().min(1),
@@ -91,13 +91,14 @@ export function AppRoot(props: { onShowWired: () => void }) {
   useHook(useTerminalSessionKeepalive);
   installPluginPaneHost();
   followFilesystemHome();
-  const markChatShown = bootLikeReact();
+  const markChatShown = bootLikeReact(panelPage ? "panel" : "app");
   useHook(() => useRoutingSync());
   useHook(usePartLoadFailedNotice);
   useHook(useAccountStoreConnection);
   const runtimeEpoch = signal(0);
   effect(() => subscribeRuntimeEndpointChanged(() => runtimeEpoch.update((count) => count + 1)));
   refreshIntegrationRegistries(runtimeEpoch);
+  followIntegrationProviders();
   connectSpacesJourney();
   syncSessionList(() => readableServer() !== null);
   if (!panelPage) markOpenChatViewedOnFocus();
