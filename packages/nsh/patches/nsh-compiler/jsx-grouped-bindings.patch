@@ -1,0 +1,219 @@
+diff --git a/crates/nsh-bundler/src/jsx.rs b/crates/nsh-bundler/src/jsx.rs
+index 5a05d95..964bb6c 100644
+--- a/crates/nsh-bundler/src/jsx.rs
++++ b/crates/nsh-bundler/src/jsx.rs
+@@ -15,7 +15,8 @@
+ //! **Host elements** become one function that makes the element, its props
+ //! and its host children, and returns it. Static values are set once
+ //! (`prop`, `append`); values that change are functions the renderer
+-//! follows natively (`bindProp`, `insert`). An expression changes when it
++//! follows natively (`bindProp`, `insert`); the plain ones of one piece of
++//! markup ([`GROUPED`]) share one function (`bindProps`). An expression changes when it
+ //! calls something or reads a member (outside nested functions), as in
+ //! Solid. Event handlers are set once when they are a function or a name,
+ //! else followed. Consecutive dynamic children share one `insert`, placed
+@@ -109,6 +110,7 @@ const HELPERS: &[&str] = &[
+     "insert",
+     "prop",
+     "bindProp",
++    "bindProps",
+     "spread",
+     "component",
+     "cond",
+@@ -118,6 +120,31 @@ const HELPERS: &[&str] = &[
+     "ref",
+ ];
+ 
++/// The props whose changing values one effect follows for a whole piece of
++/// markup. Each is a string, a number or a boolean, so an effect that runs
++/// for another of them sees that it did not change; an object made anew
++/// would be set again.
++const GROUPED: &[&str] = &[
++    "testID",
++    "nativeID",
++    "class",
++    "role",
++    "disabled",
++    "focusable",
++    "readonly",
++    "accessibilityLabel",
++    "accessibilityDescription",
++    "accessibilityHint",
++    "accessibilityElementsHidden",
++    "accessibilityLiveRegion",
++];
++
++/// The props that hold the props of one platform.
++const PLATFORMS: &[&str] = &["ios", "android", "macos", "windows", "web", "desktop"];
++
++/// A changing prop of [`GROUPED`]: its node, its name and its expression.
++type Bound = (String, String, String);
++
+ /// Prefix of generated names; apps do not use it.
+ const HOLE: &str = "__nsh_h";
+ 
+@@ -174,6 +201,7 @@ pub(crate) fn transform<'a>(
+         errors: Vec::new(),
+         used: [false; HELPERS.len()],
+         vars: Cell::new(0),
++        bound: Vec::new(),
+         components: &modules.components,
+         primitives: imported_primitives(program),
+     };
+@@ -490,6 +518,8 @@ struct Compiler<'a, 's> {
+     errors: Vec<OxcDiagnostic>,
+     used: [bool; HELPERS.len()],
+     vars: Cell<usize>,
++    /// The [`GROUPED`] props of the host functions being written.
++    bound: Vec<Vec<Bound>>,
+     /// The UI sets' components (export, module), for hints.
+     components: &'s [(String, String)],
+     /// The primitives the module imports, by local name.
+@@ -736,7 +766,10 @@ impl<'a> Compiler<'a, '_> {
+         match self.tag(&el.opening_element.name) {
+             Some(Tag::Host(core)) => {
+                 let mut body = String::new();
++                self.bound.push(Vec::new());
+                 let v = self.host(el, core, g, &mut body);
++                let bound = self.bound.pop().unwrap_or_default();
++                body.push_str(&self.bind(&bound));
+                 format!("(() => {{ {body}return {v}; }})()")
+             }
+             Some(Tag::Component(callee)) => self.component(el, &callee, g),
+@@ -746,6 +779,30 @@ impl<'a> Compiler<'a, '_> {
+         }
+     }
+ 
++    /// The statement following `bound`: one function for all of them.
++    fn bind(&mut self, bound: &[Bound]) -> String {
++        match bound {
++            [] => String::new(),
++            [(v, name, value)] => {
++                let bind = self.use_helper("bindProp");
++                format!("{bind}({v}, {}, () => {value});", quote(name))
++            }
++            many => {
++                let bind = self.use_helper("bindProps");
++                let targets: Vec<String> = many
++                    .iter()
++                    .map(|(v, name, _)| format!("{v}, {}", quote(name)))
++                    .collect();
++                let values: Vec<&str> = many.iter().map(|(.., value)| value.as_str()).collect();
++                format!(
++                    "{bind}([{}], () => [{}]);",
++                    targets.join(", "),
++                    values.join(", ")
++                )
++            }
++        }
++    }
++
+     /// A fragment: the array of its children.
+     fn fragment(&mut self, f: JSXFragment<'a>, g: &mut Gen<'a>) -> String {
+         let values = self.children(f.children, g, Mode::Value);
+@@ -781,6 +838,21 @@ impl<'a> Compiler<'a, '_> {
+             _ => true,
+         });
+         let opening = el.opening_element.unbox();
++        // Beside a spread, platform props or a second prop of its name a
++        // prop stays where it is written: the later wins.
++        let mut names: Vec<&str> = Vec::new();
++        let ordered = opening.attributes.iter().any(|a| match a {
++            JSXAttributeItem::SpreadAttribute(_) => true,
++            JSXAttributeItem::Attribute(a) => match &a.name {
++                JSXAttributeName::Identifier(id) => {
++                    let name = id.name.as_str();
++                    let again = names.contains(&name);
++                    names.push(name);
++                    again || PLATFORMS.contains(&name)
++                }
++                JSXAttributeName::NamespacedName(_) => false,
++            },
++        });
+         for attr in opening.attributes {
+             match attr {
+                 JSXAttributeItem::Attribute(a) => {
+@@ -798,7 +870,7 @@ impl<'a> Compiler<'a, '_> {
+                         }
+                         Some(JSXAttributeValue::ExpressionContainer(c)) => {
+                             if let Some(e) = self.expression(c.unbox().expression) {
+-                                self.host_attr(&v, &name, e, g, body);
++                                self.host_attr(&v, &name, e, !ordered, g, body);
+                             }
+                         }
+                         Some(JSXAttributeValue::Element(child)) => {
+@@ -932,6 +1004,7 @@ impl<'a> Compiler<'a, '_> {
+         v: &str,
+         name: &str,
+         e: Expression<'a>,
++        group: bool,
+         g: &mut Gen<'a>,
+         body: &mut String,
+     ) {
+@@ -951,7 +1024,13 @@ impl<'a> Compiler<'a, '_> {
+             is_dynamic(&e)
+         };
+         let hole = g.hole(e);
+-        if dynamic {
++        if dynamic
++            && group
++            && GROUPED.contains(&name)
++            && let Some(bound) = self.bound.last_mut()
++        {
++            bound.push((v.to_owned(), name.to_owned(), hole));
++        } else if dynamic {
+             let bind = self.use_helper("bindProp");
+             body.push_str(&format!("{bind}({v}, {}, () => {hole});", quote(name)));
+         } else {
+@@ -1505,7 +1584,9 @@ mod tests {
+             "{code}"
+         );
+         assert!(
+-            code.contains(r#"bindProp(__nsh_hv0, "accessibilityLabel", () => f(n));"#),
++            code.contains(
++                r#"bindProp(__nsh_hv0, "accessibilityLabel", () => f(n)); return __nsh_hv0;"#
++            ),
+             "{code}"
+         );
+         assert!(code.contains(r#"prop(__nsh_hv0, "onPress", f);"#), "{code}");
+@@ -1518,6 +1599,40 @@ mod tests {
+         assert!(!code.contains(r#"from "nsh";"#), "{code}");
+     }
+ 
++    /// The plain props of one piece of markup that change share a function,
++    /// bound once its children are made; an object, an event and what must
++    /// keep its place among others have one of their own.
++    #[test]
++    fn plain_props_that_change_share_one_function() {
++        let code = flat(
++            &compile(
++                r#"import { View, Text } from "nsh";
++            export const a = (p: any) => <View testID={p.id} style={p.style} onPress={p.press()}>
++                <Text class={p.tone} testID="label">{p.text}</Text>
++                <View {...p.rest} class={p.other} />
++                <View testID={p.id} class={p.base} desktop={{ class: "d" }} />
++                <View role={p.one} role={p.two} />
++            </View>;
++            export const b = (p: any) => <View class={p.tone} />;"#,
++            )
++            .unwrap(),
++        );
++        assert!(
++            code.contains(r#"bindProps([ __nsh_hv0, "testID", __nsh_hv1, "class" ], () => [p.id, p.tone]); return __nsh_hv0;"#),
++            "{code}"
++        );
++        for own in [
++            r#"bindProp(__nsh_hv0, "style", () => p.style);"#,
++            r#"bindProp(__nsh_hv0, "onPress", () => p.press());"#,
++            r#"bindProp(__nsh_hv2, "class", () => p.other);"#,
++            r#"bindProp(__nsh_hv3, "class", () => p.base); _$prop(__nsh_hv3, "desktop""#,
++            r#"bindProp(__nsh_hv4, "role", () => p.one); _$bindProp(__nsh_hv4, "role", () => p.two);"#,
++            r#"bindProp(__nsh_hv5, "class", () => p.tone); return __nsh_hv5;"#,
++        ] {
++            assert!(code.contains(own), "{own} in {code}");
++        }
++    }
++
+     /// Every primitive compiles in place by its import from `nsh`.
+     #[test]
+     fn primitives_from_nsh_compile_in_place() {
