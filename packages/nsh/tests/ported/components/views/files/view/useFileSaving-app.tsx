@@ -16,14 +16,22 @@ import { useHook } from "../../../../../../src/state/hooks/use-hook";
 // reports, a re-render of the same file, Cmd/Ctrl+S.
 const README = "/repo/README.md";
 const DISK = "# Project\n\nHello.\n";
+const OTHER = "Another file.\n";
 
 const writes = signal<string[]>([]);
+const shown = signal("");
+const keptDraft = () => fileDrafts.readFileDraft(README)?.draft ?? "none";
+const kept = signal(keptDraft());
+fileDrafts.useFileDraftsStore.subscribe(() => kept.set(keptDraft()));
+let slow = false;
+let finishWrite = () => {};
 const files = {
   ...createWebAPIs().files,
   statFile: undefined,
   readFile: async (path: string) => ({ path, content: DISK }),
   writeFile: async (path: string, content: string) => {
     writes.update((list) => [...list, content]);
+    if (slow) await new Promise<void>((resolve) => { finishWrite = resolve; });
     return { success: true, path };
   },
 };
@@ -50,7 +58,7 @@ const modules: FileSavingModules = {
 };
 
 let saving: ReturnType<typeof useFileSaving> | null = null;
-let doc: { setLoading: (value: boolean) => void; setLoaded: (path: string | null) => void; rerender: () => void } | null = null;
+let doc: { startLoad: (path: string) => void; setLoading: (value: boolean) => void; setLoaded: (path: string | null) => void; rerender: () => void } | null = null;
 
 function Editor() {
   useHook(() => {
@@ -64,6 +72,7 @@ function Editor() {
     const lastLoadedFileRevisionRef = React.useRef(0);
     const lastLoadedFileStatRef = React.useRef(null);
     const pendingPathMoveRef = React.useRef(null);
+    const activeFileLoadIdRef = React.useRef(1);
     const selectedFilePathRef = React.useRef<string | null>(README);
     const [renders, setRenders] = React.useState(0);
     const tabs = {
@@ -80,7 +89,7 @@ function Editor() {
       diagram: { diagramSavedXmlRef: React.useRef(""), diagramXmlRef: React.useRef("") },
       draft,
       fileDocument: {
-        contentDetectedBinary: false, fileContent, fileLoading, lastLoadedFileContentRef, lastLoadedFileRevisionRef,
+        activeFileLoadIdRef, contentDetectedBinary: false, fileContent, fileLoading, lastLoadedFileContentRef, lastLoadedFileRevisionRef,
         lastLoadedFileStatRef, loadedFileEncoding: undefined, loadedFileLineEnding, loadedFilePath, pendingPathMoveRef,
         setFileContent, setFileContentRevision, setLoadedFileLineEnding,
       } as unknown as Parameters<typeof useFileSaving>[0]["fileDocument"],
@@ -90,7 +99,8 @@ function Editor() {
       t: ((key: string) => key) as Parameters<typeof useFileSaving>[0]["t"],
       modules,
     });
-    doc = { setLoading: setFileLoading, setLoaded: setLoadedFilePath, rerender: () => setRenders((value) => value + 1) };
+    React.useEffect(() => { shown.set(JSON.stringify([draft.draftContent, fileContent])); }, [draft.draftContent, fileContent]);
+    doc = { startLoad: (path) => { activeFileLoadIdRef.current += 1; selectedFilePathRef.current = path; }, setLoading: setFileLoading, setLoaded: setLoadedFilePath, rerender: () => setRenders((value) => value + 1) };
     return null;
   });
   return <View />;
@@ -108,11 +118,17 @@ mount(() => (
   <View>
     <Editor />
     <Text testID="writes">{writes().length === 0 ? "none" : writes().map((text) => JSON.stringify(text)).join(",")}</Text>
+    <Text testID="shown">{shown()}</Text>
+    <Text testID="kept">{kept()}</Text>
     {/* What useFileOpening does once the read resolves. */}
     <Button id="load" onPress={() => { saving?.applyLoadedTextContent(DISK); doc?.setLoaded(README); doc?.setLoading(false); }} />
     <Button id="editor-reports-empty" onPress={() => saving?.editDraft("")} />
     <Button id="user-types" onPress={() => saving?.editDraft(`${DISK}more\n`)} />
     <Button id="save" onPress={() => saving?.saveNow()} />
+    <Button id="slow-write" onPress={() => { slow = true; }} />
+    <Button id="finish-write" onPress={() => finishWrite()} />
+    <Button id="load-another" onPress={() => { doc?.startLoad("/repo/other.txt"); saving?.applyLoadedTextContent(OTHER); }} />
+    <Button id="load-again-with-draft" onPress={() => { doc?.startLoad(README); saving?.applyLoadedTextContent(DISK); saving?.editDraft(`${DISK}more\n`); }} />
     <Button id="rerender-same-file" onPress={() => doc?.rerender()} />
   </View>
 ));

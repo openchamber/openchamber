@@ -186,6 +186,31 @@ describe("ContextPanelScreen", () => {
     expect(app.shows(tab)).toBe(false);
   });
 
+  test("discard closes the tab while the save still runs, and the late save answers no later question", async () => {
+    const app = await openPanel("file-canvas-saving");
+    const [, id] = tabIds(app);
+    const tab = `id:panel-tabs-${id}`;
+    const closed = `close-tabs:${DIRECTORY}:${id}`;
+    await app.hover(tab);
+    await app.press(`${tab}-close`);
+    await app.waitFor("id:canvas-close");
+    await app.press("id:canvas-close-save");
+    await app.waitUntil(() => !app.enabled("id:canvas-close-save"));
+    expect(app.enabled("id:canvas-close-cancel")).toBe(false);
+    await app.press("id:canvas-close-discard");
+    await app.waitUntil(() => calls(app).includes(closed));
+    expect(app.shows("id:canvas-close")).toBe(false);
+
+    await app.host.send("ask-again");
+    await app.waitFor("id:canvas-close");
+    await app.host.send("finish-save");
+    await app.waitUntil(() => calls(app).includes("save-finished"));
+    await app.waitUntil(() => app.enabled("id:canvas-close-save"));
+    expect(app.shows("id:canvas-close")).toBe(true);
+    expect(calls(app)).not.toContain("closed-again");
+    expect(calls(app).filter((entry) => entry === closed)).toHaveLength(1);
+  });
+
   test("the file tree toggle calls the UI store", async () => {
     const app = await openPanel("file");
     await app.press("id:panel-tree");

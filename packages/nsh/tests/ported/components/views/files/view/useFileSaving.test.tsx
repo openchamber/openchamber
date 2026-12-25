@@ -49,3 +49,46 @@ test("clearing a loaded file on purpose auto-saves it empty, as React does", asy
   await app.clock?.runFor(2_000);
   expect(writes(app)).toBe(JSON.stringify(""));
 });
+
+test("a save that ends after another file was loaded leaves that file's text alone", async () => {
+  const app = await opened();
+  await app.press("id:load");
+  await app.press("id:slow-write");
+  await app.press("id:user-types");
+  await app.press("id:save");
+  await app.clock?.runFor(50);
+  expect(writes(app)).toBe(JSON.stringify("# Project\n\nHello.\nmore\n"));
+  await app.press("id:load-another");
+  await app.press("id:finish-write");
+  await app.clock?.runFor(50);
+  expect(app.accessibility("id:shown")?.name).toBe(JSON.stringify(["Another file.\n", "Another file.\n"]));
+  expect(app.accessibility("id:kept")?.name).toBe("none");
+});
+
+test("a save that ends after its file was opened again with the same draft leaves nothing unsaved", async () => {
+  const app = await opened();
+  await app.press("id:load");
+  await app.press("id:slow-write");
+  await app.press("id:user-types");
+  await app.press("id:save");
+  await app.clock?.runFor(50);
+  await app.press("id:load-again-with-draft");
+  await app.press("id:finish-write");
+  await app.clock?.runFor(50);
+  const typed = "# Project\n\nHello.\nmore\n";
+  expect(app.accessibility("id:shown")?.name).toBe(JSON.stringify([typed, typed]));
+  expect(app.accessibility("id:kept")?.name).toBe("none");
+});
+
+test("a save that ends on the same file makes its text the saved one", async () => {
+  const app = await opened();
+  await app.press("id:load");
+  await app.press("id:slow-write");
+  await app.press("id:user-types");
+  await app.press("id:save");
+  await app.clock?.runFor(50);
+  await app.press("id:finish-write");
+  await app.clock?.runFor(50);
+  const typed = "# Project\n\nHello.\nmore\n";
+  expect(app.accessibility("id:shown")?.name).toBe(JSON.stringify([typed, typed]));
+});

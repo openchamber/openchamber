@@ -61,7 +61,7 @@ export function useFileSaving({ canvasState, diagram, draft, fileDocument, scope
   canvasState: Pick<ReturnType<typeof useFileCanvasState>, "binaryCanvasRef" | "canvasDirty" | "canvasEditorRef" | "canvasLastEditAtRef" | "setCanvasDirty" | "setCanvasRemountNonce">;
   diagram: Pick<ReturnType<typeof useFileDiagram>, "diagramSavedXmlRef" | "diagramXmlRef">;
   draft: Pick<ReturnType<typeof useFileDraft>, "autoSaveEnabled" | "autoSaveTimerRef" | "draftContent" | "isSaving" | "setAutoSaveStatus" | "setDraftContent" | "setIsSaving">;
-  fileDocument: Pick<ReturnType<typeof useFileDocument>, "contentDetectedBinary" | "fileContent" | "fileLoading" | "lastLoadedFileContentRef" | "lastLoadedFileRevisionRef" | "lastLoadedFileStatRef" | "loadedFileEncoding" | "loadedFileLineEnding" | "loadedFilePath" | "pendingPathMoveRef" | "setFileContent" | "setFileContentRevision" | "setLoadedFileLineEnding">;
+  fileDocument: Pick<ReturnType<typeof useFileDocument>, "activeFileLoadIdRef" | "contentDetectedBinary" | "fileContent" | "fileLoading" | "lastLoadedFileContentRef" | "lastLoadedFileRevisionRef" | "lastLoadedFileStatRef" | "loadedFileEncoding" | "loadedFileLineEnding" | "loadedFilePath" | "pendingPathMoveRef" | "setFileContent" | "setFileContentRevision" | "setLoadedFileLineEnding">;
   scope: Pick<ReturnType<typeof useFileScope>, "root">;
   tabs: Pick<ReturnType<typeof useFileTabs>, "openPaths" | "removeUnselectedOpenPath" | "resolveFileReadOptions" | "selectedFile" | "selectedFilePathRef">;
   files: ReturnType<typeof useRuntimeAPIs>["files"];
@@ -71,7 +71,7 @@ export function useFileSaving({ canvasState, diagram, draft, fileDocument, scope
   const { binaryCanvasRef, canvasDirty, canvasEditorRef, canvasLastEditAtRef, setCanvasDirty, setCanvasRemountNonce } = canvasState;
   const { diagramSavedXmlRef, diagramXmlRef } = diagram;
   const { autoSaveEnabled, autoSaveTimerRef, draftContent, isSaving, setAutoSaveStatus, setDraftContent, setIsSaving } = draft;
-  const { contentDetectedBinary, fileContent, fileLoading, lastLoadedFileContentRef, lastLoadedFileRevisionRef, lastLoadedFileStatRef, loadedFileEncoding, loadedFileLineEnding, loadedFilePath, pendingPathMoveRef, setFileContent, setFileContentRevision, setLoadedFileLineEnding } = fileDocument;
+  const { activeFileLoadIdRef, contentDetectedBinary, fileContent, fileLoading, lastLoadedFileContentRef, lastLoadedFileRevisionRef, lastLoadedFileStatRef, loadedFileEncoding, loadedFileLineEnding, loadedFilePath, pendingPathMoveRef, setFileContent, setFileContentRevision, setLoadedFileLineEnding } = fileDocument;
   const { root } = scope;
   const { openPaths, removeUnselectedOpenPath, resolveFileReadOptions, selectedFile, selectedFilePathRef } = tabs;
   const { normalizePath, isPathWithinRoot, getDisplayPath, opensInFileCanvas, fileEncodingSaveErrorMessage, fileEncodingToastId, runtimeFetch, isFilePathMoveInFlight, sessionEvents, syncScheduledTaskLoops, discardFileDrafts, fileDraftKey, keepFileDraft, listFileDrafts, queueFileWrite, readFileDraft, useFileDraftAutoSaver } = modules;
@@ -225,9 +225,9 @@ export function useFileSaving({ canvasState, diagram, draft, fileDocument, scope
     }
   }, [autoSaveEnabled, fileDraftKey, listFileDrafts, saveKeptDraft]);
 
-  const recordWrittenStat = React.useCallback(async (path: string) => {
+  const recordWrittenStat = React.useCallback(async (path: string, isLoaded: () => boolean) => {
     const stat = await readFileStat(path).catch(() => null);
-    if (stat) lastLoadedFileStatRef.current = stat;
+    if (stat && isLoaded()) lastLoadedFileStatRef.current = stat;
   }, [readFileStat]);
 
   const saveDraft = React.useCallback(async () => {
@@ -266,6 +266,9 @@ export function useFileSaving({ canvasState, diagram, draft, fileDocument, scope
       return false;
     }
 
+    const loadId = activeFileLoadIdRef.current;
+    const isLoaded = () => activeFileLoadIdRef.current === loadId
+      || (selectedFilePathRef.current === selectedFile.path && readFileDraft(selectedFile.path)?.draft === draftContent);
     setIsSaving(true);
 
     try {
@@ -289,8 +292,8 @@ export function useFileSaving({ canvasState, diagram, draft, fileDocument, scope
           toast.error(t("filesView.toast.writeFileFailed"));
           return false;
         }
-        await recordWrittenStat(selectedFile.path);
-        canvasEditorRef.current?.markSaved(canvasSnapshot.signature);
+        await recordWrittenStat(selectedFile.path, isLoaded);
+        if (isLoaded()) canvasEditorRef.current?.markSaved(canvasSnapshot.signature);
       } else {
         const contentToWrite = serializeEditorContent(canvasSnapshot ? canvasSnapshot.content : draftContent, loadedFileLineEnding);
         const writeFile = files.writeFile;
@@ -299,23 +302,23 @@ export function useFileSaving({ canvasState, diagram, draft, fileDocument, scope
           toast.error(t("filesView.toast.writeFileFailed"));
           return false;
         }
-        await recordWrittenStat(selectedFile.path);
-        if (canvasSnapshot) {
+        await recordWrittenStat(selectedFile.path, isLoaded);
+        if (isLoaded() && canvasSnapshot) {
           applyLoadedTextContent(contentToWrite, false);
           canvasEditorRef.current?.markSaved(canvasSnapshot.signature);
-        } else {
+        } else if (isLoaded()) {
           setFileContent(draftContent);
           lastLoadedFileContentRef.current = contentToWrite;
           lastLoadedFileRevisionRef.current += 1;
         }
       }
-      const savedDraft = readFileDraft(selectedFile.path);
-      if (savedDraft?.draft === draftContent) discardFileDrafts([selectedFile.path], savedDraft);
-      await afterFileWritten(selectedFile.path);
-      if (selectedFile?.path && isDrawioFile(selectedFile.path)) {
+      if (isLoaded() && isDrawioFile(selectedFile.path)) {
         diagramXmlRef.current = draftContent;
         diagramSavedXmlRef.current = draftContent;
       }
+      const savedDraft = readFileDraft(selectedFile.path);
+      if (savedDraft?.draft === draftContent) discardFileDrafts([selectedFile.path], savedDraft);
+      await afterFileWritten(selectedFile.path);
       return true;
     } catch (error) {
       const encodingMessage = fileEncodingSaveErrorMessage(error, t);

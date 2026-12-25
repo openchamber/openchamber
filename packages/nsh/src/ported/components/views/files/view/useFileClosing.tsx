@@ -106,8 +106,11 @@ export function useFileClosing({ canvasState, closeState, draft, fileDocument, f
   }, [continueCanvasAction, fileContent, pendingCloseRef, selectedFile?.path, setCanvasDirty, setCanvasRemountNonce, setDraftContent]);
 
   const saveAndContinue = React.useCallback(async () => {
-    if (await saveDraft()) await continueCanvasAction();
-  }, [continueCanvasAction, saveDraft]);
+    const pending = pendingCloseRef.current;
+    const nextFile = pendingSelectFileRef.current;
+    if (!await saveDraft()) return;
+    if (pendingCloseRef.current === pending && pendingSelectFileRef.current === nextFile) await continueCanvasAction();
+  }, [continueCanvasAction, pendingCloseRef, pendingSelectFileRef, saveDraft]);
 
   const closeFiles = React.useCallback((paths: readonly string[], close: () => void) => {
     const path = selectedFile?.path;

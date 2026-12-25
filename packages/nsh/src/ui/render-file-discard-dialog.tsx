@@ -94,7 +94,6 @@ export function renderFileDiscardDialog(props: FileDiscardDialogProps) {
             variant="destructive"
             class="focus-visible:bg-file-discard-discard-focus"
             label={translate()("filesView.unsaved.discard")}
-            disabled={cancelCanvas() !== undefined && saveDisabled()}
             onPress={() => {
               if (closingDrafts()) props.fileClosing?.discardDraftsAndClose?.();
               else props.fileClosing?.discardAndContinue?.();

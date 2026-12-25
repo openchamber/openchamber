@@ -270,7 +270,7 @@ export function useFileOpening({ canvasState, closeState, diagram, draft, fileDi
       skipDirtyOnceRef.current = false;
     } else if (canvasDirty) {
       setConfirmDiscardOpen(true);
-      pendingSelectFileRef.current = node;
+      pendingSelectFileRef.current = { ...node };
       return;
     }
 

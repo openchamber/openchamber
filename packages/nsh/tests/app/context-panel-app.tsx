@@ -58,7 +58,7 @@ const restoring = host.params.restoring === "true";
 if (!restoring) useUIStore.setState({ contextPanelByDirectory: {}, contextSurfaceZones: {}, contextEditorTreeVisible: true, contextEditorVisible: true });
 
 const surface = host.params.surface ?? "git";
-if (surface === "file" || surface === "file-draft" || surface === "file-canvas") {
+if (surface === "file" || surface === "file-draft" || surface === "file-canvas" || surface === "file-canvas-saving") {
   ui.openContextFile(key, FILE_A);
   ui.openContextFile(key, FILE_B);
   if (surface === "file-draft") {
@@ -139,13 +139,22 @@ function CanvasCloseFixture() {
   const canvasState = useFileCanvasState();
   canvasState.setCanvasDirty(true);
   const selectedFile = { path: FILE_B, name: "beta.ts", type: "file" as const };
+  const isSaving = signal(false);
+  const saveDraft = async () => {
+    if (surface !== "file-canvas-saving") return false;
+    isSaving.set(true);
+    await new Promise<void>((resolve) => { host.on("finish-save", () => resolve()); });
+    isSaving.set(false);
+    call("save-finished");
+    return true;
+  };
   const view = useHook(() => {
     const closeState = useFileCloseState();
     const fileClosing = useFileClosing({
       canvasState, closeState, draft: { setDraftContent() {} },
       fileDocument: { fileContent: "", setDesktopImageSrc() {}, setFileContent() {}, setFileError() {}, setLoadedFilePath() {} },
       fileOpening: { getNextOpenFile: () => null, handleSelectFile: async () => {} },
-      fileSaving: { saveDraft: async () => false, saveKeptDraft: async () => false },
+      fileSaving: { saveDraft, saveKeptDraft: async () => false },
       layout: { setShowMobilePageContent() {} },
       scope: { root: DIRECTORY },
       tabs: { selectedFile, openFiles: [selectedFile], removeOpenPath() {}, setSelectedPath() {} },
@@ -155,7 +164,12 @@ function CanvasCloseFixture() {
   });
   const register = RegisterFileTabClose();
   if (register) cleanup(register((paths, close) => view().fileClosing.closeFiles(paths, close)));
+  host.on("ask-again", () => {
+    canvasState.setCanvasDirty(true);
+    view().fileClosing.closeFiles([FILE_B], () => call("closed-again"));
+  });
   return renderFileDiscardDialog({
+    get draft() { return { isSaving: isSaving() }; },
     get closeState() { return view().closeState; },
     get fileClosing() { return view().fileClosing; },
     testID: "canvas-close",
@@ -192,7 +206,7 @@ function Panel(props: { availableSize?: number }) {
       availableSize={props.availableSize}
       git={<Text testID="body-git">Git body</Text>}
       terminal={() => <Text testID="body-terminal">Terminal body</Text>}
-      files={surface === "file-preview" ? <TypingFixture /> : surface === "file-canvas" ? <CanvasCloseFixture /> : <Text testID="body-files">Files body</Text>}
+      files={surface === "file-preview" ? <TypingFixture /> : surface === "file-canvas" || surface === "file-canvas-saving" ? <CanvasCloseFixture /> : <Text testID="body-files">Files body</Text>}
       diff={(pane) => <Text testID="body-diff">{`Diff body ${pane.tab().diffScope ?? ""} ${pane.visible() ? "shown" : "hidden"}`}</Text>}
       walkthrough={(pane) => <Text testID="body-walkthrough">{`Walkthrough body ${pane.directory()}`}</Text>}
     />

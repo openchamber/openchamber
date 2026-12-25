@@ -6,6 +6,7 @@ Port: `src/ported/components/views/files/view/useFileClosing.tsx` (`useFileClose
 
 - `rootRef: RefObject<HTMLDivElement | null>` becomes `RefObject<ViewRef | null>`: the Files view's unit puts it on its root `View` (`ref={(view) => { rootRef.current = view; }}`).
 - `registerCloseTabTarget(close, rootRef)` gets an empty area (`{ current: null }`) instead of the root element. `lib/closeTabTarget` ranks targets of the same priority by the last `pointerdown` or `focus` inside each target's DOM area (`closest('[data-context-zone]')`, `contains`); NSH never fires those events on `window` and a `ViewRef` is no `Element`. The close-tab request itself (`openchamber:close-tab`, Electron's Ctrl/⌘+W) reaches the same listener through the window seam once the desktop bridge emits it (`emitToPackagesUi`).
+- `saveAndContinue` continues only if the question it was asked in is still open. `useFileOpening` keeps a copy of the chosen node for each question, so that asking about the same file twice gives two questions. Discard stays available during a save, and in React the late save then closes or opens files a second time.
 - Everything else (discard/save-and-continue, the pending draft close, the stale `pendingClose` check after saving, the close-target registration while visible) is React's code unchanged.
 
 ## Gap
