@@ -77,18 +77,11 @@ async function bridged(route: ServerRoute, input: FetchInput, init: RequestInit 
     }
     pathname = pathname.slice(prefix.length) || "/";
   }
-  const isolateSettings = platform.os === "macos" && pathname === "/api/config/settings";
   request.headers.forEach((value, name) => {
-    if (!isolateSettings || name.toLowerCase() !== "content-length") headers.push({ name, value });
+    headers.push({ name, value });
   });
   let bytes: Uint8Array | null = null;
-  if (isolateSettings && method === "PUT") {
-    const patch: unknown = await request.json();
-    if (!patch || typeof patch !== "object" || !("projects" in patch)) {
-      return Response.json({ error: "These preferences belong to this app's local profile." }, { status: 409 });
-    }
-    bytes = new TextEncoder().encode(JSON.stringify({ projects: patch.projects }));
-  } else if (method !== "GET" && method !== "HEAD") {
+  if (method !== "GET" && method !== "HEAD") {
     bytes = new Uint8Array(await request.arrayBuffer());
   }
   if (signal?.aborted) throw aborted(signal);
@@ -106,13 +99,7 @@ async function bridged(route: ServerRoute, input: FetchInput, init: RequestInit 
   for (const header of answer.headers) responseHeaders.append(header.name, header.value);
   const empty = method === "HEAD" || NO_BODY_STATUS.has(answer.status);
   const body = Array.isArray(answer.body) ? Uint8Array.from(answer.body) : answer.body;
-  const response = new Response(empty ? null : body, { status: answer.status, headers: responseHeaders });
-  if (!isolateSettings || !response.ok || empty) return response;
-  const settings: unknown = await response.json();
-  if (!settings || typeof settings !== "object") return Response.json({});
-  const fields = Object.fromEntries(Object.entries(settings).filter(([key]) =>
-    key === "projects" || key === "homeDirectory" || key === "opencodeBinary"));
-  return Response.json(fields, { status: response.status });
+  return new Response(empty ? null : body, { status: answer.status, headers: responseHeaders });
 }
 
 async function sendUnlessAborted<Answer>(send: () => Promise<Answer>, signal: AbortSignal | null): Promise<Answer> {

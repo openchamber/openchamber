@@ -1,11 +1,10 @@
-import { Notifications, platform, Storage } from "nsh";
+import { Notifications, platform } from "nsh";
 import { createWebAPIs } from "@web/api";
 import { Routes, WebFileDownload } from "openchamber-native";
 
 import { RuntimeAPIContext } from "@/contexts/runtimeAPIContext";
 import { registerRuntimeAPIs } from "@/contexts/runtimeAPIRegistry";
-import type { NotificationPayload, NotificationsAPI, RuntimeAPIs, SettingsAPI, SettingsPayload } from "@/lib/api/types";
-import { parseSettingsDocument } from "@/lib/settings/registry";
+import type { NotificationPayload, NotificationsAPI, RuntimeAPIs } from "@/lib/api/types";
 import { disposeTerminalInputTransport, setTerminalSocketOpener } from "@/lib/terminalApi";
 import type { RelayTunnelWebSocket } from "@/lib/relay/tunnel-client";
 import { getActiveRelayTunnel } from "@/lib/relay/runtime-tunnel";
@@ -167,39 +166,6 @@ export function openGuestSurfaceSocket(url: string): RelayTunnelWebSocket {
   return guestSurfaceSocketOpener(url);
 }
 
-const TEST_BUILD_SETTINGS = "openchamber.nsh.testbuild.preferences";
-
-function isolatedSettings(server: SettingsAPI): SettingsAPI {
-  async function readPreferences(): Promise<SettingsPayload> {
-    const raw = await Storage.getItem(TEST_BUILD_SETTINGS);
-    if (raw === null) return {};
-    return parseSettingsDocument(JSON.parse(raw)) ?? {};
-  }
-  function serverFields(settings: SettingsPayload): SettingsPayload {
-    const { projects, homeDirectory, opencodeBinary } = settings;
-    return { projects, homeDirectory, opencodeBinary };
-  }
-  let applied: Promise<unknown> = Promise.resolve();
-  return {
-    async load() {
-      const [local, remote] = await Promise.all([readPreferences(), server.load()]);
-      return { settings: { ...local, ...serverFields(remote.settings) }, source: "desktop" };
-    },
-    save(changes, options) {
-      const apply = applied.then(async () => {
-        const { projects, homeDirectory: _home, opencodeBinary: _binary, ...localChanges } = changes;
-        const before = await readPreferences();
-        const local = { ...before, ...localChanges };
-        if (Object.keys(localChanges).length) await Storage.setItem(TEST_BUILD_SETTINGS, JSON.stringify(local));
-        const serverSettings = projects === undefined ? (await server.load()).settings : await server.save({ projects }, options);
-        return { ...local, ...serverFields(serverSettings) };
-      });
-      applied = apply.catch(() => undefined);
-      return apply;
-    },
-  };
-}
-
 export function bridgeRuntimeAPIs(): RuntimeAPIs {
   const saveFileDownload = phone ? undefined : desktopBridgeFor("main")?.saveFileDownload;
   const web = createWebAPIs({
@@ -212,7 +178,6 @@ export function bridgeRuntimeAPIs(): RuntimeAPIs {
   subscribeRuntimeEndpointWillChange(disposeTerminalInputTransport);
   const apis: RuntimeAPIs = {
     ...web,
-    settings: platform.os === "macos" ? isolatedSettings(web.settings) : web.settings,
     themeFiles,
     runtime: { platform: "web", isDesktop: false, isVSCode: false, label: phone ? "nsh-mobile" : "nsh-desktop" },
     notifications,
