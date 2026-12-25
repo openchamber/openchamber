@@ -132,7 +132,7 @@ The compiler changes a function only when it creates JSX, calls a `useName` hook
 
 ### Why `bun run test` goes through a script
 
-`vitest run && node --test ...` handed a file name to the last command and ran all of Vitest first. `scripts/run-tests.mjs` gives each name to the runner that owns it. Without names it runs both suites, and `scripts/pr-checks-workflow.test.mjs` checks that CI runs the same ones.
+`vitest run && node --test ...` handed a file name to the last command and ran all of Vitest first. `scripts/run-tests.mjs` gives each name to the runner that owns it. It fails when a name before the first option is in no test file's path, because Vitest passes when any one of several names matches. Without names it runs both suites, and `scripts/pr-checks-workflow.test.mjs` checks that CI runs the same ones.
 
 ### Why shared pages use a separate bundle and not the app's chunks
 
