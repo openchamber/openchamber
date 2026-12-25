@@ -28,6 +28,7 @@ import { isSubagentSession, resolveSessionNestingParentId } from '@/lib/sessionW
 import type { GlobalSessionStructure } from '@/stores/globalSessionStructure';
 import { countSyncPerformance } from '@/sync/performance-diagnostics';
 import type { ProjectSortOrder } from '@/stores/useSessionDisplayStore';
+import { useAfterChatPaint } from './useAfterChatPaint';
 import { haveSameSidebarHierarchy, haveSameSidebarStructure } from './sidebarStructureKey';
 import { useSidebarReadsActivityTime } from './useSidebarReadsActivityTime';
 import type { SessionNode } from '../types';
@@ -431,10 +432,16 @@ export const useSessionProjectCollection = ({
   const nestedSessionOwners = useSessionUIStore((state) => state.nestedSessionOwners);
   const chatsRootsVersion = React.useSyncExternalStore(subscribeChatsRoot, getChatsRootsVersion, getChatsRootsVersion);
   const readsActivityTime = useSidebarReadsActivityTime(searchActive, projectSortOrder);
-  const storedActiveSessions = useStructurallyStableSessions(useGlobalSessionsStore((state) => state.activeSessions), readsActivityTime || machineFiltersByActivity);
+  const stored = useAfterChatPaint({
+    activeSessions: useGlobalSessionsStore((state) => state.activeSessions),
+    structure: useGlobalSessionsStore((state) => state.structure),
+    archivedSessions: useGlobalSessionsStore((state) => state.archivedSessions),
+    ranks: useSessionOrderingStore((state) => (isVisible ? state.rankById : EMPTY_SESSION_ORDER_RANKS)),
+  });
+  const storedActiveSessions = useStructurallyStableSessions(stored.activeSessions, readsActivityTime || machineFiltersByActivity);
   const globalActiveSessions = useVisibleSessions(storedActiveSessions, showOtherMachines);
-  const globalStructure = useStableHierarchy(useGlobalSessionsStore((state) => state.structure));
-  const storedArchivedSessions = useGlobalSessionsStore((state) => state.archivedSessions);
+  const globalStructure = useStableHierarchy(stored.structure);
+  const storedArchivedSessions = stored.archivedSessions;
   const rawArchivedSessions = useVisibleSessions(storedArchivedSessions, showOtherMachines);
   const knownDirectories = useKnownOrGoneDirectories(registeredDirectories, globalActiveSessions, rawArchivedSessions, isVSCode);
   const goneArchivedIds = useGoneFolderArchivedIds(globalActiveSessions, useGoneFolderProbe(globalActiveSessions));
@@ -447,10 +454,7 @@ export const useSessionProjectCollection = ({
   }, [chatsRootsVersion, isVSCode, knownDirectories, rawArchivedSessions]);
   const hasAuthoritativeGlobalSessions = useGlobalSessionsStore((state) => state.status === 'ready');
   const pinnedSessionIds = useSessionPinnedStore((state) => state.ids);
-  const sessionOrderRanks = useSessionOrderingStore(React.useCallback(
-    (state) => isVisible ? state.rankById : EMPTY_SESSION_ORDER_RANKS,
-    [isVisible],
-  ));
+  const sessionOrderRanks = stored.ranks;
   const globalSessionIds = React.useMemo(
     () => new Set([...storedActiveSessions, ...storedArchivedSessions].map((session) => session.id)),
     [storedActiveSessions, storedArchivedSessions],

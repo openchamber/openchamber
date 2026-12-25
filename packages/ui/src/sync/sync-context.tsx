@@ -54,6 +54,7 @@ import { useWorkflowRunsStore } from "@/lib/workflows/store"
 import { setWorkflowRunningSessions } from "./workflow-activity"
 import { isChatDirectoryPath } from "@/lib/chatDirectories"
 import { getRuntimeLiveStatusSeed, LIVE_STATUS_TTL_MS } from "./runtime-live-memory"
+import { noteServerEvents } from "./server-event-turn"
 import { getRuntimeKey } from "@/lib/runtime-switch"
 import { getRegisteredRuntimeAPIs } from "@/contexts/runtimeAPIRegistry"
 import { isFilesystemError } from "@/lib/api/files-errors"
@@ -541,6 +542,7 @@ export function SyncProvider(props: {
         lastStreamActivityAtRef.current = Date.now()
       },
       onEvents: (directory, payloads) => {
+        noteServerEvents()
         const batch = createDirectoryEventBatch()
         try {
           for (const payload of payloads) {

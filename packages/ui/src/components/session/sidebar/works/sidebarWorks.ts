@@ -121,8 +121,9 @@ export const orderSidebarWorks = (
 ): SidebarWorkRef[] => {
   const rankByKey = new Map<string, { ref: SidebarWorkRef; rank: number }>();
   orderedSessions.forEach((session, position) => {
-    if (!include(session)) return;
-    const ref = index.bySessionId.get(session.id) ?? resolveUnindexedWork?.(session);
+    const indexed = index.bySessionId.get(session.id);
+    if ((indexed && rankByKey.has(indexed.key)) || !include(session)) return;
+    const ref = indexed ?? resolveUnindexedWork?.(session);
     if (ref && !rankByKey.has(ref.key)) rankByKey.set(ref.key, { ref, rank: position });
   });
   if (archiveAnchors.size === 0) return [...rankByKey.values()].map((entry) => entry.ref);
