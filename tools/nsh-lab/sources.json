@@ -1486,7 +1486,7 @@
     },
     "loop/scenarios/saved-workflow-pages.mjs": {
       "executable": false,
-      "sha256": "802d0c428a9df2597008f2408f1259bb25fbb55330bf53577b25d27b146d75b6"
+      "sha256": "15a2aa61b592b54cdbe2b1d758558af28fdc3ee8ca09d5894ce28903d08c4e80"
     },
     "loop/scenarios/select.mjs": {
       "executable": false,
@@ -1503,6 +1503,10 @@
     "loop/scenarios/settings-browser.mjs": {
       "executable": false,
       "sha256": "c09336d5ded850b620a231377461b3a27652b86b4afa863ff525ec8ca01f6068"
+    },
+    "loop/scenarios/settings-controls.mjs": {
+      "executable": false,
+      "sha256": "fedbb34070bd9c0f75aa4fc0ad45f0fa013f13256579aadc55549a2809c94596"
     },
     "loop/scenarios/shell-long-command.mjs": {
       "executable": false,

@@ -95,28 +95,31 @@ export function SpeechControls(props: { controls: SpeechControl[]; testID?: stri
       <View class="min-w-0 shrink flex-col">
         {props.controls.map((control) => <View class="h-7 max-[1025px]:pointer-coarse:h-9 justify-center"><Text class={cx(VOICE_META_CLASS, "truncate text-foreground")}>{control.label}</Text></View>)}
       </View>
-      <View class="min-w-12 flex-1 flex-col">
+      <View class="min-w-9 flex-1 flex-col">
         {props.controls.map((control) => (
-          <Slider
-            testID={part(control)}
-            value={control.value()}
-            min={control.volume ? 0 : 0.5}
-            max={control.volume ? 1 : 2}
-            step={0.1}
-            accessibilityLabel={control.label}
-            class="w-full min-w-0"
-            trackClass="h-7 max-[1025px]:pointer-coarse:h-9 justify-center"
-            indicatorClass="h-1 rounded-full bg-interactive-border"
-            rangeClass="bg-transparent"
-            thumbClass="size-3 rounded-full bg-primary"
-            onChange={({ value }) => { if (!Array.isArray(value)) control.setValue(value); }}
-          />
+          <View class="relative justify-center">
+            <View class="absolute inset-x-0 h-1 rounded-full bg-interactive-border" style={{ pointerEvents: "none" }} />
+            <Slider
+              testID={part(control)}
+              value={control.value()}
+              min={control.volume ? 0 : 0.5}
+              max={control.volume ? 1 : 2}
+              step={0.1}
+              accessibilityLabel={control.label}
+              class="w-full min-w-0"
+              trackClass="h-7 max-[1025px]:pointer-coarse:h-9 justify-center px-1.5"
+              indicatorClass="h-1 bg-transparent"
+              rangeClass="bg-transparent"
+              thumbClass="size-3 rounded-full bg-primary"
+              onChange={({ value }) => { if (!Array.isArray(value)) control.setValue(value); }}
+            />
+          </View>
         ))}
       </View>
-      <View class="w-12 shrink-0 flex-col">
+      <View class="w-10.5 shrink-0 flex-col">
         {props.controls.map((control) => (
           <View class="h-7 max-[1025px]:pointer-coarse:h-9 justify-center">
-            <Text testID={part(control) && `${part(control)}-value`} class={cx(VOICE_META_CLASS, "text-end tabular-nums text-muted-foreground")}>{speechControlText(control)}</Text>
+            <Text testID={part(control) && `${part(control)}-value`} class={cx(VOICE_META_CLASS, "text-end whitespace-nowrap tabular-nums text-muted-foreground")}>{speechControlText(control)}</Text>
           </View>
         ))}
       </View>

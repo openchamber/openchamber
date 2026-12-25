@@ -18,7 +18,7 @@ export type CheckboxProps = {
 };
 
 const BOX =
-  "relative shrink-0 self-center size-3.5 min-h-3.5 min-w-3.5 items-center justify-center rounded-[4px] border bg-transparent border-choice-border hover:bg-interactive-hover checked:bg-transparent indeterminate:bg-transparent checked:border-choice-border-on indeterminate:border-choice-border-on transition-colors duration-200 ease-out focus-visible:ring-2 focus-visible:ring-interactive-focus-ring focus-visible:ring-offset-1 focus-visible:ring-offset-transparent";
+  "relative shrink-0 self-center size-3.5 min-h-3.5 min-w-3.5 items-center justify-center rounded-[4px] border bg-transparent border-choice-border hover:bg-interactive-hover checked:bg-transparent indeterminate:bg-transparent checked:border-choice-border-on indeterminate:border-choice-border-on transition-colors duration-200 ease-out";
 
 const NATIVE_CHECK_MARK = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 13 13"><path d="M2.6 6.5L5.2 9.1L10.4 2.6" fill="none" stroke="#000" stroke-width="2.08"/></svg>')}`;
 

@@ -44,7 +44,10 @@ const show = (name, options) => ({
     await side.still({ quiet: 1500, limit: 15000 })
     const open = (await side.controls()).map(({ label }) => label).find((label) => label?.startsWith("Open workspace panel"))
     if (open) await side.click({ label: open })
-    await wait(2000); await side.click({ label: "Workflows" }); await wait(3500); await shot("run")
+    await wait(2000)
+    await side.wait({ label: "Workflows" }, { timeoutMs: 20_000 })
+    const { box } = (await side.controls()).filter(({ label }) => label === "Workflows").sort((a, b) => b.box.x - a.box.x)[0]
+    await side.click({ x: box.x + box.w / 2, y: box.y + box.h / 2 }); await wait(3500); await shot("run")
     const back = async () => {
       const label = (await side.controls()).map((control) => control.label).findLast((name) => /back|all workflows/i.test(name ?? ""))
       if (label) { await side.click({ label }); await wait(1500) }
