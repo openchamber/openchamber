@@ -6,26 +6,17 @@ import type { WorktreeMetadata } from '@/types/worktree';
 
 type SessionDeleteRequest = {
   sessions: Session[];
-  dateLabel?: string;
   mode?: 'session' | 'worktree';
   worktree?: WorktreeMetadata | null;
   skipDialogIfSafe?: boolean;
 };
 
-type SessionCreateRequest = {
-  worktreeMode?: 'main' | 'create' | 'reuse';
-  parentID?: string | null;
-  projectId?: string | null;
-};
-
 type DeleteListener = (request: SessionDeleteRequest) => void;
-type CreateListener = (request: SessionCreateRequest) => void;
 type DirectoryListener = () => void;
 type GitRefreshHint = { directory: string; paths?: string[] };
 type GitRefreshListener = (hint: GitRefreshHint) => void;
 
 const deleteListeners = new Set<DeleteListener>();
-const createListeners = new Set<CreateListener>();
 const directoryListeners = new Set<DirectoryListener>();
 const gitRefreshListeners = new Set<GitRefreshListener>();
 const imageListeners = new Set<(sessionId: string) => void>();
@@ -53,16 +44,6 @@ export const sessionEvents = {
       return;
     }
     deleteListeners.forEach((listener) => listener(payload));
-  },
-  onCreateRequest(listener: CreateListener) {
-    createListeners.add(listener);
-    return () => {
-      createListeners.delete(listener);
-    };
-  },
-  requestCreate(payload?: SessionCreateRequest) {
-    const request = payload ?? {};
-    createListeners.forEach((listener) => listener(request));
   },
   onDirectoryRequest(listener: DirectoryListener) {
     directoryListeners.add(listener);

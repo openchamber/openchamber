@@ -714,7 +714,7 @@ export const parseSettingsDocument = (payload: unknown): DesktopSettings | null 
   return result;
 };
 
-const isSameValue = (left: SettingsValue, right: SettingsValue): boolean => {
+export const isSameSettingValue = (left: SettingsValue, right: SettingsValue): boolean => {
   if (left === right) return true;
   if (left === undefined || right === undefined) return false;
   return JSON.stringify(left) === JSON.stringify(right);
@@ -727,7 +727,7 @@ export const applySettingsToStores = (snapshot: DesktopSettings, source?: 'read'
     const useInitial = spec.scope === 'instance' || (source === 'read' && spec.defaultOnRead);
     const value = snapshot[key] === undefined && useInitial ? spec.ui.initial?.() : snapshot[key];
     if (value === undefined) continue;
-    if (isSameValue(spec.ui.read(), value)) continue;
+    if (isSameSettingValue(spec.ui.read(), value)) continue;
     spec.ui.write(value, snapshot);
   }
 };

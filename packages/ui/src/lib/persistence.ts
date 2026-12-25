@@ -13,13 +13,13 @@ import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
 import {
   applySettingsToStores,
   isDeviceSettingsKey,
+  isSameSettingValue,
   MIRRORED_KEYS,
   SETTINGS_KEYS,
 } from '@/lib/settings/registry';
 import { markHostSettingsApplied } from '@/lib/settings/appliedHostSettings';
 import {
   extractWritableSettingsFields,
-  isSameSettingValue,
   mergePendingSettingsUpdate,
   normalizeRemovedProjectIds,
   withoutTransientSettingsFields,

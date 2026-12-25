@@ -54,7 +54,6 @@ const normalizeProjectDirectory = (path: string | null | undefined): string => {
 
 type DeleteDialogState = {
     sessions: Session[];
-    dateLabel?: string;
     mode: 'session' | 'worktree';
     worktree?: WorktreeMetadata | null;
 };
@@ -159,10 +158,9 @@ export const SessionDialogs: React.FC = () => {
     const keepSessions = deleteDialogShouldKeepSessions && keepSessionCount > 0;
 
 
-    const openDeleteDialog = React.useCallback((payload: { sessions: Session[]; dateLabel?: string; mode?: 'session' | 'worktree'; worktree?: WorktreeMetadata | null }) => {
+    const openDeleteDialog = React.useCallback((payload: { sessions: Session[]; mode?: 'session' | 'worktree'; worktree?: WorktreeMetadata | null }) => {
         setDeleteDialog({
             sessions: payload.sessions,
-            dateLabel: payload.dateLabel,
             mode: payload.mode ?? 'session',
             worktree: payload.worktree ?? null,
         });
@@ -178,7 +176,7 @@ export const SessionDialogs: React.FC = () => {
         setUncommittedCheck('checking');
     }, []);
 
-    const deleteSessionsWithUndo = React.useCallback(async (payload: { sessions: Session[]; dateLabel?: string }) => {
+    const deleteSessionsWithUndo = React.useCallback(async (payload: { sessions: Session[] }) => {
         const ids = payload.sessions.map((session) => session.id);
         if (ids.length === 0) {
             return;
@@ -188,9 +186,6 @@ export const SessionDialogs: React.FC = () => {
             message: ids.length === 1
                 ? t('sessions.sidebar.session.delete.success')
                 : t('sessions.sidebar.bulkActions.deletedPlural', { count: ids.length }),
-            description: renderToastDescription(payload.dateLabel
-                ? t('sessions.sidebar.dialogs.deleteResult.removedFromDate', { dateLabel: payload.dateLabel })
-                : undefined),
             remove: deleteSessions,
         }, t);
         const failedIds = result?.failedIds ?? [];
@@ -556,18 +551,9 @@ export const SessionDialogs: React.FC = () => {
     } else if (deleteDialog) {
         const sessionCount = deleteDialog.sessions.length;
         if (sessionCount === 1) {
-            deleteDialogDescription = deleteDialog.dateLabel
-                ? t('sessions.sidebar.dialogs.sessionDelete.descriptionOneWithDate', {
-                    dateLabel: deleteDialog.dateLabel,
-                })
-                : t('sessions.sidebar.dialogs.sessionDelete.descriptionOne');
+            deleteDialogDescription = t('sessions.sidebar.dialogs.sessionDelete.descriptionOne');
         } else {
-            deleteDialogDescription = deleteDialog.dateLabel
-                ? t('sessions.sidebar.dialogs.sessionDelete.descriptionManyWithDate', {
-                    count: sessionCount,
-                    dateLabel: deleteDialog.dateLabel,
-                })
-                : t('sessions.sidebar.dialogs.sessionDelete.descriptionMany', { count: sessionCount });
+            deleteDialogDescription = t('sessions.sidebar.dialogs.sessionDelete.descriptionMany', { count: sessionCount });
         }
     }
 
