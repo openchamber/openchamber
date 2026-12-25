@@ -11,8 +11,10 @@ import { TooltipLabelWithShortcut } from "./action-toolbar/action-toolbar";
 import { cx } from "./class-names";
 import { Icon } from "./icon";
 import { MachineStatusMark } from "./machine-status";
+import { pressWithoutLift } from "./sortable-sidebar-section";
 import { Spinner } from "./spinner";
 import { TooltipContent } from "./tooltip";
+import { takesTooltipPress } from "./tooltip-hold";
 
 type HeaderProps = {
   label?: string;
@@ -89,6 +91,7 @@ function tooltipTrigger(closeWhilePointerRests = false) {
       open.set(next);
     },
     press: (action?: () => void, pointer = false) => {
+      if (takesTooltipPress()) return;
       if (suppressPress) {
         suppressPress = false;
         return;
@@ -207,6 +210,7 @@ function HeaderAction(props: AddProjectProps & {
   testID?: string;
 }) {
   const tooltip = tooltipTrigger();
+  const keepRow = pressWithoutLift(() => props.visible);
   const label = () => t(props.kind === "chat" ? "sessions.sidebar.header.actions.newSession" : "sessions.sidebar.header.actions.addProject");
 
   return (
@@ -217,7 +221,7 @@ function HeaderAction(props: AddProjectProps & {
         focusable
         accessibilityLabel={label()}
         class="size-6 items-center justify-center rounded-[7px] text-muted-foreground hover:text-foreground focus-visible:bg-interactive-hover"
-        style={{ opacity: props.visible ? 1 : 0, pointerEvents: props.visible ? "auto" : "none" }}
+        style={{ opacity: props.visible ? 1 : 0 }}
         onPress={() => tooltip.press(props.onPress)}
         onFocus={() => {
           props.onFocused?.(true);
@@ -228,6 +232,10 @@ function HeaderAction(props: AddProjectProps & {
           tooltip.open.set(false);
         }}
         {...(props.kind === "project" ? tooltip.touch : {})}
+        onTouchStart={(event) => {
+          keepRow(event);
+          if (props.kind === "project") tooltip.touch.onTouchStart(event);
+        }}
         tooltip={props.kind === "project" ? (
           <TooltipContent testID={part(props.testID, "action-tooltip")} side="top" open={tooltip.open()} onOpenChange={tooltip.change}>
             <TooltipLabelWithShortcut label={label()} shortcut={props.addProjectShortcut ?? defaultAddProjectShortcut} />

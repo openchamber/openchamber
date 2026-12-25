@@ -153,6 +153,14 @@ describe("Session sidebar header presentation", () => {
     });
   }
 
+  test("the hidden New session button takes a press without a hover first and leaves the section open", async () => {
+    const app = await openUnit(HEADER_UNIT, { clock: {} }, { state: "chats" });
+    expect(app.viewStyle(id("chats-action"))?.effectiveOpacity).toBe(0);
+    await app.press(id("chats-action"));
+    expect(probeCount(app, `chat:${HEADER_UNIT}-chats`)).toBe(1);
+    expect(probeCount(app, `toggle:${HEADER_UNIT}-chats`)).toBe(0);
+  });
+
   test("touch hold opens the Pages tooltip without toggling and it closes after release", async () => {
     const app = await openUnit(HEADER_UNIT, { platform: "ios", clock: {} }, { state: "pages-collapsed" });
     const selector = id("pages-collapsed-tooltip");

@@ -3,7 +3,7 @@ import { t as catalogText } from "nsh/i18n";
 
 import { t } from "../../src/lib/i18n";
 import { formatTemplate } from "../../src/lib/i18n/format";
-import { SortableSidebarSection, type SidebarSectionDragSource, type SidebarSectionSortable } from "../../src/ui/sortable-sidebar-section";
+import { pressWithoutLift, SortableSidebarSection, type SidebarSectionDragSource, type SidebarSectionSortable } from "../../src/ui/sortable-sidebar-section";
 import { sectionFixtureRowHeight as height, sortableSidebarSectionStates, type SectionFixtureRow } from "../../src/ui/sortable-sidebar-section.states";
 import { loadEngineLocale } from "../engine-locale";
 import { probe } from "../probe";
@@ -33,7 +33,7 @@ function Caption(props: { row: SectionFixtureRow; rtl: boolean; id?: string; pre
           accessibilityState={{ expanded: expanded() }}
           focusable={!props.preview}
           class="size-6 shrink-0 items-center justify-center focus-visible:bg-interactive-hover"
-          onTouchStart={(event) => event.stopPropagation()}
+          onTouchStart={pressWithoutLift(() => true)}
           onPress={props.preview ? undefined : () => {
             expanded.set(!expanded());
             probe(`press:${props.id}-action`)();

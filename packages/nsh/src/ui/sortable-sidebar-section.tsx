@@ -3,6 +3,8 @@ import type { GestureResponderEvent, JSX, Point, ViewRef, ViewStyle } from "nsh"
 
 import { SECTION_SORT_GROUP, sectionDragId } from "@/components/session/sidebar/projects/sectionDrag";
 
+import { liftTooltipHold } from "./tooltip-hold";
+
 type DragInput = "keyboard" | "pointer";
 
 export type SidebarBlockDragSource = {
@@ -84,6 +86,10 @@ type Drag<Source extends SidebarBlockDragSource> = {
   finish: SidebarBlockSortable<Source>["finish"];
 };
 
+export const pressWithoutLift = (shown: () => boolean) => (event: GestureResponderEvent) => {
+  if (shown()) event.stopPropagation();
+};
+
 export function SortableSidebarBlock<Source extends SidebarBlockDragSource>(props: SortableSidebarBlockProps<Source>) {
   const drag = signal<Drag<Source> | null>(null);
   const focused = signal(false);
@@ -131,6 +137,7 @@ export function SortableSidebarBlock<Source extends SidebarBlockDragSource>(prop
   function endTouch(event: GestureResponderEvent, commit: boolean) {
     const pointer = pending?.id;
     if (pointer === event.identifier || event.changedTouches.some((touch) => touch.identifier === pointer)) {
+      if (drag()?.input === "pointer") liftTooltipHold();
       finishPointer(commit);
     }
   }

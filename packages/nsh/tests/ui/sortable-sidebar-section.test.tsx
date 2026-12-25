@@ -188,6 +188,15 @@ describe("SortableSidebarSection", () => {
     above(app, pinned, chats);
   });
 
+  test("holding a finger on the row's own button does not lift the row", async () => {
+    const app = await openUnit(unit);
+    if (!headless(app)) return;
+    await app.touch([{ id: 1, actions: [{ type: "down", target: id(`${chats}-action`) }, { type: "pause", duration: 400 }] }]);
+    expect(probeCount(app, `${fromChats}:pointer`)).toBe(0);
+    expect(app.count(id(preview))).toBe(0);
+    await app.touch([{ id: 1, actions: [{ type: "up" }] }]);
+  });
+
   test("touch movement before the hold cancels lift; holding still lifts and cancellation restores the row", async () => {
     const app = await openUnit(unit);
     if (!headless(app)) return;

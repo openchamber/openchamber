@@ -14,7 +14,7 @@ import { icons } from "./icons";
 import type { IconName } from "./icon";
 import { ProjectMachineMark } from "./machine-status";
 import { projectGlyph, ProjectPicture } from "./project-picture";
-import { SortableSidebarBlock } from "./sortable-sidebar-section";
+import { pressWithoutLift, SortableSidebarBlock } from "./sortable-sidebar-section";
 import type { SidebarBlockSortable } from "./sortable-sidebar-section";
 import { toast } from "./toast";
 import { Tooltip } from "./tooltip";
@@ -307,7 +307,8 @@ export function SortableProjectItem(props: SortableProjectItemProps) {
   const controls = () => !props.hideDirectoryControls;
   const always = () => props.alwaysShowActions;
   const coveredFade = () => (!always() && revealed() ? "opacity-0" : "");
-  const hoverAction = () => (always() || revealed() ? "opacity-100" : "opacity-0 pointer-events-none");
+  const hoverAction = () => (always() || revealed() ? "opacity-100" : "opacity-0");
+  const keepRow = pressWithoutLift(() => always() || revealed());
   const reserve = () => (always() ? (props.isRepo && controls() ? "pe-20" : "pe-14") : "");
   const isProjectPicker = computed(() => Boolean(props.projectPickerOptions && props.onProjectSelect));
   const inBlock = computed(() => Boolean(props.sortable));
@@ -397,6 +398,7 @@ export function SortableProjectItem(props: SortableProjectItemProps) {
                   role="button"
                   accessibilityLabel={t("sessions.sidebar.project.actions.newWorktree")}
                   onPress={() => props.onNewWorktreeSession?.()}
+                  onTouchStart={keepRow}
                   class={`${ICON_BUTTON} ${hoverAction()}`}
                 >
                   <Icon name="worktree" class="h-3.5 w-3.5" />
@@ -415,6 +417,7 @@ export function SortableProjectItem(props: SortableProjectItemProps) {
                     testID={part(id, "menu-button")}
                     role="button"
                     accessibilityLabel={t("sessions.sidebar.project.actions.projectMenu")}
+                    onTouchStart={keepRow}
                     class={`${ICON_BUTTON} ${isMenuOpen() ? "opacity-100" : hoverAction()} ${(controls() && always()) || props.mobileVariant ? "" : "hidden"}`}
                   >
                     <Icon name="more-2" class="h-3 w-3" />
@@ -437,6 +440,7 @@ export function SortableProjectItem(props: SortableProjectItemProps) {
                   role="button"
                   accessibilityLabel={props.isRepo ? t("sessions.sidebar.project.actions.newDraftSession") : t("sessions.sidebar.project.actions.newSession")}
                   onPress={() => props.onNewSession()}
+                  onTouchStart={pressWithoutLift(() => true)}
                   class={`${ICON_BUTTON} ${hoverAction()}`}
                 >
                   <Icon name="add" class="h-4 w-4" />
