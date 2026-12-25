@@ -8,7 +8,8 @@ const PROJECT = "id:composer-form-targets-selectors-project";
 
 const probe = (app: App) => app.accessibility("id:probe-draft")?.name;
 
-const openDraft = () => open("./composer-draft-app.tsx", { platform: "macos", width: 1280, height: 800 });
+const openDraft = (params: Record<string, string> = {}) =>
+  open("./composer-draft-app.tsx", { platform: "macos", width: 1280, height: 800, host: { params } });
 
 describe("the desktop draft composer", () => {
   test("the draft composer centers in the area above the bottom breathing room", async () => {
@@ -28,6 +29,14 @@ describe("the desktop draft composer", () => {
     await app.press(PERMISSION);
     await app.waitUntil(() => probe(app) === "project:/work/app:auto");
     expect(app.accessibility(PERMISSION)?.name).toBe(t("chat.chatInput.permissionMode.auto"));
+  });
+
+  test("a new chat opened without a project stays in Chats beside an open project", async () => {
+    const app = await openDraft({ case: "chats" });
+    await app.waitFor(PROJECT);
+    await app.wait(500);
+    expect(probe(app)).toBe("chat:-:-");
+    expect(app.count(`id:composer-form-targets-desktop >> label:${t("chat.chatInput.chooseProject")}`)).toBe(1);
   });
 
   test("Chat in its project picker stays picked", async () => {

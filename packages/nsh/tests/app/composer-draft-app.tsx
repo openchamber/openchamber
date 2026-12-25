@@ -1,6 +1,6 @@
 import "../../src/host/install";
 
-import { mount, Text, View } from "nsh";
+import { host, mount, Text, View } from "nsh";
 
 import { useProjectsStore } from "@/stores/useProjectsStore";
 import { useUIStore } from "@/stores/useUIStore";
@@ -19,7 +19,9 @@ bridgeThemes();
 useProjectsStore.setState({ projects: [{ id: "p1", path: PROJECT, label: "App" }, { id: "p2", path: "/work/other", label: "Other" }], activeProjectId: "p1" });
 useUIStore.setState({ permissionDefaultMode: "ask" });
 useSessionUIStore.setState((state) => ({
-  newSessionDraft: { ...state.newSessionDraft, open: true, target: "project", selectedProjectId: "p1", directoryOverride: PROJECT },
+  newSessionDraft: host.params.case === "chats"
+    ? { ...state.newSessionDraft, open: true, target: "chat", selectedProjectId: null, directoryOverride: null }
+    : { ...state.newSessionDraft, open: true, target: "project", selectedProjectId: "p1", directoryOverride: PROJECT },
 }));
 
 const draft = select(useSessionUIStore, (state) => state.newSessionDraft);
