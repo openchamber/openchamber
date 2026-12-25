@@ -3,6 +3,7 @@ import './plugin-runtime.mjs';
 
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
+import { schedulePacking } from './history-schedule.mjs';
 import { NodeRuntime, NodeServices } from '@effect/platform-node';
 import { Effect, Schema } from 'effect';
 import { HttpServer } from 'effect/http';
@@ -91,6 +92,10 @@ const serve = Effect.fnUntraced(function* (options) {
   const url = HttpServer.formatAddress(server.address);
   console.log(options.mode === 'stdio' ? JSON.stringify({ url }) : `server listening on ${url}`);
   if (!environmentPassword) console.log(`server password ${password}`);
+  const database = databasePath(global.data);
+  if (truthy(process.env.OPENCHAMBER_HISTORY_PACK) && database !== ':memory:') {
+    yield* Effect.acquireRelease(Effect.sync(() => schedulePacking(database)), (stop) => Effect.sync(stop));
+  }
   return yield* options.mode === 'stdio' ? waitForStdinClose() : Effect.never;
 });
 

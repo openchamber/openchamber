@@ -448,6 +448,9 @@ const sqliteStatementsPlugin = (rewritten) => ({
     build.onResolve({ filter: /^openchamber:sqlite-statements$/ }, () => ({
       path: path.join(webRoot, 'opencode-server', 'sqlite-statements.mjs'),
     }));
+    build.onResolve({ filter: /^openchamber:history-pack$/ }, () => ({
+      path: path.join(webRoot, 'opencode-server', 'history-pack.mjs'),
+    }));
     build.onLoad({ filter: /[/\\]@effect[/\\]sql-sqlite-node[/\\]dist[/\\]SqliteClient\.js$/ }, async (args) => {
       const code = await Bun.file(args.path).text();
       const cache = `const prepareCache = yield* Cache.makeWith(prepare, {
@@ -460,12 +463,19 @@ const sqliteStatementsPlugin = (rewritten) => ({
       if (!code.includes(cache) || code.split(lookup).length !== 3 || !code.includes(prepare)) {
         throw new Error('SQLite preparation changed. Check whether cached queries still retain Effect fibers.');
       }
+      const opened = 'setLoadExtensionEnabled(db, false);';
+      const read = 'return statement.all(...params);';
+      if (!code.includes(opened) || code.split(read).length !== 4) {
+        throw new Error('SQLite reads changed. Every row must pass through the history unpacker.');
+      }
       const next = code
         .replace(prepare, 'const prepare = (sql, source = db) => Effect.try({ try: () => source.prepare(sql),')
         .replace(cache, 'const cached = { prepare: cacheStatements(db, options.prepareCacheSize ?? 200, Duration.toMillis(prepareCacheTTL)) };')
-        .replaceAll(lookup, 'prepare(sql, cached)');
+        .replaceAll(lookup, 'prepare(sql, cached)')
+        .replace(opened, `${opened}\n    const { unpackRows } = createUnpacker(db);`)
+        .replaceAll(read, 'return unpackRows(statement.all(...params));');
       rewritten.add(args.path);
-      return { loader: 'js', contents: `import { cacheStatements } from "openchamber:sqlite-statements";\n${next}` };
+      return { loader: 'js', contents: `import { cacheStatements } from "openchamber:sqlite-statements";\nimport { createUnpacker } from "openchamber:history-pack";\n${next}` };
     });
   },
 });
@@ -687,6 +697,7 @@ export const bundleOpenCodeServer = async ({
   const workerEntries = [
     path.join(coreDir, 'dist', 'image', 'photon-worker.js'),
     path.join(coreDir, 'dist', 'plugin', 'provider', 'claude-agent', 'claude', 'claude-folder-worker.js'),
+    path.join(webRoot, 'opencode-server', 'history-compact.mjs'),
   ];
   for (const workerEntry of workerEntries) {
     if (!fs.existsSync(workerEntry)) throw new Error(`Missing OpenCode worker entrypoint: ${workerEntry}`);
